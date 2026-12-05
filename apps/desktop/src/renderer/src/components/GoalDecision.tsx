@@ -15,8 +15,19 @@ const SendIcon = semanticIconComponent('action.send')
 
 type DecisionProps = { demand: DemandRecord; request: GoalDecisionRequest }
 
+function DecisionRecipient({ request }: Pick<DecisionProps, 'request'>) {
+  const { hostId, agentSessionId } = request.askedBy
+  const active = useWorkbenchPresentationActive()
+  return <div className="goal-decision__recipient">
+    <span>To </span>
+    <GoalContinuationAgent agentSessionId={agentSessionId} hostId={hostId} active={active} size={16} />
+    <span>Supervisor</span>
+  </div>
+}
+
 function DecisionReceipt({ demand, request }: DecisionProps) {
   const answer = request.resolution!
+  const [expanded, setExpanded] = useState(false)
   const [checking, setChecking] = useState(false)
   if (answer.kind !== 'answer') return <details className="goal-decision__receipt">
     <summary>{answer.kind === 'withdraw' ? 'Question withdrawn' : 'Question expired after the Goal changed'}</summary>
@@ -30,7 +41,7 @@ function DecisionReceipt({ demand, request }: DecisionProps) {
     : observation?.state === 'prepared' ? 'Waiting for delivery' : 'Delivery unconfirmed'
   const issue = !historical && !delivered && (demand.delegationObservationIssue || observation?.reason)
   return <div className="goal-decision__receipt">
-    <details>
+    <details onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>
         <span className="goal-decision__saved"><CheckIcon size={13} aria-hidden="true" /></span>
         <strong>Decision saved · <bdi>{selected.label}</bdi></strong>
@@ -38,6 +49,7 @@ function DecisionReceipt({ demand, request }: DecisionProps) {
       </summary>
       <p dir="auto">{request.question}</p>
       <p dir="auto">{selected.consequence}</p>
+      {expanded && <DecisionRecipient request={request} />}
     </details>
     {!historical && !delivered && <Button type="button" disabled={checking} onClick={async () => {
       setChecking(true)
@@ -48,8 +60,6 @@ function DecisionReceipt({ demand, request }: DecisionProps) {
 }
 
 export function GoalDecision({ demand, request }: DecisionProps) {
-  const { hostId, agentSessionId } = request.askedBy
-  const active = useWorkbenchPresentationActive()
   const group = useId()
   const [choice, setChoice] = useState<string>()
   const [failure, setFailure] = useState<string>()
@@ -86,10 +96,6 @@ export function GoalDecision({ demand, request }: DecisionProps) {
   }
   return <section className="goal-decision" aria-labelledby={group}>
     <header className="goal-decision__heading">
-      <div className="goal-decision__from">
-        <GoalContinuationAgent agentSessionId={agentSessionId} hostId={hostId} active={active} size={16} />
-        <span>Supervisor</span>
-      </div>
       <h3 dir="auto" id={group}>{request.question}</h3>
       <p dir="auto" id={group + '-context'}>{request.context}</p>
     </header>
@@ -117,7 +123,10 @@ export function GoalDecision({ demand, request }: DecisionProps) {
       <Button type="button" disabled={busy} onClick={() => void submit(true)}>Reload question</Button>
     </div>}
     <footer className="goal-decision__send">
-      <span id={group + '-scope'}>Your reply won’t close the Goal or stop the Agent.</span>
+      <div id={group + '-scope'}>
+        <DecisionRecipient request={request} />
+        <span>Your reply won’t close the Goal or stop the Agent.</span>
+      </div>
       <Button type="button" variant="primary" aria-describedby={group + '-scope'} disabled={busy || !choice} onClick={() => void submit()}>
         {busy ? 'Checking…' : failure && choice === attempt.current?.optionId ? 'Retry decision' : 'Send decision'}
         <SendIcon size={13} aria-hidden="true" />

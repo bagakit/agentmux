@@ -162,17 +162,18 @@
   line-height: 1.5;
 }
 .goal-decision__heading { padding: var(--sp-6) var(--decision-inset) 0; }
-.goal-decision__from {
-  display: flex; align-items: center; gap: var(--sp-3);
-  font-size: var(--fs-meta); line-height: 16px;
+.goal-decision__recipient {
+  display: flex; align-items: baseline; gap: var(--sp-3);
+  color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5;
 }
-.goal-decision__from > span[aria-hidden] { display: inline-flex; flex: none; }
+.goal-decision__recipient > span[aria-hidden] { display: inline-flex; align-self: flex-start; }
+.goal-decision__recipient strong { min-width: 0; font-size: var(--fs-body); font-weight: 550; color: var(--text); }
+.goal-decision__recipient > span { flex: none; }
+.goal-decision__recipient > span:last-child::before { content: '·'; margin-inline-end: var(--sp-3); }
+.goal-decision__receipt .goal-decision__recipient { margin-block-start: var(--sp-4); }
 .goal-decision__receipt svg { flex: none; }
-.goal-decision__from strong { min-width: 0; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.goal-decision__from > span:last-child { flex: none; color: var(--text-3); }
-.goal-decision__from > span:last-child::before { content: '·'; margin-inline-end: var(--sp-3); }
 .goal-decision__heading h3 {
-  margin: var(--sp-4) 0 var(--sp-2); color: var(--text); font-size: var(--fs-title);
+  margin: 0 0 var(--sp-2); color: var(--text); font-size: var(--fs-title);
   letter-spacing: -.012em; line-height: 1.4; font-weight: 620;
 }
 .goal-decision p, .goal-decision__receipt p { margin: 0; white-space: pre-wrap; }
@@ -218,7 +219,8 @@
   padding: var(--sp-5) var(--decision-inset); border-top: 1px solid var(--line-soft);
   font-size: var(--fs-meta); color: var(--text-2);
 }
-.goal-decision__send > span, .goal-decision__error > span, .goal-decision__receipt > details { min-width: 0; flex: 1 1 24ch; }
+.goal-decision__send > div, .goal-decision__error > span, .goal-decision__receipt > details { min-width: 0; flex: 1 1 24ch; }
+.goal-decision__send > div { display: grid; gap: var(--sp-1); }
 .goal-decision__send > .agent-button {
   display: inline-flex; justify-content: center; align-items: center; gap: var(--sp-3);
   min-height: 30px; padding: var(--sp-3) var(--sp-5); font-size: var(--fs-body); font-weight: 550;
