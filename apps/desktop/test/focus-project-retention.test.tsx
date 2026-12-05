@@ -414,8 +414,13 @@ it('moves the original Timeline viewport from Now through a real retained-date c
   live.providerId = native.session.providerId
   await mount([live], [workspace('current', 'Current project', native.root)], entries, live.id)
   const messageId = 'native:claude:native-main:record-live'
-  // A marker can precede the final catch-up of the two original sources.
+  // The source observer and the window observer can acknowledge in either order.
+  // Measure navigation only after both are attached and the initial catch-up has settled.
   await act(async () => vi.waitFor(() => {
+    const observers = vi.mocked(api.conversation.observeConversation).mock
+    expect(observers.calls.some(([request]) => !request.view)).toBe(true)
+    expect(observers.calls.some(([request]) => request.view)).toBe(true)
+    expect(observers.settledResults.filter(result => result.type === 'fulfilled')).toHaveLength(observers.calls.length)
     expect(vi.mocked(api.conversation.readConversationChanges).mock.settledResults.at(-1))
       .toMatchObject({ type: 'fulfilled', value: { update: 'unchanged', more: false } })
   }, { timeout: 2000 }))
