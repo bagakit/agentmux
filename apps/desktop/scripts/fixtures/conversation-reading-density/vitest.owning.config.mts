@@ -13,6 +13,7 @@ const sharedAliases = Object.entries(manifest.exports).map(([key, value]) => {
     replacement: resolve(root, 'packages/client-ui', path).replace('*', '$1') }
 }).sort((a, b) => b.name.length - a.name.length).map(({ name: _, ...alias }) => alias)
 const edits: Record<string, [string, string, string]> = {
+  'reply-keeps-avatar-column': ['ConversationMessage.tsx', 'data-message-layout={replyByline || (', 'data-message-layout={('],
   'snapshot-splits-process': ['ConversationView.tsx', "record.role === 'observation' ? 'anchor' : 'message'", "record.role === 'observation' ? 'message' : 'message'"],
   'raw-snapshot-preview': ['CapturedConversationMessage.tsx', "conversationReplyPreview(item.content ?? '')", "(item.content ?? '').replace(/\\s+/gu, ' ').slice(0, 180)"],
   'progress-repeats-identity': ['ConversationView.tsx', 'continuation={!original && continuedProgress.has(record.id)', 'continuation={false && !original && continuedProgress.has(record.id)'],

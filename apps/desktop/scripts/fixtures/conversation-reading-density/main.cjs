@@ -42,6 +42,25 @@ app.whenReady().then(async () => {
     assert.equal(await read(() => document.documentElement.scrollWidth <= innerWidth), true, 'No page-wide horizontal overflow')
     assert.equal(await read(() => { const previews = [...document.querySelectorAll('.conversation-reply-observation__toggle')]; return previews.length > 0 && previews.every(node => node.scrollWidth <= node.clientWidth + 1) }), true, 'Nonempty previews fit their own available width')
   }
+  const checkReplyByline = async () => {
+    const layout = await read(() => {
+      const card = document.querySelector('[data-native-record-id="final-reply"] > .log-turn')
+      const box = selector => card.querySelector(selector).getBoundingClientRect()
+      const body = box('.log-turn__body'), avatar = box('.conversation-person__face > *'), clock = box('.log-turn__time')
+      const process = document.querySelector('.conversation-record-process .wf-head .wf-observation__label').getBoundingClientRect()
+      const author = box('.conversation-person')
+      return {
+        edges: [box('.md-paragraph').left, avatar.left, process.left], left: card.getBoundingClientRect().left,
+        avatarSize: avatar.width, below: body.bottom <= author.top, clockGap: clock.left - author.right,
+        centers: Math.abs(avatar.top + avatar.height / 2 - clock.top - clock.height / 2),
+        visible: [body, avatar, clock, process, box('.log-turn__who')].every(rect => rect.width > 0 && rect.height > 0)
+      }
+    })
+    assert.ok(layout.visible && layout.below && layout.avatarSize <= 20 &&
+      layout.edges.every(edge => Math.abs(edge - layout.left) <= 1) &&
+      layout.centers <= 1 && layout.clockGap >= 0 && layout.clockGap <= 12,
+      'Reply, small byline and process label share a left edge with the clock beside the author: ' + JSON.stringify(layout))
+  }
   const captureReceipt = async name => {
     await until(() => document.querySelector('[data-native-record-id="adopted-input"] [data-receipt-tail]'))
     await read(() => document.querySelector('[data-native-record-id="adopted-input"]').scrollIntoView({ block: 'center' }))
@@ -197,8 +216,8 @@ app.whenReady().then(async () => {
     assert.equal(await read(() => JSON.parse(document.querySelector('[data-native-record-id="progress-two"] [data-conversation-author]').dataset.conversationAuthor).agentSessionId === window.readingDensityPreview.data.expected.sessionId), true)
     assert.equal(await read(() => document.querySelectorAll('[data-captured-reply-observation]').length), 1)
     assert.equal(await read(() => document.querySelector('[data-captured-reply-observation]').closest('.conversation-record-process') !== null), true)
-    await hasNoOverflow(); await frame('desktop-wide-dark.png')
-    window.setContentSize(332, 960); await settle(); await hasNoOverflow(); await frame('desktop-narrow-dark.png')
+    await checkReplyByline(); await hasNoOverflow(); await frame('desktop-wide-dark.png')
+    window.setContentSize(332, 960); await settle(); await checkReplyByline(); await hasNoOverflow(); await frame('desktop-narrow-dark.png')
     await read(() => window.readingDensityPreview.appearance('light')); await settle(); await hasNoOverflow(); await frame('desktop-narrow-light.png')
     window.setContentSize(1000, 960); await settle(); await frame('desktop-wide-light.png')
     await captureReceipt('desktop-linked-receipt.png')
@@ -256,6 +275,7 @@ app.whenReady().then(async () => {
       document.querySelector('[data-captured-reply-observation]').closest('.conversation-record-process').querySelector('.wf-head').click()
     }); await settle()
     await read(() => document.querySelector('[data-captured-reply-observation]').closest('.conversation-record-process').querySelector('.wf-head').click()); await settle()
+    await checkReplyByline()
     assert.equal(await read(() => document.querySelector('[data-captured-reply-observation] .log-turn__body') === window.originalDensityNode && getSelection().toString() === window.originalDensitySelection), true, 'Original DOM and Range survive process disclosure')
     const readsBefore = await read(() => window.readingDensityPreview.reads.length)
     for (let count = 0; count < 8; count++) { await read(() => window.readingDensityPreview.unrelated()); await settle() }
@@ -297,7 +317,7 @@ app.whenReady().then(async () => {
     await until(() => document.querySelector('.mobile-conversation [data-native-record-id="final-reply"] .log-turn__body'))
     assert.equal(await read(() => matchMedia('(hover: none)').matches), true, 'Mobile receipt fits with actual touch affordances')
     await read(() => document.querySelector('[data-native-record-id="progress-one"]').scrollIntoView({ block: 'start' })); await settle()
-    await hasNoOverflow(); await frame('mobile-dark.png')
+    await checkReplyByline(); await hasNoOverflow(); await frame('mobile-dark.png')
     await keyboardActivate('[data-captured-reply-observation] button[aria-expanded]')
     assert.equal(await read(() => document.querySelector('[data-captured-reply-observation] .log-turn__sender')), null, 'Mobile uses the same snapshot heading')
     await read(() => document.querySelector('[data-captured-reply-observation] [aria-label="Copy message"]').click()); await settle()
@@ -307,6 +327,7 @@ app.whenReady().then(async () => {
     await hasNoOverflow(); await frame('mobile-original-light.png')
     await captureReceipt('mobile-linked-receipt.png')
     window.setContentSize(332, 960); await settle()
+    await checkReplyByline()
     await captureReceipt('mobile-linked-receipt-narrow.png')
     await keyboardActivate('[data-native-record-id="adopted-input"] .conversation-receipt-mark')
     await keyboardActivate('[role="dialog"][aria-label="投递状态"] .conversation-receipt-panel__original')
