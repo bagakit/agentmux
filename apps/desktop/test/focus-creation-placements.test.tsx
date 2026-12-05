@@ -3,6 +3,7 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FocusCardConnections, FocusCreationMarks, rememberFocusCardPlacement } from '../src/renderer/src/components/FocusCardConnections'
+import { FocusContextCards, createFocusCardViewport } from '../src/renderer/src/components/FocusContextCards'
 import { FocusCreationBranch } from '../src/renderer/src/components/FocusCreationBranch'
 import { FocusPlacementCard } from '../src/renderer/src/components/FocusPlacementCard'
 import { focusAgentCreations, focusCreationTree, focusSelectedCreations, type FocusCreationEdge } from '../src/renderer/src/lib/focus-agent-creations'
@@ -378,4 +379,26 @@ it('explains a mixed hidden chain lazily and keeps the original parent distinct 
     { from: 'Middle', to: 'Review', kind: 'derivation', source: 'fork' }
   ])
   expect(path.steps()).toBe(path.steps())
+})
+
+it('leaves a pinned slot asleep across equivalent provenance and wakes it when its original parent changes name', async () => {
+  const child = sourceContext('child-runtime', 'child', 'Review')
+  const renderPin = vi.fn(() => null)
+  const cards = { contexts: [child], visible: false, selectedId: null, scrollRef: { current: null },
+    viewport: createFocusCardViewport(), goalLinks: new Map(), identities: new Map(), onSelect: vi.fn(),
+    pinPlacement: { entries: [{ key: 'review', mode: 'both' as const, context: child }], renderPin, onOpen: vi.fn(), onUnpin: vi.fn() } }
+  const render = (name: string) => act(async () => {
+    const parent = sourceContext('parent-runtime', 'creator', name)
+    const creation = focusAgentCreations(creationSources, [parent, child], [], routes)
+    root.render(<FocusContextCards {...cards} creation={creation} />)
+  })
+  const title = () => host.querySelector('[data-focus-creation-port="incoming"]')?.getAttribute('title')
+  await render('Original')
+  expect(title()).toBe('Created by Original')
+  renderPin.mockClear()
+  await render('Original')
+  expect(renderPin).not.toHaveBeenCalled()
+  await render('Renamed')
+  expect(title()).toBe('Created by Renamed')
+  expect(renderPin).toHaveBeenCalledOnce()
 })
