@@ -237,6 +237,10 @@ it('retains unconfirmed claims across reopening, reads only exact receipts and p
   const receipt = (await f.history()).events[0]!
   expect(receipt.execution).toMatchObject({status:'unknown',threadId:'original'})
   threads.reconcileOccurrence.mockResolvedValue({...ref,accepted:true})
+  threads.readHistory.mockResolvedValueOnce({coverage:'unconfirmed',entries:[]})
+  expect((await f.history()).events[0]!.execution?.issue).toContain('Refresh')
+  threads.readHistory.mockRejectedValueOnce(Error('Unavailable'))
+  expect((await f.history()).events[0]!.execution?.issue).toContain('Refresh')
   threads.readHistory.mockResolvedValue({entries:[{operationId:receipt.submissionId,agentSessionId:'worker',nativeResult:{state:'completed'}}]})
   expect((await f.history()).events[0]!.execution?.status).toBe('completed')
   expect(threads.reconcileOccurrence).toHaveBeenLastCalledWith(receipt.scheduleId,receipt.at)
@@ -332,7 +336,7 @@ it('retains the saved destination across edits and reopen without activating it 
   await edit({...group,revision:1})
   f.reopen();start()
   expect((await f.history()).events[0]?.execution).toEqual({event:'group',revision:1,count:1,status:'accepted',
-    agentSessionId:'worker',destination:direct.destination})
+    agentSessionId:'worker',destination:direct.destination,issue:expect.stringContaining('Refresh')})
   await poll()
   expect(threads.dispatch).toHaveBeenCalledTimes(1)
 })
@@ -389,4 +393,56 @@ it.each(['temporary','permission'])('never reopens a marked batch when its Threa
   await poll(20000)
   expect(threads.dispatch).toHaveBeenCalledTimes(1)
   expect((await f.history()).events[0]?.execution).toMatchObject({status:'unknown',threadId:'original',agentSessionId:'worker'})
+})
+
+it.each(['pause','edit'])('keeps the activation boundary and the original mention priority across a %s and reopen', async action=>{
+  const {f,threads,start,edit,advance,poll,page,message}=live()
+  const mention={...group,event:'mention' as const,prompt:'Initial mention',debounceMs:0}
+  await f.grant()
+  await edit({...group,debounceMs:0})
+  const boundary=message('boundary')
+  await edit(mention)
+  advance(10)
+  const previous=message('before',{automationEvent:'mention'})
+  advance(10)
+  await edit({...mention,revision:1,prompt:'Replacement'},action==='edit')
+  f.reopen();start()
+  advance(10)
+  page([boundary,previous,message('after',{automationEvent:'mention'})])
+  await poll()
+  await poll()
+  const rows=(await f.history()).events.map(e=>[e.execution?.event,e.execution?.count])
+  expect(rows.sort()).toEqual(action==='pause' ? [['group',2]] : [['group',1],['mention',1]])
+  expect(threads.dispatch).toHaveBeenCalledTimes(rows.length)
+})
+
+it('retires a known withdrawal on a page where another item cannot be classified',async()=>{
+  const {f,threads,edit,advance,poll,page,message}=live()
+  await f.grant();await edit()
+  advance(10)
+  const {automationEvent:_,...original}=message('original')
+  page([{...original,automationEvent:'group'}])
+  await poll()
+  f.collect.mockResolvedValueOnce({events:[{...original,text:'',deleted:true},{...original,id:'other'}],
+    more:false,cursor:'unconfirmed',automationIssue:'metadata'})
+  await poll(15000)
+  await poll(15000)
+  expect(threads.dispatch).not.toHaveBeenCalled()
+  expect((await f.history()).events[0]?.execution?.status).toBe('cancelled')
+})
+
+it('freezes the latest count at max wait even when every page arrives during a Home read',async()=>{
+  const {f,threads,edit,advance,poll,page,message}=live()
+  await f.grant();await edit({...group,debounceMs:1000,maxWaitMs:2000})
+  f.host.runner.start({threads,resource:async()=>{
+    await new Promise<void>(resolve=>process.nextTick(resolve))
+    return {path:'/homes'}
+  }})
+  for (let i=1;i<=6;i++) {
+    advance(1000)
+    page([message(String(i))],true)
+    await poll()
+    expect(threads.dispatch).toHaveBeenCalledTimes(Math.floor(i/3))
+  }
+  expect((await f.history()).events.map(e=>e.execution?.count)).toEqual([3,3])
 })

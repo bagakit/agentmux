@@ -452,6 +452,10 @@ it.each(['mote','agent'] as const)('follows a private %s across Sessions without
     expect(marker).toHaveBeenCalledTimes(2)
     expect(marker).toHaveBeenLastCalledWith({agentSessionId:'original'})
     expect(first.agentSessionId).toBe('original')
+    const unsubmitted = occurrence('hook-'+kind,12)
+    marker.mockImplementationOnce(()=>{throw Error('Before submit')})
+    await expect(open().dispatch(work,'Check changes',unsubmitted,current,false,f.root,undefined,undefined,undefined,
+      verify,marker)).rejects.toThrow('Before submit')
     const successor = (await f.store.readMetadata('successor'))!
     const creationOperationId = 'continue-work'
     await f.store.compareAndSwap(successor,{...successor,creation:{createOperationId:creationOperationId,initialPrompt:'not-requested'}})
@@ -467,8 +471,11 @@ it.each(['mote','agent'] as const)('follows a private %s across Sessions without
     const second = await send(11)
     expect(second).toMatchObject({agentSessionId:'successor',conversationId:first.conversationId})
     expect(await send(10)).toEqual(first)
+    const resumed = await delivered(open(),work,'Check changes',unsubmitted,current,false,f.root,undefined,undefined,undefined,verify,marker)
+    expect(resumed).toMatchObject({agentSessionId:'successor',conversationId:first.conversationId})
+    expect(marker).toHaveBeenLastCalledWith({agentSessionId:'successor'})
     expect(verify).toHaveBeenCalledWith('successor')
-    expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(3)
     expect(f.launch).not.toHaveBeenCalled()
   } finally {await f.close()}
 },30000)
