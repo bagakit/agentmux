@@ -49,6 +49,8 @@ it('keeps identity, location, activity and status readable before a long optiona
     const processResult = await runProbeProcess(require('electron'), [join(desktop, 'test/fixtures/focus-heading-priority/main.cjs'), directory], {
       cwd: desktop, env, timeoutMs: 30_000
     })
+    if (!processResult || typeof processResult !== 'object' || !('originalPid' in processResult) ||
+      typeof processResult.originalPid !== 'number' || !('exitCode' in processResult)) throw new Error('Expected the original Renderer probe receipt')
     probePid = processResult.originalPid
     expect(processResult.exitCode).toBe(0)
     const scenes = JSON.parse(await readFile(join(directory, 'geometry.json'), 'utf8')) as Array<{

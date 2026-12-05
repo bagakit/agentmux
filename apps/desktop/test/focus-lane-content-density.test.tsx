@@ -155,7 +155,7 @@ it('uses five readable slots at 914 while interrupted tasks remain in the origin
   expect(rail.querySelector('.focus-disconnected-entry')).toBeNull()
   expect(rail.querySelectorAll('.focus-context')).toHaveLength(0); expect(groups().querySelector('[data-bucket="disconnected"]')).toBeNull()
   const before = useAppStore.getState(), options = await focusFilterOptions(container, 'state')
-  expect(options.map(option => option.text)).toEqual(['All states', 'Attention · 0', 'Working · 7', 'Results · 1', 'Idle / Recovery · 8'])
+  expect(options.map(option => option.text)).toEqual(['All states', 'Attention · 0', 'Working · 7', 'Results · 1', 'Idle / Unknown · 8', 'Activity unknown · 6', 'Needs recovery · 2'])
   expect(useAppStore.getState().sessions.map(session => session.control)).toEqual(before.sessions.map(session => session.control))
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts); expect(listObservers()).toHaveLength(1)
   for (const budget of [912, 971, 972]) {

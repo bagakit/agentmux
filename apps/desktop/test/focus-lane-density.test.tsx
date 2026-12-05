@@ -20,9 +20,8 @@ beforeEach(() => { onSelect.mockReset(); useAppStore.setState({ config: { ...com
 it.each(['pointer', 'keyboard'] as const)('reveals the complete held description through %s without navigating', async input => {
   await render()
   const before = useAppStore.getState(), selection = before.workbenchSpaceSelection, focus = before.agentFocus
-  const host = axis().querySelector<HTMLElement>('[data-host-id="original-host"]')!
-  expect(host.getAttribute('aria-label')).toBe('Host: Original machine label · original-host')
-  expect(host.textContent).toBe(''); expect(host.querySelector('svg')).not.toBeNull()
+  expect(axis().querySelector('[data-host-id="original-host"]')).toBeNull()
+  expect(axis().title).toContain('Original machine label')
   if (input === 'pointer') await act(async () => article().dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
   else await act(async () => axis().focus())
   await act(async () => vi.waitFor(() => expect(tooltip()?.textContent).toContain('COMPLETE TOPIC DESCRIPTION TAIL')))

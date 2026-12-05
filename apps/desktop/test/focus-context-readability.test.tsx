@@ -32,11 +32,12 @@ beforeEach(async () => {
   if (!original) throw Error('A real typed preview Agent is required')
   // Each row supplies its own coherent Native observation. Preview currentActivity
   // and pending requests belong to another Session and must not leak into this scene.
-  const { currentActivity: _activity, pendingInteraction: _pending, ...base } = original
+  const { currentActivity: _activity, pendingInteraction: _pending, semanticStatus: _semantic, ...base } = original
   const now = Date.now()
   useAppStore.setState({ config, mainSurface: 'agents', focusView: 'list', sessions: ['a', 'b', 'c', 'd', 'e'].map((id, i) => ({ ...base, id,
     processState: 'running', control: { ...base.control, agentSessionId: id, run: { runId: `readability-original-run-${id}` } },
-    semanticStatus: { state: (['done', 'working', 'unknown', 'waiting', 'error'] as const)[i]!, source: 'native-hook', observedAt: now }, label: 'Codex · demo',
+    ...(i === 2 ? {} : { semanticStatus: { state: (['done', 'working', 'running', 'waiting', 'error'] as const)[i]!, source: 'native-hook' as const, observedAt: now } }),
+    label: 'Codex · demo',
     status: { source: 'native-hook', state: (['done', 'working', 'running', 'waiting', 'error'] as const)[i]!, observedAt: now } })),
     timelines: { a: timeline('a', [event('1', 'user_message', 'Repair scrolling'), event('2', 'assistant_message', 'Scrolling repaired and checked')]),
       b: timeline('b', [event('3', 'user_message', 'Measure frame latency', 'complete', 'b')]) },
@@ -99,7 +100,7 @@ it('holds hidden Focus task rows and tracks through original Session updates', a
   const originalTask = row('b')
   const originalTrack = container.querySelector<HTMLElement>('[data-focus-timeline-id="b"]')
   expect(originalTrack).not.toBeNull()
-  await act(async () => root.render(createElement(GlobalFocusSurface, { visible: false })))
+  await act(async () => root.render(<GlobalFocusSurface visible={false} />))
   const hidden = { ...draws.consumers }
   await act(async () => useAppStore.setState(state => ({
     agentNames: { ...state.agentNames, b: 'Current original name' },
