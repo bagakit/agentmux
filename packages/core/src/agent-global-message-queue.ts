@@ -1603,7 +1603,18 @@ export class DurableAgentMuxMessageQueue {
       if (!current || !isDeepStrictEqual(current.control.ref, ref) || current.control.state !== 'enabled') return false
       if (observation && (observation.signal.aborted || !isDeepStrictEqual(current.control.waiting, observation.previous))) return false
       if (isDeepStrictEqual(current.control.waiting, waiting)) return true
-      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: { ref, state: 'enabled', at: Date.now(), waiting, ...(current.control.retry ? { retry: current.control.retry } : {}) } })
+      const at = Date.now()
+      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: { ref, state: 'enabled', at, waiting, ...(current.control.retry ? { retry: current.control.retry } : {}) } })
+      // A direct Agent input cannot follow a replacement Run. Publish the pause in
+      // the same journal transaction so both mailboxes observe it without polling.
+      if (ref.key.kind === 'message' && waiting.wake === 'explicit-rejoin') {
+        const original = this.message(ref.key.messageId)
+        if (original?.envelope.sender.kind === 'agent-session' && original.deliveryMode === undefined &&
+            original.delivery.state === 'queued' && original.delivery.reason === undefined) {
+          await this.appendRecord({ kind: 'delivery-issue', sequence: this.nextSequence, messageId: ref.key.messageId, at,
+            reason: 'Direct delivery paused before dispatch on the original Run. It will not move to a new Run. Check the saved Inbox message and any reply before retrying.' })
+        }
+      }
       return true
     }, true)
   }
