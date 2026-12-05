@@ -26,6 +26,7 @@ export type ConnectionServices = {
   connections: ConnectionPort
   onChannelMetadataChanged(listener: (change: ChannelMetadataChange) => void): () => void
   moteChat?: MoteChatPort
+  assertOwnAgent?: MoteChatHost['assertOwnAgent']
   secrets: Pick<ConnectionSecrets, 'store' | 'inspect'>
   openDatabase(): Promise<DatabaseSync>
   backup(): Promise<ConnectionBackupReceipt>
@@ -206,7 +207,9 @@ export async function createConnectionServices(options: { directory: string | un
         return await backupConnections(owner.database, dirname(owner.database.location()!))
       })().finally(() => { backingUp = undefined })
     },
-    ...(options.moteChat ? { moteChat: {
+    ...(options.moteChat ? {
+      assertOwnAgent: async (target, context) => (await ensure()).moteChat!.assertOwnAgent(target, context),
+      moteChat: {
       groupPolicy: async (input, context) => (await ensure()).moteChat!.groupPolicy(input, context),
       reply: async (input, context) => (await ensure()).moteChat!.reply(input, context),
       configure: async (input, context) => {

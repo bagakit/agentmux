@@ -329,7 +329,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     return parseMoteChatResult('space.mote.chat.history', { generations, next: rows.length > page.length ? cursor(scope, page.at(-1)!.sequence) : null }, input)
   }
   /** The person, device, or one of this Mote's own Agents. Agents serving an external audience never see other conversations. */
-  private async assertOwnAgent(target: MoteChatTarget, context: MoteChatCallContext): Promise<void> {
+  async assertOwnAgent(target: MoteChatTarget, context: MoteChatCallContext): Promise<void> {
     if (context.actor.kind !== 'agent') return
     const hostId = context.agentHostId, agentSessionId = context.actor.id
     let member: boolean, servingLane: boolean, relationship: RoomBinding | undefined

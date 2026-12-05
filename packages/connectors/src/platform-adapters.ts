@@ -1,3 +1,4 @@
+import { createFeishuContextChannel } from './adapters/feishu/context-channel.js'
 import { SLACK_PUBLICATION, prepareSlackPublication, slackRateLimitScopes } from './adapters/slack/publication.js'
 import { AgentMuxError } from '@agentmux/core'
 import type { ConnectionAdapter } from './connection-host.js'
@@ -205,4 +206,9 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
     }
   }
   return [createFeishuConnectionAdapter(), discordAdapter, telegramAdapter, slackAdapter]
+}
+
+/** User-channel authority is independent of bot enrollment and room bindings. */
+export function createUserContextChannels(): import('@agentmux/core').UserContextChannel[] {
+  return [createFeishuContextChannel()]
 }

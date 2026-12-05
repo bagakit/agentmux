@@ -53,6 +53,7 @@ function originalRoleMappings(graph: AgentMuxSpatialGraph) {
 export function createHostMotePresence(options: {
   configurationPath: string; spatial: AgentMuxSpatialStateStore; files: AgentMuxRpcFilesOwner
   main: MoteMainReader; schedules: ContinuousProgressLoopManager
+  contextHeartbeat?(target: MotePreferencesTarget, loop: ContinuousProgressLoop): Promise<void>
   roles?: ReturnType<typeof createMoteMainObservation>
   clients(): readonly { hostId: string; client: GoalExecutionClient }[]
   subscribeClients?(listener: () => void): () => void
@@ -324,9 +325,20 @@ export function createHostMotePresence(options: {
     // Join new work only. A later cadence can maintain healthy targets while another read is held.
     await Promise.all(jobs)
   } })
+  const contextIssues = new Map<string,string>()
   const releaseScheduleEvents = options.schedules.subscribe(loop => {
     const id = loop.managedSource && sourceTargets.get(loop.managedSource.sourceId)
-    if (id) dirty.add(id)
+    if (id) {
+      dirty.add(id)
+      const target = targets.get(id)
+      if (target && options.contextHeartbeat && loop.lastOutcome === 'sent' && !loop.pendingCompletion) {
+        void options.contextHeartbeat(target,loop).then(() => {
+          contextIssues.delete(id)
+        }, () => {
+          if (!closed) contextIssues.set(id,'User Context could not check this heartbeat. Inspect context ls and retry context sync. Other heartbeat work is unchanged.')
+        })
+      }
+    }
   })
   let spatialSignature: string | undefined
   const releaseSpatial = options.spatial.subscribe(state => {
@@ -354,7 +366,8 @@ export function createHostMotePresence(options: {
     if (serviceIssue) return withGuidance({ status: 'unconfirmed', schedule: readings.get(moteTargetKey(target))?.schedule ?? null, issue: serviceIssue })
     const reading = readings.get(moteTargetKey(target)); if (!reading) return withGuidance({ status: 'unconfirmed', schedule: null, issue: 'The original Host maintenance observation has not completed.' })
     const schedule = reading.schedule ? options.schedules.inspectLoop(reading.schedule.loopId) ?? reading.schedule : null
-    return withGuidance({ ...reading, schedule, ...(schedule?.status === 'paused' && reading.status === 'active' ? { status: 'paused' as const, issue: schedule.lastDecision ?? reading.issue } : {}) })
+    const contextIssue = contextIssues.get(moteTargetKey(target))
+    return withGuidance({ ...reading, schedule, ...(contextIssue && !reading.issue ? { issue:contextIssue } : {}), ...(schedule?.status === 'paused' && reading.status === 'active' ? { status: 'paused' as const, issue: schedule.lastDecision ?? reading.issue } : {}) })
   }, async start() {
       try {
         subscribeClients(); releaseClients = options.subscribeClients?.(() => { subscribeClients(); for (const id of targets.keys()) dirty.add(id) })

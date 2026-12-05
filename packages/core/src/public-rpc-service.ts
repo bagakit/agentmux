@@ -95,6 +95,7 @@ import { parseExternalConversationReference, parseExternalConversationReceipt } 
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult, type MoteDirectPort, type MoteDirectMethod } from './mote/direct.js'
 import { MOTE_GROUP_DISCUSSION_SCHEMA, isMoteGroupMethod, parseMoteGroupParams, parseMoteGroupResult,
   type MoteGroupCallContext, type MoteGroupPort, type MoteGroupMethod } from './mote/group.js'
+import { isUserContextMethod, parseUserContextParams, parseUserContextResult, type UserContextMethod, type UserContextPort } from './user-context.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult,
   type AgentLearningPort, type AgentLearningMethod } from './agent-learning.js'
@@ -304,6 +305,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   sequences?: CaptureSequencePort
   captures?: AppCapturePort
   moteDialogue?: MoteDialoguePort
+  userContext?: UserContextPort
   moteChat?: MoteChatPort
   moteGroups?: MoteGroupPort
   moteGroupMemberOrigin?(input: MoteGroupMemberOriginParams, context: AgentMuxRpcCallContext, groupAuthority: import('./host-route.js').HostRouteIdentity): Promise<MoteGroupMemberOriginResult>
@@ -657,7 +659,7 @@ const NATIVE_FIELDS = {
   'goal.activity': ['goalId', 'projectId', 'agentSessionId', 'assigneeSessionId', 'supervisorSessionId', 'status', 'since', 'limit'],
   'system.storage': ['hostId', 'runId'], 'system.doctor': ['workspacePath'], 'system.endpoint': [], 'system.relay.inspect': [],
   'system.subscription.cancel': ['subscriptionId']
-} as const satisfies Record<Exclude<keyof typeof AGENTMUX_RPC_NATIVE_METHODS, StorageRecoveryMethod | FocusMethod | MoteDialogueMethod | CapsuleRuntimeMethod | CapsuleMethod | AgentLearningMethod | 'capsule.input' | import('./public-rpc-device.js').AgentMuxRpcDeviceMethod | AgentMuxHostedRuntimeMethod | ApplicationAccessMethod | MoteChatMethod | MoteGroupMethod | MoteDirectMethod | MoteConnectionMethod | MoteAvatarSeriesMethod | MoteAvatarWriteMethod | AgentPromotionMethod | TopicMethod | ConnectionMethod | ObjectAvatarMethod | TailcatConfigurationMethod | NotesStorageMethod | ProviderCatalogMethod | HostSettingsMethod | MeshNetworkMethod | NodePublishingMethod | NodeLocatorMethod | import('./public-rpc-tailcat-key.js').TailcatKeyMethod | import('./public-rpc-host-maintenance.js').HostMaintenanceMethod | import('./public-rpc-files.js').FileMethod | GitMethod | AppWindowMethod | ScheduleMethod | ImageMethod | NativeDesktopMethod | keyof typeof HOST_ROUTE_METHODS>, readonly string[]>
+} as const satisfies Record<Exclude<keyof typeof AGENTMUX_RPC_NATIVE_METHODS, StorageRecoveryMethod | FocusMethod | MoteDialogueMethod | CapsuleRuntimeMethod | CapsuleMethod | AgentLearningMethod | 'capsule.input' | import('./public-rpc-device.js').AgentMuxRpcDeviceMethod | AgentMuxHostedRuntimeMethod | ApplicationAccessMethod | UserContextMethod | MoteChatMethod | MoteGroupMethod | MoteDirectMethod | MoteConnectionMethod | MoteAvatarSeriesMethod | MoteAvatarWriteMethod | AgentPromotionMethod | TopicMethod | ConnectionMethod | ObjectAvatarMethod | TailcatConfigurationMethod | NotesStorageMethod | ProviderCatalogMethod | HostSettingsMethod | MeshNetworkMethod | NodePublishingMethod | NodeLocatorMethod | import('./public-rpc-tailcat-key.js').TailcatKeyMethod | import('./public-rpc-host-maintenance.js').HostMaintenanceMethod | import('./public-rpc-files.js').FileMethod | GitMethod | AppWindowMethod | ScheduleMethod | ImageMethod | NativeDesktopMethod | keyof typeof HOST_ROUTE_METHODS>, readonly string[]>
 
 /** Home follows an exact execution route; its display name does not identify that route. */
 function homeHostRoute(configuration: import('./control.js').AgentMuxControlSettingsResourceFields | null) {
@@ -1992,6 +1994,33 @@ export class AgentMuxRpcService {
         }, recipientAuthority) } : {})
       })
       return parseMoteGroupResult(method, result, input) as unknown as AgentMuxRpcResult<M>
+    }
+    if (isUserContextMethod(method)) {
+      const caller = await this.authenticated(context, true)
+      if (context.transport !== 'unix' || context.routeDelegation ||
+        (!caller && (context.caller !== undefined || context.principal?.kind !== 'user' ||
+          context.principal.id !== `local-user:${process.getuid?.() ?? 'current'}`)) ||
+        (caller && (caller.hostId !== 'local' || method === 'context.subscribe' || method === 'context.revoke' || method === 'context.approve'))) {
+        throw new AgentMuxError('Use the original local user for grants and approvals, or an authorized local Mote for access.', 'CONTROL_PERMISSION_DENIED')
+      }
+      if (!this.ports.userContext) throw new AgentMuxError('Use the original local User Context Host. Other conversations remain available.', 'CONTROL_UNAVAILABLE')
+      const input = parseUserContextParams(method,params)
+      const assertCurrent = async () => {
+        context.signal?.throwIfAborted()
+        await context.assertCurrent?.()
+        await this.assertRuntimeFence(context)
+        if (caller) {
+          const fresh = await this.authenticated(context, true)
+          if (fresh?.hostId !== caller.hostId || fresh.agentSessionId !== caller.agentSessionId)
+            throw new AgentMuxError('The original User Context caller is unconfirmed.', 'CONTROL_PERMISSION_DENIED')
+        }
+      }
+      await assertCurrent()
+      const result = await this.ports.userContext.call(method, input, { assertCurrent,
+        ...(caller ? { agent: { hostId: caller.hostId, agentSessionId: caller.agentSessionId } } : {}),
+        ...(context.signal ? { signal: context.signal } : {}) })
+      await assertCurrent()
+      return parseUserContextResult(method, result, input) as unknown as AgentMuxRpcResult<M>
     }
     if (isMoteChatMethod(method)) {
       const caller = await this.authenticated(context)

@@ -1,3 +1,4 @@
+export * from './user-context.js'
 export type { AgentSessionDirectoryEntry } from './session-directory.js'
 export * from './goal-input-epoch.js'
 export * from './agent-takeover.js'

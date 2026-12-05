@@ -32,3 +32,4 @@ export { MoteChatHost, composeMoteChatBindings, type MoteChatAgentPort, type Mot
 
 export * from './connection-services.js'
 export * from './mote-connection-operations.js'
+export { createFeishuContextChannel } from './adapters/feishu/context-channel.js'

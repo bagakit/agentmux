@@ -1,3 +1,4 @@
+import { createHostUserContext } from './user-context-host.js'
 import { homeZoneId } from './mote-model.js'
 import { createAutomationAgentOwner, createHostAutomation } from './automation-owner.js'
 import { createMoteScheduleThreads, type InternalScheduleThread } from './mote-schedule-threads.js'
@@ -116,6 +117,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   let local: Awaited<ReturnType<typeof startLocalRelay>> | undefined
   let automation: ReturnType<typeof createHostAutomation> | undefined
   let goals: ReturnType<typeof createHostGoals> | undefined
+  let userContext: ReturnType<typeof createHostUserContext> | undefined
   let motePresence: ReturnType<typeof createHostMotePresence> | undefined
   let mobileIncidents: ReturnType<typeof createHostMobileIncidents> | undefined
   let tailcat: ReturnType<typeof configuredTailcatListener> | undefined
@@ -124,7 +126,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     mobileState = { state: 'unavailable', message: '原 Host 可选连接已停止；Agent 会话保留。' }
     const errors: unknown[] = []
     for (const close of [() => outbound?.close(), () => tailcat?.close(), () => relay?.stop(), () => local?.stop(), () => deviceAccess.flush(),
-      () => mobileIncidents?.flush(), () => moteDirect?.dispose(), () => moteGroups?.dispose(), () => motePresence?.dispose(), () => goals?.dispose(), () => automation?.progress.stop(), () => connectionOwner?.close(), () => runtime?.stop()]) {
+      () => mobileIncidents?.flush(), () => moteDirect?.dispose(), () => moteGroups?.dispose(), () => motePresence?.dispose(), () => userContext?.close(), () => goals?.dispose(), () => automation?.progress.stop(), () => connectionOwner?.close(), () => runtime?.stop()]) {
       try { await close() } catch (error) { errors.push(error) }
     }
     if (errors.length === 1) throw errors[0]
@@ -213,6 +215,10 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     } }, automation)
   }
   moteMain = configurationPath && content?.files ? createHostMoteMainReader({ configurationPath, spatial: spatialState, files: content.files }) : undefined
+  if (moteMain && configurationPath && connectionOwner && options.store instanceof AgentMuxFileAgentSessionStore) {
+    userContext = createHostUserContext({ path: join(dirname(options.store.path),'user-context.sqlite'),
+      configurationPath, main: moteMain, services: connectionOwner.services })
+  }
   const moteDialogue = moteMain && options.store instanceof AgentMuxFileAgentSessionStore ? createHostMoteDialogue({
     main: moteMain, spatial: spatialState, store: new MoteDialogueStore(join(dirname(options.store.path), 'mote-dialogue.sqlite')),
     qualifyHeartbeatSource: (source, main, context) => {
@@ -226,7 +232,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       return matches[0]!.client
     }
   }) : undefined
-  if (configurationPath && content?.files && moteMain && automation) motePresence = createHostMotePresence({ configurationPath, spatial: spatialState, files: content.files, main: moteMain, roles: moteMain.roles, schedules: automation.progress, ...(executionHosts?.subscribeClients ? { subscribeClients: executionHosts.subscribeClients } : {}),
+  if (configurationPath && content?.files && moteMain && automation) motePresence = createHostMotePresence({ ...(userContext ? { contextHeartbeat: userContext.heartbeat } : {}), configurationPath, spatial: spatialState, files: content.files, main: moteMain, roles: moteMain.roles, schedules: automation.progress, ...(executionHosts?.subscribeClients ? { subscribeClients: executionHosts.subscribeClients } : {}),
     clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])] })
   const moteQuickPreferences = content?.files && moteMain ? new HostMoteQuickPreferences({ files: content.files, main: moteMain,
     ...(moteDialogue ? { recordMainSource: moteDialogue.recordMainSource, prepareMainSource:moteDialogue.prepareMainSource } : {}),
@@ -354,6 +360,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     hostTailcatKey: (input: Parameters<typeof prepareTailcatKey>[0], signal?: AbortSignal) => prepareTailcatKey(input, { ...(signal ? { signal } : {}),
       ...(options.prepareExecutionEnvironment ? { prepareEnvironment: options.prepareExecutionEnvironment } : {}) }),
     ...(options.hostConfiguration ? { hostConfiguration: options.hostConfiguration } : {}),
+    ...(userContext ? { userContext: userContext.owner } : {}),
     ...(moteDialogue ? { moteDialogue } : {}),
     ...(moteQuickPreferences ? { moteQuickPreferences } : {}),
     ...(spatialAgentControl ? { spatialAgentControl } : {}),
