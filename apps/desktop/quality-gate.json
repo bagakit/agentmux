@@ -114,10 +114,18 @@
     },
     "focus-current-card": {
       "config": "apps/desktop/test/vitest.focus-consumer-cost.config.mts",
-      "scenario": "Open a live Focus card beside saved project timelines.",
-      "invariant": "Revisit no unchanged saved timeline and keep the original draft.",
-      "adversary": "Replace a prior visit without changing its Session and check the new activity group.",
+      "scenario": "Open a live Focus card alongside stopped Agents and saved project timelines.",
+      "invariant": "Read no stopped peer or unchanged saved timeline and keep the original draft.",
+      "adversary": "Select the last card on a populated board. Replace a prior visit and check its activity group.",
       "samples": {
+        "cards-8": [
+          "stopped",
+          "peerReads"
+        ],
+        "cards-128": [
+          "stopped",
+          "peerReads"
+        ],
         "saved-8": [
           "retained",
           "revisited"
@@ -975,5 +983,5 @@
       "idle-run-residency"
     ]
   },
-  "revision": "59881b4a0ebce756b430f9f0075da45fe409e0cb455e6bc5baa624e777b3561f"
+  "revision": "744dc6015754255a05c944b053b44e4334c50e14ec6dc7807059dd86f00819ec"
 }
