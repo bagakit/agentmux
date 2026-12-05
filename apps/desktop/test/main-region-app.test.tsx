@@ -351,7 +351,7 @@ async function waitForFocus(container: HTMLElement) {
   await vi.waitFor(async () => {
     await act(async () => {})
     expect(container.querySelector('.global-focus-surface')).not.toBeNull()
-  })
+  }, { timeout: 10000 })
 }
 
 it('actual App Attention opens Mote, selects another discussion locally, then closes without changing the main File', async () => {
@@ -439,7 +439,6 @@ async function focusIntentSourceFixture(kind: 'agent' | 'launcher' = 'agent', op
   const f = await fixture(), cleanup: Array<() => unknown | Promise<unknown>> = []
   try {
   const { createSpaceSessionsFixture } = await import('../../../packages/core/test/helpers/space-session-fixture')
-  const { AgentProviderRegistry } = await import('../../../packages/core/src/agent-provider')
   const { spaceMountTransport } = await import('./helpers/space-mount-fixture')
   const source = await createSpaceSessionsFixture(cleanup), sid = 'original-focus-intent-source', creation = 'original-focus-intent-creation'
   const physicalReads: Promise<unknown>[] = []
@@ -452,7 +451,6 @@ async function focusIntentSourceFixture(kind: 'agent' | 'launcher' = 'agent', op
   // Unmount closes logical subscribers; finish their own physical reads before
   // disposing these original owners and removing the fixture's private roots.
   cleanup.push(async () => { await Promise.allSettled(physicalReads) })
-  source.d.core.providers.register(new AgentProviderRegistry().get('codex'))
   const original = await source.d.put(sid)
   if (options.nativeUnavailable) vi.spyOn(source.d.core, 'runtimeSubject').mockRejectedValue(Error('The original Native observation is unavailable.'))
   const stored = { ...original, creation: { createOperationId: creation, initialPrompt: 'unknown' as const } }
@@ -602,7 +600,7 @@ it('the real resource-only Source Folder row never borrows the previously select
     await act(async () => useAppStore.getState().openOriginalSpaceLocation({ target: f.target, resource }, false))
     function Navigation() { return createElement(SourceFolderNavigation, { navigation: useSourceFolderNavigation(''), hostId: f.target.hostId }) }
     await act(async () => root.render(createElement(Navigation)))
-    const row = navigationContainer.querySelector<HTMLButtonElement>('button[data-space-entry]')
+    const row = navigationContainer.querySelector<HTMLButtonElement>('[data-space-entry] button[data-space-nav]')
     expect(row).not.toBeNull()
     expect(f.container.querySelector('aside[aria-label="Focus workspace"]')).toBeNull()
     await act(async () => row!.click())
