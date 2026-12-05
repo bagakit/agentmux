@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, openSync, readSync, unlinkSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, unlinkSync } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
@@ -17,6 +17,7 @@ type JsonObject = Record<string, unknown>
 type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchUserStateDelta }
 type DraftScope = 'sideQuestionDraft' | 'topicKnowledgeDraft'
 type ArchiveReceipt = Pick<WorkbenchUserStateReceipt, 'inputQueueArchiveOwners' | 'inputQueueArchived'>
+type Commit = Metadata & { fileStamp: string }
 type Metadata = { incarnation: string; contentDigest: string; sizeBytes: number } & ArchiveReceipt
 const applicationId = 0x414d5857
 const version = 1
@@ -269,13 +270,29 @@ function hasArchive(database: DatabaseSync): boolean {
   return database.prepare('SELECT 1 FROM input_queue WHERE cold = 1 LIMIT 1').get() !== undefined
 }
 
+function databaseStamp(file: number, path?: string): string {
+  const stat = fstatSync(file, { bigint: true })
+  if (!stat.isFile()) throw unavailable()
+  if (path) {
+    // The path could have been replaced between opening this descriptor and SQLite.
+    const target = lstatSync(path, { bigint: true })
+    if (target.ino !== stat.ino || target.dev !== stat.dev) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+  }
+  // This owner creates rollback-journal databases. SQLite advances its header change
+  // counter on a committed page change. utimes/chmod leave that revision intact.
+  const header = Buffer.alloc(100)
+  if (readSync(file, header, 0, header.length, 0) !== header.length || !isWorkbenchUserDatabase(header)) throw unavailable()
+  return [stat.dev, stat.ino, stat.size, header.readUInt32BE(24), header.readUInt32BE(92)].join(':')
+}
+
 /** One native database serves live intent, archived records, and the save receipt under the same transaction. */
 export class WorkbenchUserDatabase {
   readonly path: string
   private incarnation: string | undefined
   private readonly witness: string
 
-  constructor(private readonly legacyPath: string, private readonly syncDirectory: (path: string) => Promise<void> = syncFile) {
+  constructor(private readonly legacyPath: string, private readonly syncDirectory: (path: string) => Promise<void> = syncFile,
+    private readonly observePublication?: (stamp: string) => void) {
     this.path = workbenchUserDatabasePath(legacyPath)
     this.witness = this.path + '.identity'
   }
@@ -307,15 +324,30 @@ export class WorkbenchUserDatabase {
 
   fileStamp(path = this.path): string {
     const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try { return databaseStamp(file) } finally { closeSync(file) }
+  }
+
+  /** Keep the raw descriptor until SQLite has closed. On POSIX, closing any
+   * descriptor for this inode can release all of this process's SQLite locks. */
+  private async withStamp<T>(action: (database: DatabaseSync, file: number) => T): Promise<T> {
+    const expected = await this.acknowledged()
+    const file = openSync(this.path, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
-      const stat = fstatSync(file, { bigint: true })
-      if (!stat.isFile()) throw unavailable()
-      // This owner creates rollback-journal databases. SQLite advances its header change
-      // counter on a committed page change. utimes/chmod leave that revision intact.
-      const header = Buffer.alloc(100)
-      if (readSync(file, header, 0, header.length, 0) !== header.length || !isWorkbenchUserDatabase(header)) throw unavailable()
-      return [stat.dev, stat.ino, stat.size, header.readUInt32BE(24), header.readUInt32BE(92)].join(':')
+      const database = databaseAt(this.path, expected)
+      try { return action(database, file) } finally { database.close() }
     } finally { closeSync(file) }
+  }
+
+  private update<T>(change: (database: DatabaseSync, before: string) => T, mode: 'immediate' | 'exclusive' = 'immediate') {
+    return this.withStamp((database, file) => {
+      // Retain the writer lock through the post-COMMIT stamp on this connection only.
+      database.exec('PRAGMA locking_mode = EXCLUSIVE')
+      const result = transaction(database, () => {
+        const before = databaseStamp(file, this.path)
+        return { before, value: change(database, before) }
+      }, mode)
+      return { ...result, after: databaseStamp(file) }
+    })
   }
 
   async acknowledged(): Promise<string | undefined> {
@@ -344,10 +376,10 @@ export class WorkbenchUserDatabase {
     try { return action(database) } finally { database.close() }
   }
 
-  async read(): Promise<{ value: string; metadata: Metadata }> {
-    return this.use(database => {
+  async read(): Promise<{ value: string; metadata: Metadata; fileStamp: string }> {
+    return this.withStamp((database, file) => {
       database.exec('BEGIN')
-      const result = { value: JSON.stringify(currentDocument(database)), metadata: metadata(database) }
+      const result = { value: JSON.stringify(currentDocument(database)), metadata: metadata(database), fileStamp: databaseStamp(file, this.path) }
       database.exec('COMMIT')
       return result
     })
@@ -363,15 +395,13 @@ export class WorkbenchUserDatabase {
   }
 
   async writeRegionReading(regionId: string, value: string | null, expectedFile?: string): Promise<string> {
-    return this.use(database => {
-      transaction(database, () => {
-        if (expectedFile !== undefined && this.fileStamp() !== expectedFile) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
-        if (value === null) database.prepare("DELETE FROM document_rows WHERE scope = 'terminalReading' AND name = ?").run(regionId)
-        else database.prepare(`INSERT INTO document_rows VALUES ('terminalReading', ?, ?)
-          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(regionId, value)
-      })
-      return this.fileStamp()
+    const { after } = await this.update((database, before) => {
+      if (expectedFile !== undefined && before !== expectedFile) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+      if (value === null) database.prepare("DELETE FROM document_rows WHERE scope = 'terminalReading' AND name = ?").run(regionId)
+      else database.prepare(`INSERT INTO document_rows VALUES ('terminalReading', ?, ?)
+        ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(regionId, value)
     })
+    return after
   }
 
   async readDraft(scope: DraftScope, key: string): Promise<unknown> {
@@ -382,26 +412,22 @@ export class WorkbenchUserDatabase {
   }
 
   async writeDraft(scope: DraftScope, key: string, expected: string | null, body: string | null): Promise<{ before: string; after: string }> {
-    return this.use(database => {
-      const before = transaction(database, () => {
-        const original = this.fileStamp()
-        const row = database.prepare("SELECT json_extract(body, '$.revision') AS revision FROM document_rows WHERE scope = ? AND name = ?").get(scope, key)
-        if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected) {
-          throw scope === 'sideQuestionDraft'
-            ? issue('This side question changed in another view. Its saved text is retained.', 'SIDE_QUESTION_DRAFT_CONFLICT')
-            : issue('This knowledge draft changed in another view. Its saved text is retained.', 'KNOWLEDGE_DRAFT_CONFLICT')
-        }
-        const changed = body === null ? database.prepare("DELETE FROM document_rows WHERE scope = ? AND name = ?").run(scope, key)
-          : database.prepare(`INSERT INTO document_rows VALUES (?, ?, ?)
-          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(scope, key, body)
-        // Backups may reuse a prior immutable snapshot when this source's
-        // revision is unchanged. The root document's receipt stays independent.
-        if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', ?, ?)
-          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(scope, JSON.stringify(randomUUID()))
-        return original
-      })
-      return { before, after: this.fileStamp() }
+    const { before, after } = await this.update(database => {
+      const row = database.prepare("SELECT json_extract(body, '$.revision') AS revision FROM document_rows WHERE scope = ? AND name = ?").get(scope, key)
+      if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected) {
+        throw scope === 'sideQuestionDraft'
+          ? issue('This side question changed in another view. Its saved text is retained.', 'SIDE_QUESTION_DRAFT_CONFLICT')
+          : issue('This knowledge draft changed in another view. Its saved text is retained.', 'KNOWLEDGE_DRAFT_CONFLICT')
+      }
+      const changed = body === null ? database.prepare("DELETE FROM document_rows WHERE scope = ? AND name = ?").run(scope, key)
+        : database.prepare(`INSERT INTO document_rows VALUES (?, ?, ?)
+        ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(scope, key, body)
+      // Backups may reuse a prior immutable snapshot when this source's
+      // revision is unchanged. The root document's receipt stays independent.
+      if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', ?, ?)
+        ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(scope, JSON.stringify(randomUUID()))
     })
+    return { before, after }
   }
 
   async readAttentionQuestionDraft(prefix: string, name: string): Promise<{ draft: unknown; changedVersion: boolean }> {
@@ -414,19 +440,16 @@ export class WorkbenchUserDatabase {
   }
 
   async editAttentionQuestionDraft<T>(name: string, edit: (original: unknown) => T): Promise<{ draft: T; before: string; after: string }> {
-    return this.use(database => {
-      const { draft, before } = transaction(database, () => {
-        const before = this.fileStamp()
-        const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'attentionQuestionDraft' AND name = ?").get(name)
-        const draft = edit(row ? JSON.parse(String(row.body)) : undefined)
-        const changed = database.prepare(`INSERT INTO document_rows VALUES ('attentionQuestionDraft', ?, ?)
-          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(name, JSON.stringify(draft))
-        if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', 'attentionQuestionDraft', ?)
-          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(JSON.stringify(randomUUID()))
-        return { draft, before }
-      })
-      return { draft, before, after: this.fileStamp() }
+    const { value, before, after } = await this.update(database => {
+      const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'attentionQuestionDraft' AND name = ?").get(name)
+      const draft = edit(row ? JSON.parse(String(row.body)) : undefined)
+      const changed = database.prepare(`INSERT INTO document_rows VALUES ('attentionQuestionDraft', ?, ?)
+        ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(name, JSON.stringify(draft))
+      if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', 'attentionQuestionDraft', ?)
+        ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(JSON.stringify(randomUUID()))
+      return draft
     })
+    return { draft: value, before, after }
   }
 
   /** Read the requested Cluster settings without loading drafts or opening a writer. */
@@ -485,21 +508,21 @@ export class WorkbenchUserDatabase {
       }) }
   }
 
-  async confirmCurrent(): Promise<Metadata> {
+  async confirmCurrent(fileStamp: string): Promise<Commit> {
     const result = await this.readMetadata()
     await syncFile(this.path)
     await this.confirm(result.incarnation)
-    return result
+    return { ...result, fileStamp }
   }
 
   readMetadata(options?: { readOnly: true }): Promise<Metadata> {
     return this.use(metadata, options?.readOnly)
   }
 
-  async write(value: string, document: Document, expectedFile?: string): Promise<Metadata> {
+  async write(value: string, document: Document, expectedFile?: string): Promise<Commit> {
     let repeated = false
-    const write = (mode: 'immediate' | 'exclusive') => this.use(database => transaction(database, () => {
-      if (expectedFile !== undefined && this.fileStamp() !== expectedFile) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+    const write = (mode: 'immediate' | 'exclusive') => this.update((database, before) => {
+      if (expectedFile !== undefined && before !== expectedFile) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
       const previous = metadata(database)
       if (previous.contentDigest === digest(value) && previous.sizeBytes === Buffer.byteLength(value)) {
         repeated = true
@@ -510,15 +533,15 @@ export class WorkbenchUserDatabase {
       if (document.inputQueueDelta === undefined && hasArchive(database)) throw issue(
         'A complete original document is required to replace existing archived records. Original data is retained.', 'WORKBENCH_INPUT_ARCHIVE_REPLACE')
       return writeDocument(database, value, document, previous)
-    }, mode))
+    }, mode)
     // A reader can block COMMIT after the whole document has been written.
     // After rollback and close, wait off the Main thread and acquire the
     // commit lock before rebuilding any rows. Keep room for the save receipt.
     const busyWaitMs = 3_000
     let waited = 0
-    let result: Metadata
+    let committed
     for (let pause = 16; ; pause = Math.min(pause * 2, 256)) {
-      try { result = await write(waited ? 'exclusive' : 'immediate'); break }
+      try { committed = await write(waited ? 'exclusive' : 'immediate'); break }
       catch (error) {
         const sqlite = error as { code?: unknown; errcode?: unknown }
         if (sqlite?.code !== 'ERR_SQLITE_ERROR' || sqlite.errcode !== 5) throw error
@@ -528,15 +551,17 @@ export class WorkbenchUserDatabase {
         waited += wait
       }
     }
+    const { value: result, after: fileStamp } = committed
+    this.observePublication?.(fileStamp)
     try {
       if (repeated) await syncFile(this.path)
       await this.confirm(result.incarnation)
     }
     catch (error) { throw new DurableWriteError(this.path, 'after-replace', error) }
-    return result
+    return { ...result, fileStamp }
   }
 
-  async create(value: string, document: Document, source?: { legacy: string } | { rebuild: () => Promise<void> }): Promise<Metadata> {
+  async create(value: string, document: Document, source?: { legacy: string } | { rebuild: () => Promise<void> }): Promise<Commit> {
     const original = source && 'legacy' in source ? source.legacy : undefined
     const rebuild = source && 'rebuild' in source ? source.rebuild : undefined
     const incarnation = rebuild ? await this.readWitness() : undefined
@@ -568,11 +593,12 @@ export class WorkbenchUserDatabase {
         await rebuild()
         if (await this.readWitness() !== incarnation) throw recoveryUnavailable('DESKTOP_REBUILD_IDENTITY_CHANGED')
       }
-      const candidateStamp = rebuild ? this.fileStamp(candidate) : undefined
+      const candidateStamp = this.fileStamp(candidate)
       // The candidate is complete before publication, and a competing
       // database can never be displaced by another first import.
       await link(candidate, this.path)
       published = true
+      if (!source) this.observePublication?.(candidateStamp)
       if (rebuild) {
         await this.syncDirectory(dirname(this.path))
         try {
@@ -597,7 +623,7 @@ export class WorkbenchUserDatabase {
         }
         this.incarnation = result.incarnation
       } else await this.confirm(result.incarnation)
-      return result
+      return { ...result, fileStamp: candidateStamp }
     } catch (error) {
       throw new DurableWriteError(this.path, published ? 'after-replace' : 'before-replace', error)
     } finally {

@@ -82,12 +82,14 @@ export class WorkbenchUserStateStore {
   private diagnosticReading: Promise<void> | null = null
   private diagnosticWrite: Promise<void> | null = null
   private pendingDiagnostic: WorkbenchUserStateFailure | null = null
-  private confirmedDatabaseFile: string | undefined
+  // Undefined until the root is observed, null for observed absence. A
+  // publication advances the write baseline even if its durability ACK fails.
+  private confirmedDatabaseFile: string | null | undefined
   private observation: WorkbenchUserStateObservation
 
   constructor(readonly path: string, private readonly io: UserStateIo = {}) {
     if (!isAbsolute(path)) throw new Error('Desktop user state requires an absolute host-owned path.')
-    this.database = new WorkbenchUserDatabase(path, io.syncDirectory)
+    this.database = new WorkbenchUserDatabase(path, io.syncDirectory, stamp => { this.confirmedDatabaseFile = stamp })
     this.observation = { path, availability: 'unconfirmed', contentDigest: null, sizeBytes: null,
       diskDurability: 'unconfirmed', confirmedAt: null, lastConfirmedWrite: null, lastFailure: null }
   }
@@ -162,13 +164,12 @@ export class WorkbenchUserStateStore {
         assertCurrent()
       } })
       try {
-        const original = this.database.fileStamp()
         const { metadata } = await this.database.read()
-        if (metadata.contentDigest !== created.contentDigest || original !== this.database.fileStamp()) {
+        if (metadata.contentDigest !== created.contentDigest || created.fileStamp !== this.database.fileStamp()) {
           throw recoveryUnavailable('DESKTOP_RECOVERY_READBACK_UNCONFIRMED')
         }
         this.rootOpened = true
-        return (await this.confirmReceipt(metadata)).confirmedAt
+        return (await this.confirmReceipt(created)).confirmedAt
       } catch (error) {
         throw new DurableWriteError(this.databasePath, 'after-replace', error)
       }
@@ -359,8 +360,9 @@ export class WorkbenchUserStateStore {
   writeTerminalRegionReading(regionId: string, value: TerminalRegionReadingRecord | null): Promise<void> {
     return this.queue(async () => {
       if (typeof regionId !== 'string' || !regionId || regionId.length > 512) throw new Error('An exact terminal Region is required.')
-      this.confirmedDatabaseFile = await this.database.writeRegionReading(
-        regionId, value === null ? null : JSON.stringify(terminalRegionReadingRecord(value)), this.confirmedDatabaseFile)
+      const stamp = await this.database.writeRegionReading(
+        regionId, value === null ? null : JSON.stringify(terminalRegionReadingRecord(value)), this.confirmedDatabaseFile ?? undefined)
+      if (this.confirmedDatabaseFile !== null) this.confirmedDatabaseFile = stamp
     })
   }
 
@@ -555,24 +557,36 @@ export class WorkbenchUserStateStore {
     while (this.diagnosticWrite) await this.diagnosticWrite
   }
 
-  private async readCurrent(): Promise<string | null> {
+  private async readCurrent(intent?: 'import' | (() => void)): Promise<string | null> {
     // Historical diagnostics must never delay the original user document.
     if (!this.diagnosticRead) this.diagnosticReading = this.readDiagnostic()
     if (!await this.openRoot()) {
+      if (typeof intent === 'function') this.adoptRendererRoot(intent, null)
+      else if (this.confirmedDatabaseFile === undefined) this.confirmedDatabaseFile = null
       this.rootAdmission = 'empty'
       Object.assign(this.observation, { availability: 'missing', contentDigest: null, sizeBytes: null,
         diskDurability: 'unconfirmed', confirmedAt: null })
       return null
     }
-    const original = await this.database.fileStamp()
-    const { value, metadata: { contentDigest, sizeBytes } } = await this.database.read()
-    const current = await this.database.fileStamp()
-    const matches = original === current && (this.observation.lastConfirmedWrite === null || this.confirmedDatabaseFile === current)
+    const { value, metadata: { contentDigest, sizeBytes }, fileStamp } = await this.database.read()
+    const current = this.database.fileStamp()
+    // A later diagnostic read must not rebase a Renderer that still owns
+    // the earlier projection. Import explicitly adopts a concurrent winner.
+    if (typeof intent === 'function') this.adoptRendererRoot(intent, fileStamp)
+    else if (this.confirmedDatabaseFile === undefined || intent === 'import' && this.confirmedDatabaseFile === null) this.confirmedDatabaseFile = fileStamp
+    const matches = fileStamp === current && this.confirmedDatabaseFile === current
     if (matches) this.rootAdmission = 'admitted'
     Object.assign(this.observation, { availability: matches ? 'present' : 'unconfirmed',
       contentDigest: matches ? contentDigest : null, sizeBytes: matches ? sizeBytes : null,
       diskDurability: 'unconfirmed', confirmedAt: null })
     return value
+  }
+
+  private adoptRendererRoot(accept: () => void, stamp: string | null): void {
+    // Retire old requests in the same queue turn that installs the new baseline.
+    accept()
+    if (this.confirmedDatabaseFile !== stamp) this.observation.lastConfirmedWrite = null
+    this.confirmedDatabaseFile = stamp
   }
 
   private async openDatabase(): Promise<boolean> {
@@ -613,9 +627,9 @@ export class WorkbenchUserStateStore {
     }
   }
 
-  read(): Promise<string | null> {
+  read(acceptHydration?: () => void): Promise<string | null> {
     return this.queue(async () => {
-      try { return await this.readCurrent() }
+      try { return await this.readCurrent(acceptHydration) }
       catch (error) { await this.failed('read', error); throw error }
     })
   }
@@ -632,7 +646,8 @@ export class WorkbenchUserStateStore {
   }
 
   private async confirmReceipt(metadata: Awaited<ReturnType<WorkbenchUserDatabase['write']>>): Promise<WorkbenchUserStateReceipt> {
-    this.confirmedDatabaseFile = await this.database.fileStamp()
+    if (this.database.fileStamp() !== metadata.fileStamp) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+    this.confirmedDatabaseFile = metadata.fileStamp
     const { contentDigest, sizeBytes, inputQueueArchiveOwners, inputQueueArchived } = metadata
     const confirmation: WorkbenchUserStateConfirmation = { path: this.path, contentDigest, sizeBytes, diskDurability: 'confirmed', confirmedAt: Date.now() }
     const receipt: WorkbenchUserStateReceipt = { ...confirmation,
@@ -652,20 +667,15 @@ export class WorkbenchUserStateStore {
     }
     catch (error) { this.failed('read', error); throw error }
     try {
-      return await this.confirmReceipt(existed ? await this.database.write(value, document, this.confirmedDatabaseFile) : await this.database.create(value, document))
+      if (!existed) {
+        if (this.confirmedDatabaseFile === undefined) this.confirmedDatabaseFile = null
+        return await this.confirmReceipt(await this.database.create(value, document))
+      }
+      if (this.confirmedDatabaseFile === null) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+      return await this.confirmReceipt(await this.database.write(value, document, this.confirmedDatabaseFile))
     } catch (error) {
-      // Lock exhaustion did not commit. Keep the original revision guard in
-      // case a competing writer commits before the user retries.
-      const code = (error as NodeJS.ErrnoException).code
-      if (code !== 'WORKBENCH_USER_DATABASE_CHANGED' && code !== 'WORKBENCH_USER_DATABASE_BUSY') this.confirmedDatabaseFile = undefined
       this.failed('write', error)
       throw error
-    }
-  }
-
-  private async confirmOriginalDatabaseFile(): Promise<void> {
-    if (this.confirmedDatabaseFile !== undefined && await this.database.fileStamp() !== this.confirmedDatabaseFile) {
-      throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
     }
   }
 
@@ -673,13 +683,14 @@ export class WorkbenchUserStateStore {
   importIfAbsent(value: string): Promise<string> {
     return this.queue(async () => {
       let current: string | null
-      try { current = await this.readCurrent() }
+      try { current = await this.readCurrent('import') }
       catch (error) { this.failed('read', error); throw error }
       if (current !== null) {
         // Confirm a concurrent winner without writing the active projection
         // back over its separately retained archive.
-        await this.confirmOriginalDatabaseFile()
-        const receipt = await this.confirmReceipt(await this.database.confirmCurrent())
+        const stamp = this.confirmedDatabaseFile
+        if (!stamp || stamp !== this.database.fileStamp()) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+        const receipt = await this.confirmReceipt(await this.database.confirmCurrent(stamp))
         if (receipt.contentDigest === digest(value) && receipt.sizeBytes === size(value)) return value
         return current
       }
