@@ -13,6 +13,7 @@
 | 要做什么 | 行为专题 |
 | --- | --- |
 | 在 Mote、Work、Know 之间导航，定位对象或调整分屏 | [空间模型](behavior/spaces-and-layout.md#空间模型) · [概念与寻址](behavior/spaces-and-layout.md#统一概念与空间寻址) · [Tab Group 与分屏](behavior/spaces-and-layout.md#tab-group-与分屏布局) |
+| 在同一项目按话题或工作树找回工作，复用已有资料 | [项目工作面设计方案](behavior/project-workspaces.md) · [直接使用项目目录与 Markdown](behavior/knowledge-workflows.md#直接使用项目目录与-markdown) |
 | 选择启动环境与工具，保留草稿、委托创建 Mote 或继续会话 | [Launcher 工作起点](behavior/workface-launcher.md) |
 | 关闭一个 Region 或 Tab，判断会否丢弃编辑、停止进程 | [准备关闭与核对原操作](behavior/session-recovery.md#准备关闭与核对原操作) · [最后一个 View](behavior/session-recovery.md#关闭最后一个-view) · [停止结果未确认](behavior/session-recovery.md#stop-未确认与重试) |
 | 只把已有 Agent 展示移到其他工作区 | [移动投影](behavior/session-recovery.md#移动投影)。执行目录仍归原会话 |
