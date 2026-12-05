@@ -38,10 +38,11 @@ type FocusReadGroup = {
   scope: AgentMuxFocusScope; name: string; identityStatus: 'confirmed' | 'unconfirmed'
   references: Set<string>; topicWorkspaces: Set<string>
 }
-const selectFocusReadContexts = createFocusProjectionSelector()
+type ReadProjection = ReturnType<ReturnType<typeof createFocusProjectionSelector>>
+type GroupInputs = Pick<AppState, 'config' | 'scratchTopicSnapshots' | 'spaceZoneBindings' | 'topicCategories'>
 
-function groupFocusReadDirectory(state: AppState, now: number,
-  projection: ReturnType<typeof selectFocusReadContexts>, catalog: ReturnType<typeof workbenchSelectionCatalog>,
+function groupFocusReadDirectory(state: GroupInputs, now: number,
+  projection: ReadProjection, catalog: ReturnType<typeof workbenchSelectionCatalog>,
   identities: ReturnType<ReturnType<typeof createFocusContextIdentitySelector>>, byReference: ReadonlySet<string>) {
   const contexts = [...projection.contexts, ...projection.coordinationContexts]
   const raw = deriveFocusProjectLanes([...projection.laneContexts, ...projection.coordinationContexts], state.config, undefined, identities, now, state.scratchTopicSnapshots)
@@ -75,7 +76,7 @@ function groupFocusReadDirectory(state: AppState, now: number,
 }
 
 function projectFocusReadDirectory(state: AppState, locations: FocusReadLocations,
-  projection: ReturnType<typeof selectFocusReadContexts>, catalog: ReturnType<typeof workbenchSelectionCatalog>,
+  projection: ReadProjection, catalog: ReturnType<typeof workbenchSelectionCatalog>,
   tabs: ReturnType<typeof workbenchNavigationTabs>) {
   const contexts = [...projection.contexts, ...projection.coordinationContexts]
   const identities = createFocusContextIdentitySelector()(catalog, tabs, contexts,
@@ -83,24 +84,36 @@ function projectFocusReadDirectory(state: AppState, locations: FocusReadLocation
   const byReference = new Set(contexts.map(context => focusContextIdentityKey(context.hostId, context.id)))
   const sessions = new Map(state.sessions.map(session => [focusContextIdentityKey(session.hostId, session.id), session]))
   // Exact-member reads share the identity index without deriving project membership.
+  const { config, scratchTopicSnapshots, spaceZoneBindings, topicCategories } = state
+  const inputs = { config, scratchTopicSnapshots, spaceZoneBindings, topicCategories }
   let grouped: ReturnType<typeof groupFocusReadDirectory> | undefined
   return { byReference, identities, sessions, groups(now: number) {
-    return grouped ??= groupFocusReadDirectory(state, now, projection, catalog, identities, byReference)
+    return grouped ??= groupFocusReadDirectory(inputs, now, projection, catalog, identities, byReference)
   } }
 }
 
-let previousDirectory: { facts: readonly unknown[]; directory: ReturnType<typeof projectFocusReadDirectory> } | undefined
+// The selector also holds raw comparison inputs. Retire both with the snapshot.
+type ReadCache = {
+  select: ReturnType<typeof createFocusProjectionSelector>
+  previous?: { facts: readonly unknown[]; directory: ReturnType<typeof projectFocusReadDirectory> }
+}
+const directories = new WeakMap<AppState['sessions'], ReadCache>()
 
 /** Pagination retains only the index of unchanged accepted facts, never a stale page. */
 function focusReadDirectory(state: AppState, locations: FocusReadLocations) {
-  const projection = selectFocusReadContexts(state, true, 'metadata', true)
+  let cache = directories.get(state.sessions)
+  if (!cache) {
+    cache = { select: createFocusProjectionSelector() }
+    directories.set(state.sessions, cache)
+  }
+  const projection = cache.select(state, true, 'metadata', true)
   const catalog = workbenchSelectionCatalog(state), tabs = workbenchNavigationTabs(state.tabs)
-  const facts = [projection, catalog, tabs, state.sessions, state.config, state.layouts, state.scratchTopicSnapshots,
+  const facts = [projection, catalog, tabs, state.config, state.layouts, state.scratchTopicSnapshots,
     state.spaceZoneBindings, state.topicCategories, locations.known, locations.executionFor, locations.originalGraph]
-  const previous = previousDirectory
+  const previous = cache.previous
   if (previous && facts.every((fact, index) => fact === previous.facts[index])) return previous.directory
   const directory = projectFocusReadDirectory(state, locations, projection, catalog, tabs)
-  previousDirectory = { facts, directory }
+  cache.previous = { facts, directory }
   return directory
 }
 

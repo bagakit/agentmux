@@ -292,13 +292,13 @@ function trackAgentFacts(session: Parameters<typeof observeAgentSession>[0], now
 // Observe the original row once per replacement or clock tick. Other Store writes
 // must not spread a Session or traverse its native children.
 function createTrackAgentSelector(sessionId: string, now: number) {
-  let previous: Parameters<typeof observeAgentSession>[0] | undefined
+  let previous: WeakRef<Parameters<typeof observeAgentSession>[0]> | undefined
   let facts: ReturnType<typeof trackAgentFacts> | undefined
   return (state: ReturnType<typeof useAppStore.getState>) => {
     const row = sessionPresentationById(state.sessions).get(sessionId)
     const agent = row?.kind === 'agent' ? row : undefined
-    if (agent === previous) return facts
-    previous = agent
+    if (agent && agent === previous?.deref()) return facts
+    previous = agent ? new WeakRef(agent) : undefined
     if (!agent) return facts = undefined
     const next = trackAgentFacts(agent, now)
     // Core pairs a working tail by state, entry time and freshness. A clock
