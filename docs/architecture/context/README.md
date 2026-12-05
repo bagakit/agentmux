@@ -17,6 +17,12 @@
 | [Mote Context](mote.md) | 本 Mote 的身份、当前 Main、对话、事件和安排 | [角色与心跳](../../../apps/host/src/context/mote/index.ts) |
 | [Agent 身份连接器](connectors/agent.md) | 应用身份、受众、原会话的入站与发布回执 | [原受众检查](../../../apps/host/src/context/connectors/agent.ts) |
 
+## 从设置找到对应主体
+
+[设置目录](../../settings-catalog.md#connectors)的 Connectors 先区分外部身份，再选平台。应用内对话的偏好归 Messages 下的 InApp。两个 Lark 入口的图标可以相同，机器人直达链接只使用[目录中声明为 Agent 的平台](../../../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts)。个人账号由原 Host 按用户操作验证。
+
+[Desktop 的三个上下文视图](../../../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx)都通过原本机用户通道按 Mote Home 查询。Human Context 的 Sources 关注来源的采集状态，Access & Permissions 管理谁能读。Mote Context 的 Subscriptions 关注该伙伴可读的来源和当前进度。打开任一视图都不产生发送批准，也不推进已阅位置。
+
 ## AMUX 如何连接两侧
 
 [Host 装配入口](../../../apps/host/src/context/index.ts)把两侧接入同一份 [Core 协议](../../../packages/core/src/context/amux.ts)。命令行和内部调用经同一份订阅与操作记录。协议名 `UserContext`、CLI `amux context` 和原库名保留，指向 AMUX 提供的人侧访问能力。这里的 AMUX 指 AgentMux 在两类上下文之间做的授权和路由。

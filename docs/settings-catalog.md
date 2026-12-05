@@ -25,7 +25,6 @@ AppConfig 偏好的 GUI 与 CLI 写入都经过唯一 [Main ConfigOwner](../apps
 
 | 页面 | 可修改的内容或其他能力 | CLI 范围 | 字段与编辑入口 |
 | --- | --- | --- | --- |
-| My Profile | 本人称呼、头像、协作背景；是否分享给新 Agent。头像为界面资料，分享开关不代表访问隔离。 | `amux settings inspect profile`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/profile.tsx)、[字段](../apps/host/src/context/human/profile.ts)、[Main](../apps/desktop/src/main/settings/modules/profile.ts) |
 | Mobile | 原手机／浏览器连接链接、设备身份、活动与撤销。接入权限不限于聊天；移动端通信与展示复用共同对话语义。 | `amux device ls`、`amux device link`、`amux device revoke`；已认证设备沿 `amux device hello` 命名自身。 | [原设备页](../apps/desktop/src/renderer/src/components/settings/DeviceManagementSettings.tsx)、[公共设备合同](../packages/core/src/public-rpc-device.ts)、[Desktop 接线](../apps/desktop/src/main/device-management-ipc.ts)、[原 Host Authority](design/behavior/public-control.md#手机版-relay-连接) |
 | Appearance | 五款 App 品牌图标、App 主题身份与明暗、终端主题与字号、Source/Diff 编辑字号及继承选项；Notes 正文另设。 | `amux settings inspect appearance`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/appearance.tsx)、[Main](../apps/desktop/src/main/settings/modules/appearance.ts) |
 | Notifications | 通知模式和声音。 | `amux settings inspect notifications`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/notifications.tsx)、[模式解析](../apps/desktop/src/shared/notification-presentation.ts)、[Main](../apps/desktop/src/main/settings/modules/notifications.ts) |
@@ -104,29 +103,52 @@ Agent takeover 的默认与合法值沿原共用字段源码和实际 inspect �
 
 Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/desktop/src/renderer/src/components/BrowserToolbarPreferences.tsx)调整，不在 Settings Browser 页；使用 `amux settings inspect browser.toolbar` 查询当前可写项。名称和顺序归 [Browser 工具栏字段表](../apps/desktop/src/shared/browser-toolbar.ts)，Main 声明归上表的 Browser scalar。
 
-## Message Tool
+## Messages
 
 | 页面 | 可修改内容与管理动作 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
 | User Input | 新挂载的 Message Tool 初始一行／两行，默认一行；快捷输入可分别配置 commands（默认 `/`）、skills（默认 `$`）、Agents／files（默认 `@`）前缀和 prompt keyword 候选。空前缀关闭该快捷输入但保留工具按钮；前缀互不相同且不互为前缀。发送、steer、换行、历史和候选键盘操作沿只读手册。 | `amux settings inspect messageToolInitialLayout`、`amux settings inspect messageToolCompletion`；快捷输入的前缀与组合校验由原 Main 模块持有。按键沿原 `help.shortcuts`，无自定义键位 setter。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/message-tool.tsx)、[共享按键声明](../packages/client-ui/src/lib/composer-keyboard.ts)、[Main 原字段](../apps/desktop/src/main/settings/modules/general.ts) |
+| InApp | 四档阅读详情和发送记录偏好提供随草稿变化的示意，在本页统一明确保存。发送记录默认显示，确认后可保持、弱化或隐藏，默认弱化一行；未知发送偏好按默认读取并保留原 JSON。User Input、Appearance 沿原共享偏好分区，Keyboard shortcuts 与 amux Protocols 是只读参考。Show Activity／Show Terminal 仍作用于准确 Session。 | `amux settings inspect appearance.conversationDetailLevel`；`amux settings inspect appearance.conversationShowSendReceipts`（boolean，默认 `true`）；`amux settings inspect appearance.conversationConfirmedSendReceipt`（`keep` / `compact` / `hide`，默认 `compact`）；三者沿原 `settings set` 写入。逐会话显示切换仍沿 `amux agent view`，不新增 InApp RPC／CLI。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/inapp-conversation.tsx)、[详情与发送记录](design/behavior/conversation-mode.md#对话详情分级)、[共享发送读取规则](../packages/client-ui/src/lib/conversation-send-receipts.ts)、[Main](../apps/desktop/src/main/settings/modules/appearance.ts)、[Host watch](../apps/host/src/theme-observation.ts) |
 | A2A | 后台收件 Agent 的新来信面向用户的系统提醒：跟随全局、静默、提示。提示在全局关闭时使用默认时长；声音始终沿全局 Notifications。不改 Agent 的入箱、空闲引用通知或主动取信，不以提醒代签已读。 | `amux settings inspect a2a`。真实来信事实沿同一 Core journal 与 `runtime.events` 观察，投递和通知回执不重复弹窗，初始与断线补读不回放旧信。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/a2a.tsx)、[默认与解析](../apps/desktop/src/shared/a2a-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/a2a.ts) |
 | Automation | 恢复后续行与 Provider 不支持中断识别时的 active 兜底；持续推进新任务默认周期／Prompt，日历安排默认时区、quiet follow-up 默认策略。保存不创建、启停或改写任务，不改已有草稿／在途操作；当前 Agent 任务操作仍在 Progress。 | `amux settings inspect automation` 查询新任务默认；`amux settings inspect continuity.continuationEnabled`、`amux settings inspect continuity.activeInterruptionFallback` 查询原恢复后续行政策。时长键用毫秒，空时区在新表单打开时解析系统时区。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/automation.tsx)、[默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/automation.ts)、[Core quiet policy](../packages/core/src/agent-schedule.ts) |
 | Prompts | 名称、正文、关键字、Provider 绑定、状态可用范围与快捷回复图标；引用继续指向同一条保存的 Prompt。 | `amux settings prompts ls`、`amux settings prompts inspect`、`amux settings prompts create`、`amux settings prompts update`、`amux settings prompts delete`；inspect 可用精确 ID 或 `--keyword`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/prompts.tsx)、[ComposerShortcut 字段](../apps/desktop/src/shared/contracts.ts)、[资源 owner](../apps/desktop/src/main/settings-resources-control.ts)、[Prompt 合同](design/behavior/settings-and-observation.md#设置页的信息架构) |
 
-四项配置各自独立。Prompt 仍是同一可复用资源库；Goals、快捷回复及状态动作保留原 ID 引用，分组不建立新库。全局 Keyboard shortcuts 也显示同源 Message Tool 按键；Notifications 保留在 Preferences。协议参考独立于设置，见下文[《Documentation》](#documentation)。
+五项配置各自独立。Prompt 仍是同一可复用资源库；Goals、快捷回复及状态动作保留原 ID 引用，分组不建立新库。全局 Keyboard shortcuts 也显示同源 Message Tool 按键；Notifications 保留在 Preferences。协议参考独立于设置，见下文[《Documentation》](#documentation)。
 
-## Conversation Channels
+## Connectors
 
-本节按[已确认的分类](design/behavior/settings-and-observation.md#设置页的信息架构)列出入口范围：InApp 是 App 内对话模式，Mobile 设备管理归 Preferences。可编辑偏好与只读参考分别沿下表的原 owner，不由导航名称产生新字段或控制资格。
+[两种身份连接器](architecture/context/README.md)按身份再按平台选择。InApp 位于 [Messages](#messages)，Mobile 仍在 Preferences。
+
+### Agent Connectors
 
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
-| InApp | 四档阅读详情和发送记录偏好提供随草稿变化的示意，在本页统一明确保存。发送记录默认显示，确认后可保持、弱化或隐藏，默认弱化一行；未知发送偏好按默认读取并保留原 JSON。User Input、Appearance 沿原共享偏好分区，Keyboard shortcuts 与 amux Protocols 是只读参考。Show Activity／Show Terminal 仍作用于准确 Session。 | `amux settings inspect appearance.conversationDetailLevel`；`amux settings inspect appearance.conversationShowSendReceipts`（boolean，默认 `true`）；`amux settings inspect appearance.conversationConfirmedSendReceipt`（`keep` / `compact` / `hide`，默认 `compact`）；三者沿原 `settings set` 写入。逐会话显示切换仍沿 `amux agent view`，不新增 InApp RPC／CLI。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/inapp-conversation.tsx)、[详情与发送记录](design/behavior/conversation-mode.md#对话详情分级)、[共享发送读取规则](../packages/client-ui/src/lib/conversation-send-receipts.ts)、[Main](../apps/desktop/src/main/settings/modules/appearance.ts)、[Host watch](../apps/host/src/theme-observation.ts) |
 | Lark | 整个服务的自动双向收发开关、每个机器人应用的配置与原请求查询；原 Region 与 Agent 更多菜单消费同一 service policy。 | `amux connection service get`、`amux connection service configure --input FILE\|-`、`amux connection service inspect --operation-id ID`；原应用与接入管理沿 `amux connection --help`、`amux connection enrollment --help`。 | [设置模块](../apps/desktop/src/renderer/src/components/settings/modules/lark.tsx)、[总开关](../apps/desktop/src/renderer/src/components/settings/ConnectorServiceControl.tsx)、[原 ConnectionHost](../packages/connectors/src/connection-host.ts)、[服务合同](../packages/core/src/connection-service-contract.ts) |
 | Discord | 原安全凭据入口保存 Bot token 的 opaque 引用、准确 Application ID、当前连接检查、平台接入说明与本地 Channel metadata 管理；与其它平台共享原自动同步服务。 | 原 `amux connection ls`、`amux connection inspect`、`amux connection test`、`amux connection service --help` 与 `amux connection metadata --help`；不新增 Discord 业务命令。 | [平台模块](../apps/desktop/src/renderer/src/components/settings/modules/discord.tsx)、[原连接设置](../apps/desktop/src/renderer/src/components/settings/ExternalConnectionsSettings.tsx)、[Channel metadata](../packages/core/src/channel-metadata-contract.ts) |
 | Telegram | 打开 Telegram 平台连接面板，使用原连接与凭据管理入口。 | `amux connection --help` 查询当前注册的操作。 | [平台模块](../apps/desktop/src/renderer/src/components/settings/modules/telegram.tsx) |
+| Slack | 保存 Bot 和 App 令牌，核对工作区和应用。 | `amux connection --help` | [平台模块](../apps/desktop/src/renderer/src/components/settings/modules/slack.tsx)、[接入说明](guides/slack-channel.md) |
 
 各平台页面及路由从[设置模块目录](../apps/desktop/src/renderer/src/components/settings/settings-modules.ts)读取。产品分组不合并 Session 显示偏好、设备与应用的身份、权限或持久化；公共 `agent.view`、`device.*`、`connection.*`、原操作与配置键保持各自合同。Lark 页的外部自动收发开关不关闭 App 内或手机对话，页内继续准确辨认 Feishu／Lark 平台。
+
+### Human Connectors
+
+| 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
+| --- | --- | --- | --- |
+| Lark | Check account 主动验证本机 Host 的飞书用户令牌，仅显示确认的用户 ID。具体令牌位置和权限见[配置说明](../packages/core/guides/modules/context.md)。 | `amux context account --input FILE\|-` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx)、[飞书用户适配器](../packages/connectors/src/human/feishu.ts) |
+
+## Human Context
+
+| 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
+| --- | --- | --- | --- |
+| My Profile | 本人称呼、头像、协作背景；是否分享给新 Agent。头像为界面资料，分享开关不代表访问隔离。 | `amux settings inspect profile`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/profile.tsx)、[字段](../apps/host/src/context/human/profile.ts)、[Main](../apps/desktop/src/main/settings/modules/profile.ts) |
+| Sources | 选择本地 Mote，按页查看已共享来源和最近采集情况。可同步一页，在续页失败后重开原时间窗。 | `amux context ls`、`amux context sync` | [人侧采集](../apps/host/src/context/human/index.ts) |
+| Access & Permissions | 核对个人账号、指定会话与 Mote 后授予阅读权。撤销时核对原订阅，同时取消未使用的代发批准。 | `amux context subscribe`、`amux context revoke` | [授权与回执](../apps/host/src/context/amux/index.ts) |
+
+## Mote Context
+
+| 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
+| --- | --- | --- | --- |
+| Subscriptions | 查看指定 Mote 的有效订阅与已阅位置，打开页面不代为标记已读。 | `amux context ls` | [订阅视图](../apps/desktop/src/renderer/src/components/settings/modules/context.tsx)、[Mote 心跳](../apps/host/src/context/mote/index.ts) |
 
 ## Mods
 

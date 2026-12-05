@@ -1,6 +1,6 @@
 # 外部对话渠道与群聊连接
 
-本文定义 Agent 对话与飞书、Discord 等外部聊天平台之间的行为合同：绑定身份、群入口与成员访问、共享范围与触发、双向交付、托管 Host 与凭据，以及群状态、诊断与恢复。Settings 中对应的模块组是 Conversation Channels（代码 group id `conversation-channels`）。对话原记录、来源、顺序与阅读归[对话模式 PRD](conversation-mode.md)；本页只定义已确认的产品约束，当前实现与消费者见[连接器的消费与验证](../../architecture/conversation.md#连接器的消费与验证)。
+本文定义 Agent 对话与飞书、Discord 等外部聊天平台之间的行为合同：绑定身份、群入口与成员访问、共享范围与触发、双向交付、托管 Host 与凭据，以及群状态、诊断与恢复。Settings 中对应的模块组是 Connectors 下的 Agent Connectors（代码 group id `connectors`，身份 `agent`）。对话原记录、来源、顺序与阅读归[对话模式 PRD](conversation-mode.md)；本页只定义已确认的产品约束，当前实现与消费者见[连接器的消费与验证](../../architecture/conversation.md#连接器的消费与验证)。
 
 [返回交互合同](../agentmux-desktop-interaction.md) · [同主题视觉](../presentation/conversation-mode.md#agent-群聊连接入口) · [对话模式 PRD](conversation-mode.md)
 
@@ -64,7 +64,7 @@ Agent 绑定一个连接器身份后，应能在同一任务上下文中按需�
 
 ## 机器人应用的创建与接入
 
-机器人应用的创建、凭据保存、接入配置、版本发布与资料同步，是把一个平台应用变成可用连接的设置任务。登录方式、创建方式、可配置项、版本与审核规则等平台差异由平台 adapter 声明，下文提到的具体平台概念只作例子。Settings 的 Conversation Channels 只承载这些流程的入口、已保存身份与开关的字段语义，见[外部对话应用接入](settings-and-observation.md#外部对话应用接入)；方法、动作与回执字段见[Connection 公共协议：管理认证、应用接入与资料](../../specs/connection-protocol.md#管理认证应用接入与资料)，适配器实现见[连接器包说明](../../../packages/connectors/README.md)。
+机器人应用的创建、凭据保存、接入配置、版本发布与资料同步，是把一个平台应用变成可用连接的设置任务。登录方式、创建方式、可配置项、版本与审核规则等平台差异由平台 adapter 声明，下文提到的具体平台概念只作例子。Settings 的 Connectors → Agent Connectors 只承载这些流程的入口、已保存身份与开关的字段语义，见[外部对话应用接入](settings-and-observation.md#外部对话应用接入)；方法、动作与回执字段见[Connection 公共协议：管理认证、应用接入与资料](../../specs/connection-protocol.md#管理认证应用接入与资料)，适配器实现见[连接器包说明](../../../packages/connectors/README.md)。
 
 ### 账号确认、创建与首次接入
 
@@ -183,7 +183,7 @@ Agent 可沿同一公共 CLI／RPC 完成已授权的机器人接入、配置和
 从 Agent 菜单进入设置时，导航保留发起时的准确展示 Session 及其执行 Host、AgentSession 关系；返回动作只定位仍与这些原身份一致的 Agent，不改用后来焦点中的 Agent。缺少原来源或原对象已不可定位时，说明情况并提供既有 Agent 选择入口；不创建 Session、不代选群成员或共享范围。回到原 Agent 只改变展示选择，建群与绑定仍沿原 Agent 菜单、Mote 默认身份及明确授权。
 ## 群入口与成员访问
 
-机器人与凭据在 Settings 的 Conversation Channels 中按平台管理，入口与分组只见[外部对话应用接入](settings-and-observation.md#外部对话应用接入)。属于同一 Mote 的每个 Agent，在原对象菜单提供稳定的「连接群聊」入口，进入同一准确 Agent 的任务面后明确选择已有群或创建专用群；选择方式本身不创建、绑定或扩大共享。每条关系绑定准确 Host／AgentSession；同一 Agent 的多处 Region 展示复用原群关系，Mote 与 Zone 组织这些入口。不同 Session 发起创建专用群时，分别保留各自的创建意图、原操作与平台群结果，不能因同 Mote、同一机器人或名称相同复用另一 Session 的群；明确选择已有群仍沿原绑定合同。原 Tab 层级与空间关系保持，群内线程默认组织同一原对话，不自动另建 Session。移动、分屏或重启保原身份、群关系与 cwd；Region 换成另一 Agent 不自动继承旧群，待投和未知操作继续守原目标及绑定修订。关闭展示不终止健康 Agent 或删除外部群，群名与位置不作为路由或授权依据。
+机器人与凭据在 Settings 的 Connectors → Agent Connectors 中按平台管理，入口与分组只见[外部对话应用接入](settings-and-observation.md#外部对话应用接入)。属于同一 Mote 的每个 Agent，在原对象菜单提供稳定的「连接群聊」入口，进入同一准确 Agent 的任务面后明确选择已有群或创建专用群；选择方式本身不创建、绑定或扩大共享。每条关系绑定准确 Host／AgentSession；同一 Agent 的多处 Region 展示复用原群关系，Mote 与 Zone 组织这些入口。不同 Session 发起创建专用群时，分别保留各自的创建意图、原操作与平台群结果，不能因同 Mote、同一机器人或名称相同复用另一 Session 的群；明确选择已有群仍沿原绑定合同。原 Tab 层级与空间关系保持，群内线程默认组织同一原对话，不自动另建 Session。移动、分屏或重启保原身份、群关系与 cwd；Region 换成另一 Agent 不自动继承旧群，待投和未知操作继续守原目标及绑定修订。关闭展示不终止健康 Agent 或删除外部群，群名与位置不作为路由或授权依据。
 
 创建或连接群时可明确选择已保存的机器人应用。原连接目录可投影准确 adapter 实现的群发现、建群及加入链接能力；这些实现事实不表示平台权限、凭据、可见性或实时接入已确认。明确未实现的新建动作给出准确不可用说明，能力来源缺失保持未知，已有群关系、本地输入及原未决请求的核对与续接不受影响。准确应用的设置导航回其所属平台页，自动同步设置消费同一通用服务。选择分别说明保存与启用偏好、当前鉴权和实时接入观察；已保存、已启用或被选中不表示平台能力、发布及群收发已确认。名称相同的应用仍以原平台域与应用身份区分，当前选择与提交守同一准确对象。确定禁用的应用不能成为新群操作的可选身份，凭据确定不可用也只约束相关新操作；观察未知保留原身份和核对入口，不由探测缺口撤销已有群关系或健康本地能力。已有群详情与已提交的创建、链接、绑定或重连意图始终保留其原 Connection、应用和受众；它们先于任何后来读取的默认值。尚未提交的新群表单先保本次用户明确选择，再以准确原 Mote 的默认机器人初始化；没有该偏好时沿已确认可选应用供用户选择。默认读取迟到、列表排序改变或 Mote 默认变更不能覆盖本次选择、输入或已冻结请求，不按 Session 名称、当前焦点或当前 cwd 猜原 Mote。
 

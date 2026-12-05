@@ -39,9 +39,9 @@ Settings 的诊断入口沿原公共服务读取准确目标、支持范围、�
 
 快捷键在同一 Settings 导航、搜索与 Overview 可发现；原快捷键入口与公开 `help.shortcuts` 指向同一实际 registry，命令、平台和弦与作用域不另维护一份列表。作用域、IME 与 Terminal 原生键消费仍沿既有快捷键合同。当前只读手册与可编辑配置必须清楚区分；未接入真实分发和唯一持久 owner 前，不能提供仅修改显示的录键或保存。后续可配置绑定须同时供实际分发、编辑器提示和 CLI 消费，冲突与保存不得另建假配置。
 
-### Message Tool 设置分组
+### Messages 设置分组
 
-Message Tool 在 Settings 中有专门分组，依次提供四个独立配置入口：User Input、A2A、Automation、Prompts。amux Protocols 的只读参考归[独立文档阅读入口](#amux-协议参考目录)。导航、搜索、Overview 和窄窗分类沿同一设置目录，不因归组复制配置、输入队列、资源库或协议解析器。User Input 持有初始一行／两行、快捷输入符与关键词建议，并就近展示同源发送／编辑快捷键；保留原配置键、默认、生效范围和单字段保存。
+Messages 依次提供 User Input、InApp、A2A、Automation、Prompts。InApp 管理应用内对话的阅读与发送记录，保留前往原输入、外观与快捷键的入口。amux Protocols 的只读参考归[独立文档阅读入口](#amux-协议参考目录)。导航、搜索、Overview 和窄窗分类沿同一设置目录，不因归组复制配置、输入队列、资源库或协议解析器。User Input 持有初始一行／两行、快捷输入符与关键词建议，并就近展示同源发送／编辑快捷键；保留原配置键、默认、生效范围和单字段保存。
 
 A2A 设置持有面向用户的后台来信提醒偏好：跟随全局遵从 Notifications 的关闭、停留时长和声音；静默不弹用户提醒；提示在全局关闭时仍用 Standard 时长，其余沿全局时长，声音始终沿全局。三种偏好都不对前台可见收件 Agent 重复弹窗，初始化、观察补读和重连不补弹旧信，同 MID 的后续回执不算新来信。它不改变接收 Agent 的入箱、确认空闲时引用通知与按原 MID 主动取信合同，不代表已读、任务接受或授权。消息与原投递事实仍在准确 Agent 的 Inbox／Outbox，不在 Settings 另建收发箱。全局通知呈现仍归 Notifications。
 
@@ -51,7 +51,7 @@ Automation 将当前草稿中的静默时段、首次等待、后续间隔与每
 
 Prompts 保持独立可复用资源库；amux Protocols 保持独立只读公共协议参考。两者用途不同，不能合并为一个页面或按输入来源复制。新偏好复用同一 ConfigOwner 和公共 Settings get/set，发现、校验、持久化与真实新建任务／提醒消费者必须闭合，不提供仅改变显示的设置。
 
-Message Tool 内的快捷键说明与全局 Keyboard shortcuts 消费实际共享输入声明，包含常规发送、立即 steer、换行、历史与候选操作及各自适用条件。按键只在原输入作用域处理；IME、编辑器默认行为、草稿和原可用组合保持，说明收拢不成为新门禁。发送、排队与 steer 的含义唯一沿[输入合同](conversation-input.md#composer-静息形态与主操作)，不把当前只读手册当成可自定义键位。
+User Input 内的快捷键说明与全局 Keyboard shortcuts 消费实际共享输入声明，包含常规发送、立即 steer、换行、历史与候选操作及各自适用条件。按键只在原输入作用域处理；IME、编辑器默认行为、草稿和原可用组合保持，说明收拢不成为新门禁。发送、排队与 steer 的含义唯一沿[输入合同](conversation-input.md#composer-静息形态与主操作)，不把当前只读手册当成可自定义键位。
 
 Prompts 保持原库身份、编辑器实例、保存与公共资源接口。Goals 常用操作、快捷回复、状态动作等消费者继续引用同一条 Prompt，导航归组不复制正文、收窄作用范围或新增配置 owner。
 
@@ -421,14 +421,16 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 
 | 分组 | 入口与边界 |
 | --- | --- |
-| Preferences | 日常偏好在前，包含 My Profile、Mobile、Appearance、Notifications、General 和 Keyboard shortcuts。Mobile 仍由原设备模块管理。Copied paths 放在 General 内，与本地数据和诊断分层，保留单字段草稿、`expected` 和保存范围。 |
+| Preferences | 日常偏好在前，包含 Mobile、Appearance、Notifications、General 和 Keyboard shortcuts。Mobile 仍由原设备模块管理。Copied paths 放在 General 内，与本地数据和诊断分层，保留单字段草稿、`expected` 和保存范围。 |
 | Cluster | 具体节点发布、Host 连接、工作安排和设备接入各自核对目标和保存方。页面顺序、职责与稳定入口见 [Mesh 工作面与配置](mesh.md#mesh-工作面与配置)。 |
 | Agents | 排在 Preferences 之后，依次提供 Agent CLIs（安装与启动配置）、[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作)（官方与用户动作）、Session recovery（恢复、复查与重试）。Agent 配置入口须有明确标题。 |
 | Mote | 依次提供 Motes、[Threads](motes-and-coordination.md#thread-类型与设置) 和 Promotion。Motes 表示伙伴名册，使用独立集合符号。父分组保留伙伴 IP。 |
 | Work | 依次提供 Space、Topic、Focus 和 Goals。[Topic 属于 Space](spaces-and-layout.md#统一概念与空间寻址)，目录偏好仍使用 `topic` 分区。 |
 | Know | 只含 Survey 和 Recall。Recall 设置页标题为 Note。 |
-| Browser use 与 Message Tool | [浏览器设置与 Agent 操作](#browser-use-与-agent-操作呈现)和[消息工具设置](#message-tool-设置分组)各自成组。 |
-| Conversation Channels | InApp 面向应用内对话。Lark、Discord 和 Telegram 分别管理对应的外部应用。 |
+| Browser use 与 Messages | [浏览器设置与 Agent 操作](#browser-use-与-agent-操作呈现)和[消息工具设置](#messages-设置分组)各自成组。 |
+| Connectors | Agent Connectors 下的 Lark、Discord、Telegram 和 Slack 沿用各自的应用与机器人接入。Human Connectors 下的 Lark 单独核验本机用户身份。 |
+| Human Context | My Profile 沿用原资料和共享开关。Sources 核对来源与采集状态。Access & Permissions 按准确的 Mote Home 管理对个人账号下指定会话的授权。 |
+| Mote Context | Subscriptions 按 Mote Home 查看该伙伴获准阅读的来源和各自进度。 |
 | Mods | 提供 Toolkit Library。 |
 
 从统一底栏进入 Overview，项目管理仍从原 Host 的项目入口进入。显式分区和 Executor ID 仍指向原对象。不增加第二个齿轮、独立 Copy Paths 页面或兼容路由。搜索须能定位路径、`~`／absolute、字号、通知、日志、恢复、Provider 和设备接入。诊断和只读说明不写入偏好，不自动触发资源检测或改变健康 Run。
@@ -483,7 +485,7 @@ Settings 是功能不多的辅助界面，应体现品牌感与产品感，出�
 
 ### 外部对话应用接入
 
-Conversation Channels 覆盖主流国内与国际对话渠道，持续补齐已有渠道的正常对话、处理反馈和回复资料体验。平台接入以真实原生协议或明确的成熟桥接方式完成；设置入口说明准确应用、所需凭据及部署条件，区分已保存、已鉴权、接收器运行和准确消息收发，不以渠道名称、设置项或其他平台已有能力宣称接入完成。需要账号配对、本地桥接或公网回调的渠道明确该前提，不能隐式启用、代为登录或创建隧道。
+Agent Connectors 覆盖主流国内与国际对话渠道，持续补齐已有渠道的正常对话、处理反馈和回复资料体验。平台接入以真实原生协议或明确的成熟桥接方式完成；设置入口说明准确应用、所需凭据及部署条件，区分已保存、已鉴权、接收器运行和准确消息收发，不以渠道名称、设置项或其他平台已有能力宣称接入完成。需要账号配对、本地桥接或公网回调的渠道明确该前提，不能隐式启用、代为登录或创建隧道。
 
 平台支持的处理反馈消费原输入和 Provider 的准确阶段，回复统计消费原作用域的原生事实；两者继续由同一投递 owner 保存原消息、映射及回执。当前表情、卡片或统计呈现不授予输入、权限或完成资格；平台不支持的承载方式与内容缺口明确可查，不改变共同对话的共享、来源与未知效果边界。
 
@@ -493,7 +495,9 @@ Conversation Channels 覆盖主流国内与国际对话渠道，持续补齐已�
 
 用户可删除一个准确的本地已保存身份。确认面展示原应用及受影响的 Mote、群或私聊关联，删除沿当前修订和同一操作回执执行，不调用远端应用删除，不删除 Mote、原会话、历史绑定、凭据历史或未知请求。既有引用明确显示身份不可用，由原配置 owner 提供改选路径，不能静默改投另一应用；该身份的自动收发停止，独立机器人和健康 Agent 继续可用。结果未确认时保留原删除请求并提供查询，不用新 operation ID 重做。
 
-Settings 的 Conversation Channels 提供 InApp、Lark、Discord 与 Telegram；各项与 Preferences 的 Mobile 分别沿[设置页的信息架构](#设置页的信息架构)定位，不以设备连接代替 App 内对话模式。各外部渠道管理对应平台的应用、机器人身份与群关系，页内保留准确平台及实际适配器能力。分组不建立统一 Channel Runtime 或第二份配置库：设备继续由原 Host Authority 持有，应用与凭据继续由原 Connection owner 持有。共用本地存储、各 Channel 自有资料缓存与共同 amux 声明沿[《统一 timeline 的外部接入方》](conversation-channels.md#统一-timeline-的外部接入方)与[《平台资料与头像》](conversation-channels.md#平台资料与头像)，设置不另存业务事实。产品入口变化保全已保存身份、原请求、现有接收与群绑定；打开设置或发现适配器不自动注册、建群、授权或启动 Agent。
+[身份连接器与上下文](../../architecture/context/README.md)在设置中按主体区分。搜索同名平台须能识别身份。Agent 绑定、群和原机器人应用的直达入口只认 Agent Connectors。用户主动检查 Human Connectors 的账号时，只核对当前个人凭据；打开设置不读取凭据、不访问外部平台。用户令牌留在原 Host，账号检查不授予订阅或发送权。来源、授权和订阅页从不同视角查看同一份关系。选中本机 Mote Home 后，授权须明确账号和会话。撤销只影响该关系，采集、已阅和单次代操作边界沿[用户上下文与渠道订阅](motes-and-coordination.md#用户上下文与渠道订阅)。未确认时可重查原对象。
+
+InApp 沿 Messages 定位，Mobile 沿 Preferences 定位。各外部渠道管理对应平台的应用、机器人身份与群关系，页内保留准确平台及实际适配器能力。分组不建立统一 Channel Runtime 或第二份配置库：设备继续由原 Host Authority 持有，应用与凭据继续由原 Connection owner 持有。共用本地存储、各 Channel 自有资料缓存与共同 amux 声明沿[《统一 timeline 的外部接入方》](conversation-channels.md#统一-timeline-的外部接入方)与[《平台资料与头像》](conversation-channels.md#平台资料与头像)，设置不另存业务事实。产品入口变化保全已保存身份、原请求、现有接收与群绑定；打开设置或发现适配器不自动注册、建群、授权或启动 Agent。
 
 外部对话自动同步总开关由准确托管 Host 的原 Connection 服务持有，与每个机器人应用的启用偏好分开。关闭后在原准入边界停止新的自动收发，Agent 菜单仍保留连接入口、已有群详情与设置路径，明确说明自动同步已关闭；进入或查看不自动开启服务，也不批量改写各应用配置。已保存机器人、凭据、群绑定、共享起点、成员授权、投递进度与未决原请求保留，已在途施效和回执按原操作核实，不能冒作已取消或未发送。重开只恢复仍满足原应用、Binding 与授权条件的能力，不误启原本暂停的机器人，不重建群或换 ID 重放未知操作。
 
@@ -559,7 +563,7 @@ Settings 的 Conversation Channels 提供 InApp、Lark、Discord 与 Telegram；
 
 - 窗口外也能看到有几个 Agent 在等你：macOS Dock 徽标持续显示已有全窗口 `needsYou` 汇总的当前数量，为零清除。窗口聚焦不等于请求已解决，前台也按真实数量更新；这不是未读消息或通知次数，不能另存一份待办。启动即投影当前事实，只在相关 Session 变化时更新，其他平台没有原生 Dock 时安静跳过。系统徽标更新失败通过已有非阻塞提醒说明，可在后续相关变化重试同一数量，不能影响 Agent 输入、状态和草稿。
 
-- **原事实与提醒资格。** Runtime、消息与原操作 Owner 给出状态、身份及新事件；通知只决定是否打扰和如何呈现，不复制控制状态。Agent 的完成、需要你、失败只在准确状态跃迁时提醒，同一状态重报、首次观察和重新挂载不算跃迁；关闭提醒期间只推进基线，重开不回放。是否值得打扰由通知、上卷与名册共用纯判定。A2A 的新来信、偏好及去重沿[原 A2A 设置](#message-tool-设置分组)，不把后续回执算作新信。窗口聚焦且准确 Session 的任一相关展示位于某 Tab Group 当前活动 Tab 的 Region 时不弹 OS 横幅；背后 Tab 不因窗口聚焦被当成可见。可见性消费原布局与窗口事实，不按第一处展示、当前焦点名或 cwd 猜测。异步读取、排队之后及投递前重核原目标、偏好、任一相关展示的可见性与订阅存活；迟到结果不能越过已撤回的通知准入，同 durable Session 更换 Run 不自行取消其提醒资格。
+- **原事实与提醒资格。** Runtime、消息与原操作 Owner 给出状态、身份及新事件；通知只决定是否打扰和如何呈现，不复制控制状态。Agent 的完成、需要你、失败只在准确状态跃迁时提醒，同一状态重报、首次观察和重新挂载不算跃迁；关闭提醒期间只推进基线，重开不回放。是否值得打扰由通知、上卷与名册共用纯判定。A2A 的新来信、偏好及去重沿[原 A2A 设置](#messages-设置分组)，不把后续回执算作新信。窗口聚焦且准确 Session 的任一相关展示位于某 Tab Group 当前活动 Tab 的 Region 时不弹 OS 横幅；背后 Tab 不因窗口聚焦被当成可见。可见性消费原布局与窗口事实，不按第一处展示、当前焦点名或 cwd 猜测。异步读取、排队之后及投递前重核原目标、偏好、任一相关展示的可见性与订阅存活；迟到结果不能越过已撤回的通知准入，同 durable Session 更换 Run 不自行取消其提醒资格。
 
 - **内容只取对应原记录。** Agent 状态横幅从原 Session 投影与 Activity 时间线取得身份、当前状态及最近一轮用户提问和 Agent 回复摘要；缺少一段如实略去。A2A 横幅沿原 MID、收件 Host／Session 只读本封原消息的有界正文及参与者资料，不借邻信、后来消息或最近回复替代；不扫描无关会话或完整历史，也不另存对话事实。名称缺失、重名和正文不可读分别表达，保已确认对象、已有内容、具体读取缺口与原点击落点，不以两端相同缺省名冒充身份。可读身份沿[A2A 原身份边界](a2a-collaboration.md#a2a-消息要让人一眼看懂)，读取与预览沿原授权范围；正文、摘要、标题及图形不能推导紧急、完成、权限或业务结果，只读预览不推进 Inbox 已读、ack、消息消费或任务接受。
 
