@@ -627,7 +627,9 @@
     "focus-topic-launcher": "apps/desktop/test/focus-topic-launcher.test.tsx",
     "focus-topic-device": "apps/desktop/test/focus-topic-launcher-device.test.tsx",
     "focus-topic-appearance": "apps/desktop/scripts/fixtures/focus-project-appearance/topic-project-launcher.cjs",
-    "session-history-reconnect": "apps/desktop/test/session-history-reconnect.test.ts"
+    "session-history-reconnect": "apps/desktop/test/session-history-reconnect.test.ts",
+    "note-draft-encoding": "apps/desktop/test/note-rich-content.test.tsx",
+    "note-link-navigation": "apps/desktop/test/note-attachment-navigation.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -812,7 +814,8 @@
       "focus-current-card",
       "composer-draft-cost",
       "settings-domains",
-      "session-history-reconnect"
+      "session-history-reconnect",
+      "note-draft-encoding"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1083,7 +1086,8 @@
       "project-entry-restart",
       "focus-topic-launcher",
       "focus-topic-device",
-      "focus-topic-appearance"
+      "focus-topic-appearance",
+      "note-link-navigation"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1142,5 +1146,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "fb5eca98202cee742a7e7887d61d8537da289a69d09185966f49af42e50c43f6"
+  "revision": "aff928082a8bc676ebf53c68f9ca2b0c37a708775c60b8bd0ce90bebb22891c6"
 }
