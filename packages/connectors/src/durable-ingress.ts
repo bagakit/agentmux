@@ -807,9 +807,10 @@ export class DurableIngressHost implements ConnectionIngressPort {
     let refusal: AgentMuxError | undefined
     try {
       const guidance = retained.group?.mote?.guidance
+      const moteReply = this.options.inputRoute?.(retained)?.moteReply
       await client.submitAgentMessage({ agentSessionId: ref.agentSessionId, envelope, admissionIntent: ref.admissionIntent!, execution: 'immediate', scope: 'ensure-custody', sourceChannel: 'agent-message',
         ...(guidance ? { moteGroup: { ingressId: retained.ingressId, ...guidance } } : {}),
-        ...(retained.conversationKind ? { conversationKind: retained.conversationKind } : {}), ...(this.options.inputRoute?.(retained)?.moteReply ? { moteReply: this.options.inputRoute(retained)!.moteReply } : {}) }, this.context(retained))
+        ...(retained.conversationKind ? { conversationKind: retained.conversationKind } : {}), ...(moteReply ? { moteReply } : {}) }, this.context(retained))
     } catch (error) {
       // No reply proves neither absence nor a new effect right. Inspect this exact operation.
       // A local transport absence never reached Core and stays unknown, as in the public RPC service; other AgentMuxErrors are stated outcomes.

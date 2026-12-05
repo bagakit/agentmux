@@ -669,9 +669,19 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   inputRoute(ingressId: string): { binding: RoomBinding; moteReply: import('@agentmux/core/mote-chat').MoteChatReplyReference; unavailable?: { code: 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' | 'MOTE_CHAT_MAIN_UNCONFIRMED' } } | undefined {
     const admission = this.store.admissionByIngress(ingressId)
     if (admission?.kind !== 'main') return undefined
-    const confirmed = this.options.replyAtOriginalOwner?.(admission.reference.hostId) === true
+    const { options } = this
     const code = this.mainInputAudienceCode(admission)
-    return { binding: this.mainBinding(admission), moteReply: { ingressId, route: confirmed ? 'original-owner' : 'unconfirmed' }, ...(code ? { unavailable: { code } } : {}) }
+    return {
+      binding: this.mainBinding(admission),
+      ...(code ? { unavailable: { code } } : {}),
+      // Authorization and revalidation need the audience, never the reply directory.
+      get moteReply() {
+        let confirmed = false
+        try { confirmed = options.replyAtOriginalOwner?.(admission.reference.hostId) === true }
+        catch { /* Keep the original reply reference even when reachability is unknown. */ }
+        return { ingressId, route: confirmed ? 'original-owner' : 'unconfirmed' } as const
+      }
+    }
   }
   private inputNoticeCode(ingressId: string): 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' | 'MOTE_CHAT_MAIN_UNCONFIRMED' | 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED' | undefined {
     const route = this.inputRoute(ingressId)
