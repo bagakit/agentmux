@@ -20,7 +20,8 @@
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
     "token-enrollment-restart": "apps/host/test/host-index-consumer.test.ts",
     "user-context-channel-cost": "apps/host/test/user-context-store.test.ts",
-    "user-context-membership": "apps/host/test/user-context-membership.test.ts"
+    "user-context-membership": "apps/host/test/user-context-membership.test.ts",
+    "user-context-cli": "apps/host/test/user-context-rpc.test.ts"
   },
   "coverage": {
     "performance": [
@@ -34,7 +35,8 @@
       "host-listener-lifetime",
       "knowledge-consolidation",
       "user-context-channel-cost",
-      "user-context-membership"
+      "user-context-membership",
+      "user-context-cli"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -46,5 +48,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "9c2f83540bbfcc149e71fb6c1e7a2ea4e1d5754c66700151042a3dbfe6e69274"
+  "revision": "acd74bfd03c7d0e61b82f0ecac1e0322176017fee09eaf43953328144d53cea4"
 }

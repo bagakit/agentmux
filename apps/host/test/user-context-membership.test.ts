@@ -1,3 +1,4 @@
+import { AgentMuxSpatialStateStore } from '@agentmux/core'
 import { expect, it, vi } from 'vitest'
 import { join } from 'node:path'
 import { createConnectionServices } from '@agentmux/connectors'
@@ -10,7 +11,7 @@ import { createHostUserContext } from '../src/user-context-host.js'
 
 it('checks current Main and real connector membership without a bot binding or launching an Agent',async () => {
   const f = await createMoteInputFixture()
-  const configurationPath = join(f.root,'configuration.json'), spatial = f.spatial
+  const configurationPath = join(f.root,'configuration.json'), spatial = new AgentMuxSpatialStateStore(f.spatial.path)
   const target = { spaceId:f.graph.spaces[0]!.spaceId,zoneId:f.graph.bindings[0]!.zoneId,
     expectedResource:{hostId:'local',workspaceId:'__scratch__',workspacePath:join(f.root,'scratch')} }
   const content = createHostContent({ configurationPath,spatial,storage:new AgentMuxNotesStorage(join(f.root,'notes-location.json'),join(f.root,'notes')) })
