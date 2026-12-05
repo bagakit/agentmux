@@ -229,7 +229,7 @@ it('refuses a different required Native object before preparing or claiming the 
 })
 it('accepts a noninitial input only on the verified live target when saved history is unknown', async () => {
   const f = await coordinator()
-  await f.submit(f.source, false)
+  await expect(f.submit(f.source, false)).resolves.toEqual({ userContent: 'PRIVATE_QUEUE_ORIGINAL' })
   expect(f.prepare).toHaveBeenCalledTimes(1)
   expect(f.prepare.mock.calls[0]![1]).toEqual(f.source)
   expect(f.send).toHaveBeenCalledTimes(1)
