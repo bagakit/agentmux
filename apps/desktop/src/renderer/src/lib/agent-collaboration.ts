@@ -71,7 +71,8 @@ export function collaborationHistoryMember(source: AgentSessionHistoryDescriptor
   const subject = { hostId: source.hostId, agentSessionId: source.agentSessionId }
   return { id: collaborationSubjectKey(subject), subject, sessionId: source.agentSessionId, ...(name === undefined ? {} : { name }),
     ...(source.history ? { providerId: source.history.providerId, executorId: source.history.executorId } : {}),
-    tier: source.state === 'retired' ? 'closed' : 'unknown', ...(source.retiredAt ? { retiredAt: source.retiredAt } : {}), provenance }
+    tier: source.state === 'active' ? 'unknown' : 'closed', ...(source.retiredAt ? { retiredAt: source.retiredAt } : {}),
+    provenance: source.state === 'deleted' ? `Record deleted · ${source.hostId}` : provenance }
 }
 
 type MessageContribution = { subject: CollaborationSubject; incarnation: string | null; ref: AgentMuxMessageEventReference; events: Map<number, AgentMuxMessageEvent> }
