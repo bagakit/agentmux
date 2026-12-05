@@ -17,7 +17,7 @@ const managedSource = { sourceId: motePresenceSourceId(identity), revision: 'cur
 const cleanup: (() => void)[] = []
 afterEach(() => { vi.restoreAllMocks(); for (const close of cleanup.splice(0)) close() })
 
-export function fixture(automation=false) {
+export function fixture(automation=false, accountId=source.accountId) {
   const root = mkdtempSync(join(tmpdir(), 'host-automation-')), path = join(root,'context.sqlite')
   let batch: string[] = [], mote = identity.moteId
   const collect = vi.fn<UserContextChannel['collect']>(async (_source, cursor, check) => {
@@ -29,7 +29,7 @@ export function fixture(automation=false) {
   const send = vi.fn(async () => { throw new Error('No message dispatch') })
   const open = () => createHostContext({
     path, configurationPath: join(root,'configuration.json'), agentAudience: async () => ({ assertOwnAgent }),
-    channels: [{ adapterId: source.adapterId, account: async () => source.accountId, collect, send, ...(automation ? {capabilities:['automation' as const]} : {}) }],
+    channels: [{ adapterId: source.adapterId, account: async () => accountId, collect, send, ...(automation ? {capabilities:['automation' as const]} : {}) }],
     main: {
       async readCurrentMoteMain(home) {
         return { target: home, identity: { ...identity, moteId: mote }, status: 'ready', current: main, roleRevision: managedSource.revision,
@@ -46,7 +46,7 @@ export function fixture(automation=false) {
     changeMote(id: string) { mote = id },
     reopen() { host.close(); host = open() },
     grant(subscriptionId = ref.subscriptionId, channelId = source.channelId, home = target) {
-      return host.owner.call('context.subscribe', { subscriptionId, target: home, source: { ...source, channelId }, userId:'local' }, person)
+      return host.owner.call('context.subscribe', { subscriptionId, target: home, source: { ...source, accountId, channelId }, userId:'local' }, person)
     },
     sync() { return host.owner.call('context.sync', ref, person) },
     set(enabled: boolean, subscriptionId = ref.subscriptionId, home: MotePreferencesTarget = target) {

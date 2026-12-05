@@ -275,7 +275,8 @@ it('delivers native Hook hits without a Main to the same durable Thread as a clo
   const { createHostContext } = await import('../src/context/index.js')
   const f = await fixture()
   const owner = f.open(), target = f.shared.mote, subscriptionId = 'native'
-  const source = { adapterId:'test',accountId:'person',channelId:'group' }
+  const source = { adapterId:'test',accountId:'private-account-136',channelId:'private-chat-025' }
+  const incoming = {id:'private-id-146',kind:'text',text:'Sensitive content',senderId:'private-sender-198',automationEvent:'mention'} as const
   const person = {assertCurrent:current}
   const assertOwnAgent = vi.fn(async () => {})
   const context = createHostContext({path:join(f.root,'live.sqlite'),configurationPath:join(f.root,'settings.json'),
@@ -286,7 +287,7 @@ it('delivers native Hook hits without a Main to the same durable Thread as a clo
       collect:async(_,cursor,check,_signal,options)=>{
         await check()
         expect(options?.automation).toBe(true)
-        return {events:[{id:'inbound',kind:'text',text:'Sensitive content',senderId:'third-party',automationEvent:'mention',at:Date.now()}],
+        return {events:[{...incoming,at:Date.now()}],
           cursor:String(Number(cursor)+1),more:false}
       }}]})
   const server = new AgentMuxControlServer({socketPath:join(f.root,'hooks.sock'),automationHooks:context.automationHooks})
@@ -309,8 +310,14 @@ it('delivers native Hook hits without a Main to the same durable Thread as a clo
       threadId:time.conversationId,agentSessionId:time.agentSessionId}),{timeout:5000})
     expect(f.launch).toHaveBeenCalledTimes(1)
     expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
-    expect(JSON.stringify(vi.mocked(f.inner.kernel.input as (...args:unknown[])=>void).mock.calls)).not.toContain('Sensitive content')
-    expect(assertOwnAgent).toHaveBeenCalled()
+    const inputs = JSON.stringify(vi.mocked(f.inner.kernel.input as (...args:unknown[])=>void).mock.calls)
+    expect(inputs).toContain(config.rule.prompt)
+    const receipt = JSON.stringify(await history())
+    for (const marker of [source.accountId,source.channelId,incoming.id,incoming.text,incoming.senderId]) {
+      expect(inputs).not.toContain(marker)
+      expect(receipt).not.toContain(marker)
+    }
+    expect(assertOwnAgent).toHaveBeenCalledWith(target,expect.objectContaining({actor:{kind:'agent',id:time.agentSessionId}}))
   } finally {context.close();await server.stop();await f.close()}
 },30000)
 

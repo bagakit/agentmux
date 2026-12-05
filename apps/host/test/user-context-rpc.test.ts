@@ -112,7 +112,7 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   expect((await asMain.call('automation.hooks',{target})).hooks[0]?.rules).toEqual(saved.rules)
   await expect(asMain.call('automation.hook',{...enable,rule})).rejects.toThrow()
   expect((await rpc.call('automation.hook',{...enable,delegated:false})).rules).toEqual([{...rule,enabled:false,revision:2}])
-  expect((await asMain.call('automation.hooks',{target})).hooks[0]?.rules).toBeUndefined()
+  expect(await asMain.call('automation.hooks',{target})).toEqual({hooks:[{...ref,source,enabled:true}],next:null})
   const managedSource = {sourceId:motePresenceSourceId(original.identity!),revision:original.roleRevision!}
   const loop = { loopId:'heartbeat',managedSource,status:'active',agentSessionId:'primary',hostId:'local',lastOutcome:'sent',
     lastInputRef:{managedSource,inputKey:{agentSessionId:'primary',submissionId:'tick-1'}} } as ContinuousProgressLoop

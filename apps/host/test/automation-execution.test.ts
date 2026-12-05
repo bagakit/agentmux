@@ -6,9 +6,13 @@ import { fixture, person, ref, target, source } from './helpers/context-heartbea
 
 afterEach(() => {vi.useRealTimers()})
 const group:AutomationHookRule = { event:'group',prompt:'Review changes',thread:'shared',debounceMs:30000,maxWaitMs:40000,revision:0 }
-function live() {
+const privateFields = {
+  senderId:'private-sender-179', id:'private-message-291', text:'private-body-901',
+  channelId:'private-chat-418', accountId:'private-account-783'
+}
+function live(accountId=source.accountId) {
   vi.useFakeTimers({toFake:['Date']})
-  const f = fixture(true)
+  const f = fixture(true,accountId)
   const dispatch = vi.fn<HookDestination['threads']['dispatch']>(async (_,__,tick,current,_report,_path,_authorize,_original,_agent,verify) => {
     await current()
     await verify!('worker')
@@ -23,20 +27,20 @@ function live() {
   const page = (events:ContextSignal[],more=false) =>
     f.collect.mockResolvedValueOnce({cursor:String(Date.now()),events,more})
   const message = (id:string,fields:Partial<ContextSignal>={}):ContextSignal => ({
-    id,senderId:'sender',kind:'text',text:'DO NOT SEND',automationEvent:'group',at:Date.now(),...fields})
+    id,senderId:privateFields.senderId,kind:'text',text:privateFields.text,automationEvent:'group',at:Date.now(),...fields})
   start()
   return {f,threads,start,edit,advance,poll,page,message}
 }
 
 it('keeps approved native hits independent of history, Main heartbeat and review, with bounded debounce and restart',async()=>{
-  const {f,threads,start,edit,advance,poll,page,message} = live()
-  await f.grant()
+  const {f,threads,start,edit,advance,poll,page,message} = live(privateFields.accountId)
+  await f.grant(ref.subscriptionId,privateFields.channelId)
   await edit()
   await edit({...group,event:'mention',thread:'reuse',debounceMs:0})
   expect(f.collect).not.toHaveBeenCalled()
   advance(100)
-  const first = message('first')
-  page([message('old',{at:1}),message('mine',{senderId:source.accountId}),first,first,
+  const first = message(privateFields.id)
+  page([message('old',{at:1}),message('mine',{senderId:privateFields.accountId}),first,first,
     message('native',{automationEvent:'mention'}),{id:'ignored',senderId:'other',text:'',kind:'text',at:Date.now()}],true)
   await poll()
   expect(f.collect.mock.calls[0]![4]).toEqual({automation:true})
@@ -58,9 +62,54 @@ it('keeps approved native hits independent of history, Main heartbeat and review
   const body = threads.dispatch.mock.calls[1]![1]
   expect(body).toContain(group.prompt)
   expect(body).toContain('2 messages')
-  expect(body).not.toMatch(/DO NOT SEND|sender-id-raw|room/i)
-  expect((await f.history()).events.map(e=>e.execution?.status)).toEqual(['accepted','accepted'])
+  const history = await f.history()
+  expect(history.events.map(e=>e.execution?.status)).toEqual(['accepted','accepted'])
+  expect(f.collect.mock.calls[0]![0]).toMatchObject({accountId:privateFields.accountId,channelId:privateFields.channelId})
+  for (const value of Object.values(privateFields)) {
+    for (const [,input] of threads.dispatch.mock.calls) expect(input).not.toContain(value)
+    expect(JSON.stringify(history)).not.toContain(value)
+  }
   expect(f.send).not.toHaveBeenCalled()
+})
+
+it('revokes only the last Main edits while the user rule and calendar remain active until unsubscribe',async()=>{
+  const {f,threads,advance,poll,page,message,edit} = live()
+  await f.grant()
+  await f.set(true)
+  const main = {...person,agent:{agentSessionId:'private',hostId:'local'}}
+  const delegate = (delegated:boolean) => f.host.automationHooks.call('automation.hook',{target,...ref,enabled:true,delegated},person)
+  const mention = {...group,event:'mention' as const,thread:'reuse' as const}
+  await delegate(true)
+  // Both rules change hands. Only the last writer determines what gets paused.
+  await f.host.automationHooks.call('automation.hook',{target,...ref,enabled:true,rule:group},main)
+  await edit(mention)
+  await edit({...group,revision:1})
+  await f.host.automationHooks.call('automation.hook',{target,...ref,enabled:true,rule:{...mention,revision:1}},main)
+  advance(10)
+  page([message('ordinary'),message('addressed',{automationEvent:'mention'})])
+  await poll()
+  const states = async () => (await f.history()).events.map(({execution})=>[execution?.event,execution?.status])
+  expect(await states()).toEqual(expect.arrayContaining([['mention','pending'],['group','pending']]))
+  const revoked = await delegate(false)
+  expect(revoked.enabled).toBe(true)
+  expect(revoked.rules).toHaveLength(2)
+  expect(revoked.rules).toEqual(expect.arrayContaining([{...mention,enabled:false,revision:3},{...group,enabled:true,revision:2}]))
+  expect(await f.host.automationHooks.call('automation.hooks',{target},main)).toEqual({hooks:[{...ref,source,enabled:true}],next:null})
+  expect(await states()).toEqual(expect.arrayContaining([['mention','cancelled'],['group','pending']]))
+  expect((await delegate(true)).rules).toEqual(revoked.rules)
+  await poll(30000)
+  expect(threads.dispatch).toHaveBeenCalledTimes(1)
+  expect(threads.dispatch.mock.calls[0]![1]).toContain('group')
+  page([message('later')])
+  await poll(15000)
+  expect(await states()).toContainEqual(['group','pending'])
+  await f.host.owner.call('context.revoke',ref,person)
+  const checks = f.collect.mock.calls.length
+  await poll(60000)
+  expect(await f.host.automationHooks.call('automation.hooks',{target},person)).toEqual({hooks:[],next:null})
+  expect(await states()).toEqual(expect.arrayContaining([['mention','cancelled'],['group','accepted'],['group','cancelled']]))
+  expect(threads.dispatch).toHaveBeenCalledTimes(1)
+  expect(f.collect).toHaveBeenCalledTimes(checks)
 })
 
 it.each(['pause','withdraw','revoke','audience','replace'] as const)('fences %s before a pending input',async action=>{
@@ -73,7 +122,7 @@ it.each(['pause','withdraw','revoke','audience','replace'] as const)('fences %s 
   await poll()
   if(action==='pause') await edit({...group,revision:1},false)
   if(action==='withdraw') {
-    page([{id:signal.id,at:signal.at,senderId:'sender',text:'',kind:'text',deleted:true}])
+    page([{id:signal.id,at:signal.at,senderId:privateFields.senderId,text:'',kind:'text',deleted:true}])
     await poll(15000)
   }
   if(action==='revoke') await f.host.owner.call('context.revoke',ref,person)

@@ -124,12 +124,13 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   const source = { adapterId: 'feishu', accountId: 'ou_private', channelId: 'oc_private' }
   const granted = await rpc.call('context.subscribe', { ...ref, source, userId: 'local', target })
   expect(granted).toMatchObject({ ...ref, source, active: true })
-  expect(await second.call('automation.hooks', { target })).toEqual({ hooks: [{ ...ref, source, enabled: false }], next: null })
-  expect(await rpc.call('automation.hook', { ...ref, target, enabled: true })).toEqual({ ...ref, source, enabled: true })
+  const controls = { ...ref, source, executable: true, delegated: false, rules: [] }
+  expect(await second.call('automation.hooks', { target })).toEqual({ hooks: [{ ...controls, enabled: false }], next: null })
+  expect(await rpc.call('automation.hook', { ...ref, target, enabled: true })).toEqual({ ...controls, enabled: true })
   const privateMain = await core.connectAgentMuxRpc({endpoint:{transport:'unix',path:f.socketPath}, credentials})
   cleanup.push(()=>privateMain.dispose())
   await expect(privateMain.call('context.ls', {target})).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
-  await expect(privateMain.call('automation.hooks', {target})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  await expect(privateMain.call('automation.hooks', {target})).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
   expect(await rpc.call('context.revoke',ref)).toMatchObject({active:false})
   expect(await second.call('automation.hooks', { target })).toEqual({ hooks: [], next: null })
 
@@ -243,7 +244,7 @@ it('a supervision heartbeat freezes the exact original Mote input and shares the
   expect(loop.managedScheduleNote).toContain('Original Zone: ' + f.target.zoneId)
   for (const value of Object.values(f.target.expectedResource)) expect(loop.managedScheduleNote).toContain(value)
   expect(loop.managedScheduleNote).toContain('amux space mote dialogue supervision read --help')
-  expect(loop.managedScheduleNote).toContain('Leave recurring work to its dedicated schedule.')
+  expect(loop.managedScheduleNote).toContain('Check recurring schedules’ receipts without repeating their work.')
   const original=await f.f.client.readAgentFuturePromptIntent('main',loop.futureIntentId!)
   expect(original).toMatchObject({operationId:loop.creationOperationId,prompt:loop.prompt,continuitySource:loop.managedSource})
   await f.manager.check(f.advance())
