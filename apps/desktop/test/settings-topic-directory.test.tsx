@@ -15,10 +15,9 @@ const dom = composerDOM()
 const project = composerConfig.workspaces[0]!
 const scratch = { ...project, id: SCRATCH_WORKSPACE_ID, name: 'Topics' }
 
-it('both Work settings routes open the exact existing Topic directory', async () => {
+it('both Space settings routes open the exact existing Topic directory', async () => {
   const groups = settingsNavGroups('')
-  expect(groups.find(group => group.id === 'work')?.items.map(item => item.id)).toContain('topic')
-  expect(groups.find(group => group.id === 'know')?.items.map(item => item.id)).not.toContain('topic')
+  expect(groups.filter(group => group.items.some(item => item.id === 'topic')).map(group => group.id)).toEqual(['space'])
   const close = vi.fn(), writes = vi.spyOn(api.config, 'save')
   useAppStore.setState({ config: { ...composerConfig, workspaces: [project, scratch] }, activeWorkspaceId: project.id, mainSurface: 'workbench', loading: false })
   await dom.render(<SettingsPanel initialSection="space" onClose={close} />)

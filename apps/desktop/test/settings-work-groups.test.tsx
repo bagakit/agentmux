@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_NOTEBOOK_ID, emptyNotebookState } from '@agentmux/core/notebook-catalog'
 vi.mock('../src/renderer/src/components/settings/ToolkitScriptEditor', () => ({ default: () => <textarea /> }))
 import { SettingsPanel, visibleSettingsSections } from '../src/renderer/src/components/SettingsPanel'
-import { settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
+import { settingsCatalog, settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
 import { GlobalRecallSurface } from '../src/renderer/src/components/GlobalRecallSurface'
 import { useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
 import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingClose } from '../src/renderer/src/lib/pmo-teams-topic-floating'
@@ -28,12 +28,16 @@ beforeEach(() => {
   useNotebookLibrary.setState({ state: library, issue: null })
 })
 const section = (id: string) => dom.click(`nav [data-settings-target="${id}"]`)
-it('the real catalog and Overview expose Work and peer Mote; keyword discovery points to first-class modules', async () => {
+it('the catalog and Overview separate Attention Operations from Infra and Organization', async () => {
   const groups = settingsNavGroups('')
-  expect(groups.map(group => group.id)).toEqual(['preferences', 'cluster', 'agents', 'mote', 'work', 'know', 'browser-use', 'messages', 'automation', 'connectors', 'human-context', 'mote-context', 'toolkit'])
-  expect(groups.find(group => group.id === 'mote')?.items.map(module => module.id)).toEqual(['mote', 'mote-threads', 'mote-promotion'])
-  expect(groups.find(group => group.id === 'work')?.items.map(module => module.id)).toEqual(['space', 'topic', 'focus', 'goals'])
-  expect(groups.find(group => group.id === 'know')?.items.map(module => module.id)).toEqual(['survey', 'notes'])
+  expect(groups.map(group => group.id)).toEqual([
+    'preferences', 'messages', 'browser-use', 'capsule', 'toolkit', 'mobile', 'agents',
+    'human-context', 'mote', 'connectors', 'work', 'know', 'space', 'automation', 'cluster'
+  ])
+  expect(groups.find(group => group.id === 'mote')?.items.map(module => module.id)).toEqual(['mote', 'mote-threads', 'mote-promotion', 'context-subscriptions'])
+  expect(groups.find(group => group.id === 'work')?.items.map(module => module.id)).toEqual(['focus', 'survey', 'goals'])
+  expect(groups.find(group => group.id === 'know')?.items.map(module => module.id)).toEqual(['notes'])
+  expect(groups.find(group => group.id === 'space')?.items.map(module => module.id)).toEqual(['space', 'topic'])
   for (const [query, id] of [['SOUL', 'mote'], ['research', 'survey'], ['notebook', 'notes']])
     expect(visibleSettingsSections(query!).some(module => module.id === id)).toBe(true)
   await dom.render(<SettingsPanel onClose={() => {}} />)
@@ -62,6 +66,34 @@ it('Survey and Mote use original surface and floating owners; navigation does no
   expect(useAppStore.getState().sessions).toBe(initial.sessions)
   expect(useAppStore.getState().tabs).toBe(initial.tabs)
   expect(useNotebookLibrary.getState().state).toBe(library)
+})
+
+it('Recall guide links reveal the matching text while preserving the Note draft and selection', async () => {
+  const close = vi.fn(), save = vi.spyOn(api.config, 'save'), write = vi.spyOn(api.notebooks, 'apply')
+  await dom.render(<SettingsPanel initialSection="notes" onClose={close} />)
+  const selector = 'input[aria-label="Notes body text size"]'
+  const editor = dom.container.querySelector<HTMLInputElement>(selector)!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(editor, '21')
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  for (const [query, field, title] of [
+    ['日记', 'daily', 'Daily'], ['知识卡', 'thought-card', 'ThoughtCard'], ['双向链接', 'bilink', 'BiLink']
+  ] as const) {
+    const match = settingsCatalog.searchResults(query).find(result => result.module.id === 'notes')
+    expect(match?.targets).toContainEqual(expect.objectContaining({ id: field, kind: 'info', title }))
+    await section(`notes:${field}`)
+    const guide = dom.container.querySelector(`[data-settings-field="${field}"]`)
+    expect(guide?.textContent).toContain(title)
+    expect(guide?.closest('details')?.open).toBe(true)
+    expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe(title)
+    expect(dom.container.querySelector(selector)).toBe(editor)
+    expect(editor.value).toBe('21')
+  }
+  expect(useAppStore.getState()).toMatchObject({ mainSurface: 'workbench', recallNotebookId: 'research', recallNoteId: 'research-page' })
+  expect(close).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
 })
 
 it('Open Recall preserves the selected page and workface even while its saved notebook is unconfirmed', async () => {
@@ -115,8 +147,9 @@ it('visiting the new management modules keeps the original Space draft and cause
   await act(async () => trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
   expect(document.querySelector('[role="menu"] [data-settings-target="notes"]')?.textContent).toBe('Note')
   expect(document.querySelector('[role="menu"] [data-settings-target="mote"]')?.textContent).toBe('Motes')
-  const space = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent === 'Space')!
-  await act(async () => space.click())
+  const project = document.querySelector<HTMLElement>('[role="menuitemradio"][data-settings-target="space"]')!
+  expect(project.textContent).toBe('Project')
+  await act(async () => project.click())
   expect(dom.container.querySelector('[data-settings-pane="space"]')).toBe(originalPane)
   expect(dom.container.querySelector<HTMLInputElement>('input[value=dense]')!.checked).toBe(true)
   expect(originalPane?.textContent).toContain('Unsaved changes')

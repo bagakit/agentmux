@@ -89,8 +89,22 @@ it.each(['remote-project', 'remote-agent', 'remote-workspace'] as const)('new %s
   expect(launch).not.toHaveBeenCalled()
 })
 
+it('Project opens Node Connections so the user can choose a Host without modifying the current work', async () => {
+  const writes = vi.spyOn(api.config, 'save')
+  const original = useAppStore.getState()
+  await dom.render(<SettingsPanel initialSection="space" onClose={close} />)
+  await dom.click('[data-settings-field="project-hosts"]')
+  await act(async () => { await vi.dynamicImportSettled() })
+  const connections = dom.container.querySelector('[data-settings-pane="network-node"]:not([hidden]) [data-settings-field="mesh-devices"]')
+  expect(connections?.querySelector('[data-host-disclosure="remote"] [data-host-panel="projects"]')).toBeTruthy()
+  expect(useAppStore.getState().activeWorkspaceId).toBe(original.activeWorkspaceId)
+  expect(useAppStore.getState().sessions).toBe(original.sessions)
+  expect(writes).not.toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
+})
+
 it('Cluster Settings uses the same saved Host editor after opening Quick', async () => {
-  expect(settingsNavGroups('').find(group => group.id === 'cluster')?.items.map(item => item.id)).toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
+  expect(settingsNavGroups('').find(group => group.id === 'cluster')?.items.map(item => item.id)).toEqual(['remote-execution', 'hosts', 'devices', 'network-node'])
   expect(visibleSettingsSections('remote execution').map(item => item.id)).toContain('remote-execution')
   await dom.render(<SettingsPanel initialSection="hosts" navigationRequest={{ section: 'hosts', hostId: 'remote', field: 'connection' }} onClose={close} />)
   await vi.waitFor(() => expect(dom.container.querySelector('[data-host-name]')).toBeTruthy())

@@ -15,7 +15,7 @@ const edits: Record<string, [string, string, string]> = {
   notes: ['NotesSettingsPane.tsx', 'fontSize: valid ? fontSize : saved.fontSize', 'fontSize: saved.fontSize'],
   space: ['SpaceSettingsPane.tsx', 'draft.value.gitHistoryShowTime && <time>', 'true && <time>'],
   'topic-opens-workbench': ['TopicDirectoryAction.tsx', 'if (workspace) void openTopicDirectory(workspace).catch(reportError)', "if (workspace) setMainSurface('workbench')"],
-  'topic-in-know': ['modules/topic.tsx', "group: 'work', title: 'Topic'", "group: 'know', title: 'Topic'"]
+  'topic-in-know': ['modules/topic.tsx', "group: 'space', title: 'Topic'", "group: 'know', title: 'Topic'"]
 }
 assert.ok(!mutant || edits[mutant], 'Only a declared owning-source mutation is supported')
 const sha = (value: string) => createHash('sha256').update(value).digest('hex')

@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../src/renderer/src/components/settings/ToolkitScriptEditor', () => ({ default: () => <textarea /> }))
 import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { SettingsPanel, visibleSettingsSections } from '../src/renderer/src/components/SettingsPanel'
-import { settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
+import { settingsCatalog, settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { GoalsCommonActions } from '../src/renderer/src/components/GoalsCommonActions'
 import { api } from '../src/renderer/src/lib/api'
@@ -37,11 +37,13 @@ function transaction() {
   })
 }
 
-it('real catalog and complete Shell expose Work once; object keywords reach their owning modules', async () => {
-  expect(settingsNavGroups('').find(group => group.id === 'work')?.items.map(module => module.id)).toEqual(['space', 'topic', 'focus', 'goals'])
+it('Project and Topic share Infra / Space while keeping their own routes and editors', async () => {
+  const group = settingsNavGroups('').find(group => group.id === 'space')
+  expect(group?.domain).toBe('Infra')
+  expect(group?.items.map(module => [module.id, module.title])).toEqual([['space', 'Project'], ['topic', 'Topic']])
   for (const word of ['work', 'topic', 'project']) expect(visibleSettingsSections(word).some(module => module.id === 'space')).toBe(true)
   await dom.render(<SettingsPanel onClose={() => {}} />)
-  expect(dom.container.querySelectorAll('#settings-overview-work')).toHaveLength(1)
+  expect(dom.container.querySelectorAll('#settings-overview-space')).toHaveLength(1)
   expect(dom.container.querySelectorAll('[data-settings-pane]')).toHaveLength(0)
   await section('space')
   expect(pane('space').querySelectorAll('[data-workflows-manage]')).toHaveLength(2)
@@ -51,7 +53,18 @@ it('real catalog and complete Shell expose Work once; object keywords reach thei
   expect(dom.container.querySelector('[data-settings-pane="goals"]')).toBeNull()
 })
 
-it('real Shell route to Environments and back preserves visited Space draft without a second route', async () => {
+it('Chinese search terms find the matching Attention Operations and Infra settings', () => {
+  for (const [query, id] of [
+    ['聚焦', 'focus'], ['网页调研', 'survey'], ['工作流模板', 'goals'], ['话题知识', 'topic'],
+    ['定时任务', 'automation'], ['消息触发', 'automation-hooks'], ['持续推进', 'automation-progress'],
+    ['恢复后继续', 'automation-continuation'], ['自动跟进', 'automation-check-in'],
+    ['跨设备工作', 'remote-execution'], ['网络拓扑', 'hosts'], ['远程视图', 'devices'], ['节点配置', 'network-node']
+  ] as const) {
+    expect(visibleSettingsSections(query).map(module => module.id), query).toContain(id)
+  }
+})
+
+it('View Mesh keeps its original network destination and preserves the Project draft', async () => {
   const close = vi.fn(), write = transaction()
   await dom.render(<SettingsPanel onClose={close} initialSection="space" />)
   await dom.click('input[name=space-rail-density][value=dense]')
@@ -62,6 +75,22 @@ it('real Shell route to Environments and back preserves visited Space draft with
   await section('space')
   expect(pane('space').querySelector<HTMLInputElement>('input[value=dense]')!.checked).toBe(true)
   expect(pane('space').textContent).toContain('Unsaved changes')
+})
+
+it('Project guides and search terms point to real fields without performing their actions', async () => {
+  const close = vi.fn(), write = transaction()
+  await dom.render(<SettingsPanel initialSection="space" onClose={close} />)
+  for (const [query, field, kind] of [
+    ['项目知识', 'project-knowledge', 'info'],
+    ['Worktrees & Branches', 'project-worktrees', 'info'],
+    ['主机项目', 'project-hosts', 'action']
+  ] as const) {
+    const match = settingsCatalog.searchResults(query).find(result => result.module.id === 'space')
+    expect(match?.targets).toContainEqual(expect.objectContaining({ id: field, kind }))
+    expect(pane('space').querySelector(`[data-settings-field="${field}"]`)?.textContent).toBeTruthy()
+  }
+  expect(close).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
 })
 
 it('named management buttons consume original surface/floating owner without changing saved config or healthy Runs', async () => {
