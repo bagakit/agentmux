@@ -23,6 +23,7 @@ function agentSession(
     label: 'Codex',
     createdAt: 1,
     updatedAt: 1,
+    agentSessionUpdatedAt: 1,
     processState: 'running',
     status: { state: 'working', source: 'native-hook', observedAt: 1 },
     latestOutputBytes: 0,
@@ -80,6 +81,13 @@ describe('composerSubmitMode', () => {
     expect(mode.canSubmit).toBe(true)
     // The placeholder names where the answer goes, and when this message will go out.
     expect(mode.placeholder).toBe('Answer the Agent request in its card; messages here send after it ends…')
+  })
+
+  it('keeps the queue available without pointing to a card that cannot answer the original request', () => {
+    const mode = composerSubmitMode(agentSession({ pendingInteraction, interactionResponseUnavailableReason: 'Callback closed' }))
+    expect(mode).toMatchObject({ canType: true, canSubmit: true })
+    expect(mode.placeholder).toContain('original terminal')
+    expect(mode.placeholder).not.toContain('card')
   })
 
   it('keeps Stop reachable while a pending card is up on a working Agent', () => {
