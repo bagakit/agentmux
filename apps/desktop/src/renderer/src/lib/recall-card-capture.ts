@@ -78,7 +78,23 @@ async function capture(intent: RecallCardIntent, allowCreate = true, observedSou
   const scope = originalFileRead(resource, { zoneId, exact: true })
   const { resource: mapping, result } = await api.files.readPublic(scope)
   if (!mapping || !sameNoteResource(resource, mapping)) throw new Error('The original Note file could not be confirmed.')
+  // The event belongs to the original submission, even if the file was
+  // subsequently removed or its path was reused by a different Note.
+  const checkingEdit = intent.phase === 'checking' && noteId && intent.writeAttempt
+  if (checkingEdit) {
+    const { result: history } = await api.files.historyPublic({ ...scope, expectedResource: mapping, noteId, eventId: checkingEdit })
+    const receipt = history.status === 'read' ? history.entries.find(entry => entry.eventId === checkingEdit) : undefined
+    if (receipt?.status === 'not-applied') {
+      await persistRecallCardIntent(intent, true)
+      throw new Error('上次收藏未写入笔记。阅读点已保留，可以重新收藏。')
+    }
+    if (receipt?.status !== 'committed') throw new Error('原笔记的写入结果尚未确认，请稍后再检查。')
+  }
   const original = result.status === 'read' ? readNoteDocument(result.document.content) : null
+  if (checkingEdit && (result.status === 'deleted' || original?.status === 'valid' && original.note.noteId !== noteId)) {
+    await persistRecallCardIntent(intent, true)
+    throw new Error('上次收藏已写入，但原笔记已被移走或替换。请在笔记库中查看原件。')
+  }
   if (original?.status === 'invalid' || original?.status === 'valid' && noteId && original.note.noteId !== noteId) throw new Error('The original Note identity or contents could not be confirmed.')
   if (result.status !== 'read' && (result.status !== 'deleted' || noteId || !journalDay || !allowCreate)) {
     throw new Error(result.status === 'error' || result.status === 'unknown' ? result.message : 'The original Note cannot be read for this save.')
@@ -86,23 +102,19 @@ async function capture(intent: RecallCardIntent, allowCreate = true, observedSou
   if (original?.status === 'valid' && journalDay && noteJournalDay(original.note) !== journalDay) throw new Error('This file does not confirm the original journal day. Choose its exact Note separately.')
   const key = recallIntentKey(intent.card)
   const origins = original?.status === 'valid' ? recallCardBlocks(original.note.content) : []
-  const matches = origins.filter(item => recallIntentKey(item.card) === key &&
-    (intent.phase !== 'checking' || item.blockId === intent.operationId))
+  const matches = origins.filter(item => recallIntentKey(item.card) === key)
   if (matches.length > 1) throw new Error('This Note contains several cards from the same Reading Point. Open their original blocks before saving another.')
   const [existing] = matches
   if (existing && (recallCardHref(existing.card) !== recallCardHref(intent.card))) {
     throw new Error('The destination already contains this card identity with different content. Its existing card is kept.')
   }
-  if (intent.phase === 'checking' && intent.writeAttempt && original?.status === 'valid') {
-    const { result: history } = await api.files.historyPublic({ ...scope, expectedResource: mapping, noteId: original.note.noteId, eventId: intent.writeAttempt })
-    const receipt = history.status === 'read' ? history.entries.find(entry => entry.eventId === intent.writeAttempt) : undefined
-    if (receipt?.status === 'not-applied' && !existing) {
+  if (intent.phase === 'checking' && existing?.blockId !== intent.operationId) {
+    if (checkingEdit) {
       await persistRecallCardIntent(intent, true)
-      throw new Error('The original write did not apply. You can choose a destination and save again.')
+      throw new Error('上次收藏已写入，但原卡片已被修改或移除。请查看笔记历史。')
     }
-    if (receipt?.status !== 'committed') throw new Error('The original Note write is still unconfirmed. Its exact destination and operation are kept.')
+    throw new Error('尚未在原笔记中确认这张卡片。请稍后再检查。')
   }
-  if (!existing && intent.phase === 'checking') throw new Error('The original card could not be confirmed in this Note. This save and its exact destination are kept for checking.')
   const targetId = original?.status === 'valid' ? original.note.noteId : mintObjectId()
   let savedHeader = original?.status === 'valid' ? original.note : undefined
   const blockId = existing?.blockId ?? intent.operationId
@@ -153,6 +165,15 @@ async function capture(intent: RecallCardIntent, allowCreate = true, observedSou
     const saved = result.status === 'read'
       ? await api.files.writePublic({ ...query, content, baseContent: result.document.content, expectedRevision: result.document.revision, operationId: intent.writeAttempt! })
       : await api.files.createPublic({ ...query, content, expectedRevision: null })
+    // These exact Note writer diagnostics precede journal preparation and
+    // file IO. Never infer non-delivery from a timeout or an empty history.
+    if (saved.result.status === 'unknown' && saved.resource && sameNoteResource(saved.resource, resource) &&
+        (result.status === 'deleted' && saved.result.code === 'NOTEBOOK_JOURNAL_UNCONFIRMED' && !saved.result.noteHistory ||
+          result.status === 'read' && saved.result.noteHistory?.status === 'unconfirmed' && saved.result.noteHistory.eventId === intent.writeAttempt &&
+          (saved.result.code === 'NOTE_BASELINE_UNAVAILABLE' || saved.result.code === 'NOTE_MERGE_UNAVAILABLE'))) {
+      await persistRecallCardIntent(intent, true)
+      throw new Error('暂时无法核对目标笔记，尚未写入。阅读点已保留，请稍后重试。')
+    }
     if (result.status === 'deleted' && journalDay && (saved.result.status === 'conflict' ||
         saved.result.status === 'error' && saved.result.code === NOTEBOOK_JOURNAL_SLOT_OCCUPIED)) {
       const { writeAttempt: _attempt, partialText: _partialText, ...originalIntent } = intent
@@ -171,12 +192,23 @@ async function capture(intent: RecallCardIntent, allowCreate = true, observedSou
     if (saved.result.status !== 'written' || !saved.resource || !sameNoteResource(saved.resource, resource)) {
       throw new Error('The original file write is unconfirmed. Check the same capture to see whether the card is present.')
     }
-    if (!savedHeader) {
-      const confirmed = readNoteDocument(saved.result.content ?? content)
-      if (confirmed.status !== 'valid' || confirmed.note.noteId !== targetId || confirmed.note.journalDay !== journalDay)
-        throw new Error('The saved Daily address is unconfirmed. Check the original file before repeating this capture.')
-      savedHeader = confirmed.note
+    // The writer can merge edits and rewrite block metadata. Confirm the
+    // resulting document, never the proposed bytes or a later revision.
+    let canonical = saved.result.content
+    if (canonical === undefined) {
+      const observed = await api.files.readPublic(scope)
+      if (!observed.resource || !sameNoteResource(observed.resource, resource) || observed.result.status !== 'read' ||
+          observed.result.document.revision !== saved.result.revision) throw new Error('尚未读到这次写入的笔记版本，请检查上次保存。')
+      canonical = observed.result.document.content
     }
+    const confirmed = readNoteDocument(canonical)
+    if (confirmed.status !== 'valid' || confirmed.note.noteId !== targetId || journalDay && noteJournalDay(confirmed.note) !== journalDay)
+      throw new Error('写入回执与原笔记或日记日期不一致，请检查上次保存。')
+    const captured = recallCardBlocks(confirmed.note.content).filter(entry => recallIntentKey(entry.card) === key)
+    if (captured.length !== 1 || captured[0]!.blockId !== blockId || recallCardHref(captured[0]!.card) !== href)
+      throw new Error('写入后的笔记未能确认唯一的原卡片，请检查上次保存。')
+    if (!captured[0]!.body?.length) text = 'link-only'
+    savedHeader = confirmed.note
   }
   let catalog = await refreshNotebookLibrary()
   if (!catalog.pages[targetId] && journalDay && savedHeader) {
