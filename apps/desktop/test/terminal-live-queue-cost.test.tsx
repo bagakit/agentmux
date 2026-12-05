@@ -255,7 +255,7 @@ it('preserves visual CSI state across a history boundary', async () => {
   expect(write).not.toHaveBeenCalled()
 })
 
-it('composes overlapping live output once after backfill and preserves each query owner', async () => {
+it('composes overlapping live output once after backfill and preserves each query owner', async ({ task }) => {
   const terminal = await ready(replay(''))
   const history = 'A\x1b[6n'
   const marked = 'B\x1b[6n'
@@ -276,7 +276,8 @@ it('composes overlapping live output once after backfill and preserves each quer
     release()
     await vi.waitFor(() => expect(contents(terminal).trim()).toBe('ABCD'))
   })
-  expect(fixture.composeCalls).toBe(1)
+  const compositions = fixture.composeCalls
+  expect(compositions).toBe(1)
   await liveWriter(end)(live + 'E')
   expect(contents(terminal).trim()).toBe('ABCDE')
   expect(read).toHaveBeenCalledOnce()
@@ -284,6 +285,9 @@ it('composes overlapping live output once after backfill and preserves each quer
     ['\x1b[0n', 'user'],
     ['\x1b[0n', 'terminal-protocol']
   ])
+  Object.assign(task.meta, { benchmark: { overlap: {
+    prefixBytes: history.length, liveBytes: marked.length + live.length, backfills: read.mock.calls.length, compositions
+  } } })
 })
 
 it('drops a cursor query spanning a gap and preserves a fresh query in the same write', async () => {

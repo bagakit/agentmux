@@ -77,17 +77,21 @@ function revised(revision: number, content = originalItems[1]!.content) {
   return originalItems.map(item => ({ ...item, updatedAt: revision, ...(item.id === 'original-reply' ? { content } : {}) }))
 }
 
-it('does not measure the reading tail for replacement facts with an unchanged content signature', async () => {
+it('does not measure the reading tail for replacement facts with an unchanged content signature', async ({ task }) => {
   await render(originalItems)
   const view = geometry()
-  for (let revision = 3; revision < 15; revision++) await render(revised(revision))
+  const updates = 12
+  for (let i = 0; i < updates; i++) await render(revised(3 + i))
   expect(view.tailRect, 'Unchanged content must not force reading layout before the signature decision').not.toHaveBeenCalled()
   expect(view.readViewportHeight, 'Rendering the ruler must reuse the observed reading position').not.toHaveBeenCalled()
   expect(view.writes).toHaveLength(0)
   expect(container.querySelector('.activity-feed')).toBe(view.feed)
+  Object.assign(task.meta, { benchmark: { unchanged: {
+    updates, viewportReads: view.readViewportHeight.mock.calls.length, tailReads: view.tailRect.mock.calls.length
+  } } })
 })
 
-it('still measures and pins an actual growing tail while the original reader is following', async () => {
+it('still measures and pins an actual growing tail while the original reader is following', async ({ task }) => {
   await render(originalItems)
   const view = geometry(); view.grow()
   await render(revised(_historyFixtureEpoch(0, 0, 3), 'The current reply grows in place.'))
@@ -96,15 +100,18 @@ it('still measures and pins an actual growing tail while the original reader is 
   expect(view.readViewportHeight).toHaveBeenCalledTimes(1)
   expect(view.tailRect).toHaveBeenCalledTimes(1)
   const observer = resizes.find(owner => owner.targets.has(view.feed))!
-  view.readViewportHeight.mockClear(); view.tailRect.mockClear()
-  for (let resize = 1; resize <= 8; resize++) {
+  const resizesAfterGrowth = 8
+  for (let resize = 1; resize <= resizesAfterGrowth; resize++) {
     view.grow()
     await act(async () => observer.invoke())
     expect(view.feed.scrollTop).toBe(800 + resize * 200)
-    expect(view.readViewportHeight).toHaveBeenCalledTimes(resize)
-    expect(view.tailRect).toHaveBeenCalledTimes(resize)
+    expect(view.readViewportHeight).toHaveBeenCalledTimes(1 + resize)
+    expect(view.tailRect).toHaveBeenCalledTimes(1 + resize)
   }
   expect(container.querySelector('.activity-feed')).toBe(view.feed)
+  Object.assign(task.meta, { benchmark: { growing: {
+    resizesAfterGrowth, viewportReads: view.readViewportHeight.mock.calls.length, tailReads: view.tailRect.mock.calls.length
+  } } })
 })
 
 it('measures a growing loaded tail after Find stops following, then leaves later detached layout unmeasured', async () => {
