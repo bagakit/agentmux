@@ -16,6 +16,7 @@ when: "Work on a Goal or Ticket, or inspect its original result"
 | Edit the goal, criteria or properties | `goal update --goal ID --expected-updated-at MS --input FILE` |
 | Add Tickets under the current criteria | `goal plan append` |
 | Change existing Tickets | `goal plan revise` |
+| Request, answer or withdraw a human choice | `goal decision --goal ID --operation-id OP --input FILE` |
 | Show the Goal, plan or Ticket in Desktop | `goal focus --link URL` |
 
 Use the complete link at its original endpoint. Read the returned `goal.id`, `goal.updatedAt`,
@@ -28,6 +29,27 @@ and reconcile the requested edit with it. Keep the original operation after an u
 reply. Current values give the current record. Plan history identifies the saved revision
 and issued Ticket IDs. Share the returned `goal.address.goalUrl`, `planUrl` or
 `ticketLinks` in the conversation. For explicit display, check navigation and `presentation.goal`.
+
+## When a person must choose
+
+Lead with the question, your recommendation and what each choice changes. Keep missing
+evidence and routine execution with the responsible Agent. Never infer a request or an
+answer from status text, a message or silence.
+
+As the current Supervisor, read `goal inspect --goal ID` and check `goal.decisionRequests`
+before asking. For a new trade-off, use `goal decision` with a JSON action
+`{kind:"ask",basis,question,context,options:[{id,label,consequence},…],recommendedId}`.
+Copy `goal.closureBasis` into `basis`. Give at least two distinct options. Explain why the
+choice matters now and recommend one option by ID. The ask operation ID becomes
+`decisionId`. Withdraw an obsolete open question with `{kind:"withdraw",decisionId}`.
+
+While a question is pending, collect or review existing reports only. Do not repeat
+the question or choose on the person's behalf. Re-read the original before resuming.
+
+Only a person or device can submit `{kind:"answer",decisionId,optionId}`. Give each action
+its own operation ID. After an uncertain reply, inspect the original record and reuse
+the exact ID and action. A receipt confirms recording only. Check the actual outcome
+separately. A choice never accepts a result, stops work or grants execution authority.
 
 ## Start with a direction
 
