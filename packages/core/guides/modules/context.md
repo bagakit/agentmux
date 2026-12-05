@@ -41,9 +41,18 @@ Choose full to keep content or metadata to omit bodies and attachments. Setting
 enabled to false stops personal collection and keeps saved history. Managing
 a source does not authorize a Mote to read it or act on your behalf.
 
+To edit a source or stop a backfill without overwriting another change, include
+`expectedPolicy` with the last observed `enabled` and `retention` values. If the
+source is missing or either value has changed, the Host leaves it untouched.
+Refresh sources before retrying. Omit this field to apply the desired policy
+unconditionally, including when creating a source.
+
 Pass the same nested source to collect for one page. To request a time window,
 add `range` with integer Unix milliseconds `from` (inclusive) and `to` (exclusive).
-Check issue before more. Omit range to continue a pending window. If a page
+Check issue before more. A range with partial coverage is a pending backfill,
+even before the first page has returned. A range with unknown coverage identifies
+the last finished backfill. Regular collection failures have no range.
+Omit range to continue a pending window. If a page
 token fails, pass `restartWindow:true` without range to reopen the same window.
 If the backfill cannot be completed, repeat source with the desired policy and
 `cancelRange` set to the exact pending range. This ends that backfill and keeps
