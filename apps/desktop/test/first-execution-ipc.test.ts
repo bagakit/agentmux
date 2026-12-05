@@ -256,6 +256,35 @@ it('registered native storage handlers reject foreign contents or frames before 
   } finally { await dispose() }
 })
 
+it('private save revisions follow full hydration on the same frame without rebasing diagnostics or a late old IPC', async () => {
+  const f = await owningBridge()
+  const ui = bridge.api!.ui
+  const invoke = bridge.invoke.getMockImplementation()!
+  const key = WORKBENCH_USER_STATE_KEY
+  try {
+    const original = createWorkbenchUserDocument(ui, () => window.localStorage)
+    await original.persistent.storage.getItem(key)
+    await original.persistent.checkpoint(key, { state: { agentComposerDrafts: { original: 'Before conflict' } }, version: 1 })
+    const peer = new DatabaseSync(f.workbenchUserState.databasePath)
+    try {
+      expect(peer.prepare("UPDATE document_rows SET body = ? WHERE scope = 'agentComposerDrafts' AND name = 'original'")
+        .run(JSON.stringify('Newer draft')).changes).toBe(1)
+    } finally { peer.close() }
+    expect(await savedWorkbenchDraft()).toBe('Newer draft')
+    await expect(ui.writeWorkbenchState(workbenchDelta('Stale retry'))).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    const previous = bridge.invoke.mock.calls.filter(([channel]) => channel === 'ui:writeWorkbenchState').at(-1)!
+    const reopened = createWorkbenchUserDocument(ui, () => window.localStorage)
+    expect(await reopened.persistent.storage.getItem(key)).toMatchObject({ state: { agentComposerDrafts: { original: 'Newer draft' } } })
+    await expect(ui.requestStorageFlush()).rejects.toThrow('no matching writer acknowledgement')
+    await expect(invoke('ui:writeWorkbenchState', { ...previous[1] as object, writeRevision: 100000 }, previous[2]))
+      .rejects.toMatchObject({ code: 'WORKBENCH_USER_STATE_SUPERSEDED' })
+    expect(await savedWorkbenchDraft()).toBe('Newer draft')
+    await reopened.persistent.checkpoint(key, { state: { agentComposerDrafts: { original: 'Edited after reload' } }, version: 1 })
+    await ui.requestStorageFlush()
+    expect(await savedWorkbenchDraft()).toBe('Edited after reload')
+  } finally { await f.dispose() }
+})
+
 it('private save revisions fence a late old request through actual preload and registered Main admission', async () => {
   const f = await owningBridge()
   const invoke = bridge.invoke.getMockImplementation()!
