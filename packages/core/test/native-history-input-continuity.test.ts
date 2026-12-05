@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
+import { promptMessageId } from '../src/agent-message-identity.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { AgentMuxError } from '../src/errors.js'
 import type { AgentProvider } from '../src/agent-provider.js'
 
@@ -78,7 +80,7 @@ it('admits one exact native input before auxiliary startup or history observatio
   await f.submit(operation)
   await vi.waitFor(async () => expect((await f.client.inspectAgentInput({ key }))?.status).toBe('admitted'))
   await f.submit(operation)
-  expect(f.send).toHaveBeenCalledExactlyOnceWith('Original logical Query ' + operation, expect.anything(), undefined)
+  expect(f.send).toHaveBeenCalledExactlyOnceWith(renderHumanMessage(promptMessageId(key), 'Original logical Query ' + operation), expect.anything(), undefined)
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
   const after = (await f.store.readMetadata('recipient'))!
   expect(after.run).toEqual(f.run)
