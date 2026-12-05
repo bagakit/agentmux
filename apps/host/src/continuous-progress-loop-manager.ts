@@ -451,8 +451,10 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError('The original future definition or revision changed. Inspect this arrangement before updating it.', 'SCHEDULE_REVISION_CONFLICT')
       if (loop.creationOperationId === input.operationId || loop.lastMutation?.operationId === input.operationId || loop.pendingCompletion?.operationId === input.operationId || loop.lastTickId === input.operationId)
         throw new AgentMuxError('This operation already belongs to another original schedule action or input.', 'SCHEDULE_OPERATION_CONFLICT')
-      if (input.prompt !== undefined) schedulePromptSelection(loop, input.request, this.now())
-      for (const previous of loop.guidanceAdoptions?.filter(value => value.state !== 'adopted' && value.state !== 'refused') ?? []) {
+      const unsettled = loop.guidanceAdoptions?.filter(value => value.state !== 'adopted' && value.state !== 'refused') ?? []
+      // Validate before superseding another preparation, then recheck after any asynchronous work.
+      if (unsettled.length && input.prompt !== undefined) schedulePromptSelection(loop, input.request, this.now())
+      for (const previous of unsettled) {
         if (previous.publishedAt !== undefined || !this.futureInputs)
           throw new AgentMuxError('Inspect the original published guidance operation before starting another.', 'SCHEDULE_OPERATION_CONFLICT')
         // A fresh explicit request can replace an unpublished preparation.
@@ -966,6 +968,12 @@ export class ContinuousProgressLoopManager {
     if (method === 'schedule.create' && (params as ScheduleParamsMap['schedule.create']).checkIn &&
         (context?.caller || !context?.principal || !['user','device'].includes(context.principal.kind))) throw new AgentMuxError('Quiet follow-up requires explicit opt-in from the authenticated user or device. Existing arrangements and manual input remain available.', 'SCHEDULE_CHECK_IN_OPT_IN_REQUIRED')
     if (method === 'schedule.list' || method === 'schedule.inspect') return this.callOwned(method, params, context)
+    // Ticks can advance the cursor while a mutation waits in the per-arrangement queue.
+    // Keep the request digest independent from this Host-local target.
+    const update = method === 'schedule.update' ? params as ScheduleParamsMap['schedule.update'] : undefined
+    const prompt = update?.prompt === undefined ? undefined : update
+    if (prompt && !this.running) await this.start()
+    const target = prompt && pinSchedulePromptTarget(this.require(prompt.scheduleId), prompt)
     const create = params as ScheduleParamsMap['schedule.create']
     const key = method === 'schedule.create' ? create.managedSource ? 'managed:' + create.managedSource.sourceId : create.checkIn && create.target ? 'checkin:' + JSON.stringify([create.target.hostId, create.target.agentSessionId, create.target.providerId, create.target.workspacePath]) : this.scheduleCreationKey(create.operationId) :
       method === 'schedule.subscribe' ? this.scheduleCreationKey((params as ScheduleParamsMap['schedule.subscribe']).operationId) : (params as ScheduleParamsMap['schedule.pause']).scheduleId
@@ -975,10 +983,10 @@ export class ContinuousProgressLoopManager {
       const waiting = existing && this.unconfirmedArrangementWrites.get(existing)
       if (waiting && waiting.kind === 'transfer')
         throw new AgentMuxError('The original Automation transfer is unconfirmed. Inspect its handoff before editing.', 'SCHEDULE_OPERATION_CONFLICT')
-      const retriesThread = method === 'schedule.migrate' || method === 'schedule.update' && (params as ScheduleParamsMap['schedule.update']).prompt !== undefined
-      if (waiting && (!retriesThread ||
-          (params as ScheduleParamsMap['schedule.update']).operationId !== waiting.operationId))
+      const retry = method === 'schedule.migrate' ? (params as ScheduleParamsMap['schedule.migrate']).operationId : prompt?.operationId
+      if (waiting && retry !== waiting.operationId)
         throw new AgentMuxError('A Thread arrangement write is unconfirmed. Retry its exact operation first.', 'SCHEDULE_MIGRATION_UNCONFIRMED')
+      if (prompt && target) return this.updateSchedulePrompt(prompt, target, context) as Promise<ScheduleResultMap[M]>
       return this.callOwned(method, params, context, pauseReason)
     })
   }
@@ -1164,8 +1172,7 @@ export class ContinuousProgressLoopManager {
     return { ...list, selfScope: { target, ...(mote ? { mote } : {}), ...(issue ? { issue } : {}) } }
   }
 
-  private async callOwned<M extends ScheduleMethod>(method: M, input: ScheduleParamsMap[M], context?: ScheduleOwnerContext, pauseReason: ContinuousProgressPauseReason = 'manual'): Promise<ScheduleResultMap[M]> {
-    const params = parseScheduleRpcParams(method, input)
+  private async callOwned<M extends ScheduleMethod>(method: M, params: ScheduleParamsMap[M], context?: ScheduleOwnerContext, pauseReason: ContinuousProgressPauseReason = 'manual'): Promise<ScheduleResultMap[M]> {
     await this.start()
     const scope = { executionScope: 'connected-host' as const }
     if (method === 'schedule.list') {
@@ -1250,33 +1257,13 @@ export class ContinuousProgressLoopManager {
       return { ...scope, schedule, diskDurability: 'confirmed' } as ScheduleResultMap[M]
     }
     if (method === 'schedule.update') {
-      const p = params as ScheduleParamsMap['schedule.update'], loop = this.require(p.scheduleId), digest = continuousProgressRequestDigest(p)
-      if (p.prompt !== undefined) {
-        const actor = context?.principal
-        if (context?.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device')
-          throw new AgentMuxError('Editing the original schedule prompt requires an authenticated user or device at its Host.', 'CONTROL_PERMISSION_DENIED')
-        const target = pinSchedulePromptTarget(loop, p)
-        if (loop.threadSpace || loop.moteWork?.kind === 'internal') {
-          const schedule = await this.updateThreadPrompt(p, target, digest, { kind: actor.kind, id: actor.id }, context)
-          return { ...scope, schedule, diskDurability: 'confirmed' } as ScheduleResultMap[M]
-        }
-        const qualify = async (current: ContinuousProgressLoop) => {
-          if (current.managedSource || current.subscription || current.moteWork || current.threadSpace || !current.futureIntentId || !current.creationOperationId ||
-              current.checkIn || !isAgentSchedule(current) || current.status === 'stopped')
-            throw new AgentMuxError('Prompt updates require an existing plain direct arrangement.', 'SCHEDULE_PROMPT_UPDATE_UNAVAILABLE')
-        }
-        await qualify(loop)
-        const saved = await this.adoptDefinition({ loopId: loop.loopId, expectedRevision: p.expectedRevision,
-          expectedDefinition: { intentId: loop.futureIntentId!, operationId: loop.currentDefinition?.operationId ?? loop.creationOperationId! },
-          operationId: p.operationId, requestDigest: digest, actor: { kind: actor.kind, id: actor.id },
-          guidanceRevision: digest, prompt: p.prompt, request: target }, qualify, context)
-        if (saved.state !== 'adopted')
-          throw new AgentMuxError(saved.issue ?? 'The original prompt update is still preparing. Inspect the same operation.', 'SCHEDULE_PROMPT_UPDATE_UNCONFIRMED')
-        return { ...scope, schedule: this.require(loop.loopId), diskDurability: 'confirmed' } as ScheduleResultMap[M]
-      }
-      if (loop.managedSource && context?.caller) throw new AgentMuxError('Only the original standing configuration owner can edit this managed arrangement.', 'CONTROL_PERMISSION_DENIED')
-      if (!isAgentSchedule(loop) || loop.everyMs === undefined || loop.status === 'stopped') throw new AgentMuxError('Only the original retained repeating arrangement can change interval.', 'SCHEDULE_CANCELLED')
-      await this.authorizeCaller(loop, context)
+      const p = params as ScheduleParamsMap['schedule.update']
+      const digest = continuousProgressRequestDigest(p)
+      const before = this.require(p.scheduleId)
+      if (before.managedSource && context?.caller) throw new AgentMuxError('Only the original standing configuration owner can edit this managed arrangement.', 'CONTROL_PERMISSION_DENIED')
+      await this.authorizeCaller(before, context)
+      const loop = this.require(p.scheduleId)
+      if (p.everyMs === undefined || loop.everyMs === undefined || loop.status === 'stopped') throw new AgentMuxError('Only the original retained repeating arrangement can change interval.', 'SCHEDULE_CANCELLED')
       if (loop.threadMigration?.operationId === p.operationId ||
           loop.threadPromptRevisions?.some(change => change.operationId === p.operationId) ||
           loop.guidanceAdoptions?.some(change => change.operationId === p.operationId))
@@ -1332,6 +1319,47 @@ export class ContinuousProgressLoopManager {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
+  private async updateSchedulePrompt(request: SchedulePromptUpdate, target: SchedulePromptTarget,
+    context?: ScheduleOwnerContext): Promise<ScheduleResultMap['schedule.update']> {
+    const principal = context?.principal
+    if (context?.caller || !principal || principal.kind !== 'user' && principal.kind !== 'device')
+      throw new AgentMuxError('Editing the original schedule prompt requires an authenticated user or device at its Host.', 'CONTROL_PERMISSION_DENIED')
+    const actor: ContinuousProgressGuidanceAdoption['actor'] = { kind: principal.kind, id: principal.id }
+    const { scheduleId, expectedRevision, operationId, prompt } = request
+    const requestDigest = continuousProgressRequestDigest(request)
+    const loop = this.require(scheduleId)
+    const receipt = (schedule: ContinuousProgressLoop): ScheduleResultMap['schedule.update'] =>
+      ({ executionScope: 'connected-host', schedule, diskDurability: 'confirmed' })
+    // A confirmed edit is still the same operation after migration, cancellation or expiry.
+    const original = loop.threadPromptRevisions?.find(edit => edit.operationId === operationId)
+      ?? loop.guidanceAdoptions?.find(edit => edit.operationId === operationId)
+    if (original) {
+      if (original.requestDigest !== requestDigest || !isDeepStrictEqual(original.actor, actor))
+        throw new AgentMuxError('The original schedule prompt operation changed.', 'SCHEDULE_OPERATION_CONFLICT')
+      if (!('state' in original) || original.state === 'adopted') {
+        context?.signal?.throwIfAborted()
+        await context?.assertCurrent?.()
+        return receipt(this.require(scheduleId))
+      }
+      if (loop.threadSpace || loop.moteWork)
+        throw new AgentMuxError('The original direct edit was not published before migration.', 'SCHEDULE_OPERATION_CONFLICT')
+    }
+    if (loop.threadSpace || loop.moteWork?.kind === 'internal')
+      return receipt(await this.updateThreadPrompt(request, target, requestDigest, actor, context))
+
+    const qualify = async (current: ContinuousProgressLoop) => {
+      if (current.managedSource || current.subscription || current.moteWork || current.threadSpace || !current.futureIntentId || !current.creationOperationId ||
+          current.checkIn || !isAgentSchedule(current) || current.status === 'stopped')
+        throw new AgentMuxError('Prompt updates require an existing plain direct arrangement.', 'SCHEDULE_PROMPT_UPDATE_UNAVAILABLE')
+    }
+    await qualify(loop)
+    const saved = await this.adoptDefinition({ loopId: scheduleId, expectedRevision,
+      expectedDefinition: { intentId: loop.futureIntentId!, operationId: loop.currentDefinition?.operationId ?? loop.creationOperationId! },
+      operationId, requestDigest, actor, guidanceRevision: requestDigest, prompt, request: target }, qualify, context)
+    if (saved.state !== 'adopted')
+      throw new AgentMuxError(saved.issue ?? 'The original prompt update is still preparing. Inspect the same operation.', 'SCHEDULE_PROMPT_UPDATE_UNCONFIRMED')
+    return receipt(this.require(scheduleId))
+  }
   private async updateThreadPrompt(request: SchedulePromptUpdate, target: SchedulePromptTarget, requestDigest: string,
     actor: { kind: 'user' | 'device'; id: string }, context?: ScheduleOwnerContext): Promise<ContinuousProgressLoop> {
     const { scheduleId, expectedRevision, operationId, prompt } = request
@@ -1342,15 +1370,12 @@ export class ContinuousProgressLoopManager {
       await context?.assertCurrent?.()
       const loop = this.require(scheduleId)
       const writing = this.unconfirmedArrangementWrites.get(scheduleId)
-      const pendingWrite = writing?.kind === 'thread' ? writing : undefined
-      const revisions = (pendingWrite?.candidate ?? loop).threadPromptRevisions ?? []
-      const original = revisions.find(edit => edit.operationId === operationId)
-      if (original) {
-        if (original.requestDigest !== requestDigest || !isDeepStrictEqual(original.actor, actor))
-          throw new AgentMuxError('The original schedule prompt operation changed.', 'SCHEDULE_OPERATION_CONFLICT')
-        return pendingWrite ? await this.commitThreadChange(pendingWrite.candidate, operationId) : await this.confirmScheduleSnapshot(scheduleId)
+      if (writing?.kind === 'thread') {
+        const pending = writing.candidate.threadPromptRevisions?.find(edit => edit.operationId === operationId)
+        if (pending?.requestDigest !== requestDigest || !isDeepStrictEqual(pending.actor, actor))
+          throw new AgentMuxError('The original Thread edit is unconfirmed. Retry that same request.', 'SCHEDULE_OPERATION_CONFLICT')
+        return await this.commitThreadChange(writing.candidate, operationId)
       }
-      if (pendingWrite) throw new AgentMuxError('The original operation belongs to another Thread change.', 'SCHEDULE_OPERATION_CONFLICT')
       if (loop.status === 'stopped' || loop.subscription || loop.revision !== expectedRevision)
         throw new AgentMuxError('The original ordinary Thread arrangement or revision changed.', 'SCHEDULE_REVISION_CONFLICT')
       if ([loop.creationOperationId, loop.threadMigration?.operationId, loop.lastMutation?.operationId, loop.pendingCompletion?.operationId].includes(operationId))
@@ -1359,7 +1384,7 @@ export class ContinuousProgressLoopManager {
       const recordedAt = this.now()
       const selection = schedulePromptSelection(loop, target, recordedAt)
       return await this.commitThreadChange({ ...loop, revision: expectedRevision + 1,
-        threadPromptRevisions: [...revisions, { operationId, expectedRevision, requestDigest, actor, prompt, selection, recordedAt }],
+        threadPromptRevisions: [...(loop.threadPromptRevisions ?? []), { operationId, expectedRevision, requestDigest, actor, prompt, selection, recordedAt }],
         ...(pending && pending.prompt === undefined ? { pendingCompletion: { ...pending, prompt: scheduleDefinitionPrompt(loop) } } : {}) }, operationId)
     } finally { this.adoptingDefinitions.delete(scheduleId) }
   }
@@ -2440,7 +2465,7 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError(source.reason, 'SCHEDULE_DEFINITION_UNAVAILABLE')
       }
     } : undefined
-    const prompt = loop.pendingCompletion?.prompt ?? scheduleDefinitionPrompt(loop)
+    const prompt = scheduleDefinitionPrompt(loop)
     this.patch(loopId, { pendingCompletion: { id: operationId, operationId, prompt }, lastTickId: operationId, lastTickAt: checkAt })
     await this.saveLoop(loopId)
     try {
