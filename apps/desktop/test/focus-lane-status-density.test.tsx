@@ -70,6 +70,10 @@ it('Recovery badges stay bounded while every interrupted task remains in its ori
   await act(async()=>useAppStore.setState({sessions:[agent('working'),...Array.from({length:105},(_,i)=>agent('offline-'+i,true))]}));await mount()
   const state=useAppStore.getState(),group=section('idle'),header=group.querySelector<HTMLElement>('header')!
   expect(header.querySelector('.focus-context-group__count')?.textContent).toBe('99+');expect(header.getAttribute('aria-label')).toContain('Recovery 105')
-  expect(group.querySelectorAll('.focus-context')).toHaveLength(105);expect(group.querySelector('[data-session-id="offline-0"]')?.textContent).toContain('Run interrupted')
+  expect(group.querySelectorAll('.focus-context')).toHaveLength(105)
+  const original = group.querySelector('[data-session-id="offline-0"]')
+  expect(original?.getAttribute('aria-label')).toContain('Run interrupted')
+  expect(original?.getAttribute('aria-label')).toContain('Recovery unconfirmed')
+  expect(original?.getAttribute('data-state')).toBe('disconnected')
   expect(container.querySelector('[aria-label="Disconnected projects"]')).toBeNull();expect(useAppStore.getState().sessions).toBe(state.sessions);expect(useAppStore.getState().agentFocus).toBe(state.agentFocus);expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts)
 })

@@ -52,10 +52,13 @@ app.whenReady().then(async()=>{try{
       }
       return [...document.querySelectorAll('.global-focus-main .focus-project-lanes__title')].map(bar => {
         const { left, right, top, height } = bar.getBoundingClientRect()
-        const controls = [...bar.querySelectorAll('button, .focus-context-group__bucket')].filter(node => node.offsetWidth)
-        const misplaced = controls.filter(node => {
+        const controls = bar.querySelectorAll('button, .focus-context-group__bucket, .focus-context-group__count')
+        const misplaced = [...controls].filter(node => {
           const rect = node.getBoundingClientRect()
-          return rect.left < left - 1 || rect.right > right + 1 || Math.abs(rect.y + rect.height / 2 - top - height / 2) > 2
+          if (!rect.width || rect.left < left - 1 || rect.right > right + 1) return true
+          // Counts intentionally sit a little higher than their glyph.
+          if (node.classList.contains('focus-context-group__count')) return rect.top < top || rect.bottom > top + height
+          return Math.abs(rect.y + rect.height / 2 - top - height / 2) > 2
         })
         return {
           kind: bar.closest('[data-focus-collection]') ? 'collection' : 'project',
@@ -72,7 +75,7 @@ app.whenReady().then(async()=>{try{
     for (const { kind, title, body, height, nameWidth, menuWidth, misplaced } of bars) {
       const scene = `${theme} ${width} ${kind}`
       assert.ok(height <= 36, `${scene} heading wrapped to ${height}px`)
-      assert.ok(nameWidth > 0 && menuWidth > 0, `${scene} missing title or menu`)
+      assert.ok(nameWidth > 0 && menuWidth >= 20, `${scene} missing title or menu`)
       assert.deepEqual(misplaced, [], `${scene} controls left the heading row`)
       assert.ok(Math.abs(title - body) >= 16, `${theme} ${width} ${kind} bar blends into its lane (${title} vs ${body})`)
     }
