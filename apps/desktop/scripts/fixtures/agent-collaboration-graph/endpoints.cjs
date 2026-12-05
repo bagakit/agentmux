@@ -202,10 +202,15 @@ module.exports = async function endpoints({ win, result, read, click, key, move,
   const sample = async label => {
     await until('original endpoint layout settles', () => read('globalThis.__collaborationCaptureLayout?.busy===false'))
     await settle(); const measured = await read(`(${observe.toString()})(${JSON.stringify(label)})`)
-    const workers = await read('window.graphCapture.workerSamples()'), latest = workers.filter(worker => worker.request?.type === 'route' && worker.complete).at(-1)
-    assert.ok(latest?.request?.connectionIds?.length, 'A nonempty original route request must have completed'); measured.geometry.missingPaths = latest.request.connectionIds.filter(id => !measured.geometry.pathIds.includes(id))
-    const structure = workers.filter(worker => worker.complete && worker.input?.ids?.length).at(-1)
-    assert.ok(structure?.request?.id, 'The original full structural input must exist before observing an endpoint')
+    const workers = await read('window.graphCapture.workerSamples()')
+    // Arrange and reconcile can deliver every route. Incremental route work
+    // belongs only to the structural request that precedes it.
+    const structure = workers.findLast(worker => worker.complete && worker.input?.ids?.length)
+    assert.ok(structure?.request?.connectionIds.length, 'The original nonempty structural request must have completed')
+    const requests = workers.slice(workers.indexOf(structure)).filter(worker => worker.complete)
+    const delivered = new Set(requests.flatMap(worker => [...worker.pathIds ?? [], ...worker.retainedPathIds ?? []]))
+    measured.geometry.missingPaths = requests.flatMap(worker => worker.request.connectionIds)
+      .filter(id => !delivered.has(id) || !measured.geometry.pathIds.includes(id))
     measured.structuralInput = { requestId: structure.request.id, subjects: structure.input.ids.map(id => JSON.parse(id)[1]) }
     data.samples.push(measured); await frame(label); return measured
   }
