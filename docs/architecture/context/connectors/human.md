@@ -13,13 +13,24 @@
 | 账号能列出哪些会话 | `discover` 返回的会话页 | 已读取消息或向 Mote 授权 |
 | 能否以本人名义发送 | 支持代发的用户适配器与 AMUX 的单次批准 | 平台已收到消息 |
 
-[Slack 用户适配器](../../../../packages/connectors/src/human/slack.ts)以工作区和用户两个 ID 确认账号，只读本人会话列表、指定会话信息和历史页。它按原始微秒区分同一毫秒内的编辑。遇到平台限流，同一适配器实例对该工作区的相同方法等到允许重试的时刻，其他方法与工作区仍可使用。接口无法凭一条消息消失判定撤回，也不提供用户代发。
+[Slack OpenAPI](../../../../packages/connectors/src/human/slack.ts)以工作区和用户两个 ID 确认账号，只读本人会话列表、指定会话信息和历史页。它按原始微秒区分同一毫秒内的编辑。遇到平台限流，同一适配器实例对该工作区的相同方法等到允许重试的时刻，其他方法与工作区仍可使用。接口无法凭一条消息消失判定撤回，也不提供用户代发。
 
-[飞书用户适配器](../../../../packages/connectors/src/human/feishu.ts)在一次操作内固定同一用户令牌，核对平台返回的用户 ID，再读指定会话或发送经批准的原文。只按平台给出的变更时间和撤回标记确认变化。身份改变、权限不足或凭据过期都不能借用应用身份继续。配置与权限边界见 [amux context](../../../../packages/core/guides/modules/context.md)。
+[Lark OpenAPI](../../../../packages/connectors/src/human/feishu.ts)在一次操作内固定同一用户令牌，核对平台返回的用户 ID，再读指定会话或发送经批准的原文。只按平台给出的变更时间和撤回标记确认变化。身份改变、权限不足或凭据过期都不能借用应用身份继续。配置与权限边界见 [amux context](../../../../packages/core/guides/modules/context.md)。
 
-### 首次核验个人账号
+## Lark CLI
 
-在 Human Context → Sources 选择 Add source，点已有账号或选择平台，输入平台签发的个人令牌。用户点击 Verify and connect 后，受信的 Desktop 主文档将当次输入交给 Main，Main 从原 Host 核对是否指定自定义文件，调用[用户身份适配器](../../../../packages/connectors/src/human/index.ts)核验并保存，再向原 Host 确认账号可见。页面只收到核验过的账号标识。核验通过后可直接浏览会话或手填 ID。没有平台授权时，展开令牌帮助查看官方指南。此流程不申请平台权限。
+[Lark CLI 连接器](../../../../packages/connectors/src/human/feishu-cli.ts)使用原 Host 上已登录的 [lark-cli](https://github.com/larksuite/cli/tree/v1.0.96)，以 1.0.96 的 JSON 协议为准。凭据由 CLI 管理。它与 Lark OpenAPI 共用[会话和消息解析](../../../../packages/connectors/src/human/feishu-history.ts)，不共享凭据、授权或游标。OpenAPI 保留 `feishu` 和原 `ou_…`，CLI 使用 `feishu-cli` 和 `品牌:配置名:应用 ID:open_id`。切换默认配置不改变已保存来源。改名、换应用或换用户后，须恢复原配置或另选新来源。失败时不切换连接器。
+
+1. 确保运行 Host 的用户能从 PATH 调用 `lark-cli`。配置目录默认是 `~/.lark-cli`，也可由 Host 的 `LARKSUITE_CLI_CONFIG_DIR` 指定绝对路径。使用 CLI 的应用配置和用户登录，不接收环境变量中的临时令牌。
+2. 在 Human Context → Sources → Add source 选择 Lark CLI。也可在 Human Connectors 中选择本机配置。`context.accounts` 对应本机 `profile list` 和 `whoami --as user`，核验时才访问平台。未登录时使用原配置登录后刷新。
+3. 先按需检查[会话](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_list.go)和[消息](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_messages_list.go)的用户权限。示例 `lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"` 依次检查列会话、读群聊、读单聊。只保留需要的范围。需要补授权时由本人用同样的配置和选定范围执行 `auth login`，应用和租户也须允许。AgentMux 不替人申请权限。
+4. 点击 Check account，再浏览会话或输入准确的 `oc_…`，保存来源并按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
+
+[执行器](../../../../packages/connectors/src/human/lark-cli.ts)逐次固定配置和用户身份，核对 `whoami` 和平台 `user_info.open_id`。读取前复查授权，核对配置文件版本，读取后复核配置与账号。如果有人同时改动配置，整页拒收，已发出的 GET 无法收回。CLI 缺少将单次请求原子限定到指定用户 ID 的参数，只开放本人按需读取。后台采集、实时订阅、Hook 和代发均不可用。本人仍可授权 Mote 查阅指定日期的本地归档。
+
+## OpenAPI 账号的首次核验
+
+在 Human Context → Sources 选择 Add source，点已有账号或选择 OpenAPI 接入，输入平台签发的个人令牌。用户点击 Verify and connect 后，受信的 Desktop 主文档将当次输入交给 Main，Main 从原 Host 核对是否指定自定义文件，调用[用户身份适配器](../../../../packages/connectors/src/human/index.ts)核验并保存，再向原 Host 确认账号可见。页面只收到核验过的账号标识。核验通过后可直接浏览会话或手填 ID。没有平台授权时，展开令牌帮助查看官方指南。此流程不申请平台权限。
 
 [账号存储](../../../../packages/connectors/src/human/account-store.ts)位于原 Host 数据目录。平台各用独立的私有目录，以账号 ID 的摘要定位实例。账号记录与令牌分开保存，列账号只读账号记录。仅新增时写入新目录，续期只原子替换本人令牌。已有来源的凭据修复在写入前核对原账号。账号不符、平台拒绝或验证失败不替换旧凭据。保存结果未确认时先刷新列表并核验原账号。自定义文件优先，其次按精确账号读取托管凭据，仅没有该实例时才检查原默认文件。验证失败不会切换到其他凭据。
 
@@ -32,7 +43,7 @@
 | [飞书用户凭据](https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token) | `feishu-user-token` | `AGENTMUX_FEISHU_USER_TOKEN_FILE` |
 | [Slack 用户凭据](https://docs.slack.dev/authentication/tokens/) | `slack-user-token` | `AGENTMUX_SLACK_USER_TOKEN_FILE` |
 
-飞书适配器只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取指定的绝对文件路径。错误的自定义设置不会改读默认文件。文件核验失败时，`context.account` 沿用原错误码，消息说明失败原因，`detail` 只标明所用默认文件名或变量名，不带目录、变量值或令牌。此时未向平台核验。平台拒绝或网络故障发生在下一步，不能据此判定本机文件缺失。
+Lark OpenAPI 只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取指定的绝对文件路径。错误的自定义设置不会改读默认文件。文件核验失败时，`context.account` 沿用原错误码，消息说明失败原因，`detail` 只标明所用默认文件名或变量名，不带目录、变量值或令牌。此时未向平台核验。平台拒绝或网络故障发生在下一步，不能据此判定本机文件缺失。
 
 核验通过后，选择原账号下的[飞书会话 ID](https://open.feishu.cn/document/server-docs/group/chat/intro)或 [Slack 会话 ID](https://docs.slack.dev/reference/methods/conversations.list/)。
 
@@ -40,16 +51,17 @@
 
 ## 账号与会话发现
 
-`discover` 每次用同一用户令牌核对原账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号用 `next` 续查，直到它为 `null`。发现不查询对方资料，也不创建订阅。
+`discover` 每次由原连接器核对用户账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号用 `next` 续查，直到它为 `null`。发现不查询对方资料，也不创建订阅。
 
-- 飞书的[群列表](https://open.feishu.cn/document/server-docs/group/chat/list)只含用户加入的群，不含单聊。应用需启用机器人能力并具备群信息读取权限，如 `im:chat:read`。调用仍使用用户令牌。按 `has_more` 和 `page_token` 续查。
+- Lark CLI 按原用户请求群和单聊列表，携带 `types=p2p,group`。只保留会话 ID 与可用名称。
+- Lark OpenAPI 沿用飞书的[群列表](https://open.feishu.cn/document/server-docs/group/chat/list)只含用户加入的群，不含单聊。应用需启用机器人能力并具备群信息读取权限，如 `im:chat:read`。调用仍使用用户令牌。按 `has_more` 和 `page_token` 续查。
 - Slack 的 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/) 按当前用户的成员关系列举公开频道、私有频道、单聊与多人私聊。可见范围受 `channels:read`、`groups:read`、`im:read`、`mpim:read` 限制。按 [next_cursor](https://docs.slack.dev/apis/web-api/pagination/) 续查。
 
-每次操作重新读取 Host 的私有凭证文件。依据[飞书错误码](https://open.feishu.cn/document/server-docs/api-call-guide/generic-error-code)和 [Slack 认证回执](https://docs.slack.dev/reference/methods/auth.test/) 区分过期、认证被拒、权限不足和 Slack 令牌撤销。网络异常或未知错误不证明令牌失效。过期时由原账号在平台续期，通过 Update token 更新已保存的账号或替换原先配置的文件，再用 `account` 核实身份。适配器不保存刷新令牌，也不自动续期或重发。
+OpenAPI 每次操作重新读取 Host 的私有凭证文件。依据[飞书错误码](https://open.feishu.cn/document/server-docs/api-call-guide/generic-error-code)和 [Slack 认证回执](https://docs.slack.dev/reference/methods/auth.test/) 区分过期、认证被拒、权限不足和 Slack 令牌撤销。网络异常或未知错误不证明令牌失效。过期时由原账号在平台续期，通过 Update token 更新已保存的账号或替换原先配置的文件，再用 `account` 核实身份。适配器不保存刷新令牌，也不自动续期或重发。
 
 ## 实时事件分类
 
-飞书与 Slack 的 `openLiveWindow(source, from)` 从启用时刻（UTC 毫秒，含下界）冻结实时首窗，不沿用普通采集的默认历史长度。首窗各页和重开同一未完成窗口都保留毫秒切点，飞书按整秒读取后再裁掉早于切点的记录。末页游标继续向前检查并回看边界秒，指定区间补采的末页则不续接。Host 仍须逐条按规则的实际启用时间判定新消息。
+Lark OpenAPI 与 Slack OpenAPI 的 `openLiveWindow(source, from)` 从启用时刻（UTC 毫秒，含下界）冻结实时首窗，不沿用普通采集的默认历史长度。首窗各页和重开同一未完成窗口都保留毫秒切点，飞书按整秒读取后再裁掉早于切点的记录。末页游标继续向前检查并回看边界秒，指定区间补采的末页则不续接。Host 仍须逐条按规则的实际启用时间判定新消息。
 
 `automation` 表示适配器可以核实实时页的入站消息。Host 为已授权的事件检查调用 `collect` 时显式传入第五参 `{ automation: true }`。
 

@@ -141,8 +141,9 @@ Runtime 中的 Providers 展示能力与可用性，Executors 管理执行配置
 
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
-| Lark | 主动核验本机飞书个人账号，查看适配器能力和[令牌配置](../packages/core/guides/modules/context.md#verify-a-user-account)，转到 Sources。 | `amux context connectors`、`amux context accounts`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[飞书](../packages/connectors/src/human/feishu.ts) |
-| Slack | 主动核验本机工作区与用户，查看只读能力和令牌配置，转到 Sources。 | `amux context connectors`、`amux context accounts`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[Slack](../packages/connectors/src/human/slack.ts) |
+| Lark CLI | 选择并核验本机配置，按需读取群和单聊。登录与续期由 CLI 管理。 | `amux context connectors`、`amux context accounts`、`amux context account` | [账号编辑](../apps/desktop/src/renderer/src/components/settings/context/AccountEditor.tsx)、[CLI 用户连接器](../packages/connectors/src/human/feishu-cli.ts) |
+| Lark OpenAPI | 主动核验本机飞书个人账号，查看适配器能力和[令牌配置](../packages/core/guides/modules/context.md#verify-a-user-account)，转到 Sources。 | `amux context connectors`、`amux context accounts`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[飞书](../packages/connectors/src/human/feishu.ts) |
+| Slack OpenAPI | 主动核验本机工作区与用户，查看只读能力和令牌配置，转到 Sources。 | `amux context connectors`、`amux context accounts`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[Slack](../packages/connectors/src/human/slack.ts) |
 
 ## Attention Operations
 

@@ -23,7 +23,7 @@
 
 ## 从设置找到对应主体
 
-[设置目录](../../settings-catalog.md#connectors)的 Connectors 先区分外部身份，再选平台。应用内对话的偏好归 Messages 下的 Conversation。[Automation](../system-ownership.md#automation) 管理时间和事件触发，使用授权后的上下文。两个 Lark 入口的图标可以相同，机器人直达链接只使用[目录中声明为 Agent 的平台](../../../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts)。个人账号由原 Host 按用户操作验证。
+[设置目录](../../settings-catalog.md#connectors)的 Connectors 先区分外部身份，再选连接器和账号。同一品牌可以有多种接入。用户侧的 Lark CLI、Lark OpenAPI 各自核验身份和管理来源，Agent 侧的 Lark 继续以应用身份接入。应用内对话的偏好归 Messages 下的 Conversation。[Automation](../system-ownership.md#automation) 管理时间和事件触发，使用授权后的上下文。用户侧的品牌图标附接入方式角标。机器人直达链接只使用[目录中声明为 Agent 的平台](../../../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts)。个人账号由原 Host 按用户操作验证。
 
 Desktop 在 [Human Connectors](../../../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx) 管理用户账号、查看适配器能力和核验结果。[Sources](../../../apps/desktop/src/renderer/src/components/settings/context/HumanSourcesPane.tsx) 复用同一套账号配置与核验界面，能在原处添加个人连接器、选择会话并管理本机来源，全程无需 Mote Home。[Access & Permissions 和 Subscriptions](../../../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx) 才按原 Home 查询授权和进度。三者沿用本机用户的 Core RPC。单次批准沿用原回执，桌面设置不接入发送方法。打开各页不产生发送批准，也不推进已阅位置。
 
