@@ -14,6 +14,8 @@ For the Mote's Agent identity (Bot), use [connection](connection.md "amux:ref co
 Neither identity grants access to the other.
 Every command here accepts JSON via `--input FILE|-`.
 
+To watch future arrivals and give private advice, use [mote-watch](../actions/mote-watch.md "amux:ref code").
+
 ## Manage personal sources as the local user
 
 These commands require the original local user. They work without a Mote or

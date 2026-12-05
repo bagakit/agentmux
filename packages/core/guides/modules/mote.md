@@ -1,7 +1,7 @@
 ---
 summary: "Mote main-Agent collaboration, original-file memory and the route to the PMO working manual"
 roles: "Mote main Agents and members"
-when: "Collaborate, maintain useful knowledge or coordinate delivery"
+when: "Collaborate, watch a subscribed conversation, maintain knowledge or coordinate delivery"
 ---
 
 # mote
@@ -63,6 +63,7 @@ Each command returns one local manual. Reading it performs no operation.
 - Private messages between Motes: [mote-direct](../actions/mote-direct.md "amux:ref")
 - Member assignment, linking Dispatch to a Thread, oversight or heartbeat follow-through: [mote-team](../actions/mote-team.md "amux:ref")
 - Main setup, rollover, recovery, input receipts or Thread history: [mote-main](../actions/mote-main.md "amux:ref")
+- Watch a subscribed conversation for changes, suggest a private next step or stop watching with [mote-watch](../actions/mote-watch.md "amux:ref code")
 - Preferences, heartbeats, arrangements.ownerHostId or current-Main schedules: [mote-presence](../actions/mote-presence.md "amux:ref")
 
 Keep private messages private. Use the original addressed Thread and message for a reply.

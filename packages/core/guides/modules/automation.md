@@ -1,25 +1,66 @@
 ---
 summary: "Event hooks and their calendar history for a local Mote"
-roles: "Local users configuring or reviewing event triggers"
-when: "List hook choices, set a rule or check a recorded occurrence"
+roles: "Local users, delegated private Main Sessions and authorized event executors"
+when: "Delegate a chat watch, set a hook or check a recorded occurrence"
 ---
 
 # Automation
 
 <!-- amux:content -->
 Use [schedule](schedule.md "amux:ref code") for time rules. Provider lifecycle hooks are separate.
+For a request to watch a conversation or stop watching, read [mote-watch](../actions/mote-watch.md "amux:ref code").
 
-1. List active Human Context grants with `amux automation hooks --input FILE` using the exact local Mote target. Pass next as after to continue. Without delegation, the current private Main sees only subscriptionId, source and the calendar switch (enabled). Delegating lets Main inspect and edit rules for that subscription. An archive grant cannot run.
-2. Use `amux automation hook --input FILE` with target, subscriptionId and enabled. Alone this controls calendar recording at a confirmed Main heartbeat. Only the local user may add delegated to allow the current private Main to configure this source. Keep enabled unchanged when changing delegation. The grant belongs to the Mote subscription and survives a change of Main. Each request must still belong to the current private Main and its original role revision. Turning delegation off pauses rules last saved by Main and cancels their pending batches. User-managed rules and calendar recording keep their settings.
-3. For execution include rule. Example: `{"event":"group","thread":"shared","prompt":"Review the event count","debounceMs":30000,"maxWaitMs":120000,"revision":0}`. Use group for group messages, mention for native mentions of the account, direct for inbound private messages. A matching mention rule takes precedence over group. Use shared for this Mote’s Automation Thread, reuse for a dedicated Thread or per-occurrence for a new Thread each time. Only the local user may replace thread with destination. Use `{"kind":"mote"}` for the current and future private Main, `{"kind":"thread","threadId":"ORIGINAL_THREAD"}` for a reusable internal Thread from the same Home, or `{"kind":"agent","agentId":"PERSISTENT_AGENT"}` for a private member. An Agent ID follows the Agent across Sessions. Never substitute a Session ID, Run or the foreground tab. Explicit destinations receive counts only. Set revision to 0 for creation or the current revision to edit or pause with enabled false. List again after uncertain writes.
-4. Live checks run independently of Main. Each input carries the configured prompt and limited event metadata. Neither recording nor execution marks messages reviewed, grants history access or authorizes sending.
-5. The local user can inspect `amux automation history --input FILE` with target and [from,to) in Unix milliseconds. Pass next as before. Inspect execution for count, status, saved destination and the receiving agentSessionId when known. Use execution.threadId or a threadId from amux schedule history for an existing Thread. For an Agent, use schedule.targetAgentId from amux schedule inspect when present. Accepted confirms input only. Keep uncertain inputs on their original operation.
+## Delegate one subscription
+
+List active Human Context grants with `amux automation hooks --input FILE` using the exact
+local Mote target. Pass next as after. Without delegation, the private Main sees only
+subscriptionId, source and the calendar switch (enabled). An archive grant cannot run.
+
+Use `amux automation hook --input FILE` with target, subscriptionId and enabled. Alone this
+controls calendar recording at a confirmed Main heartbeat. To delegate, only the local user
+can add `delegated:true`. Keep enabled unchanged. Omit delegatedObservation for count-only
+Threads, set it to main to allow the private Main destination or choose hits or around for
+dedicated reads within the original grant.
+
+Delegation survives a change of Main. Each Agent request must still match the current
+private Main and its role revision. Changing the grant pauses rules last saved by Main
+outside the new scope and cancels their pending batches. Turning delegation off affects
+all such rules. User-managed rules and calendar recording keep their settings.
+
+## Configure and inspect execution
+
+Include rule to run on new arrivals. For example, use
+`{"event":"group","thread":"shared","prompt":"Review the event count","debounceMs":30000,"maxWaitMs":120000,"revision":0}`.
+Use group for group messages, mention for native mentions of the account or direct for
+inbound private messages. A matching mention rule takes precedence over group.
+
+Choose shared for this Mote’s Automation Thread, reuse for a dedicated Thread or
+per-occurrence for a new Thread each time. The user may replace thread with destination.
+Use `{"kind":"mote"}` for the current and future private Main, `{"kind":"thread","threadId":"ORIGINAL_THREAD"}`
+for a reusable internal Thread from the same Home, or `{"kind":"agent","agentId":"PERSISTENT_AGENT"}`
+for a private member. An Agent ID follows the Agent across Sessions. Never substitute a
+Session ID, Run or the foreground tab. Main can select only the mote destination under
+the main grant. Preserve human-selected access and destinations.
+
+Set revision to 0 for creation or the current revision to edit or pause with enabled false.
+List again after uncertain writes. Live checks run independently of Main heartbeats.
+Each input carries the prompt and limited event metadata. Main can check its existing
+subscription separately. Neither recording nor execution marks messages reviewed, grants
+history access or authorizes sending.
+
+The local user can inspect `amux automation history --input FILE` with target and [from,to)
+in Unix milliseconds. Pass next as before. Inspect execution for count, status, saved
+destination and the receiving agentSessionId when known. Use execution.threadId or a
+threadId from amux schedule history for an existing Thread. For an Agent, use
+schedule.targetAgentId from amux schedule inspect when present. Accepted confirms input
+only. Keep uncertain inputs on their original operation.
 
 ## Inspect the matches
 
-A user can opt a dedicated reuse rule into access "hits" or "around". Omit access for counts only.
-Changing access separates future execution from the old Thread. A shared Thread and rules written
-by Main receive counts only. Editing, pausing or revoking stops new reads under the former rule.
+A user can opt a dedicated reuse rule into access "hits" or "around". Main can request
+hits under either dedicated grant and around only under around. Omit access for counts
+only. Changing access separates future execution from the old Thread. A shared Thread
+receives counts only. Editing, pausing or revoking stops new reads under the former rule.
 It cannot erase previously disclosed content.
 
 <!-- amux:generated command:automation.hits -->
