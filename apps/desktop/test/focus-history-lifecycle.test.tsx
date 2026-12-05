@@ -17,7 +17,7 @@ const active = (hostId = 'local', id = 'same-session'): RuntimeEvent => ({ type:
 const removed = (hostId = 'local', id = 'same-session'): RuntimeEvent => ({ type: 'core', hostId,
   event: { type: 'run-removed', agentSessionId: id, run: { runId: 'original-run' }, evidence: { source: 'run-process', observedAt: 1 } } })
 function Catalogue({ enabled = true }: { enabled?: boolean }) {
-  catalogue = useFocusHistorySources(enabled)
+  catalogue = useFocusHistorySources(enabled, undefined, false)
   return <output>{catalogue.error ?? catalogue.sources.map(item => item.hostId + ':' + item.agentSessionId + ':' + item.state).join(',')}</output>
 }
 async function emit(...events: RuntimeEvent[]) {
@@ -168,4 +168,37 @@ it('keeps an exact confirmed deleted terminal through stale lifecycle ticks and 
   expect(read.mock.calls.length).toBeGreaterThan(0)
   await emit(...Array.from({ length: 20 }, () => active()))
   expect(catalogue.sources[0]!.state).toBe('deleted')
+})
+
+it('rechecks a retained change outside the first page after the reader returns', async () => {
+  const first = source('local', 'first')
+  const read = vi.spyOn(api.sessions, 'historySources').mockResolvedValueOnce({ sources: [source()], warnings: [] })
+    .mockResolvedValueOnce({ sources: [first], next: [{ hostId: 'local', agentSessionId: 'first' }], warnings: [] })
+  const exact = vi.spyOn(api.sessions, 'historySource').mockResolvedValueOnce(answer(retired))
+  await dom.render(<Catalogue />)
+  await dom.render(<Catalogue enabled={false} />)
+  await emit(removed(), removed())
+  expect(exact).not.toHaveBeenCalled()
+  await dom.render(<Catalogue />)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(exact).toHaveBeenCalledExactlyOnceWith(local)
+  expect(catalogue.sources).toEqual([retired, first])
+  expect(catalogue.error).toBeNull()
+})
+
+it('does not let a late continuation republish a deleted source when a reader was hidden', async () => {
+  const page = deferred()
+  const first = source('local', 'first')
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValueOnce({ sources: [first], next: [{ hostId: 'local', agentSessionId: 'first' }], warnings: [] })
+    .mockReturnValueOnce(page.promise.then(sources => ({ sources, warnings: [] })))
+    .mockResolvedValueOnce({ sources: [first], warnings: [] })
+  await dom.render(<Catalogue />)
+  await act(async () => catalogue.loadMore!())
+  await dom.render(<Catalogue enabled={false} />)
+  const recordDeletion = { operationId: 'delete', retirementRevision: '1'.repeat(64), deletedAt: 2, phase: 'complete' as const }
+  await emit({ type: 'core', hostId: 'local', event: { type: 'agent-session-record-deleted', agentSessionId: local.agentSessionId, retiredAt: 1, recordDeletion } })
+  await act(async () => page.resolve([retired]))
+  await dom.render(<Catalogue />)
+  expect(catalogue.sources).toEqual([first, { ...local, state: 'deleted', retiredAt: 1, recordDeletion }])
+  expect(catalogue.error).toBeNull()
 })
