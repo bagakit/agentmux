@@ -11,6 +11,7 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import * as observation from '@agentmux/core/notebook-observation'
 import * as noteDocument from '@agentmux/client-ui/note/note-document'
 import { newNoteDocument, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { NoteFileLinkContext } from '@agentmux/client-ui/components/NoteFileContext'
 import { noteKnowledge } from '@agentmux/client-ui/note/note-knowledge'
 import { NotebookObservationOwner } from '../../host/src/notebook-observation-owner'
 import { fixture as conversationFixture, session as conversationSession } from '../../mobile/test/conversation-fixture'
@@ -478,6 +479,53 @@ it('writes structured Reading Point Markdown and preserves source identity when 
   expect(observed.recallCards).toEqual([{ source: { noteId: saved.page.noteId, blockId: saved.blockId }, card: occurrence!.card }])
 })
 
+it('renders rich legacy messages with one editor and keeps their controls read only', async () => {
+  const note = newNoteDocument('Introduction', 'selected-note', 'intro')
+  const source = [
+    '**First** with $x+y$ and [guide](https://example.org/read)',
+    '- [ ] Pending\n- [x] Ready',
+    'Step | Status\n--- | ---\nRead | Ready',
+    '```ts\nconst x = 1\n```', '- # Keep this list'
+  ].join('\n\n')
+  note.content.content!.push(recallCardNoteBlock(card, 'original-card', [
+    { type: 'noteRawBlock', attrs: { format: 'markdown', source } }
+  ]))
+  const content = serializeNoteDocument(note)
+  const changed = vi.fn()
+  const open = vi.fn().mockResolvedValue(true)
+  await display(<NoteFileLinkContext.Provider value={open}><NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} /></NoteFileLinkContext.Provider>)
+  const preview = () => container!.querySelector('.note-embedded-content')!
+  expect(preview().querySelector('strong')?.textContent).toBe('First')
+  expect(preview().querySelector('.note-formula .md-math')).not.toBeNull()
+  expect(preview().querySelector('.tableWrapper td')?.textContent).toBe('Read')
+  expect(preview().querySelector('.note-code-block__source')?.textContent).toBe('const x = 1')
+  expect(preview().querySelector('.note-raw-block__source')?.textContent).toBe('- # Keep this list')
+  const tasks = [...preview().querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
+  expect(tasks.map(task => task.checked)).toEqual([false, true])
+  expect(tasks.every(task => task.disabled && task.getAttribute('aria-label'))).toBe(true)
+  tasks[0]!.click()
+  expect(tasks[0]?.checked).toBe(false)
+  const link = preview().querySelector('a')!
+  await act(async () => {
+    link.click()
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    link.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))
+  })
+  expect(open).toHaveBeenCalledTimes(3)
+  expect(open).toHaveBeenCalledWith(resource(path), 'https://example.org/read')
+  open.mockResolvedValue(false)
+  await act(async () => { link.click() })
+  expect(container!.textContent).toContain('This link could not be opened')
+  const toggle = () => act(async () => container!.querySelector<HTMLButtonElement>('.note-recall-source-toggle')!.click())
+  await toggle()
+  expect(preview()).toBeNull()
+  await toggle()
+  expect(preview().querySelector('.note-code-block__source')?.textContent).toBe('const x = 1')
+  expect(container!.querySelectorAll('.ProseMirror')).toHaveLength(1)
+  expect(changed).not.toHaveBeenCalled()
+})
+
 it('does not reparse unchanged card bodies on unrelated edits and converts at the current position', async () => {
   const origin = vi.spyOn(observation, 'recallOriginInCard')
   const parse = vi.spyOn(noteDocument, 'noteBlocksFromMessageMarkdown')
@@ -646,7 +694,7 @@ it('reveals selected raw nodes and keeps the selection on a converted divider', 
   const start = editor.state.doc.child(0).nodeSize + 1 + editor.state.doc.child(1).child(0).nodeSize
   expect(container!.querySelector('.note-embedded-content hr')).not.toBeNull()
   await act(async () => { editor.commands.setNodeSelection(start) })
-  expect(container!.querySelector('.note-recall-rendered')).toBeNull()
+  expect(container!.querySelector('.note-message-preview')).toBeNull()
   expect(container!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Original Markdown source"]')?.value).toBe('---')
   await act(async () => { editor.commands.setTextSelection(1) })
   expect(container!.querySelector('.note-embedded-content hr')).not.toBeNull()
