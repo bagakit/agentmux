@@ -8,6 +8,8 @@ import { AgentMuxMemoryAgentSessionStore, readAgentSessionHistory, type AgentSes
 import { createAgentMuxSearchReader } from '../../../packages/core/src/search-reader'
 import { readAgentMuxSearch, type AgentMuxSearchHistoryHit } from '@agentmux/core/search'
 import type { AgentSessionHistoryReadContext, AgentSessionHistoryReadInput, AgentSessionHistoryReadPage } from '@agentmux/core'
+import type { RuntimeEvent } from '../src/shared/contracts'
+import { publishRecordDeletion } from './helpers/focus-record-deletion'
 import { api } from '../src/renderer/src/lib/api'
 import { focusHistoryHitKey, useFocusHistorySearch } from '../src/renderer/src/lib/use-focus-history-search'
 import { useAppStore } from '../src/renderer/src/store'
@@ -23,6 +25,7 @@ import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSu
 const initial = useAppStore.getState(), reference = { hostId: 'local', agentSessionId: 'OriginalSession' }
 const source: AgentSessionHistoryDescriptor = { ...reference, state: 'retired', history: { providerId: 'generic', executorId: 'generic', workspacePath: fixturePath('history-search'), createdAt: _newTailFixtureEpoch(0, 0, 1), nativeHandle: { kind: 'provider', providerId: 'generic', sessionId: 'OriginalNative' } } }
 const message = (id: string, content: string): AgentTimelineItem => ({ id, agentSessionId: reference.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Recorded reply', content, createdAt: _newTailFixtureEpoch(0, 0, 1), updatedAt: _newTailFixtureEpoch(0, 0, 1) })
+const listeners = new Set<(event: RuntimeEvent) => void>()
 let reader: ReturnType<typeof createAgentMuxSearchReader>
 let history: ReturnType<typeof vi.fn<(input: AgentSessionHistoryReadInput, context: { signal?: AbortSignal }) => Promise<AgentSessionHistoryReadPage>>>
 let items: AgentTimelineItem[], container: HTMLDivElement, root: Root
@@ -56,6 +59,8 @@ beforeEach(async () => {
  const agent = { ...moteAgent(reference.agentSessionId, null), workspacePath: workspace.path }
  const tab = createWorkbenchTab('OriginalTab', { kind: 'agent', phase: 'attached', workspaceId: workspace.id, regionId: 'OriginalRegion', sessionId: agent.id })
  useAppStore.setState({ loading: false, config: { ...moteConfig, workspaces: [workspace] }, sessions: [agent], tabs: { [tab.id]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('OriginalGroup', [tab.id]) }, timelines: {}, scratchTopicSnapshots: {}, agentNames: {}, mainSurface: 'agents', agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, agentComposerDrafts: { OriginalSession: 'Original unsent draft' } })
+ listeners.clear()
+ vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { listeners.add(listener); return () => { listeners.delete(listener) } })
  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [source], warnings: [] })
  history = vi.fn((input, context) => readAgentSessionHistory(owner, input, capturedContext(context)))
  reader = createAgentMuxSearchReader({
@@ -213,6 +218,72 @@ it('reads an original matching reply beyond the initial query budget at its reta
  expect(container.querySelectorAll('.focus-history-hit')).toHaveLength(2)
  const calls = history.mock.calls, retried = calls.find(call => (call[0].maxBytes ?? 0) > 100 * 1024)
  expect(retried?.[0].cursor).toBeTruthy(); expect(retried?.[0]).toMatchObject(reference); expect(container.textContent).not.toContain('unavailable')
+})
+
+async function retireOriginal() {
+ await act(async () => useAppStore.setState({ sessions: [], tabs: {}, layouts: {}, agentSteerQueues: { OriginalSession: [
+  { operationId: 'unsent-queue', text: 'Independent queued input', status: 'deferred', archived: true, awaitingExplicitSend: true,
+    directInputControl: { kind: 'agent', ...reference, run: { runId: 'original-run' } } }
+ ] } }))
+}
+
+it.each([true, false])('withdraws expanded records only after exact deletion, including hidden readers (visible: %s)', async visible => {
+ await retireOriginal()
+ const { agentComposerDrafts, agentSteerQueues } = useAppStore.getState()
+ await query('hidden needle'); await enter(); await settle()
+ const first = container.querySelector<HTMLDetailsElement>('.focus-history-hit')!
+ await act(async () => { first.open = true; first.dispatchEvent(new Event('toggle')) })
+ const original = first.querySelector('[data-message-id="captured-reply"]')
+ expect(original).not.toBeNull()
+ await act(async () => publishRecordDeletion(listeners, { ...reference, hostId: 'other' }))
+ expect(original!.isConnected).toBe(true)
+ if (!visible) await mount(false)
+ await act(async () => publishRecordDeletion(listeners, reference))
+ if (!visible) await mount()
+ expect(original!.isConnected).toBe(false)
+ expect(container.querySelectorAll('.focus-history-hit')).toHaveLength(0)
+ expect(container.textContent).not.toContain('hidden needle original reply')
+ expect(container.querySelector('[aria-label="History search results"]')?.textContent).toMatch(/deleted/i)
+ expect(useAppStore.getState().agentComposerDrafts).toBe(agentComposerDrafts)
+ expect(useAppStore.getState().agentSteerQueues).toBe(agentSteerQueues)
+ expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+})
+
+it('keeps a deleted identity discoverable without offering it as a readable conversation', async () => {
+ await retireOriginal()
+ await act(async () => publishRecordDeletion(listeners, reference))
+ await query(reference.agentSessionId)
+ const result = container.querySelector('[data-focus-search-result="conversation"]')
+ expect(result?.textContent).toContain('deleted')
+ expect(result?.querySelector('.focus-search-result__read')).toBeNull()
+ await query('')
+ await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')!.click())
+ const select = document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+ expect(select).toBeTruthy()
+ expect([...select.options].map(option => option.value)).not.toContain(JSON.stringify([reference.hostId, reference.agentSessionId]))
+ expect(api.search.query).not.toHaveBeenCalled()
+})
+
+it('rejects a late deleted hit while retaining a same-SID match on another Host in the same page', async () => {
+ await retireOriginal()
+ const local = originalHit('native', 'same', 'Withdrawn hidden needle')
+ const other = originalHit('native', 'same', 'Available hidden needle')
+ other.reference = { ...other.reference, hostId: 'other' }
+ let release!: () => void
+ const page = new Promise<void>(resolve => { release = resolve })
+ vi.mocked(api.search.query).mockImplementationOnce(async () => {
+  await page
+  return { mode: 'history', query: 'hidden needle', scope: {}, hits: [local, other],
+   budgetBytes: 16 * 1024 * 1024, nextCursor: null,
+   coverage: { complete: true, examined: 2, completedSources: 2, totalSources: 2, remainingSources: 0, unavailable: [], unavailableCount: 0 } }
+ })
+ await query('hidden needle'); await enter()
+ expect(api.search.query).toHaveBeenCalledTimes(1)
+ await act(async () => publishRecordDeletion(listeners, reference))
+ await act(async () => release()); await settle()
+ expect(container.textContent).toContain('Available hidden needle')
+ expect(container.textContent).not.toContain('Withdrawn hidden needle')
+ expect(container.querySelectorAll('.focus-history-hit')).toHaveLength(1)
 })
 
 function originalHit(source: 'native' | 'captured', id: string, text = 'hidden needle', nativeSessionId = 'OriginalNative'): AgentMuxSearchHistoryHit {
