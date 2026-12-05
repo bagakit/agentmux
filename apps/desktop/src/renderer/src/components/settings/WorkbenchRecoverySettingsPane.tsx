@@ -174,7 +174,7 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
 
     <section className="settings-group workbench-recovery-points" aria-label="Recovery points">
       <header><span>Workbench recovery points</span></header>
-      {inventory?.state === 'unavailable' ? <p role="status">The original backup owner could not be read.</p> : inventory?.state === 'available' && !inventory.complete ?
+      {inventory?.state === 'unavailable' ? <p role="status">Couldn’t check this Mac’s backups. Choose Check again to retry.</p> : inventory?.state === 'available' && !inventory.complete ?
         <p role="status">Some recovery points could not be checked.</p> : inventory?.state === 'available' && !candidates.length ?
         <p role="status">No retained recovery point covers this workbench.</p> : !inventory && busy ? <p role="status">Checking backup coverage…</p> : null}
       {canRebuild ? <Button ref={rebuildButton} type="button" disabled={busy} onClick={() => setConfirming(inventory.owner)}>Rebuild this Mac’s workbench</Button> : null}
@@ -206,11 +206,11 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
       })}>{copied ? 'Diagnostics copied' : 'Copy diagnostics'}</Button>
     </details> : null}
 
-    <AgentSigningRecoverySettings active={active} />
     <details ref={retention} className="workbench-recovery-details" onToggle={event => setRetentionOpen(event.currentTarget.open)}>
       <summary>Recovery point retention</summary>
       <RecoveryRetentionSettings active={active && retentionOpen} />
     </details>
+    <AgentSigningRecoverySettings active={active} />
     <ConfirmationDialog open={active && confirming !== undefined} title={rebuilding ? 'Create a new workbench on this Mac?' : 'Restore the original workbench?'}
       returnFocusRef={rebuilding ? rebuildButton : confirmButton} intent="neutral"
       subject={!rebuilding && selectedPoint ? pointTime(selectedPoint.createdAt) : undefined}

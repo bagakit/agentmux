@@ -142,15 +142,16 @@
 }
 .settings-executor-preview {
   display: grid;
-  gap: var(--sp-1);
+  gap: var(--sp-3);
   min-width: 0;
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-4);
+  background: var(--surface-1);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
 }
-.settings-executor-preview > span { font-size: var(--fs-meta); color: var(--text-2); }
-.settings-executor-preview small { margin-left: var(--sp-2); color: var(--text-3); }
-.settings-executor-preview code { font-size: var(--fs-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.settings-executor-preview > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-meta); font-weight: 600; color: var(--text); }
+.settings-executor-preview small { font-size: var(--fs-meta); font-weight: 400; color: var(--text-3); }
+.settings-executor-preview code { user-select: text; font: var(--fs-body)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings-executor-preview p { margin: 0; font-size: var(--fs-meta); color: var(--text-3); }
 
 .settings-host-executor-actions {

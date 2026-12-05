@@ -12,7 +12,6 @@
 .settings-starting-points__item small { color: var(--text-3); font-size: var(--fs-meta); line-height: 1.55; }
 .settings-starting-points__action { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); color: var(--green); font-size: var(--fs-meta); }
 .settings-starting-points__note { margin: var(--sp-3) 0 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.55; }
-.settings-starting-points__alternatives { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
 @container prompt-settings (max-width: 660px) {
   .prompt-workbench[data-creation-empty='true'][data-view='library'] .prompt-editor__empty { display: block; }
   .prompt-workbench[data-creation-empty='true'] .prompt-library__items { flex: none; }

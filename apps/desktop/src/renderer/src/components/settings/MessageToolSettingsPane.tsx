@@ -45,8 +45,7 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
     <div className="message-tool-layout-workspace">
     <section className="settings-group" data-settings-field="initial-layout">
       <header><span>Initial layout</span><small>Saved: {saved === 'one-line' ? 'One line' : 'Two lines'}</small></header>
-      <fieldset className="settings-reading-width message-tool-layouts">
-        <legend>Layout for new inputs</legend>
+      <fieldset className="settings-reading-width message-tool-layouts" aria-label="Layout for new inputs">
         {MESSAGE_TOOL_INITIAL_LAYOUT_IDS.map(layout => <label key={layout} data-selected={draft.value === layout}>
           <input type="radio" name={layoutGroup} value={layout} checked={draft.value === layout}
             onChange={() => draft.setValue(layout)} />
@@ -54,7 +53,7 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
         </label>)}
       </fieldset>
       <p className="settings-workflows__note">Applies to newly opened inputs. Your current layout and drafts stay as you left them.</p>
-      <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} label="Save layout" onSave={() => void save()} />
+      <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} label="Save layout" scopeLabel="Layout" onSave={() => void save()} />
     </section>
     <figure className="message-tool-preview" aria-label="Input preview">
       <figcaption><span>Input preview</span><span>{draft.dirty || inputDraft.dirty ? 'Unsaved preview' : 'Saved settings'}</span></figcaption>
@@ -85,7 +84,7 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
       <label className="message-tool-keywords" data-settings-field="completion-keywords"><Switch checked={inputDraft.value.keywords}
         onChange={event => inputDraft.setField('keywords', event.target.checked)} />Suggest saved prompts by keyword</label>
       {inputError && <p id={errorId} className="settings-inline-error" role="alert">{inputError}</p>}
-      <SettingsSaveBar save={completionSave} dirty={inputDraft.dirty} resolution={inputDraft} blocked={inputError || undefined} label="Save shortcut input" onSave={() => void saveCompletion()} />
+      <SettingsSaveBar save={completionSave} dirty={inputDraft.dirty} resolution={inputDraft} blocked={inputError || undefined} label="Save shortcut input" scopeLabel="Shortcut input" onSave={() => void saveCompletion()} />
     </section>
     <details className="message-tool-shortcuts" data-settings-field="message-shortcuts">
       <summary>Message Tool keyboard shortcuts <span>Sending, steering and suggestions</span></summary>

@@ -146,8 +146,9 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
     setQuery('')
     open(additions[0]!.id)
   }
-  function open(id: string): void {
-    if (!focusNewName.current) focusCommonBody.current = true
+  function open(id: string, fromRow = false): void {
+    // Keep keyboard navigation on the library row while both columns are visible.
+    focusCommonBody.current = !focusNewName.current && (!fromRow || narrow)
     setSelectedId(id); openEditor()
   }
   function add(startingPoint?: Pick<ComposerShortcut, 'keyword' | 'label' | 'body'>): void {
@@ -160,7 +161,6 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
   }
   useEffect(() => {
     if (!owner.editRequest) return
-    focusCommonBody.current = true
     setScope({ kind: 'all' }); setQuery(''); open(owner.editRequest.id)
   }, [owner.editRequest])
   function remove(id: string): void {
@@ -203,7 +203,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
   return (
     <div ref={host} className="settings-pane-stack prompt-workbench" data-view={view} data-creation-empty={!drafts.length}>
       <div className="prompt-goals-link">
-        <span>Manage Goals shortcuts, order and visibility in Goals settings.</span>
+        <span>Manage shortcut order and visibility in Goals.</span>
         <Button type="button" onClick={onOpenGoals}>Goals common actions</Button>
         {documentation ? <Button type="button" onClick={() => documentation.open('protocols')}>amux Protocols</Button> : null}
       </div>
@@ -231,7 +231,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
               const status = problemsById.has(candidate.id) ? 'invalid' :
                 !configValuesEqual(candidate, Object.hasOwn(resource.expected, candidate.id) ? resource.expected[candidate.id] : undefined) ? 'unsaved' : undefined
               return (
-              <button type="button" className="prompt-library__item" key={candidate.id} data-prompt-id={candidate.id} aria-pressed={selectedId === candidate.id} onClick={() => open(candidate.id)}>
+              <button type="button" className="prompt-library__item" key={candidate.id} data-prompt-id={candidate.id} aria-pressed={selectedId === candidate.id} onClick={() => open(candidate.id, true)}>
                 <span className="prompt-library__name">{candidate.reactionIcon ? <PromptReactionIconView icon={candidate.reactionIcon} size={13} /> : null}<strong>{promptName(candidate)}</strong>{status ? <span className="prompt-library__status" data-prompt-list-status={status} aria-label={status === 'invalid' ? 'Needs attention' : 'Unsaved changes'} title={status === 'invalid' ? 'Needs attention' : 'Unsaved changes'}><SemanticIcon name={`status.prompt-${status}`} size={4} /></span> : null}{selectedId === candidate.id ? <ThemeStatusSelectedIcon size={13} aria-label="Selected prompt" /> : null}</span>
                 <span className="prompt-library__scope" title={`${providerName(candidate)} · ${candidate.states?.map(stateName).join(', ') || 'Draft shortcut'}${candidate.reactionIcon ? ' · Reply card' : ''}`}>
                   <code>{candidate.keyword.trim() ? command !== null ? `${command}${candidate.keyword.trim()}` : keywords ? candidate.keyword.trim() : 'Input toolbar' : 'No keyword yet'}</code>

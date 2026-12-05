@@ -1,5 +1,5 @@
 .recovery-view-switch { display:flex; align-items:center; gap:var(--sp-1); margin:0 0 var(--sp-4); border-bottom:1px solid var(--line-soft); }
-.recovery-view-switch button { color:var(--text-2); background:transparent; border:0; border-bottom:2px solid transparent; padding:var(--sp-2) var(--sp-3); cursor:pointer; font:inherit; }
+.recovery-view-switch button { color:var(--text-2); background:transparent; border:0; border-bottom:2px solid transparent; padding:var(--sp-3) var(--sp-4); cursor:pointer; font:500 var(--fs-body)/1.5 var(--font-sans); }
 .recovery-view-switch button[aria-pressed=true] { color:var(--text); border-bottom-color:var(--green); font-weight:650; }
 .recovery-view-switch button:focus-visible, .recovery-activity button:focus-visible { outline:2px solid var(--focus-line); outline-offset:2px; }
 .recovery-activity { --recovery-observe:var(--green); --recovery-checking:var(--text-2); --recovery-start:#ad8eea; --recovery-start-wait:#d1a75c; container:recovery-activity / inline-size; min-width:0; display:grid; gap:var(--sp-3); }

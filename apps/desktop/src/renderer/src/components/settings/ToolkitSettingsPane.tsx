@@ -117,7 +117,7 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
     setSelectedId(nextId); showLibrary(nextId)
     return true
   }
-  return <div ref={host} className="settings-pane-stack toolkit-workbench" data-view={view} data-creation-empty={!entries.length && selectedId === null}>
+  return <div ref={host} className="settings-pane-stack toolkit-workbench" data-view={view}>
     <header className="settings-pane-toolbar toolkit-workbench__toolbar" onFocusCapture={() => rememberFocus('library')}>
       <p className="toolkit-workbench__intro">{entries.length} custom {entries.length === 1 ? 'tool' : 'tools'}</p>
       <Button type="button" disabled={entries.length >= 128} onClick={install}><ThemeActionInstallPackageIcon size={13} /> Install package</Button>
@@ -161,10 +161,6 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
             <span className="settings-starting-points__action">Edit this tool <ThemeActionCreateToolIcon size={12} aria-hidden="true" /></span>
           </button>
           <p className="settings-starting-points__note">Opens a disabled, unsaved draft. Review the script and working directory before saving or running it.</p>
-          <div className="settings-starting-points__alternatives">
-            <Button type="button" disabled={entries.length >= 128} onClick={() => add()}><ThemeActionCreateToolIcon size={13} /> Create your first tool</Button>
-            <Button type="button" disabled={entries.length >= 128} onClick={install}><ThemeActionInstallPackageIcon size={13} /> Choose a local package</Button>
-          </div>
         </section>}
       </section>
     </div>

@@ -1,6 +1,7 @@
 /* Prompt authoring scopes filter one library; the selected instruction keeps its own editor. */
 .settings-content__scroll[data-settings-pane='prompts'] { overflow: hidden; }
 .prompt-workbench { height: 100%; min-height: 0; padding-bottom: 0; gap: var(--sp-4); container: prompt-settings / inline-size; }
+.prompt-goals-link > span { flex: 1 1 260px; }
 .prompt-scope { flex: none; display: flex; align-items: center; gap: var(--sp-2); overflow: auto; padding: var(--sp-1) 0 var(--sp-3); border-bottom: 1px solid var(--line-soft); }
 .prompt-scope button { flex: none; display: inline-flex; align-items: center; gap: var(--sp-3); min-height: 28px; padding: var(--sp-2) var(--sp-4); border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: transparent; font: var(--fs-body)/1.5 var(--font-sans); cursor: pointer; }
 .prompt-scope button:hover { color: var(--text); background: var(--surface-1); }
@@ -81,6 +82,7 @@
 .prompt-save-footer { flex: none; margin-top: auto; padding-block: var(--sp-3); border-top: 1px solid var(--line-soft); background: var(--surface-0); }
 .prompt-save-footer .settings-pane-actions { position: static; margin-top: var(--sp-2); }
 @container prompt-settings (max-width: 660px) {
+  .prompt-goals-link > span { flex-basis: 100%; }
   .prompt-workbench__body { grid-template-columns: minmax(0, 1fr); }
   .prompt-workbench[data-view='editor'] .prompt-library { display: none; }
   .prompt-workbench[data-view='library'] .prompt-editor, .prompt-workbench[data-view='library'] .prompt-editor__empty { display: none; }

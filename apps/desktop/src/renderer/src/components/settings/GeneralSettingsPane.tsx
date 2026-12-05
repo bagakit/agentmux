@@ -57,7 +57,7 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
         </FormRow>
         <figure className="general-settings__path-preview" aria-label="Project path draft preview" data-path-format={draft.value.copyPathsAsAbsolute ? 'absolute' : 'abbreviated'}>
           <figcaption>{draft.value.copyPathsAsAbsolute ? 'Full path' : 'Abbreviated path'}<small>Example</small></figcaption>
-          <div className="general-settings__path-object"><SemanticIcon name="object.folder" size={28} aria-hidden="true" /><code><span>{draft.value.copyPathsAsAbsolute ? 'your home folder' : '~'}</span><b aria-hidden="true"> / </b>project</code></div>
+          <div className="general-settings__path-object"><SemanticIcon name="object.folder" size={20} aria-hidden="true" /><code><span>{draft.value.copyPathsAsAbsolute ? 'your home folder' : '~'}</span><b aria-hidden="true"> / </b>project</code></div>
           <small>Shown in paths, tooltips and Copy Path.</small>
         </figure></div>
         <p className="general-settings__scope">Remote paths and paths belonging to another user stay complete.</p>
@@ -67,19 +67,19 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
         <dl>
           <div>
             <dt data-settings-field="local-data"><SemanticIcon name="object.folder" size={16} aria-hidden="true" />Local data</dt>
-            <dd>Check this Mac’s saved workbench and recovery points.
+            <dd><span>Inspect this Mac’s workbench and recovery points.</span>
               {onOpenDiagnostics && <Button type="button" onClick={onOpenDiagnostics}>Open Diagnostics &amp; recovery</Button>}
             </dd>
           </div>
           <div>
             <dt data-settings-field="session-recovery"><SemanticIcon name="object.session-recovery" size={16} aria-hidden="true" />Session recovery</dt>
-            <dd>Choose when interrupted Agent Sessions can resume.
+            <dd><span>Choose when interrupted Agent Sessions can resume.</span>
               {onOpenRecovery && <Button type="button" onClick={onOpenRecovery}>Open Session recovery</Button>}
             </dd>
           </div>
           <div>
             <dt data-settings-field="system-ssh"><SemanticIcon name="object.host" size={16} aria-hidden="true" />System SSH</dt>
-            <dd>Manage SSH Hosts in Node → Connections. This Mac stores key file paths, never private key contents.
+            <dd><span>Manage SSH Hosts in Node. This Mac saves key file paths only. Your private key contents are never stored.</span>
               <div className="settings-workflows__inline-action">
                 {onOpenConnections && <Button type="button" onClick={onOpenConnections}>Open Connections</Button>}
                 {onOpenMesh && <Button type="button" onClick={onOpenMesh}>View Mesh</Button>}

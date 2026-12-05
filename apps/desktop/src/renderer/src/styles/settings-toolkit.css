@@ -111,7 +111,7 @@
 @container toolkit-settings (max-width: 660px) {
   .toolkit-workbench__body { grid-template-columns: minmax(0, 1fr); }
   .toolkit-workbench[data-view='editor'] .toolkit-library { display: none; }
-  .toolkit-workbench[data-view='library'] .toolkit-workbench__detail { display: none; }
+  .toolkit-workbench[data-view='library'] .toolkit-workbench__detail:not(:has([data-tool-starting-point])) { display: none; }
   .toolkit-workbench[data-view='editor'] .toolkit-workbench__toolbar { display: none; }
   .toolkit-library__items { max-height: none; }
   .toolkit-editor__back { display: inline-flex; }
@@ -131,11 +131,7 @@
 .toolkit-library__directory { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
 
-/* Creation has one clear leading action. */
-@container toolkit-settings (width > 660px) {
-  .toolkit-workbench[data-creation-empty='true'] .toolkit-workbench__toolbar > .toolkit-workbench__create { color: var(--text-2); background: transparent; box-shadow: none; font-weight: 560; }
-  .toolkit-workbench[data-creation-empty='true'] .toolkit-workbench__toolbar > .toolkit-workbench__create:hover:not(:disabled) { color: var(--text); background: var(--wash-3); }
-}
+
 
 .toolkit-package__identity { display: flex; gap: var(--sp-4); align-items: center; padding-block: var(--sp-3); }
 .toolkit-package__identity > span { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border: 1px solid var(--green-line); border-radius: var(--radius-lg); color: var(--green); background: var(--green-bg); }

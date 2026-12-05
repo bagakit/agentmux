@@ -35,7 +35,7 @@
 .phone-connect-hero__head p { margin: var(--sp-2) 0 0; max-width: 60ch; color: var(--text-2); line-height: 1.55; }
 .phone-connect-hero__body { display: grid; gap: var(--sp-6); }
 .phone-connect-hero__code { display: grid; place-items: center; }
-.phone-connect-hero__reveal { display: grid; place-items: center; gap: var(--sp-3); width: 236px; height: 236px; border-radius: 22px;
+.phone-connect-hero__reveal { display: grid; place-items: center; align-content: center; gap: var(--sp-4); width: min(100%, 236px); aspect-ratio: 1; border-radius: 22px;
   border: 1.5px dashed color-mix(in srgb, var(--green) 45%, var(--line)); background: color-mix(in srgb, var(--green) 6%, var(--surface-0));
   color: var(--green); transition: background-color var(--dur-fast, 120ms) ease, transform var(--dur-fast, 120ms) ease; }
 .phone-connect-hero__reveal:hover:not(:disabled) { background: color-mix(in srgb, var(--green) 11%, var(--surface-0)); }
@@ -46,10 +46,9 @@
 .phone-connect-hero__ready { margin: 0; color: var(--text-2); }
 .phone-connect-hero__hint { margin: calc(-1 * var(--sp-2)) 0 0; color: var(--text-3); font-size: var(--fs-micro); }
 @container mobile-settings (min-width: 620px) {
-  .phone-connect-hero__body { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--sp-8, 40px); }
+  .phone-connect-hero__body { grid-template-columns: 236px minmax(0, 1fr); align-items: center; column-gap: var(--sp-8, 40px); }
 }
 @container mobile-settings (width < 420px) {
   .phone-connect-hero { padding: var(--sp-5); }
-  .phone-connect-hero__reveal { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .phone-connect-hero__reveal:active:not(:disabled) { transform: none; } }

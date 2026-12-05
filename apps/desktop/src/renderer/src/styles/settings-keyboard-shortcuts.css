@@ -24,9 +24,9 @@
 @media (forced-colors: active) { .keyboard-shortcuts__search:focus-within { border-color: Highlight; } }
 
 .keyboard-shortcuts__contexts { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line-soft); }
-.keyboard-shortcuts__contexts button { padding: var(--sp-1) var(--sp-2); border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; font: var(--fs-meta) var(--font-sans); cursor: pointer; }
+.keyboard-shortcuts__contexts button { min-height: 28px; padding: var(--sp-2) var(--sp-3); border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; font: var(--fs-meta) var(--font-sans); cursor: pointer; }
 .keyboard-shortcuts__contexts button:hover { background: var(--surface-2); color: var(--text); }
-.keyboard-shortcuts__contexts button[aria-pressed="true"] { color: var(--text); border-color: var(--line); background: var(--surface-2); }
+.keyboard-shortcuts__contexts button[aria-pressed="true"] { color: var(--text); border-color: var(--green-line); background: var(--green-bg); }
 .keyboard-shortcuts__contexts button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 @media (max-width: 700px) { .keyboard-shortcuts__group ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 380px) {
