@@ -37,6 +37,34 @@ afterEach(() => {
   rmSync(directory, { recursive: true })
 })
 
+it.each(['feishu', 'slack'])('diagnoses local %s setup without disclosing a path or reaching the platform', async id => {
+  const variable = 'AGENTMUX_' + id.toUpperCase() + '_USER_TOKEN_FILE'
+  const name = id + '-user-token'
+  const channel = createUserContextChannels(directory).find(item => item.adapterId === id)!
+  const failure = (detail: string, reason: string) => expect(channel.account()).rejects.toMatchObject({
+    code: id.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE', detail, message: expect.stringContaining(reason)
+  })
+  const override = join(directory, 'never-print-private-path')
+  vi.stubEnv(variable, override)
+  await failure(variable, 'configured personal token file')
+  await expect(channel.account()).rejects.toMatchObject({ message: expect.not.stringContaining(override) })
+  vi.stubEnv(variable, 'relative-file')
+  await failure(variable, 'absolute path')
+  vi.stubEnv(variable, undefined)
+  const original = join(directory, name)
+  chmodSync(original, 0o644)
+  await failure(name, '600')
+  chmodSync(original, 0o600)
+  writeFileSync(original, '')
+  await failure(name, 'only one personal token')
+  writeFileSync(original, 'Bearer demo-input')
+  await failure(name, 'plain text')
+  await expect(channel.account()).rejects.toMatchObject({ message: expect.not.stringContaining('demo-input') })
+  rmSync(original)
+  await failure(name, 'default folder')
+  expect(transport).not.toHaveBeenCalled()
+})
+
 it('discovers both identities from the actual built-ins without opening a connection or requiring credentials', () => {
   const channels = createUserContextChannels(join(directory, 'empty'))
   expect(channels.map(({ adapterId, capabilities }) => ({ adapterId, capabilities }))).toEqual([

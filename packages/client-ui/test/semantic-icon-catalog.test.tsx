@@ -4,6 +4,17 @@ import { createSemanticIconElement, getSemanticIconCatalog, iconShapes, semantic
 import { GRAPHITE_THEME } from '../src/theme/catalog.js'
 import { parseThemeFile, serializeThemeFile, type ThemeIconAsset } from '../src/theme/schema.js'
 
+it('keeps a human identity and a personal folio distinct from each other and from a Mote', () => {
+  const human = iconShapes('object.human')
+  const context = iconShapes('object.human-context')
+  expect(human).toBe(ICON_GLYPHS['human-profile'])
+  expect(context).toBe(ICON_GLYPHS['human-folio'])
+  expect(new Set([human, context, iconShapes('object.mote'), iconShapes('object.user')].map(mark => JSON.stringify(mark))).size).toBe(4)
+  const theme = { 'object.human': { kind: 'glyph', glyph: 'workflow' } } as const
+  expect(iconShapes('object.human', theme)).toBe(ICON_GLYPHS.workflow)
+  expect(iconShapes('object.human-context', theme)).toBe(context)
+})
+
 it('every declared product meaning has actual default geometry and a collision-free SVG identity', () => {
   expect(SEMANTIC_ICON_IDS.length).toBeGreaterThan(300)
   const hrefs = new Set<string>()

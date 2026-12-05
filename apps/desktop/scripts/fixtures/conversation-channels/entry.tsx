@@ -39,12 +39,21 @@ const range = { from: note.at - 86400000, to: note.at + 3600000 }
 const archive = { subscriptionId: 'archive-preview', userId: 'local' as const, active: true, source: slack,
   more: false, issue: null, collectedAt: null, reviewed: 0, pending: true, scope: { read: 'full' as const, range } }
 let archiveSubscription: UserContextResultMap['context.events']['subscription'] | undefined
+let missingToken: 'default' | 'custom' | undefined
 api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   if (method === 'context.connectors') return { connectors: [
     { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
     { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'automation'] }
   ] } as UserContextResultMap[M]
+  if (method === 'context.account' && missingToken) {
+    const custom = missingToken === 'custom'
+    missingToken = undefined
+    if (custom) throw Object.assign(new Error('The configured personal token file was not found.'), {
+      code: 'FEISHU_CONTEXT_CREDENTIAL_UNAVAILABLE', detail: 'AGENTMUX_FEISHU_USER_TOKEN_FILE'
+    })
+    throw Object.assign(new Error('No personal token file was found in the default folder.'), { code: 'FEISHU_CONTEXT_CREDENTIAL_UNAVAILABLE', detail: 'feishu-user-token' })
+  }
   if (method === 'context.account' && 'adapterId' in input) return (input.adapterId === 'slack'
     ? { adapterId: slack.adapterId, accountId: slack.accountId } : account) as UserContextResultMap[M]
   if (method === 'context.sources') return { sources: [
@@ -99,6 +108,7 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
   return structuredClone(value) as ConnectionResultMap[M]
 }
 const proof = { ready: false, calls, errors: [] as string[],
+  requireAccountSetup(location: 'default' | 'custom' = 'default') { missingToken = location },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) }
 }
 Object.assign(window, { conversationChannelsProof: proof })

@@ -73,8 +73,21 @@ app.whenReady().then(async () => {
         assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
         const panel = '[data-settings-pane=' + page + ']'
         if (page.startsWith('human-')) {
+          if (page === 'human-lark') {
+            for (const location of ['default', 'custom']) {
+              await read('window.conversationChannelsProof.requireAccountSetup("' + location + '")')
+              await click(panel + ' .context-line button')
+              await until('document.querySelector("' + panel + ' [role=alert]")')
+              const summary = panel + ' .human-token-setup summary'
+              if (!await read('document.querySelector("' + summary + '").parentElement.open')) await click(summary)
+              await until('document.querySelector("' + panel + ' details[open] .human-guide-link")')
+              assert.equal(await read('!!document.querySelector("' + panel + ' .human-token-setup .context-line button")'), location === 'default')
+              await capture('account-' + location + '-' + suffix)
+            }
+          }
           await click(panel + ' .context-line button')
           await until('document.querySelector("' + panel + ' [role=status] code")')
+          assert.equal(await read('document.querySelector("' + panel + ' .human-token-setup") === null'), true)
         } else {
           await until('document.querySelector("' + panel + ' .context-settings li")')
           if (page === 'context-access') {
@@ -90,7 +103,14 @@ app.whenReady().then(async () => {
         await theme('dark')
         if (page === 'context-sources') {
           await click(button(page, 'Add source'))
+          await read('window.conversationChannelsProof.requireAccountSetup()')
           await click(panel + ' .context-account-picker button')
+          await until('document.querySelector("' + panel + ' .human-token-setup")')
+          await capture('source-setup-' + suffix)
+          await theme('light')
+          await capture('source-setup-light-' + suffix)
+          await theme('dark')
+          await click(button(page, 'Check again'))
           await until('document.querySelector("' + panel + ' fieldset input")')
           await capture('source-edit-' + suffix)
           await click(button(page, 'Cancel'))

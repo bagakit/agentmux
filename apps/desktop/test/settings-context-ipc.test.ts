@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { UserContextChannel } from '@agentmux/core'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
+import { ContextMux } from '../../host/src/context/amux/index'
 import { createHostContext } from '../../host/src/context/index'
 
 afterEach(() => {
@@ -13,6 +14,54 @@ afterEach(() => {
   vi.unstubAllGlobals()
   bridge.invoke.mockReset()
 })
+
+it('preserves the real missing-token error and opens only the local default directory on a trusted click', async () => {
+  const desktop = await owningBridge()
+  const { shell } = await import('electron')
+  const open = vi.fn(async (_path: string) => '')
+  Object.assign(shell, { openPath: open })
+  const fetch = vi.fn(async () => { throw new Error('Unexpected platform request') })
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+  const owner = new ContextMux({ path: join(bridge.directory, 'user-context.sqlite'),
+    profile: vi.fn(), authorize: vi.fn(async () => { throw new Error('No Mote') }) })
+  const server = new AgentMuxControlServer({ socketPath: join(bridge.directory, 'account.sock'), userContext: owner })
+  try {
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    try {
+      Object.assign(desktop.client, { forwardRpc: rpc.call.bind(rpc) })
+      const { api } = await import('../src/renderer/src/lib/api')
+      for (const adapterId of ['feishu', 'slack']) {
+        const variable = 'AGENTMUX_' + adapterId.toUpperCase() + '_USER_TOKEN_FILE'
+        const code = adapterId.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE'
+        vi.stubEnv(variable, undefined)
+        await expect(api.userContext.call('context.account', { adapterId })).rejects.toMatchObject({
+          code, detail: adapterId + '-user-token', message: expect.stringContaining('default folder')
+        })
+        vi.stubEnv(variable, join(bridge.directory, 'private-override'))
+        await expect(api.userContext.call('context.account', { adapterId })).rejects.toMatchObject({
+          code, detail: variable, message: expect.not.stringContaining('private-override')
+        })
+      }
+      expect(fetch).not.toHaveBeenCalled()
+      const handler = bridge.handlers.get('userContext:openDefaultFolder')!
+      expect(() => handler({ sender: desktop.sender, senderFrame: {} })).toThrow('Untrusted application')
+      expect(open).not.toHaveBeenCalled()
+      await api.userContext.openDefaultFolder()
+      expect(open).toHaveBeenCalledWith(bridge.directory)
+      open.mockResolvedValueOnce('sensitive host path')
+      await expect(api.userContext.openDefaultFolder()).rejects.toThrow('Could not open the default folder')
+      expect(open).toHaveBeenCalledTimes(2)
+      expect(fetch).not.toHaveBeenCalled()
+    } finally { await rpc.dispose() }
+  } finally {
+    Reflect.deleteProperty(shell, 'openPath')
+    await server.stop()
+    owner.close()
+    await desktop.dispose()
+  }
+}, 30000)
 
 it('uses the trusted Settings bridge and original Unix user to manage a real Host subscription without a Bot', async () => {
   const desktop = await owningBridge()

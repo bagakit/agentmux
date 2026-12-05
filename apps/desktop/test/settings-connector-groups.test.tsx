@@ -16,6 +16,8 @@ const identities = ['Agent Connectors', 'Human Connectors']
 
 function expectConnectorSections(root: ParentNode, first = 'Lark') {
   expect([...root.querySelectorAll('.settings-connector-heading')].map(node => node.textContent)).toEqual(identities)
+  expect([...root.querySelectorAll('.settings-connector-heading [data-semantic-icon]')].map(node => node.getAttribute('data-semantic-icon')))
+    .toEqual(['object.agent', 'object.human'])
   const key = first.toLowerCase()
   for (const [id, group] of [[key, 'Agent Connectors'], ['human-' + key, 'Human Connectors']] as const) {
     const row = root.querySelector<HTMLElement>(`[data-settings-target="${id}"]`)!
@@ -29,6 +31,7 @@ it('keeps connector identity independent of the platform, the original conversat
   const ids = (groupId: string) => groups.find(group => group.id === groupId)!.items.map(item => item.id)
   expect(ids('messages')).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'prompts'])
   expect(ids('connectors')).toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark', 'human-slack'])
+  expect(groups.find(item => item.id === 'human-context')?.icon).toBe('object.human-context')
   expect(ids('human-context')).toEqual(['profile', 'context-sources', 'context-access'])
   expect(ids('mote-context')).toEqual(['context-subscriptions'])
   expect(settingsCatalog.channelEntries.map(entry => entry.section)).toEqual(['lark', 'discord', 'telegram', 'slack'])
