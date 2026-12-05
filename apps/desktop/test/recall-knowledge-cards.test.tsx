@@ -20,7 +20,7 @@ import { copyRecallLink } from '../src/renderer/src/lib/recall-object-links'
 import { recallBacklinks } from '../src/renderer/src/lib/recall-card-navigation'
 import { restoreRecallCardIntents } from '../src/renderer/src/lib/recall-card-intent'
 import { ConversationRecallCard } from '../src/renderer/src/components/ConversationRecallCard'
-import { renderConversationLandmarkAction } from '../src/renderer/src/components/ConversationLandmarks'
+import { ConversationLandmarkList, ConversationLandmarkScope, SaveConversationLandmark, renderConversationLandmarkAction } from '../src/renderer/src/components/ConversationLandmarks'
 import { StaticConversationView as ConversationView } from './helpers/conversation-static-fixture'
 import { NotebookDirectoryContextMenu } from '../src/renderer/src/components/NotebookDirectoryContextMenu'
 import { openDesktopObjectLink } from '../src/main/desktop-object-link'
@@ -171,11 +171,11 @@ it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected o
   const source = card.reference.source
   if (source.kind !== 'native') throw new Error('Expected an original native message')
   const providerSource = { providerId: source.providerId, nativeSessionId: source.nativeSessionId }
-  if (surface !== 'Input history') await display(<ConversationView page={{
+  if (surface !== 'Input history') await display(<ConversationLandmarkScope><ConversationView page={{
     agentSessionId: scope.agentSessionId, sourceHostId: card.reference.hostId, nextCursor: null,
     source: providerSource,
     items: [{ id: source.recordId, kind: 'user-message', contentParts: [{ kind: 'text', text: originalText }] }]
-  }} sessionId={scope.agentSessionId} executionHostId={scope.hostId} renderRecordActions={renderConversationLandmarkAction}/>)
+  }} sessionId={scope.agentSessionId} executionHostId={scope.hostId} renderRecordActions={renderConversationLandmarkAction}/></ConversationLandmarkScope>)
   else {
     vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
     vi.spyOn(api.search, 'query').mockResolvedValue({
@@ -229,6 +229,7 @@ it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected o
   await act(async () => bookmark.click())
   for (let attempt = 0; attempt < 30 && bookmark.getAttribute('aria-busy'); attempt++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
   expect(bookmark.dataset.saved).toBe('true')
+  expect(document.querySelector('.recall-card-preview')).not.toBeNull()
   expect(api.landmarks.apply).toHaveBeenCalledTimes(1)
   expect(api.files.createPublic).toHaveBeenCalledTimes(1)
   expect(api.files.writePublic).not.toHaveBeenCalled()
@@ -238,7 +239,21 @@ it('saves the message to the selected note and shows its original name and conte
   const source = originalConversation([{ kind: 'text', text: 'The selected note receives this exact excerpt.' }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(source.client.readAgentConversation)
   vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(source.client.releaseConversationView)
-  await display(<ConversationRecallCard card={card} />)
+  const scope = { hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId }
+  const point = { id: card.id, name: card.title, reference: card.reference, routeHostId: card.routeHostId }
+  vi.spyOn(api.landmarks, 'list').mockResolvedValue({ ...scope, revision: 1, points: [point], recordedOperation: null })
+  const before = { catalog, graph: await originalObservation.graph(catalog, {}) }
+  let finish!: (snapshot: typeof before) => void
+  const lookup = vi.spyOn(api.notebooks, 'graph').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  await display(<ConversationLandmarkScope>
+    <ConversationLandmarkList reference={scope} reveal={vi.fn()} active/>
+    <SaveConversationLandmark reference={card.reference} routeHostId={card.routeHostId}/>
+    <ConversationRecallCard card={card}/>
+  </ConversationLandmarkScope>)
+  expect(lookup).toHaveBeenCalledTimes(1)
+  const bookmark = container!.querySelector<HTMLButtonElement>('.conversation-landmark__trigger--capture')!
+  expect(bookmark.dataset.saved).toBeUndefined()
   const details = container!.querySelector<HTMLDetailsElement>('.recall-card-capture details')!
   expect(details.querySelector('summary')?.textContent).toBe('保存到其他笔记')
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
@@ -251,6 +266,12 @@ it('saves the message to the selected note and shows its original name and conte
   expect(container!.querySelector('[aria-label="打开笔记「Research note」"]')?.textContent).toBe('Research note')
   expect(container!.querySelector('[aria-label="复制卡片链接"]')).not.toBeNull()
   expect(files.get(path)).toContain('The selected note receives this exact excerpt.')
+  expect(bookmark.dataset.saved).toBe('true')
+  await act(async () => finish(before))
+  expect(bookmark.dataset.saved).toBe('true')
+  await act(async () => bookmark.click())
+  expect(document.querySelector('.recall-card-preview')?.textContent).toContain('The selected note receives this exact excerpt.')
+  expect(lookup).toHaveBeenCalledTimes(1)
   expect(api.files.createPublic).not.toHaveBeenCalled()
 })
 
