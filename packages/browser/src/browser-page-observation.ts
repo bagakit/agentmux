@@ -5,7 +5,7 @@ import type { BrowserPageTransport } from './browser-page-transport.js'
 import { captureBrowserPageObservation, type BrowserPageSnapshotInput } from './browser-page-snapshot.js'
 import { parseBrowserSnapshotQuery, projectBrowserSnapshot, type NormalizedBrowserSnapshotQuery } from './browser-snapshot-query.js'
 import { browserSnapshotBaseline, projectBrowserChanges, type BrowserSnapshotBaseline } from './browser-snapshot-changes.js'
-import { healRef, ledgerFromSnapshot, type BrowserRefLedger } from './browser-ref-ledger.js'
+import { BrowserRefLedgerUnavailableError, healRef, ledgerFromSnapshot, type BrowserRefLedger } from './browser-ref-ledger.js'
 import { resolveBrowserRef } from './browser-ref-resolve.js'
 import { BrowserLocalRecoveryFailure } from './browser-recovery-failure.js'
 
@@ -71,6 +71,9 @@ export interface BrowserObservationContext {
   pageInfo(): Pick<BrowserPageSnapshot, 'url' | 'title' | 'navigationId'>
   readLedger(): Promise<BrowserRefLedger | null>
   writeLedger(ledger: BrowserRefLedger): Promise<void>
+  /** The live page stays usable when cross-program recovery is unavailable. */
+  ledgerWarning?(message: string): void
+  signal?: AbortSignal
   /** Report a lossy match so the owner can qualify the outcome. */
   note(text: string): void
 }
@@ -100,22 +103,49 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
   let recoveryGraph: BrowserPageSnapshot | null = null
   let counter = 0, reserved = 0
   let exceptionalRefs: Set<string> | undefined
-  const prior = context.readLedger().then(ledger => {
-    if (!ledger) return null
-    for (const { ref } of ledger.entries) {
-      const number = Number(/^@e(\d+)$/.exec(ref)?.[1])
-      if (Number.isSafeInteger(number) && number > reserved) reserved = number
+  let prior: BrowserRefLedger | null | undefined
+
+  // All ledger access is ordered. Only a successful read (including confirmed
+  // absence) establishes the prior program's identity for the rest of this run.
+  async function readPrior() {
+    if (prior !== undefined) return prior
+    const ledger = await context.readLedger()
+    if (ledger && !counter) {
+      for (const { ref } of ledger.entries) {
+        const number = Number(/^@e(\d+)$/.exec(ref)?.[1])
+        if (Number.isSafeInteger(number) && number > reserved) reserved = number
+      }
+      // v1 keeps no high water mark after a zero-ref publication. Older
+      // files may also have exhausted the remaining safe integer range.
+      if (!reserved || reserved >= 2 ** 52) {
+        if (reserved) exceptionalRefs = new Set(ledger.entries.map(entry => entry.ref))
+        reserved = freshRange()
+      }
+      counter = reserved
+    } else if (ledger) {
+      // A local publication preceded the first confirmed read. Never rewind
+      // or let a recovered record grant authority to a spent local number.
+      exceptionalRefs = new Set(ledger.entries.map(entry => entry.ref).filter(ref => Number(ref.slice(2)) > counter))
     }
-    // v1 has no high water mark after a zero-ref publication. It can also
-    // contain arbitrary old strings. Start a fresh range if needed, leaving
-    // at least half the safe-integer space for this and subsequent programs.
-    if (!reserved || reserved >= 2 ** 52) {
-      if (reserved) exceptionalRefs = new Set(ledger.entries.map(entry => entry.ref))
-      reserved = 2 ** 48 + randomBytes(6).readUIntBE(0, 6)
-    }
-    counter = reserved
+    prior = ledger
     return ledger
-  })
+  }
+
+  function freshRange() {
+    return 2 ** 48 + randomBytes(6).readUIntBE(0, 6)
+  }
+
+  function localOnly(error: unknown) {
+    if (!(error instanceof BrowserRefLedgerUnavailableError)) throw error
+    context.ledgerWarning?.(error.message)
+  }
+
+  async function preparePublication() {
+    try { await readPrior() } catch (error) {
+      localOnly(error)
+      if (!counter) counter = reserved = freshRange()
+    }
+  }
 
   function nextRef(): string {
     let ref: string
@@ -129,7 +159,6 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
   // Capture manipulates temporary objects in a shared CDP world. Order it
   // together with publication and persistence, never a whole wait or action.
   // Ordinary reads and wait probes need no ref allocation from the prior run.
-  void prior.catch(() => {}) // Report through the operation that actually needs it.
   let tail = Promise.resolve()
   function ordered<T>(operation: () => Promise<T>): Promise<T> {
     const result = tail.then(operation)
@@ -184,13 +213,16 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
   // The monotonically allocated interval replaces an ever-growing expired-ref set.
   // Membership of an interval never grants authority. Only the issued set can.
   async function recover(ref: string, work?: Work) {
-    const ledger = await prior
-    if (published && /^@e[1-9]\d*$/.test(ref)) {
+    if (/^@e[1-9]\d*$/.test(ref) && !exceptionalRefs?.has(ref)) {
       const number = Number(ref.slice(2))
-      if (number > reserved && number < published.start && !exceptionalRefs?.has(ref)) {
+      if (published && number > reserved && number < published.start) {
         throw new Error(`${ref} was superseded by a later snapshot in this run. Use a ref from the latest snapshot().`)
       }
+      if (number > reserved && number <= counter) {
+        throw new Error(`${ref} was not issued to this request. Use a ref from the latest snapshot().`)
+      }
     }
+    const ledger = await readPrior()
     if (!ledger) {
       throw new Error(!published
         ? `No current snapshot for ${ref} on this page and no earlier refs to recover. Call snapshot() and use a ref from it.`
@@ -244,12 +276,12 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     // A call queued behind an in-flight publication may not guess its future ref.
     const authorized = query.withinRef && published?.issued.has(query.withinRef)
     return ordered(async () => {
-      await prior
       const work = { axTrees: 0, axNodes: 0, layoutTrees: 0, cdpCommands: 0 }
       const ref = query.withinRef
-      const within = ref
-        ? await (authorized && published?.issued.has(ref) ? handleIn(published.graph, ref) : recover(ref, work))
-        : undefined
+      const current = ref && authorized && published?.issued.has(ref) ? published : null
+      // Recovery needs confirmed history. Ordinary reads can still publish locally.
+      if (!ref || current) await preparePublication()
+      const within = ref ? await (current ? handleIn(current.graph, ref) : recover(ref, work)) : undefined
       const start = counter + 1
       const { graph, scopeFacts, identity } = within ? await captureWithin(query, within, work) : await capture(query, undefined, work)
       checkNavigation(graph.navigationId)
@@ -258,8 +290,14 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
       const result = query.changes === true ? projectBrowserChanges(baseline, next) : projected
       const output = asText ? renderBrowserSnapshotText(result, result.observation) : structuredClone(result)
       const issued = new Set(result.nodes.flatMap(node => node.ref ? [node.ref] : []))
-      const ledger = ledgerFromSnapshot(graph, issued)
-      await context.writeLedger(ledger)
+      if (prior !== undefined) {
+        const ledger = ledgerFromSnapshot(graph, issued)
+        try { await context.writeLedger(ledger) } catch (error) {
+          localOnly(error)
+          // The store can discover an unreadable file after an earlier confirmed absence.
+          if (prior === null) prior = undefined
+        }
+      }
       checkNavigation(graph.navigationId)
       published = { graph, issued, start }
       recoveryGraph = null
