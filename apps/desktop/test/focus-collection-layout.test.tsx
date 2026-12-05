@@ -433,12 +433,12 @@ async function arrange() {
 }
 
 function OriginalFocusRoute({ lanes, visible }: { lanes: readonly FocusScanLane[]; visible: boolean }) {
-  const rows = useRef<HTMLOListElement>(null), ordered = useFocusProjectOrder(lanes, visible, rows)
+  const rows = useRef<HTMLOListElement>(null), ordered = useFocusProjectOrder(lanes, visible, rows, useRef(false))
   return <ol ref={rows}>{ordered.map(lane => <li key={lane.id} data-original-route-key={focusScanOrderKey(lane)}>{lane.name}</li>)}</ol>
 }
 const renderedRouteKeys = () => [...new Set([...host.querySelectorAll<HTMLElement>('[data-original-route-key]')].map(element => element.dataset.originalRouteKey))]
 
-it('actual Global activity order keeps cold sibling Collections behind active Projects and changes routes only on Arrange', async () => {
+it('actual Global activity order keeps cold sibling Collections behind active Projects and moves a newly active Collection immediately', async () => {
   const { firstProject, before } = await independentContainerScene()
   const expected = ['Research', firstProject.id, 'second-project', 'Engineering']
   expect(containerOrder(), JSON.stringify({ order: containerOrder(), lanes: readCollectionLanes().lanes.map(lane => ({name:lane.name, projectId:lane.projectId, refs:lane.contextRefs})) })).toEqual(expected)
@@ -448,7 +448,7 @@ it('actual Global activity order keeps cold sibling Collections behind active Pr
   const newer = Date.now() - 1
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'cold-topic' && session.kind === 'agent'
     ? { ...session, semanticStatus: { ...session.semanticStatus!, stateEnteredAt: newer } } : session) })))
-  expect(containerOrder()).toEqual(expected)
+  expect(containerOrder()).toEqual(['Engineering', 'Research', firstProject.id, 'second-project'])
   expect(laneFor('cold-topic').querySelector('time')?.dateTime).toBe(new Date(newer).toISOString())
   await render(null, false); await render(null, true)
   expect(containerOrder()).toEqual(['Engineering', 'Research', firstProject.id, 'second-project'])
@@ -672,11 +672,11 @@ it('the original filtered Collection projection keeps complete Pin and task scop
   expect(shown.collection?.topics.flatMap(topic => topic.contextRefs)).toEqual([{ hostId: 'local', id: 'c1' }])
 })
 
-it('actual Global keeps one visible route through filtering and resets only at real reentry without replacing original work', async () => {
+it('actual Global keeps live order through filtering and reentry without replacing original work', async () => {
   const { firstProject } = await independentContainerScene()
   const reference = { displayWorkspaceId: scratchWorkspace.id, groupId: 'group-' + scratchWorkspace.id, tabId: 'tab-hot-topic', regionId: 'region-hot-topic' }
   await render(reference)
-  const expected = ['Research', firstProject.id, 'second-project', 'Engineering'], kept = card('hot-topic')
+  const expected = ['Engineering', 'Research', firstProject.id, 'second-project'], kept = card('hot-topic')
   const newer = Date.now() - 1
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'cold-topic' && session.kind === 'agent'
     ? { ...session, semanticStatus: { ...session.semanticStatus!, stateEnteredAt: newer } } : session) })))

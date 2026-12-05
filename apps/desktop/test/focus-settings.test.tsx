@@ -150,7 +150,7 @@ it('updates the actual GlobalFocusSurface for 12 and 72 hours while retaining pr
   expect(order()).toEqual(['attention', 'working', 'recent2', 'exact12', 'old30', 'mid18', 'unknown'])
   await act(async () => useAppStore.setState({ config: { ...config, focus: { recentActivityHours: 72 } } }))
   await act(async () => vi.advanceTimersByTime(3000))
-  expect(order()).toEqual(['attention', 'working', 'recent2', 'exact12', 'old30', 'mid18', 'unknown'])
+  expect(order()).toEqual(['attention', 'working', 'recent2', 'exact12', 'mid18', 'old30', 'unknown'])
   await focusScanAction(dom.container, 'Task priority')
   expect(order()).toEqual(['attention', 'working', 'recent2', 'exact12', 'mid18', 'old30', 'unknown'])
   expect(useAppStore.getState().sessions).toBe(sessions)

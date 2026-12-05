@@ -64,6 +64,7 @@ it('the actual Focus consumer persists exact pin order by keyboard and drag with
 it('actual project editing retains a failed draft, saves note/color to ConfigOwner and isolates original identity', async () => {
   const { save, before } = await scene()
   await click('Project preferences · one')
+  await click('Project appearance')
   const input = document.querySelector<HTMLInputElement>('[aria-label="Project note"]')!
   expect(input).not.toBeNull()
   await act(async () => {
@@ -189,12 +190,12 @@ it('the original card consumer defers hidden source reads and pauses summary dem
   expect(dom.container.querySelector('[data-session-id="external"]')).toBe(body)
 })
 
-it.each(['list', 'cards'] as const)('orders %s by current group activity without moving the group under interaction', async focusView => {
+it.each(['list', 'cards'] as const)('orders %s by current group activity without moving the group under interaction', async focusTaskLayout => {
   const { before } = await scene()
   const now = Date.now()
   const publish = async (times: number[]) => {
     await act(async () => useAppStore.setState({
-      focusView, config: { ...before.config!, focus: { projects: [] } },
+      focusTaskLayout, config: { ...before.config!, focus: { projects: [] } },
       sessions: before.sessions.map((session, index) => {
         const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: now }
         return { ...session, status, semanticStatus: { ...status, stateEnteredAt: now - times[index]! } }
