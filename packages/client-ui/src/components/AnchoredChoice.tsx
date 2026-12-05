@@ -4,6 +4,8 @@ import * as Dialog from './Modal.js'
 
 type Surface = Omit<ComponentProps<typeof Dialog.Content>, 'children' | 'ref' | 'style'> & Record<`data-${string}`, unknown>
 
+export type ChoiceAnchorGap = (trigger: HTMLButtonElement, placement: Placement) => number
+
 export function AnchoredChoice({ open, onOpenChange, trigger, label, placement = 'top-start', container, boundary, dismissWhenAnchorHidden,
   anchorGap, surface, onPlaced, children }: {
   open: boolean
@@ -14,7 +16,7 @@ export function AnchoredChoice({ open, onOpenChange, trigger, label, placement =
   container?: Element | DocumentFragment | null | undefined
   boundary?: Element | ((trigger: HTMLButtonElement) => Element | null) | null | undefined
   dismissWhenAnchorHidden?: boolean
-  anchorGap?(trigger: HTMLButtonElement, placement: Placement): number
+  anchorGap?: ChoiceAnchorGap | undefined
   surface?: Surface
   onPlaced?(): void
   children: ComponentProps<typeof Dialog.Content>['children']

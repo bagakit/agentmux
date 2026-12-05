@@ -1,9 +1,8 @@
 import * as DropdownMenu from './HoverDropdownMenu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { AgentPostureControl } from '@agentmux/core'
-import { agentCurrentModel, agentModelOption } from '@agentmux/core/agent-information'
-import type { AgentConfigurationReceipt, AgentConfigurationSnapshot, AgentInformationSnapshot } from '@agentmux/core'
+import type { AgentConfigurationReceipt, AgentConfigurationSnapshot, AgentInformationSnapshot, AgentPostureControl } from '@agentmux/core'
 import { useId, useRef, useState } from 'react'
+import { agentModelPresentation } from '../lib/agent-model-presentation'
 import { SelectionField } from './SelectionField'
 import { AgentConfigurationRequestError } from '../lib/agent-configuration-request'
 
@@ -78,6 +77,15 @@ export function PosturePicker({
   )
 }
 
+const modelMenuBoundary = (trigger: HTMLButtonElement) => trigger.closest<HTMLElement>('[data-workbench-region-id]')
+
+function modelMenuGap(trigger: HTMLButtonElement, placement: string) {
+  const composer = trigger.closest('.composer')?.getBoundingClientRect()
+  if (!composer) return 4
+  const button = trigger.getBoundingClientRect()
+  return 4 + (placement.startsWith('top') ? button.top - composer.top : composer.bottom - button.bottom)
+}
+
 export function NativeConfigurationPicker({ snapshot, information, turnModelId, disabled, loading, issue, onSet, onInspect, onRefresh }: {
   snapshot?: AgentConfigurationSnapshot | undefined
   information?: AgentInformationSnapshot | undefined
@@ -89,11 +97,10 @@ export function NativeConfigurationPicker({ snapshot, information, turnModelId, 
   onInspect(operationId: string): Promise<AgentConfigurationReceipt | null>
   onRefresh(): Promise<void>
 }) {
-  const model = agentModelOption(snapshot), current = agentCurrentModel(information, snapshot)
+  const { option: model, current, previous } = agentModelPresentation(information, snapshot, turnModelId)
   const others = snapshot?.options.filter(option => option !== model) ?? []
   const [open, setOpen] = useState(false)
   const statusId = useId()
-  const anchor = useRef<HTMLSpanElement>(null)
   const [operation, setOperation] = useState<{ pending: 'setting' | 'checking' | false; issue?: string }>()
   type Original = { kind: 'receipt'; receipt: AgentConfigurationReceipt } | { kind: 'request'; error: AgentConfigurationRequestError }
   const originalId = (original: Original) => original.kind === 'receipt' ? original.receipt.operationId : original.error.request.operationId
@@ -141,12 +148,9 @@ export function NativeConfigurationPicker({ snapshot, information, turnModelId, 
       issue: error instanceof Error ? error.message : 'The original operation could not be checked.' }) }
   }
   const uncertain = snapshot?.observation?.state === 'unconfirmed'
-  const last = model ? model.choices.find(choice => choice.value === model.currentValue)?.name ?? model.currentValue : undefined
   const observationIssue = snapshot?.observation?.issue?.message ?? (uncertain ? 'The current model is unconfirmed. Available model choices are kept.' : undefined)
-  // A recorded turn never supplies a selected value or an available choice.
-  const recorded = !current && !model ? turnModelId : undefined
-  const previous = uncertain && last ? last : recorded
-  const label = current?.name ?? current?.id ?? (previous ? `Last: ${previous}` : 'Model —')
+  const recorded = previous?.source === 'turn' ? previous.id : undefined
+  const label = current?.name ?? current?.id ?? (previous ? `Last: ${previous.name}` : 'Model —')
   const turnNote = recorded ? `Last observed turn: ${recorded}. The current selection is unknown.` : undefined
   const feedback = operation?.issue ?? observationIssue ?? issue
   const notice = feedback ?? (unresolved.length ? 'An earlier setting operation has no confirmed result.' : undefined)
@@ -154,11 +158,12 @@ export function NativeConfigurationPicker({ snapshot, information, turnModelId, 
     : operation?.pending === 'setting' ? 'Updating session setting…' : undefined
   const changedHere = Boolean(operation?.issue || unresolved.length)
   return <>
-    <span ref={anchor} className="composer-model-control">
+    <span className="composer-model-control">
       <SelectionField label="Model" value={current?.id ?? null} options={(model?.choices ?? []).map(choice => ({ value: choice.value, label: choice.name,
         ...(choice.description ? { description: choice.description } : {}), ...(choice.group ? { group: { id: choice.group.id, label: choice.group.name } } : {}),
         disabled: operation?.pending === 'setting' }))}
-        className="composer-tool composer-model-picker" menuClassName="model-picker" menuBoundary={anchor.current?.closest<HTMLElement>('[data-workbench-region-id]') ?? null} triggerLabel={label} searchable={(model?.choices.length ?? 0) > 8}
+        className="composer-tool composer-model-picker" menuClassName="model-picker" menuBoundary={modelMenuBoundary} menuAnchorGap={modelMenuGap}
+        triggerLabel={label} searchable={(model?.choices.length ?? 0) > 8}
         describedBy={statusId} disabled={Boolean(disabled)} open={open} onOpenChange={next => { setOpen(next); if (next) void onRefresh() }}
         missingOptionLabel={current?.name ?? current?.id ?? 'Current model'} missingOptionDescription={current ? 'Current native model, outside the available choices.' : turnNote ?? observationIssue ?? issue ?? 'The current native model is unconfirmed.'}
         onValueChange={value => void select(value)} footer={<>

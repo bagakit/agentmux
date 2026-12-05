@@ -193,18 +193,11 @@
   .composer { --composer-action-width: 44px; }
   .composer__toolbar :is(.composer-tool, .composer-send, .composer__context, .composer__mailbox) { min-width: 44px; height: 44px; justify-content: center; }
   .composer__toolbar .composer-agent-identity .agent-avatar { min-width: 44px; min-height: 44px; }
-  .composer:has(.composer-tools[data-mode='collapsed']) { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+  .composer:has(.composer-tools[data-mode='collapsed']) { grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content; }
   @container composer (max-width: 560px) {
-    .composer:has(.composer-tools[data-mode='collapsed']) .composer-completion-editor { grid-column: 1 / -1; grid-row: 1; }
-    .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > :is(.composer__tool-strip, .composer__session-strip) { grid-row: 2; }
-    .composer:has(.composer-tools[data-mode='collapsed']) .composer__session-strip { grid-column: 2 / -1; justify-self: end; }
-  }
-  @container composer (max-width: 400px) {
-    .composer:has(.composer-tools[data-mode='collapsed']):has(> .composer__toolbar .composer__delivery-actions) {
-      & > .composer-completion-editor { grid-column: 2 / -1; }
-      & .composer__tool-strip { grid-row: 1; }
-      & .composer__session-strip { grid-column: 1 / -1; }
-    }
+    .composer:has(.composer-tools[data-mode='collapsed']) .composer-completion-editor { grid-column: 2 / -1; grid-row: 1; }
+    .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > .composer__tool-strip { grid-row: 1; }
+    .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > .composer__session-strip { grid-column: 1 / -1; grid-row: 2; justify-self: end; }
   }
 }
 /* The Composer owns the grid; its width query rearranges the children. */
@@ -215,13 +208,17 @@
   grid-template-columns: minmax(0, 1fr) auto fit-content(0px);
 
   & > :is(.composer-completion-editor, .composer__toolbar) { grid-column: 1 / -1; }
+}
 
+/* In a narrow split the delivery group fits beside the draft in every mode.
+   The second row can then keep the original tools and Session controls apart. */
+.composer:has(.composer-tools[data-mode]):has(.composer__delivery-actions) {
   @container composer (max-width: 420px) {
     & > .composer-completion-editor { grid-column: 1 / 3; grid-row: 1; }
     & > .composer__toolbar, & .composer__session-strip { display: contents; }
     & .composer__delivery-actions { grid-column: 3; grid-row: 1; place-self: start end; margin-block: var(--sp-2); margin-inline-end: var(--sp-2); }
-    & .composer__tool-strip { grid-column: 1; grid-row: 2; min-inline-size: 0; margin-inline: var(--sp-2); }
-    & .composer-session-controls { grid-column: 2 / -1; grid-row: 2; justify-self: end; margin-inline-end: var(--sp-2); }
+    & > .composer__toolbar > .composer__tool-strip { grid-column: 1; grid-row: 2; min-inline-size: 0; margin-inline: var(--sp-2); padding: 0; }
+    & .composer-session-controls { grid-column: 2 / -1; grid-row: 2; justify-self: end; margin-inline-end: var(--sp-2); max-inline-size: calc(100% - var(--sp-2)); }
     & :is(.composer__tool-strip, .composer-session-controls) { align-self: center; margin-block-end: var(--sp-2); }
   }
 }

@@ -761,7 +761,7 @@ export function AgentSessionComposer({
         originalStatus={source?.session?.kind === 'agent' ? source.session : undefined}
         executorLabel={executors?.[session.executorId]?.label ?? session.executorId}
         appearance={executors?.[session.executorId]?.avatar} prompts={completion.prompts} visible={visible}
-        information={{ information: session.nativeInformation, configuration: nativeConfiguration.snapshot,
+        information={{ information: session.nativeInformation, configuration: nativeConfiguration.snapshot, turnModelId: session.nativeTurnModel?.id,
           control: session.control, nativeSessionId: session.nativeHandle?.sessionId,
           usage: session.turnUsage, contextWindowUsage: session.contextWindowUsage }}
         disabled={!submitMode.canSubmit}

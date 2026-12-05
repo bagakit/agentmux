@@ -3,13 +3,14 @@ import { SearchInput } from '../input/SearchInput.js'
 import { focusChoice } from '../lib/choice-focus.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { SemanticIcon } from '../theme/semantic-icon.js'
-import { AnchoredChoice } from './AnchoredChoice.js'
+import { AnchoredChoice, type ChoiceAnchorGap } from './AnchoredChoice.js'
 
 export type SelectionOption = { value: string; label: string; disabled?: boolean; icon?: ReactNode; description?: string; group?: { id: string; label: string; title?: string } }
 export type SelectionFieldProps = ({ multiple?: false; value: string | null; onValueChange(value: string): void }
   | { multiple: true; value: readonly string[]; onValueChange(value: string[]): void }) & {
   id?: string | undefined; label: string; options: readonly SelectionOption[]
   disabled?: boolean; className?: string; menuClassName?: string
+  menuAnchorGap?: ChoiceAnchorGap
   menuBoundary?: HTMLElement | ((trigger: HTMLButtonElement) => HTMLElement | null) | null; menuContainer?: HTMLElement | null
   triggerLabel?: string | undefined; searchable?: boolean
   /** Select and rank existing options for a non-empty search, preserving their values. */
@@ -23,7 +24,7 @@ export type SelectionFieldProps = ({ multiple?: false; value: string | null; onV
 /** A controlled listbox. The host owns the value and available choices. */
 export function SelectionField(props: SelectionFieldProps) {
   const { id, label, multiple, value, options, disabled = false, className = '', menuClassName = '',
-    menuBoundary, menuContainer, triggerLabel, searchable, open: controlled, onOpenChange, footer, labelledBy, describedBy,
+    menuBoundary, menuAnchorGap, menuContainer, triggerLabel, searchable, open: controlled, onOpenChange, footer, labelledBy, describedBy,
     appearance, placeholder, searchPlaceholder = 'Find options…', emptyMessage = 'No matching options.',
     missingOptionLabel = 'Not in current options', missingOptionDescription } = props
   const descriptionId = useId()
@@ -100,7 +101,7 @@ export function SelectionField(props: SelectionFieldProps) {
     </button>
   }
 
-  return <AnchoredChoice open={open} onOpenChange={change} label={label} placement="bottom-start" boundary={menuBoundary} container={menuContainer}
+  return <AnchoredChoice open={open} onOpenChange={change} label={label} placement="bottom-start" boundary={menuBoundary} anchorGap={menuAnchorGap} container={menuContainer}
     onPlaced={() => { if (pendingFocus.current) focusInitial() }} trigger={<button ref={trigger} id={id} type="button"
       className={'selection-field ' + className} data-appearance={appearance} aria-label={label} aria-haspopup={hasDialog ? 'dialog' : 'listbox'}
       aria-describedby={[describedBy, descriptionId].filter(Boolean).join(' ')} aria-labelledby={labelledBy}

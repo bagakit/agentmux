@@ -1,7 +1,7 @@
 import type { AgentConfigurationSnapshot, AgentContextWindowUsage, AgentInformationLimit, AgentInformationNativeGoal, AgentInformationSnapshot, AgentTurnUsage } from '@agentmux/core'
-import { agentCurrentModel, agentModelOption } from '@agentmux/core/agent-information'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentSessionControl } from '../../../shared/contracts'
+import { agentModelPresentation } from '../lib/agent-model-presentation'
 import { contextUsedPercent, formatTokenCount } from '../lib/agent-usage'
 import { useAgentNativeInformation } from '../lib/use-agent-native-information'
 
@@ -30,20 +30,17 @@ function limitName({ name, windowMinutes }: AgentInformationLimit) {
 }
 
 /** This mounted face owns account demand. Model and context keep their original sources. */
-export function AgentNativeInformation({ information: retained, configuration, contextWindowUsage, usage, control, nativeSessionId }: {
+export function AgentNativeInformation({ information: retained, configuration, turnModelId, contextWindowUsage, usage, control, nativeSessionId }: {
   information?: AgentInformationSnapshot | undefined
   configuration?: AgentConfigurationSnapshot | undefined
+  turnModelId?: string | undefined
   contextWindowUsage?: AgentContextWindowUsage | undefined
   usage?: AgentTurnUsage | undefined
   control?: AgentSessionControl | undefined
   nativeSessionId?: string | undefined
 }) {
   const { information, issue, loading, now, refresh } = useAgentNativeInformation(control, retained, nativeSessionId)
-  const model = agentCurrentModel(information, configuration)
-  const option = agentModelOption(configuration)
-  const lastModel = !model && configuration?.observation?.state === 'unconfirmed' && option
-    ? { id: option.currentValue, name: option.choices.find(choice => choice.value === option.currentValue)?.name }
-    : !model && information?.issues.some(item => item.field === 'model') ? information.model : undefined
+  const { current: model, previous: lastModel } = agentModelPresentation(information, configuration, turnModelId)
   const context = contextWindowUsage ?? usage?.context, used = contextUsedPercent(context)
   const missing = information?.issues.filter(item => item.field !== 'configuration' && item.field !== 'nativeGoal' && !(lastModel && item.field === 'model')) ?? []
   const limits = information?.limits ?? []
@@ -55,8 +52,8 @@ export function AgentNativeInformation({ information: retained, configuration, c
   const goalState = goal && goalStatus[goal.status]
   return <section className="agent-native-information" aria-label="Native Agent information" aria-busy={loading}>
     <dl className="agent-native-information__session">
-      <div><dt>{lastModel ? 'Last model' : 'Model'}</dt><dd title={model?.id ?? lastModel?.id}>{model ? model.name ?? model.id : lastModel ? lastModel.name ?? lastModel.id : loading ? 'Reading…' : 'Not reported'}
-        {lastModel ? <small>Unconfirmed</small> : model?.scope === 'next-turn' ? <small>Next turn</small> : null}</dd></div>
+      <div><dt>{lastModel && lastModel.source !== 'turn' ? 'Last model' : 'Model'}</dt><dd title={model?.id ?? lastModel?.id}>{model?.name ?? model?.id ?? lastModel?.name ?? (loading ? 'Reading…' : 'Not reported')}
+        {lastModel ? <small>{lastModel.source === 'turn' ? 'Last turn' : 'Unconfirmed'}</small> : model?.scope === 'next-turn' ? <small>Next turn</small> : null}</dd></div>
       <div><dt>Context</dt><dd>{context && used !== null ? <><span>{used}% used</span>
         <small>{formatTokenCount(context.usedTokens)} / {formatTokenCount(context.capacityTokens)} tokens</small></> : 'Not reported'}</dd></div>
     </dl>

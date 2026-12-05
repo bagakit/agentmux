@@ -129,8 +129,8 @@
 .composer-session-controls .composer-model-picker.selection-field { display: inline-flex; align-items: center; gap: var(--sp-1); width: auto; min-width: 0; min-height: 24px; max-width: 150px; padding: 0 var(--sp-2); border: 0; background: transparent; color: var(--text-2); }
 .composer-model-picker .selection-field__choice { min-width: 0; gap: 0; font-size: var(--fs-micro); }
 .composer-model-picker .selection-field__choice > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@container composer (max-width: 420px) {
-  .composer-session-controls .composer-model-picker.selection-field { max-width: 96px; }
+@container composer (max-width: 560px) {
+  .composer-session-controls .composer-model-picker.selection-field { max-width: 128px; flex-shrink: 1; }
 }
 .composer-model-picker > svg { flex: none; width: 10px; height: 10px; }
 .composer-model-control__state { flex: none; color: var(--amber); font-size: var(--fs-micro); }
@@ -143,8 +143,6 @@
 .model-picker__unavailable, .model-picker__feedback, .model-picker__scope { margin: 0; padding: var(--sp-2) var(--sp-3); color: var(--text-3); font-size: var(--fs-micro); line-height: 1.45; overflow-wrap: anywhere; }
 .model-picker__feedback { color: var(--amber); }
 .model-picker__refresh { color: var(--text-3); }
-@container composer (max-width: 560px) { .composer-session-controls .composer-model-picker.selection-field { max-width: 110px; } }
-@container composer (max-width: 400px) { .composer-session-controls .composer-model-picker.selection-field { max-width: 74px; } }
 .agent-state-face__summary .small-button { padding: 0; margin: 0; }
 .agent-state-face .small-button { box-shadow: none; border: 0; background: transparent; }
 .agent-state-face .small-button:hover:not(:disabled) { background: var(--surface-3); }
