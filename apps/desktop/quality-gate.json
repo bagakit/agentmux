@@ -278,7 +278,8 @@
     "session-header-connections": "apps/desktop/test/focus-agent-connections.test.tsx",
     "source-folder-tree": "apps/desktop/test/source-folder-navigation.test.tsx",
     "source-files-work-context": "apps/desktop/test/source-files-work-context.test.tsx",
-    "workspace-row-menu": "apps/desktop/test/workspace-row-context-menu.test.tsx"
+    "workspace-row-menu": "apps/desktop/test/workspace-row-context-menu.test.tsx",
+    "project-folder-icons": "apps/desktop/test/space-folder-icon-recency.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -634,7 +635,8 @@
       "source-project-registration",
       "source-folder-tree",
       "source-files-work-context",
-      "workspace-row-menu"
+      "workspace-row-menu",
+      "project-folder-icons"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -678,5 +680,5 @@
       "terminal-viewport-cost"
     ]
   },
-  "revision": "5f99754d9739893e8abe0213e99320ef9e6759cb6bc52a063b8d3d9014300b7d"
+  "revision": "85c5541ce7d049c78bdb822ccaac328f6a50ad3916b4528160cccab5422614dc"
 }

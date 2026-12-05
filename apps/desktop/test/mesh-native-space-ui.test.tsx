@@ -568,3 +568,27 @@ it('opens the project menu on the original device path and keyboard without oper
   expect(configured.querySelector('[data-space-icon="book"]')).toBeNull()
   expect(mount).not.toHaveBeenCalled()
 })
+
+it('uses the same project identity, path layout and branch search for configured and opened folders', async () => {
+  vi.spyOn(api.mesh, 'call').mockResolvedValue({ owner, networks: [] } as never)
+  const appearance = vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
+  const mount = vi.spyOn(api.spaceMounts, 'call')
+  const record = { ...composerConfig.workspaces[0]!, name: 'Studio', path: '/work/Studio', branch: 'fix/navigation' }
+  const inputs = { [spaceMountKey(reference)]: { target,
+    resource: { ...record, id: workspaceId }, drafts: {} } }
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [record] }, mountedSpaceInputs: inputs,
+    collapsedProjectGroups: {}, spaceObjectIcons: {} })
+  await dom.render(<WorkspaceSidebar />)
+  await search('fix/navigation')
+  const rows = [...dom.container.querySelectorAll<HTMLButtonElement>('.space-devices .project-rail-row')]
+  expect(rows).toHaveLength(2)
+  for (const row of rows) {
+    expect(row.querySelector('strong')?.textContent).toBe(record.name)
+    expect(row.querySelector('small')?.textContent).toBe(record.path)
+    expect(row.querySelector('[data-monogram]')?.textContent).toBe('S')
+    expect(row.title).toContain(record.path)
+  }
+  expect(appearance).toHaveBeenCalledTimes(1)
+  expect(appearance).toHaveBeenCalledWith(record.id)
+  expect(mount).not.toHaveBeenCalled()
+})
