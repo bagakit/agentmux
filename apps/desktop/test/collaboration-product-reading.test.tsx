@@ -8,6 +8,7 @@ import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { installCollaborationCanvasGeometry } from './helpers/collaboration-canvas-dom'
 import { installCollaborationLayoutLoopback, settleCollaborationCanvas } from './helpers/collaboration-layout-loopback'
+import { publishRecordDeletion } from './helpers/focus-record-deletion'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import * as focusContext from '../src/renderer/src/lib/focus-context'
@@ -460,6 +461,19 @@ it('keeps a confirmed exited Agent a closed map point while preserving its origi
   expect(graph().querySelectorAll('.collaboration-edge').length).toBeGreaterThan(0)
   expect(useAppStore.getState().agentComposerDrafts['agent-a']).toBe('Original A draft')
   expect(api.sessions.readMessage).not.toHaveBeenCalled(); expect(api.sessions.dispatch).not.toHaveBeenCalled()
+})
+
+it('describes a deleted Map identity without claiming it is retained or unconfirmed', async () => {
+  const target = subject('retired-map-task')
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ sources: [{ ...target, state: 'retired', retiredAt: 1 }], warnings: [] })
+  await render({ kind: 'focus', subject: target, name: 'Original task' })
+  const identity = () => graph().querySelector('.collaboration-inspector .collaboration-identity')?.textContent
+  await settleCollaborationCanvas(() => expect(identity()).toContain('Retired Session'))
+  await act(async () => publishRecordDeletion(listeners, target))
+  await settleCollaborationCanvas(() => expect(identity()).toContain('Record deleted'))
+  expect(identity()).not.toContain('Retained Session')
+  expect(mapPoint(target.agentSessionId, 'closed')).not.toBeNull()
+  expect(api.sessions.readMessage).not.toHaveBeenCalled()
 })
 
 it('opens the shared reader for a retired map point without inventing a live Session or control', async () => {
