@@ -138,11 +138,11 @@ it('releaseLifecycle preserves the earliest source and captured material after 2
 it.each(['resume', 'stop'] as const)('a failed lock release cannot revoke a durable %s and can be retried', async kind => {
   const f = await fixture('claude')
   await captured(f.store, f.session.agentSessionId)
-  const reservation = { kind, reservationId: 'settlement', ownerId: 'retained-owner', ownerPid: process.pid,
-    agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, operationId: 'settlement', expiresAt: Date.now() + 60_000,
-    ...(kind === 'stop' ? { stopOperation: { daemonInstance: 'private-unconnected', operationKey: 'private-stop', runId: f.session.run.runId } } : {}) }
-  if (kind === 'resume') await f.store.reserveLifecycle({ ...reservation, kind })
-  else await f.store.reserveLifecycle({ ...reservation, kind, stopOperation: reservation.stopOperation! })
+  const base = { reservationId: 'settlement', ownerId: 'retained-owner', ownerPid: process.pid,
+    agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, operationId: 'settlement', expiresAt: Date.now() + 60_000 }
+  const reservation = kind === 'resume' ? { ...base, kind: 'resume' as const } : { ...base, kind: 'stop' as const,
+    stopOperation: { daemonInstance: 'private-unconnected', operationKey: 'private-stop', runId: f.session.run.runId } }
+  await f.store.reserveLifecycle(reservation)
   const lock = f.store as unknown as { acquireLock(...args: unknown[]): Promise<() => Promise<void>> }
   const acquire = lock.acquireLock.bind(lock)
   const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
@@ -155,9 +155,7 @@ it.each(['resume', 'stop'] as const)('a failed lock release cannot revoke a dura
     }
   })
   try {
-    if (kind === 'resume') await f.store.commitLifecycle({ ...reservation, kind }, { ...f.session,
-      run: { runId: 'resumed' }, retiredRuns: [f.session.run] })
-    else await f.store.commitLifecycle({ ...reservation, kind, stopOperation: reservation.stopOperation! }, null)
+    await f.store.commitLifecycle(reservation, kind === 'resume' ? { ...f.session, run: { runId: 'resumed' }, retiredRuns: [f.session.run] } : null)
     expect(warning).toHaveBeenCalledWith(expect.any(String), { code: 'AGENT_SESSION_STORE_LOCK_RELEASE_FAILED' })
     const reader = freshHistoryReader(f.storePath)
     expect(await reader.store.readLifecycleReservation(f.session.agentSessionId)).toBeNull()
@@ -226,7 +224,7 @@ it('rejects ambiguous selectors and invalid windows without changing the origina
   const f = await fixture('claude')
   for (const invalid of [{ limit: 0 }, { limit: 1.5 }, { afterAgentSessionId: 'missing-limit' },
     { limit: 1, afterAgentSessionId: '' }, { limit: 1, agentSessionId: f.session.agentSessionId }]) {
-    await expect(f.client.sessionHistorySources(invalid)).rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_HISTORY_OPTIONS' })
+    await expect(f.client.sessionHistorySources(invalid as never)).rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_HISTORY_OPTIONS' })
   }
   expect((await f.client.sessionHistorySources({ agentSessionId: f.session.agentSessionId }))[0]?.state).toBe('active')
 })
