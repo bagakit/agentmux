@@ -28,7 +28,7 @@ function fixture() {
     return { messageId:'sent' }
   })
   let profile = { displayName: 'Alice', about: 'original', shareWithAgents: false }
-  const open = () => new ContextMux({ path, channels: [{ adapterId: 'test', collect, send }],
+  const open = () => new ContextMux({ path, channels: [{ adapterId: 'test', account: async () => source.accountId, collect, send }],
     authorize: async (t, c: UserContextCaller) => {
       if (c.agent && c.agent.agentSessionId !== 'private') throw new Error('external')
       return t.spaceId

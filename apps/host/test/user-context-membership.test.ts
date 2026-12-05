@@ -23,7 +23,7 @@ it('checks current Main and real connector membership without a bot binding or l
     moteChat:createHostMoteChat({configurationPath,spatial,runtime:noRuntime})
   })
   const context = createHostContext({path:join(f.root,'context.sqlite'),configurationPath,main,
-    agentAudience:async()=>connections, channels:[{adapterId:'example',collect:async()=>({events:[],more:false,cursor:'done'}),send:async()=>noRuntime()}]})
+    agentAudience:async()=>connections, channels:[{adapterId:'example',account:async()=> 'one',collect:async()=>({events:[],more:false,cursor:'done'}),send:async()=>noRuntime()}]})
   try {
     const ref = { subscriptionId:'first' },person = {assertCurrent:async()=>{}}
     const as = (agentSessionId:string) => ({...person,agent:{agentSessionId,hostId:'local'}})

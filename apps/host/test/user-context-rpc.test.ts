@@ -1,9 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { createMoteInputFixture } from '../../../packages/core/test/helpers/mote-input-owner.js'
 import { createHostContent } from '../src/content-owner.js'
 import { createHostMoteMainReader } from '../src/mote-dialogue.js'
 import { createHostContext } from '../src/context/index.js'
+import { ContextMux } from '../src/context/amux/index.js'
 import { createHostMoteMembership } from '../src/mote-membership.js'
 import { AgentMuxNotesStorage } from '@agentmux/core/notebook-store'
 import { AgentMuxError, AgentMuxSpatialStateStore, type UserContextChannel, type ContinuousProgressLoop } from '@agentmux/core'
@@ -17,6 +20,43 @@ afterEach(async () => { for (const close of closes.splice(0).reverse()) await cl
 const ref = { subscriptionId: 'project-1' }
 const source = { adapterId:'example',accountId:'alice',channelId:'room' }
 const op = { ...ref, operationId:'approve-1' }
+
+it('checks the local user account through the CLI and Host without a grant or a Mote lookup', async () => {
+  const f = await createMoteInputFixture()
+  closes.push(f.close)
+  const path = join(f.root, 'user-context.sqlite')
+  await writeFile(join(f.root, 'feishu-user-token'), 'private-test-token', { mode: 0o600 })
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE', undefined)
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({
+    code: 0, data: { open_id: 'ou_verified', name: 'Not shared' }
+  }))
+  vi.stubGlobal('fetch', fetch)
+  closes.push(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+  const authorize = vi.fn()
+  const owner = new ContextMux({ path, authorize, profile: vi.fn() })
+  closes.push(() => owner.close())
+  const calls = vi.spyOn(owner, 'call')
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'account.sock'), coreClients: f.coreClients, userContext: owner })
+  await server.start()
+  closes.push(() => server.stop())
+  const asMain = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path },
+    credentials: { agentSessionId: 'primary', capability: f.capability } })
+  closes.push(() => asMain.dispose())
+  const input = { adapterId: 'feishu' }
+  await expect(asMain.call('context.account', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(calls).not.toHaveBeenCalled()
+  await expect(owner.call('context.account', input, { agent: { hostId: 'local', agentSessionId: 'primary' },
+    assertCurrent: async () => {} })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(fetch).not.toHaveBeenCalled()
+  const result = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'context', 'account', '--input', '-'],
+    objectCliEnvironment(f.root), JSON.stringify(input), 30000)
+  expect(result.code, result.stdout + result.stderr).toBe(0)
+  expect(JSON.parse(result.stdout).result).toEqual({ ...input, accountId: 'ou_verified' })
+  expect(result.stdout + result.stderr).not.toContain('private-test-token')
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(authorize).not.toHaveBeenCalled()
+  expect(existsSync(path)).toBe(false)
+}, 60000)
 
 it('real local CLI, authenticated Main, original role and schedule occurrence use the same subscription and action receipt',async () => {
   const f = await createMoteInputFixture()
@@ -35,7 +75,7 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   const member = createHostMoteMembership(spatial)
   let external = false
   const audit = vi.fn(async () => {})
-  const context = createHostContext({path:join(f.root,'user-context.sqlite'),configurationPath,main,channels:[{adapterId:'example',collect,send,openWindow:()=> 'first'}],
+  const context = createHostContext({path:join(f.root,'user-context.sqlite'),configurationPath,main,channels:[{adapterId:'example',account:async()=>source.accountId,collect,send,openWindow:()=> 'first'}],
     agentAudience:async () => ({ assertOwnAgent:async (home,caller) => {
       await audit()
       if (external || !await member(home,{hostId:caller.agentHostId!,agentSessionId:caller.actor.id})) throw new Error('external audience')

@@ -46,6 +46,27 @@ afterEach(() => {
   rmSync(directory, { recursive: true })
 })
 
+it('verifies only the current user account and never substitutes a Bot or an old credential', async () => {
+  expect(transport).not.toHaveBeenCalled()
+  transport.mockResolvedValueOnce(ok({ ...identity, name: 'private' })).mockResolvedValueOnce(ok({ open_id: 'ou_next' }))
+  await expect(channel.account()).resolves.toBe('ou_self')
+  writeFileSync(file, 'rotated-token')
+  await expect(channel.account()).resolves.toBe('ou_next')
+  expect(transport).toHaveBeenCalledTimes(2)
+  for (const [i, token] of ['first-demo', 'rotated-token'].entries()) {
+    expect(transport).toHaveBeenNthCalledWith(i + 1, 'https://open.feishu.cn/open-apis/authen/v1/user_info',
+      expect.objectContaining({ method: 'GET', redirect: 'error', headers: expect.objectContaining({ authorization: 'Bearer ' + token }) }))
+  }
+  expect(agentModules).not.toHaveBeenCalled()
+  transport.mockResolvedValueOnce(ok({ open_id: 'cli_application' }))
+  await expect(channel.account()).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_ACCOUNT_UNCONFIRMED' })
+  transport.mockResolvedValueOnce(Response.json({ code: 1, msg: 'rotated-token' }))
+  await expect(channel.account()).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_READ_UNCONFIRMED', message: expect.not.stringContaining('rotated-token') })
+  chmodSync(file, 0o644)
+  await expect(channel.account()).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_CREDENTIAL_UNAVAILABLE' })
+  expect(transport).toHaveBeenCalledTimes(4)
+})
+
 it('reads one native page with the same user token and retains exact references without attachment requests', async () => {
   const post = { content: [[{ tag: 'img', image_key: 'img_inline' }]] }
   const items = [
