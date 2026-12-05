@@ -346,6 +346,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     return platform.bindComposerFocus(editor.view.dom, () => {
       if (editor.isDestroyed || !editor.isEditable) return false
       editor.view.focus()
+      editor.commands.scrollIntoView()
       const target = editor.view.dom
       return target === target.ownerDocument.activeElement || target.contains(target.ownerDocument.activeElement)
     })
@@ -404,6 +405,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
         // Preview through the maintained editor, with no prompt replacements in its undo stack.
         editor.view.updateState(EditorState.create({ schema: editor.schema, doc,
           selection: TextSelection.atEnd(doc), plugins: editor.state.plugins }))
+        if (editor.view.hasFocus()) editor.commands.scrollIntoView()
       }
       updateImages(editor)
       reportSelection(editor)
@@ -413,13 +415,18 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     historyOrigin.current = null
     if (props.historyNavigation === 'restored' && origin?.editor === editor && origin.draft === props.value) {
       editor.view.updateState(origin.state)
+      if (editor.view.hasFocus()) editor.commands.scrollIntoView()
       updateImages(editor)
       reportSelection(editor)
     } else if (current !== props.value) {
       const wasEmpty = editor.isEmpty
       editor.chain().command(({ tr }) => { pendingInsertion.reset(tr); return true })
-        .setMeta('addToHistory', false).setContent(draftDocument(props.value), { emitUpdate: false }).run()
-      if (wasEmpty) editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+        .setMeta('addToHistory', false).setContent(draftDocument(props.value), { emitUpdate: false })
+        .command(({ tr }) => {
+          if (wasEmpty) tr.setSelection(TextSelection.atEnd(tr.doc))
+          if (editor.view.hasFocus()) tr.scrollIntoView()
+          return true
+        }).run()
     }
   }
   useEffect(() => {

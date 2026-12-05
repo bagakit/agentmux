@@ -1,5 +1,5 @@
 import type { ComposerInsertionHandle, ComposerPasteImage, ComposerDropFiles } from '../lib/composer-insertion.js'
-import { type ReactNode, type Ref, type FocusEventHandler } from 'react'
+import { type ReactNode, type Ref, type FocusEventHandler, useMemo } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { ComposerCompletionEditor, type ComposerCompletionProps } from './ComposerCompletionEditor.js'
@@ -104,8 +104,11 @@ export function AgentComposer({
   const hasContent = Boolean(value.trim()) || hasPendingContent
   const canSubmit = !disabled && !preparingImage && !!onSubmit && hasContent
   const sendLabel = submitLabel ?? 'Send'
-  const referenceTools = onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
-    label="Reference files for the Agent to read" /> : null
+  const draftTools = useMemo(() => {
+    const references = onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
+      label="Reference files for the Agent to read" /> : null
+    return typeof tools === 'function' ? tools(references) : <>{tools}{references}</>
+  }, [tools, onAttach, disabled])
   const interruptButton = onInterrupt ? <button type="button" className="composer-send composer-send--working"
     disabled={disabled} onClick={onInterrupt} aria-label="Interrupt the current turn" title="Interrupt the current reply. Keep this session.">
     <SemanticIcon name="conversation.interrupt-turn" size={16} aria-hidden="true" />
@@ -204,7 +207,7 @@ export function AgentComposer({
             else if (focused.right > viewport.right) strip.scrollLeft += focused.right - viewport.right
           }
         }}>
-          {typeof tools === 'function' ? tools(referenceTools) : <>{tools}{referenceTools}</>}
+          {draftTools}
           {/* Absence hides: only a Provider that declared an addressable posture control renders this,
               and only while the composer can write to the live process. */}
           {postureTool}

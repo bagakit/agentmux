@@ -4,6 +4,7 @@ import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tip
 import { closeHistory } from '@tiptap/pm/history'
 import type { Decoration as ProseMirrorDecoration } from '@tiptap/pm/view'
 import { draftDocument } from '../lib/composer-document.js'
+import { observeComposerReference } from '../lib/composer-reference-layout.js'
 import { replaceComposerRange } from '../lib/composer-insertion.js'
 import { attachmentSize } from '../lib/attachment-size.js'
 import { encodeSemanticReference, expandSemanticReferences, selectedImageReference, type ComposerSemanticReference } from '../lib/composer-semantic-reference.js'
@@ -33,9 +34,11 @@ export function ComposerReferenceProvider({ activate, editable, images, readImag
   </ComposerReferenceActivation.Provider>
 }
 
-function useDraftNodeRemoval({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos'>) {
+function useDraftNode({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos'>) {
   const editable = useContext(ComposerDraftEditable) ?? editor.isEditable
   const current = useRef({ node, editable }); current.current = { node, editable }
+  const element = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => observeComposerReference(editor, element.current!), [editor])
   const alive = useRef(true)
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   function remove() {
@@ -46,7 +49,7 @@ function useDraftNodeRemoval({ node, editor, getPos }: Pick<NodeViewProps, 'node
     editor.view.dispatch(closeHistory(editor.state.tr))
     editor.view.focus()
   }
-  return { editable, remove }
+  return { editable, remove, element }
 }
 
 function imageNumber(decorations: readonly ProseMirrorDecoration[]): number | undefined {
@@ -55,7 +58,7 @@ function imageNumber(decorations: readonly ProseMirrorDecoration[]): number | un
 
 function ComposerImage({ node, editor, getPos, decorations, readImage }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos' | 'decorations'> & { readImage?: ReadPastedImage }) {
   const sourceReader = useContext(ComposerImageReader)
-  const { editable, remove } = useDraftNodeRemoval({ node, editor, getPos })
+  const { editable, remove, element } = useDraftNode({ node, editor, getPos })
   const ordinal = imageNumber(decorations)
   const number = ordinal === undefined ? '' : ' ' + ordinal
   const upload = !readImage && selectedImageReference(node.attrs as ComposerSemanticReference)?.upload
@@ -63,7 +66,7 @@ function ComposerImage({ node, editor, getPos, decorations, readImage }: Pick<No
     ? `${upload.mimeType.slice(6).toUpperCase()} · ${attachmentSize(upload.byteLength)}` : 'Details unavailable'
   const description = `Image${number} · ${summary}`
   const label = readImage ? 'Remove image from draft' : `Remove image${number} from draft · ${summary}`
-  return <NodeViewWrapper as="span" className="composer-image" contentEditable={false}>
+  return <NodeViewWrapper as="span" ref={element} className="composer-image" contentEditable={false}>
     {readImage ? <span className="composer-image__preview"><ConversationImage pasted path={node.attrs.path} text={expandSemanticReferences(node.attrs.text)} readImage={sourceReader ?? readImage} /></span>
       : <span className="composer-image__summary" role="img" aria-label={description} title={description}>
         <SemanticIcon name="object.image" size={12} aria-hidden="true" />{ordinal}<span>{summary}</span>
@@ -78,7 +81,7 @@ function ComposerFile({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'ed
   const reference = node.attrs as ComposerSemanticReference
   const activate = useContext(ComposerReferenceActivation)
   const isAgent = reference.kind === 'agent'
-  const { editable, remove } = useDraftNodeRemoval({ node, editor, getPos })
+  const { editable, remove, element } = useDraftNode({ node, editor, getPos })
   const [revealed, setRevealed] = useState<typeof node | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const contentId = useId()
@@ -90,7 +93,7 @@ function ComposerFile({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'ed
     if (referenceBounds.bottom > bounds.bottom) viewport.scrollTop += referenceBounds.bottom - bounds.bottom
     else if (referenceBounds.top < bounds.top) viewport.scrollTop += referenceBounds.top - bounds.top
   }, [open, editor])
-  return <NodeViewWrapper as="span" className="composer-file" contentEditable={false} data-tool-reference={reference.kind}
+  return <NodeViewWrapper as="span" ref={element} className="composer-file" contentEditable={false} data-tool-reference={reference.kind}
     onKeyDown={(event: ReactKeyboardEvent) => { if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); setRevealed(null); trigger.current?.focus() } }}>
     <button ref={trigger} type="button" className="composer-file__name" title={reference.reference}
       aria-label={(isAgent ? 'Agent reference: ' : 'File reference: ') + reference.reference} aria-expanded={open} aria-controls={contentId}

@@ -7,7 +7,7 @@ import { draftDocument } from './composer-document.js'
 import { pendingInsertion } from './composer-pending-insertion.js'
 import { createImagePreviews, type ComposerImagePreparation } from './composer-image-preparation.js'
 
-type ComposerInsertOptions = { separate?: boolean; append?: boolean; focus?: boolean; images?: readonly ComposerImagePreparation[] }
+type ComposerInsertOptions = { separate?: boolean | 'attachment'; append?: boolean; focus?: boolean; images?: readonly ComposerImagePreparation[] }
 export type ComposerInsert = (
   resolve: () => string | null | Promise<string | null>,
   options?: ComposerInsertOptions
@@ -100,8 +100,15 @@ export async function insertComposerContent(
     const before = state.doc.textBetween(Math.max(0, from - 1), from, '\n', '\ufffc')
     const after = state.doc.textBetween(to, Math.min(state.doc.content.size, to + 1), '\n', '\ufffc')
     const prefix = options.separate && before && !/\s/u.test(before) ? ' ' : ''
-    const suffix = options.separate && after && !/\s/u.test(after) && !/\s$/u.test(value) ? ' ' : ''
-    const edit = closeHistory(pendingInsertion.finish(replaceRange(state, parse(prefix + value + suffix), range), previews))
+    // Resolve the typing space against the live right edge, outside the image's upload span.
+    const attachment = options.separate === 'attachment'
+    const reuseSpace = attachment && after === ' '
+    const needsSpace = attachment ? !reuseSpace : options.separate && after && !/\s/u.test(after) && !/\s$/u.test(value)
+    const content = parse(prefix + value + (needsSpace ? ' ' : ''))
+    const edit = closeHistory(pendingInsertion.finish(replaceRange(state, content, range), previews))
+    // Continuing to type before that space would extend a plain @path and break its image.
+    if (reuseSpace && state.selection.from === from && state.selection.to === to)
+      edit.setSelection(TextSelection.create(edit.doc, edit.selection.head + 1))
     if (parked) {
       const next = state.apply(edit)
       history!.update(next.apply(closeHistory(next.tr)))

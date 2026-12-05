@@ -7,7 +7,7 @@ import { moteInputSource } from '../lib/mote-input-source'
 import { registerDesktopComposerInput, type DesktopComposerInputOwner } from '../lib/desktop-presentation'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
-import { useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
+import { useObservedAppStore, useObservedConsumerCommit, type RetainedConsumerScope } from '../lib/use-observed-app-store'
 import { reportMessageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 import { publishedScratchTopicPaths, publishedTopicDirectory, scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { NativeConfigurationPicker, PosturePicker } from './PosturePicker'
@@ -233,11 +233,15 @@ function ActiveFileReference({ visible, workspaceId, onReference }: {
 }
 
 /** Direct Session intent keeps its editor; logical Mote intent publishes to its permanent Host. */
-function SessionComposerSurface({ source, inputOwner, surfaceRef, value, onChange, ...props }: Omit<AgentComposerProps, 'surfaceRef'> & {
+function SessionComposerSurface({ source, inputOwner, surfaceRef, draftKey, scope, onChange, ...props }: Omit<AgentComposerProps, 'surfaceRef' | 'value'> & {
+  draftKey: string | null
+  scope: RetainedConsumerScope
   source?: { ownerKey: string; sourceKey: string; enabled: boolean; connection?: ComposerConnection | null | undefined; submitFrozen?: SubmitFrozenComposerInput | undefined } | undefined
   inputOwner?: DesktopComposerInputOwner | undefined
   surfaceRef: RefObject<HTMLDivElement | null>
 }) {
+  // Only the editing surface consumes each character. The fixed Mote Host owns its own text.
+  const value = useObservedAppStore('composer', props.active !== false, scope, state => draftKey ? state.agentComposerDrafts[draftKey] ?? '' : '')
   const { tabId, regionId, sessionId } = inputOwner ?? {}
   const observeSharedSurface = useCallback((element: HTMLDivElement | null) => {
     surfaceRef.current = element
@@ -323,8 +327,6 @@ export function AgentSessionComposer({
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   useEffect(() => { void reportMessageDeliveryDiagnostics() }, [])
   const feedback = useComposerFeedback(ownerKey)
-  // The fixed Host observes the Mote text. A Source only supplies actions and never mirrors that text into a Session.
-  const text = useObservedAppStore('composer', visible, consumerScope, state => moteDraftKey ? '' : state.agentComposerDrafts[ownerKey] ?? '')
   const historyNavigation = useObservedAppStore('composer', visible, consumerScope, state => historyForSession(state.agentComposerHistoryNavigation[draftOwner], ownerKey))
   const preview = historyNavigation?.entries?.[historyNavigation.cursor]
   const setAgentComposerDraft = useAppStore.getState().setAgentComposerDraft
@@ -794,7 +796,7 @@ export function AgentSessionComposer({
         skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills} onChooseSkill={skill => { void feedback.run(() => completion.insertCandidate(skillComposerSuggestion(skill))) }}
         onCommand={(_command, candidate) => { void feedback.run(() => completion.insertCandidate(candidate)) }}
         {...(source || session?.hostId === 'local' ? { onCapture: attachments.capture } : {})} runAction={feedback.run} />}
-      value={text}
+      draftKey={moteDraftKey ? null : ownerKey} scope={consumerScope}
       disabled={!submitMode.canType}
       placeholder={nativeQueuePending ? 'Message the Agent; the request stays open…' : moteWorkface?.mainService && session?.kind === 'agent' &&
         moteWorkface.mainService.hostId === session.control.hostId && moteWorkface.mainService.agentSessionId === session.control.agentSessionId &&
@@ -837,7 +839,7 @@ export function AgentSessionComposer({
         session.processState === 'running' && session.status.state !== 'disconnected'
         ? { postureTool: <PosturePicker control={postureControl} disabled={!submitMode.canType}
             onSet={modeId => { void setPosture(session.control, postureChoice(session.providerId, postureControl, modeId)).catch(() => {}) }} /> } : {})}
-      {...((moteDraftKey || (preview ?? text).trim()) && (requestPending || submitMode.workingTurn) ? {
+      {...(requestPending || submitMode.workingTurn ? {
         onQueue: queue,
         ...(!requestPending || nativeQueuePending ? { enterActionLabel: 'Queue for later' } : {})
       } : {})}
