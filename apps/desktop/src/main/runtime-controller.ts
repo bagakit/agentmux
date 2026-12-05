@@ -315,7 +315,7 @@ function projectSession(
     // 覆盖成裸 running：同一个 Agent 在场看 running、reload 看 waiting，且两侧都不会红（实测把这里
     // 收窄成只认 native-hook，93 条全绿）。两侧现在同判一次，新增来源只需在 Core 那张表里表态一次。
     const semanticFacts = subject.agentSession.semanticStatus
-    const semantic = currentAgentSemanticStatus(semanticFacts)
+    const semantic = currentAgentSemanticStatus(semanticFacts, subject.agentSession)
     const pending = subject.agentSession.pendingInteraction
     const activeRequest = agentInteractionActiveRequest(pending)
     const unavailableReason = pending ? agentInteractionResponseUnavailableReason(pending) : undefined

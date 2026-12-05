@@ -1,5 +1,6 @@
 import { msUntilSemanticStatusStale, observeAgent, type AgentObservation } from '@agentmux/core/agent-status'
 import type { SessionSnapshot } from '../../../shared/contracts'
+import { nativeActivityConflicted } from '../../../shared/agent-native-source'
 
 type AgentSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
 
@@ -12,7 +13,8 @@ export function activityCapability(session: Pick<AgentSnapshot, 'capabilities' |
 export function observedNativeSubagents(session: AgentSnapshot): AgentSnapshot['nativeSubagents'] {
   const roster = session.nativeSubagents, handle = session.nativeHandle
   const nativeId = handle ? handle.kind === 'provider' && handle.providerId === session.providerId ? handle.sessionId : undefined : session.nativeSessionId
-  return roster && roster.providerId === session.providerId && roster.run.runId === session.control.run.runId && roster.nativeSessionId === nativeId ? roster : undefined
+  return roster && roster.providerId === session.providerId && roster.run.runId === session.control.run.runId &&
+    roster.nativeSessionId === nativeId && !nativeActivityConflicted(session) ? roster : undefined
 }
 
 export function canObserveCurrentSubagents(session: AgentSnapshot): boolean {

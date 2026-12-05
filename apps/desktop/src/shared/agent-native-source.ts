@@ -1,5 +1,5 @@
 import type { AgentMuxAgentSession } from '@agentmux/core'
-import { nativeTargetSourceUnconfirmed } from '@agentmux/core/agent-status'
+import { nativeActivitySourceConflicted, nativeTargetSourceUnconfirmed } from '@agentmux/core/agent-status'
 
 /** Exact Core facts. Projection never discovers or adopts a native source. */
 export type AgentNativeSourceFacts = Pick<AgentMuxAgentSession,
@@ -34,8 +34,19 @@ export function nativeBindingKey(source: AgentNativeSourceFacts): string {
   return JSON.stringify([nativeSourceKey(source), source.nativeConfirmation?.operationId])
 }
 
-/** Adapt the Desktop control address to Core's source scope; input admission stays in Core. */
-export function nativeSourceUnconfirmed(session: Pick<AgentNativeSourceFacts, 'nativeHandle' | 'nativeBinding' | 'nativeSourceObservation'> &
-  { control: { run: AgentMuxAgentSession['run'] } }): boolean {
-  return nativeTargetSourceUnconfirmed({ ...session, run: session.control.run })
+type NativeSnapshot = Pick<AgentNativeSourceFacts, 'nativeHandle' | 'nativeBinding' | 'nativeSourceObservation'> &
+  { control: { run: AgentMuxAgentSession['run'] } }
+
+/** Only the binding and Run participate in attribution. Keep snapshot payloads out of this adapter. */
+function nativeScope({ control, nativeHandle, nativeBinding, nativeSourceObservation }: NativeSnapshot) {
+  return { run: control.run, ...(nativeHandle && { nativeHandle }), ...(nativeBinding && { nativeBinding }),
+    ...(nativeSourceObservation && { nativeSourceObservation }) }
+}
+
+export function nativeSourceUnconfirmed(session: NativeSnapshot): boolean {
+  return !!session.nativeSourceObservation && nativeTargetSourceUnconfirmed(nativeScope(session))
+}
+
+export function nativeActivityConflicted(session: NativeSnapshot): boolean {
+  return !!session.nativeSourceObservation && nativeActivitySourceConflicted(nativeScope(session))
 }

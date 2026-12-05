@@ -11,13 +11,13 @@ import type {
   SessionSnapshot
 } from '../../../shared/contracts'
 import { runInterruptionFact } from '../../../shared/contracts'
-import { nativeBindingKey, pickNativeSourceFacts } from '../../../shared/agent-native-source'
+import { nativeActivityConflicted, nativeBindingKey, pickNativeSourceFacts } from '../../../shared/agent-native-source'
 import { configValuesEqual } from '../../../shared/config-edit'
 import type { AgentMuxEvidence, AgentMuxRunRef, AgentMuxAttachmentGapObservation, AgentMuxOutputGapCauses, AgentMuxLifecycleDiagnosticSource } from '@agentmux/core'
 import { agentInteractionActiveRequest, agentInteractionResponseUnavailableReason } from '@agentmux/core/agent-interaction-state'
 import { agentPromptNotApplied, agentPromptPredecessor } from '@agentmux/core/prompt-condition'
 import { applyAgentTimelineEvent } from '@agentmux/core/timeline'
-import { agentDisplayState, isAgentActivityStatusSource, currentAgentSemanticStatus } from '@agentmux/core/agent-status'
+import { agentDisplayState, isAgentActivityStatusSource, currentAgentSemanticStatus, isNativeActivitySource, nativeActivitySourceConflicted } from '@agentmux/core/agent-status'
 // 进程事实的投影走 node-free 子路径，与主进程侧 import 的是同一个模块（包根那条链拖 node:crypto，
 // renderer 引不动）。
 import { projectRunProcessStatus, runExitFacts } from '@agentmux/core/run-status'
@@ -986,6 +986,7 @@ export function projectRuntimeEvent(
     // Hook observations cannot restore a disconnected byte channel. Only the Run's
     // process-state publication after rebuilding that channel can clear disconnected.
     if (!acceptsAgentEvidence(item, core.evidence) ||
+      item.kind === 'agent' && isNativeActivitySource(core.evidence.source) && nativeActivityConflicted(item) ||
       core.evidence.observedAt < item.status.observedAt || item.status.state === 'disconnected') return { state }
     const updatedAt = Math.max(item.updatedAt, core.evidence.observedAt)
     const status: SessionSnapshot['status'] = retainContinuityFailure(item.status, {
@@ -1043,7 +1044,12 @@ export function projectRuntimeEvent(
       nativeConfirmation: _nativeConfirmation,
       ...current
     } = item
-    const semantic = currentAgentSemanticStatus(core.session.semanticStatus)
+    const semantic = currentAgentSemanticStatus(core.session.semanticStatus, core.session)
+    // A source decision can withdraw or restore the same retained observation.
+    // Its original timestamp and revision must not change during that transition.
+    const bindingChanged = nativeBindingKey(item) !== nativeBindingKey(core.session)
+    const conflicted = nativeActivitySourceConflicted(core.session)
+    const sourceRestored = !conflicted && (bindingChanged || nativeActivityConflicted(item))
     const currentActivityAdvanced = sameRun(item.control.run, core.session.run) &&
       (core.session.semanticStatus?.currentActivityRevision ?? 0) > (item.semanticStatus?.currentActivityRevision ?? 0)
     const reason = core.session.pendingInteraction ? agentInteractionResponseUnavailableReason(core.session.pendingInteraction) : undefined
@@ -1068,7 +1074,7 @@ export function projectRuntimeEvent(
       ...(core.session.inputEpoch === undefined ? {} : { inputEpoch: core.session.inputEpoch }),
       promptSubmissionPredecessor: agentPromptPredecessor(core.session),
       promptInputNotApplied: agentPromptNotApplied(core.session),
-      ...(nativeBindingKey(item) !== nativeBindingKey(core.session) && item.status.state !== 'disconnected' && !semantic
+      ...((bindingChanged || conflicted && isNativeActivitySource(item.status.source)) && item.status.state !== 'disconnected' && !semantic
         ? { status: projectRunProcessStatus({ state: item.processState, source: 'run-process', observedAt: core.session.updatedAt }) }
         : {}),
       // Mirror the Core fact independently of the display freshness gate below.
@@ -1108,7 +1114,7 @@ export function projectRuntimeEvent(
       ...(semantic &&
         item.processState === 'running' &&
         item.status.state !== 'disconnected' &&
-        (semantic.observedAt > item.status.observedAt || currentActivityAdvanced)
+        (semantic.observedAt > item.status.observedAt || currentActivityAdvanced || sourceRestored && isNativeActivitySource(semantic.source))
         ? { status: semantic }
         : {}),
       ...(activeRequest ? { pendingInteraction: activeRequest } : {}),
