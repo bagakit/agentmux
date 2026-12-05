@@ -8,6 +8,9 @@ import { AgentMuxError } from './errors.js'
 import { mintObjectId } from './object-id.js'
 import { cloneNativeFile, nativeDataGeneration } from './native-file-clone.js'
 
+export const providerSource = 'provider.native'
+export const pendingCapture = 'RECOVERY_CAPTURE_PENDING'
+
 export type RecoveryGap = { sourceId: string; memberId?: string; code: string }
 export type RecoverySourceMember = { id: string; file: string; target: string; kind: 'file' | 'session-database'; capturedAt: number; revision?: string }
 export type RecoveryRestoreMember = RecoverySourceMember & { sha256: string; operationId: string; originalSHA256?: string }

@@ -5,7 +5,7 @@ import { parseAgentCreationCancellation, type AgentCreationCancellationInput, ty
 import { goalApprovalObservation, parseGoalApprovalAttribution } from './goal-approval.js'
 import { parseCreationResolveInput, type AgentMuxCreationResolveInput } from './agent-creation-resolution.js'
 import { assertPreparedAgentBinding } from './agent-prepared-resume.js'
-import { captureRecoveryFile, recoveryDigest, recoverySourceCapture, type RecoverySource, type RecoveryCaptureMember, type RecoveryGap } from './storage-snapshot.js'
+import { captureRecoveryFile, directoryRevision, providerSource, recoveryDigest, recoverySourceCapture, type RecoverySource, type RecoveryCaptureMember, type RecoveryGap } from './storage-snapshot.js'
 import { coreJournalRecoverySource } from './storage-recovery-sources.js'
 import { parseInputInitialization } from './agent-initialization.js'
 import { invalidateSubagentSource, agentHasActiveSubagents, agentSubagentActivityUnconfirmed, subagentScopeMatches } from './agent-subagent-state.js'
@@ -4292,15 +4292,15 @@ export class AgentMuxClient {
     return [this.nativeCreationAdmission().storageRecoverySource(), coreJournalRecoverySource('core.journals', ['agent-execution', 'execution-helpers', 'terminal-recoveries', 'run-control-operations',
       'delivery-attempts', 'native-source-snapshots', 'agent-timelines'].map(name => join(root, name))),
       this.messageQueue.storageRecoverySource(),
-      { id: 'provider.native', subscribe: changed => this.publisher.onStatusEvent(event => {
+      { id: providerSource, subscribe: changed => this.publisher.onStatusEvent(event => {
           if (event.type === 'agent-session' || event.type === 'agent-session-record-deleted' || event.type === 'run-removed') changed()
         }), ...recoverySourceCapture(async (directory, reuseFile) => {
         const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
         for (const descriptor of await this.sessionHistorySources()) {
           if (descriptor.state === 'deleted') continue
           const id = descriptor.agentSessionId, history = descriptor.history, handle = history?.nativeHandle
-          if (descriptor.hostId !== 'local') { gaps.push({ sourceId: 'provider.native', memberId: id, code: 'RECOVERY_REMOTE_SOURCE_UNAVAILABLE' }); continue }
-          if (!history || handle?.kind !== 'provider') { gaps.push({ sourceId: 'provider.native', memberId: id, code: 'RECOVERY_NATIVE_LOCATOR_UNAVAILABLE' }); continue }
+          if (descriptor.hostId !== 'local') { gaps.push({ sourceId: providerSource, memberId: id, code: 'RECOVERY_REMOTE_SOURCE_UNAVAILABLE' }); continue }
+          if (!history || handle?.kind !== 'provider') { gaps.push({ sourceId: providerSource, memberId: id, code: 'RECOVERY_NATIVE_LOCATOR_UNAVAILABLE' }); continue }
           try {
             const provider = this.providers.get(history.providerId), options = await this.sessionExecutorOptions<AgentSessionHistoryPageOptions>(history, {}, id)
             const context = { agentSessionId: id, source: { providerId: history.providerId, nativeSessionId: handle.sessionId },
@@ -4309,21 +4309,21 @@ export class AgentMuxClient {
               ...(handle.transcriptPath ? { transcriptPath: handle.transcriptPath } : {}) }
             const cohort: Awaited<ReturnType<NonNullable<AgentProvider['recoveryFiles']>>> = provider.recoveryFiles ? await provider.recoveryFiles(context) : { files: handle.transcriptPath ?
               [{ id: 'retained-transcript', path: handle.transcriptPath, format: 'file' as const }] : [], gaps: ['RECOVERY_NATIVE_COHORT_UNQUALIFIED'] }
-            for (const code of cohort.gaps) gaps.push({ sourceId: 'provider.native', memberId: id, code })
+            for (const code of cohort.gaps) gaps.push({ sourceId: providerSource, memberId: id, code })
             for (const native of cohort.files) {
               const memberId = JSON.stringify([id, native.id]), file = join(directory, recoveryDigest(memberId))
               try {
                 members.push(await captureRecoveryFile({ id: memberId, target: native.path, kind: 'file' }, file, native.format, reuseFile))
-              } catch (error) { gaps.push({ sourceId: 'provider.native', memberId, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
+              } catch (error) { gaps.push({ sourceId: providerSource, memberId, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
             }
             try { await cohort.assertCurrent?.() }
             catch (error) {
               for (let index = members.length - 1; index >= 0; index--) if (JSON.parse(members[index]!.id)[0] === id) members.splice(index, 1)
               throw error
             }
-          } catch (error) { gaps.push({ sourceId: 'provider.native', memberId: id, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
+          } catch (error) { gaps.push({ sourceId: providerSource, memberId: id, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
         }
-        return { revision: recoveryDigest(JSON.stringify(members.map(member => [member.id, member.capturedAt]))), members, gaps }
+        return { revision: directoryRevision(members), members, gaps }
       }) }]
   }
 
