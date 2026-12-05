@@ -13217,15 +13217,17 @@ export class AgentMuxClient {
       if (!currentWatch()) return
       unavailableObservation = true
       watch.unconfirmed = true
-      this.publishSession(this.requireAgentSession(session.agentSessionId))
-      this.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId, code,
-        message: `${message} The retained Session, Run and input remain available. Inspect the Session to retry observation.`,
-        evidence: { source: 'agentmux', run: { ...session.run }, observedAt: Date.now() } })
+      // A gap keeps the live reader. Retire a lost source before projecting its Session
+      // so subscribers and direct reads see the same remaining observations.
       if (code !== 'AGENT_NATIVE_STATUS_GAP') {
         this.nativeStatusWatches.delete(session.agentSessionId)
         watch.controller.abort(); watch.observer?.dispose()
         this.sessionObservationRetries.queue(target, 'native-status')
       }
+      this.publishSession(this.requireAgentSession(session.agentSessionId))
+      this.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId, code,
+        message: `${message} The retained Session, Run and input remain available. Inspect the Session to retry observation.`,
+        evidence: { source: 'agentmux', run: { ...session.run }, observedAt: Date.now() } })
     }
     try {
       const unsettledSubagents = subagentScopeMatches(session.nativeSubagents, session)
