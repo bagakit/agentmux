@@ -8,6 +8,7 @@ import { observeNotebookLibraryContent, parseNotebookGraph, readRecallCard, reca
 import { fileUploadRevision, parseFileCreateResult, parseFileWriteResult, parseFileHistoryResult, type FileHistoryParams } from '@agentmux/core/files'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import * as observation from '@agentmux/core/notebook-observation'
 import * as noteDocument from '@agentmux/client-ui/note/note-document'
 import { newNoteDocument, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteKnowledge } from '@agentmux/client-ui/note/note-knowledge'
@@ -31,7 +32,7 @@ import { installDesktopPresentationOwner } from '../src/renderer/src/lib/desktop
 import { FocusScanActions } from '../src/renderer/src/components/FocusScanActions'
 import { focusScanAction } from './fixtures/focus-scan-actions'
 import { GlobalRecallSurface } from '../src/renderer/src/components/GlobalRecallSurface'
-import { ReadOnlyBlock } from '../src/renderer/src/components/NoteBlockEditor'
+import { NoteReferenceScope, ReadOnlyBlock } from '../src/renderer/src/components/NoteBlockEditor'
 import { NoteFileView } from '../src/renderer/src/components/NoteFileView'
 import { useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
 import { createWorkbenchTab, documentKey } from '../src/renderer/src/lib/workbench-tabs'
@@ -478,10 +479,11 @@ it('writes structured Reading Point Markdown and preserves source identity when 
 })
 
 it('does not reparse unchanged card bodies on unrelated edits and converts at the current position', async () => {
+  const origin = vi.spyOn(observation, 'recallOriginInCard')
   const parse = vi.spyOn(noteDocument, 'noteBlocksFromMessageMarkdown')
   const note = newNoteDocument('Introduction', 'selected-note', 'intro')
   for (let i = 0; i < 20; i++) {
-    note.content.content!.push(recallCardNoteBlock({ ...card, id: 'point-' + i }, 'card-' + i, [
+    note.content.content!.push(recallCardNoteBlock({ ...card, id: 'point-' + i, title: 'Item ' + i }, 'card-' + i, [
       { type: 'paragraph', content: [{ type: 'text', text: '**Item ' + i + '**' }] }
     ]))
   }
@@ -491,7 +493,10 @@ it('does not reparse unchanged card bodies on unrelated edits and converts at th
   const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
   const last = container!.querySelectorAll<HTMLButtonElement>('.note-recall-convert')[19]!
   expect(parse).toHaveBeenCalledTimes(20)
+  expect(origin).toHaveBeenCalled()
+  origin.mockClear()
   await act(async () => { editor.commands.insertContentAt(1, 'Revised ') })
+  expect(origin).not.toHaveBeenCalled()
   expect(parse).toHaveBeenCalledTimes(20)
   await act(async () => last.click())
   const cards = container!.querySelectorAll('[data-note-card]')
@@ -551,6 +556,130 @@ it.each(['paragraph', 'noteRawBlock'])('previews a literal %s before any edit, t
   expect(preview()?.querySelector('strong')?.textContent).toBe('先保存')
 })
 
+it('isolates Markdown conversion from immediate typing on both sides in the original Note history', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  note.content.content!.push(recallCardNoteBlock(card, 'original-card', [
+    { type: 'paragraph', content: [{ type: 'text', text: '**First**' }] }
+  ]))
+  const content = serializeNoteDocument(note)
+  const changed = vi.fn()
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} />)
+  const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
+  const body = () => editor.state.doc.child(1).child(1)
+  const start = editor.state.doc.child(0).nodeSize + 1 + editor.state.doc.child(1).child(0).nodeSize
+  await act(async () => { editor.commands.setTextSelection({ from: 1, to: start + 4 }) })
+  expect(container!.querySelector('.note-recall-literal')).toBeNull()
+  await act(async () => { editor.commands.insertContentAt(start + 3, 'a') })
+  const edited = changed.mock.calls.at(-1)![0]
+  await act(async () => container!.querySelector<HTMLButtonElement>('.note-recall-convert')!.click())
+  expect(body().textContent).toBe('aFirst')
+  const formatted = changed.mock.calls.at(-1)![0]
+  await act(async () => { editor.commands.insertContent('b') })
+  expect(body().textContent).toBe('baFirst')
+  await act(async () => { editor.commands.undo() })
+  expect(changed.mock.calls.at(-1)![0]).toBe(formatted)
+  await act(async () => { editor.commands.undo() })
+  expect(changed.mock.calls.at(-1)![0]).toBe(edited)
+  await act(async () => { editor.commands.redo() })
+  expect(changed.mock.calls.at(-1)![0]).toBe(formatted)
+  await act(async () => { editor.commands.undo() })
+  await act(async () => { editor.commands.undo() })
+  expect(changed.mock.calls.at(-1)![0]).toBe(content)
+})
+
+it('keeps a moved origin in place when reading and converting an escaped message', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  const block = recallCardNoteBlock(card, 'moved', [{ type: 'paragraph', content: [{ type: 'text', text: '正文*重点*。' }] }])
+  block.content!.splice(1, 0, block.content!.pop()!)
+  note.content.content!.push(block)
+  const content = serializeNoteDocument(note)
+  const parsed = readNoteDocument(content)
+  if (parsed.status !== 'valid') throw new Error(parsed.message)
+  await display(<ReadOnlyBlock content={parsed.note.content} />)
+  expect(container!.querySelector('[data-note-card] em')?.textContent).toBe('重点')
+  const changed = vi.fn()
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} />)
+  expect(container!.querySelector('.note-embedded-content em')?.textContent).toBe('重点')
+  await act(async () => container!.querySelector<HTMLButtonElement>('.note-recall-convert')!.click())
+  const saved = readNoteDocument(changed.mock.calls.at(-1)![0])
+  if (saved.status !== 'valid') throw new Error(saved.message)
+  const updated = saved.note.content.content![1]!
+  expect(updated.content![1]).toEqual(parsed.note.content.content![1]!.content![1])
+  expect(recallCardBlocks(saved.note.content)).toMatchObject([{ blockId: 'moved', card }])
+  expect(updated.content![2]?.content?.[1]?.marks).toEqual([{ type: 'italic' }])
+})
+
+it('retains the original source title after folding a matching paragraph and reuses untouched Daily blocks', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  const original = { ...card, title: 'Decision' }
+  note.content.content!.push(recallCardNoteBlock(original, 'original-card', [
+    { type: 'paragraph', content: [{ type: 'text', text: 'Decision\n\n**Later**' }] }
+  ]))
+  const open = vi.fn()
+  const parse = vi.spyOn(noteDocument, 'noteBlocksFromMessageMarkdown')
+  const show = () => display(<NoteReferenceScope knowledge={noteKnowledge([])} sourceName={() => undefined}
+    onOpen={vi.fn()} onOpenLink={vi.fn()} onOpenRecall={open}>
+    <ReadOnlyBlock content={{ ...note.content }} />
+  </NoteReferenceScope>)
+  await show()
+  expect(container!.querySelector('[data-note-card] h3')).toBeNull()
+  expect(container!.querySelector('[data-note-card] strong')?.textContent).toBe('Later')
+  parse.mockClear()
+  await show()
+  expect(parse).not.toHaveBeenCalled()
+  await act(async () => container!.querySelector<HTMLAnchorElement>('a[title="Recall source"]')!.click())
+  expect(open).toHaveBeenCalledWith(original)
+})
+
+it('reveals selected raw nodes and keeps the selection on a converted divider', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  note.content.content!.push(recallCardNoteBlock(card, 'divider', [
+    { type: 'noteRawBlock', attrs: { format: 'markdown', source: '---' } }
+  ]))
+  const content = serializeNoteDocument(note)
+  const changed = vi.fn()
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} />)
+  const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
+  const start = editor.state.doc.child(0).nodeSize + 1 + editor.state.doc.child(1).child(0).nodeSize
+  expect(container!.querySelector('.note-embedded-content hr')).not.toBeNull()
+  await act(async () => { editor.commands.setNodeSelection(start) })
+  expect(container!.querySelector('.note-recall-rendered')).toBeNull()
+  expect(container!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Original Markdown source"]')?.value).toBe('---')
+  await act(async () => { editor.commands.setTextSelection(1) })
+  expect(container!.querySelector('.note-embedded-content hr')).not.toBeNull()
+  await act(async () => container!.querySelector<HTMLButtonElement>('.note-recall-convert')!.click())
+  expect(editor.state.selection.from).toBe(start)
+  expect(editor.state.selection.$from.nodeAfter?.type.name).toBe('horizontalRule')
+  await act(async () => { editor.commands.undo() })
+  expect(changed.mock.calls.at(-1)![0]).toBe(content)
+})
+
+it('reads an original quoted capture through its addressed first paragraph', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  note.content.content!.push({ type: 'blockquote', attrs: { blockId: 'quote' }, content: [
+    { type: 'paragraph', attrs: { blockId: 'source' }, content: [
+      { type: 'text', text: card.title, marks: [{ type: 'link', attrs: { href: recallCardHref(card) } }] }
+    ] },
+    { type: 'paragraph', content: [{ type: 'text', text: '**Original**' }] }
+  ] })
+  const content = serializeNoteDocument(note)
+  const parsed = readNoteDocument(content)
+  if (parsed.status !== 'valid') throw new Error(parsed.message)
+  await display(<ReadOnlyBlock content={parsed.note.content} />)
+  expect(container!.querySelector('blockquote strong')?.textContent).toBe('Original')
+  const changed = vi.fn()
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} />)
+  expect(container!.querySelector('.note-embedded-content strong')?.textContent).toBe('Original')
+  await act(async () => container!.querySelector<HTMLButtonElement>('.note-recall-convert')!.click())
+  const updated = readNoteDocument(changed.mock.calls.at(-1)![0])
+  if (updated.status !== 'valid') throw new Error(updated.message)
+  expect(recallCardBlocks(updated.note.content)).toMatchObject([{ card, blockId: 'source', legacyContainerId: 'quote' }])
+})
+
 it('keeps a repeated message title editable and follows the original body when its text changes', async () => {
   const note = newNoteDocument('Intro', 'selected-note', 'intro')
   const title = '## **Decision**'
@@ -568,6 +697,7 @@ it('keeps a repeated message title editable and follows the original body when i
   await act(async () => { editor.commands.insertContentAt({ from: end, to: end + '**First**'.length }, '**Next**') })
   await click('source-toggle')
   expect(container!.querySelector('.note-embedded-content p strong')?.textContent).toBe('Next')
+  expect(container!.querySelector('.note-recall-duplicate')?.textContent).toBe(title)
   expect(changed).toHaveBeenCalledTimes(1)
   await click('convert')
   expect(editor.state.selection.$from.parent.textContent).toBe('Decision')
