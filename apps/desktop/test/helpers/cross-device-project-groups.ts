@@ -46,5 +46,5 @@ export async function fixture() {
 export async function cleanupGroups() {
   for (const dispose of disposers.splice(0)) dispose()
   vi.restoreAllMocks(); useAppStore.setState(original, true)
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true, maxRetries: 3 })
 }

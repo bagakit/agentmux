@@ -529,7 +529,7 @@ it('opens the project menu on the original device path and keyboard without oper
   const pointer = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
   await act(async () => original.querySelector('small')!.dispatchEvent(pointer))
   expect(pointer.defaultPrevented).toBe(true)
-  expect(actions().map(item => item.textContent)).toEqual(['Change icon…', 'Copy Path', 'Copy Branch Name'])
+  expect(actions().map(item => item.textContent)).toEqual(['Change icon…', 'Group across devices...', 'Copy Path', 'Copy Branch Name', 'Remove from Project Rail'])
   await choose('Copy Path')
   expect(copy).toHaveBeenCalledWith(path)
   expect(document.activeElement).toBe(original)

@@ -3,6 +3,12 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
+import { spaceMountKey } from '../src/shared/space-mount'
+import { meshSpaceSourceId } from '../src/shared/mesh-space-source'
+import { reopenWorkbenchDocument } from './helpers/reopen-workbench-document'
+import { originalGroupId } from '../src/renderer/src/lib/cross-device-project-groups'
+import { hideSourceFolderInput, openSourceFolderInput } from '../src/renderer/src/lib/space-mount-view'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -156,4 +162,86 @@ describe('actual Space cross-device group interaction', () => {
     expect(button('Retry saving dissolution')).toBeTruthy()
     expect(dissolve).toHaveBeenCalledWith(group.groupId)
   })
+})
+
+const reference = { runtimeId: 'studio-runtime', spaceId: 'original-space' }
+const hostId = meshSpaceSourceId({ ...reference, domain: 'studio-network', serverId: 'studio-owner',
+  peerId: 'a'.repeat(64), daemonPublicKeyB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' })
+const target = { hostId, reference, zoneId: 'zone-studio', workspaceId: 'local-project' }
+const resource = { id: target.workspaceId, name: 'Design', path: '/studio/design', hostId: 'local', kind: 'folder' }
+const folder = { target, resource }
+const key = spaceMountKey(reference)
+const input = { ...folder, drafts: { first: 'keep me' }, memberInputs: { first: { operationId: 'retain-original' } } }
+
+it('groups an opened source folder, hides its entry only here, and reopens the original after a restart', async () => {
+  const owner = await mount()
+  const config = vi.spyOn(api.config, 'save')
+  const source = vi.spyOn(api.spaceMounts, 'call')
+  await act(async () => useAppStore.setState({ mountedSpaceInputs: { [key]: input } }))
+  const entry = () => container.querySelector<HTMLButtonElement>('.mesh-opened-projects .project-rail-row')
+  async function menu(label: string) {
+    expect(entry()).toBeTruthy()
+    await act(async () => entry()!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true })))
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === label)
+    expect(item, label).toBeDefined()
+    await click(item!)
+  }
+  await menu('Group across devices...')
+  const choices = [...document.querySelectorAll<HTMLInputElement>('.project-group-dialog__member input')]
+  expect(choices.filter(item => item.checked).map(item => item.closest('label')!.querySelector('strong')!.textContent)).toEqual(['Design'])
+  await click(choices.find(item => !item.checked)!)
+  await click(button('Create group'))
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+  const groups = (await owner.read())!.graph.projectGroups!
+  expect(groups).toHaveLength(1)
+  const sourceId = originalGroupId(reference)
+  expect(groups[0]!.projectIds).toEqual(expect.arrayContaining([sourceId, ids[0]]))
+  const member = () => [...container.querySelectorAll<HTMLButtonElement>('[data-project-group-member]')].find(el => el.dataset.projectGroupMember === sourceId)!
+  await click(member())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: reference.runtimeId, zoneId: target.zoneId })
+  const before = useAppStore.getState()
+  const writes = vi.mocked(api.spatial.commit).mock.calls.length
+  await menu('Remove from Project Rail')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('this device')
+  await click(button('Remove view'))
+  await vi.waitFor(() => expect(entry()).toBeNull())
+  const after = useAppStore.getState()
+  expect(after.workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+  expect(after.tabs).toBe(before.tabs)
+  expect(after.layouts).toBe(before.layouts)
+  expect(after.projectGroups).toEqual(groups)
+  expect(config).not.toHaveBeenCalled()
+  expect(source).not.toHaveBeenCalled()
+  expect(vi.mocked(api.spatial.commit).mock.calls.length).toBe(writes)
+  const saved = useAppStore.persist.getOptions().partialize!(after)
+  const reopened = await reopenWorkbenchDocument(saved)
+  const restoredGroups = (await new AgentMuxSpatialStateStore(owner.path).read())!.graph.projectGroups!
+  expect(restoredGroups).toEqual(groups)
+  expect(reopened.mountedSpaceInputs[key]).toMatchObject({ ...input, hiddenFromProjectRail: true })
+  await act(async () => {
+    useAppStore.setState({ mountedSpaceInputs: reopened.mountedSpaceInputs, projectGroups: restoredGroups })
+    useAppStore.getState().openOriginalSpaceLocation({ target }, false)
+  })
+  expect(entry()).toBeNull()
+  await click(member())
+  expect(entry()?.textContent).toContain('Design')
+  expect(useAppStore.getState().mountedSpaceInputs).toMatchObject({ [key]: input })
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: reference.runtimeId, zoneId: target.zoneId })
+  expect(source).not.toHaveBeenCalled()
+}, 20000)
+
+it('keeps unrelated source drafts opaque and refuses removal after the confirmed target changed', () => {
+  for (const count of [0, 400]) {
+    const read = vi.fn()
+    const others = Object.fromEntries(Array.from({ length: count }, (_, i) => [String(i), { get drafts() { read(); return {} } }]))
+    const value = { ...others, [key]: input }
+    const hidden = hideSourceFolderInput(value, folder)
+    expect(hideSourceFolderInput(hidden, folder)).toBe(hidden)
+    expect(Object.keys(hidden)).toHaveLength(count + 1)
+    expect(JSON.stringify(hidden[key]).length - JSON.stringify(input).length).toBeLessThan(40)
+    expect(openSourceFolderInput(hidden, target, resource)[key]).toEqual(input)
+    expect(read).not.toHaveBeenCalled()
+    expect(() => hideSourceFolderInput(value, { target: { ...target, zoneId: 'new-zone' }, resource })).toThrow('changed')
+    expect(value[key]).toBe(input)
+  }
 })
