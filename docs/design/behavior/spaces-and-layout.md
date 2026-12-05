@@ -317,7 +317,7 @@ Space 是共同的外层产品概念，Project 表达可选项目来源，不能
 
 #### 对象发现与创建
 
-顶部通用创建保留跨类型菜单。打开已有目录走 Folder／Project，分类与 Topic 使用各自的创建入口。
+顶部通用创建保留跨类型菜单。打开已有目录走 Open Folder，新建知识项目走 Create project，在项目中另行创建 Topic。
 
 - Space 导航与分类页对 Folder/Project 与 Topic 使用各自适合的内容来源。Folder/Project 表达打开的目录与实际项目事实；Topic 按识别规则自动发现，从该目录的 `topic.md` 读取人类可读标题、摘要等显示信息。自动发现只读取原收纳目录的直接 Topic 子目录，不扫描无关项目或全盘；内容和工作面身份保持连续。Topic 不要求用户手动注册或绑定，发现与显示不依赖当前 Tab、Region 或 Session。
 - Space 树保留用特殊图标识别的 Topics 总入口与已 polish 的总览列表；树与分类页的导航范围沿知识库合同，使用同一分类、Topic 集合、选中与工作面事实。分类层不改变 Topic 的自动发现，不把每个 Topic 的二级内容恢复成全局列表。总览页的视觉与控件约束只定义在 surface-density[《Project Rail 与 Topic 行密度》](../presentation/spaces-and-layout.md#project-rail-与-topic-行密度)。
@@ -494,7 +494,7 @@ Topics 是从日常讨论持续积累知识的入口。临时交流可以先开�
 
 | 公共空间层级 | 知识库中的含义 | 用户面对的对象 |
 | --- | --- | --- |
-| Space | Topic Category | 工作、学习、Idea 等知识分类／大主题。 |
+| Space | 知识项目（存储和协议中的 Topic Category） | 工作、学习、Idea 等已有项目。 |
 | Zone | Topic | 分类中的具体主题，保有自身知识与持续讨论。 |
 | Tab | Chat | 围绕该主题的一次具体讨论，可承载多个 Region。 |
 | Region（Agent） | Thread | Chat 内一条 Agent 讨论线，复用原 Region、正文与输入。 |
@@ -503,7 +503,7 @@ Topics 是从日常讨论持续积累知识的入口。临时交流可以先开�
 
 #### 分类目录与内容目录
 
-Space 树的 Topics 分区只列 Category。点击分类在中间二级菜单显示成员目录，不自动打开 Topic 或 Chat。选中 Topic 时目录留在原位，右侧进入其原 Zone 工作面。[Topic 导航](#topic-导航与成员范围)处理功能组和 Chat。跨分类总览仍可达，使用同一来源。
+原 Topic Category 直接以知识项目进入原 Host 的项目列表，每个 Space 只列一次。导航不写入分类、不重建归属、不搬文件。点击项目在中间二级菜单显示成员目录，不自动打开 Topic 或 Chat。选中 Topic 时目录留在原位，右侧进入其原 Zone 工作面。[Topic 导航](#topic-导航与成员范围)处理功能组和 Chat。跨分类总览仍可达，使用同一来源。
 
 | 要查的事实 | 以什么为准 |
 | --- | --- |
@@ -514,6 +514,8 @@ Space 树的 Topics 分区只列 Category。点击分类在中间二级菜单显
 **未分类和读取未知必须分开。** 旧内容未明确归类或新讨论未指定分类时，在「未分类」可找回并继续讨论。已有分类保持原样。不能猜标题、强建工作／学习／Idea 目录、隐藏旧条目或要求先搬目录。读取暂时失败时保留绑定与引用，不写回「未分类」。
 
 #### 已有 Topic 的转换与转移
+
+**适用范围。** 已有分类本身已是 Space。把它显示为项目无需执行下述转换。下述转换只处理更早期每个 Topic 都是独立 Space 的数据，用户主动转移话题则只改指定归属。
 
 **本地内容承接新层级。** 旧 Topic 的目录与原内容身份保持，`topic.md`、Wiki、refs、outcome、协作者铭牌和任意用户文件保全；原 Home Zone、Chat/Tab、Group、Thread/Region、全部合法展示、文件逻辑引用、pin、图标、输入草稿与脏文件保留。旧 Topic-as-Space 导航节点按精确名单一次转换到 Category→Topic，旧目录 Space ID 保为 Topic 内容／来源身份，不作为另一套可导航 Space 并行保留，也不保留永久旧导航解析或分类 registry。Mote 的原 Space/Zone 与 Scratch 全局 Zone/Tab 不进入此转换；未绑定 Topic 的内容继续通过明确全局入口找到，不默认塞进 Mote 或丢弃。未明确归类的旧 Topic 原样进入「未分类」，不复制正文或强制重组用户知识。
 
