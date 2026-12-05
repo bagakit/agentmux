@@ -6,7 +6,7 @@ import {createFocusProjectionSelector} from '../src/renderer/src/lib/focus-conte
 import type {AgentTimelineSnapshot} from '@agentmux/core'
 
 it('skips unrelated Store writes and derives only one changed context at both input sizes',async()=>{
-  const baseConfig=await api.config.get(), {sessions:available}=await api.sessions.snapshot(), base=available[0]!
+  const baseConfig=await api.config.get(), {sessions:available}=await api.sessions.snapshot(), base=available.find(session=>session.kind==='agent')!
   for(const [sessionCount,projectCount] of [[14,54],[112,432]]) {
     let pathReads=0,idReads=0
     const timelineReads:Record<string,number>={}
@@ -46,7 +46,7 @@ it('skips unrelated Store writes and derives only one changed context at both in
 })
 
 it('keeps PMO requests separate in the same cache and invalidates actual owner changes',async()=>{
-  const config=await api.config.get(),{sessions}=await api.sessions.snapshot(),base=sessions[0]!
+  const config=await api.config.get(),{sessions}=await api.sessions.snapshot(),base=sessions.find(session=>session.kind==='agent')!
   const workspace={id:'__scratch__',hostId:'local',name:'Topics',path:_hygiene_fixturePath("focus-topics"),kind:'folder' as const}
   const pmo={...base,id:'pmo',hostId:'local',workspacePath:_hygiene_fixturePath("focus-topics/topic--launcher--leader"),status:{...base.status,state:'waiting' as const}}
   const execution={...base,id:'execution',hostId:'local',workspacePath:_hygiene_fixturePath("focus-topics/topic--launcher--task"),status:{...base.status,state:'working' as const}}

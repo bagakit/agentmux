@@ -147,8 +147,11 @@ it('heat changes only presentation while a newer unknown observation cannot be h
   await scene(true)
   const old = rows().find(row => row.dataset.projectId === 'three')!, slot = old.querySelector('[data-focus-card-key]')
   expect(old.dataset.collapsed).toBe('true')
-  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'three' && session.kind === 'agent'
-    ? { ...session, semanticStatus: undefined, status: { state: 'running', source: 'run-process', observedAt: Date.now() } } : session) })))
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => {
+    if (session.id !== 'three' || session.kind !== 'agent') return session
+    const { semanticStatus: _unobserved, ...rest } = session
+    return { ...rest, status: { state: 'running' as const, source: 'run-process' as const, observedAt: Date.now() } }
+  }) })))
   expect(old.dataset.collapsed).toBeUndefined()
   expect(old.querySelector('[data-focus-card-key]')).toBe(slot)
   expect(old.querySelector('[data-focus-heat]')?.getAttribute('data-focus-heat')).toBe('unknown')
@@ -195,7 +198,7 @@ it.each(['list', 'cards'] as const)('orders %s by current group activity without
   const now = Date.now()
   const publish = async (times: number[]) => {
     await act(async () => useAppStore.setState({
-      focusTaskLayout, config: { ...before.config!, focus: { projects: [] } },
+      focusTaskLayout, config: { ...before.config!, focus: { recentActivityHours: 48, projects: [] } },
       sessions: before.sessions.map((session, index) => {
         const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: now }
         return { ...session, status, semanticStatus: { ...status, stateEnteredAt: now - times[index]! } }
@@ -224,11 +227,11 @@ it.each(['list', 'cards'] as const)('orders %s by current group activity without
 
 it('shows device type and remote label directly on otherwise similar project headings', async () => {
   const { before } = await scene()
-  const remote = { ...before.config!.hosts[0]!, id: 'remote', kind: 'ssh' as const, label: 'Build node', host: 'build' }
+  const remote = { id: 'remote', kind: 'ssh' as const, label: 'Build node', hostname: 'build.invalid' }
   await act(async () => useAppStore.setState({
     config: { ...before.config!, hosts: [...before.config!.hosts, remote],
       workspaces: before.config!.workspaces.map(workspace => workspace.id === 'three' ? { ...workspace, hostId: remote.id } : workspace) },
-    sessions: before.sessions.map(session => session.id === 'three' ? { ...session, hostId: remote.id, control: { ...session.control, hostId: remote.id } } : session)
+    sessions: before.sessions.map(session => session.id === 'three' && session.kind === 'agent' ? { ...session, hostId: remote.id, control: { ...session.control, hostId: remote.id } } : session)
   }))
   const label = (kind: string) => dom.container.querySelector('.focus-project-lanes__axis [data-host-kind="' + kind + '"]')?.textContent
   expect(label('local')).toBe('Local')
