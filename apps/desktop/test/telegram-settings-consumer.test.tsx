@@ -95,7 +95,8 @@ it('renders the Telegram brand in Settings search and the connector catalog', as
 
 it('renders the Telegram brand through bot setup and configures the bot through secure IPC and the same Hosted RPC owner', async () => {
   const f = await fixture()
-  expect(settingsNavGroups('').find(group => group.id === 'connectors')!.items.map(item => item.id)).toContain('telegram')
+  expect(settingsNavGroups('').find(group => group.id === 'connectors')!.items.map(item => item.id)).toContain('agent-connectors')
+  expect(settingsCatalog.agentPlatforms.map(item => item.id)).toContain('telegram')
   expect(settingsCatalog.searchResults('telegram').map(result => result.module.id)).toContain('telegram')
   await mount(f); await dom.click('[data-enrollment-existing]')
   expect(dom.container.querySelector<HTMLImageElement>('.connector-setup__mark img')?.src).toMatch(/\/connector-icons\/telegram\.png$/u)

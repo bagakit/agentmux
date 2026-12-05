@@ -32,7 +32,7 @@ async function awayAndBack() {
   await click('button[data-settings-target="inapp-conversation"]')
   expect(document.querySelector('.mote-bot-setup')).toBeNull()
   expect(document.querySelector('[data-enrollment-code]')).toBeNull()
-  await click('button[data-settings-target="lark"]')
+  await click('button[data-settings-target="agent-connectors"]'); await click('[data-connector-type="lark"]')
 }
 async function failCreation() {
   const transport = f.registration.getMockImplementation()!

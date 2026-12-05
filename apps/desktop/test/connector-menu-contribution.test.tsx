@@ -77,8 +77,10 @@ async function settingsFromApp() {
   await closeMenu()
   const settings = document.querySelector<HTMLElement>('[aria-label="Settings"]')!
   expect(settings).not.toBeNull(); await moteClick(settings)
-  const nav = document.querySelector<HTMLElement>('nav [data-settings-target="lark"]')!
+  const nav = document.querySelector<HTMLElement>('nav [data-settings-target="agent-connectors"]')!
   expect(nav).not.toBeNull(); await moteClick(nav)
+  const lark = document.querySelector<HTMLElement>('[data-connector-type="lark"]')!
+  expect(lark).not.toBeNull(); await moteClick(lark)
   await waitFor(() => expect(document.querySelector('[data-connector-service]')).not.toBeNull())
 }
 async function toggle() { expect(master()).not.toBeNull(); await moteClick(master()) }
@@ -196,8 +198,10 @@ it('keeps an unknown save as its exact original request across remount and curre
   await f.app.remount()
   const settings = document.querySelector<HTMLElement>('[aria-label="Settings"]')
   expect(settings).not.toBeNull(); await moteClick(settings!)
-  const nav = document.querySelector<HTMLElement>('nav [data-settings-target="lark"]')!
+  const nav = document.querySelector<HTMLElement>('nav [data-settings-target="agent-connectors"]')!
   expect(nav).not.toBeNull(); await moteClick(nav)
+  const lark = document.querySelector<HTMLElement>('[data-connector-type="lark"]')!
+  expect(lark).not.toBeNull(); await moteClick(lark)
   await waitFor(() => expect(original(input.operationId)).not.toBeNull())
   expect(writes()).toHaveLength(1)
   expect(original(input.operationId).textContent).toContain('The original request result is unconfirmed')

@@ -63,6 +63,7 @@ beforeEach(() => {
     if (method === 'context.sources') value = 'after' in input ? { sources: [], next: null } : { sources: items, next: null }
     else if (method === 'context.connectors') value = { connectors: ['feishu','slack'].map(adapterId =>
       ({ adapterId, identity: 'human', capabilities: ['account','history','range'] })) }
+    else if (method === 'context.accounts') value = { ...input, accountIds: [], hasDefault: true, custom: false }
     else if (method === 'context.account') value = { adapterId: source.adapterId, accountId: source.accountId }
     else if (method === 'context.discover') value = { adapterId: source.adapterId, accountId: source.accountId,
       ...('after' in input ? { conversations: [{ channelId: source.channelId, name: 'Design review' }], next: null } :
@@ -89,7 +90,7 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(calls).toEqual([['context.sources', {}]])
   await click('Add source')
   expect(dom.container.textContent).not.toContain('Add a conversation from a personal account to get started.')
-  await change(dom.container.querySelector('select[aria-label="Human connector"]')!, 'slack')
+  await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
   expect(calls.at(-1)).toEqual(['context.account', { adapterId: 'slack' }])
   expect(dom.container.textContent).toContain('Where do I find the conversation ID?')
@@ -105,9 +106,9 @@ it('browses only the verified account on request, follows an empty page and save
   items = []
   await render()
   await click('Add source')
-  await change(dom.container.querySelector('select[aria-label="Human connector"]')!, 'slack')
+  await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
-  expect(calls.map(([name]) => name)).toEqual(['context.sources', 'context.account'])
+  expect(calls.map(([name]) => name)).toEqual(['context.sources', 'context.accounts', 'context.accounts', 'context.accounts', 'context.account'])
   const account = { adapterId: source.adapterId, accountId: source.accountId }
   await click('Browse conversations')
   expect(calls.at(-1)).toEqual(['context.discover', account])
@@ -116,16 +117,16 @@ it('browses only the verified account on request, follows an empty page and save
   expect(dom.container.textContent).toContain('Design review')
   await change(dom.container.querySelector('select[aria-label=Conversations]')!, source.channelId)
   await change(dom.container.querySelector('.context-policy select')!, 'background')
-  expect(calls).toHaveLength(4)
+  expect(calls).toHaveLength(7)
   await click('Save source')
-  expect(calls.slice(4)).toEqual([['context.source', { source, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
+  expect(calls.slice(7)).toEqual([['context.source', { source, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
   expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Background')
 })
 
 it('keeps the selected chat when returning to Sources without making another platform request', async () => {
   await render()
   await click('Add source')
-  await change(dom.container.querySelector('select[aria-label="Human connector"]')!, 'slack')
+  await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
   await click('Browse conversations')
   await click('Next conversations')
@@ -141,8 +142,7 @@ it('keeps the selected chat when returning to Sources without making another pla
 it('keeps manual entry available after discovery fails and retires a retry on account change', async () => {
   await render()
   await click('Add source')
-  const connector = dom.container.querySelector<HTMLSelectElement>('select[aria-label="Human connector"]')!
-  await change(connector, 'slack')
+  await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
   const late = Promise.withResolvers<UserContextResultMap['context.discover']>()
   vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Directory unavailable')).mockReturnValueOnce(late.promise)
@@ -151,7 +151,8 @@ it('keeps manual entry available after discovery fails and retires a retry on ac
   await change(dom.container.querySelector('.context-detail input')!, source.channelId)
   expect([...dom.container.querySelectorAll('button')].find(node => node.textContent === 'Save source')?.disabled).toBe(false)
   await click('Retry')
-  await change(connector, 'feishu')
+  await click('Change account')
+  await dom.click('[data-connector-instance="feishu:file"]')
   await act(async () => late.resolve({ ...source, conversations: [{ channelId: source.channelId, name: 'Late chat' }], next: null }))
   expect(dom.container.textContent).not.toContain('Late chat')
   expect(dom.container.querySelector('.context-detail input')).toBeNull()
@@ -171,7 +172,7 @@ it.each([true, false])('sets background collection to %s without disabling manua
 it('clears the previous conversation and full retention draft when the user checks their account again', async () => {
   await render()
   await click('Add source')
-  await change(dom.container.querySelector('select[aria-label="Human connector"]')!, 'slack')
+  await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
   const chat = () => dom.container.querySelector<HTMLInputElement>('.context-detail input')!
   const retention = () => dom.container.querySelectorAll<HTMLSelectElement>('.context-detail .context-policy select')[1]!
@@ -208,7 +209,8 @@ it('collects one page per click and recovers the exact unfinished window on a fa
   await click('Collect next page')
   expect(dom.container.textContent).toContain('Page unavailable')
   await click('Review account')
-  expect(navigate).toHaveBeenCalledWith('human-slack')
+  expect(navigate).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('[data-account-editor=slack]')).not.toBeNull()
   expect(dom.container.textContent).not.toContain('Backfill dates')
   next = row()
   await click('Restart this window')
@@ -304,4 +306,53 @@ it('does not silently widen invalid local times or reverse a half-open range', (
   expect(parseRange({ from: draft.from, to: draft.from })).toBeUndefined()
   expect(parseRange({ from: draft.to, to: draft.from })).toBeUndefined()
   expect(parseRange({ from: draft.from + ':00.123', to: draft.to })).toEqual({ ...range, from: range.from + 123 })
+})
+
+it('connects a personal account inside Human Context, then discovers and saves a source without granting access', async () => {
+  items = []
+  const configure = vi.spyOn(api.userContext, 'configureAccount').mockRejectedValueOnce(new Error('Expired user token'))
+    .mockResolvedValueOnce({ adapterId: source.adapterId, accountId: source.accountId })
+  await render()
+  await click('Add source')
+  await dom.click('[data-connector-type=human-slack]')
+  const password = () => dom.container.querySelector<HTMLInputElement>('input[type=password]')!
+  await click('Verify and connect')
+  expect(configure).not.toHaveBeenCalled()
+  password().value = 'old-fixture'
+  await click('Verify and connect')
+  expect(dom.container.textContent).toContain('Expired user token')
+  expect(password().value).toBe('')
+  expect(dom.container.textContent).not.toContain('Browse conversations')
+  password().value = 'unsent-draft'
+  await render(false)
+  expect(password()).toBeNull()
+  await render()
+  expect(password().value).toBe('')
+  password().value = 'new-fixture'
+  await click('Verify and connect')
+  expect(configure.mock.calls).toEqual([[{ adapterId: 'slack', token: 'old-fixture' }], [{ adapterId: 'slack', token: 'new-fixture' }]])
+  expect(password()).toBeNull()
+  expect(dom.container.textContent).toContain(source.accountId)
+  expect(calls.some(([name]) => name === 'context.discover')).toBe(false)
+  await click('Browse conversations')
+  await click('Next conversations')
+  await change(dom.container.querySelector('select[aria-label=Conversations]')!, source.channelId)
+  await click('Save source')
+  expect(calls.filter(([name]) => !['context.sources','context.accounts','context.discover'].includes(name)))
+    .toEqual([['context.source', { source, enabled: true, continuous: false, retention: 'metadata' }]])
+  expect(JSON.stringify(calls)).not.toContain('fixture')
+  expect(navigate).not.toHaveBeenCalled()
+})
+
+it('locks a new token to the existing source on account repair', async () => {
+  items = [row({ issue: 'Expired token' })]
+  const save = vi.spyOn(api.userContext, 'configureAccount').mockRejectedValue(new Error('Different identity'))
+  await render()
+  await click('Review account')
+  dom.container.querySelector<HTMLInputElement>('input[type=password]')!.value = 'other-fixture'
+  await click('Verify and connect')
+  expect(save).toHaveBeenCalledWith({ adapterId: 'slack', token: 'other-fixture', expectedAccountId: source.accountId })
+  expect(dom.container.textContent).toContain('Different identity')
+  expect(dom.container.textContent).toContain('Expired token')
+  expect(calls.some(([method]) => method === 'context.collect' || method === 'context.source')).toBe(false)
 })

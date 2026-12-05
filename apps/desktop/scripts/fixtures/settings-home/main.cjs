@@ -243,7 +243,10 @@ app.whenReady().then(async () => {
   const nav = async id => {
     const entry = id === 'overview' ? {id,title:'Overview'} : catalog.find(item=>item.id===id)
     assert.ok(entry,'Navigation target comes from the actual catalog')
-    if (await read('document.querySelector(".settings-section-picker").checkVisibility()')) {
+    if (entry.library) {
+      await nav(entry.library)
+      await click(node(`[data-settings-pane="${entry.library}"] [data-connector-type="${id}"]`))
+    } else if (await read('document.querySelector(".settings-section-picker").checkVisibility()')) {
       await click(node('.settings-section-picker'))
       await until('!!document.querySelector("[role=menuitemradio]")')
       await click(`Array.from(document.querySelectorAll('[role=menuitemradio]')).find(n=>n.textContent.trim()===${JSON.stringify(entry.title)})`)
@@ -515,8 +518,20 @@ app.whenReady().then(async () => {
     const pane = `[data-settings-pane="${id}"]`
     const saves = await read('window.settingsHomeProbe.saves.length')
     const before = result.interactions.length
+    const entry = catalog.find(item => item.id === id)
     if (id==='lark') {
       await larkInteractions()
+    } else if (entry.library) {
+      await click(node('.settings-content__back'))
+      await until(`!!document.querySelector('[data-settings-pane="${entry.library}"]:not([hidden])')`)
+      await nav(id)
+    } else if (id==='agent-connectors'||id==='human-connectors') {
+      const platform = catalog.find(item => item.library === id)
+      assert.ok(platform, 'Each connector directory offers a platform')
+      await click(node(`${pane} [data-connector-type="${platform.id}"]`))
+      await until(`!!document.querySelector('[data-settings-pane="${platform.id}"]:not([hidden])')`)
+      await click(node('.settings-content__back'))
+      await until(`!!document.querySelector('${pane}:not([hidden])')`)
     } else if (id==='profile') {
       await fill('[aria-label="Display name"]','Alex')
       await fill('[aria-label="About you and how you work"]','Prefer concise decisions with one concrete example.')
@@ -965,7 +980,7 @@ app.whenReady().then(async () => {
     await until('!!document.querySelector("[data-settings-overview]")')
     assert.equal(await title(),'Overview','Ordinary App Settings opens Overview')
     assert.equal(await read('document.querySelectorAll("[data-settings-pane]").length'),0,'Home does not mount configuration editors')
-    assert.deepEqual(await read('Array.from(document.querySelectorAll("[data-settings-directory] [data-settings-section]")).map(n=>n.dataset.settingsSection)'),catalog.map(item=>item.id))
+    assert.deepEqual(await read('Array.from(document.querySelectorAll("[data-settings-directory] [data-settings-section]")).map(n=>n.dataset.settingsSection)'),catalog.filter(item=>!item.library).map(item=>item.id))
     if (mode==='concept-intros') { await conceptIntroductions(); result.passed=true; return }
     if (mode==='navigation') { await disclosureGeometry(); result.passed=true; return }
     if (mode==='lark-navigation'||mode==='lark-publication-density') {
@@ -1047,7 +1062,7 @@ app.whenReady().then(async () => {
     }
     await read(`window.originalSettingsArt=${node('.settings-overview__art')}.src;${node('.settings-overview__art')}.src='data:image/png;base64,invalid'`)
     await until(`${node('.settings-overview__art')}.hidden===true`)
-    assert.deepEqual(await read('Array.from(document.querySelectorAll("[data-settings-directory] [data-settings-section]")).map(n=>n.dataset.settingsSection)'),catalog.map(item=>item.id),'Missing artwork retains every real destination')
+    assert.deepEqual(await read('Array.from(document.querySelectorAll("[data-settings-directory] [data-settings-section]")).map(n=>n.dataset.settingsSection)'),catalog.filter(item=>!item.library).map(item=>item.id),'Missing artwork retains every real destination')
     await capture('home-missing-art','overview','light')
     await read(`${node('.settings-overview__art')}.src=window.originalSettingsArt;${node('.settings-overview__art')}.hidden=false`)
     await resize(1440,940); await theme('dark')

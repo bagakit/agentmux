@@ -81,7 +81,7 @@ describe('Messages and Connectors settings', () => {
     const groups = settingsNavGroups(''), connections = groups.find(group => group.id === 'connectors')
     expect(groups.find(group => group.id === 'cluster')?.items.map(item => item.id), 'Cluster groups Node publication, Host connections and Remote work').toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
     expect(groups.find(group => group.id === 'messages')?.items.map(item => item.id), 'Messages owns Conversation').toContain('inapp-conversation')
-    expect(connections?.items.map(item => item.id), 'Connectors lists both identities and no Conversation').toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark', 'human-slack'])
+    expect(connections?.items.map(item => item.id), 'Connectors lists both identities and no Conversation').toEqual(['agent-connectors', 'human-connectors'])
     expect(hostsSettingsModule.title).toBe('Mesh')
     expect(groups.find(group => group.id === 'cluster')?.title).toBe('Cluster')
     expect(groups.find(group => group.id === 'preferences')?.items[0]?.id).toBe('mobile')
@@ -104,7 +104,7 @@ describe('Messages and Connectors settings', () => {
     expect(dom.container.querySelector('[aria-labelledby="settings-overview-preferences"] [data-settings-section="mobile"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-settings-section="network-node"] .settings-overview__entry-label')?.textContent).toBe('Node')
     expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-connectors"] [data-settings-section]')]
-      .map(node => node.dataset.settingsSection)).toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark', 'human-slack'])
+      .map(node => node.dataset.settingsSection)).toEqual(['agent-connectors', 'human-connectors'])
     expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-cluster"] [data-settings-section]')]
       .map(node => node.dataset.settingsSection)).toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
     expect(dom.container.querySelectorAll('[data-settings-pane]')).toHaveLength(0)

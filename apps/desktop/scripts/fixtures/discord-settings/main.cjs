@@ -14,16 +14,15 @@ app.whenReady().then(async () => {
     win = new BrowserWindow({ width: 1380, height: 980, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
     await win.loadFile(html, { query: { channel } })
     const { read, until, settle, click, type } = nativeRendererInput(win, result.interactions, '')
-    await until(`window.channelSettingsProof?.ready && document.querySelector("${pane}:not([hidden]) [data-enrollment-existing]")`)
+    const platform = `[data-connector-type="${channel}"]`
+    await until(`window.channelSettingsProof?.ready && document.querySelector('${platform} img')?.naturalWidth > 0`)
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     // Drive this isolated Renderer without moving the person's OS focus.
     win.webContents.focus()
     async function capture(name) { await settle(); const file = name + '.png'; fs.writeFileSync(path.join(evidence, file), (await win.webContents.capturePage()).toPNG()); result.frames.push(file) }
-    if (channel === 'telegram') {
-      const tab = '[data-settings-target=telegram]'
-      await read(`document.querySelector('${tab}').scrollIntoView({block:'nearest'})`)
-      await until(`document.querySelector('${tab} img')?.naturalWidth > 0`)
-    }
+    await click(platform)
+    await until(`document.querySelector("${pane}:not([hidden]) [data-enrollment-existing]")`)
+    assert.equal(await read('document.querySelector(".settings-content__back")?.textContent'), 'Agent Connectors')
     await capture(`${channel}-library-wide`)
     await click(`${pane} [data-enrollment-existing]`)
     await type(`${pane} [aria-label="Connection app secret"]`, `preview-masked-token`)

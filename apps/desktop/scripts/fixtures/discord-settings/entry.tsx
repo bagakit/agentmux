@@ -62,6 +62,6 @@ const proof = { ready: false, calls, errors: [] as string[] }
 Object.assign(window, { channelSettingsProof: proof })
 window.addEventListener('error', event => proof.errors.push(event.message))
 window.addEventListener('unhandledrejection', event => proof.errors.push(String(event.reason)))
-function Fixture() { const [visible, setVisible] = useState(true); return <DesktopClientUiProvider><SettingsPanel visible={visible} initialSection={channel} onClose={() => setVisible(false)} /></DesktopClientUiProvider> }
+function Fixture() { const [visible, setVisible] = useState(true); return <DesktopClientUiProvider><SettingsPanel visible={visible} initialSection="agent-connectors" onClose={() => setVisible(false)} /></DesktopClientUiProvider> }
 createRoot(document.getElementById('root')!).render(<Fixture />)
 proof.ready = true

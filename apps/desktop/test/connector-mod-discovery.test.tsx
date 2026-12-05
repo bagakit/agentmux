@@ -79,17 +79,19 @@ async function input(label: string, value: string) {
 it('discovers Lark from Agent Connectors, Overview and search and opens its actual public consumer', async () => {
   await dom.render(<SettingsPanel initialSection="overview" onClose={() => {}} />)
   const overview = dom.container.querySelector('[data-settings-overview]')!
-  const row = overview.querySelector<HTMLElement>('[data-settings-section="lark"]')!
+  const row = overview.querySelector<HTMLElement>('[data-settings-section="agent-connectors"]')!
   expect(row.closest('[data-settings-group]')?.getAttribute('data-settings-group')).toBe('connectors')
-  expect(row.textContent).toContain('Lark')
+  expect(row.textContent).toContain('Agent Connectors')
   expect(overview.querySelector('[data-settings-group="toolkit"] [data-settings-section="lark"]')).toBeNull()
-  expect(dom.container.querySelectorAll('nav [data-settings-target="lark"]')).toHaveLength(1)
-  const nav = dom.container.querySelector<HTMLElement>('nav [data-settings-target="lark"]')!
+  expect(dom.container.querySelectorAll('nav [data-settings-target="agent-connectors"]')).toHaveLength(1)
+  const nav = dom.container.querySelector<HTMLElement>('nav [data-settings-target="agent-connectors"]')!
   expect(nav.closest('[data-settings-group]')?.getAttribute('data-settings-group')).toBe('connectors')
-  expect(nav.getAttribute('aria-label')).toBe('Lark · Agent Connectors')
+  expect(nav.textContent).toBe('Agent Connectors')
   expect(calls).toEqual([]); expect(network).toEqual([])
-  await act(async () => row.click()); await settled()
-  expect(dom.container.querySelector('.settings-content__breadcrumb')?.textContent).toBe('Agent Connectors')
+  await act(async () => row.click())
+  expect(dom.container.querySelector('[data-connector-type="lark"]')).not.toBeNull()
+  await dom.click('[data-connector-type="lark"]'); await settled()
+  expect(dom.container.querySelector('.settings-content__back')?.textContent).toBe('Agent Connectors')
   expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Lark')
   expect(dom.container.querySelector('.settings-content__header p')?.textContent).toContain('Feishu or Lark')
   await dom.click('[data-enrollment-new]')
@@ -99,9 +101,9 @@ it('discovers Lark from Agent Connectors, Overview and search and opens its actu
 
   for (const query of ['Agent 对话', 'Connector', '飞书', 'Lark']) {
     await input('Search settings', query)
-    const choices = dom.container.querySelectorAll('nav [data-settings-target="lark"]')
+    const choices = dom.container.querySelectorAll('nav [data-settings-target="agent-connectors"]')
     expect(choices, query).toHaveLength(1)
-    expect(choices[0]!.textContent).toContain('Lark')
+    expect(choices[0]!.textContent).toBe('Agent Connectors')
     expect(currentPane().hidden).toBe(true)
     const result = dom.container.querySelector<HTMLButtonElement>('[aria-label="Settings search results"] [data-settings-search-section="lark"]')
     expect(result, query).not.toBeNull()
@@ -157,9 +159,14 @@ it('retains the manual application ID while clearing its unsaved secret when the
   expect(password.value).toBe('private-unsaved-manual-credential')
   await act(async () => navigate('overview'))
   expect(password.value).toBe('')
-  await dom.click('[data-settings-overview] [data-settings-section="human-lark"]')
-  expect(dom.container.querySelector('[data-settings-pane="human-lark"] input[type="password"]')).toBeNull()
-  await dom.click('nav [data-settings-target="lark"]')
+  await dom.click('[data-settings-overview] [data-settings-section="human-connectors"]')
+  await dom.click('[data-connector-type="human-lark"]')
+  expect(dom.container.querySelector('[data-settings-pane="human-lark"]:not([hidden])')).not.toBeNull()
+  const personal = dom.container.querySelector<HTMLInputElement>('[data-settings-pane="human-lark"] input[type="password"]')
+  expect(personal?.value).toBe('')
+  expect(personal).not.toBe(password)
+  await dom.click('nav [data-settings-target="agent-connectors"]')
+  await dom.click('[data-connector-type="lark"]')
   expect(currentPane().querySelector<HTMLInputElement>('[aria-label="Connection app ID"]')?.value).toBe('cli_manual_original')
   expect(currentPane().querySelector('[aria-label="Connection app secret"]')).toBe(password)
   expect(password.value).toBe('')

@@ -63,6 +63,46 @@ it('preserves the real missing-token error and opens only the local default dire
   }
 }, 30000)
 
+it('verifies and stores only an explicit account from the trusted document, without a grant or token on RPC', async () => {
+  const desktop = await owningBridge()
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE', undefined)
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+  const fetch = vi.fn(async () => Response.json({ code: 0, data: { open_id: 'ou_first' } }))
+  vi.stubGlobal('fetch', fetch)
+  const owner = new ContextMux({ path: join(bridge.directory, 'user-context.sqlite'), profile: vi.fn(), authorize: vi.fn() })
+  const server = new AgentMuxControlServer({ socketPath: join(bridge.directory, 'save.sock'), userContext: owner })
+  try {
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    try {
+      const forward = vi.fn(rpc.call.bind(rpc))
+      Object.assign(desktop.client, { forwardRpc: forward })
+      const { api } = await import('../src/renderer/src/lib/api')
+      const { call, configureAccount } = api.userContext
+      const input = { adapterId: 'feishu', token: 'private-test-string' }
+      const request = { adapterId: input.adapterId }, account = { ...request, accountId: 'ou_first' }
+      const handler = bridge.handlers.get('userContext:configureAccount')!
+      expect(() => handler({ sender: desktop.sender, senderFrame: {} }, input)).toThrow('Untrusted application')
+      await expect(call('context.account', input)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+      await expect(configureAccount({ ...input, path: '/tmp/other' } as typeof input)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+      vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE', join(bridge.directory, 'custom'))
+      await expect(configureAccount(input)).rejects.toMatchObject({ code: 'HUMAN_ACCOUNT_CUSTOM' })
+      expect(fetch).not.toHaveBeenCalled()
+      vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE', undefined)
+      await expect(configureAccount(input)).resolves.toEqual(account)
+      await expect(call('context.accounts', request)).resolves.toEqual({ ...request, custom: false, hasDefault: false, accountIds: ['ou_first'] })
+      expect(fetch).toHaveBeenCalledOnce()
+      await expect(call('context.account', account)).resolves.toEqual(account)
+      expect(JSON.stringify(forward.mock.calls.map(call => call.slice(0, 2)))).not.toContain(input.token)
+      expect(forward.mock.calls.map(call => call[0])).toEqual(['context.accounts', 'context.accounts', 'context.accounts', 'context.accounts', 'context.account'])
+    } finally { await rpc.dispose() }
+  } finally {
+    await server.stop()
+    owner.close()
+    await desktop.dispose()
+  }
+}, 30000)
+
 it('uses the trusted Settings bridge and original Unix user to manage a real Host subscription without a Bot', async () => {
   const desktop = await owningBridge()
   const target = { spaceId: 'space', zoneId: 'home', expectedResource: {

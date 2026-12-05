@@ -23,20 +23,32 @@ async function click(text: string) {
   await act(async () => button.click())
 }
 
+const inventory = (adapterId: string, extra: Partial<UserContextResultMap['context.accounts']> = {}) =>
+  ({ adapterId, accountIds: [], custom: false, hasDefault: true, ...extra })
+function setup(items: Record<string, Partial<UserContextResultMap['context.accounts']>> = {}) {
+  const verify = vi.fn(async ({ adapterId }: { adapterId: string }) => adapterId === 'feishu' ? lark : slack)
+  const connectors = vi.fn(async () => discovery)
+  const call = vi.spyOn(api.userContext, 'call').mockImplementation(async (method, input) => {
+    if (method === 'context.account' && 'adapterId' in input) return verify(input as { adapterId: string })
+    if (method === 'context.accounts' && 'adapterId' in input) return inventory(input.adapterId, items[input.adapterId])
+    if (method === 'context.connectors') return connectors()
+    if (method === 'context.sources') return { sources: [], next: null }
+    throw new Error('Unexpected operation ' + method)
+  })
+  return { call, verify, connectors }
+}
+const secret = () => dom.container.querySelector<HTMLInputElement>('input[type=password]')
+
 it.each([['human-lark', lark], ['human-slack', slack]] as const)(
   'opens %s on this Host, verifies only on request and navigates to Sources without granting anything', async (section, account) => {
     const { adapterId } = account
-    const call = vi.spyOn(api.userContext, 'call')
-      .mockResolvedValueOnce(discovery)
-      .mockResolvedValueOnce(account)
-      .mockResolvedValueOnce({ sources: [], next: null })
+    const { call, verify } = setup()
     const bot = vi.spyOn(api.connections, 'call')
     await dom.render(<SettingsPanel initialSection={section} onClose={() => {}} />)
     const pane = dom.container.querySelector<HTMLElement>('[data-human-connector]')!
     expect(pane.dataset.humanConnector).toBe(adapterId)
-    const accountArt = pane.querySelector('.context-scene [aria-hidden=true] img[alt=""]')
-    expect(accountArt?.getAttribute('src')).toBe(navigatorArt)
-    expect(pane.querySelector('input, textarea')).toBeNull()
+    expect(pane.querySelector('.context-scene [aria-hidden=true] img[alt=""]')?.getAttribute('src')).toBe(navigatorArt)
+    expect(secret()?.autocomplete).toBe('off')
     expect(pane.textContent).toContain(adapterId + '-user-token')
     expect(pane.textContent).toContain('AGENTMUX_' + adapterId.toUpperCase() + '_USER_TOKEN_FILE')
     expect(pane.textContent).toContain('without an extension')
@@ -47,98 +59,91 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect([...pane.querySelectorAll('li')].map(item => item.textContent)).toEqual(adapterId === 'slack'
       ? ['Account check', 'Browse conversations', 'History', 'Date range', 'Edits', 'Automation events']
       : ['Account check', 'History', 'Deletions', 'Send with approval', 'Automation events'])
-    expect(call.mock.calls).toEqual([['context.connectors', {}]])
-    await click('Check account')
+    expect(verify).not.toHaveBeenCalled()
+    await click('Check token file')
     expect(pane.querySelector('[role=status]')?.textContent).toContain(account.accountId)
     expect(pane.querySelector('.human-token-setup')).toBeNull()
     await click('Open Sources')
     const sources = dom.container.querySelector('[data-settings-pane="context-sources"]:not([hidden])')!
-    const sourcesArt = sources.querySelector('.context-scene [aria-hidden=true] img[alt=""]')
-    expect(sourcesArt?.getAttribute('src')).toBe(routeReader)
+    expect(sources.querySelector('.context-scene [aria-hidden=true] img[alt=""]')?.getAttribute('src')).toBe(routeReader)
     await click('Add source')
-    expect(dom.container.querySelector<HTMLSelectElement>('select[aria-label="Human connector"]')?.value).toBe(adapterId)
-    expect(dom.container.querySelector('[data-settings-pane="context-sources"]')?.textContent).not.toContain(account.accountId)
-    expect(call.mock.calls).toEqual([['context.connectors', {}], ['context.account', { adapterId }], ['context.sources', {}]])
+    expect(sources.querySelector('[data-account-editor]')?.getAttribute('data-account-editor')).toBe(adapterId)
+    expect(sources.textContent).not.toContain(account.accountId)
+    expect(verify.mock.calls).toEqual([[{ adapterId }]])
+    expect(call.mock.calls.map(([method]) => method).sort()).toEqual(['context.account', 'context.accounts', 'context.accounts', 'context.connectors', 'context.sources'])
     expect(bot).not.toHaveBeenCalled()
   })
 
-it.each([lark, slack])('guides the original $adapterId user through local setup, then retries on request', async account => {
+it.each([lark, slack])('guides the original $adapterId user through file setup, then retries on request', async account => {
   const adapterId = account.adapterId
-  const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce(Object.assign(new Error('No personal token file was found in the default folder.'), {
+  const { verify } = setup()
+  verify.mockRejectedValueOnce(Object.assign(new Error('No personal token file was found in the default folder.'), {
     code: adapterId.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE', detail: adapterId + '-user-token'
-  })).mockResolvedValueOnce(account)
+  }))
   const open = vi.spyOn(api.userContext, 'openDefaultFolder').mockResolvedValue()
+  const guide = vi.spyOn(api.ui, 'openExternal').mockResolvedValue()
   const onVerified = vi.fn()
   await dom.render(<AccountPicker active initialAdapter={adapterId} onReset={vi.fn()} onVerified={onVerified} />)
-  await click('Check account')
-  const setup = dom.container.querySelector('.human-token-setup')!
-  const alert = dom.container.querySelector('[role=alert]')!
-  expect(alert.textContent).toContain('personal')
-  expect(alert.textContent).toContain('default folder')
-  expect(alert.textContent).not.toContain('AGENTMUX_')
-  expect(setup.textContent).toContain(adapterId + '-user-token')
-  expect(setup.textContent).toContain('600')
-  expect(setup.querySelector('details')?.open).toBe(false)
-  expect(setup.textContent).toContain('AGENTMUX_' + adapterId.toUpperCase() + '_USER_TOKEN_FILE')
-  const guide = vi.spyOn(api.ui, 'openExternal').mockResolvedValue()
-  expect(guide).not.toHaveBeenCalled()
-  await dom.click('.human-token-setup summary')
+  await click('Check token file')
+  const file = dom.container.querySelector('.human-token-setup')!
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('default folder')
+  expect(file.textContent).toContain(adapterId + '-user-token')
+  expect(file.textContent).toContain('600')
+  expect(file.closest('details')?.open).toBe(false)
+  expect(dom.container.textContent).not.toContain('Verified user')
+  expect(secret()?.value).toBe('')
+  await dom.click('.human-token-note summary')
   await click('Open official guide ↗')
   expect(new URL(guide.mock.calls[0]![0]).hostname).toBe(adapterId === 'feishu' ? 'open.feishu.cn' : 'docs.slack.dev')
   expect(open).not.toHaveBeenCalled()
+  await dom.click('[data-account-editor] > details summary')
   await click('Open default folder')
   expect(open).toHaveBeenCalledWith()
-  expect(call).toHaveBeenCalledOnce()
   expect(onVerified).not.toHaveBeenCalled()
-  await click('Check again')
+  await click('Check token file')
   expect(onVerified).toHaveBeenCalledWith(adapterId, account.accountId)
   expect(dom.container.querySelector('.human-token-setup, [role=alert]')).toBeNull()
-  expect(call.mock.calls).toEqual([['context.account', { adapterId }], ['context.account', { adapterId }]])
+  expect(verify.mock.calls).toEqual([[{ adapterId }], [{ adapterId }]])
 })
 
 it('keeps verification available after discovery fails and retries only the local capability lookup', async () => {
-  const call = vi.spyOn(api.userContext, 'call')
-    .mockRejectedValueOnce(new Error('Local discovery unavailable'))
-    .mockResolvedValueOnce(slack)
+  const { verify, connectors } = setup()
+  connectors.mockRejectedValueOnce(new Error('Local discovery unavailable'))
     .mockResolvedValueOnce({ connectors: [{ adapterId: 'slack', identity: 'agent', capabilities: ['send'] }] })
   await dom.render(<SettingsPanel initialSection="human-slack" onClose={() => {}} />)
   expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Local discovery unavailable')
-  await click('Check account')
+  await click('Check token file')
   await click('Retry')
   expect(dom.container.textContent).toContain(slack.accountId)
   expect(dom.container.textContent).toContain('No capabilities reported')
   expect(dom.container.textContent).not.toContain('Send with approval')
-  expect(call.mock.calls).toEqual([['context.connectors', {}], ['context.account', { adapterId: 'slack' }], ['context.connectors', {}]])
+  expect(verify).toHaveBeenCalledOnce()
+  expect(connectors).toHaveBeenCalledTimes(2)
 })
 
 it.each(['switch', 'hide'])('retires an outstanding account check on %s and keeps the new explicit check', async change => {
+  const { verify } = setup()
   const onReset = vi.fn(), onVerified = vi.fn()
-  let reply!: (result: typeof lark) => void
-  const held = new Promise<typeof lark>(resolve => { reply = resolve })
+  const held = Promise.withResolvers<typeof lark>()
   const current = change === 'switch' ? slack : { ...lark, accountId: 'ou_current' }
-  const call = vi.spyOn(api.userContext, 'call').mockReturnValueOnce(held).mockResolvedValueOnce(current)
-    .mockRejectedValueOnce(new Error('Token unavailable'))
-  const render = (active: boolean) => dom.render(<AccountPicker {...{ active, onReset, onVerified }} initialAdapter="unknown" />)
+  verify.mockReturnValueOnce(held.promise).mockResolvedValueOnce(current).mockRejectedValueOnce(new Error('Token unavailable'))
+  const render = (active: boolean) => dom.render(<AccountPicker {...{ active, onReset, onVerified }} />)
   await render(true)
+  await dom.click('[data-connector-instance="feishu:file"]')
   await click('Check account')
   if (change === 'switch') {
-    const select = dom.container.querySelector<HTMLSelectElement>('select[aria-label="Human connector"]')!
-    await act(async () => {
-      select.value = 'slack'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await click('Change account')
+    await dom.click('[data-connector-instance="slack:file"]')
     expect(onReset).toHaveBeenCalledTimes(2)
   } else {
     await render(false)
     await render(true)
   }
-  expect(call).toHaveBeenCalledOnce()
-  expect(call.mock.calls[0]).toEqual(['context.account', { adapterId: 'feishu' }])
+  expect(verify.mock.calls).toEqual([[{ adapterId: 'feishu' }]])
   await click('Check account')
-  await act(async () => reply(lark))
-  expect(call.mock.calls[1]).toEqual(['context.account', { adapterId: current.adapterId }])
+  await act(async () => held.resolve(lark))
+  expect(verify.mock.calls[1]).toEqual([{ adapterId: current.adapterId }])
   expect(onVerified.mock.calls).toEqual([[current.adapterId, current.accountId]])
-  expect(dom.container.textContent).toContain(current.accountId)
   onReset.mockClear()
   await click('Check again')
   expect(onReset).toHaveBeenCalledOnce()
@@ -146,51 +151,59 @@ it.each(['switch', 'hide'])('retires an outstanding account check on %s and keep
   expect(dom.container.textContent).not.toContain(current.accountId)
   expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Token unavailable')
   expect(dom.container.querySelector('details')?.open).toBe(false)
-  expect(dom.container.querySelector('summary')?.textContent).toBe('Review token setup')
-  await dom.click('summary')
-  const setup = dom.container.querySelector('.human-token-setup')!
-  expect(setup.querySelector('p')?.textContent).toContain('If AGENTMUX_' + current.adapterId.toUpperCase() + '_USER_TOKEN_FILE is set, update that file.')
-  expect(setup.textContent).toContain('Otherwise, use the default folder.')
+  expect(dom.container.textContent).toContain('Connect with a token')
 })
 
 it('keeps the override authoritative and never directs a custom file user to the ignored default', async () => {
   const detail = 'AGENTMUX_FEISHU_USER_TOKEN_FILE'
-  vi.spyOn(api.userContext, 'call').mockRejectedValueOnce(Object.assign(new Error('The configured personal token file was not found.'), {
+  const { verify } = setup({ feishu: { custom: true, hasDefault: false } })
+  verify.mockRejectedValueOnce(Object.assign(new Error('The configured personal token file was not found.'), {
     code: 'FEISHU_CONTEXT_CREDENTIAL_UNAVAILABLE', detail
   }))
-  await dom.render(<AccountPicker active onReset={vi.fn()} onVerified={vi.fn()} />)
+  await dom.render(<AccountPicker active initialAdapter="feishu" onReset={vi.fn()} onVerified={vi.fn()} />)
   await click('Check account')
   expect(dom.container.textContent).toContain(detail)
-  expect(dom.container.textContent).toContain('absolute path to a plain text file')
-  expect(dom.container.textContent).toContain('default folder is ignored')
   expect(dom.container.textContent).not.toContain('Open default folder')
-})
-
-it('preserves a verified draft and names both connectors after an incoming request for the other platform', async () => {
-  const props = { active: true, onReset: vi.fn(), onVerified: vi.fn() }
-  const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce(lark)
-  await dom.render(<AccountPicker {...props} initialAdapter="feishu" />)
-  await click('Check account')
-  await dom.render(<AccountPicker {...props} initialAdapter="slack" />)
-  expect(dom.container.textContent).toContain('Lark draft is still open. Select Slack')
-  expect(dom.container.textContent).toContain(lark.accountId)
-  expect(call).toHaveBeenCalledOnce()
+  expect(secret()).toBeNull()
+  expect(dom.container.textContent).toContain('Check again')
 })
 
 it('explains a retained Slack draft when returning from the same Lark shortcut', async () => {
   const props = { initialAdapter: 'feishu', onReset: vi.fn(), onVerified: vi.fn() }
-  const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce(slack)
+  const { verify } = setup()
   await dom.render(<AccountPicker active {...props} />)
-  const select = dom.container.querySelector('select')!
-  await act(async () => {
-    select.value = 'slack'
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  await click('Change account')
+  await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
   expect(dom.container.textContent).not.toContain('draft is still open')
   await dom.render(<AccountPicker active={false} {...props} />)
   await dom.render(<AccountPicker active {...props} />)
-  expect(dom.container.textContent).toContain('Slack draft is still open. Select Lark')
+  expect(dom.container.textContent).toContain('Slack draft is still open. Choose Change account to switch to Lark')
   expect(dom.container.textContent).toContain(slack.accountId)
-  expect(call).toHaveBeenCalledOnce()
+  expect(verify).toHaveBeenCalledOnce()
+})
+
+it('selects a precise managed account and renews its token in place without exposing the old token', async () => {
+  const { verify } = setup({ feishu: { accountIds: ['ou_other', lark.accountId] } })
+  const save = vi.spyOn(api.userContext, 'configureAccount').mockResolvedValue(lark)
+  await dom.render(<SettingsPanel initialSection="human-connectors" onClose={() => {}} />)
+  expect(verify).not.toHaveBeenCalled()
+  expect(dom.container.querySelectorAll('[data-connector-instance]')).toHaveLength(4)
+  await dom.click('[data-connector-instance="feishu:ou_original"]')
+  await click('Check account')
+  expect(verify).toHaveBeenCalledWith(lark)
+  await dom.click('.settings-content__back[data-connector-identity=human]')
+  await dom.click('[data-connector-instance="feishu:ou_original"]')
+  await click('Update token')
+  expect(secret()?.value).toBe('')
+  secret()!.value = 'fixture-only'
+  await click('Verify and update')
+  expect(save).toHaveBeenCalledWith({ ...lark, token: 'fixture-only' })
+  expect(secret()).toBeNull()
+  await click('Open Sources')
+  await click('Add source')
+  const sources = dom.container.querySelector('[data-settings-pane=context-sources]')!
+  expect(sources.textContent).toContain(lark.accountId)
+  expect(sources.querySelector('input[type=password]')).toBeNull()
+  expect(verify).toHaveBeenCalledOnce()
 })

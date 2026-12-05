@@ -21,7 +21,8 @@ const event = { id: 'msg', at: range.from, updatedAt: 1100, kind: 'text', sender
 const preview = { ...event, sequence: 3, truncated: false }
 const history = { source, events: [preview], next: 3 }
 const inputs = {
-  'context.account': { adapterId: source.adapterId },
+  'context.accounts': { adapterId: source.adapterId },
+  'context.account': { adapterId: source.adapterId, accountId: source.accountId },
   'context.connectors': {},
   'context.source': { ...policy, expectedPolicy: { enabled: false, retention: 'full' }, cancelRange: range },
   'context.sources': {},
@@ -30,6 +31,7 @@ const inputs = {
   'context.item': { source, sequence: 3 }
 } satisfies HumanSourceParamsMap
 const outputs = {
+  'context.accounts': { adapterId: source.adapterId, accountIds: [source.accountId], custom: false, hasDefault: false },
   'context.account': { adapterId: source.adapterId, accountId: source.accountId },
   'context.connectors': { connectors: [
     { adapterId: 'example', identity: 'agent', capabilities: ['ingress', 'publish', 'rooms', 'api'] },

@@ -15,7 +15,7 @@ import { ConnectionHost } from '../../../packages/connectors/src/connection-host
 import { ConnectionSecrets } from '../../../packages/connectors/src/connection-secrets.js'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services.js'
 import { registerConnectorIpc } from '../src/main/connector-ipc.js'
-import { settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
+import { settingsCatalog, settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
 import { api } from '../src/renderer/src/lib/api'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
@@ -120,8 +120,10 @@ describe('Settings uses the original connection owner through public service', (
   })
 
   it('contributes to Agent Connectors and stores credentials on the private Host before the real configure/list path', async () => {
-    expect(settingsNavGroups('').find(group => group.id === 'connectors')!.items.map(item => item.id)).toContain('lark')
-    expect(settingsNavGroups('扫码').flatMap(group => group.items).map(item => item.id)).toContain('lark')
+    expect(settingsNavGroups('').find(group => group.id === 'connectors')!.items.map(item => item.id)).toContain('agent-connectors')
+    expect(settingsCatalog.agentPlatforms.map(item => item.id)).toContain('lark')
+    expect(settingsNavGroups('扫码').flatMap(group => group.items).map(item => item.id)).toContain('agent-connectors')
+    expect(settingsCatalog.searchResults('扫码').map(item => item.module.id)).toContain('lark')
     await open(); await draft(); await dom.click('[data-connection-editor] .primary-button')
     await act(async () => { await vi.waitFor(() => expect(completedLists).toBe(2)) })
     const [saved] = (await owner.list()).connections

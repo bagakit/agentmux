@@ -68,8 +68,9 @@ describe('设置搜索', () => {
     for (const keyword of ['clipboard', 'tilde', '~', 'absolute']) {
       expect(visibleSettingsSections(keyword).map((section) => section.id)).toEqual(['general'])
     }
-    expect(new Set(all.map(section => section.id))).toEqual(new Set(settingsModules.map(module => module.id)))
-    expect(all).toHaveLength(settingsModules.length)
+    const details = settingsModules.filter(module => module.group === 'connectors' && module.archetype === 'console')
+    expect(new Set([...all, ...details].map(section => section.id))).toEqual(new Set(settingsModules.map(module => module.id)))
+    expect(all.length + details.length).toBe(settingsModules.length)
     // 而一个谁都不含的词必须什么都不返回——否则「过滤」只是名义上的。
     expect(visibleSettingsSections('zzzznotakeyword')).toEqual([])
   })

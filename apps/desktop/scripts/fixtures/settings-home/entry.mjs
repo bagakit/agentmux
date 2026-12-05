@@ -1,4 +1,4 @@
-import { visibleSettingsSections } from '../../../src/renderer/src/components/settings/settings-modules'
+import { settingsCatalog, settingsModules, visibleSettingsSections } from '../../../src/renderer/src/components/settings/settings-modules'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { installLarkPreview } from './lark-preview'
@@ -64,7 +64,13 @@ if (!agent) throw new Error('The actual Preview must provide an Agent for exact-
 if (!initial.selectSession(agent.id)) throw new Error('The original Preview Agent must open through the production Store')
 window.settingsHomeProbe = {
   ...window.structureProbe,
-  catalog: visibleSettingsSections('').map(({ id, title, group }) => ({ id, title, group })),
+  catalog: [
+    ...visibleSettingsSections('').map(({ id, title, group }) => ({ id, title, group })),
+    ...settingsModules.flatMap(module => {
+      const library = settingsCatalog.connectorLibrary(module)
+      return library ? [{ id: module.id, title: module.title, group: module.group, library: library.id }] : []
+    })
+  ],
   errors: [],
   mobileConnectionProbe,
   toolkitOperations,

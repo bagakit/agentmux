@@ -10,6 +10,7 @@
     "publication-read-priority": "packages/connectors/test/core-conversation-port.test.ts",
     "slack-channel": "packages/connectors/test/slack-channel.test.ts",
     "ingress-custody": "packages/connectors/test/ingress-custody-recovery-consumer.test.ts",
+    "human-accounts": "packages/connectors/test/human-accounts.test.ts",
     "human-platforms": "packages/connectors/test/human-platforms.test.ts",
     "main-reply-isolation": "packages/connectors/test/mote-creator-main.integration.test.ts",
     "human-automation": "packages/connectors/test/human-automation.test.ts",
@@ -22,6 +23,7 @@
       "delivery-scope-seek",
       "telegram-publication",
       "ingress-custody",
+      "human-accounts",
       "human-platforms",
       "main-reply-isolation",
       "human-automation",
@@ -37,5 +39,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "4a89b787a713311ca4840b8c4c60a49cf11fba58bc34f281bef472159da9146e"
+  "revision": "75423d4c631586102c8fb8f036f2022ed404946dc051b4ccddc27f94e5aed7c5"
 }

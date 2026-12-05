@@ -11,10 +11,17 @@ it('discovers a local user account check with only the selected adapter and its 
   expect(requiresLocalContextUser('context.account')).toBe(true)
   const request = { adapterId: 'example' }
   expect(parseUserContextParams('context.account', request)).toEqual(request)
-  for (const invalid of [{}, { adapterId: ' ' }, { ...request, ...ref }, { ...request, accountId: 'alice' }, { ...request, token: 'secret' }])
+  for (const invalid of [{}, { adapterId: ' ' }, { ...request, ...ref }, { ...request, accountId: '' }, { ...request, token: 'secret' }])
     expect(() => parseUserContextParams('context.account', invalid)).toThrow()
   const identity = { ...request, accountId: 'alice' }
   expect(parseUserContextResult('context.account', identity, request)).toEqual(identity)
+  expect(() => parseUserContextResult('context.account', identity, { ...request, accountId: 'bob' })).toThrow()
+  expect(requiresLocalContextUser('context.accounts')).toBe(true)
+  expect(() => parseUserContextParams('context.accounts', identity)).toThrow()
+  const inventory = { ...request, accountIds: ['alice'], custom: false, hasDefault: true }
+  for (const extra of [{ accountIds: ['alice', 'alice'] }, { accountIds: [''] }, { token: 'private' }, { custom: true },
+    { hasDefault: 1 }, { adapterId: 'different' }])
+    expect(() => parseUserContextResult('context.accounts', { ...inventory, ...extra }, request)).toThrow()
   for (const invalid of [request, { ...identity, adapterId: 'other' }, { ...identity, accountId: ' ' }, { ...identity, token: 'secret' }])
     expect(() => parseUserContextResult('context.account', invalid, request)).toThrow()
 })

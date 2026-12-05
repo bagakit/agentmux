@@ -548,7 +548,7 @@ it('retains the exact Enrollment cards selection across Back, category changes a
   expect(restoredManagementTask(selections)).toEqual({ scope: managementTaskScope(original.connection), operationId: original.setupId })
   expect(JSON.stringify(selections)).not.toMatch(/revision|account|csrf|qrPayload|initialPublication|preset|AMUX original bot/)
   await leavePrivate(); calls = []; await enter(original.connection); await waitStage('confirmed')
-  await click('[data-settings-target="overview"]'); await click('[data-settings-target="lark"]'); await waitStage('confirmed')
+  await click('[data-settings-target="overview"]'); await click('[data-settings-target="agent-connectors"]'); await click('[data-connector-type="lark"]'); await waitStage('confirmed')
   await dom.render(<MountedSettings key="remounted-original" />); await waitStage('confirmed')
   expect(setupCalls('connection.inspect').some(call => (call.input as { connectionId?: string }).connectionId === original.connection.config.connectionId)).toBe(true)
   expect(setupCalls('connection.setup.inspect').filter(call => !(call.input as { requestTrace?: unknown }).requestTrace).every(call => (call.input as { operationId: string }).operationId === original.setupId)).toBe(true)

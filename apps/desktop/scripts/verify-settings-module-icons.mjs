@@ -48,7 +48,7 @@ const privateRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'amx-module-icons-')
 const mutations = {
   'recovery-binding': ['components/settings/modules/continuity.tsx', "semanticIconComponent('object.session-recovery')", "semanticIconComponent('action.refresh')", 'Module icon: continuity'],
   'search-binding': ['components/settings/SettingsSearchResults.tsx', '<Icon size={16} aria-hidden="true" />', '', 'Search module icon: capsule'],
-  'menu-binding': ['components/SettingsPanel.tsx', '<Icon size={15} aria-hidden="true" />', '', 'Menu module icon: profile']
+  'menu-binding': ['components/SettingsPanel.tsx', `<Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" />`, '', 'Menu module icon: profile']
 }
 const inputs = new Map(), relevant = file => file.startsWith('packages/client-ui/src/theme/') || file.includes('/components/settings/') || file.includes('/scripts/fixtures/settings-module-icons/') || file.endsWith('/verify-settings-module-icons.mjs') || file.endsWith('/SettingsPanel.tsx') || /styles\/(settings-[^/]+|surfaces)\.css$/.test(file)
 for (const file of ['package.json', 'pnpm-lock.yaml', 'apps/desktop/package.json', 'packages/client-ui/package.json', 'packages/identity/package.json', 'packages/capsule/package.json', 'packages/core/package.json', 'apps/host/package.json', 'apps/desktop/scripts/probe-process.mjs', 'apps/desktop/scripts/lib/vitest-desktop-source.mts', 'apps/desktop/scripts/verify-settings-module-icons.mjs', ...['main.cjs', 'entry.tsx', 'index.html', 'scenario.md'].map(file => 'apps/desktop/scripts/fixtures/settings-module-icons/' + file)]) inputs.set(file, hash(await fs.readFile(path.join(root, file))))

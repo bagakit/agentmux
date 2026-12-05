@@ -43,12 +43,20 @@ let archiveSubscription: ContextSubscription | undefined
 let live: ContextSubscription | undefined
 let paused: ContextSubscription | undefined
 let missingToken: 'default' | 'custom' | undefined
+api.userContext.configureAccount = async ({ adapterId, token }) => {
+  if (adapterId !== account.adapterId || token !== 'illustration-only') throw new Error('Invalid example input')
+  calls.push({ method: 'fixture.connected', input: { adapterId } })
+  return account
+}
 api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   if (method === 'context.connectors') return { connectors: [
     { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
     { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] }
   ] } as UserContextResultMap[M]
+  if (method === 'context.accounts' && 'adapterId' in input)
+    return { adapterId: input.adapterId, custom: false, hasDefault: input.adapterId === 'feishu',
+      accountIds: input.adapterId === 'slack' ? [slack.accountId] : [] } as UserContextResultMap[M]
   if (method === 'context.account' && missingToken) {
     const custom = missingToken === 'custom'
     missingToken = undefined
@@ -61,6 +69,13 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
     ? { adapterId: slack.adapterId, accountId: slack.accountId } : account) as UserContextResultMap[M]
   if (method === 'context.discover') return { ...account,
     conversations: [{ name: 'Design review', channelId: conversation.channelId }], next: 'next-page' } as UserContextResultMap[M]
+  if (method === 'context.source' && 'enabled' in input) {
+    if (JSON.stringify(input.source) !== JSON.stringify(conversation) || input.retention !== 'metadata' || input.continuous || !input.enabled)
+      throw new Error('Unexpected conversation or policy')
+    const saved: UserContextResultMap['context.source'] = { ...input as UserContextParamsMap['context.source'], revision: 'demo-selected',
+      more: false, issue: null, collectedAt: null, coverage: 'unknown', range: null }
+    return saved as UserContextResultMap[M]
+  }
   if (method === 'context.sources') return { sources: [
     { source: slack, revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
     { source: pausedSource, revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }

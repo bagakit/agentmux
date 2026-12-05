@@ -104,7 +104,12 @@ app.whenReady().then(async () => {
       const theme = mode => read('window.conversationChannelsProof.theme("' + mode + '")')
       for (const page of ['human-lark', 'human-slack', 'context-sources', 'context-access', 'context-subscriptions', 'context-sharing']) {
         const checks = await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length')
-        await navigate(page, narrow)
+        if (page.startsWith('human-')) {
+          await navigate('human-connectors', narrow)
+          await until('document.querySelector("[data-settings-pane=human-connectors] [data-connector-instance]")')
+          if (page === 'human-lark') await capture('human-directory-' + suffix)
+          await click('[data-settings-pane=human-connectors] [data-connector-type=' + page + ']')
+        } else await navigate(page, narrow)
         assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
         const panel = '[data-settings-pane=' + page + ']'
         if (page.startsWith('human-') || page === 'context-sources')
@@ -113,22 +118,29 @@ app.whenReady().then(async () => {
           if (page === 'human-lark') {
             for (const location of ['default', 'custom']) {
               await read('window.conversationChannelsProof.requireAccountSetup("' + location + '")')
-              await click(panel + ' .context-line button')
+              await click(button(page, 'Check token file'))
               await until('document.querySelector("' + panel + ' [role=alert]")')
-              const summary = panel + ' .human-token-setup summary'
-              if (!await read('document.querySelector("' + summary + '").parentElement.open')) await click(summary)
-              await until('document.querySelector("' + panel + ' details[open] .human-guide-link")')
-              assert.equal(await read('!!document.querySelector("' + panel + ' .human-token-setup .context-line button")'), location === 'default')
+              if (location === 'default') await click(panel + ' .human-token-note summary')
+              assert.equal(await read('!!document.querySelector("' + panel + ' input[type=password]")'), location === 'default')
               await capture('account-' + location + '-' + suffix)
             }
+            await click(button(page, 'Check again'))
+          } else {
+            const account = '[data-settings-pane=human-connectors] [data-connector-instance^=slack]'
+            await click('[data-connector-identity=human].settings-content__back')
+            await until('document.querySelector(' + JSON.stringify(account) + ')')
+            await click(account)
+            await click(button(page, 'Check account'))
           }
-          await click(panel + ' .context-line button')
           await until('document.querySelector("' + panel + ' [role=status] code")')
           assert.equal(await read('document.querySelector("' + panel + ' .human-token-setup") === null'), true)
         } else {
           await until('document.querySelector("' + panel + ' .context-settings li")')
           if (page === 'context-access') {
-            await click(panel + ' .context-account-picker button')
+            if (!await read('!!document.querySelector("' + panel + ' [role=status] code")')) {
+              await click(panel + ' [data-connector-instance^=slack]')
+              await click(button(page, 'Check account'))
+            }
             await until('document.querySelector("' + panel + ' fieldset input")')
           }
         }
@@ -140,20 +152,26 @@ app.whenReady().then(async () => {
         await theme('dark')
         if (page === 'context-sources') {
           await click(button(page, 'Add source'))
-          await read('window.conversationChannelsProof.requireAccountSetup()')
-          await click(panel + ' .context-account-picker button')
-          await until('document.querySelector("' + panel + ' .human-token-setup")')
+          await click(panel + ' [data-connector-type=human-lark]')
+          await until('document.querySelector("' + panel + ' input[type=password]")')
           await capture('source-setup-' + suffix)
           await theme('light')
           await capture('source-setup-light-' + suffix)
           await theme('dark')
-          await click(button(page, 'Check again'))
-          await until('document.querySelector("' + panel + ' fieldset input")')
+          await click(panel + ' input[type=password]')
+          await win.webContents.insertText('illustration-only')
+          await click(button(page, 'Verify and connect'))
+          await until('document.querySelector("' + panel + ' [role=status] code")')
+          assert.equal(await read('!!document.querySelector("' + panel + ' input[type=password]")'), false)
           await click(button(page, 'Browse conversations'))
           await until('!!document.querySelector("' + panel + ' select[aria-label=Conversations]")')
           await read('document.querySelector("' + panel + ' .context-detail").scrollIntoView({block:"center"})')
+          await read('document.querySelector("' + panel + ' select[aria-label=Conversations]").focus()')
+          for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? 'd' : 'D' })
+          await until('document.querySelector("' + panel + ' select[aria-label=Conversations]").value.startsWith("oc_")')
           await capture('source-edit-' + suffix)
-          await click(button(page, 'Cancel'))
+          await click(button(page, 'Save source'))
+          await until('document.querySelector("' + panel + ' [role=status]")?.textContent.startsWith("Saved ")')
           await click(button(page, 'Backfill dates'))
           await capture('source-backfill-' + suffix)
           await click(button(page, 'History'))
@@ -203,17 +221,20 @@ app.whenReady().then(async () => {
       }
       if (narrow) {
         await click('[aria-label="Settings section"]')
-        await until('document.querySelector("[role=menuitemradio][data-settings-target=human-lark]")')
-        await read('document.querySelector("[role=menuitemradio][data-settings-target=human-lark]").scrollIntoView({block:"center"})')
+        await until('document.querySelector("[role=menuitemradio][data-settings-target=human-connectors]")')
+        await read('document.querySelector("[role=menuitemradio][data-settings-target=human-connectors]").scrollIntoView({block:"center"})')
         await capture('connector-picker')
-        await click('[role=menuitemradio][data-settings-target=human-lark]')
+        await click('[role=menuitemradio][data-settings-target=human-connectors]')
       }
       await navigate('mobile', narrow)
       await until('window.conversationChannelsProof.calls.some(call=>call.method==="device.ls")')
       assert.equal(await read('window.conversationChannelsProof.calls.some(call=>call.method==="device.link")'), width !== 1380)
       if (width === 1380) await click('js:[...document.querySelectorAll("[data-settings-pane=mobile] button")].find(node=>node.textContent.includes("Copy connection link"))')
       await capture('mobile-' + (narrow ? 'narrow' : 'wide'))
-      await navigate('lark', narrow)
+      await navigate('agent-connectors', narrow)
+      await until('document.querySelector("[data-connector-type=lark]")')
+      await capture('agent-directory-' + suffix)
+      await click('[data-connector-type=lark]')
       await until('document.querySelector("[data-connection=preview-bot]")')
       await capture('lark-' + (narrow ? 'narrow' : 'wide'))
       if (width === 1380) {
@@ -229,8 +250,11 @@ app.whenReady().then(async () => {
     }
     const facts = await read('({calls:window.conversationChannelsProof.calls,errors:window.conversationChannelsProof.errors})')
     assert.deepEqual(facts.errors, [])
+    assert.equal(facts.calls.filter(call => call.method === 'fixture.connected').length, 2)
+    assert.equal(JSON.stringify(facts).includes('illustration-only'), false)
+    assert.equal(facts.calls.filter(call => call.method === 'context.source').length, 2)
     assert.deepEqual([...new Set(facts.calls.map(call => call.method).filter(name => name.startsWith('context.')))].sort(),
-      ['context.account', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sharing', 'context.sources'])
+      ['context.account', 'context.accounts', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sharing', 'context.source', 'context.sources'])
     assert.deepEqual(facts.calls.filter(call => call.method === 'automation.hook').map(call => call.input.delegated),
       [undefined, false, true, false, true])
     assert.equal(facts.calls.filter(call => call.method === 'device.link').length, 1)

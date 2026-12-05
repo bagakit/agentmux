@@ -43,10 +43,15 @@ it('checks the local user account through the CLI and Host without a grant or a 
     credentials: { agentSessionId: 'primary', capability: f.capability } })
   closes.push(() => asMain.dispose())
   const input = { adapterId: 'feishu' }
+  await expect(asMain.call('context.accounts', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   await expect(asMain.call('context.account', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   expect(calls).not.toHaveBeenCalled()
   await expect(owner.call('context.account', input, { agent: { hostId: 'local', agentSessionId: 'primary' },
     assertCurrent: async () => {} })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(fetch).not.toHaveBeenCalled()
+  const list = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'context', 'accounts', '--input', '-'],
+    objectCliEnvironment(f.root), JSON.stringify(input), 30000)
+  expect(JSON.parse(list.stdout).result).toEqual({ ...input, accountIds: [], custom: false, hasDefault: true })
   expect(fetch).not.toHaveBeenCalled()
   const result = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'context', 'account', '--input', '-'],
     objectCliEnvironment(f.root), JSON.stringify(input), 30000)

@@ -28,6 +28,12 @@ const source = { ...account, channelId: 'oc_selected' }
 const slack = { adapterId: 'slack', accountId: 'T12345:U54321', channelId: 'CABCDEF' }
 const original = { id: 'msg01', kind: 'text' as const, at: 3200, senderId: 'U1234', text: '<em>Private original</em>' }
 const calls: [string, unknown][] = []
+const inventories: string[] = []
+async function chooseAccount(adapterId = 'feishu') {
+  await dom.click(`[data-connector-instance="${adapterId}:file"]`)
+  expect(inventories).toEqual(['feishu', 'slack', adapterId])
+  await click('Check account')
+}
 let fixtures: (target: ContextSubscription['target'], after?: string) => ContextSubscription[]
 function directory(count: number, archived = false) {
   useAppStore.setState({ config: moteConfig, refreshScratchTopics: vi.fn(), scratchTopicSnapshots: {
@@ -63,10 +69,15 @@ async function select(index: number) {
 beforeEach(() => {
   directory(1)
   calls.length = 0
+  inventories.length = 0
   fixtures = (target, after) => after ? [] : [row(target)]
   let granted: ContextSubscription | undefined
   vi.spyOn(api.userContext, 'call').mockImplementation(async <M extends DesktopContextMethod,>(
     method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]> => {
+    if (method === 'context.accounts' && 'adapterId' in input) {
+      inventories.push(input.adapterId)
+      return { adapterId: input.adapterId, accountIds: [], custom: false, hasDefault: true } as UserContextResultMap[M]
+    }
     calls.push([method, input])
     let result: unknown
     if (method === 'context.connectors') result = { connectors: [
@@ -102,7 +113,7 @@ it('requires verified user and explicit chat, reads the original grant back and 
   expect(dom.container.querySelector('[aria-label="Conversation ID"]')).toBeNull()
   expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors'])
   const target = (calls[0]![1] as UserContextParamsMap['context.ls']).target
-  await click('Check account')
+  await chooseAccount()
   await type('ou_wrong')
   expect(dom.container.querySelector<HTMLButtonElement>('fieldset .primary-button')!.disabled).toBe(true)
   await type('oc_new')
@@ -152,7 +163,7 @@ it('does not scan all Motes or replace the selected Home with a delayed response
 
 it('clears the chat draft on a change of verified user and keeps retries bound to the original request', async () => {
   await render(<Access {...props} />)
-  await click('Check account')
+  await chooseAccount()
   await type('oc_private')
   const subscribe = vi.mocked(api.userContext.call)
   subscribe.mockRejectedValueOnce(new Error('Confirmation unavailable'))
@@ -173,7 +184,7 @@ it('returns from Subscriptions to the same Mote, even when Access kept another m
   directory(2)
   await dom.render(<SettingsPanel initialSection="context-access" onClose={() => {}} />)
   await select(1)
-  await click('Check account')
+  await chooseAccount()
   await type('oc_first')
   await dom.click('nav [data-settings-target="context-subscriptions"]')
   const chooser = dom.container.querySelector<HTMLSelectElement>('[data-settings-pane=context-subscriptions] select')!
@@ -195,10 +206,11 @@ it('keeps existing permissions visible for an archived Mote without offering a n
   directory(2)
   await render(<Access {...props} />)
   await select(2)
-  expect(dom.container.textContent).toContain('Check account')
+  expect(dom.container.querySelector('[data-connector-instance="feishu:file"]')).not.toBeNull()
   await act(async () => directory(2, true))
   expect(dom.container.textContent).toContain('Archived Mote')
-  expect(dom.container.textContent).not.toContain('Check account')
+  expect(dom.container.querySelector('[data-connector-instance]')).toBeNull()
+  expect(dom.container.querySelector('[data-connector-type]')).toBeNull()
   expect(dom.container.textContent).toContain('Revoke…')
   expect(dom.container.textContent).not.toContain('Message approval')
   expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors'])
@@ -232,8 +244,7 @@ it('a late observation cannot replace a newer refresh for the same Home', async 
 
 it('limits Slack access to the chosen level and a complete half-open personal archive range', async () => {
   await render(<Access {...props} />)
-  await choose('Human connector', 'slack')
-  await click('Check account')
+  await chooseAccount('slack')
   await type('oc_other')
   await click('Grant read access')
   await type(' ' + slack.channelId + ' ')
@@ -341,7 +352,7 @@ it('preserves the original standalone request after a missing reply and never re
   expect(dom.container.textContent).toContain('Delivery unknown')
   expect(dom.container.textContent).not.toContain('Approve this message')
   expect(mock.mock.calls.map(([name]) => name)).toEqual([
-    'context.ls', 'context.connectors', 'context.approve', 'context.approve', 'context.inspect'
+    'context.accounts', 'context.accounts', 'context.ls', 'context.connectors', 'context.approve', 'context.approve', 'context.inspect'
   ])
 })
 
@@ -349,6 +360,7 @@ it('inspects the exact receipt even when its Home and grant are gone', async () 
   useAppStore.setState({ config: { ...moteConfig, workspaces: [] }, sessions: [], scratchTopicSnapshots: {} })
   await render(<Access {...props} />)
   expect(calls).toHaveLength(0)
+  expect(inventories).toEqual([])
   await dom.click('summary')
   const [id, operation] = dom.container.querySelectorAll<HTMLInputElement>('details input')
   const request = { subscriptionId: ' prior-grant', operationId: 'prior-op ' }
@@ -456,7 +468,7 @@ it('recovers the first unconfirmed operation after a second destination was appr
 
 it('grants a saved source from its exact page, opting in separately, and restores the manual draft', async () => {
   await render(<Access {...props} />)
-  await click('Check account')
+  await chooseAccount()
   const context = vi.mocked(api.userContext.call)
   context.mockResolvedValueOnce({ ...account, conversations: [{ name: 'Reviews', channelId: source.channelId }], next: null })
   await click('Browse conversations')
