@@ -40,7 +40,16 @@ async function expand(scope: ParentNode = host) {
   await click(scope.querySelector<HTMLButtonElement>('.conversation-tool-trace__row')!)
 }
 
-it('collapses the real Activity process payloads while keeping the original answers, failure summaries, Range and lazy reopen', async () => {
+function expectToolClosed(scope: ParentNode) {
+  const button = scope.querySelector('.conversation-tool-trace__row')!
+  const panel = scope.querySelector('.conversation-tool-trace__payload')!.closest('.conversation-disclosure')!
+  expect(button.getAttribute('aria-expanded')).toBe('false')
+  expect(panel.id).toBe(button.getAttribute('aria-controls'))
+  expect(panel.getAttribute('aria-hidden')).toBe('true')
+  expect(panel.hasAttribute('inert')).toBe(true)
+}
+
+it('collapses the real Activity process payloads while keeping the original answers, failure summaries, Range and retained tool body', async () => {
   const reads = vi.spyOn(api.sessions, 'historyPage')
   await render(activity()); expect((collapse().getAttribute('aria-disabled') === 'true')).toBe(true)
   expect(host.querySelector('.conversation-tool-trace__payload')).toBeNull()
@@ -49,8 +58,9 @@ it('collapses the real Activity process payloads while keeping the original answ
   const text = answer.firstChild!, range = document.createRange(); range.setStart(text, 4); range.setEnd(text, 12); getSelection()!.addRange(range)
   const pointer = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
   await act(async () => collapse().dispatchEvent(pointer)); expect(pointer.defaultPrevented).toBe(true)
+  const original = host.querySelector('.conversation-tool-trace__payload')!
   await click(collapse())
-  expect(host.querySelector('.conversation-tool-trace__payload')).toBeNull()
+  expectToolClosed(host)
   expect(host.querySelector('.log-turn__trace-payload')).toBeNull()
   expect(host.querySelector('.conversation-tool-trace__failure')!.textContent).toBe('Failed')
   expect(host.querySelector('.wf-head')!.getAttribute('aria-expanded')).toBe('true')
@@ -59,7 +69,9 @@ it('collapses the real Activity process payloads while keeping the original answ
   expect(getSelection()!.getRangeAt(0)).toBe(range); expect(range.toString()).toBe('original')
   expect((collapse().getAttribute('aria-disabled') === 'true')).toBe(true)
   await click(host.querySelector<HTMLButtonElement>('.conversation-tool-trace__row')!)
-  expect(host.querySelector('.conversation-tool-trace__payload pre')!.textContent).toBe('Original exact tool output.')
+  expect(host.querySelector('.conversation-tool-trace__payload')).toBe(original)
+  expect(original.closest('.conversation-disclosure')!.hasAttribute('inert')).toBe(false)
+  expect(original.querySelector('pre')!.textContent).toBe('Original exact tool output.')
   expect(host.querySelector('.log-turn__trace-payload')).toBeNull()
   expect(reads).not.toHaveBeenCalled()
 })
@@ -79,24 +91,38 @@ it('prunes unmounted loaded disclosures and leaves another workface expanded', a
   const both = (first = original) => <><section id="first">{activity(first)}</section><section id="second">{activity(page('other-source'))}</section></>
   await render(both()); const first = host.querySelector('#first')!, second = host.querySelector('#second')!
   await expand(first); await expand(second); await click(collapse(first))
-  expect(first.querySelector('.conversation-tool-trace__payload')).toBeNull(); expect(second.querySelector('.conversation-tool-trace__payload')).not.toBeNull()
+  expectToolClosed(first)
+  expect(second.querySelector('.conversation-tool-trace__row')!.getAttribute('aria-expanded')).toBe('true')
   await click(first.querySelector<HTMLButtonElement>('.conversation-tool-trace__row')!)
   await render(both({ ...original, items: original.items.filter(item => item.id !== 'process') }))
-  await render(both()); await click(first.querySelector<HTMLButtonElement>('.wf-head')!); await click(first.querySelector<HTMLButtonElement>('[data-observation-step-id]')!)
+  await render(both())
+  const head = first.querySelector<HTMLButtonElement>('.wf-head')!
+  if (head.getAttribute('aria-expanded') !== 'true') await click(head)
+  await click(first.querySelector<HTMLButtonElement>('[data-observation-step-id]')!)
+  expect(first.querySelector('.conversation-tool-trace__row')!.getAttribute('aria-expanded')).toBe('false')
   expect(first.querySelector('.conversation-tool-trace__payload')).toBeNull()
   expect(second.querySelector('.conversation-tool-trace__payload')).not.toBeNull()
 })
 
-it('returns focus from the removed payload and rejects a late real clipboard acknowledgement after collapse and reopen', async () => {
+it.each([false, true])('returns focus on collapse and binds the clipboard result to the original payload (source changed: %s)', async changed => {
   let acknowledge!: () => void
   const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockImplementation(() => new Promise<void>(resolve => { acknowledge = resolve }))
   await render(activity()); await expand()
   const copy = host.querySelector<HTMLButtonElement>('[aria-label="Copy tool output"]')!; copy.focus(); await click(copy)
   expect(copy.getAttribute('data-copy-state')).toBe('copying')
-  await click(collapse()); expect(document.activeElement).toBe(collapse()); expect(copy.isConnected).toBe(false)
-  await click(host.querySelector<HTMLButtonElement>('.conversation-tool-trace__row')!)
-  const next = host.querySelector<HTMLButtonElement>('[aria-label="Copy tool output"]')!; expect(next).not.toBe(copy)
-  await act(async () => acknowledge()); expect(next.getAttribute('data-copy-state')).toBe('idle')
+  await click(collapse()); expect(document.activeElement).toBe(collapse()); expectToolClosed(host)
+  if (changed) {
+    await render(activity(page('other-source')))
+    expect(copy.isConnected).toBe(false)
+    await expand()
+  } else {
+    await click(host.querySelector<HTMLButtonElement>('.conversation-tool-trace__row')!)
+  }
+  const next = host.querySelector<HTMLButtonElement>('[aria-label="Copy tool output"]')!
+  expect(next === copy).toBe(!changed)
+  expect(next.getAttribute('data-copy-state')).toBe(changed ? 'idle' : 'copying')
+  await act(async () => acknowledge())
+  expect(next.getAttribute('data-copy-state')).toBe(changed ? 'idle' : 'copied')
   expect(clipboard).toHaveBeenCalledExactlyOnceWith('Original exact tool output.')
 })
 

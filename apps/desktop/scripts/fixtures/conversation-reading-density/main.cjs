@@ -49,8 +49,14 @@ app.whenReady().then(async () => {
       const card = document.querySelector('[data-native-record-id="adopted-input"]')
       const toggle = card.querySelector('[data-linked-native-body] .conversation-receipt-mark')
       const rect = toggle.getBoundingClientRect()
-      return toggle.getAttribute('aria-expanded') === 'false' && rect.width > 0 && rect.width <= 44 && rect.height > 0 &&
-        card.querySelector('.log-turn__body').textContent.includes('继续核对原记录')
+      // Narrow panes reserve a hit area beside the clock for all delivery states.
+      const clock = card.querySelector('.log-turn__time').getBoundingClientRect()
+      const icon = toggle.querySelector('svg').getBoundingClientRect()
+      const compact = innerWidth > 460 ? rect.width <= 44 :
+        rect.width >= 44 && rect.width <= 88 && rect.right <= card.getBoundingClientRect().right &&
+        Math.abs(rect.left - clock.right) <= 1 && Math.abs(rect.y + rect.height / 2 - clock.y - clock.height / 2) <= 1
+      return toggle.getAttribute('aria-expanded') === 'false' && rect.width > 0 && rect.height > 0 &&
+        compact && icon.width > 0 && icon.width <= 16 && card.querySelector('.log-turn__body').textContent.includes('继续核对原记录')
     }), true, 'Collapsed receipt occupies a compact target alongside a readable original')
     if (name === 'desktop-linked-receipt.png') {
       const mark = await read(() => {
