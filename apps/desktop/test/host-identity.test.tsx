@@ -59,14 +59,15 @@ it('suppresses only confirmed local Execution Host while Host and unknown identi
   expect(badges()[3]!.getAttribute('aria-label')).toBe('Execution Host: Host unknown')
 })
 it('Focus distinguishes same named original project lanes by their own machine without changing selection', async () => {
-  const lane = (hostId: string): FocusProjectLane => ({ id: hostId, hostId, workspaceId: hostId, projectId: 'shared-project', name: 'Same project', path: _hygiene_fixturePath("same/path"), labels: ['Same project'], topicId: null, recovery: null, projectWorkspaceId: null, summary: null, activeAgentIds: [], contextIds: [] })
+  const lane = (hostId: string): FocusProjectLane => ({ id: hostId, hostId, workspaceId: hostId, projectId: 'shared-project', name: 'Same project', path: _hygiene_fixturePath("same/path"), labels: ['Same project'], topicId: null, recovery: null, projectWorkspaceId: null, summary: null, activeAgentRefs: [], contextRefs: [] })
   const onSelect = vi.fn()
   await mount(<FocusProjectLanes lanes={['local', 'farm', 'removed'].map(lane)} selectedProjectKey={focusProjectKey('farm', 'shared-project')} onSelect={onSelect} renderLane={(_, heading) => heading} />)
   expect(badges().map(b => b.dataset.hostId)).toEqual(['local', 'farm', 'removed'])
   expect(container.querySelectorAll('.focus-project-lanes__label strong')).toHaveLength(3)
-  expect(container.querySelector('[data-lane-id="farm"]')?.classList.contains('is-selected')).toBe(true)
-  expect(container.querySelector('[data-lane-id="local"]')?.classList.contains('is-selected')).toBe(false)
-  await act(async () => (container.querySelector('[data-lane-id="removed"] button') as HTMLButtonElement).click())
+  const project = (id: string) => badges().find(badge => badge.dataset.hostId === id)!.closest('button')!
+  expect(project('farm').getAttribute('aria-pressed')).toBe('true')
+  expect(project('local').getAttribute('aria-pressed')).toBe('false')
+  await act(async () => project('removed').click())
   expect(onSelect).toHaveBeenCalledExactlyOnceWith(focusProjectKey('removed', 'shared-project'))
 })
 it('breadcrumb consumes readable configured machine name and preserves branch identity', async () => {
@@ -84,7 +85,7 @@ it('mixed Group members retain original project icons and exact host labels incl
   const projects = projectWorkspaces(workspaces)
   useAppStore.setState({ config: { ...config, workspaces }, projectGroups: [{ groupId: 'group', name: 'Purpose', projectIds: [directoryIdentity('farm', _hygiene_fixturePath("same/path")), directoryIdentity('local', _hygiene_fixturePath("same/path")), directoryIdentity('removed', _hygiene_fixturePath("same/path"))] }], spaceObjectIcons: {}, collapsedProjectGroups: {} })
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
-  await mount(<ProjectGroupsTree projects={projects} query="" activeProjectId="project" onCreate={() => {}} onEdit={() => {}} onDissolve={() => {}} sessionsByProject={new Map()} lastActivityByProject={new Map()} visible />)
+  await mount(<ProjectGroupsTree onOpen={async () => {}} projects={projects} query="" activeProjectId="project" onCreate={() => {}} onEdit={() => {}} onDissolve={() => {}} visible />)
   expect(badges().map(b => b.dataset.hostId)).toEqual(['farm', 'local', 'removed'])
   expect(container.querySelectorAll('.project-group__member .project-rail-row__icon')).toHaveLength(3)
   expect([...container.querySelectorAll('.project-group__member')].map(member => member.getAttribute('aria-label'))).toEqual(['Same project · Build machine · farm', 'Same project · This Mac · local', 'path · removed · removed · Registration unavailable'])

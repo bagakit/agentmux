@@ -649,3 +649,42 @@ it('uses the bound device tree for Mesh children without merging another device 
   expect(rows('local')).toHaveLength(0)
   expect(rows('station')).toHaveLength(2)
 })
+
+it.each(['member', 'heading', 'row'])('selects the same verified workspace via %s when an old binding still has Tabs', async source => {
+  const reads = observeTwins(false, () => ({ hostId, runtimeId, workspaces: [listed] }))
+  showGroup({ ...previous, drafts: {} })
+  await dom.render(<WorkspaceSidebar />)
+  if (source === 'member') await act(async () => member().click())
+  else await dom.click(source === 'row' ? openedRow : '.project-group__heading .project-rail-row')
+  await vi.waitFor(() => expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId))
+  expect(reads.mock.calls.map(([method]) => method)).toEqual(['snapshot', 'resources'])
+})
+
+it.each(['resolved', 'rejected'])('ignores a late %s directory read after local removal', async outcome => {
+  observeSelectedMesh(() => true)
+  let finish!: () => void
+  const read = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method !== 'snapshot') throw Error(method)
+    return await new Promise<never>((resolve, reject) => {
+      finish = () => outcome === 'resolved' ? resolve(snapshot as never) : reject(Error('Offline'))
+    })
+  })
+  showGroup({ ...live, drafts: { original: 'keep' } })
+  await dom.render(<WorkspaceSidebar />)
+  const before = useAppStore.getState().workbenchSpaceSelection
+  await dom.click(openedRow)
+  expect(finish).toBeTypeOf('function')
+  await act(async () => { await useAppStore.getState().hideOriginalProject(live) })
+  expect(dom.container.querySelector(openedRow)).toBeNull()
+  await act(async () => finish())
+  expect(dom.container.querySelector(openedRow)).toBeNull()
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
+  expect(useAppStore.getState().mountedSpaceInputs).toMatchObject({
+    [spaceMountKey(reference)]: { hiddenFromProjectRail: true, drafts: { original: 'keep' } }
+  })
+  expect(read).toHaveBeenCalledTimes(1)
+  read.mockResolvedValue(snapshot as never)
+  await act(async () => member().click())
+  expect(dom.container.querySelector(openedRow)).toBeTruthy()
+  expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId)
+})

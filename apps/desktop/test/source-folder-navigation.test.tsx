@@ -200,3 +200,17 @@ it('preserves the original worktree facts when opening an existing directory fro
   expect(folder.resource).toMatchObject({ kind: 'worktree', branch: 'review', repoPath: f.root })
   expect(mountedSpaceInput(useAppStore.getState().mountedSpaceInputs, key)?.resource).toEqual(folder.resource)
 })
+
+it('keeps the active worktree when only the main folder has a Core occurrence', async () => {
+  const f = await source()
+  const main = { id: f.saved.workspaceId, kind: 'folder' as const, name: 'Main', path: f.directory, hostId: 'local' }
+  const wt = { id: 'review', kind: 'worktree' as const, branch: 'review', name: 'Review',
+    repoPath: f.directory, path: f.directory + '/.worktrees/review', hostId: 'local' }
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [main, wt] }, activeWorkspaceId: wt.id,
+    mainSurface: 'workbench', layouts: { ...useAppStore.getState().layouts, [wt.id]: createWorkspaceLayout('review-group', []) } })
+  await dom.render(<WorkspaceSidebar />)
+  const row = dom.container.querySelector<HTMLButtonElement>('[data-workspace-id="review"]')!
+  expect(row.getAttribute('aria-current')).toBe('page')
+  await act(async () => row.click())
+  expect(useAppStore.getState().activeWorkspaceId).toBe(wt.id)
+})

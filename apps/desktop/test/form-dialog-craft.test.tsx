@@ -24,7 +24,7 @@ async function input(value: string) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(node, value)
     node.dispatchEvent(new Event('input', { bubbles: true })) })
 }
-function group(onClose = () => {}) { return <ProjectGroupDialog projects={[]} related={new Map()} observations={new Map()} onClose={onClose} /> }
+function group(onClose = () => {}) { return <ProjectGroupDialog onOpen={async () => {}} projects={[]} related={new Map()} observations={new Map()} onClose={onClose} /> }
 
 it.each(['group', 'folder', 'category', 'mote'])('%s uses one primary native submit, a secondary cancel and shared field skin', async kind => {
   await dom.render(kind === 'group' ? group() : kind === 'folder' ? <HostFolderDialog hostId="local" label="Original Host" onClose={() => {}} />
