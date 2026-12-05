@@ -19,6 +19,7 @@ import { ConversationLandmarkScope, ConversationLandmarkList, SaveConversationLa
 import { createConversationLandmarksApi } from '../src/renderer/src/lib/conversation-landmarks-api'
 import { useAppStore } from '../src/renderer/src/store'
 import { documentKey } from '../src/renderer/src/lib/workbench-tabs'
+import { useSavedNote } from '../src/renderer/src/lib/saved-note-read'
 import { composerConfig } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -492,6 +493,46 @@ it('separates the original source reference from two route catalogs at the actua
   const {conversationLandmarkIntentKey}=await import('../src/renderer/src/lib/conversation-landmark-intent')
   const other={...original,hostId:'route-b',change:{...original.change,point:{...original.change.point,routeHostId:'route-b'}}}
   expect(conversationLandmarkIntentKey(original)).not.toBe(conversationLandmarkIntentKey(other))
+})
+
+it('reads the current card on reopen even when another reader still holds the first preview request', async () => {
+  const { snapshot, noteId, originalCard, content } = await linkedPoint()
+  const page = snapshot.catalog.pages[noteId]!
+  vi.spyOn(api.notebooks, 'graph').mockResolvedValue(snapshot)
+  vi.spyOn(api.notebooks, 'actor').mockResolvedValue(actor)
+  const previous = newNoteDocument('Earlier note', noteId, 'intro')
+  previous.content.content!.push(recallCardNoteBlock({ ...originalCard, title: 'Earlier title' }, 'research-block'))
+  let finish!: () => void
+  content.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ status: 'read', resource: page.resource, noteId, actualNoteId: noteId,
+      revision: 'earlier', content: serializeNoteDocument(previous), blockIds: ['intro', 'research-block'] })
+  }))
+  function SecondReader() {
+    const { result } = useSavedNote(page)
+    return <output>{result && 'revision' in result ? result.revision : 'waiting'}</output>
+  }
+  const scene = (shared: boolean) => <ConversationLandmarkScope>
+    <ConversationLandmarkList reference={scope} reveal={vi.fn()} active/>
+    <SaveConversationLandmark reference={ref()}/>
+    {shared && <SecondReader/>}
+  </ConversationLandmarkScope>
+  await render(scene(false))
+  const bookmark = () => host.querySelector<HTMLButtonElement>('button[data-saved]')!
+  await until(() => expect(bookmark()).not.toBeNull())
+  await click(bookmark())
+  await until(() => expect(content).toHaveBeenCalledTimes(1))
+  await render(scene(true))
+  await click(named('关闭卡片预览'))
+  await until(() => expect(document.querySelector('.recall-card-preview')).toBeNull())
+  expect(content).toHaveBeenCalledTimes(1)
+  expect(content.mock.calls[0]![1]?.signal?.aborted).toBe(false)
+  await click(bookmark())
+  await act(async () => finish())
+  await until(() => expect(host.querySelector('output')?.textContent).toBe('earlier'))
+  const preview = document.querySelector('.recall-card-preview')
+  expect(preview?.textContent).toContain('Read the saved body without another click.')
+  expect(preview?.textContent).not.toContain('Earlier title')
+  expect(content).toHaveBeenCalledTimes(2)
 })
 
 it('previews only the matching local card draft, then follows further edits and discard without writing', async () => {
