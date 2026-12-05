@@ -583,16 +583,34 @@ async function feedbackDocument(f: Awaited<ReturnType<typeof fixture>>) {
   const { Window } = await import('happy-dom')
   const { buildBrowserOperationTargetFeedbackDeclaration } = await import('../src/main/browser-operation-feedback.js')
   const page = new Window({ width: 800, height: 600, url: 'https://fixture.invalid/form' })
+  // happy-dom has no native top layer. Model it only on this document's own elements.
+  const create = page.document.createElement.bind(page.document)
+  const createElement = vi.spyOn(page.document, 'createElement').mockImplementation((name, options) => {
+    const element = create(name, options)
+    const matches = element.matches.bind(element)
+    let shown = false
+    Object.defineProperties(element, {
+      showPopover: { value: () => { shown = element.isConnected && element.getAttribute('popover') === 'manual' } },
+      matches: { value: (selector: string) => selector === ':popover-open' ? shown && element.isConnected : matches(selector) }
+    })
+    return element
+  })
   const target = page.document.createElement('button'); page.document.body.append(target)
   target.getBoundingClientRect = () => new page.DOMRect(20, 30, 80, 20)
   const declaration = buildBrowserOperationTargetFeedbackDeclaration()
   const state = () => (page as any).__agentMuxBrowserOperationFeedback
   const original = f.api.debugger.sendCommand.getMockImplementation()!
   const observations: { host: unknown; token: string; expiresAt: number; phase: string }[] = []
+  const feedbackContext = 17
+  let feedbackReads = 0
   let snapshots = 0
   let onFollowingSnapshot: (() => Promise<void>) | undefined
   f.api.debugger.sendCommand.mockImplementation(async (transport, method, params) => {
-    if (method === 'Runtime.evaluate' && params?.contextId !== undefined) {
+    if (method === 'Page.createIsolatedWorld' && params?.worldName === BROWSER_OPERATION_FEEDBACK_WORLD_NAME) {
+      return { executionContextId: feedbackContext }
+    }
+    if (method === 'Runtime.evaluate' && params?.contextId === feedbackContext) {
+      feedbackReads++
       const value = page.eval(params.expression)
       if (state()?.phase === 'completed' && state()?.host) observations.push({ host: state().host,
         token: state().token, expiresAt: state().expiresAt, phase: state().phase })
@@ -604,8 +622,9 @@ async function feedbackDocument(f: Awaited<ReturnType<typeof fixture>>) {
     if (method === 'Accessibility.getFullAXTree' && ++snapshots > 1) await onFollowingSnapshot?.()
     return await original(transport, method, params)
   })
-  cleanups.push(async () => { state()?.cleanup?.(); await page.happyDOM.abort(); page.close() })
-  return { state, observations, followingSnapshot: (callback: () => Promise<void>) => { onFollowingSnapshot = callback } }
+  cleanups.push(async () => { createElement.mockRestore(); state()?.cleanup?.(); await page.happyDOM.abort(); page.close() })
+  return { state, observations, get feedbackReads() { return feedbackReads },
+    followingSnapshot: (callback: () => Promise<void>) => { onFollowingSnapshot = callback } }
 }
 
 
@@ -774,23 +793,22 @@ describe('external page owner uses the existing program and journal', () => {
     expect(f.api.tabs.update).not.toHaveBeenCalled(); expect(f.api.windows.update).not.toHaveBeenCalled()
   })
   it('continues the original isolated-world revision for a later operation without adding preparation to a read-only snapshot', async () => {
-    const { buildBrowserOperationFeedbackRevisionScript } = await import('../src/main/browser-operation-feedback.js')
-    const f = await fixture(); const binding = await f.share(); const o = await programOwner(f)
-    const probe = buildBrowserOperationFeedbackRevisionScript()
-    const original = f.api.debugger.sendCommand.getMockImplementation()!
-    f.api.debugger.sendCommand.mockImplementation(async (target, method, params) => {
-      if (method === 'Runtime.evaluate' && params?.expression?.includes(probe)) return { result: { value: { value: true, revision: 37 } } }
-      return await original(target, method, params)
-    })
+    const f = await fixture(), binding = await f.share(), o = await programOwner(f), display = await feedbackDocument(f)
+    const first = await o.page.runScript(binding.id, 'return await js("counter")')
+    expect(first.result).toBe(0)
+    expect(display.state()).toMatchObject({ operationId: first.runOperation.id, phase: 'completed' })
+    const revision = display.state().revision
+    const reads = display.feedbackReads
+    expect(reads).toBeGreaterThan(0)
     expect((await o.page.runScript(binding.id, 'return await snapshot()')).outcome.kind).toBe('completed')
-    expect(f.api.debugger.sendCommand.mock.calls.filter(call => call[1] === 'Runtime.evaluate' && call[2]?.expression?.includes(probe))).toHaveLength(1)
+    expect(display.feedbackReads).toBe(reads)
+    expect(display.state().revision).toBe(revision)
     const report = await o.page.runScript(binding.id, 'const page=await snapshot();await click(page.nodes[0].ref);return 1')
     expect(report.outcome.kind).toBe('completed')
     expect(f.counter).toBe(1)
-    expect(f.api.debugger.sendCommand.mock.calls.filter(call => call[1] === 'Runtime.evaluate' && call[2]?.expression?.includes(probe))).toHaveLength(5)
-    const scripts = f.api.debugger.sendCommand.mock.calls.filter(call => call[1] === 'Runtime.evaluate' && call[2]?.expression?.includes('data-agentmux-browser-operation-feedback') && call[2]?.expression?.includes('"phase":"running"')).map(call => call[2]!.expression)
-    expect(scripts.length).toBeGreaterThan(0)
-    expect(scripts[0]).toContain('"revision":39')
+    expect(display.state()).toMatchObject({ operationId: report.runOperation.id, phase: 'completed', kind: 'target' })
+    expect(display.state().revision).toBeGreaterThan(revision)
+    expect(display.state().host.matches(':popover-open')).toBe(true)
   })
   it('reports a failed feedback acknowledgement beside the result without blocking the original action', async () => {
     const { buildBrowserOperationFeedbackRevisionScript } = await import('../src/main/browser-operation-feedback.js')
@@ -945,6 +963,40 @@ describe('external page owner uses the existing program and journal', () => {
 })
 
 describe('external feedback original owner lifecycle', () => {
+  it('returns the shared target change through snapshot.after with one click and two ordinary snapshot steps', async () => {
+    const f = await fixture(), binding = await f.share(), o = await programOwner(f), display = await feedbackDocument(f)
+    const original = f.api.debugger.sendCommand.getMockImplementation()!
+    f.api.debugger.sendCommand.mockImplementation(async (target, method, params) => {
+      const reply = await original(target, method, params)
+      if (method === 'Accessibility.getFullAXTree') {
+        reply.nodes[0].properties = [{ name: 'pressed', value: { type: 'tristate', value: String(f.counter > 0) } }]
+      }
+      return reply
+    })
+    const report = await o.page.runScript(binding.id, `
+      const before = (await snapshot()).nodes[0]
+      const after = await snapshot.after(click(before.ref))
+      return { before, after, fresh: after.observation.nodes[0].ref !== before.ref }
+    `, ownerOperator())
+    expect(report.outcome).toEqual({ kind: 'completed' })
+    expect(report.result).toMatchObject({
+      before: { state: { pressed: false } }, fresh: true,
+      after: { result: null, observation: { navigationId: binding.navigationId,
+        changes: { kind: 'delta', added: 0, updated: 1, removed: 0 },
+        nodes: [{ ref: expect.stringMatching(/^@e\d+$/), state: { pressed: true } }] } }
+    })
+    expect(f.counter).toBe(1)
+    expect(f.api.debugger.sendCommand.mock.calls.filter(call => call[1] === 'Accessibility.getFullAXTree')).toHaveLength(2)
+    const record = await o.journal.get(report.runOperation.id)
+    expect(record?.browserId).toBe(binding.id)
+    expect(record?.steps.map(step => [step.method, step.status])).toEqual([
+      ['snapshot', 'completed'], ['click', 'completed'], ['snapshot', 'completed']
+    ])
+    expect(display.observations.length).toBeGreaterThan(0)
+    expect(display.state().host).toBe(display.observations[0]!.host)
+    expect(display.state().expiresAt).toBe(display.observations[0]!.expiresAt)
+  })
+
   it('keeps the same bounded completed cue through the same program ordinary snapshot', async () => {
     const f = await fixture(), binding = await f.share(), o = await programOwner(f), display = await feedbackDocument(f)
     const entered = deferred(), held = deferred()
