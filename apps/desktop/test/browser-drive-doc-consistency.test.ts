@@ -6,7 +6,7 @@ import { BROWSER_PAGE_FUNCTION_NAMES } from '@agentmux/browser/operations'
 
 describe('Agent 驱动页面：文档与实现自洽', () => {
   it('keeps message delivery separate from Browser ref input and GUI workarounds', () => {
-    expect(agentMuxModuleSkill('message')).toContain('Do not replace it with terminal injection')
+    expect(agentMuxModuleSkill('message')).toContain('Never inject terminal input')
     const browser = agentMuxCommandHelp('browser.run', 'full')
     expect(browser).toContain('Elements are addressed by the refs a snapshot hands you')
     expect(browser).toContain('Do not guess another Browser or use GUI input')
@@ -21,6 +21,14 @@ describe('Agent 驱动页面：文档与实现自洽', () => {
     expect(groups).toHaveLength(4)
     const taught = groups.flatMap(line => [...line.matchAll(/`(\w+)`/g)].map(match => match[1]!))
     expect(taught.sort()).toEqual([...BROWSER_PAGE_CAPABILITY_NAMES].sort())
+  })
+
+  it('teaches post-action reads without advertising a separate host capability', () => {
+    const manual = agentMuxCommandHelp('browser.run', 'full')!
+    expect(manual).toContain('snapshot.after(click(ref))')
+    expect(manual).toContain('changes:true')
+    expect(manual).toContain('retry only the observation')
+    expect(BROWSER_PAGE_FUNCTION_NAMES).not.toContain('snapshot.after')
   })
 
   it('explains handoff and recovery without instructing the Agent to replay a stopped program', () => {
