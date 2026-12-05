@@ -470,6 +470,40 @@ it.each([0, 1000])('keeps the retained Focus selection idle until its workspace 
   expect(placed.agentComposerDrafts).toBe(original.agentComposerDrafts)
 })
 
+it.each(['host', 'map'])('keeps expanded recovery details and an in-flight refresh while hidden by the %s', async reason => {
+  const id = 'alpha'
+  useAppStore.getState().focusExecutionSession(id, undefined, { navigate: false })
+  const original = useAppStore.getState()
+  const recovery = executionFocusPresentation(original.agentFocus.execution, original.tabs, null, () => {})
+  let finish!: () => void
+  const refresh = vi.fn(() => new Promise<void>(resolve => { finish = resolve }))
+  useAppStore.setState({ refreshSpatialState: refresh })
+  const draw = (hidden: boolean) => act(async () => root.render(<GlobalFocusSurface workspaceOpen presentation={recovery}
+    visible={!hidden || reason !== 'host'} mapExpanded={hidden && reason === 'map'} />))
+  const details = () => host.querySelector<HTMLDetailsElement>('.focus-unplaced-agent details')
+  await draw(false)
+  const expanded = details()!
+  expect(expanded).toBeTruthy()
+  expanded.open = true
+  await act(async () => host.querySelector<HTMLButtonElement>('.focus-unplaced-agent button')!.click())
+  expect(refresh).toHaveBeenCalledTimes(1)
+  await draw(true)
+  const session = original.sessions.find(row => row.id === id)!
+  observed.reset()
+  await act(async () => useAppStore.setState({ sessions: presentations.replaceSessionPresentation(original.sessions,
+    session, { ...session, latestOutputBytes: session.latestOutputBytes + 1 }) }))
+  expect(useAppStore.getState().sessions.find(row => row.id === id)?.latestOutputBytes).toBe(session.latestOutputBytes + 1)
+  expect(observed.counts.renders).toBe(0)
+  await act(async () => finish())
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(row => row.id === id ? { ...row, runUnobserved: true } : row) })))
+  await draw(false)
+  expect(host.querySelector('.focus-unplaced-agent [role="status"]')?.textContent).toBe('Work surface locations refreshed.')
+  expect(details()).toBe(expanded)
+  expect(expanded.open).toBe(true)
+  expect(host.querySelector('.focus-unplaced-agent__state')?.textContent).toBe('Run state unknown')
+  expect(useAppStore.getState().tabs).toBe(original.tabs)
+})
+
 it('keeps topology and the original read-only observation current without a Focus projection', async () => {
   useAppStore.getState().focusExecutionSession('alpha', undefined, { navigate: false })
   await act(async () => root.render(<GlobalFocusSurface workspaceOpen />))
