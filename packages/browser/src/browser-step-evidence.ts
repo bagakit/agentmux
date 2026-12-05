@@ -3,6 +3,7 @@ import { mkdir, open, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { durableWriteFile } from '@agentmux/core'
 import type { BrowserPageSnapshot, BrowserScreenshotCapture } from './model/page.js'
+import type { BrowserScopedSnapshot } from './model/browser-snapshot-query.js'
 import type {
   BrowserEvidenceIdentity,
   BrowserStepEvidenceContent,
@@ -110,9 +111,15 @@ export async function recordBrowserStepEvidence(
   return await store.write(identity, content)
 }
 
-export function pageStepEvidence(snapshot: BrowserPageSnapshot): BrowserStepEvidenceContent {
+export function pageStepEvidence(snapshot: BrowserPageSnapshot & Pick<BrowserScopedSnapshot, 'changes'>): BrowserStepEvidenceContent {
   const nodes = snapshot.nodes.slice(0, MAX_PAGE_NODES)
   const lines = nodes.map(node => `${node.ref} ${node.role}: ${node.name.slice(0, 240)}`)
+  // A page with no changes can have many controls. Save the extent of this
+  // excerpt without persisting field states, scope selectors or prior nodes.
+  const { changes } = snapshot
+  if (changes?.kind === 'delta') {
+    lines.unshift(`Changes only (${changes.added} added, ${changes.updated} updated, ${changes.removed} removed)`)
+  } else if (changes) lines.unshift(`Comparison unavailable (${changes.reason})`)
   // Persist no input values, backend ids, cookies, URL credentials/query, or raw protocol payloads.
   let text = `${snapshot.title.slice(0, 240)}\n${lines.join('\n')}`
   const truncated = nodes.length !== snapshot.nodes.length || text.length > MAX_PAGE_CHARS
