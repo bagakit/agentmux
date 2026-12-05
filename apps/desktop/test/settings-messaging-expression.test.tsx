@@ -135,3 +135,27 @@ it('Keyboard contexts preserve registry rows while command searches and clearing
   expect(rows()).toEqual(groups.flatMap(group => group.rows.map(row => row.id)))
   expect(save).not.toHaveBeenCalled()
 })
+
+it('Agent communication search opens the original recovery policy, activity and read-only message guides', async () => {
+  useAppStore.setState({ config: composerConfig, loading: false })
+  const save = saveOwner()
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  for (const [term, id] of [
+    ['Agent CLIs', 'agents'], ['工作交接', 'derived-actions'], ['恢复会话', 'continuity'], ['会话恢复', 'continuity']
+  ] as const) {
+    await fill('Search settings', term)
+    expect(page().querySelector(`[data-settings-search-section="${id}"]`), term).not.toBeNull()
+  }
+  for (const [term, section, field] of [
+    ['恢复策略', 'continuity', 'activeRecovery'], ['恢复活动', 'continuity', 'recoveryActivity'],
+    ['H2A', 'a2a', 'h2a'], ['邮箱', 'a2a', 'mailbox']
+  ] as const) {
+    await fill('Search settings', term)
+    await dom.click(`[data-settings-search-result="${section}:${field}"]`)
+    const target = page().querySelector(`[data-settings-pane="${section}"] [data-settings-field="${field}"]`)!
+    expect(target.closest('[hidden], [inert]')).toBeNull()
+    expect(document.activeElement).toBe(target)
+    if (section === 'a2a') expect(target.closest('details')?.open).toBe(true)
+  }
+  expect(save).not.toHaveBeenCalled()
+})

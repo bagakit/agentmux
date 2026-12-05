@@ -7,6 +7,7 @@ vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 import { AgentSettingsPane } from '../src/renderer/src/components/settings/AgentSettingsPane'
 import { HostProjectsPane } from '../src/renderer/src/components/settings/HostProjectsPane'
 import { executorEnvironmentRevision } from '../src/shared/executor-probe-context'
+import type { SettingsModule } from '../src/renderer/src/components/settings/settings-catalog'
 import { settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { useAppStore, executorDetectionKey } from '../src/renderer/src/store'
@@ -36,7 +37,9 @@ async function category(title: string) {
   expect(trigger).not.toBeNull()
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   const choices = [...document.querySelectorAll<HTMLElement>('.settings-section-menu [role="menuitemradio"]')]
-  expect(choices.map(node => node.textContent)).toEqual(['Overview', ...settingsNavGroups('').flatMap(group => group.items.map(item => item.title))])
+  const expected = settingsNavGroups('').flatMap(group => group.items.flatMap((item: SettingsModule) =>
+    [[item.id, (item.branch ?? '') + item.title], ...(item.subpages ?? []).map(child => [`${item.id}:${child.field}`, child.title])]))
+  expect(choices.map(node => [node.dataset.settingsTarget, node.textContent])).toEqual([['overview', 'Overview'], ...expected])
   const item = choices.find(node => node.textContent === title)!
   expect(item).not.toBeUndefined()
   await act(async () => item.click())
@@ -151,7 +154,7 @@ it('uses the complete grouped category picker and preserves executor drafts when
   await fill('#executor-settings-reviewer [data-executor-name]', 'Preserved')
   await category('Browser')
   expect(dom.container.querySelector('.settings-content__header h2')!.textContent).toBe('Browser')
-  await category('Agent CLIs')
+  await category('Runtime')
   expect(dom.container.querySelector<HTMLInputElement>('#executor-settings-reviewer [data-executor-name]')!.value).toBe('Preserved')
   expect(dom.container.querySelector<HTMLElement>('#executor-settings-reviewer')!.dataset.resourceEditor).toBe('reviewer')
 })
