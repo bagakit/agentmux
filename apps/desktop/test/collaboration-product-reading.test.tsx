@@ -514,8 +514,9 @@ it('keeps an active catalogue identity missing from the current snapshot readabl
 
 it('keeps the exact map identity through live removal unknown observation and source-confirmed retirement', async () => {
   const current = { hostId: 'local', agentSessionId: 'agent-a', state: 'active' as const }, closed = { ...current, state: 'retired' as const }
-  const retirement = deferred<(typeof closed)[]>()
-  vi.mocked(api.sessions.historySources).mockResolvedValueOnce({ sources: [current], warnings: [] }).mockReturnValueOnce(retirement.promise.then(sources => ({ sources, warnings: [] })))
+  const retirement = deferred<typeof closed>()
+  vi.mocked(api.sessions.historySources).mockResolvedValueOnce({ sources: [current], warnings: [] })
+  vi.spyOn(api.sessions, 'historySource').mockReturnValueOnce(retirement.promise.then(source => ({ reference: subject(current.agentSessionId), source, issue: null })))
   await render()
   expect(graph().querySelector('.focus-context[data-session-id="agent-a"]')).not.toBeNull()
   await act(async () => {
@@ -524,10 +525,11 @@ it('keeps the exact map identity through live removal unknown observation and so
       event: { type: 'run-removed', agentSessionId: current.agentSessionId, run: { runId: 'run-agent-a' }, evidence: { source: 'run-process', observedAt: 1 } } })
   })
   await settleCollaborationCanvas(() => expect(mapPoint('agent-a', 'unknown')).not.toBeNull())
-  expect(api.sessions.historySources).toHaveBeenCalledTimes(2)
+  expect(api.sessions.historySources).toHaveBeenCalledTimes(1)
+  expect(api.sessions.historySource).toHaveBeenCalledWith(subject(current.agentSessionId))
   expect(graph().querySelector('.collaboration-inspector')?.textContent).toContain(current.agentSessionId)
   expect(mapPoint('agent-a', 'closed')).toBeNull()
-  await act(async () => retirement.resolve([closed]))
+  await act(async () => retirement.resolve(closed))
   let point: HTMLButtonElement | null = null
   await settleCollaborationCanvas(() => {
     point = mapPoint('agent-a', 'closed')
