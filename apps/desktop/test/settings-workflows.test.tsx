@@ -22,7 +22,12 @@ beforeEach(() => useAppStore.setState({ config: structuredClone(composerConfig),
 async function section(id: string) { await dom.click(`nav [data-settings-target="${id}"]`) }
 const pane = (id: string) => dom.container.querySelector<HTMLElement>(`[data-settings-pane="${id}"]`)!
 const checkbox = () => pane('goals').querySelector<HTMLInputElement>('[aria-label="Collapse common actions"]')!
-async function save(id: string) { await dom.click(`[data-settings-pane="${id}"] [data-settings-save-bar] button`) }
+async function save(id: 'space' | 'goals') {
+  const label = id === 'space' ? 'Save project display' : 'Save common actions'
+  const action = [...pane(id).querySelectorAll<HTMLButtonElement>('[data-settings-save-bar] button')].find(button => button.textContent === label)
+  expect(action, label).toBeDefined()
+  await act(async () => action!.click())
+}
 function commonActionsTransaction() {
   return vi.spyOn(api.config, 'configureGoalsCommonActions').mockImplementation(async input => {
     const { owner } = await configOwnerFixture(useAppStore.getState().config!)
@@ -80,6 +85,9 @@ it('View Mesh keeps its original network destination and preserves the Project d
 it('Project guides and search terms point to real fields without performing their actions', async () => {
   const close = vi.fn(), write = transaction()
   await dom.render(<SettingsPanel initialSection="space" onClose={close} />)
+  const guide = pane('space').querySelector('[data-settings-field="project-worktrees"]')!.closest('details')!
+  expect(guide.open).toBe(false)
+  expect(guide.querySelector('[data-settings-save-bar], button')).toBeNull()
   for (const [query, field, kind] of [
     ['项目知识', 'project-knowledge', 'info'],
     ['Worktrees & Branches', 'project-worktrees', 'info'],
@@ -88,6 +96,19 @@ it('Project guides and search terms point to real fields without performing thei
     const match = settingsCatalog.searchResults(query).find(result => result.module.id === 'space')
     expect(match?.targets).toContainEqual(expect.objectContaining({ id: field, kind }))
     expect(pane('space').querySelector(`[data-settings-field="${field}"]`)?.textContent).toBeTruthy()
+    const search = dom.container.querySelector<HTMLInputElement>('[aria-label="Search settings"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, query)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await dom.click(`[data-settings-search-result="space:${field}"]`)
+    const target = pane('space').querySelector(`[data-settings-field="${field}"]`)!
+    expect(document.activeElement).toBe(target)
+    expect(guide.contains(target)).toBe(kind === 'info')
+    if (kind === 'info') {
+      expect(guide.open).toBe(true)
+      guide.open = false
+    }
   }
   expect(close).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()

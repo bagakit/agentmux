@@ -34,7 +34,13 @@ beforeEach(() => {
     ? { owner: saved.owner, networks: [] } : method === 'mesh.inspect' ? observed : saved) as never)
   save.mockClear()
 })
-async function input(element: HTMLInputElement, value: string) { await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true })) }) }
+async function input(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
+    element.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 const devicesNav = '.settings-sidebar [data-settings-target="devices"]'
 const meshNav = '.settings-sidebar [data-settings-target="hosts"]'
 const quickNav = '.settings-sidebar [data-settings-target="remote-execution"]'
@@ -221,7 +227,7 @@ it('the SettingsPanel opens Mesh topology independently and follows its Devices 
   const resourceReads = vi.spyOn(api.nodePublishing, 'owner')
   await dom.render(pane()); await meshReady()
   expect(dom.container.querySelector('[data-cluster-page="mesh"]')).not.toBeNull()
-  expect([...dom.container.querySelectorAll('.settings-nav-section[data-settings-group="cluster"] .settings-nav-items > button')].map(button => button.textContent)).toEqual(['Mesh', 'Devices', 'Node', 'Quick'])
+  expect([...dom.container.querySelectorAll('.settings-nav-section[data-settings-group="cluster"] .settings-nav-items > button')].map(button => button.textContent)).toEqual(['Quick', 'Mesh', 'Devices', 'Node'])
   expect([...dom.container.querySelectorAll('.settings-nav-children[aria-label="Mesh"] button')].map(button => button.textContent)).toEqual([])
   const map = dom.container.querySelector('[aria-label="Network relationship canvas"]')!
   expect(map).not.toBeNull()
@@ -265,6 +271,27 @@ it('the SettingsPanel opens Mesh topology independently and follows its Devices 
   expect(dom.container.querySelector('[aria-label="Network scope"]')).toBeNull()
   expect(vi.mocked(api.mesh.call).mock.calls).toHaveLength(reads)
   expect(save).not.toHaveBeenCalled()
+})
+
+it('opens the invitation form from search without joining a network or discarding a draft on return', async () => {
+  await dom.render(pane())
+  await meshReady()
+  const search = dom.container.querySelector<HTMLInputElement>('[aria-label="Search settings"]')!
+  await input(search, 'group invitation')
+  const mesh = vi.mocked(api.mesh.call)
+  const before = mesh.mock.calls.length
+  await dom.click('[data-settings-search-result="remote-execution:mesh-join-network"]')
+  const field = '[data-settings-field="mesh-join-network"]'
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-view="mesh-join-network"] textarea')).toBeTruthy(), { timeout: 5000 })
+  expect(dom.container.querySelector(field)?.closest('[hidden], [inert]')).toBeNull()
+  expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Add a Mesh network')
+  const code = dom.container.querySelector<HTMLTextAreaElement>(field + ' textarea')!
+  await input(code, 'draft invitation')
+  expect(mesh.mock.calls).toHaveLength(before)
+  await dom.click('[aria-label="Back to All Quick tasks"]')
+  await dom.click('[data-quick-task="mesh-join-network"]')
+  expect(dom.container.querySelector(field + ' textarea')).toBe(code)
+  expect(code.value).toBe('draft invitation')
 })
 
 it('opens Quick from Mesh and keeps the map and original gateway input on return', async () => {

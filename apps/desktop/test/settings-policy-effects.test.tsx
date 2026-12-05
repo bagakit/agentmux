@@ -29,6 +29,11 @@ function saveOwner() {
 it('combines quiet follow-up draft conditions without saving or creating work', async () => {
   const save = saveOwner()
   await dom.render(<SettingsPanel initialSection="automation-check-in" onClose={() => {}} />)
+  const group = (id: string) => dom.container.querySelector(`[data-settings-field="${id}"]`)!.closest('section')
+  expect(group('checkInQuietStart')).toBe(group('checkInQuietEnd'))
+  expect(group('checkInQuietStart')).not.toBe(group('checkInSilenceMs'))
+  expect(group('checkInDailyBudget')).toBe(group('checkInSilenceMs'))
+  expect(dom.container.querySelectorAll('[data-settings-save-bar]')).toHaveLength(1)
   await input('Minimum silence before follow-up', '21')
   await input('Minimum follow-up interval', '25')
   await input('Daily follow-up budget', '2')
