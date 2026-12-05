@@ -9,7 +9,9 @@ export const signalSchema = `
     seq INTEGER PRIMARY KEY, source TEXT NOT NULL REFERENCES channels(source), native TEXT NOT NULL,
     data TEXT NOT NULL, UNIQUE(source,native));
   CREATE INDEX IF NOT EXISTS by_personal ON personal_signals(source,seq);
-  CREATE TABLE IF NOT EXISTS past_signals (seq INTEGER PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL);`
+  CREATE TABLE IF NOT EXISTS past_signals (seq INTEGER PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS past_metadata_native ON past_signals(source,json_extract(data,'$.id'))
+    WHERE json_extract(data,'$.retained')='metadata';`
 
 function metadata(event: ContextSignal): ContextSignal {
   const { id, kind, at, senderId, updatedAt, updatedAtUs } = event

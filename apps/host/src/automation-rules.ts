@@ -116,6 +116,8 @@ export class AutomationRules {
       const saved = previous && decodeRule(previous.body)
       const revision = saved?.revision ?? 0
       if (revision !== rule.revision || (!previous && !enabled)) conflict()
+      // A full replacement also changes any omitted user-only settings.
+      if (agent && (saved?.access || saved?.destination)) denied()
       // A change of disclosure scope must not expose old dedicated history to a new prompt owner.
       const separate = saved && saved.access !== rule.access
       if (previous) {
@@ -199,7 +201,12 @@ export class AutomationRules {
       appendSignals(db,key,sub,events.map(({automationEvent:_,...signal}) => signal))
       const rules = this.rows(id).filter(row => decodeRule(row.body).enabled)
       const read = db.prepare('SELECT seq,data FROM signals WHERE source=? AND native=?')
-      const seen = db.prepare('SELECT 1 FROM hook_hits WHERE subscription=? AND seq=?')
+      // Restoring a metadata-only item assigns a new sequence even without a native edit.
+      // Check the retired version too, without rebinding its receipt to a newly stored body.
+      const seen = db.prepare(`SELECT 1 FROM hook_hits WHERE subscription=? AND seq=?
+        UNION ALL SELECT 1 FROM past_signals CROSS JOIN hook_hits USING(seq)
+        WHERE source=? AND json_extract(data,'$.id')=? AND json_extract(data,'$.retained')='metadata'
+          AND subscription=? LIMIT 1`)
       for (const event of events) {
         if (!event.automationEvent || event.deleted || event.senderId === sub.source.accountId ||
             event.at > now || (event.updatedAt ?? event.at) > event.at) continue
@@ -207,7 +214,7 @@ export class AutomationRules {
           (event.automationEvent === 'mention' ? rules.find(r => event.at > r.start && r.event === 'group') : undefined)
         if (!row || event.at <= row.start) continue
         const signal = read.get(key,event.id)
-        if (!signal || seen.get(id,signal.seq!)) continue
+        if (!signal || seen.get(id,signal.seq!,key,event.id,id)) continue
         const saved:ContextSignal = JSON.parse(String(signal.data))
         if (saved.deleted || saved.at !== event.at || saved.senderId !== event.senderId ||
             saved.updatedAt !== event.updatedAt || saved.updatedAtUs !== event.updatedAtUs) continue

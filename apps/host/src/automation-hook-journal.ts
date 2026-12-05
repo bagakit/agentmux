@@ -39,7 +39,7 @@ export class AutomationJournal {
 
   execution(input:MatchRequest, mote:string, agent:NonNullable<UserContextCaller['agent']>) {
     if (!this.rules) denied()
-    return matchReceipt(this.db,input,scopeKey(input.target,mote),agent)
+    return matchReceipt(this.db,input,scopeKey(input.target,mote),agent,'verify')
   }
 
   matches(input:MatchRequest, mote:string, agent:UserContextCaller['agent'],

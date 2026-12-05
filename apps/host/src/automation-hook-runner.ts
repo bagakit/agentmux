@@ -17,6 +17,7 @@ export type HookDestination = {
   threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'> & Partial<Pick<Threads,'ownsInput'|'executionFacts'|'validateDestination'>>
   resource(work:MoteAutomationWork):Promise<{path:string}>
 }
+type Execution = Pick<ReturnType<ContextStore['hooks']['execution']>, 'id'|'schedule'|'at'|'threadId'|'status'>
 type Check = ReturnType<AutomationRules['due']>[number]
 type Batch = ReturnType<AutomationRules['ready']>[number]
 const destinationFor = (mote: MotePreferencesTarget, rule: AutomationHookRule): MoteAutomationWork =>
@@ -49,9 +50,19 @@ export class HookRunner {
     await this.privateAgent(target,agent,()=>caller.assertCurrent())
   }
 
-  async verifyExecution(receipt:{schedule:string;at:number;threadId:string|null},agent:NonNullable<UserContextCaller['agent']>,signal?:AbortSignal) {
-    const {schedule,at,threadId}=receipt
-    if (!threadId || !this.ownsInput(schedule,at,threadId,agent)) denied()
+  async verifyExecution(receipt:Execution,agent:NonNullable<UserContextCaller['agent']>,signal?:AbortSignal) {
+    const {id,schedule,at,threadId,status}=receipt
+    if (!threadId) denied()
+    // Core can deliver asynchronously after taking custody. Inspect only the submitted
+    // operation, without waiting for a calendar reader or scheduling another input.
+    if (status === 'unknown') {
+      const ref = await this.destination?.threads.reconcileOccurrence(schedule,at)
+      signal?.throwIfAborted()
+      this.stop.signal.throwIfAborted()
+      if (!ref?.accepted || ref.threadId !== threadId || ref.agentSessionId !== agent.agentSessionId) denied()
+    }
+    if (!this.ownsInput(schedule,at,threadId,agent)) denied()
+    if (status === 'unknown') this.store.hooks.rules?.finish(id,'accepted')
     // A calendar visit must not be necessary to close a completed execution's access.
     const facts=await this.destination?.threads.executionFacts?.(schedule,at)
     signal?.throwIfAborted()

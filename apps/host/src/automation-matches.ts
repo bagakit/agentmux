@@ -8,20 +8,23 @@ import { sourceKey } from './context/human/sources.js'
 import { denied } from './context/store.js'
 
 export type MatchRequest = AutomationHookParamsMap['automation.hits'|'automation.hit']
-type Receipt = { subscription:string; schedule:string; submission:string; at:number; status:string; revision:number
+type Receipt = { id:number; due:number; subscription:string; schedule:string; submission:string; at:number; status:string; revision:number
   agentSessionId:string|null; threadId:string|null; body:string|null }
 
-export function matchReceipt(db:DatabaseSync, input: MatchRequest, scope:string, agent?:UserContextCaller['agent']) {
-  const row = db.prepare(`SELECT r.subscription,r.schedule,r.submission,r.at,b.status,b.revision,b.agentSessionId,b.threadId,q.body
+export function matchReceipt(db:DatabaseSync, input: MatchRequest, scope:string, agent?:UserContextCaller['agent'],
+  purpose: 'read' | 'verify' = 'read') {
+  const row = db.prepare(`SELECT r.id,r.subscription,r.schedule,r.submission,r.at,b.status,b.due,b.revision,b.agentSessionId,b.threadId,q.body
     FROM context_ready r JOIN hook_batches b ON b.id=r.id AND b.rule=r.schedule
     LEFT JOIN hook_rules q ON q.id=b.rule AND q.subscription=r.subscription AND q.event=b.event
     WHERE r.id=? AND r.scope=?`).get(input.receiptId,scope) as Receipt|undefined
   if (!row || row.submission!==moteScheduleInputOperationId(row.schedule,row.at)) denied()
   if (agent) {
+    // Only verification can consult an unconfirmed submission. Reading still requires acceptance.
+    const submitted = purpose === 'verify' && row.status === 'unknown' && row.due === 0
     const rule: (AutomationHookRule & {enabled:boolean})|null = row.body && JSON.parse(row.body)
     if (!rule?.enabled || rule.thread!=='reuse' || !rule.access || row.revision!==rule.revision ||
         agent.hostId!=='local' || !agent.runId || row.agentSessionId!==agent.agentSessionId ||
-        row.submission!==agent.submissionId || row.status!=='accepted' || !row.threadId ||
+        row.submission!==agent.submissionId || (row.status!=='accepted' && !submitted) || !row.threadId ||
         'sequence' in input && (input.before || input.after) && rule.access!=='around') denied()
   }
   return row

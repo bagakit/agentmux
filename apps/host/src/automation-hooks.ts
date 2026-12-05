@@ -24,10 +24,15 @@ export class AutomationHooks implements AutomationHookPort {
         if (!this.runner) denied()
         await this.runner.verifyAudience(params.target,agent,caller)
       }
-      const mote=await this.role.authorize(params.target,{...local,assertCurrent:()=>caller.assertCurrent()})
+      const home = () => this.role.authorize(params.target,{...local,assertCurrent:()=>caller.assertCurrent()})
+      const mote = await home()
       if (agent) {
         const receipt=this.context.hooks.execution(params,mote,agent)
         await this.runner!.verifyExecution(receipt,agent,caller.signal)
+        // Both reconciliation and an already accepted input's live facts can
+        // outlast the private audience or the identity at this Home address.
+        await this.runner!.verifyAudience(params.target,agent,caller)
+        if (await home() !== mote) denied()
       }
       await caller.assertCurrent()
       return this.context.hooks.matches(params,mote,agent,id=>this.context.get(id).subscription,

@@ -384,7 +384,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh,
     {groups.length || more ? <section className="mote-calendar__timeline">
       <header className="mote-calendar__timeline-heading">
         <h5>Events</h5>
-        {hooks.next !== null && !hooks.failed ? <button type="button" className="mote-calendar__reader-action" disabled={!active || hooks.busy} onClick={hooks.more}>Earlier hooks</button> : null}
+        {hooks.more ? <button type="button" className="mote-calendar__reader-action" disabled={!active || hooks.busy} onClick={hooks.more}>Earlier hooks</button> : null}
         {more ? <button type="button" className="mote-calendar__reader-action" disabled={!active} onClick={() => setRequest({ action: 'more' })}>Earlier events</button> : null}
       </header>
       <ol aria-label="Calendar events">{groups.map(group => {

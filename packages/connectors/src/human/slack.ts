@@ -28,15 +28,17 @@ function timestamp(ms: number, tail: '000' | '999') {
   return Math.floor(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0') + tail
 }
 
-function project(row: Record<string, unknown>, channel: string) {
+function project(row: Record<string, unknown>, channel: string, authored: ReadonlySet<string>) {
   if (row.type !== 'message' || row.hidden || row.channel !== undefined && row.channel !== channel) return invalid()
   const id = messageTs(row.ts)
   const event: ContextSignal = {
     id, at: Math.floor(micros(id) / 1000), senderId: row.user === undefined ? slackId(row.bot_id, /^B[A-Z0-9]+$/u) : userId(row.user),
     kind: 'text', text: typeof row.text === 'string' ? row.text : ''
   }
-  // Native mrkdwn references only. A display name or a plain @word is not a user ID.
+  // The fallback text may omit native user elements. Both forms restrict summaries,
+  // but a mrkdwn reference alone is never proof of an inbound mention.
   const mentions = new Set(Array.from(event.text.matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>\n]+)?>/gu), match => match[1]!))
+  for (const user of authored) mentions.add(user)
   if (mentions.size) event.mentions = [...mentions]
   if (row.edited !== undefined) {
     event.updatedAtUs = micros(messageTs(object(row.edited).ts))
@@ -65,15 +67,24 @@ function inbound(row: Record<string, unknown>, self: string) {
 
 // Only rich-text user elements in authored sections (including lists) are
 // references for automation. Quoted content, code and mrkdwn text are not.
-function mentionsSelf(blocks: unknown, self: string) {
+function authoredMentions(blocks: unknown) {
+  const users = new Set<string>()
   const section = (part: unknown) => {
     const item = part as { type?: unknown; elements?: unknown } | null
-    return item?.type === 'rich_text_section' && Array.isArray(item.elements) &&
-      item.elements.some(element => element?.type === 'user' && element.user_id === self)
+    if (item?.type !== 'rich_text_section' || !Array.isArray(item.elements)) return
+    for (const element of item.elements) {
+      if (element?.type === 'user') users.add(userId(element.user_id))
+    }
   }
-  return Array.isArray(blocks) && blocks.some(block => block?.type === 'rich_text' &&
-    Array.isArray(block.elements) && block.elements.some((part: { type?: unknown; elements?: unknown } | null) =>
-      section(part) || part?.type === 'rich_text_list' && Array.isArray(part.elements) && part.elements.some(section)))
+  if (!Array.isArray(blocks)) return users
+  for (const block of blocks) {
+    if (block?.type !== 'rich_text' || !Array.isArray(block.elements)) continue
+    for (const part of block.elements) {
+      if (part?.type === 'rich_text_list' && Array.isArray(part.elements)) part.elements.forEach(section)
+      else section(part)
+    }
+  }
+  return users
 }
 
 function conversationMode(channel: Record<string, unknown>, id: string) {
@@ -204,7 +215,8 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       const next = data.response_metadata === undefined ? undefined : object(data.response_metadata).next_cursor
       if (next !== undefined && typeof next !== 'string' || data.has_more && !next) return invalid()
       const rows = data.messages.map(object).reverse()
-      const events = rows.map(item => project(item, source.channelId))
+      const authored = rows.map(item => authoredMentions(item.blocks))
+      const events = rows.map((item, i) => project(item, source.channelId, authored[i]!))
       const result = window.result(events, next || undefined)
       if (!automation || window.range) return result
       const candidates = rows.map((row, i) => events[i]!.at >= (window.liveFrom ?? 0) && inbound(row, self))
@@ -220,9 +232,8 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       if (!mode || mode === 'direct' && rows.some((row, i) => candidates[i] && row.user !== channel?.user))
         return { ...result, automationIssue: 'Slack conversation type or peer unconfirmed. Check conversation read access and retry the original page.' }
       events.forEach((event, i) => {
-        const row = rows[i]!
         if (candidates[i]) event.automationEvent = mode === 'direct' ? 'direct' :
-          mentionsSelf(row.blocks, self) ? 'mention' : 'group'
+          authored[i]!.has(self) ? 'mention' : 'group'
       })
       return result
     }

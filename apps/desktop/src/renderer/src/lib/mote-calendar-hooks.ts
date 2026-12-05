@@ -1,7 +1,7 @@
 import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { api } from './api'
 import type { CalendarPreviews } from './mote-calendar-preview'
 import type { CalendarCellLine } from './mote-calendar-range'
@@ -11,9 +11,14 @@ type History = {
   buckets: ReadonlyMap<number, AutomationHookBucket>
   events: AutomationHookReceipt[]
   next: number | null
-  failed?: { before?: number | undefined }
+  refreshFailed?: boolean
+  failedPage?: number
 }
 const empty = { events: [], buckets: new Map<number, AutomationHookBucket>(), next: null }
+
+function unfinished({ execution }: AutomationHookReceipt) {
+  return execution?.status === 'pending' || execution?.status === 'accepted' || execution?.status === 'unknown'
+}
 
 /** The grid only asks for counts. Only an open period reads the original receipts.
  * Delivery can precede the Hook write, so recheck on entry, foreground or explicit refresh. */
@@ -24,29 +29,58 @@ export function useCalendarHooks(target: MotePreferencesTarget | null, { from, t
   const [history, setHistory] = useState<History>()
   const [busy, setBusy] = useState(false)
   const request = useRef<((before?: number) => void) | undefined>(undefined)
+  const snapshot = useEffectEvent(() => history?.key === key ? history : undefined)
   useEffect(() => {
     if (!key || !visible) return
     const query = JSON.parse(key) as AutomationHookParamsMap['automation.history']
     let current = true, pending = false
+
+    // New arrivals can push unfinished inputs off the first page. Recheck only
+    // opened rows, in page-sized groups, without advancing the browsing cursor.
+    async function recheckOlder(opened: AutomationHookReceipt[], boundary: number, pageSize: number,
+      receipts: Map<number, AutomationHookReceipt>) {
+      const older = opened.filter(item => item.id < boundary).sort((a, b) => b.id - a.id)
+      let failed = false
+      for (let i = 0; current && i < older.length; i++) {
+        const first = older[i]!
+        if (!unfinished(first)) continue
+        if (document.hidden) return true
+        let end = Math.min(older.length, i + pageSize)
+        while (end > i + 1 && !unfinished(older[end - 1]!)) end--
+        try {
+          // before is exclusive. Anchor at this exact ID even across a gap in loaded pages.
+          const { events } = await api.automation.call('automation.history', { ...query, before: first.id + 1, limit: end - i })
+          for (const item of events) if (receipts.has(item.id)) receipts.set(item.id, item)
+          if (events[0]?.id !== first.id) failed = true
+          const last = events.at(-1)
+          while (last && i + 1 < end && older[i + 1]!.id >= last.id) i++
+        } catch {
+          failed = true
+          i = end - 1
+        }
+      }
+      return failed
+    }
+
     const read = async (before?: number) => {
       if (pending || document.hidden) return
       pending = true
       setBusy(true)
+      const prior = snapshot()
       try {
         const { events, next, buckets } = await api.automation.call('automation.history', { ...query, ...(before !== undefined ? { before } : {}) })
         if (!current) return
-        setHistory(previous => {
-          const prior = previous?.key === key ? previous : undefined
-          if (query.bucketStarts) return { key, events, next, buckets: new Map(buckets.map(bucket => [bucket.from, bucket])) }
-          // Reloading the latest page must not discard already opened older receipts.
-          const receipts = new Map(prior?.events.map(item => [item.id, item]))
-          const overlap = events.some(item => receipts.has(item.id))
-          for (const item of events) receipts.set(item.id, item)
-          return { key, events: [...receipts.values()], buckets: empty.buckets,
-            next: before === undefined && prior && overlap ? prior.next : next }
-        })
+        if (query.bucketStarts) return setHistory({ key, events, next, buckets: new Map(buckets.map(bucket => [bucket.from, bucket])) })
+        const receipts = new Map(prior?.events.map(item => [item.id, item]))
+        const overlap = events.some(item => receipts.has(item.id))
+        for (const item of events) receipts.set(item.id, item)
+        const refreshFailed = before === undefined
+          ? !!prior && next !== null && await recheckOlder(prior.events, next, events.length, receipts)
+          : !!prior?.refreshFailed
+        if (current) setHistory({ key, events: [...receipts.values()], buckets: empty.buckets, refreshFailed,
+          next: before === undefined && prior && overlap ? prior.next : next })
       } catch {
-        if (current) setHistory(previous => ({ ...(previous?.key === key ? previous : empty), key, failed: { before } }))
+        if (current) setHistory({ ...(prior ?? empty), key, ...(before === undefined ? { refreshFailed: true } : { failedPage: before }) })
       } finally {
         pending = false
         if (current) setBusy(false)
@@ -63,8 +97,10 @@ export function useCalendarHooks(target: MotePreferencesTarget | null, { from, t
     }
   }, [key, visible, refreshId])
   const held = key && history?.key === key ? history : undefined
-  return { ...(held ?? empty), available: visible && !!key, busy: visible && !!key && (busy || !held), failed: held?.failed,
-    retry: () => request.current?.(held?.failed?.before), more: () => request.current?.(held?.next ?? undefined) }
+  const next = held?.failedPage === undefined ? held?.next : null
+  return { ...(held ?? empty), available: visible && !!key, busy: visible && !!key && (busy || !held),
+    failed: !!held?.refreshFailed || held?.failedPage !== undefined,
+    retry: () => request.current?.(held?.failedPage), more: next == null ? undefined : () => request.current?.(next) }
 }
 
 export type CalendarPreviewLine = CalendarCellLine | {
