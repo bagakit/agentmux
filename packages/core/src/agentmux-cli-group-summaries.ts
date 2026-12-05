@@ -6,7 +6,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'agent.conversation': 'Read a unified timeline, bookmark records and follow changes.',
   'agent.conversation.landmark': 'List, name or remove saved reading points.',
   'agent.conversation.snapshot': 'Check custody of a native snapshot or release it after use.',
-  'agent.creation': 'Check a creation receipt, resolve a prepared request or release a wait.',
+  'agent.creation': 'Trace creation paths, check receipts, resolve prepared requests or release waits.',
   'agent.execution': 'Bind an Agent to a resource Host and follow its tool operations.',
   'agent.history.record': 'Inspect or delete a retired AgentMux record while keeping Provider history.',
   'agent.information': 'Check model, plan, usage limits and thread Goal for one Session.',

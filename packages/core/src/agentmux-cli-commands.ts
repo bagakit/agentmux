@@ -7,6 +7,7 @@ import { parseProviderProbeQuery } from './public-rpc-provider-catalog.js'
 import { parseAgentTakeoverCancellation } from './agent-takeover-cancellation.js'
 import { parseGoalInputEpochInput } from './goal-input-epoch.js'
 import { parseBrowserProfileStoragePayload } from './browser-profile-storage.js'
+import { parseAgentCreationPathQuery } from './agent-creation-path.js'
 import { parseCreationInspectParams, parseCreationResolveParams } from './agent-creation-resolution.js'
 import { parseStorageRecoveryParams } from './storage-recovery-rpc.js'
 import { CAPTURE_SEQUENCE_CLI_COMMANDS } from './capture-sequence-cli.js'
@@ -909,6 +910,12 @@ Mote Main
 deferredInput is {operationId,prompt,sourceChannel?,inputImages?} with the original prompt operation ID. Text stays saved until binding. handover:true adds predecessor context after binding. rollover retains the original Host decision from logical Main input. Creation alone does not appoint Main.
 Keep creation, dialogue link and preference save receipts separate. Before changing Main through space mote preferences save, preserve the predecessor with space mote dialogue link. Check an unknown link with its original operationId and an unknown save against the original preference and role revisions.
 ${SAVE_NOTICE}`),
+  command('agent.creation.path', '--host HOST --runtime RUNTIME --session CHILD [--ancestor SID] [--limit N]',
+    'Trace the original creation path of an exact Agent, including retained history, without starting a Run.',
+    { '--host': 'data', '--runtime': 'data', '--session': 'data', '--ancestor': 'data', '--limit': 'value' },
+    f => parseAgentCreationPathQuery({ hostId: id(f, '--host', true), expectedRuntimeId: id(f, '--runtime', true),
+      agentSessionId: id(f, '--session', true), ...fields(f, { '--ancestor': 'ancestorSessionId' }), ...numbers(f, { '--limit': 'limit' }) }),
+    'Use the original execution Host and Runtime (runtime owner identity). A user or device can trace toward an optional exact ancestor on that Runtime. A managed Agent can read only its own direct parent. The path lists original edges from ancestor to child. hops counts this page only. Use next as the next query when end is more (default 32, maximum 100 per page). ancestor confirms the requested endpoint, root confirms no parent, scope stops at an authorization or Runtime boundary, and unknown means incomplete evidence. No message bodies or new permissions.'),
   command('agent.creation.inspect', '--host HOST --operation-id ORIGINAL_CID [--session EXACT_SID]', 'Inspect the original creation and exact recovery receipt without replaying Start or input.',
     { '--host': 'data', '--operation-id': 'data', '--session': 'data' }, f => parseCreationInspectParams({ hostId: id(f, '--host', true),
       createOperationId: id(f, '--operation-id', true), ...fields(f, { '--session': 'agentSessionId' }) }),

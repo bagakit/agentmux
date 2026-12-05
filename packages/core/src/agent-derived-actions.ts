@@ -1,6 +1,8 @@
 import { composeAgentPrompt } from './agent-outbound-message.js'
 import { AgentMuxError } from './errors.js'
 import { agentSourceContextNote, type AgentTakeoverContextSource } from './agent-takeover-context.js'
+export { agentCreationIndex, agentRelationKey, type AgentCreationIndex, type AgentCreationPath, type AgentCreationEdge,
+  type AgentRelationSubject, type AgentCreationSource } from './agent-creation-index.js'
 export { agentCreationParent, type AgentMuxAgentParent, type AgentMuxAgentDerivation } from './agent-child-relation.js'
 
 /**

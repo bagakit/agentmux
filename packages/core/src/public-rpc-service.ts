@@ -12,6 +12,7 @@ import { parseGoalApprovalSelection } from './goal-approval.js'
 import { parseAgentTakeoverCancellation, parseAgentTakeoverCancellationResult } from './agent-takeover-cancellation.js'
 import { takeoverCancellationRecord } from './agent-takeover-cancellation-record.js'
 import { parseGoalInputEpochInput, parseGoalInputEpoch } from './goal-input-epoch.js'
+import { parseAgentCreationPathQuery, parseAgentCreationPathResult, readAgentCreationPath } from './agent-creation-path.js'
 import { parseCreationInspectParams, parseCreationResolveParams } from './agent-creation-resolution.js'
 import { parseCreationInspection, parseCreationInspectionResult } from './agent-creation-inspection.js'
 import { isStorageRecoveryMethod, parseStorageRecoveryParams, parseStorageRecoveryResult, type StorageRecoveryMethod, type StorageRecoveryPort, type StorageRecoveryExportsPort, type StorageRecoveryParamsMap } from './storage-recovery-rpc.js'
@@ -266,6 +267,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
     listTerminals?: AgentMuxClient['listTerminals']
     inspectTerminal?: AgentMuxClient['inspectTerminal']
     observeTerminalOutput?: AgentMuxClient['observeTerminalOutput']
+    semanticRuntimeAddress?: AgentMuxClient['semanticRuntimeAddress']
     runtimeOwnerIdentity?: import('./hosted-client-contract.js').AgentMuxHostedClient['runtimeOwnerIdentity']
     readRuntimeOwnerIdentity?: import('./hosted-client-contract.js').AgentMuxHostedClient['readRuntimeOwnerIdentity']
     remoteTransportObservation?: import('./hosted-client-contract.js').AgentMuxHostedClient['remoteTransportObservation']
@@ -552,6 +554,7 @@ const NATIVE_FIELDS = {
   'name.confirm': ['operationId'],
   whoami: [], 'agent.ls': ['agentSessionId', 'executorId', 'providerId', 'status', 'semantic', 'readiness', 'since', 'activitySince', 'cursor', 'limit'],
   'agent.inspect': ['target'],
+  'agent.creation.path': ['hostId', 'expectedRuntimeId', 'agentSessionId', 'ancestorSessionId', 'limit'],
   'agent.creation.inspect': ['hostId', 'createOperationId', 'agentSessionId'],
   'agent.creation.resolve': ['hostId', 'createOperationId', 'agentSessionId', 'operationId'],
   'agent.takeover.cancel': ['expectedRuntimeId', 'operationId', 'request'],
@@ -2555,6 +2558,42 @@ export class AgentMuxRpcService {
         throw new AgentMuxError('The original Takeover cancellation owner is unavailable.', 'CONTROL_UNAVAILABLE')
       }
       return parseAgentTakeoverCancellationResult(await control.cancelTakeover(input, context, method === 'agent.takeover.cancel.inspect', { kind: actor.kind as 'user'|'device', id: actor.id }), input) as AgentMuxRpcResult<M>
+    }
+    if (method === 'agent.creation.path') {
+      const query = parseAgentCreationPathQuery(params)
+      const caller = await this.authenticated(context, true)
+      if (caller ? caller.agentSessionId !== query.agentSessionId || caller.hostId !== query.hostId
+        : !context.principal || !['user', 'device'].includes(context.principal.kind)) {
+        throw new AgentMuxError('Read your own direct creation parent or use an authorized user or device for a path.', 'CONTROL_PERMISSION_DENIED')
+      }
+      const check = this.inputCallContext(context).assertCurrent
+      context.signal?.throwIfAborted()
+      await check?.()
+      const read = context.signal ? { signal: context.signal } : undefined
+      const scopes = caller ? [caller] : (await this.ports.coreClients?.(query.hostId, read) ?? []).filter(scope => scope.hostId === query.hostId)
+      if (scopes.length !== 1 || this.endpointUnverified(scopes[0]!.client)) throw new AgentMuxError(
+        'The original creation Host is unavailable or ambiguous. Retry with its exact route.', 'CONTROL_UNAVAILABLE')
+      const { client } = scopes[0]!
+      const assertOwner = () => {
+        context.signal?.throwIfAborted()
+        // An observation needs the Runtime address only. Do not load or create signing keys.
+        const owner = client.runtimeOwnerIdentity?.()
+        const runtimeId = client.runtimeOwnerIdentity ? owner?.runtimeId : client.semanticRuntimeAddress?.()
+        if (runtimeId !== query.expectedRuntimeId || owner && owner.availability !== 'connected')
+          throw new AgentMuxError('The original creation Runtime could not be verified.', 'RUNTIME_OWNER_MISMATCH')
+      }
+      assertOwner()
+      let result
+      if (client.forwardRpc) {
+        const local = { ...query, hostId: 'local' }
+        const original = parseAgentCreationPathResult(await client.forwardRpc('agent.creation.path', local, await this.inputForwardContext(context)), local)
+        result = { ...original, query, next: original.next && { ...original.next, hostId: query.hostId } }
+      } else {
+        result = await readAgentCreationPath(query, !!caller, agentSessionId => client.sessionHistorySources({ ...read, agentSessionId }))
+      }
+      await check?.()
+      assertOwner()
+      return parseAgentCreationPathResult(result, query, caller?.agentSessionId) as AgentMuxRpcResult<M>
     }
     if (method === 'agent.creation.inspect' || method === 'agent.creation.resolve') {
       const resolving = method === 'agent.creation.resolve'
