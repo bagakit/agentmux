@@ -40,8 +40,10 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       const observed = await evaluate(`(() => {
         const c=${composer}, t=c.querySelector('.composer__toolbar'), left=t.firstElementChild, right=t.lastElementChild
         const rect=n=>{const r=n.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:r.height,width:r.width}}
+        const model=right.querySelector('.composer-model-picker .selection-field__choice > span:last-child')
         const actions=[...right.querySelectorAll('button')].map(n=>({label:n.getAttribute('aria-label'),...rect(n)})).filter(r=>r.width>0&&r.height>0)
         return {composer:rect(c),left:rect(left),right:rect(right.querySelector('.composer-session-controls')),
+          model:{label:model.textContent,width:model.clientWidth,required:model.scrollWidth},
           delivery:rect(right.querySelector('.composer__delivery-actions')),editorSlot:rect(c.querySelector('.composer-completion-editor')),
           actions,draft:${editor}.textContent,scrollWidth:left.scrollWidth,clientWidth:left.clientWidth}
       })()`)
@@ -49,7 +51,9 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       assert.ok(observed.actions.length >= 3, 'Actual Session controls are nonempty')
       assert.ok(observed.left.top < observed.right.bottom && observed.right.top < observed.left.bottom, 'Left tools and Session controls share one toolbar row')
       assert.ok(observed.left.right <= observed.right.left + 1, 'Tools do not overlap Session controls')
-      if (observed.composer.width <= 420 && mode !== 'collapsed') {
+      assert.equal(observed.model.label, 'Atlas Model Pro')
+      assert.ok(observed.model.width > 0 && observed.model.required <= observed.model.width, 'The model name fits without hiding its version')
+      if (observed.composer.width <= 420) {
         const actionGap = observed.delivery.left - observed.editorSlot.right
         assert.ok(actionGap >= 0 && actionGap <= 8 && observed.delivery.top < observed.left.top,
           'The original Messages and Send controls remain beside the editor, above the tool row')
@@ -59,6 +63,18 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       assert.equal(observed.draft, draft, 'Layout changes retain the original unsent draft')
       const state = `${theme}-${mode}`, file = `${width}-toolbar-${state}.png`, png = await capture(file.slice(0, -4))
       result.frames.push({ width, state, file, png })
+      if (width === 320 && mode === 'collapsed') {
+        const trigger = `${composer}.querySelector('.composer-model-picker')`
+        const menu = "document.querySelector('.model-picker[data-choice-placed]')"
+        await click(trigger)
+        await waitFor(visible(menu))
+        await painted()
+        assert.ok(await evaluate(`${menu}.getBoundingClientRect().bottom <= ${composer}.getBoundingClientRect().top`),
+          'The model menu clears the draft and delivery buttons')
+        await key('Escape', 'Escape', 27)
+        await waitFor(`!${menu} && document.activeElement===${trigger}`)
+        assert.equal(await evaluate(`${editor}.textContent`), draft)
+      }
       if (mode === 'current') {
         const tools = await evaluate(`Array.from(${composer}.querySelectorAll('.composer__tool-strip button:not(:disabled)')).filter(n=>n.getClientRects().length).map(n=>n.getAttribute('aria-label'))`)
         assert.ok(tools.includes('Choose a skill') && tools.includes('Choose a command') && tools.includes('Capture a screen region'), 'Original tools are present in the production consumer')
@@ -81,7 +97,21 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
         }
         const commands = `${composer}.querySelector('[aria-label="Choose a command"]')`
         const dialog = "document.querySelector('.search-choice[role=dialog]')"
-        await evaluate(`${commands}.focus()`); await key('ArrowDown', 'ArrowDown', 40)
+        if (width === 320) {
+          // Focus restoration suppresses native page scrolling. The strip must still reveal the whole control.
+          await click(editor)
+          const restored = await evaluate(`(() => {
+            const button=${commands}, strip=button.closest('.composer__tool-strip')
+            strip.scrollLeft=0
+            const before=button.getBoundingClientRect(), viewport=strip.getBoundingClientRect()
+            button.focus({preventScroll:true})
+            const after=button.getBoundingClientRect()
+            return {clipped:before.right>viewport.right,visible:after.left>=viewport.left-1 && after.right<=viewport.right+1}
+          })()`)
+          assert.ok(restored.clipped, 'Command starts outside the visible tools')
+          assert.ok(restored.visible, 'Keyboard-reached tool has a real visible hit target when restoring focus')
+        } else await evaluate(`${commands}.focus()`)
+        await key('ArrowDown', 'ArrowDown', 40)
         await waitFor(visible(dialog))
         await waitFor(`document.activeElement===${dialog}.querySelector('input')`)
         await win.webContents.debugger.sendCommand('Input.insertText', { text: 'preview workspace' })

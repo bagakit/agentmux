@@ -15,6 +15,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { COMPOSER_PROMPT_STATES } from '../src/shared/composer-shortcut-library'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { promptCarrierTerminal } from './helpers/prompt-carrier-receipt'
 import type { ComposerShortcut } from '../src/shared/contracts'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 
@@ -30,7 +31,8 @@ beforeEach(() => {
     agentComposerDrafts: { [sessionId]: draft }, agentSteerQueues: {}, agentSteerInFlight: {},
     noticeReadReceipts: {}, timelines: {}, tabs: { [tab.id]: tab },
     layouts: { workspace: createWorkspaceLayout('status-prompt-group', [tab.id]) }, activeWorkspaceId: 'workspace' })
-  vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue()
+  vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, text, submissionId) =>
+    promptCarrierTerminal(control.agentSessionId, control.run.runId, submissionId, text))
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
   vi.spyOn(api.sessions, 'refresh').mockImplementation(async (control) => {
     const session = useAppStore.getState().sessions.find((item) => item.id === control.agentSessionId)
@@ -62,17 +64,26 @@ describe('state Prompt actions mounted through the actual Session composer and S
     expect(labels()).toEqual([configured(state).label])
     expect(buttons()[0]!.getAttribute('aria-label')).toBe(`Send ${configured(state).label}`)
     await click(); await drained()
-    expect(send).toHaveBeenCalledWith(sessionId, configured(state).body, expect.any(Function), 'manual')
-    const calls = vi.mocked(api.sessions.submitPrompt).mock.calls
-    expect(calls).toHaveLength(1)
-    expect(calls[0]![0].agentSessionId).toBe(sessionId)
-    expect(calls[0]![1]).toBe(configured(state).body)
-    const expectedRun = { runId: state === 'exited' || state === 'disconnected' ? 'restored-original-agent' : `run-${sessionId}` }
-    expect(calls[0]![0].run).toEqual(expectedRun)
-    expect(calls[0]![2]).toEqual(expect.any(String))
-    expect(calls[0]![3]).toEqual({ expectedRun, afterSubmissionId: null })
-    if (state === 'exited' || state === 'disconnected') expect(api.sessions.recover).toHaveBeenCalledOnce()
-    else expect(api.sessions.recover).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledWith(sessionId, configured(state).body, expect.any(Function), 'manual', undefined,
+      expect.objectContaining({ originalSession: expect.objectContaining({ id: sessionId, control: session.control }) }))
+    if (session.processState === 'exited') {
+      expect(api.sessions.recover).toHaveBeenCalledOnce()
+      const [control, , operationId, request] = vi.mocked(api.sessions.recover).mock.calls[0]!
+      expect(control).toEqual(session.control)
+      expect(operationId).toEqual(expect.any(String))
+      expect(request).toMatchObject({ trigger: 'input', input: { submissionId: operationId, prompt: configured(state).body, authorHuman: true } })
+      // The recovery fixture provides no delivery receipt. Keep the request without replaying it.
+      expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+      expect(useAppStore.getState().agentSteerQueues[sessionId]).toMatchObject([{ operationId, text: configured(state).body }])
+    } else {
+      expect(api.sessions.recover).not.toHaveBeenCalled()
+      expect(api.sessions.submitPrompt).toHaveBeenCalledOnce()
+      const [control, text, operationId, binding] = vi.mocked(api.sessions.submitPrompt).mock.calls[0]!
+      expect(control).toEqual(session.control)
+      expect(text).toBe(configured(state).body)
+      expect(operationId).toEqual(expect.any(String))
+      expect(binding).toEqual({ expectedRun: session.control.run, admissionIntent: { kind: 'manual-actor' } })
+    }
     expect(dom.draft()).toBe(draft)
     expect(useAppStore.getState().sessions.map((item) => item.id)).toEqual([sessionId])
   })
@@ -140,7 +151,9 @@ describe('state Prompt actions mounted through the actual Session composer and S
       { text: configured('running').body, status: 'deferred', error: 'temporarily busy' }
     ])
     expect(dom.draft()).toBe(draft)
+    const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValueOnce(null)
     await act(async () => useAppStore.getState().sendQueuedAgentSteer(sessionId, entries![0]!.operationId))
+    expect(inspect).toHaveBeenCalledOnce()
     expect(vi.mocked(api.sessions.submitPrompt).mock.calls.map((call) => call[1])).toEqual([configured('running').body, configured('running').body])
   })
 })

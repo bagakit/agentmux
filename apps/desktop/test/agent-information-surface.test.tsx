@@ -339,6 +339,36 @@ it('shows the recorded turn model only when current configuration is unknown and
   expect(dom.draft()).toBe('Keep my draft')
 })
 
+it('keeps the observed model visible in both the real toolbar and avatar through a live selection and withdrawal', async () => {
+  const base = composerSession()
+  const original = { ...base, nativeHandle: { kind: 'provider' as const, providerId: base.providerId, sessionId: 'native-original' },
+    nativeTurnModel: { nativeSessionId: 'native-original', nativeTurnId: 'turn', id: 'observed-model' } }
+  vi.mocked(api.sessions.inspectConfiguration).mockResolvedValue(inspection(original, null))
+  vi.mocked(api.sessions.inspectInformation).mockResolvedValue({ ...informationInspection(), snapshot: null, configuration: null })
+  useAppStore.setState({ sessions: [original] })
+  await dom.render(<AgentSessionComposer sessionId={original.id} />)
+  const editor = dom.container.querySelector('[role="textbox"]')
+  const details = () => document.querySelector('.agent-native-information__session > div')?.textContent
+  expect(modelText()).toContain('Last: observed-model')
+  expect(api.sessions.inspectInformation).not.toHaveBeenCalled()
+  await dom.click('.composer-agent-identity .agent-avatar')
+  expect(details()).toContain('observed-model')
+  expect(details()).toContain('Last turn')
+  expect(details()).not.toContain('Next turn')
+  await act(async () => useAppStore.setState({ sessions: [{ ...original, nativeConfiguration: configuration }] }))
+  expect(modelText()).toContain('Original Model')
+  expect(details()).toContain('Original Model')
+  expect(details()).toContain('Next turn')
+  expect(details()).not.toContain('observed-model')
+  const { nativeTurnModel, ...withdrawn } = original
+  await act(async () => useAppStore.setState({ sessions: [withdrawn] }))
+  expect(modelText()).toContain('Model —')
+  expect(details()).toContain('Not reported')
+  expect(api.sessions.inspectInformation).toHaveBeenCalledTimes(1)
+  expect(dom.container.querySelector('[role="textbox"]')).toBe(editor)
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
 it('an unconfirmed native observation shows its last model and issue while keeping the directory and unrelated input usable', async () => {
   const unconfirmed: AgentConfigurationSnapshot = { ...configuration, observation: { ...configuration.observation!, state: 'unconfirmed', issue: { code: 'SOURCE_GAP', message: 'Original configuration observer has a gap' } } }
   await dom.render(<NativeConfigurationPicker {...pickerProps()} snapshot={unconfirmed} information={information} />)

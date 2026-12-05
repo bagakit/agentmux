@@ -259,9 +259,9 @@ const probe = {
     flushSync(() => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === first.id ? {
       ...session, nativeConfiguration: toolbarConfiguration,
       turnUsage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, observedAt: Date.now(), context: { usedTokens: 58_000, capacityTokens: 100_000 } }
-    } : session), providerCatalog: state.providerCatalog.map(provider => provider.id === first.providerId ? {
+    } : session), providerCatalogsByHost: { ...state.providerCatalogsByHost, [first.hostId]: state.providerCatalog.map(provider => provider.id === first.providerId ? {
       ...provider, composer: { ...provider.composer, commands: [{ text: '/review', description: 'Review the preview workspace' }] }
-    } : provider) })))
+    } : provider) } })))
   },
   recordDeliveryInterrupts() {
     api.sessions.interrupt = async target => { deliveryInterrupts.push(structuredClone(target)) }
