@@ -137,15 +137,21 @@ async function expectTakeoverInput(operationId: string, task: 'initialize' | 'in
   else expect(prompt).not.toContain('Initialize this Mote')
   if (task === 'integrate') expect(prompt).toContain('Continue in this Mote as a work Thread')
 }
-async function chooseDestination(spaceId: string) {
+async function chooseDestination(spaceId: string, displayWorkspaceId = 'project-a') {
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value]')].find(item => {
     const value = item.dataset.value
-    return value && JSON.parse(value).spaceId === spaceId && JSON.parse(value).displayWorkspaceId === 'project-a'
+    return value && JSON.parse(value).spaceId === spaceId && JSON.parse(value).displayWorkspaceId === displayWorkspaceId
   })
   expect(option, 'The actual destination control exposes the exact original Space').toBeDefined()
   await act(async () => option!.click())
+}
+async function showAllProjects() {
+  const toggle = document.querySelector<HTMLButtonElement>('.selection-field__menu[aria-label="Takeover display location"] .selection-field__footer button')!
+  expect(toggle.textContent).toBe('Show all projects')
+  await act(async () => { toggle.focus(); toggle.click() })
+  expect(document.activeElement).toBe(toggle)
 }
 async function makeClub(topicId = 'launcher:' + mintObjectId()) {
   const config = useAppStore.getState().config!
@@ -366,6 +372,11 @@ it.each(['confirmed', 'executor-override', 'interrupted', 'before-writer', 'unkn
 })
 
 it('the actual shared picker sends typed Takeover through SDK/Core/Host, with the destination directory independent of its source', async () => {
+  const saved = (await f.spatial.read())!
+  saved.graph.layouts['project-b'] = createWorkspaceLayout('target-group')
+  const current = await f.spatial.commit({ expectedRevision: saved.revision, graph: saved.graph })
+  vi.mocked(storeModule.currentCoreSpatialGraph).mockReturnValue(current.graph)
+  useAppStore.setState({ layouts: current.graph.layouts })
   const { organization: _selected, ...regionSource } = source
   await dom.render(<SessionTakeoverSurface source={regionSource} active onClose={() => {}} />)
   const page = document.querySelector('[aria-label="Take over this work"]')!
@@ -387,6 +398,10 @@ it('the actual shared picker sends typed Takeover through SDK/Core/Host, with th
   const operation = retained()
   await vi.waitFor(() => expect(useAppStore.getState().agentOperations[JSON.stringify(['local', f.source.agentSessionId, 'takeover', operation.operationId])]?.phase).toBe('succeeded'), { timeout: 5000 })
   expect(api.spatial.openAgent).toHaveBeenCalledOnce()
+  expect(vi.mocked(api.spatial.openAgent).mock.calls[0]![0].destination).toMatchObject({
+    zoneId: f.b.zoneId, spaceId: f.b.spaceId, displayWorkspaceId: 'project-b', groupId: 'target-group'
+  })
+  expect(retained().report?.to).toMatchObject({ displayWorkspaceId: 'project-b', groupId: 'target-group' })
   expect(vi.mocked(api.spatial.openAgent).mock.calls[0]![0].content).toMatchObject({ kind: 'takeover-agent', executorId: 'codex', source: { agentSessionId: f.source.agentSessionId, expectedRun: f.source.run } })
   expect(vi.mocked(api.spatial.openAgent).mock.calls[0]![0].content).not.toHaveProperty('prompt')
   expect(f.started).toHaveLength(1); expect(f.started[0].cwd).toBe(f.directory)
@@ -677,6 +692,9 @@ it.each(['left', 'up'] as const)('uses visual Group order after a %s split, sear
   await act(async () => placement.focus())
   const firstMenu = await openLocations()
   const keyboard = (node: HTMLElement, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  expect(placement.dataset.value).toBe(JSON.stringify(['project-b', 'other-project-group']))
+  expect([...firstMenu.querySelectorAll<HTMLElement>('[role="option"]')].map(row => row.dataset.value)).toEqual([placement.dataset.value])
+  await showAllProjects()
   expect(firstMenu.querySelectorAll('[role="option"]')).toHaveLength(3)
   const allMatches = [...firstMenu.querySelectorAll<HTMLButtonElement>('[role="option"]')].filter(row => row.textContent?.includes('Same Project · Group 1'))
   expect(allMatches).toHaveLength(2)
@@ -691,6 +709,7 @@ it.each(['left', 'up'] as const)('uses visual Group order after a %s split, sear
   expect(close).not.toHaveBeenCalled()
 
   const menu = await openLocations()
+  await showAllProjects()
   const search = menu.querySelector<HTMLInputElement>('input')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, f.directory)
@@ -700,6 +719,7 @@ it.each(['left', 'up'] as const)('uses visual Group order after a %s split, sear
   await keyboard(search, 'Escape')
   await vi.waitFor(() => expect(document.activeElement).toBe(placement))
   const allLocations = await openLocations()
+  await showAllProjects()
   await keyboard(allLocations.querySelector<HTMLInputElement>('input')!, 'ArrowDown')
   const selected = document.activeElement as HTMLButtonElement
   expect(selected.textContent).toContain('Same Project · Group 1')
@@ -1278,6 +1298,8 @@ it('a closed receiving Agent is shown before an explicit successor starts with t
   f.inner.kernel.prepareStop = async (runId: string, operationKey: string) => ({ daemonInstance: 'fixture-runtime', operationKey, runId })
   f.inner.kernel.remove = async () => {}
   await f.client.stopAgent(first.agent!.agentSessionId, { runId: first.agent!.runId! }, { operationId: 'close-private-receiver' })
+  // A newly observed project Group cannot redirect the previous receiving Agent or its successor.
+  useAppStore.setState(state => ({ layouts: { ...state.layouts, 'project-b': createWorkspaceLayout('new-group') } }))
   await dom.render(<SessionTakeoverSurface source={selected} active onClose={() => {}} />)
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(document.body.textContent).toContain('Takeover Agent was closed'))
@@ -1303,6 +1325,41 @@ it('Resume with an unmounted Launcher defaults its exact local Workspace and sho
   expect(useAppStore.getState().agentComposerDrafts[original.id]).toBe('Keep the unsent original.')
 })
 
+it('a projected source follows its resource Group until a display is explicitly chosen', async () => {
+  const project = moveTabToNewGroup(createWorkspaceLayout('left', ['one', 'two']), 'two', 'left', 'left', 'right', 'right')
+  const layouts = { 'project-a': project, 'project-b': createWorkspaceLayout('projection', ['original-tab']) }
+  useAppStore.setState(state => ({ layouts, tabs: { ...state.tabs,
+    one: createWorkbenchTab('one', { kind: 'launcher', workspaceId: 'project-a', regionId: 'one-region' }),
+    two: createWorkbenchTab('two', { kind: 'launcher', workspaceId: 'project-a', regionId: 'two-region' }) } }))
+  const projected = { ...source, origin: { ...source.origin, workspaceId: 'project-b', tabGroupId: 'projection' } }
+  await dom.render(<SessionTakeoverSurface source={projected} active onClose={() => {}} />)
+  const display = document.querySelector<HTMLButtonElement>('[aria-label="Takeover display location"]')!
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
+  expect(JSON.parse(trigger.dataset.value!)).toMatchObject({ zoneId: f.a.zoneId, displayWorkspaceId: 'project-a', groupId: 'right' })
+  await chooseDestination(f.b.spaceId)
+  expect(display.dataset.value).toBe(JSON.stringify(['project-b', 'projection']))
+  await chooseDestination(f.a.spaceId, 'project-b')
+  expect(display.dataset.value).toBe(JSON.stringify(['project-a', 'right']))
+  await act(async () => display.click())
+  const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+  expect(options.map(row => JSON.parse(row.dataset.value!))).toEqual([['project-a', 'left'], ['project-a', 'right']])
+  await act(async () => options[0]!.click())
+  await act(async () => useAppStore.setState({ layouts: { ...layouts, 'project-a': createWorkspaceLayout('right', ['two']) } }))
+  expect(display.textContent).toContain('Selected display location unavailable')
+  expect(display.dataset.value).toBe(JSON.stringify(['project-a', 'left']))
+  expect(document.querySelector('button.agent-pick')).toBeNull()
+  await act(async () => display.click())
+  const remaining = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+  expect(remaining.map(row => JSON.parse(row.dataset.value!))).toEqual([['project-a', 'left'], ['project-a', 'right']])
+  expect(remaining[0]!.textContent).toContain('Selected display location unavailable')
+  expect(remaining[1]!.disabled).toBe(false)
+  await showAllProjects()
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(3)
+  await act(async () => useAppStore.setState({ layouts }))
+  expect(JSON.parse(trigger.dataset.value!)).toMatchObject({ zoneId: f.a.zoneId, displayWorkspaceId: 'project-a', groupId: 'left' })
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+})
+
 it('destination menus grow by resource rather than unrelated display combinations and preserve explicit choices', async () => {
   const state = useAppStore.getState(), count = 45
   const extra = Array.from({ length: count }, (_, i) => ({ id: `unrelated-${i}`, hostId: 'local', path: `${f.root}/project-${i}`, name: `Unrelated ${i}`, kind: 'folder' as const }))
@@ -1323,6 +1380,10 @@ it('destination menus grow by resource rather than unrelated display combination
   const display = document.querySelector<HTMLButtonElement>('[aria-label="Takeover display location"]')!
   expect(display.closest('details')).toBeNull()
   await act(async () => display.click())
+  // This project has no layout. Keep the current display usable without suggesting every other project.
+  expect([...document.querySelectorAll<HTMLElement>('[role="option"]')].map(row => row.dataset.value))
+    .toEqual([JSON.stringify(['project-a', 'original-group'])])
+  await showAllProjects()
   const place = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value]')]
     .find(item => item.dataset.value === JSON.stringify(['unrelated-0', 'unrelated-0-group']))!
   expect(place).toBeDefined()
@@ -1340,6 +1401,11 @@ it('destination menus grow by resource rather than unrelated display combination
   await act(async () => clear.click())
   expect(trigger.hasAttribute('data-value')).toBe(false)
   expect(trigger.textContent).toContain('Choose a destination')
+  await act(async () => useAppStore.setState(current => ({ layouts: { ...current.layouts } })))
+  expect(display.dataset.value).toBe(JSON.stringify(['unrelated-0', 'unrelated-0-group']))
+  expect(trigger.hasAttribute('data-value')).toBe(false)
+  await chooseDestination(f.a.spaceId, 'unrelated-0')
+  expect(display.dataset.value).toBe(JSON.stringify(['project-a', 'original-group']))
   expect(f.started).toHaveLength(0)
 })
 
