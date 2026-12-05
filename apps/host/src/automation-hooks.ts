@@ -1,6 +1,6 @@
 import { parseAutomationHookParams, type AutomationHookMethod, type AutomationHookParamsMap, type AutomationHookPort, type AutomationHookReceipt,
   type AutomationHookResultMap, type ContextSubscription, type UserContextCaller } from '@agentmux/core'
-import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import type { createMoteContext } from './context/mote/index.js'
 import { denied, type ContextStore } from './context/store.js'
 
 import type { HookRunner } from './automation-hook-runner.js'
@@ -10,7 +10,7 @@ export type HookOccurrence = Pick<AutomationHookReceipt, 'scheduleId' | 'submiss
 /** Automation owns the switch and event journal. Context owns the grant, audience and read position. */
 export class AutomationHooks implements AutomationHookPort {
   constructor(private readonly context: Pick<ContextStore, 'exists' | 'list' | 'hooks' | 'get'>,
-    private readonly authorize: (target: MotePreferencesTarget, caller: UserContextCaller) => Promise<string>,
+    private readonly role: Pick<ReturnType<typeof createMoteContext>, 'authorize' | 'withHookRole'>,
     private readonly supported: (adapter:string) => boolean = () => false, private readonly runner?:HookRunner) {}
 
   async call<M extends AutomationHookMethod>(method: M, raw: AutomationHookParamsMap[M], caller: UserContextCaller): Promise<AutomationHookResultMap[M]> {
@@ -24,7 +24,7 @@ export class AutomationHooks implements AutomationHookPort {
         if (!this.runner) denied()
         await this.runner.verifyAudience(params.target,agent,caller)
       }
-      const mote=await this.authorize(params.target,{...local,assertCurrent:()=>caller.assertCurrent()})
+      const mote=await this.role.authorize(params.target,{...local,assertCurrent:()=>caller.assertCurrent()})
       if (agent) {
         const receipt=this.context.hooks.execution(params,mote,agent)
         await this.runner!.verifyExecution(receipt,agent,caller.signal)
@@ -34,25 +34,27 @@ export class AutomationHooks implements AutomationHookPort {
         (schedule,at,thread)=>!!agent && !!this.runner?.ownsInput(schedule,at,thread,agent)) as AutomationHookResultMap[M]
     }
     if (caller.agent && method !== 'automation.hooks' && !('rule' in params)) denied()
-    // Even an empty calendar must distinguish an unverified Home from a confirmed empty window.
-    const mote = await this.authorize(params.target, caller)
-    await caller.assertCurrent()
-    if ('enabled' in params) {
-      if (!this.context.exists) denied()
-      const { subscription } = this.context.get(params.subscriptionId)
-      const executable = !subscription.scope?.range && this.supported(subscription.source.adapterId)
-      const result = this.context.hooks.set(params, mote, executable, !!caller.agent)
-      if (params.rule && params.enabled) this.runner?.wake()
-      return result as AutomationHookResultMap[M]
-    }
     if ('from' in params) {
+      // Even an empty calendar must distinguish an unverified Home from a confirmed empty window.
+      const mote = await this.role.authorize(params.target, caller)
+      await caller.assertCurrent()
       const page = this.context.exists ? this.context.hooks.history(params, mote) : { events: [], next: null, buckets: [] }
       await this.runner?.observe(page.events,caller)
       return page as AutomationHookResultMap[M]
     }
-    const page = this.context.exists ? this.context.list(params.target, mote, params.after) : { subscriptions: [], next: null }
-    const hooks = page.subscriptions.length ? this.context.hooks.list(page.subscriptions,this.supported,!!caller.agent) : []
-    return { hooks, next: page.next } as AutomationHookResultMap[M]
+    return this.role.withHookRole(params.target, caller, mote => {
+      if ('enabled' in params) {
+        if (!this.context.exists) denied()
+        const { subscription } = this.context.get(params.subscriptionId)
+        const executable = !subscription.scope?.range && this.supported(subscription.source.adapterId)
+        const result = this.context.hooks.set(params, mote, executable, !!caller.agent)
+        if (params.rule && params.enabled) this.runner?.wake()
+        return result as AutomationHookResultMap[M]
+      }
+      const page = this.context.exists ? this.context.list(params.target, mote, params.after) : { subscriptions: [], next: null }
+      const hooks = page.subscriptions.length ? this.context.hooks.list(page.subscriptions,this.supported,!!caller.agent) : []
+      return { hooks, next: page.next } as AutomationHookResultMap[M]
+    })
   }
 
   /** Only the original delivered heartbeat checks its private Main and grant before recording. */

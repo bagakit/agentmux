@@ -29,7 +29,7 @@ export function createHostContext(options: {
     authorize: mote.authorize
   }, store)
   const runner = new HookRunner(store,owner,mote.authorize,privateAgentCheck(options.agentAudience))
-  const automationHooks = new AutomationHooks(store,mote.authorize,adapter => owner.supportsAutomation(adapter),runner)
+  const automationHooks = new AutomationHooks(store,mote,adapter => owner.supportsAutomation(adapter),runner)
   return {
     runner,
     owner,

@@ -26,7 +26,7 @@ type ActiveCheck = Check & { next?: Check }
 /** The original Main, membership and schedule remain authoritative for this Mote. */
 export function createMoteContext(options: MoteContextOptions) {
   const shutdown = new AbortController()
-  async function authorize(target: MotePreferencesTarget, caller: UserContextCaller & { scheduledMain?: MoteMainSnapshot }) {
+  async function qualify(target: MotePreferencesTarget, caller: UserContextCaller & { scheduledMain?: MoteMainSnapshot }) {
     // A scheduled call already has a role snapshot. Recheck that same revision at each
     // authorization boundary instead of nesting a new role lookup inside every assertion.
     const original = caller.scheduledMain ?? await options.main.readCurrentMoteMain(target,caller.signal)
@@ -38,10 +38,31 @@ export function createMoteContext(options: MoteContextOptions) {
     if (caller.agent) {
       const { hostId,agentSessionId } = caller.agent
       if (hostId !== 'local' || original.current?.hostId !== hostId || original.current.sessionId !== agentSessionId) denied()
-      await options.assertPrivateAgent(target, caller.agent, caller.assertCurrent)
-      await options.main.assertCurrent(original,caller.signal)
     }
-    return original.identity.moteId
+    const confirm = async () => {
+      if (!caller.agent) return
+      await options.assertPrivateAgent(target, caller.agent, caller.assertCurrent)
+      await options.main.assertCurrent(original, caller.signal)
+    }
+    return { confirm, mote: original.identity.moteId }
+  }
+
+  async function authorize(target: MotePreferencesTarget, caller: UserContextCaller & { scheduledMain?: MoteMainSnapshot }) {
+    const { confirm, mote } = await qualify(target, caller)
+    await confirm()
+    return mote
+  }
+
+  // Delegation belongs to the subscription. A Main request belongs to one role
+  // generation. Serialize only its final checks and synchronous store access with Main changes.
+  async function withHookRole<T>(target: MotePreferencesTarget, caller: UserContextCaller, apply: (mote: string) => T) {
+    const { confirm, mote } = await qualify(target, caller)
+    const commit = async () => {
+      await confirm()
+      await caller.assertCurrent()
+      return apply(mote)
+    }
+    return caller.agent && options.main.withRole ? options.main.withRole(target, commit) : commit()
   }
 
   // Only coalesce notifications for the same original Home, Main and schedule.
@@ -144,7 +165,7 @@ export function createMoteContext(options: MoteContextOptions) {
     return true
   }
 
-  return { authorize, heartbeat, close() {
+  return { authorize, withHookRole, heartbeat, close() {
     shutdown.abort()
     for (const resume of waiting.splice(0)) resume()
     active.clear()
