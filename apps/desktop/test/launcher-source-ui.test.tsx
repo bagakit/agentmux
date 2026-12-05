@@ -716,6 +716,40 @@ it.each([0, 256])('checks only the selected Outpost from Quick with %i unrelated
   expect(route.creation).not.toHaveBeenCalled()
 })
 
+it.each([0, 1000])('shares one request lookup across Launchers with %i unrelated inputs and reopens the exact draft', async count => {
+  const f = await routedLauncher()
+  await act(async () => button('Launch').click())
+  await vi.waitFor(() => expect(f.opens).toHaveLength(1))
+  const first = f.opens[0]!, key = mountedOperationKey(f.source.target, first.operationId!)
+  const original = mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)!
+  const other = { ...original, origin: { ...original.origin!, launcherId: 'other' },
+    request: { ...original.request, operationId: 'second' }, receipt: undefined }
+  const second = mountedOperationKey(f.source.target, 'second')
+  const data = { ...Object.fromEntries(Array.from({ length: count }, (_, i) => ['draft-' + i, { kind: 'draft' }])),
+    [key]: original, [second]: other, unreadable: { kind: 'agent-open', origin: { launcherId: 'broken' } } }
+  let scans = 0, unrelatedReads = 0
+  const snapshot = new Proxy(data, {
+    ownKeys(entries) { scans++; return Reflect.ownKeys(entries) },
+    get(entries, field, receiver) {
+      if (typeof field === 'string' && field.startsWith('draft-')) unrelatedReads++
+      return Reflect.get(entries, field, receiver)
+    }
+  })
+  const launcher = original.origin!.launcherId
+  expect(ordinarySourceLauncherRequests(snapshot, launcher)).toEqual([original])
+  const initial = unrelatedReads
+  expect(ordinarySourceLauncherRequests(snapshot, 'other')).toEqual([other])
+  expect(() => ordinarySourceLauncherRequests(snapshot, 'broken')).toThrow()
+  expect(ordinarySourceLauncherRequests(snapshot, 'empty')).toEqual([])
+  expect(ordinarySourceLauncherRequests(snapshot, launcher)[0]?.request).toBe(original.request)
+  expect(scans).toBe(1)
+  expect(unrelatedReads).toBe(initial)
+  const restored = JSON.parse(JSON.stringify({ ...data, [key]: { ...original, origin: { ...original.origin, launcherId: 'moved' } } }))
+  expect(ordinarySourceLauncherRequests(restored, launcher)).toEqual([])
+  expect(ordinarySourceLauncherRequests(restored, 'moved')[0]?.request).toEqual(first)
+  expect(f.opens).toHaveLength(1)
+})
+
 it('independent submissions survive multiple failures and restored private input without replaying another request', async () => {
   const f = await routedLauncher(undefined, true, undefined, false, { launchFailure: true })
   const retained = () => ordinarySourceLauncherRequests(useAppStore.getState().mountedSpaceInputs, 'region:original-slot')
