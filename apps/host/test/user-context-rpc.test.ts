@@ -81,24 +81,29 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
       if (external || !await member(home,{hostId:caller.agentHostId!,agentSessionId:caller.actor.id})) throw new Error('external audience')
     } }) })
   closes.push(()=>context.close())
-  const server = new AgentMuxControlServer({socketPath:join(f.root,'context.sock'),coreClients:f.coreClients,userContext:context.owner})
+  const server = new AgentMuxControlServer({socketPath:join(f.root,'context.sock'),coreClients:f.coreClients,
+    userContext:context.owner,automationHooks:context.automationHooks})
   await server.start(); closes.push(()=>server.stop())
   const endpoint = {transport:'unix' as const,path:server.path}
   const rpc = await connectAgentMuxRpc({ endpoint })
   closes.push(()=>rpc.dispose())
   const asMain = await connectAgentMuxRpc({ endpoint,credentials:{agentSessionId:'primary',capability:f.capability} })
   closes.push(()=>asMain.dispose())
-  const cli = async (action:string,input:unknown,agent=false) => {
+  const cli = async (action:string,input:unknown,agent=false,module='context') => {
     const env = objectCliEnvironment(f.root,agent ? { AGENTMUX_AGENT_SESSION_ID:'primary',AGENTMUX_AGENT_CAPABILITY:f.capability } : {})
-    const r = await runCompiledObjectCli(['--endpoint','unix:'+server.path,'context',action,'--input','-'],env,JSON.stringify(input),30000)
+    const r = await runCompiledObjectCli(['--endpoint','unix:'+server.path,module,action,'--input','-'],env,JSON.stringify(input),30000)
     expect(r.code,r.stdout+r.stderr).toBe(0)
     return JSON.parse(r.stdout).result
   }
   const grant = { ...ref,target,source,userId:'local' as const }
   await expect(asMain.call('context.subscribe',grant)).rejects.toThrow()
   expect((await cli('subscribe',grant)).source).toEqual(source)
+  const enable = { ...ref, target, enabled: true }
+  await expect(asMain.call('automation.hook',enable)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect(await rpc.call('automation.hooks',{target})).toEqual({hooks:[{...ref,source,enabled:false}],next:null})
+  expect(await cli('hook',enable,false,'automation')).toEqual({...ref,source,enabled:true})
   const managedSource = {sourceId:motePresenceSourceId(original.identity!),revision:original.roleRevision!}
-  const loop = { managedSource,status:'active',agentSessionId:'primary',hostId:'local',lastOutcome:'sent',
+  const loop = { loopId:'heartbeat',managedSource,status:'active',agentSessionId:'primary',hostId:'local',lastOutcome:'sent',
     lastInputRef:{managedSource,inputKey:{agentSessionId:'primary',submissionId:'tick-1'}} } as ContinuousProgressLoop
   await context.heartbeat(target,{ ...loop,lastOutcome:'unknown' })
   await context.heartbeat(target,{ ...loop,agentSessionId:'stranger' })
@@ -113,6 +118,11 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   expect(readMain).toHaveBeenCalledTimes(3)
   expect(recheckMain).toHaveBeenCalledTimes(5)
   expect(collect).toHaveBeenCalledTimes(1)
+  const history = { target, from:0, to:Date.now()+1 }
+  await expect(asMain.call('automation.history',history)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect((await cli('history',history,false,'automation')).events).toEqual([
+    { ...ref, id:1, at:expect.any(Number), scheduleId:loop.loopId, submissionId:'tick-1', through:1 }
+  ])
   const next = { ...loop,lastInputRef: { ...loop.lastInputRef!,inputKey:{ ...loop.lastInputRef!.inputKey,submissionId:'tick-2' } } }
   const denied = new AgentMuxError('Private membership changed','CONTROL_PERMISSION_DENIED')
   audit.mockResolvedValueOnce(undefined).mockRejectedValueOnce(denied)

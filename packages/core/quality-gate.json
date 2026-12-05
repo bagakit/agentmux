@@ -156,7 +156,8 @@
     "derive-cli-source-scope": "packages/core/test/agent-open-derive.test.ts",
     "retained-session-pages": "packages/core/test/retired-session-history.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
-    "hosted-source-observation": "packages/core/test/search-source-observation.test.ts"
+    "hosted-source-observation": "packages/core/test/search-source-observation.test.ts",
+    "automation-hooks": "packages/core/test/automation-hooks.test.ts"
   },
   "coverage": {
     "performance": [
@@ -219,7 +220,8 @@
       "user-context-channel-cost",
       "retained-session-pages",
       "focus-source-discovery",
-      "hosted-source-observation"
+      "hosted-source-observation",
+      "automation-hooks"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -311,5 +313,5 @@
       "focus-source-discovery"
     ]
   },
-  "revision": "0e467e91bcfc670a836602b29685ed071c8eba5ef6ad165e105aa9d2d2a8495b"
+  "revision": "2e6412602893cd6409614bed6f5442837774f4858fd7989afe6236fa90a62b8b"
 }

@@ -123,10 +123,14 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   const source = { adapterId: 'feishu', accountId: 'ou_private', channelId: 'oc_private' }
   const granted = await rpc.call('context.subscribe', { ...ref, source, userId: 'local', target })
   expect(granted).toMatchObject({ ...ref, source, active: true })
+  expect(await second.call('automation.hooks', { target })).toEqual({ hooks: [{ ...ref, source, enabled: false }], next: null })
+  expect(await rpc.call('automation.hook', { ...ref, target, enabled: true })).toEqual({ ...ref, source, enabled: true })
   const privateMain = await core.connectAgentMuxRpc({endpoint:{transport:'unix',path:f.socketPath}, credentials})
   cleanup.push(()=>privateMain.dispose())
   await expect(privateMain.call('context.ls', {target})).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
+  await expect(privateMain.call('automation.hooks', {target})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await rpc.call('context.revoke',ref)).toMatchObject({active:false})
+  expect(await second.call('automation.hooks', { target })).toEqual({ hooks: [], next: null })
 
   const self = await runCompiledObjectCli(['--endpoint', 'unix:' + f.socketPath, 'schedule', 'list', '--self'],
     objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: sid, AGENTMUX_AGENT_CAPABILITY: credentials.capability }))
@@ -257,9 +261,13 @@ it('a skipped context check preserves the issue until a successful check on the 
   expect(issue).toContain('context sync')
   await f.manager.check(f.advance())
   expect(f.presence.read(f.target).issue).toBe(issue)
+  const calendarIssue = new core.AgentMuxError('Check automation history and Host storage.', 'AUTOMATION_HOOK_WRITE_UNCONFIRMED')
+  f.contextHeartbeat.mockRejectedValueOnce(calendarIssue)
+  await f.manager.check(f.advance())
+  expect(f.presence.read(f.target).issue).toBe(calendarIssue.message)
   await f.manager.check(f.advance())
   expect(f.presence.read(f.target).issue).toBeFalsy()
-  expect(f.sent).toHaveLength(3)
+  expect(f.sent).toHaveLength(4)
 })
 it('a retained supervision heartbeat body and an unknown claim survive owner restart without adopting new guidance',async()=>{
   const retained='Original previously arranged maintenance body.', retainedNote='Original previously arranged platform context.', f=await managedFixture(false,retained,retainedNote)
