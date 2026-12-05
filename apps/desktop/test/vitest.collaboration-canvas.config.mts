@@ -180,7 +180,7 @@ export const collaborationCanvasMutations = [
   { file: graph, name: 'animated-move-holds-names', before: "if (duration) { cameraAnimation.current = token; gate.begin('camera-animation') }", after: 'if (duration) cameraAnimation.current = token', assertion: 'holds name placement through an animated keyboard move and places once it rests' },
   { file: 'lib/collaboration-map-presentation.ts', name: 'fresh-fact-ahead-of-clock', before: 'at > 0 ? Math.max(0, now - at) : null', after: 'at > 0 && at <= now ? now - at : null', assertion: 'draws activity newer than the minute map clock at the most recent step' },
   { file: graph, name: 'recency-clock-tick', before: 'const now = useCollaborationRecencyClock(active)', after: 'const now = useMemo(() => Date.now(), [])', assertion: 're-steps a recency face on the map clock without another layout job, node move or stale endpoint' },
-  { file: graph, name: 'endpoint-recency-step', before: "collaborationAgentGlyph(fromAgent, steps.get(first.source) ?? 'older')", after: "collaborationAgentGlyph(fromAgent, 'recent')", assertion: 're-steps a recency face on the map clock without another layout job, node move or stale endpoint' }
+  { file: graph, name: 'endpoint-recency-step', before: "collaborationAgentGlyph(fromAgent, steps.get(first.source) ?? 'unknown')", after: "collaborationAgentGlyph(fromAgent, 'recent')", assertion: 're-steps a recency face on the map clock without another layout job, node move or stale endpoint' }
 ] as const
 const selected = process.env.AGENTMUX_COLLABORATION_CANVAS_MUTATION
 const mutation = collaborationCanvasMutations.find(item => item.name === selected)
