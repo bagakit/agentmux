@@ -16,6 +16,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { agentOperationKey, type AgentOperationFeedback } from '../src/renderer/src/lib/agent-operation'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { currentCoreSpatialGraph, useAppStore } from '../src/renderer/src/store'
 
 // Keep Focus, accepted Core locations and the real selection action. Native PTY paint is outside this fixture.
@@ -44,19 +45,19 @@ function observation(id: string, sid = id): Agent {
     control: { ...agent.control, agentSessionId: sid } }
 }
 
-function recipient(id: string, initialPrompt: NonNullable<Agent['creation']>['initialPrompt'], original = source, runtime = sourceRuntime): Agent {
+function recipient(id: string, initialPrompt: NonNullable<Agent['creation']>['initialPrompt'], original = source, runtime = sourceRuntime, sid = sourceSid): Agent {
   const takeover: AgentTakeoverProvenance = {
-    source: { hostId: 'local', runtimeId: runtime, agentSessionId: sourceSid, run: { runId: `run-${original}` }, organization: null },
+    source: { hostId: 'local', runtimeId: runtime, agentSessionId: sid, run: { runId: `run-${original}` }, organization: null },
     destination: { owner: { runtimeId: spatialRuntime }, address: { spaceId: null, zoneId: null, workspaceId: workspace.id, ...location(id) }, organization: null }, nature: null,
   }
   const agent = observation(id)
   return { ...agent, creation: { createOperationId: `takeover-create-${id}`, createdRun: agent.control.run, initialPrompt, takeover } }
 }
 
-async function showAgents(targets: Agent[], { invalidBinding, invalidDuplicateFor, confirmedDuplicateFor }: {
-  invalidBinding?: string; invalidDuplicateFor?: string; confirmedDuplicateFor?: string
+async function showAgents(targets: Agent[], { invalidBinding, invalidDuplicateFor, confirmedDuplicateFor, otherSid = sourceSid }: {
+  invalidBinding?: string; invalidDuplicateFor?: string; confirmedDuplicateFor?: string; otherSid?: string
 } = {}) {
-  const sessions = [observation(source, sourceSid), observation(otherSource, sourceSid), ...targets]
+  const sessions = [observation(source, sourceSid), observation(otherSource, otherSid), ...targets]
   const occurrences = sessions.map(session => ({ id: session.id, sessionId: session.id }))
   if (invalidDuplicateFor) occurrences.push({ id: 'old-occurrence', sessionId: invalidDuplicateFor })
   if (confirmedDuplicateFor) occurrences.push({ id: 'second-current-occurrence', sessionId: confirmedDuplicateFor })
@@ -137,6 +138,21 @@ it('reconstructs exact takeover recipients from current Core facts with an empty
   expect(api.sessions.takeovers).not.toHaveBeenCalled()
 })
 
+it('updates both source cards when the original takeover identity changes', async () => {
+  const target = recipient('moved', 'confirmed')
+  const otherSid = 'other-core-session'
+  await showAgents([target], { otherSid })
+  expect(openRecipient('moved', recipientList()!)).toBeTruthy()
+  expect(recipientList(otherSource)).toBeNull()
+  const { sessions } = useAppStore.getState()
+  const current = sessions.find(row => row.id === target.id)!
+  const replacement = recipient('moved', 'confirmed', otherSource, otherSourceRuntime, otherSid)
+  await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, current, replacement) }))
+  expect(useAppStore.getState().sessions.find(row => row.id === target.id)).toBe(replacement)
+  expect(recipientList()).toBeNull()
+  expect(openRecipient('moved', recipientList(otherSource)!)).toBeTruthy()
+})
+
 it('keeps confirmed creation distinct from an unconfirmed initial handoff', async () => {
   await showAgents([recipient('created', 'unconfirmed')])
   const group = recipientList()
@@ -146,6 +162,12 @@ it('keeps confirmed creation distinct from an unconfirmed initial handoff', asyn
   expect(group?.textContent).toContain('Recipient created')
   expect(group?.textContent).toContain('已创建，交接待确认')
   expect(group?.textContent).not.toContain('继续了这份工作')
+  const { sessions } = useAppStore.getState()
+  const row = sessions.find(session => session.id === 'created') as Agent
+  const confirmed = { ...row, creation: { ...row.creation!, initialPrompt: 'confirmed' as const } }
+  await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, row, confirmed) }))
+  expect(recipientList()?.textContent).toContain('继续了这份工作')
+  expect(recipientList()?.textContent).not.toContain('已创建，交接待确认')
 })
 
 it('shows two observed presentations of the same Runtime and Session as one receiving Agent', async () => {

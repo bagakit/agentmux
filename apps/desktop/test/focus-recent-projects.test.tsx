@@ -8,6 +8,7 @@ import type { SessionSnapshot } from '../src/shared/contracts'
 import type { AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { useSessionTimelineObservation } from '../src/renderer/src/lib/use-session-timeline-observation'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { chooseFocusFilter } from './fixtures/focus-filter-menu'
 import { historySourcesReader } from './helpers/startup-observation-api-fixture'
@@ -186,6 +187,45 @@ it('unrelated loaded timeline changes do not rerender the real lane consumer or 
   } })))
   expect(render.mock.calls.length).toBe(baseline); expect(recent()[0]).toBe(original)
   expect(api.sessions.historySources).toHaveBeenCalledTimes(calls)
+})
+
+it('keeps focus and rechecks timeline identity when a duplicate appears before the original row', async () => {
+  const original = agent('healthy')
+  const conflict = { ...original, control: { ...original.control, agentSessionId: 'different' } }
+  function Reader() {
+    return useSessionTimelineObservation(original.id, original.control, true).status
+  }
+  useAppStore.setState({ sessions: [original], timelines: { healthy: { agentSessionId: original.id, revision: 1, items: [] } } })
+  await act(async () => root.render(<Reader />))
+  expect(container.textContent).toBe('ready')
+  const previous = useAppStore.getState().agentFocus
+  await act(async () => useAppStore.setState({ sessions: [conflict, original] }))
+  expect(container.textContent).not.toBe('ready')
+  expect(useAppStore.getState().focusExecutionSession(original.id, undefined, { navigate: false })).toBe(false)
+  expect(useAppStore.getState().agentFocus).toBe(previous)
+  await act(async () => useAppStore.setState({ sessions: [original] }))
+  expect(container.textContent).toBe('ready')
+  expect(useAppStore.getState().focusExecutionSession(original.id, undefined, { navigate: false })).toBe(true)
+  expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(original.id)
+})
+
+for (const count of [8, 128]) it(`opens the last card without reading ${count} stopped peers`, async ({ task }) => {
+  let reads = 0
+  const peers = Array.from({ length: count }, (_, index) => {
+    const session = agent('stopped-' + index)
+    return new Proxy({ ...session, processState: 'interrupted' as const, status: { ...session.status, state: 'exited' as const } },
+      { get(row, key, receiver) { reads++; return Reflect.get(row, key, receiver) } })
+  })
+  await mount([], { sessions: [...peers, agent('healthy')] })
+  expect(container.querySelectorAll('button.focus-context')).toHaveLength(count + 1)
+  expect(reads).toBeGreaterThanOrEqual(count)
+  const card = container.querySelector<HTMLButtonElement>('button.focus-context[data-session-id="healthy"]')!
+  reads = 0
+  await act(async () => card.click())
+  expect(useAppStore.getState().agentFocus.execution.history[0]?.sessionId).toBe('healthy')
+  expect(useAppStore.getState().agentComposerDrafts.healthy).toBe('Original unsent draft')
+  expect(reads).toBe(0)
+  Object.assign(task.meta, { benchmark: { [`cards-${count}`]: { stopped: count, peerReads: reads } } })
 })
 
 it('honors the original activity once the clock reaches it when opening a current card', async () => {
