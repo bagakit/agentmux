@@ -140,10 +140,14 @@ afterEach(async () => {
   try { await act(async () => root.unmount()) } catch (error) { failures.push(error) }
   host.remove(); window.getSelection()?.removeAllRanges()
   const actions: Array<() => unknown | Promise<unknown>> = [
+    // The native reader releases its lease asynchronously on unmount.
+    // Keep the real transport alive until those receipts have arrived.
+    () => Promise.all(vi.mocked(api.conversation.releaseConversationView).mock.results.map(call => call.value)),
     () => expect(fixture.controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0]),
     () => expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0]),
     ...bridgeCloses.splice(0).reverse(), () => fixture.close(),
-    ...extraFixtures.splice(0).flatMap(extra => [
+    // Keep every Host routable while awaiting its release.
+    ...extraFixtures.flatMap(extra => [
       () => expect(extra.controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0]), () => extra.close()]),
     () => useAppStore.setState(initial, true), () => vi.restoreAllMocks(), () => vi.unstubAllGlobals(),
     () => vi.useRealTimers(), () => localStorage.clear(), () => document.getElementById('agentmux-window-overlay-host')?.remove()
@@ -151,6 +155,7 @@ afterEach(async () => {
   for (const action of actions) {
     try { await action() } catch (error) { failures.push(error) }
   }
+  extraFixtures.length = 0
   if (failures.length) throw new AggregateError(failures, 'Original Focus fixture cleanup failed')
 })
 
@@ -519,7 +524,31 @@ it('the actual Focus consumer labels one retained Core observation without count
   expect(overlay().querySelector('[data-conversation-source="native-hook"]')?.textContent).toBe('CLI 事件回报')
   expect(overlay().querySelector('[data-conversation-source="native"]')).toBeNull()
   expect(JSON.parse(overlay().querySelector<HTMLElement>('[data-conversation-author]')!.dataset.conversationAuthor!)).toEqual({kind:'unknown'})
-  healthy();expect(reads.mock.calls.length).toBeLessThanOrEqual(2)
+  healthy()
+  // Watch installation may interrupt the empty source's opening cursor.
+  // Count accepted frames, and separately constrain the interrupted attempt.
+  const attempts = await Promise.allSettled(reads.mock.results.map((call): ReturnType<typeof api.conversation.readAgentConversation> => call.value))
+  const accepted = attempts.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+  const first = accepted[0]!
+  expect(first.window.id).toBeTruthy()
+  const opening = first.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+  expect(accepted).toHaveLength(opening ? 2 : 1)
+  expect(accepted.every(page => page.window.id === first.window.id)).toBe(true)
+  expect(reads.mock.calls[0]![0].cursor).toBeUndefined()
+  expect(attempts.length - accepted.length).toBeLessThanOrEqual(1)
+  for (const [index, result] of attempts.entries()) {
+    const [input, options] = reads.mock.calls[index]!
+    if (index) {
+      expect(opening).toBeTruthy()
+      expect(input.cursor).toBe(opening)
+    }
+    if (result.status === 'rejected') {
+      expect(index).toBe(1)
+      expect(options?.signal?.aborted).toBe(true)
+      expect(result.reason.name).toBe('AbortError')
+    }
+  }
+  expect(reads.mock.calls).toHaveLength(attempts.length)
 })
 
 it('the original Focus bounded history holder reaches captured records older than its recent snapshot using the original public source cursor',async()=>{
