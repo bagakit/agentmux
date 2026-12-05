@@ -1,3 +1,4 @@
+import { agentInputIdentity } from '../src/agent-input-identity.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentMuxClientEventPublisher } from '../src/client-event-publisher.js'
 import { AgentProviderRegistry, type AgentProvider } from '../src/agent-provider.js'
@@ -87,7 +88,7 @@ async function fixture(outcome: 'admitted' | 'unknown' = 'admitted', withActor =
   const control: AgentPromptInputControl = { idleOnly: idle }
   const submit = (changed: { message?: AgentPromptMessageContent; control?: AgentPromptInputControl } = {}) => coordinator.submitInputPlan(
     session, run(), id, notification.wire, { kind: 'single-phase', data: notification.wire + '\r' }, condition, completionId, undefined, false, undefined, 0,
-    changed.message ?? message, 'default', undefined, undefined, undefined, key, changed.control ?? control)
+    changed.message ?? message, 'default', undefined, undefined, undefined, agentInputIdentity(key), changed.control ?? control)
   const submitIndependent = async (idleOnly: boolean) => {
     const latest = await deps.registry.refresh('recipient', original.run), nextId = 'independent-notification'
     const nextWire = wire.replace('original-message', 'independent-message'), completion = agentTurnCompletionIdentity(latest)!
@@ -100,7 +101,7 @@ async function fixture(outcome: 'admitted' | 'unknown' = 'admitted', withActor =
     return coordinator.submitInputPlan(h.client.agentSession('recipient'), run(), nextId, nextWire,
       { kind: 'single-phase', data: nextWire + '\r' }, agentPromptCondition(latest), completion, undefined, false, undefined, 0,
       idleOnly ? { a2aNotificationId: nextId, systemContext: nextWire } : { userContent: nextWire }, 'default', undefined, undefined, undefined,
-      nextKey, idleOnly ? { idleOnly: { completionId: completion, inputByte: 0 } } : undefined)
+      agentInputIdentity(nextKey), idleOnly ? { idleOnly: { completionId: completion, inputByte: 0 } } : undefined)
   }
   const submitOrdinary = async (agentSessionId: string, controlled: boolean) => {
     const current = h.client.agentSession(agentSessionId), prompt = 'Original unrelated human input'

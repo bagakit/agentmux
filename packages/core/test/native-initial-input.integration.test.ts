@@ -1,3 +1,4 @@
+import { agentInputIdentity } from '../src/agent-input-identity.js'
 import { access, appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -202,7 +203,7 @@ async function coordinator() {
   const source = { providerId: 'codex', nativeSessionId: 'initial-native' }
   const submit = (requiredNativeSource = source, onlyIfUnclaimed = true) => owner.submitInputPlan(session, run, key.submissionId, 'PRIVATE_QUEUE_ORIGINAL',
     { kind: 'single-phase', data: 'PRIVATE_QUEUE_ORIGINAL\r' }, { expectedRun: session.run, afterSubmissionId: null }, undefined, undefined, false,
-    undefined, undefined, { userContent: 'PRIVATE_QUEUE_ORIGINAL' }, undefined, undefined, undefined, undefined, key, { requiredNativeSource, onlyIfUnclaimed })
+    undefined, undefined, { userContent: 'PRIVATE_QUEUE_ORIGINAL' }, undefined, undefined, undefined, undefined, agentInputIdentity(key), { requiredNativeSource, onlyIfUnclaimed })
   return { run, session, store, registry, owner, key, source, send, prepare, kernel, submit }
 }
 it('refuses a different required Native object before preparing or claiming the original input', async () => {

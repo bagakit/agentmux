@@ -1,3 +1,4 @@
+import { agentInputIdentity } from '../src/agent-input-identity.js'
 import { fixtureEpoch as reshapeFixtureEpoch } from './helpers/fixture-values.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
@@ -46,7 +47,7 @@ async function fixture(singlePhase = false, acceptedThroughByte = 0) {
     const session = h.client.agentSession('recipient'), prompt = ' Original body\n kept exactly. '
     return inner.promptSubmission.submitInputPlan(session, run(session.run.runId), operationId, prompt,
       h.client.providers.get('codex').planPromptInput(prompt), core.agentPromptCondition(session),
-      undefined, undefined, true, undefined, undefined, { userContent: prompt }, 'default', undefined, undefined, undefined, inputKey)
+      undefined, undefined, true, undefined, undefined, { userContent: prompt }, 'default', undefined, undefined, undefined, inputKey && agentInputIdentity(inputKey))
   }
   const producerDeps = (inner.promptSubmission as unknown as { deps: {
     assertUncontrolledInput(key: AgentPromptInputKey): Promise<void>

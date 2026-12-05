@@ -1,3 +1,4 @@
+import { agentInputIdentity } from '../src/agent-input-identity.js'
 import { fixtureEpoch as _liveTailFixtureEpoch } from "./helpers/fixture-values.js"
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
@@ -69,7 +70,7 @@ async function fixture(working = true) {
     const current = h.client.agentSession('recipient')
     return coordinator.submitInputPlan(current, run(), id, text, options.inputPlan ?? plan,
       options.condition ?? { kind: 'manual-actor', expectedRun: initial.run }, undefined, options.signal,
-      false, undefined, undefined, { userContent: text }, 'immediate', undefined, undefined, undefined, key(id),
+      false, undefined, undefined, { userContent: text }, 'immediate', undefined, undefined, undefined, agentInputIdentity(key(id)),
       { ...(options.authority ? { authority: options.authority } : {}),
         authorizeDispatch: options.gate ?? (() => inner.messageQueue.authorizeInputDispatch(saved.control.ref, options.signal)) })
   }
