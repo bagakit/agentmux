@@ -112,6 +112,13 @@ export function hasLocalNativeWarning(state: Pick<State, 'runtimeEndpointWarning
     warning => warning.observationOrigin?.boundary === 'core-ctxmux')
 }
 type Listener = () => void
+// Leaf readers that depend on a single immutable field share the same Store
+// admission. Session, timeline and draft updates use the scoped routes below.
+type WorkfaceField = 'config' | 'agentComposerHistory' | 'agentOperations' | 'continuityControlIntents' | 'demands' |
+  'mailboxNotificationIntents' | 'mailboxNotificationFeedback' | 'mailboxNotificationHistory' |
+  'workbenchSpaceSelection' | 'spaceObjectIcons'
+const fieldReaders = new Map<WorkfaceField, Set<Listener>>()
+const composerCaretReaders = new Map<string | undefined, Set<Listener>>()
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener>; goalKey?: string | undefined; zoneId?: string | undefined }>()
 // One group per shared reader. Only primary visible Panes consume navigation.
 const sharedReaders = new Map<ConsumerKind | 'navigation', Set<RetainedConsumerScope>>()
@@ -246,6 +253,16 @@ function notify(current: State, previous: State): void {
   if (current.regionCaretFocus !== previous.regionCaretFocus) {
     for (const request of [previous.regionCaretFocus, current.regionCaretFocus]) {
       if (request) for (const scope of terminalsByRegion.get(request.regionId) ?? []) changed.add(scope)
+    }
+  }
+  const priorCaret = previous.regionCaretFocus, nextCaret = current.regionCaretFocus
+  if (nextCaret !== priorCaret || current.workbenchNavigationInputPolicy !== previous.workbenchNavigationInputPolicy) {
+    // Clear a replaced Region's pending observer and notify the current destination once.
+    if (priorCaret && priorCaret.regionId !== nextCaret?.regionId)
+      for (const reader of composerCaretReaders.get(priorCaret.regionId) ?? []) reader()
+    if (nextCaret) {
+      for (const reader of composerCaretReaders.get(nextCaret.regionId) ?? []) reader()
+      for (const reader of composerCaretReaders.get(undefined) ?? []) reader()
     }
   }
   const beforeReads = previous.noticeReadReceipts, afterReads = current.noticeReadReceipts
@@ -455,6 +472,9 @@ function notify(current: State, previous: State): void {
   }
   for (const scope of changed) for (const listener of listenersByScope.get(scope)?.listeners ?? []) listener()
   for (const reader of changedReaders ?? []) reader()
+  for (const [key, readers] of fieldReaders) {
+    if (current[key] !== previous[key]) for (const reader of readers) reader()
+  }
 }
 
 // Receipt-only readers never consume focus, configuration or Session publications.
@@ -553,19 +573,48 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
 }
 
 // A stable subscriber must not retain the Hook render's first selector context.
-function createScopedSubscription(kind: ConsumerKind, scope: RetainedConsumerScope) {
-  return (listener: Listener) => {
-    const release = scope.receiptScopes ? subscribeReceipts(scope.receiptScopes, listener) : subscribeScope(kind, scope, listener)
-    if (!unsubscribe) { observedGoalGraph = currentCoreSpatialGraph(); unsubscribe = useAppStore.subscribe(notify) }
-    return () => {
-      release()
-      if (!listenersByScope.size && !listenersByReceipt.size) {
-        unsubscribe?.()
-        unsubscribe = undefined
-        observedGoalGraph = null
-      }
+function retainSubscription(release: () => void) {
+  if (!unsubscribe) { observedGoalGraph = currentCoreSpatialGraph(); unsubscribe = useAppStore.subscribe(notify) }
+  return () => {
+    release()
+    if (!listenersByScope.size && !listenersByReceipt.size && !fieldReaders.size && !composerCaretReaders.size) {
+      unsubscribe?.()
+      unsubscribe = undefined
+      observedGoalGraph = null
     }
   }
+}
+
+function createScopedSubscription(kind: ConsumerKind, scope: RetainedConsumerScope) {
+  return (listener: Listener) => retainSubscription(scope.receiptScopes
+    ? subscribeReceipts(scope.receiptScopes, listener) : subscribeScope(kind, scope, listener))
+}
+
+function subscribeKey<K>(index: Map<K, Set<Listener>>, key: K, listener: Listener) {
+  const readers = index.get(key) ?? new Set<Listener>()
+  index.set(key, readers)
+  readers.add(listener)
+  return retainSubscription(() => {
+    if (readers.delete(listener) && !readers.size) index.delete(key)
+  })
+}
+
+export function subscribeComposerCaret(regionId: string | undefined, listener: Listener) {
+  return subscribeKey(composerCaretReaders, regionId, listener)
+}
+
+export function useWorkfaceField<K extends WorkfaceField, T>(key: K, select: (field: State[K]) => T, active = true): T {
+  const subscribe = useCallback((listener: Listener) => subscribeKey(fieldReaders, key, listener), [key])
+  const snapshot = () => select(useAppStore.getState()[key])
+  return useSyncExternalStore(active ? subscribe : inactiveSubscription, snapshot, snapshot)
+}
+
+function inactiveSubscription() { return () => {} }
+
+/** Optional readers with a broad dependency set release the global listener when closed. */
+export function useAppStoreWhen<T>(active: boolean, select: (state: State) => T): T {
+  const snapshot = () => select(useAppStore.getState())
+  return useSyncExternalStore(active ? useAppStore.subscribe : inactiveSubscription, snapshot, snapshot)
 }
 
 /** A transient Goal binding must be remembered even when React batches its removal. */

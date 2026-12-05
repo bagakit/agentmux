@@ -126,6 +126,7 @@ import { addressableAgentSessionId, copyableAgentSessionIdForTab } from '../lib/
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { fileViewAbsolutePath, fileViewActionLocation, fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
 import { unplacedWorkbenchCloseTarget, useAppStore } from '../store'
+import { useAppStoreWhen } from '../lib/use-observed-app-store'
 import type { SessionStopOutcome } from '../lib/session-stop-intent'
 import { useSessionStopElapsed } from '../lib/use-session-stop-elapsed'
 import { useSessionStop } from './SessionStop'
@@ -805,8 +806,8 @@ function WorkbenchRegionContent({
     : chrome?.target.kind === 'tab' && chrome.target.tabId === tab.id && swapTargets[0]?.regionId === node.regionId
   const surface = tab.regions[node.regionId]
   const projectionSource = sourceRegionProjectionReference(surface)
-  const source = useAppStore(state => projectionSource ? originalSourceEntryByKey(state, spaceMountKey(projectionSource.reference)) : undefined)
-  const sourceSnapshot = useAppStore(state => source ? state.mountedSpaceObservations[source.key]?.snapshot : undefined)
+  const source = useAppStoreWhen(Boolean(projectionSource), state => projectionSource ? originalSourceEntryByKey(state, spaceMountKey(projectionSource.reference)) : undefined)
+  const sourceSnapshot = useAppStoreWhen(Boolean(source), state => source ? state.mountedSpaceObservations[source.key]?.snapshot : undefined)
   const connector = useAgentConnectorMenu(node.regionId, surface ? addressableAgentSessionId(surface) : null, tab.id)
   const regionCount = Object.keys(tab.regions).length
   // 焦点是**一次**判定，两个消费者：CSS 类名（画环）与原生视图的让位量（browser 那格要按环宽内缩，

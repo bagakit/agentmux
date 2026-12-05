@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import * as DropdownMenu from './HoverDropdownMenu'
-import { useAppStore } from '../store'
+import { useWorkfaceField } from '../lib/use-observed-app-store'
 import { currentDemandIndex, currentDemandKey } from '../lib/goal-current-work'
 import { GOAL_RESPONSIBILITY_LABELS } from './GoalResponsibilitySummary'
 import { useGoalNavigation } from '../lib/use-goal-navigation'
@@ -11,7 +11,7 @@ const ThemeObjectGoalIcon = semanticIconComponent('object.goal')
 
 /** Original business facts only; neither terminal output nor Session status selects a Goal. */
 export const RegionCurrentDemand = memo(function RegionCurrentDemand({ agentSessionId, hostId }: { agentSessionId: string; hostId: string }) {
-  const work = useAppStore(state => currentDemandIndex(state.demands).get(currentDemandKey(hostId, agentSessionId)))
+  const work = useWorkfaceField('demands', demands => currentDemandIndex(demands).get(currentDemandKey(hostId, agentSessionId)))
   const open = useGoalNavigation()
   if (!work) return null
   const fact = work.goals[0]

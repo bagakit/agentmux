@@ -6,7 +6,7 @@ import * as DropdownMenu from './HoverDropdownMenu'
 import { useConnectorRoomName } from '../lib/use-connector-room-name'
 import { SettingsNavigation } from './SettingsNavigation'
 import { api } from '../lib/api'
-import { useAppStore } from '../store'
+import { useWorkfaceField } from '../lib/use-observed-app-store'
 import { readConnectorService } from '../lib/connector-service-observation'
 import type { ChannelEntry } from './settings/settings-catalog'
 import { connectorDiagnosisKey, useConnectorGroupDiagnosis, type CheckedGroupDiagnosis } from '../lib/use-connector-group-diagnosis'
@@ -28,7 +28,7 @@ type Props = {
 export function ConnectorHeaderLinks(props: Props) {
   const navigation = useContext(SettingsNavigation), channels = navigation?.channelEntries ?? []
   const [openChannel, setOpenChannel] = useState<string | null>(null)
-  const headerVisibility = useAppStore(state => state.config?.appearance.channelHeaderVisibility)
+  const headerVisibility = useWorkfaceField('config', config => config?.appearance.channelHeaderVisibility)
   const policyScope = JSON.stringify([props.hostingTarget, channels.map(channel => channel.adapterId)]), source = api.connections.call
   useEffect(() => {
     if (!props.visible || !props.hostingTarget) return

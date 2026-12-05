@@ -12,7 +12,7 @@ import { resolveComposerShortcuts } from '../../../shared/composer-shortcut-libr
 import type { AppConfig, WorkspaceDirectoryEntry, WorkspaceRecord } from '../../../shared/contracts'
 import { ConversationMessageAvatar } from '../components/ConversationMessageAvatar'
 import { SemanticIcon } from '../components/semantic-icons'
-import { useAppStore } from '../store'
+import { useAppStoreWhen } from './use-observed-app-store'
 import { api } from './api'
 import { readComposerDirectory } from './source-files-discovery'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
@@ -94,7 +94,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   // Keep the directory subscription dormant unless the editor actually requests references.
   const referenceOpen = kind === 'reference'
   const readAgents = useMemo(() => referenceOpen ? createAgentDirectorySelector() : null, [referenceOpen])
-  const directoryEntries = useAppStore(state => readAgents?.(state) ?? EMPTY)
+  const directoryEntries = useAppStoreWhen(referenceOpen, state => readAgents?.(state) ?? EMPTY)
   const agents = useMemo<ComposerSuggestion[]>(() => {
     const now = Date.now()
     const matches = filterAgentDirectory(directoryEntries, query?.query ?? '')

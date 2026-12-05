@@ -4,6 +4,7 @@ import type { AgentMuxMessageMetadata, AgentMuxMessageNotification, AgentPromptI
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { SessionHistoryReference } from '../../../shared/contracts'
 import { retainMailboxNotificationIntent, useAppStore } from '../store'
+import { useWorkfaceField } from './use-observed-app-store'
 import { mailboxNotificationIntentKey, mailboxNotificationScope, mailboxNotificationSubject, type MailboxNotificationIntent, type MailboxNotificationFeedback, type MailboxNotificationHistory } from './mailbox-notification-intent'
 import { api } from './api'
 
@@ -49,9 +50,9 @@ function observe(intent: MailboxNotificationIntent, result: MailboxNotificationF
 /** Durable client correlation is separate from transient observations of the original Core receipt. */
 export function useMailboxNotifications(reference: SessionHistoryReference, messages: readonly AgentMuxMessageMetadata[]) {
   const subject = mailboxNotificationSubject({ hostId: reference.hostId, participantSessionId: reference.agentSessionId })
-  const intents = useAppStore(state => state.mailboxNotificationIntents[subject] ?? EMPTY_INTENTS)
-  const observations = useAppStore(state => state.mailboxNotificationFeedback[subject] ?? EMPTY_FEEDBACK)
-  const histories = useAppStore(state => state.mailboxNotificationHistory[subject] ?? EMPTY_HISTORY)
+  const intents = useWorkfaceField('mailboxNotificationIntents', rows => rows[subject] ?? EMPTY_INTENTS)
+  const observations = useWorkfaceField('mailboxNotificationFeedback', rows => rows[subject] ?? EMPTY_FEEDBACK)
+  const histories = useWorkfaceField('mailboxNotificationHistory', rows => rows[subject] ?? EMPTY_HISTORY)
   const scope = (messageId: string) => mailboxNotificationScope({ hostId: reference.hostId, participantSessionId: reference.agentSessionId, messageId })
   const byMessage = useMemo(() => {
     const index = new Map<string, MailboxNotificationIntent[]>()

@@ -3,10 +3,13 @@ import type { ConversationSenderDetails } from '@agentmux/client-ui/conversation
 import { resolveConversationDetailLevel } from '@agentmux/client-ui/conversation-detail-level'
 import { resolveConversationShowSendReceipts, resolveConversationConfirmedSendReceipt } from '@agentmux/client-ui/conversation-send-receipts'
 import { lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useWorkbenchDocument } from '../lib/workbench-document'
+import { observeWorkbenchHostPlacement } from '../lib/workbench-host-placement'
 import { desktopElementVisible, desktopPresentationCommitted, desktopSpacePrimaryRegionMatches } from '../lib/desktop-presentation'
 import { useAppStore, compareAndSwapCapsuleQuestionEditor, flushCapsuleQuestionEditors } from '../store'
+import { subscribeComposerCaret, useWorkfaceField } from '../lib/use-observed-app-store'
 import { CapsuleQuestionEditorsContext, type CapsuleQuestionEditorPort } from '../lib/capsule-question-editors'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
@@ -32,18 +35,30 @@ const DrawioFilePreview = lazy(() => import('./file-preview/DiagramFilePreview')
 
 /** Focus intents are Desktop workface facts; a shared editor only registers its own DOM target. */
 export function bindDesktopComposerFocus(target: HTMLElement, focus: () => boolean): () => void {
+  // WorkbenchRegionOwners keys the retained subtree by Region. Tab and window
+  // moves preserve that key. Recheck the committed DOM before every focus attempt.
+  const currentRegion = () => target.closest<HTMLElement>('[data-workbench-region-id]')?.dataset.workbenchRegionId
+  let regionId = currentRegion()
   let observer: MutationObserver | undefined
   let queued = false
   let disposed = false
   const stopObserving = (): void => { observer?.disconnect(); observer = undefined }
   const update = (): void => {
     stopObserving()
+    if (disposed) return
+    // Portal content may bind before its first placement commits.
+    if (!regionId) {
+      regionId = currentRegion()
+      if (!regionId) return
+      unsubscribe()
+      unsubscribe = subscribeComposerCaret(regionId, schedule)
+    }
     const intent = useAppStore.getState().regionCaretFocus
-    if (!intent || intent.target === 'terminal' ||
-      target.closest<HTMLElement>('[data-workbench-region-id]')?.dataset.workbenchRegionId !== intent.regionId) return
+    if (!intent || intent.target === 'terminal' || intent.regionId !== regionId) return
     const attempt = (): void => {
       const state = useAppStore.getState()
-      if (state.regionCaretFocus?.nonce !== intent.nonce) { stopObserving(); return }
+      if (disposed || state.regionCaretFocus?.nonce !== intent.nonce) { stopObserving(); return }
+      if (!target.isConnected || currentRegion() !== intent.regionId) return
       if (target.closest('[data-input-surface="terminal"]')) return
       if (state.workbenchNavigationInputPolicy === 'target' &&
         (target.closest('[data-pmo-teams-topic-floating]') ||
@@ -70,7 +85,7 @@ export function bindDesktopComposerFocus(target: HTMLElement, focus: () => boole
     observer = new (target.ownerDocument.defaultView?.MutationObserver ?? MutationObserver)(records => {
       const moved = records.some(record => record.type === 'childList' &&
         [...record.addedNodes, ...record.removedNodes].some(node => node.contains(target)))
-      if (moved) watchPlacement()
+      if (moved && target.isConnected) watchPlacement()
       if (moved || records.some(record => record.type === 'attributes')) attempt()
     })
     watchPlacement()
@@ -78,19 +93,14 @@ export function bindDesktopComposerFocus(target: HTMLElement, focus: () => boole
   const schedule = (): void => {
     if (queued) return
     queued = true
-    queueMicrotask(() => {
-      queued = false
-      if (!disposed) update()
-    })
+    queueMicrotask(() => { queued = false; update() })
   }
-  const unsubscribe = useAppStore.subscribe((state, previous) => {
-    // The public owner publishes its location and target policy in one call.
-    // Observe the committed choice after both synchronous Store updates.
-    if (state.regionCaretFocus !== previous.regionCaretFocus ||
-      state.regionCaretFocus && state.workbenchNavigationInputPolicy !== previous.workbenchNavigationInputPolicy) schedule()
-  })
-  schedule()
-  return () => { disposed = true; unsubscribe(); stopObserving() }
+  // Observe the committed choice after both synchronous location and policy updates.
+  let unsubscribe = subscribeComposerCaret(regionId, schedule)
+  // The host can receive its first Region or a new window after the intent.
+  // Placement sends the initial check too, without observing ordinary DOM changes.
+  const releasePlacement = observeWorkbenchHostPlacement(target, schedule)
+  return () => { disposed = true; releasePlacement(); unsubscribe(); stopObserving() }
 }
 
 function SenderProject({ project }: { project: NonNullable<ConversationSenderDetails['project']> }) {
@@ -156,10 +166,12 @@ const desktopPlatform: ClientUiPlatform = {
 /** Electron IO, the Desktop identity surface and its workface focus policy stay in this client. */
 export function DesktopClientUiProvider({ children, document: presentationDocument }: { children: ReactNode; document?: Document }) {
   const [png, setPng] = useState<MarkdownPngRequest | null>(null)
-  const detailLevel = useAppStore(state => state.config?.appearance.conversationDetailLevel)
-  const selfName = useAppStore(state => state.config?.profile?.displayName?.trim())
-  const showSendReceipts = useAppStore(state => state.config?.appearance.conversationShowSendReceipts)
-  const confirmedSendReceipt = useAppStore(state => state.config?.appearance.conversationConfirmedSendReceipt)
+  const { detailLevel, selfName, showSendReceipts, confirmedSendReceipt } = useWorkfaceField('config', useShallow(config => ({
+    detailLevel: config?.appearance.conversationDetailLevel,
+    selfName: config?.profile?.displayName?.trim(),
+    showSendReceipts: config?.appearance.conversationShowSendReceipts,
+    confirmedSendReceipt: config?.appearance.conversationConfirmedSendReceipt
+  })))
   const contextDocument = useWorkbenchDocument()
   const ownerDocument = presentationDocument ?? contextDocument
   const platform = useMemo<ClientUiPlatform>(() => ({ ...desktopPlatform, ...(typeof __AGENTMUX_WEB_PREVIEW__ === 'undefined' || !__AGENTMUX_WEB_PREVIEW__ ? { previewMarkdownPng: setPng } : {}), ownerDocument, conversationDetailLevel: resolveConversationDetailLevel(detailLevel),

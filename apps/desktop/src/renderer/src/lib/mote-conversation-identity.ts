@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { scratchTopicIdentityPath, scratchTopicLogicalPath, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
-import { useAppStore } from '../store'
+import { useAppStoreWhen, useWorkfaceField } from './use-observed-app-store'
 import { sessionPresentationSettings } from './session-presentation'
 import { publishedTopicDirectory, scratchTopicKind, scratchTopicsScope } from './scratch-topic-snapshots'
 import { topicSpaceIconTarget, type SpaceIconChoice } from './space-object-appearance'
@@ -16,7 +16,7 @@ export type MoteConversationOwner = MoteConversationIdentity & {
 
 /** Original Tab/Topic facts work even when the retained View paints in another portal. */
 export function useMoteConversationOwner(workspaceId: string, tabId: string | undefined, visible: boolean): MoteConversationOwner | null {
-  const facts = useAppStore(useShallow(state => {
+  const facts = useAppStoreWhen(visible && Boolean(tabId), useShallow(state => {
     const tab = visible && tabId ? state.tabs[tabId] : undefined
     const topicId = tab?.workspaceId === workspaceId ? tab.topicId : undefined
     if (!topicId) return null
@@ -37,7 +37,7 @@ export function useMoteConversationOwner(workspaceId: string, tabId: string | un
     return { workspaceId, topicId: topic.id, objectKey: target.key, name: topic.title,
       hostId: workspace.hostId, identityDirectoryPath, physicalDirectoryPath, ...(topic.confirmedDirectoryPaths ? { confirmedDirectoryPaths: topic.confirmedDirectoryPaths } : {}) }
   }, [facts, workspaceId])
-  const icon = useAppStore(state => owner ? state.spaceObjectIcons[owner.objectKey] ?? null : null)
+  const icon = useWorkfaceField('spaceObjectIcons', icons => owner ? icons[owner.objectKey] ?? null : null)
   return useMemo(() => owner ? { ...owner, icon } : null, [owner, icon])
 }
 

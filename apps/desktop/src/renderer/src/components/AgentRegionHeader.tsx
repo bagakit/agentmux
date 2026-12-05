@@ -3,10 +3,10 @@ import { AgentOperationFeedback } from './AgentOperationFeedback'
 import { RegionCurrentDemand } from './RegionCurrentDemand'
 import { AgentConnections } from './AgentConnections'
 import { AgentHandsonOrigins } from './AgentHandsonOrigins'
-import { useAppStore } from '../store'
-import { sessionPresentationById } from '../lib/session-presentation'
+import { useObservedAppStore, useWorkfaceField } from '../lib/use-observed-app-store'
+import { createSessionWorkfaceSelector } from '../lib/session-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AgentSessionControl } from '../../../shared/contracts'
 import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { SettingsNavigation } from './SettingsNavigation'
@@ -65,12 +65,15 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
   nativeSession?: AgentNativeSourceReference | undefined
 }) {
   const settings = useContext(SettingsNavigation)
-  const connectorSession = useAppStore(state => {
-    const session = sessionKind === 'agent' ? sessionPresentationById(state.sessions).get(sessionId) : undefined
+  const scope = useMemo(() => ({ sessionIds: sessionKind === 'agent' ? [sessionId] : [],
+    navigation: false, liveSessionDisplay: visible }), [sessionKind, sessionId, visible])
+  const selectSession = useMemo(() => createSessionWorkfaceSelector(sessionId, visible), [sessionId, visible])
+  const connectorSession = useObservedAppStore('avatar', visible, scope, state => {
+    const session = sessionKind === 'agent' ? selectSession(state) : undefined
     return session?.kind === 'agent' ? session : undefined
   })
   const presentation = useContext(WorkbenchPresentationContext)
-  const selectedRegion = useAppStore(state => Boolean(regionId && state.workbenchSpaceSelection?.regionId === regionId))
+  const selectedRegion = useWorkfaceField('workbenchSpaceSelection', selection => Boolean(regionId && selection?.regionId === regionId))
   const promotion = useAgentPromotion(readOnly ? null : connectorSession, name, presentation.reference && regionId ? { ...presentation.reference, regionId } : undefined, regionId, onPromotion)
   const entries = useRegionMenuEntries()
   const active = useWorkbenchPresentationActive()

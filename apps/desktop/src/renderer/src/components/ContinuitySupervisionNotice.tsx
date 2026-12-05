@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { useAppStore } from '../store'
+import { useWorkfaceField } from '../lib/use-observed-app-store'
 import { continuityControlKey, continuityControlRequests } from '../lib/continuity-control-intent'
 import { continuitySupervisionPresentation } from '../lib/continuity-supervision'
 import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
@@ -10,7 +11,7 @@ import { ServiceWindowNotice } from './ServiceWindowNotice'
 /** The original workface keeps its terminal and draft; controls only address the Core metadata owner. */
 export function ContinuitySupervisionNotice({ session, readOnly = false }: { session: Extract<SessionSnapshot, { kind: 'agent' }>; readOnly?: boolean }) {
   const key = continuityControlKey(session.hostId, session.id)
-  const original = useAppStore(state => state.continuityControlIntents[key])
+  const original = useWorkfaceField('continuityControlIntents', intents => intents[key])
   const pending = continuityControlRequests(original, session.hostId, session.id)
   const projection = continuitySupervisionPresentation(session)
   const [budget, setBudget] = useState('3'), [busy, setBusy] = useState<Record<string, boolean>>({}), [feedback, setFeedback] = useState('')

@@ -2,6 +2,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useMemo, useRef } from 'react'
 import type { AppConfig } from '../../../shared/contracts'
 import { useAppStore } from '../store'
+import { useWorkfaceField } from '../lib/use-observed-app-store'
 import { agentWorkPlacement, workHostLabel, workReferenceHostId, type AgentWorkSource, type launcherWorkPlacement } from '../lib/agent-work-mode'
 import { hostConnectionPresentation } from '../lib/host-connection-presentation'
 import { useWorkbenchNameTooltip, useWorkbenchTooltipFocus } from './WorkbenchNameTooltip'
@@ -29,7 +30,7 @@ export function AgentWorkModeBadge({ source, sourceSelection, placement: supplie
   showLocal?: boolean
   hideTooltip?: boolean
 }) {
-  const configured = useAppStore(state => suppliedHosts ? NO_HOSTS : state.config?.hosts ?? NO_HOSTS)
+  const configured = useWorkfaceField('config', config => suppliedHosts ? NO_HOSTS : config?.hosts ?? NO_HOSTS)
   const hosts = suppliedHosts ?? configured
   const reference = workReferenceHostId(hosts)
   const placement = suppliedPlacement ?? (source ? agentWorkPlacement(source, reference) : null)

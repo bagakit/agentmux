@@ -32,7 +32,8 @@ import { OriginalInputWaitingControl } from './OriginalInputWaitingControl'
 import { useMailboxMotion } from './use-mailbox-motion'
 import type { EditQueuedMessage } from './ComposerQueuedMessageEditor'
 import { ComposerOutbox, queuedInputAccepted, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
-import { useAppStore, type AgentSteerQueueEntry } from '../store'
+import type { AgentSteerQueueEntry } from '../store'
+import { useAppStoreWhen } from '../lib/use-observed-app-store'
 import { useWorkbenchInputArchive } from '../lib/use-workbench-input-archive'
 import { archivedInputMatchesSession } from '../lib/workbench-input-archive'
 import { serviceNoticeFingerprint, useReadReceipts, type useServiceNotices } from '../lib/use-service-notices'
@@ -316,9 +317,9 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
     : progress?.target === progressTarget ? progress.status : 'checking'
   const saveUnconfirmed = progressStatus === 'save-unconfirmed'
 
-  const storeSession = useAppStore((state) =>
-    propControl !== undefined ? undefined : state.sessions.find((s) => s.id === timeline?.agentSessionId)
-  )
+  const lookupId = propControl === undefined ? timeline?.agentSessionId : undefined
+  const storeSession = useAppStoreWhen(Boolean(lookupId), state =>
+    lookupId ? state.sessions.find(session => session.id === lookupId) : undefined)
   const effectiveControl: AgentSessionControl | undefined =
     propControl === null ? undefined : propControl ?? (storeSession?.kind === 'agent' ? storeSession.control : undefined)
 

@@ -9,7 +9,7 @@ import type { AgentSessionControl, AgentTimelineSnapshot, SessionHistoryReferenc
 import type { ConversationReadApi } from '../../../shared/conversation-read'
 import { api } from './api'
 import { copyTextToClipboard } from './clipboard-copy'
-import { useAppStore } from '../store'
+import { useWorkfaceField } from './use-observed-app-store'
 import { useSessionUserMessages } from './session-user-messages'
 import { userInputHistoryMessages } from './user-input-history'
 import { projectSessionInputs } from '@agentmux/core/conversation'
@@ -104,8 +104,8 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     ...(sourceHostId ? { sourceHostId } : {}), messages: userMessages, inputs: native.messages }),
   [reference?.hostId, sid, sourceHostId, userMessages, native.messages])
   useEffect(() => () => action.current?.abort(), [scope, visible, mailboxOpen, history.query])
-  const local = useAppStore(state => Object.hasOwn(state.agentComposerHistory, sessionId)
-    ? state.agentComposerHistory[sessionId] ?? EMPTY : EMPTY)
+  const local = useWorkfaceField('agentComposerHistory', history => Object.hasOwn(history, sessionId)
+    ? history[sessionId] ?? EMPTY : EMPTY, visible)
   const records = useMemo(() => groups.filter(group => group.primary?.contentParts.every(part => part.kind === 'text')).reverse(), [groups])
   const entries = useMemo(() => [...records.map(record => record.primary!.content), ...local], [local, records])
   const olderBefore = !reference || mailboxOpen && history.complete ? undefined : records[0]?.id ?? null

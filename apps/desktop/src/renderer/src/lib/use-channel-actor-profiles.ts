@@ -5,7 +5,7 @@ import { channelActorKey, channelMetadataSubjectKey, type ChannelActorProfileObs
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { useAppStore } from '../store'
+import { useWorkfaceField } from './use-observed-app-store'
 import { connectorProfileGroupKey, useConnectorProfileGroups, type ConnectorProfileGroup } from './use-connector-room-name'
 
 type ExternalAuthor = Extract<AgentSessionUserMessage['author'], { kind: 'external' }>
@@ -17,7 +17,7 @@ export const channelProfileKey = (author: ExternalAuthor) => JSON.stringify([
 
 /** The reading selects original people and conversations; the shared metadata owner reads their profiles. */
 export function useChannelActorProfiles(authors: readonly ExternalAuthor[], owner: Pick<ConversationWindowSnapshot, 'hostId' | 'sourceHostId'> | undefined, visible: boolean) {
-  const localHostId = useAppStore(state => state.config?.hosts.find(host => host.kind === 'local')?.id)
+  const localHostId = useWorkfaceField('config', config => config?.hosts.find(host => host.kind === 'local')?.id)
   const actors = new Map(authors.map(author => [channelProfileKey(author), author]))
   const identity = JSON.stringify([...actors.keys()].sort())
   const legacyLocal = Boolean(localHostId && owner?.hostId === localHostId && owner.sourceHostId === localHostId)

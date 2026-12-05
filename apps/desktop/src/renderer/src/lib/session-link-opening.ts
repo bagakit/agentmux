@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import type { LinkClickModifiers } from '@agentmux/client-ui/components/AgentMarkdown'
 import { resolveFocusLinkDestination } from '../../../shared/focus-preferences'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
+import { observeTerminalAssociation } from './use-observed-app-store'
 import { api } from './api'
 import { mainFocusPresentation } from './focus-tab-projection'
 import { createSessionProjectFileContextSelector, sessionFileResourcePath, type SessionProjectFileContext } from './session-project-file-context'
@@ -145,16 +146,18 @@ export function useSessionLinkOpening(origin: OpenHttpLinkOrigin, onService?: (m
   const next = useRef(0)
   useLayoutEffect(() => { setRequest(null) }, [selector, surface])
   useLayoutEffect(() => {
+    if (!fileRequest?.file) {
+      return observeTerminalAssociation(origin.sessionId ?? '', state => selector.observeAssociation(state, 'release'))
+    }
+    const { context } = fileRequest.file
     const observe = (state: ReturnType<typeof useAppStore.getState>) => {
-      if (!fileRequest?.file) {
-        selector.observeAssociation(state)
-      } else if (selector(state) !== fileRequest.file.context) {
+      if (selector(state) !== context) {
         setRequest(current => current === fileRequest ? null : current)
       }
     }
     observe(useAppStore.getState())
     return useAppStore.subscribe(observe)
-  }, [selector, fileRequest])
+  }, [selector, fileRequest, origin.sessionId])
   const failure = useCallback((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error)
     if (onService) onService(message); else useAppStore.getState().reportError(error)

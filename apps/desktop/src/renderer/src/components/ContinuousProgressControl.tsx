@@ -17,6 +17,11 @@ import type { ProgressUpdateRequest, ProgressRequest, OriginalContinuousProgress
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from '../lib/launcher-state'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
+function ProgressWorkspace({ path, hostId }: { path: string; hostId: string }) {
+  const label = usePathDisplay()(path, hostId)
+  return <dd title={label}>{label}</dd>
+}
+
 export type ContinuousProgressStatus = CalendarScheduleStatus
 export type ContinuousProgressSession = Pick<Extract<SessionSnapshot, { kind: 'agent' }>, 'hostId' | 'id' | 'control' | 'providerId' | 'workspacePath' | 'label'> & {
   status: Pick<SessionSnapshot['status'], 'state'>
@@ -50,7 +55,6 @@ type ContinuousProgressControlProps = {
   observing?: boolean
 } & ({ session: ContinuousProgressSession; original?: never } | { original: OriginalContinuousProgressControl; session?: never })
 export function ContinuousProgressControl({ session, original, targetName, onStatusChange, presented = true, visible = presented, observing = visible }: ContinuousProgressControlProps) {
-  const displayPath = usePathDisplay()
   const target = useMemo(() => original?.target ?? { hostId: session!.control.hostId, agentSessionId: session!.control.agentSessionId,
     providerId: session!.providerId, workspacePath: session!.workspacePath },
   [original?.identity, original?.target.hostId, original?.target.agentSessionId, original?.target.providerId, original?.target.workspacePath,
@@ -429,7 +433,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
         <dt>Provider</dt><dd>{agentProviderLabel(target.providerId)} ({target.providerId})</dd>
         <dt>Host</dt><dd>{target.hostId}</dd>
         <dt>Session</dt><dd>{target.agentSessionId}</dd>
-        <dt>Workspace</dt><dd title={displayPath(target.workspacePath, target.hostId)}>{displayPath(target.workspacePath, target.hostId)}</dd>
+        <dt>Workspace</dt><ProgressWorkspace path={target.workspacePath} hostId={target.hostId} />
       </dl>
     </details>
     </> : null}

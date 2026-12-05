@@ -7,6 +7,7 @@ import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
+import { useWorkfaceField } from '../lib/use-observed-app-store'
 import { type OpenDestination, type OpenHttpLinkOrigin } from '../lib/open-destination'
 import { CURRENT_FORK_DESTINATIONS, currentForkRequest, currentForkSourceMatches, currentForkUnavailableReason, supportsCurrentFork,
   retainedCoreForkOperation, retainedCurrentForkOperation, reviewCurrentFork, type CurrentForkReview, type CurrentForkSession } from '../lib/agent-current-fork'
@@ -69,7 +70,7 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
   }
   const [state, setState] = useState<ForkState>(restoredState)
   const operationKey = state.operation ? agentOperationKey(state.operation) : null
-  const sharedOperation = useAppStore(current => operationKey ? current.agentOperations[operationKey] : undefined)
+  const sharedOperation = useWorkfaceField('agentOperations', operations => operationKey ? operations[operationKey] : undefined)
   const stateRef = useRef(state)
   const mounted = useRef(true)
   const ownerKey = JSON.stringify([session?.id, session?.control.hostId, session?.control.agentSessionId, session?.control.run.runId])

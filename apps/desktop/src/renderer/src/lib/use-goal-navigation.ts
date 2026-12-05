@@ -6,10 +6,9 @@ import { useAppStore } from '../store'
 
 /** The existing Goal-only control and service window remain the navigation and feedback owners. */
 export function useGoalNavigation() {
-  const execute = useAppStore(state => state.executeControl)
   return useCallback(async (goalId: string, ticket?: { nodeId: string; address: AmuxGoalAddress | undefined }) => {
     try {
-      const result = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(),
+      const result = await useAppStore.getState().executeControl({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(),
         operation: 'focus', target: { kind: 'goal', goalId, ...(ticket ? { nodeId: ticket.nodeId, section: 'plan' } : {}),
           ...(ticket?.address ? { runtimeId: ticket.address.runtimeId, namespace: ticket.address.namespace } : {}) }, inputPolicy: 'preserve' })
       if (result.operation !== 'focus' || result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed') {
@@ -24,5 +23,5 @@ export function useGoalNavigation() {
       useAppStore.getState().reportError(error, { kind: 'indeterminate',
         summary: 'Goal navigation did not complete. The current work surface and healthy Agents are kept; review the original Goal before retrying.' })
     }
-  }, [execute])
+  }, [])
 }
