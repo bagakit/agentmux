@@ -7,6 +7,11 @@ import { zoneFileResource } from './file-resource-model.js'
 import { DOCUMENT_MAX_BYTES, SEARCH_MAX_BYTES, SEARCH_MAX_CANDIDATES } from './knowledge-budget.js'
 
 const key = (spaceId: string) => 'owned:project-knowledge:' + spaceId
+// A Topic changes the workface, not the source. Retain the original Zone for reads and removal.
+function coverageKey({resource, path, kind}: ProjectKnowledgeSource) {
+  const { hostId, workspaceId, workspacePath, zonePath } = resource
+  return JSON.stringify([hostId, workspaceId, workspacePath, zonePath, path, kind])
+}
 function mismatch(): never {
   throw new AgentMuxError('The project or its original Zone changed. Keep the original reference and inspect the project before retrying.', 'PROJECT_KNOWLEDGE_RESOURCE_CHANGED')
 }
@@ -48,6 +53,9 @@ export async function changeProjectSource(input: ProjectKnowledgeChange, files: 
   if (old.revision !== expectedRevision) mismatch()
   if (action === 'add') {
     const original = mapped(current.graph, spaceId, source)
+    const key = coverageKey(source)
+    if (old.sources.some(item => item.resource.zoneId !== source.resource.zoneId && coverageKey(item) === key))
+      throw new AgentMuxError('This source is already included in project knowledge. Its original Zone is kept.', 'PROJECT_KNOWLEDGE_SOURCE_INCLUDED')
     const target = request(spaceId, source)
     const result = await files.stat(target)
     const observation = result.result
@@ -87,10 +95,13 @@ export async function projectKnowledge(input: ProjectKnowledgeQuery, files: File
       const original = mapped(current.graph, spaceId, source)
       let paths = [source.path]
       if (source.kind === 'directory') {
+        const directory = coverageKey(source)
+        if (seen.has(directory)) continue
         const target = { ...request(spaceId, source), limit: remaining }
         const result = parseFileListResult(await files.list(target, signal ? { signal } : {}), target)
         if (result.result.status !== 'listed') throw new Error(result.result.status === 'unknown' ? result.result.message : 'Directory listing unavailable.')
         check(result.resource, source, original)
+        seen.add(directory)
         if (!result.result.complete || result.result.omitted !== 'none')
           listing.unavailable.push(source.path + ': ' + (result.result.partialReason ?? result.result.omitted))
         paths = result.result.files.map(file => source.path === '.' ? file : source.path + '/' + file)
@@ -100,7 +111,7 @@ export async function projectKnowledge(input: ProjectKnowledgeQuery, files: File
         signal?.throwIfAborted()
         if (!/\.(md|markdown)$/iu.test(path)) continue
         const child: ProjectKnowledgeSource = { resource: source.resource, path, kind: 'markdown' }
-        const identity = projectSourceKey(child)
+        const identity = coverageKey(child)
         if (seen.has(identity)) continue
         seen.add(identity)
         if (!query || path.toLocaleLowerCase().includes(query)) {

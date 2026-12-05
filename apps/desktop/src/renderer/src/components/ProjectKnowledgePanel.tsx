@@ -108,7 +108,7 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
     } catch (cause) { if (alive.current) setIssue(presentError(cause)) }
   }
   const add = candidate ?? { resource, path:'.', kind:'directory' as const }
-  const included = listing?.sources.some(s => sameTopicKnowledgeResource(s.resource,add.resource) && s.path === add.path && s.kind === add.kind)
+  const included = listing?.sources.some(s => sameDirectory(s.resource,add.resource) && s.path === add.path && s.kind === add.kind)
   return <section className="topic-knowledge-panel project-knowledge" aria-label="Project knowledge">
     <header className="topic-knowledge-panel__header">
       <span className="topic-knowledge-scope"><Book size={14}/><strong>Project knowledge</strong></span>
