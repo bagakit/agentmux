@@ -340,7 +340,7 @@ describe('T-010 真机竖切：snapshot → click(ref) → re-snapshot', () => {
 
   it('第一张快照在真页面上有收获，且带得出可点的 ref', async () => {
     const result = await probe()
-    // 「扫到有收获」而不是「没抛错」：空树是第三种白绿（AGENTS.md:85-88）。
+    // 「扫到有收获」而不是「没抛错」：空树会让测试误通过（docs/testing/strategy.md《任务验收与假绿防护》）。
     expect(result.firstNodeCount ?? 0, '快照是空的——snapshot 在真页面上没收获').toBeGreaterThan(0)
     expect(result.firstRefs ?? [], '一个带 ref 的节点都没有——按 ref 驱动无从谈起').not.toHaveLength(0)
     expect(result.targetRef, 'snapshot 里认不出那个按钮').toBeTruthy()

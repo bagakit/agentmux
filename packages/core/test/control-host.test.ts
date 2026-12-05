@@ -354,7 +354,7 @@ describe('Control protocol', () => {
       code: 'return 1'
     })).toThrow('Browser target')
     // 没有程序就没有这次请求。缺席被静默收成空串的话，Agent 会拿到一份"跑完了、什么都没发生"的
-    // 成功回执——那正是 AGENTS.md:32-52 禁止的那种分不清。
+    // 成功回执——那正是 AGENTS.md《健康能力与未知状态》禁止的那种分不清。
     expect(() => parseAgentMuxControlRequest({
       schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION,
       requestId: 'run-no-code',
@@ -579,7 +579,7 @@ describe('Control protocol', () => {
       if (!receipt.ok || receipt.operation !== 'browser.run') throw new Error('not a browser.run success receipt')
       return receipt.result.outcome.kind
     })
-    // 自检：四条都真的过了线，否则下面的去重判据在对空气生效（AGENTS.md:85-88）。
+    // 自检：四条都真的过了线，否则下面的去重判据在对空气生效（docs/testing/strategy.md《任务验收与假绿防护》）。
     expect(parsed, '不是四条都被解析出来').toHaveLength(4)
     expect(new Set(parsed).size, '四类结局在线上被折并了——"分不清"这一类正是被折掉的那个').toBe(4)
     // 认不出的 kind 必须抛，而不是折成某一类。折成 indeterminate 看起来保守，实则把协议缺陷

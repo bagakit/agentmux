@@ -108,7 +108,7 @@ describe('Topic 行的视觉收敛', () => {
     //
     // 此前锚点写的是 `className="workspace-topic-agents"`，而那个类名早已不存在（头像簇换成了
     // 共享的 `SelectorPresence`）。`indexOf` 返回 -1，`slice(-1, 23870)` 得到**空串**，于是下面两条
-    // `not.toContain` 恒真——判据在盘上、看着有主，实际一个字符都没扫（AGENTS.md:85-88 的第三种白绿）。
+    // `not.toContain` 恒真——判据在盘上、看着有主，实际一个字符都没扫（docs/testing/strategy.md《任务验收与假绿防护》）。
     const start = source.indexOf('<SortableTopicItem')
     const end = source.indexOf('</SortableTopicItem>')
     expect(start, '行的起锚点不见了——下面扫的是空内容').toBeGreaterThan(-1)

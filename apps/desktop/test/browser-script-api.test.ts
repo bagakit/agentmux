@@ -261,7 +261,7 @@ describe('页面函数库', () => {
     })
 
     expect(result.completed, `脚本没跑完：${JSON.stringify(result)}`).toBe(true)
-    // 先证伪造这一步真的发生了，否则下面那条在对空气生效（AGENTS.md:85-88）。
+    // 先证伪造这一步真的发生了，否则下面那条在对空气生效（docs/testing/strategy.md《任务验收与假绿防护》）。
     expect(result.completed && result.value, '脚本根本没写出伪造消息，这条守卫没被考验到').toBe(true)
     expect(
       host.calls.filter((call) => call.name === 'click'),
@@ -305,7 +305,7 @@ describe('页面函数库', () => {
     const root = join(import.meta.dirname, '..', '..', '..')
     const control = readFileSync(join(root, 'packages/core/src/control.ts'), 'utf8')
 
-    // 先证扫描面真的读到了东西，否则路径写错时这条恒绿（AGENTS.md:85-88）。
+    // 先证扫描面真的读到了东西，否则路径写错时这条恒绿（docs/testing/strategy.md《任务验收与假绿防护》）。
     expect(control, 'control.ts 没读到内容，这条在对空气生效').toContain('AgentMuxControlRequest')
 
     // 只点名那几个专属这套库的名字：click / wait 这种词在任何代码库里都可能作为别的东西出现，

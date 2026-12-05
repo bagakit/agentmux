@@ -7,7 +7,7 @@ import type { BrowserScriptFailure } from '@agentmux/browser/operations'
 /**
  * 从「执行器的失败」到「契约的结局」这一次翻译，以及授权闸真的在那条必经之路上。
  *
- * 这两件事放一个文件，是因为它们守的是同一条原则（AGENTS.md:32-52）的两侧：
+ * 这两件事放一个文件，是因为它们守的是同一条原则（AGENTS.md《健康能力与未知状态》）的两侧：
  * 结局不许折并（否则 Agent 走错方向），拒绝不许静默（否则用户不知道去哪开）。
  */
 
@@ -23,7 +23,7 @@ describe('Agent 程序的结局翻译', () => {
     ]
     const kinds = failures.map((failure) => browserRunOutcomeFromFailure(failure).kind)
 
-    // 自检：四支都真的被翻译了，否则下面的判据在对空气生效（AGENTS.md:85-88）。
+    // 自检：四支都真的被翻译了，否则下面的判据在对空气生效（docs/testing/strategy.md《任务验收与假绿防护》）。
     expect(kinds, '不是四支都跑到了').toHaveLength(4)
     expect(kinds).toEqual(['script-failed', 'stopped', 'stopped', 'indeterminate'])
   })

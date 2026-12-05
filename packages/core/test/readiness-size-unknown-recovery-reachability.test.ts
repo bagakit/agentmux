@@ -15,7 +15,7 @@ import type { AgentMuxStoredAgentSession } from '../src/types.js'
 // projectRun 就把 cols 投影成 null（ctxmux-run-adapter.ts:642），缓存只由我们自己的 resize 回执
 // 填（:1059）——也就是说 Run 刚起、我们还没 resize 过的那个窗口里，这个码本来就会出现。
 //
-// 看起来像 AGENTS.md 原则 11 第 2 类：Agent 活着，是我们取尺寸这一步坏了，却让此后每条 prompt
+// 乍看符合 AGENTS.md《健康能力与未知状态》中的探测失败场景。Agent 活着，是我们取尺寸这一步坏了，却让此后每条 prompt
 // 撞 `AGENT_PROMPT_NOT_READY`（prompt-submission.ts:207）。我差一点就给那个 `.catch` 加一条兜底
 // 重挂。
 //

@@ -12,7 +12,7 @@ import {
 import { classifyServiceNotice, serviceNoticeToRender } from '../src/renderer/src/lib/service-window-notice.js'
 
 /**
- * 揭示不得被我们自己的步骤无限期挡住（AGENTS.md 原则 11）。
+ * 揭示不得被我们自己的步骤无限期挡住（AGENTS.md《健康能力与未知状态》）。
  *
  * 用户的说法是："现在有个 ctxmux 明明存在还在打开时显示 restoring"。恢复态此前只有两个出口——
  * 全链成功、attach 抛错——所以"链上某处永不 settle"这一类在界面上表现为**永久转圈**，而 ctxmux、
@@ -193,7 +193,7 @@ describe('原Run与视图控制资格拥有输入，output ready没有输入否�
     // `recoverable native Input must not be empty`——那是 vendored ctxmux daemon 的
     // RecoverableInput 校验，而空载荷是**正常**的终端事件：IME 组字途中的 `onData('')`，
     // 以及旧式鼠标上报被禁用/越界时的 `onBinary('')`（经 encodeTerminalBinaryInput 成零长字节）。
-    // Agent 好得很，坏的是我们把一个无操作当成了一次输入（AGENTS.md 原则 11 第 2 类）。
+    // Agent 好得很，坏的是我们把一个无操作当成了一次输入（AGENTS.md《健康能力与未知状态》）。
     //
     // 根因闸在 Core（packages/core/test/empty-terminal-input-is-not-a-failure.test.ts），
     // 这里是纵深防御：把这一行删掉即转红，所以它不是白写的。

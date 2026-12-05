@@ -20,8 +20,8 @@ import {
  *  1. 实现与它的调用点里**不出现任何 Provider 名**（扫描，带在场自证）；
  *  2. 规则用**两种不同的 alternate-buffer 触发形态**各验证一次（行为，防过拟合到单一场景）。
  *
- * 第 1 条是扫描式判据，所以必须自己断言"扫到了东西"：扫到空内容是第三种白绿
- * （AGENTS.md 里点名的那一支），而它比被测的缺陷更严重——文件改名、类名搬走，
+ * 第 1 条是扫描式判据，所以必须自己断言"扫到了东西"：空输入会导致假绿
+ * （docs/testing/strategy.md《任务验收与假绿防护》），而它比被测的缺陷更严重——文件改名、类名搬走，
  * `not.toContain` 会在一个空串上恒真。
  */
 
@@ -37,7 +37,7 @@ const SCANNED = [
 /**
  * 不许出现的名字。
  *
- * 只列**本仓真实存在的 Provider**（AGENTS.md 点名的那一批），不试图穷举"所有可能的厂商名"——
+ * 按 AGENTS.md《通用机制与 Provider 适配》，这里只有本仓的 Provider 作为反例，不试图穷举"所有可能的厂商名"——
  * 禁止清单必漏，这条清单的价值不在覆盖率，而在于它钉住了"这一层不该知道 Provider 是谁"这件事：
  * 真要写厂商分支的人，第一反应写的就是这几个名字之一。
  *
@@ -79,7 +79,7 @@ function buffer(lines: readonly TerminalBufferLine[], viewportY = 0): TerminalBu
 
 describe('扫描：这一层不知道 Provider 是谁', () => {
   it('自证：扫描确有收获，每个被扫文件都非空', () => {
-    // 扫到空内容是第三种白绿。文件改名、路径搬走，下面每条 `not.toContain` 都会在空串上恒真，
+    // 空输入会导致假绿。文件改名、路径搬走，下面每条 `not.toContain` 都会在空串上恒真，
     // 而 tsc 干净、测试全绿、review 看不出（记忆 scan-cannot-tell-volatile-from-stable 的邻居）。
     expect(SCANNED.length, '扫描面是空的——下面每条断言都没有对象').toBeGreaterThan(0)
     for (const { path, source } of SCANNED) {

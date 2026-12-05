@@ -15,7 +15,7 @@ import { visibleSettingsSections } from '../src/renderer/src/components/Settings
  * 的地方：用户照它去 Settings 翻遍六节也找不到开关，只能去改配置文件，或者放弃。
  *
  * 这比不给指引更糟——它听起来像那个位置已经存在，于是找不到的人会怀疑是自己看漏了
- *（记忆 copy-must-name-an-action-reachable-from-this-state）。AGENTS.md:32-52 要求拒绝必须给出
+ *（记忆 copy-must-name-an-action-reachable-from-this-state）。RED-LINES.md《降级如何表达》要求拒绝必须给出
  * 能走通的下一步，不许是一句无法行动的话。
  *
  * 判据分三层，缺一层就有一整族改动能静默把它变回不可达：

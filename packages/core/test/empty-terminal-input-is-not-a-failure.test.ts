@@ -6,7 +6,7 @@ import type { CtxmuxAdapterRun } from '../src/ctxmux-run-adapter.js'
 import type { AgentMuxRunInputData, AgentMuxStoredAgentSession } from '../src/types.js'
 
 // ---------------------------------------------------------------------------
-// 「按了键但没有字节要发」不是故障（AGENTS.md 原则 11 第 2 类的极端形态：连降级都不是，是无事发生）。
+// 「按了键但没有字节要发」不是故障（AGENTS.md《健康能力与未知状态》，正常无操作无需提醒）。
 //
 // 实战报告：用户**没有**用 Composer，只是直接在 Agent 的 TUI 里打字，却间断收到
 //   `Error invoking remote method 'sessions:write': AgentMuxError: recoverable native Input
@@ -21,7 +21,7 @@ import type { AgentMuxRunInputData, AgentMuxStoredAgentSession } from '../src/ty
 //
 // 判据是**「Agent 还能干活吗」**：能。所以这条路不许抛，也不许留下降级痕迹。
 //
-// 为什么钉在 Core 而不只是 renderer：Core 是可独立发布的包（AGENTS.md 目标 1），每个 client
+// 为什么钉在 Core 而不只是 renderer：Core 是可独立发布的包（AGENTS.md《目标与优先级》），每个 client
 // 都会撞上同一条 daemon 校验。renderer 那道闸（terminal-reveal.ts 的 terminalInputSender）是
 // 纵深防御，不是唯一防线——把它删掉这里仍须绿。
 //

@@ -18,7 +18,7 @@ import type { SessionSnapshot } from '../src/shared/contracts.js'
 import { sessionServiceNotices } from '../src/renderer/src/lib/session-service-notices.js'
 
 /**
- * 服务窗的判定层（AGENTS.md 原则 11）。
+ * 服务窗的判定层（AGENTS.md《健康能力与未知状态》）。
  *
  * 这条原则的全部要害在**分类**：一处失败在阻断用户之前，先分清 Agent 是真的坏了，还是只是我们的
  * 流程坏了。两条硬边界必须各有一条会变红的断言守住：第 2 类绝不静默放行；未知绝不当成好的。

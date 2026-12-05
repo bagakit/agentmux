@@ -192,7 +192,7 @@ describe('CDP render-dependent domains on a real WebContentsView', () => {
 
   it('returns a non-empty AX tree that actually contains interactive roles', async () => {
     const result = await probe()
-    // 「扫到有收获」而不是「没抛错」：空树是第三种白绿（AGENTS.md:85-88）。
+    // 「扫到有收获」而不是「没抛错」：空树会让测试误通过（docs/testing/strategy.md《任务验收与假绿防护》）。
     expect(result.axNodeCount ?? 0, 'AX 树是空的——getFullAXTree 在 WebContentsView 上没有收获').toBeGreaterThan(0)
     expect(result.axInteractiveRoles ?? [], 'AX 树里没有 button/link——扫到的不是真页面语义')
       .not.toHaveLength(0)

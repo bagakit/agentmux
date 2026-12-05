@@ -411,7 +411,7 @@ describe('Browser bar contract', () => {
     expect(markup).toContain('Check this control')
     expect(markup).toContain('Page changed · annotation is stale')
     expect(markup).toContain('value="ready-agent"')
-    // An offline Agent remains a recoverable Composer destination (AGENTS.md principle 11).
+    // An offline Agent remains a recoverable Composer destination (AGENTS.md#健康能力与未知状态).
     expect(markup).toContain('value="offline-agent"')
     expect(markup).toContain('Add to Composer')
   })

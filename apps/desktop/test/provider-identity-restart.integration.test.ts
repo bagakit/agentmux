@@ -8,7 +8,7 @@ import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
 // 是同一个「一份快照要不要退役一个 Region」判断的两个出口）：
 //
 //   1. 空快照 / 恢复路径故障**不清工作面**。空快照分不清「真的没有 Session」与「Core 没就绪 /
-//      根目录接错」；这是 AGENTS.md 原则 11 的 class-2/3 典型——我们这段读失败了，Agent 可能好好
+//      根目录接错」；按 AGENTS.md《工作面恢复与终端阅读》，读取失败时 Agent 可能好好
 //      活着。此时清掉用户的工作面正是被禁止的动作。两条出口都必须 fail-open。
 //   2. 新进程按**原 Session 身份**恢复，输入投到它、不投到新铸的身份。恢复出来的 Session 必须保留
 //      原 agentSessionId 与原 control（含 run 绑定），渲染层据此把输入送回原 Agent。

@@ -122,7 +122,7 @@ describe('页面快照：AX 树走查', () => {
     const result = await snapshot({ nodes: AX_TREE })
 
     // 第三种白绿的挡板：空树会让下面每一条 find(...) 都返回 undefined，
-    // 于是「没找到不该出现的节点」这类断言全部恒真（AGENTS.md:85-88）。
+    // 于是「没找到不该出现的节点」这类断言全部恒真（docs/testing/strategy.md《任务验收与假绿防护》）。
     expect(result.nodes.length, '快照是空的——走查没有任何收获，下面的断言都在对空气生效').toBeGreaterThan(0)
 
     const refs = result.nodes.filter((node) => node.ref !== '')

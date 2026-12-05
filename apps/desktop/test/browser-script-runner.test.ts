@@ -191,7 +191,7 @@ describe('子进程里跑 Agent 脚本', () => {
   it('脚本自己 process.exit(0) 退出，不算跑完', async () => {
     // 退出码 0 但没有结果帧。"没报错"不等于"跑完了"——这一支若当成功返回，Agent 会收到一个
     // `completed: true, value: undefined`，与"脚本正常返回 undefined"完全无法区分
-    // （AGENTS.md:32-52：分不清的不许当成好的）。
+    // （AGENTS.md《健康能力与未知状态》）。
     const result = await runBrowserScript({ code: 'process.exit(0)' })
 
     expect(result.completed, 'process.exit(0) 被当成了正常跑完').toBe(false)

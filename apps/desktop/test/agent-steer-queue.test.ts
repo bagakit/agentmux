@@ -134,7 +134,7 @@ describe('steer queue operationId correlation (T-008)', () => {
   })
 
   it('重启后 hydrate 回来的队列照旧能投递，且不会替用户丢掉对不上 run 的那条', async () => {
-    // AGENTS.md 第 12 条要求「进程重启后仍可见且可恢复」有一次回归验证。持久化本身在
+    // 这里只验队列反序列化后的投递。进程重启另按 docs/testing/strategy.md《真实重启与恢复》验证。持久化本身在
     // store-persistence 那条钉了（partialize 逐字存下整份结构）；这一条钉的是**另一半**：
     // 存下来的形状喂回 store 之后，投递链真的认它——否则字虽然还在盘上，产品侧却永远发不出去。
     //

@@ -75,7 +75,7 @@ describe('按 ref 解析元素', () => {
     const { snapshot, send } = await realSnapshot(PAGE_TREE)
 
     // 扫到有收获：快照没发出 ref 的话，下面的 find 会拿到 undefined，
-    // 整条断言链退化成在解一个 undefined（AGENTS.md:85-88）。
+    // 整条断言链退化成在解一个 undefined（docs/testing/strategy.md《任务验收与假绿防护》）。
     const submit = snapshot.nodes.find((node) => node.name === 'Submit')
     expect(submit?.ref, '快照没给按钮发 ref——被测的解析对象不存在').toBeTruthy()
 

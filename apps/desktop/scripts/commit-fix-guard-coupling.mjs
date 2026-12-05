@@ -54,7 +54,7 @@
  *   - It trusts the message's named suites. If the message names the wrong/narrower suite than
  *     the one that guards the change, a revert can stay green against the named suite while a
  *     real guard exists elsewhere. It reports "no named suites found" loudly rather than
- *     silently passing (the empty-scan false-green, per AGENTS.md's contract-test rule).
+ *     silently passing (the empty-scan false-green, see docs/testing/strategy.md#任务验收与假绿防护).
  *   - It mutates the real working tree (then restores). It refuses on a dirty target and runs a
  *     finally-restore, but a hard crash mid-run could leave a file reverted — the restore is
  *     `git checkout <sha> -- <src>`, re-runnable by hand. Do not run it with unsaved work.
@@ -155,7 +155,7 @@ export function namedSuites(message) {
  *     all-passed — judging by `Tests` alone (or exit code) misses it.
  * So we NEVER trust the exit code or the `Tests` line alone. Rules, in order:
  *   1. `No test files found` → not a real run. `{ red:false, ran:false }` — caller must treat
- *      this as "cannot verify", never as a green (empty-scan false-green, AGENTS.md contract rule).
+ *      this as "cannot verify", never as a green (empty-scan false-green, docs/testing/strategy.md#任务验收与假绿防护).
  *   2. a `Test Files … failed` line → red.
  *   3. an explicit `Test Files … passed (N)` with no failed → green, ran.
  *   4. anything else (no recognizable summary) → `{ red:false, ran:false }`, reason set, so the
