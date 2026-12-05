@@ -6,11 +6,26 @@ import { resolveFocusInputTrack, type FocusInputTrack } from './focus-history-ti
 
 type RecordSource = FocusContext | AgentSessionHistoryDescriptor
 
-/** Keep the retained catalogue independent of live Context updates. */
-export function focusRecordArchives(sources: readonly AgentSessionHistoryDescriptor[]) {
-  const archives = new Map<string, AgentSessionHistoryDescriptor>()
-  for (const source of sources) archives.set(focusContextIdentityKey(source.hostId, source.agentSessionId), source)
-  return archives
+type Archives = {
+  available: ReadonlyMap<string, AgentSessionHistoryDescriptor>
+  deleted: ReadonlySet<string>
+}
+
+// Search and the timeline consume the same immutable catalogue. Absence and
+// read failures do not revoke a retained frame, only Core's deleted state does.
+const indices = new WeakMap<readonly AgentSessionHistoryDescriptor[], Archives>()
+export function focusRecordArchives(sources: readonly AgentSessionHistoryDescriptor[]): Archives {
+  const previous = indices.get(sources)
+  if (previous) return previous
+  const available = new Map<string, AgentSessionHistoryDescriptor>(), deleted = new Set<string>()
+  for (const source of sources) {
+    const key = focusContextIdentityKey(source.hostId, source.agentSessionId)
+    if (source.state === 'deleted') deleted.add(key)
+    else available.set(key, source)
+  }
+  const index = { available, deleted }
+  indices.set(sources, index)
+  return index
 }
 
 function readable({ access }: FocusContext): boolean {
@@ -19,7 +34,7 @@ function readable({ access }: FocusContext): boolean {
 
 /** A mounted Context owns its presentation address even while its original
  * port is unconfirmed. Only a different address may use a catalogue reader. */
-export function focusRecordSources(contexts: readonly FocusContext[], archives: ReadonlyMap<string, AgentSessionHistoryDescriptor>, currentSessionId: string | null) {
+export function focusRecordSources(contexts: readonly FocusContext[], { available: archives, deleted }: Archives, currentSessionId: string | null) {
   const current = new Map<string, FocusContext>()
   let automaticKey: string | undefined
   let ambiguous = false
@@ -28,6 +43,12 @@ export function focusRecordSources(contexts: readonly FocusContext[], archives: 
     if (context.kind !== 'agent') continue
     const key = focusContextIdentityKey(context.hostId, context.id)
     if (current.has(key)) continue
+    // Projected Contexts read through another Runtime's port. Their local
+    // Host labels cannot be revoked by this catalogue's Session ids.
+    if (!context.access && deleted.size) {
+      const control = context.control
+      if (deleted.has(control ? focusContextIdentityKey(control.hostId, control.agentSessionId) : key)) continue
+    }
     current.set(key, context)
     if (context.id === currentSessionId) {
       ambiguous = automaticKey !== undefined

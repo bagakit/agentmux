@@ -1,6 +1,7 @@
 import { conversationWindowSnapshotBytes, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import type { SessionHistoryReference } from '../../../shared/contracts'
 import type { ConversationReadApi } from '../../../shared/conversation-read'
+import { focusContextIdentityKey } from './focus-context-identity'
 import { MAX_FOCUS_WORK_RECORDS, type FocusWorkFacts } from './focus-work-history'
 
 /** Mounted Focus reading windows retain original whole records within these budgets. */
@@ -22,6 +23,12 @@ export const EMPTY_READING_WINDOW: FocusReadingWindow<never> = {
   workCount: 0, sourceCount: 0, readerCount: 0, bytes: 0
 }
 
+// A separate Runtime may legitimately use the same local Host and Session ids.
+export function focusRecordDeleted(deleted: ReadonlySet<string>, reference: SessionHistoryReference | undefined, runtimeId?: string | null) {
+  return runtimeId === undefined && deleted.size > 0 && !!reference &&
+    deleted.has(focusContextIdentityKey(reference.hostId, reference.agentSessionId))
+}
+
 export function createFocusReadingBudget() {
   // Cache numbers only. A loading/error change may publish the same immutable
   // frame again. Removed frames, work items and identities must remain releasable.
@@ -37,7 +44,7 @@ export function createFocusReadingBudget() {
     return bytes
   }
 
-  return function admit<T extends Partition>(current: FocusReadingWindow<T>, next: T, selected: string, pinned?: string): FocusReadingWindow<T> {
+  return function admit<T extends Partition>(current: FocusReadingWindow<T>, next: T | { deleted: ReadonlySet<string> }, selected: string, pinned?: string): FocusReadingWindow<T> {
     const { partitions: previous, trimmed: wasTrimmed, ...count } = current
     const partitions = new Map(previous)
     let trimmed = wasTrimmed
@@ -74,6 +81,13 @@ export function createFocusReadingBudget() {
     function remove(part: T) {
       partitions.delete(part.scope)
       adjust(part, -1)
+    }
+
+    if ('deleted' in next) {
+      for (const part of partitions.values()) {
+        if (focusRecordDeleted(next.deleted, part.reference, part.runtimeId)) remove(part)
+      }
+      return partitions.size === previous.size ? current : { partitions, trimmed, ...count }
     }
 
     const replaced = partitions.get(next.scope)

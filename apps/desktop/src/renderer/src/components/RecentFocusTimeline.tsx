@@ -3,7 +3,7 @@ import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { desktopConversationDiagnostics } from '../lib/conversation-diagnostic-options'
-import { createFocusReadingBudget, EMPTY_READING_WINDOW, type FocusReadingWindow } from '../lib/focus-reading-budget'
+import { createFocusReadingBudget, EMPTY_READING_WINDOW, focusRecordDeleted, type FocusReadingWindow } from '../lib/focus-reading-budget'
 import { TextInput } from '@agentmux/client-ui/input'
 import { TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { conversationItemRef, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
@@ -230,14 +230,22 @@ const FocusInputSource = memo(function FocusInputSource({ reference, port, runti
 })
 
 /** Presentation retention of whole accepted frames, never a private native/captured merge. */
-function useFocusInputWindow(control: SessionHistoryReference | undefined, port: ConversationReadApi | undefined, runtimeId: string | null | undefined, presentationReference: SessionHistoryReference | undefined, scope: string, enabled: boolean, historical: boolean, pinned: ConversationRecord | undefined, pinnedScope: string | undefined) {
+function useFocusInputWindow(deleted: ReadonlySet<string>, control: SessionHistoryReference | undefined, port: ConversationReadApi | undefined, runtimeId: string | null | undefined, presentationReference: SessionHistoryReference | undefined, scope: string, enabled: boolean, historical: boolean, pinned: ConversationRecord | undefined, pinnedScope: string | undefined) {
   const [window, setWindow] = useState<ReadingWindow>(EMPTY_READING_WINDOW)
   const windowRef = useRef(window); windowRef.current = window
   const pin = useRef(pinnedScope); pin.current = pinnedScope
   const selected = useRef(scope); selected.current = scope
   const active = useRef(enabled); active.current = enabled
   const [admitPartition] = useState(createFocusReadingBudget)
+  const revoked = useRef(deleted); revoked.current = deleted
+  useLayoutEffect(() => {
+    if (!deleted.size) return
+    const before = windowRef.current
+    const remaining = admitPartition(before, { deleted }, selected.current, pin.current)
+    if (remaining !== before) { windowRef.current = remaining; setWindow(remaining) }
+  }, [deleted, admitPartition])
   const admit = useCallback((next: NativeWindow) => {
+    if (focusRecordDeleted(revoked.current, next.reference, next.runtimeId)) return
     const result = admitPartition(windowRef.current, next, selected.current, pin.current)
     windowRef.current = result; setWindow(result)
   }, [admitPartition])
@@ -832,6 +840,12 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const [sourceLimit, setSourceLimit] = useState(30)
   const observations = useMemo(() => observeFocusInputTracks(entries), [entries])
   const archives = useMemo(() => focusRecordArchives(catalogue.sources), [catalogue.sources])
+  useLayoutEffect(() => {
+    if (!preview?.message || !archives.deleted.size) return
+    const { executionHostId, agentSessionId } = preview.message
+    const original = executionHostId ? { hostId: executionHostId, agentSessionId } : preview.origin?.presentationReference
+    if (focusRecordDeleted(archives.deleted, original, preview.origin?.runtimeId)) closePreview()
+  }, [archives.deleted, preview, closePreview])
   const sources = useMemo(() => focusRecordSources(contexts, archives, currentSessionId), [contexts, archives, currentSessionId])
   const inputKey = readingKey ?? sources.automaticKey
   const inputSource = inputKey ? sources.get(inputKey) : undefined
@@ -890,7 +904,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const historical = earlier || readonlyReading
   // The viewport filters a bounded snapshot; it is not another reading intent.
   const readingScope = JSON.stringify([inputKey, access?.identity.runtimeId, inputReference?.hostId, inputReference?.agentSessionId, inputControl?.run.runId])
-  const nativeWindow = useFocusInputWindow(inputReference, access ? access.conversationPort : api.conversation, access?.identity.runtimeId, presentationReference, readingScope, readingEnabled, historical, preview?.message, preview?.origin?.scope)
+  const nativeWindow = useFocusInputWindow(archives.deleted, inputReference, access ? access.conversationPort : api.conversation, access?.identity.runtimeId, presentationReference, readingScope, readingEnabled, historical, preview?.message, preview?.origin?.scope)
   const latest = nativeWindow.latest ?? EMPTY_LATEST_INPUTS
   const readSources = useMemo(() => [...nativeWindow.window.partitions.values()].filter(part => part.reference && (part.page || part.timeline || part.work)).map(part => ({
     scope: part.scope, runtimeId: part.runtimeId, reference: part.presentationReference ?? part.reference!, originalReference: part.reference!, messages: part.messages, conversationRead: !!(part.page || part.timeline), work: part.work, capturedError: part.capturedError
@@ -1167,7 +1181,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     : 'Native history has not been read for this window. Coverage unknown.'
     : latest.windowIncomplete ? 'Some latest conversation records are outside this bounded window. Read earlier records to inspect available history; refresh the source to read latest records.'
       : 'Latest conversation view. Earlier coverage is unknown; read earlier records to inspect the native snapshot.'
-  const inputObservationNotice = access && !inputSource ? access.issue ?? 'The original conversation target is unconfirmed. Its task and workface are retained.'
+  const inputObservationNotice = !access && inputKey && archives.deleted.has(inputKey) && !inputSource ? 'This AgentMux record was deleted. Choose another Context.'
+    : access && !inputSource ? access.issue ?? 'The original conversation target is unconfirmed. Its task and workface are retained.'
     : readingKey && !inputSource ? 'The selected source is unavailable. Refresh the source or choose another Context.'
     : !readingKey && sources.ambiguous ? 'This Session is present on multiple Hosts. Choose its Context to read records.'
     : historical ? null : latest.windowFrozen
