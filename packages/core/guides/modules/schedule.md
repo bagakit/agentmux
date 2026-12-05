@@ -232,23 +232,36 @@ An already confirmed pause, resume or cancel can return its current matching arr
 without rewriting the Core input intent. If the arrangement has since changed, inspect it
 before issuing a new control operation.
 
-Use schedule update --data <FILE|-> with {scheduleId,expectedRevision,operationId,everyMs}
-to change an original repeating interval. It preserves the current deadline and any claimed input,
-including an unknown operation; it does not resume a paused arrangement. A managedSource records
-the original configuration owner and binding generation. Change that original configuration rather
-than treating the schedule as a second preference store. Agent message authority cannot activate
-or edit standing maintenance.
+## Update an arrangement safely
 
-For a plain direct interval arrangement, the authenticated user/device can use the
-same update with `prompt` in place of `everyMs`. Ordinary Thread arrangements retain
-changes in `threadPromptRevisions` with their original actor and operation. The original creation body remains
-in `schedule.prompt`. The current definition names its immutable replacement body in
-the matching `guidanceAdoptions` receipt. Inspect after an unknown update by its
-operationId. A prepared receipt retains the new body and waits for any prior
-claimed occurrence to settle. Retry the exact request to complete that original
-revision. The revision keeps cadence, due time, pause state, and previous Run input
-receipts. Long-running Mote work can use an internal Thread with its own execution
-succession when it is first scheduled.
+Use `amux schedule update --data - [--scope single|future|all]`. Supply
+`{scheduleId,expectedRevision,operationId,prompt}`. Choose scope once, on the command
+line or in JSON. The original authenticated user or device can change a plain
+direct or ordinary Thread prompt. Inspect the arrangement before editing.
+
+- `single` (default) changes just the next scheduled occurrence. To select another,
+  include its `originalAt` in Unix milliseconds. A move keeps its original identity.
+  An expired, skipped or claimed target cannot silently redirect to a later slot.
+- `future` starts today. With `originalAt`, it starts on that occurrence’s day in
+  the schedule timezone (UTC for intervals).
+- `all` changes the remaining series, without an occurrence selector.
+
+In `schedule history`, a confirmed completed turn has `execution: "executed"`.
+A failed or interrupted turn or confirmed non-delivery has `execution: "failed"`.
+When a terminal result is unavailable, inspect delivery and nativeResult on the
+same read-only entry. A missing receipt does not establish failure.
+
+Only future work changes. Single edits take precedence over either series edit.
+The latest applicable edit at the same priority wins. Inspect `selection` on the
+original operation in `threadPromptRevisions` or `guidanceAdoptions`. The creation
+body stays in `schedule.prompt`. Check original inputs in `schedule history`.
+Retry an unconfirmed save with the same request and operationId. A prepared
+definition may wait for the original claimed input to settle.
+
+Changing `everyMs` instead of `prompt` requires explicit `future` or `all` and
+keeps the current deadline, any claimed input and pause state. Use
+`schedule occurrence edit` for a single move. Managed work and subscriptions
+retain their original configuration authority.
 
 Inspect the current help for supported triggers and complete input. Pause/resume/cancel
 change the exact schedule; they do not stop unrelated healthy Agents or accept its results.
