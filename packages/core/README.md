@@ -134,7 +134,7 @@ Run 的身份就是 `{ runId }`，关闭 Client 不会停止 Run。
 - `refreshRunAttachment(run, afterByte, view, operationId?)` 沿同一个保留 owner 重开这个 Client 对 Run 的观察连接：先打开并核对 snapshot，再替换 live pump；打开失败时保留原 owner，不停止 Run，也不发送输入。刷新直接产生的状态投影带 `observationOrigin`（准确的 Run 与 operation），它是事实更新，不代表新的输入；独立的 Hook、重连和 live output 不带这个字段。新 attachment 建立只说明观察连接已建立，不是 Run 存活或输入送达的回执。
 - Replay 和 `terminal-output` 的 `dataBytes: Uint8Array` 是终端消费者应写入的原始字节；`data` 是给语义观察者的流式文本，不能用来裁剪字节。CLI 的 `agent output` 与 `agent output --follow` 用 `dataBase64` 表达同一字节流，调用方解码后按范围去重。
 - 需要在断开终端视图后继续回答设备查询时，创建 Client 可指定 `terminalReplyProfile`。默认不移交。`native_dsr_da` 处理状态、光标和主设备属性查询，`xterm_sixel_identity` 还回答次设备属性查询。选择随新建请求冻结，重连沿用原 Run 的 `terminalReplyProfile`。读取已有 Run 无需更改该设置。
-- 实时输出带 `terminalReplies` 时，`queryEndBytes` 记录 Runtime 已接管查询的绝对字节末端（不含该位置）。只在呈现副本中取消这些查询，保留原始字节与游标。空数组表示本段没有接管的查询，`null` 表示本段逐条归属未知。此时只暂停该策略范围内可能重复的应答，保留其他查询、剪贴板和用户输入。回放与工作面规则见[当前网格与终端协议回复](../../docs/design/behavior/terminal-reading.md#当前网格与终端协议回复)。
+- 实时输出带 `terminalReplies` 时，`queryEndBytes` 记录 Runtime 已接管查询的绝对字节末端（不含该位置）。只在呈现副本中取消这些查询，保留原始字节与游标。空数组表示本段没有接管的查询，`null` 表示本段逐条归属未知。此时只暂停该策略范围内可能重复的应答，保留其他查询、剪贴板和用户输入。回放只恢复显示，不向原 Run 重发应答或重复执行剪贴板等宿主动作。
 
 如果要在另一个进程里继续一次结果未知的创建，先调用 `await client.prepareTerminal(input)` 并把返回值私下持久保存，再把同一个值传给 `createPreparedTerminal(prepared)`。准备步骤会等执行 Host 的完整启动环境就绪，读取默认 shell 并冻结请求，但不创建 Run；`inspectPreparedTerminal` 只核对已有的请求和回执，不等待新的环境准备。重复创建复用同一个操作 key 和完整的原生请求，不会按当前环境重新组合。返回值包含敏感环境变量，只能由可信 client 私下保管，不能写入配置、公开结果或日志。普通的 `createTerminal` 就是这两步的组合，启动规则相同。
 

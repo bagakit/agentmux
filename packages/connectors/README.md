@@ -1,17 +1,17 @@
 # AgentMux connectors
 
-[Identity connectors and context](../../docs/architecture/context/README.md) describes the two independent entry points.
+Choose the identity first. Import the matching registry from `@agentmux/connectors`.
 
 | Platform identity | Registry | Use |
 | --- | --- | --- |
-| User | [createUserContextChannels](src/human/index.ts) | Supply channel signals to Human Context and carry out an individually approved user action. See [amux context](../core/guides/modules/context.md). |
-| Agent | [createBuiltinConnectionAdapters](src/agent/index.ts) | Connect Agent conversations, including a Mote's Bot, to external chat apps. See [publication](../../docs/architecture/conversation.md#connector-publication). |
+| User | `createUserContextChannels` | Supply channel signals to Human Context and carry out an individually approved user action. With the AgentMux CLI, see `amux context --skill`. |
+| Agent | `createBuiltinConnectionAdapters` | Connect Agent conversations, including a Mote's Bot, to external chat apps. See [publication](#durable-publication). |
 
 A shared platform ID never selects an identity. Each registry uses its own credentials and permissions. The rest of this guide covers Agent identity connectors.
 
 ## Agent identity connectors
 
-`@agentmux/connectors` connects AgentMux Agent conversations to external chat apps. Built-in adapters are `feishu` for Feishu (`open.feishu.cn`) and Lark (`open.larksuite.com`), `discord`, `telegram`, and `slack`. See [Telegram text conversations](#telegram-text-conversations) and [Slack setup and limits](../../docs/guides/slack-channel.md). Each adapter declares which of the following features a Host can use.
+`@agentmux/connectors` connects AgentMux Agent conversations to external chat apps. Built-in adapters are `feishu` for Feishu (`open.feishu.cn`) and Lark (`open.larksuite.com`), `discord`, `telegram`, and `slack`. See [Telegram text conversations](#telegram-text-conversations). For Slack, use a dedicated Socket Mode app and invite the bot to the target channel. Each adapter declares which of the following features a Host can use.
 
 - receive group and direct messages, authenticate them, store each event durably before acknowledging the platform, and submit messages from authorized members as Agent input;
 - publish the Agent's shared conversation to each bound group as native cards: Agent replies and progress, user messages from the App and from other groups, questions and permission requests, images and files, and Mermaid diagrams rendered to PNG;
