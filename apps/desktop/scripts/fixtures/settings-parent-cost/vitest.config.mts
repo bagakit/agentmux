@@ -14,7 +14,9 @@ const productPaths = [
   'apps/desktop/src/renderer/src/components/SettingsPanel.tsx',
   'apps/desktop/src/renderer/src/components/SettingsNavigation.tsx',
   'apps/desktop/src/renderer/src/components/settings/HostSettingsPane.tsx',
-  'apps/desktop/src/renderer/src/components/settings/modules/hosts.tsx',
+  'apps/desktop/src/renderer/src/components/settings/modules/network-node.tsx',
+  'apps/desktop/src/renderer/src/components/settings/ClusterNodeSettingsPane.tsx',
+  'apps/desktop/src/renderer/src/components/settings/use-tailcat-connection-drafts.tsx',
   'apps/desktop/src/renderer/src/components/settings/modules/agents.tsx',
   'apps/desktop/src/renderer/src/components/settings/use-resource-drafts.ts',
   'apps/desktop/src/renderer/src/store.ts',
@@ -32,7 +34,7 @@ function replaceOne(code: string, anchor: string, replacement: string): string {
 }
 function profiler(code: string, opening: string, closing: string, id: string): string {
   code = replaceOne(code, opening, opening.replace('  return (\n', `  return (\n    <SourceSettingsProfiler id="${id}" onRender={(id, phase, actualDuration, baseDuration, startTime, commitTime) =>\n      globalThis.__settingsParentRecord?.('commit', id, { phase, actualDuration, baseDuration, startTime, commitTime })}>\n`))
-  code = replaceOne(code, closing, closing.replace('    </div>\n', '    </div>\n    </SourceSettingsProfiler>\n'))
+  code = replaceOne(code, closing, closing.replace('  )\n}', '    </SourceSettingsProfiler>\n  )\n}'))
   return `import { Profiler as SourceSettingsProfiler } from 'react'\n${code}`
 }
 function observedCallback(value: string, caller: string): string {
@@ -56,12 +58,12 @@ export default defineConfig({
       if (path.endsWith('/components/SettingsPanel.tsx')) {
         code = replaceOne(code, '  const config = useAppStore((state) => state.config)',
           "  globalThis.__settingsParentRecord?.('render', 'SettingsPanel', { initialSection, executorId })\n  const config = useAppStore((state) => state.config)")
-        code = profiler(code, '  return (\n    <div ref={page} className="settings-page"', '    </div>\n  )\n}\n\nexport const SettingsPanel', 'SettingsPanel')
+        code = profiler(code, '  return (\n    <NodePublicationObservation ', '    </NodePublicationObservation>\n  )\n}\n\nexport const SettingsPanel', 'SettingsPanel')
         if (mutant === 'memo-removed') code = replaceOne(code, 'export const SettingsPanel = memo(SettingsPanelView)', 'export const SettingsPanel = SettingsPanelView')
         if (mutant === 'frozen-props') code = replaceOne(code, 'export const SettingsPanel = memo(SettingsPanelView)', 'export const SettingsPanel = memo(SettingsPanelView, () => true)')
       }
       if (path.endsWith('/settings/HostSettingsPane.tsx')) {
-        code = replaceOne(code, '  const resource = useResourceDrafts(', "  globalThis.__settingsParentRecord?.('render', 'HostSettingsPane')\n  const resource = useResourceDrafts(")
+        code = replaceOne(code, '  const resource = useTailcatConnectionDrafts(', "  globalThis.__settingsParentRecord?.('render', 'HostSettingsPane')\n  const resource = useTailcatConnectionDrafts(")
         code = replaceOne(code, "  const transport = host.transport ?? 'ssh'", "  globalThis.__settingsParentRecord?.('render', 'HostConnectionFields', { hostId: host.id })\n  const transport = host.transport ?? 'ssh'")
         code = replaceOne(code, '    for (const session of sessions) {',
           '    for (const session of sessions) {\n      globalThis.__settingsParentVisit?.(session.hostId)')
