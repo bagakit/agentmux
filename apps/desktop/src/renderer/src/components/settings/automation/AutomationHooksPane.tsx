@@ -52,6 +52,7 @@ function HookRules({ home, active }: { home: Home; active: boolean }) {
       <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
     </div>
     <p>Enabled hooks run this Mote on new incoming messages. Calendar records exclude message text. Neither action marks messages as reviewed.</p>
+    <p>This Mote’s private Main can see the subscription ID, account, chat and calendar setting. Managing hooks grants no message access.</p>
     {save.error && <p role="alert">{save.error} Refresh to check the current rule.</p>}
     {issue && <p role="alert">{issue}</p>}
     {!page ? !issue && <p role="status">Loading hooks…</p> :
@@ -71,7 +72,11 @@ function HookRules({ home, active }: { home: Home; active: boolean }) {
               checked={enabled} disabled={save.saving || (home.archived && !enabled)} onChange={() => void change(hook, { enabled: !enabled })} />
           </div>
           {(executable || delegated) && <div className="context-line">
-            <div>Allow Main to manage hooks<p>{delegated ? 'Turning this off pauses hooks managed by Main.' : 'This Mote can choose events and prompts for this chat.'}</p></div>
+            <div>Allow Main to manage hooks
+              <p>{delegated
+                ? 'Permission stays with this Mote when Main changes. Turning it off pauses hooks last saved by Main.'
+                : 'Turn this on to let this Mote’s current and future private Main choose events and prompts for this chat.'}</p>
+            </div>
             <Switch aria-label={'Allow Main to manage hooks for ' + chat}
               checked={!!delegated} disabled={save.saving || (!available && !delegated)} onChange={() => void change(hook, { enabled, delegated: !delegated })} />
           </div>}
