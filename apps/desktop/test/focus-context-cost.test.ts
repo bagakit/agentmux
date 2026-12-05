@@ -11,27 +11,37 @@ it('skips unrelated Store writes and derives only one changed context at both in
     let pathReads=0,idReads=0
     const timelineReads:Record<string,number>={}
     const workspaces=Array.from({length:projectCount!},(_,i)=>new Proxy({id:`project-${i}`,name:`Project ${i}`,hostId:'local',path:_hygiene_fixturePath(`focus-cost-${i}`),kind:'folder' as const},{get(target,key,receiver){if(key==='path')pathReads++;return Reflect.get(target,key,receiver)}}))
-    const sessions=Array.from({length:sessionCount!},(_,i)=>new Proxy({...base,id:`session-${i}`,hostId:'local',workspacePath:_hygiene_fixturePath("focus-cost-0"),status:{...base.status,state:'working' as const}},{get(target,key,receiver){if(key==='id')idReads++;return Reflect.get(target,key,receiver)}}))
+    const sessions=Array.from({length:sessionCount!},(_,i)=>new Proxy({...base,control:{...base.control,agentSessionId:`session-${i}`},id:`session-${i}`,hostId:'local',workspacePath:_hygiene_fixturePath("focus-cost-0"),status:{...base.status,state:'working' as const}},{get(target,key,receiver){if(key==='id')idReads++;return Reflect.get(target,key,receiver)}}))
     const timelines:Record<string,AgentTimelineSnapshot>={}
     for(let i=0;i<sessionCount!;i++)timelines[`session-${i}`]=new Proxy({agentSessionId:`session-${i}`,revision:1,items:[]},{get(target,key,receiver){if(key==='items')timelineReads[`session-${i}`]=(timelineReads[`session-${i}`]??0)+1;return Reflect.get(target,key,receiver)}})
-    const input={sessions,config:{...baseConfig,workspaces},timelines,agentNames:{},scratchTopicSnapshots:{}}
+    const lookups: PropertyKey[] = []
+    const observed = new Proxy(timelines, {get(target,key,receiver) {
+      lookups.push(key)
+      return Reflect.get(target,key,receiver)
+    }})
+    const input={sessions,config:{...baseConfig,workspaces},timelines:observed,agentNames:{},scratchTopicSnapshots:{}}
     const select=createFocusProjectionSelector(), before=select(input)
     expect(before.contexts).toHaveLength(sessionCount!)
     pathReads=0;idReads=0;for(const id of Object.keys(timelineReads))delete timelineReads[id]
     expect(select({...input})).toBe(before)
     expect({pathReads,idReads,timelineReads}).toEqual({pathReads:0,idReads:0,timelineReads:{}})
+    lookups.length=0
     const renamed=select({...input,agentNames:{'session-0':'Changed only this task'}})
     expect(renamed.contexts[0]!.name).toBe('Changed only this task')
     expect(renamed.laneContexts).toBe(before.laneContexts)
     expect(renamed.contexts.slice(1)).toEqual(before.contexts.slice(1))
     expect(pathReads).toBe(0) // A new name does not change the original scope.
-    expect(timelineReads).toEqual({'session-0':3}) // One extra identity read at the changed row's conversation cache boundary.
+    expect(lookups).toEqual([])
+    expect(Object.keys(timelineReads)).toEqual(['session-0'])
+    expect(timelineReads['session-0']).toBeLessThanOrEqual(3)
+    for (let i=1;i<sessionCount!;i++) expect(renamed.contexts[i]).toBe(before.contexts[i])
     pathReads=0;for(const id of Object.keys(timelineReads))delete timelineReads[id]
     const changed=select({...input,agentNames:{'session-0':'Changed only this task'},sessions:sessions.map((session,index)=>index===0?{...session,status:{...session.status,state:'done' as const}}:session)})
     expect(changed.contexts[0]!.bucket).toBe('idle')
     expect(changed.laneContexts).not.toBe(renamed.laneContexts)
     expect(changed.laneContexts.slice(1)).toEqual(renamed.laneContexts.slice(1))
-    expect(pathReads).toBe(0);expect(timelineReads).toEqual({'session-0':3})
+    expect(pathReads).toBe(0);expect(Object.keys(timelineReads)).toEqual(['session-0'])
+    expect(timelineReads['session-0']).toBeLessThanOrEqual(3)
   }
 })
 
