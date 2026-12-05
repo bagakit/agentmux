@@ -96,12 +96,6 @@
 .focus-project-lanes__axis .project-rail-row__icon { flex: none; }
 .focus-project-lanes__summary { flex: 1 1 0%; min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); color: var(--text-3); }
 .focus-project-lanes__activity { flex: none; margin-left: auto; min-width: 0; white-space: nowrap; font-size: var(--fs-micro); color: var(--text-3); font-variant-numeric: tabular-nums; }
-@container (max-width: 560px) {
-  .focus-project-lanes__summary { display: none; }
-  .focus-project-lanes__axis { flex: 1 1 auto; max-width: none; }
-  .focus-project-lanes__activity { flex: none; }
-  .focus-project-lanes__row[data-focus-source='survey'] .focus-project-lanes__source > span { display: none; }
-}
 .focus-context__detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--text-2); font-size: var(--fs-micro); line-height: 1.4; }
 .focus-context__detail--recap { display: flex; flex-direction: column; }
 .focus-context__recap { display: flex; align-items: flex-start; min-width: 0; gap: 4px; }

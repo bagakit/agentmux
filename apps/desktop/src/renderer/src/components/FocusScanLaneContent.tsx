@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Re
 import { FOCUS_BUCKETS, groupFocusContexts, focusNeutralGroupSummary, type FocusContext } from '../lib/focus-context'
 import { focusCollectionTopics, focusTopicContextKey, focusTopicSections, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { focusCreationTree, type FocusAgentCreations, type FocusCreationRow } from '../lib/focus-agent-creations'
+import { FocusLayoutStatusTarget } from './FocusZoneLayoutToggle'
 import { FocusLaneGroups } from './FocusLaneGroups'
 import { FOCUS_BUCKET_PRESENTATION, FocusGroupLabel } from './FocusContextState'
 import { FocusPlacementScope, useFocusContextPlacements } from '../lib/use-focus-context-placements'
@@ -30,6 +31,7 @@ export function FocusScanLaneContent({ lane, icons, contexts, ordinary = context
   const topics = useMemo(() => focusCollectionTopics(lane, icons), [lane.collection, lane.zones, lane.zoneHeadings, icons])
   const organization = lane.zonePresentation ?? topicPresentation
   const organized = Boolean(lane.collection || lane.zones)
+  const statusTarget = useRef<HTMLDivElement>(null)
   const groupsRef = useRef<HTMLDivElement>(null)
   const hasGrid = ordinary.length > 0
   useLayoutEffect(() => { if (hasGrid || alignCards) onGridMounted?.() }, [hasGrid, alignCards, onGridMounted])
@@ -70,13 +72,18 @@ export function FocusScanLaneContent({ lane, icons, contexts, ordinary = context
       {moving ? <span className="focus-context-group__pending" role="status">Position held until interaction ends</span> : null}
     </header>
   }
-  return <><div className="focus-project-lanes__title">{heading}<div className="focus-project-lanes__status-rail" aria-label="Context states">
-    {FOCUS_BUCKETS.filter(bucket => compact || sparse || (contexts.length > 0 && displayed[bucket].length === 0)).map(bucket => {
-      if (actual[bucket].length > 0) return groupHeader(bucket, true)
-      const meta = FOCUS_BUCKET_PRESENTATION[bucket], Icon = meta.icon
-      return <span className="focus-context-group__header" data-bucket={bucket} title={`${meta.label} · 0`} aria-label={`${meta.label} · 0`} key={bucket}><Icon size={12} aria-hidden="true" /></span>
-    })}
-  </div></div>{pins?.(organized ? topics : undefined)}{hasGrid ? <FocusPlacementScope.Provider value={scope}><FocusLaneGroups list={list} alignCards={alignCards} counts={counts} metrics={metrics} replyLines={replyLines} groupsRef={groupsRef}>{layout =>
+  return <><div className="focus-project-lanes__title">
+    <FocusLayoutStatusTarget.Provider value={statusTarget}>{heading}</FocusLayoutStatusTarget.Provider>
+    <div className="focus-project-lanes__status-rail" aria-label="Context states">
+      {FOCUS_BUCKETS.filter(bucket => compact || sparse || (contexts.length > 0 && displayed[bucket].length === 0)).map(bucket => {
+        if (actual[bucket].length > 0) return groupHeader(bucket, true)
+        const meta = FOCUS_BUCKET_PRESENTATION[bucket], Icon = meta.icon
+        return <span className="focus-context-group__header" data-bucket={bucket} title={`${meta.label} · 0`} aria-label={`${meta.label} · 0`} key={bucket}><Icon size={12} aria-hidden="true" /></span>
+      })}
+    </div>
+  </div>
+  <div ref={statusTarget} />
+  {pins?.(organized ? topics : undefined)}{hasGrid ? <FocusPlacementScope.Provider value={scope}><FocusLaneGroups list={list} alignCards={alignCards} counts={counts} metrics={metrics} replyLines={replyLines} groupsRef={groupsRef}>{layout =>
     FOCUS_BUCKETS.map((bucket, index) => {
       const grouped = displayed[bucket]
       if (!grouped.length) return null
