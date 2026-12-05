@@ -20,7 +20,7 @@ import { FocusTopicLabel } from './FocusTopicLabel'
 import { FocusZoneFooter } from './FocusZoneFooter'
 import { FocusPlacementCard } from './FocusPlacementCard'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { FocusAgentCreations, FocusCreationRow, focusSelectedCreations } from '../lib/focus-agent-creations'
+import type { FocusAgentCreations, FocusCreationPort, FocusCreationRow, focusSelectedCreations } from '../lib/focus-agent-creations'
 import { FocusContextStatus } from './FocusContextState'
 import { FocusCreationBranch, focusCreationRowAttributes } from './FocusCreationBranch'
 import { FocusCreationMarks } from './FocusCardConnections'
@@ -278,7 +278,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       cardHeight={cardHeight} heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
       selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined}
       identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} topic={topic} goalLinks={goals} interactionAt={interactionAt}
-      incoming={incoming} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
+      incomingKind={incoming?.kind} incomingTitle={incoming?.title} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
       branch={branch} hasTree={hasTree} related={!selected && Boolean(creationRelatedKeys?.has(key))}
       onToggleCreation={branch ? onToggleCreation : undefined} onOpenRelated={branch ? onOpenRelated : undefined}
       checked={deriveSelection?.has(key)} onToggleDerive={onToggleDerive}
@@ -289,8 +289,10 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
 
 type CardProps = Pick<ComponentProps<typeof FocusContextCardBody>,
   'context' | 'selected' | 'searchActive' | 'searchOptionId' | 'list' | 'pinGroup' | 'onUnpin' |
-  'identity' | 'topic' | 'goalLinks' | 'interactionAt' | 'incoming' | 'createdAgents' | 'listCreationMark' |
+  'identity' | 'topic' | 'goalLinks' | 'interactionAt' | 'createdAgents' | 'listCreationMark' |
   'listCreationPorts' | 'menuSelection' | 'onSelect'> & {
+  incomingKind: FocusCreationPort['kind'] | undefined
+  incomingTitle: string | undefined
   cardKey: string
   register: RegisterCardSlot
   requested: boolean
@@ -316,10 +318,11 @@ type CardProps = Pick<ComponentProps<typeof FocusContextCardBody>,
  * whole lane or a fresh pin element here would wake every slot on a single change. */
 const FocusCardSlot = memo(function FocusCardSlot({
   cardKey, register, requested, visible, pinKey, pinMode, renderPin, onOpenPin, cardHeight, heat, branch, hasTree, related, checked,
-  change, showGroupChanges, onToggleCreation, onOpenRelated, onToggleDerive, ...body
+  change, showGroupChanges, onToggleCreation, onOpenRelated, onToggleDerive, incomingKind, incomingTitle, ...body
 }: CardProps) {
   const { context, selected, searchActive: isSearchActive, searchOptionId: activeSearchId, list,
-    topic, goalLinks: goals, interactionAt, incoming, createdAgents, listCreationMark, onSelect } = body
+    topic, goalLinks: goals, interactionAt, createdAgents, listCreationMark, onSelect } = body
+  const incoming = incomingKind && incomingTitle ? { kind: incomingKind, title: incomingTitle } : undefined
   const pinControl = pinMode && renderPin?.(pinMode, context)
   const select = onOpenPin ? (_id: string, click?: WorkfaceClickTiming) => onOpenPin(context, click) : onSelect
   const shortcut = pinMode === 'both'
@@ -363,7 +366,7 @@ const FocusCardSlot = memo(function FocusCardSlot({
       <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={checked} onChange={() => onToggleDerive(context)} />
       <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
     </label> : null}
-    {full ? <FocusContextCardBody {...body} onSelect={select} pinControl={pinControl} compact={shortcut} summaryActive={visible && active}
+    {full ? <FocusContextCardBody {...body} incoming={incoming} onSelect={select} pinControl={pinControl} compact={shortcut} summaryActive={visible && active}
       changedGroup={changedGroup} groupChangeSlot={groupChangeSlot} />
       : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${shortcut ? ' focus-context--compact' : ''}${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
         data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
