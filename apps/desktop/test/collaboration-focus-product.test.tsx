@@ -627,6 +627,11 @@ it('filters a mixed path independently and restores the original selection witho
   const heading = reading().querySelector('h3')!
   expect(heading.textContent).toContain('Relation path')
   expect(heading.querySelector('[data-kind="path"]')).not.toBeNull()
+  const summary = reading().querySelector<HTMLElement>('summary.collaboration-creation-path')!
+  expect(summary.textContent).toBe('2 跳 · Signal origin → Middle task → Signal review')
+  expect(reading().querySelector('[aria-label="Path steps"]')).toBeNull()
+  await act(async () => summary.click())
+  await settleCollaborationCanvas(() => expect(reading().querySelector('[aria-label="Path steps"]')).not.toBeNull())
   const steps = [...reading().querySelectorAll('[aria-label="Path steps"] li')]
   expect(steps.map(step => step.textContent)).toEqual(['Signal origin → Middle task · Creation', 'Middle task → Signal review · Derivation (fork)'])
   expect(reading().querySelector('.collaboration-evidence article')).toBeNull()
