@@ -7,7 +7,7 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
   window: BrowserWindow; directory: string; workspaceId: string; pageUrl: string
   result(args: string[]): Promise<any>; click(selector: string): Promise<void>; evaluate(expression: string): Promise<any>
   cli(args: string[], code: string, actor?: string): Promise<any>
-  until<T>(read: () => Promise<T> | T, label: string, budget?: number): Promise<T>
+  until<T>(read: () => Promise<T> | T, label: string, budget?: number): Promise<NonNullable<T>>
   holdSurveyReply(channel: 'browser:updatePresentation'): { arrived: Promise<void>; release(): void }
   receipt: any
 }) {

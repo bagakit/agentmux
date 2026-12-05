@@ -45,7 +45,7 @@ assert.ok(directory && source && ['first','restart'].includes(phase))
 app.on('window-all-closed', () => {})
 const receipt: any = { schema: 'agentmux.browser-profile-survey-workface.native.v1', phase, selectedCase, pid: process.pid, passed: false, businessPassed: false, cases: [], cli: [], ipc: [], closeCalls: [], frames: [], physicalInputQualified: false, independentVisualReview: 'not-performed', boundary: 'Actual production App/Survey/Region projection, full preload/registerIpc/Core/compiled CLI and private native pages in two PIDs. Repository fake Provider over actual ctxmux is not an authenticated upstream model or user Session. CDP/explicit fixture input is not physical OS input.' }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
-async function until<T>(read: () => Promise<T> | T, label: string, budget = 15000): Promise<T> {
+async function until<T>(read: () => Promise<T> | T, label: string, budget = 15000): Promise<NonNullable<T>> {
   const deadline = Date.now() + budget
   do { const value = await read(); if (value) return value; await delay(30) } while (Date.now() < deadline)
   throw new Error('Private Browser handoff observation did not confirm: ' + label)
