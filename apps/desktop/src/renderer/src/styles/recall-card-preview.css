@@ -52,5 +52,14 @@
 .recall-card-preview .recall-knowledge-card::before { content: none; }
 .recall-card-preview .recall-knowledge-card__title { font-size: var(--fs-title); line-height: 1.4; text-wrap: balance; }
 .recall-card-preview .recall-card-reference-actions { order: 1; border-top: 1px solid var(--line-soft); padding-top: var(--sp-3); }
+.recall-card-preview__version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+.recall-card-preview__draft { color: var(--amber-text); font-weight: 550; }
 .recall-card-update { display: flex; gap: var(--sp-2); align-items: baseline; flex-wrap: wrap; color: var(--text-3); font-size: var(--fs-meta); }
 .recall-card-update bdi { color: var(--text-2); font-weight: 500; }

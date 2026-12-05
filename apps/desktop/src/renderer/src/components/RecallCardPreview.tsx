@@ -6,12 +6,33 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { NotebookActor } from '@agentmux/core/notebook-catalog'
 import { api } from '../lib/api'
+import { documentKey } from '../lib/workbench-tabs'
+import { useAppStore } from '../store'
 import { openRecallCardNote, type SavedReference } from '../lib/recall-card-navigation'
 import { SavedRecallCardBody } from './SavedRecallCardBody'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import '../styles/recall-card-preview.css'
 
 export type PreviewMode = 'peek' | 'pinned' | null
+
+// Only an open external preview follows local edits. The reading-point list
+// continues to use the published card, even while this preview is visible.
+function PreviewCard({ link, observation, self, onOpen }: {
+  link: SavedReference; observation: object; self: NotebookActor | null; onOpen(document: Document): void
+}) {
+  const { resource } = link.destination.page
+  const key = documentKey(resource.workspaceId, resource.path)
+  const draft = useAppStore(state => {
+    if (!state.dirtyDocuments[key]) return
+    if (state.documentIssues[key]) return 'unconfirmed'
+    return state.documents[key] ?? 'unconfirmed'
+  })
+  const workspaces = useAppStore(state => draft ? state.config?.workspaces : undefined)
+  const workspace = workspaces?.find(item => item.id === resource.workspaceId)
+  const mapped = workspace?.hostId === resource.hostId && workspace.path === resource.workspacePath
+  return <SavedRecallCardBody {...link} observation={observation} bookmark={undefined}
+    preview={{ self, draft: draft && !mapped ? 'unconfirmed' : draft }} onOpen={onOpen} />
+}
 
 /** A non-modal external reference to one or more original cards. The anchor owns click/touch. */
 export function RecallCardPreview({ id, anchor, avoid, links, mode, onMode }: {
@@ -116,8 +137,8 @@ export function RecallCardPreview({ id, anchor, avoid, links, mode, onMode }: {
           </Dialog.Close>
         </header>
         <NoteAuthorVisibility.Provider value={false}>
-          {links.map(link => <SavedRecallCardBody key={JSON.stringify([link.href, link.destination.page.noteId, link.destination.blockId])}
-            {...link} observation={links} bookmark={undefined} showUpdate self={self}
+          {open && links.map(link => <PreviewCard key={JSON.stringify([link.href, link.destination.page.noteId, link.destination.blockId])}
+            link={link} observation={links} self={self}
             onOpen={doc => { void openRecallCardNote(link.destination.page, link.destination.blockId, doc)
               .then(() => onMode(null), error => setIssue(presentError(error))) }} />)}
         </NoteAuthorVisibility.Provider>
