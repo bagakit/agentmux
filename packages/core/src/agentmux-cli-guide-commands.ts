@@ -11,6 +11,7 @@ export const AGENTMUX_CLI_PLAYBOOKS = [
   { method: 'mote.playbook.direct', guide: 'actions/mote-direct', summary: 'Message another Mote privately.' },
   { method: 'mote.playbook.team', guide: 'actions/mote-team', summary: 'Assign, link and follow up on member work.' },
   { method: 'mote.playbook.main', guide: 'actions/mote-main', summary: 'Set up or recover Main and inspect original Threads.' },
+  { method: 'mote.playbook.watch', guide: 'actions/mote-watch', summary: 'Set up, verify or stop a private watch on a subscribed conversation.' },
   { method: 'mote.playbook.presence', guide: 'actions/mote-presence', summary: 'Inspect preferences and heartbeat arrangements.' },
   { method: 'mote.playbook.pmo', guide: 'actions/mote-pmo', summary: 'Read the PMO work manual using the actual public commands.' },
 ] as const satisfies readonly {
