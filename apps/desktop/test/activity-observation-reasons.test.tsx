@@ -79,6 +79,26 @@ it('Renderer display decay keeps the last confirmed working and cache updates an
   const context = select({ ...input, sessions: [next] }).contexts[0]!
   expect(context.stateLabel).toBe('Activity not confirmed'); expect(context.detail).toContain('Last confirmed done')
 })
+it('moves a retained card with original member work and keeps the foreground issue independent', async () => {
+  const { h, config, session } = await fixture(true)
+  const saved = (await h.client.statusAgent(session.id)).session
+  const project = (row: typeof session, current: typeof saved) => projectRuntimeEvent({
+    sessions: [row], timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {}
+  }, { type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent({ type: 'agent-session', session: current }) }).state.sessions[0] as typeof session
+  const select = createFocusProjectionSelector()
+  const focus = (s: typeof session) => select({ sessions: [s], timelines: {}, agentNames: {}, config, scratchTopicSnapshots: {} }).contexts[0]!
+  expect(focus(session).bucket).toBe('idle')
+  const active = project(session, { ...saved, nativeMemberActivity: { nativeSessionId: 'original', nativeTurnId: 'turn', observedAt: NOW } })
+  expect(focus(active)).toMatchObject({ bucket: 'working', stateLabel: 'Working' })
+  expect(focus(active).detail).toContain('Original conversation working')
+  expect(sessionServiceNotices(active).some(n => n.id === 'native-source')).toBe(true)
+  expect(observeAgentSession(active, NOW).mainSession?.semantic).toBe('unknown')
+  const expires = agentStatusRefreshAt(active, NOW, observeAgentSession(active, NOW))
+  expect(Number.isFinite(expires)).toBe(true)
+  expect(observeAgentSession(active, expires + 1).semantic).toBe('unknown')
+  expect(focus(project(active, saved))).toMatchObject({ bucket: 'idle', stateLabel: 'Multiple conversations' })
+})
+
 it('a native target conflict explains unknown work once and follows target changes in the same Run', async () => {
   const { h, config, session } = await fixture(true)
   const observation = observeAgentSession(session, NOW)
