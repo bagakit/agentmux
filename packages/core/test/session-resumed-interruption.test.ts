@@ -153,6 +153,110 @@ it('rechecks actor generation and CAS input scope after asynchronous protocol ob
   h.provider.readResumedTurnInterruption.mockImplementation(async () => { h.session.promptCompletionAdmission = { submissionId: 'new-human' } as any; return { state: 'ended', endReason: 'interrupted', sourceId: 'original-source', nativeTurnId: 'original-turn', id: 'record' } })
   await h.read(); expect(h.session.continuityOperations!.retry!.resumedInterruption).toBeUndefined()
 })
+it.for([1, 48])('keeps raw typing and protocol replies independent of %i unrelated recovery attempts', async (count, { task }) => {
+  const h = await rpcOwnerFixture(['recipient'])
+  try {
+    const session = (await h.store.readMetadata('recipient'))!
+    const history: Record<string, AgentMuxContinuityOperation> = {}
+    for (let index = 0; index < count; index++) {
+      const operationId = 'earlier-' + index
+      history[operationId] = { operationId, agentSessionId: session.agentSessionId, trigger: 'standing-maintenance',
+        policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY }, previousRun: session.run, kind: 'unavailable', reason: 'prior-attempt',
+        admittedAt: now, observedAt: now, rechecks: 0, evidence: { kind: 'agent-session-store' } }
+    }
+    await h.store.compareAndSwap(session, { ...session, continuityOperations: history })
+    let reads = 0
+    async function refresh() {
+      const attempts = (await h.inner.registry.refresh(session.agentSessionId, session.run)).continuityOperations!
+      for (const [id, operation] of Object.entries(attempts)) {
+        Object.defineProperty(attempts, id, { get() { reads++; return operation } })
+      }
+      reads = 0
+      expect(Object.values(attempts)).toHaveLength(count)
+      expect(reads).toBe(count)
+      reads = 0
+    }
+    await refresh()
+    const send = (source: 'user' | 'terminal-protocol', data: string) => h.client.writeAgent({
+      agentSessionId: session.agentSessionId, expectedRun: session.run, source, data })
+    expect((await send('user', 'a')).acceptedThroughByte).toBe(1)
+    const coldReads = reads
+    for (let index = 0; index < 5; index++) {
+      expect((await send('user', 'b')).acceptedThroughByte).toBe(2 + index * 5)
+      expect((await send('terminal-protocol', '\x1b[0n')).acceptedThroughByte).toBe(6 + index * 5)
+    }
+    const warmReads = reads - coldReads
+    const prior = (await h.store.readMetadata('recipient'))!
+    await h.store.compareAndSwap(prior, { ...prior, updatedAt: prior.updatedAt + 1 })
+    await refresh()
+    expect((await send('terminal-protocol', '\x1b[0n')).acceptedThroughByte).toBe(30)
+    const refreshedReads = reads
+    const { acceptedThroughByte: acceptedBytes } = await send('user', 'c')
+    const appliedWrites = h.rawInput.mock.calls.length
+    Object.assign(task.meta, { benchmark: { ['attempts-' + count]: {
+      attempts: count, coldReads, warmReads, refreshedReads, appliedWrites, acceptedBytes
+    } } })
+    expect({ appliedWrites, acceptedBytes }).toEqual({ appliedWrites: 13, acceptedBytes: 31 })
+    expect(coldReads).toBeLessThanOrEqual(count)
+    expect(refreshedReads).toBeLessThanOrEqual(count)
+    expect({ warmReads, afterRefresh: reads - refreshedReads }).toEqual({ warmReads: 0, afterRefresh: 0 })
+    expect((await h.store.readMetadata('recipient'))!.continuityOperations).toEqual(history)
+  } finally { await h.close() }
+})
+
+it('rediscovers an unclaimed boundary after reload and retries a failed supersession without blocking typing', async () => {
+  const h = await rpcOwnerFixture(['recipient'])
+  try {
+    const initial = (await h.store.readMetadata('recipient'))!
+    const { agentSessionId, run: expectedRun } = initial
+    const op = { ...fixture().root, newRun: expectedRun, resumedInputBoundary: { initialInputByte: 0 } }
+    await h.store.compareAndSwap(initial, { ...initial, continuityOperations: { root: { ...op, newRun: { runId: 'old-run' } } } })
+    await h.inner.registry.refresh(agentSessionId, expectedRun)
+    const send = (data: string) => h.client.writeAgent({ agentSessionId, expectedRun, source: 'user', data })
+    expect((await send('a')).acceptedThroughByte).toBe(1)
+    const previous = (await h.store.readMetadata(agentSessionId))!
+    expect(previous.continuityOperations!.root!.resumedInputBoundary!.superseded).toBeUndefined()
+    const retry = { ...op, operationId: 'retry', resumedInputBoundary: { initialInputByte: 1 } }
+    await h.store.compareAndSwap(previous, { ...previous, continuityOperations: { ...previous.continuityOperations, retry } })
+    await h.inner.registry.refresh(agentSessionId, expectedRun)
+    const save = vi.spyOn(h.store, 'compareAndSwapMetadata').mockRejectedValueOnce(new Error('Unavailable boundary writer'))
+    expect((await send('b')).acceptedThroughByte).toBe(2)
+    expect(save).toHaveBeenCalledOnce()
+    expect((await h.store.readMetadata(agentSessionId))!.continuityOperations!.retry!.resumedInputBoundary!.superseded).toBeUndefined()
+    expect((await send('c')).acceptedThroughByte).toBe(3)
+    const final = (await h.store.readMetadata(agentSessionId))!.continuityOperations!
+    expect(final.retry!.resumedInputBoundary!.superseded).toBe(true)
+    expect(final.root).toEqual(previous.continuityOperations!.root)
+    expect(h.rawInput).toHaveBeenCalledTimes(3)
+  } finally { await h.close() }
+})
+
+it('a late protocol ACK cannot consume a boundary superseded by a concurrent user key', async () => {
+  const h = await rpcOwnerFixture(['recipient']), release = Promise.withResolvers<void>()
+  try {
+    const initial = (await h.store.readMetadata('recipient'))!
+    const { agentSessionId, run: expectedRun } = initial
+    const root = { ...fixture().root, newRun: expectedRun, resumedInputBoundary: { initialInputByte: 0 } }
+    await h.store.compareAndSwap(initial, { ...initial, continuityOperations: { root } })
+    await h.inner.registry.refresh(agentSessionId, expectedRun)
+    const send = h.rawInput.getMockImplementation()!
+    h.rawInput.mockImplementationOnce(async (...args) => {
+      const ack = await send(...args)
+      await release.promise
+      return ack
+    })
+    const protocol = h.client.writeAgent({ agentSessionId, expectedRun, source: 'terminal-protocol', data: '\x1b[0n' })
+    await vi.waitFor(() => expect(h.rawInput).toHaveBeenCalledOnce())
+    const key = h.client.writeAgent({ agentSessionId, expectedRun, source: 'user', data: 'a' })
+    await vi.waitFor(() => expect(h.rawInput).toHaveBeenCalledTimes(2))
+    release.resolve()
+    expect((await protocol).acceptedThroughByte).toBe(4)
+    expect((await key).acceptedThroughByte).toBe(5)
+    expect((await h.store.readMetadata(agentSessionId))!.continuityOperations!.root!.resumedInputBoundary)
+      .toEqual({ initialInputByte: 0, superseded: true })
+  } finally { release.resolve(); await h.close() }
+})
+
 it('credits only confirmed contiguous protocol ACKs before the later decision; ordinary input supersedes it', async () => {
   const h = fixture(), inputs = new AgentSessionContinuityInputs({ providers: new AgentProviderRegistry(), read: () => h.session,
     updateOperation: async (_id, operationId, update) => { update(h.session.continuityOperations![operationId]!) },
