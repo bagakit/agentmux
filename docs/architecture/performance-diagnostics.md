@@ -1,6 +1,11 @@
 # 性能技术剖面
 
-底栏 Performance 展示[内置工具脚本](../../apps/desktop/resources/toolkit/performance.mjs)消费 `system metrics watch` 后发布的结果。`toolkit inspect performance` 可查这次工具执行；直接读取资源用 `system metrics get` 或 `watch`。排查工具执行失败和排查某个进程占用高，从这里进入不同的事实来源。资源面板的行为归[资源观察、诊断与释放](../design/behavior/settings-and-observation.md#资源观察诊断与释放)，操作与参数见 [Core system 指南](../../packages/core/guides/modules/system.md#resource-metrics-and-captures)和当前版本的 CLI help。
+先确定要解释的现象。底栏 Performance 显示[内置工具脚本](../../apps/desktop/resources/toolkit/performance.mjs)消费 `system metrics watch` 后发布的结果。
+
+- 工具没产出结果时，用 `toolkit inspect performance` 查这次执行。工具故障不能证明目标进程空闲。
+- 要看资源占用，直接用 `system metrics get` 或 `watch`。按下表选择对应来源和分母，不能把不同口径的 CPU 百分比相加。
+
+资源面板行为见[资源观察、诊断与释放](../design/behavior/settings-and-observation.md#资源观察诊断与释放)。操作与参数见 [Core system 指南](../../packages/core/guides/modules/system.md#resource-metrics-and-captures)和当前 CLI help。
 
 ## 从进程到调用者
 
@@ -17,7 +22,15 @@
 | 内存 | [AppMemoryEvidenceOwner](../../apps/desktop/src/main/app-memory-evidence.ts)；Renderer 的 [memory inspector](../../apps/desktop/src/main/renderer-memory.ts)、[allocation sampler](../../apps/desktop/src/main/renderer-allocations.ts) 与 [heap owner](../../apps/desktop/src/main/renderer-heap-snapshot.ts) | Main 按自身进程生命周期留存 Electron 工作集的采样峰值，分别报告采样和写盘状态。Renderer 可显式读取 heap／backing 计数、窗口内存活的采样分配或对象持有链。这些口径会重叠，无法合计为 RSS。 |
 | 现场组合 | [PerformanceSceneOwner](../../apps/desktop/src/main/performance-scene.ts) → [安全诊断投影](../../packages/core/src/performance-scene-evidence.ts) | Scene 串行采集，各阶段分别保留目标、区间、原件和结果。`performance.scene` 按原 captureId 查阶段摘要。原件由 `system metrics scene inspect` 读取。 |
 
-公共 metrics 共用订阅驱动的采样器。每个采样周期独立读取 App／Main，最多有一次进程表扫描在途。扫描完成只更新进程树结果及来源时间，留待正常发布。因此首帧可以同时含已有的 App 读数和仍 `pending` 的进程树。比较两帧时按来源观察时间去重。Renderer 读超时后，仍可返回原窗口的 `stale` 读数和失败原因，App 进程表可以继续更新。最后一个订阅者离开时结束这一轮观察，迟到结果不能写入下一轮。Main 留存的 App 内存峰值由内存证据 owner 独立采样。
+公共 metrics 按订阅采样。每个周期独立读取 App／Main，进程表最多一次扫描在途。扫描完成只更新进程树结果和来源时间，随正常周期发布。
+
+| 读数 | 解释 |
+| --- | --- |
+| 首帧有 App 数据，进程树仍 `pending` | 子树尚未取得，不能按零计。 |
+| 多帧复用同一来源观察 | 按该来源观察时间去重，不能把发布次数当采样次数。 |
+| Renderer 超时，仍有 `stale` 数据 | 保留原窗口读数和失败原因。App 进程表可以独立更新。 |
+
+最后一个订阅者离开时结束本轮观察，迟到结果不能写入下一轮。Main 的 App 内存峰值由内存证据 owner 独立采样。
 
 Renderer 记录终端写入到回调的墙钟时间，字符串按 UTF-16 code units 计，二进制按字节计。累计量和时段统计共用一次记录，记录器仅为慢样本保留原归属和载荷大小。要定位停在接收、回放还是揭示，沿[终端字节与附着链路](terminal-runtime.md)核对原 Host、Session、Run 和视图，并从[终端异常留证](../design/diagnostic-evidence.md#terminal-呈现异常的自动留证)回查事发前后。回调完成只确认解析，屏幕呈现需要独立观察。
 
@@ -37,7 +50,9 @@ Focus 导航、菜单和讨论入口共用原位置解析。选定原 Tab 与 Re
 
 技术摘要分别报告 profile 的原始起止时长、样本数、加权时长、最大样本间隔及末次样本至结束的未代表尾段。权重超过原区间时保留负尾段和异常，不裁剪或归一化成正常；这些数字都不是进程 CPU 覆盖率或丢样率。idle 和 GC 仅识别精确 V8 合成节点，其余无法归属的样本保持未知；四类只分 self 权重。
 
-GUI 与离线分析共用上述解释及 `agentmux.v8-profile-analysis.v1` 技术摘要。裸 `.cpuprofile` 没有可验证的 PID、进程创建身份或构建归属；本机报告保留输入原字节 SHA，捕获回执另行关联，不能用文件名补造身份。派生摘要限制展示行、调用者深度和标签长度并报告省略，原文件不变。默认诊断封套继续只读安全投影，不能将函数名、原 URL 或源代码自动写入日志、上传或扩散到普通查询。
+GUI 与离线分析共用 `agentmux.v8-profile-analysis.v1` 技术摘要。派生摘要限制展示行、调用者深度和标签长度，报告省略并保留原文件。
+
+本机报告保留输入原字节 SHA。要归属到进程和构建，须另行关联捕获回执。裸 `.cpuprofile` 及文件名都不能证明 PID、进程创建身份或构建归属。默认诊断封套只读安全投影，不自动记录、上传或向普通查询扩散函数名、原 URL 或源代码。
 
 ## 复用成熟分析工具
 

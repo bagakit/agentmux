@@ -4,13 +4,10 @@
 
 ## 准备独立的 Codex seed
 
-该测试默认 skip。开启前，运行者须准备一个本次独占的最小 `CODEX_HOME` seed 目录：
+测试默认跳过。仅在已授权的真实 CLI 验证中，用本次独占的最小目录作为 `CODEX_HOME`。不要指向用户默认的 `~/.codex` 或其别名。
 
-- 只含 `auth.json` 与 `config.toml`，认证与模型路由有效，`features.hooks=true`；
-- 没有 MCP、全局 Hook、notify、plugins 或原 Session 上下文；
-- 不能指向用户默认的 `~/.codex`，夹具会在启动任何进程前拒绝它。
-
-运行者（人或 CI）自行准备 seed；认证原件不进 Git，也不输出到公开证据。测试不再隐式读取用户 HOME 下的 Codex 配置。
+- **运行者提供。** 只含有效的 `auth.json` 与 `config.toml`，模型路由可用，`features.hooks=true`。排除 MCP、全局 Hook、notify、plugins 和原 Session 上下文。认证原件不进 Git，也不输出到公开证据。
+- **夹具实际检查。** `prepareRealCodexScope` 在启动进程前检查已指定的目录路径不同于默认路径，两个输入都是普通文件。只复制这两个文件，不以该检查代替目录独占性或完整配置审核。
 
 ```sh
 CODEX_HOME="$private_seed" pnpm --filter @agentmux/core test:real-codex
@@ -34,9 +31,10 @@ CODEX_HOME="$private_seed" pnpm --filter @agentmux/core test:real-codex
 3. 在同一 Session 和原生身份上 resume 到新 Run，再次 reconnect 并输入 `/exit` 自然退出。
 4. replay 与 retire。
 
-两次 `/exit` 都按两相位写入：正文占该 Run 输入字节 5 到 10，提交回车占 10 到 11。用例不包含 idle 时的 Ctrl+C。
+每个 Run 都从自己的握手字节位置开始核对 `/exit`。本夹具握手后游标为 5，正文和提交回车的半开区间分别为 `[5,10)` 和 `[10,11)`。这是该输入与握手的断言，不是所有提交的固定偏移。用例不含 idle 时的 Ctrl+C。
 
-ACK 观察包住真实 FileStore 的 compare-and-swap：只有写入成功后才同步冻结一份快照。核对时按准确的 Session、Run 与 submission，要求两相位各自有非空且不同的 operation，字节范围与 readiness 证据一致；等价的重复 CAS 允许存在。Run 退出后读取耐久的 admission 记录，并确认终局的 readiness 与 submission 已清空，而不是要求已退出的 Run 通过异步 live getter 继续显示 ready。
+1. `ObservedPromptStore` 只在真实 FileStore 的 compare-and-swap 成功后同步冻结快照。按 Session、Run 与 submission 找到两阶段非空、不同的 operation，核对字节范围和 readiness。允许等价的重复 CAS。
+2. Run 自然退出后，`assertExitedAdmission` 核对持久 admission 及终局 readiness 和 submission 已清除。退出后不要求异步 live getter 继续显示 ready。
 
 ## 怎样收尾
 

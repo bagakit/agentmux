@@ -10,7 +10,7 @@
 
 `packages/core` 优先，可独立发布。以类型安全的公共 API 统一 Agent CLI 发现、配置、Session、输入输出、状态、权限与恢复。新增 Agent 原则上只加 Provider。Desktop 是 Agent-first、terminal-first 的第一方 client，用真实编辑、终端、工作区、worktree 与多 Agent 流程验证 Core，交互与视觉须达到成熟产品水准。
 
-P00 为[全局底线](docs/design/behavior/shared-rules.md#低资源下的正确性与可恢复性)，P0 须优先保证。二者与[事故等级](docs/guides/incident-writing.md#1-定性--事故等级)、[评审严重度](docs/testing/strategy.md#任务验收与假绿防护)不互换。
+P00 为[全局底线](docs/design/behavior/shared-rules.md#低资源下的正确性与可恢复性)，P0 须优先保证。二者与[事故等级](docs/guides/incident-writing.md#1-定性--事故等级)、[评审严重度](docs/testing/strategy.md#评审严重度与未完成项)不互换。
 
 ## 分层与身份
 

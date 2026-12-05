@@ -11,8 +11,12 @@
 
 ## Agent-first 的 Space 工作入口
 
-Space / Zone / Tab / Region、Project 与 Workspace 的统一含义只定义在交互 SSOT[《统一概念与空间寻址》](../behavior/spaces-and-layout.md#统一概念与空间寻址)；`agent open` 与 `space mv` 的行为只定义在[《Agent-first 的 Space 工作入口》](../behavior/public-control.md#agent-first-的-space-工作入口)。工作面、原执行目录与失败说明沿用现有 Tab/Region、服务窗和身份展示语言；这两个入口通过统一合同与 CLI 闭合，不新增 Renderer 控件或视觉层，不把全仓改名当成概念统一。
+按[统一概念与空间寻址](../behavior/spaces-and-layout.md#统一概念与空间寻址)显示 Space、Zone、Tab、Region、Project 与 Workspace。创建与移动都沿用现有 Tab、Region、身份展示与服务窗，无需新增 Renderer 控件或全仓改名。
 
+- `agent open` 创建了工作面时，保留已确认的位置与身份。即使首句投递尚未确认，也能看见原对象和待核对步骤。
+- `space mv` 跨 Zone 移动后，目标处仍显示同一 Session 的原执行目录。未知提交不显示成已移动，其他投影保留。
+
+创建、移动和恢复时能确认的结果见[对应行为](../behavior/public-control.md#agent-first-的-space-工作入口)。
 
 ## 手机版 Relay 连接的呈现
 

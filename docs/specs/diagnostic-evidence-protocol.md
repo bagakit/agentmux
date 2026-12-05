@@ -86,7 +86,12 @@ managed Agent 沿原 capability 认证，受自身 Host 路线限定，不能借
 
 `agent.startup` 的 `--recent` 不要求 Session ID，可按原 source observedAt 范围、SID／Run 和最多 32 条分页；cursor 绑定原 authority 与筛选，返回顺序是该 journal 的接收序列，不把来源 wall clock 当单调时钟。精确读取沿 `--logid` 和可选 `--authority`；恢复记录的 `previousLogId` 仅关联同一 SID／Run／actor／frontend／lifecycle 下原已保留的异常，不授予恢复权限。正常启动不新增记录，订阅前与 owner 空窗均是未知覆盖，不能从空页推定没有发生过故障。
 
-原 Headless semantic owner 注入已确认 runtimeId 和当时 ownerInstanceId；file Store 的 durable authority 可在另一 owner 下读回，bare SDK 仅有 instance 范围并留在有界内存。持久记录在状态根旁独立存放。记录条数与 payload 字节、待写观察数、索引与单条未完成发布凭据的大小，以及目录项检查上限，都是 [startup-diagnostic-journal.ts](../../packages/core/src/startup-diagnostic-journal.ts) 顶部的固定常量。同一时刻只有一个实际写入，最多四个实际文件读取；更多的并发读取直接返回 `DIAGNOSTIC_EVIDENCE_SOURCE_BUSY`，不排队（四个并发读取是该文件内联判断，不在顶部常量）。这些是诊断留存的边界，不限制 Session、初始化或输入。
+Headless semantic owner 注入已确认的 runtimeId 和当时 ownerInstanceId。file Store 的 durable authority 可跨 owner 读回，持久记录独立放在状态根旁。bare SDK 只有 instance 范围，记录留在有界内存。
+
+[startup-diagnostic-journal.ts](../../packages/core/src/startup-diagnostic-journal.ts) 的留存与并发限制只约束诊断，不限制 Session、初始化或输入。
+
+- 文件顶部常量限定记录数、payload 字节、待写观察数、索引与单条未完成发布凭据大小，以及目录项检查上限。实际写入一次一个。
+- 精确读取先查内存，同一 logId 复用在途读取。只有需要新增磁盘读取且已有四个在途时才因槽位不足返回 `DIAGNOSTIC_EVIDENCE_SOURCE_BUSY`，不排队。等待超时也可返回 busy，原槽位仍占用到实际读取结束。
 
 - 写入或索引失败时，本 owner 停止扩盘，保留有界内存与覆盖缺口；新 owner 只对一个发布凭据对账，不碰 Session、Run 或输入。
 - 取得独立的诊断写锁后，目录项超过上限即停止新的持久化并报告覆盖缺口，不删除未知的临时文件，也不把目录项当成 Agent 历史。这个上限只阻止本机制继续扩盘，不声明已有未知文件的字节数或全盘保留量。
@@ -102,7 +107,15 @@ managed Agent 沿原 capability 认证，受自身 Host 路线限定，不能借
 
 `recent` 是有界发现，不指一条原记录，因此 `recordRef=null`；每个候选保自己的准确引用，再以其原 authority 和 route 读取。cursor 只续接原来源、namespace 和筛选范围，不跨重启猜测重用。`reading.lifecycle` 的来源仅有 instance authority，不能声明 durable；exact 的 observedAt 和 completeness 与原事件时间和覆盖缺口一致。`client.incident` 的原档案 authority 不等于当时 Renderer producer；接收时间不能覆盖内嵌 reading 的来源时间。两种目标都沿原公共入口，不提供任意 payload 或本地文件读面。
 
-客户端故障档案的 recent 可通过原 `authority` 限定准确档案与其 cursor；未限定来源的范围沿[手机网页有限观察](../design/diagnostic-evidence.md#手机网页的有限观察)。recent 只发现当前保留候选，空页不能签此前没有故障；准确原件读取保原 authority 与持久确认语义。报告的执行 Host、Main 接收身份、Renderer 文档代次和原观察时刻分别保真。关联仅沿报告已得的 typed references 交给原 reader，重复目标按 JSON 对象语义去重；对象属性顺序不改变目标身份，数组顺序仍保留。查询不为补关联触发输入、刷新、探测或采集；没有公共 reader 的来源仍为缺证。
+`client.incident` 类型允许省略 `authority`，但不能据此假定所有来源都能定位记录。经 [Host 的 Mobile 入口](../../apps/host/src/mobile-incidents.ts) 读取时分三种情况。
+
+| 目标 | 结果范围 |
+| --- | --- |
+| 未指定档案的 recent | 只覆盖[当前 Host 已知的 Mobile 来源](../design/diagnostic-evidence.md#手机网页的有限观察)，找到时仍为 partial。 |
+| 未指定档案的准确 logId | 原档案无法核实，返回 `DIAGNOSTIC_EVIDENCE_AUTHORITY_UNVERIFIABLE`，不猜选来源。 |
+| 指定原 authority | 只读该档案。recent 的 cursor 只续接该档案。精查保留原记录的持久确认语义。 |
+
+空页不能证明此前没有故障。区分报告的执行 Host、Main 接收身份、Renderer 文档代次与原观察时刻。关联只沿报告已有的 typed references 交给原 reader，按 JSON 对象语义去重。对象属性顺序不影响身份，数组顺序仍须保留。查询不能为补关联触发输入、刷新、探测或采集。没有公共 reader 的来源仍为缺证。
 
 Mote scope 的 host/path 来自原 action 捕获的 resource Workspace，不能用 Mote 的 physical/HomeZone/logical topic 目录替代。客户端路由和资源 Host 可以不同；读取不连接资源 Runtime。原 pending attempt 与保留 failure 的 target/time 分开，后来的发现不改写它们。该 point observation 的 recordRef/readAuthority/persistence 为 null，envelope observedAt 为 null；实际 action/failure 时刻留在 data，readAt 只表示本次读取。source absent 的 not-found/unknown 不签历史无错误。
 

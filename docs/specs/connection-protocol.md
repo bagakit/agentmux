@@ -1,6 +1,10 @@
 # Connection 公共协议
 
-[身份连接器与上下文总览](../architecture/context/README.md)说明两类连接器的职责。Agent 身份连接器使用 `connection.*` 与 `space.mote.connection.*`。Human Context 经 AMUX 使用 [`context.*`](#用户上下文渠道)。本文说明公共方法的调用合同：宿主怎样接入、谁可以调用、写操作的身份与回执，以及每组方法的效果边界。字段与签名唯一见下文各组链接的 Core 合同文件和严格解析（`packages/core/src/*-contract.ts`、`*-codec.ts`），本文不复制字段表。产品行为归[外部对话渠道与群聊连接](../design/behavior/conversation-channels.md)和[外部对话应用接入](../design/behavior/settings-and-observation.md#外部对话应用接入)；宿主实现与平台 adapter 见 [`@agentmux/connectors`](../../packages/connectors/README.md)；命令用法以所运行版本的 `amux connection --help` / `--skill` 为准（[connection 指南](../../packages/core/guides/modules/connection.md)）。源码中存在某个方法，不代表它已打包、安装或在某个平台完成验收。
+[身份连接器与上下文总览](../architecture/context/README.md)说明两类连接器的职责。Agent 身份连接器使用 `connection.*` 与 `space.mote.connection.*`。Human Context 经 AMUX 使用 [`context.*`](#用户上下文渠道)。
+
+本文说明公共方法的调用合同：宿主怎样接入、谁可以调用、写操作的身份与回执，以及每组方法的效果边界。字段与签名唯一见下文各组链接的 Core 合同文件和严格解析（`packages/core/src/*-contract.ts`、`*-codec.ts`），本文不复制字段表。
+
+产品行为归[外部对话渠道与群聊连接](../design/behavior/conversation-channels.md)和[外部对话应用接入](../design/behavior/settings-and-observation.md#外部对话应用接入)；宿主实现与平台 adapter 见 [`@agentmux/connectors`](../../packages/connectors/README.md)；命令用法以所运行版本的 `amux connection --help` / `--skill` 为准（[connection 指南](../../packages/core/guides/modules/connection.md)）。源码中存在某个方法，不代表它已打包、安装或在某个平台完成验收。
 
 [文档导航](../README.md) · [公共能力入口](public-capabilities.md) · [对话协议](conversation-protocol.md)
 
@@ -19,7 +23,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - [个人来源](../architecture/context/human.md#从个人来源开始)仅由原本机用户经 Unix 调用。`context.connectors` 列出两种身份适配器各自支持的操作。`context.sources` 列出个人来源，`context.source` 保存个人采集开关和保留方式。仅需核对原开关和保留方式时可传 `expectedPolicy`。`context.collect` 每次请求一页，显式传入毫秒半开区间可补查，省略区间按原窗续页。每次写入同时确认当前权限版本和原进度。
 - `context.discover` 用 `adapterId, accountId` 按需列出当前账号可发现的会话，每页至多 50 个。用同账号的 `next` 作为 `after` 续查。平台覆盖有限，仍可手填确切会话。`context.source` 可显式传 `continuous` 控制后台检查。停用会关闭后台检查。元数据策略适用于同源所有后续采集，保留历史。
 - [跨来源查询](../../packages/core/src/context/query.ts)使用 `context.query`，指定 1 至 8 个 `sources` 和可选的 `range, mention, parentId, threadId, read, after, limit`。默认摘要。最多检查 100 个候选，返回至多 20 项。按 `more` 判断是否续查，把 `through` 原样传给 `after`。`context.around` 使用返回的 `ref`（来源和序号），按入库顺序向前后各展开默认 2 条、最多 5 条。两者只读本机，覆盖情况按来源分别判断。
-- 来源列表、保存和采集回执中的 `revision` 标识单一来源的策略和进度。`context.source` 和 `context.collect` 可传 `expectedRevision` 锁定所见版本，省略则按当前进度执行。Host 在变更事务中或读取渠道前核对请求指定的条件。来源已停用时，采集请求先按当前权限返回 `CONTROL_PERMISSION_DENIED`。版本或策略不符时本次请求不采集、不写入，返回 `INVALID_CONTROL_REQUEST`，请刷新来源再决定是否重试。可对 `context.source` 传入准确的 `cancelRange` 结束未完成的补查，保留已有资料和日常游标。仍在补查、存在续页或错误时覆盖为 `partial`，缺少完整证明时为 `unknown`。`context.history` 按本机变化序号列出当前版本摘要，按原时间过滤。`context.item` 在相同来源点读当前版本。详见[参数与回执](../../packages/core/src/context/human-sources.ts)。
+- 来源列表、保存和采集回执中的 `revision` 标识单一来源的策略和进度。`context.source` 和 `context.collect` 可传 `expectedRevision` 锁定所见版本，省略则按当前进度执行。Host 在变更事务中或读取渠道前核对请求指定的条件。来源已停用时，采集请求先按当前权限返回 `CONTROL_PERMISSION_DENIED`。版本或策略不符时本次请求不采集、不写入，返回 `INVALID_CONTROL_REQUEST`，请刷新来源再决定是否重试。
+- 可对 `context.source` 传入准确的 `cancelRange` 结束未完成的补查，保留已有资料和日常游标。仍在补查、存在续页或错误时覆盖为 `partial`，缺少完整证明时为 `unknown`。`context.history` 按本机变化序号列出当前版本摘要，按原时间过滤。`context.item` 在相同来源点读当前版本。详见[参数与回执](../../packages/core/src/context/human-sources.ts)。
 - 本机用户可在原 Host 主动调用 `context.account`，只指定用户身份连接器。Host 以当前个人凭据向平台核验账号，仅返回连接器与用户账号 ID。该操作无需 Mote 或订阅，不读会话、不授予权限。Agent 无权调用。后续采集和代操作仍须核对所选来源的原账号。
 - 本机用户通过 `context.subscribe` 把明确的用户渠道授给一个 Mote。默认只读订阅采集到的消息，个人补查不扩大原授权。`scope.read` 选择 `metadata`、`summary` 或 `full`，按级别提供标识和时间、最多 240 字符的纯文本预览或原件。受限摘要不显示结构化消息、带附件引用或原生提及的正文。普通文字仍可能含有个人信息。指定 `scope.range` 的授权只看原时间落在该半开区间内的本机存档，包含个人采集，`sync` 只返回当前视图，不拉取外部历史。订阅 ID 不可复用到其他范围或目标，撤销后重试原订阅也不能恢复。当前只支持本机用户 `local`。Agent 需要原 Session 凭据、当前 Main 身份、原资源和内部成员事实，并通过原连接器的外部受众检查。原 Bot 绑定和 Profile 分享均不能代替授权。
 - `context.ls` 访问一个 Mote 的有效订阅，`context.profile` 读取原 Profile 的可见文字。Host 将渠道信号及进度写入原会话库同目录的 `user-context.sqlite`，不复制 Profile 配置。渠道以适配器、账号和会话标识，原消息 ID 在渠道内去重。有时间窗的适配器通过 `openWindow` 给出首个游标，Host 在首次请求前保存。实时订阅的每次 `context.sync` 将一页和原生游标一起提交，失败保留上次进度并返回 `issue`。续页失败后，支持重开窗口的渠道可用 `restartWindow: true` 从该窗口首页重读，成功前保留旧游标，重复消息不重复入库，不改变已阅位置。适配器完成账号认证后，在读取会话前通过 Host 复核原订阅。手动同步与 Schedule 共用同一路径。已确认的内部心跳异步启动采集，已冻结的提示保持原样，新的心跳指引按现有采用机制生效。采集可能晚于本轮读取。
@@ -118,7 +123,7 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
 - 不带 `adapterId` 时读写本 endpoint 的全局自动收发策略；带 `adapterId` 时读写该平台的独立策略。新的自动接收和外发要求全局与平台策略都开启，两者都不改写各应用的 `enabled`。
 - 存储确认没有记录时，策略视为修订 0 的开启状态；存储状态不确定时不能套用这个默认值。
 - `configure` 需要 `operationId` 与 `expectedRevision`。保存后的回执在之后的修改或 owner 重启后仍可查询。
-- 关闭和重新开启对已有接收、输入与投递的影响见[外部对话应用接入](../design/behavior/settings-and-observation.md#外部对话应用接入)。在入站记录上的表现是：关闭期间已收下但未认领的消息保持 `received`，重新开启后沿同一个入站身份继续；原 Core 等待须在当前授权下显式 `rejoin`。
+- 关闭期间已收下但未认领的消息保持 `received`。重新开启后沿同一入站身份核对。尚未确认交给 Core 时查[入站来源](#入站)。已有 Core 输入引用时按原输入的等待代次、授权与状态继续，不能用收件动作重新启用已停止的输入。开关对其他操作的影响见[外部对话应用接入](../design/behavior/settings-and-observation.md#外部对话应用接入)。
 
 ## 接收器恢复
 
@@ -159,6 +164,8 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
 
 私聊返回完整有序的分片操作 ID。共享群返回 `publication` 为 `awaiting-final`、`attached` 或 `not-attached`，附加成功后返回承载提及的准确分片操作 ID。只有 ID 而无观察时，该分片仍待核对。投递 `address` 保存请求的原生引用和可选提及。确认回执的 `mapping.address` 仅包含平台已确认的字段。飞书、Discord 和 Telegram 由各自适配器解释这些事实。查询只读，查询失败不证明回复未施效。冻结的 `space.mote.chat` 操作仍指向原投递。
 
+### 查询出站结果
+
 方法：`connection.delivery.inspect/ls/retry`、`connection.delivery.source.recover`。合同：[connection-delivery-contract](../../packages/core/src/connection-delivery-contract.ts)。行为要求见[共同来源与双向交付](../design/behavior/conversation-channels.md#共同来源与双向交付)。
 
 - **安全投影。** 查询返回操作、受众、来源引用、分片、队列状态和平台回执，不含正文、预备好的请求或凭据。
@@ -168,6 +175,9 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
   - 适配器声明了独立上传协议时，Host 先把确认的上传 key 私下保存，再冻结消息请求，所以重开不会再次上传。
   - 适配器随消息直接发送资源（multipart）时，Outbox 冻结 multipart 载荷和通用描述符（原操作的资源身份、hash、字节数、传输文件名和 MIME），只有认领了同一 Outbox 操作的效果上下文能读取并核验保留的字节；这些字节与展示资料缓存的清理无关。直接 multipart 只有一个消息效果，不会编造上传 key 或上传回执。
   - 上传结果未知既不说明消息已应用，也不说明未应用，不会自动重新上传。原文件没有名称时保持缺失，即使适配器需要一个中性的传输文件名。
+
+### 何时可以续接原投递
+
 - **重试与续接。** `retry` 只能使用投递上公开的 `retrySource`，即 Host owner 认定的原失败来源 `{ kind: 'message' | 'content-upload', attempt }`；它保留原操作身份和受众，操作者来自可信传输。
   - `message` 来源要求该 attempt 有平台确认的 not-applied 回执。`content-upload` 来源只在聊天消息从未准备或尝试、且最后一次上传结果未知时，允许一次后继上传；较早的上传 attempt 保留各自回执。
   - 每个来源在后继认领之前最多被接受一次续接，结果中的 `continuation` 与投递上的 `lastContinuation` 记录 `source` 和 `acceptedAt`。回复丢失、并发或重启后重复同一输入，返回同一续接和当前投递，不再接受新的续接。
@@ -180,23 +190,42 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
   - 取消业务操作不会抹掉仍有效的平台窗口；重开同一 Store 保留该窗口，没有合格原生证据的旧记录不会自动获得资格。
   - 这是对已知未生效结果的恢复，不是全局配额分配：另一次原生限流产生它自己的结果与冷却。结果未知的消息或上传、永久拒绝和可选的原生效果都不获得自动续接。
 - **等待观察。** `inspect`、`ls` 和 `retry` 的结果可以在待处理的消息、或明确因限流失败的消息上给出 `wait: { reason: 'rate-limit', notBefore, basis: 'native' | 'local' }`。它只是有限的等待观察，不表示成功或未来授权，也不能代替 `retrySource` / `lastContinuation`；公开的效果回执不变，私有范围 key、请求头和租户或应用的配额细节都不外泄。SDK、Hosted 转发和对象 CLI 消费同一个 owner 投影与命令。读取不派发；重试被接受后原消息保持 `pending`，直到共同的范围门放行它的效果。
+
+### 卡片、文件与接收反馈
+
 - **交互全文附件。** 原生交互卡片显示不下完整原文时，同一操作可以带一个显式的 `public-interaction-text` 资源来源。
   - 字节由该操作冻结的公开问题正文和已记录的回答、或共享权限的标题、上下文与选项标签确定地生成；私有字段、动作引用以及生成的传输或可用性元数据都不进入附件。
   - 描述符保留同一原操作身份、准确 hash、字节数、传输文件名和 MIME，认领后的效果上下文拒绝其他操作或描述符。不另建 blob 存储或缓存副本。
   - 短卡片说明完整原文在附件中，并保留原动作和准确的本地 Agent 入口。附件只改变呈现，不改变问题语义、授权或回答归属；结果未知的 multipart 效果沿用同样的只查询恢复边界。
 - **不可编辑的文件消息。** 平台不能编辑文件消息时，替换在同一 Outbox 中按顺序排队为撤回与新建两个操作；撤回失败时它仍是可重试的前序操作，前序结果未知时不能绕过它。
 - **来源恢复。** `source.recover` 唤醒或加入当前 Binding 的原发布读取，保留原发布边界和切点，并重新核对授权。已有读取工作时返回 `joined`，新唤醒时返回 `requested`，Binding 已停用或当前范围不再授权时返回 `disabled`；三者都不表示来源就绪或平台已送达。同一范围重复调用不需要新的操作 ID，也不会重建接收器或重放未知消息。
-- **接收反馈。** `queryFeedback` 记录外部请求的阶段（`received` 到 `completed` / `failed` / `interrupted`）。`effect: upsert` 添加阶段标记，`effect: withdraw` 撤掉 `predecessorOperationId` 指向的旧标记；两笔操作的回执分别可查，平台的 `reactionId` 与原消息 `messageId` 分开记录。阶段标记不代表正文送达。
+- **接收反馈。** [`queryFeedback.stage` 的解码器](../../packages/core/src/connection-delivery-codec.ts)可读 `received`、`queued`、`dispatched`、`started`、`completed`、`failed`、`interrupted`。当前[自动托管](../design/behavior/conversation-channels.md#接收反馈与自主-reaction)只产生等待（`received`）和交付（`dispatched`）两种标记，不能按可解码值逐个补发。
+  - `effect: upsert` 添加标记，`effect: withdraw` 撤掉 `predecessorOperationId` 指向的旧标记。两笔回执分别可查。`reactionId` 与原消息 `messageId` 分开记录。平台确认表情不能证明正文送达。
 
 ## 入站
 
 方法：`connection.ingress.ls/inspect/authority/record-authority/rejoin`。合同：[ingress-contract](../../packages/core/src/ingress-contract.ts)。行为要求见[入站认证、收件与恢复](../design/behavior/conversation-channels.md#入站认证收件与恢复)。
 
 - **列表与详情。** `ls` 限定一个 Connection，可选 Binding，续页用 `afterIngressId`；带 Binding 的续页必须来自同一 Binding 与 Connection。`inspect` 返回业务正文、成员身份、安全的拒绝代码和输入引用，并只读地读取 Core 的输入回执；原始平台载荷和传输证明只留在 Host。
-- **状态含义。** `received` 表示已耐久收下；`claimed` 表示可能已经调用 Core，因此之后只能查询原操作，回执缺失不授权重放、换目标或换 ID；`refused` 带原因代码。
+- **状态含义。** `received` 表示已耐久收下。`claimed` 时可能已调用 Core，先查原操作。缺回执不授权重放、换目标或换 ID。`refused` 带原因代码。
 - **原生动作。** 同一条源消息上的两个平台动作事件是两条入站记录；同一事件的精确重投返回原回执，同一动作事件 ID 下的冲突内容不能替换已保留的载荷。被授权的问题回答与权限决定，经原 Core responder 执行，派发前用意图摘要再核对当前授权；不支持的动作以 `INGRESS_ACTION_UNSUPPORTED` 拒绝，格式无效的回答以 `INGRESS_QUESTION_ANSWER_INVALID` 拒绝。动作引用本身不是授权。
 - **授权读取。** `authority` 只返回原认领记录和当前 owner 的授权观察（`current` / `refused` / `unavailable`），不读取 Core 回执，也不构成可传递的许可。
-- **重新加入。** `rejoin` 只对 owner 确认已保存的原 Core 等待显式重新加入，使用当前授权，不重放结果未知的效果。动作身份是持有连接器的 Runtime 上的 `(ingressId, operationId)`，只在这条入站记录上核对；重复同一动作只读取或接回原结果，旧来源不影响后来的准备代次。入站 owner 只管理 `received`、首次保存交接和自己的观察；已有 Core 引用时只返回原指针与当前进展，重试、重新启用和派发仍归 Core 输入 owner。自动确保或唤醒不会因为同一引用后来变成 not-applied 而升级为新一次尝试，也不会复活已停止的输入。动作身份或来源引用不授予读取正文、授权或跨 Runtime 控制的权限。
+
+### 继续接收还是核对原输入
+
+先查 `connection.ingress.inspect`。有 `inputReceipt.ref` 时沿原引用查询或[由 Core 接续原输入](public-capabilities.md#文件上传与输入边界)。`ingress.input` 只记录收件方冻结的目标与意图，不能证明 Core 已确认保存。
+
+**没有 Core 回执且检查返回 `rejoinSource` 时**，才按该来源决定是否调用 `connection.ingress.rejoin`。请求为 `{ ingressId, operationId, source }`，原样传回所见来源。
+
+| [来源](../../packages/connectors/src/durable-ingress.ts) | 确保或结束的操作 |
+| --- | --- |
+| `received` | 按所见 `preparationRevision` 核对原收件，接回在途准备或发起下一次准备。授权不延伸到更晚的代次 |
+| `firstsave` | 用原消息操作号、MID 和预期 Run 核对首次保存交接，不能另投一份 |
+| `context-observation` | 只结束 `observationId` 指定的前文观察，冻结已确认前缀与缺口。原正文仍须核对当前授权 |
+
+动作号独立于消息操作号，在原托管 Runtime 的同一 `ingressId` 内核对。丢回复时保留原操作者、动作号与来源。同一动作只读取或接回原结果，冲突返回 `INGRESS_REJOIN_CONFLICT`。区分 `pending`、`stale`、`context-ended` 与 `handed-off`。旧来源不能作用于后续代次，交接也不能证明已投递。
+
+动作号和来源不授予正文访问、外部授权或跨 Runtime 控制权。自动确保或唤醒不因原引用后来变成未应用而升级为新尝试，也不复活已停止的输入。
 
 ## 原生 API
 

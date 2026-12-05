@@ -42,6 +42,7 @@
 | --- | --- | --- |
 | 连接、Provider 发现和扩展 | [`connectLocalAgentMux`](../../packages/core/src/runtime-client.ts)、[`AgentProvider` / `defineAgentProvider` / `AgentProviderRegistry`](../../packages/core/src/agent-provider.ts) | [Desktop RuntimeController](../../apps/desktop/src/main/runtime-controller.ts) 的 `prepareHost` 与探测／启动入口 |
 | Host 的只读运行观察 | [分源公共结果](../../packages/core/src/host-runtime-observation.ts)、[Host settings RPC](../../packages/core/src/public-rpc-host-settings.ts) | `settings hosts inspect` → 公共服务 → 目标 route 的 Core／Native 读取；Desktop [HostRuntimePanel](../../apps/desktop/src/renderer/src/components/settings/HostRuntimePanel.tsx) 经可信 IPC 消费同一结果，不另建采样 Store，也不冷启动 Native |
+| Host 的 Agent 资源数量 | [分源结果](../../packages/core/src/host-agent-resources.ts)与[原 Host 参数](../../packages/core/src/public-rpc-host-settings.ts) | `settings.hosts.agent-resources` 分开请求 `records` 和 `running`。[Providers 概览](../../apps/desktop/src/renderer/src/components/settings/ProviderObservations.tsx)把两种观察与 Executor 清单并列，Running saved 属于 Saved，不能加总 |
 | Host 与 Owner 的网络观察 | [Host 分源结果与组合](../../packages/core/src/host-network-observation.ts)、[Owner 接口事实](../../packages/core/src/runtime-network.ts)、[SSH 配置求值](../../packages/core/src/ssh-network-configuration.ts) | `settings hosts network` → 公共服务 → 目标 Host 的 Owner 调用；`runtime network inspect` 沿 Runtime fence 读取接口。Desktop [HostNetworkPanel](../../apps/desktop/src/renderer/src/components/settings/HostNetworkPanel.tsx) 经可信 IPC 消费同一组合；来源与权限边界见[操作指南](../guides/remote-network-observation.md) |
 | 本机 Tailcat 密钥准备 | [类型与严格解析](../../packages/core/src/public-rpc-tailcat-key.ts)、[Host 密钥 owner](../../apps/host/src/tailcat-key.ts) | `settings hosts tailcat-key` 经公共服务调用回答端 Host 的官方 CLI；Desktop Hosts 引导消费同一能力。仅传输认证的用户可准备，托管 Agent 不可代办；只创建缺失密钥，公钥连接码与私有监听地址分别处理。用法见 [Settings 指南](../../packages/core/guides/modules/settings.md#tailcat-transport) |
 | 宿主配置、Toolkit 与诊断 | [公共 RPC](../../packages/core/src/public-rpc.ts) 的 typed params / result / stream；[业务服务](../../packages/core/src/public-rpc-service.ts) 委托各 owner | [Main IPC handlers](../../apps/desktop/src/main/ipc.ts)、[ConfigOwner](../../apps/desktop/src/main/config-owner.ts) 及各宿主 owner |
@@ -159,7 +160,9 @@ Zone 文件的已保存正文与修订保存由[文件类型与严格 codec](../
 
 完整输入经既有的 prompt／message／inspect／rejoin 方法，复用 [Core 输入 owner](../../packages/core/src/prompt-submission.ts)、[冻结记录解析](../../packages/core/src/prompt-submission-record.ts)与实际的 Provider／Runtime 承载；[可选启动上下文预算](../../packages/core/src/agent-prompt-budget.ts)只用于选择上下文，终端观察窗口不授予或撤销输入资格。行为要求见[输入环境判定与复用边界](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)。
 
-- 接收方接续外部消息复用 `rejoinAgentInputWaiting`／`agent.input.rejoin`／`agent input rejoin --input FILE|-`：接收 Agent 以自己的 capability，继续代次仍 enabled、且已确认未派发的请求，作者权限由 Host owner 重新核对。它不取得作者身份、不重新启用已停止的代次，也不扩大 inspect 的读取权限。
+- **接收 Agent 继续外部消息。** [`rejoinAgentInputWaiting`](../../packages/core/src/client.ts)／`agent.input.rejoin`／`agent input rejoin --input FILE|-` 使用原回执的 `ref`。尚无回执时先[核对原收件](connection-protocol.md#继续接收还是核对原输入)。接收 Agent 用自己的 capability，Core 复核原目标和原作者的当前授权。接收方不能代替作者、扩大 inspect 权限或重启已停止的等待。
+  - `scope: 'wake-only'` 只唤醒原等待。已停止或已确认未应用时只返回现状。
+  - 显式继续时，仍启用且未派发的输入沿原代次推进。已有派发的输入须[确证整条未应用](../design/behavior/agent-capabilities-and-messaging.md#整条未应用时如何继续)，Core 才可为该代次建立[唯一后继](../../packages/core/test/controlled-input-retry.test.ts)。已接受、部分应用或效果未知时沿原回执核对，禁止重放。
 - 输入成员及等待控制的增量发现由 [AgentInputChanges](../../packages/core/src/agent-input-changes.ts) 提供 `readAgentInputChanges`／`agent.input.changes`（CLI `agent input changes --input FILE|-`）：同一 journal 按接收者与控制位置返回不含正文的输入 key；首次读取建立位置，之后消费并推进 cursor／checkpoint，再用 `agent.input.inspect` 核对当前事实。来源变化与权限错误不改变输入，该读取不重放历史阶段。
 - 当前输入活动由 SDK 的 `readAgentInputActivity` 与 `agent.input.inspect` 的显式 `activity:true` 只读投影。默认 inspect 不额外探测 Provider；请求活动时仍核对 input key、Session、Run 与原生来源，未知时保留输入能力，不授予投递或自动流转资格。Main 的空闲策略组合人类输入的首次原生结束与当前活动，不把维护心跳或客户端时钟当作这一来源。
 
@@ -171,7 +174,16 @@ Zone 文件的已保存正文与修订保存由[文件类型与严格 codec](../
 
 ### 服务传输与接入层
 
-对象优先 CLI 与共享类型化 JSON-RPC 2.0 服务已经接入当前源码。[Server](../../packages/core/src/public-rpc-server.ts) 默认使用 Unix socket 的有界 JSON-lines framing；显式配置 `AGENTMUX_RPC_HTTP_BIND` 和 `AGENTMUX_RPC_HTTP_TOKEN` 后提供 HTTP POST 与 SSE 订阅，HTTP 默认关闭且不内建 TLS。[Client](../../packages/core/src/public-rpc-client.ts) 的 SSH 与 Tailcat 传输调用远端 CLI 的 [stdio 转发](../../packages/core/src/agentmux-rpc-stdio.ts)，连接远端已运行 owner 的 Unix socket，要求已有远端 CLI 与 SSH 授权或已保存的 Tailcat client key；端到端加密 [Relay](../../packages/core/src/public-rpc-relay.ts) 承载已认证设备的连接。公共方法与参数归 [公共 RPC 类型](../../packages/core/src/public-rpc.ts)；[Control 定义](../../packages/core/src/control.ts) 中的信封保留为内部 owner DTO。行为合同归 [对象优先 CLI 与统一公共业务服务](../design/behavior/public-control.md#对象优先-cli-与统一公共业务服务)。
+[Server](../../packages/core/src/public-rpc-server.ts) 与 [Client](../../packages/core/src/public-rpc-client.ts) 使用共享类型化 JSON-RPC 2.0 服务。按实际传输核对接入条件。
+
+| 传输 | 入口和边界 |
+| --- | --- |
+| Unix socket | 默认使用有界 JSON-lines framing |
+| HTTP POST 与 SSE 订阅 | 显式配置 `AGENTMUX_RPC_HTTP_BIND` 与 `AGENTMUX_RPC_HTTP_TOKEN`。默认关闭，不内建 TLS |
+| SSH 或 Tailcat | 远端 CLI 的 [stdio 转发](../../packages/core/src/agentmux-rpc-stdio.ts)连接已运行服务的 Unix socket。需要远端 CLI，以及 SSH 授权或已保存的 Tailcat client key |
+| [Relay](../../packages/core/src/public-rpc-relay.ts) | 承载已认证设备的端到端加密连接，设备权限见[设备与移动连接](#设备与移动连接) |
+
+[Control 信封](../../packages/core/src/control.ts)仅为内部 owner DTO。对外方法见[公共 RPC 类型](../../packages/core/src/public-rpc.ts)，行为见[对象优先 CLI 与统一公共业务服务](../design/behavior/public-control.md#对象优先-cli-与统一公共业务服务)。
 
 Hosted SDK 通过同一服务管理远端 Core 的 Session。包消费者、Host 与 Desktop 的职责见[系统接入边界](../architecture/system-ownership.md#当前接入边界)。服务入口的实际可用性由当前连接事实确认。
 
@@ -187,11 +199,17 @@ typed Metrics 由 [metrics.ts](../../packages/core/src/metrics.ts) 校验，Sett
 
 ### 设备与移动连接
 
-手机连接的来源为 [Relay framing](../../packages/core/src/public-rpc-relay.ts)、[有限浏览器 Hosted adapter](../../packages/core/src/relay-hosted.ts)、[设备领域类型及严格解析](../../packages/core/src/public-rpc-device.ts)和 [Host 的 Authority 组合](../../apps/host/src/host.ts)。`amux device link` 返回当前完整的公有 offer 链接，`device ls` 回读连接与设备事实，`device revoke --device ID` 撤销指定设备；设备命名只经已认证的 `device hello --name NAME`。GUI 复用同一服务，Relay 与手机页面由本机 Host 提供。接入、身份、重连与权限约束见[《手机版 Relay 连接》](../design/behavior/public-control.md#手机版-relay-连接)；构建成功不代替真机验收。
+沿[设备类型与严格解析](../../packages/core/src/public-rpc-device.ts)、[服务的主体校验](../../packages/core/src/public-rpc-service.ts)和 [Host 的 Authority 组合](../../apps/host/src/host.ts)核对具体操作。GUI 复用同一服务，连接由 [Relay framing](../../packages/core/src/public-rpc-relay.ts) 和[有限浏览器 Hosted adapter](../../packages/core/src/relay-hosted.ts)承载。
+
+| 调用者与目的 | 能力及证据边界 |
+| --- | --- |
+| 本机用户或读取自己执行 Host 的已认证 Agent | `amux device link` 默认读取本地手机入口。显式 `--via gateway` 取原网关 RPC 连接链接和主动连接状态。后者不保证存在手机页面，两者都不登记设备 |
+| 本机 Unix 用户 | `device ls` 读设备与连接事实，`device revoke --device ID` 撤销准确设备。列表不能证明历史撤销回执 |
+| 通过 Relay 认证的设备 | `device hello --name NAME` 为本设备命名，不能凭此管理其他设备 |
+
+路由、重连与真机验收见[手机版 Relay 连接](../design/behavior/public-control.md#手机版-relay-连接)与[设备指南](../../packages/core/guides/modules/device.md)。构建成功不代替真机验收。
 
 手机 Web 资源版本与页面观察由[中立 DTO](../../packages/core/src/mobile-web.ts)、[严格 codec](../../packages/core/src/mobile-web-codec.ts)和 [Host 资产 owner](../../apps/host/src/mobile-assets-owner.ts) 持有，`app mobile assets inspect/activate` 经公共服务与 Main 到 Host 的反向路由消费同一 owner；真实页面经 [mobile-web producer](../../apps/mobile/src/mobile-web/use-mobile-web-observation.ts) 报告编译与 URL namespace 身份。手机有限诊断经 [Host adapter](../../apps/host/src/mobile-web-report-owner.ts) 进入 `client.incident` 档案，查询复用 `system diagnostics inspect`；只有已认证页面能报送，Agent 不能代报。行为分别见[手机网页诊断](../design/diagnostic-evidence.md#手机网页的有限观察)与[手机客户端的网页诊断与更新](../design/behavior/mobile-client.md#网页诊断与更新)；激活、页面 loaded、用户看到和耐久性不互相代签。
-
-核对能力时，按同一对象依次找业务类型、实际 owner、服务接线、CLI／Client 消费与验证证据；查看事实、修改状态与执行 Agent 的副作用分别明确。CLI 与 GUI 是同一业务 owner 的消费面，不是事实镜像。运行中的 help 只说明该执行版本公开了什么；源码、构建、安装与当前实例的身份需要分别核对。
 
 ## 维护这张地图
 

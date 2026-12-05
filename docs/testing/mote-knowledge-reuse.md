@@ -4,18 +4,18 @@
 
 ## 运行
 
-在仓库根目录执行[评测脚本](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs)。脚本使用候选源码及已生成的 AMUX 协议和 guide。运行前应核对生成物与候选一致。
+先按[协议生成检查](../architecture/amux-protocols.md#改完验证什么)核对候选源码与 AMUX 协议、guide 生成物。新工作树需要仓库依赖和 Host 的原生文件发布工具。缺少工具时执行 `node apps/host/scripts/build-workspace-move-helper.mjs` 或把 `AGENTMUX_WORKSPACE_MOVE_HELPER` 指向对应构建。
 
-新工作树需要仓库依赖和 Host 的原生文件发布工具。缺少工具时运行 `node apps/host/scripts/build-workspace-move-helper.mjs`，或将 `AGENTMUX_WORKSPACE_MOVE_HELPER` 指向现有的对应构建。真实评测还使用 Core 的 macOS 进程身份工具 `packages/core/dist/native-socket-peer-darwin`，缺少时可运行 `pnpm --filter @agentmux/core... build`。已共享其他工作树的构建目录时应先核对归属，避免覆盖。
+在仓库根目录选择[评测脚本](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs)的运行方式。两种模式都会构造四个临时 Mote 并检查首轮输入。
 
-```sh
-node apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs --self-test
-node apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs --live
-```
+| 要回答的问题 | 运行命令与判据 |
+| --- | --- |
+| 评测能否拒绝错误结果 | `node apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs --self-test`。不运行模型。验证空集、错误决定、错算、旧编号、缺失或错配的原文回执以及复用同一原生线程均不通过 |
+| 新会话是否真正读取并用对知识 | `node apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs --live`。实际消耗四次独立任务的模型用量，每个任务最多等待 150 秒。按[原生结果](#复查)判定 |
 
-`--self-test` 不运行模型。它创建四个临时 Mote 并检查首轮输入，验证判据能拒绝空集、错误决定、错算、旧编号、缺失或错配的原文回执和复用同一个 Session 等情况。这些变异只检查评测自身。
+真实评测需要本机 Codex CLI、已有文件登录、模型访问权、网络与 Core 的 macOS 进程身份工具 `packages/core/dist/native-socket-peer-darwin`。工具缺失可执行 `pnpm --filter @agentmux/core... build`。构建目录与其他工作树共享时先核对归属，避免覆盖。
 
-`--live` 需要可用的本机 Codex CLI、已有文件登录、模型访问权和网络。它会消耗四次独立任务的模型用量，每个任务最多等待 150 秒。每次新建工作目录、HOME 和 CODEX_HOME，仅将现有登录文件链接给 CLI，并核对运行前后的文件身份和修改时间。运行时隔离用户配置、历史、插件、个人资料和 AgentMux 服务，使用只读沙箱。私有 `amux` 只返回当前候选的 `mote --skill` 内容。结束后清理临时工作目录和原始会话记录。若进程归属无法确认，先按回执核实对应进程，再清理保留目录。
+每次新建工作目录、HOME 和 CODEX_HOME，仅将现有登录文件链接给 CLI，并核对前后文件身份和修改时间。使用只读沙箱，隔离用户配置、历史、插件、个人资料与 AgentMux 服务。私有 `amux` 只返回当前候选的 `mote --skill` 内容。结束清理临时工作目录与原始会话记录。无法确认进程归属时，先按回执核实对应进程，再清理保留目录。
 
 ## 预先固定盲题
 
@@ -44,6 +44,10 @@ node apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs --live
 
 真实运行在仓库的 `.tmp/mote-knowledge-reuse-<uuid>/` 留下两份本地回执。首次启动模型前，`plan.json` 固定候选源码摘要、题面、原文与判据。`result.json` 关联该计划的 SHA-256，保留匿名化输入、原生线程身份、进程归属、只读策略、读取回执摘要、最终决定、耗时和用量。首轮输入摘要在替换临时目录之前计算。
 
-通过要求四个不同的原生线程，四个任务的决策、数量、编号全部正确，且每次都能在该线程的工具调用回执中找到对应修订号和原文各行。该要求也适用于人工复核，避免把未找到知识和读后判断不适用混在一起。缺失原生输入、异常退出或缺少完整结果时保留失败信息，不计为通过。
+**逐题复查，不能只看是否存在结果文件。** 脚本在每题结束时都会写 `result.json`，异常中止也可能留下部分结果。
+
+1. 核对计划摘要与四个不同原生线程。缺失原生输入、异常退出或缺少完整结果都保留失败信息，不计通过。
+2. 按 [`observe`](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/trial.mjs) 核对同一线程中调用和返回的 `call_id`。单次匹配返回须包含修订号和原文每一行。只发过命令、模型自述、仅命中编号或拼接不同返回都不够。两个人工复核样本也要证明读取，区分未找到与读后判断不适用。
+3. 四题的决策、数量与编号都正确，且四题均满足读取和线程要求，才通过基础评测。
 
 该实验使用预置的合成知识，覆盖后续会话读取和决策。它不验证前一轮自动写入、真实用户资料、完整 Desktop 启动和 Runtime 恢复，也不能从四次样本推算长期命中率或证明提示改动带来的因果收益。

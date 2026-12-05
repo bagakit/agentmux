@@ -52,7 +52,8 @@
 | --- | --- |
 | 扩展已有功能或增加公共操作 | [公共能力贡献约定](guides/public-capability-contributions.md) · [新增拦截前的四个问题](../RED-LINES.md#写拦截前回答四个问题) |
 | 选择委派对象或打开位置 | [空间寻址与委派](../packages/core/guides/shared/spatial.md#delegation-and-opening-playbook-advisory) |
-| 接入 Agent CLI 或聊天平台 | [结构化 Provider](guides/provider-acp.md) · [Codex 原生错误](guides/codex-provider-errors.md) · [外部渠道行为](design/behavior/conversation-channels.md) · [接入 Slack 频道](guides/slack-channel.md) |
+| 接入 Agent CLI，排查 Provider 故障 | [结构化 Provider](guides/provider-acp.md) · [Codex 原生错误](guides/codex-provider-errors.md) |
+| 接入外部聊天，核对机器人或频道权限 | [渠道与成员](design/behavior/conversation-channels.md#群入口与成员访问) · [连接身份和凭据](specs/connection-protocol.md#凭据) · [Slack 频道](guides/slack-channel.md) · [飞书与 Lark 第三方连接器](guides/feishu-connectors.md) |
 | 查看或新增设置 | [设置目录与 CLI 范围](settings-catalog.md) · [模块贡献约定](settings-module-contributions.md) |
 | 管理远程主机与网络 | [Mesh 接入](design/behavior/mesh.md) · [拓扑呈现](design/presentation/settings-and-observation.md#mesh-网络工作面) · [远程管理](design/behavior/remote-management.md) · [网络观察](guides/remote-network-observation.md) · [应用授权同步](guides/remote-application-access.md) |
 | 让 Agent 和工具分端运行 | [操作步骤](../packages/core/guides/actions/remote-execution.md) · [执行工作台](design/behavior/remote-management.md#独立-remote-execution-工作台) · [适配范围](../packages/core/README.md#agent-与工具分端执行) |
@@ -78,7 +79,7 @@
 | --- | --- |
 | 版本、平台与依赖 | 各包 `package.json`、[工作区清单](../pnpm-workspace.yaml)和[锁文件](../pnpm-lock.yaml) |
 | 随包 ctxmux 的源码、协议、SDK 与二进制 | [macOS 清单](../packages/core/vendor/ctxmux/darwin-arm64/manifest.json) · [Linux 清单](../packages/core/vendor/ctxmux/linux-x64/manifest.json)。当前服务实例的身份另从运行中的 Runtime 查询。 |
-| 实现与可用范围 | 源码及其实际调用者说明接线。安装副本、运行实例和目标主机的能力要分别核实。 |
+| 用户能否使用某项能力 | 查源码和真实调用方确认接线。再分别核对[安装候选、实际加载的界面与服务](design/behavior/session-recovery.md#更新时的-runtime-与工作面保全)和目标主机授权。仅有随包清单不能说明当前服务已切换。 |
 | 交付与验收 | `feature-tracker.sh` 读取本机任务和验收条件。提交看 Git，验证看绑定候选、场景、命令和范围的原始回执。 |
 
 ## 历史与本机过程资料

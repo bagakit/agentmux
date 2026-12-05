@@ -62,7 +62,7 @@
 
 `space.mote.avatar.save` 的输入为 `{target, operationId, beforeRevision, source, definition, parameters, pngDataUrl}`：
 
-- `beforeRevision` 取自对同一目标的 read，`source` 是准确准备过的来源版本，`operationId` 是这次请求的 UUID。
+- `beforeRevision` 取自同一目标的 read，`source` 是准确准备过的来源版本。`operationId` 标识本次保存。按 [`parseMoteAvatarOperationId`](../../packages/core/src/mote/avatar-write.ts) 接受 `^[A-Za-z0-9_-]{1,128}$`，不要求 UUID。新 ID 沿[产品实体 ID 分配](../design/behavior/spaces-and-layout.md#产品实体-id-分配)，已有合法 ID 原样保留。
 - `pngDataUrl` 是调用方所选的 256×256 PNG 帧，由 Main 校验并经对象图片 owner 保存。服务不独立渲染，也不认证这些像素描绘了所给的 GLB 参数。
 - 配置 owner 发布选择并持有每个对象的发布修订，因此 A→B→A 的编辑仍与较早的基线冲突；对其他对象的编辑照常合并。
 
@@ -76,11 +76,9 @@
 
 来源准备、PNG 生成、当前选择的观察与已确认的发布是不同事实。
 
-操作身份：
+**回执未知时先读原操作。** 用 `{target, operationId}` 查询。操作 journal 位于该 Mote 目录，只记保存历史，当前选择仍以 `current.choice` 为准。旧保存已确认与后来选择不同可以同时成立。
 
-- 以 `{target, operationId}` 读取可检查一次结果不确定的保存；以同一 UUID 原样重发同一份冻结请求即为重试，换了正文的同一 UUID 被拒绝。
-- 操作 journal 记录在该 Mote 目录内，只记录这次请求的历史，不是另一份当前选择的存储。
-- 发布已经不确定或已被记录时，重试不会再次发布。历史上已确认的回执可以与之后的 `current.choice` 并存，消费者以之后的选择为准。
+只有复用同一 `operationId` 和完整冻结请求才算同一次重试。相同 ID 改正文会被拒绝。已记录发布或发布结果不确定时，重试不再次发布。
 
 系列模组缺失或改变时，已保存的 PNG 与参数保持不变。read 的可选 `source.state` 为 `available`、`unavailable` 或 `changed`；重新打开编辑器需要准确的已保存来源版本。发现、读取与保存都不改变 Mote 的身份、工作区、SOUL、Session、Run、Tab 或 Region。
 

@@ -12,7 +12,13 @@
 | Desktop 原生适配 | [native-desktop-owner.ts](../../apps/desktop/src/main/native-desktop-owner.ts)：`getNativeDesktopOwner`、`getDesktopNativeUiOwner`；[native-desktop-public.ts](../../apps/desktop/src/main/native-desktop-public.ts)：`createNativeDesktopPublicOwner` | 程序路径、按需启动、资源保存与原 UI 调用接线；不复制原生能力，不另存权限事实 |
 | Browser owner | 原 Browser 页面／视口／导航、GUI `capturePage` 与原 CDP 会话 | 通过 `PageImagePort` 输出同一来源的 PNG |
 
-公开方法集合是 `native.capabilities`、`native.apps.list`、`native.displays.list`、`native.windows.list`、`native.snapshot`、`native.permissions.inspect`、`native.capture`、`native.clipboard.read`、`native.clipboard.write`、`native.action` 与 `native.operation.inspect`；其中 `NATIVE_DESKTOP_WRITES` 标出会产生副作用的 `native.capture`、`native.clipboard.write` 与 `native.action`。准确清单以上述常量为准。
+增减公开方法时，以 `AGENTMUX_RPC_DESKTOP_NATIVE_METHODS` 和 `NativeDesktopParamsMap` 核对调用范围，用 `NATIVE_DESKTOP_WRITES` 判断副作用。特别注意三种都涉及图像的调用。
+
+| 请求 | 图像从哪里来 | 原操作 |
+| --- | --- | --- |
+| `native.snapshot` | 查询准确窗口的辅助功能状态，适配器传 `noScreenshot: true`，不采像素。 | 观察所得的 snapshot 约束后续动作。 |
+| `native.text.recognize` | 识别调用者已提供的 PNG。传入 `sensitiveOnly` 时由适配器过滤结果。 | 不会发起新的采图。 |
+| `native.capture` | 按目标采集系统像素，人工选区由选区界面处理。 | 和 `native.clipboard.write`、`native.action` 一样要求原 `operationId`。 |
 
 ## 调用链与平台分派
 
@@ -24,7 +30,12 @@ Desktop Main 只持有一个懒创建的 `NativeDesktop`（`getNativeDesktopOwne
 
 ## 连接、授权与请求关联
 
-Node 连接保留原请求 ID，使用私有 socket 与连接凭据；macOS 侧由 `NativePeerAuthorizer` / `NativePeerPolicy` 校验对端身份，`UnixSocketPathSafety` 负责 socket 路径的归属与私有权限。日志不包含凭据或用户输入全文。客户端取消观察不等于原生动作未发生，结果未知的动作不自动补发；准确结果沿 `native.operation.inspect` 按原 operation 查询。
+Node 连接保留请求 ID，使用私有 socket 与连接凭据。macOS 的 `NativePeerAuthorizer` / `NativePeerPolicy` 校验对端身份，`UnixSocketPathSafety` 核对路径归属和私有权限。日志不包含凭据或用户输入全文。
+
+客户端取消观察不能证明动作未发生。未知动作不得自动补发。Desktop 经 `native.operation.inspect` 核对原 Host、调用主体、实例和 operation。
+
+- 有访问绑定时，原生动作从原生层读取，人工选区只报告界面持有的 `pending` 或 `completed`。界面已结束不能证明得到 PNG。
+- 绑定存在但主体或实例不符则拒绝。没有绑定时，查询本身可返回 `responded`，内含的原操作仍为 `unknown`（`original_receipt_unavailable`）。
 
 ## 构建、启动与签名
 
@@ -35,4 +46,6 @@ Node 连接保留原请求 ID，使用私有 socket 与连接凭据；macOS 侧�
 
 ## 来源与上游
 
-macOS 实现改编自 Orca，来源固定在 [UPSTREAM.md](../../packages/native-desktop/macos/UPSTREAM.md) 记录的准确上游 commit；原 MIT 许可见 [LICENSE.orca](../../packages/native-desktop/macos/LICENSE.orca)，第三方声明见 [THIRD_PARTY_NOTICES.md](../../packages/native-desktop/THIRD_PARTY_NOTICES.md)。本地修改范围写在 UPSTREAM.md。许可与本地修改说明随正式产物一并保留：[build-macos.mjs](../../packages/native-desktop/scripts/build-macos.mjs) 把 `LICENSE.orca`、`UPSTREAM.md` 与 `THIRD_PARTY_NOTICES.md` 复制进 `AgentMux Native.app/Contents/Resources`。上游后续更新按模块边界评估，不在打包时拉取浮动源码。
+macOS 实现改编自 Orca，来源固定在 [UPSTREAM.md](../../packages/native-desktop/macos/UPSTREAM.md) 记录的准确上游 commit；原 MIT 许可见 [LICENSE.orca](../../packages/native-desktop/macos/LICENSE.orca)，第三方声明见 [THIRD_PARTY_NOTICES.md](../../packages/native-desktop/THIRD_PARTY_NOTICES.md)。本地修改范围写在 UPSTREAM.md。
+
+正式产物保留许可与本地修改说明。[build-macos.mjs](../../packages/native-desktop/scripts/build-macos.mjs) 把 `LICENSE.orca`、`UPSTREAM.md` 与 `THIRD_PARTY_NOTICES.md` 复制进 `AgentMux Native.app/Contents/Resources`。上游后续更新按模块边界评估，不在打包时拉取浮动源码。

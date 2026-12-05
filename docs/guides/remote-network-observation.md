@@ -11,7 +11,9 @@ amux settings hosts ls
 amux settings hosts network --host HOST_ID
 ```
 
-`HOST_ID` 要替换成原清单中的 ID。查询使用已保存配置，不能用未提交表单代替；它不会修改路由、保活策略或 Session。Mesh 是目标设置入口，原 Host 公共命令与工作台能力保持；图形名称和入口核对当前构建及[设置目录](../settings-catalog.md#cluster)。在原 Host 工作台中，选中准确的 Host，在 Overview 的网络观察区点击 Read link，之后用 Refresh 重新读取。网络区手动读取，不自动轮询，与命令消费相同事实。
+把 `HOST_ID` 换成原清单中的 ID。查询只使用已保存配置，不修改路由、保活策略或 Session。
+
+在当前 Desktop 的 Settings → Cluster → Node → Connections 中选中同一 Host，展开 Overview 下的 Network details，点击 Read link。拓扑中的所选连接也可发起同一读取。两个入口与 CLI 共用原来源，手动 Refresh 才重新读取，不自动轮询。表单与保存配置不一致时，先核对目标和草稿，不能拿未保存值解释旧配置的读数。入口随版本变化，见[设置目录](../settings-catalog.md#cluster)。
 
 ## 理解来源与缺口
 
@@ -20,7 +22,7 @@ amux settings hosts network --host HOST_ID
 - SSH 信息是本次系统配置求值。目标、用户、端口、ProxyJump 顺序与保活策略不证明现有连接采用了相同配置；自定义代理的内部路径保持不透明。本机路由没有 SSH 策略。
 - 当前读取不采集 DNS 候选。接口地址不证明活跃 socket、各级实际连接 IP 或公网出口；实际物理路径、逐跳时延与丢包也保持未知。
 
-某个来源失败时先读它的具名原因；其他已确认来源仍有效。可再次沿同一 Host 核对；读取失败不要求重建连接或重放输入；上次已确认旧值不能当作本次正常。完整连接 Test 与网络查询各有自己的范围，不能相互代签。
+来源部分失败时，按来源看时间与具名原因。Read 是当前读数，Last confirmed 是保留的旧值，Attempted 只说明尝试时间。其余已确认来源仍有效。按同一 Host 重新查询即可，无须重建连接或重放输入。完整连接 Test 与网络查询不能相互代签。
 
 ## 直接读取原 Runtime 接口
 

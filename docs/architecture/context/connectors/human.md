@@ -4,7 +4,14 @@
 
 [用户身份适配器](../../../../packages/connectors/src/human/index.ts)在给定用户账号下执行受限的平台操作。实现 [UserContextChannel](../../../../packages/core/src/context/human.ts) 是它为 Human Context 提供的一项接口。资料、订阅、已阅位置和代办批准由接口之外的原系统管理。
 
-通过 `amux context connectors --input -` 传入空对象，可以按身份查看实际注册的适配器和它们支持的操作。同一个平台可以出现两次。平台支持某操作不代表当前用户已有相应权限。
+按要验证的事实选入口。同一平台可同时注册 Bot 和用户身份。
+
+| 要确认什么 | 读哪项事实 | 还不能推出什么 |
+| --- | --- | --- |
+| 适配器支持哪些操作 | `amux context connectors --input -` 传入 `{}`，按身份查看 | 账号已通过核验 |
+| 用户是谁 | `account` 返回的原生账号 | 对指定会话有读取权 |
+| 账号能列出哪些会话 | `discover` 返回的会话页 | 已读取消息或向 Mote 授权 |
+| 能否以本人名义发送 | 支持代发的用户适配器与 AMUX 的单次批准 | 平台已收到消息 |
 
 [Slack 用户适配器](../../../../packages/connectors/src/human/slack.ts)以工作区和用户两个 ID 确认账号，只读本人会话列表、指定会话信息和历史页。它按原始微秒区分同一毫秒内的编辑。遇到平台限流，同一适配器实例对该工作区的相同方法等到允许重试的时刻，其他方法与工作区仍可使用。接口无法凭一条消息消失判定撤回，也不提供用户代发。
 
@@ -21,13 +28,13 @@
 
 飞书适配器只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取指定的绝对文件路径。错误的自定义设置不会改读默认文件。文件核验失败时，`context.account` 沿用原错误码，消息说明失败原因，`detail` 只标明所用默认文件名或变量名，不带目录、变量值或令牌。此时未向平台核验。平台拒绝或网络故障发生在下一步，不能据此判定本机文件缺失。
 
-核验通过后选择[飞书会话 ID](https://open.feishu.cn/document/server-docs/group/chat/intro)或 [Slack 会话 ID](https://docs.slack.dev/reference/methods/conversations.list/)。已核验账号仍可能无权读取某个会话。
+核验通过后，选择原账号下的[飞书会话 ID](https://open.feishu.cn/document/server-docs/group/chat/intro)或 [Slack 会话 ID](https://docs.slack.dev/reference/methods/conversations.list/)。
 
-以本人名义发送时，AMUX 在平台写入前占用原批准。账号、会话、发送者或回执正文与批准矛盾时，保留未知结果，只能核实原操作。对平台消息的解析可以复用[中立协议](../../../../packages/connectors/src/adapters/feishu/protocol.ts)，用户令牌只能在用户身份实现内使用。
+按 [AMUX 的代办流程](../README.md#amux-如何连接两侧)核对回执。账号、会话、发送者或回执正文与批准矛盾时，保留未知结果，只能核实原操作。对平台消息的解析可以复用[中立协议](../../../../packages/connectors/src/adapters/feishu/protocol.ts)，用户令牌只能在用户身份实现内使用。
 
 ## 账号与会话发现
 
-`account` 仅读身份。`discover` 每次用同一用户令牌核对原账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号用 `next` 续查，直到它为 `null`。发现不读取消息，不查询对方资料，也不创建订阅或授予访问权。
+`discover` 每次用同一用户令牌核对原账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号用 `next` 续查，直到它为 `null`。发现不查询对方资料，也不创建订阅。
 
 - 飞书的[群列表](https://open.feishu.cn/document/server-docs/group/chat/list)只含用户加入的群，不含单聊。应用需启用机器人能力并具备群信息读取权限，如 `im:chat:read`。调用仍使用用户令牌。按 `has_more` 和 `page_token` 续查。
 - Slack 的 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/) 按当前用户的成员关系列举公开频道、私有频道、单聊与多人私聊。可见范围受 `channels:read`、`groups:read`、`im:read`、`mpim:read` 限制。按 [next_cursor](https://docs.slack.dev/apis/web-api/pagination/) 续查。
@@ -38,7 +45,9 @@
 
 飞书与 Slack 的 `openLiveWindow(source, from)` 从启用时刻（UTC 毫秒，含下界）冻结实时首窗，不沿用普通采集的默认历史长度。首窗各页和重开同一未完成窗口都保留毫秒切点，飞书按整秒读取后再裁掉早于切点的记录。末页游标继续向前检查并回看边界秒，指定区间补采的末页则不续接。Host 仍须逐条按规则的实际启用时间判定新消息。
 
-`automation` 表示适配器可以核实实时页的入站消息。Host 为已授权的事件检查调用 `collect` 时显式传入第五参 `{ automation: true }`。一般历史读取、指定区间补采和没有候选消息的页均不查询会话信息。对其余每页，适配器用原令牌在再次核对授权后至多查询一次指定会话。缺权限、受限流或无法确认会话时，保留原页和安全的 `automationIssue` 供 Host 单独报告、重试，整页不产生事件。
+`automation` 表示适配器可以核实实时页的入站消息。Host 为已授权的事件检查调用 `collect` 时显式传入第五参 `{ automation: true }`。
+
+一般历史读取、指定区间补采和没有候选消息的页均不查询会话信息。对其余每页，适配器用原令牌在再次核对授权后至多查询一次指定会话。缺权限、受限流或无法确认会话时，保留原页和安全的 `automationIssue` 供 Host 单独报告、重试，整页不产生事件。
 
 | 平台 | 会话和发件人 | 群中原生提及本人 |
 | --- | --- | --- |

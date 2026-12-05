@@ -1,6 +1,8 @@
 # 用 amux 操作桌面
 
-先用 `amux --skill` 找模块，再用 `amux <模块> --skill` 读操作指南。用 `amux --help` 查看当前版本的命令树，具体参数和回执看各命令的帮助，例如 `amux agent open --help`。源码、构建、安装副本和正在服务的实例可能不同。
+先用 `amux --skill` 找模块，再用 `amux <模块> --skill` 读操作指南。`amux --help` 展示当前命令树，具体参数和回执看叶子命令的帮助，例如 `amux agent open --help`。源码、构建、安装副本与正在服务的实例可能不同。
+
+已有操作丢了回执时，先查原操作。比如创建 Agent 或移动工作面后断线，用 `amux space inspect --operation-id ID` 核对原结果，保留同一 ID。当前 Tab、焦点和目录都不能证明原操作是否完成。是否继续创建见[原创建指南](../../packages/core/guides/actions/agent-open.md)。
 
 要决定把任务交给谁、内容打开在哪里、是否改变焦点或输入，先读[委派与打开位置指南](../../packages/core/guides/shared/spatial.md#delegation-and-opening-playbook-advisory)。下表按任务链接到 [Core 系统指南](../../packages/core/guides/README.md)。
 
@@ -52,7 +54,8 @@
 | --- | --- |
 | Host 登记、配置、测试与原维护申请 | [settings](../../packages/core/guides/modules/settings.md) |
 | 外部连接、原账号确认、收发与恢复 | [connection](../../packages/core/guides/modules/connection.md) |
-| 检查设备与 Mesh 网络 | [device](../../packages/core/guides/modules/device.md)、[mesh](../../packages/core/guides/modules/mesh.md) |
+| 查原 Host 的手机网页链接、网关 RPC 链接或设备记录 | [device](../../packages/core/guides/modules/device.md) 区分本地监听与显式网关，链接本身不授予访问权 |
+| 查 Mesh 网络与已公布的接入地址 | [mesh](../../packages/core/guides/modules/mesh.md) |
 | Node 发布范围、原资源读取与跨节点路由 | [node](../../packages/core/guides/modules/node.md)、[route](../../packages/core/guides/modules/route.md) |
 | Endpoint、Host 路由与远程调用 | [system-endpoint](../../packages/core/guides/actions/system-endpoint.md) |
 | 查看 Runtime、存储备份与恢复覆盖范围 | [runtime](../../packages/core/guides/modules/runtime.md)、[storage](../../packages/core/guides/modules/storage.md) |

@@ -16,10 +16,15 @@ Mote 的公开定位关系由同一 [`AgentMuxSpatialStateStore`](../../packages
 
 [Core 的 Derive 目录](../../packages/core/src/agent-derived-actions.ts)按动作与来源数给出目标类型和交接选项。Settings 保存各动作的默认项，Desktop 在明确来源后读取，提交时冻结本次选择。普通任务沿原输入通路投递。[正式接手](../design/behavior/session-recovery.md#接手原会话的工作)按接收者区分两条路径。
 
-- **已有 Agent**。Desktop 的 [existing-takeover](../../apps/desktop/src/renderer/src/lib/existing-takeover.ts)保留完整原请求。[Core 交接](../../packages/core/src/public-rpc-takeover-delivery.ts)按操作 ID 在[原消息日志](../../packages/core/src/agent-global-message-queue.ts)记录双方 Runtime、原请求和交接输入的摘要。仅当跨 Runtime 交接依赖动态读取的上下文时，由原入口按操作暂存待提交内容，随路由原子写入，重试时按原目标和摘要核对。首次读取会话页时沿用已核对的来源，发现 Run 或 Runtime 不符时不得将该页作为原交接内容。交付或明确继续时，确认接收方已持久受理后释放暂存。仅观察到接收记录、受理身份仍待核实或恢复后待检查时保留原件。长期路由索引和只读检查均不携带正文。核对接收方、准确 Run、输入条件与原会话投递回执。检查只读，恢复后待核对的日志不能推进来源操作。此路径不写创建关系或新增空间位置。
-- **新建 Agent**。Desktop 将选择编入 `agent.open` 的 `takeover-agent` 请求。Core 确认接收者创建、交接输入和空间保存后继续原请求。`space.inspect` 只读原回执。已有创建记录仍可沿原字段核对。
+**已有 Agent。** 没有创建关系或新增空间位置。Desktop 的 [existing-takeover](../../apps/desktop/src/renderer/src/lib/existing-takeover.ts) 保留完整请求。[Core](../../packages/core/src/public-rpc-takeover-delivery.ts) 按操作 ID 在[原消息日志](../../packages/core/src/agent-global-message-queue.ts)记录双方 Runtime、原请求和交接输入摘要。
 
-转移 Automation 与关闭原 Run 各有自己的操作 ID。Host 核对转移资格与原事务，Core Stop 核对原 Run。两项都选时，须先得到转移回执。新增交接项时由动作声明支持范围，原业务 owner 校验并提交。[接手执行与检查](../../packages/core/src/public-rpc-service.ts)
+1. 跨 Runtime 且需要动态读取上下文时，首次读取沿已核实的来源。Run 或 Runtime 不符就拒绝使用该页。原入口按操作暂存待提交内容，与路由原子写入。
+2. 重试须核对原目标和摘要。交付或显式继续时确认接收方持久受理，才释放暂存。只看到接收记录、受理身份待核或恢复后仍待检查，都要保留原件。
+3. 核对接收者、准确 Run、输入条件与原会话投递回执。长期路由索引与只读检查不带正文。检查不执行后续动作，恢复后待核的日志也不能推进来源操作。
+
+**新建 Agent。** Desktop 将选择编入 `agent.open` 的 `takeover-agent` 请求。Core 确认接收者创建、交接输入和空间保存后继续原请求。`space.inspect` 只读原回执，已有创建记录仍沿原字段核对。
+
+**处理来源。** [接手执行与检查](../../packages/core/src/public-rpc-service.ts)区分交付、转移 Automation 和关闭原 Run。转移和关闭各有操作 ID。Host 核对转移资格与原事务，Core Stop 核对原 Run。两项都选须先确认转移。新增交接项由动作声明支持范围，原业务 owner 校验并提交。
 
 ## 持久化与跨进程观察
 
@@ -53,11 +58,20 @@ Core 文档保存实体、全部绑定、原 Group／Region 分割树及选择�
 
 仅当 Core 文档不存在时，Desktop 才可导入旧 Workbench。文档一旦存在，其 revision 即为权威，旧客户端副本不能覆盖它。Desktop 经受信 preload port 读写同一文档；Core ACK 之后，偏好文件不保存第二份实体或布局快照。UI 偏好与草稿由 Desktop 宿主文件持有，具体链路见下节。
 
-合并按实体与键进行：Tab、Region、Zone、Space、绑定与资源各自独立；展示布局再细到每个 Group，其 Tab 顺序、选择（含最近记录）与分割树各为一个键。不相交编辑保留双方增量。只有一方改动的 Tab 顺序保持该方的顺序；双方都改时，任一方关闭的 Tab 移除、新开的 Tab 保留，双方以不同方式移动同一批 Tab 才算顺序冲突。分割树取远端值时，仍被某一方展示、且没有被任何一方关闭的 Tab 回到原 Group 或活动 Group，不会掉出布局。Tab 的 Region 成员随其合并后的分割树投影，与名称一样不参与 Tab 实体的冲突判定，因此合并结果始终是 Core 接受的图。同一键被双方改成不同值时，该键保留已提交的远端值并在告示中点名；其余键照常提交，基线随提交前进，冲突不阻止后续保存，也不阻止观察其他进程的提交。客户端通过文件 owner 观察其他进程的提交。转换、保存和合并来源为 [`desktopSpatialGraph` / `desktopWorkbenchFromSpatial` / `DesktopSpatialPersistence` / `reconcileSpatialGraphs`](../../apps/desktop/src/renderer/src/lib/desktop-spatial-state.ts)。
+[DesktopSpatialPersistence](../../apps/desktop/src/renderer/src/lib/desktop-spatial-state.ts) 经文件 owner 观察其他进程提交。订阅与显式刷新共用观察路径，分开保存已观察与已应用状态。读取准确执行事实不能提前消费待应用的布局或分类，本地编辑也不能以提前读到的状态替代原基线。
 
-`DesktopSpatialPersistence` 的订阅与显式刷新进入同一观察路径。读取已观察状态与已经应用到客户端的状态分别保留；准确执行事实的读取不能提前消费尚未应用的布局／分类更新，本地编辑也不能以提前读到的状态冒充原编辑基线。分类更新经同一 apply 调用 [`reconcileWorkbenchSpaceSelection`](../../apps/desktop/src/renderer/src/lib/desktop-focus-navigation.ts)，GUI 没有另外的私有选择修补。该协调只更新同一原 Zone 的分类引用，不改 `tab.space` 的原内容身份；未知关系的可见性与局部能力沿[行为合同](../design/behavior/spaces-and-layout.md#topic-导航与成员范围)。
+**普通工作面修改。** `desktopSpatialGraph` 和 `desktopWorkbenchFromSpatial` 负责双向转换。`reconcileSpatialGraphs` 按实体和键合并。
 
-Survey 显式组成多个 Tab 时，先完成已有编辑的 checkpoint，再由 [`planSurveyTabComposition`](../../apps/desktop/src/renderer/src/lib/survey-tab-composition.ts) 核对已消费的 Core 基线、冻结的原内容集合与准确目标；精确页面的提升也在同一个纯计划内完成。Core 的 [`composeSpatialTabs`](../../packages/core/src/spatial-tab-composition.ts) 只改变组成关系，整张图经原 Core 空间 owner 一次 CAS 提交；公共 `space.commit` 消费同一 owner，不用逐键合并拆散这次意图。后续 Survey 引用保存沿原偏好 owner 独立回执；组成已提交但引用保存未确认时，保留原请求并只修复引用，不重放移动。
+| 同时发生的变化 | 如何合并 |
+| --- | --- |
+| 各自编辑不同键 | 保留双方增量。Tab、Region、Zone、Space、绑定和资源独立。每个 Group 的 Tab 顺序、选择（含最近记录）和分割树也各自独立 |
+| 修改 Tab 顺序 | 单侧修改保留其顺序。双方都改时，任一方关闭的 Tab 移除，新开的保留。双方以不同方式移动同一批 Tab 才算顺序冲突 |
+| 分割树取远端值 | 任一方仍展示且双方都没关闭的 Tab 回到原 Group 或活动 Group。Region 成员按合并后的分割树投影，与名称一样不参与 Tab 实体冲突判定。合并结果须是 Core 接受的图 |
+| 同一键改成不同值 | 仅冲突键保留已提交远端值，告示点名。其他键照常提交并推进基线，后续保存和跨进程观察继续 |
+
+分类更新由同一次 apply 调用 [`reconcileWorkbenchSpaceSelection`](../../apps/desktop/src/renderer/src/lib/desktop-focus-navigation.ts)，只改同一 Zone 的分类引用，保留 `tab.space` 原内容身份。GUI 不另修补选择，未知关系沿[行为合同](../design/behavior/spaces-and-layout.md#topic-导航与成员范围)。
+
+**Survey 多 Tab 组成是一笔提交。** 先完成已有编辑的 checkpoint，再由 [`planSurveyTabComposition`](../../apps/desktop/src/renderer/src/lib/survey-tab-composition.ts) 核对已消费的 Core 基线、冻结的原内容集合和准确目标，同一纯计划也处理准确页面的提升。[`composeSpatialTabs`](../../packages/core/src/spatial-tab-composition.ts) 只改变组成关系。原 Core 空间 owner 一次 CAS 提交整图，公共 `space.commit` 使用同一 owner，不能逐键合并拆散本次意图。后续引用由偏好 owner 独立保存。组成已提交而引用未确认时，保留原请求并只修复引用，不重放移动。
 
 DOM 内容的寿命由窗口内 [`WorkbenchRegionOwners`](../../apps/desktop/src/renderer/src/components/WorkbenchRegionOwners.tsx) 按原 Region ID 持有。Tab 的几何与槽位仍由原 Workbench 呈现，Region 的 React 内容和原展示、文档、Mote 对话上下文随槽位移动，避免换 Workspace 或提升为新 Tab 时重建未提交输入。该 owner 只保存 React 内容与局部订阅，结构仍读原 Core 投影；单个 Region 内容更新不复制全部内容记录，也不订阅无关 Session。
 
@@ -75,7 +89,12 @@ Desktop 从同一 Core 图投影 Zone 的实际绑定，并共享该图已观察
 
 仅有项目投影时，[打开 Terminal](../../apps/desktop/src/renderer/src/lib/launcher-project-tools.ts)先保存操作、Tab 和 Region 的身份。[Main](../../apps/desktop/src/main/project-terminal.ts)核对原项目目录和已有位置，沿同一个创建操作取得 Run，再以原 Space 的 revision 提交位置。回执丢失时重查原位置，已确认的同一 Run 可直接接回。[终端视图](../../apps/desktop/src/renderer/src/components/ProjectTerminalView.tsx)按原 Run 附着，释放读者时保留 Shell。工具可用性与预热规则见[工作起点](../design/behavior/workface-launcher.md#工具开合与-browsernote)。
 
-`DesktopSpatialPersistence` 记录未确认结构首次出现的时间与最后一次确认保存。同一计时器在未确认满 15 秒时告示一次，之后后台按倍增的间隔重试（上限 2 分钟），直到确认；仍在等待的读取或提交应答超过同一时限即按回执丢失处理，下一次尝试重新读取并合并，Core 的 revision 校验保证迟到的写入不会覆盖更新的内容。停滞恢复只清除停滞自己报出的告示。`app.inspect` 的 `persistence.spatial` 报告同一事实，安装器读同一来源。停滞与其恢复经 Main 的客户端事件档案各留一条有界记录（阶段、错误码、持有的 revision、未保存时长、冲突数），不含正文或路径，重启后可读。
+**如何判断保存停滞。** `DesktopSpatialPersistence` 记录未确认结构首次出现时间和上次确认保存。以同一计时器处理以下两种等待。
+
+- 结构未确认满 15 秒时告示一次，后台按倍增间隔重试至确认，间隔上限 2 分钟。
+- 单次读写应答超过同一时限，按回执丢失处理。保留原尝试，重读并合并，依 Core 的 revision 校验保护后续编辑。等待超时不能证明此前提交失败。
+
+恢复只收起原停滞告示。`app.inspect` 的 `persistence.spatial` 与安装器读取同一事实。停滞与恢复经 Main 的客户端事件档案各留一条有界记录，含阶段、错误码、持有的 revision、未保存时长和冲突数，不含正文或路径，重启后可读。
 
 ### Desktop 用户数据与保存回执
 

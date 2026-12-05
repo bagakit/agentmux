@@ -60,9 +60,17 @@ AgentMux 保存的异步问题答复使用 `<msg h2a id="MID" answer>`，每项�
 
 ### 场景捕获来源与原输入
 
-可信宿主输入通过 `inputContextCapture: {hostId, operationId}` 引用原捕获，与直接 `inputContext` 互斥；公共 `agent.input.submit` 不接受该引用。`hostId` 寻址捕获 owner，独立于目标 Agent 的执行 Host；`operationId` 是原输入 ID，独立于 Browser operation 和 Main 场景 captureId。普通 prompt 使用原提交 ID，continuity 使用原 `input.submissionId`；两者都保留恢复前的 `originRun`，不能以恢复后的 Run 或外层 continuity operation 替换。
+可信宿主可传 `inputContextCapture: {hostId, operationId}` 引用原捕获，与直接 `inputContext` 互斥。公共 `agent.input.submit` 不接受这一引用。按[共享 record／proof 类型与摘要函数](../../packages/core/src/agent-input-context-capture.ts)区分以下身份。
 
-[共享 record／proof 类型与摘要函数](../../packages/core/src/agent-input-context-capture.ts)持有准确合同。稳定摘要绑定引用、`binding` 中的执行 Host／AgentSession／`originRun`、原正文、原 note 和 typed context；不绑定 prompt／continuity carrier、外层恢复 operation、condition、execution／choice、preparationRetry 或作者／设备／渠道声明。精确输入选择、准备 fence、作者与权限由输入与 continuity owner 校验。Main 按输入 ID 不可变地保存场景；Core 把已核对的 `inputContextCaptureProof: {reference, binding, intentDigest}`、context、source 和原 wire 随 journal／claim／launch input 一起冻结。proof 只证明历史场景的 producer，不认证 Human 作者、不授予输入或 Browser 控制权限，也不证明投递或采用。冻结之后的重试、stop／rejoin、continuity 恢复与 Resume & send 怎样复用这些事实，由[输入环境判定与复用边界](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)定义。
+| 字段 | 它绑定的对象 | 不得替代它的对象 |
+| --- | --- | --- |
+| `reference.hostId` | 原捕获 owner | 目标 Agent 的执行 Host |
+| `reference.operationId` | 普通 prompt 的原提交 ID，或 continuity 原 `input.submissionId` | Browser operation、Main 场景 captureId 或外层恢复操作 |
+| `binding` | 执行 Host、AgentSession 与恢复前的 `originRun` | 恢复后的当前 Run |
+
+稳定摘要覆盖引用、绑定、原正文、原 note 和 typed context。它不绑定 prompt／continuity carrier、外层恢复 operation、condition、execution／choice、preparationRetry 或作者／设备／渠道声明。输入与 continuity owner 另验精确输入选择、准备 fence、作者和权限。
+
+Main 按输入 ID 不可变地保存场景。Core 核对 `inputContextCaptureProof: {reference, binding, intentDigest}` 后，把 proof、context、source 和原 wire 随 journal／claim／launch input 一起冻结。proof 只能证明历史场景的 producer，不能认证 Human 作者、授予输入或 Browser 控制权限、证明投递或采用。重试、stop／rejoin、continuity 恢复与 Resume & send 沿[输入环境判定与复用边界](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)复用。
 
 只读 `browser.input.inspect`／`amux browser input inspect --host-id HOST --operation-id ID` 返回原 reference、typed record 或缺失事实及 `diskDurability`，不返回正文、note、作者声明或投递结论。managed caller 仍经原 Core 鉴权，只能读准确执行 Host 上发给自身 Session 的捕获；知道引用不取得 participant 资格。当前 Host adapter 仅路由明确的 local capture owner 到 local 执行 Host，无准确远端来源时只报告本次引用未确认；普通无引用输入保持可用。定义与接线从[公共能力来源导航](public-capabilities.md#按能力找到定义与消费者)进入；这些合同不代签 Browser 浮窗、框选或安装交付。
 

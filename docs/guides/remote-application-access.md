@@ -4,15 +4,18 @@
 
 ## 准备连接器
 
-当前只有 Desktop 组装应用授权 owner：Desktop Main 的 `createDesktopApplicationAccessOwner`（[application-access-owner.ts](../../apps/desktop/src/main/application-access-owner.ts)）创建 Core 的 `AgentMuxApplicationAccessOwner`，记录保存在 Desktop userData 下的 `application-access.sqlite`。独立 headless Host（`apps/host`）不提供该 owner，手机客户端也没有这项入口；公共服务本地没有该 owner 时转接已连接的业务 owner，没有可转接的 owner 时返回 `CONTROL_UNAVAILABLE`（[public-rpc-service.ts](../../packages/core/src/public-rpc-service.ts)）。`configure`、`delete` 与 `apply` 要求经传输层认证的用户，且不能由托管 Agent 发起；清单、计划与原操作查询要求经认证的调用者。
+先分清服务与调用者。
+
+- Desktop Main 的 [`createDesktopApplicationAccessOwner`](../../apps/desktop/src/main/application-access-owner.ts) 创建 Core 的 `AgentMuxApplicationAccessOwner`，在 Desktop userData 的 `application-access.sqlite` 保留记录。独立 headless Host 不组装此 owner，手机也没有该入口。公共服务缺少本地 owner 时会转接已连接的业务 owner，无可用目标时返回 `CONTROL_UNAVAILABLE`。
+- [公共服务](../../packages/core/src/public-rpc-service.ts)要求所有请求沿原传输认证。清单、计划与原操作查询可以由已认证调用者读取。`configure`、`delete` 与 `apply` 只接受传输认证的用户，不能带受管 Agent caller。JSON 字段不能表示用户批准。
 
 双方需要 POSIX 执行环境、已登记的准确 Host，以及用户安装或编写的应用连接器可执行程序。连接器实现自己的应用官方授权协议，不能用任意目录复制或一个“已授权”布尔值代替。Core 提供通用命令承载，不内置某个外部应用已经支持迁移的承诺。
 
-在 Settings → Remote → Hosts 中选中准确的 Host，进入 Apps & access 配置来源、目标、双方 Runtime ID 和实际执行的 OS 账户，再配置固定 executable / argv、期望应用账户 ID 和最小 scope。使用绝对可执行文件路径；每个参数是独立字符串。argv 与普通配置不用于存 token 或密码，也不接受操作调用临时指定另一条 shell 命令。Host / Runtime 绑定沿原配置和身份核验，OS 账户由准确执行环境的 `/usr/bin/id -un` 读取；应用账户由连接器核验。
+在 Settings → Cluster → Node → Connections 中选中准确的 Host，进入 Apps & access 配置来源、目标、双方 Runtime ID 和实际执行的 OS 账户，再配置固定 executable / argv、期望应用账户 ID 和最小 scope。使用绝对可执行文件路径；每个参数是独立字符串。argv 与普通配置不用于存 token 或密码，也不接受操作调用临时指定另一条 shell 命令。Host / Runtime 绑定沿原配置和身份核验，OS 账户由准确执行环境的 `/usr/bin/id -un` 读取；应用账户由连接器核验。
 
 ## 公共命令
 
-以下 JSON 中的 ID、账户、命令和 scope 均应换成自己的准确配置；`expectedRevision: null` 只创建不存在的配置。修改时先读取当前修订，以该修订保存。
+将下列内容保存为 `connector.json`。示例里的两条绝对路径分别指向各自 Host 上已配置的连接器。用自己的准确路径、ID、账户和 scope 替换。创建不存在的配置时指定 `expectedRevision: null`，修改时填写清单返回的当前修订。
 
 ```json
 {
@@ -24,14 +27,14 @@
       "hostId": "local",
       "runtimeId": "source-runtime-id",
       "osAccount": "source-user",
-      "command": "HOST_CONNECTOR_EXECUTABLE",
+      "command": "/opt/example/bin/source-connector",
       "args": []
     },
     "target": {
       "hostId": "build-host",
       "runtimeId": "target-runtime-id",
       "osAccount": "build-user",
-      "command": "HOST_CONNECTOR_EXECUTABLE",
+      "command": "/opt/example/bin/target-connector",
       "args": []
     },
     "accountId": "stable-application-account-id",
@@ -40,19 +43,29 @@
 }
 ```
 
+先读取相关 Host 下每项配置的最近操作和全部未决操作，包括已删除配置的未决结果。按需配置并取得新修订。清单里如有覆盖同一目标和 scope 的未决操作，可继续核对原 ID。未决范围不能换 ID 再执行。
+
 ```sh
 amux settings applications ls --host build-host
 amux settings applications configure project-access --input connector.json
 amux settings applications plan project-access --revision CURRENT_REVISION
+```
+
+`plan` 只检查双方身份、scope、迁移能力与修订。按[计划判断顺序](../design/behavior/remote-application-access.md#查看差异)处理冲突、补登录或重新观察。仅当原计划可用且用户明确决定执行时，才用原计划 ID 和这次唯一的操作 ID 调用下列命令。保留两者供核对。
+
+```sh
 amux settings applications apply project-access --plan ORIGINAL_PLAN_ID --operation-id ORIGINAL_OPERATION_ID
+```
+
+`reuse` 只做目标验真。迁移时 `imported` 或 exit 0 也不能代替准确账户与全部 scope 的目标验真。遇到断线或 `unknown`，只查原 ID。
+
+```sh
 amux settings applications operation ORIGINAL_OPERATION_ID
 ```
 
-清单返回相关配置的最近操作和全部未决操作，含已删除配置的未决结果。`plan` 只读取双方的身份、scope 与修订；先核对其差异，再由用户显式 `apply`。配置保存、删除及执行只接受传输实际认证的 user；Agent 不能通过 JSON 字段自称用户批准。只读请求仍需要原传输认证。
+查询可能返回在途进度、已确认结果，或继续只读核对目标原操作与验真。它不会重新导出或导入。换 ID、改配置或删配置都不能绕过同一目标应用范围的未决操作。
 
-目标已经以期望账户拥有所需 scope 时走 `reuse`，独立验真后成功，不复制材料。目标是另一账户时显示冲突，不覆盖；不能迁移的应用显示准确目标登录需求。观察未知时重查原观察，不显示为未登录或无授权。
-
-执行回执为 `unknown` 时保留原 operation ID，使用 `operation` 查询。查询只会调用目标原操作查询和验真，绝不重新导出或导入；换 ID、改配置或删配置不能绕过同目标应用范围的未决操作。`imported` 与 exit 0 均不能替代准确账户和所有 scope 的目标验真。
+若用户另行决定停止管理配置，核实当前修订后才执行删除。
 
 ```sh
 amux settings applications delete project-access --revision CURRENT_REVISION

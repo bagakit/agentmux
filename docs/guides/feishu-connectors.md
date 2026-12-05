@@ -4,11 +4,13 @@
 
 ## 在原 Host 上检查
 
-原用户或设备执行 `amux connection credential discover`。只有 `hostIdentities` 中出现 `adapterId` 为 `feishu` 的条目时，才能使用该条目声明的身份格式。格式可用不代表身份有效。
+由原用户或设备在原托管 Host 操作。托管 Agent 获准接入机器人令牌，并不获得 Host 身份的使用权。输入和传输边界见[连接协议](../specs/connection-protocol.md#凭据)。
 
-按照第三方连接器的说明准备身份描述。通过受保护的标准输入交给 `amux connection credential identify --adapter feishu --secret-stdin`，核对返回的应用和域。接入新连接时使用 `amux connection credential enroll --adapter feishu --operation-id OP --secret-stdin`。原操作结果未知时，用 `amux connection inspect --operation-id OP` 核对回执。详见[连接协议](../specs/connection-protocol.md#凭据)。
+1. 运行 `amux connection credential discover`。仅 `hostIdentities` 中 `adapterId` 为 `feishu` 的条目声明了可用格式。发现格式不验证身份。
+2. 按连接器说明准备身份描述，用受保护的标准输入原样交给 `amux connection credential identify --adapter feishu --secret-stdin`。核对应用与域。这一步不保存连接或确认接收。
+3. **仅接入新应用时**，用同一描述运行 `amux connection credential enroll --adapter feishu --operation-id OP --secret-stdin`。结果未知，沿原 `OP` 执行 `amux connection inspect --operation-id OP`，不另起操作接管已配置的应用。
 
-已有连接缺少原连接器时，内置飞书的 `connection test` 会报告 `credential-format-unsupported`。在原 Host 恢复支持相同格式的连接器和原身份，执行 `amux connection test --connection ID` 和 `amux connection inspect --connection ID` 分别核对认证和接收状态。保留连接 ID、凭据引用、绑定和原回执，无需重新接入。
+已有连接缺少原连接器时，内置飞书的 `connection test` 会报告 `credential-format-unsupported`。在原 Host 恢复相同格式的连接器和原身份，保留连接 ID、凭据引用、绑定与原回执，无需重新接入。分别用 `amux connection test --connection ID` 核对认证、`amux connection inspect --connection ID` 核对接收。
 
 ## 由部署方注册
 

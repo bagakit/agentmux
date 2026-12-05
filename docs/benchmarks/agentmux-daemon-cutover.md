@@ -236,6 +236,17 @@ Raw Sample、失败、跳过原因与 Manifest 全部保留。Runner 在内存�
 
 Revision 1 已没有可执行入口，避免继续在错误 candidate 上累积结果。它使用的自建 daemon 已删除；已知 4 MiB Debug sustained-output 在 30 秒内没有形成完整 Hash，旧结果不能证明 AgentMux + CtxMux，也不能通过调低 payload、延长后删样本或改变主维度来修饰。`run-kernel-workload.mjs` 和 `run-kernel-statistics.mjs` 是该历史 Revision 复用的 candidate-neutral Fixture／统计原语。
 
-历史 Revision 5 记录的入口是 `pnpm benchmark:daemon-cutover -- --round <1|2>`；其实现期路径验证是 `pnpm benchmark:daemon-cutover:smoke -- --round 1 --output <outside-results.json>`。这些是历史协议命令；当前 Runner 的固定 artifact 已与本页历史 artifact 不同，执行前须核对实际 parser、manifest 与候选，不能直接宣称复现该历史实验。Runner 只创建自己的临时目录、在其中编译只读 CPU probe、使用以 `agentmux-benchmark-` 开头的随机 tmux socket，并精确记录 AgentMux RunId 和 Fixture PID。CPU 校准子进程是 probe fork 的唯一子进程，正常路径精确 kill/reap，父进程异常退出后也因 parent identity 改变而自行退出。正常 cleanup 只通过 AgentMux 公共 `stopTerminal(exact RunRef)` 停止其创建且仍 running 的 Run，只通过带 exact `-L` 的 tmux `kill-session`／`kill-server` 停止自己的 baseline。若 correctness 证明 tmux 留下 Runner 记录的 fixture PID，最终 emergency cleanup 只对这些 exact PID 发信号。最后可用 OS process metadata 仅匹配 exact benchmark runtime directory 的 daemon argv 并关闭该空 daemon；不得读 CtxMux wire/state，不得按名称广泛 `pkill`，不得触碰默认 tmux socket、用户 Session 或非 benchmark PID。
+**先核对可比性。** Revision 5 定义测量协议。当前 Runner 的 `CTXMUX_ARTIFACT` 与[历史候选](#agentmux-candidate)不同。即使命令和 `PROTOCOL_REVISION` 相同，也必须核对实际 parser、manifest 和 `runtimeDiagnostics()` 返回的身份，不能据此宣称复现了历史结果。
+
+| 路径 | 记录的入口 | 可支持的结论 |
+| --- | --- | --- |
+| 正式 | `pnpm benchmark:daemon-cutover -- --round <1\|2>` | 指定轮次的原始结果，须结合另一轮及冻结门槛判定。 |
+| smoke | `pnpm benchmark:daemon-cutover:smoke -- --round 1 --output <outside-results.json>` | 仅验证执行路径。输出须在 `docs/benchmarks/results` 以外，不计入正式轮次。 |
+
+**按对象清理。** Runner 只创建自己的临时目录，在其中编译只读 CPU probe，使用以 `agentmux-benchmark-` 开头的随机 tmux socket，精确记录 AgentMux RunId 和 Fixture PID。
+
+- CPU 校准进程是 probe fork 的唯一子进程。正常路径精确 kill/reap，父进程异常退出时子进程因 parent identity 改变而自行退出。
+- 正常清理只通过公开 `stopTerminal(exact RunRef)` 停止自己创建且仍 running 的 Run。tmux 的 `kill-session`／`kill-server` 必须带准确的 `-L`。仅在 correctness 证明 tmux 遗留了记录的 fixture PID 时，紧急清理才可向这些准确 PID 发信号。
+- 最后可用 OS process metadata 核对 daemon argv 中准确的 benchmark runtime directory，关闭该空 daemon。不得读取 CtxMux wire/state、广泛按名称 `pkill`、触碰默认 tmux socket、用户 Session 或非 benchmark PID。
 
 不连接真实 SSH，不下载或临时安装竞品，不改 Agent Hook／Credential，不发布 Package。两轮正式结果之间必须完整 cleanup 两个 Runtime 并由调用者等待 10 秒；Round 2 不能复用 Round 1 的临时目录、daemon、tmux socket、Run、Replay 或 Fixture。

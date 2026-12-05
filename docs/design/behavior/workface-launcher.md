@@ -50,7 +50,17 @@ Scratch／Mote 及 canonical Goal 上下文沿原资格：没有分端能力时�
 ## Agent 选择、选项与草稿
 
 
-- **Launch options 随当前 Agent 按需展开。** 默认以紧凑动作与已选状态摘要呈现，未修改时不重复选项个数和 Provider defaults。可选 Agent 名与 Tab 名属于按需配置，不占据常驻双输入行。Prompt、名称与启动选项沿原 durable 输入 owner 保留；选项按准确 Launcher Region 与 Provider 隔离，切 Provider 不串用，返回原 Provider 仍保留其显式选择。真正首次启动、空 Tab Group 尚无 Tab / Region 时，同一工作起点的原始未发送输入与选择在建立准确 Launcher Region 时保全归属，包括 Prompt、名称、各 Provider 配置及辅助工具的草稿与既有创建引用。启动失败回到该 Region 后仍可继续编辑和恢复原工作，建立工作面不得改变用户所选全局空间或把未发送稿误当已消费。展开、关闭、Region 变窄、pending 卸载后失败重挂以及进程重读都保留未发送输入和已选配置，不能恢复 Prompt 却悄悄改用 Provider 默认。只有成功请求确实使用且此后未改的原记录可以被消费，晚成功不得吞掉新编辑；其他 Mote 或上下文的启动不消费原 Mote 未发送草稿。Provider describe / argv 分层、未声明不渲染与启动姿态语义沿[《Provider Launch Option》](agent-capabilities-and-messaging.md#provider-launch-option)，不加具体厂商分支。
+**Launch options 跟随本次启动。** 收起时只显示紧凑动作与已选摘要。未修改时不重复选项数和 Provider defaults。可选 Agent 名、Tab 名按需配置，不常驻双输入行。
+
+| 发生变化 | 草稿如何处理 |
+| --- | --- |
+| 切换 Provider | Prompt、名称和启动选项沿原持久输入 owner 保存。选项按 Launcher Region 和 Provider 隔离。返回时恢复原显式选择，不暗换默认 |
+| 首次启动或空 Tab Group 尚无 Tab／Region | 建立准确 Launcher Region 时承接同一工作起点的 Prompt、名称、各 Provider 配置、工具草稿与已有创建引用。不改全局空间选择，不消费未发送稿 |
+| 开关、变窄、pending 卸载后失败重挂或进程重读 | 在该 Region 恢复未发送输入与已选配置，允许继续编辑原工作 |
+| 收到成功回执 | 仅消费该次请求真实使用且此后未改的记录。迟到成功不吞掉新编辑，其他 Mote 或上下文的启动不消费原稿 |
+
+Provider describe／argv 分层、未声明不渲染和启动姿态沿[Provider Launch Option](agent-capabilities-and-messaging.md#provider-launch-option)，不加厂商分支。
+
 - **启动选择在选择前可比较。** 选项面沿 Provider 原声明的标签与说明，区分未设置的 Agent 默认、显式草稿选择和仍保留的未知保存值；键盘高亮不改变值，只有明确选择才更新原启动草稿。说明只使用已有声明，不猜默认档位、推荐值或运行中模型／effort；清楚说明作用于该次启动，不把启动选项冒充 live SET。选择、关闭、Escape 和窄 Region 碰撞避让复用原控件／焦点 owner，保 Prompt、名字及各 Provider 选择。
 
 ## 工具开合与 Browser／Note
@@ -64,7 +74,15 @@ Scratch／Mote 及 canonical Goal 上下文沿原资格：没有分端能力时�
 
 - **预热不限制显式打开。** 预热命中、在途或已被认领只影响复用，不能阻断另一个 Region 的 Shell 打开；不同 Region 使用各自准确的原请求与 Run。同一 Region（或尚无 Region 的空 Tab Group）同次打开的重复动作幂等，不重复创建。原请求晚确认遇展示关闭或替换时，保留可核对的请求与健康 Run，不复活旧 Region，也不因此停止候选。预览与 resize 的单消费者归属只约束呈现，不绑定执行身份。 观察释放不能停止或清除已被显式打开认领的候选及原请求；从未认领的自动预热仍按原资源治理释放。
 
-- **默认展开不冒充用户偏好。** Space 打开初始页且没有显式偏好时，Agents 默认展开，直接呈现所有已配置且当前 Host 未明确判为 missing 的 Executor，不只露出最近一个；检查中、检查失败或状态未知不当作未安装，沿原事实提示。没有配置 Agent 时提供可发现的相应 Settings 配置动作，原输入、Resume 与其他健康工具仍可用。最近选中的 Executor 继续高亮，不因完整阵容呈现而另选对象。普通初始页的 Terminal 默认展开，Mote、Survey、Recall 与 Focus 项目的初始页默认收起；判定来自本工作面的真实展示归属，不按全局当前页面、Workspace 名或是否为 Scratch 猜宿主。默认仅补未明确设置的部分，不写成用户偏好；已有明确 expanded / collapsed / hidden 继续优先，切展示位置不清草稿、不重建或停止 warm Terminal。Browser 与 Note 默认收起；用户主动收起或关闭 Agents 后尊重原偏好，收起的 Agents 以紧凑入口呈现当前选择、展开与 Resume；先展开真实 Agent 输入与配置上下文，再呈现 Options、Mote 创建委托与直接 Launch 动作，不在没有 Agent 输入框的默认工作面保留空白启动底栏。收起不等于移除入口。Browser 展开后在同一工具行直接输入地址或搜索词；Note 可展开输入真实笔记并通过既有笔记动作打开。已有明确显示偏好继续尊重，在重载和进程重启后保持，未保存时明确提示，不静默声称已记忆。
+**先查显式偏好。** 已保存的 expanded／collapsed／hidden 在重载与进程重启后仍优先。保存未确认须提示。下面只补未设置部分，不写成用户偏好。切换展示位置不清草稿、不重建或停止 warm Terminal。
+
+| 工具 | 初始状态与可用入口 |
+| --- | --- |
+| Agents | 默认展开。列出该 Host 上全部已配置且未明确判为 missing 的 Executor，保留最近选择的高亮。检查中、失败或未知各按原事实提示。无配置时提供 Settings 入口，输入、Resume 和其他健康工具仍可用 |
+| Terminal | 普通初始页默认展开，Mote、Survey、Recall 和 Focus 项目的初始页默认收起。以本工作面实际展示归属为准，不从当前全局页、Workspace 名或 Scratch 推断 |
+| Browser、Note | 默认收起。Browser 展开后在原工具行输入地址或搜索词。Note 可展开写笔记并通过既有动作打开 |
+
+尊重主动收起或关闭 Agents 的偏好。收起保留当前选择、展开和 Resume 的紧凑入口。只有展开真实的 Agent 输入与配置上下文，才呈现 Options、Mote 委托与直接 Launch 动作，不常驻空白底栏。
 
 - **Browser 与 Note 都有完整动作结果。** 项目支持相应动作时，Browser 输入按已有 URL / search 规则解析，提交进入同 Launcher 目标的真实 Browser；不得把搜索框画成没有导航的装饰。Note 展开后的输入、打开成功或失败与原稿保留可验证，不能把草稿存入无法打开的孤立临时区域。存在正文时，主要打开动作使用同一保存现稿意图；独立空白创建明确表达并避免重复入口，不能用相近的打开动作让用户误以为当前稿已提交。原 Launcher Tab 与未消费稿保持可回。关闭部分、变窄、切 Tab 或启动失败后仍能继续原稿。
 
@@ -79,14 +97,26 @@ Scratch／Mote 及 canonical Goal 上下文沿原资格：没有分端能力时�
 
 ## Resume 与交互连续
 
+**先找准候选。** 用户打开 Resume 后才按范围读取，不因该入口在冷启动扫描或批量启动历史 CLI。Core 通过 Provider 核对原生来源、身份和执行目录。Launcher 使用同一公开能力，不解析厂商存储。
 
-- **已有原生会话可以从这里继续。** Resume 候选覆盖 Core 已管理的 AgentSession 与 Provider 可验证的原生持久会话；原生会话不以曾由 AgentMux 创建、已有 Runtime Run 或未在其它工作面展示为入选前提。Core 通过 Provider 确认原生来源、身份及真实执行目录，Launcher 消费同一公开能力，不自行解析厂商存储。已管理的同一原生会话沿原 AgentSession 与执行身份恢复；首次接入未管理会话可以建立 AgentSession，但必须继续准确原生 conversation，不能把新 Run、空会话或另一原生 ID 当作恢复完成。具体 reattach、native resume、当前 Run 重读与已退休会话的显式继续沿[恢复合同](session-recovery.md#启动页-resume-快捷入口)，不复制生命周期逻辑。原生候选按用户打开 Resume 后的查询范围按需读取，冷启动不因这个入口扫描或批量启动历史 CLI。
+| 候选 | 可以怎样继续 |
+| --- | --- |
+| Core 已管理的 AgentSession | 沿原 AgentSession 与执行身份恢复，可复制 Agent link 和已知 Provider Session ID |
+| 未管理的原生持久会话 | 首次接入可建 AgentSession，须继续准确原生 conversation。可复制原生 ID，不伪造 Agent link。不要求曾由 AgentMux 创建、已有 Runtime Run 或尚未在别处展示 |
 
-- **Resume 信息够用且诚实。** 范围与恢复边界沿[《启动页 Resume 快捷入口》](session-recovery.md#启动页-resume-快捷入口)。候选同时可识别已知 Agent 名、Provider / Executor、所属项目与 Host、最近活动及来自已保留记录的 recap / 请求摘要；已管理候选保稳定 AgentSession ID，未管理候选保准确 Provider 原生 ID，缺失字段明确未知，不以 Run ID 代称语义会话。缺摘要明确无可用 recap，不从 Provider、时间或名字编造。完整 ID / 路径可按需查看或复制，显示名永不当恢复 key。列表、计数、过滤与被选恢复对象同源，同一 Host / Provider 原生会话只呈现同一准确目标，已管理绑定优先沿原 Session；当前项目零候选仍能切全部项目。查找范围与有界摘要读取只见上述 Resume 合同，不以未读取内容作搜索承诺。原生发现或摘要读取失败保留已知候选、原草稿和健康 Run，说明失败范围与可重试动作，不把某个 Provider 的观察缺口说成全部会话不存在。
+新 Run、空会话或另一原生 ID 都不能证明恢复。按[启动页 Resume 快捷入口](session-recovery.md#启动页-resume-快捷入口)处理范围、同源去重、过滤、计数、选择及恢复资格。当前项目零候选仍能切到全部项目。已管理绑定优先沿原 Session，来源未证实相同时不能仅凭相同原生 ID 合并。
 
-- **Resume 中可以直接操作原会话。** 已确认 Core AgentSession 身份的候选提供 Copy Agent link；原 Provider Session ID 可独立复制，原生会话尚无 Core 身份时不伪造 Agent link。[Take over](session-recovery.md#接手原会话的工作) 使用所选候选的准确执行 Host、目录与原历史来源，可以交给已有 Agent 或新建 Agent，无需先恢复原 CLI。默认保留原 Session、Run、工作面与草稿，另选关闭时核对准确的原 Run。预览或发现观察失败不能拿走已有操作，错误来源与未知回执仍在原操作范围内说明。扫描、列表预览与选中详情分别消费自己的相关事实；更新未改变行身份或原历史页时，不重复订阅整份列表或重建完整阅读内容。
+**如何辨认。** 展示已知 Agent 名、Provider／Executor、项目与 Host、最近活动及原记录的 recap／请求摘要。缺项明确未知，无摘要不编造，不承诺搜索未读内容。完整 ID 和路径可查看或复制，不用 Run ID 或显示名作语义身份。发现或读取失败保留候选、草稿、健康 Run 和已有动作，说明原操作的未知或失败范围及重试入口。
 
-- **交互先兑现，动态随真实动作。** Agent 选择和部分开合由原控件与原状态立即兑现；键盘 Tab、Enter / Space 与浮层 Escape、关闭返回焦点沿既有可访问控件，不等待动效才允许输入或提交。Source／Legacy 安排切换后，焦点交给新分支的 `Agent runs on` 字段，返回时同样交接，不能因子树替换落到 BODY 或浮窗后的工作面。Browser 收起或工具关闭移除原控件后，焦点交回同一对象在本 Launcher 的展开 / 恢复入口，不能落到 BODY 让用户重新寻找位置。Options 的有限退出呈现不能继续接收点击、Tab 或旧提交；快速关闭重开、切 Agent 和尺寸变化后，旧完成事件不得关掉新面、覆盖真实选择、丢草稿或抢焦点。选择连续反馈只跟随本次真实目标，hover 不选择，未知环境不冒充已连接；动效不重挂编辑器、Terminal 或复制 Runtime / draft / selection owner。原选中 Agent、Options、名称、Prompt、Browser / Note 草稿和健康 Run 保留。截图、文件或 Skills 选择器的异步结果沿准确来源 Region / 草稿归属，来源已改变时不得写入后来的输入或抢焦点；原引用与失败事实保持可追溯。当前 Launcher 只订阅自己实际使用的输入与名称，不因无关 Session 更新而放大 retained 工作面的局部观察或渲染工作。减少动态、Launcher / document 隐藏或 retained inert 时停止装饰动态及无关局部观察，按当前状态立即呈现可读静态反馈，临时退出内容确实释放；不以动画终止事件缺席阻断原动作。视觉与材质复用唯一见密度 SSOT 同节。
+**从候选交接工作。** [Take over](session-recovery.md#接手原会话的工作) 沿所选候选的执行 Host、目录与历史来源交给已有或新建 Agent，无需先恢复原 CLI。默认保留原 Session、Run、工作面和草稿。另选关闭时核对准确原 Run。
+
+### 选择、焦点与迟到结果
+
+- **立即响应。** Agent 选择和开合由原控件立即兑现。Tab、Enter／Space、浮层 Escape 和关闭返焦按既有可访问控件处理，不等动画才接受输入或提交。hover 不选择，未知环境不画成已连接。
+- **控件离开后。** Source／Legacy 双向切换都把焦点交给新分支的 `Agent runs on`。收起 Browser 或关闭工具后，焦点回到本 Launcher 同一对象的展开／恢复入口，不落到 BODY 或浮窗后的工作面。
+- **只认当前目标。** Options 退出阶段不接收点击、Tab 或旧提交。快速重开、切 Agent 或改变尺寸后，旧完成事件不能关闭新面、覆盖选择、吞草稿或抢焦点。截图、文件和 Skills 的结果绑定原 Region 与草稿。来源已换时保留原引用和失败依据，不写入新编辑。
+- **保持原工作。** 动效不重挂编辑器或 Terminal，不复制 Runtime、草稿或选择。保留原 Agent、Options、名称、Prompt、Browser／Note 草稿和健康 Run。减少动态、页面或 Launcher 隐藏、retained inert 时停装饰动态与无关观察，按当前状态给出可读静态反馈并释放退出内容。动作不依赖动画结束事件。视觉沿[Launcher 呈现](../presentation/spaces-and-layout.md#初始-launcher-的现代工作台密度)。
+- **只更新相关内容。** Launcher 只订阅实际使用的输入和名称。扫描、预览和选中详情各读相关事实。行身份或历史页未变时不重订阅整表或重建完整阅读内容，无关 Session 更新不放大保留工作面的观察与渲染。
 
 ## Region 适配与重启保全
 

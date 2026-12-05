@@ -11,15 +11,31 @@
 
 目标卡的 Agents 与超额人数入口可悬停或点击读取完整当前团队；准确 Agent 头像悬停预览、点击或键盘激活进入原 Agent 详情阅读，保留当前 Goal 选择。只有详情中的显式工作面动作才导航原 Session；查看不分配关系、不启动 Agent、不发送输入。未确认引用只读已知角色与来源，不用同名或同 ID 的本机会话代替。
 
-提需参与事实独立记录实际创建、讨论与补充要求的 Agent/PMO/Mote：准确身份、参与时 Session、原来源和时间由真实调用/身份 owner 确认，元信息沿原身份读取，不复制聊天全文。参与不同于负责人、相关会话、Supervisor 或当前执行；Session 退出不删除参与历史，缺少来源不能从关联、名称、焦点或历史末项猜作者。选择器先推荐与该 Goal 相关且可选的 Agent，再排该 Project 的可用 Agent；其他 Mote/Agent 沿原选择规则。不可选的历史参与仍可读、可定位，不伪装成可立即执行。Supervisor 相邻提供有可辨头像/姓名的准确推荐和明确一键指派，推荐不是已经指派。
+### 参与、推荐和正式指派
 
-Goals 的原 Settings owner 保存「让提需 Agent 默认担任 Supervisor」偏好，有效默认开启，GUI 与公开 settings inspect/set 同源。仅新需求首次默认指派沿实际创建/提需链确认的原 PMO/Agent Session；开启时在同 Demand 一次纳入 Supervisor、负责人和相关会话，关闭仍保参与事实及推荐、等待明确指派。该默认不追改旧需求、后来的提需补充、已有人工选择或运行中的 loop；每个 Goal 仍可显式清空/更换。保存绑定不启动 Loop。缺少准确提需 Session 时保选择入口，不猜默认主会话或当前焦点；延后取得新 Goal 原始来源时仍核首次资格及未被人工覆盖。默认绑定直接用真实提需 Session，与手选 Mote 新建 Session 的意图分开。PMO/主对话可以复用服务多个 Goal，不能由当前一目标一新 Session 的实现习惯推断身份；每次操作保明确 Goal/来源及原回执。
+| 事实 | 如何取得 | 后续影响 |
+| --- | --- | --- |
+| 提需参与 | 实际创建、讨论或补充要求的 Agent／PMO／Mote，由原调用与身份 owner 记录准确身份、当时 Session、来源和时间。元信息沿原身份读取，不复制聊天全文 | Session 退出仍保留。不能按名称、焦点、关联或最后一条历史猜作者，参与不自动成为负责人、相关会话、Supervisor 或当前执行者 |
+| 推荐 | 按名称、Project 和准确身份查找。相关且可选的 Agent 优先，其次优先绑定 Project 的可用 Agent，未绑定时 Mote 优先。working 并非唯一可选状态 | 展示头像、名称、项目与权威状态。Supervisor 旁给出可辨推荐及明确一键指派。未知、未恢复及不可选历史仍可查，缺席不清关系。推荐不建立指派 |
+| 相关会话 | 保留讨论和历史，和负责人共用选择入口、分别编辑 | 旧关联与原 Executor 配置保留，不从它们推定负责人 |
+| 负责人 | 可选多个准确 Agent Session，增加负责人时原子加入相关会话集 | 移出不删历史。旧公开 Executor 负责人写入及客户端消费一并撤换，只保留 Session 归属 |
+| Supervisor | 从负责人明确选一位或留空。移出当前 Supervisor 时须清空或选替代，带同一 Goal 的 `expectedUpdatedAt` 一次保存，冲突先重读 | 保存不启动 Loop，更换不重绑旧 Loop、不停 Run、不重放未知输入 |
 
-负责人、相关会话和 Loop Supervisor 都引用准确的原 Agent Session。负责人可多选，承担该 Goal 的推进；相关会话承担讨论与历史关联，两种职责分别编辑，在同一区域共用 Agent 选择入口。旧 Session 关联及原 Executor 配置保留，不能从 Executor 或历史关联自动推断负责人。负责人同时属于保留的相关 Session 集合，增加负责人原子加入该集合；移出负责人不删除历史。Supervisor 非空时必须属于负责人，移出当前 Supervisor 时明确清空或指定替代，并以同 Goal 的 expectedUpdatedAt 一次保存，冲突先读原记录。旧公开 Executor 负责人写入及所有客户端消费一并撤换，不保留两套负责人权威。Supervisor 由负责人中明确选择一个；保存 Supervisor 不启动循环，更换负责人或 Supervisor 不静默重绑旧 loop、不停止原 Run 或重放未知输入。原 loop 的目标、Session、Run、版本与 operation 独立保留，可检查并控制原操作。检查或重读原开始先找到同 operation 的冻结 loop，再核对原目标和回执。现任 Supervisor 的自动投递资格见[持续推进](#goal-与原持续推进的连接)。旧 loop 未显式停止前不能为该 Goal 另起指向新 Supervisor 的 loop。
+**首次默认指派。** Goals 的原 Settings owner 保存「让提需 Agent 默认担任 Supervisor」，有效默认开启，GUI 和 settings inspect／set 同源。开启只在新需求首次指派时，沿真实提需链把原 Session 一次写入同一 Demand 的 Supervisor、负责人和相关会话。关闭保留参与和推荐，等待明确指派。来源不全就保留选择入口，不猜主会话或焦点。延后取得新 Goal 原始来源仍要复核首次资格及人工覆盖。
 
-选择器可搜索名称、Project 和准确身份，呈现头像、名称、项目与权威可用状态。相关且可选 Agent 优先之后，未绑定 Project 时 Mote 优先；绑定后该项目的可用 Agent 优先，working 不是唯一可选状态。未知、尚未恢复及已保留引用诚实可见，不因列表缺席清空关系。选择 Mote 为该 Goal 建新的 Session，沿该 Mote 原身份与 launch owner；支持启动新的 Agent 作为负责人，Executor 是创建参数。未明确执行位置时选择真实 Project/目录，不从 PMO cwd、显示 Space 或名称猜测。创建、关联及任务投递分别报告；稳定 operation 与原 Session 的检查入口保留，回执未知先检查，不重复创建或发送。 新 Agent 的项目与执行设备复用原 Source 选择和公开 admission；Source 自有创建从原 C 与成员位置取得关系，独立 Coordinator 创建沿原 Main C owner、再以原 L 关联到项目，不能伪造 Launcher 位置。Goal 私有叶保完整原请求，检查只读，明确续办仍用同 C／L，不改为新身份；创建和关联不代发 Goal 正文。首次选择项目访问路径只显式读取该连接原 Core 的已保存前缀，不自动建路由或授信；完整访问选择仍由本次原 owner 核对。
+不追改旧需求、后来补充、人工选择或运行中的 Loop。每个 Goal 可显式清空或更换。原 PMO／主对话可服务多个 Goal，各次操作分别保留 Goal、来源和回执。旧 Loop 仍有独立目标、Session、Run、版本与 operation。检查或重读原开始先按 operation 找冻结 Loop，再核对目标与回执。显式停止前不得为同一 Goal 另起指向新 Supervisor 的 Loop。[持续推进](#goal-与原持续推进的连接)另验当前自动投递资格。
 
-原 Goal 显式开始 owner 在同 Demand 中保存结构化业务 dispatch 记录：准确 Session、稳定 operation、原时间、prepared/submitted/confirmed/unknown 投递阶段及原回执引用；只记录业务提交，不持 Runtime 生命周期。该记录只能由实际开始 owner 建立，普通活动类别不能冒充执行。confirmed 依据才称正在推进，unknown 保留最后事实与原检查入口；多个无法唯一确定的当前依据表达歧义，不猜最近条目。原 Goal 的显式开始、其实际任务提交及已核对来源的委派关联共同提供当前推进依据；负责人、历史关联、Run 活跃或 loop tick 本身不足以证明正在推进。Agent Region 可呈现具有准确执行关系依据的当前 Goal 并导航其详情，多个依据或尚未恢复时明确表达相应事实。导航保持 Agent/Goal 身份、输入草稿和健康 Run，不改 Session/Tab 名称、执行 cwd，不发送 Grill 或隐式消息。关系随原领域事实恢复，未知不冒充完成或终局。
+### 指派何时会创建或发送
+
+默认绑定复用真实提需 Session。手选 Mote 为本 Goal 新建 Session，沿该 Mote 原身份与 launch owner。另可新建 Agent 作负责人，Executor 只是创建参数。执行位置未明确就选择真实 Project／目录，不从 PMO cwd、显示 Space 或名称猜测。
+
+- 新 Agent 的项目和执行设备复用 Source 选择与公共 admission。Source 自有创建从原 C 与成员位置取得关系。独立 Coordinator 创建沿原 Main C owner，再用原 L 关联项目，不伪造 Launcher 位置。首次选择项目访问路径只显式读取该连接原 Core 的已保存前缀，不自动建路由或授信。完整选择仍由原 owner 核对。
+- Goal 私有叶保留完整原请求。创建、关联和任务投递分别报告。创建与关联不代发 Goal 正文。保留稳定 operation 和原 Session 检查入口，未知先只读检查，不重复创建或发送。明确续办沿同一 C／L。
+- 显式开始 owner 在同一 Demand 保存业务 dispatch，记录准确 Session、稳定 operation、时间、prepared／submitted／confirmed／unknown 及原回执引用，不持 Runtime 生命周期。原活动类别不能替代这条记录。
+
+**判断当前推进。** 核对原 Goal 的显式开始、实际任务提交和已核来源的委派关系。confirmed 才称正在推进。unknown 保留最后事实与检查入口。多个依据无法唯一确定时显示歧义，不选最近一条。负责人、历史关联、Run 活跃或 loop tick 都不足以单独证明推进。
+
+Agent Region 可按准确执行关系呈现当前 Goal 并导航详情。多项或未恢复时如实说明。导航保留 Agent／Goal 身份、输入草稿、健康 Run、Session／Tab 名称和 cwd，不发 Grill 或隐式消息。关系沿原领域事实恢复，未知不推断完成或终局。
 
 Source-qualified 单次 Start 保留完整业务引用、原执行 Runtime／Session／Run、operation、正文与独立系统 note。creation 由原 Source 的准确 Region／C 成员事实定位；association 先核原 Source 的 L 与资源，再用独立当前通道核原 Coordinator 的 C 和输入资格。关系、标签、当前路径与已保存访问选择不授予输入权；没有该次准确权限时只拒这次动作，不借本机同 SID 或 Source transport 身份，原 Agent 与请求继续保留。旧裸 Session 的单次开始和持续安排仍沿原合同。
 
@@ -109,15 +125,14 @@ PMO 巡查沿原授权核对原报告、执行健康与逐成功标准证据，�
 
 ## 全局巡查
 
-Goals 提供明确的「全局巡查」入口，一次点击在同一个主 PMO Mote 内新建这次巡查的独立 Tab 与 Agent 上下文，打开左下快捷交流浮窗并实际发送检查请求。主 Mote 身份、目录和原 bot 配置沿[主 Mote 与 Goals 协作](motes-and-coordination.md#主-mote-与-goals-协作)；不创建新 Mote、占位 Goal 或新的目标执行，不改派各 Goal 原 Supervisor，也不借用已有 Goal 的专属讨论承载全局工作。在途、保存或投递未知保持同一创建 operation、Tab／Region、Session 和原请求，不因重复点击、重入或恢复新增讨论、重复发送。
+**一次点击会实际发出检查请求。** 先读原巡查引用，进入 Goals 也只读取该引用。读取暂不可用时保留原操作和重读入口，原工作面可独立恢复。读到原引用后再继续请求。
 
-进入 Goals 或主动调用巡查时读取原巡查引用。原工作面可以独立恢复。读取暂不可用时在巡查入口保留原操作和重新读取动作，读到原引用后再继续处理请求。
+1. **准备与发送。** 在同一[主 PMO Mote](motes-and-coordination.md#主-mote-与-goals-协作)内为本次巡查新建独立 Tab 与 Agent 上下文，打开左下快捷交流浮窗并实际发送。沿原身份、目录与 bot 配置。不另建 Mote、占位 Goal 或目标执行，不改派 Supervisor，也不借用某个 Goal 的专属讨论。
+2. **检查范围。** 核对本次可发现的全部持久 Demand，包括已结束目标，不受 Project、状态、负责人或搜索筛选影响。按原 Goal 读取执行、委派、巡查与可定位证据。逐项保留身份、来源和范围，区分已核对、失败、过期和未知。部分失败仍展示已得结果和缺口。准备、投递、检查与真实工作状态分别报告。
+3. **汇总与讨论。** 在本次对话说明正常项、责任缺口、待处理结果、缺少的依据和建议。不能直接处理的事项列出问题、依据、未知、所需决定和下一步。不复制 Goal 状态，不以巡查 Session 冒充各 Goal 原报告作者。
+4. **另行确认具体操作。** 巡查只授权检查、汇总和讨论。可处理建议须列出准确目标、操作、影响和所需决定。用户明确选定一项或一组后，由原 owner 复核目标、版本与权限。事实变化说明差异，逐项回报成功、失败或未确认。不得因巡查自动修复、改变范围或管理关系、恢复或替换 Session、安装、执行外部动作或代人确认与接受。
 
-检查范围是本次可发现的全部持久 Demand，包括已结束的目标，不受当前列表的 Project、状态、负责人或搜索筛选限制。PMO 沿原 Goal owner 读取逐目标事实、执行／委派／巡查及可定位证据，核对现状后在这次新对话返回汇总与处理建议。结果保每个 Goal 的准确身份、观察来源及范围，区分已核对、读取失败、信息过期和未知；部分读取失败仍展示已取得的结果和具体缺口，不能静默漏掉目标或把未核对项冒充检查通过。检查、准备、投递和真实工作状态仍分别表达。
-
-汇总应让用户知道哪些目标正常、哪些有未衔接责任或待处理结果、哪些缺少依据，以及建议下一步。可直接处理的建议列明准确目标、具体操作、影响及所需决定，由用户明确确认所选操作或一组操作后，沿原业务 owner 执行并回报实际回执；“一键”不等于默认同意。不能直接处理的事项结构化列出问题、依据、未知、需用户决定的内容和建议下一步，在同一对话继续讨论。对话是本次全局结果和讨论的入口，不复制另一份 Goal 状态或让全局巡查 Session 冒充各 Goal 原管理者的报告作者。
-
-全局巡查本身授权检查、汇总和讨论，不自动执行任意修复、改变目标范围／管理关系、恢复或替换原 Session、安装或进行外部动作，也不代签人的目标确认或成果接受。确认后操作仍守准确原目标与版本、原权限和未知回执边界；范围或事实变化时说明差异，已确认操作的实际成功、失败和未确认结果分别保留。无法准备主 Mote、创建／投递未知或观察暂不可用时，保本次原 Tab、请求与已取得结果，在该对话入口给出具体恢复说明，不以失败关闭无关健康工作面。
+主 Mote 无法准备，创建、保存或投递未确认，或观察暂不可用时，保留本次已有 operation、Tab／Region、Session、请求与结果。在原对话入口提供恢复说明。重复点击、重入或恢复不新增讨论或重发，不关闭无关健康工作面。
 
 ## Goal 详情中的 Session 观察投影
 

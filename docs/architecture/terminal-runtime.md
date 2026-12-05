@@ -204,7 +204,12 @@ Provider-specific 的 executable probe、session id、native resume argv、seman
 
 Renderer 不保存第二份 Run 状态，也没有 Stop ledger、重试 tail 或 fallback。`reconcileWorkbenchViewClose` 逐个比较冻结的 owner 与当前 Region（`sameSurfaceOwner`）：权威的 `run-removed` 先于 API 回执到达而已移除的 Region 不计为失败；同一 Agent Session 已换成新 Run 时，冻结的 RunRef 与当前 Run 不再相等，该 Region 保留并记为关闭期间已变化。只有 owner 仍相等且其资源回执全部成功的 Region 才被移除。行为要求见 [关闭最后一个 View](../design/behavior/session-recovery.md#关闭最后一个-view)。
 
-Viewport Resize 是保留的 Attachment 的能力，不是仅凭 `SessionControl` 就能调用的命令。Renderer 只在 Attach 成功后，用 Desktop 发出的 `attachmentId` 提交尺寸；Main 从 lease 解析权威的 Run，Attach、Resize 与 Detach 由同一个 per-Run Attachment 串行器协调。[`RuntimeController.stopSession`](../../apps/desktop/src/main/runtime-controller.ts) 不进入这个队列：决定停止时立即撤销 lease，再通过 Core 停止目标 Run。前一次 Stop 未回执不会挡住再次停止；迟到或排队中的 Resize 因 capability 已失效而结束，不会触达 ctxmux。Agent 的 resize 与 stop 的 Core API 同时要求 `agentSessionId` 与 `expectedRun`，旧 View 不能在 provider-native Resume 之后控制同一 Agent Session 的新 Run。关闭与重试的行为要求见 [Stop 未确认与重试](../design/behavior/session-recovery.md#stop-未确认与重试)。
+Viewport Resize 属于保留的 Attachment。Renderer 在 Attach 成功后提交 Desktop 发出的 `attachmentId` 和尺寸，Main 从 lease 解析目标 Run。Attach、Resize 与 Detach 按 Run 串行。Agent 的 resize 与 stop 在 Core 同时核对 `agentSessionId` 与 `expectedRun`，旧 View 不能在 provider-native Resume 后控制新 Run。
+
+[`RuntimeController.stopSession`](../../apps/desktop/src/main/runtime-controller.ts) 不排进上述队列。发出 Stop 不能证明 lease 已撤销，也不能据此断言在途 Resize 必然被取消。
+
+- 普通终端保留原请求身份，收到 `applied` 或 `no-op` 回执后才由该路径清理 Attachment 和请求记录。
+- Agent 在 `stopAgent` 成功返回后清理 Attachment。失败且已指定操作身份时，Main 只读核对原操作，只有身份匹配才补充已知失败阶段。未确认与重试按[原操作处理](../design/behavior/session-recovery.md#stop-未确认与重试)。
 
 ## 3. 本地 Shell 与 Run 环境
 
@@ -256,7 +261,7 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 
 - 隐藏时长从 Region 隐藏时起算。Monaco 回到当前导航上下文时重新计时，Browser 继续原计时。
 - 符合释放资格且超过热保留时长的资源直接进入对应类型的释放结果。只有仍在热保留期、需要竞争名额的资源按最近隐藏和最近激活排序，超出数量上限的也可释放。协调器将两类结果直接交给原工作面。
-- 资源测量暂停释放，结束后有 30 秒冷却期，工作面重新可见时清除冷却期。[SurfaceMemoryBudgetCoordinator](../../apps/desktop/src/renderer/src/lib/surface-memory-budget-coordinator.tsx) 只在下一个截止时刻唤醒。
+- [`SurfaceMemoryOwner`](../../apps/desktop/src/renderer/src/components/RendererResourceOwners.tsx) 调用 [`useSurfaceMemoryBudget`](../../apps/desktop/src/renderer/src/lib/surface-memory-budget-coordinator.tsx)，经 `SurfaceMemoryBudgetProvider` 共享释放决定。测量期间暂停释放。测量结束后，工作面不可见时保留 30 秒冷却，已可见或重新可见即清除。候选或策略变化会重算，只有存在下个截止时刻才设置一次定时唤醒。
 
 ## 5. Attachment 回放、历史只读与尺寸同步
 
@@ -264,7 +269,9 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 
 ### 5.1 历史 Run 只读
 
-`TerminalView` 以 `canControlRun = session.processState === 'running'` 作为总闸：键盘输入、OSC 回复的 `sendInput` 与 viewport 的 live 尺寸同步，都只在 `canControlRun` 时发生。因此已退出的历史 Run 在 UI 上是只读回放，不会向已结束的进程写入按键、尺寸或 OSC 回复。多个 Renderer View 同时附着同一个 Run 时，Main 复用同一个 ctxmux Attachment，后续 View 走 `readRunReplay`（`runtime-controller.ts`）。
+`TerminalView` 仅在 `session.processState === 'running'` 时允许控制 Run。退出的 Run 仍可回放，不能再发送按键、OSC 回复或同步 live 尺寸。运行中也须另查当前视图的输入资格。
+
+多个 Renderer View 附着同一 Run 时，Main 复用已有 Attachment。普通后续附着以 `readRunReplay` 从请求的字节位置读取，协同刷新可复用同起点的刷新结果。两条路径都要核对返回的 Run。
 
 ### 5.2 continuation 的恢复与揭示
 
@@ -272,7 +279,11 @@ Attach continuation 是状态恢复，不是历史动画。`TerminalView.applyCo
 
 隐藏画布只为这一个目的服务，所以揭示的前提只有 replay 字节写完。live 视口同步（`startLiveSynchronization`）与 gap redraw 在揭示之后继续：它们改善画面，但不决定画面是否可看；而且它们经 resize 与 attach 争用同一个按 Run 串行的锁，如果排在揭示之前，该 Run 上任何一个卡住的操作都会让揭示永远不到来。
 
-揭示另有兜底时限 `TERMINAL_REVEAL_DEADLINE_MS`（6 秒，[terminal-reveal.ts](../../apps/desktop/src/renderer/src/lib/terminal-reveal.ts) 的 `terminalRevealDecision`）。到点仍未揭示时强制揭示，把画布交还用户，同时记录 `terminal-reveal-deadline` 事件并显示服务窗。服务窗由 `terminalRevealServiceOutcome` 给出未完成的步骤、当前状态（live 输出已就绪时说明 scrollback 可能不完整，否则说明输出仍在追赶）和恢复动作（重新打开或 resume 该 Session 以重新 replay）；分类复用服务窗的 `agentViabilityFromProcessState`：Run 为 running 时放行并提醒，exited 时交给既有恢复横幅，interrupted 时如实标为无法判断。揭示与输入资格无关：输入只由 `terminalAcceptsInput`（Run 可控且视图未设为只读）决定，不等待输出 Attachment 或揭示。晚到的成功附着会收起这条告示；已经正常揭示时兜底不再发言，慢但成功的恢复不会被补贴一条失败告示。分类与告示的行为边界见[我们的流程坏了，不等于 Agent 坏了](../design/behavior/session-recovery.md#我们的流程坏了不等于-agent-坏了)。
+[terminal-reveal.ts](../../apps/desktop/src/renderer/src/lib/terminal-reveal.ts) 分开判断画面与输入。
+
+- **画面**　`terminalRevealDecision` 在 `TERMINAL_REVEAL_DEADLINE_MS`（6 秒）到期仍未揭示时交还画布，记录 `terminal-reveal-deadline`。此前已揭示则不补告警。
+- **告示**　`terminalRevealServiceOutcome` 说明未完成的步骤、当前状态及重新打开或 resume 该 Session 以重新 replay 的动作。live 已就绪则提醒 scrollback 可能不完整，否则说明输出仍在追赶。按 [Agent 存活判定](../design/behavior/session-recovery.md#我们的流程坏了不等于-agent-坏了)，running 放行并提醒，exited 交给恢复横幅，interrupted 保留未知。晚到的成功附着收起告示。
+- **输入**　视图须非只读，且 `terminalAcceptsInput` 同时要求 `canControlRun` 和 `acceptsInput`。不等待输出 Attachment 或揭示，到期揭示也不授予输入资格。
 
 ctxmux 的 Replay 有界。Gap 表示请求 cursor 与 `firstAvailableByte` 之间的字节已被淘汰，保留下来的后缀不能宣称为完整的终端屏幕。Core 与 Renderer 经 `terminalContinuationSteps` 消费公开 continuation：`basic-vt` 的 checkpoint、restore bytes 及之后的有序 output／Resize，或者没有 checkpoint 时的原始字节恢复。restore bytes 是恢复材料，不计为新的 PTY output；checkpoint 能恢复当前画面，不代表缺失的 scrollback 已经补全。
 
@@ -306,7 +317,12 @@ PTY resize 可能慢于 UI 拖动，所以 synchronizer 只保留一个 in-fligh
 
 ctxmux 是 WAL、SQLite durable state 与 persistence actor 的唯一 owner；AgentMux 只消费它公开的可用性与故障结果，不在 Desktop 另建 checkpoint、截断或修复逻辑。用户可见的约束（不冒充 Agent 死亡、完整性故障 fail closed、故障类别可分辨）见 [Durable Runtime 健康](../design/behavior/session-recovery.md#durable-runtime-健康)。
 
-Core 把 ctxmux 协议错误投影为结构化 [`AgentMuxStorageFailure`](../../packages/core/src/errors.ts)（`stage`、`sqlitePrimaryCode`／`sqliteExtendedCode`、`systemErrno`、`transactionOutcome`），并挂在 [`AgentMuxError.storageFailure`](../../packages/core/src/errors.ts) 上，经公共 RPC／CLI 原样传出。按 Run 的可选观察入口是 [`CtxmuxRunAdapter.observeStorage`](../../packages/core/src/ctxmux-run-adapter.ts)：有能力时返回 [`projectRunStorageFacts`](../../packages/core/src/run-storage-observation.ts) 投影的 memory 水位、persistence owner 水印（`firstFailure`、`storageFailure`、`actorStopped`、queued／offered／confirmed 字节）与 policy 预算；客户端或 Runtime 未声明该能力时返回 `unsupported`，已有 Run 与输入仍可用，容量细节保持未知。[Doctor](../../packages/core/src/doctor.ts) 的 `observeStorage` 路径复用同一诊断。
+Core 把 ctxmux 协议错误投影为结构化 [`AgentMuxStorageFailure`](../../packages/core/src/errors.ts)（`stage`、`sqlitePrimaryCode`／`sqliteExtendedCode`、`systemErrno`、`transactionOutcome`），并挂在 [`AgentMuxError.storageFailure`](../../packages/core/src/errors.ts) 上，经公共 RPC／CLI 原样传出。
+
+按 Run 的可选观察入口是 [`CtxmuxRunAdapter.observeStorage`](../../packages/core/src/ctxmux-run-adapter.ts)。
+
+- 有能力时返回 [`projectRunStorageFacts`](../../packages/core/src/run-storage-observation.ts) 投影的 memory 水位、persistence owner 水印（`firstFailure`、`storageFailure`、`actorStopped`、queued／offered／confirmed 字节）与 policy 预算。
+- 客户端或 Runtime 未声明该能力时返回 `unsupported`，已有 Run 与输入仍可用，容量细节保持未知。[Doctor](../../packages/core/src/doctor.ts) 的 `observeStorage` 路径复用同一诊断。
 
 结果分类按阶段、事务结果与错误码区分可恢复争用、容量压力与真正的完整性／权限／I/O 故障；SDK 并不以固定枚举名（如 recovered／busy-retry-exhausted／disk-full／corruption）作为公共合同，具体分类以随包 ctxmux 版本为准。Desktop 的 Terminal／Resume 入口沿用这些结构化事实，不把全部底层错误折叠成“Agent resume unavailable”。
 

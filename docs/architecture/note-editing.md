@@ -25,11 +25,12 @@ Desktop 的 Note 与 Source 视图共用同一个 `FileDocument`、文件监听�
 
 ## 远端新稿映射到编辑器
 
-富文本编辑器收到新快照时，[`NoteSnapshotSync`](../../packages/client-ui/src/note/note-snapshot-sync.ts) 在 Worker（`note-snapshot.worker.ts`）中按稳定结构与实际内容差异生成多个 ProseMirror Step；只有 ProseMirror 的纯模型字段跨越 Worker 边界，DOM、渲染与插件代码留在编辑器 owner。[note-snapshot-transaction.ts](../../packages/client-ui/src/note/note-snapshot-transaction.ts) 把这些 Step 应用为一个设置了 `addToHistory: false` 的事务：选区与已有撤销历史随之映射，远端事务不进入本地撤销组。快照 Worker 失败时保留编辑器、输入与同一目标快照，并报告显示稿与新稿；编辑器内容仍是失败前的同一份时，`NoteSnapshotSync.retry` 以原观察到的快照重试。
+[`NoteSnapshotSync`](../../packages/client-ui/src/note/note-snapshot-sync.ts) 让 Worker（`note-snapshot.worker.ts`）按稳定结构与实际内容差异生成 ProseMirror Step。只有纯模型字段跨越 Worker 边界，DOM、渲染与插件代码留在编辑器。返回的代次要与在途快照匹配，编辑器仍在、未组字且正文与映射前一致时才可应用。
 
-- 等待快照映射期间可以继续输入。每次变化都携带该事务实际编辑前的内容，文件会话把这段输入映射到自己的最新草稿。
-- 尚未映射完成的基线、目标与输入随草稿持久保存。同一编辑链的连续输入可以聚合；来自不同实际基线的输入按各自的增量依次映射，保存等待映射结果。
-- 输入法组合进行时（编辑器 `view.composing` 或宿主报告的组合状态），快照映射暂停；组合结束后先发布最终输入，再接收待映射的内容。
+- **可以应用**　[note-snapshot-transaction.ts](../../packages/client-ui/src/note/note-snapshot-transaction.ts) 将 Step 合为一个 `addToHistory: false` 事务。选区和已有撤销历史随之映射，远端事务不进入本地撤销组。
+- **等待时继续输入**　每次输入携带该事务实际编辑前的内容，文件会话映射到最新草稿。待映射的基线、目标和输入随草稿持久保存。同一编辑链可以聚合，基线不同则逐段映射增量。保存等待映射结果，不能直接套用基于旧正文计算的 Step。
+- **正在组字**　编辑器 `view.composing` 或宿主报告组字时暂停映射。结束后先发布最终输入，再接收待映射的内容。
+- **Worker 失败**　保留编辑器、输入及同一目标快照，报告显示稿与新稿。只有编辑器仍是失败前的同一份内容，`NoteSnapshotSync.retry` 才沿原观察快照重试。
 - 段落重排或匿名结构变化无法确认位置映射时，保留编辑器与撤销上下文，可只读比较显示稿与新稿；用户明确选择继续编辑显示稿时，先把新稿存入保留稿，再切换当前草稿。这一过程不自动写文件、不重置编辑器，也不补造块身份。
 - 任一阶段出现重叠时，保留最新的显示稿与各份原稿；用户可以展开、选择保留稿，并检查结果未知的请求。选择正文不会重放或删除原请求，也不能用旧编辑器的全文覆盖已接收的新稿。
 

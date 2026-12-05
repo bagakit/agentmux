@@ -54,7 +54,9 @@ flowchart LR
   exec --> journal["原操作与结果日志"]
 ```
 
-协调器先冻结请求、准确两端和授权，再准备两个 helper，并在绑定原 Run 后启动 Agent。Provider 贡献原生工具协议及启动方式。共享的 [执行模块](../../packages/core/src/agent-execution/)取得原两端的 Run 和资源授权，经 [桥接](../../packages/core/src/agent-execution/bridge.ts)及原 helper 转发请求。文件与命令的副作用落在项目端。读取的文件内容和工具结果可进入 Agent 的上下文。
+跨设备执行先确认请求、两端身份和授权。协调器准备两个 helper，绑定原 Run 后才启动 Agent。Provider 贡献原生工具协议及启动方式。
+
+[执行模块](../../packages/core/src/agent-execution/)取得原两端的 Run 和资源授权，经[桥接](../../packages/core/src/agent-execution/bridge.ts)及原 helper 转发请求。文件修改和命令执行发生在项目端。判断数据流向时还须考虑返回方向，读取的文件内容和工具结果可以进入 Agent 的上下文。
 
 Source 的原 Region 与协调器的执行意图各自确认。位置尚无回执时，Source 只以原协调器持久记录的 Source 接纳来查询和继续。只读失败只影响本次诊断，原工具连接恢复按 binding 主键读取日志。完整约束见 [Remote 操作合同](../design/behavior/remote-management.md#开始与继续工作)。
 
@@ -78,6 +80,11 @@ Source 的原 Region 与协调器的执行意图各自确认。位置尚无回�
 
 原客户端未保留可用协商证据，或 Provider 协议不能承接时，可在原 Session 内显式重连工具。Agent 控制通道独立确认当前调用资格。隐私与权限按原入口保留，工具往返只确认工具连接。
 
-工具桥的 reader 或回执传输确认中断后，原协调器按绑定安排重接。连接持续波动时逐步拉长间隔，原 attachment 已自行恢复时撤销待重接。重接和继续创建都复用已恢复的连接。原 helper pair 已持久时，继续创建沿原 Run 与游标接回。否则先完成两端准备，再核对已有 Start 或推进尚未确认的 Start。路由和 ctxmux 各自重新确认原身份，协议 Gap 或身份不符时保留诊断及原工作。客户端的绑定观察收到原连接诊断和恢复结果，用户输入沿原提交入口。
+reader 或回执传输确认中断时，原协调器按绑定重接，持续波动时逐步拉长间隔。原 attachment 自行恢复便撤销待重接。
+
+- **原 helper pair 已持久**　重接和继续创建复用已恢复的连接，沿原 Run 和游标接回，不重发工具业务请求。
+- **尚未持久**　先完成两端准备，再核对已有 Start 或推进原先尚未确认的 Start。不能把日志暂不可读当作没有创建。
+
+路由和 ctxmux 各自重新确认原身份。协议 Gap 或身份不符时保留诊断及原工作。客户端按原绑定观察连接诊断和恢复结果，用户输入沿原提交入口。
 
 本机变异、双机原生执行和 Desktop 恢复的验收入口见[测试策略](../testing/strategy.md#gate)。

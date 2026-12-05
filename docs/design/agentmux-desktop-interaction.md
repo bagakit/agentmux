@@ -14,8 +14,10 @@
 | --- | --- |
 | 在 Mote、Work、Know 之间导航，定位对象或调整分屏 | [空间模型](behavior/spaces-and-layout.md#空间模型) · [概念与寻址](behavior/spaces-and-layout.md#统一概念与空间寻址) · [Tab Group 与分屏](behavior/spaces-and-layout.md#tab-group-与分屏布局) |
 | 选择启动环境与工具，保留草稿、委托创建 Mote 或继续会话 | [Launcher 工作起点](behavior/workface-launcher.md) |
-| 只关视图、重试停止或把展示移到其他工作区 | [最后一个 View](behavior/session-recovery.md#关闭最后一个-view) · [Stop 未确认](behavior/session-recovery.md#stop-未确认与重试) · [移动投影](behavior/session-recovery.md#移动投影) |
-| 区分 Session、Run 与 View，判断健康状态，重启或恢复原工作面 | [启动与恢复](behavior/session-recovery.md) · [Durable Runtime 健康](behavior/session-recovery.md#durable-runtime-健康) · [冷启动按需恢复](behavior/session-recovery.md#冷启动按需恢复p0-末位) |
+| 关闭一个 Region 或 Tab，判断会否丢弃编辑、停止进程 | [准备关闭与核对原操作](behavior/session-recovery.md#准备关闭与核对原操作) · [最后一个 View](behavior/session-recovery.md#关闭最后一个-view) · [停止结果未确认](behavior/session-recovery.md#stop-未确认与重试) |
+| 只把已有 Agent 展示移到其他工作区 | [移动投影](behavior/session-recovery.md#移动投影)。执行目录仍归原会话 |
+| 重开工作面，判断该接回进程、继续原生会话还是等待核实 | [Session、Run 与 View](behavior/session-recovery.md#sessionrun-与-view) · [Durable Runtime 健康](behavior/session-recovery.md#durable-runtime-健康) · [冷启动按需恢复](behavior/session-recovery.md#冷启动按需恢复p0-末位) |
+| 更新时判断能否中断任务、如何核实保全 | [停机确认](behavior/session-recovery.md#何时可以停机) · [原工作面验收](behavior/session-recovery.md#原工作面验收) |
 | 确认数据由谁保存、何时写入、如何跨进程恢复 | [用户数据与本地持久化](behavior/persistence.md) |
 | 配置资源、通知与 Toolkit，查看运行状态 | [设置与观测](behavior/settings-and-observation.md) · [资源归属与按需采样](behavior/settings-and-observation.md#资源归属与按需采样) |
 | 追踪不同模块间的证据、采样范围与错误码 | [诊断证据](diagnostic-evidence.md) |

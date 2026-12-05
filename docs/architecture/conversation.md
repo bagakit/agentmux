@@ -1,8 +1,13 @@
 # 对话模式的机制与接线
 
-本文说明对话模式的当前源码机制：谁持有哪类事实、读取与呈现怎样接线、输入与 Mailbox 怎样核对来源，以及外部连接器怎样消费同一份对话。行为归[对话行为 SSOT](../design/behavior/conversation-mode.md)，呈现归[对话呈现 SSOT](../design/presentation/conversation-mode.md)，字段、关系、分页与覆盖的合同归[公共协议](../specs/conversation-protocol.md)。本页不持有任务、构建、安装或运行验收状态；源码接线不代表某个安装实例或未验证的平台已通过验收。
+本页解释当前源码怎样读取、核对并呈现同一次对话。用户可见结果见[对话行为](../design/behavior/conversation-mode.md)，布局和交互反馈见[对话呈现](../design/presentation/conversation-mode.md)，字段、分页和覆盖见[公共协议](../specs/conversation-protocol.md)。运行证据的范围见[公共消费者与证据范围](#公共消费者与证据范围)。
 
-全文分四节：[数据流与 owner](#数据流与-owner)、[Desktop 阅读链](#desktop-阅读链)、[输入与 Mailbox](#输入与-mailbox)、[Connector publication](#connector-publication)。
+| 从问题定位 | 先核对 |
+| --- | --- |
+| 两份相似正文是否属于同一事件 | [原始来源](#三种来源怎样读取)、[消息身份与原准入](#消息身份的签发与回查) |
+| 为什么历史缺页或跳动 | [读取窗口](#公共读窗与原始记录)、[阅读位置](#一个阅读位置的呈现事务)和[方向补读](#有界读取与方向性补读) |
+| 输入有没有被原生会话采用 | [原生输入](#原生输入通道与采用)和[消息账本](#mailbox-与-a2a-journal) |
+| 外部受众实际收到了什么 | [发布链路](#connector-publication)的 Binding、表示与平台回执 |
 
 ## 数据流与 owner
 
@@ -67,14 +72,20 @@ Provider 在 Launch／Resume Plan 中贡献 Hook 载体。需要受管文件的�
 
 客户端的 [`useConversationView`](../../packages/client-ui/src/lib/use-conversation-view.ts) 在读取状态中分别记录当前操作与失败操作的种类。后台变化更新或保留帧的回放成功，不收起另一次相邻页读取的失败；该操作重试成功或新的明确读取成功后，才收起它的失败。已接受帧的来源不可用由来源服务反馈表达，不借自动补读意图改称分页操作失败。这些呈现事实不改变 Core 窗口、游标、来源覆盖或公开读取回执。
 
-Inputs 的有界搜索与分页由 `agent.history` 与 `agent.input.ls` 提供。[`projectSessionInputs`](../../packages/core/src/session-inputs.ts) 在 Core 内复用同一套 same-event／adoption 判定，把 input key、已查询的记录与当前已接受输入之间的关系投影为阅读组：当前实体只贡献关联证明，不把未命中查询的正文塞回结果；记录版本改变或 native 采用出现歧义时撤销相应归并，保留正文与未知回执；source Host 未确认时不拿路由 Host 替代。Desktop Composer／Mailbox 与 Mobile Mailbox 消费这一个纯投影：发送回执占主行时，各来源正文在同一详情内逐份展开；没有回执的组以原生记录优先的源记录作主行。Copy、填草稿、资源读取与定位都指向具体的源记录，列表不创建新发送，也不另建事实 Store。
+Inputs 的有界搜索与分页由 `agent.history` 与 `agent.input.ls` 提供。[`projectSessionInputs`](../../packages/core/src/session-inputs.ts) 在 Core 内复用同一套 same-event／adoption 判定，把 input key、已查询的记录与当前已接受输入之间的关系投影为阅读组。当前实体只贡献关联证明，不把未命中查询的正文塞回结果；记录版本改变或 native 采用出现歧义时撤销相应归并，保留正文与未知回执；source Host 未确认时不拿路由 Host 替代。
+
+Desktop Composer／Mailbox 与 Mobile Mailbox 消费这一个纯投影：发送回执占主行时，各来源正文在同一详情内逐份展开；没有回执的组以原生记录优先的源记录作主行。Copy、填草稿、资源读取与定位都指向具体的源记录，列表不创建新发送，也不另建事实 Store。
 
 共同的 [`inputHistoryText`](../../packages/client-ui/src/lib/input-history-text.ts) 在一次资源读取中给出两种结果：`text` 按答案与阅读范围投影，供填入草稿；`originalText` 按 text parts 的顺序保留完整正文，供 Copy。Desktop 的 [`useComposerInputHistory`](../../apps/desktop/src/renderer/src/lib/use-composer-input-history.tsx) 与 Mobile 的 [`MobileConversationSurface`](../../apps/mobile/src/conversation/MobileConversationSurface.tsx) 消费同一结果，各自保留取消、平台回执与编辑器 Undo，不从可读答案反推原 wire。复制与回填的行为合同见[对话消息的阅读、复制与标注](../design/behavior/conversation-mode.md#对话消息的阅读复制与标注)。
 
-统一的公共读取合同由 `readAgentConversation`、`conversationCheckpoint`、`readConversationChanges` 与 `observeConversation` 持有。Reader 的临时 view 保留已接受的记录、版本、页邻接与切点；`consumeConversationWindowPage` 只校验并重组完整的替换窗口，客户端不做跨批的语义合并。
+#### 公共读窗与原始记录
+
+`readAgentConversation` 建立窗口，`conversationCheckpoint` 切取来源位置，`readConversationChanges` 从切点读取变化，`observeConversation` 唤醒读取。原事件关联、版本、页邻接与切点由 Core Reader 持有。
+
+[`consumeConversationWindowPage`](../../packages/core/src/conversation-changes.ts) 验证并组装传输页。[完整替换、相对更新和未变回执](../specs/conversation-protocol.md#replacement-and-relative-changes)共用这条路径。后两者用已接受的原快照校验。分片未齐时继续展示旧窗，未变回执沿用原快照。客户端不自行关联跨批事件。
 
 - [watch](../specs/conversation-protocol.md#watching-a-view-and-continuing-a-source-read) 核对 view 的来源范围；最后一个绑定观察结束时，Reader 释放该窗未交付的实时追赶读取。已接纳窗口及源切点继续保留，不因隐藏或其他窗口的数量被淘汰。
-- 外部调用者（含 CLI）负责[主动释放临时窗](../specs/conversation-protocol.md#releasing-a-view)。除显式 `releaseConversationView` 外，[删除 Session 记录](../../packages/core/src/client.ts)时的 `releaseSessionRecordReaders` 与 Core Client dispose 也会释放对应临时窗。首个响应未交回就失败的候选由 Reader 清理。读取失败或被取消时，客户端释放已取得的 fragment replay。
+- 外部调用者（含 CLI）负责[主动释放临时窗](../specs/conversation-protocol.md#releasing-a-view)。除显式 `releaseConversationView` 外，[删除 Session 记录](../../packages/core/src/client.ts)时的 `releaseSessionRecordReaders` 与 Core Client dispose 也会释放对应临时窗。首个响应未交回就失败的候选由 Reader 清理。读取失败或被取消时，放弃未完成的窗口时用 `conversationPageRelease` 取回释放参数。释放[持久原生快照](../specs/conversation-protocol.md#durable-native-source-snapshots)另有授权。
 - deferred part 仍沿资源接口读取。窗口 cursor、耐久 source frontier 与通知各由[协议](../specs/conversation-protocol.md)定义，通知只唤醒读取。
 - `sessionHistoryCheckpoint`／`readSessionHistoryChanges` 保留为原生 primitive，`agent.history` 继续提供来源读取。
 - Store 事务仍返回 stream 与 changed position，经既有事件进入 raw applier 与 Renderer；临时 view 的合同不替代这条路径。
@@ -274,7 +285,7 @@ Renderer 桥使用 Core [`conversation-changes`](../../packages/core/src/convers
 
 [`RecentFocusTimeline`](../../apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx) 只为已选择的 Context 挂载共同 view；已读 Context 的完整 frame 在呈现预算内保留，未选中的观察停放而不读取。淘汰以完整 frame 为单位，当前与 pin 的内容保留；Core 暂存的 view 已过期时明确显示错误，不把旧 frame 当成可继续的 cursor。Context 目录、已记录的工作区间与时间尺由 Focus owner 提供，不成为对话关联的来源。
 
-用户命名的阅读点由 [`ConversationLandmarks`](../../apps/desktop/src/renderer/src/components/ConversationLandmarks.tsx) 经 Main 与公共控制服务写入 [`ConversationLandmarkStore`](../../packages/core/src/conversation-landmark-store.ts)，该 Store 只持引用元数据。返回沿 SessionPane 的导航 owner；写入未确认时保留 operation 与暂存草稿，不另建一份已保存事实。
+用户命名的阅读点由 [`SaveConversationLandmark`](../../apps/desktop/src/renderer/src/components/ConversationLandmarks.tsx) 经 Main 与公共控制服务写入 [`ConversationLandmarkStore`](../../packages/core/src/conversation-landmark-store.ts)，该 Store 只持引用元数据。`ConversationLandmarkList` 沿 SessionPane 的导航返回原记录。写入未确认时保留 operation 与暂存草稿，不另建一份已保存事实。
 
 资源读取沿 `SessionPane.readHistoryResource` → IPC → [`RuntimeController`](../../apps/desktop/src/main/runtime-controller.ts) → `sessionHistoryResource`。共同的 [`ConversationResourceImage`](../../packages/client-ui/src/components/ConversationResourceImage.tsx) 与 [`readSessionHistoryTextResource`](../../packages/core/src/session-history-content.ts) 校验记录、part、引用、完整 extent 与 digest。粘贴的图片另经 Main 受限的 [`readPastedImage`](../../apps/desktop/src/main/pasted-image-read.ts) 读取，它不能替代原生资源 owner。 已合并的含图输入有唯一且可见的原上传引用时，共同正文会在该引用位置读取对应的原生资源。冻结选区末尾的分隔空白留在原文中，读取按准确的引用和资源摘要进行。
 
@@ -379,7 +390,7 @@ Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](.
 
 ### 共同过程、正文与卡片外壳
 
-[`ConversationMessage`](../../packages/client-ui/src/components/ConversationMessage.tsx) 统一正文、Question、reasoning、tool、resource、来源详情与批注；[`ConversationMessageCard`](../../packages/client-ui/src/components/ConversationMessageCard.tsx) 中的普通发言、协作回报与系统记录三种薄外壳分别持有头部与披露，`compact` 是独立的密度维度。captured 的输入、回复与系统记录由 [`CapturedConversationMessage`](../../packages/client-ui/src/components/CapturedConversationMessage.tsx) 适配。
+[`ConversationMessage`](../../packages/client-ui/src/components/ConversationMessage.tsx) 统一正文、Question、reasoning、tool、resource、来源详情与批注；[`ConversationMessageCard.tsx`](../../packages/client-ui/src/components/ConversationMessageCard.tsx) 中的`ConversationSpeechCard`、`SubagentReportCard` 与 `ConversationEventCard` 分别控制发言、协作回报和系统记录的头部与展开，`compact` 是独立的密度维度。captured 的输入、回复与系统记录由 [`CapturedConversationMessage`](../../packages/client-ui/src/components/CapturedConversationMessage.tsx) 适配。
 
 共享的[消息样式](../../packages/client-ui/src/styles/conversation-message.css)与[协作样式](../../packages/client-ui/src/styles/conversation-collaboration.css)经 [`client-ui` 样式入口](../../packages/client-ui/src/styles/index.css)供各宿主消费，变体选择器只作用于本卡片所属的槽，正文中嵌套的原消息按自身类型布局。Mobile 的触控尺寸、外层容器与本端覆盖归 [`conversation.css`](../../apps/mobile/src/conversation/conversation.css)；共同组件的存在不代表两端的视觉、性能或交互已验收。
 
@@ -447,7 +458,7 @@ Hosted Client 已通过所选连接绑定 semantic Host，读取中的 `hostId: 
 
 Codex 的受管 actor 写通道由 [Core 的 actor 装配](../../packages/core/src/providers/codex-native-input.ts) 在 executable probe 之后、Runtime prepare 之前选定。它复用 [Provider 的原生调用／输入协议](../../packages/providers/src/codex/input-protocol.ts) 解释 create 与带明确 UUID 的有限 resume 形状：
 
-- ctxmux Run 内的 [helper](../../packages/core/src/providers/codex-managed-run.ts) 启动同一个认证 app-server。create 时由 TUI 创建初始 thread；resume 时由同一 actor 的生命周期准备先向原 thread 发出原生恢复请求，核对实际生效的 sandbox／approval 与明确的 model／cwd 后，再让 TUI 接回这个已加载的会话。
+- ctxmux Run 内的 [`runCodexManaged`](../../packages/core/src/providers/codex-managed-run.ts) 启动同一个认证 app-server。create 时由 TUI 创建初始 thread；resume 时由同一 actor 的生命周期准备先向原 thread 发出原生恢复请求，核对实际生效的 sandbox／approval 与明确的 model／cwd 后，再让 TUI 接回这个已加载的会话。
 - 订阅保持到后台 Run 结束；前台退出不停止仍健康的 actor。Provider 的私有认证控制通道报告前台代次，Core 把安全的 `terminalFrontend` 事实投影到 Session。明确的 Resume 沿同一 actor／Run／原生 thread 重开前台，用 Run 的有序输出观察确认新的握手，不释放客户端已有的 Attachment。只有首次恢复的启动输入由该次 TUI 携带，前台接回不重放它；消息 writer 不承担恢复。相对 cwd 在 Run 内解析。
 - Core 的 sandbox／approval 选择都进入请求。已有的 `--dangerously-bypass-approvals-and-sandbox` 参数在 create 时交给 TUI，在 resume 时由 helper 按原生语义传递 `danger-full-access`／`never`，只移除 TUI 的权限 token；重复或混用权限形式时不升级。自定义 profile、任意配置覆盖、未知参数／版本与 fork 保持原启动计划。
 - 认证 token 与实际的 TUI invocation 只存在 StoredSession 的私有 lifecycle 字段里，请求权限沿生命周期计划保留，公开 Session 不展开它们。进程／FD 采集与保存确认核对实际的 TUI，不用转换前的 argv 代表。每次原生派发仍核对同一 Run 的进程 birth、监听者、认证与 thread；受管计划冻结后，请求结果未知或生效策略不符时，在 TUI 提示词交接前明确失败，保留失败阶段与恢复身份，不改用另一个 actor。旧 Run 不迁移，Hook 安装与终端输入走各自的 owner。

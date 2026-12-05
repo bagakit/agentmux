@@ -1,6 +1,6 @@
 # 给功能追加设置
 
-设置通过源码模块在编译期组合。新增功能不需要修改 SettingsPanel 的功能分支、Overview 的摘要 switch 或 CLI 的通用解析器。模块仍使用现有 AppConfig 与唯一 Main ConfigOwner，编译后随产品交付。
+设置模块在编译期组合。先确定谁拥有要修改的数据。普通偏好沿 AppConfig 与 Main ConfigOwner 保存，独立持久设置和资源操作沿各自原合同接入。新增功能无需给 SettingsPanel、Overview 摘要或通用 CLI 解析器增加逐功能分支。
 
 现有页面、字段、管理入口及 CLI 支持范围集中在[设置目录](settings-catalog.md)。追加真实设置时同步该目录，默认值与范围继续由字段源码和公开查询持有。
 
@@ -55,7 +55,13 @@ await saveConfigSlice(
 )
 ```
 
-这是现有 Notes 阅读偏好的适配形状，`value` 为草稿，`expected` 为开始编辑时捕获的基线。真实签名为 `saveConfigSlice<T>(slice, value, expected): Promise<AppConfig>`；`slice(current, value)` 与 `slice(current, expected)` 都基于 store 的当前配置构造完整 AppConfig。helper 调用 `api.config.save(next, expected)`，仅在没有更新的配置发布时采纳原保存回执；配置尚不可用时明确失败并保留草稿，不报告保存成功。Browser 等嵌套域仍须在 slice 中保留未编辑字段，不能用旧快照覆盖后来的 toolbar 或链接选择。原 draft/save hooks、空列表删除、pending 后续输入与冲突反馈继续复用；资源事务与 Notes 目录等独立 owner 不经过这一 helper。
+上例沿用 Notes 阅读偏好的适配方式。`saveConfigSlice<T>(slice, value, expected): Promise<AppConfig>` 有三个容易混淆的输入。
+
+- `value` 是编辑中的草稿，`expected` 是开始编辑时捕获的基线。两者都只表达本模块负责的范围。
+- `slice` 在提交时以同一份当前 AppConfig 分别合入草稿和基线。两次都要保留未编辑字段，特别是 Browser 内后来更新的 toolbar 或链接选择。把旧的整份 AppConfig 直接写回会覆盖这些修改。
+- helper 调用 `api.config.save(next, expected)`。配置尚未加载时明确失败并保留草稿。返回时若已有更新发布，不用较早回执覆盖 Store。
+
+沿用原 draft/save hooks、空列表删除、保存期间的后续输入及冲突反馈。资源事务和 Notes 目录等独立 owner 不调用该 helper。
 
 ## CLI 贡献
 
@@ -67,9 +73,18 @@ booleanSetting('feature.enabled', false,
   (config, enabled) => ({ ...config, feature: { ...config.feature, enabled } }))
 ```
 
-这是字段声明的形状示例，当前没有 `feature.enabled` 配置。普通枚举用 `enumSetting`；闭区间整数用 `integerSetting(key, { min, max }, defaultValue, read, write)`，它在查询中给出当前值、默认值与合法整数集合。含继承标记或跨字段规则的特殊整数条目保留原 entry/apply，并复用 `parseIntegerSettingValue(key, text, min, max)` 校验整数词法及安全范围；例如 [Appearance 的编辑器字号](../apps/desktop/src/main/settings/modules/appearance.ts) 另处理继承值，不复制另一份数字解析。新增实际 AppConfig 字段时，必须同时明确类型、默认值、生效范围与 ConfigStore 的持久化校验；注册模块不自动创造可保存的字段。新字段随后由原 `amux settings inspect <key>` 与 `amux settings set <key> <value>` 消费，不增加 CLI 解析分支或任意路径 setter。公共接口影响与完整交付按[公共能力贡献约定](guides/public-capability-contributions.md)判断。
+上例只说明声明形状，实际没有 `feature.enabled`。新增 AppConfig 字段须同时确定类型、默认值、生效范围和 ConfigStore 持久化校验。注册模块本身不创建可保存字段。
 
-Main 通过原 ConfigOwner 排队，持久保存、Runtime commit 与发布完成后才回复成功。有效默认未改变时不回填配置或写盘。已有独立持久 owner 的设置在同一组合入口声明 `ownedSettings`，实现 [OwnedSetting](../apps/desktop/src/main/settings/owned-setting.ts) 的 `key`、`unavailableCode`、`inspect()` 与 `apply(value, requestId)`；例如 [notes.directory](../apps/desktop/src/main/settings/modules/notes.ts) 复用 NotesStorageOwner 的 inspect/change、原 operation ID 与 expectedDirectory，不复制存储事务。宽范围查询可以保留其它条目并返回具名 issue；精确查询保留该 owner 的失败，不能用默认值冒充读取成功。
+| 所需行为 | 选择的入口 |
+| --- | --- |
+| 普通枚举 | `enumSetting`。 |
+| 可枚举的闭区间整数 | `integerSetting(key, { min, max }, defaultValue, read, write)`。查询会列出从 min 到 max 的每个整数以及默认值和当前值。 |
+| 整数含继承标记或跨字段约束 | 保留领域 entry/apply。用 `parseIntegerSettingValue(key, text, min, max)` 复用数字词法、安全整数与范围校验。见 [Appearance 编辑器字号](../apps/desktop/src/main/settings/modules/appearance.ts)。 |
+| 独立持久 owner | 在同一组合入口声明 `ownedSettings`，实现 [OwnedSetting](../apps/desktop/src/main/settings/owned-setting.ts) 的 `key`、`unavailableCode`、`inspect()` 和 `apply(value, requestId)`。[notes.directory](../apps/desktop/src/main/settings/modules/notes.ts) 复用 NotesStorageOwner 的 inspect/change、原 operation ID 和 expectedDirectory，不复制事务。 |
+
+AppConfig 设置由 Main 经原 ConfigOwner 排队，持久保存、Runtime commit 和发布完成后才回复成功。有效默认未变时不回填或写盘。独立 owner 读取失败时，宽范围查询可保留其他条目并返回具名 issue。精确查询须保留该失败，不能用默认值冒充成功。
+
+新字段沿 `amux settings inspect <key>` 和 `amux settings set <key> <value>` 消费，不增加 CLI 解析分支或任意路径 setter。公共接口影响及完整交付按[公共能力贡献约定](guides/public-capability-contributions.md)判断。
 
 资源 CRUD、权限选择等有独立合同，不能为了套进 scalar helper 而降低原身份、引用与 expected 校验。当前公开 prefix 从 Main 声明的精确键及父前缀派生，见[设置目录的查询方式](settings-catalog.md#查询与修改)及 Main dispatcher；模块名称不自动成为 CLI target，输出继续明确 `partial: true`。个人资料、Focus 与 Goals 示例沿此机制，不增加独立解析器或配置 owner。
 

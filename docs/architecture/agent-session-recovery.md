@@ -29,13 +29,24 @@ Provider 解释原生初始化、会话创建／恢复及前台连接协议，�
 
 每次动作绑定 Session、expected Run、原 operation、原生目标和准确前台代次。副作用前保留目标与意图；未知回复、观察取消、Core owner 退出不改变原业务身份。Provider 的初始化状态区分权威未创建、准确已确认对象和未知；原生创建尚在途时加入原请求和晚回执，不把请求 ID 当作原生未提供的幂等承诺。
 
+### 后台候选怎样取得启动名额
+
 Supervisor 从已持久化的启动回执取得候选键和受阻依赖，交给独立的 [Resurge](../../packages/resurge/README.md)（`@agentmux/resurge`）。每个队列共用一个定时器，在依赖组间轮转，完成反馈只改变同组节奏。首次 Start 准入前，初始观察若因 Runtime 状态未知而暂停，Supervisor 会在 Session 串行区外通过 ctxmux SDK 的可取消连接重新读取原 Run。进入恢复事务后，Core 仍在原 Store 核对回执与原生绑定。公共观察消费同一回执。Resurge 与 Cadence 无依赖。
 
-[Recovery activity](../../packages/core/src/agent-session-recovery/activity.ts) 由原 Core 消费 Resurge 的计数和排队事件，以及同一恢复 owner 已发布的状态回执。它按进程保留有界的近期观测，返回覆盖起点和截断状态。进程重启后的持久事实仍由原 Session Store 提供。观察器失败不占用或改变恢复名额。原尝试及其监督各自保留结果和原因，监督通过提交的原 operation ID 报告进展，取消后仍能看到先前尚未确认的动作。迟到的续行回执保留在准确尝试和 Run 上，由原操作时间线展示。Desktop、`agent.recovery.activity` 和 `amux agent recovery activity` 读取同一限定 Host 的快照，响应只带观测元数据，包括操作标识、时间、阶段、计数和诊断码。
+1. **观察。** 退避到期后，确认退出走原 Runtime 观察组，已明确未应用的 Start 只从原 Store 核对生命周期。登记子尝试后再核对 Start 资格。两步受同一观察预算约束，各自按依赖的状态推进。
+2. **等待。** Session 串行区或准备名额暂忙时，只有受阻候选按本组当前间隔等待，其他候选继续核对。原 Host 变化时发布指向当次尝试 Run 的观察诊断。原 Run 或原生目标变化时，Core 在原 Store 提交处重查该绑定，再暂停对应的旧重试；事实再次变化时，原候选等待重查。
+3. **准入。** 通过核对后，候选才进入独立的 Start 准入队列。少量已就绪候选在内存中等待，其余仍由原 continuity 回执重建。等待名额期间释放 Session 串行区。选中后重新进入串行区，由原 Store 原子核对原操作、目标和当前资格。监督重试领取名额后才增加原 attempt 计数。
+4. **对账。** Start 进展只反映本机执行路径，原生上下文和输入由各自的回执确认。Start 回执未知且已有原准备回执时，即使旧 Run 状态暂时不可读，Core 仍沿原操作对账。
+
+### 近期活动能证明什么
+
+[Recovery activity](../../packages/core/src/agent-session-recovery/activity.ts) 由原 Core 消费 Resurge 的计数和排队事件，以及同一恢复 owner 已发布的状态回执。它按进程保留有界的近期观测，返回覆盖起点和截断状态。进程重启后的持久事实仍由原 Session Store 提供。观察器失败不占用或改变恢复名额。
+
+原尝试及其监督各自保留结果和原因，监督通过提交的原 operation ID 报告进展，取消后仍能看到先前尚未确认的动作。迟到的续行回执保留在准确尝试和 Run 上，由原操作时间线展示。Desktop、`agent.recovery.activity` 和 `amux agent recovery activity` 读取同一限定 Host 的快照，响应只带观测元数据，包括操作标识、时间、阶段、计数和诊断码。
 
 原 Run 已确认结束或丢失后，Core 可将当前主 turn 的原生中断计入最近活动。它核对原 Run、Provider、完整原生来源和 turn，并使用 Provider 记录的原时间；后续语义输入在原领取回执记录前序 turn 和领取时间，防止迟到或重复读取的旧中断重新获得资格。准确的 Provider 输入准入回执也能将新 turn 归到原输入。是否发送续行仍由独立的中断核对和原输入回执决定。
 
-后台资格核对使用观察预算。退避到期后，确认退出走原 Runtime 观察组，已明确未应用的 Start 只从原 Store 核对生命周期。登记子尝试后再核对 Start 资格。两步受同一观察预算约束，各自按依赖的状态推进。Session 串行区或准备名额暂忙时，只有受阻候选按本组当前间隔等待，其他候选继续核对。原 Host 变化时发布指向当次尝试 Run 的观察诊断。原 Run 或原生目标变化时，Core 在原 Store 提交处重查该绑定，再暂停对应的旧重试；事实再次变化时，原候选等待重查。通过核对后，候选才进入独立的 Start 准入队列。少量已就绪候选在内存中等待，其余仍由原 continuity 回执重建。等待名额期间释放 Session 串行区。选中后重新进入串行区，由原 Store 原子核对原操作、目标和当前资格。监督重试领取名额后才增加原 attempt 计数。Start 进展只反映本机执行路径，原生上下文和输入由各自的回执确认。Start 回执未知且已有原准备回执时，即使旧 Run 状态暂时不可读，Core 仍沿原操作对账。
+### 核对原输入、原生身份与 Hook
 
 恢复输入观察器复用 Core Registry 已提交的状态与回执引用，内容变化仍由原输入 owner 核对。原输入 owner 选择载体，原生载体受闲置队列限制，终端载体沿原 Run 的输入与字节核对。两者写入前都重查准确的当前 turn，避免把旧中断续行写入新轮。显式 post-launch 输入的首次投递核对原 Store 中仍待领取的冻结包，结果未知后只读取原 key 的回执。最后一项原操作离开观察队列时释放比较状态，持久记录仍由原 Store 读取。
 
@@ -55,7 +66,9 @@ Core Session Store 在原 Session 路径使用 SQLite 保存身份与生命周�
 
 Session Store 按 Run ID 保存当前 Session 绑定和退役事实。Hosted 只连接 Runtime 时，裸终端的挂接、写入、调整尺寸、发信号、停止和删除仍须核对该 Run 的持久归属。通用 Run 刷新与回放按原 Run ID 读取。当前 Agent Run 带回原 Session 身份，普通终端保留终端身份，退役 Run 返回绑定已过期。索引观察失败时，已知 Session 可以按原 SID 与 Run 再核对一次。若两次观察均失败，本次读取报告未知，原订阅和健康 Run 继续工作，调用者可用同一身份重试。[Hosted 接入分类](../../packages/core/src/hosted-client-contract.ts) · [Core 终端入口](../../packages/core/src/client.ts)
 
-Session 元数据与每条未来消息正文分行持久化。Registry 只保留元数据，目录读取不带累计未来正文；准确 Session 读取、元数据 CAS 与单条未来消息读写只访问目标事实。未来消息正文、原 Session／Run 与 occurrence 领取在同一事务内核对，元数据更新不会因未携带正文而删除它。显式 `Store.load()`／完整 CAS 保持完整业务事实合同；普通控制使用名称明确的 metadata／单条／有界分页接口。SQLite 提交及文件、目录同步分别确认；提交结果未知或同步未确认不冒充未发生，也不停止健康 Run，原绑定可重新读取并在同一 owner 确认保存。
+Session 元数据与每条未来消息正文分行持久化。Registry 只保留元数据，目录读取不带累计未来正文；准确 Session 读取、元数据 CAS 与单条未来消息读写只访问目标事实。未来消息正文、原 Session／Run 与 occurrence 领取在同一事务内核对，元数据更新不会因未携带正文而删除它。显式 `Store.load()`／完整 CAS 保持完整业务事实合同；普通控制使用名称明确的 metadata／单条／有界分页接口。
+
+SQLite 提交及文件、目录同步分别确认；提交结果未知或同步未确认不冒充未发生，也不停止健康 Run，原绑定可重新读取并在同一 owner 确认保存。
 
 Session 元数据与历史贡献可以在一次提交中合并：
 
@@ -73,14 +86,19 @@ Session 元数据与历史贡献可以在一次提交中合并：
 1. [Capsule](../../packages/core/src/capsule-run-manager.ts) 在同一轮校正中复用原 Run 的观察。已结算的命令无需重复握手或写回执。[Terminal 创建记录](../../packages/core/src/terminal-recovery-owner.ts) 只复用自己确认过的原文件和同一发布内容，比较时排除观察时刻。当前 Run 仍取自 Native。执行操作、写新回执、外部替换与未确认写入重新经过原确认路径。
 2. [空间来源](../../packages/core/src/spatial-state.ts) 分别记录主件和上一版的文件版本。先合并采集期间的通知，再对照实际快照检查外部变化。之前确认过的快照不能替代这一次复核。同一版本连续读不到复核结果时，自动补查一次，后续文件变化仍可触发。一个可读的上一版可以同时覆盖两个还原目标。每份暂存内容只发布一次，缺失的主件仍有独立缺口。
 3. [Session 来源](../../packages/core/src/storage-recovery-sources.ts) 把库文件、原别名与两份身份材料的物理版本绑定到一致快照。自动复用前后都要核对版本和原对象。存在 WAL、回滚日志或无法确认时，仍由原 Store 在线复制。用户显式请求保留完整采集语义。在线复制每步最多 1 MiB，按剩余页、已分配块和同卷其他净消耗复核余量。末步无进度通知时仍要核对余量，再确认文件和父目录。
-4. 尚未创建的日志目录通过父目录观察自己的创建，忽略其他文件的通知。调度器按来源合并 30 秒内的变更。可重试的失败按耗时和连续失败次数退避，通常最长 5 分钟。SQLite 反复停滞或超时可能重做整库复制，退避上限为 30 分钟，仍可显式重试。耗时超过合并窗口的成功来源也在下次自动采集前让出时间，最长 5 分钟。没有待处理变更时，冷却结束不会唤醒采集。采集期间收到的变更保留到下一轮，其他来源能独立发布。
+4. 尚未创建的日志目录通过父目录观察自己的创建，忽略其他文件的通知。
+   调度器按来源合并 30 秒内的变更。可重试的失败按耗时和连续失败次数退避，通常最长 5 分钟。SQLite 反复停滞或超时可能重做整库复制，退避上限为 30 分钟，仍可显式重试。耗时超过合并窗口的成功来源也在下次自动采集前让出时间，最长 5 分钟。没有待处理变更时，冷却结束不会唤醒采集。采集期间收到的变更保留到下一轮，其他来源能独立发布。
    日志目录中的 SQLite 只在自动采集时复用。原库在复制和复用前后均须有相同物理版本，且没有 WAL 或回滚日志。版本未知时在线复制。目录版本不包含采集时间，发布前仍逐成员核对原目标、内容哈希、字节数和缺口。
 5. [校验线程](../../packages/core/src/storage-recovery-check-worker.ts) 检查 SQLite 私有副本，并通过父线程持有的描述符分块计算大文件摘要。新硬链接只有在同一文件、同一原生数据代次下才能复用摘要。既有目标及证据不足的情况仍独立验证。摘要不能替代文件和目录同步。
 6. 只有恢复事实、来源依赖、成员和缺口都相同，自动复核才能沿用原恢复点及其时间。冷启动仅列出的清单须补做确认。历史维护报错独立可查，不能据此重复发布相同内容。保留计划在同一所有者锁内对每份清单只解码一次，核对所有引用、大小和已受理的还原操作，对同一内容对象只做一次完整性检查。规划结束复核每份文件的物理版本。执行前重新规划并比对确认摘要。正式还原在预检和执行时仍重新核对准确目标。
 
 ## Provider 差异（恢复判定内）
 
-部分 Provider 在第一轮对话前不保存可续接的原生会话：原生 resume 会找不到记录。这是 Provider 的持久化合同；AgentMux 不改写、补造或伪装它的保存。Core 的 [`agentSessionHasNoNativeConversation`](../../packages/core/src/agent-session-recovery/continuity-policy.ts)／[`agentSessionHoldsNativeEvidence`](../../packages/core/src/agent-session-recovery/continuity-policy.ts) 只根据已确认的 Session 保存事实、托管身份通道与 ctxmux 输入计数判定，不推断 Provider 磁盘上保存过什么。[`performAgentContinuity`](../../packages/core/src/agent-session-recovery/continuity-attempt.ts) 在该情形下给出 `native-conversation-absent`，替代自动准入，不代替 supervised／resident 授权检查。[何时可以说明没有可续接的原生对话](../design/behavior/session-recovery.md#何时可以说明没有可续接的原生对话)列出完整判据与用户可见边界。
+缺少 handle 时，先区分 Core 有无原生对话证据。部分 Provider 在首轮前不保存可续接的原生会话。Core 不能据此推断、改写或补造 Provider 的记录。
+
+- [`agentSessionHoldsNativeEvidence`](../../packages/core/src/agent-session-recovery/continuity-policy.ts) 检查 Session。首条 Prompt 状态未知、曾有其他 Run 或初始化可能已创建原生对象，都足以阻止判空。
+- [`agentSessionHasNoNativeConversation`](../../packages/core/src/agent-session-recovery/continuity-policy.ts) 还要求持久保存已确认、身份通道受管且 ctxmux 输入计数明确。可扣除的握手必须已确认，属于同一 Run 且从字节 0 开始。计数未知时保留 `native-handle-unavailable` 分支。
+- [`performAgentContinuity`](../../packages/core/src/agent-session-recovery/continuity-attempt.ts) 核对 Run、原生恢复策略及提交时的最新证据。`native-conversation-absent` 只替代自动准入，supervised／resident 仍须核对授权。完整判据与用户可见边界见[何时可以说明没有可续接的原生对话](../design/behavior/session-recovery.md#何时可以说明没有可续接的原生对话)。
 
 恢复授权与原 Run 绑定。原生交互选项的声明、展示和执行资格见 [Provider、身份与输入能力](../design/behavior/agent-capabilities-and-messaging.md)。
 
@@ -96,6 +114,8 @@ Desktop 收到原 Core 结果才改变恢复呈现。Main 到 preload 传递可�
 
 Desktop 启动和历史事件处理共用输入对账入口。只有待核对捕获证据的原输入才访问 Session 和已读的历史记录，并按准确 Session 与操作键匹配。受控输入继续由各自的原回执结算。
 
-Desktop 按原 Host 分别请求和发布成员快照。某个 Host 返回后，Renderer 就能接回该 Host 的健康 Run。在途结果绑定原连接，慢 Host 保留自己的工作面。目录行从原 Core 读取持久身份和短标题。Core 在首条用户输入的原记录上保存可展示的短标题，目录只消费已提交的版本；较早的记录按索引定位同一条输入。目录读取失败时保留已知名称。配置队列在写入时重新核对当前连接的 Runtime，保存失败在对应 Host 的服务窗显示。[成员与目录读取](../../apps/desktop/src/main/runtime-controller.ts) · [Core 目录投影](../../packages/core/src/session-directory-store.ts) · [绑定保存入口](../../apps/desktop/src/main/ipc.ts)
+Desktop 按原 Host 分别请求和发布成员快照。某个 Host 返回后，Renderer 就能接回该 Host 的健康 Run。在途结果绑定原连接，慢 Host 保留自己的工作面。
+
+目录行从原 Core 读取持久身份和短标题。Core 在首条用户输入的原记录上保存可展示的短标题，目录只消费已提交的版本；较早的记录按索引定位同一条输入。目录读取失败时保留已知名称。配置队列在写入时重新核对当前连接的 Runtime，保存失败在对应 Host 的服务窗显示。[成员与目录读取](../../apps/desktop/src/main/runtime-controller.ts) · [Core 目录投影](../../packages/core/src/session-directory-store.ts) · [绑定保存入口](../../apps/desktop/src/main/ipc.ts)
 
 展示历史按 Host 和持久 Session 寻址。阅读面打开时登记读取需求，关闭时释放。成员恢复只为已登记的阅读面或确有待核对输入的会话补读。后台丢失历史增量时只记录受影响的来源，下一次打开对应阅读面时补齐。历史版本只在来源相符或没有换源证据时比较，读取错误归发起观察时的 Run。[阅读面订阅](../../apps/desktop/src/renderer/src/lib/use-session-timeline-observation.ts) · [按需读取](../../apps/desktop/src/renderer/src/lib/session-membership-history.ts) · [历史缺口](../../apps/desktop/src/renderer/src/lib/session-timeline-gaps.ts) · [用户可见的加载顺序](../design/behavior/session-recovery.md#冷启动按需恢复p0-末位)

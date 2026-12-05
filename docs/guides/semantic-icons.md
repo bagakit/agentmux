@@ -28,21 +28,21 @@ pnpm icons:dev
 
 ## 在产品中使用
 
-React 从公开入口引用，并加载共享样式：
+React 在已挂载主题运行时的应用内从公开入口引用并加载共享样式。示例把静态标题和当前产出指示分开，`currentlyProducing` 由调用方依据当前事实传入。
 
 ```tsx
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import '@agentmux/client-ui/styles/semantic-icons.css'
 
-// 原应用根已经挂载主题运行时。标题默认静态。
-<SemanticIcon name="status.working" size={14} />
-
-// currentlyProducing 来自原调用方已确认的当前事实。
-<SemanticIcon name="status.working" color="var(--success)"
-  animation={currentlyProducing ? 'work' : 'none'} />
-
-// 需要组件类型的列表配置，在模块级定义。
 const WorkingIcon = semanticIconComponent('status.working')
+
+export function WorkingTitleIcon() {
+  return <SemanticIcon name="status.working" size={14} />
+}
+
+export function WorkIndicator({ currentlyProducing }: { currentlyProducing: boolean }) {
+  return <WorkingIcon color="var(--success)" animation={currentlyProducing ? 'work' : 'none'} />
+}
 ```
 
 原生 DOM/编辑器适配使用同一投影：
@@ -58,15 +58,20 @@ container.append(node)
 
 参数以 [SemanticIconPresentation](../../packages/client-ui/src/theme/icon-presentation.ts) 为准，支持尺寸、颜色、线宽、端点、连接及有限动画预设。明确参数优先于 inline style，再继承主题笔触和上下文颜色。默认静态；标题、历史与未知状态按呈现合同处理。按钮仍负责可访问名称，图标不能代替动作标签。
 
-`animation="none"` 是静止态，默认就使用完整轮廓，不需要另建状态或监听。所有项目自绘都在原作者条目中同时声明 `design.rest` 与 `design.motion`，后者区分有条件循环、单次反馈和保持静止。`AUTHORED_ICON_DESIGNS` 从这些条目派生供工具展示；设计说明不作为运行、权限或成功事实。
+由调用方为每个实例选择动作。自绘条目里的 `design.rest` 和 `design.motion` 描述设计，工具从这些条目派生 `AUTHORED_ICON_DESIGNS`。工作台演示是模拟，不能据此推断运行、权限或成功。
 
-`work` 只驱动笔，`stream` 只推进正文光标，`execute` 只推进浏览器箭头，`wait` 表现漏沙、积沙与停顿翻面，`orbit` 只转静态轨道上的短弧。这些局部循环须由原准确活动事实显式选择；沙漏和短弧均不是任务百分比或剩余时长。`feedback` 只让解析后的图形登记的部位播放一次，随后回完整静止轮廓；调用方只在对应呈现或操作已应用的事实成立时选择，不能凭点击或展示文字猜成功。长期工作台中的“演示”是明确模拟，不是业务回执。需要再次播放单次反馈时，按新的明确呈现或已应用事实重建该图标实例（React 可使用对应事实的稳定 `key`，native 使用原工厂替换该实例）；持续渲染同一实例不代表新的触发，不新增重播计时器。代码类型、对象、历史、身份与精确几何没有合理动态时明确保持静止。
+| 调用方确认的事实 | 实例动画 | 可动部位与停止条件 |
+| --- | --- | --- |
+| 未知、历史记录、标题，或对象、代码类型、身份及精确几何无合理动态 | 默认 `none` | 保持完整静止轮廓，无需状态或监听 |
+| 当前正在产出、流入正文、执行浏览器动作 | 分别为 `work`、`stream`、`execute` | 只动笔、正文光标或浏览器箭头，活动结束即停 |
+| 对应的等待或持续活动已确认 | `wait` 或 `orbit` | 沙漏落沙、积沙、停顿翻面，或短弧沿静止轨道运动。均不表示百分比或剩余时间 |
+| 加载或刷新尚在 pending | `spin` | 只转登记部位，保留原 busy 文字和控件禁用规则。禁用按钮仍可有真实加载状态 |
+| 当前导航刚选中 | `selection` | 工作面分栏、四角、旗面、探查镜或书页短动一次，取消选择回静止。无关重渲染不重播，也不表示保存或确认成功 |
+| 对应呈现或操作确已应用 | `feedback` | 登记部位播放一次后恢复静止。点击、展示文字或持续渲染同一实例都不足以触发新反馈 |
 
-`selection` 由当前导航的原选中事实选择，仅让该实例已登记的工作面分栏、四角、旗面、探查镜或书页做一次短动作。它不宣称运行、保存或确认成功，不替代 `feedback`；无关重渲染不重播，取消选择回静止。共享根图形、命中区与排布不动，主题覆盖中没有对应部位的自定义图形保持完整。减少动态效果时直接静态，不另加帧循环或监听。
+再次反馈须有新事实。React 可按该事实的稳定 `key` 重建实例，native 用原工厂替换实例，不加重播计时器。
 
-加载和刷新同样使用实例 `animation="spin"`，只在原调用方确认 pending 时开启。共享 `spin` 只驱动原字形登记的可旋转部位；载体、其余固定轮廓和用户未声明部位的自定义资产保持完整，不以旧 `spin` class 或页面 CSS 再旋转整枚图标。自定义为另一字形后只有该字形明确支持相应部位才恢复动作；读取文字、busy 状态和操作回执仍由原 owner 决定。
-
-部位身份由原几何 owner 登记：项目自绘在 `icon-authored.ts`，库字形在 `icon-glyphs.ts`；CSS 动作归共享 `semantic-icons.css`，不在调用方复制路径、操作逐帧 DOM 或加整枚摇晃样式。选择其它库字形或自定义 paths 时，不猜哪段是部位，保留完整资产；切回声明部位的图形后沿原主题投影恢复。减少动态、原宿主停泊及明确 motion-off 继续适用。控件禁用规则仍归原宿主，busy 按钮中的真实加载状态不因此被一律停止。
+项目自绘在 `icon-authored.ts` 登记部位，库字形在 `icon-glyphs.ts` 登记，动作集中在 `semantic-icons.css`。按主题实际解析出的图形检查部位，未声明的 glyph 或自定义 paths 完整静止，切回已声明部位的图形才恢复对应动作。不要复制路径、操作逐帧 DOM 或用旧 `spin` class 转动整枚载体。共享根、命中区和排布保持不动。减少动画、宿主停泊与显式 motion-off 沿共享规则生效。
 
 ## 添加新含义或新图形
 

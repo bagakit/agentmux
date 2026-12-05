@@ -86,7 +86,15 @@ scope 描述材料形态，不要求正常性能区间或限制聚合伪装失�
 
 示例：Native 内部的首次 I/O 失败没有公开的 producer。读取原 Session/Run 的 `native-recorder-failure` 目标时，结果是 not-exposed，`recordRef`、`data` 与 `observedAt` 均为 null，并带 `DIAGNOSTIC_EVIDENCE_SOURCE_NOT_EXPOSED` 诊断问题；原投递记录仍保留。之后另一个领域（示意的存储观察）读取返回 found、`recordRef=null`、`scope=point-observation` 以及它自己的 observedAt 与 readAt；这是之后的观察，不成为失败时的快照，也不产生持久确认。
 
-例：journal 的身份元数据读不到（如 EACCES），而请求没有限定 authority、目标 logId 的旧文件仍可读。读取结果仍为 found 并返回安全投影，同时如实标明读取 authority 与记录 authority 都未核实，关联只能是 unverifiable。请求明确限定 journalId=A 时，同样的缺证只让这次限定读取不可用，不能把未核实的文件当作 A 的原件交出。原文件自带已核身份时保留该身份，但不据此宣称当前 namespace 已核实。对应字段（`readAuthority`、`authorityStatus`、`recordRef.authority`）的语义见[公共协议《目标、原记录与身份》](../specs/diagnostic-evidence-protocol.md#目标原记录与身份)。
+journal 的身份元数据读不到（如 EACCES）时，读取范围决定能否返回旧文件。
+
+| 请求和已有证据 | 允许的结论 |
+| --- | --- |
+| 未限定 authority，按 logId 仍可读，原件也无已核身份 | 返回 found 和安全投影。读取与记录的 authority 都未核实，关联只能是 unverifiable。 |
+| 请求限定 journalId=A，缺少核实依据 | 仅该次限定读取不可用。不能把未核实的文件当成 A 的原件。 |
+| 原文件自带已核身份 | 保留记录原身份。它不能证明当前 namespace 已核实。 |
+
+`readAuthority`、`authorityStatus`、`recordRef.authority` 分别见[目标、原记录与身份](../specs/diagnostic-evidence-protocol.md#目标原记录与身份)。
 
 ### 关联可信度
 
@@ -142,7 +150,12 @@ authenticated report 证明原上报者与接收时间，不能创作 Core 输�
 
 手机网页的有限观察覆盖原 `space.ls` 成功但 Space 存在 `issue` 字段的 partial，以及原 typed connection-state 的 boundary／state。原调用失败若报送，只接受有限 typed 失败码，不读取任意错误正文。partial 只保存字段存在、数量和有限完整 opaque Space 引用，不保存或分析 issue 文本；完整原因仍沿原 Space CLI 读取。连接观察不升级为 Session 终局或手机输入资格，Native 与手机消费连接分别保其原边界。
 
-Agent 沿既有 `system diagnostics inspect` 的 `client.incident` recent 索引发现原 producer，再以准确 device principal／document／可选 build 和 namespace 过滤，或按返回的原 logId／authority 读取；查询不授予设备管理。recent 可指定准确原 authority，结果和 cursor 只属于该档案。未指定 authority 时，固定读取 Host 已知的 Mobile 来源并标明 partial 与未观察的 Main 历史，不随 Desktop 在线状态切换来源，也不拼接聚合 cursor。准确旧 Main authority 仅沿原档案读取，离线或 namespace 无法确认时如实 unavailable，不改读另一份档案。报送接纳与档案耐久性分别表达，未报过、暂不可达、保留外与真实空结果不得互相代签。
+Agent 沿 `system diagnostics inspect` 的 `client.incident` recent 索引发现原 producer。可用准确 device principal、document 和可选 build、namespace 过滤，再按原 logId 和 authority 精查。查询不授予设备管理权限。
+
+- **未指定档案**　Host 的 Mobile 入口固定读取自己已知的 Mobile 来源。找到的范围仍是 partial，明确未观察 Main 历史。不能随 Desktop 上下线换源或拼接 cursor。
+- **指定原 authority**　结果和 cursor 只属于该档案。指定旧 Main 时沿原档案读取，离线或 namespace 无法确认则如实 unavailable，不改读其他档案。
+
+报送已接纳与档案已持久分别表达。未报过、暂不可达、保留范围外和确实为空须保持可区分。
 
 页面只保有限待报和去重元数据，不复制草稿、图片、消息、堆栈或任意错误正文。实际在途报送和原档案写入分别守各自预算；超界只影响本次诊断，并保可见的覆盖缺口与原 occurrence 重试入口。Main 档案缺失或诊断失败不改变健康手机连接、原业务或 Agent；重试诊断不重发上传、输入或恢复。独立无 Desktop 的 Host 不据此宣称已观察原 Main 历史档案。
 
@@ -268,7 +281,11 @@ artifact 只指原 owner 实际保留的材料及其格式、范围、字节、c
 
 默认展示结构化步骤、code、确认事实、身份、时间和缺证；任意 message/detail/stack/stderr 不因短就变安全。Prompt、环境变量、argv、cookie、凭据、截图内容和原生 tool input 不默认进入新记录。raw 由具备原来源权限的消费者显式读取，按原字节范围和裁切返回，不能把清洗文本称为原件。
 
-raw 是否保留与本次是否返回相互独立，分别表达：留存状态（`raw.retention`：retained、not-retained、unknown）、本次是否返回（`raw.returned`：included、withheld、unavailable）、是否裁切（`raw.truncated`），以及来源记录已被淘汰或过期（`availability` 的 evicted、expired）。withheld 同时报告实际留存状态，不能代替未留存。字段语义见[公共协议《读取结果与原始材料》](../specs/diagnostic-evidence-protocol.md#读取结果与原始材料)。显式读取不重新生成未留存材料；原件只指实际保留范围，不能还原完整原 Error、更深 cause、未记 stderr 或被裁切尾部。瞬时材料不留存时，当次原消费面和后续查询都明确以后无法还原。
+判断能否取得原件时，分别核对来源是否仍可用、实际保留范围、本次是否返回、是否裁切。字段取值见[读取结果与原始材料](../specs/diagnostic-evidence-protocol.md#读取结果与原始材料)。
+
+- `availability` 的 evicted／expired 描述来源记录的淘汰或过期。
+- `raw.returned=withheld` 只表示本次未交出，仍须报告 `raw.retention`。`included` 也要核对 `raw.truncated`，未知不能当作完整。
+- 显式读取只返回实际保留的范围，不能重建完整原 Error、更深 cause、未记录的 stderr 或已裁切的尾部。瞬时材料不留存时，当次消费面和后续查询都要明确以后无法还原。
 
 默认安全摘要不削弱[现有 DeliveryAttempt](../../packages/core/src/delivery-attempt.ts)的原件字段与读取能力，不改写旧文件或为了投影缩短原 cause 留存。已有文件可能含敏感错误文本，不能由本设计宣称安全；整体淘汰及其依据单独表达。
 

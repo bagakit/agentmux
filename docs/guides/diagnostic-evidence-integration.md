@@ -70,11 +70,20 @@ amux system diagnostics inspect --input mote-context-query.json
 
 对话更新延迟先查原 Core `reading.lifecycle` 与 client `client.incident` 的近期候选，再按各自引用准确读取；同 Session 只构成背景关联，不能把不同消费生命周期或跨进程 wall 时间拼成同一次耗时。Core 元数据仅覆盖当前实例；Renderer 消费阶段沿原 client 档案留存，卸载后是否可查取决于实际保存、预算和覆盖。`confirmed` 是原写入确认，重启后 `observed` 只说明现有原字节可读；近期为空、候选已淘汰或采集未覆盖均不能证明业务没有更新。无需通过重发、重开页面或恢复原工作面制造诊断材料。
 
-通知面板的事实使用 `client.notifications`，默认列当前问题与该 client 保留的活动，不读取 A2A Inbox 或全局日志档案。可按 current／activity、类别及未读筛选，沿返回的 notificationId 精查；原文须显式 `--include-raw`。同一页序列保留原筛选、limit 与 cursor，expired 时重新列举；不要把新旧快照拼成完整结果。查看 coverage 与 omissions，原 client 不可用或加载中不能当作空列表。查询使用同一通知 owner，不打开面板、不标读，也不执行通知中描述的恢复动作；字段、范围与游标合同见[原领域类型](../../packages/core/src/client-notifications.ts)和[诊断协议](../specs/diagnostic-evidence-protocol.md)。
+查询通知面板用 `client.notifications`。默认列原 client 当前问题和保留活动，不读 A2A Inbox 或全局档案，不打开面板、标读或执行恢复动作。
+
+- 列表可按 current／activity、类别及未读过滤。续页保持原筛选、limit 和 cursor。expired 时重新列举，不能拼接两次快照。
+- 精查使用返回的 notificationId，去掉列表筛选。原文须显式 `--include-raw`。先看 coverage 与 omissions，加载中或 client 不可用不能算空列表。
+
+范围和游标见[原领域类型](../../packages/core/src/client-notifications.ts)和[诊断协议](../specs/diagnostic-evidence-protocol.md)。
 
 ## 客户端故障档案与原来源引用
 
-`client.incident` 由宿主显式注入 [共享 archive 实现](../../apps/host/src/client-incident-archive.ts)，保留自动报告的有限阶段、计数、原尝试和来源身份。先用 `--recent` 在准确 archive Host 发现候选，或以 `--authority` 限定原档案，再以返回的原 `recordRef.logId` 和 authority 精查；无 authority 的已知来源与 partial 合同见[手机网页的有限观察](../design/diagnostic-evidence.md#手机网页的有限观察)。archive 路线与报告中的执行 Host 分别保真。recent 的 coverage、persistence 和 cursor 均沿 [公共类型](../../packages/core/src/client-incident.ts)，空结果不能证明此前没有异常。`--include-raw` 不会给事件记录添加终端正文、错误文本、路径或截图。
+宿主为 `client.incident` 注入[共享 archive](../../apps/host/src/client-incident-archive.ts)，仅保留自动报告的有限阶段、计数、原尝试和来源身份。`--include-raw` 不会为事件补入终端正文、错误文本、路径或截图。
+
+1. **发现**　在准确 archive Host 用 `--recent`。归档路线与报告中的执行 Host 可以不同。要查指定档案，同时传 `--authority`。经 Host 的 Mobile 入口省略它时只覆盖[已知的 Mobile 来源](../design/diagnostic-evidence.md#手机网页的有限观察)，不能排除 Main 故障。
+2. **核对覆盖**　查页面的 coverage、nextCursor 和每个候选的 persistence，含义见[公共类型](../../packages/core/src/client-incident.ts)。空页不能证明此前没有异常。
+3. **精查**　recent 页本身没有原记录 ID。沿所选 `items[].recordRef` 的 logId、authority 和原路线读取。Host 的 Mobile 入口无法仅凭 logId 确认档案，不能任意换源。
 
 报告只在原 owner 已有准确 typed 引用时填写 `references`。默认查询沿 [引用投影](../../packages/core/src/client-incident-evidence.ts) 将这些声明交给原 Delivery、Toolkit、Scene reader，继续使用同一查询预算、实际在途槽、权限和安全投影。引用原 logId、executionId 或 captureId，不迁移原件，不按相近时刻、同 Session 或文案补关联；Toolkit/Scene 没有原 logId，读回仍为 `recordRef=null`。读取成功只表示准确目标可读，不升级为 owner-confirmed 因果。
 
@@ -120,6 +129,8 @@ amux system diagnostics inspect --input mote-context-query.json
 {"target":{"domain":"mote.context.client","hostId":"local","scope":{"hostId":"RESOURCE_HOST","directoryPath":"RESOURCE_WORKSPACE_PATH","topicId":"TOPIC_ID","tabId":"TAB_ID"},"action":"prepare"},"includeRaw":false,"includeRelated":false}
 ```
 
-外层 `hostId` 是 client reader 的路由；`scope.hostId` 是资源所在的 Host。`prepare` 不限定展示 reference；`open-space` 必须另传原完整 reference，或真实的 `null`。读回的 operation 与 failure 保留实际目标、步骤和时刻；另一个 scope 或另一处展示不能代替原记录。原材料只是实际保留的原因文本：默认不跨 IPC 请求原文，显式 `includeRaw` 仍受原可信来源的权限与预算约束；不足时返回安全事实并标 withheld 或 partial，不返回被剪短却标为完整的原因。安全封套本身也超出预算时返回 `QUERY_BUDGET`。
+Mote 查询有两个 Host。外层 `hostId` 把请求路由到 client reader，`scope.hostId` 指向资源所在的 Host。`prepare` 不限定展示 reference。`open-space` 必须传完整原 reference 或真实的 `null`。只按原 scope 和展示读取，operation 与 failure 各自保留实际目标、步骤和时刻。
+
+原材料限于实际保留的原因文本。默认不跨 IPC 请求原文。显式 `includeRaw` 仍受可信来源权限和预算限制。预算不足时返回安全事实，标 withheld 或 partial，不能把剪短的原因标成完整。连安全封套也超出预算时返回 `QUERY_BUDGET`。
 
 这个读面不保证历史留存，也不说明原 Session 是否健康；没有 scope key，或 reload 后来源已不存在，返回 not-found 或 unknown。只有 Main 与 Renderer 都更新到匹配版本后才组装这项 capability；只更新 Renderer 时继续使用不变的 `inspect.client` v1，不向旧 Main 广告新 domain。读取不重试、不 focus、不 ensure，也不启动 Run；取消等待不会提前释放仍在途 IPC 的真实成本。

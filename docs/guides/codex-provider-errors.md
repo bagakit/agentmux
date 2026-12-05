@@ -38,14 +38,17 @@ SDK 部分也须核对全部十类：`APIConnectionError`、`APITimeoutError`、
 
 ## 当前适配的原生信号
 
-当前实现直接读取准确原生 JSONL 的轮边界，不通过额外 app-server 查询模型、不扫描 TTY 文案。[`codexTurnRecordEvidence`](../../packages/providers/src/codex/turn-evidence.ts) 在沿原 `session_meta`、FD 文件身份与原生来源确认的记录中解释 `ordinal`、`turn_id` 和可选 `thread_id`；与主来源不符的显式 thread 不成为主轮状态。
+[轮观察](../../packages/providers/src/codex/turn-evidence.ts)先核原生 JSONL 的 `session_meta`、已打开文件身份与来源。对属于当前来源的轮记录，`codexTurnRecordEvidence` 要求非空 `turn_id`，显式 `thread_id` 必须匹配。按同一文件的字节位置去重，`ordinal` 可缺省，提供时必须是安全整数，已有序号时还要核对顺序。缺序号不会单独使旧记录失效，缺轮身份或序号畸形不能当成无关行略过。
+
+[轮结果](../../packages/providers/src/codex/turn-outcome.ts)另核显式 `session_id`。识别到结束边界和能说明结束原因是两个判断。没有匹配的结果时不能补成功。全程不扫描 TTY 文案，也不另发 app-server 查询模型。
 
 | 原生信号 | 当前源码解释 | 暴露边界 |
 | --- | --- | --- |
-| `task_complete.error` 非空 | 当前轮失败，由 [`codexFailure`](../../packages/providers/src/codex/errors.ts) 归一化 | 保可读 message、原生码和实际提供的有效 HTTP 状态；缺码不填官方 API 码 |
-| `task_started`／`turn_context` | 当前原生轮 working | 必须有可证明的 turn 与 ordinal，不从对话文本补轮身份 |
-| `task_complete` 没有 error | 当前轮完成 | 真实轮边界与旧结果分别表达 |
-| `turn_aborted` | 明确 `reason: interrupted` 为中断；实际含 error 时为失败；其余结果未知 | 不转换为正常完成，也不从缺失原因补中断 |
+| `task_started`／`turn_context` | 当前原生轮 working | 新轮须有自己的开始或上下文依据 |
+| 同线程普通 `item_completed` | 可提供当前轮活动 | 已建立轮身份时只刷新同一未结束轮，不能用它切轮或复活已结束轮。子 Agent 活动另行解释 |
+| `task_complete` 或 `turn_aborted` 带非 null 的 `error` | 优先判失败，由 [`codexFailure`](../../packages/providers/src/codex/errors.ts) 归一化 | 即使同时有中断原因也保留失败。保可读 message、原生码和确有的有效 HTTP 状态，缺码不猜 |
+| `task_complete` 缺 `error` 或值为 null | 当前轮完成 | 真实轮边界与旧结果分别表达 |
+| `turn_aborted` 缺 `error` 或值为 null | 明确 `reason: interrupted` 才是中断 | 其余原因保持结果未知，不补正常完成 |
 | 原生重试中的普通错误／进度记录 | 不单独作为终局失败 | 仅终局错误边界改变失败结论，后续已核轮状态收敛 |
 | 未识别原生错误码 | 通用 `AGENT_PROVIDER_ERROR` 等注明来源的分类，保 nativeCode | 新码不因未列入分类表而被丢弃，不根据错误说明猜码 |
 | 聊天、工具输出、历史提示或显式 foreign thread | 不作为当前主轮失败 | 原记录仍沿现历史 reader 可读，不让相同错误文字改写状态 |

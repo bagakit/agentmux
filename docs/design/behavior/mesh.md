@@ -86,7 +86,9 @@ publisher 准入、peer 准入、终点 client 准入与每次资源操作各有
 
 ## Mesh 工作面与配置
 
-Cluster 依次提供 Mesh、Devices、Node、Quick。Mesh 总览以地图、网关和路径回答当前实例如何参与网络。Devices 独立承载已保存设备与机器资源。Node 默认管理本机身份、权限和发布，Gateway、Tailcat、SSH 各有自己的设置入口。原已保存 Host 的连接、项目与维护沿准确 Host 进入。Quick 按用户任务组织首次接入、允许另一设备访问、打开设备、开始与继续工作。多个入口可以定位同一设置，编辑和保存仍沿唯一原 owner。仅盲转发的 peer 不取得工作委托或 Session 所有权。
+Cluster 按 Mesh、Devices、Node、Quick 组织。Mesh 总览以地图、网关和路径说明当前实例如何参与网络。Devices 独立承载已保存设备与机器资源。Node 默认管理本机身份、权限和发布。Quick 按任务引导首次接入、共享或打开设备、开始与继续工作。
+
+不同入口可以定位同一对象，编辑和保存仍归原 owner。已保存的 SSH 和 Tailcat 连接按准确 Host 进入 Node 的 Connections。本机接收与网关配置各有独立入口。仅盲转发的 peer 不取得工作委托或 Session 所有权。
 
 Mesh 首页提供“连接 Relay Gateway”和进入 Devices 的入口，注明当前从哪个 Core 观察。连接已有 Relay Gateway 依次提供选择与预览、确认连接和查看结果。材料与双方准入齐备时一次确认即可连接。尚需网关批准、本机身份恢复或网络检查时，在同一流程保留选定网关、输入和当前进度，说明缺少的条件与对应动作。已连接取自准确双方的认证事实。
 
@@ -182,7 +184,14 @@ Devices 比较本机与已保存设备可读取的整机 CPU、内存、卷容�
 
 Mesh、Devices、Node 与 Quick 在设置目录、搜索和深链均可独立到达。原机器资源定位进入 Devices。CLI 用 `amux app inspect` 发现已注册设置页，通过 `amux app focus --settings-section devices` 打开设备目录。Devices 的已保存设备进入准确 Host 的 Node 设置，项目和信任继续沿该 Host 的原工作台。Quick 的连接入口返回同一向导。原 Host 对象、稳定模块、Host、Runtime、field 与草稿身份保持。其他设备和 Executor 模板沿原管理面。
 
-同一 Host 工作台按总览与监控、项目、应用与访问、连接配置组织任务。切换任务仍持有同一个准确 Host、原草稿与已访问操作，不建立三套选择器、清单或配置副本。总览承接拓扑与分源观察；连接配置承接原编辑、Test 与 Core 维护；应用与访问承接该 Host 的真实执行器盘点及跨 Host 来源核验、真人批准。全局模板不冒充远端已安装应用。
+Node 的 Connections（`mesh-devices`）承载原 Host 工作台。按稳定 Host ID 选择对象，再选择任务。切换时保留原草稿和已访问操作，不为不同任务复制选择器、清单或配置。
+
+| 工作台页签 | 对该 Host 做什么 |
+| --- | --- |
+| Overview | 查看拓扑、监控与分源观察。展开 Network details 核对网络事实。 |
+| Projects | 按原 Workspace 的 Host 归属管理项目。 |
+| Apps & access | 查看实际执行器、应用账户，核验跨 Host 来源并由真人批准。全局模板不能证明远端已安装。 |
+| Connection | 编辑该 Host 连接、Test 和适用的 Core 维护。本机 Tailcat 接收配置回到 Node 的 Tailcat。 |
 
 进入后先显示已登记的环境和当前已有事实。查看拓扑不自动部署、升级、恢复全部 Session、运行任意 shell 或扫描网络；网络读取沿[所选 Host 的显式观察范围](#所选-host-的只读网络观察)，需要实际连接才能取得的事实由原服务按准确目标取得。离开页面只释放本页观察，不断开其他消费者或停止健康 Run。
 
@@ -198,7 +207,11 @@ Mesh、Devices、Node 与 Quick 在设置目录、搜索和深链均可独立到
 
 人在原 Host 上保存 participant 配置后，该 Host 沿同一网关 runtime 自动发布自己的原 Core endpoint，不再要求另行填写未公开的出站文件。复用原 serverId、daemon key、DeviceAuthority 与已认证 framed dispatcher；网络成员公钥只批准 peer，原用户还须明确批准 endpoint 的 client 公钥，先核对允许列表再进入原设备登记。两种 key 和原 Runtime 身份分别呈现，入网不自动批准设备或提升为本地用户。
 
-原 endpoint 的设备身份、daemon key 与授权由 Core 唯一拥有；持久化 headless 入口和 Host 共用这套实现、原 schema 与原 File Store 旁的文件，不另造身份或权限。端点通过惰性、可取消的端口提供，内部 publisher 使用自有的私有 loopback attachment，不开放公网 Core RPC。网络配置与转发不等待可选端点初始化；端点身份损坏或仍未取得时，持续报告端点未知／不可用，原 Unix、已可用 Mesh 转发和健康 Native Run 保持可用。停止和撤销只释放相关载体与观察，不停止 Native Run；迟到初始化不能重建已停止资源，停止不能无限等待可选初始化。显式传入的端点仍沿其原 owner；内存 Store 或未提供端点的独立控制服务如实报告 endpoint 未提供，不伪造持久身份。headless 不伪造手机网页，以原 Mesh offer 和所选网关的显式 ingress 供访问。原已公开的独立出站组件继续保持自己的明确用途，不作为 Mesh 设置的隐藏前提。
+原 endpoint 的设备身份、daemon key 和业务授权由 Core 唯一持有。持久化 headless 入口与 Host 共享实现、schema 和原 File Store 旁的文件。显式提供的端点仍由原 owner 管理。
+
+- **建立访问**　端点通过可取消端口按需初始化，内部 publisher 使用自有私有 loopback attachment，不开放公网 Core RPC。headless 用原 Mesh offer 及所选网关的显式 ingress，不伪造手机网页。已公开的独立出站组件保持原用途，不成为 Mesh 设置的隐藏前提。
+- **端点不可用**　网络配置与转发不等待可选端点。身份损坏或尚未取得时持续报告未知／不可用。内存 Store 或未提供端点的独立控制服务明确报告未提供，不伪造持久身份。原 Unix、已有 Mesh 转发和健康 Native Run 继续可用。
+- **停止或撤销**　只释放相关载体与观察，不停止 Native Run。停止不能无限等待可选初始化，迟到的初始化不能重建已停止资源。
 
 ## Tailcat 传输与本机接入
 
@@ -300,7 +313,15 @@ GUI 只对可见的所选已保存 Host 显式读取或刷新网络，下述本�
 
 ## 连接配置与测试
 
-Host 的公共配置链支持按稳定 ID 新增、读取、完整 expected/CAS 编辑与删除，并复用原 ConfigOwner、schema、持久确认与发布。登记未安装或暂不可达的 SSH Host 不要求远端 Core 已就绪；尚无已保存 Runtime 绑定、原已采用身份及本地 Session 投影的连接草案，修正或取消不以旧地址连接成功为前置，这不证明远端没有其他工作；已保存配置与当前连接事实分别表达。新增不能自报 Runtime 身份，已学习的 Runtime binding 不允许清空、改写或复用到另一 Host；已绑定的路由变化沿同身份修复核验。删除不能级联删除项目、Session、Run、草稿或工作面；已退休 Session 的原恢复与历史引用同样受保护，不能仅凭当前活动清单或 Run 为空移除原路由；仍被引用或无法确认可安全移除时保留原对象，给出准确引用与恢复动作。本机 Host 保持原唯一身份，不通过通用增删替换。公共操作沿原服务，不读写客户端私有配置文件；丢回执后先读取原保存事实，读取不能冒充原操作完成，不自动重放。
+Host 公共配置沿原服务和 ConfigOwner，复用 schema、持久确认与发布。以稳定 ID 新增、读取、凭完整 expected 做 CAS 编辑或删除，不读写客户端私有配置。本机 Host 保留原唯一身份，通用增删不能替换它。
+
+| 要做的事 | 先核对的事实 |
+| --- | --- |
+| 登记 SSH Host | 未安装或暂不可达也可登记，不要求远端 Core 就绪。新增不能自报 Runtime 身份。保存配置和当前连接分别表达。 |
+| 修正或取消尚未绑定的连接草案 | 须确认没有已保存 Runtime 绑定、已采用身份和本地 Session 投影。无需先连通旧地址，这不证明远端没有其他工作。 |
+| 修改已绑定路由 | 已学习的 Runtime 绑定不能清空、改写或转给另一 Host。按同一身份修复并核验。 |
+| 移除路由 | 保护项目、Session、Run、草稿和工作面，包括已退休 Session 的恢复和历史引用。活动清单或 Run 为空不足以放行。仍被引用或无法确认安全时保留对象，给出准确引用和恢复动作，不能级联删除。 |
+| 操作回执丢失 | 先读原保存事实。读取不能代签操作完成，不自动重放。 |
 
 通用保存、冲突、搜索与草稿规则仍由[设置共同合同](settings-and-observation.md#设置页的信息架构)持有；本节持有 Host 专属要求，页面结构变化不授权另一份配置实现。
 
@@ -332,7 +353,7 @@ Host 的公共配置链支持按稳定 ID 新增、读取、完整 expected/CAS 
 | --- | --- | --- |
 | 独立 Relay、嵌入与独立进程 | [Relay 包](../../../packages/relay/README.md)、[gateway](../../../packages/relay/src/gateway.ts) | 原转发、准入和流控；源码不证明目标部署或多网关已启用 |
 | 原 Core 网关寿命与观察 | [CoreRelayGateway](../../../packages/core/src/public-rpc-relay-gateway.ts)、[公共 RPC](../../../packages/core/src/public-rpc.ts) | Unix／HTTP 原权限及 `system.relay.inspect` 监听事实，不代签 peer 或原业务完成 |
-| 环境配置与管理工作台 | [HostConfig](../../../apps/host/src/host-configuration.ts)、[HostSettingsPane](../../../apps/desktop/src/renderer/src/components/settings/HostSettingsPane.tsx)、[HostTopology](../../../apps/desktop/src/renderer/src/components/settings/HostTopology.tsx) | Remote 入口、拓扑 / 等价列表共用原选择和草稿；本地 / SSH、关联项目、原 Session 导航、执行器、检查及连接管理沿原 owner |
+| 环境配置与管理工作台 | [HostConfig](../../../apps/host/src/host-configuration.ts)、[HostSettingsPane](../../../apps/desktop/src/renderer/src/components/settings/HostSettingsPane.tsx)、[HostTopology](../../../apps/desktop/src/renderer/src/components/settings/HostTopology.tsx) | Node > Connections 的拓扑和等价列表共用原选择和草稿；本地 / SSH、关联项目、原 Session 导航、执行器、检查及连接管理沿原 owner |
 | Host 读取、Test 与路由修复 | [settings-hosts-control](../../../apps/desktop/src/main/settings-hosts-control.ts)、[公共 RPC](../../../packages/core/src/public-rpc.ts) | 已公开清单、测试及沿同配置 owner 的已绑定 SSH 路由更新；修复范围见本页连接合同。Test 结果为完整输入、outcome 与人读 detail，不能解析 detail 猜结构化版本、PID 或实时连接 |
 | 所选 Host 的只读网络观察 | [原 Owner 接口事实](../../../packages/core/src/runtime-network.ts)、[Host 分源组合](../../../packages/core/src/host-network-observation.ts)、[HostNetworkPanel](../../../apps/desktop/src/renderer/src/components/settings/HostNetworkPanel.tsx)、[HostNetworkMap](../../../apps/desktop/src/renderer/src/components/settings/HostNetworkMap.tsx) | 新鲜 Owner 请求耗时、观察进程与目标 Owner 的接口、当前 SSH 保活配置和 ProxyJump 顺序分别读取；GUI 的 Read link / Refresh 与 `settings hosts network` 共用原服务，不轮询。聚合先认证原调用者，固定只读叶借原 Host 传输，不将来源 Agent 凭据当成目标身份；原 runtime 域授权保持不变 |
 | 无限画布 | [Desktop 依赖](../../../apps/desktop/package.json)、[HostTopology](../../../apps/desktop/src/renderer/src/components/settings/HostTopology.tsx) | 复用 `@xyflow/react`，缩放 / 平移仅改变投影；窄窗自动使用同对象列表，不新增持久画布配置 |

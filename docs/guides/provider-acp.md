@@ -47,7 +47,7 @@ MiMo Code 使用 [`mimo acp`](https://github.com/XiaomiMiMo/MiMo-Code/blob/04404
 
 Amp 使用独立的 [amp-acp](https://github.com/tao12345666333/amp-acp) 桥接器，MiniMax 使用 @minimax-ai/code-acp 提供的命令，Mistral 使用专用的 vibe-acp。Muse 使用 [ACP 入口](https://meta-models.github.io/muse-code-sdk/1.4/guides/editors-acp/)，仅为该子进程设置 MUSE_EXPERIMENTAL_ACP=on。OpenCode 2 的命令名因安装方式而异，可以在对应 Executor 中指定 v2 的绝对路径，保留原 OpenCode 的设置。
 
-[ACP 目录](https://github.com/agentclientprotocol/registry)列出发行方式。每个进程可以提供不同的能力。实时输出和权限以本次交互回执为准。冷恢复需要原服务支持 [session/resume 或 session/load](https://agentclientprotocol.com/protocol/v1/session-setup) 并接受原会话 ID。无法确认时保留原会话和失败原因，不创建替代会话。独立读取磁盘历史需要额外的原生支持。
+[ACP 目录](https://github.com/agentclientprotocol/registry)列出发行方式。每个进程可以提供不同的能力，实时输出和权限按当前交互回执核对，冷恢复与独立历史读取见[恢复与历史读取](#恢复与历史读取)。
 
 只有 Provider 本身支持 Terminal 时，才能为只接收终端输入的包装命令在 `settings executors register` 的 `config` 中声明 `"terminalOnly": true`。例如，Antigravity 的包装命令可用此设置。DeepSeek Harness、Vercel fx 和上表中的 Provider 都要求 ACP，注册这类包装命令会失败，请改用能完成 ACP 握手的命令。
 
@@ -55,11 +55,14 @@ Amp 使用独立的 [amp-acp](https://github.com/tao12345666333/amp-acp) 桥接�
 
 ## 运行与恢复
 
-选择 ACP 启动后，沿原 Session 的输入、权限和 Activity 入口使用。首次登录前 `agent provider probe` 可以确认原可执行文件的握手能力，并另外返回会话服务的认证状态。未确认的开场消息保留原输入记录，采用后可从原操作查询回执。
+沿原 Session 的输入、权限和 Activity 入口使用。按要确认的事实查看相应回执。
 
-Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早期原生服务使用 ACP v1 响应结构并报告版本 2，同一结构化通道可以接入。
-
-原 ACP 连接接入后，当前 Run 的状态会显示可观察的 Activity 和原生权限回答能力。运行中的 Activity 和磁盘保有的历史分别读取。ACP 写入有独立回执，原 prompt 回包报告该次请求的终态。原生拒绝或 JSON-RPC 错误会留下已有输出及失败状态。AGY Terminal 的托管输入用括号粘贴传送多行正文，PTY 回执记录字节投递。
+| 要确认什么 | 依据 | 仍待确认 |
+| --- | --- | --- |
+| 当前 Executor 能否握手 | `agent provider probe` 返回原命令的握手信息，另看认证状态。Antigravity 保留实际报告的版本号，已观测到报告版本 2 且使用 ACP v1 结构的早期服务 | 握手成功不能证明已登录、能恢复指定会话或能执行本轮 |
+| 当前 Run 可以观察或回答什么 | 原连接接入后的 Activity 与原生权限能力。只按请求提供的选项和原生请求 ID 回答 | 磁盘历史和其他交互须各自验证 |
+| 开场消息或后续输入是否送达 | 保留原输入记录，用原操作查询 ACP 写入回执。AGY Terminal 用括号粘贴传送多行正文，PTY 回执只记字节投递 | 写入不能证明已处理。未知时先查原操作 |
+| 原 prompt 如何结束 | 查看[原生问答与回合结果](#原生问答与回合结果)中的原请求回包。已有输出仍保留 | 取消请求发出不等于原 prompt 已中断 |
 
 ### Antigravity 的两种 Terminal 模式
 
@@ -71,7 +74,7 @@ Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早
 
 Antigravity 的原生单选问题在原 Session 的问答入口作答。回合结束后，来自同一原生会话的后续输出和已知工具更新继续进入 Activity，并保留原回合的完成记录。
 
-用原输入 key 调用 `amux agent input inspect --input FILE` 查询 ACP 回执。AGY 明确拒绝或对应请求返回 JSON-RPC 错误时，`nativeResult.state` 为 `failed`。取消对应 `interrupted`。普通 `end_turn` 仍可能伴随上游执行失败。
+用原输入 key 调用 `amux agent input inspect --input FILE` 查询 ACP 回执。原 `session/prompt` 明确拒绝或返回 JSON-RPC 错误时，`nativeResult.state` 为 `failed`。原回包确认 `cancelled` 时才记为 `interrupted`。普通 `end_turn` 仍可能伴随上游执行失败，缺少可识别回包时保留未确认。
 
 Grok 的原生提问在同一个入口处理。Oh My Pi 的选项及自填表单也在这里回答，可在提交前逐题修改，并区分拒绝和取消。使用 `amux agent interaction respond --input FILE` 时，保留原 Session、Run、请求与 operation ID。每一题使用原 `questionId` 加上原 `optionId` 或允许填写的 `text`。AgentMux 支持可核实的单选、布尔和文本形状。
 
@@ -93,7 +96,7 @@ Grok 的原生提问在同一个入口处理。Oh My Pi 的选项及自填表单
 
 ### 恢复与历史读取
 
-重开 Desktop 或 Core 时接回健康 Run。原生进程已结束时，恢复沿保存的 Session 和原生 ID，等待 `session/resume` 或已声明的 `session/load` 确认再接入后续工作。取消的终局来自原 `session/prompt` 回包。原权限请求使用它自己提供的选项和对应的原生请求 ID。
+重开 Desktop 或 Core 时接回健康 Run。进程已结束时，按保存的 Session 和原生 ID 核对[原服务的恢复声明](https://agentclientprotocol.com/protocol/v1/session-setup)。优先用已声明的 `session/resume`，未声明 resume 而声明了 load 时用 `session/load`。原请求成功且回包未给出冲突身份后才能继续。两者均不支持、认证受阻或身份未确认时保留原会话与原因，不能另建空会话代替。独立磁盘历史还要另核来源。
 
 Antigravity 的 ACP 历史按原回执中的原生 ID 和原启动 Profile 读取。`--gemini-dir`（或 `--gemini_dir`）可指定绝对路径，也可相对原进程 HOME；`--app-data-dir`（或 `--app_data_dir`）指定其下的应用数据子目录。`--cli_dir_name` 只影响设置与日志。无法确认目录时，历史来源保持待确认，原 ACP 会话仍可使用。原生提问、分支和压缩须各自验证；ACP 适配声明本身不表示可调用。
 

@@ -4,16 +4,17 @@
 
 ## 文件读写与修订
 
-Desktop Main 的 [`WorkspaceFiles`](../../apps/desktop/src/main/workspace-files.ts) 是 Renderer 读写 Workspace 文件的唯一入口。它持有 Workspace Root 约束、磁盘 revision、单文件观察和磁盘错误事实；普通文件的原子写入委托给 [`OrdinaryWorkspaceFiles`](../../apps/host/src/ordinary-files.ts)。Shared contract（[`contracts.ts`](../../apps/desktop/src/shared/contracts.ts)）与 preload 只暴露 typed read、write、observe 和 move。
+Desktop Main 的 [`WorkspaceFiles`](../../apps/desktop/src/main/workspace-files.ts) 持有 Workspace Root 约束、磁盘 revision、单文件观察和磁盘错误事实。普通文件的原子写入委托给 [`OrdinaryWorkspaceFiles`](../../apps/host/src/ordinary-files.ts)。Renderer 通过 [`contracts.ts`](../../apps/desktop/src/shared/contracts.ts) 和 preload 的类型化入口访问文件。读写正文、读取预览资源和按范围取源各有契约，不能把 `read` 的预算或结果套给所有文件消费。
 
 - **读。** `read` 返回内容与不透明 revision。
-- **写。** `write` 必须带读取时的 `expectedRevision`，结果类型 `WorkspaceFileWriteResult` 为 `written`、`conflict`、`error` 或 `unknown`。替换之后才丢失回执时返回 `unknown`，不解释成明确未写入。
+- **写。** `write` 的 `expectedRevision` 指向原读取版本，`null` 请求独占新建。`WorkspaceFileWriteResult` 区分 `written`、`conflict`、`error` 和 `unknown`。替换后丢失回执不能解释成未写。Note 即使 `written` 也可能拿不到规范正文，按[保存结果的对账](note-editing.md#保存结果的对账)处理。
 - **原子发布。** 原生写入（[`workspace-file.inc`](../../apps/host/native/workspace-file.inc)）在同一目录以 `O_CREAT | O_EXCL | O_NOFOLLOW` 创建临时文件，写入后 `fsync`，再发布并 `fsync` 父目录：
   - 覆盖已有文件用 `rename`；
   - `expectedRevision` 为 `null`（新建文件）时用 `link` 独占发布，目标已存在就失败，不会覆盖别人刚建的同名文件；
   - 临时写入或发布失败时删除临时文件，原文件字节不变。
 - **合作写入。** helper 收齐输入后，对实际父目录持有 `flock`，在锁内比较原 revision、发布、核对已发布文件的实际字节与 inode，并同步父目录后确认。不同进程经同一 File 写入实现提交同一旧 revision 时，只有一个成功；同目录的独立保存等待当前短事务，其他目录不受此锁影响。不遵循这把锁的外部写入，以及目录移动，不由这项串行保证覆盖。
-- **观察。** Main 对每个 Workspace 和文件路径持有一条观察，只发布 `WorkspaceFileInvalidated`。Renderer 用原 File 绑定确定哪些视图消费该观察，并记录尚未落入工作面的读取申请。最后一个消费者离开时释放观察。来自其他来源的同名视图不会续持本地观察。远端 Workspace 的单文件观察返回 `REMOTE_WORKSPACE_FILE_OBSERVATION_UNSUPPORTED`。
+- **观察。** Main 按解析后的根目录、父目录和文件名复用本地观察，只发布 `WorkspaceFileInvalidated`。Renderer 按原 File 绑定选择消费视图，记录尚未落入工作面的读取申请。同名但来源不同的视图不会续持观察，最后一个消费者离开时释放。
+- **远端限制。** `WorkspaceFiles.observe` 对远端抛出 `REMOTE_WORKSPACE_FILE_OBSERVATION_UNSUPPORTED`。[观察登记](../../apps/desktop/src/main/file-observation-registry.ts) 只在调用者指定 `reportUnsupported` 时将其转为 `{ status: 'unsupported' }`。这两种结果都不表示已开始观察。
 
 Mote 归档由 [`ScratchTopics`](../../apps/host/src/mote-resources.ts) 从同一份原文件字节取得业务版本与 File revision，再经上述 File 实现提交；冲突拒绝原意图，不借新读的 revision 重试。首次归档文件以 `0600` 创建，既有权限保持。业务状态、原目录身份和写后读取确认仍归 Mote owner，原 File 回执未知时保留已发布字节与重读入口。
 
@@ -48,7 +49,9 @@ Mote 归档由 [`ScratchTopics`](../../apps/host/src/mote-resources.ts) 从同�
 
 ## 文件工作面的宿主组装
 
-Desktop 二级内容由 [`WorkspaceFilesTool`](../../apps/desktop/src/renderer/src/components/WorkspaceFilesTool.tsx) 按原对象选择组装，统一的 [`WorkspaceFilesFrame`](../../apps/desktop/src/renderer/src/components/WorkspaceFilesFrame.tsx) 只持有上下文栏、文件树和分割布局。[Project](../../apps/desktop/src/renderer/src/components/ProjectFilesTool.tsx)、[Topic](../../apps/desktop/src/renderer/src/components/TopicFilesTool.tsx)、[Mote](../../apps/desktop/src/renderer/src/components/MoteFilesTool.tsx) 各自提供原数据、准确文件范围、动作和内容；普通项目不自动订阅 Scratch 目录或分类，Git 历史缓存由分割框架上方的原 Git owner 保留。显式知识收集仍沿原操作读取来源，不建立另一份空间或业务状态。
+[`WorkspaceFilesTool`](../../apps/desktop/src/renderer/src/components/WorkspaceFilesTool.tsx) 按原对象选择二级内容。[`WorkspaceFilesFrame`](../../apps/desktop/src/renderer/src/components/WorkspaceFilesFrame.tsx) 只持有上下文栏、文件树和分割布局。
+
+[Project](../../apps/desktop/src/renderer/src/components/ProjectFilesTool.tsx)、[Topic](../../apps/desktop/src/renderer/src/components/TopicFilesTool.tsx)、[Mote](../../apps/desktop/src/renderer/src/components/MoteFilesTool.tsx) 各自提供原数据、准确文件范围、动作和内容。普通项目不自动订阅 Scratch 目录或分类。切换布局时 Git 历史缓存仍由分割框架上方的原 Git owner 保留。显式知识收集沿原操作读取来源，不另建空间或业务状态。
 
 ## 文件格式的扩展位置
 

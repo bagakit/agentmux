@@ -140,7 +140,14 @@ Agent 的自身位置由准确 Host／Session 与原空间绑定关联，执行 
 
 ### 产品实体 ID 分配
 
-AgentMux 自主发号的可寻址产品实体统一使用固定12位 Base58 新 ID，包括 AgentSession、Tab、Tab Group、Region，以及自主创建的目录／知识／目标／消息／资源记录。项目自主创建的 operation、request、lease、观察代次、阅读视图和临时关联身份也复用同一分配组件，不各自生成 UUID 或复制随机编码算法；身份用途与 owner 仍独立，不能由共同编码合并。对象类型由类型字段或 URI 路径表达。目录 `[host,path]` 的 Space／Project 身份、Zone 资源坐标、文档键与 Git 对象坐标继续按原资源合同确定，不为统一发号改写资源寻址。外部 Provider 身份、ctxmux Run、外部协议规定的 UUID、内容哈希和确定性协议映射沿各自 owner 透传，不改造成短 ID。外部写请求的格式接受合同尚不明确时，保留其原 wire 身份格式并明确未知，不以相邻 API 或本地测试接受代签，也不另造一份身份映射。
+先辨认谁分配身份。相同编码不合并用途或 owner。对象类型由类型字段或 URI 路径表达，不从外观猜测。
+
+| 对象 | 发号或读取方式 |
+| --- | --- |
+| AgentMux 新建的 AgentSession、Tab、Tab Group、Region 及自主创建的目录、知识、目标、消息和资源记录 | 可寻址产品实体由同一组件分配固定 12 位 Base58 新 ID |
+| 自主创建的 operation、request、lease、观察代次、阅读视图、临时关联 | 复用同一分配组件，不各自生成 UUID 或复制算法 |
+| 目录 `[host,path]` 对应的 Space／Project、Zone 资源坐标、文档键、Git 对象 | 仍按原资源合同寻址 |
+| 外部 Provider 身份、ctxmux Run、协议规定的 UUID、内容哈希、确定性协议映射 | 原 owner 透传。外部写入格式未知就保留原 wire 并说明未知。不能以相邻 API 或本地接受代签，不新建映射 |
 
 编码与安全随机分配由同一无 UI、无宿主依赖的工具持有，Core 提供公开出口，依赖 Core 的领域包也消费同一底层工具，不复制实现或增加发号服务；隔离脚本、Hook 与 Browser extension 消费从该实现构建的产物。普通随机 ID 分配取9字节密码学安全样本；确定性分配按无歧义的业务域及原业务键派生。两者共用整样本溢出拒绝与左补 `1` 至12位规则，空间为 `58^12`（约70.3bit），不截断或取模。按这一空间，已有一千万个 ID 时单个新 ID 与其中任一个相撞的概率约 7×10⁻¹⁵；一千万个 ID 之间出现任意一次碰撞的概率约 3×10⁻⁸，因此持久 owner 在落盘前拒绝已存在的 ID（AgentSession 为 `DUPLICATE_AGENT_SESSION`），不以概率代替唯一性检查。ID 不能充当权限凭证；确实以不可猜测值授予一次性准入或持有者能力的 nonce 使用同一组件的安全随机出口，保留至少128bit熵及原授权边界，不能因统一外观而降为普通短 ID。既有密钥、认证令牌、HMAC 和协议 nonce 继续由安全 owner 持有。
 
@@ -372,7 +379,11 @@ Space 导航必须同时回答「这是什么、在哪里、是否需要我、�
 
 - 导航按 Motes、Topics 与 Folders 分区。Mote 是持久人格对象，Topic 是围绕事情的知识空间，Folder 是已打开的目录；这些类别只投影既有对象，不能为视觉分组新增注册表或改变对象归属。Topics 总入口继续打开现有总览，Category 入口显示自身二级 Topic 目录，目录内具体 Topic 打开右侧自己的完整工作面。
 - 各分区就地提供明确的 `+`：Motes 创建 Mote，Topics 创建 Category，Folders 打开已有目录作为 Project；Category 页的新建动作创建该分类中的 Topic。顶部通用创建保留跨类型菜单。分区的 `+` 不折叠分区、不切换到其他对象、不要求用户先进入默认 Topics；路径派生分组不是可创建、重命名或删除的实体，不给它伪造管理动作。
-- 「热度」使用已有 Session 的真实 working、needs-you、error、idle 与 completed 事实。Topic/Mote 的成员状态按 Core 的准确 Zone/Tab/Region 关系聚合，保全部合法外来绑定；后台协作者沿原 Host 与持久内容来源确认，不以 cwd 或共用 Scratch 补造成员。资源相对显示目录仍锚定准确内容根，不与 Session 的绝对路径直接混比；Folder 沿现有 Workspace/Project 归属。名字相同、父目录相邻或属于另一个 Host 都不能串状态。需要回答与错误同时存在时都可见，展开面继续给出准确分类和原 Session 的进入动作；折叠分区或父目录时把所有被隐藏后代的注意力卷上来，同一 Session 不重复计数。没有真实活动不显示虚假热度，不以读取失败推断空闲，不新增后台轮询或状态账本；导航投影的工作量随已加载对象和相关 Session 增长，不允许每行重复扫描全部 Session。 活动控件只订阅其所属 Session 的时间线事实；空对象不增加活动消费者，无关 Session 的时间线更新不能唤醒这些控件。
+**热度按准确成员汇总。** 使用原 Session 的 working、needs-you、error、idle 与 completed 事实。无真实活动不显示热度，读取失败不推断空闲。
+
+1. **确定成员。** Topic／Mote 依据 Core 的 Zone、Tab、Region 关系，保留全部合法外来绑定。后台协作者核对原 Host 和持久内容来源，不从 cwd 或共享 Scratch 推断。相对目录以准确内容根解析，不直接与 Session 绝对路径比较。Folder 沿 Workspace／Project 归属。同名、相邻目录或另一 Host 都不能串状态。
+2. **汇总与进入。** 折叠分区或父目录时汇总所有隐藏后代，同一 Session 不重复计数。需要回答与错误并存时两项都可见。展开可看准确分类并进入原 Session。
+3. **限制订阅。** 只订阅所属 Session 的时间线。空对象不增加消费者，无关时间线不唤醒控件。工作量随已加载对象与相关 Session 增长，不逐行扫描所有 Session，不另建轮询或状态账本。
 - 标记由用户拥有。Topic/Mote 的 pin 操作与既有 Topics 总览复用同一 `pinnedItems` 与 toggle owner，标记在 Mote 树行及 Topic 分类页／总览行中可读、可操作、可撤销；已有 Branch pin 仍从属于原 Folder。pin、选中与运行状态表达不同事实，不能相互冒充。热度变化不重新排序对象；沿用已有用户顺序和置顶规则，保持空间记忆。
 - 分区开合、查找、pin、密度和人格入口不改写 Session/Run、Tab/Region 或布局；查找继续暂时显示命中上下文并在清除时恢复原折叠与滚动。进程重启后保留原对象、分区折叠、pin、密度、选中及工作面，并沿既有恢复路径继续原 Session；探测或显示信息失败按原服务窗合同保留健康工作面。顶部层数、左缘、折叠字形与无连线层级的视觉约束只定义在 surface-density[《Project Rail 与 Topic 行密度》](../presentation/spaces-and-layout.md#project-rail-与-topic-行密度)；调整这些外观不能改写对象归属、工作面、焦点、Session/Run 或健康 Agent 的可用性。
 
@@ -500,7 +511,15 @@ Space 树的 Topics 分区只列 Category。点击分类在中间二级菜单显
 
 层级转换必须可核对、可重入：改动前保留原图、内容清单及受影响元数据并预演精确改动，再经同一业务 owner 以 Core 的 exact-revision 提交；陈旧 revision 拒绝本次写入，并发或未知结果不覆盖较新工作。未确认回执按同一对象与操作核读，不能盲目重放创建；重启读回同一图，已完成的转换再次执行不产生改动，旧图的保存不能复活过时导航。分类转移及层级转换不搬执行目录、不停止或重建健康 Session/Run；已授权的物理目录承接及临时旧文件地址仍只见[《Topic 与 Mote 的物理目录》](motes-and-coordination.md#topic-与-mote-的物理目录)，不与永久旧空间 owner 混同。
 
-**整个 Topic 可以转移分类。** 用户或已获授权的 Agent 能选择准确 Topic 和目标 Category，看清当前与目标归属，再改变同一 Topic 的分类关系。从分类二级目录可以直接对准确 Topic 发起此操作，不要求先打开其 Chat 或启动 Agent；具体 Topic 内也能发起同一操作，两处复用同一转移 owner 和公共能力，不能另存 UI 分类关系。转移后其所有 Chat、Thread、知识和来源在目标分类继续可达，源分类不再将其列作该次转移的原成员；这是归属转移，不是复制内容或 Agent 移动。原 Topic/Zone/Tab/Region、Session/Run、cwd、布局、草稿与其他合法展示绑定保持。取消不写入，保存未确认保原引用与当下工作并提供核对／重试；成功回执区分关系已应用与持久确认。分类写入沿原 Core 内容身份判断目标；人格文件缺失或一次 Host 元数据变化不把已确认 Mote 降为普通 Topic。身份矛盾只拒绝错误目标的本次写入，并保原内容、知识、工作面、健康执行及准确核对／恢复路径。GUI 与 CUI 的分类更新经共同空间应用边界协调同一原 Zone 的选择；原父绑定仍合法时不动，唯一新分类确认后保原准确 occurrence，多个候选或未知时保原工作面并说明。跨分类引用不等同于转移，多分类同时作为主归属的规则另行确定。
+**整体转移 Topic。** 用户或获准的 Agent 从分类二级目录或 Topic 内选择同一操作，核对准确 Topic、当前归属和目标 Category。无需先开 Chat 或启动 Agent。两处共用公共能力与原转移 owner，不在 UI 另存关系。
+
+| 本次结果 | 归属与工作面 |
+| --- | --- |
+| 取消或目标身份矛盾 | 取消不写入。Core 按原内容身份拒绝错误目标的这次写入，保留内容、知识、工作面、健康执行及核对和恢复入口。人格文件缺失或单次 Host 元数据变化不能把已确认 Mote 降为普通 Topic |
+| 关系已应用，保存未确认 | 分别报告应用和持久回执。保留原引用、当前工作与核对／重试动作 |
+| 已确认转移 | 原 Topic 的 Chat、Thread、知识和来源在目标分类可达，源分类不再列为该次转移的原成员。只改分类关系，不复制内容或移动 Agent。保留 Topic、Zone、Tab、Region、Session、Run、cwd、布局、草稿和其他合法展示绑定 |
+
+GUI 与 CUI 经共同空间应用边界协调同一原 Zone 的选择。原父绑定仍合法就保留。唯一新分类确认后保留原 occurrence。多个候选或未知时保留原工作面并说明。跨分类引用不构成转移，多分类同时作为主归属的规则另行确定。
 
 #### 知识条目编辑与恢复
 
@@ -684,8 +703,16 @@ Survey 与 Recall 各自可以整面打开到一个独立窗口，让用户在�
 
 #### More 与关闭操作
 
-- More 按动作后果区分资料阅读、派生动作与会话生命周期：Take over、Fork current conversation、Pass on experience 与用户的派生动作同属派生动作组，默认保留原 Agent。新建与交给已有 Agent 分别按动作核对。Restart Session 与 Stop Agent 作用于原 Run，单独成组。Fork 创建新会话，继续保留原来源审阅、目的地选择与原 Agent。派生动作的目录、资格与发起只见[Agent 派生动作](agent-capabilities-and-messaging.md#agent-派生动作)。Conversation history 与 Session details 同属相邻的资料入口，完整 Session、执行 Host、cwd 与原生来源沿详情面按需可读。复制 Agent 对象链接作为首个 Agent 动作，已有分割／排列等一级布局动作保持直接可达；低频资料、连接设置与维护沿共享菜单按需收纳，检查原生来源和刷新观察仍可发现、可操作，不把收纳冒作删除能力。来源变更或未知仍在原身份入口明确可辨，详情保留原观察、候选、原因、确认范围及恢复动作；收纳信息不能隐藏故障或改变任何输入资格。分组只消费原精确 Session／Region 回调，不因层级改变目标、权限、持久身份或生命周期。
-- History 进入 More 单一应用入口，继续由原读取与返回 owner 控制；复制地址、分割、交换、移至新 Tab 复用原精确 Region 回调，菜单不从当前焦点猜目标、不另建地址格式、配置或后台查询；派生动作只消费其唯一目录。打开、悬停或关闭菜单/tooltip 不改变终端容器尺寸、权威 PTY 尺寸或 xterm 实例；工作量随本格相关事实增长。
+分组依据动作的后果。复制 Agent 对象链接是首个 Agent 动作。分割和排列等一级布局动作仍直接可达。
+
+| 分组 | 如何处理 |
+| --- | --- |
+| 资料与维护 | Conversation history 与 Session details 相邻。完整 Session、执行 Host、cwd 和原生来源按需展开。连接设置和维护可收纳，检查原生来源、刷新观察仍可达。来源变更或未知在原入口可辨，详情保留原观察、候选、原因、确认范围和恢复动作 |
+| [派生动作](agent-capabilities-and-messaging.md#agent-派生动作) | Take over、Fork current conversation、Pass on experience 与用户动作共用原目录，默认保留原 Agent。分别核对新建与已有接收者。Fork 保留原来源审阅和目的地选择，创建新会话 |
+| 生命周期 | Restart Session 和 Stop Agent 作用于原 Run，单独成组，不能从其他菜单操作推断授权 |
+
+More 是应用内唯一 History 入口。菜单沿原 Session／Region 回调处理地址复制、分割、交换和移至新 Tab，不从焦点猜目标，不另造地址格式、配置或后台查询。层级不改变权限、输入资格、身份或生命周期。开关及悬停菜单或 tooltip 不改变终端容器、权威 PTY 尺寸或 xterm 实例。工作量只随本格相关事实增长。
+
 - 从 Terminal 或 Activity 的同一 History 入口进入，原 Session 的记录都必须实际可读，并有明确返回进入前视图的动作；查看和返回不强切 Terminal，不重建原 Activity 或终端，不丢原内容、阅读位置、选区与草稿。返回后键盘能继续操作原视图，较晚主动焦点优先。阅读 History 时，被覆盖的原视图保留状态，但其不可见控件不能进入键盘焦点顺序；返回后原控件恢复可操作。隐藏后的读取和迟到结果沿现持久会话阅读合同处理，不能为入口另建 reader、缓存或消息账本。
 - 交换目标中的 Agent 名称与该格当前的语义显示名一致，用户改名与首条 prompt 变化沿[《显示名与身份》](#显示名与身份)的同一优先级链反映。重名按同一 Tab 的视觉顺序区分，唯一名不无谓编号；名称、截断与编号只用于辨认，动作仍绑定原精确 Region 身份。
 - 关闭继续走现有精确 Tab/Region、未保存确认与资源处理 owner；关闭展示与停止 Agent 的区别、关闭 Agent 最后一个 View 时的停止或保留确认（分屏 Region 关闭同样适用）、Stop 的回执与核对，以及明确关闭后不得被后台观察补回的边界，只见[关闭最后一个 View](session-recovery.md#关闭最后一个-view)，本节不另定义。同一 Session 的视图切换、History、冷态内联记录及服务窗不另建 Terminal、Session 或 Run。正常与恢复状态、窄分屏、记录面和进程重启后都保持这一合同；无关 Session 不产生额外处理。

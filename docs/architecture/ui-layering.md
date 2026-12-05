@@ -14,13 +14,20 @@ Portal 使用稳定的 DOM host。工作面跨 document 移动时，host 随原�
 
 [`overlays.css`](../../packages/client-ui/src/styles/overlays.css) 定义全局层级 token 和 modal 内部局部次序，Desktop 与 Mobile 引入同一文件。业务组件只消费角色，不计算“当前在弹窗里所以再加一层”。Desktop 的 [`WindowOverlayHost`](../../apps/desktop/src/renderer/src/components/WindowOverlayHost.tsx) 将已有 Portal 接到共享作用域和实际 `WorkbenchDocument`；内容与焦点使用同一个 document，不能从主窗口全局变量猜测目标。
 
-普通 Takeover 与 Agent Promotion 共用 [SessionTakeoverSurface](../../apps/desktop/src/renderer/src/components/SessionTakeoverSurface.tsx)。[SessionPane](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 在准确来源 Region 挂载局部界面。[Focus 的 Promotion 控制](../../apps/desktop/src/renderer/src/lib/use-agent-promotion.tsx)有准确 Region 时导航后就地展开，缺少唯一位置时在 Focus 工作侧展开。浮层按原工作面限定范围，旁侧工作面继续可用。Promotion 的 [MotePicker](../../apps/desktop/src/renderer/src/components/MotePicker.tsx)接收已定位的候选，复用共享 `SelectionField` 的单选、搜索与焦点。完成呈现消费原回执，视觉规范见 [接手的中央 Agent 选择](../design/presentation/session-recovery.md#接手的中央-agent-选择)。
+普通 Takeover 与 Agent Promotion 共用 [SessionTakeoverSurface](../../apps/desktop/src/renderer/src/components/SessionTakeoverSurface.tsx)，按原工作面限制浮层范围，旁侧工作面保持可用。
+
+- [SessionPane](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 在准确来源 Region 展开。[Focus 的 Promotion 控制](../../apps/desktop/src/renderer/src/lib/use-agent-promotion.tsx) 先核对原 Agent 和 Run。存在准确 Region 时导航后就地展开，缺少唯一位置时在 Focus 工作侧展开。原 Run 已变更不能当作缺少位置处理。
+- [MotePicker](../../apps/desktop/src/renderer/src/components/MotePicker.tsx) 接收已定位的候选，复用 `SelectionField` 的单选、搜索与焦点。完成态须读原回执，见[接手的中央 Agent 选择](../design/presentation/session-recovery.md#接手的中央-agent-选择)。
 
 工作经验确认在原审阅草稿中先保存本次候选、目标与 Executor 的待核意图，再提交给原 Host。收到不确定结果后，客户端只查询该学习操作，已批准的绑定以 Host 回执为准。
 
 ## 共享菜单
 
-[动作目录](../../packages/core/src/agent-derived-actions.ts)用来源 Agent 的 Host 和 Session 标识表达上下文。选区如何形成由调用入口处理。[单来源的目标选择](../../apps/desktop/src/renderer/src/components/AgentDeriveDestination.tsx)与[任务选择](../../apps/desktop/src/renderer/src/components/AgentTaskAction.tsx)共用 Core 目标规则。Core 由动作定义解析出按来源数区分的目标、触发方式和交接选项。Desktop 菜单与设置矩阵消费相同的解析结果。客户端负责把触发条件与当前宿主、Executor 和位置事实结合，实际准入仍由各操作 owner 核对。设置矩阵随编辑草稿生成，不持久化第二份能力表，不启动目录读取或 Agent 探测。普通任务沿[会话输入](../../apps/desktop/src/renderer/src/lib/agent-task-handoff.ts)交付，正式接手沿[原交接操作](spatial-state.md#derive-的交接步骤)确认。资料引用保留上游选定的范围。
+[动作目录](../../packages/core/src/agent-derived-actions.ts) 用来源 Agent 的 Host 和 Session 标识表达上下文。入口负责形成选区。菜单展示、执行准入与交付分开判断。
+
+- **展示**　Core 按来源数量解析目标、触发方式和交接选项。[单来源的目标选择](../../apps/desktop/src/renderer/src/components/AgentDeriveDestination.tsx)、[任务选择](../../apps/desktop/src/renderer/src/components/AgentTaskAction.tsx)与设置矩阵共享规则。矩阵从编辑草稿生成，不持久化第二份能力表，也不启动目录读取或 Agent 探测。
+- **准入**　客户端结合触发条件与当前宿主、Executor 和位置事实展示入口。实际操作仍由各自 owner 核对，菜单可见不能授予执行权限。
+- **交付**　普通任务沿[会话输入](../../apps/desktop/src/renderer/src/lib/agent-task-handoff.ts)交付，正式接手沿[原交接操作](spatial-state.md#derive-的交接步骤)确认。资料引用保留上游选定的范围。
 
 [Agent 目录](../../apps/desktop/src/renderer/src/lib/agent-directory.ts)的候选选择和搜索同时服务于 [Composer 的 @](../../apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx)、[已有 Agent 选择器](../../apps/desktop/src/renderer/src/components/ExistingAgentField.tsx)与 [`focus.agents` 查询](../../apps/desktop/src/renderer/src/lib/focus-read-projection.ts)。界面打开候选时按需订阅。关闭后选人控件只跟随选中的原会话。只读来源可用于识别对象，投递前仍需核对原会话、执行条件及动作限制。
 

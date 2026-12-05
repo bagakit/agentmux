@@ -57,7 +57,8 @@ PMO 复用同一路径。启动与角色模板保留公开的 `goal` 和 `entry`
 
 ### 改完验证什么
 
-- 修改源模板或指南正文后，从仓库根运行 `pnpm --filter @agentmux/core generate:guides`。它也会编译协议与官方日程。用 `node packages/core/scripts/generate-guides.mjs --check` 检查生成物是否同步，类型与实际渲染另按[指南验证表](../../packages/core/guides/README.md#validation-and-delivery)执行。
+- **检查已有产物。** 从仓库根运行 `node packages/core/scripts/generate-guides.mjs --check`，只比对生成物。需要同时核对类型与实际渲染时按[指南验证表](../../packages/core/guides/README.md#validation-and-delivery)执行。
+- **更新产物。** 改过模板或指南正文，运行 `pnpm --filter @agentmux/core generate:guides`，再执行上述检查。它导入协议编译器，同时生成协议、官方日程和手册。仅编译协议不能保证引用它的手册已更新。
 - 改发送路径，核对[日常、转正和 Dreaming 的实际输入](../../apps/host/test/knowledge-consolidation.test.ts)、[普通输入和心跳](../../apps/host/test/mote-work-continuity-guidance.test.ts)或[晋升接手](../../apps/desktop/test/takeover-flow.test.tsx)。
 - 改手册路由，核对[阶段组合](../../packages/core/test/knowledge-playbook.test.ts)和[编译后的 CLI 回执](../../packages/core/test/agentmux-cli-module-skills.test.ts)。[独立安装检查](../../packages/core/scripts/verify-system-guides.mjs)逐个调用注册手册，核对操作名、只读回执、正文、连接数和用户目录。验证后续任务是否用对记忆，另见[复用评测](../testing/mote-knowledge-reuse.md)。
 
@@ -67,7 +68,7 @@ Agent 在用户项目中如何找原文、处理断链和例外，由[知识指�
 
 ### 内置 Schedule 的发布入口
 
-在 [definitions.json](../../packages/official-schedules/definitions.json) 编辑定义，在 [Schedule 模板](../../packages/official-schedules/official-schedules.amux.prompt.md) 编辑任务。仓库根目录运行 `node packages/core/scripts/generate-amux-protocols.mjs` 后，Core 文案与[可分发目录](../../packages/official-schedules/catalog.json) 来自同一次编译。用 `pnpm --filter @agentmux/official-schedules pack` 单独打包[资源包](../../packages/official-schedules/README.md)。
+在 [definitions.json](../../packages/official-schedules/definitions.json) 编辑定义，在 [Schedule 模板](../../packages/official-schedules/official-schedules.amux.prompt.md) 编辑任务。仅核对协议和[可分发目录](../../packages/official-schedules/catalog.json)的生成时，`node packages/core/scripts/generate-amux-protocols.mjs` 会写入这两类产物。交付时沿[联合生成与检查](#改完验证什么)核对引用，再用 `pnpm --filter @agentmux/official-schedules pack` 单独打包[资源包](../../packages/official-schedules/README.md)。
 
 ## 原 owner 与冻结输入
 

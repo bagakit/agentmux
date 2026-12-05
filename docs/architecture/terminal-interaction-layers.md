@@ -181,9 +181,12 @@ Desktop 让 xterm 解析 Kitty 协商并维护正常屏和备用屏的状态栈�
 
 ### 4.1 受控 value 在组字中途被回写
 
-**成因**：React 的 `updateTextarea` 无条件执行 `element.value = value`，每次变更后 `restoreStateOfTarget` 还会重贴 props。组字期间 DOM 里是候选预览串，任何 `props.value ≠ DOM` 都会触发一次回写，打断或替换正在组的字。
+React 的 `updateTextarea` 在目标值与 DOM 值不同时回写受控值。组字期间 DOM 装的是候选预览串，若受控渲染仍给旧草稿，渲染或受控状态恢复便可能打断组字。
 
-**当前机制**：组字期间 [composer-composition.ts](../../packages/client-ui/src/lib/composer-composition.ts): `composerRenderValue` 返回一份镜像（直接读 `event.currentTarget.value`），使 `value !== element.value` 恒不成立；这层封装在可复用的 [ComposerTextarea.tsx](../../packages/client-ui/src/input/ComposerTextarea.tsx) 中，需要受控组字的 textarea 消费同一个壳。Agent Composer 本身使用 [ComposerCompletionEditor](../../packages/client-ui/src/components/ComposerCompletionEditor.tsx)，组字、选区与撤销由该编辑器持有，宿主只持有草稿。调用范围以当前源码为准，不以旧的输入框数量判断完整接入。
+要先核对实际输入控件。
+
+- [ComposerTextarea](../../packages/client-ui/src/input/ComposerTextarea.tsx) 用 [`composerRenderValue`](../../packages/client-ui/src/lib/composer-composition.ts) 镜像 `event.currentTarget.value`。镜像不排队或重放外部写入，`compositionEnd` 提交最终 DOM 值可能覆盖组字中的外部更新。调用方须协调这些写入。
+- Agent Composer 使用 [ComposerCompletionEditor](../../packages/client-ui/src/components/ComposerCompletionEditor.tsx)。组字、选区与撤销由该编辑器持有，宿主只持有草稿。核对 textarea 的接线不能证明这个编辑器的行为。
 
 **判别**：打一段中文、删掉、再打，出现没输入过的旧字符。
 
@@ -193,7 +196,9 @@ Desktop 让 xterm 解析 Kitty 协商并维护正常屏和备用屏的状态栈�
 
 **成因**：确认候选词用的也是 Enter。不判断这次 Enter 是否属于输入法，确认候选就会被当成提交。
 
-**当前机制**：判据读四个来源：`event.isComposing`、`event.keyCode === 229`、`event.nativeEvent.isComposing`、`event.nativeEvent.keyCode === 229`；第四个最容易漏，部分输入法只在原生事件上给 229。唯一定义是 [ime-keyboard-event.ts](../../packages/client-ui/src/lib/ime-keyboard-event.ts): `isImeOwnedKeyboardEvent`（包出口 `@agentmux/client-ui/ime-keyboard-event`）；Desktop 的 [ime-composition-keyboard-event.ts](../../apps/desktop/src/renderer/src/lib/ime-composition-keyboard-event.ts): `isImeCompositionKeyDown` 直接委托给它。Agent Composer 的提交键经 [composer-keyboard.ts](../../packages/client-ui/src/lib/composer-keyboard.ts): `matchComposerShortcut` 匹配，IME 拥有的事件在这里返回 `null`。
+[`isImeOwnedKeyboardEvent`](../../packages/client-ui/src/lib/ime-keyboard-event.ts)（`@agentmux/client-ui/ime-keyboard-event`）同时核对事件自身和 `nativeEvent`。任一层的 `isComposing` 或 `keyCode === 229` 都能表明输入法仍持有事件。部分输入法只在原生事件给出 229。
+
+Desktop 的 [`isImeCompositionKeyDown`](../../apps/desktop/src/renderer/src/lib/ime-composition-keyboard-event.ts) 直接委托该判据。Agent Composer 的 [`matchComposerShortcut`](../../packages/client-ui/src/lib/composer-keyboard.ts) 对这类事件返回 `null`。
 
 **不变量**：不手抄这个谓词的任何子集。Agent Composer 曾只手抄其中两个来源（`nativeEvent?.isComposing || keyCode === 229`），提交 `d4e38d1d6e` 改为调用四路谓词，并用每次只标记一个来源的用例区分生产代码实际读的是哪一侧。
 
@@ -235,7 +240,10 @@ Attachment 的恢复、揭示与尺寸提交见 [Terminal Runtime 的回放和�
 
 ### 5.3 replay 与 live 是不相交的两条流
 
-[TerminalView.tsx](../../apps/desktop/src/renderer/src/components/TerminalView.tsx) 中的 `readyForLiveOutput` 标记首次交接；`replayingContinuation` 与 `historicalOutputDepth` 继续区分恢复与历史解析。OSC 处理器读取实际的 replay 范围，不能只凭首次 live 已就绪判断之后的历史字节可以回答颜色查询或写剪贴板。首次 replay 期间的 live 事件进入有界缓冲（`MAX_PENDING_OUTPUT_EVENTS` / `MAX_PENDING_OUTPUT_BYTES`），随后排空；重叠由 [live-output.ts](../../packages/client-ui/src/terminal/live-output.ts): `composeTerminalLiveOutputWrite` 判定为全部已见、部分已见或真实断档。
+[TerminalView](../../apps/desktop/src/renderer/src/components/TerminalView.tsx) 按来源区分字节的用途。刷新结果和 live 事件可能携带同一段原始输出。
+
+- **交接与去重**　首次 replay 期间的 live 事件进入有界缓冲（`MAX_PENDING_OUTPUT_EVENTS` / `MAX_PENDING_OUTPUT_BYTES`），随后排空。[`composeTerminalLiveOutputWrite`](../../packages/client-ui/src/terminal/live-output.ts) 区分全部已见、部分已见和真实断档。
+- **动作归属**　`readyForLiveOutput` 只说明首次交接。还要核对 `replayingContinuation`、`historicalOutputDepth` 与 `pendingLiveRepair`。历史不触发颜色回复或剪贴板写入。修复中已接纳的实时动作等连续性确认后按原归属处理一次（`repairEffects`）。
 
 ### 5.4 输入的两个事件源与唯一写出口
 

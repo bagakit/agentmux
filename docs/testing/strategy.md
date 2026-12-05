@@ -210,7 +210,7 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 
 每个现场性能或可靠性问题都沿原模块回流。先把触发条件缩成可公开复现的输入，去掉用户内容和本机信息。同一机制的变体追加到已有用例。修复前证明能复现，修复后核对原结果和代价，保留实际调用链。可靠性案例还要观察有意义的数量，例如重复次数、漏项数、重试工作量或恢复后残留量。没有可信量尺时先保留行为验证，明确缺什么、由谁补和复验条件，不能填零。复盘用模块与检查名指向基准，不复制基准清单。每项修复还须给出[可复核的结果与依据](../guides/incident-writing.md#8-验证)。
 
-各模块在自己的 `quality-gate.json` 声明基准。系统从同一份清单汇总验证、基准与缺口。登记不会自动证明通过。日常只跑受影响的检查，跨模块共用真实消费者；全量和装机对照按风险安排。发布影响仍按[验收分级](#任务验收与假绿防护)判断。
+各模块在自己的 `quality-gate.json` 声明基准。系统从同一份清单汇总验证、基准与缺口。登记不会自动证明通过。日常只跑受影响的检查，跨模块共用真实消费者；全量和装机对照按风险安排。发布影响仍按[评审严重度与未完成项](#评审严重度与未完成项)判断。
 
 **登记与复测**
 
@@ -260,7 +260,11 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 | Codex terminal handshake | fake + real Codex 发出 terminal query；Core 只回复 flags 0 并持久化可恢复 Input receipt |
 | Prompt readiness epoch | 用原 Run 的 continuation、ordered bytes 与 Resize 检验[屏幕观察](../../packages/core/src/screen-evidence.ts)可报告的渲染位置，并以 epoch/CAS 验证过期帧不能更新投递记录。Gap、checkpoint 或观察不可用时保持未知，保留健康终端。输入资格归[输入环境合同](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)。 |
 | Prompt crash recovery | 分别检查人工当前终端、原生输入和含准备阶段的冻结计划。按确定性 operation ID 核对各阶段的已写字节和回执；在重启、历史同文、丢失 ACK 后均只续接原操作。对冻结中断覆盖两种反例：画面空闲但缺原生编辑区事实时保留原输入；画面布局变化而原生来源、回合和编辑区仍被确认时只继续尚未执行的阶段。 |
-| typed Agent interaction | Core 验证 exact Session/Run/request/option，拒绝未知、重复或不完整 response；ACP delivery 与 semantic settlement、Native recoverable Input claim 分开证明。普通 Prompt 在 pending interaction 期间受限，原生 `writeAgent` 输入仍可用，不能把 typed response 路径变成对健康终端的封锁。accepted/unknown 不等于批准，不自动重放。 |
+| typed Agent interaction | Core 核对原 Session、Run、请求和选项。拒绝错目标、不完整或冲突的回答。同一操作查询原回执不能再次派发。按[原请求与输入回执](../design/behavior/agent-capabilities-and-messaging.md#原请求与输入回执)分别验证通道写入、退出待答与原生完成。 |
+
+用两种相反的请求证明回答资格。可回传的原权限 Hook、ACP 或原生 RPC 请求须核准回答者和原通道。只有终端观察的请求应拒绝首次结构化回答，断言零写入且保留原请求和健康 `writeAgent` 输入。已有 PTY 回答只核对原操作与原字节范围。部分写入、结果未知或仅共享游标推进时不重发、不代签批准。
+
+待答期间普通 Prompt 不能冒充回答。另验[独立原生队列](../design/behavior/agent-capabilities-and-messaging.md#steer-与-provider-输入能力)已获准确资格时的新人工消息，不能把排队成功当成旧请求已经结束。
 
 ### 终端与响应
 
@@ -677,7 +681,7 @@ macOS Verify 执行此原生用例，计时使用与 Desktop 一致的 Vite 生�
 
 ### 按变化选择回归用例
 
-下表按[评审严重度](#任务验收与假绿防护)定级。组合输入按所改 owner 选择，同一不变量在最快权威层反证一次，再沿实际产品消费者证明接线。影响公共行为、回执、发现或路由时验证受影响的 RPC／CLI。不同故障状态共用同一实际出口时，优先验证能同时覆盖出口与影响的场景。
+下表按[评审严重度](#评审严重度与未完成项)定级。组合输入按所改 owner 选择，同一不变量在最快权威层反证一次，再沿实际产品消费者证明接线。影响公共行为、回执、发现或路由时验证受影响的 RPC／CLI。不同故障状态共用同一实际出口时，优先验证能同时覆盖出口与影响的场景。
 
 | 受影响路径 | 最小用例与观察 | 常见失败定级 |
 | --- | --- | --- |

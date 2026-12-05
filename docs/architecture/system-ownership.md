@@ -62,7 +62,12 @@ flowchart LR
 [`agentmux.ts`](../../packages/core/src/agentmux.ts) 解析 CLI 后通过 `connectAgentMuxRpc` 调用共享 [`AgentMuxRpcService`](../../packages/core/src/public-rpc-service.ts)。图中的「共享 JSON-RPC 业务服务」由两个 [`AgentMuxControlServer`](../../packages/core/src/public-rpc-server.ts) 实例承载：
 
 - 独立 [Host](../../apps/host/src/host.ts) 的实例监听 `control.sock`（`defaultAgentMuxControlSocketPath`，[runtime-paths.ts](../../packages/core/src/runtime-paths.ts)），接入 Core clients、可移植领域 owner 和事实观察入口。CLI 默认连接这个 socket，Core 也把它作为 `AGENTMUX_RPC_ENDPOINT` 注入托管 Agent。
-- Desktop Main 在 [IPC 入口](../../apps/desktop/src/main/ipc.ts) 另起一个实例，监听 `control.sock.desktop`（`desktopBusinessSocketPath`，[desktop-host.ts](../../apps/desktop/src/main/desktop-host.ts)），提供原生宿主能力。Host 本身未注入的 Desktop 原生方法（工作面控制等）由 Host 服务的 `forwardControl`／`forwardSubscription` 转到这个 socket，携带原调用者凭据；设备主体另带一份只能认领一次的 forwarding 授权。两侧的 `forwardingPeer` 分别指向对端 socket（Host 指向 `control.sock.desktop`，Main 指向 `control.sock`），只用于接收方回到对端认领这份授权（[rpc-forwarding.ts](../../packages/core/src/rpc-forwarding.ts) 的 `receiveForwardedCall`），不是请求的转发通道。
+- Desktop Main 在 [IPC 入口](../../apps/desktop/src/main/ipc.ts) 另起一个实例，监听 `control.sock.desktop`（`desktopBusinessSocketPath`，[desktop-host.ts](../../apps/desktop/src/main/desktop-host.ts)），提供原生宿主能力。
+
+一次跨端调用中要区分两条路径。
+
+1. **转发业务**　Host 未注入的 Desktop 原生方法（如工作面控制）经 Host 的 `forwardControl`／`forwardSubscription` 发往 Desktop socket，携带原调用者凭据。设备主体还需要只能认领一次的 forwarding 授权。
+2. **认领授权**　[`receiveForwardedCall`](../../packages/core/src/rpc-forwarding.ts) 从接收方回到预设的 `forwardingPeer` 核对授权。Host 指向 `control.sock.desktop`，Main 指向 `control.sock`。这个回查地址不决定业务请求去向。
 
 业务服务向各 owner 委托操作，不复制其事实。工作面操作经 [DesktopControlIpcBridge](../../apps/desktop/src/main/control-ipc-bridge.ts) 和 Renderer 的 [Control 接收入口](../../apps/desktop/src/renderer/src/lib/control-api.ts) 进入 [Store 的 `executeControl`](../../apps/desktop/src/renderer/src/store.ts)，空间判定复用 [Control helpers](../../apps/desktop/src/renderer/src/lib/control.ts)。
 
@@ -72,7 +77,11 @@ Browser 包按能力提供 package exports。Desktop 和无窗口宿主依赖公
 
 ## Mote 的 Handson Thread
 
-Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](../../apps/host/src/mote-handson.ts)。Mote 的原 [DialogueStore](../../packages/core/src/mote/dialogue-store.ts) 先保存明确的 Project、显示 Group、操作及归属，沿同一索引提供 Mote 列表和项目 Agent 的逆向入口。`agent.open` 仍负责原创建身份、首条输入及空间绑定；两侧导航读取该回执对应的同一个 AgentSession。只读检查按原创建身份观察已留存事实，明确继续才保存尚未确认的关系。同一操作 ID 保留原选择，即使观察或 Thread 关联失败也能从原项目工作面使用已确认的 Session。确认未受理的操作保留独立的终态，可按原 ID 读取，项目 Thread 目录只返回已受理的关系。产品范围见 [Handson 的项目关系与接续](../design/behavior/motes-and-coordination.md#handson-的项目关系与接续)。
+Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](../../apps/host/src/mote-handson.ts)。同一操作 ID 保留原选择。产品范围见 [Handson 的项目关系与接续](../design/behavior/motes-and-coordination.md#handson-的项目关系与接续)。
+
+- Mote 的 [DialogueStore](../../packages/core/src/mote/dialogue-store.ts) 先保存明确的 Project、显示 Group、操作及归属。Mote 列表与项目 Agent 的逆向入口读取同一索引。确认未受理的终态可按原 ID 查，项目 Thread 目录只列已受理关系。
+- `agent.open` 负责原创建身份、首条输入及空间绑定。两侧导航指向回执中的同一个 AgentSession。观察或 Thread 关联失败时，原项目工作面仍能使用已确认的 Session。
+- 只读检查只观察原创建身份已留存的事实。明确继续才保存尚未确认的关系。
 
 ## Automation
 
@@ -101,7 +110,15 @@ Automation 的时间规则依赖 [`@agentmux/cadence`](../../packages/cadence/RE
 
 产品目标身份与执行凭据分属两条关系。Core 负责确认一个持久 Agent 与其当前接收 Session 的归属；Host 的安排保存 Agent 目标和授权，并在准备本轮时读取这段关系。Core 的派发与历史回执继续使用准确的 Session、Run 和输入键。具体约束见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。
 
-运行在本地的普通 Progress 与普通 Schedule 的 Thread 路径保存 `targetAgentId`。Core 的 Session store 持有当前 Session 及历史绑定，并在同一事务中核对原执行范围与后继创建回执后才更新当前 Session；Host 解析下一未派发轮次的接收者，已持久化的投递仍沿原操作键检查。需要原子转移时，Host 在同一 SQLite 事务内改写安排归属并保存交接回执，安排 ID 与历史保持连续。Host 通过原事务回执区分已提交、确认未提交和未知，已确认未提交即释放相应安排的写入限制。仍使用旧直接 Session 输入且支持迁移的 Schedule 须先沿现有入口转到 Thread。直接 Check-in 仍保留自己的原会话衔接。跨 Host 或执行目录的 Automation 转移暂不支持。 [Agent 归属](../../packages/core/src/agent-session-store.ts) · [Thread 发生项](../../apps/host/src/mote-schedule-threads.ts) · [Host 安排管理](../../apps/host/src/continuous-progress-loop-manager.ts)
+本地普通 Progress 和普通 Schedule 的 Thread 路径保存 `targetAgentId`。换接收者时分三处核对。
+
+| 对象 | 判定 |
+| --- | --- |
+| [Agent 归属](../../packages/core/src/agent-session-store.ts) | Core 在同一事务中核对原执行范围与后继创建回执，再更新当前 Session，保留历史绑定。 |
+| [Thread 发生项](../../apps/host/src/mote-schedule-threads.ts) | Host 只为未派发轮次解析新接收者。已持久投递仍按原操作键检查。 |
+| [Host 安排管理](../../apps/host/src/continuous-progress-loop-manager.ts) | 原子转移在同一 SQLite 事务改写安排归属并保存交接回执，保留安排 ID 和历史。按原回执区分已提交、确认未提交与未知。确认未提交即释放相应写入限制。 |
+
+使用旧直接 Session 输入且支持迁移的 Schedule 须先沿现有入口转到 Thread。直接 Check-in 保留原会话衔接。跨 Host 或执行目录的 Automation 转移暂不支持。
 
 Agent 范围读取使用 Core 的 Session 反查来确认当前 Agent。Host 在既有安排索引中按 Agent 归属选取相符记录，结果用 `agentScope` 给出原 owner 确认的 Agent 和精确查询地址。普通 Progress 的原操作回查只在这个范围内点读持久记录。已有旧直接安排可按原 Session 查询。旧版普通本地 Progress 和 Thread 在准备下一次尚未认领的检查时，沿原安排确认并保存 Agent 归属。Progress 的执行地址未变化时保留原输入代次。管理普通安排时沿当前 Agent 重新核对准确接收者，Mote 角色与 Goal 权限继续沿各自的原 owner。实际派发的 Session／Run 与单轮回执独立保留。 [公共回执](../../packages/core/src/public-rpc-schedules.ts) · [Host Agent 接线](../../apps/host/src/automation-owner.ts)
 
