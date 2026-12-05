@@ -20,7 +20,7 @@ import { useAppStore, retainConversationLandmarkIntent, clearConversationLandmar
 import { conversationLandmarkIntentKey, conversationLandmarkRecordKey } from '../lib/conversation-landmark-intent'
 import { checkRecallCard, saveRecallCard } from '../lib/recall-card-capture'
 import { recallIntentKey } from '../lib/recall-card-intent'
-import { readRecallSource } from '../lib/recall-card-source'
+import { readRecallSource, recallSourceTitle } from '../lib/recall-card-source'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 const BookmarkIcon = semanticIconComponent('object.bookmark'), CloseIcon = semanticIconComponent('action.close')
@@ -323,7 +323,7 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
       if (!point) {
         const draft = { id: mintObjectId(), name: 'Conversation excerpt', reference, ...(routeHostId ? { routeHostId } : {}) }
         source = await readRecallSource(toCard(draft))
-        const line = source?.text.split(/\r?\n/u).map(text => text.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().replace(/^#{1,6}\s+/u, '')).find(Boolean)
+        const line = source && recallSourceTitle(source.text)
         if (line) {
           const excerpt = Array.from(line)
           draft.name = excerpt.length > 72 ? excerpt.slice(0, 71).join('').trimEnd() + '…' : line
