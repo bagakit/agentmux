@@ -107,7 +107,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'settings.browser-links': 'List or forget remembered choices for opening application links.',
   'settings.channels': 'Choose which communication channels appear in the App header.',
   'settings.channels.header': 'Inspect or change header visibility for one adapter.',
-  'settings.derived-actions': 'Manage saved actions for opening Agents from existing Sessions.',
+  'settings.derived-actions': 'Set official Derive preferences and manage custom actions for one or more source Agents.',
   'settings.executors': 'Discover and configure Executors, check availability and manage Hooks.',
   'settings.goals': 'Customize the actions offered for Goals.',
   'settings.goals.common-actions': 'Review or save ordered actions and their linked Prompts.',

@@ -283,6 +283,10 @@ export function resolveAgentDerivedActions(config: AgentDerivedActionsConfig | u
   })
 }
 
-export function composeAgentDerivedAction(action: Pick<AgentDerivedAction, 'instruction'>, source: AgentTakeoverContextSource): string {
-  return composeAgentPrompt(action.instruction, agentSourceContextNote(source, 'local')).text
+/** Host names belong to the initiating Core. A remote recipient only shares its own local namespace. */
+export function composeAgentDerivedAction(action: Pick<AgentDerivedAction, 'instruction'>, source: AgentTakeoverContextSource,
+  recipientHostId = source.hostId): string {
+  const readHost = source.hostId && source.hostId === recipientHostId ? 'local'
+    : recipientHostId === 'local' ? source.hostId ?? null : null
+  return composeAgentPrompt(action.instruction, agentSourceContextNote(source, readHost)).text
 }

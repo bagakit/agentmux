@@ -738,11 +738,48 @@ export class AgentMuxRpcService {
     return { owner, params: { ...p, consumerId } }
   }
 
-  /**
-   * `derived-action` content is a public shorthand. Expand it here, once, into the ordinary
-   * new-agent or fork-agent content the spatial owner already admits: the same Core prompt the
-   * Desktop menu sends, from the exact source Session and the saved definition.
-   */
+  private async agentContextAt(scope: AgentMuxRpcCoreClient, input: ReturnType<typeof parseAgentContextParams>, context: AgentMuxRpcCallContext) {
+    if (scope.client.forwardRpc) {
+      // Configured Host names are routes on this client. The remote Core owns
+      // its local namespace; never pass a Desktop route as native identity.
+      const forwarded = forwardAgentContextParams(input)
+      // Authentication stays at ingress; only this exact read borrows the
+      // original configured carrier, as agent.history does. Never export
+      // a source Agent capability as another Runtime's local identity.
+      const { caller: _localCaller, ...readContext } = context
+      const page = await scope.client.forwardRpc('agent.context', forwarded.params, readContext)
+      return forwardAgentContextPage(page, input, forwarded.sourceHostId)
+    }
+    const descriptor = (await scope.client.sessionHistorySources({ agentSessionId: input.agentSessionId, ...(context.signal ? { signal: context.signal } : {}) })).find(source => source.agentSessionId === input.agentSessionId && source.hostId === input.hostId)
+    if (!descriptor) throw new AgentMuxError(`Session ${JSON.stringify(input.agentSessionId)} is not retained on route Host ${JSON.stringify(input.hostId)}. Rediscover it with agent ls on the same endpoint.`, 'UNKNOWN_AGENT_SESSION')
+    context.signal?.throwIfAborted()
+    return readAgentContext(scope.client, input, descriptor)
+  }
+
+  /** Keep a Session read on the source selected for this handoff, even if the Host alias is reassigned. */
+  private async takeoverContextAt(scope: AgentMuxRpcCoreClient & { runtimeId: string },
+    source: import('./agent-takeover.js').AgentTakeoverSource, context: AgentMuxRpcCallContext) {
+    context.signal?.throwIfAborted()
+    await context.assertCurrent?.()
+    const changed = () => new AgentMuxError('The source changed while reading the handoff. Inspect the original Agent and Run.', 'AGENT_TAKEOVER_SOURCE_CHANGED')
+    const { hostId, agentSessionId, expectedRun } = source
+    if (!agentSessionId) {
+      // The native-history port owns Executor validation. Recheck its Host after the read.
+      const page = await this.call('agent.native.history', { hostId, executorId: source.executorId!, source: source.nativeSource!, limit: 100 }, context)
+      const owners = (await this.clients(hostId)).filter(entry => entry.hostId === hostId)
+      if (owners.length !== 1 || (await owners[0]!.client.agentCreationAuthority()).runtimeId !== scope.runtimeId) throw changed()
+      return page
+    }
+    const page = await this.agentContextAt(scope, { hostId, agentSessionId }, context)
+    for (const session of [page.session, page.status?.session]) {
+      if (session && (session.agentSessionId !== agentSessionId || expectedRun && session.run.runId !== expectedRun.runId)) throw changed()
+    }
+    const run = page.status?.run
+    if (run && (run.agentSessionId !== agentSessionId || expectedRun && run.runId !== expectedRun.runId)) throw changed()
+    if ((await scope.client.agentCreationAuthority()).runtimeId !== scope.runtimeId) throw changed()
+    return page
+  }
+
   private async prepareTakeover(params: AgentMuxRpcParams<'agent.open'>, context: AgentMuxRpcCallContext): Promise<void> {
     const request = rpcControlRequest('agent.open', params)
     if (request.operation !== 'agent.open' || request.content.kind !== 'takeover-agent') return
@@ -794,10 +831,12 @@ export class AgentMuxRpcService {
       ? { spaceId: destination.reference.spaceId, zoneId: located.address.zoneId, task: 'integrate' as const } : undefined)
     let contextPage: unknown, diagnostic = 'Read the original complete context through its exact owner.'
     const sameCore = (request.content.agentTarget?.runtimeId ?? current.runtimeId) === identity.runtimeId
-    if (!sameCore) try { contextPage = origin.agentSessionId
-      ? await this.call('agent.context', { hostId: origin.hostId, agentSessionId: origin.agentSessionId }, context)
-      : await this.call('agent.native.history', { hostId: origin.hostId, executorId: origin.executorId!, source: origin.nativeSource!, limit: 100 }, context) }
-    catch (cause) { diagnostic = 'Original context observation is unavailable: ' + String(cause) }
+    if (!sameCore) try {
+      contextPage = await this.takeoverContextAt({ ...matches[0]!, runtimeId: identity.runtimeId }, origin, context)
+    } catch (cause) {
+      if (cause instanceof AgentMuxError && cause.code === 'AGENT_TAKEOVER_SOURCE_CHANGED') throw cause
+      diagnostic = 'Original context observation is unavailable: ' + String(cause)
+    }
     const input = agentTakeoverInput({ hostId: origin.hostId, agentSessionId: origin.agentSessionId, nativeSource: origin.nativeSource,
       executorId: metadata.executorId, diagnostic }, sameCore ? 'local' : null, contextPage, mote)
     context.agentTakeover = { requestId: request.requestId, requestDigest, ...input, preparation: { source: { hostId: origin.hostId, runtimeId: identity.runtimeId, agentSessionId: origin.agentSessionId ?? null, ...(origin.closeOperationId ? { closeOperationId: origin.closeOperationId } : {}), ...(origin.automationOperationId ? { automationOperationId: origin.automationOperationId } : {}), ...(origin.nativeSource ? { nativeSource: origin.nativeSource } : {}), ...(origin.executorId ? { executorId: origin.executorId } : {}), run: session?.run ?? null, organization, ...(organizationIssue ? { organizationIssue } : {}) },
@@ -951,6 +990,11 @@ export class AgentMuxRpcService {
       message: issue ?? 'The Takeover Agent is available. Its Main binding is still unconfirmed.' }] }
   }
 
+  /**
+   * `derived-action` content is a public shorthand. Expand it here, once, into the ordinary
+   * new-agent or fork-agent content the spatial owner already admits: the same Core prompt the
+   * Desktop menu sends, from the exact source Session and the saved definition.
+   */
   private async expandDerivedAction(params: AgentMuxRpcParams<'agent.open'>, context: AgentMuxRpcCallContext): Promise<AgentMuxRpcParams<'agent.open'>> {
     const content = (params as { content?: { kind?: unknown } }).content
     if (!content || content.kind !== 'derived-action') return params
@@ -2484,9 +2528,7 @@ export class AgentMuxRpcService {
             throw new AgentMuxError('The exact Takeover Host is unavailable or ambiguous. Inspect the original operation.', 'CONTROL_UNAVAILABLE')
           return matches[0]!
         },
-        readContext: async source => source.agentSessionId
-          ? await this.call('agent.context', { hostId: source.hostId, agentSessionId: source.agentSessionId }, context)
-          : await this.call('agent.native.history', { hostId: source.hostId, executorId: source.executorId!, source: source.nativeSource!, limit: 100 }, context),
+        readContext: (source, scope) => this.takeoverContextAt(scope, source, context),
         inspect: (scope,key) => this.inspectInputAt(scope,key,context),
         rejoin: async (scope,ref) => {
           if (scope.client.forwardRpc) return await scope.client.forwardRpc('agent.input.rejoin',{ref},await this.inputForwardContext(context))
@@ -4553,23 +4595,7 @@ export class AgentMuxRpcService {
         const input = parseAgentContextParams(p)
         const scopes = (await this.clients(input.hostId)).filter(scope => scope.hostId === input.hostId)
         if (scopes.length !== 1) throw new AgentMuxError(`Context route Host ${JSON.stringify(input.hostId)} is ${scopes.length ? 'ambiguous' : 'not configured'} in this service. Use settings hosts ls or agent ls on the same endpoint; local means the receiving Core service.`, scopes.length ? 'AMBIGUOUS_AGENT_SESSION' : 'UNKNOWN_HOST')
-        const scope = scopes[0]!
-        if (scope.client.forwardRpc) {
-          // Configured Host names are routes on this client. The remote Core owns
-          // its local namespace; never pass a Desktop route as native identity.
-          const forwarded = forwardAgentContextParams(input)
-          // Authentication stays at ingress; only this exact read borrows the
-          // original configured carrier, as agent.history does. Never export
-          // a source Agent capability as another Runtime's local identity.
-          const { caller: _localCaller, ...readContext } = context
-          const page = await scope.client.forwardRpc('agent.context', forwarded.params, readContext)
-          result = forwardAgentContextPage(page, input, forwarded.sourceHostId)
-          break
-        }
-        const descriptor = (await scope.client.sessionHistorySources({ agentSessionId: input.agentSessionId, ...(context.signal ? { signal: context.signal } : {}) })).find(source => source.agentSessionId === input.agentSessionId && source.hostId === input.hostId)
-        if (!descriptor) throw new AgentMuxError(`Session ${JSON.stringify(input.agentSessionId)} is not retained on route Host ${JSON.stringify(input.hostId)}. Rediscover it with agent ls on the same endpoint.`, 'UNKNOWN_AGENT_SESSION')
-        context.signal?.throwIfAborted()
-        result = await readAgentContext(scope.client, input, descriptor)
+        result = await this.agentContextAt(scopes[0]!, input, context)
         break
       }
       case 'agent.continuity.control': {
@@ -6221,9 +6247,9 @@ export class AgentMuxRpcService {
     return {...(activity ? {activity:await scope.client.readAgentInputActivity(key)} : {}),sourceNow:scope.hostId==='local'?Date.now():undefined,input,record:input ? input.admission : await scope.client.inspectAgentPromptSubmission(key)}
   }
 
-  /** The existing ingress Core journal retains only routing facts, never another envelope/body. */
-  private async messageRouteJournal(local?: readonly AgentMuxRpcCoreClient[]) {
-    local ??= (await this.clients()).filter(scope => scope.hostId === 'local')
+  /** Routes contain no message body. Cross-runtime takeover stages its payload separately until durable intake. */
+  private async messageRouteJournal(clients?: readonly AgentMuxRpcCoreClient[]) {
+    const local = (clients ?? await this.clients()).filter(scope => scope.hostId === 'local')
     if (local.length > 1) throw new AgentMuxError('The original message ingress journal is ambiguous. No input was rerouted.', 'CONTROL_UNAVAILABLE')
     return new DurableAgentMuxMessageQueue(local.length === 1 ? local[0]!.client.agentMessageQueuePath() : undefined)
   }

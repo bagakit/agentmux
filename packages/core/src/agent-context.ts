@@ -15,7 +15,7 @@ export type AgentContextPage = {
   sourceHostId: string
   agentSessionId: string
   descriptor: AgentSessionHistoryDescriptor
-  session: Awaited<ReturnType<AgentMuxClient['readAgentSessions']>>[number] | null
+  session: Awaited<ReturnType<AgentMuxClient['readAgentSession']>>
   status: Awaited<ReturnType<AgentMuxClient['statusAgent']>> | null
   runtimeDiagnostics: Awaited<ReturnType<AgentMuxClient['runtimeDiagnostics']>> | null
   captured: AgentTimelineSnapshot | null
@@ -23,7 +23,7 @@ export type AgentContextPage = {
   unavailable: AgentContextIssue[]
   nextCursor: string | null
 }
-export type AgentContextOwner = Pick<AgentMuxClient, 'sessionTimeline' | 'sessionHistorySources' | 'sessionHistoryPage' | 'readAgentSessions' | 'statusAgent' | 'runtimeDiagnostics'>
+export type AgentContextOwner = Pick<AgentMuxClient, 'sessionTimeline' | 'sessionHistorySources' | 'sessionHistoryPage' | 'readAgentSession' | 'statusAgent' | 'runtimeDiagnostics'>
 type Cursor = { version: 1; hostId: string; agentSessionId: string; binding: string; capturedAnchorId: string | null; capturedCount: number | null; capturedIdsHash: string | null; capturedOffset: number; capturedDone: boolean; nativeCursor: string | null; nativeDone: boolean }
 const CURSOR_FIELDS = ['version', 'hostId', 'agentSessionId', 'binding', 'capturedAnchorId', 'capturedCount', 'capturedIdsHash', 'capturedOffset', 'capturedDone', 'nativeCursor', 'nativeDone'] as const
 const invalidCursor = (): never => { throw new AgentMuxError('Context cursor does not belong to these original sources. Read a fresh page for this exact Host and Session.', 'AGENT_CONTEXT_SOURCE_CHANGED') }
@@ -87,10 +87,10 @@ export async function readAgentContext(owner: AgentContextOwner, input: AgentCon
       return null
     }
   }
-  const [timeline, native, sessions, status, runtimeDiagnostics] = await Promise.all([
+  const [timeline, native, session, status, runtimeDiagnostics] = await Promise.all([
     read('captured', () => owner.sessionTimeline(input.agentSessionId)),
     cursor.nativeDone ? Promise.resolve(null) : read('native', () => owner.sessionHistoryPage(input.agentSessionId, { limit: input.limit ?? AGENT_CONTEXT_DEFAULT_LIMIT, ...(cursor.nativeCursor === null ? {} : { cursor: cursor.nativeCursor }) })),
-    read('session', () => owner.readAgentSessions()),
+    read('session', () => owner.readAgentSession(input.agentSessionId)),
     descriptor.state === 'retired' ? Promise.resolve(null) : read('status', () => owner.statusAgent(input.agentSessionId)),
     read('runtime', () => owner.runtimeDiagnostics())
   ])
@@ -132,7 +132,7 @@ export async function readAgentContext(owner: AgentContextOwner, input: AgentCon
   cursor.binding = binding(current)
   const hasMore = !cursor.capturedDone || !cursor.nativeDone
   return { hostId: input.hostId, sourceHostId: current.hostId, agentSessionId: input.agentSessionId, descriptor: current,
-    session: sessions?.find(session => session.agentSessionId === input.agentSessionId && session.hostId === input.hostId) ?? null,
+    session: session?.agentSessionId === input.agentSessionId && session.hostId === input.hostId ? session : null,
     status, runtimeDiagnostics, captured, native, unavailable,
     nextCursor: hasMore ? Buffer.from(JSON.stringify(cursor)).toString('base64url') : null }
 }

@@ -35,6 +35,15 @@ export type AgentTakeoverRecipientObservation = {
   handoff?: 'confirmed' | 'unconfirmed'
 }
 
+/** Launch and PTY receipts prove transport only. A recoverable Provider also needs its durable conversation identity. */
+export function takeoverTransportConfirmed(input: {
+  requiresNativeAdmission: boolean
+  durableNativeIdentity: boolean
+  resumeStrategy(): import('./types.js').AgentResumeStrategy['kind'] | undefined
+}): boolean {
+  return !input.requiresNativeAdmission && (input.durableNativeIdentity || input.resumeStrategy() === 'none')
+}
+
 /** A confirmed first Run exit with no native recovery or admission evidence. */
 export function takeoverRecipientExited(observation: AgentTakeoverRecipientObservation | undefined): boolean {
   return Boolean(observation && (observation.run.state === 'exited' || observation.run.state === 'interrupted') &&

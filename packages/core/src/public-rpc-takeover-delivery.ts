@@ -8,6 +8,7 @@ import { agentInputSubmissionStatus, type AgentInputSubmissionReceipt } from './
 import { parseAgentStopInspection, parseAgentStopReceipt } from './agent-stop-receipt.js'
 import {
   parseTakeoverAutomationReceipt,
+  takeoverTransportConfirmed,
   type AgentTakeoverDelivery,
   type AgentTakeoverDeliveryResult,
   type AgentTakeoverSource
@@ -21,10 +22,10 @@ import type { AgentInputSubmit, AgentInputSubmitResult } from './agent-input-sub
 type DeliveryKey = AgentInputSubmitResult['key']
 type DeliveryPorts = {
   assertCurrent(): Promise<void>
-  journal: Pick<DurableAgentMuxMessageQueue, 'takeoverDeliveryRoute'>
+  journal: Pick<DurableAgentMuxMessageQueue, 'takeoverDeliveryRoute' | 'pendingTakeoverPrompt' | 'releaseTakeoverPrompt'>
   schedules: AgentMuxRpcSchedulesOwner | undefined
   endpoint(hostId: string): Promise<AgentMuxRpcCoreClient>
-  readContext(source: AgentTakeoverSource): Promise<unknown>
+  readContext(source: AgentTakeoverSource, scope: AgentMuxRpcCoreClient & { runtimeId: string }): Promise<unknown>
   inspect(scope: AgentMuxRpcCoreClient, key: DeliveryKey): Promise<Pick<AgentInputSubmitResult, 'input' | 'record'>>
   rejoin(scope: AgentMuxRpcCoreClient, ref: AgentInputSubmissionReceipt['ref']): Promise<AgentInputSubmissionReceipt>
   submit(scope: AgentMuxRpcCoreClient, input: AgentInputSubmit): Promise<AgentInputSubmitResult>
@@ -76,12 +77,14 @@ async function prepare(request: AgentTakeoverDelivery, ports: DeliveryPorts, rec
   if (sameCore && source.agentSessionId === recipient.agentSessionId)
     throw new AgentMuxError('Choose another Agent to take over the work.', 'AGENT_TAKEOVER_SOURCE_CHANGED')
   const { metadata } = await readOriginalTakeoverSource(origin.client, source)
+  if (!sameCore && prior) return { sourceRuntimeId: origin.runtimeId, prompt: null }
   let contextPage: unknown,
     diagnostic = 'Read the original complete context through its exact owner.'
   if (!sameCore) {
     try {
-      contextPage = await ports.readContext(source)
+      contextPage = await ports.readContext(source, origin)
     } catch (cause) {
+      if (cause instanceof AgentMuxError && cause.code === 'AGENT_TAKEOVER_SOURCE_CHANGED') throw cause
       diagnostic = 'Original context observation is unavailable: ' + describe(cause)
     }
   }
@@ -105,38 +108,55 @@ async function recipientStatus(scope: AgentMuxRpcCoreClient, recipient: AgentTak
   return { session, run }
 }
 
-async function confirmed(
+async function assertRecipientForHandoff(target: AgentMuxRpcCoreClient, recipient: AgentTakeoverDelivery['recipient'], terminalOnly: boolean) {
+  const { session } = await recipientStatus(target, recipient)
+  if (!terminalOnly) return
+  if (!takeoverTransportConfirmed({
+    requiresNativeAdmission: !!session.structuredPromptInput,
+    durableNativeIdentity: !!session.nativeHandle && session.nativeHandlePersistence === 'confirmed',
+    resumeStrategy: () => target.client.catalog().find(p => p.id === session.providerId)?.resumeStrategy.kind
+  })) throw new AgentMuxError(
+    'Terminal input was delivered. Native admission or a durable conversation identity is still unconfirmed. Check the original handoff.',
+    'AGENT_TAKEOVER_HANDOFF_UNCONFIRMED'
+  )
+}
+
+function durableInput(
   receipt: AgentInputSubmissionReceipt | null | undefined,
   key: DeliveryKey,
   route: AgentTakeoverRoute,
-  target: AgentMuxRpcCoreClient,
-  recipient: AgentTakeoverDelivery['recipient']
-) {
-  if (!receipt || receipt.persistence !== 'confirmed' || !isDeepStrictEqual(receipt.key, key)) return false
+  submitted: boolean
+): receipt is AgentInputSubmissionReceipt {
+  if (!receipt || receipt.persistence !== 'confirmed' || !isDeepStrictEqual(receipt.key, key) ||
+    !isDeepStrictEqual(receipt.ref.key, key) || !isDeepStrictEqual(receipt.control.ref, receipt.ref)) return false
   const record = receipt.admission,
     claim = record?.admission
-  if (!claim) return false
+  // Only the original submit ACK identifies the exact content before a linked admission is visible.
+  if (!claim) return submitted && !record
   const intent = claim.intent
   if (
-    record.agentSessionId !== recipient.agentSessionId ||
-    record.run.runId !== recipient.expectedRun.runId ||
+    record.agentSessionId !== key.agentSessionId ||
+    record.run.runId !== key.expectedRun.runId ||
     claim.submissionId !== key.submissionId ||
     intent?.admissionIntent?.kind !== 'session-conversation' ||
     !intent.message?.userContent ||
     digest(intent.message.userContent) !== route.promptDigest
   )
     throw mismatch()
-  const status = agentInputSubmissionStatus(receipt.control, record)
+  return true
+}
+
+async function confirmed(
+  receipt: AgentInputSubmissionReceipt,
+  target: AgentMuxRpcCoreClient,
+  recipient: AgentTakeoverDelivery['recipient']
+) {
+  const status = agentInputSubmissionStatus(receipt.control, receipt.admission)
   if (receipt.status !== status) return false
   if (status === 'admitted') return true
   if (status !== 'terminal-confirmed') return false
-  // Match creation handoff: PTY transport alone cannot confirm a managed actor's native acceptance.
-  const { session, run } = await recipientStatus(target, recipient)
-  return (
-    !session.structuredPromptInput &&
-    run.nativeService === null &&
-    (!!session.nativeHandle || target.client.catalog().some(p => p.id === session.providerId && p.resumeStrategy.kind === 'none'))
-  )
+  await assertRecipientForHandoff(target, recipient, true)
+  return true
 }
 
 async function sourceActions(report: AgentTakeoverDeliveryResult, ports: DeliveryPorts, route: AgentTakeoverRoute, advance: boolean) {
@@ -147,7 +167,7 @@ async function sourceActions(report: AgentTakeoverDeliveryResult, ports: Deliver
   async function assertCurrent() {
     await ports.assertCurrent()
     const target = await endpoint(ports, recipient, route.recipientRuntimeId)
-    await recipientStatus(target, recipient)
+    await assertRecipientForHandoff(target, recipient, report.inputStatus === 'terminal-confirmed')
     if (source.expectedRun) await readOriginalTakeoverSource(origin.client, source)
     await ports.assertCurrent()
   }
@@ -201,6 +221,16 @@ async function sourceActions(report: AgentTakeoverDeliveryResult, ports: Deliver
   }
 }
 
+/** Previously completed source actions remain inspectable even if the recipient's original Run is gone. */
+async function withSourceReceipts(report: AgentTakeoverDeliveryResult, ports: DeliveryPorts, route: AgentTakeoverRoute, advance: boolean) {
+  try {
+    await sourceActions(report, ports, route, advance)
+  } catch (cause) {
+    report.issues.push('Check the original source actions. ' + describe(cause))
+  }
+  return report
+}
+
 export async function deliverAgentTakeover(
   original: AgentTakeoverDelivery,
   inspectOnly: boolean,
@@ -212,18 +242,25 @@ export async function deliverAgentTakeover(
   let retained = await ports.journal.takeoverDeliveryRoute(operationId)
   if (retained && retained.route.requestDigest !== requestDigest) throw mismatch()
   if (inspectOnly && !retained) return { ...original, handoff: 'not-found', issues: [] }
-  const target = await endpoint(ports, recipient, retained?.route.recipientRuntimeId)
-  const prior = await ports.inspect(target, key)
-  let observation = prior.input
   const report: AgentTakeoverDeliveryResult = { ...original, inputKey: key, handoff: 'unconfirmed', issues: [] }
+  let target, prior
+  try {
+    target = await endpoint(ports, recipient, retained?.route.recipientRuntimeId)
+    prior = await ports.inspect(target, key)
+  } catch (cause) {
+    if (!retained) throw cause
+    await ports.assertCurrent()
+    report.issues.push('Check the original receiving Agent. ' + describe(cause))
+    return withSourceReceipts(report, ports, retained.route, false)
+  }
+  let observation = prior.input, submitAcknowledged = false
   if (!inspectOnly && !prior.input && !prior.record && !retained?.restored) {
     const prepared = await prepare(original, ports, target.runtimeId, retained?.route)
-    const candidate = {
+    const binding = {
       operationId,
       requestDigest,
       sourceRuntimeId: prepared.sourceRuntimeId,
-      recipientRuntimeId: target.runtimeId,
-      promptDigest: digest(prepared.prompt)
+      recipientRuntimeId: target.runtimeId
     }
     const { session } = await recipientStatus(target, recipient)
     const native = original.source.nativeSource?.nativeHandle
@@ -236,15 +273,29 @@ export async function deliverAgentTakeover(
     )
       throw new AgentMuxError('Choose an Agent outside the original conversation.', 'AGENT_TAKEOVER_SOURCE_CHANGED')
     await ports.assertCurrent()
-    retained ??= await ports.journal.takeoverDeliveryRoute(operationId, candidate)
-    if (!retained || !isDeepStrictEqual(retained.route, candidate)) throw mismatch()
-    if (!retained.restored) {
+    const crossRuntime = binding.sourceRuntimeId !== binding.recipientRuntimeId
+    const promptDigest = prepared.prompt === null ? null : digest(prepared.prompt)
+    if (!retained && promptDigest && prepared.prompt) {
+      retained = await ports.journal.takeoverDeliveryRoute(operationId, { ...binding, promptDigest }, crossRuntime ? prepared.prompt : undefined)
+    }
+    if (!retained || !isDeepStrictEqual(retained.route, { ...binding, promptDigest: retained.route.promptDigest })) throw mismatch()
+    // A concurrent caller may have committed this same operation with an earlier context page.
+    let prompt = prepared.prompt
+    if (!retained.restored && retained.route.promptDigest !== promptDigest) {
+      if (!crossRuntime) throw mismatch()
+      prompt = await ports.journal.pendingTakeoverPrompt(retained.route)
+    }
+    if (!retained.restored && prompt === null) {
+      // A concurrent owner may have released the content after durable intake. Never reconstruct it.
+      observation = (await ports.inspect(target, key)).input
+      if (!observation) report.issues.push('The original outgoing content is unavailable. Check the original receiving Agent before continuing.')
+    } else if (!retained.restored && prompt !== null) {
       await ports.assertCurrent()
       try {
         const submitted = await ports.submit(target, {
           agentSessionId: recipient.agentSessionId,
           operationId,
-          prompt: prepared.prompt,
+          prompt,
           expectedRun: recipient.expectedRun,
           execution: 'immediate',
           admissionIntent: { kind: 'session-conversation' },
@@ -252,6 +303,7 @@ export async function deliverAgentTakeover(
         })
         if (!isDeepStrictEqual(submitted.key, key)) throw mismatch()
         observation = submitted.input
+        submitAcknowledged = true
       } catch (cause) {
         report.issues.push('Check the original delivery before continuing. ' + describe(cause))
       }
@@ -276,11 +328,20 @@ export async function deliverAgentTakeover(
       observation = await ports.rejoin(target, prior.input.ref)
     }
     if (observation) report.inputStatus = observation.status
-    if (await confirmed(observation, key, retained.route, target, recipient)) report.handoff = 'confirmed'
-    else if (!report.issues.length) report.issues.push('The original conversation input is unconfirmed. Inspect this delivery before continuing.')
-    await sourceActions(report, ports, retained.route, !inspectOnly && !retained.restored && report.handoff === 'confirmed')
+    if (durableInput(observation, key, retained.route, submitAcknowledged)) {
+      if (!inspectOnly && !retained.restored && retained.route.sourceRuntimeId !== retained.route.recipientRuntimeId) {
+        try {
+          await ports.assertCurrent()
+          await ports.journal.releaseTakeoverPrompt(retained.route)
+        } catch (cause) {
+          report.issues.push('The receiving Agent saved the input. Releasing the staged copy is unconfirmed. Continue the original request to retry. ' + describe(cause))
+        }
+      }
+      if (await confirmed(observation, target, recipient)) report.handoff = 'confirmed'
+    }
+    if (report.handoff !== 'confirmed' && !report.issues.length) report.issues.push('The original conversation input is unconfirmed. Inspect this delivery before continuing.')
   } catch (cause) {
-    report.issues.push('Check the original delivery and source actions. ' + describe(cause))
+    report.issues.push('Check the original delivery. ' + describe(cause))
   }
-  return report
+  return withSourceReceipts(report, ports, retained.route, !inspectOnly && !retained.restored && report.handoff === 'confirmed')
 }

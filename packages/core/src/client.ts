@@ -10,7 +10,7 @@ import { coreJournalRecoverySource } from './storage-recovery-sources.js'
 import { parseInputInitialization } from './agent-initialization.js'
 import { invalidateSubagentSource, agentHasActiveSubagents, agentSubagentActivityUnconfirmed, subagentScopeMatches } from './agent-subagent-state.js'
 import { parseAgentOpenLaunchFields } from './agent-open-contract.js'
-import { parseAgentTakeoverProvenance } from './agent-takeover.js'
+import { parseAgentTakeoverProvenance, takeoverTransportConfirmed } from './agent-takeover.js'
 import { NativeCreationAdmission } from './native-creation-admission.js'
 import { parseTerminalCreationRetire, parseTerminalCreationInspect, type TerminalCreationInspect, type TerminalCreationInspection } from './terminal-creation.js'
 import { parseTerminalControl, parseTerminalControlInspect, parseTerminalControlResult, terminalInputBytes, type TerminalControlRequest, type TerminalControlReceipt, type TerminalControlInspect, type TerminalStopResult } from './terminal-control.js'
@@ -5844,8 +5844,10 @@ export class AgentMuxClient {
     // A launch/PTY-only carrier needs its recoverable identity when the
     // Provider owns one. A terminal-only Provider has no such second receipt.
     const transported = state === 'launch-carried' || state === 'terminal-confirmed'
-    const accepted = state === 'native-admitted' || transported && !session.nativeActor?.initializationControl &&
-      (nativeIdentity === 'confirmed' || this.providers.get(session.providerId).catalog.resumeStrategy.kind === 'none')
+    const accepted = state === 'native-admitted' || transported && takeoverTransportConfirmed({
+      requiresNativeAdmission: !!session.nativeActor?.initializationControl, durableNativeIdentity: nativeIdentity === 'confirmed',
+      resumeStrategy: () => this.providers.get(session.providerId).catalog.resumeStrategy.kind
+    })
     return {
       run: { runId: run.runId, state: run.state,
         ...(run.exitCode === undefined ? {} : { exitCode: run.exitCode }), ...(run.exitSignal ? { exitSignal: run.exitSignal } : {}) },

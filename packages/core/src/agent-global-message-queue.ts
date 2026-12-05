@@ -2145,22 +2145,60 @@ export class DurableAgentMuxMessageQueue {
     return original ?? selected
   }
 
-  /** One indexed binding per delivery, with no new table for journals that never admit one. */
-  async takeoverDeliveryRoute(operationId: string, candidate?: AgentTakeoverRoute) {
+  private originalTakeoverDelivery(operationId: string) {
+    const row = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='takeover_delivery_routes'").get() &&
+      this.db.prepare('SELECT r.sequence, r.json FROM takeover_delivery_routes t JOIN records r ON r.sequence=t.sequence WHERE t.operation_id=?').get(operationId)
+    if (!row) return null
+    const record = JSON.parse(String(row.json)) as JournalRecord
+    if (record.kind !== 'takeover-delivery-route' || record.sequence !== row.sequence || record.route.operationId !== operationId)
+      throw new AgentMuxError('The original delivery route is unconfirmed. Keep the request and inspect it again.', 'CONTROL_PROTOCOL_ERROR')
+    return { route: parseAgentTakeoverRoute(record.route), restored: record.sequence <= this.restoredInputFrontier() }
+  }
+
+  /** The permanent route and its optional outbound content commit together. Only the recipient owns dispatch. */
+  async takeoverDeliveryRoute(operationId: string, candidate?: AgentTakeoverRoute, pendingPrompt?: string) {
     return this.withLock(async () => {
-      const row = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='takeover_delivery_routes'").get() &&
-        this.db.prepare('SELECT r.sequence, r.json FROM takeover_delivery_routes t JOIN records r ON r.sequence=t.sequence WHERE t.operation_id=?').get(operationId)
-      if (row) {
-        const record = JSON.parse(String(row.json)) as JournalRecord
-        if (record.kind !== 'takeover-delivery-route' || record.sequence !== row.sequence || record.route.operationId !== operationId)
-          throw new AgentMuxError('The original delivery route is unconfirmed. Keep the request and inspect it again.', 'CONTROL_PROTOCOL_ERROR')
-        return { route: parseAgentTakeoverRoute(record.route), restored: record.sequence <= this.restoredInputFrontier() }
-      }
-      if (!candidate) return null
+      const original = this.originalTakeoverDelivery(operationId)
+      if (original || !candidate) return original
       if (candidate.operationId !== operationId) throw new AgentMuxError('The original delivery operation changed.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       const route = parseAgentTakeoverRoute(candidate)
+      if (route.sourceRuntimeId !== route.recipientRuntimeId) {
+        if (!pendingPrompt || createHash('sha256').update(pendingPrompt).digest('hex') !== route.promptDigest)
+          throw new AgentMuxError('The original outgoing handoff content is unconfirmed.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+        // Page splits on INSERT can leave fragments just like DELETE. Each withLock owns a fresh, private connection.
+        this.db.exec('PRAGMA secure_delete=ON')
+        this.db.exec('CREATE TABLE IF NOT EXISTS takeover_delivery_pending(operation_id TEXT PRIMARY KEY, prompt TEXT NOT NULL)')
+        this.db.prepare('INSERT INTO takeover_delivery_pending(operation_id,prompt) VALUES (?,?)').run(operationId,pendingPrompt)
+      }
       await this.appendRecord({kind:'takeover-delivery-route',sequence:this.nextSequence,route})
       return { route, restored: false }
+    }, true)
+  }
+
+  private hasTakeoverStaging(route: AgentTakeoverRoute) {
+    const original = this.originalTakeoverDelivery(route.operationId)
+    if (!original || !isDeepStrictEqual(original.route, route))
+      throw new AgentMuxError('The original delivery operation changed.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+    if (original.restored) this.refuseRestoredInput()
+    return this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='takeover_delivery_pending'").get()
+  }
+
+  async pendingTakeoverPrompt(route: AgentTakeoverRoute) {
+    return this.withLock(async () => {
+      if (!this.hasTakeoverStaging(route)) return null
+      const row = this.db.prepare('SELECT prompt FROM takeover_delivery_pending WHERE operation_id=?').get(route.operationId)
+      if (!row) return null
+      if (typeof row.prompt !== 'string' || createHash('sha256').update(row.prompt).digest('hex') !== route.promptDigest)
+        throw new AgentMuxError('The original outgoing handoff content could not be verified. Inspect the original request.', 'CONTROL_PROTOCOL_ERROR')
+      return row.prompt
+    }, true)
+  }
+
+  async releaseTakeoverPrompt(route: AgentTakeoverRoute) {
+    await this.withLock(async () => {
+      if (!this.hasTakeoverStaging(route)) return
+      this.db.exec('PRAGMA secure_delete=ON')
+      this.db.prepare('DELETE FROM takeover_delivery_pending WHERE operation_id=?').run(route.operationId)
     }, true)
   }
 
