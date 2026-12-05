@@ -426,3 +426,27 @@ describe('actual Focus Goal relationships', () => {
     expect(useAppStore.getState().mainSurface).toBe('agents')
   })
 })
+
+it('opens the exact pending question on the Supervisor card and removes it on resolution without reassigning the Agent', async () => {
+  const request = { id: 'retain', basis: 'v1', askedAt: first.status.observedAt, question: 'Who reviews next?',
+    context: 'Repair complete.', askedBy: { hostId: first.hostId, agentSessionId: first.control.agentSessionId, runtimeId: 'origin' },
+    options: [{ id: 'a', label: 'Continue', consequence: 'Original reviewer checks.' }, { id: 'b', label: 'Hand off', consequence: 'A peer checks.' }], recommendedId: 'b' }
+  const original = goal('pending', { supervisorSessionId: first.control.agentSessionId, decisionRequests: [request] })
+  useAppStore.setState({ demands: { pending: original } })
+  await mount()
+  const before = useAppStore.getState()
+  const entry = card().parentElement!.querySelector<HTMLButtonElement>('.focus-decision')!
+  expect(entry).not.toBeNull()
+  expect(entry.textContent).toContain('Decide')
+  expect(entry.textContent).toContain(request.question)
+  expect(card(other.id).parentElement!.querySelector('.focus-decision')).toBeNull()
+  await act(async () => entry.click())
+  await settle()
+  expect(useAppStore.getState().selectedDemandId).toBe('pending')
+  expect(dom.container.querySelector('.goal-decision h3')?.textContent).toBe(request.question)
+  unchanged(before)
+  await act(async () => useAppStore.setState({ mainSurface: 'agents', demands: { pending: {
+    ...original, decisionRequests: [{ ...request, resolution: { kind: 'withdraw', at: fixtureEpoch(2), operationId: 'withdraw' } }]
+  } } }))
+  expect(dom.container.querySelector('.focus-decision')).toBeNull()
+})

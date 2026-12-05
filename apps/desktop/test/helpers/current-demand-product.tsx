@@ -1,5 +1,4 @@
 import { seedStoredDemand } from '../../../../test/fixtures/stored-demand.mjs'
-import { browserSourceBuild } from '../../../../packages/browser/scripts/source-build.mjs'
 const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => await import("../../../../test/fixture-values.mjs"))
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../../scripts/lib/fixture-values.mjs"))
 import { testAppDocumentSources } from "./app-document-fixture"
@@ -62,6 +61,8 @@ import { connectAgentMuxRpc } from '../../../../packages/core/src/public-rpc-cli
 import { AgentMuxControlServer as PublicServer } from '../../../../packages/core/src/public-rpc-server'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
+// Resolve build inputs as Node file URLs even under the renderer's DOM environment.
+const { browserSourceBuild } = require('../../../../packages/browser/scripts/source-build.mjs')
 const { build } = browserSourceBuild(createRequire(require.resolve('vite'))('esbuild'))
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'

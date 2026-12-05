@@ -52,7 +52,8 @@ it('mounted original acceptance leaves work open, then explicit Finish goal uses
   const acceptedGoal = (await demands.get('goal'))!
   expect(acceptedGoal.status).toBe('todo')
   expect(accepts()).toEqual([accepted(expected.grounding!.submissionId, false)])
-  expect(row()?.querySelector('.goals-row__next')?.textContent).toBe('Accepted · Goal open')
+  // Persistence can precede the renderer receiving the acceptance receipt.
+  await settled(() => expect(row()?.querySelector('.goals-row__next')?.textContent).toBe('Accepted · Goal open'))
   await click('Finish goal')
   await settled(async () => expect((await demands.get('goal'))!.status).toBe('done'))
   expect(accepts()).toEqual([accepted(expected.grounding!.submissionId, false), accepted(expected.grounding!.submissionId, false, true)])

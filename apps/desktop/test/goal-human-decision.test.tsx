@@ -1,0 +1,76 @@
+// @vitest-environment happy-dom
+import { bridge, demands, root, container, session } from './helpers/current-demand-product'
+import { act } from 'react'
+import { expect, it, vi } from 'vitest'
+import { goalClosureBasis } from '@agentmux/demand/goal-grounding'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
+
+const question = 'Who should review the remaining evidence?'
+async function mount() {
+  const goal = (await demands.get('goal'))!
+  await demands.decideGoal('goal', 'original-question', {
+    kind: 'ask', basis: goalClosureBasis(goal), question, context: 'The original repair is complete.',
+    options: [{ id: 'first', label: 'Keep working', consequence: 'The repair Agent checks.' },
+      { id: 'second', label: 'Transfer', consequence: 'The reviewer checks.' }], recommendedId: 'second'
+  }, { kind: 'agent', id: session.agentSessionId, hostId: session.hostId, runtimeId: 'private-goal-runtime' }, goal.updatedAt)
+  await act(async () => {
+    await useAppStore.getState().refreshDemand('goal')
+    useAppStore.setState({ selectedDemandId: null })
+    root.render(<GlobalBoardSurface />)
+  })
+  const entry = container.querySelector<HTMLButtonElement>('[data-goal-next-entry="goal"]')!
+  expect(entry.textContent).toContain('Decide')
+  expect(container.querySelector('[data-demand-id="goal"]')?.textContent).toContain(question)
+  await act(async () => entry.click())
+  expect(container.querySelector('.goal-decision h3')?.textContent).toBe(question)
+}
+function button() { return container.querySelector<HTMLButtonElement>('.goal-decision__send button')! }
+function pick() { return act(async () => container.querySelector<HTMLInputElement>('.goal-decision input[value="first"]')!.click()) }
+const requests = () => bridge.invoke.mock.calls.flatMap(([channel, request]) =>
+  channel === 'goals:execute' && (request as { operation?: string }).operation === 'demand.decision' ? [request] : [])
+
+it('routes an explicit choice through the original Goals UI, preload, Main and Host without lifecycle or acceptance side effects', async () => {
+  const stop = vi.spyOn(api.sessions, 'stop'), accept = vi.spyOn(useAppStore.getState(), 'acceptDemandResult')
+  await mount()
+  expect(container.querySelector('.goal-decision :checked')).toBeNull()
+  expect(button().disabled).toBe(true)
+  expect(container.querySelector('.goal-decision small')?.closest('label')?.textContent).toContain('The reviewer checks.')
+  await pick()
+  expect(requests()).toEqual([])
+  const send = button()
+  await act(async () => { send.click(); send.click() })
+  await vi.waitFor(() => expect(container.querySelector('.goal-decision__receipt')?.textContent,
+    container.querySelector('[role="alert"]')?.textContent ?? '').toContain('Decision saved · Keep working'))
+  expect(requests()).toMatchObject([{ demandId: 'goal', action: { kind: 'answer', decisionId: 'original-question', optionId: 'first' } }])
+  expect((await demands.get('goal'))!.decisionRequests?.at(-1)?.resolution).toMatchObject({ kind: 'answer', optionId: 'first' })
+  expect(container.querySelector('.goal-decision input')).toBeNull()
+  expect(stop).not.toHaveBeenCalled()
+  expect(accept).not.toHaveBeenCalled()
+})
+
+it('keeps a selection on mismatched receipt, retries the original operation and never guesses delivery', async () => {
+  await mount()
+  await pick()
+  const execute = vi.spyOn(api.goals, 'execute')
+  const goal = (await demands.get('goal'))!
+  const resolution = { kind: 'answer', at: goal.updatedAt, optionId: 'first', by: { kind: 'user', id: 'reader' } }
+  const ids: string[] = []
+  execute.mockImplementation(async request => {
+    if (request.operation !== 'demand.decision') throw new Error('Unexpected operation')
+    ids.push(request.requestId)
+    return { operation: 'demand.decision', receipt: { demandId: 'goal', requestId: request.requestId,
+      decisionId: ids.length === 1 ? 'another-question' : 'original-question' },
+      demand: { ...goal, decisionRequests: [{ ...goal.decisionRequests![0], resolution: { ...resolution, operationId: request.requestId } }] } } as never
+  })
+  await act(async () => button().click())
+  const alert = container.querySelector('.goal-decision [role="alert"]')
+  expect(alert).not.toBeNull()
+  expect(alert!.textContent).toContain('unconfirmed')
+  expect(container.querySelector<HTMLInputElement>('.goal-decision :checked')?.value).toBe('first')
+  await act(async () => button().click())
+  expect(ids).toEqual([expect.any(String), ids[0]])
+  expect(container.querySelector('.goal-decision__receipt')?.textContent).toContain('Delivery unconfirmed')
+  execute.mockRestore()
+})

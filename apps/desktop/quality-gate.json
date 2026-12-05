@@ -185,6 +185,8 @@
     "working-turn-input": "apps/desktop/test/composer-session-controls.test.tsx",
     "launcher-action-order": "apps/desktop/scripts/fixtures/launcher-launchpad/main.cjs",
     "terminal-copy-scope": "apps/desktop/test/terminal-webgl-visibility.test.tsx",
+    "goal-human-decision": "apps/desktop/test/goal-human-decision.test.tsx",
+    "goal-question-surface": "apps/desktop/scripts/fixtures/goal-human-choice/scenario.cjs",
     "reviewed-goal-gaps": "apps/desktop/test/goal-completion-product.test.tsx",
     "goals-empty-state": "apps/desktop/test/goals-start-area.test.tsx",
     "notebook-entry": "apps/desktop/test/recall-notebook-views.test.tsx",
@@ -613,6 +615,8 @@
       "working-turn-input",
       "launcher-action-order",
       "terminal-copy-scope",
+      "goal-human-decision",
+      "goal-question-surface",
       "reviewed-goal-gaps",
       "goals-empty-state",
       "notebook-entry",
@@ -782,5 +786,5 @@
       "focus-source-isolation"
     ]
   },
-  "revision": "a36be14c79a3432752181e2c8eb5c98f045e0ce723ef806ba1e8610de558afe0"
+  "revision": "0d400e6dd8ae5dda239baa861d9201cd192b13b9a1858809c334ed9f65637a39"
 }

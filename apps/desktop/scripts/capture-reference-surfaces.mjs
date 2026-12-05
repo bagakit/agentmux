@@ -12,7 +12,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const require = createRequire(resolve(root, 'apps/desktop/package.json'))
 const { build } = await import(pathToFileURL(require.resolve('vite')).href)
 const slice = process.argv[2]
-const owningCss = { 'goal-decision-details': 'goals', 'component-gallery-inspection': 'workflow', 'a2a-message-lineage': 'mailbox-collaboration' }
+const owningCss = { 'goal-human-choice': 'goal-reading', 'goal-decision-details': 'goals', 'component-gallery-inspection': 'workflow', 'a2a-message-lineage': 'mailbox-collaboration' }
 assert.ok(Object.hasOwn(owningCss, slice))
 const evidence = resolve(root, '.tmp/reference-surfaces', slice)
 const privateRoot = await mkdtemp(resolve(tmpdir(), 'agentmux-reference-surface-'))
@@ -34,7 +34,7 @@ try {
       for (const path of this.getWatchFiles()) if (path.startsWith(root + sep) && !path.includes('/node_modules/') && path.endsWith('.css')) source[relative(root, path)] = hash(await readFile(path))
     } }] })
   assert.ok(source[`apps/desktop/src/renderer/src/styles/${owningCss[slice]}.css`], 'The actual owning CSS must be captured')
-  if (slice === 'a2a-message-lineage') for (const name of ['scenario.cjs', 'index.html']) {
+  if (slice === 'a2a-message-lineage' || slice === 'goal-human-choice') for (const name of ['scenario.cjs', 'index.html']) {
     const path = `apps/desktop/scripts/fixtures/${slice}/${name}`; source[path] = hash(await readFile(resolve(root, path)))
   }
   for (const name of ['capture-reference-surfaces.mjs', 'reference-surfaces-electron.cjs']) {
