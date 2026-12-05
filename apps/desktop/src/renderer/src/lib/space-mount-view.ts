@@ -45,6 +45,11 @@ export function mountedSpaceTarget(value: unknown, key: string): SpaceMountRecor
   if (object(entry) && entry.kind === 'space-member-input') return undefined
   return memberSpaceInputTarget(value, key)
 }
+export function hiddenFromProjectRail(value: unknown, key: string): boolean {
+  const entry = object(value) ? value[key] : undefined
+  return object(entry) && entry.kind === undefined && entry.hiddenFromProjectRail === true
+}
+
 /** Navigation consumes only the explicit locator and directory. A damaged private
  * composition is handled by the workface, never by scanning drafts in the rail. */
 export function mountedFolder(value: unknown, key: string): OriginalFolderSpace | undefined {

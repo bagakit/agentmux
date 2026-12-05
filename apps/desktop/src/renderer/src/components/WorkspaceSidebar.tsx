@@ -9,7 +9,7 @@ import { useHostConnectionHint } from './HostConnectionTooltip'
 import { hostIdentityProjection } from '../lib/region-execution-host'
 import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
 import { spaceMountKey } from '../../../shared/space-mount'
-import { projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
+import { originalGroupFolder, projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
 import { useGitProjectAssociations } from '../hooks/useGitProjectAssociations'
 import { ProjectGroupDialog } from './ProjectGroupDialog'
 import { ProjectGroupsTree } from './ProjectGroupsTree'
@@ -127,9 +127,11 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     const labels = new Map(devices.map(device => [device.runtimeId, device.label]))
     return [...projects, ...Array.from(sourceFolders.originals.values(), project => {
       const runtime = project.original!.target.reference.runtimeId
-      return { ...project, deviceLabel: labels.get(runtime) ?? 'Device · ' + runtime.slice(0, 8) }
+      const carrier = project.original!.target.hostId
+      const deviceLabel = labels.get(runtime) ?? config?.hosts.find(host => host.id === carrier)?.label
+      return { ...project, deviceLabel: deviceLabel ?? 'Device · ' + runtime.slice(0, 8) }
     })]
-  }, [devices, projects, sourceFolders.originals])
+  }, [devices, projects, sourceFolders.originals, config?.hosts])
   const folderSections = useMemo(() => {
     const contexts = new Map(devices.flatMap(device => device.hostIds.map(id => [id, device.context] as const)))
     const sections = new Map(Array.from(contexts, ([hostId, context]) => [hostId, {
@@ -180,6 +182,35 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const selectedProjectId = workbenchSpaceSelection?.sourceRuntimeId && workbenchSpaceSelection.spaceId
     ? sourceFolders.originals.get(spaceMountKey({ runtimeId: workbenchSpaceSelection.sourceRuntimeId, spaceId: workbenchSpaceSelection.spaceId }))?.id ?? activeProjectId
     : activeProjectId
+  function projectTarget(project: GroupProject) {
+    const preferred = project.workspaces.find(workspace => workspace.id === activeWorkspaceId)?.id ?? project.preferredWorkspaceId
+    const preferredWorkspace = project.workspaces.find(workspace => workspace.id === preferred)
+    const sourceFacts = preferredWorkspace ? (sourceFolders.byWorkspace.get(preferred) ?? [])
+      .filter(fact => sourceFolderMatchesWorkspace(fact, preferredWorkspace)) : []
+    return { preferred, branch: preferredWorkspace?.branch ?? null, sourceFacts,
+      originalSource: sourceFacts.length === 1 ? sourceFacts[0] : undefined }
+  }
+
+  async function openProject(project: GroupProject) {
+    try {
+      if (project.original) {
+        const folder = originalGroupFolder(useAppStore.getState().mountedSpaceInputs, project.id, currentCoreSpatialGraph())
+        if (!folder) throw new Error('The original directory is unavailable. Reopen it from its device to restore this member.')
+        mesh.openRetained(folder)
+        return
+      }
+      const { preferred, originalSource } = projectTarget(project)
+      const carrier = originalSource?.carrierHostId ?? sourceFolders.carrier?.id
+      const keepBoardOpen = mainSurface === 'board'
+      if (originalSource && carrier) {
+        mesh.openRetained({ target: { hostId: carrier,
+          reference: { runtimeId: originalSource.runtimeId, spaceId: originalSource.spaceId },
+          zoneId: originalSource.zoneId, workspaceId: originalSource.resource.id }, resource: originalSource.resource })
+      } else await selectWorkspace(preferred)
+      if (keepBoardOpen) setMainSurface('board')
+    } catch (error) { reportError(error) }
+  }
+
   const chooseFolder = useAppStore((state) => state.openProjectFolder)
 
   async function confirmRemoveProject(): Promise<void> {
@@ -272,16 +303,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const groupNames = memberships.map(group => group.name).join(', ')
       const related = associations.related.get(project.id) ?? []
       const active = project.id === activeProjectId
-      const preferred = project.id === activeProjectId
-        ? activeWorkspaceId
-        : project.preferredWorkspaceId
-      // 复制分支名只对 git worktree 有意义：一个聚合了多个 worktree 的 folder 项目本身没有单一分支。
-      // 取被这一行选中的那个 workspace 的 branch，没有就不给这一项。
-      const preferredWorkspace = project.workspaces.find((workspace) => workspace.id === preferred)
-      const branch = preferredWorkspace?.branch ?? null
-      const sourceFacts = project.workspaces.flatMap(workspace => (sourceFolders.byWorkspace.get(workspace.id) ?? []).filter(fact => sourceFolderMatchesWorkspace(fact, workspace)))
-      const originalSource = sourceFacts.length === 1 ? sourceFacts[0] : undefined
-      const originalSourceHostId = originalSource?.carrierHostId ?? sourceFolders.carrier?.id
+      const { preferred, branch, sourceFacts, originalSource } = projectTarget(project)
       return (
         <div key={project.id} data-space-folder={project.id}
           className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
@@ -298,19 +320,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
             data-original-source-space={originalSource?.spaceId}
             {...(active ? { 'data-active-workspace-id': activeWorkspaceId } : {})}
             {...(activity.working > 0 ? { 'data-running': 'true' } : {})}
-            onClick={() => {
-              const keepBoardOpen = mainSurface === 'board'
-              if (originalSource && originalSourceHostId) {
-                useAppStore.getState().openOriginalSpaceLocation({ target: { hostId: originalSourceHostId,
-                  reference: { runtimeId: originalSource.runtimeId, spaceId: originalSource.spaceId }, zoneId: originalSource.zoneId, workspaceId: originalSource.resource.id }, resource: originalSource.resource })
-                if (keepBoardOpen) setMainSurface('board')
-                return
-              }
-              if (!preferred) return
-              void selectWorkspace(preferred).then(() => {
-                if (keepBoardOpen) setMainSurface('board')
-              })
-            }}
+            onClick={() => void openProject(project)}
             accessory={related.length > 0 ? <IconButton type="button" className="project-association"
               aria-label={`Related projects for ${project.name}`} title={`Related Git projects\n${related.map(id => {
                 const candidate = projects.find(candidate => candidate.id === id)!
@@ -411,7 +421,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       </div>
       <div className="space-tree" ref={treeRef} onKeyDown={navigateSpaceTree}>
         {scratch ? <SpaceTopicsTree workspace={scratch} query={query} icons={icons} onChangeIcon={changeIcon} visible={visible} /> : null}
-        <ProjectGroupsTree projects={groupProjects} query={query} activeProjectId={selectedProjectId}
+        <ProjectGroupsTree projects={groupProjects} onOpen={openProject} query={query} activeProjectId={selectedProjectId}
           visible={visible}
           onCreate={() => setGroupDialog({})} onEdit={editing => setGroupDialog({ editing })} onDissolve={group => { setDissolveIssue(null); setDissolveRequest(group) }} />
         {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
@@ -425,7 +435,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Folders</p> : null}
       </div>
       {folderHost ? <HostFolderDialog {...folderHost} onClose={() => setFolderHost(null)} /> : null}
-      {groupDialog ? <ProjectGroupDialog projects={groupProjects} {...groupDialog} related={associations.related}
+      {groupDialog ? <ProjectGroupDialog projects={groupProjects} onOpen={openProject} {...groupDialog} related={associations.related}
         observations={associations.observations} onClose={() => setGroupDialog(null)} /> : null}
       <ConfirmationDialog open={dissolveRequest !== null} title="Dissolve project group?" intent="neutral"
         description={dissolveIssue ?? 'Only this group is dissolved. Folders remain in their other groups and original directory entries. Files and sessions stay on their devices.'}

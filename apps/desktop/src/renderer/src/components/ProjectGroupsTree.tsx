@@ -4,9 +4,9 @@ import { hostIdentityProjection } from '../lib/region-execution-host'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
-import { projectGroupMember, openGroupProject, type GroupProject } from '../lib/cross-device-project-groups'
+import { projectGroupMember, type GroupProject } from '../lib/cross-device-project-groups'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
-import { currentCoreSpatialGraph, useAppStore } from '../store'
+import { useAppStore } from '../store'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import type { SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -22,8 +22,9 @@ const ThemeActionUnlinkIcon = semanticIconComponent('action.unlink')
 const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 
 
-export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, onEdit, onDissolve, visible }: {
+export function ProjectGroupsTree({ projects, onOpen, query, activeProjectId, onCreate, onEdit, onDissolve, visible }: {
   visible: boolean
+  onOpen(project: GroupProject): Promise<void>
   projects: readonly GroupProject[]
   query: string
   activeProjectId: string | null
@@ -37,7 +38,6 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
   const toggle = useAppStore(state => state.toggleProjectGroup)
   const hosts = useAppStore(state => state.config?.hosts)
   const mainSurface = useAppStore(state => state.mainSurface)
-  const select = (project: GroupProject) => openGroupProject(project, useAppStore.getState(), currentCoreSpatialGraph())
   const displayPath = usePathDisplay()
   const filtering = Boolean(query.trim()), sectionCollapsed = !filtering && collapsed['space:project-groups'] === true
   if (!groups.length) return null
@@ -62,7 +62,7 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
             data-space-nav={key} data-space-parent="space:project groups" data-space-expanded={!folded}
             onClick={() => {
               const preferred = members.find(member => member.id === activeProjectId && member.project) ?? members.find(member => member.project)
-              if (preferred?.project) void select(preferred.project)
+              if (preferred?.project) void onOpen(preferred.project)
               else if (folded) toggle(key)
             }}>
             <span className="project-rail-row__identity"><strong>{group.name}</strong></span><small className="project-group__count">{members.length}</small>
@@ -85,7 +85,7 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
             style={{ '--rail-depth': 2 } as CSSProperties} data-space-nav={`${key}:member:${member.id}`} data-space-parent={key}
             data-project-group-member={member.id} aria-label={label} aria-current={selected ? 'page' : undefined}
             title={`${member.name}\n${hostLabel}\n${displayPath(member.path, member.hostId ?? undefined)}${member.project ? '' : '\nRestore the original device or registration; this member is retained.'}`}
-            aria-disabled={!member.project} onClick={() => { if (member.project) void select(member.project) }}>
+            aria-disabled={!member.project} onClick={() => { if (member.project) void onOpen(member.project) }}>
             {member.project || manualIcon ? <SpaceObjectIcon kind="folder" name={member.name} manualIcon={manualIcon}
               {...(member.project ? { workspaceId: member.project.original ? null : member.project.preferredWorkspaceId } : {})} folderIdentityKey={target?.key}
               lastActivityAt={lastActivityAt} visible={visible} /> : <span className="project-rail-row__icon" aria-hidden="true" title="Project registration unavailable"><ThemeObjectFolderIcon size={14} /></span>}

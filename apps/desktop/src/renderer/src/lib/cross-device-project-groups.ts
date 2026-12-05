@@ -24,25 +24,6 @@ export function originalGroupFolder(inputs: unknown, id: string, graph?: AgentMu
   return { target: { hostId: 'local', reference: { runtimeId, spaceId }, zoneId, workspaceId: resource.id }, resource }
 }
 
-export async function openGroupProject(project: GroupProject, state: {
-  mountedSpaceInputs: unknown
-  activeWorkspaceId: string | null
-  openOriginalSpaceLocation(folder: OriginalFolderSpace): void
-  selectWorkspace(id: string): Promise<void>
-  reportError(error: unknown): void
-}, graph?: AgentMuxSpatialGraph | null) {
-  if (project.original) {
-    try {
-      const folder = originalGroupFolder(state.mountedSpaceInputs, project.id, graph)
-      if (!folder) throw new Error('The original directory is unavailable. Reopen it from its device to restore this member.')
-      state.openOriginalSpaceLocation(folder)
-    } catch (error) { state.reportError(error) }
-  } else {
-    const active = project.workspaces.find(workspace => workspace.id === state.activeWorkspaceId)
-    await state.selectWorkspace(active?.id ?? project.preferredWorkspaceId)
-  }
-}
-
 export function projectGroupsFor(groups: readonly AgentMuxProjectGroupFact[], projectId: string) {
   return groups.filter(group => group.projectIds.includes(projectId))
 }

@@ -5,7 +5,7 @@ import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import type { SpaceDevice } from './space-device-directory'
 import { useSettingsObservationActive } from './settings/SettingsObservation'
-import { acceptsMountedSnapshot } from '../lib/space-mount-view'
+import { acceptsMountedSnapshot, hiddenFromProjectRail } from '../lib/space-mount-view'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { originalFolderSpaces, type OriginalFolderSpace, type OriginalFolderIndexEntry } from '../../../shared/space-mount'
 import { api } from '../lib/api'
@@ -28,6 +28,8 @@ function describeError(cause: unknown): string {
 /** Only the local signed directory is observed on visibility. No background device probes. */
 export function useSpaceMesh(visible: boolean) {
   const active = useSettingsObservationActive(visible)
+  const [opening, selectFolder] = useState<FolderRequest>()
+  useEffect(() => { if (!active) selectFolder(undefined) }, [active])
   const [attempt, setAttempt] = useState(0)
   const [observation, setObservation] = useState<{ directory: MeshDomainDirectory; devices: MeshSpaceDevice[] }>()
   const [reading, setReading] = useState(false)
@@ -62,10 +64,23 @@ export function useSpaceMesh(visible: boolean) {
     useAppStore.setState({ meshSourceNames })
   }, [observation])
   const issue = error ?? observation?.directory.issues?.[0] ?? observation?.directory.domains.find(item => item.issue)?.issue
-  return { active, devices: observation?.devices, hasDomains: Boolean(observation?.directory.domains.length), issue, stale: Boolean(error), reading, refresh }
+  // Group members and visible directory rows share one selection, including
+  // ambiguity handling. Offline reopening never probes another route.
+  function openRetained(folder: OriginalFolderSpace) {
+    const { hostId, reference } = folder.target
+    const online = active && observation?.devices.some(device => device.runtimeId === reference.runtimeId &&
+      device.paths.some(path => path.id === hostId && path.route))
+    if (online) selectFolder({ entry: folder, retained: true })
+    else {
+      selectFolder(undefined)
+      useAppStore.getState().openOriginalSpaceLocation(folder)
+    }
+  }
+  return { opening, selectFolder, openRetained, active, devices: observation?.devices, hasDomains: Boolean(observation?.directory.domains.length), issue, stale: Boolean(error), reading, refresh }
 }
 
 type Observation = ReturnType<typeof useSpaceMesh>
+type FolderRequest = { entry: FolderEntry; retained?: boolean; exact?: boolean }
 type FolderEntry = OriginalFolderSpace | OriginalFolderIndexEntry
 const isBound = (entry: FolderEntry): entry is OriginalFolderSpace => 'zoneId' in entry.target
 type ReadFailure = { message: string; code?: string }
@@ -131,7 +146,8 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const folders = current?.folders?.filter(({ resource }) => matchesSpaceQuery(query, context, resource.name, resource.path))
   const [choices, setChoices] = useState<{ entry: FolderEntry; folders: OriginalFolderSpace[] }>()
   const entries = folders?.flatMap<FolderEntry>(entry => choices?.entry === entry ? choices.folders : [entry])
-  const [request, selectFolder] = useState<{ entry: FolderEntry; retained?: boolean; exact?: boolean }>()
+  const { opening, selectFolder, openRetained } = observation
+  const request = opening?.entry.target.reference.runtimeId === device.runtimeId ? opening : undefined
   const [options, setOptions] = useState<{ folders: OriginalFolderSpace[]; issue?: string | undefined }>()
   const [openError, setOpenError] = useState<string>()
   useEffect(() => {
@@ -140,9 +156,14 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
     const original = useAppStore.getState(), controller = new AbortController()
     const { signal } = controller
     const { reference, hostId } = entry.target
+    const key = spaceMountKey(reference)
+    const hidden = hiddenFromProjectRail(original.mountedSpaceInputs, key)
     const current = () => {
       const store = useAppStore.getState()
-      return !signal.aborted && store.activeWorkspaceId === original.activeWorkspaceId &&
+      // Removing a directory deliberately leaves the selection intact. A pending
+      // read loses its right to reveal that entry on both success and failure.
+      return !signal.aborted && hiddenFromProjectRail(store.mountedSpaceInputs, key) === hidden &&
+        store.activeWorkspaceId === original.activeWorkspaceId &&
         store.workbenchSpaceSelection === original.workbenchSpaceSelection && store.mainSurface === original.mainSurface
     }
     const open = async () => {
@@ -181,16 +202,15 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
       if (saved && isBound(entry)) {
         try { useAppStore.getState().openOriginalSpaceLocation(entry) } catch (error) { setOpenError(describeError(error)) }
       }
-    }).finally(() => { if (!signal.aborted) selectFolder(undefined) })
+    }).finally(() => { if (!signal.aborted) selectFolder(value => value === request ? undefined : value) })
     return () => controller.abort()
   }, [request, active])
-  useEffect(() => { if (!active) selectFolder(undefined) }, [active])
-  if (!matches && !folders?.length) return null
+  if (!matches && !folders?.length && !options && !openError) return null
 
   const singleHost = hostIds.length === 1
   const qualifier = device.qualifier && <small className="device-qualifier" title={device.qualifier}>{device.qualifier}</small>
   const changePath = (id: string | undefined) => {
-    selectFolder(undefined)
+    if (request) selectFolder(undefined)
     setOptions(undefined)
     setOpenError(undefined)
     setChosen(id)
@@ -199,10 +219,6 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const status = (path: (typeof paths)[number]) => stale || path.unconfirmed ? 'Unconfirmed' : path.route?.label ?? 'No path'
   const unconfirmed = stale || selected?.unconfirmed
   const published = selected?.name ?? mesh?.label ?? label
-  const openRetained = (folder: OriginalFolderSpace) => {
-    if (active && paths.some(path => path.id === folder.target.hostId && path.route)) selectFolder({ entry: folder, retained: true })
-    else useAppStore.getState().openOriginalSpaceLocation(folder)
-  }
   const originalFolders = !singleHost && opened.length ? <div className="mesh-opened-projects" aria-label="Opened Mesh Spaces">
     <SourceFolderNavigation navigation={retained} onChangeIcon={onChangeIcon} hostId={opened}
       onOpen={openRetained} parentId={navId} context={context} />

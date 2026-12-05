@@ -8,7 +8,7 @@ import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { spaceMountKey } from '../../../shared/space-mount'
 import type { WorkspaceRecord } from '../../../shared/contracts'
-import { mountedFolder, mountedSpaceInputs, type MountedSpaceInput } from '../lib/space-mount-view'
+import { mountedFolder, mountedSpaceInputs, hiddenFromProjectRail } from '../lib/space-mount-view'
 import { originalSourceWorkspaceId } from '../lib/original-space-navigation'
 import { originalGroupId, projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
 import { matchesProjectQuery } from '../lib/space-tree-navigation'
@@ -58,8 +58,7 @@ export function useSourceFolderNavigation(query: string, actions?: {
           repoPath: resource.repoPath ?? resource.path, original: { target, resource },
           preferredWorkspaceId: originalSourceWorkspaceId(target), workspaces: [] })
       }
-      const entry = entries[key] as MountedSpaceInput | undefined
-      if (!matched && entry?.hiddenFromProjectRail && !entry.kind) return
+      if (!matched && hiddenFromProjectRail(entries, key)) return
       folders.push(fact)
     }
     for (const fact of owned.folders) {

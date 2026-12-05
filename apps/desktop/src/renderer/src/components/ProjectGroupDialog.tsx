@@ -9,8 +9,8 @@ import { useWorkbenchDocument } from '../lib/workbench-document'
 import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
 import type { GitProjectIdentityResult } from '../../../shared/git-contracts'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { currentCoreSpatialGraph, useAppStore } from '../store'
-import { projectGroupsFor, projectGroupMember, openGroupProject, type GroupProject } from '../lib/cross-device-project-groups'
+import { useAppStore } from '../store'
+import { projectGroupsFor, projectGroupMember, type GroupProject } from '../lib/cross-device-project-groups'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
@@ -18,7 +18,8 @@ const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
-export function ProjectGroupDialog({ projects, seed, editing, related, observations, onClose }: {
+export function ProjectGroupDialog({ projects, onOpen, seed, editing, related, observations, onClose }: {
+  onOpen(project: GroupProject): Promise<void>
   projects: readonly GroupProject[]
   seed?: string | undefined
   editing?: AgentMuxProjectGroupFact | undefined
@@ -52,7 +53,7 @@ export function ProjectGroupDialog({ projects, seed, editing, related, observati
       setUnconfirmed(null)
       if (!editing) {
         const member = projects.find(project => selected.includes(project.id))
-        if (member) await openGroupProject(member, useAppStore.getState(), currentCoreSpatialGraph())
+        if (member) await onOpen(member)
       }
       onClose()
     } catch (error) { setFailure(presentError(error)) }
