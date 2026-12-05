@@ -7,7 +7,7 @@ import original from '../../lib/vitest-desktop-source.mts'
 const root = resolve(import.meta.dirname, '../../../../..')
 const pane = resolve(root, 'apps/desktop/src/renderer/src/components/BrowserPane.tsx')
 const mutations = {
-  'settings-keeps-focus-visible': ['apps/desktop/src/renderer/src/App.tsx', "const focusVisible = mainSurface === 'agents' && focusMode === 'list' && !settingsOpen", "const focusVisible = mainSurface === 'agents' && focusMode === 'list'"],
+  'settings-keeps-focus-visible': ['apps/desktop/src/renderer/src/App.tsx', 'const focusVisible = focusSurfaceVisible && !mapExpanded', "const focusVisible = mainSurface === 'agents' && !mapExpanded"],
   'hidden-removes-focus-target': ['apps/desktop/src/renderer/src/App.tsx', 'if (focusProjection && focusTab) {', 'if (focusVisible && focusProjection && focusTab) {']
 } as const
 export default defineConfig({ ...original, root,

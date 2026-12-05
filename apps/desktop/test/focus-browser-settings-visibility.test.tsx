@@ -36,6 +36,7 @@ import { installNativePopover } from './fixtures/mote-workface'
 
 const initial = useAppStore.getState()
 const sourcePaths = ['apps/desktop/src/renderer/src/App.tsx',
+  'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx',
   'apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx',
   'apps/desktop/src/renderer/src/components/StableWorkbenchView.tsx',
   'apps/desktop/src/renderer/src/components/BrowserPane.tsx',
@@ -124,6 +125,8 @@ it.skipIf(process.env.AGENTMUX_BROWSER_SETTINGS_SOURCE_OBSERVATION !== '1').each
     await vi.waitFor(async () => {
       await act(async () => {})
       expect(residency.filter(item => item.browserId === browserId)).toEqual([{phase: 'mount', browserId, kind: 'mount'}])
+      // The retained Browser can mount before the lazy Focus workspace owns its slot.
+      if (mainSurface === 'agents') expect(container.querySelector(`.focused-tab-workspace [data-native-browser-stage="${browserId}"]`)).not.toBeNull()
     }, {timeout: 6000})
     const latest = new Map(frames.filter(item => item.browserId === browserId).map(item => [item.presentationId, item]))
     const shown = [...latest.values()].filter(item => item.visible)
@@ -163,7 +166,9 @@ it.skipIf(process.env.AGENTMUX_BROWSER_SETTINGS_SOURCE_OBSERVATION !== '1').each
     const originalSelection = document.getSelection()!.toString()
     expect(originalSelection.length).toBeGreaterThan(0)
     expect(frames.filter(frame => frame.browserId === browserId && frame.presentationId === occurrence.presentationId).at(-1)).toMatchObject({ browserId, visible: true, stageHostId: occurrence.stageHostId })
-    const readsBefore = Object.fromEntries(Object.entries(reads).map(([key, read]) => [key, read.mock.calls.length]))
+    const readCounts = () => ({ page: reads.page.mock.calls.length, timeline: reads.timeline.mock.calls.length,
+      catalogue: reads.catalogue.mock.calls.length })
+    const readsBefore = readCounts()
     const settings = container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!
     expect(settings).not.toBeNull()
     phase = 'settings'
@@ -197,6 +202,7 @@ it.skipIf(process.env.AGENTMUX_BROWSER_SETTINGS_SOURCE_OBSERVATION !== '1').each
     expect(foreground.querySelector(`[data-native-browser-stage="${moteId}"]`)).toBe(moteStage)
     // This real existing other-Tab Mote remains outside the inert background.
     expect(moteStage.closest('[inert]')).toBeNull()
+    expect(readCounts()).toEqual(readsBefore)
     phase = 'return'
     await act(async () => container.querySelector<HTMLButtonElement>('[data-fixture-settings-close]')!.click())
     restored = frames.filter(frame => frame.browserId === browserId && frame.presentationId === occurrence.presentationId).at(-1)!.visible
@@ -211,11 +217,15 @@ it.skipIf(process.env.AGENTMUX_BROWSER_SETTINGS_SOURCE_OBSERVATION !== '1').each
     expect(useAppStore.getState().agentComposerDrafts).toBe(original.agentComposerDrafts)
     expect(residency.filter(frame => frame.browserId === browserId)).toEqual([{ phase: 'mount', browserId, kind: 'mount' }])
     expect(residency.filter(frame => frame.browserId === moteId)).toHaveLength(1)
-    expect(Object.fromEntries(Object.entries(reads).map(([key, read]) => [key, read.mock.calls.length]))).toEqual(readsBefore)
+    // Focus resumes its shared catalogue observation once. No Browser
+    // transition reads Session bodies, Timeline or another catalogue page.
+    const resumedReads = readCounts()
+    expect(resumedReads).toEqual({ ...readsBefore, catalogue: readsBefore.catalogue + (mainSurface === 'agents' ? 1 : 0) })
+    if (mainSurface === 'agents') expect(reads.catalogue.mock.calls.at(-1)).toEqual([{ observation: true, page: true }])
     const framesBeforeUnrelated = [...frames]
     await act(async () => useAppStore.setState({ agentComposerDrafts: { ...useAppStore.getState().agentComposerDrafts, 'unrelated-context': 'Unrelated draft' } }))
     expect(frames).toEqual(framesBeforeUnrelated)
-    expect(Object.fromEntries(Object.entries(reads).map(([key, read]) => [key, read.mock.calls.length]))).toEqual(readsBefore)
+    expect(readCounts()).toEqual(resumedReads)
     for (const call of Object.values(controlCalls)) expect(call).not.toHaveBeenCalled()
     expect(restored).toBe(true)
     expect(hidden, `${mainSurface} → Settings still tells the real BrowserPane it is visible`).toBe(false)
