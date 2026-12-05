@@ -1,3 +1,5 @@
+import { parseAutomationConversationTarget, sameAutomationConversation, type AutomationConversationChoice, type AutomationConversationTarget } from './automation-conversation.js'
+import { isMoteScheduleThreadPolicy } from './mote/scheduled-work.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
@@ -6,12 +8,13 @@ import { id, integer, parseContextSignal, type ContextSignal, parseContextSource
 import type { UserContextCaller } from './context/amux.js'
 
 export type AutomationHookEvent = 'group' | 'mention' | 'direct'
-export type AutomationHookRule = {
+export type AutomationHookRule = AutomationConversationChoice & {
   access?: 'hits' | 'around'
-  event: AutomationHookEvent; thread: 'shared' | 'reuse'; prompt: string
+  event: AutomationHookEvent; prompt: string
   debounceMs: number; maxWaitMs: number; revision: number
 }
 export type AutomationHookExecution = {
+  destination?: AutomationConversationTarget
   event: AutomationHookEvent; count: number; revision: number
   status: 'pending' | 'accepted' | 'unknown' | 'cancelled' | 'completed' | 'failed'
   threadId?: string; agentSessionId?: string; issue?: string
@@ -105,11 +108,15 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
 }
 
 function checkRule(value: unknown, code: typeof request | typeof response) {
-  const item = rpcRecord(value, ['event','access','thread','prompt','debounceMs','maxWaitMs','revision',
+  const item = rpcRecord(value, ['event','access','thread','destination','prompt','debounceMs','maxWaitMs','revision',
     ...(code === response ? ['enabled','issue'] : [])], code)
+  if ('destination' in item) {
+    if ('thread' in item) invalid(code)
+    parseAutomationConversationTarget(item.destination, code)
+  } else if (!isMoteScheduleThreadPolicy(item.thread)) invalid(code)
   if ('access' in item && (item.thread !== 'reuse' || item.access !== 'hits' && item.access !== 'around')) invalid(code)
   if (!['group','mention','direct'].some(key => key === item.event) ||
-      item.thread !== 'reuse' && item.thread !== 'shared' || typeof item.prompt !== 'string' ||
+      typeof item.prompt !== 'string' ||
       !item.prompt.trim() || item.prompt.length > 8192 || item.prompt.includes('\0') ||
       integer(item.maxWaitMs,code,1) > 3600000 || integer(item.debounceMs,code) > Number(item.maxWaitMs)) invalid(code)
   integer(item.revision,code,code === response ? 1 : 0)
@@ -130,14 +137,18 @@ function hook(value: unknown): AutomationHook {
 }
 
 function execution(value: unknown) {
-  const e = rpcRecord(value,['event','count','status','threadId','agentSessionId','revision','issue'],response)
+  const e = rpcRecord(value,['event','count','status','threadId','agentSessionId','revision','issue','destination'],response)
   if (!['group','mention','direct'].some(key => e.event === key) ||
       !['pending','accepted','unknown','cancelled','completed','failed'].some(key => e.status === key)) invalid(response)
   integer(e.count,response,1)
   integer(e.revision,response,1)
   for (const key of ['threadId','agentSessionId','issue']) if (key in e) id(e[key])
-  if (('threadId' in e) !== ('agentSessionId' in e) ||
-      (e.status === 'accepted' || e.status === 'completed') && !e.threadId) invalid(response)
+  const target = 'destination' in e ? parseAutomationConversationTarget(e.destination,response) : undefined
+  if (target && target.kind !== 'thread') {
+    if ('threadId' in e) invalid(response)
+  } else if (('threadId' in e) !== ('agentSessionId' in e) ||
+      (target && e.threadId && target.threadId !== e.threadId)) invalid(response)
+  if ((e.status === 'accepted' || e.status === 'completed') && !e.agentSessionId) invalid(response)
 }
 
 function history(value: unknown, input: AutomationHookParamsMap['automation.history']) {
@@ -228,6 +239,7 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
       const saved = result.rules?.find(rule => rule.event === input.rule!.event)
       if (!saved || saved.enabled !== input.enabled || saved.revision !== input.rule.revision + 1 ||
           saved.access !== input.rule.access || saved.prompt !== input.rule.prompt || saved.thread !== input.rule.thread ||
+          !sameAutomationConversation(saved.destination, input.rule.destination) ||
           saved.debounceMs !== input.rule.debounceMs || saved.maxWaitMs !== input.rule.maxWaitMs) invalid(response)
     } else if (input.delegated === undefined && result.enabled !== input.enabled) invalid(response)
     return result as AutomationHookResultMap[M]

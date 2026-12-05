@@ -1,3 +1,4 @@
+import { conversationKey } from './automation-conversation.js'
 import { AutomationQueue, type AutomationTarget } from '@agentmux/cadence'
 import { decideAutomationProgress, resolveGoalLoopExecution } from './goal-loop-execution.js'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
@@ -818,7 +819,7 @@ export class ContinuousProgressLoopManager {
   private contentionTarget(loop: ContinuousProgressLoop): AutomationTarget {
     const work = loop.moteWork ?? workspaceScheduleThread(loop)
     if (!work) return loop.targetAgentId ? ['agent', loop.hostId, loop.targetAgentId] : ['agent-session', loop.hostId, loop.agentSessionId]
-    if (work.kind === 'internal' || work.kind === 'workspace') return ['mote-schedule-thread', loop.hostId, loop.loopId]
+    if (work.kind === 'internal' || work.kind === 'workspace') return ['mote-schedule-thread', loop.hostId, conversationKey(work,loop.loopId,loop.nextCheckAt)]
     if (work.kind === 'group') return ['mote-group', loop.hostId, work.groupId]
     return ['mote-direct', loop.hostId, ...[work.mote.spaceId, work.peer.spaceId].sort()]
   }

@@ -42,6 +42,10 @@ export class AutomationHooks implements AutomationHookPort {
       await this.runner?.observe(page.events,caller)
       return page as AutomationHookResultMap[M]
     }
+    if ('enabled' in params && params.rule?.destination) {
+      if (caller.agent || !this.runner) denied()
+      if (params.enabled) await this.runner.validateDestination(params.target,params.rule,caller)
+    }
     return this.role.withHookRole(params.target, caller, mote => {
       if ('enabled' in params) {
         if (!this.context.exists) denied()

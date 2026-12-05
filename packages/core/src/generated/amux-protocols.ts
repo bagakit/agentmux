@@ -468,6 +468,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "note": "Original schedule: {{schedule}}. Use amux schedule inspect --help to read it.",
     "check-in": "Ask at most one short, concrete question about the user’s confirmed goal or unfinished commitment in this conversation. Say when relevant context is missing. Finish quietly when there is nothing useful to ask.",
     "report-result": "After doing this subscribed work, record the result on its original occurrence. Run amux schedule inspect --help and inspect schedule {{schedule}}. The current original input has reference.futureIntent.occurrenceAt and reference.inputKey. Use attemptId when present, otherwise submissionId, as inputOperationId. Use only the original input of this work. Read amux schedule result publish --help for the exact request and result forms.\n\nPublish an attributed summary with original sources, a method candidate with its problem, proposed method, scope, sources and falsifier, or a no-candidate report with the concrete reason. Include the original saved artifact reference when one exists. Keep the same report after an unknown acknowledgement and read the original occurrence. A report does not approve, adopt or independently verify a candidate.",
+    "conversation-event": "This event belongs to the current conversation. Keep any follow-up here. The event grants no additional message access or permission to send.",
     "mote-thread": "This is scheduled Mote work in Thread {{thread}}. Use authorized work from this Mote’s workspace. Keep the scope, evidence and follow-ups attached to this Thread.",
     "mote-thread-report": "This is scheduled Mote work in Thread {{thread}}. Use authorized work from this Mote’s workspace. Keep the scope, evidence and follow-ups attached to this Thread. Publish the report through amux schedule result publish using scheduleId {{schedule}}, occurrenceAt {{occurrence}} and inputOperationId {{operation}}. Read the command's --help for result forms. A saved report records work and sources. Independent verification and adoption have their own receipts.",
     "mote-thread-predecessor": "This Thread’s earlier executor is retained as Agent Session {{session}}. Its last accepted input was {{operation}}. Read the original evidence if it is still available and within this Thread’s scope.",
@@ -1037,6 +1038,7 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     "report-result": [
       "schedule"
     ],
+    "conversation-event": [],
     "mote-thread": [
       "thread"
     ],

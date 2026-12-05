@@ -1,7 +1,8 @@
 import { AgentMuxError, parseContextSignal, type AutomationHookReceipt, type UserContextCaller, type UserContextChannel } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
-import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
+import type { AutomationHookRule } from '@agentmux/core'
+import type { MoteAutomationWork } from './automation-conversation.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { sourceKey } from './context/human/sources.js'
 import { scopeKey } from './automation-hook-journal.js'
@@ -13,13 +14,16 @@ import { denied, type ContextStore } from './context/store.js'
 
 type Threads = ReturnType<typeof createMoteScheduleThreads>
 export type HookDestination = {
-  threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'> & Partial<Pick<Threads,'ownsInput'|'executionFacts'>>
-  resource(work:MoteInternalSchedule):Promise<{path:string}>
+  threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'> & Partial<Pick<Threads,'ownsInput'|'executionFacts'|'validateDestination'>>
+  resource(work:MoteAutomationWork):Promise<{path:string}>
 }
 type Check = ReturnType<AutomationRules['due']>[number]
 type Batch = ReturnType<AutomationRules['ready']>[number]
+const destinationFor = (mote: MotePreferencesTarget, rule: AutomationHookRule): MoteAutomationWork =>
+  rule.destination ? { kind:'internal',mote,destination:rule.destination } :
+    { kind:'internal',mote,thread:rule.thread,...(rule.access ? { readsMessages:true } : {}) }
 const retryIssue = 'Live event check unavailable. Check the original account, conversation access and Mote Home.'
-const deliveryIssue = 'Input unconfirmed. Keep the original Thread and check this receipt again.'
+const deliveryIssue = 'Input unconfirmed. Keep the original conversation and check this receipt again.'
 
 /** Independent of Main heartbeats. No network, launch or store creation while idle. */
 export class HookRunner {
@@ -33,6 +37,13 @@ export class HookRunner {
   constructor(private readonly store:ContextStore,private readonly owner:ContextMux,
     private readonly authorize:(target:MotePreferencesTarget,caller:UserContextCaller)=>Promise<string>,
     private readonly privateAgent:MoteContextOptions['assertPrivateAgent']) {}
+
+  async validateDestination(target:MotePreferencesTarget,rule:AutomationHookRule,caller:UserContextCaller) {
+    if (!this.destination?.threads.validateDestination)
+      throw new AgentMuxError('Reconnect to the original Automation Host to select a conversation.', 'CONTROL_UNAVAILABLE')
+    await this.destination.threads.validateDestination(destinationFor(target,rule),
+      id => this.privateAgent(target,{hostId:'local',agentSessionId:id},()=>caller.assertCurrent()))
+  }
 
   async verifyAudience(target:MotePreferencesTarget,agent:NonNullable<UserContextCaller['agent']>,caller:UserContextCaller) {
     await this.privateAgent(target,agent,()=>caller.assertCurrent())
@@ -75,15 +86,20 @@ export class HookRunner {
     if (!this.destination || this.stop.signal.aborted || !this.store.exists) return
     const rules = this.store.hooks.rules
     if (!rules) return
-    for (const batch of rules.preparing()) {
-      if (this.delivering.has(batch.id)) continue
+    const tasks:Promise<void>[] = []
+    const run = (batch:Batch) => {
+      this.delivering.add(batch.id)
+      tasks.push(this.deliver(rules,batch,this.destination!).finally(() => this.delivering.delete(batch.id)))
+    }
+    for (const batch of rules.preparing(Date.now())) {
+      if (this.delivering.has(batch.id) || this.delivering.size >= 4) continue
       const ref = this.destination.threads.inspectOccurrence(batch.schedule,batch.at)
       if (ref?.accepted) rules.finish(batch.id,'accepted',ref)
+      else if (ref) run(batch)
       else rules.retry(batch,true)
     }
-    if (!rules.active()) return
+    if (!rules.active()) { await Promise.all(tasks);return }
     this.wake()
-    const tasks:Promise<void>[] = []
     for (const check of rules.due(Date.now())) {
       if (this.checking.has(check.subscription) || this.checking.size >= 4) continue
       this.checking.add(check.subscription)
@@ -91,8 +107,7 @@ export class HookRunner {
     }
     for (const batch of rules.ready(Date.now())) {
       if (this.delivering.has(batch.id) || this.delivering.size >= 4) continue
-      this.delivering.add(batch.id)
-      tasks.push(this.deliver(rules,batch,this.destination).finally(() => this.delivering.delete(batch.id)))
+      run(batch)
     }
     await Promise.all(tasks)
   }
@@ -161,17 +176,17 @@ export class HookRunner {
   private async deliver(rules:AutomationRules,batch:Batch,{threads,resource}:HookDestination) {
     const {id,subscription,schedule:scheduleId,at:occurrenceAt,submission:operationId} = batch
     const check = async () => { await this.grant(subscription); rules.verify(batch) }
-    let claimed = false
+    let claimed = batch.status === 'unknown'
     try {
       const { subscription:sub } = await this.grant(subscription)
-      rules.prune(batch)
+      if (!claimed) rules.prune(batch)
       const rule = rules.verify(batch)
-      const work:MoteInternalSchedule = { kind:'internal',mote:sub.target,thread:rule.thread }
+      const work = destinationFor(sub.target,rule)
       if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
       const {path} = await resource(work)
       await check()
       if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
-      if (!rules.claim(batch)) return
+      if (!claimed && !rules.claim(batch)) return
       claimed = true
       const note = renderAmuxProtocol('schedule-input','mote-event',{event:rule.event,count:String(batch.size),
         receipt:String(id),rule:scheduleId,revision:String(batch.revision)})
@@ -181,15 +196,17 @@ export class HookRunner {
         undefined,undefined,undefined,async agentSessionId => {
           await this.privateAgent(sub.target,{hostId:'local',agentSessionId},check)
           await check()
-        },ref => rules.finish(id,'unknown',ref,deliveryIssue))
+        },ref => rules.beginSubmission(id,ref,deliveryIssue))
       if (!this.stop.signal.aborted && result.agentSessionId)
-        rules.finish(id,'accepted',{threadId:result.conversationId,agentSessionId:result.agentSessionId})
+        rules.finish(id,'accepted',{...(!rule.destination || rule.destination.kind === 'thread' ? {threadId:result.conversationId} : {}),agentSessionId:result.agentSessionId})
     } catch (error) {
       if (this.stop.signal.aborted) return
       const ref = threads.inspectOccurrence(scheduleId,occurrenceAt)
+      const revoked = error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED'
       if (error instanceof AutomaticInputNotDispatchedError) rules.finish(id,'cancelled',ref,'Core confirmed no input was delivered.')
-      else if (ref) rules.finish(id,ref.accepted?'accepted':'unknown',ref,ref.accepted?undefined:deliveryIssue)
-      else if (error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED') {
+      else if (ref?.accepted) rules.finish(id,'accepted',ref)
+      else if (ref) rules.settlePreparation(id,revoked)
+      else if (revoked) {
         if (claimed || rules.claim(batch)) rules.finish(id,'cancelled',undefined,'Original permission or message is no longer current.')
       } else rules.retry(batch,claimed)
     }

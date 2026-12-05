@@ -1,0 +1,48 @@
+import { AgentMuxError, continuousProgressRequestDigest, type AutomationConversationChoice, type AutomationConversationTarget } from '@agentmux/core'
+import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
+import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import type { createAutomationAgentOwner } from './automation-owner.js'
+import { moteTargetKey } from './mote-main-observation.js'
+
+export type MoteAutomationWork = { kind: 'internal'; mote: MotePreferencesTarget; readsMessages?: true } & AutomationConversationChoice
+export type WorkspaceScheduleThread = { kind: 'workspace'; thread: 'reuse'; space: MotePreferencesTarget }
+export type InternalScheduleThread = MoteAutomationWork | WorkspaceScheduleThread
+
+const stable = (label: string, input: unknown) => label + '-' + continuousProgressRequestDigest(input)
+
+// The spelling of persisted Thread addresses predates event rules. Do not rekey them.
+export function conversationKey(work: InternalScheduleThread, rule: string, at: number) {
+  if (work.kind === 'internal' && work.destination) {
+    const target = work.destination
+    if (target.kind === 'thread') return target.threadId
+    if (target.kind === 'agent') return stable('automation-agent', target.agentId)
+    return stable('automation-main', moteTargetKey(work.mote))
+  }
+  return work.thread === 'shared'
+    ? stable('mote-automation-thread', moteTargetKey(work.mote))
+    : stable('mote-schedule-thread', [rule, work.thread === 'reuse' ? null : at])
+}
+
+type AgentOwner = Pick<ReturnType<typeof createAutomationAgentOwner>, 'resolve'>
+export type ConversationOwners = { main: MoteMainReader; agents: AgentOwner }
+
+const waiting = (): never => { throw new AgentMuxError('Waiting for the original conversation’s current recipient.', 'AUTOMATION_RECIPIENT_UNCONFIRMED') }
+
+/** Resolve a role or persistent Agent without adopting, creating or taking over a Session. */
+export async function currentRecipient(owners: ConversationOwners | undefined, home: MotePreferencesTarget, moteId: string | undefined,
+  target: Exclude<AutomationConversationTarget, { kind: 'thread' }>) {
+  if (!owners || !moteId) return waiting()
+  if (target.kind === 'mote') {
+    const snapshot = await owners.main.readCurrentMoteMain(home)
+    if (!sameMotePreferencesTarget(snapshot.target,home) || snapshot.status !== 'ready' || snapshot.identity?.moteId !== moteId || snapshot.identity.hostId !== 'local' ||
+        snapshot.current?.hostId !== 'local' || !snapshot.roleRevision) return waiting()
+    return { sessionId: snapshot.current.sessionId, confirm: () => owners.main.assertCurrent(snapshot) }
+  }
+  const read = async () => {
+    const scope = await owners.agents.resolve({agentId:target.agentId})
+    if (scope.retired || scope.agentId !== target.agentId || scope.target.hostId !== 'local') return waiting()
+    return scope.target.agentSessionId
+  }
+  const sessionId = await read()
+  return {sessionId, confirm: async () => { if (await read() !== sessionId) waiting() }}
+}

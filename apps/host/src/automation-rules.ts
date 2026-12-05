@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { AgentMuxError, type AutomationHook, type AutomationHookExecution, type AutomationHookParamsMap,
+import { AgentMuxError, parseAutomationConversationTarget, type AutomationHook, type AutomationHookExecution, type AutomationHookParamsMap,
   type AutomationHookRule, type ContextSignal, type ContextSubscription } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { appendSignals } from './context/human/signals.js'
@@ -8,6 +8,16 @@ import { sourceKey } from './context/human/sources.js'
 
 type Settings = AutomationHookParamsMap['automation.hook']
 type Rule = AutomationHookRule & { enabled:boolean }
+// A Host predating conversation destinations reads only enabled. It must never
+// interpret a missing thread policy as permission to start a new Thread.
+function encodeRule({ enabled, ...fields }: Rule) {
+  return JSON.stringify(fields.destination || fields.thread === 'per-occurrence'
+    ? { ...fields, conversationEnabled:enabled } : { ...fields, enabled })
+}
+function decodeRule(body: string): Rule {
+  const { conversationEnabled, ...rule } = JSON.parse(body)
+  return conversationEnabled === undefined ? rule : { ...rule, enabled:conversationEnabled }
+}
 type Row = { id:string; subscription:string; event:Rule['event']; body:string; start:number }
 type Batch = { id:number; at:number; schedule:string; submission:string; subscription:string; revision:number; event:Rule['event']; status:AutomationHookExecution['status']; size:number }
 const denied = (): never => { throw new AgentMuxError('Check the original live grant, delegation and adapter.', 'CONTROL_PERMISSION_DENIED') }
@@ -25,6 +35,7 @@ export const ruleSchema = `
     event TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, due INTEGER NOT NULL, size INTEGER NOT NULL,
     threadId TEXT, agentSessionId TEXT, issue TEXT);
   CREATE INDEX IF NOT EXISTS hook_due ON hook_batches(status,due);
+  CREATE INDEX IF NOT EXISTS hook_preparing ON hook_batches(rule) WHERE status='unknown' AND due<0;
   CREATE UNIQUE INDEX IF NOT EXISTS hook_open ON hook_batches(rule) WHERE status='pending';
   CREATE TABLE IF NOT EXISTS hook_hits (subscription TEXT NOT NULL, seq INTEGER NOT NULL, batch INTEGER NOT NULL,
     PRIMARY KEY(subscription,seq));
@@ -46,14 +57,14 @@ export class AutomationRules {
     const delegated = this.delegated(subscription)
     const issue = this.db.prepare('SELECT issue FROM hook_watches WHERE subscription=?').get(subscription)?.issue
     const rules = this.rows(subscription).map(row => {
-      const rule:Rule = JSON.parse(row.body)
+      const rule = decodeRule(row.body)
       return rule.enabled && issue ? { ...rule, issue:String(issue) } : rule
     })
     return executable || delegated || rules.length ? { executable, delegated, rules } : {}
   }
 
   private cancel(id:string) {
-    this.db.prepare("UPDATE hook_batches SET status='cancelled' WHERE rule=? AND status='pending'").run(id)
+    this.db.prepare("UPDATE hook_batches SET status='cancelled' WHERE rule=? AND (status='pending' OR (status='unknown' AND due<0))").run(id)
   }
 
   revoke(subscription:string) {
@@ -65,26 +76,31 @@ export class AutomationRules {
 
   configure({subscriptionId: sub,rule,enabled,delegated}:Settings, executable:boolean, agent:boolean) {
     const db = this.db, now = Date.now()
-    if (agent && (!rule || rule.access || !this.delegated(sub))) denied()
+    if (agent && (!rule || rule.destination || rule.access || !this.delegated(sub))) denied()
+    // Older databases remain read-only on inspection. Add the optional snapshot
+    // at the first explicit destination write, in the same settings transaction.
+    if (rule?.destination && !db.prepare("SELECT 1 FROM pragma_table_info('hook_batches') WHERE name='destination'").get())
+      db.exec('ALTER TABLE hook_batches ADD COLUMN destination TEXT')
     if (delegated === true) {
       if (!executable) denied()
       db.prepare('INSERT OR IGNORE INTO hook_delegates VALUES (?)').run(sub)
     } else if (delegated === false) {
       db.prepare('DELETE FROM hook_delegates WHERE subscription=?').run(sub)
       for (const row of db.prepare('SELECT id,body FROM hook_rules WHERE subscription=? AND managed=1').all(sub)) {
-        const saved:Rule = JSON.parse(String(row.body))
+        const saved = decodeRule(String(row.body))
         if (!saved.enabled) continue
         this.cancel(String(row.id))
-        db.prepare('UPDATE hook_rules SET body=? WHERE id=?').run(JSON.stringify({...saved,enabled:false,revision:saved.revision+1}),row.id!)
+        db.prepare('UPDATE hook_rules SET body=? WHERE id=?').run(encodeRule({...saved,enabled:false,revision:saved.revision+1}),row.id!)
       }
     }
     if (rule) {
       if (enabled && !executable) denied()
       const previous = this.rows(sub).find(r => r.event === rule.event)
-      const revision = previous ? (JSON.parse(previous.body) as Rule).revision : 0
+      const saved = previous && decodeRule(previous.body)
+      const revision = saved?.revision ?? 0
       if (revision !== rule.revision || (!previous && !enabled)) conflict()
       // A change of disclosure scope must not expose old dedicated history to a new prompt owner.
-      const separate = previous && JSON.parse(previous.body).access !== rule.access
+      const separate = saved && saved.access !== rule.access
       if (previous) {
         this.cancel(previous.id)
         if (separate) db.prepare('DELETE FROM hook_rules WHERE id=?').run(previous.id)
@@ -92,23 +108,32 @@ export class AutomationRules {
       const id = previous && !separate ? previous.id : 'hook-' + randomUUID()
       db.prepare(`INSERT INTO hook_rules VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
         body=excluded.body,start=excluded.start,managed=excluded.managed`)
-        .run(id,sub,rule.event,JSON.stringify({...rule,revision:revision+1,enabled}),now,Number(agent))
+        .run(id,sub,rule.event,encodeRule({...rule,revision:revision+1,enabled}),now,Number(agent))
     }
-    if (this.rows(sub).some(row => (JSON.parse(row.body) as Rule).enabled))
+    if (this.rows(sub).some(row => decodeRule(row.body).enabled))
       db.prepare('INSERT OR IGNORE INTO hook_watches(subscription,since,due) VALUES (?,?,0)').run(sub,now)
     else db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(sub)
   }
 
   active() { return !!this.db.prepare('SELECT 1 FROM hook_watches LIMIT 1').get() }
 
-  // Only an unresolved preparation without a Thread input claim may return to pending.
-  preparing() {
+  // Keep unsubmitted preparations in one indexed range. -1 is the initial
+  // preparation, -time is a delayed check. Zero stays receipt-only.
+  preparing(now:number) {
     return this.db.prepare(`SELECT r.id,r.at,r.schedule,r.submission,r.subscription,b.revision,b.event,b.status,b.size
-      FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='unknown' AND b.due=-1 LIMIT 8`).all() as Batch[]
+      FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='unknown' AND b.due BETWEEN ? AND -1 LIMIT 8`).all(-now) as Batch[]
+  }
+
+  // A claim freezes the batch. Reschedule only the preparation, never merge
+  // later arrivals into it. Zero is the durable, one-way submission boundary.
+  settlePreparation(id:number, revoked:boolean) {
+    this.db.prepare(`UPDATE hook_batches SET status=?,due=?,issue=? WHERE id=? AND status='unknown' AND due<0`)
+      .run(revoked?'cancelled':'unknown',revoked?0:-(Date.now()+15000),
+        revoked?'Original permission or message is no longer current.':'Waiting for the original recipient before submission.',id)
   }
 
   retry(batch:Batch,claimed:boolean) {
-    const issue = 'Thread or Home unavailable. Retained for another check.'
+    const issue = 'Conversation or Home unavailable. Retained for another check.'
     this.transaction(db => {
       const open = db.prepare("SELECT id FROM hook_batches WHERE rule=? AND status='pending'").get(batch.schedule)
       if (!db.prepare("SELECT 1 FROM hook_rules WHERE id=? AND json_extract(body,'$.revision')=?").get(batch.schedule,batch.revision)) {
@@ -152,7 +177,7 @@ export class AutomationRules {
       // Only the native live adapter can classify. Store normal Human Context
       // records, never persist a reusable trigger flag on history items.
       appendSignals(db,key,sub,events.map(({automationEvent:_,...signal}) => signal))
-      const rules = this.rows(id).filter(row => (JSON.parse(row.body) as Rule).enabled)
+      const rules = this.rows(id).filter(row => decodeRule(row.body).enabled)
       const read = db.prepare('SELECT seq,data FROM signals WHERE source=? AND native=?')
       const seen = db.prepare('SELECT 1 FROM hook_hits WHERE subscription=? AND seq=?')
       for (const event of events) {
@@ -172,7 +197,7 @@ export class AutomationRules {
   }
 
   private match(row:Row,scope:string,seq:number,now:number) {
-    const db = this.db, rule:Rule = JSON.parse(row.body)
+    const db = this.db, rule = decodeRule(row.body)
     const open = db.prepare(`SELECT b.id,r.at FROM hook_batches b JOIN context_ready r USING(id)
       WHERE b.rule=? AND b.status='pending'`).get(row.id)
     let batch:number
@@ -189,12 +214,15 @@ export class AutomationRules {
         VALUES (?,?,?,?,?,?)`).run(scope,at,row.subscription,row.id,moteScheduleInputOperationId(row.id,at),seq).lastInsertRowid)
       db.prepare(`INSERT INTO hook_batches(id,rule,event,revision,status,due,size) VALUES (?,?,?,?,'pending',?,1)`)
         .run(batch,row.id,row.event,rule.revision,now+rule.debounceMs)
+      if (rule.destination) db.prepare('UPDATE hook_batches SET destination=? WHERE id=?').run(JSON.stringify(rule.destination),batch)
     }
     db.prepare('INSERT INTO hook_hits VALUES (?,?,?)').run(row.subscription,seq,batch)
   }
 
   defer(batch:Batch) {
-    this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND status='pending'").run(Date.now()+1000,batch.id)
+    const next = Date.now()+1000
+    this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND (status='pending' OR (status='unknown' AND due<0))")
+      .run(batch.status==='pending'?next:-next,batch.id)
   }
 
   ready(now:number) {
@@ -219,7 +247,7 @@ export class AutomationRules {
   verify(batch:Batch) {
     const rule = this.db.prepare('SELECT body FROM hook_rules WHERE id=? AND subscription=?').get(batch.schedule,batch.subscription)
     if (!rule) return denied()
-    const saved:Rule = JSON.parse(String(rule.body))
+    const saved = decodeRule(String(rule.body))
     if (!saved.enabled || saved.revision !== batch.revision) denied()
     const count = this.db.prepare('SELECT count(*) AS n FROM hook_hits h JOIN signals s USING(seq) WHERE h.batch=?').get(batch.id)
     if (Number(count?.n) !== batch.size) denied()
@@ -231,13 +259,26 @@ export class AutomationRules {
       .run(batch.id,batch.size).changes
   }
 
-  finish(id:number, status:AutomationHookExecution['status'], ref?:{threadId:string;agentSessionId:string},issue?:string) {
+  // Only the original, unsubmitted preparation can cross this boundary.
+  beginSubmission(id:number, ref:{threadId?:string;agentSessionId:string}, issue:string) {
+    if (!this.db.prepare(`UPDATE hook_batches SET due=0,threadId=?,agentSessionId=?,issue=?
+      WHERE id=? AND status='unknown' AND due<0`).run(ref.threadId ?? null,ref.agentSessionId,issue,id).changes) denied()
+  }
+
+  finish(id:number, status:AutomationHookExecution['status'], ref?:{threadId?:string;agentSessionId:string},issue?:string) {
     this.db.prepare(`UPDATE hook_batches SET status=?,due=0,threadId=coalesce(?,threadId),agentSessionId=coalesce(?,agentSessionId),issue=?
       WHERE id=? AND status IN ('unknown','accepted')`).run(status,ref?.threadId ?? null,ref?.agentSessionId ?? null,issue ?? null,id)
   }
 
   execution(id:number): AutomationHookExecution|undefined {
-    const row = this.db.prepare('SELECT event,revision,status,size AS count,threadId,agentSessionId,issue FROM hook_batches WHERE id=?').get(id)
-    return row && Object.fromEntries(Object.entries(row).filter(([,v]) => v !== null)) as AutomationHookExecution
+    const row = this.db.prepare('SELECT * FROM hook_batches WHERE id=?').get(id)
+    if (!row) return
+    const destination = row.destination ? parseAutomationConversationTarget(JSON.parse(String(row.destination)),'CONTROL_PROTOCOL_ERROR') : undefined
+    return { event:row.event as Rule['event'], revision:Number(row.revision), count:Number(row.size),
+      status:row.status as AutomationHookExecution['status'],
+      ...(destination ? {destination} : {}),
+      ...(row.threadId ? {threadId:String(row.threadId)} : {}),
+      ...(row.agentSessionId ? {agentSessionId:String(row.agentSessionId)} : {}),
+      ...(row.issue ? {issue:String(row.issue)} : {}) }
   }
 }

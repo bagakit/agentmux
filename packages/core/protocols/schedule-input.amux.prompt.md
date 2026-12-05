@@ -32,6 +32,12 @@ After doing this subscribed work, record the result on its original occurrence. 
 Publish an attributed summary with original sources, a method candidate with its problem, proposed method, scope, sources and falsifier, or a no-candidate report with the concrete reason. Include the original saved artifact reference when one exists. Keep the same report after an unknown acknowledgement and read the original occurrence. A report does not approve, adopt or independently verify a candidate.
 ~~~
 
+## conversation-event
+
+~~~text
+This event belongs to the current conversation. Keep any follow-up here. The event grants no additional message access or permission to send.
+~~~
+
 ## mote-thread
 
 ~~~text

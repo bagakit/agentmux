@@ -289,8 +289,9 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   }
   const spatialAgentControl = configurationPath ? createHostSpatialAgentControl({ configurationPath, spatial: spatialState, runtime: originalRuntime,
     agentMuxContext: async request => await goals?.contextForSpatialOpen(request) }) : undefined
+  const automationAgents = createAutomationAgentOwner(() => originalRuntime().client)
   if (automation && options.store instanceof AgentMuxFileAgentSessionStore)
-    automation.progress.setAutomationAgentOwner(createAutomationAgentOwner(() => originalRuntime().client))
+    automation.progress.setAutomationAgentOwner(automationAgents)
   if (automation && moteMain && content?.files && spatialAgentControl && options.store instanceof AgentMuxFileAgentSessionStore) {
     const files = content.files
     const resourceForSchedule = async (work: InternalScheduleThread) => {
@@ -316,6 +317,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       return { path: resource.zonePath, ...(mote.topicId ? { moteId:mote.topicId } : {}), executors: () => moteExecutorPriority(moteQuickModeDefaults(mode)) }
     }
     const threads = createMoteScheduleThreads({
+      owners: { main: moteMain, agents: automationAgents },
       path: join(dirname(options.store.path), 'mote-schedule-threads.sqlite'),
       client: () => originalRuntime().client,
       resource: resourceForSchedule,
