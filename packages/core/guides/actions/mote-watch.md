@@ -51,7 +51,8 @@ Replace `release` with that ID and keep it distinct from the channelId. Omit pri
 Use revision 0 to create or the current revision for an authorized edit. After a save,
 conflict or lost reply, read hooks again before any further change.
 Check the event, rule.enabled, revision, prompt, destination or Thread, access and issue.
-Outer enabled controls calendar recording. Report what was saved, where advice will appear
+With a rule, the request's enabled flag starts or pauses that rule. In the reply,
+outer enabled reports calendar recording only. Report what was saved, where advice will appear
 and how to stop. A running Host checks new arrivals. The user can inspect the original
 Mote Calendar receipt. Accepted confirms input alone.
 
