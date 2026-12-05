@@ -4,11 +4,13 @@ import { matchesGlob, posix } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parse } from 'yaml'
 import { git, nul, readIndex } from './git-index.mjs'
+import { benchmarkCatalog, runBenchmarks } from './regression-benchmarks.mjs'
 
 const gateFile = 'quality-gate.json'
 const dimensions = ['performance', 'fluency', 'disk', 'memory']
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const nonempty = value => typeof value === 'string' && value.trim() !== ''
+const metricNames = keys => Array.isArray(keys) && keys.length > 0 && keys.every(nonempty) && new Set(keys).size === keys.length
 
 function workingFiles() {
   const { files, skipped } = readIndex()
@@ -71,7 +73,7 @@ function explanatoryMarkdown(module, path) {
   return /^README(?:\.[\w-]+)?\.md$/i.test(path) || (path.startsWith('docs/') && path.endsWith('.md'))
 }
 
-function verifyGate(module, snapshot, update) {
+function verifyGate(module, snapshot, { update, benchmarks, run }) {
   const { files } = snapshot
   const path = module + '/' + gateFile
   const gate = JSON.parse(readManifest(path, snapshot, update))
@@ -98,14 +100,30 @@ function verifyGate(module, snapshot, update) {
   const owned = [...files.keys()].filter(file => file.startsWith(prefix) && file !== path &&
     !explanatoryMarkdown(module, file.slice(prefix.length))).sort()
   const inputs = [owned.map(file => [file, files.get(file)]), references, gate.coverage]
+  if (gate.benchmarks !== undefined) {
+    if (!object(gate.benchmarks) || !Object.keys(gate.benchmarks).length) throw new Error('Expected named benchmarks')
+    for (const [name, entry] of Object.entries(gate.benchmarks)) {
+      if (!Object.hasOwn(gate.checks, name)) throw new Error('Unknown benchmark check ' + name)
+      if (!object(entry) || ![entry.scenario, entry.invariant, entry.adversary].every(nonempty) ||
+          !object(entry.samples) || !Object.keys(entry.samples).length ||
+          !Object.entries(entry.samples).every(([key, metrics]) => nonempty(key) && metricNames(metrics))) {
+        throw new Error('Declare scenario, invariant, adversary and required sample metrics for ' + name)
+      }
+      inputs.push([name, entry, checkReference(entry.config, snapshot)])
+    }
+  }
   const revision = createHash('sha256').update(JSON.stringify(inputs)).digest('hex')
+  const reviewed = gate.revision === revision
   if (update) writeFileSync(path, JSON.stringify({ ...gate, revision }, null, 2) + '\n')
-  else if (gate.revision !== revision) throw new Error('Stale revision. Review and run pnpm verify:quality-gates --update ' + module)
-  return missing
+  else if (!reviewed && !benchmarks && !run) throw new Error('Stale revision. Review and run pnpm verify:quality-gates --update ' + module)
+  return { missing, revision, reviewed, checks: gate.checks, coverage: gate.coverage, benchmarks: gate.benchmarks ?? {} }
 }
 
 function main() {
-  const { values } = parseArgs({ options: { update: { type: 'string' } } })
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    update: { type: 'string' }, benchmarks: { type: 'boolean' }, run: { type: 'boolean' }
+  } })
+  if (Object.keys(values).length > 1 || (!values.run && positionals.length)) throw new Error('Choose one quality gate command')
   process.chdir(git(['rev-parse', '--show-toplevel']).trimEnd())
   const snapshot = workingFiles()
   const { files } = snapshot
@@ -118,17 +136,30 @@ function main() {
   if (values.update && !modules.includes(values.update)) throw new Error('Unknown workspace module ' + values.update)
 
   let failed = false
-  const selected = values.update ? [values.update] : modules
+  const targeted = values.run && !positionals.includes('all')
+  const selected = values.update ? [values.update] : targeted
+    ? modules.filter(module => positionals.some(id => id.startsWith(module + ':'))) : modules
+  const gates = {}
   for (const module of selected) {
     try {
-      const missing = verifyGate(module, snapshot, Boolean(values.update))
-      if (missing.length) console.log(module + ': recorded coverage gaps in ' + missing.join(', '))
+      const gate = verifyGate(module, snapshot, values)
+      if (values.benchmarks) {
+        const manifest = JSON.parse(readManifest(module + '/package.json', snapshot))
+        gate.benchmarkScripts = Object.keys(manifest.scripts ?? {}).filter(name => /^benchmark(?::|$)/.test(name))
+      }
+      gates[module] = gate
+      if (!values.benchmarks && !values.run && gate.missing.length) console.log(module + ': recorded coverage gaps in ' + gate.missing.join(', '))
     } catch (error) {
       console.error(module + ': ' + error.message)
       failed = true
     }
   }
   if (failed) process.exitCode = 1
+  else if (values.benchmarks || values.run) {
+    const catalog = benchmarkCatalog(gates)
+    const report = values.run ? runBenchmarks(catalog, positionals) : catalog
+    console.log(JSON.stringify(report, null, 2))
+  }
   else console.log((values.update ? 'Updated ' : 'Verified ') + selected.length +
     (selected.length === 1 ? ' module quality gate' : ' module quality gates'))
 }
