@@ -38,7 +38,8 @@
     "note-capture-merge": "apps/desktop/test/note-concurrent-submissions.test.ts",
     "context-delivery": "apps/host/test/context-delivery.test.ts",
     "project-knowledge-scan": "apps/host/test/project-knowledge.test.ts",
-    "project-template-creation": "apps/host/test/project-knowledge-template.test.ts"
+    "project-template-creation": "apps/host/test/project-knowledge-template.test.ts",
+    "project-links": "apps/host/test/project-continuity.test.ts"
   },
   "coverage": {
     "performance": [
@@ -68,7 +69,8 @@
       "source-collection-cost",
       "note-capture-merge",
       "context-delivery",
-      "project-knowledge-scan"
+      "project-knowledge-scan",
+      "project-links"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -80,5 +82,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "29fbaa7c2de2b7109bb3a9f100935cdc8849047fe4dd766cc732d4163626cd4d"
+  "revision": "68082878315dc3b31e474a11073629f81bebedaa665e91411542706754ed35a6"
 }

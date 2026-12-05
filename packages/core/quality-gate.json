@@ -169,7 +169,9 @@
     "retained-creation-branches": "packages/core/test/agent-creation-index.test.ts",
     "creation-path-restart": "packages/core/test/agent-creation-path.test.ts",
     "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts",
-    "project-topic-commit": "packages/core/test/project-topic.test.ts"
+    "project-topic-commit": "packages/core/test/project-topic.test.ts",
+    "project-markdown-sections": "packages/core/test/project-section.test.ts",
+    "project-link-commit": "apps/host/test/project-continuity.test.ts"
   },
   "coverage": {
     "performance": [
@@ -318,7 +320,8 @@
       "focus-source-discovery",
       "creation-path-restart",
       "original-takeover-endpoints",
-      "project-topic-commit"
+      "project-topic-commit",
+      "project-link-commit"
     ],
     "memory": [
       "local-guide-isolation",
@@ -342,5 +345,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "48f535d668bba51896d479819c3ee28757b7ff9c47b45ee2a757ae9cf512cea7"
+  "revision": "1ae162a47b0493ec8a1617404a813a6325d0bdc8ab413fe71446255c8efbd077"
 }
