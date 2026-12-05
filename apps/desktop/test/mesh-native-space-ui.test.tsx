@@ -464,3 +464,44 @@ it.each(['unavailable','wrong device','multiple','none','partial'])('keeps exact
   await dom.click('.original-folder-choices button')
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({zoneId:'saved', sourceRuntimeId:runtimeId})
 })
+
+it('groups opened device projects across routes, retains real parents in search and opens the exact child', async () => {
+  const mesh = vi.spyOn(api.mesh, 'call').mockResolvedValue({ owner, networks: [] } as never)
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockRejectedValue(Error('Tree navigation cannot register a project'))
+  const entries = ['home', 'home/code', 'home/code/tools/alpha', 'home/code/tools/beta', 'home/code/alpha-child'].map((path, index) => {
+    const workspaceId = 'folder-' + index, reference = { runtimeId, spaceId: 'space-' + index }
+    const route = index % 2 ? hostId : approvedHostId
+    return [spaceMountKey(reference), { target: { hostId: route, reference, zoneId: 'zone-' + index, workspaceId },
+      resource: { id: workspaceId, name: path.split('/').at(-1), hostId: 'local', kind: 'folder', path: '/' + path }, drafts: {} }]
+  })
+  const inputs = Object.fromEntries(entries)
+  useAppStore.setState({ mountedSpaceInputs: inputs, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  const root = '[aria-label="Opened Mesh Spaces"]'
+  const names = () => [...dom.container.querySelectorAll(root + ' .project-rail-row strong')].map(el => el.textContent)
+  const row = (name: string) => [...dom.container.querySelectorAll<HTMLButtonElement>(root + ' .project-rail-row')].find(item => item.querySelector('strong')?.textContent === name)!
+  const header = dom.container.querySelector<HTMLButtonElement>(root + ' .project-rail-group__header')!
+  expect(header.textContent).toBe('tools')
+  expect(header.dataset.spaceParent).toBe(row('code').dataset.spaceNav)
+  expect(row('code').dataset.spaceParent).toBe(row('home').dataset.spaceNav)
+  expect(row('alpha').dataset.spaceParent).toBe(header.dataset.spaceNav)
+  expect(row('alpha-child').dataset.spaceParent).toBe(row('code').dataset.spaceNav)
+  const reads = mesh.mock.calls.length
+  await dom.click(root + ' .project-rail-group__header')
+  expect(names()).toEqual(['home', 'code', 'alpha-child'])
+  await dom.click(root + ' [aria-label="Collapse code"]')
+  expect(names()).toEqual(['home', 'code'])
+  await search('beta')
+  expect(names()).toEqual(['home', 'code', 'beta'])
+  await search('')
+  expect(names()).toEqual(['home', 'code'])
+  await dom.click(root + ' [aria-label="Expand code"]')
+  expect(names()).toEqual(['home', 'code', 'alpha-child'])
+  await dom.click(root + ' .project-rail-group__header')
+  expect(mesh).toHaveBeenCalledTimes(reads)
+  expect(useAppStore.getState().mountedSpaceInputs).toBe(inputs)
+  await act(async () => row('beta').click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: 'space-3', zoneId: 'zone-3', sourceRuntimeId: runtimeId })
+  expect(row('beta').getAttribute('aria-current')).toBe('page')
+  expect(calls).not.toHaveBeenCalled()
+})

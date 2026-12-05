@@ -274,7 +274,8 @@
     "source-launcher-tabs": "apps/desktop/test/space-mount-view.test.tsx",
     "source-project-menu": "apps/desktop/test/file-explorer-open-as-project.integration.test.tsx",
     "source-project-registration": "apps/desktop/test/source-files-gateway.test.ts",
-    "session-header-connections": "apps/desktop/test/focus-agent-connections.test.tsx"
+    "session-header-connections": "apps/desktop/test/focus-agent-connections.test.tsx",
+    "source-folder-tree": "apps/desktop/test/source-folder-navigation.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -626,7 +627,8 @@
       "project-terminal-recovery",
       "source-launcher-tabs",
       "source-project-menu",
-      "source-project-registration"
+      "source-project-registration",
+      "source-folder-tree"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -670,5 +672,5 @@
       "terminal-viewport-cost"
     ]
   },
-  "revision": "3bc38e197b698fe84f98750cb5904c5406f90e7afdb46f83bf3c866221201929"
+  "revision": "7234df66f043939323f7f572975f5d7c5b89d08338844ddc23c3a9dc2bea4ead"
 }
