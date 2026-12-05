@@ -53,8 +53,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 | 方法 | 请求与回执 |
 | --- | --- |
-| `automation.hooks` | `target` 和可选 `after`，每页至多 50 个原订阅。用户可见可执行性、管理委托和各规则。Main 只可见受委托规则的内容。 |
-| `automation.hook` | `target, subscriptionId, enabled` 单独使用时只设心跳记录。用户另传 `delegated` 只改管理委托。传入 `rule` 时只保存该事件的启用状态与规则，不能同时传委托。回执保留原记录开关并返回最新规则。 |
+| `automation.hooks` | `target` 和可选 `after`，每页至多 50 个原订阅。用户可见可执行性、管理委托和各规则。当前私有 Main 未获委托时只见 `subscriptionId, source, enabled`，获委托后可见该订阅的规则详情。 |
+| `automation.hook` | `target, subscriptionId, enabled` 单独使用时只设心跳记录。用户另传 `delegated` 只改该 Mote 订阅的管理委托，换任后仍有效。撤回后暂停最后由 Main 保存的规则并取消其待投递批次，不改变用户管理的规则和日历开关。传入 `rule` 时只保存该事件的启用状态与规则，不能同时传委托。回执保留原记录开关并返回最新规则。 |
 | `automation.history` | 用户按 `target, from, to` 查询半开毫秒区间。按 `bucketStarts` 统计或按 `before, limit` 翻页。仅记录项没有 `execution`。执行项返回事件、修订、合并数、状态和已确认的 Thread、Session 引用。 |
 | `automation.hits` | `target, receiptId` 与可选的 `after, limit`。按原批次列出当前可见状态和预览，默认 10 条，最多 20 条。用 `next` 继续。 |
 | `automation.hit` | 同一目标和回执加命中的 `sequence`。按权限点读仍存在的原件。可选的 `before, after` 各至多 5 条共享预览。 |
