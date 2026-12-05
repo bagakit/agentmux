@@ -12,9 +12,10 @@
 .space-topics-tree, .space-section, .space-tree-entry, .project-list { display: grid; align-content: start; gap: var(--sp-1); }
 .space-topics-tree { gap: 0; }
 .space-section + .space-section, .project-list { margin-top: var(--rail-section-gap); }
-.host-folders, .mesh-space-folders { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.host-folders, .mesh-space-folders, .mesh-opened-projects { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 /* Original folders share one line. Only the path takes the space left after the name. */
-.host-folders .project-rail-row[data-space-entry] .project-rail-row__identity > small { display: block; flex: 1 1 0; }
+.source-folder-projects { display: grid; gap: var(--sp-1); grid-template-columns: minmax(0, 1fr); }
+.source-folder-projects .project-rail-row__identity > small { display: block; flex: 1 1 0; }
 .space-devices-title, .space-device-caption { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-2); min-height: var(--rail-row-min); color: var(--text-3); font-size: var(--fs-meta); }
 .space-devices-title { margin-top: var(--rail-section-gap); }
 .space-devices-title strong { color: var(--text-2); font-weight: 560; }

@@ -1,5 +1,8 @@
 import type { OriginalFolderSpace } from '../../../shared/space-mount'
-import { useMemo } from 'react'
+import { useMemo, type CSSProperties } from 'react'
+import { filterProjectRail, projectRailTree } from '../lib/workspace-projects'
+import { ProjectRailGroups, projectCollapseKey } from './ProjectRailGroups'
+import { SpaceDisclosure } from './SpaceSectionHeader'
 import { folderDirectoryFacts, type FolderDirectoryFact } from '@agentmux/core/space-folder-resources'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
@@ -67,27 +70,67 @@ export function useSourceFolderNavigation(query: string) {
     return projects.map(project => ({ ...project, folders: project.folders.filter(fact =>
       matchesSpaceQuery(query, context, fact.resource.name, fact.resource.path)) })).filter(project => project.folders.length)
   }
-  return { byHost, forHost, byWorkspace, issues: sourceFacts.issues, carrier }
+  return { byHost, forHost, byWorkspace, issues: sourceFacts.issues, carrier, query }
 }
 /** Unconfigured Core-owned Folders join the same ordinary project partition and WorkspaceWorkbench. */
-export function SourceFolderNavigation({navigation,onOpen,hostId='local',parentId='space:folders',context=''}:{navigation:ReturnType<typeof useSourceFolderNavigation>;onOpen?(folder:OriginalFolderSpace):void;hostId?:string;parentId?:string;context?:string}){
-  const activeWorkspaceId=useAppStore(state=>state.activeWorkspaceId),selection=useAppStore(state=>state.workbenchSpaceSelection),reportError=useAppStore(state=>state.reportError)
-  function open(fact:SourceFolderFact){
-    const carrierHostId=fact.carrierHostId??navigation.carrier?.id
-    if(!carrierHostId)return
+export function SourceFolderNavigation({ navigation, onOpen, hostId = 'local', parentId = 'space:folders', context = '' }: {
+  navigation: ReturnType<typeof useSourceFolderNavigation>
+  onOpen?(folder: OriginalFolderSpace): void
+  hostId?: string | readonly string[]
+  parentId?: string
+  context?: string
+}) {
+  const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
+  const selection = useAppStore(state => state.workbenchSpaceSelection)
+  const reportError = useAppStore(state => state.reportError)
+  const collapsed = useAppStore(state => state.collapsedProjectGroups)
+  const toggle = useAppStore(state => state.toggleProjectGroup)
+  // A device can be reached by multiple signed routes. Compare only directories
+  // owned by the same Runtime and resource Host, retaining each original route.
+  const tree = useMemo(() => {
+    const routes = typeof hostId === 'string' ? [hostId] : hostId
+    return projectRailTree(routes.flatMap(route => Array.from(navigation.byHost.get(route)?.values() ?? [], project => {
+      const first = project.folders[0]!
+      return { ...project, id: JSON.stringify([project.key, first.zoneId]),
+        hostId: JSON.stringify([first.runtimeId, first.resource.hostId]),
+        repoPath: first.resource.repoPath ?? first.resource.path }
+    })))
+  }, [navigation.byHost, hostId])
+  const filtering = Boolean(navigation.query.trim())
+  const groups = filtering ? filterProjectRail(tree, project => project.folders.some(fact =>
+    matchesSpaceQuery(navigation.query, context, fact.resource.name, fact.resource.path))) : tree
+  function open(fact: SourceFolderFact) {
+    const carrierHostId = fact.carrierHostId ?? navigation.carrier?.id
+    if (!carrierHostId) return
     const folder = { target: targetFor(fact,carrierHostId), resource: fact.resource }
-    try{if (onOpen) onOpen(folder); else useAppStore.getState().openOriginalSpaceLocation(folder)}
-    catch(cause){reportError(cause)}
+    try {
+      if (onOpen) onOpen(folder)
+      else useAppStore.getState().openOriginalSpaceLocation(folder)
+    } catch (cause) { reportError(cause) }
   }
-  function row(fact:SourceFolderFact,key:string){
-    const active=(activeWorkspaceId===fact.resource.id||activeWorkspaceId===originalSourceWorkspaceId(targetFor(fact)))&&selection?.spaceId===fact.spaceId&&selection.zoneId===fact.zoneId&&selection.sourceRuntimeId===fact.runtimeId
-    return <button key={fact.zoneId} type="button" data-space-entry data-space-nav={JSON.stringify([key,fact.zoneId])} data-space-parent={parentId} className={`project-rail-row${active?' project-rail-row--active':''}`} aria-current={active?'page':undefined}
-      disabled={!(fact.carrierHostId??navigation.carrier?.id)} title={`${fact.resource.path} · Source ${fact.runtimeId}`} onClick={()=>open(fact)}>
-      <FolderIcon size={14} aria-hidden="true"/><span className="project-rail-row__identity"><strong>{fact.resource.name}</strong><small>{fact.resource.path}</small></span>
-    </button>
-  }
-  return <div aria-label="Source Folder projects">
-    {navigation.forHost(hostId, context).map(project=>project.folders.length===1?row(project.folders[0]!,project.key):<details key={project.key}><summary>{project.folders[0]!.resource.name}</summary>{project.folders.map(fact=>row(fact,project.key))}</details>)}
+  return <div className="source-folder-projects" aria-label="Source Folder projects">
+    <ProjectRailGroups groups={groups} parentKey={parentId} filtering={filtering} visible={false}
+      row={({ project, children, depth }, parent) => {
+        const expanded = filtering || !collapsed[projectCollapseKey(project.id)]
+        return project.folders.map((fact, index) => {
+          const active = (activeWorkspaceId === fact.resource.id || activeWorkspaceId === originalSourceWorkspaceId(targetFor(fact))) &&
+            selection?.spaceId === fact.spaceId && selection.zoneId === fact.zoneId && selection.sourceRuntimeId === fact.runtimeId
+          const branch = index === 0 && children.length > 0
+          const identity = <span className="project-rail-row__icon"><FolderIcon size={14} aria-hidden="true" /></span>
+          return <div key={fact.zoneId} className="project-rail-row-shell" data-space-entry style={{ '--rail-depth': depth } as CSSProperties}>
+            {branch ? <SpaceDisclosure icon={identity} expanded={expanded} disabled={filtering}
+              label={(expanded ? 'Collapse ' : 'Expand ') + fact.resource.name} onToggle={() => toggle(projectCollapseKey(project.id))} /> : null}
+            <button type="button" data-space-nav={JSON.stringify([project.key, fact.zoneId])} data-space-parent={parent}
+              data-space-expanded={branch && !filtering ? expanded : undefined}
+              className={`project-rail-row${branch ? ' project-rail-row--disclosure' : ''}${active ? ' project-rail-row--active' : ''}`}
+              aria-current={active ? 'page' : undefined} disabled={!(fact.carrierHostId ?? navigation.carrier?.id)}
+              title={`${fact.resource.path} · Source ${fact.runtimeId}`} onClick={() => open(fact)}>
+              {branch ? null : identity}
+              <span className="project-rail-row__identity"><strong>{fact.resource.name}</strong><small>{fact.resource.path}</small></span>
+            </button>
+          </div>
+        })
+      }} />
     {hostId==='local'&&!navigation.carrier&&navigation.byHost.has(hostId)?<p role="status">The original local Source carrier is unconfirmed. Its folders and existing work are retained.</p>:null}
     {hostId==='local'&&navigation.issues.map(issue=><p key={issue.key} role="status">{issue.message}</p>)}
   </div>

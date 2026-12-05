@@ -1,3 +1,4 @@
+import { ProjectRailGroups, projectCollapseKey } from './ProjectRailGroups'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SourceFolderNavigation, useSourceFolderNavigation, sourceFolderMatchesWorkspace } from './SourceFolderNavigation'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -18,18 +19,15 @@ import { folderSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object
 import { ProjectActivity } from './ProjectActivity'
 import { useDirectorySessions } from '../lib/workbench-session-subscriptions'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { PROJECT_RAIL_DENSITY_DEFAULT, type ProjectRailDensity, type WorkspaceRecord, type SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import {
-  projectGroupKey,
   projectRailNavigation,
   projectRailTree,
   projectRailNodes,
   filterProjectRail,
-  PROJECT_RAIL_MAX_DEPTH,
   removeProjectWorkspaces,
-  railGroupAddress,
   workspaceProjectId,
   type ProjectRailGroup,
   type ProjectRailNode
@@ -57,12 +55,10 @@ const ThemeActionClearIcon = semanticIconComponent('action.clear')
 const ThemeLayoutRows2Icon = semanticIconComponent('layout.rows-2')
 const ThemeLayoutRows3Icon = semanticIconComponent('layout.rows-3')
 const ThemeLayoutRows4Icon = semanticIconComponent('layout.rows-4')
-const ThemeObjectFoldersIcon = semanticIconComponent('object.folders')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 
 
 function folderSectionKey(hostId: string): string { return hostId === 'local' ? 'space:folders' : `space:folders:${hostId}` }
-function projectCollapseKey(id: string): string { return `project:${id}` }
 export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const displayPath = usePathDisplay()
   const config = useAppStore((state) => state.config)
@@ -388,26 +384,6 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     }}</ProjectPresence>
   }
 
-  function renderProjectGroups(groups: readonly ProjectRailGroup[], parentKey: string, depth: number): ReactNode {
-    return groups.map(group => {
-      const key = projectGroupKey(group)
-      const collapsed = !filtering && key !== null && collapsedProjectGroups[key] === true
-      const rowDepth = Math.min(depth + (key === null ? 0 : 1), PROJECT_RAIL_MAX_DEPTH + 2)
-      const rows = collapsed ? null : group.nodes.map(node => <Fragment key={node.project.id}>
-        {projectRow({ ...node, depth: rowDepth }, key ?? parentKey)}
-        {filtering || !collapsedProjectGroups[projectCollapseKey(node.project.id)]
-          ? renderProjectGroups(node.children, node.project.id, rowDepth + 1) : null}
-      </Fragment>)
-      if (key === null) return <Fragment key={group.nodes[0]?.project.id}>{rows}</Fragment>
-      return <div className="project-rail-group" key={key}>
-        <GroupHeader group={group} parentKey={parentKey} depth={Math.min(depth, PROJECT_RAIL_MAX_DEPTH + 2)}
-          collapsed={collapsed} filtering={filtering} visible={visible}
-          onToggle={() => { if (!filtering) toggleProjectGroup(key) }} />
-        {rows}
-      </div>
-    })
-  }
-
   function renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode) {
     const section = folderSections.get(hostId)!
     const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
@@ -422,7 +398,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       {homeReads[section.hostId]?.error ? <DeviceHomeFailure label={section.label} error={homeReads[section.hostId]!.error} onRetry={() => void openDeviceHome(section.hostId)} /> : null}
       {paths}
       {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} hostId={section.hostId} parentId={section.key} context={section.context} /> : null}
-      {foldersCollapsed ? null : renderProjectGroups(section.groups, section.key, 1)}
+      {foldersCollapsed ? null : <ProjectRailGroups groups={section.groups} parentKey={section.key} filtering={filtering} visible={visible} row={projectRow} />}
       {section.hostId === 'local' && section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
         <div className="workspace-list__empty"><span>Open a folder to get started.</span></div>
       ) : null}
@@ -510,76 +486,6 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         onConfirm={() => void confirmRemoveProject()}
       />
     </aside>
-  )
-}
-
-/** Path-derived disclosure; member attention remains visible when collapsed. */
-function GroupHeader({
-  group,
-  parentKey,
-  depth,
-  collapsed,
-  filtering,
-  visible,
-  onToggle
-}: {
-  parentKey: string
-  group: ProjectRailGroup
-  depth: number
-  collapsed: boolean
-  filtering: boolean
-  visible: boolean
-  onToggle: () => void
-}) {
-  const displayPath = usePathDisplay()
-  const workspaces = useMemo(() => projectRailNodes([group]).flatMap(node => node.project.workspaces), [group])
-  const groupSessions = useDirectorySessions(workspaces, visible)
-  const attention = rowAttention(groupSessions)
-  const activity = agentActivityCounts(groupSessions)
-  const attentionLabel = rowAttentionLabel(attention.category === 'needs-you' ? { ...attention, count: activity.needsYou } : attention)
-  const producing = activity.working
-  const workingLabel = producing > 0
-    ? `${producing} ${producing === 1 ? 'Agent is' : 'Agents are'} working`
-    : null
-  const idle = activity.idle
-  const idleLabel = idle > 0 ? `${idle} idle` : null
-  const unknownLabel = activity.unknown > 0 ? `${activity.unknown} activity unknown` : null
-  const requestLabel = activity.needsYou > 0 && attention.category !== 'needs-you' ? rowAttentionLabel({ ...attention, category: 'needs-you', count: activity.needsYou }) : null
-  const topLevel = group.nodes.length
-  const memberLabel = `${topLevel} ${topLevel === 1 ? 'project' : 'projects'}`
-  return (
-    <div className="project-rail-entry" data-space-entry>
-      <button
-        type="button"
-        className="project-rail-group__header"
-        style={{ '--rail-depth': depth } as CSSProperties}
-        aria-label={[group.label, memberLabel, workingLabel, idleLabel, unknownLabel, requestLabel, attentionLabel].filter(Boolean).join(' · ')}
-        aria-expanded={!collapsed}
-        data-space-nav={projectGroupKey(group) ?? undefined}
-        data-space-parent={parentKey}
-        data-space-expanded={!filtering ? !collapsed : undefined}
-        data-space-disclosure
-        title={[group.groupPath ? displayPath(group.groupPath, group.hostId) : null, memberLabel, workingLabel, idleLabel, unknownLabel]
-          .filter(Boolean)
-          .join(' · ')}
-        onClick={onToggle}
-      >
-        <span className="project-rail-group__identity">
-          <span className="space-disclosure__type project-rail-row__icon"><ThemeObjectFoldersIcon size={13} aria-label="Automatic path group" /></span>
-          <span className="project-rail-group__label">{group.label}</span>
-          {collapsed && group.groupPath ? (
-            <span className="project-rail-group__address">{railGroupAddress(displayPath(group.groupPath, group.hostId))}</span>
-          ) : null}
-        </span>
-      </button>
-      {collapsed && groupSessions.some((session) => session.kind === 'agent') ? (
-        <ProjectActivity
-          compact
-          visible={visible}
-          sessions={groupSessions}
-        />
-      ) : null}
-    </div>
   )
 }
 

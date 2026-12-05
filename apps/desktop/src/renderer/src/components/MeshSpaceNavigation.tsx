@@ -196,11 +196,11 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const status = (path: (typeof paths)[number]) => stale || path.unconfirmed ? 'Unconfirmed' : path.route?.label ?? 'No path'
   const unconfirmed = stale || selected?.unconfirmed
   const published = selected?.name ?? mesh?.label ?? label
-  const originalFolders = opened.length ? <div className="mesh-space-folders" aria-label="Opened Mesh Spaces">
-    {opened.map(source => <SourceFolderNavigation key={source} navigation={retained} hostId={source} onOpen={folder => {
-      if (active && paths.some(path => path.id === source && path.route)) selectFolder({ entry: folder, retained: true })
+  const originalFolders = opened.length ? <div className="mesh-opened-projects" aria-label="Opened Mesh Spaces">
+    <SourceFolderNavigation navigation={retained} hostId={opened} onOpen={folder => {
+      if (active && paths.some(path => path.id === folder.target.hostId && path.route)) selectFolder({ entry: folder, retained: true })
       else useAppStore.getState().openOriginalSpaceLocation(folder)
-    }} parentId={navId} context={context} />)}
+    }} parentId={navId} context={context} />
   </div> : null
   const routeLabel = selected ? status(selected) : ''
   const browse = selected && mesh ? <MeshBrowseButton merged={singleHost} label={label} published={published}
