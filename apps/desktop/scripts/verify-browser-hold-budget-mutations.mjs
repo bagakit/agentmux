@@ -9,7 +9,7 @@ await mkdir(output,{recursive:true})
 const tests=['apps/desktop/test/browser-program-budget.test.ts','apps/desktop/test/browser-page-touch.test.ts']
 const variants=[{label:'source'},
  {label:'original-budget-port-removed',file:'packages/browser/src/browser-program-owner.ts',from:'remainingMillis: () => runBudget?.remainingMillis() ?? 0,',to:'',expected:'The real ProgramOwner must pass the original script budget'},
- {label:'overflow-timer-restored',file:'packages/browser/src/browser-page-dispatch.ts',from:'timer = setTimeout(next, Math.min(left, MAX_NODE_TIMER_MS))',to:'timer = setTimeout(() => { cleanup(); resolve() }, left)',expected:'An overflowing native hold must not become a 1ms success'},
+ {label:'overflow-timer-restored',file:'packages/browser/src/browser-page-input.ts',from:'timer = setTimeout(next, Math.min(left, MAX_NODE_TIMER_MS))',to:'timer = setTimeout(() => { cleanup(); resolve() }, left)',expected:'An overflowing native hold must not become a 1ms success'},
  {label:'restored-source'}]
 const hash=value=>createHash('sha256').update(value).digest('hex')
 const receipt={schema:'agentmux.browser-hold-budget.proof.v1',head:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),sources:{},runs:[],passed:false}

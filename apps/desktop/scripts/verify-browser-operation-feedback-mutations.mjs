@@ -9,10 +9,10 @@ const root = resolve(import.meta.dirname, '../../..')
 const evidence = resolve(process.argv[2] ?? join(root, '.tmp', ("browser-operation-feedback-mutations-" + (globalThis.crypto.randomUUID()) + "")))
 const copy = await mkdtemp(_hygiene_fixturePath("tmp/amx-operation-feedback-source-"))
 const module = 'apps/desktop/src/main/browser-operation-feedback.ts'
-const dispatcher = 'packages/browser/src/browser-page-dispatch.ts'
+const inputOwner = 'packages/browser/src/browser-page-input.ts'
 const manager = 'apps/desktop/src/main/browser-view-manager.ts'
 const config = 'apps/desktop/scripts/fixtures/browser-operation-feedback/vitest.owning.config.mts'
-const inputs = [module, dispatcher, manager, 'apps/desktop/test/browser-operation-feedback.test.ts',
+const inputs = [module, inputOwner, manager, 'apps/desktop/test/browser-operation-feedback.test.ts',
   'apps/desktop/test/browser-page-action-feedback.test.ts', config,
   'apps/desktop/scripts/fixtures/browser-operation-feedback/tsconfig.owning.json',
   'apps/desktop/scripts/verify-browser-operation-feedback-mutations.mjs']
@@ -37,15 +37,15 @@ const hook = `    if (actionFeedback && feedback !== 'observe') {
     }
 `
 const mutations = [
-  { label: 'actual-resolved-hook-removed', file: dispatcher, before: hook, after: '' },
+  { label: 'actual-resolved-hook-removed', file: inputOwner, before: hook, after: '' },
   { label: 'post-display-action-scope-guard-removed', file: manager,
     before: '          value = await dispatch(name, args, { beforeAction: () => beforeAction(step),\n',
     after: '          value = await dispatch(name, args, {\n' },
-  { label: 'resolved-navigation-last-guard-removed', file: dispatcher,
+  { label: 'resolved-navigation-last-guard-removed', file: inputOwner,
     before: `      if (context.pageInfo().navigationId !== navigationId) throw new BrowserLocalRecoveryFailure(
         'The original document changed before this action was dispatched. Take a new snapshot().', 'locator-changed', 'not-dispatched')
 `, after: '' },
-  { label: 'resolved-frame-sender-last-guard-removed', file: dispatcher,
+  { label: 'resolved-frame-sender-last-guard-removed', file: inputOwner,
     before: `      if (node.sessionId && session.frames.get(node.sessionId) !== send) throw new BrowserLocalRecoveryFailure(
         'The original frame sender changed before this action was dispatched. Take a new snapshot().', 'locator-changed', 'not-dispatched')
 `, after: '' },

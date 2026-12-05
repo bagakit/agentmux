@@ -14,7 +14,7 @@ const scratch = await mkdtemp(join(tmpdir(), 'amux-browser-input-'))
 await symlink(join(repo, 'apps/desktop/node_modules'), join(scratch, 'node_modules'), 'dir')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const main = 'apps/desktop/src/main/browser-view-manager.ts', shield = 'apps/desktop/src/main/browser-native-input-shield.ts', overlay = 'apps/desktop/src/main/native-overlay-surfaces.ts'
-const inputs = [main, shield, 'packages/browser/src/browser-page-dispatch.ts', 'apps/desktop/src/main/browser-cdp-session.ts',
+const inputs = [main, shield, 'packages/browser/src/browser-page-dispatch.ts', 'packages/browser/src/browser-page-input.ts', 'apps/desktop/src/main/browser-cdp-session.ts',
   'apps/desktop/src/main/text-edit-context-menu.ts', 'apps/desktop/src/main/native-overlay-surfaces.ts', 'apps/desktop/src/main/browser-external-bridge.ts',
   'packages/browser/src/model/browser-operation.ts', 'apps/desktop/src/shared/contracts.ts', 'packages/core/src/browser-targets.ts', 'packages/core/src/control-browser-targets.ts',
   'packages/core/src/control-codec.ts', 'packages/core/src/control.ts', 'packages/core/src/agentmux-cli-browser-guide.ts', 'packages/core/src/agentmux-cli-commands.ts',
@@ -62,7 +62,7 @@ async function run(variant) {
     plugins: [{ name: 'exact-private-native-owner', setup(builder) { builder.onLoad({ filter: /browser-view-manager\.ts$|browser-native-input-shield\.ts$|native-overlay-surfaces\.ts$/ }, async args => {
       if (variant.path && args.path === join(repo, variant.path)) return { contents: mutated, loader: 'ts', resolveDir: dirname(args.path) }
     }) } }], entryPoints: ['apps/desktop/scripts/fixtures/browser-agent-input-isolation/main.ts'], outfile: join(scratch, 'main.mjs') })
-  for (const file of [main, shield, 'packages/browser/src/browser-page-dispatch.ts', 'apps/desktop/src/main/text-edit-context-menu.ts']) {
+  for (const file of [main, shield, 'packages/browser/src/browser-page-dispatch.ts', 'packages/browser/src/browser-page-input.ts', 'apps/desktop/src/main/text-edit-context-menu.ts']) {
     assert.ok(Object.keys(built.metafile.inputs).some(input => resolve(repo, input) === join(repo, file)), 'Native bundle must consume the actual owner: ' + file)
   }
   await rm(join(scratch, 'receipt.json'), { force: true })

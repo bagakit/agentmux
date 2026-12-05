@@ -8,7 +8,7 @@ import { gzipSync } from 'node:zlib'
 
 const root = resolve(import.meta.dirname, '../../..')
 const owner = 'apps/desktop/src/main/browser-local-recovery.ts'
-const dispatch = 'packages/browser/src/browser-page-dispatch.ts'
+const input = 'packages/browser/src/browser-page-input.ts'
 const observation = 'packages/browser/src/browser-page-observation.ts'
 const manager = 'apps/desktop/src/main/browser-view-manager.ts'
 const assets = 'apps/desktop/src/main/browser-task-assets.ts'
@@ -60,7 +60,7 @@ const mutations = [
   { label: 'real-pre-action-classification-removed', file: observation,
     before: "return new BrowserLocalRecoveryFailure(`Element ${reason.ref} is gone from the page (${reason.reason}). Take a new snapshot().`,\n    'locator-changed', 'not-dispatched')",
     after: 'return new Error(`Element ${reason.ref} is gone from the page.`)' },
-  { label: 'real-before-send-control-guard-removed', file: dispatch,
+  { label: 'real-before-send-control-guard-removed', file: input,
     before: 'beforeAction?.()', after: '// control guard removed' },
   { label: 'main-recovery-caller-removed', file: manager,
     before: 'if (!taskPage?.step || !operation.outcome || !signal) throw error', after: 'if (true) throw error' },
@@ -164,10 +164,10 @@ try {
   // Concurrent unrelated owners can advance. Subjects/tests used by this proof must be stable.
   receipt.sourceAfter = sourceAfter
   receipt.concurrentPaths = inputs.filter(path => sourceAfter[path] !== receipt.sourceBefore[path])
-  for (const path of [owner, dispatch, observation, manager, assets, ...tests]) assert.equal(sourceAfter[path], receipt.sourceBefore[path], `proof source moved: ${path}`)
+  for (const path of [owner, input, observation, manager, assets, ...tests]) assert.equal(sourceAfter[path], receipt.sourceBefore[path], `proof source moved: ${path}`)
   receipt.passed = true
   await writeFile(join(evidence, 'source-packet.json.gz'), gzipSync(JSON.stringify(Object.fromEntries([...original].map(([path, bytes]) => [path, bytes.toString('base64')])))))
-  for (const path of [owner, dispatch, observation, manager, assets, ...tests]) await writeFile(join(evidence, path.split('/').at(-1) + '.txt'), original.get(path))
+  for (const path of [owner, input, observation, manager, assets, ...tests]) await writeFile(join(evidence, path.split('/').at(-1) + '.txt'), original.get(path))
 } finally {
   await writeFile(join(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
   await rm(copy, { recursive: true, force: true })
