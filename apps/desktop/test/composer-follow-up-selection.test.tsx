@@ -10,6 +10,7 @@ import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
 const prompt = 'Compare these settings'
+const status = () => document.querySelector('.composer-follow-ups [role=status], .composer-mailbox .composer-notice, .composer-feedback')
 const choice = () => dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups__choice')
 
 async function open() {
@@ -35,7 +36,8 @@ async function open() {
   useAppStore.setState({ sessions: [original], agentComposerDrafts: {} })
   await dom.render(<AgentSessionComposer sessionId={session.id} />)
   expect(choice()?.textContent).toBe(prompt)
-  return { available, read, send, invalidate: () => observe({ kind: 'invalidated', hostId: 'local', sourceHostId: 'local', agentSessionId: session.id, source }) }
+  const notify = (kind: ConversationObservation['kind']) => observe({ kind, hostId: 'local', sourceHostId: 'local', agentSessionId: session.id, source })
+  return { available, read, send, invalidate: () => notify('invalidated'), interrupt: () => notify('unavailable') }
 }
 
 it('keeps the click and focus when original history changes but the reply is confirmed unchanged', async () => {
@@ -64,7 +66,7 @@ it('waits for confirmation and rejects a changed revision even with the same rec
   await act(async () => finish(updated))
   expect(dom.draft()).toBeUndefined()
   expect(choice()?.getAttribute('aria-busy')).not.toBe('true')
-  expect(dom.container.querySelector('.composer-follow-ups [role=status]')?.textContent).toContain('Reply changed')
+  expect(dom.container.querySelector('.composer-follow-ups [role=status]')?.textContent).toContain('回复已更新')
   read.mockResolvedValueOnce(updated)
   await dom.click('.composer-follow-ups__choice')
   expect(dom.draft()).toBe(prompt)
@@ -78,10 +80,103 @@ it('reports a failed recheck and lets a fresh read restore choices without writi
   await dom.click('.composer-follow-ups__choice')
   expect(choice()).toBeNull()
   const feedback = document.querySelector('.composer-mailbox .composer-notice, .composer-feedback')
-  expect(feedback?.textContent).toContain('Could not confirm this suggestion')
+  expect(feedback?.textContent).toContain('追问读取失败，未写入')
   expect(feedback?.textContent).not.toContain('private native source')
   await act(async () => feedback!.querySelector('button')!.click())
   expect(choice()?.textContent).toBe(prompt)
   expect(dom.draft()).toBeUndefined()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('explains an empty confirmation after a click and withdraws the old choices', async () => {
+  const { available, read, send } = await open()
+  const { followUpReply: _, ...base } = available
+  read.mockResolvedValueOnce({ ...base, availability: 'empty' })
+  await dom.click('.composer-follow-ups__choice')
+  expect(choice()).toBeNull()
+  expect(status()?.textContent).toContain('建议已撤回，未写入')
+  expect(dom.draft()).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('interrupts an in-flight selection and the queued choices, then lets a person choose again before the late read finishes', async () => {
+  const { available, read, send, interrupt, invalidate } = await open()
+  let finish!: (value: AgentSessionHistoryReadPage) => void
+  read.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await dom.click('.composer-follow-ups__more')
+  await dom.click('.composer-follow-ups__choice')
+  await dom.click('.composer-follow-ups ul button')
+  await act(async () => interrupt())
+  expect(status()?.textContent).toContain('来源中断，未写入')
+  expect(choice()).toBeNull()
+  await act(async () => invalidate())
+  expect(status()?.textContent).toContain('来源中断，未写入')
+  expect(choice()?.textContent).toBe(prompt)
+  expect(dom.draft()).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(3)
+  await dom.click('.composer-follow-ups__choice')
+  await act(async () => finish(available))
+  expect(status()).toBeNull()
+  expect(dom.draft()).toBe(prompt)
+  expect(read).toHaveBeenCalledTimes(4)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('finishes a continuously invalidated check without adopting a stale reply or automatically replaying it', async () => {
+  const { available, read, send, invalidate } = await open()
+  let remaining = 15
+  read.mockImplementation(async () => {
+    await Promise.resolve()
+    if (remaining-- > 0) invalidate()
+    return available
+  })
+  await dom.click('.composer-follow-ups__choice')
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(dom.draft()).toBeUndefined()
+  expect(status()?.textContent).toContain('回复持续更新，未写入')
+  expect(choice()).toBeNull()
+  remaining = 0
+  await dom.click('.composer-follow-ups__status button')
+  expect(choice()?.textContent).toBe(prompt)
+  expect(status()).toBeNull()
+  expect(read).toHaveBeenCalledTimes(4)
+  expect(dom.draft()).toBeUndefined()
+  await dom.click('.composer-follow-ups__choice')
+  expect(dom.draft()).toBe(prompt)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('presents a fresh revision after the burst without replaying the original click', async () => {
+  const { available, read, send, invalidate } = await open()
+  const next = { ...available, followUpReply: { recordId: 'new', atHead: true, prompts: ['Another option'] } }
+  const duringUpdate = async () => { invalidate(); return available }
+  read.mockImplementationOnce(duringUpdate).mockImplementationOnce(duringUpdate).mockResolvedValue(next)
+  await dom.click('.composer-follow-ups__choice')
+  expect(choice()).toBeNull()
+  expect(status()?.textContent).toContain('回复持续更新')
+  await act(async () => invalidate())
+  expect(choice()?.textContent).toBe('Another option')
+  expect(dom.draft()).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(4)
+  await dom.click('.composer-follow-ups__choice')
+  expect(dom.draft()).toBe('Another option')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('checks clicks made during a background read and inserts distinct selections in click order just once', async () => {
+  const { available, read, send, invalidate } = await open()
+  let finish!: (value: AgentSessionHistoryReadPage) => void
+  read.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await act(async () => invalidate())
+  await dom.click('.composer-follow-ups__more')
+  const extra = dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups ul button')!
+  await act(async () => { extra.click(); extra.click(); choice()!.focus(); choice()!.click() })
+  expect(extra.getAttribute('aria-busy')).toBe('true')
+  await act(async () => finish(available))
+  expect(dom.draft()).toBe('Review the appearance\n' + prompt)
+  expect(document.activeElement).toBe(choice())
+  await dom.click('.composer-follow-ups__choice')
+  expect(read).toHaveBeenCalledTimes(4)
   expect(send).not.toHaveBeenCalled()
 })
