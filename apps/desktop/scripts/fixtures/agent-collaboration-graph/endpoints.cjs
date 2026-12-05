@@ -1,5 +1,9 @@
 const assert = require('node:assert/strict')
-const expectedFrames = ['endpoints-dark-parallel', 'endpoints-prepared', 'endpoints-prepared-tooltip', 'endpoints-retired-selected', 'endpoints-light-parallel', 'endpoints-grayscale-parallel', 'endpoints-point-motion-off', 'endpoints-mixed-folded', 'endpoints-mixed-keyboard-tooltip']
+const expectedFrames = [
+  'endpoints-dark-parallel-peers', 'endpoints-dark-parallel', 'endpoints-prepared', 'endpoints-prepared-tooltip', 'endpoints-retired-selected',
+  'endpoints-light-parallel-peers', 'endpoints-grayscale-parallel-peers', 'endpoints-light-parallel', 'endpoints-grayscale-parallel',
+  'endpoints-point-motion-off', 'endpoints-mixed-folded', 'endpoints-mixed-keyboard-tooltip',
+]
 const canonical = (host, id) => JSON.stringify([host, id])
 const pairOf = edge => JSON.parse(edge.id).slice(1).map(id => JSON.parse(id)[1]).sort().join('|')
 const within = (p, v) => p && p.x >= 0 && p.y >= 44 && p.x <= v.width && p.y <= v.height - 24
@@ -12,6 +16,7 @@ function verifyScene(sample, scope, { point = false, mixed = false } = {}) {
   for (const edge of sample.edges) {
     assert.ok(edge.id && edge.source && edge.target && edge.label && edge.path && edge.length > 0)
     assert.equal(edge.role, 'button'); assert.equal(edge.tabIndex, 0)
+    assert.equal(edge.stroke, edge.legendStroke, 'The painted edge and its legend agree after the graph theme has loaded')
     const marker = edge.marker
     assert.ok(marker?.id && edge.markerEnd.includes(marker.id), 'The actual BaseEdge references its actual endpoint marker')
     assert.equal(marker.orient, 'auto-start-reverse'); assert.equal(marker.units, 'userSpaceOnUse')
@@ -36,6 +41,11 @@ function verifyScene(sample, scope, { point = false, mixed = false } = {}) {
   if (point) {
     const preparedNodes = sample.nodes.filter(node => node.subject === prepared)
     assert.ok(preparedNodes.length > 0, 'The exact original prepared point must actually be mounted')
+    assert.ok(sample.names.length, 'The selected point retains its actual name')
+    for (const caption of sample.captions) for (const name of sample.names) {
+      const a = caption.bounds
+      assert.ok(a.x >= name.x + name.width || a.x + a.width <= name.x || a.y >= name.y + name.height || a.y + a.height <= name.y, 'A point name cannot cover the phase of its incoming edge')
+    }
     assert.ok(sample.zoom < .32 && preparedNodes.every(node => node.overview), 'Point evidence records actual point LOD, not a frame name')
   }
   const expectedTarget = sample.label.includes('parallel') ? active : sample.label === 'endpoints-retired-selected' ? retired : prepared
@@ -102,6 +112,12 @@ function verify(data, frames, workers) {
     const sample = data.samples.find(sample => sample.label === label)
     assert.ok(sample.zoom >= .7 && sample.edges.some(edge => edge.kind === 'creation' && edge.targetSubject === canonical(scope.hostId, scope.active) && sample.captions.some(caption => caption.id === edge.id && caption.text === 'Created' && caption.unconfirmed === 'false' && caption.visible)))
   }
+  for (const sample of data.samples.filter(item => item.label.endsWith('-peers'))) {
+    const peers = sample.edges.filter(edge => pairOf(edge) === pair)
+    assert.equal(peers.length, 4)
+    assert.ok(peers.every(edge => edge.emphasis === 'related' && edge.targetVisible), 'All parallel neighbours must be visible together before selecting one edge')
+    assert.equal(new Set(peers.map(edge => edge.stroke)).size, 3)
+  }
   const retiredView = data.samples.find(sample => sample.label === 'endpoints-retired-selected')
   const retiredEdge = retiredView.edges.find(edge => edge.kind === 'creation' && edge.targetSubject === canonical(scope.hostId, scope.retired))
   assert.ok(retiredView.captions.some(caption => caption.id === retiredEdge.id && caption.text === 'Created' && caption.unconfirmed === 'false' && caption.visible), 'Retired history remains a readable creation provenance, never pending or online')
@@ -138,13 +154,16 @@ function observe(label) {
     const radius = body ? Math.min(parseFloat(getComputedStyle(body).borderTopLeftRadius) * zoom || 0, targetBody.width / 2, targetBody.height / 2) : 0
     const qx = targetBody ? Math.abs(end.x - targetBody.x - targetBody.width / 2) - (targetBody.width / 2 - radius) : 0, qy = targetBody ? Math.abs(end.y - targetBody.y - targetBody.height / 2) - (targetBody.height / 2 - radius) : 0
     const distance = targetBody ? Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius : null
-    return { id: edge.dataset.id, kind, source, target, sourceSubject: JSON.parse(source)[1], targetSubject: JSON.parse(target)[1], role: edge.getAttribute('role'), tabIndex: edge.tabIndex, label: edge.getAttribute('aria-label'), selected: edge.getAttribute('aria-pressed'), path: path.getAttribute('d'), length, start, end, tangent: { x: end.x - prior.x, y: end.y - prior.y }, targetBody, targetDistance: distance, targetVisible: Boolean(targetBody && visible(targetBody)), markerEnd,
+    const key = document.querySelector(`[aria-label="Relation legend"] [data-kind="${kind}"] path`)
+    return { id: edge.dataset.id, kind, source, target, emphasis: edge.dataset.emphasis, stroke: getComputedStyle(path).stroke, legendStroke: getComputedStyle(key).stroke,
+      sourceSubject: JSON.parse(source)[1], targetSubject: JSON.parse(target)[1], role: edge.getAttribute('role'), tabIndex: edge.tabIndex, label: edge.getAttribute('aria-label'), selected: edge.getAttribute('aria-pressed'), path: path.getAttribute('d'), length, start, end, tangent: { x: end.x - prior.x, y: end.y - prior.y }, targetBody, targetDistance: distance, targetVisible: Boolean(targetBody && visible(targetBody)), markerEnd,
       marker: marker && { id: markerId, orient: marker.getAttribute('orient'), units: marker.getAttribute('markerUnits'), viewBox: marker.getAttribute('viewBox').split(' ').map(Number), refX: Number(marker.getAttribute('refX')), refY: Number(marker.getAttribute('refY')), width: Number(marker.getAttribute('markerWidth')), height: Number(marker.getAttribute('markerHeight')), direction: head?.dataset.directionHead, headPath: head?.getAttribute('d'), headFill: head?.getAttribute('fill'), display: getComputedStyle(head).display, visibility: getComputedStyle(head).visibility,
         icon: icon && { name: icon.dataset.semanticIcon, href, symbol: symbol?.innerHTML, display: getComputedStyle(icon).display, visibility: getComputedStyle(icon).visibility } } }
   })
   const captions = [...document.querySelectorAll('.collaboration-edge__caption')].map(element => ({ id: element.dataset.relationId, text: element.textContent, unconfirmed: element.dataset.creationUnconfirmed, visible: visible(bounds(element)) && getComputedStyle(element).visibility === 'visible' && Number(getComputedStyle(element).opacity) > 0, overflow: element.scrollWidth > element.clientWidth + 1, fontSize: parseFloat(getComputedStyle(element).fontSize), bounds: bounds(element) }))
   const owner = globalThis.__collaborationCaptureLayout
-  return { label, zoom, viewport: { width: innerWidth, height: innerHeight }, camera: viewport.getAttribute('style'), motion: document.querySelector('.collaboration-canvas').dataset.motion, surface: getComputedStyle(document.documentElement).getPropertyValue('--surface-1').trim(), edges, captions, nodes,
+  const names = [...document.querySelectorAll('.collaboration-agent__pin, .collaboration-agent__focus-proxy')].map(bounds)
+  return { label, zoom, names, viewport: { width: innerWidth, height: innerHeight }, camera: viewport.getAttribute('style'), motion: document.querySelector('.collaboration-canvas').dataset.motion, surface: getComputedStyle(document.documentElement).getPropertyValue('--surface-1').trim(), edges, captions, nodes,
     subjects: [...owner.boxes.values()].filter(box => box.kind === 'agent').map(box => JSON.parse(box.id)[1]),
     geometry: { boxes: owner.boxes.size, paths: owner.paths.size, pathIds: [...owner.paths.keys()], issues: [...owner.issues] }, packets: document.querySelectorAll('.collaboration-edge__packet').length, pulses: document.querySelectorAll('.collaboration-edge__pulse').length }
 }
@@ -209,14 +228,23 @@ module.exports = async function endpoints({ win, result, read, click, key, move,
     await focusEdge(selector); await key('Enter')
     await until('original exact relation detail', () => read(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-pressed') === 'true' && Boolean(document.querySelector('.collaboration-evidence article'))`))
   }
-  async function showParallelCreation() {
+  async function grayscale(label) {
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedVisionDeficiency', { type: 'achromatopsia' }); data.grayscale = { protocol: 'Emulation.setEmulatedVisionDeficiency', type: 'achromatopsia', restored: false }
+    try { await sample(label) } finally { await win.webContents.debugger.sendCommand('Emulation.setEmulatedVisionDeficiency', { type: 'none' }); data.grayscale.restored = true }
+  }
+  async function showParallelCreation(theme) {
     await locateTarget(scope.active)
     await wheelTo(.8)
+    await closeDetails()
+    await sample(`endpoints-${theme}-parallel-peers`)
+    if (theme === 'light') await grayscale('endpoints-grayscale-parallel-peers')
     // Locating selects a node. Select the exact edge to expose its caption
     // even when the map suppresses overlapping labels in a dense bundle.
     await openRelation(await markEdge('creation', scope.active))
     await closeDetails()
     await settle()
+    await sample(`endpoints-${theme}-parallel`)
+    if (theme === 'light') await grayscale('endpoints-grayscale-parallel')
   }
   async function select(selector, phase) {
     await openRelation(selector)
@@ -232,8 +260,7 @@ module.exports = async function endpoints({ win, result, read, click, key, move,
     await read('window.graphCapture.rememberMap()')
     await locateTarget(scope.source); await mapReady()
     await until('all three original creation phases arrive', () => read(`document.querySelectorAll('.collaboration-edge-group--creation').length>=3`))
-    await click('[aria-label="Arrange map"]'); await mapReady(); await showParallelCreation()
-    await sample('endpoints-dark-parallel')
+    await click('[aria-label="Arrange map"]'); await mapReady(); await showParallelCreation('dark')
     await locateTarget(scope.prepared); await wheelTo(.8); await closeDetails(); await sample('endpoints-prepared')
     const prepared = await markEdge('creation', scope.prepared)
     const point = await read(`(()=>{const edge=document.querySelector(${JSON.stringify(prepared)}),path=edge.querySelector('.react-flow__edge-path'),length=path.getTotalLength(),matrix=path.getScreenCTM();globalThis.__endpointTooltipAnchor=path;for(const fraction of [.8,.65,.5,.35,.2]){const p=path.getPointAtLength(length*fraction),q=new DOMPoint(p.x,p.y).matrixTransform(matrix);if(q.x>8&&q.y>44&&q.x<innerWidth-8&&q.y<innerHeight-44&&edge.contains(document.elementFromPoint(q.x,q.y)))return{x:q.x,y:q.y}}throw Error('Prepared path is not exposed to original pointer input')})()`)
@@ -242,9 +269,7 @@ module.exports = async function endpoints({ win, result, read, click, key, move,
     await locateTarget(scope.retired); await wheelTo(.8); await closeDetails(); const retired = await markEdge('creation', scope.retired); await select(retired, 'retired'); await sample('endpoints-retired-selected'); await key('Escape'); await closeDetails(); await intact()
   })
   await check('endpoints-original-theme-point-and-static', async () => {
-    await showParallelCreation(); await read('window.graphCapture.appearance("light")'); await pause(200); await sample('endpoints-light-parallel')
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedVisionDeficiency', { type: 'achromatopsia' }); data.grayscale = { protocol: 'Emulation.setEmulatedVisionDeficiency', type: 'achromatopsia', restored: false }
-    try { await sample('endpoints-grayscale-parallel') } finally { await win.webContents.debugger.sendCommand('Emulation.setEmulatedVisionDeficiency', { type: 'none' }); data.grayscale.restored = true }
+    await read('window.graphCapture.appearance("light")'); await pause(200); await showParallelCreation('light')
     await read('window.graphCapture.appearance("dark")'); await locateTarget(scope.prepared); await wheelTo(.3); await closeDetails()
     if (await read(`document.querySelector('[aria-label="Map animations"]').getAttribute('aria-pressed')==='true'`)) await click('[aria-label="Map animations"]')
     await until('original Motion Off saved', () => read(`document.querySelector('.collaboration-canvas').dataset.motion==='off'&&!document.querySelector('[aria-label="Map animations"]').hasAttribute('aria-busy')`))
