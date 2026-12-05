@@ -3,7 +3,7 @@
     "takeover-first-run-exit-flow": "apps/desktop/test/takeover-flow.test.tsx",
     "takeover-first-run-exit-restart": "apps/desktop/scripts/fixtures/takeover-flow/capture.mjs",
     "local-render-work": "apps/desktop/test/browser-store-consumer-costs.test.tsx",
-    "conversation-reply-byline": "apps/desktop/scripts/fixtures/conversation-reading-density/main.cjs",
+    "conversation-reading-alignment": "apps/desktop/scripts/fixtures/conversation-reading-density/main.cjs",
     "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
     "attachment-receipt-gallery": "apps/desktop/scripts/fixtures/conversation-reading-density/capture.mjs",
     "terminal-input-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
@@ -432,7 +432,7 @@
       "takeover-first-run-exit-restart",
       "normal-install-quit",
       "conversation-frames",
-      "conversation-reply-byline",
+      "conversation-reading-alignment",
       "attachment-receipt-gallery",
       "terminal-input-response",
       "conversation-fluency-gate",
@@ -676,5 +676,5 @@
       "terminal-viewport-cost"
     ]
   },
-  "revision": "9198e9ebfc5af63870ee8d890c4d687d9c03912d5bffad4b09fa47deb569810d"
+  "revision": "c1b9d628b2cc1527c8f10f39582d61b3713cd077211ce1dc75caef918f0e5731"
 }

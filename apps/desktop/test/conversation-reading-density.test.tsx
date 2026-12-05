@@ -11,7 +11,7 @@ import * as previews from '@agentmux/client-ui/conversation-reply-preview'
 
 const sid = 'reading-agent', source = { providerId: 'codex', nativeSessionId: 'native-reading-source' }
 const copy = vi.fn(async () => true)
-const platform: ClientUiPlatform = { copyText: copy, overlayContainer: () => document.body, bindComposerFocus: () => () => {}, renderMessageAvatar: ({ size }) => <span data-avatar-size={size}>Avatar</span>, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
+const platform: ClientUiPlatform = { copyText: copy, overlayContainer: () => document.body, bindComposerFocus: () => () => {}, renderMessageAvatar: () => <span>Avatar</span>, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
 const body = '**确认两处问题**，已经修复。\n\n- 保留原输入与选区。\n- 原 Session 不变。\n\n**完整记录可继续阅读。**'
 const hook = (extra: Partial<AgentTimelineItem> = {}): AgentTimelineItem => ({ id: 'hook', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', eventName: 'Stop', title: 'Recorded reply', status: 'complete', content: body, createdAt: 3, updatedAt: 3, ...extra })
 const native = (id: string, time: number, kind: AgentSessionHistoryItem['kind'] = 'activity', extra: Partial<AgentSessionHistoryItem> = {}): AgentSessionHistoryItem => ({ id, kind, turnId: 'turn-one', startedAt: time, contentParts: [{ kind: 'text', text: id === 'final' ? body : 'Original ' + id }], ...extra })
@@ -91,29 +91,6 @@ it('does not parse the same preview again for unrelated updates or parse changed
   expect(preview).toHaveBeenCalledTimes(1)
   await render([native('before', 1)], [hook({ content: 'New original snapshot' })])
   expect(preview).toHaveBeenCalledTimes(2)
-})
-
-it('gives only completed replies a small byline, including a completed record without an explicit phase', async () => {
-  await render([
-    native('progress', 1, 'assistant-message', { messagePhase: 'progress', completedAt: 2 }),
-    native('final', 3, 'assistant-message', { messagePhase: 'final' }),
-    native('input', 4, 'user-message'),
-    native('completed', 5, 'assistant-message', { completedAt: 6 }),
-    native('unresolved', 7, 'assistant-message'),
-  ], [])
-  const cards = [...host.querySelectorAll('[data-native-record-id] .log-turn')]
-  expect(cards).toHaveLength(5)
-  const bylines = cards.filter(card => card.getAttribute('data-message-layout') === 'stacked')
-  expect(bylines.map(card => card.closest('[data-native-record-id]')?.getAttribute('data-native-record-id'))).toEqual(['final', 'completed'])
-  expect(host.querySelectorAll('[data-avatar-size]')).toHaveLength(2)
-  for (const card of bylines) {
-    expect(card.querySelector('.conversation-person__face [data-avatar-size]')?.getAttribute('data-avatar-size')).toBe('18')
-    expect(card.querySelector('.log-turn__time')).not.toBeNull()
-    expect(card.querySelector('.log-turn__sender-id code')?.textContent).toBe(sid)
-    expect(card.querySelector('[aria-label="Copy Agent ID"]')).not.toBeNull()
-  }
-  await click('[data-native-record-id="final"] [aria-label="Copy message"]')
-  expect(copy).toHaveBeenLastCalledWith(body, expect.any(Function))
 })
 
 it('continues exact same-author progress identities while final replies, input and turn boundaries remain distinct', async () => {
