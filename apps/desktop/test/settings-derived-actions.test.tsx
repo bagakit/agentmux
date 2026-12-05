@@ -36,6 +36,8 @@ async function save() {
 it('lists the official actions read only and saves a hidden one without touching other settings', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
   expect([...pane().querySelectorAll<HTMLElement>('[data-derived-action-id]')].map(item => item.dataset.derivedActionId)).toEqual(['take-over', 'fork', 'pass-on-experience'])
+  const count = () => pane().querySelector('.settings-resource-count')?.textContent
+  expect(count()).toBe('3 editable actions')
   await act(async () => row('pass-on-experience').click())
   expect(pane().querySelector('[data-derived-editor="pass-on-experience"] textarea')).toBeNull()
   const before = await f.disk()
@@ -43,6 +45,7 @@ it('lists the official actions read only and saves a hidden one without touching
   await save()
   const after = await f.disk()
   expect(after.agentDerivedActions).toEqual({ hidden: ['pass-on-experience'] })
+  expect(count()).toBe('3 editable actions')
   expect({ ...after, agentDerivedActions: undefined }).toEqual({ ...before, agentDerivedActions: undefined })
   // Showing it again returns to the default, which is not written to disk at all.
   await act(async () => pane().querySelector<HTMLInputElement>('[data-derived-editor="pass-on-experience"] input[type="checkbox"]')!.click())

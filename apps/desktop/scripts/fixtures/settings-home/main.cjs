@@ -1016,6 +1016,12 @@ app.whenReady().then(async () => {
       await click(node('[data-settings-domain-toggle="Attention Operations"]'))
       for (const { id } of catalog) {
         await nav(id)
+        const pane = `[data-settings-pane="${id}"]:not([hidden])`
+        await until(`!${node(pane + ' [data-settings-editor-state]')}`, id + ' finished loading')
+        if (id === 'hosts' || id === 'network-node') {
+          const page = id === 'hosts' ? 'mesh' : 'node'
+          await until(`${node(pane + ' [data-cluster-page="' + page + '"]')}?.checkVisibility()`, page + ' editor visible')
+        }
         await capture(id, id, 'dark')
       }
       await theme('light')

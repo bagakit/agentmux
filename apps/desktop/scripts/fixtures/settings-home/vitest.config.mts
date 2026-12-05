@@ -38,7 +38,7 @@ export default defineConfig({ root, cacheDir: resolve(evidence, 'cache'),
       return { code: output, map: null }
     } }],
   test: { include: process.env.AGENTMUX_SETTINGS_DOMAIN_TESTS
-    ? ['apps/desktop/test/settings-search.test.ts', ...['home', 'overview', 'modules', 'connections', 'structure', 'work-groups', 'connector-groups', 'interface-search', 'message-tool', 'parent-cost', 'preview-return', 'recall', 'reference', 'product-polish'].map(name => `apps/desktop/test/settings-${name}.test.tsx`)]
+    ? ['apps/desktop/test/settings-search.test.ts', ...['home', 'overview', 'modules', 'connections', 'structure', 'work-groups', 'connector-groups', 'interface-search', 'message-tool', 'parent-cost', 'preview-return', 'recall', 'reference', 'product-polish', 'derived-actions'].map(name => `apps/desktop/test/settings-${name}.test.tsx`)]
     : ['apps/desktop/test/settings-overview.test.tsx', 'apps/desktop/test/settings-home.test.tsx'],
     setupFiles: [resolve(root, 'vitest.setup.ts')], maxWorkers: 1, passWithNoTests: false, testTimeout: 15000 }
 })
