@@ -6,3 +6,6 @@
 .project-knowledge__line > .topic-knowledge-row:disabled { color: var(--text-3); cursor: default; }
 .project-knowledge__line > .topic-knowledge-row small { max-width: 100%; }
 .project-knowledge__line > .icon-button { flex: none; }
+.project-sections { padding-block: var(--sp-2); border-bottom: 1px solid var(--border); }
+.project-sections > small { display: block; padding-inline: var(--sp-2); }
+.project-sections .topic-knowledge-row strong { white-space: normal; }

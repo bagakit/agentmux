@@ -1,4 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
+import { projectMarkdownSections } from '@agentmux/core/control'
+import { fileDocumentKey } from './workbench-tabs'
 import { groupIds } from '@agentmux/layout'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { zoneFileResource } from '@agentmux/host/file-resource-model'
@@ -26,13 +28,13 @@ function fileTarget(displayWorkspace: WorkspaceRecord, workspaceRelativePath: st
   return { state, context, files, zone, path, displayWorkspaceId, groupId }
 }
 
-export async function openWorkspaceZoneFile(displayWorkspace: WorkspaceRecord, workspaceRelativePath: string, mode?: 'diff'): Promise<void> {
+export async function openWorkspaceZoneFile(displayWorkspace: WorkspaceRecord, workspaceRelativePath: string, mode?: 'diff' | { heading: string }): Promise<void> {
   try {
     const target = fileTarget(displayWorkspace, workspaceRelativePath)
     const result = await target.state.executeControl({ schemaVersion: 5, requestId: mintObjectId(), operation: 'open.file',
       spaceId: target.context.spaceId, zoneId: target.zone.zoneId, path: target.path,
       displayWorkspaceId: target.displayWorkspaceId, groupId: target.groupId, focus: true }, undefined,
-      { fileOpenIntent: mode === 'diff' ? 'source' : 'default', fileInputPolicy: 'target' })
+      { fileOpenIntent: mode ? 'source' : 'default', fileInputPolicy: 'target' })
     if (result.operation !== 'open.file') throw new Error('The original File owner returned an unexpected receipt. Inspect the original request before retrying.')
     if (result.issues.length) useAppStore.getState().reportError(new Error(`Open Zone file ${workspaceRelativePath}: ${result.issues.map(issue => `${issue.code}: ${issue.message} ${issue.recovery}`).join('\n')}`))
     if (result.placement.status !== 'created' && result.placement.status !== 'reused' ||
@@ -44,20 +46,32 @@ export async function openWorkspaceZoneFile(displayWorkspace: WorkspaceRecord, w
       if (!result.issues.length) throw new Error('The Zone File navigation was not applied. Its original data and later user navigation are kept.')
       return
     }
-    if (mode === 'diff') {
+    if (mode) {
       const current = useAppStore.getState(), tab = current.tabs[result.placement.tabId]
       const surface = tab?.regions[result.placement.regionId]
       const workspace = current.config?.workspaces.find(workspace => workspace.id === target.files.workspace.id)
       if (result.resource?.zoneId !== target.zone.zoneId || result.resource.workspaceId !== target.files.workspace.id ||
         result.resource.hostId !== target.files.workspace.hostId || result.resource.workspacePath !== target.files.workspace.path ||
-        result.resource.path !== workspaceRelativePath || !result.placement.locations.some(location => location.spaceId === target.context.spaceId &&
+        result.resource.path !== workspaceRelativePath || (mode !== 'diff' && result.resource.zonePath !== target.files.directoryPath) || !result.placement.locations.some(location => location.spaceId === target.context.spaceId &&
           location.zoneId === target.zone.zoneId && location.displayWorkspaceId === target.displayWorkspaceId && location.groupId === target.groupId &&
           location.tabId === result.placement.tabId && location.regionId === result.placement.regionId) ||
         surface?.kind !== 'file' || surface.workspaceId !== target.files.workspace.id || surface.path !== workspaceRelativePath ||
         tab?.space?.zoneId !== target.zone.zoneId || workspace?.hostId !== target.files.workspace.hostId || workspace.path !== target.files.workspace.path) {
-        throw new Error('The returned Zone File Region or its original resource changed. Later work is kept; inspect that exact Region before requesting Diff again.')
+        throw new Error('The returned Zone File Region or its original resource changed. Later work is kept; inspect that exact Region before requesting this view again.')
       }
-      await current.setEditorRegionMode(result.placement.regionId, target.files.workspace.id, workspaceRelativePath, 'diff')
+      const regionId = result.placement.regionId
+      if (mode === 'diff') {
+        await current.setEditorRegionMode(regionId, target.files.workspace.id, workspaceRelativePath, 'diff')
+        return
+      }
+      // Resolve against the actual editor buffer. It can hold a newer unsaved draft than the Files read.
+      const key = fileDocumentKey(surface)
+      const document = current.documents[key]
+      const matches = document && projectMarkdownSections(document.content).filter(section => section.heading === mode.heading)
+      if (!matches || matches.length !== 1) throw new Error('No unique heading in the current editor. The original file and draft are kept. Check the outline before trying again.')
+      const line = matches[0]!.line
+      useAppStore.setState(state => ({ documentRevealTargets: { ...state.documentRevealTargets, [key]: { regionId, line } } }))
+      await current.setEditorRegionMode(regionId, target.files.workspace.id, workspaceRelativePath, 'edit')
     }
   } catch (error) { useAppStore.getState().reportError(new Error(`Open Zone file ${workspaceRelativePath}: ${error instanceof Error ? error.message : String(error)}`)) }
 }
