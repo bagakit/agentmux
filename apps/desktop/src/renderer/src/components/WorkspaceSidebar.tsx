@@ -5,7 +5,7 @@ import { TextInput } from '@agentmux/client-ui/input'
 import { HostBadge, HostIcon } from './HostBadge'
 import { useHostConnectionHint } from './HostConnectionTooltip'
 import { hostIdentityProjection } from '../lib/region-execution-host'
-import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
+import type { AgentMuxProjectGroupFact, TopicCategory } from '@agentmux/core/control'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { originalGroupFolder, projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
 import { useGitProjectAssociations } from '../hooks/useGitProjectAssociations'
@@ -30,6 +30,9 @@ import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { agentActivityCounts } from '../lib/project-board'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { originalSpaceWorkspace } from '../lib/original-space-navigation'
+import { useWorkbenchDocument } from '../lib/workbench-document'
+import { TopicCategoryDialog } from './TopicCategoryDialog'
+import { TopicProjectEntry, useTopicProjects, openTopicProject } from './TopicProjectEntry'
 import { SpaceTopicsTree } from './SpaceTopicsTree'
 import { SpaceCreateMenu } from './SpaceCreateMenu'
 import { DeviceSectionHeader } from './DeviceSectionHeader'
@@ -105,11 +108,21 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     [config?.workspaces]
   )
   const { scratch, projects } = navigation
+  const topicProjects = useTopicProjects(scratch, query)
+  const ownerDocument = useWorkbenchDocument()
+  const [projectEditor, setProjectEditor] = useState<TopicCategory | 'create' | null>(null)
+  const projectInvoker = useRef<HTMLElement | null>(null)
+  function editTopicProject(target: TopicCategory | 'create', invoker?: HTMLElement) {
+    const original = ownerDocument.activeElement
+    const HTMLElement = ownerDocument.defaultView?.HTMLElement
+    projectInvoker.current = invoker ?? (HTMLElement && original instanceof HTMLElement ? original : null)
+    setProjectEditor(target)
+  }
   const associations = useGitProjectAssociations(projects, config?.hosts, visible)
   const mesh = useSpaceMesh(visible)
   const devices = useMemo(() => spaceDeviceDirectory(config?.hosts ?? [],
-    [...new Set(['local', ...projects.map(project => project.hostId)])], mesh.devices ?? [], sourceFolders.byHost),
-    [config?.hosts, projects, mesh.devices, sourceFolders.byHost])
+    [...new Set(['local', ...projects.map(project => project.hostId), ...topicProjects.keys()])], mesh.devices ?? [], sourceFolders.byHost),
+    [config?.hosts, projects, mesh.devices, sourceFolders.byHost, topicProjects])
   const groupProjects = useMemo<GroupProject[]>(() => {
     const labels = new Map(devices.map(device => [device.runtimeId, device.label]))
     return [...projects, ...Array.from(sourceFolders.originals.values(), project => {
@@ -354,21 +367,25 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
 
   const renderHost: ComponentProps<typeof SpaceDeviceSection>['renderHost'] = (hostId, paths, meshAction, linked) => {
     const section = folderSections.get(hostId)!
+    const entries = topicProjects.get(hostId) ?? []
     const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
     const sourceProjectCount = [hostId, ...linked?.opened ?? []].reduce((count, route) => count + (sourceFolders.byHost.get(route)?.size ?? 0), 0)
-    return <nav className="project-list host-folders" aria-label={`${section.label} Folders · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
-      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount + (linked?.catalog?.entries.length ?? 0)} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
+    return <nav className="project-list host-folders" aria-label={`${section.label} Projects · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
+      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + entries.length + sourceProjectCount + (linked?.catalog?.entries.length ?? 0)} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
         expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
         openHome={() => openHostHome(section.hostId)}
         createLabel={section.hostId === 'local' ? 'Open Folder' : `Open Folder on ${section.label}`} onCreate={async () => { if (section.hostId === 'local') await chooseFolder(); else setFolderHost({ hostId: section.hostId, label: section.label }) }}
         activity={foldersCollapsed ? <DirectoryActivity workspaces={section.workspaces} visible={visible} /> : undefined} />
       {paths}
+      {!foldersCollapsed && scratch ? entries.map(entry => entry.matches ? <TopicProjectEntry key={entry.category.spaceId} entry={entry} workspace={scratch}
+        parentId={section.key} icons={icons} onChangeIcon={changeIcon} onRename={editTopicProject}
+        active={activeWorkspaceId === scratch.id && workbenchSpaceSelection?.spaceId === entry.category.spaceId && !workbenchSpaceSelection.sourceRuntimeId} /> : null) : null}
       {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon}
         hostId={section.hostId} parentId={section.key} context={section.context} configured={section.projects}
         deviceLabel={section.label} catalog={linked?.catalog} configuredRow={projectRow} visible={visible} meshRoutes={linked?.opened} runtimeId={linked?.runtimeId}
         {...(linked ? { onOpen: linked.open } : {})} /> : null}
-      {section.hostId === 'local' && section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
-        <div className="workspace-list__empty"><span>Open a folder to get started.</span></div>
+      {section.hostId === 'local' && section.projects.length === 0 && !entries.length && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
+        <div className="workspace-list__empty"><span>Open a folder or create a project to get started.</span></div>
       ) : null}
     </nav>
   }
@@ -377,7 +394,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     <aside className="sidebar project-rail" {...(railDensity !== 'default' ? { 'data-rail-density': railDensity } : {})}>
       <header className="project-rail-titlebar">
         <SidebarToggleChrome />
-        <SpaceCreateMenu onOpenFolder={chooseFolder} onCreateProjectGroup={() => setGroupDialog({})} />
+        <SpaceCreateMenu onOpenFolder={chooseFolder} onCreateTopicProject={scratch ? () => editTopicProject('create') : undefined} onCreateProjectGroup={() => setGroupDialog({})} />
       </header>
       <div className="space-tree-search">
         <ThemeActionSearchIcon size={13} aria-hidden="true" />
@@ -407,21 +424,36 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         >{railDensity === 'default' ? <ThemeLayoutRows2Icon size={15} /> : railDensity === 'compact' ? <ThemeLayoutRows3Icon size={15} /> : <ThemeLayoutRows4Icon size={15} />}</button>
       </div>
       <div className="space-tree" ref={treeRef} onKeyDown={navigateSpaceTree}>
-        {scratch ? <SpaceTopicsTree workspace={scratch} query={query} icons={icons} onChangeIcon={changeIcon} visible={visible} /> : null}
+        {scratch ? <SpaceTopicsTree workspace={scratch} onCreateProject={invoker => editTopicProject('create', invoker)} query={query} icons={icons} onChangeIcon={changeIcon} visible={visible} /> : null}
         <ProjectGroupsTree projects={groupProjects} onOpen={openProject} query={query} activeProjectId={selectedProjectId}
           visible={visible}
           onCreate={() => setGroupDialog({})} onEdit={editing => setGroupDialog({ editing })} onDissolve={group => { setDissolveIssue(null); setDissolveRequest(group) }} />
         {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
         <div className="space-devices">
           {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
-            configured={device.hostIds.some(id => !!folderSections.get(id)?.projects.length || sourceFolders.byHost.has(id))}
+            configured={device.hostIds.some(id => !!folderSections.get(id)?.projects.length || !!topicProjects.get(id)?.length || sourceFolders.byHost.has(id))}
             retained={sourceFolders} onChangeIcon={changeIcon} query={query} renderHost={renderHost}
             matches={!filtering || matchesSpaceQuery(query, device.context) ||
-              device.hostIds.some(id => folderSections.get(id)!.projects.some(p => matchesProjectQuery(query, device.context, p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
+              device.hostIds.some(id => topicProjects.get(id)?.some(entry => entry.matches) || folderSections.get(id)!.projects.some(p => matchesProjectQuery(query, device.context, p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
               [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
         </div>
-        {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Folders</p> : null}
+        {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Projects</p> : null}
       </div>
+      <TopicCategoryDialog target={projectEditor} onClose={() => setProjectEditor(null)} returnFocus={() => projectInvoker.current}
+        onCreated={category => {
+          const current = useAppStore.getState()
+          if (!scratch || !current.topicCategories.some(item => item.spaceId === category.spaceId && item.categoryId === category.categoryId && item.hostId === category.hostId)) {
+            reportError(new Error('Project saved. Refresh projects to open the original entry.'))
+            return
+          }
+          if (current.activeWorkspaceId !== activeWorkspaceId || current.mainSurface !== mainSurface ||
+              current.workbenchSpaceSelection?.spaceId !== workbenchSpaceSelection?.spaceId ||
+              current.workbenchSpaceSelection?.regionId !== workbenchSpaceSelection?.regionId) return
+          changeQuery('')
+          const parent = folderSectionKey(category.hostId)
+          if (useAppStore.getState().collapsedProjectGroups[parent]) toggleProjectGroup(parent)
+          openTopicProject(scratch, category)
+        }} />
       {folderHost ? <HostFolderDialog {...folderHost} onClose={() => setFolderHost(null)} /> : null}
       {groupDialog ? <ProjectGroupDialog projects={groupProjects} onOpen={openProject} {...groupDialog} related={associations.related}
         observations={associations.observations} onClose={() => setGroupDialog(null)} /> : null}

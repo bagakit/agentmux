@@ -1,5 +1,4 @@
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
-import { useWorkbenchDocument } from '../lib/workbench-document'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -12,19 +11,14 @@ import { useScratchTopics } from '../hooks/useScratchTopics'
 import { useTopicSessions, useTopicSessionPaths } from '../lib/topic-session-subscriptions'
 import { scratchMoteTopics, scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { activeTopicIdFromLayout } from '../lib/scratch-topic-layout'
-import type { TopicCategory } from '@agentmux/core/control'
-import { formatSpaceAddress } from '@agentmux/core/sharing'
-import { copyTextToClipboard } from '../lib/clipboard-copy'
-import { TopicCategoryContextMenu, TopicCategoryActionsMenu } from './TopicCategoryMenu'
 import { isKnowledgeTopicInBindings } from '@agentmux/host/topic-categories'
 import { originalTopicAddress } from '../../../shared/space-addresses'
-import { TopicCategoryDialog } from './TopicCategoryDialog'
 import { orderTopics, partitionPinned } from '../lib/topic-order'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { useAppStore } from '../store'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
-import { categorySpaceIconTarget, topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
+import { topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { SpaceObjectContextMenu } from './SpaceObjectContextMenu'
 import { MoteArchiveNotice, useMoteArchiveAction } from './MoteArchiveNotice'
@@ -47,10 +41,9 @@ const ThemeActionCreateFolderIcon = semanticIconComponent('action.create-folder'
 /** Filesystem objects and existing Session facts; no separate Space or heat registry. */
 const NO_TOPICS: readonly ScratchTopicSnapshot[] = []
 
-export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, visible = true }: {
-  workspace: WorkspaceRecord; query?: string; visible?: boolean; icons: SpaceIconOverrides; onChangeIcon(target: SpaceIconTarget): void
+export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, onCreateProject, visible = true }: {
+  workspace: WorkspaceRecord; query?: string; onCreateProject?(invoker: HTMLElement): void; visible?: boolean; icons: SpaceIconOverrides; onChangeIcon(target: SpaceIconTarget): void
 }) {
-  const ownerDocument = useWorkbenchDocument()
   const displayPath = usePathDisplay()
   const contentPresentation = useSpaceContentPresentation()
   const sidebars = useContext(WindowSidebarLayoutContext)
@@ -72,14 +65,6 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const selection = useAppStore(state => state.workbenchSpaceSelection)
   const categories = useAppStore(state => state.topicCategories)
   const bindings = useAppStore(state => state.spaceZoneBindings)
-  const [categoryTarget, setCategoryTarget] = useState<TopicCategory | 'create' | null>(null)
-  const categoryInvoker = useRef<HTMLElement | null>(null)
-  function editCategory(target: TopicCategory | 'create', invoker?: HTMLElement): void {
-    const original = ownerDocument.activeElement
-    const HTMLElement = ownerDocument.defaultView?.HTMLElement
-    categoryInvoker.current = invoker ?? (HTMLElement && original instanceof HTMLElement ? original : null)
-    setCategoryTarget(target)
-  }
   const current = selection?.workspaceId === workspace.id ? selection.topicId : layout ? activeTopicIdFromLayout(layout, tabs) : undefined
   const filtering = Boolean(query.trim())
   // One pass through Sessions, using the same host/path owner predicate as the Board.
@@ -220,51 +205,21 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
       </div>
     </nav>
   }
-  const { categoryTopics, uncategorized } = useMemo(() => {
-    const categoryTopics = new Map(categories.map(category => [category.spaceId, [] as ScratchTopicSnapshot[]]))
-    const uncategorized: ScratchTopicSnapshot[] = []
-    for (const topic of entries) {
+  const uncategorized = useMemo(() => {
+    const known = new Set(categories.map(category => category.spaceId))
+    return entries.filter(topic => {
       const original = originalTopicAddress(workspace, topic, bindings)
-      const members = original ? categories.filter(category => bindings[original.zoneId]?.relations?.[category.spaceId] === true) : []
-      if (!members.length) uncategorized.push(topic)
-      else for (const category of members) categoryTopics.get(category.spaceId)!.push(topic)
-    }
-    return { categoryTopics, uncategorized }
+      return !original || !Object.entries(bindings[original.zoneId]?.relations ?? {}).some(([id, bound]) => bound === true && known.has(id))
+    })
   }, [categories, entries, workspace, bindings])
-  const matchingCategories = categories.filter(category => matchesSpaceQuery(query, 'Topics', category.title, category.directoryPath, category.hostId) ||
-    categoryTopics.get(category.spaceId)!.some(topic => matchesSpaceQuery(query, 'Topics', category.title, topic.title, topic.summary, scratchTopicPhysicalPath(workspace, topic), workspace.hostId)))
   return <div ref={tree} className="space-topics-tree">
     {moteSection(showArchived ? motes : moteDirectoryTopics(motes, 'new-targets'))}
-    <div className="space-section space-topics-section"><SpaceSectionHeader label="Topics" count={categories.length} icon={<ThemeObjectTopicIcon size={14} />}
-      expanded={filtering || collapsedGroups['space:topics'] !== true} filtering={filtering} onToggle={() => toggleGroup('space:topics')}
-      onOpen={() => void openOverview()} createLabel="Create Category" createIcon={<ThemeActionCreateFolderIcon size={13} />}
-      onCreate={async invoker => editCategory('create', invoker)} />
-      {filtering || collapsedGroups['space:topics'] !== true ? <>
-        {matchingCategories.map(category => {
-          const target = categorySpaceIconTarget(category)
-          const actions = { target, onChangeIcon, onRename: () => editCategory(category),
-            onCopyLink: () => void copyTextToClipboard(formatSpaceAddress({ spaceId: category.spaceId }), reportError) }
-          return <nav className="space-topic-category" aria-label={category.title} key={category.categoryId}>
-            <TopicCategoryContextMenu {...actions}>
-              <div className="space-category-heading"><SpaceSectionHeader label={category.title} count={categoryTopics.get(category.spaceId)!.length}
-                icon={<SpaceObjectIcon kind="category" name={category.title} manualIcon={icons[target.key] ?? null} imageTarget={target.imageTarget} />} iconTargetKey={target.key}
-                expanded={false} filtering={filtering} collapsible={false} onToggle={() => {}}
-                navigationId={'topic-category:' + category.categoryId} parentNavigationId="space:topics"
-                selected={activeWorkspaceId === workspace.id && selection?.spaceId === category.spaceId}
-                onOpen={() => useAppStore.setState({ activeWorkspaceId: workspace.id, mainSurface: 'workbench', workspaceTool: 'files-branches', toolsOpen: true,
-                  workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: workspace.id, topicId: null, tabId: null, groupId: null, regionId: null },
-                  retainedSpatialFocus: null, workbenchNavigationInputPolicy: null })} />
-                <TopicCategoryActionsMenu {...actions} />
-              </div>
-            </TopicCategoryContextMenu>
-            {category.readError ? <div className="surface-inline-error" role="status">{category.readError}</div> : null}
-          </nav>
-        })}
-        {filtering && matchingCategories.length === 0 ? <p className="space-tree-empty" role="status">No matching Topics</p> : null}
-        {uncategorized.length ? <p className="space-tree-empty" role="status">Category not confirmed for {uncategorized.length} Topic{uncategorized.length === 1 ? '' : 's'}. Open Topics overview to access them.</p> : null}
-      </> : null}
+    <div className="space-section space-topics-section"><SpaceSectionHeader label="Topics" count={entries.length} icon={<ThemeObjectTopicIcon size={14} />}
+      expanded={false} filtering={filtering} collapsible={false} onToggle={() => {}}
+      onOpen={() => void openOverview()} createLabel="Create project" createIcon={<ThemeActionCreateFolderIcon size={13} />}
+      {...(onCreateProject ? { onCreate: async (invoker: HTMLButtonElement) => onCreateProject(invoker) } : {})} />
+      {uncategorized.length ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.length} Topic{uncategorized.length === 1 ? '' : 's'}. Open Topics overview to access them.</p> : null}
     </div>
-    <TopicCategoryDialog target={categoryTarget} onClose={() => setCategoryTarget(null)} returnFocus={() => categoryInvoker.current?.isConnected ? categoryInvoker.current : null} />
     {error ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {error}. Existing work surfaces remain available.</div> : null}
     <MoteArchiveNotice workspaceId={workspace.id} issue={archive.issue} failure={archive.failure} />
     <MoteRenameDialog target={renameTarget ? { topic: renameTarget, workspace } : null} onClose={() => setRenameTarget(null)}

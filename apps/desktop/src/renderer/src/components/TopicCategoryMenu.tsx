@@ -25,9 +25,9 @@ export function categoryMenuItems(Item: typeof ContextMenu.Item, Separator: type
   actions: CategoryMenuActions, openDialog: (callback: () => void) => void) {
   return <>
     {actions.onChangeIcon ? <Item className="tab-context-menu__item" onSelect={() => openDialog(() => actions.onChangeIcon?.(actions.target))}><ThemeObjectShapesIcon size={14} /><span>Change avatar…</span></Item> : null}
-    {actions.onRename ? <Item className="tab-context-menu__item" onSelect={() => openDialog(actions.onRename!)}><ThemeActionEditIcon size={14} /><span>Rename category…</span></Item> : null}
+    {actions.onRename ? <Item className="tab-context-menu__item" onSelect={() => openDialog(actions.onRename!)}><ThemeActionEditIcon size={14} /><span>Rename project…</span></Item> : null}
     {actions.onChangeIcon || actions.onRename ? <Separator className="tab-context-menu__separator" /> : null}
-    <Item className="tab-context-menu__item" onSelect={actions.onCopyLink}><ThemeObjectLinkIcon size={14} /><span>Copy Category link</span></Item>
+    <Item className="tab-context-menu__item" onSelect={actions.onCopyLink}><ThemeObjectLinkIcon size={14} /><span>Copy project link</span></Item>
   </>
 }
 
@@ -47,7 +47,7 @@ export function TopicCategoryActionsMenu(actions: CategoryMenuActions) {
   const menu = useSpaceObjectActionsMenu()
   return <DropdownMenu.Root onOpenChange={menu.onOpenChange}>
     <DropdownMenu.Trigger asChild><IconButton ref={menu.trigger} type="button" className="space-row-action"
-      aria-label={`Actions for category ${actions.target.name}`} title={`Actions for category ${actions.target.name}`}
+      aria-label={`Actions for project ${actions.target.name}`} title={`Actions for project ${actions.target.name}`}
       onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}
       onKeyDown={event => { if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) event.stopPropagation() }}><ThemeActionMoreIcon size={13} /></IconButton></DropdownMenu.Trigger>
     <DocumentOverlayPortal component={DropdownMenu.Portal}>

@@ -158,7 +158,7 @@ export function WorkspaceTopicsPanel({
             ? state.topicCategories.map(item => item.spaceId === spaceId ? original : item)
             : [...state.topicCategories, original] }))
       }
-      setCategoryRefresh({ spaceId, busy: false, error: original?.readError ?? (original ? null : 'The original Category description is still unavailable. Restore its source, then refresh to retry.') })
+      setCategoryRefresh({ spaceId, busy: false, error: original?.readError ?? (original ? null : 'The original project description is still unavailable. Restore its source, then refresh to retry.') })
     } catch (cause) {
       setCategoryRefresh({ spaceId, busy: false, error: presentError(cause) })
     }
@@ -166,8 +166,13 @@ export function WorkspaceTopicsPanel({
 
   async function createTopic(): Promise<void> {
     if (pending) return
+    // The Topic writer has no Host parameter. Never submit another device's same-ID project.
+    if (category && (category.hostId !== 'local' || category.hostId !== workspace.hostId)) {
+      setError('Open this project on its original device to create a Topic. Existing discussions are still available.')
+      return
+    }
     if (categorySpaceId && (!category || category.readError)) {
-      setError('The selected Category description is not confirmed. Reopen this Category after refreshing Topics; its existing discussions remain available.')
+      setError('The selected project description is not confirmed. Reopen this project after refreshing Topics; its existing discussions remain available.')
       return
     }
     setPending('create')
@@ -298,8 +303,8 @@ export function WorkspaceTopicsPanel({
       />
       {categorySpaceId && (!category || category.readError) ? <div className="workspace-topic-category-status" role="status">
         <ThemeStatusInfoIcon size={14} aria-hidden="true" />
-        <span>{categoryRefreshState?.error ?? category?.readError ?? 'The selected Category description is still restoring.'} Existing Topics and discussions remain available.</span>
-        <IconButton type="button" aria-label="Refresh category description" title="Refresh category description"
+        <span>{categoryRefreshState?.error ?? category?.readError ?? 'The selected project description is still restoring.'} Existing Topics and discussions remain available.</span>
+        <IconButton type="button" aria-label="Refresh project description" title="Refresh project description"
           disabled={categoryRefreshState?.busy} onClick={() => void refreshCategoryDescription()}>
           <ThemeActionRefreshIcon size={13} animation={categoryRefreshState?.busy ? 'spin' : 'none'} />
         </IconButton>
@@ -312,7 +317,7 @@ export function WorkspaceTopicsPanel({
       ) : projected?.length === 0 ? (
         <div className="workspace-topic-state workspace-topic-state--empty">
           <span className="workspace-topic-state__icon" aria-hidden="true"><ThemeObjectTopicIcon size={16} /></span>
-          <span><strong>{category ? 'No Topics in this category' : 'No Topics yet'}</strong><small>Create a Topic to keep its knowledge and discussions together.</small></span>
+          <span><strong>{category ? 'No Topics in this project' : 'No Topics yet'}</strong><small>Create a Topic to keep its knowledge and discussions together.</small></span>
           <Button type="button" disabled={pending !== null} onClick={() => void createTopic()}>
             {pending === 'create' ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : <ThemeActionCreateTopicIcon size={12} />}
             {pending === 'create' ? 'Creating…' : 'Create Topic'}

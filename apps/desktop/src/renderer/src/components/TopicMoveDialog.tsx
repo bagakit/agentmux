@@ -35,7 +35,11 @@ function TopicMoveContent({ target, onClose, onMoved }: TopicMoveDialogProps & {
     const attempt = ++request.current
     setLoading(true); setConfirmed(false); setError(null)
     try {
-      const [inspection] = await Promise.all([api.topics.call('topic.inspect', { topicId: target.topicId }), refreshTopicSpatial()])
+      // Refresh flushes pending layout edits. Inspect after that write so its own
+      // revision cannot immediately invalidate the user's next confirmed move.
+      await refreshTopicSpatial()
+      if (attempt !== request.current) return
+      const inspection = await api.topics.call('topic.inspect', { topicId: target.topicId })
       if (attempt !== request.current) return
       const fact = inspection.topic
       if (!fact || fact.topicId !== target.topicId || fact.readError || inspection.unavailable.length) {
@@ -53,9 +57,9 @@ function TopicMoveContent({ target, onClose, onMoved }: TopicMoveDialogProps & {
   }, [target.topicId])
 
   const current = categories.filter(category => topic?.categorySpaceIds.includes(category.spaceId))
-  const destinations = categories.filter(category => !topic?.categorySpaceIds.includes(category.spaceId))
+  const destinations = categories.filter(category => category.hostId === 'local' && !topic?.categorySpaceIds.includes(category.spaceId))
   const chosen = destinations.find(category => category.categoryId === destination)
-  const canMove = confirmed && topic && chosen && !chosen.readError && !loading && !busy
+  const canMove = confirmed && topic?.hostId === 'local' && chosen && !chosen.readError && !loading && !busy
   function categoryLabel(category: TopicCategory): string {
     return categories.filter(item => item.title === category.title).length > 1
       ? `${category.title} — ${category.hostId} · ${category.directoryPath}` : category.title
@@ -85,21 +89,21 @@ function TopicMoveContent({ target, onClose, onMoved }: TopicMoveDialogProps & {
         <Dialog.Content className="confirmation-dialog dialog-surface topic-dialog topic-move-dialog"
           onEscapeKeyDown={event => { if (moving.current || creating) event.preventDefault() }}
           onInteractOutside={event => { if (moving.current || creating) event.preventDefault() }}>
-          <Dialog.Title className="confirmation-dialog__title">Move to category</Dialog.Title>
+          <Dialog.Title className="confirmation-dialog__title">Move to project</Dialog.Title>
           <Dialog.Description className="confirmation-dialog__description">Keep discussions and knowledge together.</Dialog.Description>
           <p className="topic-move-dialog__topic"><strong>{topic?.title ?? target.title}</strong></p>
-          <p className="topic-knowledge-hint">Current category: {current.map(categoryLabel).join(' · ') || (loading ? 'Reading…' : 'Not confirmed')}</p>
+          <p className="topic-knowledge-hint">Current project: {current.map(categoryLabel).join(' · ') || (loading ? 'Reading…' : 'Not confirmed')}</p>
           <form onSubmit={event => { event.preventDefault(); void move() }}>
-            <label>Destination category<select aria-label="Destination category" value={destination} disabled={loading || busy} onChange={event => setDestination(event.target.value)}>
-              <option value="">Choose a category…</option>
+            <label>Destination project<select aria-label="Destination project" value={destination} disabled={loading || busy} onChange={event => setDestination(event.target.value)}>
+              <option value="">Choose a project…</option>
               {destinations.map(category => <option key={category.categoryId} value={category.categoryId} disabled={Boolean(category.readError)}>{categoryLabel(category)}{category.readError ? ' (unavailable)' : ''}</option>)}
-              {destination && !chosen ? <option value={destination} disabled>Selected category unavailable</option> : null}
+              {destination && !chosen ? <option value={destination} disabled>Selected project unavailable</option> : null}
             </select></label>
-            {loading ? <p role="status" className="topic-knowledge-hint">Reading Topic and categories…</p> : null}
-            {!loading && !destinations.some(category => !category.readError) ? <p className="topic-knowledge-hint">{destinations.length ? 'No destination category is available. Refresh or create a category.' : 'Create a category to give this Topic a new home.'}</p> : null}
+            {loading ? <p role="status" className="topic-knowledge-hint">Reading Topic and projects…</p> : null}
+            {!loading && !destinations.some(category => !category.readError) ? <p className="topic-knowledge-hint">{destinations.length ? 'No destination project is available. Refresh or create a project.' : 'Create a project to give this Topic a new home.'}</p> : null}
             <div className="topic-move-dialog__actions">
-              <Button type="button" disabled={busy || loading} onClick={() => setCreating(true)}><ThemeActionCreateCategoryIcon size={13} />New category…</Button>
-              <Button type="button" aria-label="Refresh Topic and categories" disabled={busy || loading} onClick={() => void reload()}><ThemeActionRefreshIcon size={13} />Refresh</Button>
+              <Button type="button" disabled={busy || loading} onClick={() => setCreating(true)}><ThemeActionCreateCategoryIcon size={13} />New project…</Button>
+              <Button type="button" aria-label="Refresh Topic and projects" disabled={busy || loading} onClick={() => void reload()}><ThemeActionRefreshIcon size={13} />Refresh</Button>
             </div>
             {error ? <p role="alert" className="surface-inline-error">{error}</p> : null}
             <footer><Button type="button" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={!canMove}>{busy ? 'Moving…' : 'Move Topic'}</Button></footer>

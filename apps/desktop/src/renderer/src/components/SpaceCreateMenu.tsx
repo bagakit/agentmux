@@ -12,7 +12,7 @@ const ThemeObjectTopicIcon = semanticIconComponent('object.topic')
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 
 
-export function SpaceCreateMenu({ onOpenFolder, onCreateProjectGroup }: { onOpenFolder(): Promise<void>; onCreateProjectGroup?(): void }) {
+export function SpaceCreateMenu({ onOpenFolder, onCreateTopicProject, onCreateProjectGroup }: { onOpenFolder(): Promise<void>; onCreateTopicProject?: (() => void) | undefined; onCreateProjectGroup?(): void }) {
   const createTopic = useAppStore((state) => state.createScratchTopic)
   const reportError = useAppStore((state) => state.reportError)
   const [busy, setBusy] = useState(false)
@@ -30,6 +30,9 @@ export function SpaceCreateMenu({ onOpenFolder, onCreateProjectGroup }: { onOpen
           <DropdownMenu.Item className="tab-context-menu__item" onSelect={() => void run(onOpenFolder)}>
             <ThemeObjectFolderOpenIcon size={14} /><span>Open Folder As a Project</span>
           </DropdownMenu.Item>
+          {onCreateTopicProject ? <DropdownMenu.Item className="tab-context-menu__item" onSelect={onCreateTopicProject}>
+            <ThemeObjectTopicIcon size={14} /><span>Create project</span>
+          </DropdownMenu.Item> : null}
           <DropdownMenu.Item className="tab-context-menu__item" onSelect={() => void run(() => createTopic())}>
             <ThemeObjectTopicIcon size={14} /><span>Create Another Topic</span>
           </DropdownMenu.Item>
