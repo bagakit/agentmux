@@ -1,5 +1,5 @@
 import { AgentMuxError, readSpaceSnapshot, type AgentMuxRpcClient } from '@agentmux/core'
-import type { SpaceMountRecord } from '../shared/space-mount.js'
+import { originalFolderSpaces, type SpaceMountRecord } from '../shared/space-mount.js'
 import type { SourceFilesResolution, SourceFilesSelection } from '../shared/source-files.js'
 
 /** Readonly composition of the original Source's graph, directory and Files owners. */
@@ -44,5 +44,11 @@ export async function resolveSourceFiles(rpc: Pick<AgentMuxRpcClient, 'call' | '
   if (!observed.resource || observed.result.status !== 'observed') return unconfirmed(
     observed.result.status === 'observed' ? 'CONTROL_UNAVAILABLE' : observed.result.code,
     observed.result.status === 'observed' ? 'The original Source Files resource is unconfirmed.' : observed.result.message)
-  return { status: 'located', locator: { mount, resource: observed.resource } }
+  // Files proves the read address. Preserve the original Space and Zone metadata
+  // separately when the caller is opening this directory as a Project.
+  const { space, zones, bindings } = snapshot.scope
+  const folder = selection.kind === 'directory' && space && originalFolderSpaces(target.hostId, target.expectedRuntimeId,
+    { spaces: [space], zones, bindings }).find(item => item.target.zoneId === mount.zoneId &&
+      item.target.workspaceId === mount.workspaceId && item.resource.path === observed.resource!.workspacePath)
+  return { status: 'located', locator: { mount, resource: observed.resource }, ...(folder ? { folder: folder.resource } : {}) }
 }

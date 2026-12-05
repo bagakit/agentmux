@@ -1,4 +1,4 @@
-import { ProjectRailGroups, type ProjectDisclosure } from './ProjectRailGroups'
+import { type ProjectDisclosure } from './ProjectRailGroups'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SourceFolderNavigation, useSourceFolderNavigation, sourceFolderMatchesWorkspace } from './SourceFolderNavigation'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -24,12 +24,8 @@ import { PROJECT_RAIL_DENSITY_DEFAULT, type ProjectRailDensity, type WorkspaceRe
 import { api } from '../lib/api'
 import {
   projectRailNavigation,
-  projectRailTree,
-  projectRailNodes,
-  filterProjectRail,
   removeProjectWorkspaces,
   workspaceProjectId,
-  type ProjectRailGroup,
   type ProjectRailNode
 } from '../lib/workspace-projects'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
@@ -123,11 +119,6 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   )
   const { scratch, projects } = navigation
   const associations = useGitProjectAssociations(projects, config?.hosts, visible)
-  const groups = useMemo(() => projectRailTree(projects), [projects])
-  const projectNodes = useMemo(() => new Map(projectRailNodes(groups).map(node => [node.project.id, node])), [groups])
-  const rolledWorkspaces = useMemo(() => new Map([...projectNodes].map(([id, node]) => [id,
-    [...node.project.workspaces, ...projectRailNodes(node.children).flatMap(child => child.project.workspaces)]
-  ])), [projectNodes])
   const mesh = useSpaceMesh(visible)
   const devices = useMemo(() => spaceDeviceDirectory(config?.hosts ?? [],
     [...new Set(['local', ...projects.map(project => project.hostId)])], mesh.devices ?? [], sourceFolders.byHost),
@@ -141,21 +132,18 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   }, [devices, projects, sourceFolders.originals])
   const folderSections = useMemo(() => {
     const contexts = new Map(devices.flatMap(device => device.hostIds.map(id => [id, device.context] as const)))
-    const shownGroups = !filtering ? groups : filterProjectRail(groups, (project, group) =>
-      matchesProjectQuery(query, contexts.get(group.hostId), project, project.workspaces, group))
     const sections = new Map(Array.from(contexts, ([hostId, context]) => [hostId, {
       hostId, context, key: folderSectionKey(hostId),
       label: hostIdentityProjection(hostId, config?.hosts.find(host => host.id === hostId)).label,
-      projects: [] as typeof projects, workspaces: [] as WorkspaceRecord[], groups: [] as ProjectRailGroup[]
+      projects: [] as typeof projects, workspaces: [] as WorkspaceRecord[]
     }] as const))
     for (const project of projects) {
       const section = sections.get(project.hostId)!
       section.projects.push(project)
       section.workspaces.push(...project.workspaces)
     }
-    for (const group of shownGroups) sections.get(group.hostId)!.groups.push(group)
     return sections
-  }, [config?.hosts, devices, projects, groups, filtering, query])
+  }, [config?.hosts, devices, projects])
 
   const activeWorkspace = useMemo(() => originalSpaceWorkspace(useAppStore.getState(), activeWorkspaceId, currentCoreSpatialGraph()),
     [config, activeWorkspaceId, workbenchSpaceSelection, sourceInputs])
@@ -256,9 +244,9 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     })
   }
 
-  function projectRow({ project, depth }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined) {
+  function projectRow({ project, depth }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined, descendants: WorkspaceRecord[]) {
     const collapsed = disclosure?.expanded === false
-    const workspaces = collapsed ? rolledWorkspaces.get(project.id) ?? project.workspaces : project.workspaces
+    const workspaces = collapsed ? descendants : project.workspaces
     return <ProjectPresence key={project.id} workspaces={workspaces} recencyWorkspaces={project.workspaces} visible={visible}>{(projectSessions, lastActivityAt) => {
       const sessionCount = projectSessions.length
       // Rolled up from the same Session projection the window bar and the tab dots read, so a
@@ -365,10 +353,10 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     }}</ProjectPresence>
   }
 
-  function renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode) {
+  const renderHost: ComponentProps<typeof SpaceDeviceSection>['renderHost'] = (hostId, paths, meshAction, linked) => {
     const section = folderSections.get(hostId)!
     const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
-    const sourceProjectCount = sourceFolders.forHost(section.hostId, section.context).length
+    const sourceProjectCount = [hostId, ...linked?.opened ?? []].reduce((count, route) => count + sourceFolders.forHost(route, section.context).length, 0)
     return <nav className="project-list host-folders" aria-label={`${section.label} Folders · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
       <DeviceSectionHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
         expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
@@ -378,8 +366,10 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         activity={foldersCollapsed ? <DirectoryActivity workspaces={section.workspaces} visible={visible} /> : undefined} />
       {homeReads[section.hostId]?.error ? <DeviceHomeFailure label={section.label} error={homeReads[section.hostId]!.error} onRetry={() => void openDeviceHome(section.hostId)} /> : null}
       {paths}
-      {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon} hostId={section.hostId} parentId={section.key} context={section.context} /> : null}
-      {foldersCollapsed ? null : <ProjectRailGroups groups={section.groups} parentKey={section.key} filtering={filtering} visible={visible} row={projectRow} />}
+      {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon}
+        hostId={section.hostId} parentId={section.key} context={section.context} configured={section.projects}
+        configuredRow={projectRow} visible={visible} meshRoutes={linked?.opened} runtimeId={linked?.runtimeId}
+        {...(linked ? { onOpen: linked.open } : {})} /> : null}
       {section.hostId === 'local' && section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
         <div className="workspace-list__empty"><span>Open a folder to get started.</span></div>
       ) : null}
@@ -429,7 +419,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
             retained={sourceFolders} onChangeIcon={changeIcon} query={query} renderHost={renderHost}
             matches={!filtering || matchesSpaceQuery(query, device.context) ||
-              device.hostIds.some(id => folderSections.get(id)!.groups.length > 0) ||
+              device.hostIds.some(id => folderSections.get(id)!.projects.some(p => matchesProjectQuery(query, device.context, p, p.workspaces))) ||
               [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
         </div>
         {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Folders</p> : null}

@@ -144,7 +144,7 @@ import type { AgentPromptExecution, AgentInputSubmissionReceipt, AgentPromptInpu
 import { postureReceiptMatches, type PostureChoice } from '@agentmux/core/agent-posture'
 import { changeNotebook, sameNoteResource, type NoteNotebookContext } from './lib/notebook-library'
 import { DEFAULT_NOTEBOOK_ID, type NotebookPage } from '@agentmux/core/notebook-catalog'
-import { validateProjectGroup } from './lib/cross-device-project-groups'
+import { originalGroupFolder, originalGroupId, validateProjectGroup } from './lib/cross-device-project-groups'
 import type { AgentMuxProjectGroupFact, TopicCategory } from '@agentmux/core/control'
 import { refreshTopicSpatial } from './lib/topic-knowledge-actions'
 import { categoriesFromSpatial } from '@agentmux/host/topic-categories'
@@ -7883,7 +7883,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     set(state => ({ mountedSpaceInputs: openSourceFolderInput(state.mountedSpaceInputs, target, undefined, false) }))
   },
   async hideOriginalProject(folder) {
-    setAuthoredWorkbench(state => ({ mountedSpaceInputs: hideSourceFolderInput(state.mountedSpaceInputs, folder) }))
+    setAuthoredWorkbench(state => {
+      const { target } = folder
+      const inputs = state.mountedSpaceInputs
+      const key = spaceMountKey(target.reference)
+      // An original Core directory may not have any private input yet.
+      const original = !mountedSpaceTarget(inputs, key) &&
+        originalGroupFolder(inputs, originalGroupId(target.reference), currentCoreSpatialGraph())
+      const next = original ? openSourceFolderInput(inputs, original.target, original.resource, false) : inputs
+      return { mountedSpaceInputs: hideSourceFolderInput(next, folder) }
+    })
     const result = await saveWorkbenchSelection(true, false)
     if (!result.storageFlushRequested) get().reportError(new Error(result.reason ?? 'Saving this sidebar change is unconfirmed. Retry saving the workbench.'))
   },
@@ -9075,7 +9084,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
   },
   async saveProjectGroup(input) {
-    const group = validateProjectGroup(input, get().projectGroups, get().config?.workspaces ?? [], get().mountedSpaceInputs)
+    const group = validateProjectGroup(input, get().projectGroups, get().config?.workspaces ?? [], get().mountedSpaceInputs, currentCoreSpatialGraph())
     set(state => ({ projectGroups: [...state.projectGroups.filter(value => value.groupId !== group.groupId), group] }))
     return saveWorkbenchSelection(true)
   },

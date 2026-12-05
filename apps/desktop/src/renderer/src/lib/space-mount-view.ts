@@ -45,6 +45,18 @@ export function mountedSpaceTarget(value: unknown, key: string): SpaceMountRecor
   if (object(entry) && entry.kind === 'space-member-input') return undefined
   return memberSpaceInputTarget(value, key)
 }
+/** Navigation consumes only the explicit locator and directory. A damaged private
+ * composition is handled by the workface, never by scanning drafts in the rail. */
+export function mountedFolder(value: unknown, key: string): OriginalFolderSpace | undefined {
+  const target = mountedSpaceTarget(value, key)
+  if (!target) return undefined
+  const { resource } = mountedSpaceInputs(value)[key] as MountedSpaceInput
+  if (!resource || resource.id !== target.workspaceId || !text(resource.hostId) || !text(resource.path) ||
+      !text(resource.name) || resource.repoPath !== undefined && !text(resource.repoPath) ||
+      resource.branch !== undefined && typeof resource.branch !== 'string') return undefined
+  return { target, resource }
+}
+
 export function mountedSpaceInput(value: unknown, key: string): MountedSpaceInput | undefined {
   const target = memberSpaceInputTarget(value, key)
   if (!target) return undefined

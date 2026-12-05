@@ -41,7 +41,9 @@ export async function openSourceDirectoryProject(workspace: WorkspaceRecord, tar
     if (mount.hostId !== hostId || mount.reference.runtimeId !== runtimeId || mount.workspaceId !== resource.workspaceId ||
         mount.zoneId !== resource.zoneId || resource.hostId !== 'local' || resource.workspacePath !== path || resource.zonePath !== path)
       throw Error('The project address does not match this directory. Refresh the original folder and try again.')
-    open(mount, prior?.packet.directory.projectRootPath)
+    if (result.folder && result.folder.id === mount.workspaceId && result.folder.hostId === resource.hostId && result.folder.path === path) {
+      useAppStore.getState().openOriginalSpaceLocation({ target: mount, resource: result.folder })
+    } else open(mount, prior?.packet.directory.projectRootPath)
     if (prior) replace(prior)
     return
   }

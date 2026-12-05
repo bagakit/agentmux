@@ -23,7 +23,7 @@ export type SourceFilesLocator = { mount: SpaceMountRecord; resource: FileReadRe
 export type SourceFilesSelection = { kind: 'mount'; mount: SpaceMountRecord }
   | { kind: 'directory'; path: string; expectedResource?: FolderDirectoryResource; registration?: SpaceMountRecord }
 export type SourceFilesResolution =
-  | { status: 'located'; locator: SourceFilesLocator }
+  | { status: 'located'; locator: SourceFilesLocator; folder?: import('./space-mount.js').OriginalFolderSpace['resource'] }
   | { status: 'registration-required'; registration: FolderDirectoryRegistration }
   | { status: 'selection-required'; registrations: FolderSpaceRegistrationInspection[]; issue?: FolderDirectoryInspection['issue'] }
   | { status: 'unconfirmed'; issue: { code: string; message: string } }

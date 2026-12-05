@@ -88,7 +88,8 @@ export function DeviceDirectoryHeader({ count, observation }: { count: number; o
 export function SpaceDeviceSection({ device, observation, retained, query, matches, renderHost, onChangeIcon }: {
   onChangeIcon(target: SpaceIconTarget): void
   device: SpaceDevice; observation: Observation; retained: Retained; query: string; matches: boolean
-  renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode): ReactNode
+  renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode,
+    linked?: { opened: string[]; runtimeId?: string | undefined; open(folder: OriginalFolderSpace): void }): ReactNode
 }) {
   const { active, refresh, stale, reading } = observation
   const { mesh, hostIds, opened, label, context } = device
@@ -198,11 +199,13 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const status = (path: (typeof paths)[number]) => stale || path.unconfirmed ? 'Unconfirmed' : path.route?.label ?? 'No path'
   const unconfirmed = stale || selected?.unconfirmed
   const published = selected?.name ?? mesh?.label ?? label
-  const originalFolders = opened.length ? <div className="mesh-opened-projects" aria-label="Opened Mesh Spaces">
-    <SourceFolderNavigation navigation={retained} onChangeIcon={onChangeIcon} hostId={opened} onOpen={folder => {
-      if (active && paths.some(path => path.id === folder.target.hostId && path.route)) selectFolder({ entry: folder, retained: true })
-      else useAppStore.getState().openOriginalSpaceLocation(folder)
-    }} parentId={navId} context={context} />
+  const openRetained = (folder: OriginalFolderSpace) => {
+    if (active && paths.some(path => path.id === folder.target.hostId && path.route)) selectFolder({ entry: folder, retained: true })
+    else useAppStore.getState().openOriginalSpaceLocation(folder)
+  }
+  const originalFolders = !singleHost && opened.length ? <div className="mesh-opened-projects" aria-label="Opened Mesh Spaces">
+    <SourceFolderNavigation navigation={retained} onChangeIcon={onChangeIcon} hostId={opened}
+      onOpen={openRetained} parentId={navId} context={context} />
   </div> : null
   const routeLabel = selected ? status(selected) : ''
   const browse = selected && mesh ? <MeshBrowseButton merged={singleHost} label={label} published={published}
@@ -249,7 +252,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
     {originalFolders}
   </>
   return <div className="space-device host-folders" data-space-device={device.key} data-device-runtime={device.runtimeId}>
-    {singleHost ? renderHost(hostIds[0]!, sources, meshAction) : <>
+    {singleHost ? renderHost(hostIds[0]!, sources, meshAction, { opened, runtimeId: device.runtimeId, open: openRetained }) : <>
       {!mesh ? <div className="space-device-caption" title={device.runtimeId}><DeviceIcon size={14} /><strong>{label}</strong>{qualifier}</div> : null}
       {sources}
       {hostIds.map(id => renderHost(id, null))}

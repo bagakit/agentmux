@@ -6,7 +6,7 @@ import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
 import { projectGroupMember, openGroupProject, type GroupProject } from '../lib/cross-device-project-groups'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
-import { useAppStore } from '../store'
+import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import type { SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -37,7 +37,7 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
   const toggle = useAppStore(state => state.toggleProjectGroup)
   const hosts = useAppStore(state => state.config?.hosts)
   const mainSurface = useAppStore(state => state.mainSurface)
-  const select = (project: GroupProject) => openGroupProject(project, useAppStore.getState())
+  const select = (project: GroupProject) => openGroupProject(project, useAppStore.getState(), currentCoreSpatialGraph())
   const displayPath = usePathDisplay()
   const filtering = Boolean(query.trim()), sectionCollapsed = !filtering && collapsed['space:project-groups'] === true
   if (!groups.length) return null
