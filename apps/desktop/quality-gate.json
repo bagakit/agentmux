@@ -87,6 +87,7 @@
     "conversation-side-question-preload": "apps/desktop/test/startup-connection-ipc.test.ts",
     "signing-settings-consumer": "apps/desktop/test/agent-signing-recovery-settings.test.tsx",
     "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
+    "space-device-path": "apps/desktop/test/space-device-path.test.tsx",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "native-mesh-space-workface": "apps/desktop/test/mesh-native-space-ui.test.tsx",
     "remote-folder-rail": "apps/desktop/scripts/capture-space-context-clarity.mjs",
@@ -336,6 +337,7 @@
       "original-runtime-access",
       "native-mesh-space-directory",
       "native-mesh-space-workface",
+      "space-device-path",
       "conversation-side-reference",
       "attention-question-draft-storage",
       "conversation-find-history",
@@ -508,6 +510,7 @@
       "conversation-side-question-preload",
       "signing-settings-consumer",
       "native-mesh-space-workface",
+      "space-device-path",
       "remote-folder-rail",
       "revision-explanation-reading",
       "conversation-side-reference",
@@ -661,6 +664,7 @@
       "gap": "缺少物理写入量与稳定占用对照。"
     },
     "memory": [
+      "space-device-path",
       "native-permission-card",
       "resource-lifetime",
       "focus-history-window",
@@ -700,5 +704,5 @@
       "shared-agent-directory"
     ]
   },
-  "revision": "9fe9a1a8236fc4dc80459c07318d799727a7d1c29481ed62341e6128e22da6a2"
+  "revision": "7d304e1a94fe6d1227ae3606c082164ac7073f60be3bdcd9d6e46677bd1e0f82"
 }

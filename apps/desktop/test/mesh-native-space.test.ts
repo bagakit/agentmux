@@ -13,6 +13,10 @@ import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/
 import { MeshSpaceConnections } from '../src/main/mesh-space-connections.js'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.js'
 import { RuntimeController } from '../src/main/runtime-controller.js'
+import { configOwnerFixture } from './helpers/config-owner-fixture.js'
+import { executeSettingsControl } from '../src/main/settings-control.js'
+import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
+import { readSpacePathStyle } from '../src/main/space-path-style.js'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source.js'
 import { spaceMountTransport } from './helpers/space-mount-fixture.js'
@@ -149,9 +153,15 @@ it('mounts the original Folder and live member through a signed Mesh device with
   const carrier = { forwardRpc: localRpc.call.bind(localRpc), subscribeRpc: localRpc.subscribe.bind(localRpc), dispose: async () => {} }
   const desktop = spaceMountTransport(cleanup, [{ id: 'local', carrier }], structuredClone(DEFAULT_CONFIG), runtime)
   const folders = await desktop.api.call('meshFolders', { hostId })
+  const links = () => linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link').length
+  const beforeStyle = links()
+  const style = await desktop.api.call('pathStyle', { hostId, expectedRuntimeId: runtimeId })
+  expect(style).toMatchObject({ runtimeId, home: remote.native.env.HOME })
+  expect(style.home).not.toBe(source.env.HOME)
+  expect(links() - beforeStyle).toBe(1)
   const index = await desktop.api.call('meshSpaceIndex', { hostId })
   expect(index.find(item => item.target.reference.spaceId === saved.reference.spaceId)).toEqual({
-    target: { hostId, reference: saved.reference }, resource: { name: current.scope.space!.name, path: current.scope.space!.directoryPath }
+    target: { hostId, reference: saved.reference }, resource: { hostId: current.scope.space!.hostId, name: current.scope.space!.name, path: current.scope.space!.directoryPath }
   })
   const folder = folders.find(item => item.target.zoneId === saved.zoneId)!
   expect(folder).toMatchObject({ target: { hostId, reference: saved.reference, zoneId: saved.zoneId, workspaceId: saved.workspaceId }, resource: { path: remote.native.root } })
@@ -215,7 +225,7 @@ it('mounts the original Folder and live member through a signed Mesh device with
   const replay = await until(() => member.call('replay', { attachmentId: attached.attachmentId, afterByte: 0 }),
     result => Buffer.concat(result.replay.map(event => event.dataBytes)).toString('utf8').includes('remote-view-output-before-'), 'original Run bytes through the mounted member')
   expect(replay.replay.every(event => event.runId === run.runId)).toBe(true)
-  expect(linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link')).toHaveLength(3 + opened)
+  expect(links()).toBe(4 + opened)
   expect((await readSpaceSnapshot(remoteRpc, saved.reference)).revision).toBe(current.revision)
   await expect(desktop.api.call('meshFolders', { hostId: meshSpaceSourceId({ ...originalSource, runtimeId: source.owner.runtimeId }) })).rejects.toMatchObject({ code: 'MESH_LINK_UNAVAILABLE' })
 
@@ -226,3 +236,28 @@ it('mounts the original Folder and live member through a signed Mesh device with
   await expect(desktop.api.call('snapshot', { hostId, reference: saved.reference })).rejects.toBeDefined()
   expect((await remote.client.statusAgent(agentSessionId)).run).toMatchObject({ runId: run.runId, state: 'running' })
 }, 120_000)
+
+it.each([false, true])('reads the original Desktop setting (%s) under the home observation fence', async copyPathsAsAbsolute => {
+  const original = await configOwnerFixture({ copyPathsAsAbsolute })
+  const bytes = await original.bytes()
+  const rpc = new AgentMuxRpcService({ execute: request => {
+    if (request.operation !== 'settings.get') throw Error('Expected one read of the original preference')
+    return executeSettingsControl(request, original.owner)
+  } })
+  const fence = { runtimeId: 'original', ownerInstanceId: 'original-instance' }
+  const methods: string[] = []
+  const result = await readSpacePathStyle({ call: async (method, input, context) => {
+    methods.push(method)
+    expect(context?.runtimeFence).toBe(fence)
+    if (method === 'settings.hosts.home') {
+      expect(input).toEqual({ hostId: 'local' })
+      return { routeHostId: 'local', homeDirectory: '/studio' } as never
+    }
+    expect(input).toEqual({ target: 'copyPathsAsAbsolute' })
+    return await rpc.call('settings.inspect', { target: 'copyPathsAsAbsolute' },
+      { transport: 'unix', principal: { kind: 'user', id: 'original' } }) as never
+  } }, fence)
+  expect(methods).toEqual(['settings.hosts.home', 'settings.inspect'])
+  expect(result).toEqual({ runtimeId: fence.runtimeId, home: '/studio', copyPathsAsAbsolute })
+  expect(await original.bytes()).toEqual(bytes)
+})

@@ -57,6 +57,7 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
     } } as never
   })
   const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
+    if (method === 'pathStyle') return { runtimeId, home: '/workspace/example' } as never
     if (method === 'meshFolders') {
       if (input.hostId !== approvedHostId) throw new Error('The original device did not authorize this reader.')
       return [{ target, resource }] as never
@@ -86,10 +87,15 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   await dom.click('[aria-label="Refresh Spaces on Studio Node"]')
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before)
   await click('other-domain')
+  const discovered = dom.container.querySelector<HTMLButtonElement>('.mesh-space-folders .project-rail-row')!
+  expect(discovered.title).toBe('~/work')
+  expect(discovered.querySelector('small')?.textContent).toBe('~/work')
   await click('Original project')
+  expect(dom.container.querySelector('.mesh-opened-projects .project-rail-row small')?.textContent).toBe('~/work')
   const state = useAppStore.getState()
   expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([
-    ['meshFolders', { hostId }], ['meshFolders', { hostId }], ['meshFolders', { hostId: approvedHostId }], ['snapshot', { hostId: approvedHostId, reference }]
+    ['meshFolders', { hostId }], ['meshFolders', { hostId }], ['meshFolders', { hostId: approvedHostId }],
+    ['pathStyle', { hostId: approvedHostId, expectedRuntimeId: runtimeId }], ['snapshot', { hostId: approvedHostId, reference }]
   ])
   expect(mountedSpaceTarget(state.mountedSpaceInputs, spaceMountKey(reference))).toEqual(target)
   expect(state.workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
@@ -101,10 +107,10 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   expect(dom.container.querySelector('[aria-current="page"]')?.textContent).toContain('Original project')
   await search('')
   expect(mesh).toHaveBeenCalledTimes(3)
-  expect(mount).toHaveBeenCalledTimes(4)
+  expect(mount).toHaveBeenCalledTimes(5)
   networks = [domain]
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Refresh Mesh devices"]')!.click())
-  expect(mount).toHaveBeenCalledTimes(4)
+  expect(mount).toHaveBeenCalledTimes(6)
   const refreshed = useAppStore.getState()
   expect(refreshed.workbenchSpaceSelection).toBe(state.workbenchSpaceSelection)
   expect(refreshed.agentComposerDrafts['agent-1']).toBe('Keep my draft')
@@ -119,7 +125,7 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   await dom.click('[aria-label="Refresh Mesh devices"]')
   const opened = dom.container.querySelector('[aria-label="Opened Mesh Spaces"]')!
   await click('Original project', opened)
-  expect(mount).toHaveBeenCalledTimes(4)
+  expect(mount).toHaveBeenCalledTimes(6)
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
 })
 
@@ -283,7 +289,7 @@ it('loads the Space index on directory rejection and resolves only confirmed bin
   let bindings = false
   const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
     if (method === 'meshFolders') throw Object.assign(new Error('Directory field not accepted'), { code: 'INVALID_CONTROL_REQUEST' })
-    if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
+    if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { hostId: resource.hostId, name: resource.name, path: resource.path } }] as never
     if (method === 'snapshot') {
       expect(input).toEqual({ hostId, reference })
       return { ...snapshot, scope: { ...snapshot.scope, bindings: bindings ? [...snapshot.scope.bindings, { spaceId: reference.spaceId, zoneId: 'second-zone' }] : [],
@@ -297,7 +303,7 @@ it('loads the Space index on directory rejection and resolves only confirmed bin
   expect(dom.container.textContent).not.toContain('Read failed')
   expect(dom.container.querySelector('.mesh-space-folders .mesh-space-status summary')?.textContent).toBe('Space list details')
   const folder = '.mesh-space-folders .project-rail-row'
-  expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([['meshFolders', { hostId }], ['meshSpaceIndex', { hostId }]])
+  expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([['meshFolders', { hostId }], ['meshSpaceIndex', { hostId }], ['pathStyle', { hostId, expectedRuntimeId: runtimeId }]])
   expect(dom.container.querySelector(folder)?.textContent).toContain(resource.name)
   await dom.click(folder)
   expect(dom.container.textContent).toContain('No matching folder is bound')
@@ -307,7 +313,7 @@ it('loads the Space index on directory rejection and resolves only confirmed bin
   expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
   await dom.click(folder + '[title="/second"]')
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId: 'second-zone' })
-  expect(mount).toHaveBeenCalledTimes(5)
+  expect(mount).toHaveBeenCalledTimes(6)
   expect(mesh).toHaveBeenCalledTimes(2)
 })
 
@@ -327,7 +333,7 @@ it('keeps Files on the selected original binding after a relay retry and a rejec
   const mount = vi.spyOn(api.spaceMounts, 'call').mockRejectedValueOnce(Object.assign(new Error('Connection closed'), { code: 'CONTROL_UNAVAILABLE' }))
     .mockImplementation(async method => {
       if (method === 'meshFolders') throw Object.assign(new Error('Unsupported directory'), { code: 'INVALID_CONTROL_REQUEST' })
-      if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
+      if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { hostId: resource.hostId, name: resource.name, path: resource.path } }] as never
       if (method === 'snapshot') return { ...snapshot, scope: { ...snapshot.scope,
         zones: [...snapshot.scope.zones, { ...snapshot.scope.zones[0], zoneId: 'side-zone', workspaceId: 'side-project', directoryPath: '/side' }],
         bindings: [...snapshot.scope.bindings, { spaceId: reference.spaceId, zoneId: 'side-zone' }],
@@ -349,7 +355,7 @@ it('keeps Files on the selected original binding after a relay retry and a rejec
   await dom.render(<WorkspaceSidebar />)
   await dom.click('.mesh-space-device .space-section-label')
   await dom.click('.mesh-space-notice button')
-  expect(mount.mock.calls.map(([method]) => method)).toEqual(['meshFolders', 'meshFolders', 'meshSpaceIndex'])
+  expect(mount.mock.calls.map(([method]) => method)).toEqual(['meshFolders', 'meshFolders', 'meshSpaceIndex', 'pathStyle'])
   expect(dom.container.textContent).not.toContain('Read failed')
   await dom.click('.mesh-space-folders .project-rail-row')
   await dom.click('.mesh-space-folders .project-rail-row[title="/workspace/example/work"]')
@@ -387,7 +393,7 @@ function observeTwins(index: boolean, inventory: () => unknown) {
       if (index) throw Object.assign(new Error('Directory field not accepted'), { code: 'INVALID_CONTROL_REQUEST' })
       return [previous, live] as never
     }
-    if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
+    if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { hostId: resource.hostId, name: resource.name, path: resource.path } }] as never
     if (method === 'resources') return inventory() as never
     if (method === 'snapshot') return twins as never
     throw Error(method)
@@ -657,7 +663,7 @@ it.each(['member', 'heading', 'row'])('selects the same verified workspace via %
   if (source === 'member') await act(async () => member().click())
   else await dom.click(source === 'row' ? openedRow : '.project-group__heading .project-rail-row')
   await vi.waitFor(() => expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId))
-  expect(reads.mock.calls.map(([method]) => method)).toEqual(['snapshot', 'resources'])
+  expect(reads.mock.calls.map(([method]) => method)).toEqual(['pathStyle', 'snapshot', 'resources'])
 })
 
 it.each(['resolved', 'rejected'])('ignores a late %s directory read after local removal', async outcome => {
@@ -682,7 +688,7 @@ it.each(['resolved', 'rejected'])('ignores a late %s directory read after local 
   expect(useAppStore.getState().mountedSpaceInputs).toMatchObject({
     [spaceMountKey(reference)]: { hiddenFromProjectRail: true, drafts: { original: 'keep' } }
   })
-  expect(read).toHaveBeenCalledTimes(1)
+  expect(read.mock.calls.map(([method]) => method)).toEqual(['pathStyle', 'snapshot'])
   read.mockResolvedValue(snapshot as never)
   await act(async () => member().click())
   expect(dom.container.querySelector(openedRow)).toBeTruthy()

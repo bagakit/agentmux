@@ -98,3 +98,10 @@ describe('applyCopyPathStyle: 开关与逐行缩写', () => {
       .toBe(("~/a.ts\n" + _hygiene_fixturePath("tmp/alice-homeOTHER/b.ts") + ("\n" + _hygiene_fixturePath("etc/c"))))
   })
 })
+
+it('respects the source directory separators and the exact root boundary', () => {
+  expect(abbreviateHomePath('D:\\studio\\code', 'D:\\studio')).toBe('~\\code')
+  expect(abbreviateHomePath('D:\\studio-old', 'D:\\studio')).toBe('D:\\studio-old')
+  expect(abbreviateHomePath('/studio\\code', '/studio')).toBe('/studio\\code')
+  expect(abbreviateHomePath('/code', '/')).toBe('~/code')
+})

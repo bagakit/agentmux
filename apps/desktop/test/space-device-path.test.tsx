@@ -1,0 +1,96 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
+
+const dom = composerDOM()
+const station = { kind: 'ssh' as const, id: 'station', hostname: 'station.invalid', label: 'Studio', runtimeId: 'studio' }
+const folder = (hostId: string, name: string, path: string) => ({ id: hostId + name, hostId, path, name, kind: 'folder' as const })
+const root = '/studio'
+const config = { ...composerConfig, hosts: [...composerConfig.hosts, station],
+  workspaces: ['local', 'station'].flatMap(host => [folder(host, 'Studio', root), folder(host, 'Library', root + '/code'),
+    folder(host, 'Other', root + '-other/code')]) }
+const rows = (id: string) => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-folder-host="' + id + '"] .project-rail-row')]
+const row = (id: string, name: string) => rows(id).find(button => button.querySelector('strong')?.textContent === name)!
+const path = (id: string, name: string) => row(id, name).querySelector('small')!.textContent
+async function search(value: string) {
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+afterEach(() => vi.restoreAllMocks())
+
+it.each([false, true])('keeps same-path devices independent when remote absolute is %s', async absolute => {
+  const read = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId: 'studio', home: root, copyPathsAsAbsolute: absolute } as never)
+  const original = { ...config, copyPathsAsAbsolute: !absolute }
+  useAppStore.setState({ config: original, localHome: root, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  const remote = absolute ? root : '~'
+  const local = absolute ? '~' : root
+  for (const [id, expected] of [['station', remote], ['local', local]] as const) {
+    expect(path(id, 'Studio')).toBe(expected)
+    expect(path(id, 'Library')).toBe(expected + '/code')
+    expect(row(id, 'Library').title).toContain(expected + '/code')
+    expect(path(id, 'Other')).toBe('/studio-other/code')
+  }
+  await search('~/code')
+  expect(rows(absolute ? 'local' : 'station')).toHaveLength(2)
+  expect(rows(absolute ? 'station' : 'local')).toHaveLength(0)
+  await search('/studio/code')
+  expect(rows('local')).toHaveLength(2)
+  expect(rows('station')).toHaveLength(2)
+  expect(read.mock.calls.map(([method, input]) => [method, input])).toEqual([
+    ['pathStyle', { hostId: station.id, expectedRuntimeId: station.runtimeId }]
+  ])
+  expect(useAppStore.getState().config).toBe(original)
+})
+
+it('discards stale display facts on a changed route and releases the visible read', async () => {
+  const reads: Array<{ signal: AbortSignal; finish(home: string): void }> = []
+  vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (_, _input, signal) => new Promise<never>(resolve => {
+    reads.push({ signal: signal!, finish: home => resolve({ runtimeId: 'studio', home } as never) })
+  }))
+  useAppStore.setState({ config, localHome: root, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  expect(path('station', 'Library')).toBe('/studio/code')
+  const update = async (host: typeof station) => act(async () => {
+    useAppStore.setState({ config: { ...config, hosts: [...composerConfig.hosts, host] } })
+  })
+  await update({ ...station, label: 'Renamed' })
+  expect(reads).toHaveLength(1)
+  await update({ ...station, hostname: 'replacement.invalid' })
+  expect(reads[0]!.signal.aborted).toBe(true)
+  await act(async () => reads[1]!.finish('/studio/code'))
+  await act(async () => reads[0]!.finish('/studio'))
+  expect(path('station', 'Library')).toBe('~')
+  await dom.render(<WorkspaceSidebar visible={false} />)
+  expect(reads[1]!.signal.aborted).toBe(true)
+  expect(useAppStore.getState().spacePathStyles.size).toBe(0)
+})
+
+it.each([1, 401])('uses one original device read for %i directories and none for empty Hosts', async count => {
+  const read = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId: 'studio', home: root } as never)
+  const workspaces = Array.from({ length: count }, (_, index) => folder(station.id, 'Folder ' + index, root + '/code/' + index))
+  const hosts = [...config.hosts, { ...station, id: 'empty', runtimeId: 'empty', hostname: 'empty.invalid' }]
+  useAppStore.setState({ config: { ...config, workspaces, hosts }, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  expect(path('station', 'Folder 0')).toBe('~/code/0')
+  await search('~/code/0')
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(read.mock.calls[0]?.[1]).toEqual({ hostId: 'station', expectedRuntimeId: 'studio' })
+})
+
+it.each(['missing', 'different'])('keeps real paths for %s remote evidence, even under the viewing user home', async mode => {
+  const read = vi.spyOn(api.spaceMounts, 'call')
+  if (mode === 'missing') read.mockRejectedValue(Error('Unavailable'))
+  else read.mockResolvedValue({ runtimeId: 'another', home: root } as never)
+  useAppStore.setState({ config, localHome: root, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  expect(path('station', 'Library')).toBe('/studio/code')
+  expect(path('local', 'Library')).toBe('~/code')
+})
