@@ -596,7 +596,7 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
   const kind = record.relations[0]!.kind, { labelX, labelY } = record.route, motion = useContext(MapMotionContext), gate = useContext(PointerRestGateContext)
   const via = record.relations.length === 1 ? record.relations[0]?.path : undefined
   const detail = via ? <RelationChain labels={via.labels} /> : record.detail
-  const tooltip = useWorkbenchNameTooltip(record.title, detail, !active, { placement: 'bottom', pointerPassThrough: true })
+  const tooltip = useWorkbenchNameTooltip(record.title, detail, !active, { placement: 'top', pointerPassThrough: true })
   const show = (event: { currentTarget: SVGGElement }) => {
     const anchor = event.currentTarget.querySelector<SVGPathElement>('.react-flow__edge-path')
     if (anchor) tooltip.showFor(anchor)
@@ -624,8 +624,11 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
   const caption = end && length > 0 && (indirect || record.unconfirmed || record.selected || Boolean(record.active) ||
     !dense && record.emphasis === 'related' && zoom >= COLLABORATION_OVERVIEW_ZOOM && routeLength * zoom > 48)
   const detachedCaption = routeLength * zoom < 160
+  // A held point name sits above its marker. Keep pending phases on
+  // the other side of the route, clear of both names and ordinary captions.
+  const side = record.unconfirmed ? 'below' : 'above'
   const anchor = caption && (detachedCaption || record.unconfirmed)
-    ? collaborationCaptionAnchor(points, sourceHull, targetHull, zoom, record.title) : null
+    ? collaborationCaptionAnchor(points, sourceHull, targetHull, zoom, record.title, side) : null
   const captionX = anchor?.x ?? (end && length ? end.x - dx / length * 24 / zoom : 0)
   const captionY = anchor?.y ?? (end && length ? end.y - dy / length * 24 / zoom : 0)
   let captionAlignX = horizontal ? dx > 0 ? '-100%' : '0' : '-50%'
@@ -633,7 +636,7 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
   if (anchor) {
     if (Math.abs(anchor.dx) >= Math.abs(anchor.dy)) {
       captionAlignX = '-50%'
-      captionAlignY = 'calc(-100% - 5px)'
+      captionAlignY = side === 'below' ? '5px' : 'calc(-100% - 5px)'
     } else {
       captionAlignX = anchor.dy > 0 ? '6px' : 'calc(-100% - 6px)'
       captionAlignY = '-50%'

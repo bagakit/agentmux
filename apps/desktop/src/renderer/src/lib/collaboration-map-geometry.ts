@@ -108,7 +108,7 @@ export function collaborationVisiblePath(...args: Parameters<typeof collaboratio
 /** Keep the label on the visible curve even when clipping leaves only a short terminal stub. */
 export function collaborationCaptionAnchor(
   points: readonly CollaborationLayoutPoint[], source: CollaborationVisibleHull, target: CollaborationVisibleHull,
-  zoom: number, title: string,
+  zoom: number, title: string, side: 'above' | 'below' = 'above',
 ) {
   let best = 0, longest = 0
   for (let i = 0; i + 3 < points.length; i += 3) {
@@ -124,8 +124,10 @@ export function collaborationCaptionAnchor(
   const halfWidth = (title.length * 3.25 + 5) / zoom
   for (const hull of [source, target]) {
     if (Math.abs(dx) >= Math.abs(dy)) {
-      if (anchor.x + halfWidth > hull.x && anchor.x - halfWidth < hull.x + hull.width &&
-          anchor.y > hull.y && anchor.y - 24 / zoom < hull.y + hull.height) anchor.y = hull.y
+      if (anchor.x + halfWidth <= hull.x || anchor.x - halfWidth >= hull.x + hull.width) continue
+      const below = side === 'below'
+      const top = below ? anchor.y : anchor.y - 24 / zoom
+      if (top + 24 / zoom > hull.y && top < hull.y + hull.height) anchor.y = below ? hull.y + hull.height : hull.y
     } else if (anchor.y + 10 / zoom > hull.y && anchor.y - 10 / zoom < hull.y + hull.height) {
       anchor.x = dy > 0 ? Math.max(anchor.x, hull.x + hull.width) : Math.min(anchor.x, hull.x)
     }
