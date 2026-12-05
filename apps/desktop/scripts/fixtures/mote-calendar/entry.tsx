@@ -5,11 +5,11 @@ import { createRoot } from 'react-dom/client'
 import { useEffect, useState } from 'react'
 import { DateTime } from 'luxon'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import type { AgentMuxRpcParams, AgentMuxRpcResult, ContinuousProgressLoop, ContinuousProgressTarget, FileReadResult,
+import type { AutomationHookParamsMap, AgentMuxRpcParams, AgentMuxRpcResult, ContinuousProgressLoop, ContinuousProgressTarget, FileReadResult,
   MoteDirectParamsMap, MoteGroupMessage, MoteGroupParamsMap, MoteGroupSummary, ScheduleParamsMap } from '@agentmux/core'
 import { parseMoteGroupResult } from '@agentmux/core/mote/group'
 import { parseMoteDirectResult } from '../../../../../packages/core/src/mote/direct'
-import { moteScheduleInputOperationId, scheduleRequestDigest, matchesScheduleList, validateScheduleRpcResult, type ScheduleHistoryEntry, type ScheduleHistoryBucket } from '@agentmux/core/schedule-rpc'
+import { moteScheduleInputOperationId, scheduleRequestDigest, matchesScheduleList, validateScheduleRpcResult, type ScheduleHistoryEntry, createScheduleHistoryBuckets } from '@agentmux/core/schedule-rpc'
 import { continuousProgressRequestDigest } from '@agentmux/core/continuous-progress-scheduler'
 import { parseMoteChatResult } from '@agentmux/core/mote-chat'
 import { parseConnectionResult } from '@agentmux/core/connections'
@@ -17,7 +17,6 @@ import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/the
 import { AgentSessionComposer } from '../../../src/renderer/src/components/AgentSessionComposer'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { SurfaceToolDock } from '../../../src/renderer/src/components/SurfaceToolDock'
-import { MoteScheduledThreads } from '../../../src/renderer/src/components/MoteScheduledThreads'
 import { ToolsToggle, useWindowSidebarLayout, WindowSidebarLayoutContext } from '../../../src/renderer/src/components/TopRowChrome'
 import { MoteSpaceFrame } from '../../../src/renderer/src/components/MoteSpaceFrame'
 import { SpaceContentPresentationContext, useSpaceContentPresentationOwner } from '../../../src/renderer/src/lib/space-content-presentation'
@@ -46,7 +45,8 @@ if (!workspacePath || !workspacePath.includes('/capture-')) throw new Error('An 
 const scenario = new URLSearchParams(location.search).get('scenario')
 const discussionFilesProof = scenario === 'discussion-files'
 const occurrenceProof = scenario === 'calendar-occurrences'
-const densityProof = scenario === 'calendar-density'
+const hookProof = scenario === 'calendar-hooks'
+const densityProof = scenario === 'calendar-density' || hookProof
 const assignmentProof = scenario === 'calendar-assignments'
 const subscriptionProof = scenario === 'calendar-subscriptions'
 const navigationProof = discussionFilesProof || scenario === 'companion-navigation' || densityProof || occurrenceProof || assignmentProof || subscriptionProof
@@ -86,6 +86,17 @@ const calendar = { kind: 'daily' as const, time: (new Date(_batchFixtureEpoch(0,
 const make = (id: string, index: number, prompt: string, due: number, rest: Partial<ContinuousProgressLoop> = {}): ContinuousProgressLoop => ({ ...targets[index]!,
   loopId: id, creationOperationId: 'original-' + id, futureIntentId: 'private-intent-' + id, revision: 2, intervalMs: 60_000, calendar, prompt, status: 'active', nextCheckAt: due, ...rest })
 const assignmentMote = { spaceId, zoneId, expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
+api.automation.call = (async (method: string, params: AutomationHookParamsMap['automation.history']) => {
+  if (method !== 'automation.history' || !sameMotePreferencesTarget(params.target, assignmentMote)) throw new Error('PRIVATE_FIXTURE_AUTOMATION_MISMATCH')
+  calls.push({ method, params })
+  const events = hookProof ? [34, 12].map((offset, index) => ({
+    id: 2 - index, at: nine(now - day) + offset * minute, subscriptionId: 'ctx-6efc4ee5-68b0-4fb7-b531-f35c76717119',
+    scheduleId: 'maintenance', submissionId: 'heartbeat-input-' + (2 - index), through: 87 - index
+  })).filter(event => event.at >= params.from && event.at < params.to) : []
+  if (!params.bucketStarts || !events.length) return { events, next: null, buckets: [] }
+  const from = params.bucketStarts.findLast(start => start <= events[0]!.at)!
+  return { events: [], next: null, buckets: [{ from, count: events.length, firstAt: events.at(-1)!.at, lastAt: events[0]!.at }] }
+}) as typeof api.automation.call
 function scheduleDestination(params: ScheduleParamsMap['schedule.create'] | ScheduleParamsMap['schedule.subscribe']) {
   if (params.mote) {
     if (!sameMotePreferencesTarget(params.mote.target, assignmentMote)) throw new Error('PRIVATE_FIXTURE_MOTE_MISMATCH')
@@ -315,26 +326,13 @@ api.schedule.history = async params => {
   }
   const result = { scheduleId: record.loopId, from: params.from, to: params.to, executionScope: 'connected-host',
     coverage: 'recorded-inputs', nextCursor }
+  entries.sort((a, b) => b.occurrenceAt - a.occurrenceAt)
   if (params.bucketStarts) {
-    const bounds = [...params.bucketStarts, params.to]
-    const buckets = params.bucketStarts.flatMap((from, index) => {
-      const to = bounds[index + 1]!
-      const groups: ScheduleHistoryBucket['groups'] = []
-      for (const entry of entries.filter(entry => entry.occurrenceAt >= from && entry.occurrenceAt < to)) {
-        const originalLabel = entry.recap?.text.split('\n')[0] ?? null
-        const group = groups.find(group => group.delivery === entry.delivery && group.nativeState === entry.nativeResult.state)
-        if (group) {
-          if (group.originalLabel !== originalLabel) group.originalLabel = null
-          group.count++
-          group.firstAt = Math.min(group.firstAt, entry.occurrenceAt)
-          group.lastAt = Math.max(group.lastAt, entry.occurrenceAt)
-        } else groups.push({ delivery: entry.delivery, nativeState: entry.nativeResult.state, originalLabel, count: 1, firstAt: entry.occurrenceAt, lastAt: entry.occurrenceAt })
-      }
-      return groups.length ? [{ from, to, groups }] : []
-    })
-    return validateScheduleRpcResult('schedule.history', { ...result, entries: [], buckets }, params)
+    const buckets = createScheduleHistoryBuckets(params.bucketStarts, params.to)
+    for (const entry of entries) buckets.add(entry.occurrenceAt, entry.delivery, entry.nativeResult.state, entry.recap?.text)
+    return validateScheduleRpcResult('schedule.history', { ...result, entries: [], buckets: buckets.finish() }, params)
   }
-  return validateScheduleRpcResult('schedule.history', { ...result, entries: entries.sort((a,b) => b.occurrenceAt - a.occurrenceAt) }, params)
+  return validateScheduleRpcResult('schedule.history', { ...result, entries }, params)
 }
 const mutate = (action: 'pause' | 'resume' | 'cancel') => async (params: ScheduleParamsMap['schedule.pause']) => {
   calls.push({ method: 'schedule.' + action, params: clone(params) })
@@ -470,11 +468,6 @@ function Scene() {
         <header className="calendar-fixture__tabs">{tabs.map((tab, index) => <button type="button" key={tab.id} data-fixture-session={index} aria-pressed={sessionId === sessions[index]!.id} onClick={() => select(index)}>{tab.name}</button>)}
           <MoteProfilePopover workspaceId={workspace.id} topicId={topic.id} reference={reference} active onReferenceSelect={() => {}}>{trigger => trigger}</MoteProfilePopover>
         </header>
-        {subscriptionProof && <MoteScheduledThreads mote={assignmentMote} onOpen={location => {
-          const match = tabs.findIndex(tab => tab.id === location.tabId && tab.layout.activeRegionId === location.regionId)
-          if (match < 0) return false
-          select(match); return true
-        }} />}
         <article className="calendar-fixture__history"><p className="calendar-fixture__eyebrow">{sessions.find(session => session.id === sessionId)?.label}</p><h1>先把一个小实验做好。</h1><p>保留现在的判断和原始资料，等结果出来再一起决定下一步。</p><blockquote>我们还没有确认最后的方案。安排提醒可以先保存，手动消息继续留在原对话。</blockquote><p className="calendar-fixture__history-note">两段讨论属于同一个 Mote，安排与原对话分别保留。</p></article>
         <div className="calendar-fixture__composer"><AgentSessionComposer key={sessionId} sessionId={sessionId} /></div>
       </section>

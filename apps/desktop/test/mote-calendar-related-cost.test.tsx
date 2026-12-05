@@ -24,6 +24,7 @@ const saved = (): ContinuousProgressLoop => ({ ...target, loopId: 'own-arrangeme
   nextCheckAt: Date.now() + 90_000, prompt: 'Original arranged input', status: 'active', revision: 1,
   creationOperationId: 'original-create', futureIntentId: 'original-future' })
 beforeEach(() => {
+  vi.spyOn(api.automation, 'call').mockResolvedValue({ events: [], next: null, buckets: [] })
   seedMoteWorkface(); useLauncherState.setState({ drafts: {}, persistenceIssue: null })
   vi.spyOn(api.schedule, 'list').mockImplementation(async () => ({ schedules: [saved()], executionScope: 'connected-host',
     moteScope: { status: 'confirmed', moteId: topic.id, directoryPaths: [target.workspacePath] } }))
@@ -64,6 +65,7 @@ it('keeps original confirmation and Calendar rendering out of unrelated accepted
   for (let index = 0; index < 40; index++) await foreignStatus(index)
   expect(useAppStore.getState().sessions.find(session => session.id === executionAgent.id)!.status.state).toBe('working')
   expect(foreignIdentityReads).toBe(0)
+  expect(api.automation.call).toHaveBeenCalledTimes(1)
   expect(vi.mocked(api.schedule.list).mock.calls).toHaveLength(reads)
   expect.soft(h.commits() - commits).toBe(0)
   expect(dom.container.querySelector('[aria-label="Mote calendar"]')).toBe(calendar)

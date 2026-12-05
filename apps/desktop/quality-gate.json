@@ -348,6 +348,8 @@
     "automation-hooks-settings": "apps/desktop/test/settings-automation-hooks.test.tsx",
     "automation-navigation": "apps/desktop/test/settings-message-tool.test.tsx",
     "automation-fields": "apps/desktop/test/automation-defaults.test.tsx",
+    "automation-calendar": "apps/desktop/test/mote-calendar.test.tsx",
+    "automation-calendar-cost": "apps/desktop/test/mote-calendar-related-cost.test.tsx",
     "published-settings": "apps/desktop/test/settings-modules-control.test.ts"
   },
   "coverage": {
@@ -513,6 +515,7 @@
       "focus-document-consumer",
       "focus-rename-cost",
       "focus-source-isolation",
+      "automation-calendar-cost",
       "published-settings"
     ],
     "fluency": [
@@ -745,7 +748,8 @@
       "focus-project-bar-contrast",
       "automation-hooks-settings",
       "automation-navigation",
-      "automation-fields"
+      "automation-fields",
+      "automation-calendar"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -796,5 +800,5 @@
       "focus-source-isolation"
     ]
   },
-  "revision": "d5ba0eb473546366ec402fc41eed54f663592d9d78ee2e20de9b5477bfa5416a"
+  "revision": "ea3d8908cac58634860f786680340f00b8c95a1dbe42f30f6840888378f28672"
 }

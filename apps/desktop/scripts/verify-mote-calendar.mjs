@@ -11,6 +11,7 @@ const run = promisify(execFile), sha = bytes => createHash('sha256').update(byte
 
 /** Source-bound owning proof; actual Electron image review remains independent. */
 export async function verifyMoteCalendar(subject = 'all') {
+  const hooks = subject === 'hooks'
   const moteThreads = subject === 'mote-threads'
   const results = subject === 'results' || moteThreads
   const subscriptions = subject === 'subscriptions' || results
@@ -19,15 +20,16 @@ export async function verifyMoteCalendar(subject = 'all') {
   const config = join(root, 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts')
   const component = name => 'apps/desktop/src/renderer/src/components/' + name + '.tsx'
   const paths = [...['MoteCalendar', 'MoteCalendarTimes', 'MoteCalendarEvents', 'MoteCalendarOccurrenceEditor', 'MoteDetailsPanel', 'MoteIdeaControls', 'CalendarScheduleControl', 'ScheduleArrangementRow', 'ScheduleCreateForm', 'ScheduleOperationNotice', 'ContinuousProgressControl', 'SessionMailbox'].map(component),
-    ...['mote-calendar-range', 'mote-calendar-preview', 'mote-calendar-receipts', 'mote-schedule-records', 'schedule-controller', 'schedule-clock', 'schedule-draft', 'launcher-state', 'api'].map(name => 'apps/desktop/src/renderer/src/lib/' + name + '.ts'),
+    ...['mote-calendar-range', 'mote-calendar-hooks', 'mote-calendar-preview', 'mote-calendar-receipts', 'mote-schedule-records', 'schedule-controller', 'schedule-clock', 'schedule-draft', 'launcher-state', 'api'].map(name => 'apps/desktop/src/renderer/src/lib/' + name + '.ts'),
     ...['mote-calendar', 'agent', 'automation'].map(name => 'apps/desktop/src/renderer/src/styles/' + name + '.css'), 'apps/desktop/src/preload/index.ts', 'apps/desktop/src/shared/contracts.ts',
     ...['mote-calendar', 'mote-calendar-related-cost', 'calendar-schedule-control', 'continuous-progress-panel'].map(name => 'apps/desktop/test/' + name + '.test.tsx'),
     'apps/desktop/test/helpers/schedule-rpc-fixture.ts', 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts',
     'apps/desktop/scripts/fixtures/agent-schedules/vitest.ui.config.mts', 'apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs',
     'apps/desktop/scripts/verify-mote-calendar.mjs', 'apps/desktop/scripts/verify-agent-schedules-ui.mjs',
     'packages/core/src/schedule-calendar.ts', 'packages/core/src/public-rpc-schedules.ts', 'packages/core/package.json']
+  if (hooks) paths.push('packages/core/src/automation-hooks.ts')
   if (subscriptions) paths.push(component('ScheduleSubscriptionDialog'), component('ScheduleThumbnail'), 'apps/desktop/src/renderer/src/styles/schedule-thumbnail.css', component('MoteQuickMode'), 'apps/desktop/src/renderer/src/lib/mote-heartbeat-reading.ts', 'apps/desktop/src/renderer/src/styles/mote-calendar-subscriptions.css', 'apps/desktop/src/main/ipc.ts')
-  if (moteThreads) paths.push(component('MoteScheduleThreadChoice'), component('MoteScheduledThreads'), component('MoteWorkface'))
+  if (moteThreads) paths.push(component('MoteScheduleThreadChoice'), component('MoteWorkface'))
   if (results) paths.push(component('ScheduleResultPanel'), 'apps/desktop/src/renderer/src/styles/schedule-result-panel.css')
   const sourceBindings = await Promise.all(paths.map(async path => ({ path, sha256: sha(await readFile(join(root, path))) })))
   async function test(label, mutation) {
@@ -38,10 +40,10 @@ export async function verifyMoteCalendar(subject = 'all') {
       AGENTMUX_AGENT_SESSION_STORE: join(privateRoot, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(privateRoot, 'queue.ndjson'), MOTE_CALENDAR_SOURCE_RECEIPT: loaded,
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
-    const filter = mutation?.filter ?? (subscriptions ?
+    const filter = mutation?.filter ?? (hooks ? 'Automation hook|keeps original confirmation and Calendar rendering' : subscriptions ?
       'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|keeps separate subscription options|retains an existing unknown subscription|retries the same one-click subscription|filters ordinary arrangements through a single Mote personal calendar|lists all arrangements directly for the exact Agent|keeps a healthy Calendar scope updating|uses one original Mote scope' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
-      'test/mote-calendar.test.tsx', ...(subscriptions ? moteThreads ? ['test/calendar-schedule-control.test.tsx'] : []
+      'test/mote-calendar.test.tsx', ...(hooks ? mutation ? [] : ['test/mote-calendar-related-cost.test.tsx'] : subscriptions ? moteThreads ? ['test/calendar-schedule-control.test.tsx'] : []
         : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
       ...(filter ? ['-t', filter] : [])], { cwd: root, env, timeout: 180000, maxBuffer: 8 * 1024 * 1024 }); output = result.stdout + result.stderr }
     catch (error) { code = error.code; output = (error.stdout ?? '') + (error.stderr ?? '') }
@@ -63,7 +65,13 @@ export async function verifyMoteCalendar(subject = 'all') {
   }
   const runs = [await test('baseline')], mutations = []
   const subscriptionFilter = 'subscribes from the real Calendar'
-  const changes = subscriptions ? [
+  const changes = hooks ? [
+    { file: component('MoteCalendar'), name: 'drop-hook-summaries', from: 'calendarVisible, now, hookRefresh, bucketStarts)', to: 'false, now, hookRefresh, bucketStarts)' },
+    { file: 'apps/desktop/src/renderer/src/lib/mote-calendar-hooks.ts', name: 'poll-hooks-on-clock-tick', from: '[key, visible, refreshId]', to: '[key, visible, refreshId, Math.floor(now / 60000)]' },
+    { file: component('MoteCalendar'), name: 'treat-hook-failure-as-empty', from: '!hooks.busy && !hooks.failed && !hooks.buckets.size', to: '!hooks.buckets.size' },
+    { file: component('MoteCalendarEvents'), name: 'drop-hook-receipts', from: 'timeline.push({ at: hook.at, hook })', to: 'void hook' },
+    { file: 'apps/desktop/src/renderer/src/lib/mote-calendar-hooks.ts', name: 'lose-hook-retry-cursor', from: 'request.current?.(held?.failed?.before)', to: 'request.current?.()' }
+  ] : subscriptions ? [
     { file: component('MoteCalendar'), name: 'ignore-subscription-visibility', from: "if (kind === 'subscription' && hiddenSubscriptions.has(record.loopId)) return",
       to: 'if (false) return', filter: subscriptionFilter },
     { file: 'apps/desktop/src/renderer/src/lib/schedule-controller.ts', name: 'disconnect-subscription', from: 'await api.schedule.subscribe(request.params)',
@@ -128,7 +136,7 @@ export async function verifyMoteCalendar(subject = 'all') {
   runs.push(await test('restored'))
   let typecheck = null
   if (!subscriptions) {
-    const configuration = { extends: join(root, 'apps/desktop/tsconfig.json'), compilerOptions: { incremental: false, types: ['node'], typeRoots: [resolve(require.resolve('@types/node/package.json'), '../..')] },
+    const configuration = { extends: join(root, 'apps/desktop/tsconfig.json'), compilerOptions: { incremental: false, lib: ['ES2024', 'DOM', 'DOM.Iterable'], types: ['node'], typeRoots: [resolve(require.resolve('@types/node/package.json'), '../..')] },
       include: [join(root, component('MoteCalendar')), join(root, 'apps/desktop/test/mote-calendar.test.tsx'), join(root, 'apps/desktop/src/renderer/src/global.d.ts'), resolve(require.resolve('vite'), '../../../client.d.ts')] }
     const typeConfig = join(directory, 'tsconfig.json'); await writeFile(typeConfig, JSON.stringify(configuration, null, 2))
     const types = await run(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '-p', typeConfig], { cwd: root, timeout: 120000, maxBuffer: 4 * 1024 * 1024 })
@@ -137,7 +145,7 @@ export async function verifyMoteCalendar(subject = 'all') {
   }
   for (const item of sourceBindings) assert.equal(sha(await readFile(join(root, item.path))), item.sha256, 'Candidate changed: ' + item.path)
   const receipt = { passed: true, sourceBindings, runs, mutations, types: typecheck,
-    boundary: 'Mounted MoteDetailsPanel/MoteCalendar, original Session and logical Mote arrangements plus Ideas, typed API facade -> actual Unix public RPC/Main/private Store. Controlled future-intent owner; no Native Session, Run or model. Electron capture and independent aesthetic review are separate.' }
+    boundary: hooks ? 'Mounted MoteCalendar with controlled Automation response pages, actual schedule RPC and private store. No real account, heartbeat or dispatch.' : 'Mounted MoteDetailsPanel/MoteCalendar, original Session and logical Mote arrangements plus Ideas, typed API facade -> actual Unix public RPC/Main/private Store. Controlled future-intent owner; no Native Session, Run or model. Electron capture and independent aesthetic review are separate.' }
   const receiptPath = join(directory, 'receipt.json'), bytes = JSON.stringify(receipt, null, 2) + '\n'; await writeFile(receiptPath, bytes)
   await writeFile(join(parent, 'renderer-latest.json'), JSON.stringify({ receipt: relative(root, receiptPath), sha256: sha(bytes) }, null, 2) + '\n')
   console.log(JSON.stringify({ passed: true, tests: runs[0].passed, mutations: mutations.length, receipt: relative(root, receiptPath) }))

@@ -8,6 +8,7 @@ import type { FileListParams, FileListResult } from '@agentmux/core/files'
 import { moteScheduleInputOperationId, type ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
 import type { FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { DateTime } from 'luxon'
+import * as scheduleClock from '../src/renderer/src/lib/schedule-clock'
 import * as scheduleCalendar from '@agentmux/core/schedule-calendar'
 import { MoteCalendar } from '../src/renderer/src/components/MoteCalendar'
 import { motePresenceSourceId } from '@agentmux/core/mote-preferences'
@@ -38,9 +39,10 @@ const moteTarget = { spaceId: moteSpaceId, zoneId: homeZoneId(moteSpaceId), expe
 const reference = { displayWorkspaceId: scratchWorkspace.id, groupId: 'mote-group', tabId: defaultTab.id, regionId: 'default-region' }
 const ideaEntry = (rootPath: string, name: string) => ({ name, path: rootPath + '/' + name, isDirectory: false, isSymlink: false, mtimeMs: now })
 const saved = (id: string, patch: Partial<ContinuousProgressLoop> = {}): ContinuousProgressLoop => ({ ...target, loopId: id, afterMs: 90000, intervalMs: 1000,
-  nextCheckAt: now + 90000, prompt: 'Original countdown ' + id, status: 'active', revision: 1, creationOperationId: 'created-' + id, futureIntentId: 'future-' + id, ...patch })
+  nextCheckAt: now + 90000, prompt: 'Original countdown ' + id, status: 'active', revision: 1, creationOperationId: 'created-' + id, ...(!patch.moteWork ? { futureIntentId: 'future-' + id } : {}), ...patch })
 let fixture: Awaited<ReturnType<typeof createScheduleRpcFixture>> | undefined
 beforeEach(() => {
+  vi.spyOn(api.automation, 'call').mockResolvedValue({ events: [], next: null, buckets: [] })
   seedMoteWorkface(); useLauncherState.setState({ drafts: {}, persistenceIssue: null })
   useAppStore.setState({ config: { ...useAppStore.getState().config!, automation: { calendarTimezone: 'UTC' } } })
   vi.spyOn(Date, 'now').mockReturnValue(now)
@@ -86,6 +88,143 @@ async function openForm() {
   if (dom.container.querySelector('button[aria-label="New arrangement"]')) { await button('New arrangement'); return }
   await act(async () => { const disclosure = dom.container.querySelector<HTMLDetailsElement>('.schedule-create')!; disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
 }
+
+describe('Calendar Automation hook history', () => {
+  const day = calendarDayWindow(DateTime.fromMillis(now, { zone: 'UTC' }))
+  const receipts = Array.from({ length: 21 }, (_, index) => ({
+    id: 21 - index, at: now - (index + 1) * 60_000, scheduleId: 'original-heartbeat',
+    subscriptionId: 'original-grant', submissionId: 'original-tick-' + index, through: 50 - index
+  }))
+  const bucket = { count: receipts.length, firstAt: receipts.at(-1)!.at, lastAt: receipts[0]!.at }
+  const month = { buckets: [{ ...bucket, from: day.from }], events: [], next: null }
+  const latest = { buckets: [], events: receipts.slice(0, 20), next: 2 }
+
+  it('scopes a single grid read, then pages, retries and merges original hooks with scheduled events', async () => {
+    await owner([saved('calendar-reminder')])
+    const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockResolvedValueOnce(latest)
+      .mockRejectedValueOnce(new Error('Read interrupted')).mockResolvedValueOnce({ buckets: [], events: receipts.slice(20), next: null })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active={false} />)
+    expect(read).not.toHaveBeenCalled()
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-calendar-schedule-id="calendar-reminder"]')).not.toBeNull())
+    expect(read).toHaveBeenCalledTimes(1)
+    const days = [...dom.container.querySelectorAll<HTMLElement>('[data-mote-date]')].map(cell => DateTime.fromISO(cell.dataset.moteDate!, { zone: 'UTC' }).toMillis())
+    expect(read).toHaveBeenCalledWith('automation.history', { target: moteTarget, from: days[0], to: days.at(-1)! + 86_400_000, bucketStarts: days })
+    const point = dom.container.querySelector<HTMLButtonElement>('button[data-hook]')!
+    expect(point?.title).toContain('Hook · Context ready ×21')
+    await act(async () => point.click())
+    expect(read).toHaveBeenLastCalledWith('automation.history', { target: moteTarget, ...day })
+    const selected = dom.container.querySelector<HTMLButtonElement>('[data-focus-event]')!
+    expect(selected.textContent).toContain('Context ready')
+    expect(selected.textContent).not.toContain('Edit once')
+    await act(async () => selected.click())
+    const focus = dom.container.querySelector('.mote-calendar__focus')!
+    for (const value of ['original-grant', 'original-heartbeat', 'original-tick-0']) expect(focus.textContent).toContain(value)
+    expect(api.schedule.editOccurrence).not.toHaveBeenCalled()
+    const timeline = () => [...dom.container.querySelectorAll<HTMLElement>('[data-event-occurrence]')].map(node => Number(node.dataset.eventOccurrence))
+    expect(timeline()).toEqual([...latest.events.map(item => item.at).reverse(), now + 90_000])
+    await button('Earlier hooks')
+    expect(dom.container.textContent).toContain('Hook history unavailable')
+    expect(timeline()).toHaveLength(21)
+    await button('Retry hooks')
+    expect(read.mock.calls.slice(2)).toEqual(Array(2).fill(['automation.history', { target: moteTarget, ...day, before: 2 }]))
+    expect(timeline()).toEqual([...receipts.map(item => item.at).reverse(), now + 90_000])
+    expect(dom.container.textContent).not.toContain('Earlier hooks')
+    await button('Upcoming')
+    expect(dom.container.textContent).not.toContain('Context ready')
+    await dom.click('[aria-label="Search and filter arrangements"]')
+    await edit('Search arrangements', 'hook')
+    expect(dom.container.textContent).toContain('No matching arrangements')
+    expect(read).toHaveBeenCalledTimes(4)
+  })
+
+  it('ignores late replies after moving off the exact local Home and never reads a remote one', async () => {
+    await owner([])
+    const pending = Promise.withResolvers<typeof month>()
+    const read = vi.mocked(api.automation.call).mockReturnValueOnce(pending.promise)
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    expect(read).toHaveBeenCalledTimes(1)
+    const remote = { ...scope, workspace: { ...scope.workspace, hostId: 'remote' } }
+    await dom.render(<MoteCalendar scope={remote} reference={reference} active />)
+    await act(async () => { pending.resolve(month); await pending.promise })
+    expect(dom.container.querySelector('[data-hook]')).toBeNull()
+    expect(read).toHaveBeenCalledTimes(1)
+    const { identityDirectoryPath: _, ...unreadable } = topic
+    const uncertain = { ...scope, issue: 'Directory unavailable', topic: { ...unreadable, readError: 'Read interrupted' } }
+    await act(async () => useAppStore.setState({ spaceZoneBindings: {} }))
+    await dom.render(<MoteCalendar scope={uncertain} reference={reference} active />)
+    expect(read).toHaveBeenCalledTimes(1)
+    await act(async () => useAppStore.setState({ spaceZoneBindings: {
+      [moteTarget.zoneId]: { spaceId: moteTarget.spaceId, workspaceId: scope.workspace.id, topicId: topic.id }
+    } }))
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[1]).toEqual(read.mock.calls[0])
+  })
+
+  it('refreshes the grid and open period on request without rereading either on Calendar clock ticks', async () => {
+    await owner([])
+    const clock = vi.spyOn(scheduleClock, 'useScheduleClock').mockReturnValue(now)
+    const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockResolvedValueOnce(latest)
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await dom.click('button[data-hook]')
+    expect(read).toHaveBeenCalledTimes(2)
+    for (let minute = 1; minute <= 3; minute++) {
+      clock.mockReturnValue(now + minute * 60_000)
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    }
+    expect(read).toHaveBeenCalledTimes(2)
+    await button('Refresh hooks')
+    expect(read).toHaveBeenCalledTimes(4)
+    expect(read.mock.calls.slice(2)).toEqual(expect.arrayContaining(read.mock.calls.slice(0, 2)))
+    await button('Upcoming')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(read).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([false, true])('keeps an unavailable history distinct from an empty grid (filtered %s)', async filtered => {
+    await owner(filtered ? [saved('unrelated')] : [])
+    const pending = Promise.withResolvers<typeof month>()
+    const read = vi.mocked(api.automation.call).mockReturnValueOnce(pending.promise)
+    const empty = filtered ? 'No matching arrangements' : 'No arrangements yet'
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    if (filtered) {
+      await dom.click('[aria-label="Search and filter arrangements"]')
+      await edit('Search arrangements', 'hook')
+    }
+    expect(dom.container.textContent).not.toContain(empty)
+    await act(async () => pending.reject(new Error('No observation')))
+    expect(dom.container.textContent).toContain('Hook history unavailable')
+    expect(dom.container.textContent).not.toContain(empty)
+    await button('Retry hooks')
+    await vi.waitFor(() => expect(dom.container.textContent).toContain(empty))
+    expect(read.mock.calls[1]).toEqual(read.mock.calls[0])
+  })
+
+  it('keeps confirmed hooks on refresh failure and opens the real hour even without a schedule list', async () => {
+    await owner([])
+    vi.mocked(api.schedule.list).mockRejectedValue(new Error('Schedule list unavailable'))
+    const hour = now - 3_600_000
+    const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockRejectedValueOnce(new Error('Lost observation'))
+      .mockResolvedValueOnce(month).mockResolvedValueOnce({ ...month, buckets: [{ ...bucket, from: hour }] }).mockResolvedValueOnce(latest)
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    const marker = () => dom.container.querySelector<HTMLElement>('[data-hook]')
+    expect(marker()).not.toBeNull()
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(dom.container.textContent).toContain('Hook history unavailable')
+    expect(marker()).not.toBeNull()
+    await button('Retry hooks')
+    expect(read.mock.calls[2]).toEqual(read.mock.calls[0])
+    expect(dom.container.textContent).not.toContain('Hook history unavailable')
+    await button('Day')
+    expect(read).toHaveBeenLastCalledWith('automation.history', { target: moteTarget, ...day,
+      bucketStarts: Array.from({ length: 24 }, (_, index) => day.from + index * 3_600_000) })
+    expect(marker()?.closest('button')?.getAttribute('aria-label')).toContain('21 recorded')
+    await act(async () => marker()!.closest('button')!.click())
+    expect(read).toHaveBeenLastCalledWith('automation.history', { target: moteTarget, from: hour, to: now })
+    expect(dom.container.querySelectorAll('[data-event-kind="hook"]')).toHaveLength(20)
+    expect(dom.container.textContent).toContain('Retry arrangements')
+  })
+})
 
 describe('Mote calendar original schedule consumer', () => {
 
@@ -911,8 +1050,8 @@ describe('Mote calendar original schedule consumer', () => {
     const source = (moteId: string) => ({ sourceId: motePresenceSourceId({ hostId: target.hostId, moteId }), revision: 'binding' })
     await owner([
       saved('original-group-session', { workspacePath: alias, prompt: 'Original group session' }),
-      saved('explicit-original', { workspacePath: target.workspacePath + '-elsewhere', agentSessionId: '', providerId: '', futureIntentId: undefined, moteWork: work, prompt: 'Explicit original Mote' }),
-      saved('foreign-shared-directory', { agentSessionId: '', providerId: '', futureIntentId: undefined, moteWork: { ...work, mote: otherMote }, prompt: 'Foreign Mote' }),
+      saved('explicit-original', { workspacePath: target.workspacePath + '-elsewhere', agentSessionId: '', providerId: '', moteWork: work, prompt: 'Explicit original Mote' }),
+      saved('foreign-shared-directory', { agentSessionId: '', providerId: '', moteWork: { ...work, mote: otherMote }, prompt: 'Foreign Mote' }),
       saved('foreign-care', { managedSource: source('other-mote') }),
       saved('own-care', { workspacePath: target.workspacePath + '-elsewhere', managedSource: source(topic.id) }),
       saved('other-host', { hostId: 'other-host', workspacePath: alias }),
