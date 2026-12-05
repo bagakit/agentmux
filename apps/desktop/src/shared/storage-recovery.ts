@@ -15,11 +15,12 @@ export type DesktopStorageRecoveryRead = {
   status: Pick<RecoveryStatus, 'state' | 'issue'> & { lastGeneration: DesktopStorageRecoveryPoint | null }
 }
 
-export function projectStorageRecoveryRead(owner: AgentMuxRuntimeFence, { state, issue, lastGeneration }: RecoveryStatus): DesktopStorageRecoveryRead {
+export function projectStorageRecoveryRead(owner: AgentMuxRuntimeFence, { state, issue, pending, lastGeneration }: RecoveryStatus): DesktopStorageRecoveryRead {
   return { owner, status: { state, issue, lastGeneration: lastGeneration && {
     generationId: lastGeneration.generationId,
     createdAt: lastGeneration.createdAt,
     memberCount: lastGeneration.memberCount,
-    gaps: lastGeneration.gaps
+    // Scheduled work needs no retry action. Inspection still exposes the full cut.
+    gaps: pending || state === 'capturing' ? lastGeneration.gaps.filter(gap => gap.code !== 'RECOVERY_CAPTURE_PENDING') : lastGeneration.gaps
   } } }
 }
