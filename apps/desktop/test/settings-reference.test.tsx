@@ -30,7 +30,9 @@ async function scope(value: 'templates' | 'host') {
 it('sidebar: named groups and exact routes remain available through the registered Settings shell', async () => {
   const close = vi.fn()
   await dom.render(<SettingsPanel initialSection="agents" onClose={close} />)
-  const groups = settingsNavGroups('')
+  const groups = settingsNavGroups('').filter(group => group.id !== 'capsule')
+  expect(dom.container.querySelector('[data-settings-group-toggle="capsule"]')).toBeNull()
+  expect(dom.container.querySelector('nav [data-settings-target="capsule"]')?.textContent).toBe('Capsule')
   expect(groups.length).toBeGreaterThan(0)
   const toggles = [...dom.container.querySelectorAll<HTMLElement>('[data-settings-group-toggle]')]
   expect(toggles.map(node => node.dataset.settingsGroupToggle)).toEqual(groups.map(group => group.id))

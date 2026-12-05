@@ -111,7 +111,7 @@ it('Overview, sidebar and actual navigation share every configuration module wit
   const links = [...connected('[data-settings-directory]', overview()).querySelectorAll<HTMLButtonElement>('[data-settings-section]')]
   expect(links.map(link => link.dataset.settingsSection)).toEqual(catalog.map(entry => entry.id))
   expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].map(node => node.getAttribute('data-settings-group-toggle')))
-    .toEqual(settingsNavGroups('').map(group => group.id))
+    .toEqual(settingsNavGroups('').filter(group => group.id !== 'capsule').map(group => group.id))
   expect([...overview().querySelectorAll('.settings-overview__group > header h3')].map(node => node.textContent))
     .toEqual(settingsNavGroups('').map(group => group.title))
   expect(overview().querySelectorAll('.settings-overview__hero > .settings-overview__art')).toHaveLength(1)
@@ -126,7 +126,8 @@ it('Overview, sidebar and actual navigation share every configuration module wit
     expect(pane(entry.id).hidden).toBe(false)
     expect(pane(entry.id).inert).toBe(false)
     expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe(entry.id === 'agents' ? 'Executors' : entry.title)
-    expect(connected(`[data-settings-group-toggle="${entry.group}"]`).getAttribute('aria-expanded')).toBe('true')
+    const toggle = entry.id === 'capsule' ? '[data-settings-domain-toggle="User Interface"]' : `[data-settings-group-toggle="${entry.group}"]`
+    expect(connected(toggle).getAttribute('aria-expanded')).toBe('true')
     expect(connected(`nav[aria-label="Settings sections"] [data-settings-target="${entry.id === 'agents' ? 'agents:executors' : entry.id}"]`).getAttribute('aria-current')).toBe('page')
     expect(mountedPanes().sort()).toEqual(catalog.slice(0, index + 1).map(section => section.id).sort())
     await returnToOverview()

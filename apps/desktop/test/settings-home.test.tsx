@@ -122,7 +122,7 @@ it('every sidebar group starts expanded with Runtime, Derived actions and Sessio
   expect(group('agents').getAttribute('aria-expanded')).toBe('true')
   expect([...node('#settings-nav-agents').querySelectorAll<HTMLElement>('[data-settings-target]')].map(item => item.dataset.settingsTarget)).toEqual(['agents', 'agents:providers', 'agents:executors', 'continuity', 'a2a', 'derived-actions'])
   expect([...node('[data-settings-directory] [data-settings-group="agents"]').querySelectorAll('[data-settings-section]')].map(item => item.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Runtime'), expect.stringContaining('Derived actions'), expect.stringContaining('Session recovery')]))
-  expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].slice(0,3).map(item => item.getAttribute('aria-label') ?? item.textContent)).toEqual(['Preferences','Messages','Capsule'])
+  expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].slice(0,3).map(item => item.getAttribute('aria-label') ?? item.textContent)).toEqual(['Preferences','Messages','Extensions'])
   expect(node('nav [data-settings-target="hosts"]').textContent).toBe('Mesh')
   expect(node('nav [data-settings-target="agents"]').textContent).toBe('Runtime')
   expect(node('nav [data-settings-target="continuity"]').textContent).toBe('Session recovery')

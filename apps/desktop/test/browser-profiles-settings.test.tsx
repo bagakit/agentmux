@@ -736,8 +736,12 @@ describe('Settings › Browser Profiles Agents switch', () => {
 
   it('says when the global switch already keeps every Agent out', async () => {
     store.config.browser.agentAutomation = false
-    await act(async () => root.render(<BrowserProfilesSettingsPane active />))
-    expect(container.querySelector('[aria-label="Agents"] small')?.textContent).toContain('Agent browser automation is off in Settings › Infra › Browser › Browser Use')
+    const onOpenBrowserUse = vi.fn()
+    await act(async () => root.render(<BrowserProfilesSettingsPane active onOpenBrowserUse={onOpenBrowserUse} />))
+    expect(container.querySelector('[aria-label="Agents"] small')?.textContent).toContain('Browser Use is off for all Profiles')
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-open-browser-use]')!.click())
+    expect(onOpenBrowserUse).toHaveBeenCalledOnce()
+    expect(port.updateProfile).not.toHaveBeenCalled()
     store.config.browser.agentAutomation = true
   })
 })

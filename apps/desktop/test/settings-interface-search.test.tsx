@@ -68,7 +68,10 @@ it('Browser Use finds the existing access toggle and keeps its draft separate fr
   await dom.click('[aria-label="Clear settings search"]')
   await dom.click('nav [data-settings-target="browser-agent-control"]')
   expect(dom.container.querySelector('[data-settings-pane="browser-agent-control"]:not([hidden])')).not.toBeNull()
-  await dom.click('nav [data-settings-target="browser:agent-automation"]')
+  await dom.click('nav [data-settings-target="browser"]')
+  expect(dom.container.querySelector('nav [data-settings-target^="browser:"]')).toBeNull()
+  await dom.click('[data-settings-jump="agent-automation"]')
+  expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('Pages & Resources')
   expect(dom.container.querySelector(toggle)).toBe(original)
   expect(document.activeElement?.closest('[data-settings-field]')).toBe(original.closest('[data-settings-field]'))
   expect(original.checked).toBe(!before)
@@ -83,17 +86,32 @@ it('Capsule navigation reaches the same service, unavailable defaults and librar
   })
   const pages = vi.spyOn(api.capsules, 'call')
   await dom.render(<SettingsPanel onClose={() => {}} />)
+  await dom.click('nav [data-settings-target="capsule"]')
+  expect(dom.container.querySelector('nav [data-settings-target^="capsule:"]')).toBeNull()
   for (const [field, title] of [
     ['capsule-service', 'Page Hosting'], ['capsule-runtime', 'Runtime & Isolation'], ['capsule-pages', 'Page Library']
   ]) {
-    const nav = `nav [data-settings-target="capsule:${field}"]`
-    await dom.click(nav)
-    expect(dom.container.querySelector(nav)?.getAttribute('aria-current')).toBe('page')
-    expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe(title)
-    expect(document.activeElement?.getAttribute('data-settings-field')).toBe(field)
+    const jump = `[aria-label="On this page"] [data-settings-jump="${field}"]`
+    expect(dom.container.querySelector(jump)?.textContent).toBe(title)
+    await dom.click(jump)
+    expect(dom.container.querySelector('nav [aria-current="page"]')?.getAttribute('data-settings-target')).toBe('capsule')
+    expect(dom.container.querySelector('.settings-content__header h2')?.textContent, 'Section jumps keep the editor title').toBe('Capsule')
+    expect(document.activeElement?.getAttribute('data-settings-field'), 'Local jump focuses the requested field').toBe(field)
     expect(dom.container.querySelector(`[data-settings-field="${field}"] header span`)?.textContent).toBe(title)
   }
   expect(dom.container.querySelector('[data-settings-field="capsule-runtime"]')?.textContent).toContain('Start the service')
   expect(runtime.mock.calls.map(([method]) => method)).toEqual(['capsule.runtime.inspect'])
   expect(pages).not.toHaveBeenCalled()
+})
+
+it('a Profile opens global Browser Use in place without changing either access policy', async () => {
+  vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1, folders: [], views: [],
+    profiles: [{ id: 'personal', revision: 'personal-token', label: 'Personal', createdAt: 1, isDefault: true, source: null }] })
+  const save = vi.spyOn(api.config, 'save'), update = vi.spyOn(api.browser, 'updateProfile')
+  await dom.render(<SettingsPanel initialSection="browser-profiles" onClose={() => {}} />)
+  await dom.click('[data-open-browser-use]')
+  expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('Pages & Resources')
+  expect(document.activeElement?.closest('[data-settings-field]')?.getAttribute('data-settings-field')).toBe('agent-automation')
+  expect(save).not.toHaveBeenCalled()
+  expect(update).not.toHaveBeenCalled()
 })
