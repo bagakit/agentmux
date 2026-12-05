@@ -86,7 +86,7 @@ Survey 自动分组只投影 Profile 下未置顶的网页引用。默认按本�
 - **研究工作面复用原组件。** 明确研究以稳定 Zone ID 调用同一公共工作面，加载原成员与现有布局；Tab／Region 选择只是呈现偏好，失效展示坐标不阻止打开，复用 Space 的 Tab 栏、Group／Region 分割、内容与控制；Browser 是默认起点，其他内容按需可达。不另造实体、布局或 Runtime；多处展示、遮挡与输入只遵守公共合同。
 - **日常浏览先完整可用。** 打开 Survey 可直接输入地址或搜索，不以选择项目、Topic 或理解 Zone 为前置。普通新标签页直接呈现 Browser 并让地址输入可达，不先强迫经过通用 Agent Launcher。沿原 Browser owner 完成导航、前进／后退、刷新、标签切换／关闭／重新打开、基础编辑与明确快捷键；日用的历史、书签、Profile、登录、弹窗、下载与权限按真实能力可达或诚实说明缺口。已有页在原 browserId／Region 内导航，不每次提交另开页或跳到 Space。普通重启先恢复原标签和布局，再以保存的 Profile 资源身份恢复原 Browser；现存健康页面保持其实际 Profile，未知或失效 Profile 不自动换身份，原工作面保留并说明失败。新的普通浏览沿 Main 已提供的 Scratch 资源上下文创建，已有研究沿其准确资源创建；不跟随当前项目或猜第一个目录，不能让“先去 Space 选项目”阻断正常起步。空白或取消不新增动作；失败保输入与原内容，迟到结果不抢后发选择，不按具体站点或厂商特判。
 - **Survey 提供起始页场景配置。** Survey 的默认空白起始页主标题为 **AMUX - Survey**，主副标题、图标、背景图与历史展示使用[通用 Browser 起始页合同](browser-workface.md#browser-空白起始页)，不由 Survey 另建导航或历史机制。场景配置不让其他工作面的 Browser 自动属于 Survey，也不改变原研究、页面、布局或资源身份。
-- **系统网页进入原 Survey。** Survey 设置提供把 AgentMux 选为系统默认浏览器的明确入口，默认应用的观察与系统交接只见[Settings 合同](settings-and-observation.md#分区资源与配置生效)。系统交来的有效 HTTP(S) 链接沿上文复用规则选择已保存原页，否则在原 Survey 沿 Scratch 资源和 Core 空间身份创建 Browser。启动前、运行中与窗口暂时全关都保留每次明确打开意图。Renderer 导航或崩溃后，尚未派发的请求留在原队列，待同一工作面重新确认 ready 再消费；已派发但未确认的原操作保持 unknown，不自动重放。每个请求保有独立回执，原页面、Profile、草稿、工作面与健康 Run 保留。
+- **系统网页进入原 Survey。** Infra → Browser → Pages & Resources 提供把 AgentMux 选为系统默认浏览器的明确入口，默认应用的观察与系统交接只见[Settings 合同](settings-and-observation.md#分区资源与配置生效)。系统交来的有效 HTTP(S) 链接沿上文复用规则选择已保存原页，否则在原 Survey 沿 Scratch 资源和 Core 空间身份创建 Browser。启动前、运行中与窗口暂时全关都保留每次明确打开意图。Renderer 导航或崩溃后，尚未派发的请求留在原队列，待同一工作面重新确认 ready 再消费；已派发但未确认的原操作保持 unknown，不自动重放。每个请求保有独立回执，原页面、Profile、草稿、工作面与健康 Run 保留。
 ### 成果收集与准确位置
 
 - **按要保存的对象选择 Recall 或 Topic。**
