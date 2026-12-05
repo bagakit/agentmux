@@ -2,7 +2,7 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { FocusCreationConnections, FocusCreationMarks, rememberFocusCreationPlacement } from '../src/renderer/src/components/FocusCreationConnections'
+import { FocusCardConnections, FocusCreationMarks, rememberFocusCardPlacement } from '../src/renderer/src/components/FocusCardConnections'
 import { FocusPlacementCard } from '../src/renderer/src/components/FocusPlacementCard'
 import { focusAgentCreations, focusSelectedCreations } from '../src/renderer/src/lib/focus-agent-creations'
 import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
@@ -65,8 +65,8 @@ function Board({ list = false, anotherGroup = false, offscreen = 0, obstacle = f
       <FocusCreationMarks createdAgents="Created Child" />
     </FocusPlacementCard>
   }
-  return <div onClickCapture={rememberFocusCreationPlacement}><div className="focus-project-lanes__rows">
-    {selected && <FocusCreationConnections edges={relations} requirePinnedEndpoint={list} />}
+  return <div onClickCapture={rememberFocusCardPlacement}><div className="focus-project-lanes__rows">
+    {selected && <FocusCardConnections edges={relations} requirePinnedEndpoint={list} />}
     <section><div className="focus-context-group__cards">{creator(20, true)}</div>
       <FocusPlacementScope.Provider value="first">{creator(210)}
         <FocusPlacementCard cardKey="child" data-x={420} data-offscreen={childOffscreen || undefined}>

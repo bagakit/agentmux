@@ -11,7 +11,7 @@ const mutation = parentMutation
     : process.env.AGENTMUX_TEST_ROUTE_BEFORE_INTERSECTION
       ? { name: 'route-before-intersection', before: 'if (awaitingGeometry.size) {', after: 'if (false) {' }
       : process.env.AGENTMUX_TEST_KEEP_CLIPPED_CREATION_ROUTE
-        ? { name: 'keep-clipped-creation-route', before: 'retainPaths(path => visible.some(({ pair }) => pair.from === path.from && pair.to === path.to))', after: '' }
+        ? { name: 'keep-clipped-creation-route', before: 'retainPaths(path => visible.some(({ pair }) => sameEndpoints(pair, path)))', after: '' }
         : null
 
 export default defineConfig({
@@ -21,7 +21,7 @@ export default defineConfig({
     name: mutation.name,
     enforce: 'pre',
     transform(code, id) {
-      if (!id.endsWith(parentMutation ? '/agent-child-relation.ts' : '/FocusCreationConnections.tsx')) return
+      if (!id.endsWith(parentMutation ? '/agent-child-relation.ts' : '/FocusCardConnections.tsx')) return
       if (code.split(mutation.before).length !== 2) throw new Error('Expected one Focus creation mutation site')
       console.log('MUTATION_APPLIED=' + mutation.name)
       return { code: code.replace(mutation.before, mutation.after), map: null }

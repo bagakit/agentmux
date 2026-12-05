@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const arrowApproach = require('./card-arrow.cjs')
 const { focus, taskLayoutControls } = require('./task-layout-controls.cjs')
 
 module.exports = async function exerciseCreationRelations({ win, read, until, settle, click, capture, result, restoreOnly }) {
@@ -111,17 +112,22 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
             Math.abs(Math.hypot(dx, dy) - radius) < .5 && radial > (direction === 'incoming' ? .92 : .25) &&
             style.strokeDasharray !== 'none' && style.stroke !== 'none' && style.fill === 'none'
         }
-        const curved = line.getAttribute('d').match(/[MCL]/g).at(-1) === 'C'
+        const curved = line.getAttribute('d').includes(' C ')
+        const arrow = (${arrowApproach})(line, false)
         const clearsScrollbar = Array.from({ length: 81 }, (_, i) => line.getPointAtLength(length * i / 80).x + origin.left)
           .every(x => x < rightEdge - .5)
-        return { from: line.dataset.focusCreationFrom, to: line.dataset.focusCreationTo, curved, clearsScrollbar,
+        return { from: line.dataset.focusCreationFrom, to: line.dataset.focusCreationTo, curved, arrow, clearsScrollbar,
           fromRing: onRing(line.dataset.focusCreationFrom, 'outgoing', start, after),
           toRing: onRing(line.dataset.focusCreationTo, 'incoming', tip, before) }
       })
       return { routes, allRingsConnected: seen.size === rings.length }
     })()`)
+    result.creationApproaches ??= []
+    result.creationApproaches.push(approaches.routes.map(({ arrow }) => arrow.offset))
     assert.ok(approaches.allRingsConnected && approaches.routes.length > 0 &&
-      approaches.routes.every(route => route.curved && route.toRing && route.fromRing && route.clearsScrollbar),
+      approaches.routes.every(({ curved, arrow, toRing, fromRing, clearsScrollbar }) =>
+        curved && arrow.width >= 7 && arrow.width <= 10 && arrow.offset < .2 && arrow.fits && arrow.clearsMarks &&
+        toRing && fromRing && clearsScrollbar),
       'Each curve joins the two unique dashed rings centered on the real icons: ' + JSON.stringify(approaches))
     assert.deepEqual(await routeCollisions(), [], 'These routes have space to leave card text and headings clear')
   }
@@ -191,16 +197,6 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   await settle()
   assert.ok((await lines()).every(line => line.from === 'working' && line.end && line.dash === 'none'))
   await until('the direct relationship to the visible Attention icon is drawn', () => hasLine('working', 'permission'))
-  assert.equal(await read(`(() => {
-    const line = [...document.querySelectorAll('.focus-creation-line')].find(line => JSON.parse(line.dataset.focusCreationTo)[1] === 'permission')
-    const board = document.querySelector(${JSON.stringify(view)}), origin = line.ownerSVGElement.getBoundingClientRect()
-    const length = line.getTotalLength(), tip = line.getPointAtLength(length), before = line.getPointAtLength(length - 0.1)
-    const dx = tip.x - before.x, dy = tip.y - before.y, delta = Math.hypot(dx, dy)
-    const x = tip.x + origin.left - board.getBoundingClientRect().left, y = tip.y + origin.top - board.getBoundingClientRect().top
-    const tailX = x - 3.75 * dx / delta, tailY = y - 3.75 * dy / delta
-    const wingX = 1.875 * Math.abs(dy / delta), wingY = 1.875 * Math.abs(dx / delta)
-    return tailX - wingX >= 0 && tailX + wingX <= board.clientWidth && tailY - wingY >= 0 && tailY + wingY <= board.clientHeight
-  })()`), true, 'The entire arrowhead fits inside the scrollport')
   await expectReadableRoutes()
   assert.equal(await read(`getComputedStyle(document.querySelector('.focus-creation-connections')).pointerEvents`), 'none')
   const routeRefresh = await read(`(async () => {

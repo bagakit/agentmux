@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const arrowApproach = require('./card-arrow.cjs')
 const { focus, taskLayoutControls } = require('./task-layout-controls.cjs')
 
 module.exports = async function exerciseCardRelations({ win, read, until, settle, click, capture, result }) {
@@ -43,29 +44,9 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
       return Math.hypot(tip.x - origin.x, tip.y - origin.y) < .1 &&
         (near.x - tip.x) * (along.x - origin.x) + (near.y - tip.y) * (along.y - origin.y) > .24
     })
-    const marker = document.getElementById(path.getAttribute('marker-end').slice(5, -1))
-    const markerWidth = marker.markerWidth.baseVal.value
-    const length = path.getTotalLength()
-    const svgBox = path.ownerSVGElement.getBoundingClientRect()
-    const placements = [...document.querySelectorAll('[data-focus-card-key]')]
-    const approach = spanData.map((_, index) => {
-      const point = offset => path.getPointAtLength(index ? offset : length - offset)
-      const tip = point(0), near = point(.5)
-      const heading = Math.atan2(near.y - tip.y, near.x - tip.x)
-      const offset = Math.max(...Array.from({length:markerWidth}, (_, sample) => {
-        const center = point(sample + 1)
-        return Math.abs((center.x - tip.x) * Math.sin(heading) - (center.y - tip.y) * Math.cos(heading))
-      }))
-      const half = marker.markerHeight.baseVal.value / 2
-      const tailX = tip.x + markerWidth * Math.cos(heading), tailY = tip.y + markerWidth * Math.sin(heading)
-      const dx = Math.abs(half * Math.sin(heading)), dy = Math.abs(half * Math.cos(heading))
-      const state = placements.find(card => card.dataset.focusCardKey === (index ? path.dataset.focusMessageFrom : path.dataset.focusMessageTo))
-        ?.querySelector('.focus-state-mark svg')?.getBoundingClientRect()
-      const clearsState = Boolean(state && (state.right <= svgBox.x + Math.min(tip.x, tailX - dx) ||
-        state.left >= svgBox.x + Math.max(tip.x, tailX + dx) || state.bottom <= svgBox.y + Math.min(tip.y, tailY - dy) ||
-        state.top >= svgBox.y + Math.max(tip.y, tailY + dy)))
-      return {offset, clearsState}
-    })
+    const approach = [false, true].filter(reverse => path.hasAttribute(reverse ? 'marker-start' : 'marker-end'))
+      .map(reverse => (${arrowApproach})(path, reverse))
+    const markerWidth = approach[0]?.width
     return {
       from: JSON.parse(path.dataset.focusMessageFrom)[1], to: JSON.parse(path.dataset.focusMessageTo)[1],
       reverse: path.hasAttribute('marker-start'), forward: path.hasAttribute('marker-end'), dash: style.strokeDasharray,
@@ -118,7 +99,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
     assert.ok(edge.continuous, 'Paint a solid terminal over the dashed relationship')
     assert.deepEqual(edge.sameDirection, edge.reverse ? [true, true] : [true], 'The painted terminals share both the tip and direction of their original arrow')
     assert.ok(edge.markerWidth >= 7 && edge.markerWidth <= 10, 'Arrow uses a readable but compact native size')
-    assert.ok(edge.approach.every(({offset}) => offset < .2),
+    assert.ok(edge.approach.every(({offset, fits, clearsMarks}) => offset < .2 && fits && clearsMarks),
       `The painted route stays in the direction of the whole arrow: ${JSON.stringify(edge.approach)}`)
     assert.ok(edge.approach.every(({clearsState}) => clearsState), 'Arrow paint clears the status glyphs on both original cards')
   }
@@ -229,6 +210,21 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   assert.deepEqual([extraCost.exactHits, extraCost.routes], [normalCost.exactHits, normalCost.routes],
     'The same visible interaction does no extra exact hit tests or routing with unrelated scene growth')
   assert.ok(normalCost.samePath && extraCost.samePath)
+  result.creationClearance = await read(`(() => {
+    const ports = [...document.querySelectorAll('[data-focus-message-port]')]
+    return [...document.querySelectorAll('[data-focus-creation-from]')].map(path => {
+      let clearance = Infinity
+      const length = path.getTotalLength()
+      for (let distance = 0; distance <= length; distance++) {
+        const point = path.getPointAtLength(distance)
+        for (const port of ports) clearance = Math.min(clearance,
+          Math.hypot(point.x - port.cx.baseVal.value, point.y - port.cy.baseVal.value) - port.r.baseVal.value)
+      }
+      return clearance
+    })
+  })()`)
+  assert.ok(result.creationClearance.length && result.creationClearance.every(gap => gap >= 1),
+    'Solid lines leave the message rings readable: ' + JSON.stringify(result.creationClearance))
   result.horizontalLanes = await read(`(() => {
     const source = document.querySelector(${JSON.stringify(card('working'))}).closest('[data-focus-card-key]').getBoundingClientRect()
     const below = document.querySelector(${JSON.stringify(card('rollout'))}).closest('[data-focus-card-key]').getBoundingClientRect()

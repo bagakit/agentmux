@@ -116,7 +116,7 @@ try{
       return {contents:`const fixtureLayoutURL = URL.createObjectURL(new Blob([${JSON.stringify(script)}], { type: 'text/javascript' }))\n${source.replace(workerUrl, 'fixtureLayoutURL')}`,loader:'ts'}
     }
     if (cardRelations && component === 'focus-card-link-path.ts') {
-      const anchor = 'const routingInputs = measuredObstacles'
+      const anchor = 'const starts = ports(input.from, bidirectional)'
       assert.equal(source.split(anchor).length, 2, 'One actual Cards route calculation entry')
       let code = source.replace(anchor, 'window.__focusRouteCalls = (window.__focusRouteCalls ?? 0) + 1\n  ' + anchor)
       transformations.push({path:relative(root,path),fixture:'route-count',sourceSHA256:hash(source),loadedSHA256:hash(code)})
@@ -133,9 +133,11 @@ try{
       }
       return {contents:code,loader:'ts'}
     }
-    if (cardRelations && ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse'].includes(cardRelationMutation) && component === 'FocusCreationConnections.tsx') {
+    if (cardRelations && (cardRelationMutation === 'drop-route-reuse'
+      ? component === 'focus-card-link-layout.ts'
+      : ['omit-return-arrow', 'detach-terminal'].includes(cardRelationMutation) && component === 'FocusCardConnections.tsx')) {
       const anchors = {
-        'omit-return-arrow': ['markerStart={message && edge.received ? `url(#${messageArrow})` : undefined}', 'markerStart={undefined}'],
+        'omit-return-arrow': ['markerStart={hasReturnArrow(edge) ? `url(#${arrow})` : undefined}', 'markerStart={undefined}'],
         'detach-terminal': ['d={edge.terminals}', 'd={`M 0 0 L 10 10 ${edge.terminals}`}'],
         'drop-route-reuse': ['if (previous?.input === input)', 'if (previous && false)'],
       }
@@ -143,7 +145,7 @@ try{
       assert.equal(source.split(original).length, 2, 'One original relation behavior for the mutation')
       const code = source.replace(original, replacement)
       transformations.push({path:relative(root,path),mutation:cardRelationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
-      return {contents:code,loader:'tsx'}
+      return {contents:code,loader:component.endsWith('.tsx')?'tsx':'ts'}
     }
     if(cardRecency && (recencyMutation==='source-order' && component==='use-focus-card-order.ts' ||
       recencyMutation==='timeline-update-is-activity' && component==='agent-time.ts')){
@@ -172,17 +174,17 @@ try{
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }
-    if(creationRelations && creationMutation==='same-direction-glyph' && component==='FocusCreationConnections.tsx'){
+    if(creationRelations && creationMutation==='same-direction-glyph' && component==='FocusCardConnections.tsx'){
       const target="semanticIconComponent('object.agent-created-others')"
       assert.equal(source.split(target).length,2,'One product outgoing relationship glyph')
       const code=source.replace(target,'CreatedByIcon')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'tsx'}
     }
-    if(creationRelations && creationMutation==='omit-creation-hover' && component==='FocusCreationConnections.tsx'){
-      const target='const index = targets.findIndex(path => path.isPointInStroke(point))'
+    if(creationRelations && creationMutation==='omit-creation-hover' && component==='FocusCardConnections.tsx'){
+      const target='candidate => candidate.path.isPointInStroke(point)'
       assert.equal(source.split(target).length,2,'One product creation line hover hit test')
-      const code=source.replace(target,'const index = -1')
+      const code=source.replace(target,'() => false')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'tsx'}
     }
@@ -194,16 +196,16 @@ try{
       return {contents:code,loader:'ts'}
     }
     if(creationRelations && creationMutation==='sideways-arrow-tangent' && component==='focus-card-link-path.ts'){
-      const target='control: reach => inView(outward(port, reach))'
+      const target='join: arrowed ? outward(port, FOCUS_RELATION_ARROW_LENGTH) : port.tip'
       assert.equal(source.split(target).length,2,'One product arrow tangent')
-      const code=source.replace(target,'control: reach => inView({ x: port.tip.x + port.normal.y * reach, y: port.tip.y + port.normal.x * reach })')
+      const code=source.replace(target,'join: arrowed ? outward({ tip: port.tip, normal: { x: port.normal.y, y: port.normal.x } }, FOCUS_RELATION_ARROW_LENGTH) : port.tip')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }
     if(creationRelations && creationMutation==='offset-ring-endpoint' && component==='focus-card-link-path.ts'){
-      const target=' + radius'
-      assert.equal(source.split(target).length,3,'The two actual ring ports share their painted radius')
-      const code=source.replaceAll(target,' + 11')
+      const target='badgePort(badge, side, radius)'
+      assert.equal(source.split(target).length,2,'All actual ring ports share their painted radius')
+      const code=source.replace(target,'badgePort(badge, side, radius + 3)')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }
@@ -425,7 +427,7 @@ try{
     }
     return{contents:source,loader:'css'}
   })}}
-  for(const file of ['main.cjs','entry.mjs',...(taskLayout||inlineRename||agentPins?['task-layout-controls.cjs']:[]),...(agentPins?['agent-pins.cjs']:mentions?['agent-mentions.cjs']:[]),...(forkFeedback?['fork-feedback.cjs']:cardRelations?['card-relations.cjs','card-relations.mjs']:creationRelations?['creation-relations.cjs']:cardRecency?['card-recency.cjs']:workfaces?['workfaces.cjs']:denseMap?['dense-map.cjs','dense-map.mjs']:taskLayout?['task-layout-main.cjs']:[]),...(inlineRename?['inline-rename.mjs','inline-rename-main.cjs']:[]),...(takeoverFeedback?['feedback.mjs','feedback-main.cjs']:[]),...(sourceConnection?['connection.mjs','connection-main.cjs']:[])])inputs.set(join(fixture,file),hash(await readFile(join(fixture,file))))
+  for(const file of ['main.cjs','entry.mjs',...(taskLayout||inlineRename||agentPins?['task-layout-controls.cjs']:[]),...(agentPins?['agent-pins.cjs']:mentions?['agent-mentions.cjs']:[]),...(cardRelations||creationRelations?['card-arrow.cjs']:[]),...(forkFeedback?['fork-feedback.cjs']:cardRelations?['card-relations.cjs','card-relations.mjs']:creationRelations?['creation-relations.cjs']:cardRecency?['card-recency.cjs']:workfaces?['workfaces.cjs']:denseMap?['dense-map.cjs','dense-map.mjs']:taskLayout?['task-layout-main.cjs']:[]),...(inlineRename?['inline-rename.mjs','inline-rename-main.cjs']:[]),...(takeoverFeedback?['feedback.mjs','feedback-main.cjs']:[]),...(sourceConnection?['connection.mjs','connection-main.cjs']:[])])inputs.set(join(fixture,file),hash(await readFile(join(fixture,file))))
   inputs.set(mainFixture,hash(await readFile(mainFixture)))
   inputs.set(new URL(import.meta.url).pathname,hash(await readFile(new URL(import.meta.url))))
   const out=join(privateRoot,'out');await mkdir(out)
