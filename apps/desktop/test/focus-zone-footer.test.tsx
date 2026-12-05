@@ -93,7 +93,7 @@ it('two exact Zone footer actions and mandatory recovery stay available for one 
   useAppStore.setState({ config: { ...composerConfig, focus: { recentActivityHours: 48, zonePresentations: [{ key, presentation: 'cards' }] } } })
   await dom.render(<FocusProjectLanes resourceMenus lanes={[lane('first', 'removed'), lane('second', null)]} selectedProjectKey="" currentLaneId="second" onSelect={select}
     renderLane={(scan, heading) => <FocusScanLaneContent lane={scan} contexts={[context]} heading={heading} metrics={{ width: 240, padding: 4, gap: 2, cardGap: 2 }}
-      renderCards={(rows, _columns, tags, sections) => <FocusContextCards contexts={rows} viewport={viewport} topics={tags} sections={sections} visible scrollRef={{ current: null }} selectedId={null} onSelect={() => {}} goalLinks={new Map()} identities={new Map()} />} />} />)
+      renderCards={(rows, _columns, _changes, tags, sections) => <FocusContextCards contexts={rows} viewport={viewport} topics={tags} sections={sections} visible scrollRef={{ current: null }} selectedId={null} onSelect={() => {}} goalLinks={new Map()} identities={new Map()} />} />} />)
   const body = card('shared'), footer = afterBody(body), wrapper = slot(body)
   const buttons = [...footer.querySelectorAll<HTMLButtonElement>('button[data-focus-project-scope-control]')]
   expect(buttons).toHaveLength(2)
