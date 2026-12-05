@@ -55,17 +55,14 @@
 .collaboration-agent .focus-context__state small, .focus-map-preview__detail .focus-context__state small { font-size: max(var(--fs-micro), var(--collaboration-state-size)); }
 .collaboration-agent .focus-context.is-selected { border-color: var(--green); background: var(--surface-2); }
 /* Resting weight follows the saturated message strength the layout uses (0 one message, 1 at 16+). */
-.collaboration-edge { stroke: var(--green); stroke-width: calc(1px + 1.25px * var(--edge-weight, 0)); opacity: calc(var(--edge-rest, .4) + .3 * var(--edge-weight, 0)); fill: none; }
+.collaboration-edge { stroke: currentColor; stroke-width: calc(1px + 1.25px * var(--edge-weight, 0)); opacity: calc(var(--edge-rest, .4) + .3 * var(--edge-weight, 0)); fill: none; }
 :root[data-appearance="light"] .collaboration-canvas { --edge-rest: .55; }
-.collaboration-edge--creation { stroke: var(--text-2); stroke-dasharray: 6 5; }
-.collaboration-edge--derivation { stroke: var(--accent); }
-.collaboration-edge--supervision { stroke: var(--amber); }
 .collaboration-edge.is-selected { opacity: 1; stroke-width: 2.75; }
 .collaboration-edge__count { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--line); color: var(--text-2); border-radius: 8px; padding: 0 5px; font-size: 10px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .collaboration-edge__pulse, .collaboration-edge__packet { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; pointer-events: none; animation: collaboration-transfer var(--collaboration-transfer-duration) linear 1 both; stroke-dasharray: calc(var(--collaboration-transfer-span) * 1px) 2px; stroke-dashoffset: calc(var(--collaboration-transfer-span) * 1px); }
-.collaboration-edge__pulse { stroke: color-mix(in srgb, var(--green) 26%, transparent); stroke-width: 4; }
-.collaboration-edge__packet { stroke: color-mix(in srgb, var(--green) 72%, var(--text)); stroke-width: 2; }
-.collaboration-edge__update { stroke: var(--amber); stroke-width: 2; stroke-dasharray: none; animation-name: collaboration-supervision; animation-timing-function: ease-out; }
+.collaboration-edge__pulse { stroke: color-mix(in srgb, currentColor 26%, transparent); stroke-width: 4; }
+.collaboration-edge__packet { stroke: color-mix(in srgb, currentColor 72%, var(--text)); stroke-width: 2; }
+.collaboration-edge__update { stroke: currentColor; stroke-width: 2; stroke-dasharray: none; animation-name: collaboration-supervision; animation-timing-function: ease-out; }
 @keyframes collaboration-transfer { 0% { stroke-dashoffset: calc(var(--collaboration-transfer-span) * 1px); opacity: 0; } 9%, 78% { opacity: 1; } 100% { stroke-dashoffset: calc((var(--collaboration-transfer-span) - 1) * 1px); opacity: 0; } }
 @keyframes collaboration-supervision { 0% { opacity: 0; } 25% { opacity: .9; } 100% { opacity: 0; } }
 .collaboration-canvas__controls { z-index: 6; position: relative; display: flex; align-items: center; padding: 3px; gap: 1px; margin-left: auto; background: color-mix(in srgb, var(--surface-1) 94%, transparent); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--elev-1); pointer-events: auto; }
@@ -185,17 +182,15 @@
 .collaboration-connections .react-flow__edge:focus-visible .collaboration-edge, :where(.collaboration-canvas:not([data-camera-moving])) .collaboration-connections .react-flow__edge:hover .collaboration-edge { opacity: 1; stroke-width: 2.5; }
 .collaboration-edge { vector-effect: non-scaling-stroke; }
 
-.collaboration-activity { --collaboration-signal: var(--green); position: absolute; z-index: 1; transform: translate(-50%, -50%); border: 1px solid color-mix(in srgb, var(--collaboration-signal) 28%, transparent); pointer-events: none; animation: collaboration-activity var(--collaboration-activity-duration) linear 1 both; animation-delay: var(--collaboration-transfer-delay); }
-.collaboration-activity[data-kind=supervision] { --collaboration-signal: var(--amber); }
+.collaboration-activity { position: absolute; z-index: 1; transform: translate(-50%, -50%); border: 1px solid color-mix(in srgb, var(--collaboration-signal) 28%, transparent); pointer-events: none; animation: collaboration-activity var(--collaboration-activity-duration) linear 1 both; animation-delay: var(--collaboration-transfer-delay); }
 .collaboration-activity > span { position: absolute; inset: -4px; border-radius: inherit; }
 .collaboration-activity > span::before, .collaboration-activity > span::after { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 1.5px solid var(--collaboration-signal); opacity: 0; animation: collaboration-source-response var(--collaboration-transfer-duration) ease-out 1 both; animation-delay: var(--collaboration-transfer-delay); }
 .collaboration-activity > span::after { inset: 3px; border-width: 3px; border-color: color-mix(in srgb, var(--collaboration-signal) 12%, transparent); }
 .collaboration-activity[data-direction=received] > span::before, .collaboration-activity[data-direction=received] > span::after { animation-name: collaboration-target-response; }
 @keyframes collaboration-source-response { 0% { opacity: 0; transform: scale(.98); } 9% { opacity: .7; transform: scale(1); } 34%, 100% { opacity: 0; transform: scale(1.05); } }
 @keyframes collaboration-target-response { 0%, 58% { opacity: 0; transform: scale(.98); } 78% { opacity: .8; transform: scale(1); } 100% { opacity: 0; transform: scale(1.05); } }
-.collaboration-area__activity { visibility: hidden; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.collaboration-area__activity { visibility: hidden; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; }
 .collaboration-area__activity[data-kind] { visibility: visible; }
-.collaboration-area__activity[data-kind=supervision] { background: var(--amber); }
 @keyframes collaboration-activity { 0% { opacity: 0; } 8%, 88% { opacity: 1; } 100% { opacity: 0; } }
 
 /* A selected or previewed Agent keeps its own and its peers' regions present; others recede.
@@ -299,8 +294,6 @@
 .collaboration-edge__caption[data-creation-unconfirmed=true] { color: var(--text); }
 /* The count beside a merged arrowhead: routes of this kind also arriving at this face. */
 .collaboration-edge__merged { position: absolute; transform-origin: 0 0; pointer-events: none; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
-.collaboration-edge__merged[data-kind=communication] { color: var(--green); }
-.collaboration-edge__merged[data-kind=supervision] { color: var(--amber); }
 
 /* The same Focus shelf serves the graph's selection and evidence in place of history. */
 .focus-map-reading {

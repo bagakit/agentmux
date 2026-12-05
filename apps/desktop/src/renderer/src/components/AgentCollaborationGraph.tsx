@@ -3,13 +3,13 @@ import { BaseEdge, EdgeLabelRenderer, ReactFlowProvider, ViewportPortal, useReac
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { FocusContext } from '../lib/focus-context'
-import { collaborationSubjectKey, type CollaborationAgent, type CollaborationArea, type CollaborationRelation } from '../lib/agent-collaboration'
+import { COLLABORATION_RELATION_KINDS, collaborationRelationKinds, collaborationSubjectKey, type CollaborationAgent, type CollaborationArea, type CollaborationRelation } from '../lib/agent-collaboration'
 import { collaborationConnections, collaborationConnectionStrength, collaborationAreaNode, collaborationAgentNode, type CollaborationConnection } from '../lib/collaboration-presentation'
 import { collaborationAreaAncestors, createCollaborationHierarchy, collaborationVisibleAreas } from '../lib/collaboration-hierarchy'
 import type { CollaborationPulse } from '../lib/use-collaboration-reading'
 import type { CollaborationLayoutBox as CollaborationBox, CollaborationLayoutInput, CollaborationPath } from '../lib/collaboration-layout-engine'
 import { useCollaborationLayout } from '../lib/use-collaboration-layout'
-import { collaborationCaptionAnchor, collaborationEnvelope, collaborationVisibleRoute } from '../lib/collaboration-map-geometry'
+import { collaborationRouteLength, collaborationCaptionAnchor, collaborationEnvelope, collaborationVisibleRoute } from '../lib/collaboration-map-geometry'
 import { collaborationDistantFaceInk, collaborationMapReadsSummary, COLLABORATION_OVERVIEW_MARK_SIZE, collaborationCameraDuration, collaborationIdentityInk, collaborationMapContentInk, collaborationMapLod, collaborationMapTextBudget, collaborationOverviewScale, collaborationVisibleHull } from '../lib/collaboration-map-lod'
 import { collaborationCameraTarget, COLLABORATION_OVERVIEW_ZOOM, type CollaborationLocate } from '../lib/collaboration-map-camera'
 import { COLLABORATION_ACTIVITY_MS, collaborationCardSlot, collaborationNodeSize, collaborationRecencyLabel, collaborationRecencyStep, collaborationAgentName, collaborationAgentGlyph, useCollaborationRecencyClock, type CollaborationRecencyStep } from '../lib/collaboration-map-presentation'
@@ -30,8 +30,9 @@ import { useAppStore } from '../store'
 import { CollaborationFocusRegions, CollaborationMapPreferences } from '../lib/collaboration-map-preferences'
 import { SettingsNavigation } from './SettingsNavigation'
 import { CollaborationCompactState, CollaborationEssentialState } from './CollaborationCompactState'
-import { COLLABORATION_LABELS, collaborationRelationSummary } from '../lib/collaboration-relation-presentation'
-import { CollaborationRelationArrow, CollaborationRelationKey } from './CollaborationRelationMark'
+import { COLLABORATION_LABELS, collaborationPathTitle, collaborationRelationSummary } from '../lib/collaboration-relation-presentation'
+import { FocusRelationMarker, FocusRelationKey } from './FocusRelationMark'
+import { focusRelationStyle, focusRelationStroke } from '../lib/focus-relation-style'
 import { agentInformationPreview } from '../lib/agent-information-preview'
 import { createPointerRestGate, PointerRestGateContext, type PointerRestGate } from '../lib/pointer-rest-gate'
 import '@xyflow/react/dist/base.css'
@@ -48,7 +49,7 @@ export type GraphNode = AgentNode | AreaNode
 type RelationPath = { id: string; label: string; title: string; detail: string; unconfirmed: boolean; route: CollaborationPath; sourceBox: CollaborationBox; targetBox: CollaborationBox; sourceRadius: number; targetRadius: number; sourcePointRadius: number; targetPointRadius: number; sourceDistant: boolean; targetDistant: boolean; relations: readonly CollaborationRelation[]; active: number; startedAt: number; count: number; weight: number; selected: boolean; emphasis: 'normal' | 'related' | 'muted' }
 const emptyHandles: NodeHandle[] = [], emptyEdges: never[] = []
 const sameItems = <T,>(left: readonly T[], right: readonly T[]) => left.length === right.length && left.every((item, index) => item === right[index])
-const colors = { communication: 'var(--green)', creation: 'var(--text-2)', derivation: 'var(--accent)', supervision: 'var(--amber)' } as const
+
 const MapMotionContext = createContext(true)
 const TIER_LABELS = { active: 'Active', idle: 'Idle', closed: 'Closed', unknown: 'Unconfirmed' } as const
 const MapReadingProxyContext = createContext<(element: HTMLSpanElement | null) => (() => void) | undefined>(() => undefined)
@@ -130,7 +131,7 @@ function ActivityMark({ activity, style }: { activity: NodeActivity; style: CSSP
   const label = pulse.kind === 'communication' ? `Observed message activity · ${direction === 'sent' ? 'source' : 'destination'}` : 'Dispatch updated'
   const delay = useMemo(() => Math.min(0, pulse.startedAt - Date.now()), [pulse.id, pulse.startedAt, motion])
   return <span key={pulse.id} className="collaboration-activity" data-kind={pulse.kind} data-direction={pulse.kind === 'communication' ? direction : 'updated'} aria-label={label} title={label}
-    style={{ ...style, '--collaboration-transfer-delay': `${delay}ms`, '--collaboration-transfer-duration': `${COLLABORATION_TRANSFER_MS}ms` } as CSSProperties}><span /></span>
+    style={{ ...style, '--collaboration-signal': focusRelationStyle(pulse.kind).color, '--collaboration-transfer-delay': `${delay}ms`, '--collaboration-transfer-duration': `${COLLABORATION_TRANSFER_MS}ms` } as CSSProperties}><span /></span>
 }
 /** One identity mark across scales: old distant points reveal the original Executor face.
  * Runnable members sit on a disc; confirmed-closed members drop it and recede. */
@@ -163,8 +164,9 @@ const AreaNodeView = memo(function AreaNodeView({ data }: NodeProps<AreaNode>) {
 })
 const nodeTypes = { agent: AgentNodeView, area: AreaNodeView }
 
-export function CollaborationLegend() {
-  return <div className="collaboration-canvas__legend" aria-label="Map legend"><div aria-label="Agent states">{(['active', 'idle', 'closed', 'unknown'] as const).map(tier => <span key={tier}><i className="collaboration-node-key" data-tier={tier} aria-hidden="true"><ResolvedAgentAvatar label="" size={11} tintMark={false} /></i>{TIER_LABELS[tier]}</span>)}</div><div aria-label="Recency"><span><i className="collaboration-recency-key" aria-hidden="true">{([16, 12, 8] as const).map(size => <ResolvedAgentAvatar key={size} label="" size={size} tintMark={false} />)}</i>Recent → older</span></div><div aria-label="Relation legend">{Object.entries(COLLABORATION_LABELS).map(([kind, label]) => <span key={kind}><CollaborationRelationKey kind={kind as CollaborationRelation['kind']} />{label}</span>)}</div></div>
+export function CollaborationLegend({ hasPaths = false }: { hasPaths?: boolean }) {
+  return <div className="collaboration-canvas__legend" aria-label="Map legend"><div aria-label="Agent states">{(['active', 'idle', 'closed', 'unknown'] as const).map(tier => <span key={tier}><i className="collaboration-node-key" data-tier={tier} aria-hidden="true"><ResolvedAgentAvatar label="" size={11} tintMark={false} /></i>{TIER_LABELS[tier]}</span>)}</div><div aria-label="Recency"><span><i className="collaboration-recency-key" aria-hidden="true">{([16, 12, 8] as const).map(size => <ResolvedAgentAvatar key={size} label="" size={size} tintMark={false} />)}</i>Recent → older</span></div><div aria-label="Relation legend">{collaborationRelationKinds(hasPaths).map(kind =>
+    <span key={kind}><FocusRelationKey kind={kind} />{COLLABORATION_LABELS[kind]}</span>)}</div></div>
 }
 
 /** Metadata and pulses reuse geometry; physical size changes retain the current reading occurrence. */
@@ -218,6 +220,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
     setFolded(previous => { const next = new Set(previous); for (const id of reveal) next.delete(id); return next })
   }, [active, locate, areas, folded])
 
+  const hasPaths = useMemo(() => showLegend && referenceRelations.some(relation => relation.kind === 'path'), [showLegend, referenceRelations])
   const visibleIds = useMemo(() => new Set([...areas.flatMap(area => area.members), ...referenceRelations.flatMap(relation => [relation.source, relation.target])]), [areas, referenceRelations])
   const worldAreas = useMemo(() => {
     const placed = new Set(areas.flatMap(area => area.members)), unplaced = [...visibleIds].filter(id => !placed.has(id))
@@ -228,16 +231,25 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
   // The projector replaces a relation when its evidence changes. Share the exact
   // count between layout and paint, retaining only the current visible groups.
   const heldConnections = useRef(new Map<string, CollaborationConnection & { strength: number }>())
-  const presentation = useMemo(() => {
-    const { connections, internal } = collaborationConnections(worldAreas, relations, folded)
+  const topology = useMemo(() => {
+    const { connections, internal } = collaborationConnections(worldAreas, referenceRelations, folded)
     const next = connections.map(connection => {
       const old = heldConnections.current.get(connection.id)
       return old && sameItems(old.relations, connection.relations) ? old : { ...connection, strength: collaborationConnectionStrength(connection) }
     })
     heldConnections.current = new Map(next.map(connection => [connection.id, connection]))
     return { connections: next, internal }
-  }, [worldAreas, relations, folded])
-  const allConnections = presentation.connections
+  }, [worldAreas, referenceRelations, folded])
+  // Kind filters hide complete same-kind routes. Keep the original strengths
+  // and all loaded routes in the worker input so filtering cannot move nodes.
+  const presentation = useMemo(() => {
+    if (relations === referenceRelations) return topology
+    const kinds = new Set(relations.map(relation => relation.kind))
+    const connections = topology.connections.filter(connection => kinds.has(connection.relations[0]!.kind))
+    const internal = new Map<string, CollaborationRelation[]>()
+    for (const [id, values] of topology.internal) internal.set(id, values.filter(relation => kinds.has(relation.kind)))
+    return { connections, internal }
+  }, [topology, relations, referenceRelations])
   // Occurrence geometry is a reading choice, not live Agent state. Re-admit
   // sizes only for new occurrences or the user's explicit Arrange action.
   const slotSizes = useRef(new Map<string, { width: number; height: number }>())
@@ -252,8 +264,8 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       slotSizes.current.set(nodeId, size)
       return [{ id: nodeId, areaId: collaborationAreaNode(area.id), ...size }]
     })),
-    connections: allConnections.map(connection => ({ id: connection.id, source: connection.source, target: connection.target, kind: connection.relations[0]!.kind, strength: connection.strength }))
-  }), [worldAreas, agents, allConnections, folded, slotRevision, steps])
+    connections: topology.connections.map(connection => ({ id: connection.id, source: connection.source, target: connection.target, kind: connection.relations[0]!.kind, strength: connection.strength }))
+  }), [worldAreas, agents, topology, folded, slotRevision, steps])
   useEffect(() => {
     const retained = new Set(input.nodes.map(node => node.id))
     for (const id of slotSizes.current.keys()) if (!retained.has(id)) slotSizes.current.delete(id)
@@ -422,7 +434,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
     const selectedRelations = selection?.kind === 'relation' ? new Set([selection.id, ...selection.relatedIds ?? []]) : null
     const live = new Map(pulses.map(pulse => [JSON.stringify([pulse.kind, collaborationSubjectKey({ hostId: pulse.hostId, agentSessionId: pulse.sender }), collaborationSubjectKey({ hostId: pulse.hostId, agentSessionId: pulse.recipient })]), pulse]))
     const next = new Map<string, { path: RelationPath }>()
-    const paths = allConnections.flatMap(connection => {
+    const paths = presentation.connections.flatMap(connection => {
       const previous = routeCache.current.get(connection.id), route = layout.paths.get(connection.id)
       const sourceBox = selectedBoxes.get(connection.source) ?? geometry.get(connection.source)
       const targetBox = selectedBoxes.get(connection.target) ?? geometry.get(connection.target)
@@ -440,14 +452,15 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       const sourceRadius = sourceGlyph.overviewRadius, targetRadius = targetGlyph.overviewRadius
       const sourcePointRadius = sourceGlyph.pointRadius, targetPointRadius = targetGlyph.pointRadius
       const records = connection.relations.reduce((count, relation) => count + relation.evidence.length, 0)
-      const hasPaths = connection.relations.some(relation => relation.path)
-      const count = hasPaths ? connection.relations.length : records
+      const indirect = first.kind === 'path'
+      const count = indirect ? connection.relations.length : records
       // The same saturated strength the layout uses: one message reads 0, sixteen or more read 1.
       const weight = Math.min(1, Math.log2(connection.strength) / 4)
       const via = connection.relations.length === 1 ? first.path : undefined
-      const { title, unconfirmed } = via ? { title: `Creation path · ${via.hops} 跳`, unconfirmed: false } : old && sameItems(old.relations, connection.relations) ? old
+      const { title, unconfirmed } = old && sameItems(old.relations, connection.relations) ? old
+        : indirect ? { title: via ? collaborationPathTitle(via.hops) : `${count} paths`, unconfirmed: false }
         : collaborationRelationSummary(first.kind, first.kind === 'creation' ? connection.relations.flatMap(relation => relation.evidence) : [])
-      const detail = hasPaths ? `${from} → ${to} · ${count} connections` : `${from} → ${to} · ${count} original ${count === 1 ? 'record' : 'records'}`
+      const detail = indirect ? `${from} → ${to} · ${count} ${count === 1 ? 'path' : 'paths'}` : `${from} → ${to} · ${count} original ${count === 1 ? 'record' : 'records'}`
       const label = `${title}: ${detail}`
       const path: RelationPath = old?.route === route && old.sourceBox === sourceBox && old.targetBox === targetBox && old.label === label && old.sourceRadius === sourceRadius && old.targetRadius === targetRadius && old.sourcePointRadius === sourcePointRadius && old.targetPointRadius === targetPointRadius && old.sourceDistant === sourceGlyph.distant && old.targetDistant === targetGlyph.distant && old.active === (pulse?.id ?? 0) && old.weight === weight && old.selected === selected && old.emphasis === emphasis && sameItems(old.relations, connection.relations) ? old : {
         id: connection.id, label, title, detail, unconfirmed, route, sourceBox, targetBox, sourceRadius, targetRadius, sourcePointRadius, targetPointRadius, sourceDistant: sourceGlyph.distant, targetDistant: targetGlyph.distant, relations: connection.relations, active: pulse?.id ?? 0, startedAt: pulse?.startedAt ?? 0, selected, emphasis,
@@ -458,7 +471,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
     routeCache.current = next
     if (!sameItems(heldPaths.current, paths)) heldPaths.current = paths
     return heldPaths.current
-  }, [allConnections, layout.paths, geometry, pulses, selection, selectedBoxes, agents, steps, areaNames, peeked])
+  }, [presentation.connections, layout.paths, geometry, pulses, selection, selectedBoxes, agents, steps, areaNames, peeked])
   /** Arrow keys pan a share of the viewport, +/- zoom about its centre, Shift+1 shows the whole
    * map. Only the canvas itself takes these keys; a focused control, search or Reader keeps them. */
   const keyboardCamera = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -496,7 +509,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       panOnScroll panOnScrollSpeed={1} paneClickDistance={4} nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesReconnectable={false} deleteKeyCode={null} zoomOnDoubleClick={false} minZoom={.005} maxZoom={1.4} proOptions={{ hideAttribution: true }}>
       <CollaborationMapGround />
       {showMinimap && geometry.size > 0 ? <CollaborationMinimap geometry={geometry} areas={areaNodes} selected={selectedBox} onMove={moveMinimap} /> : null}
-      <CollaborationViewport connections={allConnections} canvas={canvas} hud={hud} contextControl={contextControl} ready={ready && active && !(areaLocate && areaLocate.request === effectiveLocate && effectiveLocate.areaIds?.some(id => geometry.get(collaborationAreaNode(id))?.folded))} geometry={geometry} areas={graphAreas} agents={agents} locate={effectiveLocate} gestures={gestures} readingAnchor={readingAnchor} cameraAnimation={cameraAnimation} gate={gate} onVisibleAgents={onVisibleAgents} /><CollaborationRelations paths={paths} active={active} onSelect={selectConnection} onClear={clearSelection} /><CollaborationRegionLabels minimap={showMinimap} selectedBoxes={selectedBoxes} areas={areaNodes} geometry={geometry} active={active} selectedAgent={selection?.kind === 'agent' ? selection.id : effectiveLocate?.agentId} locatedAreas={effectiveLocate?.areaIds} hud={hud} contextControl={context ? contextControl : null} readingProxies={readingProxies} />
+      <CollaborationViewport connections={topology.connections} canvas={canvas} hud={hud} contextControl={contextControl} ready={ready && active && !(areaLocate && areaLocate.request === effectiveLocate && effectiveLocate.areaIds?.some(id => geometry.get(collaborationAreaNode(id))?.folded))} geometry={geometry} areas={graphAreas} agents={agents} locate={effectiveLocate} gestures={gestures} readingAnchor={readingAnchor} cameraAnimation={cameraAnimation} gate={gate} onVisibleAgents={onVisibleAgents} /><CollaborationRelations paths={paths} active={active} onSelect={selectConnection} onClear={clearSelection} /><CollaborationRegionLabels minimap={showMinimap} selectedBoxes={selectedBoxes} areas={areaNodes} geometry={geometry} active={active} selectedAgent={selection?.kind === 'agent' ? selection.id : effectiveLocate?.agentId} locatedAreas={effectiveLocate?.areaIds} hud={hud} contextControl={context ? contextControl : null} readingProxies={readingProxies} />
     </CollaborationNodeFlow>
     </ReactFlowProvider>
     </CollaborationZoom.Provider>
@@ -513,7 +526,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       <IconButton type="button" aria-label="Overview" title="Show the whole map" onClick={() => { layout.settle(); ++gestures.current; animateCamera(duration => flow.current?.fitView({ padding: .1, maxZoom: 1, includeHiddenNodes: true, duration })) }}><SemanticIcon name="layout.expand" size={14} /></IconButton>
     </div>
     {motion.issue ? <p className="collaboration-canvas__motion-issue" role="status">{motion.issue}</p> : null}
-    {showLegend ? <CollaborationLegend /> : null}</div>
+    {showLegend ? <CollaborationLegend hasPaths={hasPaths} /> : null}</div>
     {locate?.agentId && geometry.size > 0 && !graphAreas.some(area => area.members.includes(locate.agentId!)) ? <p className="collaboration-canvas__issue" role="status">The original Agent location is unconfirmed. Its identity and sources are retained.</p> : null}
     {!layout.issues.size && layout.busy ? <span className="collaboration-canvas__progress" role="status">{geometry.size ? 'Drawing connections…' : 'Arranging map…'}</span> : null}
     {!visibleIds.size ? <p className="collaboration-canvas__empty">No Agents in this map.</p> : null}
@@ -523,7 +536,9 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
 // One set of screen-sized arrowheads for all of the retained routes.
 function RelationMarkers({ markerId }: { markerId: string }) {
   const zoom = useStore(state => state.transform[2])
-  return <defs>{Object.entries(colors).map(([kind, color]) => <marker key={kind} id={`${markerId}-${kind}`} viewBox="0 0 20 12" refX={19} refY={6} markerUnits="userSpaceOnUse" markerWidth={20 / zoom} markerHeight={12 / zoom} orient="auto-start-reverse" style={{ color }}><CollaborationRelationArrow kind={kind as CollaborationRelation['kind']} /></marker>)}</defs>
+  if (!Number.isFinite(zoom) || zoom <= 0) return null
+  return <defs>{COLLABORATION_RELATION_KINDS.map(kind =>
+    <FocusRelationMarker key={kind} kind={kind} id={`${markerId}-${kind}`} zoom={zoom} />)}</defs>
 }
 
 /** Only this small layer subscribes to camera bounds; xyflow owns its transform and nodes. */
@@ -551,7 +566,7 @@ const CollaborationRelations = memo(function CollaborationRelations({ paths, act
     const groups = new Map<string, RelationPath[]>()
     for (const path of visible) {
       if (path.selected || path.emphasis === 'related' || path.targetBox.kind !== 'agent') continue
-      const key = JSON.stringify([path.targetBox.id, path.relations[0]!.kind]), group = groups.get(key)
+      const key = JSON.stringify([path.targetBox.id, path.relations[0]!.kind, path.unconfirmed]), group = groups.get(key)
       if (group) group.push(path); else groups.set(key, [path])
     }
     for (const group of groups.values()) if (group.length > 1) {
@@ -566,12 +581,17 @@ const CollaborationRelations = memo(function CollaborationRelations({ paths, act
     {visible.map(path => <RelationView key={path.id} record={path} dense={dense} markerId={markerId} zoom={zoom} active={active} onSelect={onSelect} onClear={onClear} merged={heads.get(path.id) ?? 0} />)}
   </svg></ViewportPortal>
 })
+// Resolve names only while the tooltip is mounted.
+function RelationChain({ labels }: { labels: () => string }) {
+  return <>{labels()}</>
+}
+
 const RelationView = memo(function RelationView({ record, dense, markerId, zoom, active, onSelect, onClear, merged = 0 }: { record: RelationPath; dense: boolean; markerId: string; zoom: number; active: boolean; onSelect(path: RelationPath): void; onClear(): void
   /** 0 own head; -1 head drawn by the lead route into the same face; n > 0 lead with n more. */
   merged?: number }) {
   const kind = record.relations[0]!.kind, { labelX, labelY } = record.route, motion = useContext(MapMotionContext), gate = useContext(PointerRestGateContext)
   const via = record.relations.length === 1 ? record.relations[0]?.path : undefined
-  const detail = via?.labels() ?? record.detail
+  const detail = via ? <RelationChain labels={via.labels} /> : record.detail
   const tooltip = useWorkbenchNameTooltip(record.title, detail, !active, { placement: 'bottom', pointerPassThrough: true })
   const show = (event: { currentTarget: SVGGElement }) => {
     const anchor = event.currentTarget.querySelector<SVGPathElement>('.react-flow__edge-path')
@@ -595,8 +615,8 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
   }
   const dx = end && before ? end.x - before.x : 0, dy = end && before ? end.y - before.y : 0, length = Math.hypot(dx, dy)
   const horizontal = Math.abs(dx) >= Math.abs(dy)
-  const routeLength = useMemo(() => points.reduce((total, point, index) => index ? total + Math.hypot(point.x - points[index - 1]!.x, point.y - points[index - 1]!.y) : 0, 0), [points])
-  const indirect = Boolean(via)
+  const routeLength = useMemo(() => collaborationRouteLength(points), [points])
+  const indirect = kind === 'path'
   const caption = end && length > 0 && (indirect || record.unconfirmed || record.selected || Boolean(record.active) ||
     !dense && record.emphasis === 'related' && zoom >= COLLABORATION_OVERVIEW_ZOOM && routeLength * zoom > 48)
   const detachedCaption = routeLength * zoom < 160
@@ -615,17 +635,17 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
       captionAlignY = '-50%'
     }
   }
-  return <><g className={`react-flow__edge selectable collaboration-edge-group--${kind}`} data-id={record.id} data-emphasis={record.emphasis} data-recent={record.active ? true : undefined} tabIndex={0} role="button" aria-label={via ? `${record.title}: ${detail}` : record.label} aria-pressed={record.selected} {...tooltip.props}
-    style={{ pointerEvents: 'stroke', '--edge-weight': record.weight } as CSSProperties} onMouseEnter={event => { const group = event.currentTarget; gate.enter(group, () => latestShow.current({ currentTarget: group })) }} onMouseLeave={event => { gate.leave(event.currentTarget); if (!event.currentTarget.contains(event.currentTarget.ownerDocument.activeElement)) tooltip.hide() }} onFocus={show} onClick={event => { event.stopPropagation(); onSelect(record) }} onKeyDown={event => {
+  return <><g className={`react-flow__edge selectable collaboration-edge-group--${kind}`} data-id={record.id} data-emphasis={record.emphasis} data-recent={record.active ? true : undefined} tabIndex={0} role="button" aria-label={record.label} aria-pressed={record.selected} {...tooltip.props}
+    style={{ color: focusRelationStyle(kind).color, pointerEvents: 'stroke', '--edge-weight': record.weight } as CSSProperties} onMouseEnter={event => { const group = event.currentTarget; gate.enter(group, () => latestShow.current({ currentTarget: group })) }} onMouseLeave={event => { gate.leave(event.currentTarget); if (!event.currentTarget.contains(event.currentTarget.ownerDocument.activeElement)) tooltip.hide() }} onFocus={show} onClick={event => { event.stopPropagation(); onSelect(record) }} onKeyDown={event => {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSelect(record) }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClear(); tooltip.hide() }
     }}>
-    <BaseEdge id={record.id} path={path} {...merged < 0 ? {} : { markerEnd: `url(#${markerId}-${kind})` }} interactionWidth={22} className={`collaboration-edge collaboration-edge--${kind}${record.selected ? ' is-selected' : ''}`} />
+    <BaseEdge id={record.id} path={path} {...focusRelationStroke(kind, routeLength * zoom)} {...merged < 0 ? {} : { markerEnd: `url(#${markerId}-${kind})` }} interactionWidth={22} className={`collaboration-edge collaboration-edge--${kind}${record.selected ? ' is-selected' : ''}`} />
     {record.active && motion && (kind === 'communication' || kind === 'supervision') ? <CollaborationDispatchSignal key={record.active} pulseId={record.active} startedAt={record.startedAt} path={path} length={routeLength} zoom={zoom} kind={kind} /> : null}
     {caption ? <EdgeLabelRenderer><span className="collaboration-edge__caption" data-creation-unconfirmed={record.unconfirmed} data-relation-id={record.id} data-detached={detachedCaption || undefined} aria-hidden="true"
       style={{ transform: `translate(${captionX}px, ${captionY}px) scale(${1 / zoom}) translate(${captionAlignX}, ${captionAlignY})` }}>{record.title}</span></EdgeLabelRenderer> : null}
     {!indirect && record.emphasis === 'related' && record.count > 1 && !record.selected && !tooltip.props['aria-describedby'] ? <EdgeLabelRenderer><span className="collaboration-edge__count" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>{record.count}</span></EdgeLabelRenderer> : null}
-    {merged > 0 && end ? <EdgeLabelRenderer><span className="collaboration-edge__merged" data-kind={kind} aria-hidden="true" style={{ transform: `translate(${end.x - (length ? dx / length : 0) * 26 / zoom}px, ${end.y - (length ? dy / length : 0) * 26 / zoom}px) scale(${1 / zoom}) translate(-50%, -50%)` }}>+{merged}</span></EdgeLabelRenderer> : null}
+    {merged > 0 && end ? <EdgeLabelRenderer><span className="collaboration-edge__merged" data-kind={kind} aria-hidden="true" style={{ color: focusRelationStyle(kind).color, transform: `translate(${end.x - (length ? dx / length : 0) * 26 / zoom}px, ${end.y - (length ? dy / length : 0) * 26 / zoom}px) scale(${1 / zoom}) translate(-50%, -50%)` }}>+{merged}</span></EdgeLabelRenderer> : null}
   </g>{tooltip.content}</>
 })
 

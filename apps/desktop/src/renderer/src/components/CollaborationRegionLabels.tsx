@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useStore, useStoreApi } from '@xyflow/react'
 import { useShallow } from 'zustand/react/shallow'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
+import { focusRelationStyle } from '../lib/focus-relation-style'
 import type { CollaborationArea } from '../lib/agent-collaboration'
 import type { CollaborationLayoutBox } from '../lib/collaboration-layout-engine'
 import { CollaborationBoundsIndex, collaborationBoundsOverlap, type CollaborationBounds } from '../lib/collaboration-spatial-index'
@@ -294,7 +295,7 @@ function RegionIdentity({ data, compact, hasChildren, onToggle }: { data: Region
         avatarWorkspaceId={target.avatarTarget?.workspaceId} avatarTopicId={target.avatarTarget?.topicId} avatarObjectKey={target.avatarTarget?.objectKey}
         imageTarget={target.imageTarget} visible={false} /> : <SemanticIcon name={COLLABORATION_AREA_KINDS[area.kind].icon} size={18} />}</span>
       <span className="collaboration-area__name"><strong>{area.name}</strong><span className="collaboration-area__meta"><em>{COLLABORATION_AREA_KINDS[area.kind].label}</em><small>{data.totalMembers}{compact ? null : <> {data.totalMembers === 1 ? 'Agent' : 'Agents'}{hasChildren ? ' incl. subspaces' : ''}</>}</small>{host.kind !== 'local' ? <HostBadge host={host} context="Host" /> : null}</span></span>
-      <i className="collaboration-area__activity" data-kind={data.activity?.pulse.kind} aria-hidden={!data.activity || undefined} aria-label={data.activity ? data.activity.pulse.kind === 'communication' ? 'Recent message activity' : 'Recent dispatch update' : undefined} />
+      <i className="collaboration-area__activity" style={data.activity && { backgroundColor: focusRelationStyle(data.activity.pulse.kind).color }} data-kind={data.activity?.pulse.kind} aria-hidden={!data.activity || undefined} aria-label={data.activity ? data.activity.pulse.kind === 'communication' ? 'Recent message activity' : 'Recent dispatch update' : undefined} />
     </button>
     {data.folded && data.internal.length ? <button type="button" className="collaboration-area__internal nodrag" aria-label={`${area.name}: ${data.internal.length} internal connections`} onClick={data.onInspect}>{data.internal.length} internal connections<SemanticIcon name="navigation.next" size={11} /></button> : null}
     {data.totalMembers || hasChildren ? <button type="button" className="collaboration-area__fold nodrag" aria-label={`${data.folded ? 'Expand' : 'Collapse'} ${area.name}`} aria-expanded={!data.folded} onClick={onToggle}><SemanticIcon name={data.folded ? 'navigation.next' : 'navigation.down'} size={12} /></button> : null}
