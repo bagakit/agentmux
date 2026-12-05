@@ -85,7 +85,8 @@ it('actual Settings RadioItems preserve the authored numeric draft through every
   await pointer(picker(), 'pointerover')
   expect(menu()).not.toBeNull()
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  const expected = ['Overview', ...settingsNavGroups('').flatMap(group => group.items.map(item => item.title))]
+  const expected = ['Overview', ...settingsNavGroups('').flatMap(group => group.items.flatMap(item =>
+    [item.title, ...('subpages' in item ? item.subpages.map(child => child.title) : [])]))]
   expect(expected.length).toBeGreaterThan(1)
   expect(items.map(item => item.textContent)).toEqual(expected)
   expect([...document.querySelectorAll('.settings-section-menu__label')].map(item => item.textContent)).toEqual(settingsNavGroups('').map(group => group.title))

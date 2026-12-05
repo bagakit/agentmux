@@ -86,7 +86,7 @@ it('renders the Slack brand in Settings search and the connector catalog', async
 
 it('renders the Slack brand through bot setup and configures the bot through secure IPC and the same Hosted RPC owner', async () => {
   const f = await fixture()
-  expect(settingsNavGroups('').find(group => group.id === 'conversation-channels')!.items.map(item => item.id)).toContain('slack')
+  expect(settingsNavGroups('').find(group => group.id === 'connectors')!.items.map(item => item.id)).toContain('slack')
   expect(settingsCatalog.searchResults('slack').map(result => result.module.id)).toContain('slack')
   await mount(f); await dom.click('[data-enrollment-existing]')
   expect(dom.container.querySelector<HTMLImageElement>('.connector-setup__mark img')?.src).toMatch(/\/connector-icons\/slack\.png$/u)

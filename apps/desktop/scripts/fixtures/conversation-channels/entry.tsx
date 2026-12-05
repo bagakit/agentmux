@@ -1,3 +1,6 @@
+import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { scratchTopicsScope } from '../../../src/renderer/src/lib/scratch-topic-snapshots'
+import type { UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ConnectionEnrollmentOperation, ConnectionRecord, ConnectionMethod, ConnectionParamsMap, ConnectionResultMap } from '@agentmux/core/connections'
@@ -23,8 +26,21 @@ const original: ConnectionEnrollmentOperation = {
   authentication: { attemptId: 'original-preview-sign-in', stage: 'unknown' },
   diagnostic: { stage: 'authentication', code: 'native-unconfirmed', step: 'console', failure: 'redirect-unconfirmed', boundary: 'handoff', httpStatus: 302 }
 }
-const config = { ...await api.config.get(), workspaces: [] }
-useAppStore.setState({ config, sessions: [] })
+const workspace = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', kind: 'folder' as const, hostId: 'local', path: '/preview/topics' }
+const config = { ...await api.config.get(), workspaces: [workspace] }
+useAppStore.setState({ config, sessions: [], refreshScratchTopics: async () => {},
+  scratchTopicSnapshots: { [workspace.id]: { scope: scratchTopicsScope(workspace), revision: 1, topics: [], reading: false, error: null } } })
+api.connections.hostingTarget = async () => ({ hostId: 'local', runtimeId: 'preview-runtime' })
+const account = { adapterId: 'feishu', accountId: 'ou_45e89c24be510a233482bf380c020c79' }
+api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, input: UserContextParamsMap[M]) => {
+  calls.push({ method, input: structuredClone(input) })
+  if (method === 'context.account') return account as UserContextResultMap[M]
+  if (method === 'context.ls' && 'target' in input) return { subscriptions: [{
+    subscriptionId: 'preview-subscription', userId: 'local', active: true, source: { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' },
+    target: input.target, more: false, issue: null, collectedAt: Date.now(), reviewed: 7, pending: true
+  }], next: null } as UserContextResultMap[M]
+  throw new Error('This preview never grants access or sends messages.')
+}
 mountThemeRuntime(window, config.appearance)
 api.deviceManagement.ls = async input => { calls.push({ method: 'device.ls', input }); return structuredClone({ ...deviceList, mobileAccess: { state: 'connected' as const, message: 'Controlled first-party connection' } }) }
 api.deviceManagement.link = async input => { calls.push({ method: 'device.link', input }); return structuredClone(deviceInvitation) }

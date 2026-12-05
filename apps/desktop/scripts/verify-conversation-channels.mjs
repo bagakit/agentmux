@@ -26,23 +26,26 @@ try {
     { name: 'catalog', pattern: 'catalog:' },
     { name: 'inapp', pattern: 'in-app conversation' },
     { name: 'native', pattern: 'visited Host instance and draft' },
-    { name: 'lark', pattern: 'discovers Lark from Conversation Channels' },
+    { name: 'lark', pattern: 'discovers Lark from Agent Connectors' },
     { name: 'restored' }
   ]) {
     const directory = resolve(evidence, mode.name); await mkdir(directory)
     const output = resolve(directory, 'results.json'), lines = []
     const args = [desktopRequire.resolve('vitest/vitest.mjs'), 'run', '--config', resolve(fixture, 'vitest.config.mts'), '--reporter=json', '--outputFile', output]
-    if (mode.pattern) args.push('--testNamePattern', mode.pattern)
+    if (mode.pattern) args.push(mode.name === 'lark' ? 'apps/desktop/test/connector-mod-discovery.test.tsx'
+      : 'apps/desktop/test/settings-connections.test.tsx', '--testNamePattern', mode.pattern)
     const execution = await runProbeProcess(process.execPath, args, { cwd: root, temporaryRoot: temporary, env: { ...env,
       AGENTMUX_CHANNELS_EVIDENCE: directory, AGENTMUX_CHANNELS_MUTANT: mode.pattern ? mode.name : 'baseline' },
-      timeoutMs: 60000, onLine: line => lines.push(line) })
+      // Source-mode runs load Desktop, the Host and the compiled CLI in a cold process.
+      // The assertion timeout stays in Vitest. This watchdog only recovers a stuck child.
+      timeoutMs: 180000, onLine: line => lines.push(line) })
     await writeFile(resolve(directory, 'test.log'), lines.join('\n'))
+    assert.equal(execution.timedOut, false, 'The ' + mode.name + ' probe did not finish. No assertion result is available.')
     const result = JSON.parse(await readFile(output, 'utf8'))
     if (!mode.pattern) assert.equal(execution.exitCode, 0, lines.join('\n'))
     const loaded = (await readFile(resolve(directory, 'loaded-source.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
     const applied = loaded.filter(item => item.applied)
     assert.ok(loaded.length > 0, 'Actual nonempty production source load')
-    assert.equal(execution.timedOut, false, 'Timeout is not business assertion RED')
     if (mode.pattern) {
       assert.equal(execution.exitCode, 1); assert.equal(result.numFailedTests, 1)
       assert.equal(applied.length, 1)
@@ -75,7 +78,8 @@ try {
   await writeFile(resolve(visual, 'capture.log'), lines.join('\n'))
   const render = JSON.parse(await readFile(resolve(visual, 'render.json'), 'utf8'))
   assert.equal(execution.exitCode, 0, JSON.stringify(render.failure)); assert.equal(render.passed, true)
-  assert.deepEqual([...render.frames].sort(), ['overview-wide.png', 'inapp-wide.png', 'mobile-wide.png', 'lark-wide.png', 'lark-original-unknown.png', 'inapp-narrow.png', 'mobile-narrow.png', 'lark-narrow.png'].sort())
+  assert.deepEqual([...render.frames].sort(), ['overview-wide.png', 'overview-connectors.png', 'connector-picker.png', 'inapp-wide.png', 'mobile-wide.png', 'lark-wide.png', 'lark-original-unknown.png', 'inapp-narrow.png', 'mobile-narrow.png', 'lark-narrow.png',
+    ...['human-lark', 'context-access', 'context-sources', 'context-subscriptions'].flatMap(page => [page + '-wide.png', page + '-narrow.png'])].sort())
   receipt.render = render
   receipt.images = Object.fromEntries(await Promise.all(render.frames.map(async image => [image, sha(await readFile(resolve(visual, image)))])))
   assert.ok(Object.keys(receipt.inputs).length > 0)

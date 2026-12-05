@@ -117,7 +117,7 @@ it('refuses a different bot token when continuing a save whose original credenti
 
 it('the real Discord settings contribution stores the token through secure IPC and configures the original native adapter with exact application identity', async () => {
   const f = await fixture()
-  const group = settingsNavGroups('').find(group => group.id === 'conversation-channels')!
+  const group = settingsNavGroups('').find(group => group.id === 'connectors')!
   expect(group.items.map(item => item.id)).toContain('discord')
   expect(settingsCatalog.searchResults('discord').map(result => result.module.id)).toContain('discord')
   await mount(f); await dom.click('[data-enrollment-existing]')

@@ -119,8 +119,8 @@ describe('Settings uses the original connection owner through public service', (
     await vi.waitFor(async () => { await act(async () => {}); expect((await owner.inspect({ connectionId: 'original-application' })).connection?.revision).toBe(3) })
   })
 
-  it('contributes to Conversation Channels and stores credentials on the private Host before the real configure/list path', async () => {
-    expect(settingsNavGroups('').find(group => group.id === 'conversation-channels')!.items.map(item => item.id)).toContain('lark')
+  it('contributes to Agent Connectors and stores credentials on the private Host before the real configure/list path', async () => {
+    expect(settingsNavGroups('').find(group => group.id === 'connectors')!.items.map(item => item.id)).toContain('lark')
     expect(settingsNavGroups('扫码').flatMap(group => group.items).map(item => item.id)).toContain('lark')
     await open(); await draft(); await dom.click('[data-connection-editor] .primary-button')
     await act(async () => { await vi.waitFor(() => expect(completedLists).toBe(2)) })

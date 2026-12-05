@@ -44,7 +44,7 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 const dom = composerDOM()
 beforeEach(() => {
   useAppStore.setState({ config: { ...composerConfig, copyPathsAsAbsolute: false,
-    browser: { ...composerConfig.browser, agentAutomation: false, appLinkSchemes: { custom: 'deny' } } },
+    browser: { ...composerConfig.browser, newPagePlacement: { space: 'region', focus: 'region', survey: 'tab' }, agentAutomation: false, appLinkSchemes: { custom: 'deny' } } },
     loading: false, mainSurface: 'workbench',
     detectExecutors: vi.fn(async () => {}), checkHost: vi.fn(async () => {}) })
 })
@@ -86,6 +86,7 @@ it('a contributed module reaches Overview, sidebar, compact menu, search and its
   expect(new Set(catalog.map(module => module.id))).toEqual(new Set([...registration.originalIds, 'fixture-module']))
   expect(catalog).toHaveLength(registration.originalIds.length + 1)
   const navigation = settingsNavGroups('').flatMap(group => group.items)
+  const navigationTitles = navigation.flatMap(module => [module.title, ...('subpages' in module ? module.subpages.map(child => child.title) : [])])
   expect(settingsNavGroups('').find(group => group.id === 'browser-use')?.items.map(module => module.id)).toEqual(['browser', 'browser-profiles', 'capsule', 'browser-agent-control'])
   expect(new Set(navigation.map(module => module.id))).toEqual(new Set(catalog.map(module => module.id)))
   expect(navigation).toHaveLength(catalog.length)
@@ -93,7 +94,7 @@ it('a contributed module reaches Overview, sidebar, compact menu, search and its
   expect([...dom.container.querySelectorAll('[data-settings-overview] [data-settings-section]')]
     .map(node => node.getAttribute('data-settings-section'))).toEqual(navigation.map(module => module.id))
   expect([...dom.container.querySelectorAll('nav[aria-label="Settings sections"] button[data-settings-target]:not([data-settings-overview-nav])')]
-    .map(node => node.textContent)).toEqual(navigation.map(module => module.title))
+    .map(node => node.textContent)).toEqual(navigationTitles)
   expect(overviewRow().textContent).toContain('Saved abbreviated paths')
   expect(mountedPanes()).toEqual([])
   const search = connected<HTMLInputElement>('[aria-label="Search settings"]')
@@ -104,7 +105,7 @@ it('a contributed module reaches Overview, sidebar, compact menu, search and its
   })))
   const menu = connected('[role="menu"]', document)
   const choices = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  expect(choices.map(node => node.textContent)).toEqual(['Overview', ...navigation.map(module => module.title)])
+  expect(choices.map(node => node.textContent)).toEqual(['Overview', ...navigationTitles])
   expect(document.activeElement).toBe(search)
   const contributedChoice = choices.find(node => node.textContent === 'Fixture module')
   expect(contributedChoice).toBeDefined()
@@ -170,7 +171,7 @@ it('Browser module saves its authored automation value against the original fiel
   const save = vi.spyOn(api.config, 'save').mockResolvedValue(undefined)
   await dom.render(<SettingsPanel initialSection="browser" onClose={() => {}} />)
   const pane = connected('[data-settings-pane="browser"]')
-  const toggle = connected<HTMLInputElement>('input[type="checkbox"]', pane)
+  const toggle = connected<HTMLInputElement>('[data-settings-field="agent-automation"] input[type="checkbox"]', pane)
   expect(toggle.checked).toBe(false)
   await act(async () => toggle.click())
   expect(toggle.checked).toBe(true)
@@ -179,7 +180,7 @@ it('Browser module saves its authored automation value against the original fiel
     browser: { ...baseline.browser, automaticMemoryRelease: true, toolbar: { ...baseline.browser.toolbar, screenshot: false },
       appLinkSchemes: { custom: 'allow', another: 'deny' } } }
   await act(async () => useAppStore.getState().setConfig(latest))
-  expect(connected('input[type="checkbox"]', pane)).toBe(toggle)
+  expect(connected('[data-settings-field="agent-automation"] input[type="checkbox"]', pane)).toBe(toggle)
   expect(toggle.checked).toBe(true)
   const button = connected<HTMLButtonElement>('[data-settings-save-bar] button', pane)
   expect(button.disabled).toBe(false)
@@ -232,11 +233,11 @@ it('presents Mods beside Preferences through the actual shell and preserves the 
   const row = connected('[data-settings-target="toolkit"]', nav)
   expect(row.closest('[data-settings-group="toolkit"]')!.querySelector('[data-settings-group-toggle]')!.textContent).toBe('Mods')
   const groups = settingsNavGroups('')
-  const channelIndex = groups.findIndex(group => group.id === 'conversation-channels')
+  const channelIndex = groups.findIndex(group => group.id === 'connectors')
   expect(channelIndex).toBeGreaterThan(groups.findIndex(group => group.id === 'cluster'))
   expect(channelIndex).toBeLessThan(groups.findIndex(group => group.id === 'toolkit'))
-  expect(groups[channelIndex]!.items.map(item => item.id)).toEqual(['inapp-conversation', 'lark', 'discord', 'telegram', 'slack'])
-  expect(groups.find(group => group.id === 'cluster')!.items.map(item => item.id)).toEqual(['hosts', 'network-node', 'remote-execution'])
+  expect(groups[channelIndex]!.items.map(item => item.id)).toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark'])
+  expect(groups.find(group => group.id === 'cluster')!.items.map(item => item.id)).toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
   expect(groups.find(group => group.title === 'Mods')!.items.map(item => item.id)).toEqual(['toolkit'])
   expect(groups.find(group => group.title === 'Preferences')!.items.map(item => item.id)).not.toContain('toolkit')
   await section('Toolkit Library')

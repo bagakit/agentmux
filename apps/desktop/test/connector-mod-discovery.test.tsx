@@ -7,21 +7,29 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { URL as NodeURL, fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AgentMuxControlServer } from '@agentmux/core'
+import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
 import type { ConnectionMethod, ConnectionParamsMap, ConnectionResultMap } from '@agentmux/core/connections'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services.js'
 import { registerConnectorIpc } from '../src/main/connector-ipc.js'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { api } from '../src/renderer/src/lib/api'
-import { composerDOM } from './helpers/composer-dom-fixture'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerDOM, composerConfig } from './helpers/composer-dom-fixture'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 
 const dom = composerDOM(), privateDevice = 'private-mod-discovery-challenge'
+let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>>, ipc: ReturnType<typeof registerConnectorIpc>
+const hostingTarget = { hostId: 'local', runtimeId: 'lark-settings-fixture' }
 let asset: Buffer
 let directory: string, services: Awaited<ReturnType<typeof createConnectionServices>>, server: AgentMuxControlServer
 let calls: Array<{ method: ConnectionMethod; input: unknown; result: unknown }>, network: string[]
 const trusted = vi.fn()
 beforeEach(async () => {
+  vi.spyOn(api.config, 'get').mockResolvedValue(composerConfig)
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  window.localStorage.clear(); await useAppStore.persist.rehydrate()
+  const stopStartup = await useAppStore.getState().initialize()
+  stopStartup()
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubEnv('AGENTMUX_TEST_OBJECT_CLI', fileURLToPath(new NodeURL('../../../packages/core/bin/amux', import.meta.url)))
   asset = await readFile(join(import.meta.dirname, '../../../packages/client-ui/src/assets/app-icons/qingzhuan.png'))
@@ -32,10 +40,16 @@ beforeEach(async () => {
   await server.start()
   calls = []; network = []; trusted.mockClear()
   const handlers = new Map<string, (...args: any[]) => Promise<any>>()
-  registerConnectorIpc({ handleWithEvent: (channel, handler) => { handlers.set(channel, handler) },
-    socketPath: server.path, secrets: services.secrets })
-  vi.spyOn(api.connections, 'call').mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {
-    const result = unwrapSessionInputOperationResult(await handlers.get('connections:call')!({}, method, input))
+  rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  ipc = registerConnectorIpc({ handleWithEvent: (channel, handler) => { handlers.set(channel, handler) },
+    runtime: {
+      connectionHostingTarget: async () => hostingTarget,
+      callConnectionHost: (target, method, params) => { expect(target).toEqual(hostingTarget); return rpc.call(method, params) },
+      watchConnectionMetadata: (target, options) => { expect(target).toEqual(hostingTarget); return rpc.subscribe('connection.metadata.watch', {}, options) }
+    }, metadata: { publish() {}, observation() {} } })
+  vi.spyOn(api.connections, 'hostingTarget').mockImplementation(source => handlers.get('connections:hostingTarget')!({}, source))
+  vi.spyOn(api.connections, 'call').mockImplementation(async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M], target?: typeof hostingTarget): Promise<ConnectionResultMap[M]> => {
+    const result = unwrapSessionInputOperationResult<ConnectionResultMap[M]>(await handlers.get('connections:call')!({}, method, input, target))
     calls.push({ method, input: structuredClone(input), result: structuredClone(result) }); return result
   })
   vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -47,7 +61,7 @@ beforeEach(async () => {
     return Response.json({ code: 0, data: { step_info: { token: privateDevice } } }, { headers: { 'x-flow-key': 'private-discovery-flow' } })
   }))
 })
-afterEach(async () => { await server.stop(); services.close(); await rm(directory, { recursive: true, force: true }); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+afterEach(async () => { ipc.dispose(); await rpc.dispose(); await server.stop(); services.close(); await rm(directory, { recursive: true, force: true }); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 const currentPane = () => dom.container.querySelector<HTMLElement>('[data-settings-pane="lark"]')!
 async function settled() {
   await vi.waitFor(async () => {
@@ -62,21 +76,20 @@ async function input(label: string, value: string) {
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true })) })
 }
 
-it('discovers Lark from Conversation Channels, Overview and search and opens its actual public consumer', async () => {
+it('discovers Lark from Agent Connectors, Overview and search and opens its actual public consumer', async () => {
   await dom.render(<SettingsPanel initialSection="overview" onClose={() => {}} />)
   const overview = dom.container.querySelector('[data-settings-overview]')!
   const row = overview.querySelector<HTMLElement>('[data-settings-section="lark"]')!
-  expect(row.closest('[data-settings-group]')?.getAttribute('data-settings-group')).toBe('conversation-channels')
+  expect(row.closest('[data-settings-group]')?.getAttribute('data-settings-group')).toBe('connectors')
   expect(row.textContent).toContain('Lark')
   expect(overview.querySelector('[data-settings-group="toolkit"] [data-settings-section="lark"]')).toBeNull()
   expect(dom.container.querySelectorAll('nav [data-settings-target="lark"]')).toHaveLength(1)
   const nav = dom.container.querySelector<HTMLElement>('nav [data-settings-target="lark"]')!
-  let group = nav.previousElementSibling
-  while (group && !group.hasAttribute('data-settings-group')) group = group.previousElementSibling
-  expect(group?.getAttribute('data-settings-group')).toBe('conversation-channels')
+  expect(nav.closest('[data-settings-group]')?.getAttribute('data-settings-group')).toBe('connectors')
+  expect(nav.getAttribute('aria-label')).toBe('Lark · Agent Connectors')
   expect(calls).toEqual([]); expect(network).toEqual([])
   await act(async () => row.click()); await settled()
-  expect(dom.container.querySelector('.settings-content__breadcrumb')?.textContent).toBe('Conversation Channels')
+  expect(dom.container.querySelector('.settings-content__breadcrumb')?.textContent).toBe('Agent Connectors')
   expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Lark')
   expect(dom.container.querySelector('.settings-content__header p')?.textContent).toContain('Feishu or Lark')
   await dom.click('[data-enrollment-new]')
@@ -107,7 +120,7 @@ it('uses the exact discovered Feishu implementation through the original QR leaf
   const discovery = calls.find(call => call.method === 'connection.enrollment.ls')!.result as { capabilities: Array<{ domain: string; availability: string }> }
   expect(discovery.capabilities.filter(capability => capability.availability === 'available').map(capability => capability.domain)).toEqual(['open.feishu.cn'])
   await dom.click('[data-enrollment-create]')
-  await vi.waitFor(async () => { await act(async () => {}); expect(currentPane().querySelector('[data-enrollment-code] svg')).not.toBeNull() })
+  await vi.waitFor(async () => { await act(async () => {}); expect(currentPane().querySelector('[data-enrollment-code] svg'), currentPane().textContent ?? '').not.toBeNull() })
   await dom.click('[data-settings-overview-nav]')
   const begin = calls.find(call => call.method === 'connection.enrollment.begin')!
   expect(begin.input).toMatchObject({ adapterId: 'feishu', domain: 'open.feishu.cn' })
@@ -126,7 +139,7 @@ it('uses the exact discovered Feishu implementation through the original QR leaf
   expect(network).toHaveLength(1)
 })
 
-it('retains manual platform-specific drafts through the stable settings route', async () => {
+it('retains the manual application ID while clearing its unsaved secret when the Agent page is hidden', async () => {
   let navigate: (section: 'overview' | 'lark') => void = () => {}
   function RoutedSettings() {
     const [section, setSection] = useState<'overview' | 'lark'>('lark')
@@ -137,12 +150,19 @@ it('retains manual platform-specific drafts through the stable settings route', 
   await dom.click('[data-enrollment-existing]')
   await input('Connection app ID', 'cli_manual_original')
   await input('Connection app secret', 'private-unsaved-manual-credential')
-  expect(currentPane().textContent).toContain('Feishu or Lark')
+  expect(currentPane().querySelector('[aria-label="Connection platform"]')?.textContent).toContain('Feishu')
+  expect(currentPane().querySelector('[aria-label="Connection platform"]')?.textContent).toContain('Lark')
   expect([...currentPane().querySelectorAll<HTMLSelectElement>('[aria-label="Connection platform"] option')].map(option => option.value)).toEqual(['open.feishu.cn', 'open.larksuite.com'])
+  const password = currentPane().querySelector<HTMLInputElement>('[aria-label="Connection app secret"]')!
+  expect(password.value).toBe('private-unsaved-manual-credential')
   await act(async () => navigate('overview'))
-  await dom.click('[data-settings-overview] [data-settings-section="lark"]')
+  expect(password.value).toBe('')
+  await dom.click('[data-settings-overview] [data-settings-section="human-lark"]')
+  expect(dom.container.querySelector('[data-settings-pane="human-lark"] input[type="password"]')).toBeNull()
+  await dom.click('nav [data-settings-target="lark"]')
   expect(currentPane().querySelector<HTMLInputElement>('[aria-label="Connection app ID"]')?.value).toBe('cli_manual_original')
-  expect(currentPane().querySelector<HTMLInputElement>('[aria-label="Connection app secret"]')?.value).toBe('private-unsaved-manual-credential')
+  expect(currentPane().querySelector('[aria-label="Connection app secret"]')).toBe(password)
+  expect(password.value).toBe('')
   expect(network).toEqual([])
   expect((await services.connections.list()).connections).toEqual([])
   expect(calls.some(call => call.method === 'connection.configure' || call.method === 'connection.enrollment.begin')).toBe(false)

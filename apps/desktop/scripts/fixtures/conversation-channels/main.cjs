@@ -4,6 +4,7 @@ const path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const { nativeRendererInput } = require('../settings-connections/native-input.cjs')
 const [html, privateRoot, evidence] = process.argv.slice(2)
+app.commandLine.appendSwitch('force-device-scale-factor', '1')
 app.setPath('userData', path.join(privateRoot, 'user-data'))
 app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 const result = { passed: false, frames: [], interactions: [], boundary: 'Actual SettingsPanel and production CSS with controlled typed device/application/original-request DTOs. No user App, device authorization, tenant sign-in, platform HTTP or Runtime claim.' }
@@ -25,13 +26,15 @@ app.whenReady().then(async () => {
       if (narrow) {
         await click('[aria-label="Settings section"]')
         await until('document.querySelector("[role=menu]")')
-        await click('js:[...document.querySelectorAll("[role=menuitemradio]")].find(node=>node.getAttribute("data-state")!=="disabled"&&node.textContent.trim()===' + JSON.stringify({ 'inapp-conversation': 'InApp', mobile: 'Mobile', lark: 'Lark' }[id]) + ')')
+        await click('[role=menuitemradio][data-settings-target="' + id + '"]')
       } else await click('nav [data-settings-target="' + id + '"]')
       await until('document.querySelector("[data-settings-pane=' + id + ']:not([hidden])")')
     }
     win.showInactive(); win.focus(); win.webContents.focus()
     await until('document.hasFocus()')
     await capture('overview-wide')
+    await read('document.querySelector("[data-settings-overview] [data-settings-group=connectors]").scrollIntoView({block:"center"})')
+    await capture('overview-connectors')
     for (const width of [1380, 520]) {
       win.setContentSize(width, 940); await until('innerWidth===' + width)
       const narrow = width === 520
@@ -39,11 +42,37 @@ app.whenReady().then(async () => {
       await navigate('inapp-conversation', narrow)
       assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method.startsWith("device.")).length'), beforeInApp, 'InApp navigation does not observe devices')
       if (!narrow) {
-        await click('js:[...document.querySelectorAll("[data-settings-pane=inapp-conversation] button")].find(node=>node.textContent==="Open Input & Mailbox")')
+        await read('document.querySelector("[data-settings-field=input-preferences] button").scrollIntoView({block:"center"})')
+        await settle()
+        await click('js:[...document.querySelectorAll("[data-settings-pane=inapp-conversation] button")].find(node=>node.textContent==="Open User Input")')
         await until('document.querySelector("[data-settings-pane=message-tool]:not([hidden]) [data-message-tool-settings]")')
         await navigate('inapp-conversation', false)
       }
+      await read('document.querySelector("[data-settings-pane=inapp-conversation] .inapp-conversation").scrollIntoView({block:"start"})')
       await capture('inapp-' + (narrow ? 'narrow' : 'wide'))
+      const suffix = narrow ? 'narrow' : 'wide'
+      const checks = await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length')
+      await navigate('human-lark', narrow)
+      assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
+      await click('[data-settings-pane=human-lark] .context-line button')
+      await until('document.querySelector("[data-settings-pane=human-lark] [role=status] code")')
+      await capture('human-lark-' + suffix)
+      if (narrow) {
+        await click('[aria-label="Settings section"]')
+        await until('document.querySelector("[role=menuitemradio][data-settings-target=human-lark]")')
+        await read('document.querySelector("[role=menuitemradio][data-settings-target=human-lark]").scrollIntoView({block:"center"})')
+        await capture('connector-picker')
+        await click('[role=menuitemradio][data-settings-target=human-lark]')
+      }
+      for (const page of ['context-access', 'context-sources', 'context-subscriptions']) {
+        await navigate(page, narrow)
+        await until('document.querySelector("[data-settings-pane=' + page + '] .context-settings li")')
+        if (page === 'context-access') {
+          await click('[data-settings-pane=context-access] fieldset button')
+          await until('document.querySelector("[data-settings-pane=context-access] fieldset input")')
+        }
+        await capture(page + '-' + suffix)
+      }
       await navigate('mobile', narrow)
       await until('window.conversationChannelsProof.calls.some(call=>call.method==="device.ls")')
       assert.equal(await read('window.conversationChannelsProof.calls.some(call=>call.method==="device.link")'), width !== 1380)

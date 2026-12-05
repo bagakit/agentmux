@@ -30,7 +30,7 @@ beforeEach(() => {
 const section = (id: string) => dom.click(`nav [data-settings-target="${id}"]`)
 it('the real catalog and Overview expose Work and peer Mote; keyword discovery points to first-class modules', async () => {
   const groups = settingsNavGroups('')
-  expect(groups.map(group => group.id)).toEqual(['preferences', 'cluster', 'agents', 'mote', 'work', 'know', 'browser-use', 'message-tool', 'conversation-channels', 'toolkit'])
+  expect(groups.map(group => group.id)).toEqual(['preferences', 'cluster', 'agents', 'mote', 'work', 'know', 'browser-use', 'messages', 'connectors', 'human-context', 'mote-context', 'toolkit'])
   expect(groups.find(group => group.id === 'mote')?.items.map(module => module.id)).toEqual(['mote', 'mote-threads', 'mote-promotion'])
   expect(groups.find(group => group.id === 'work')?.items.map(module => module.id)).toEqual(['space', 'topic', 'focus', 'goals'])
   expect(groups.find(group => group.id === 'know')?.items.map(module => module.id)).toEqual(['survey', 'notes'])

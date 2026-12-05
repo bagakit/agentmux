@@ -45,7 +45,7 @@ if (!args.includes('--test-only')) {
   assert.equal(native.completed, true, JSON.stringify(native.failure))
   const raw = JSON.parse(await fs.readFile(path.join(directory, 'renderer/message-tool-settings.json'), 'utf8'))
   assert.ok(raw.surface.exact && raw.completed && raw.messageTool.promptDraftRetained)
-  assert.deepEqual(raw.messageTool.ids, ['message-tool', 'a2a', 'automation', 'prompts', 'amux-protocols'])
+  assert.deepEqual(raw.messageTool.ids, ['message-tool', 'inapp-conversation', 'a2a', 'automation', 'prompts'])
   assert.ok(native.png.length > 0)
   receipt.renderer = { receipt: 'renderer/receipt.json', frames: native.png.map(frame => frame.file), boundary: native.boundary }
 }

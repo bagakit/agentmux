@@ -135,7 +135,7 @@ function Profiles() {
     { hostId: data.binding.executionHostId, sourceHostId: data.messages.find(message => message.author.kind === 'external')!.sourceRecord!.record.hostId }, true)
   const describeSpeaker = useMemo(() => createSpeakerResolver({ lookupExternal: author => profiles.get(channelProfileKey(author)) }), [profiles])
   return <DesktopClientUiProvider><main className="channel-profiles-preview">
-    <header><div><small>Conversation Channels</small><h1>Original conversation</h1></div>
+    <header><div><small>Connectors → Agent Connectors</small><h1>Original conversation</h1></div>
       <ConnectorHeaderLinks bindings={[data.binding]} issue="" checking={false} retainedSetup={false} syncEnabled nameVersion={0} visible onOpen={() => {}} onConnect={() => {}} onMenuOpen={() => {}} /></header>
     <section aria-label="Original conversation messages"><SettingsNavigation.Provider value={settingsNavigation}>
       {data.messages.map(message => <ConversationMessage key={message.id} messageId={message.id} content={message.content}

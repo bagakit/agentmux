@@ -30,7 +30,8 @@ it('the mounted local and global manuals expose the same actual Message Tool ges
   expect(ids.length).toBeGreaterThan(0)
   expect([...local.querySelectorAll<HTMLElement>('[data-binding-id]')].map(row => row.dataset.bindingId)).toEqual(ids)
   expect(local.querySelector('[data-shortcut-group="terminal"]')).toBeNull()
-  expect(local.querySelector('[data-binding-id="message-tool.send-immediately"]')?.textContent).toContain('Does not interrupt')
+  const direct = COMPOSER_KEYBOARD_BINDINGS.find(binding => binding.id === 'message-tool.send-immediately')!
+  expect(local.querySelector('[data-binding-id="message-tool.send-immediately"]')?.textContent).toContain(direct.description)
   await dom.click('[data-settings-target="keyboard-shortcuts"]')
   const global = dom.container.querySelector('[data-settings-pane="keyboard-shortcuts"]')!
   expect([...global.querySelectorAll<HTMLElement>('[data-shortcut-group="message-tool"] [data-binding-id]')].map(row => row.dataset.bindingId)).toEqual(ids)
@@ -38,13 +39,13 @@ it('the mounted local and global manuals expose the same actual Message Tool ges
   expect(save).not.toHaveBeenCalled()
 })
 
-it('groups the four independent Message Tool modules across the real catalog, Overview, navigation and search', async () => {
+it('groups the five Messages modules across the real catalog, Overview, navigation and search', async () => {
   const groups = settingsNavGroups('')
-  const messageTool = groups.find(group => group.id === 'message-tool')!
-  expect(messageTool.title).toBe('Message Tool')
-  expect(messageTool.items.map(item => item.title)).toEqual(['User Input', 'A2A', 'Automation', 'Prompts'])
-  expect(messageTool.items.map(item => item.id)).toEqual(['message-tool', 'a2a', 'automation', 'prompts'])
-  expect(groups.filter(group => group.id !== 'message-tool').flatMap(group => group.items).some(item => item.id === 'prompts')).toBe(false)
+  const messages = groups.find(group => group.id === 'messages')!
+  expect(messages.title).toBe('Messages')
+  expect(messages.items.map(item => item.title)).toEqual(['User Input', 'InApp', 'A2A', 'Automation', 'Prompts'])
+  expect(messages.items.map(item => item.id)).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'automation', 'prompts'])
+  expect(groups.filter(group => group.id !== 'messages').flatMap(group => group.items).some(item => item.id === 'prompts')).toBe(false)
   expect(groups.find(group => group.id === 'preferences')!.items.some(item => item.id === 'notifications')).toBe(true)
   const save = vi.spyOn(api.config, 'save')
   await dom.render(<SettingsPanel onClose={() => {}} />)

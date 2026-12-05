@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppConfig, HostConfig, HostCheckResult, SshHostConfig } from '../src/shared/contracts'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
+import { networkNodeSettingsModule } from '../src/renderer/src/components/settings/modules/network-node'
 import { hostsSettingsModule } from '../src/renderer/src/components/settings/modules/hosts'
 import { inappConversationSettingsModule } from '../src/renderer/src/components/settings/modules/inapp-conversation'
 import { mobileSettingsModule } from '../src/renderer/src/components/settings/modules/mobile'
@@ -17,7 +18,7 @@ import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { connectionsConfig, deviceInvitation, deviceList } from '../scripts/fixtures/settings-connections/data'
 
 const dom = composerDOM(), H = 'host-01', J = 'host-02'
-const hostRoute = { section: 'hosts', hostId: 'local' } as const
+const hostRoute = { section: 'network-node', field: 'connection', hostId: 'local' } as const
 const originalCheckHost = useAppStore.getState().checkHost
 let config: AppConfig, unsubscribe: (() => void) | undefined
 beforeEach(async () => {
@@ -30,13 +31,13 @@ beforeEach(async () => {
 })
 afterEach(() => unsubscribe?.())
 function LiveHost() {
-  const current = useAppStore(state => state.config)!, Pane = hostsSettingsModule.Pane
+  const current = useAppStore(state => state.config)!, Pane = networkNodeSettingsModule.Pane
   return <div className="settings-page"><Pane config={current} active={true} onClose={() => {}} onNavigate={() => {}} navigationRequest={hostRoute} /></div>
 }
 function Shell({ section }: { section: SettingsPageId }) {
-  return <SettingsPanel initialSection={section} navigationRequest={section === 'hosts' ? hostRoute : undefined} onClose={() => {}} />
+  return <SettingsPanel initialSection={section} navigationRequest={section === 'network-node' ? hostRoute : undefined} onClose={() => {}} />
 }
-const pane = () => dom.container.querySelector<HTMLElement>('[data-settings-pane="hosts"]') ?? dom.container
+const pane = () => dom.container.querySelector<HTMLElement>('[data-settings-pane="network-node"]') ?? dom.container
 const editor = () => pane().querySelector<HTMLElement>('[data-resource-editor]')!
 const name = () => editor().querySelector<HTMLInputElement>('[data-host-name]')!
 const search = () => pane().querySelector<HTMLInputElement>('[aria-label="Filter hosts"]')!
@@ -50,7 +51,14 @@ async function fill(node: HTMLInputElement, value: string) {
     node.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+async function waitForHostEditor() {
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(pane().querySelector('[data-resource-view]')).not.toBeNull()
+  })
+}
 async function showList() {
+  await waitForHostEditor()
   const button = pane().querySelector<HTMLButtonElement>('[aria-label="List"]')
   if (button?.getAttribute('aria-pressed') !== 'true') await act(async () => button?.click())
 }
@@ -68,14 +76,16 @@ async function save() { await dom.click('[data-settings-save-bar] button'); awai
 async function saveHosts() { await dom.click('[data-resource-view] > [data-settings-save-bar] button'); await act(async () => {}) }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
 
-describe('Conversation Channels settings', () => {
-  it('catalog: every navigation projection has the same conversation channel contributions without authorization guesses', async () => {
-    const groups = settingsNavGroups(''), connections = groups.find(group => group.id === 'conversation-channels')
-    expect(groups.find(group => group.id === 'cluster')?.items.map(item => item.id), 'Cluster groups Node publication, Host connections and Remote work').toEqual(['network-node', 'hosts', 'remote-execution'])
-    expect(connections?.items.map(item => item.id), 'Conversation Channels owns only the in-app and external conversations').toEqual(['inapp-conversation', 'lark', 'discord', 'telegram', 'slack'])
+describe('Messages and Connectors settings', () => {
+  it('catalog: every navigation projection distinguishes Messages and Connectors without authorization guesses', async () => {
+    const groups = settingsNavGroups(''), connections = groups.find(group => group.id === 'connectors')
+    expect(groups.find(group => group.id === 'cluster')?.items.map(item => item.id), 'Cluster groups Node publication, Host connections and Remote work').toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
+    expect(groups.find(group => group.id === 'messages')?.items.map(item => item.id), 'Messages owns InApp').toContain('inapp-conversation')
+    expect(connections?.items.map(item => item.id), 'Connectors lists both identities and no InApp').toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark'])
     expect(hostsSettingsModule.title).toBe('Mesh')
     expect(groups.find(group => group.id === 'cluster')?.title).toBe('Cluster')
-    expect(groups.find(group => group.id === 'preferences')?.items.slice(0, 2).map(item => item.id)).toEqual(['profile', 'mobile'])
+    expect(groups.find(group => group.id === 'preferences')?.items[0]?.id).toBe('mobile')
+    expect(groups.find(group => group.id === 'human-context')?.items[0]?.id).toBe('profile')
     expect(groups.find(group => group.id === 'cluster')?.items.find(item => item.id === 'network-node')?.title).toBe('Node')
     expect(groups.find(group => group.id === 'toolkit')?.items.map(item => item.id)).not.toContain('lark')
     expect(groups.some(group => (group.id as string) === 'connections')).toBe(false)
@@ -83,20 +93,20 @@ describe('Conversation Channels settings', () => {
     const phoneResults = visibleSettingsSections('手机').map(item => item.id)
     expect(phoneResults).toContain('mobile')
     expect(phoneResults).not.toContain('inapp-conversation')
-    expect(visibleSettingsSections('ssh').map(item => item.id)).toContain('hosts')
+    expect(visibleSettingsSections('ssh').map(item => item.id)).toContain('network-node')
     expect(new Set(settingsModules.map(item => item.id)).size).toBe(settingsModules.length)
     expect(settingsModules.some(item => (item.id as string) === 'amux-conversation')).toBe(false)
     expect(inappConversationSettingsModule.savedSummary(config)).toContain('Conversation detail')
     expect(mobileSettingsModule.savedSummary()).toBe('Phone and device access')
     await dom.render(<Shell section="overview" />)
-    expect(dom.container.querySelector('#settings-overview-conversation-channels')).not.toBeNull()
+    expect(dom.container.querySelector('#settings-overview-connectors')).not.toBeNull()
     expect(dom.container.querySelector('#settings-overview-cluster')).not.toBeNull()
     expect(dom.container.querySelector('[aria-labelledby="settings-overview-preferences"] [data-settings-section="mobile"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-settings-section="network-node"] .settings-overview__entry-label')?.textContent).toBe('Node')
-    expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-conversation-channels"] [data-settings-section]')]
-      .map(node => node.dataset.settingsSection)).toEqual(['inapp-conversation', 'lark', 'discord', 'telegram', 'slack'])
+    expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-connectors"] [data-settings-section]')]
+      .map(node => node.dataset.settingsSection)).toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark'])
     expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-cluster"] [data-settings-section]')]
-      .map(node => node.dataset.settingsSection)).toEqual(['network-node', 'hosts', 'remote-execution'])
+      .map(node => node.dataset.settingsSection)).toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
     expect(dom.container.querySelectorAll('[data-settings-pane]')).toHaveLength(0)
     expect(api.deviceManagement.ls).not.toHaveBeenCalled()
   })
@@ -120,7 +130,7 @@ describe('Conversation Channels settings', () => {
   it('uses singular Host wording for one connected machine', async () => {
     const local = config.hosts.find(host => host.kind === 'local')!
     useAppStore.setState({ config: { ...config, hosts: [local] } })
-    await dom.render(<LiveHost />)
+    await dom.render(<LiveHost />); await waitForHostEditor()
     expect(pane().querySelector('.remote-management__scope')?.textContent).toBe('1host0 remote')
     expect(pane().querySelector('.remote-management__scope')?.textContent).not.toContain('1 hosts')
   })
@@ -174,7 +184,7 @@ describe('Conversation Channels settings', () => {
   })
   it('visited Host instance and draft survive devices while hidden device reads stop', async () => {
     vi.spyOn(api.deviceManagement, 'link').mockResolvedValue(structuredClone(deviceInvitation))
-    await dom.render(<Shell section="hosts" />); await select(H); await toggleAdvanced(true); await fill(name(), 'Across device section')
+    await dom.render(<Shell section="network-node" />); await select(H); await toggleAdvanced(true); await fill(name(), 'Across device section')
     const originalPane = pane(), originalField = name(), originalDisclosure = editor().querySelector('.host-edit-disclosure')
     await dom.click('[data-settings-target="mobile"]')
     expect(api.deviceManagement.ls).toHaveBeenCalledExactlyOnceWith({})
@@ -183,7 +193,7 @@ describe('Conversation Channels settings', () => {
     await act(async () => invite.click())
     expect(api.deviceManagement.link).toHaveBeenCalledExactlyOnceWith({})
     expect(dom.container.querySelector('[aria-label="Phone connection link"]')).not.toBeNull()
-    await dom.click('[data-settings-target="hosts"]')
+    await dom.click('[data-settings-target="network-node"]')
     expect(pane()).toBe(originalPane); expect(name()).toBe(originalField); expect(name().value).toBe('Across device section')
     expect(editor().querySelector('.host-edit-disclosure')).toBe(originalDisclosure)
     expect((originalDisclosure as HTMLDetailsElement).open).toBe(true)
@@ -243,12 +253,17 @@ describe('Conversation Channels settings', () => {
     const documentation = [...native.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Open amux Protocols')!
     await act(async () => { documentation.focus(); documentation.click() })
     const protocols = document.querySelector<HTMLElement>('.documentation-dialog')!
-    expect(protocols.querySelector('[aria-label="amux protocol reference"]')).not.toBeNull()
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(protocols.querySelector('[aria-label="amux protocol reference"]')).not.toBeNull()
+    })
     const template = protocols.querySelector<HTMLDetailsElement>('[data-protocol-entry="context"]')!
     expect(template).not.toBeNull()
     await act(async () => { template.open = true; template.dispatchEvent(new Event('toggle')) })
     expect(template.textContent).toContain('Templates')
-    expect(template.textContent).toContain('{{content}}')
+    const templates = template.querySelector<HTMLDetailsElement>('.amux-protocols__templates')!
+    await act(async () => { templates.open = true; templates.dispatchEvent(new Event('toggle')) })
+    expect(templates.textContent).toContain('{{content}}')
     expect(template.querySelector('[data-protocol-example="context"]')).not.toBeNull()
     expect(protocols.querySelector('[data-settings-save-bar]')).toBeNull()
     expect(native.hidden).toBe(false)
