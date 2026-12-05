@@ -35,6 +35,14 @@ try {
   const receipt = delivery
     ? { result: await rpc.call(remoteEndpoint ? 'agent.takeover.deliver' : 'agent.takeover.deliver.inspect', JSON.parse(delivery)) }
     : await readCreation()
+  if (delivery && !remoteEndpoint) {
+    const { source, recipient } = JSON.parse(delivery)
+    for (const [direction, participant] of [['incoming', recipient], ['outgoing', source]]) {
+      if (!participant.agentSessionId) continue
+      receipt[direction] = await rpc.call('agent.takeover.deliver.ls', { expectedRuntimeId: runtimeId, direction,
+        subject: { runtimeId: participant.expectedRuntimeId, agentSessionId: participant.agentSessionId } })
+    }
+  }
   const draft = (await spatial.read()).graph.resources['region:original-region']?.draft
   console.log(JSON.stringify({ ...receipt, draft, pid: process.pid, controls,
     graphUnchanged: original === await readFile(join(root, 'spatial.json'), 'utf8') }))

@@ -167,7 +167,8 @@
     "native-turn-model": "packages/core/test/native-completion-authority.test.ts",
     "context-delivery": "apps/host/test/context-delivery.test.ts",
     "retained-creation-branches": "packages/core/test/agent-creation-index.test.ts",
-    "creation-path-restart": "packages/core/test/agent-creation-path.test.ts"
+    "creation-path-restart": "packages/core/test/agent-creation-path.test.ts",
+    "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts"
   },
   "coverage": {
     "performance": [
@@ -238,7 +239,8 @@
       "hook-receipt-cli",
       "context-delivery",
       "retained-creation-branches",
-      "creation-path-restart"
+      "creation-path-restart",
+      "original-takeover-endpoints"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -313,7 +315,8 @@
       "existing-takeover-delivery",
       "retained-session-pages",
       "focus-source-discovery",
-      "creation-path-restart"
+      "creation-path-restart",
+      "original-takeover-endpoints"
     ],
     "memory": [
       "local-guide-isolation",
@@ -333,8 +336,9 @@
       "context-api",
       "focus-source-discovery",
       "human-sources",
-      "retained-creation-branches"
+      "retained-creation-branches",
+      "original-takeover-endpoints"
     ]
   },
-  "revision": "40d747d1003884f9c94e31e68d0e5c3552c953458d0ba8e851cb59743cbc80a1"
+  "revision": "c752c2cee0b4105c2be2bf1ee1c7749facc1c05e0e5655b576c6cacdeeae3db1"
 }

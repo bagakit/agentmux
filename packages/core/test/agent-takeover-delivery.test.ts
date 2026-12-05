@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { promisify } from 'node:util'
@@ -91,6 +91,47 @@ it('delivers the exact original context into an existing conversation without cr
   expect(await f.spatial.read()).toEqual(before)
   expect(f.started).toHaveLength(0)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('finds one original handoff from either participant by RPC and CLI without sending it again', async () => {
+  const { f, request, completed, existing } = await fixture()
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+  const observe = vi.spyOn(f.client, 'inspectAgentInput')
+  const method = 'agent.takeover.deliver.ls'
+  const runtimeId = f.owner.runtimeId
+  const inbound = { direction: 'incoming' as const, expectedRuntimeId: runtimeId, subject: { runtimeId, agentSessionId: existing.agentSessionId } }
+  const outbound = { ...inbound, direction: 'outgoing' as const, subject: { runtimeId, agentSessionId: f.source.agentSessionId } }
+  await expect(f.rpc.call(method, inbound, { credentials: f.credentials })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(f.rpc.call(method, { ...inbound, expectedRuntimeId: 'another-owner' })).rejects.toThrow()
+  expect(await f.rpc.call(method, inbound)).toMatchObject({ records: [], nextCursor: null })
+  await f.rpc.call('agent.takeover.deliver', request)
+  const confirmed = await completed()
+  await f.rpc.call('agent.takeover.deliver', request)
+  observe.mockClear()
+  const page = await f.rpc.call(method, inbound)
+  expect(page).toMatchObject({ direction: 'incoming', subject: inbound.subject, owner: { runtimeId },
+    coverage: { scope: 'selected-owner', history: 'recorded-deliveries', unindexed: false }, nextCursor: null,
+    records: [{ operationId: request.operationId, handoff: 'confirmed', inputKey: confirmed.inputKey,
+      source: { runtimeId, agentSessionId: f.source.agentSessionId, run: f.source.run },
+      recipient: { runtimeId, agentSessionId: existing.agentSessionId, run: existing.run } }] })
+  expect(observe).toHaveBeenCalledOnce()
+  expect(JSON.stringify(page)).not.toContain('read-via=')
+  expect((await f.rpc.call(method, outbound)).records).toEqual(page.records)
+  expect((await f.rpc.call(method, { ...inbound, direction: 'outgoing' })).records).toEqual([])
+  expect((await f.rpc.call(method, { ...inbound, subject: { ...inbound.subject, runtimeId: 'different' } })).records).toEqual([])
+  const input = join(f.root, 'lookup.json')
+  await writeFile(input, JSON.stringify(inbound))
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    '--no-warnings', '--experimental-loader', new URL('./fixtures/agent-takeover-source-loader.mjs', import.meta.url).href,
+    new URL('../src/agentmux.ts', import.meta.url).pathname, '--endpoint', 'unix://' + f.endpointPath,
+    'agent', 'takeover', 'deliver', 'ls', '--input', input
+  ], { env: objectCliEnvironment(f.root) })
+  expect(JSON.parse(stdout)).toMatchObject({ ok: true, result: page })
+  observe.mockRejectedValue(new Error('Exact recipient unavailable'))
+  expect(await f.rpc.call(method, inbound)).toMatchObject({ records: [{ operationId: request.operationId, handoff: 'unconfirmed' }] })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  expect((await f.client.readAgentSession('neighbor'))?.creation).toEqual(existing.creation)
 })
 
 it('requires an explicit continuation after a pending input, transfers before closing and reopens both original receipts', async () => {
@@ -231,6 +272,9 @@ it('reopens a completed source Stop in a fresh Core process without a live recei
   const confirmed = await f.rpc.call('agent.takeover.deliver', request)
   expect(confirmed.sourceStop?.operationId).toBe('close-before-restart')
   const reopened = await reopenDelivery(f, request)
+  expect(reopened.incoming.records).toEqual(reopened.outgoing.records)
+  expect(reopened.incoming.records).toMatchObject([{ operationId: request.operationId,
+    inputKey: confirmed.inputKey, source: { agentSessionId: f.source.agentSessionId, closeOperationId: 'close-before-restart' } }])
   expect(reopened).toMatchObject({ controls: 0, graphUnchanged: true, draft: 'Keep the unsent original.',
     result: { inputKey: confirmed.inputKey, handoff: 'unconfirmed',
       sourceStop: { admission: 'retained', operationId: 'close-before-restart', expectedRun: f.source.run } } })
