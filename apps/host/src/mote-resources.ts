@@ -709,9 +709,12 @@ export class ScratchTopics {
   async prepareAgent(workspace: WorkspaceRecord, topicId: string, input: {
     providerId: AgentProviderId
     sessionId: string
+    expectedDirectoryPath?: string
   }): Promise<PreparedScratchAgentTopic> {
     const snapshot = await this.ensure(workspace, topicId)
     const absolutePath = snapshot.physicalDirectoryPath!
+    if (input.expectedDirectoryPath !== undefined && absolutePath !== input.expectedDirectoryPath)
+      throw new Error('The original Topic directory changed. Re-read its location before starting a new conversation.')
     const instructions = await initialFileContext(absolutePath, TOPIC_AGENT_INSTRUCTIONS_PATH)
     const memoryContext = snapshot.kind === 'mote' ? await initialFileContext(absolutePath, MOTE_MEMORY_PATH) : null
     const behaviorContext = snapshot.kind === 'mote' ? await this.behaviorContext(absolutePath) : null

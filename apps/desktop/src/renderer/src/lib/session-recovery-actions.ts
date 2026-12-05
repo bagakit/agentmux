@@ -275,7 +275,9 @@ export async function startNewConversation(source: RecoverySource, expected: { e
     content: { kind: 'new-agent', executorId, ...(launchOptions ? { launchOptions } : {}) }
   }, undefined, { besideTabId: source.tabId, ...(executorRevision ? { executorRevision } : {}), authorize: launch => {
     if (!ownsExecution()) return false
-    return !launch || launch.hostId === hostId && launch.workspacePath === session.workspacePath &&
+    if (!launch) return true
+    const executionPath = launch.scratchTopicId === undefined ? launch.workspacePath : launch.expectedTopicPath
+    return launch.hostId === hostId && executionPath === session.workspacePath &&
       launch.executorId === executorId && launch.executorRevision === executorRevision && dequal(launch.launchOptions, launchOptions)
   }, recovery: {
     hostId: source.hostId, agentSessionId: source.agentSessionId, tabId: source.tabId, regionId: source.regionId, mode: 'start-new', executorId

@@ -881,10 +881,10 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
     }
     if (binding.createAgent && operation === 'agent.open' && (request.content.kind === 'new-agent' || request.content.kind === 'fork-agent')) {
       const resourceWorkspace = ports.get().config?.workspaces.find(workspace => workspace.id === zone.workspaceId)
-      const topicId = !executionWorkspace && zone.kind === 'home' && resourceWorkspace ? topics.find(topic => topicContentZoneId(resourceWorkspace, topic) === zone.zoneId)?.id : undefined
+      const topicId = !forkParent && !executionWorkspace && target.address.workspaceId === SCRATCH_WORKSPACE_ID &&
+        zone.kind === 'home' && resourceWorkspace ? topics.find(topic => topicContentZoneId(resourceWorkspace, topic) === zone.zoneId)?.id : undefined
       const launchHostId = forkExecutionHostId ?? executionWorkspace?.hostId ?? zone.hostId
-      const launch: Parameters<SpatialControlPorts['launch']>[0] = { executorId: executorId!, hostId: launchHostId, workspacePath: forkParent?.workspacePath ?? executionWorkspace?.path ?? (topicId && target.address.workspaceId === SCRATCH_WORKSPACE_ID
-          ? ports.get().config!.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)!.path : zone.directoryPath),
+      const launch: Parameters<SpatialControlPorts['launch']>[0] = { executorId: executorId!, hostId: launchHostId, workspacePath: forkParent?.workspacePath ?? executionWorkspace?.path ?? (topicId ? resourceWorkspace!.path : zone.directoryPath),
         agentSessionId: sessionId, createOperationId: request.requestId,
         ...(toolWorkspace && executionWorkspace ? { executionWorkspaceId: executionWorkspace.id } : {}),
         ...(toolWorkspace ? { toolWorkspace: structuredClone(toolWorkspace) } : {}),
@@ -893,7 +893,8 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
         ...(options?.executorRevision === undefined ? {} : { executorRevision: options.executorRevision }),
         ...(request.content.kind === 'new-agent' && request.content.derivedFrom ? { derivedFrom: request.content.derivedFrom } : {}),
         ...(request.content.kind === 'new-agent' && request.content.nativeResumeSource ? { nativeResumeSource: request.content.nativeResumeSource } : {}),
-        ...(!forkParent && topicId && target.address.workspaceId === SCRATCH_WORKSPACE_ID ? { scratchTopicId: topicId } : {}),
+        ...(topicId ? { scratchTopicId: topicId,
+          ...(options?.recovery?.mode === 'start-new' ? { expectedTopicPath: zone.directoryPath } : {}) } : {}),
         ...(request.content.prompt === undefined ? {} : { prompt: request.content.prompt }),
         ...(request.content.inputEpoch === undefined ? {} : { inputEpoch: request.content.inputEpoch }),
         ...(request.content.inputRuntimeId === undefined ? {} : { inputRuntimeId: request.content.inputRuntimeId }),

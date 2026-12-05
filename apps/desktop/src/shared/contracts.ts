@@ -908,6 +908,8 @@ export type AgentLaunchInput = {
   hostId: string
   workspacePath: string
   scratchTopicId?: string
+  /** For same-directory recovery, workspacePath names the container. Pin the resolved Topic separately. */
+  expectedTopicPath?: string
   agentSessionId?: string
   createOperationId?: string
   forkSource?: AgentMuxAgentCreateInput['forkSource']

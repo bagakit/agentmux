@@ -1350,6 +1350,7 @@ export class RuntimeController {
           }
           preparedTopic = await this.scratchTopics.prepareAgent(scratch, request.scratchTopicId, {
             providerId: executor.providerId,
+            ...(request.expectedTopicPath === undefined ? {} : { expectedDirectoryPath: request.expectedTopicPath }),
             sessionId: request.agentSessionId
           })
         }
