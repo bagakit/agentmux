@@ -179,6 +179,7 @@ import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type Agent
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
 import { AgentMuxSpatialStateStore, spatialCatalog, spatialAgentLocationCatalog, resolveSpatialRegion } from './spatial-state.js'
+import { addProjectTopic, projectTopicZoneId } from './project-topic.js'
 import { spatialDirectoryCatalog } from './spatial-graph.js'
 import { displayLabel, type AgentMuxNameContext } from './display-label.js'
 import { createHash } from 'node:crypto'
@@ -548,6 +549,7 @@ const NATIVE_FIELDS = {
   [MOTE_GROUP_MEMBER_ORIGIN]: ['member', 'action', 'key', 'ref', 'claim', 'discussion', 'body', 'note', 'inputEpoch', 'authorHuman'],
   'space.link.ensure': ['target','operationId'], 'space.link.resolve': ['address'],
   'space.snapshot': ['reference'], 'space.apply': ['reference','expectedRevision','changes'], 'space.watch': ['reference','after'],
+  'space.project-topic.create': ['spaceId','sourceZoneId','topicId','title','expectedRevision'],
   'space.state': [], 'space.commit': ['expectedRevision','graph','allowEntityRemoval','removedProjectGroupIds'],
   'space.agent-locations': ['runtimeId','agentSessionIds'],
   'space.resolve': ['tabId','regionId','direction'],
@@ -3705,7 +3707,22 @@ export class AgentMuxRpcService {
       const input = parseTopicParams(method, params)
       if (!this.ports.topics && !this.ports.forwardControl) throw new AgentMuxError('The original Host Topic content owner is unavailable. Existing content and Agents remain available.', 'CONTROL_UNAVAILABLE')
       context.signal?.throwIfAborted()
-      const result = this.ports.topics ? await this.ports.topics.call(method, input, context)
+      // Template creation uses the same trusted local actor as file.create and file.mkdir.
+      // The receiving Core authenticates its own caller when this request is forwarded.
+      const localTemplate = this.ports.topics && method === 'topic.knowledge.template'
+      const templateCaller = localTemplate ? await this.authenticated(context) : undefined
+      const ownerContext = localTemplate ? {
+        ...context,
+        actor: templateCaller ? { kind: 'agent' as const, id: templateCaller.agentSessionId } : context.principal,
+        ...(templateCaller ? { callerHostId: templateCaller.hostId } : {}),
+        assertCurrent: async () => {
+          context.signal?.throwIfAborted()
+          await context.assertCurrent?.()
+          await this.assertRuntimeFence(context)
+          if (templateCaller) await this.authenticated(context)
+        }
+      } : context
+      const result = this.ports.topics ? await this.ports.topics.call(method, input, ownerContext)
         : await this.ports.forwardControl!<TopicMethod>(method, input, context)
       return parseTopicResult(method, result, input) as AgentMuxRpcResult<M>
     }
@@ -4379,6 +4396,18 @@ export class AgentMuxRpcService {
         const actor:import('./notebook-catalog.js').NotebookActor|undefined=caller?{kind:'agent',id:caller.agentSessionId}:context.principal?{kind:context.principal.kind,id:context.principal.id}:undefined
         if(!actor)throw new AgentMuxError('Notebook writing requires the authenticated original user, device or Agent. Knowledge and Runs are retained.', 'CONTROL_PERMISSION_DENIED')
         result={state:await this.notebooks.apply(p as unknown as import('./notebook-catalog.js').NotebookWrite,actor)};break
+      }
+      case 'space.project-topic.create': {
+        const input = { spaceId: rpcString(p.spaceId, 'Project Space'), sourceZoneId: rpcString(p.sourceZoneId, 'Original Zone'),
+          topicId: rpcString(p.topicId, 'New project Topic'), title: rpcString(p.title, 'Project Topic title'),
+          expectedRevision: rpcCount(p.expectedRevision, -1, Number.MAX_SAFE_INTEGER) }
+        const current = await this.spatial.readForLayout()
+        if (!current || current.revision !== input.expectedRevision)
+          throw new AgentMuxError('Inspect the current project and its directory before creating a Topic.', 'SPATIAL_STATE_CONFLICT')
+        const graph = addProjectTopic(current.graph, input)
+        const saved = await this.spatial.commit({ expectedRevision: input.expectedRevision, graph })
+        result = { ...input, zoneId: projectTopicZoneId(input.topicId), revision: saved.revision, diskDurability: 'confirmed' }
+        break
       }
       case 'space.state': result = {state:await this.spatial.readForLayout()}; break
       case 'space.agent-locations': {
