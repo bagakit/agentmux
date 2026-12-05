@@ -104,7 +104,7 @@ Tab 级投影只保当前展示位置的一行身份／操作带，不再套上�
 - 文件树目录右键菜单的“作为项目打开”使用现有菜单语言，不增加常驻图标或行高；行为见交互合同[《Folder 与项目树》](../behavior/spaces-and-layout.md#folder-与项目树)。
 - 分屏菜单的 `Move to New Tab` 继续表达搬动，完成后源处不留同一 Agent 的副本；不新增常驻重复视图提示。移动与额外投影的行为约束见交互合同[《统一概念与空间寻址》](../behavior/spaces-and-layout.md#统一概念与空间寻址)。
 - Project Rail 的“移除视图”放在项目行的 context menu 中，使用危险动作语义但不画成常驻删除图标；确认文案必须说清楚“只从侧栏移除，磁盘文件不受影响”。路径失效时的“重设路径”是错误面中的次级按钮，与 Retry 并列但不抢错误标题，选择成功后仍回到同一行的工作面。
-- 路径聚合分组与真实嵌套必须一眼可分：真实目录集合的成员向内一格，真实嵌套继续缩进，组间紧凑留白表达归属；不画箭头与细结构线，层级差与权重只见[《Project Rail 与 Topic 行密度》](#project-rail-与-topic-行密度)。分组头仍轻于项目标题。
+- 路径聚合分组与真实嵌套必须一眼可分：真实目录集合的成员向内一格，真实嵌套继续缩进，组间紧凑留白表达归属；不画箭头与细结构线，层级差与权重只见[《Project Rail 与 Topic 行密度》](#project-rail-与-topic-行密度)。分组头仍轻于项目标题。分组标题常驻组名，折叠后仍可见成员活动。路径沿用目录行的悬停和键盘提示规则。
 - Branch／Worktree 与 Topic 沿同一控件语言选择原工作面；资源身份与准确空间选择只见交互合同[《Project 与 Workspace》](../behavior/spaces-and-layout.md#project-与-workspace)。呈现不另定义选中字段，也不复制原布局、Session 或 Runtime。
 - hover／active、输入焦点、圆角刻度与 Tab 选中态只见全局视觉合同[《圆角》](shared-rules.md#圆角)与[《控件语言》](shared-rules.md#控件语言)。
 - Composer 表面的材质与焦点语言只见[输入工具与邮箱的呈现](conversation-input.md#composer-静息密度与主操作)。
