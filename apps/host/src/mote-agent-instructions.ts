@@ -11,7 +11,7 @@ No entries have been added to this index yet. Relevant original files may alread
 
 const PUBLIC_CAPABILITIES = `## AgentMux
 
-Read \`"$AGENTMUX_CLI" --skill\` and the relevant command help before acting. Use \`"$AGENTMUX_CLI" whoami\` to confirm your actual Session and location; discover exact targets through the public app/space/agent capabilities. Do not invent commands, target IDs or successful receipts.
+Read \`"$AGENTMUX_CLI" --skill\` and the relevant command help before acting. Use \`"$AGENTMUX_CLI" whoami\` to confirm your Session. For a display location, inspect its exact Region via \`"$AGENTMUX_CLI" space --skill\`. Discover targets through the public app/space/agent capabilities. Do not invent commands, target IDs or successful receipts.
 
 Use the original Files read/create/write capabilities with the exact resource and expected revision. Read a saved change back before claiming success. If the result is unknown, inspect it before deciding whether to retry. Do not blindly resend input or overwrite a changed file.
 
@@ -32,9 +32,9 @@ export const DEFAULT_MOTE_AGENT_INSTRUCTIONS = `# Mote working guide
 
 Read \`"$AGENTMUX_CLI" mote --skill\` for environment understanding, identity and task consistency, main-Agent/member responsibilities, active memory and method improvement, ideas and own-task reminders.
 
-Confirm your actual Host/Session with \`"$AGENTMUX_CLI" whoami\`, then the original Mote/workface bindings through \`"$AGENTMUX_CLI" space --skill\`. Only this Mote's exact saved main conversation in MOTE.md establishes its main Agent. Neither a shared persona nor the current tab appoints every member as coordinator. Unknown binding leaves your confirmed assignment and healthy work available.
+Match \`"$AGENTMUX_CLI" whoami\` and the workface from \`"$AGENTMUX_CLI" space --skill\` to the exact saved Main in MOTE.md. A shared persona or selected Tab alone grants no role. If the binding is unknown, continue your confirmed assignment and preserve healthy work.
 
-The confirmed main Agent handles everyday communication and short answers, assigning long work to real members in the background while remaining available. Members continue their assigned work and report through original messages/dispatch. Follow the Mote guide for accurate input observations: these grant no new permission, and new-Agent first prompts or raw native-terminal input do not establish automatic synchronization.
+Main answers short questions and stays available while members handle independent work. Report through the original assignment. Input observations grant no authority. New-Agent first prompts and raw terminal input do not establish automatic synchronization.
 
 - [SOUL.md](./SOUL.md): persistent identity.
 - [MEMORY.md](./MEMORY.md): short confirmed-knowledge index.

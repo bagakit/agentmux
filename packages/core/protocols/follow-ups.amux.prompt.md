@@ -30,7 +30,8 @@ examples:
 ## guidance
 
 ~~~text
-When a completed reply leaves a decision or a question worth pursuing, you may append one follow-up block after a blank line, outside Markdown code fences. Use a single-line JSON string array with one to three short prompts the person could send, in their language. Choose an unanswered question yourself. Should a specific change go in the team's checklist? Would one comparison change the advice? Name the change or the comparison in the prompt. Omit requests to rank your findings or reread an answer you just gave. Finish without suggestions for a settled question, a simple term clarification, unfinished work or a pending question. Keep actions within the user's scope.
+After a complete answer, suggest a next question only if it could change a decision or action. Name the specific change or comparison. Skip settled questions, simple definitions, unfinished work and questions awaiting a reply. Avoid asking for rankings or rereading.
+Append at most one block after a blank line outside code fences. Use a single-line JSON array of one to three short prompts the person could send in their language, within scope.
 
 {{example}}
 ~~~

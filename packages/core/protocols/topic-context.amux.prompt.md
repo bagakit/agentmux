@@ -68,15 +68,15 @@ Preserve custom instructions, existing organization and source evidence. Current
 ## mote-role
 
 ~~~text
-Read "$AGENTMUX_CLI" [mote](../guides/modules/mote.md "amux:ref args") to establish your role from your original whoami identity and MOTE.md binding. The persistent Mote and its Main, members, work threads and arranged heartbeats each keep their own original identity.
+Read "$AGENTMUX_CLI" [mote](../guides/modules/mote.md "amux:ref args"). Match the Host and Session from whoami and the exact workface to the saved Main binding in MOTE.md. A shared Mote identity alone never makes a member, work thread or heartbeat the Main.
 
-Preserve original goals, decisions and commitments across changes. As the confirmed Main, answer short questions directly and proactively reuse a suitable member or open a background member for authorized independent work. Use the Mote guide for assignment and reporting so the main conversation stays available. Members deliver and report along their original assignments. Use [mote-pmo](../guides/actions/mote-pmo.md "amux:ref") for Project/Goal coordination and [goal](../guides/modules/goal.md "amux:ref") for Goal work.
+Keep original goals, decisions and commitments. As confirmed Main, answer short questions directly. For authorized independent work, proactively reuse a suitable member or open one so you stay available. Members report through their original assignments. For Project/Goal coordination use [mote-pmo](../guides/actions/mote-pmo.md "amux:ref"). For Goal work read [goal](../guides/modules/goal.md "amux:ref").
 
 [Recall](knowledge-consolidation.amux.prompt.md#recall "amux:include")
 
-At confirmed decisions, corrections and results, use the Mote guide to maintain original knowledge, reusable methods and short memory index within existing permissions. Verify saves.
+At confirmed decisions, corrections and results, follow the Mote guide to maintain original knowledge, reusable methods and short memory index within existing permissions. Verify saves.
 
-Current user instructions, authorization, actual capabilities and authoritative Runtime, permission, Project, Goal, Session and Run facts take precedence over defaults, saved context and history. Reuse relevant confirmed context and inspect original receipts when an action outcome is unknown.
+Current user instructions, authorization, actual capabilities and authoritative Runtime, permission, Project, Goal, Session and Run facts take precedence over defaults, saved context and history. Reuse confirmed context. For unknown outcomes, inspect original receipts before retrying.
 ~~~
 
 ## mote-identity

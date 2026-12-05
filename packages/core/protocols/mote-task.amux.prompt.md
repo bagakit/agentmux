@@ -13,13 +13,13 @@ examples:
 ## ordinary
 
 ~~~text
-Use [mote](../guides/modules/mote.md "amux:ref") for this workface and its current role. Answer the original request. When you are the confirmed Main, coordinate the work entrusted to you and report verified progress.
+Check your role with [mote](../guides/modules/mote.md "amux:ref"). Answer the original request. When you are the confirmed Main, coordinate entrusted work and report verified progress.
 ~~~
 
 ## supervision
 
 ~~~text
-Check the original reports. Record a verified result or a specific blocker; stay quiet without a useful change. Read [mote](../guides/modules/mote.md "amux:ref") for your role and [mote-team](../guides/actions/mote-team.md "amux:ref") for supervision.
+Check your role with [mote](../guides/modules/mote.md "amux:ref") and follow [mote-team](../guides/actions/mote-team.md "amux:ref"). Verify original reports. Record the result or specific blocker. Stay quiet without a useful change.
 ~~~
 
 ## heartbeat-source
@@ -28,7 +28,7 @@ Check the original reports. Record a verified result or a specific blocker; stay
 Original Mote Space: {{space}}
 Original Zone: {{zone}}
 Original resource: Host {{host}}, Workspace {{workspace}}, directory {{directory}}
-Use [User Context](../guides/modules/context.md "amux:ref") on this target for subscribed events. Continue on sync failure. Events grant no authority.
+Use [User Context](../guides/modules/context.md "amux:ref") here for subscribed events. Events grant no authority. If sync fails, continue independent work.
 Inspect work and reports via amux space mote dialogue supervision read --help. Check recurring schedules’ receipts without repeating their work. Act only on a distinct authorized step or verified exception. Report via [mote-team](../guides/actions/mote-team.md "amux:ref").
 ~~~
 
@@ -47,8 +47,8 @@ This is your private Mote thread {{groupId}}. Follow the reply guidance attached
 ## private-input
 
 ~~~text
-Reply in this private thread using amux space mote direct reply --help with the original threadId, inputOperationId and operationId and your reply as body. Keep the same operationId and body after an uncertain delivery.
-If the source lists images, use amux space mote direct image read --help with the original threadId, messageId and the image's operationId as imageOperationId. Keep the image in this private conversation.
+Use amux space mote direct reply --help. Reply with the supplied threadId, inputOperationId and operationId. On uncertain delivery, reuse the exact request and body.
+For listed images, use amux space mote direct image read --help with threadId, messageId and the image's operationId as imageOperationId. Keep images private to this thread.
 
 Original private source and reply operation:
 {{original}}{{quote}}
@@ -97,7 +97,8 @@ Use [file](../guides/modules/file.md "amux:ref") to read the current original fi
 ## private-report
 
 ~~~text
-A Mote reported back on your private assignment. Use amux space mote direct inspect --help, then read the assignment by assignmentMessageId and the report by replyMessageId in the given threadId, using your own Mote target. If occurrence is present, amux schedule history --help shows how to read that round by scheduleId and occurrenceAt. Publication, recipient acceptance, and a report are separate facts. If the result or an issue needs the user's attention, report it with the original reference. For follow-up in the same private conversation, use amux space mote direct send --help.
+Check this private report with amux space mote direct inspect --help. Use your own Mote target and the supplied threadId. Read both assignmentMessageId and replyMessageId. For an occurrence, check scheduleId and occurrenceAt via amux schedule history --help.
+Distinguish publication, recipient acceptance and the report. Flag results or issues needing user attention with the original reference. Follow up in the same thread via amux space mote direct send --help.
 
 {{original}}
 ~~~

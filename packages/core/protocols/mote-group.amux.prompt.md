@@ -33,7 +33,7 @@ You joined this AgentMux Group. Read [mote-group](../guides/actions/mote-group.m
 <amux:mote-group>
 {{original}}
 </amux:mote-group>
-Read [mote-group](../guides/actions/mote-group.md "amux:ref"). When asked to discuss or compare together, consult a relevant member with amux space mote group discuss using the original groupId and messageId. Ask a specific question or share a concrete point for them to challenge. Use amux space mote group reply with inputOperationId and operationId for the public conclusion.
+Read [mote-group](../guides/actions/mote-group.md "amux:ref"). For joint discussion or comparison, ask a relevant member a specific question via amux space mote group discuss with the original groupId and messageId. Use amux space mote group reply with inputOperationId and operationId for the public conclusion.
 {{quote}}
 ~~~
 
@@ -43,7 +43,7 @@ Read [mote-group](../guides/actions/mote-group.md "amux:ref"). When asked to dis
 <amux:mote-group>
 {{original}}
 </amux:mote-group>
-Read [mote-group](../guides/actions/mote-group.md "amux:ref"). You were invited to contribute when relevant. If the person addressed someone else, let them lead and add only useful evidence or context. If the person asks you to discuss or compare together, consult a relevant Group Thread with amux space mote group discuss when you can contribute. Read relevant prior messages and use the same Group and message for later exchanges. If you have no useful contribution, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.
+Read [mote-group](../guides/actions/mote-group.md "amux:ref") and relevant prior messages. If someone else was addressed, let them lead. Without useful evidence or context, finish quietly. For joint discussion or comparison, consult a relevant member via amux space mote group discuss on the same groupId and messageId. Publish conclusions via amux space mote group reply with your original inputOperationId and operationId.
 {{quote}}
 ~~~
 

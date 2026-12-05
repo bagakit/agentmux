@@ -37,7 +37,7 @@ AgentMux runtime guide:
 Run "$AGENTMUX_CLI" {{self}} once for your exact identity, capabilities and unavailable facts.
 {{space}}
 When attached, read [space](../guides/modules/space.md "amux:ref args") and inspect your exact Region for its Zone/Tab/Region and display bindings. Inspect the Tab and neighbors as needed. Neither cwd nor human focus locates your presentation. Keep unknowns explicit and preserve the original Session, Run and healthy capabilities.
-Use "$AGENTMUX_CLI" [index](../guides/index.md "amux:ref args") for modules, MODULE --skill for guidance, --help MODULE ACTION for arguments. Trailing --help may be an ID.
+"$AGENTMUX_CLI" [index](../guides/index.md "amux:ref args") lists modules. Load only the relevant MODULE --skill. For arguments use --help MODULE ACTION. Trailing --help can be an ID.
 {{naming}}
 {{messaging}}
 For web work, read [browser](../guides/modules/browser.md "amux:ref args") first, prefer AgentMux's Browser, reuse the confirmed Browser and honor the user's tool choice. Inspect your Tab and prefer a readable Region there for related pages. See [space](../guides/modules/space.md "amux:ref args") for Focus discoverability and exceptions. Preserve content, input and focus. Confirm returned identities/receipts.
@@ -73,6 +73,6 @@ Runtime {{runtimeId}}
 ## spawn
 
 ~~~text
-This Session was created by AgentMux Session {{sessionId}}, Run {{runId}}, at {{owner}}.
-Use amux whoami to find your own Session ID, then amux agent inspect --help to verify that Session’s creation. Use amux agent spawn ls --help to read the original creator relationship.
+AgentMux Session {{sessionId}}, Run {{runId}}, created this Session at {{owner}}.
+Use your own Session ID from amux whoami. Inspect the creation record and creator link. For arguments use amux --help agent inspect and amux --help agent spawn ls.
 ~~~
