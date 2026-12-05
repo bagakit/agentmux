@@ -1,5 +1,6 @@
 export { takeoverCancellationRecord } from './agent-takeover-cancellation-record.js'
 export * from './agent-takeover-cancellation.js'
+import { matchesTakeoverInputStatus } from './agent-takeover-input-status.js'
 import { parseAgentNativeResumeSource } from './agent-native-sessions.js'
 import type { AgentNativeResumeSource } from './types.js'
 import { AgentMuxError } from './errors.js'
@@ -243,17 +244,7 @@ export function parseAgentTakeoverDeliveryResult(value: unknown, expected: Agent
   )
     return invalid('The delivery receipt does not match the original handoff.', 'CONTROL_PROTOCOL_ERROR')
   const status = p.inputStatus
-  if (
-    status !== undefined &&
-    (!p.inputKey ||
-      (status !== 'waiting' &&
-        status !== 'admitted' &&
-        status !== 'terminal-confirmed' &&
-        status !== 'not-applied' &&
-        status !== 'unknown' &&
-        status !== 'stopped') ||
-      (p.handoff === 'confirmed' && status !== 'admitted' && status !== 'terminal-confirmed'))
-  )
+  if (!matchesTakeoverInputStatus(p.handoff, status))
     return invalid('This handoff has no matching original input status.', 'CONTROL_PROTOCOL_ERROR')
   const key = p.inputKey === undefined ? undefined : validateAgentPromptInputKey(p.inputKey)
   const transfer = p.automationTransfer === undefined ? undefined : parseTakeoverAutomationReceipt(p.automationTransfer)

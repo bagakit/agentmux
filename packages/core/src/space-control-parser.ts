@@ -594,6 +594,9 @@ function report(value: unknown, code: Code): AgentMuxSpaceMutationReport {
       const run = fields(observation.run, ['runId', 'state', 'exitCode', 'exitSignal'], code)
       const runId = spaceControlId(run.runId, 'Takeover creation Run', code)
       const state = member(run.state, ['running', 'exited', 'interrupted'], 'Takeover Run state', code)
+      if (observation.handoff === 'confirmed' &&
+          (state !== 'running' || observation.initialInput === 'not-applied' || observation.initialInput === 'unknown'))
+        fail('Takeover confirmation requires a running recipient and original input evidence.', code)
       if (item.takeover === undefined || item.retirement !== undefined || source.requestId !== item.createOperationId ||
           runId !== createdRun?.runId || runId !== item.runId ||
           state !== 'exited' && (run.exitCode !== undefined || run.exitSignal !== undefined) ||

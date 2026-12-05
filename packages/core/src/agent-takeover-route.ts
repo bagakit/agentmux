@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { AgentMuxError } from './errors.js'
 import { optionalInputEpoch, validateAgentPromptInputKey } from './agent-prompt-condition.js'
+import { matchesTakeoverInputStatus } from './agent-takeover-input-status.js'
 import type { AgentTakeoverDeliveryResult, AgentTakeoverQuery } from './agent-takeover.js'
 import type { SpaceAuthoritySource } from './space-reference.js'
 import type { AgentMuxRunRef } from './types.js'
@@ -125,10 +126,9 @@ export function parseAgentTakeoverDeliveryPage(value: unknown, query: AgentTakeo
     const status = row.inputStatus
     if (key.kind !== 'prompt' || key.agentSessionId !== recipient.agentSessionId || key.expectedRun.runId !== recipient.run.runId ||
         key.submissionId !== operationId || key.attemptId !== undefined || !isDeepStrictEqual(row.inputKey, key) ||
-        status !== undefined && status !== 'admitted' && status !== 'terminal-confirmed' && status !== 'stopped' &&
-          status !== 'waiting' && status !== 'not-applied' && status !== 'unknown' ||
         row.handoff !== 'confirmed' && row.handoff !== 'unconfirmed' ||
-        row.handoff === 'confirmed' && (status !== 'admitted' && status !== 'terminal-confirmed' || row.issue !== null) ||
+        !matchesTakeoverInputStatus(row.handoff, status) ||
+        row.handoff === 'confirmed' && row.issue !== null ||
         row.handoff === 'unconfirmed' && row.issue === null) return invalid()
     const sourceRun = from.run === null ? null : { runId: run(from.run) }
     return { sequence, operationId, source: { hostId: rpcString(from.hostId, 'Original source Host'), runtimeId: rpcString(from.runtimeId, 'Original source Runtime'),
