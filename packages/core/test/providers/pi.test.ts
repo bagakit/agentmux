@@ -9,15 +9,8 @@ import { PI_HOOKS, createPiManagedHookPlan } from '../../src/providers/pi.js'
 import { AgentMuxError } from '../../src/errors.js'
 import type { AgentSemanticState } from '../../src/types.js'
 
-/**
- * T-005 的 Provider 测试。
- *
- * 证据来自**上游自己的源码**：`the canonical Pi repository`（即 `earendil-works/pi`，本机可读的
- * 第一方仓库）。每条断言的期望值都逐字取自那里的类型声明与加载器实现，不是从任何第三方项目的实现反推。
- *
- * 这些断言证明「声明与上游合同相符」。它**不**证明跑过一次真实 Pi 会话——本机没有装 pi，事件是构造的
- * 信封，不是一个真在干活的 Agent 发出来的。不冒充。
- */
+// 验证 AgentMux 的 Pi 适配合同。事件由测试构造，不依赖本机上游 checkout 或评审记录。
+// Pi 和 prime-agent 曾共用 npm 包名。这里核对实际命令、扩展目录和运行身份，不按包名推断。
 describe('Pi provider', () => {
   const providers = new AgentProviderRegistry()
   const pi = providers.get('pi')
@@ -39,32 +32,13 @@ describe('Pi provider', () => {
       }, {})
   }
 
-  describe('事件名逐字来自上游的 on() 重载', () => {
-    it('订阅的八个都是 snake_case 真名，没有一个别家的拼法', () => {
-      // 上游的事件名形如 `agent_settled`（`extensions/types.ts:1282-1298` 的 on() 重载签名）。
-      for (const name of PI_HOOK_EVENTS) {
-        expect(name).toMatch(/^[a-z]+(_[a-z]+)*$/)
-      }
-      expect([...PI_HOOK_EVENTS].sort()).toEqual([
-        'agent_settled', 'agent_start', 'before_agent_start', 'message_end',
-        'session_start', 'tool_call', 'tool_execution_end', 'tool_execution_start'
-      ])
-    })
-
-    it('绝不含任何一个别家 Provider 的拼法', () => {
-      // 别家的收尾/起始拼法：Claude 的 `Stop`/`SessionStart`、Copilot 的 `agentStop`、
-      // grok 的 `stop_cancelled`、OpenCode 的 `session.idle`。照抄任何一个都会静默失配——
-      // Pi 的 on() 只认它自己声明过的名字。
-      const foreign = ['Stop', 'agentStop', 'stop_cancelled', 'session.idle', 'SessionStart', 'PreToolUse']
-      for (const name of foreign) {
-        expect([...PI_HOOK_EVENTS]).not.toContain(name)
-      }
-    })
+  it('声明六个工作事件、agent_settled 和独立的 session_start', () => {
+    expect([...PI_HOOK_EVENTS].sort()).toEqual([
+      'agent_settled', 'agent_start', 'before_agent_start', 'message_end',
+      'session_start', 'tool_call', 'tool_execution_end', 'tool_execution_start'
+    ])
   })
 
-  /**
-   * 这一组是本轮读第一方源码翻出来的实锤，也是这个 Provider 最容易被改回去的地方。
-   */
   describe('agent_settled 是唯一的 done 来源——需要 stopReason 为 stop', () => {
     it('agent_settled 在带 stop 时判 done，无原因保持 unknown', () => {
       // 只有最后一轮 assistant 正常 stop 时判定为 done
@@ -235,34 +209,6 @@ describe('Pi provider', () => {
       expect(crossFamily.mutations[0]!.path).toMatch(/\/\.pi\/agent\/extensions\/agentmux\.js$/)
     })
 
-    it('导出的是 default 函数，不是具名导出', () => {
-      // `loader.ts:510-514`：`jiti.import(path, { default: true })` 后判 `typeof factory !== "function"`,
-      // 不是函数就整个模块被跳过。注意与 opencode 相反——那边要的是具名 `server` 导出，照抄会静默失效。
-      expect(mutation.content).toContain('export default function (pi)')
-      expect(mutation.content).not.toContain('export async function server')
-    })
-
-    it('写出去的是 JS，不是 shell 命令', () => {
-      // 命令型 Provider 通过原 Run 保留的运行器投递。
-      // Pi 没有那条通路：它的扩展面就是 in-process JS。
-      expect(mutation.content).not.toContain('ELECTRON_RUN_AS_NODE')
-      expect(mutation.content).toContain("pi.on('agent_settled'")
-    })
-
-    it('八个订阅的事件名逐个出现在源码里，一个不少', () => {
-      // 守的是「声明的清单」与「真写进文件的注册」不漂移——两份东西分居两处，改一处忘另一处不会红。
-      expect([...PI_HOOK_EVENTS]).toHaveLength(8)
-      for (const name of PI_HOOK_EVENTS) {
-        expect(mutation.content).toContain(`pi.on('${name}'`)
-      }
-    })
-
-    it('刻意不订阅 agent_end', () => {
-      // 它在 agent_settled 之前必然发生且语义已被 working 覆盖，订阅它只是多一条投递。
-      // 更要紧的是：谁把它加回来并顺手判 done，上面那组 done 断言就会红。
-      expect(mutation.content).not.toContain("pi.on('agent_end'")
-    })
-
     it('token 与 URL 在运行时从环境变量取，一个字节都不落盘', () => {
       // 进程内扩展捕获原 Run 环境，不把凭证写进共享文件。
       expect(mutation.content).toContain('process.env.AGENTMUX_HOOK_URL')
@@ -330,7 +276,12 @@ describe('Pi provider', () => {
       posts: Captured[]
       flush: () => Promise<void>
     }> {
-      const source = createPiManagedHookPlan({ PI_CODING_AGENT_DIR: fixturePath("tmp/pi-run") }).mutations[0]!.content
+      const plan = pi.planManagedHooks!({
+        workspacePath: fixturePath('tmp/ws'),
+        env: { PI_CODING_AGENT_DIR: fixturePath('tmp/pi-run') }
+      })
+      expect(plan).toBeTruthy()
+      const source = plan!.mutations[0]!.content
       const module = await import(
         /* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source, 'utf8').toString('base64')}`
       )
@@ -415,12 +366,39 @@ describe('Pi provider', () => {
       expect(payload.session_file).toBe(presentTranscript)
     })
 
-    it('注册的正好是声明的那八个事件，agent_end 不在其中', async () => {
+    it('扩展只为 Pi 注册全部声明的事件，拒绝 prime-agent', async () => {
       const ext = await loadExtension({ env: hookEnv, sessionFile: presentTranscript })
       await ext.flush()
       expect([...ext.handlers.keys()].sort()).toEqual([...PI_HOOK_EVENTS].sort())
-      expect([...ext.handlers.keys()]).toHaveLength(8)
-      expect(ext.handlers.has('agent_end')).toBe(false)
+
+      const fork = await loadExtension({
+        env: { ...hookEnv, AGENTMUX_PROVIDER_ID: 'prime-agent' },
+        sessionFile: presentTranscript
+      })
+      await fork.flush()
+      expect(fork.handlers.size).toBe(0)
+      expect(fork.posts).toEqual([])
+    })
+
+    it('扩展投出 assistant 的 stop 后，Core 等待 agent_settled 确认完成', async () => {
+      const ext = await loadExtension({ env: hookEnv, sessionFile: presentTranscript })
+      try {
+        ext.handlers.get('message_end')!({ message: { role: 'assistant', stopReason: 'stop' } }, sessionCtx)
+        ext.handlers.get('agent_settled')!({}, sessionCtx)
+      } finally {
+        await ext.flush()
+      }
+
+      const receipts = ext.posts.map(({ init }) => JSON.parse(init.body))
+      expect(receipts.map(receipt => receipt.eventName)).toEqual(['message_end', 'agent_settled'])
+      const [message, settled] = receipts.map(receipt => pi.normalizeHook({
+        ...receipt, agentSessionId: 's-pi', runId: 'run-pi', providerId: 'pi'
+      }, {}))
+      expect(message).toMatchObject({ semanticState: 'working' })
+      expect(settled).toMatchObject({
+        semanticState: 'done', lifecycleEvent: 'turn-end',
+        nativeHandle: { providerId: 'pi', sessionId: 'pi-run-session', transcriptPath: presentTranscript }
+      })
     })
 
     it('endpoint 与 token 取自环境变量，且拼进 Bearer 头', async () => {
@@ -485,9 +463,13 @@ describe('Pi provider', () => {
   })
 
   describe('接到 registry 的 managed 安装路径上', () => {
-    it('Provider.planManagedHooks 按 id 找得到它，且不需要 endpoint', () => {
+    it('Pi 使用自己的可执行文件、进程和扩展目录', () => {
+      expect(pi.catalog).toMatchObject({ id: 'pi', executable: 'pi', expectedProcess: 'pi' })
       // Pi 在修复路径没有 Binding 也能产出稳定内容；原生加载时才捕获准确 Run 的 endpoint。
-      const resolved = (new AgentProviderRegistry().get('pi').planManagedHooks?.({ workspacePath: fixturePath("tmp/ws"), env: { PI_CODING_AGENT_DIR: fixturePath("tmp/pi-agent-dir") } }) ?? null)
+      const resolved = pi.planManagedHooks!({
+        workspacePath: fixturePath('tmp/ws'),
+        env: { PI_CODING_AGENT_DIR: fixturePath('tmp/pi-agent-dir'), PRIME_AGENT_CODING_AGENT_DIR: fixturePath('tmp/prime-agent-dir') }
+      })
       expect(resolved?.providerId).toBe('pi')
       expect(resolved?.mutations[0]!.path).toBe(fixturePath("tmp/pi-agent-dir/extensions/agentmux.js"))
     })

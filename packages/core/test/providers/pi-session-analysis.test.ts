@@ -200,6 +200,8 @@ async function loadGeneratedPiExtension(options: {
     /* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source, 'utf8').toString('base64')}`
   )
   const handlers = new Map<string, (event: unknown, ctx: unknown) => void>()
+  vi.stubEnv('AGENTMUX_ENV', '1')
+  vi.stubEnv('AGENTMUX_PROVIDER_ID', 'pi')
   vi.stubEnv('AGENTMUX_HOOK_URL', options.hookUrl)
   vi.stubEnv('AGENTMUX_HOOK_TOKEN', options.hookToken)
   module.default({
@@ -211,7 +213,7 @@ async function loadGeneratedPiExtension(options: {
 }
 
 describe('Pi session analysis, native identity and hook settlement', () => {
-  it('acquires ID-only native identity when transcript is not yet flushed, enriches path on disk header, transitions to B via session_start and protects B against delayed A events', async () => {
+  it('enriches the original Pi identity and keeps it when another conversation reports session_start', async () => {
     const h = await harness()
     expect(await h.feed('forged', 'agent_start', { session_id: 'forged' }, true)).toBe(403)
     expect((await h.stored()).nativeHandle).toBeUndefined()
@@ -234,15 +236,6 @@ describe('Pi session analysis, native identity and hook settlement', () => {
       sessionId: h.nativeId,
       transcriptPath: h.transcriptPath
     })
-
-    // Establish tool execution in Session A
-    expect(await h.feed('a-tool-start', 'tool_execution_start', {
-      session_id: h.nativeId,
-      session_file: h.transcriptPath,
-      tool_name: 'bash',
-      call_id: 'tool-call-shared',
-      tool_input: { command: 'echo A' }
-    })).toBe(204)
 
     // 3. Negative transition attempts under trusted handleA.transcriptPath
     // 3a. Different ID with reason: 'startup' or 'reload' cannot transition
@@ -292,12 +285,25 @@ describe('Pi session analysis, native identity and hook settlement', () => {
     })).toBe(204)
     expect((await h.stored()).nativeHandle).toEqual(handleA)
 
-    // 4. Real generated extension load -> real session_start POST -> public Core Ingress
+    // A different conversation may be observed, but even a matching previous path cannot authorize rebinding.
+    const originalReceipt = (await h.stored()).hookReceipt
+    expect(originalReceipt).toMatchObject({ id: 'birth-enriched' })
+    expect(await h.feed('new-conversation', 'session_start', {
+      reason: 'new', previousSessionFile: handleA.transcriptPath, session_id: 'native-session-B'
+    })).toBe(204)
+    expect(await h.stored()).toMatchObject({ nativeHandle: handleA, hookReceipt: originalReceipt })
+    await h.reopen()
+    expect(h.client.agentSession(h.sessionId).nativeHandle).toEqual(handleA)
+    expect(h.start).not.toHaveBeenCalled()
+    expect(h.stop).not.toHaveBeenCalled()
+  })
+
+  it('binds an unbound Run via the generated session_start and fences delayed foreign events before resume', async () => {
+    const h = await harness()
     const ext = await loadGeneratedPiExtension({
       hookUrl: `http://127.0.0.1:${defaultAgentMuxHookPort()}/v1/events`,
       hookToken: h.token
     })
-
     const bId = 'native-session-B'
     const bTranscriptPath = join(h.root, 'transcript-B.jsonl')
     const ctxB = {
@@ -310,7 +316,7 @@ describe('Pi session analysis, native identity and hook settlement', () => {
     // Trigger generated extension handler for session_start (B transcript not yet on disk -> sends ID-only)
     ext.handlers.get('session_start')!({
       reason: 'new',
-      previousSessionFile: handleA.transcriptPath
+      previousSessionFile: h.transcriptPath
     }, ctxB)
 
     await vi.waitFor(async () => {
@@ -330,8 +336,17 @@ describe('Pi session analysis, native identity and hook settlement', () => {
       expect((await h.stored()).semanticStatus?.state).toBe('working')
     })
 
-    // Controlled public Hook input proves collision fencing independently of the
-    // generated extension, which does not currently report tool-call IDs.
+    // A foreign tool call with the same ID must not take ownership of B's later call.
+    expect(await h.feed('a-tool-start', 'tool_execution_start', {
+      session_id: h.nativeId,
+      session_file: h.transcriptPath,
+      tool_name: 'bash',
+      call_id: 'tool-call-shared',
+      tool_input: { command: 'echo A' }
+    })).toBe(204)
+
+    // Pi reports tool fields without an authoritative call ID. Even a matching extra call_id
+    // must leave independent, append-only observations rather than merge A and B.
     expect(await h.feed('b-controlled-tool-start', 'tool_execution_start', {
       session_id: bId,
       tool_name: 'bash',
@@ -345,14 +360,13 @@ describe('Pi session analysis, native identity and hook settlement', () => {
     expect(bToolRow).toBeDefined()
     expect(bToolRow).toMatchObject({
       kind: 'tool_call',
-      status: 'streaming',
+      status: 'complete',
       toolInput: '{"command":"echo B controlled"}'
     })
     const bToolId = bToolRow!.id
     expect(bToolId).not.toBe(aToolRow!.id)
 
-    // 5. Delayed POST from old Session A arrives (tool end with same toolCallId, and settled with stop)
-    // matchesNativeSession returns false, protecting Session B: handle, status, and tool row are preserved!
+    // A's delayed end and stop cannot update B's handle, semantic status or tool record.
     expect(await h.feed('a-delayed-end', 'tool_execution_end', {
       session_id: h.nativeId,
       tool_name: 'bash',
@@ -377,7 +391,7 @@ describe('Pi session analysis, native identity and hook settlement', () => {
     expect(timeline.items.find((i) => i.toolName === 'bash' && i.toolInput === '{"command":"echo B"}')).toBeDefined()
     expect(timeline.items.find((i) => i.id.includes('a-delayed-end'))).toBeDefined()
 
-    // 6. When current handle is ID-only (handleB has no transcriptPath), attempting to transition to Session C is rejected!
+    // B still has no transcript path. C cannot supply one on its behalf.
     expect(await h.feed('c-switch-on-id-only', 'session_start', {
       session_id: 'native-session-C',
       reason: 'new',
@@ -385,7 +399,7 @@ describe('Pi session analysis, native identity and hook settlement', () => {
     })).toBe(204)
     expect((await h.stored()).nativeHandle).toEqual(handleB)
 
-    // 7. When B's transcript is written to disk, B enriches its own transcriptPath via real extension
+    // When B's transcript is written to disk, B enriches its own transcriptPath via real extension
     await writeFile(bTranscriptPath, jsonl([{ type: 'session', version: 3, id: bId, cwd: h.workspacePath, timestamp: fixtureDay(1) + "T" + fixtureClock(0, 0, 0) + "Z" }]))
     ext.handlers.get('agent_start')!({}, ctxB)
 
@@ -713,33 +727,33 @@ describe('Pi session analysis, native identity and hook settlement', () => {
 
     // Verify Item 0: user text + image
     expect(page.items[0]!.contentParts).toEqual([
-      { kind: 'text', text: 'Inspect build output' },
-      { kind: 'resource', resourceType: 'image', reference: 'data:image/png;base64,cGlj' }
+      { kind: 'text', text: 'Inspect build output', contentEligibility: 'unconfirmed' },
+      { kind: 'resource', resourceType: 'image', reference: 'data:image/png;base64,cGlj', contentEligibility: 'unconfirmed' }
     ])
 
     // Verify Item 1: assistant mixed: reasoning + text + toolCall in exact order
     expect(page.items[1]!.contentParts).toEqual([
-      { kind: 'reasoning', text: 'Checking the files first' },
-      { kind: 'text', text: 'I will list the directory contents.' },
-      { kind: 'tool-call', name: 'bash', input: '{"command":"ls"}', callId: 'call-1' }
+      { kind: 'reasoning', text: 'Checking the files first', contentEligibility: 'public' },
+      { kind: 'text', text: 'I will list the directory contents.', contentEligibility: 'public' },
+      { kind: 'tool-call', name: 'bash', input: '{"command":"ls"}', callId: 'call-1', contentEligibility: 'public' }
     ])
 
     // Verify Item 2: tool result activity preserves text/image order, toolName, toolCallId, and failed flag
     expect(page.items[2]!.contentParts).toEqual([
-      { kind: 'tool-result', output: 'before resource', name: 'bash', callId: 'call-1', failed: true },
-      { kind: 'resource', resourceType: 'image', reference: 'data:image/png;base64,ZXJyb3I=' },
-      { kind: 'tool-result', output: 'after resource', name: 'bash', callId: 'call-1', failed: true }
+      { kind: 'tool-result', output: 'before resource', name: 'bash', callId: 'call-1', failed: true, contentEligibility: 'public' },
+      { kind: 'resource', resourceType: 'image', reference: 'data:image/png;base64,ZXJyb3I=', contentEligibility: 'public' },
+      { kind: 'tool-result', output: 'after resource', name: 'bash', callId: 'call-1', failed: true, contentEligibility: 'public' }
     ])
 
     // Verify Item 3: malformed thinking preserves raw unknown record and does not invent empty string reasoning fact
     expect(page.items[3]!.contentParts).toEqual([
-      { kind: 'text', text: '{"type":"thinking"}' },
-      { kind: 'text', text: 'Build completed successfully.' }
+      { kind: 'text', text: '{"type":"thinking"}', contentEligibility: 'unconfirmed' },
+      { kind: 'text', text: 'Build completed successfully.', contentEligibility: 'public' }
     ])
 
     // Verify Item 4: compaction activity
     expect(page.items[4]!.contentParts).toEqual([
-      { kind: 'text', text: 'Compacted 4 messages' }
+      { kind: 'text', text: 'Compacted 4 messages', contentEligibility: 'private' }
     ])
 
     // Verify Item 5: unknown timestamp -> no startedAt and no completedAt
