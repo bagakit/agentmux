@@ -1,5 +1,5 @@
 import type { WorkfaceClickTiming } from '../lib/renderer-event-clock'
-import { useRef, type ComponentProps, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useRef, type ComponentProps, type CSSProperties, type RefObject } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { focusAgentPinKeys, setFocusAgentPinMode, type FocusLanePinEntry, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
@@ -18,7 +18,7 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, car
   cardWidth?: number | undefined
 }) {
   const region = useRef<HTMLElement>(null)
-  function restoreAfterRemoval(origin: HTMLElement) {
+  const restoreAfterRemoval = useCallback((origin: HTMLElement) => {
     const document = origin.ownerDocument
     const heading = region.current?.closest('.focus-project-lanes__track')?.querySelector<HTMLButtonElement>('[data-focus-project-scope-control]')
     document.defaultView?.requestAnimationFrame(() => {
@@ -26,8 +26,8 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, car
       const target = region.current?.querySelector<HTMLButtonElement>('button.focus-context, .focus-agent-pin__remove') ?? heading ?? searchRef.current
       target?.focus({ preventScroll: true })
     })
-  }
-  function renderPin({ mode, context }: FocusLanePinEntry) {
+  }, [searchRef])
+  const renderPin = useCallback((mode: FocusLanePinEntry['mode'], context: FocusContext) => {
     return <IconButton type="button" className="focus-agent-pin__remove" aria-label={`Unpin ${context.name} from ${name}`} aria-description={focusAgentPinLabels[mode]} title={`${focusAgentPinLabels[mode]} · Unpin from group`}
       onClick={event => {
         const origin = event.currentTarget
@@ -36,7 +36,7 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, car
       }}>
       <FocusAgentPinMark mode={mode} /><Unpin size={14} aria-hidden="true" />
     </IconButton>
-  }
+  }, [name, group, restoreAfterRemoval])
   return <section ref={region} className="focus-agent-pins" aria-label={`Pinned Agents · ${name}`} data-focus-pin-group={group.scope}
     style={cardWidth === undefined ? undefined : { '--focus-pin-card-width': `${cardWidth}px` } as CSSProperties}>
     <h3 className="focus-context-group__header"><FocusGroupLabel icon={Pin} label="Pinned" count={entries.length} /></h3>
