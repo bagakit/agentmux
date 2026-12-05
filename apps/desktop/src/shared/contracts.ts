@@ -1264,8 +1264,12 @@ export type RuntimeEndpointWarning = {
   evidence?: import('@agentmux/core').AgentMuxEvidence
 }
 
+export type SessionHistorySourcesRequest = { observation: true; hostId?: string; page?: true; afterAgentSessionId?: string }
+
 /** Only successful Host reads are in sources; warnings retain this cut's unresolved Hosts. */
 export type SessionHistorySourcesObservation = {
+  /** Last delivered identity on each Host that has another page. */
+  next?: SessionHistoryReference[]
   sources: SessionHistoryDescriptor[]
   warnings: RuntimeEndpointWarning[]
 }
@@ -2317,7 +2321,7 @@ export type AgentMuxDesktopApi = {
     launchTerminal(input: TerminalLaunchInput): Promise<SessionSnapshot>
     historySource(reference: SessionHistorySourceReference): Promise<SessionHistorySourceObservation>
     historySources(): Promise<SessionHistoryDescriptor[]>
-    historySources(options: { observation: true; hostId?: string }): Promise<SessionHistorySourcesObservation>
+    historySources(options: SessionHistorySourcesRequest): Promise<SessionHistorySourcesObservation>
     timeline(session: SessionHistoryReference): Promise<AgentTimelineSnapshot>
     timelineObservations(sources: readonly SessionHistoryReference[]): Promise<SessionTimelineObservation[]>
     timelineBodyDemand(input: { generation: number; sources: readonly SessionHistoryReference[] | null } | null): Promise<number | null>

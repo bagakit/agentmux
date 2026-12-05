@@ -96,6 +96,7 @@ import type {
   SessionHistoryReference,
   SessionTimelineObservation,
   SessionHistorySourcesObservation,
+  SessionHistorySourcesRequest,
   SessionQuestionReplyInput,
   TerminalLaunchInput
 } from '../shared/contracts.js'
@@ -1601,17 +1602,21 @@ export class RuntimeController {
     }
   }
 
-  async sessionHistorySources(options: { observation: true; hostId?: string }): Promise<SessionHistorySourcesObservation>
+  async sessionHistorySources(options: SessionHistorySourcesRequest): Promise<SessionHistorySourcesObservation>
   async sessionHistorySources(): Promise<SessionHistoryDescriptor[]>
-  async sessionHistorySources(options?: { observation: true; hostId?: string }): Promise<SessionHistoryDescriptor[] | SessionHistorySourcesObservation> {
+  async sessionHistorySources(options?: SessionHistorySourcesRequest): Promise<SessionHistoryDescriptor[] | SessionHistorySourcesObservation> {
     const hosts = [...this.hosts].filter(([id]) => options?.hostId === undefined || options.hostId === id)
     if (options?.hostId !== undefined && !hosts.length) throw new AgentMuxError('The original History Host is unavailable.', 'UNKNOWN_HOST')
     const step = 'Reading retained History sources'
+    const pageSize = 64
     const warnings = new Map<string, RuntimeEndpointWarning>()
     const results = await Promise.allSettled(hosts.map(async ([hostId, host]) => {
       try {
         if (options?.observation) this.assertObservationHostConnection(hostId, host)
-        const descriptors = await host.client.sessionHistorySources()
+        const descriptors = options?.page
+          ? await host.client.sessionHistorySources({ limit: pageSize + 1,
+            ...(options.afterAgentSessionId ? { afterAgentSessionId: options.afterAgentSessionId } : {}) })
+          : await host.client.sessionHistorySources()
         if (this.hosts.get(hostId) !== host) throw new AgentMuxError('The execution Host changed while reading its retained History sources.', 'EXECUTOR_HOST_CHANGED')
         this.observationWarnings.delete(JSON.stringify([hostId, step]))
         return descriptors.map(descriptor => ({ ...descriptor, hostId }))
@@ -1637,9 +1642,15 @@ export class RuntimeController {
       }
     }
     const workPlacementFor = this.workPlacementProjection()
-    const sources = current.flatMap(result => result.status === 'fulfilled' ? result.value : [])
-      .map(source => ({ ...source, ...workPlacementFor(source.hostId, source.history?.toolExecution) }))
-    return options?.observation ? { sources, warnings: [...warnings.values()] } : sources
+    const next: SessionHistoryReference[] = []
+    const sources = current.flatMap(result => {
+      if (result.status !== 'fulfilled') return []
+      if (!options?.page || result.value.length <= pageSize) return result.value
+      const { hostId, agentSessionId } = result.value[pageSize - 1]!
+      next.push({ hostId, agentSessionId })
+      return result.value.slice(0, pageSize)
+    }).map(source => ({ ...source, ...workPlacementFor(source.hostId, source.history?.toolExecution) }))
+    return options?.observation ? { sources, warnings: [...warnings.values()], ...(next.length ? { next } : {}) } : sources
   }
 
   async sessionTimeline(control: SessionHistoryReference) {
