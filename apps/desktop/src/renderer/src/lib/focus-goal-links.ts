@@ -3,6 +3,7 @@ import { delegationWorkerHostId } from '@agentmux/demand/delegations'
 import type { GoalPlanStateNode } from '@agentmux/demand/goal-plan'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { DemandRecord } from './global-demand-board'
+import { sessionPresentationReplacementPosition } from './session-presentation'
 
 export type FocusGoalTicket = Pick<GoalPlanStateNode, 'id' | 'state' | 'unknown'> & { title: string }
 export type FocusGoalTicketReading = Pick<DemandRecord, 'plan' | 'planState' | 'address'> & {
@@ -79,18 +80,32 @@ function replace(index: Index, goalId: string, before: RelationRows | undefined,
   }
 }
 
+function sameGoalIdentity(before: SessionSnapshot, next: SessionSnapshot): boolean {
+  if (before.kind !== 'agent' || next.kind !== 'agent') return before.kind === next.kind
+  return before.hostId === next.hostId && before.id === next.id &&
+    before.control.hostId === next.control.hostId && before.control.agentSessionId === next.control.agentSessionId
+}
+
+function sameGoalRoster(before: readonly SessionSnapshot[], sessions: readonly SessionSnapshot[]): boolean {
+  const slot = sessionPresentationReplacementPosition(before, sessions)
+  if (slot !== undefined) return sameGoalIdentity(before[slot]!, sessions[slot]!)
+  // Skipped updates and bulk snapshots need a full comparison. Terminals never own Goal links.
+  const previous = before.filter(row => row.kind === 'agent'), current = sessions.filter(row => row.kind === 'agent')
+  return previous.length === current.length && current.every((row, index) => sameGoalIdentity(previous[index]!, row))
+}
+
 /** Disposable derived indexes over original immutable facts. No reads, observation or persisted state.
  * Control Host/canonical SID select relations; presentation aliases only select the consuming card. */
 export function createFocusGoalLinksSelector() {
-  let previousGoals: Readonly<Record<string, DemandRecord>> | undefined, previousSessions: readonly SessionSnapshot[] | undefined
-  let subjects: readonly string[] = []
+  let previousGoals: Readonly<Record<string, DemandRecord>> | undefined
+  let previousSessions: WeakRef<readonly SessionSnapshot[]> | undefined
   const contributions = new Map<string, { goal: DemandRecord; qualified: RelationRows; unqualified: RelationRows }>()
   const qualified: Index = { groups: new Map(), rows: new Map() }, unqualified: Index = { groups: new Map(), rows: new Map() }
   let identities = new Map<string, { hostId: string; agentSessionId: string }>()
   let qualifiedCards = new Map<string, Set<string>>(), unqualifiedCards = new Map<string, Set<string>>()
   let result: ReadonlyMap<string, FocusGoalLinks> = new Map()
   return (input: { demands: Readonly<Record<string, DemandRecord>>; sessions: readonly SessionSnapshot[] }, active = true) => {
-    if (!active) { previousSessions = undefined; return result }
+    if (!active) return result
     const affectedQualified = new Set<string>(), affectedBare = new Set<string>()
     if (input.demands !== previousGoals) {
       // The original record snapshot names no changed IDs: compare object identities once,
@@ -107,20 +122,21 @@ export function createFocusGoalLinksSelector() {
       previousGoals = input.demands
     }
     let identityChanged = false
-    if (input.sessions !== previousSessions) {
-      const agents = input.sessions.filter(session => session.kind === 'agent')
-      const next = agents.map(session => JSON.stringify([session.hostId, session.id, session.control.hostId, session.control.agentSessionId]))
-      identityChanged = next.length !== subjects.length || next.some((value, index) => value !== subjects[index])
+    const before = previousSessions?.deref(), sessions = input.sessions
+    if (sessions !== before) {
+      identityChanged = !before || !sameGoalRoster(before, sessions)
       if (identityChanged) {
-        identities = new Map(agents.map(session => [focusGoalCardKey(session.hostId, session.id), session.control]))
+        identities = new Map()
+        for (const session of sessions) {
+          if (session.kind === 'agent') identities.set(focusGoalCardKey(session.hostId, session.id), session.control)
+        }
         qualifiedCards = new Map(); unqualifiedCards = new Map()
         for (const [id, subject] of identities) {
           const key = demandRelationKey(subject.hostId, subject.agentSessionId), exact = qualifiedCards.get(key) ?? new Set<string>(), bare = unqualifiedCards.get(subject.agentSessionId) ?? new Set<string>()
           exact.add(id); bare.add(id); qualifiedCards.set(key, exact); unqualifiedCards.set(subject.agentSessionId, bare)
         }
-        subjects = next
       }
-      previousSessions = input.sessions
+      previousSessions = new WeakRef(sessions)
     }
     const affected = identityChanged ? new Set(identities.keys()) : new Set([...affectedQualified].flatMap(key => [...qualifiedCards.get(key) ?? []])
       .concat([...affectedBare].flatMap(key => [...unqualifiedCards.get(key) ?? []])))
