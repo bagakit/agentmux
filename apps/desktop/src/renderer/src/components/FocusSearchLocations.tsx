@@ -229,7 +229,7 @@ export function FocusSearchLocations({ result, query: rawQuery, sections = 'all'
     const isActive = Boolean(activeSourceKey && activeSourceKey === sourceKey)
     return <article className={`focus-search-result${onCopyLink ? ' focus-search-result--with-copy' : ''}`} data-focus-search-result="conversation" data-focus-search-source={sourceKey} data-search-active={isActive || undefined} key={sourceKey}>
     <div className="focus-search-result__identity"><span className="focus-search-result__icon" aria-hidden="true"><HistoryIcon size={14} /></span><span className="focus-search-result__copy"><strong>{displayName ? highlightSearchText(title, query) : title}</strong><small>{source.hostId} · {source.state}</small></span></div>
-    {onRead ? <Button type="button" id={activeIdForSource?.(sourceKey)} className="focus-search-result__read" onClick={event => onRead(source, event.currentTarget, displayName)}>Read conversation</Button> : null}
+    {onRead && source.state !== 'deleted' ? <Button type="button" id={activeIdForSource?.(sourceKey)} className="focus-search-result__read" onClick={event => onRead(source, event.currentTarget, displayName)}>Read conversation</Button> : null}
     {renderCopyButton(`src:${sourceKey}`, uri, 'agent link')}
     <details className="focus-search-details"><summary className="focus-search-details__summary" aria-label="Source details"><DisclosureIcon size={11} aria-hidden="true" /><span>Details</span></summary><dl>
      <div><dt>Host</dt><dd>{source.hostId}</dd></div><div><dt>Session</dt><dd>{source.agentSessionId}</dd></div>

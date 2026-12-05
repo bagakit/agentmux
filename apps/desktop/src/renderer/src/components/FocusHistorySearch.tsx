@@ -127,7 +127,8 @@ export function FocusHistorySearch({ search, active = true, embedded = false, hi
    <p>{result.confirmed ? `${result.completed} / ${result.total} source streams checked · ${result.examined} records examined.` : 'Original source coverage is unconfirmed.'} Retained captured and native text is independent of project, state and type filters. Literal text is {caseSensitive ? 'case-sensitive' : 'case-insensitive'}.</p>
    {issues.length ? <><strong>Unavailable search coverage</strong>{issues.map((issue, index) => <p key={index}>{issue}</p>)}<p>Search again to retry unavailable sources.</p></> : null}
   </details>
-  {!result.hits.length && !result.loading ? <p>{!result.confirmed || result.remaining || issues.length ? 'No matches in the checked records. Search coverage is incomplete.' : 'No matches in the retained text of the checked sources.'}</p> : null}
+  {result.withdrawn ? <p role="status">{scoped ? 'This AgentMux record was deleted.' : 'Deleted AgentMux records were removed from these results.'}</p> : null}
+  {!result.withdrawn && !result.hits.length && !result.loading ? <p>{!result.confirmed || result.remaining || issues.length ? 'No matches in the checked records. Search coverage is incomplete.' : 'No matches in the retained text of the checked sources.'}</p> : null}
   {result.hits.map(hit => {
    const key = focusHistoryHitKey(hit)
    return <Hit active={active} key={key} hit={hit} query={result.query} caseSensitive={caseSensitive} scoped={scoped} open={search.expandedKey === key} onExpand={search.expand} />
