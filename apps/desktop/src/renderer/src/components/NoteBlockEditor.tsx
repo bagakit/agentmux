@@ -25,7 +25,7 @@ import { recallOriginsForNote, serializeNoteDocument, type NoteInclude, type Not
 import { noteRichContentExtensions } from '@agentmux/client-ui/components/NoteRichContent'
 import { NoteInsertMenu } from '@agentmux/client-ui/components/NoteInsertMenu'
 import { NoteTableTools } from '@agentmux/client-ui/components/NoteTableTools'
-import { NoteBlockAuthors } from '@agentmux/client-ui/components/NoteBlockAuthors'
+import { NoteAuthorVisibility, NoteBlockAuthors } from '@agentmux/client-ui/components/NoteBlockAuthors'
 import { useAppStore } from '../store'
 import { noteBacklinks, resolveNoteBlock, type NoteKnowledge, type NoteSource } from '../lib/note-knowledge'
 import { useNotebookLibrary } from '../lib/notebook-library'
@@ -33,6 +33,7 @@ import { useSavedNote } from '../lib/saved-note-read'
 import { useNoteSourceTitle } from '../lib/note-source-name'
 import { MONACO_THEME_ID } from '../lib/monaco-theme'
 import { copyRecallLink } from '../lib/recall-object-links'
+import { recallReadingDocument } from '../lib/recall-card-markdown'
 import { noteRecallCardView } from '../lib/note-recall-card-view'
 import type { RecallCard } from '@agentmux/core/notebook-observation'
 import '../styles/recall-knowledge-card.css'
@@ -140,7 +141,11 @@ export function ReadOnlyBlock({ content, label = 'Original block, read only', no
   const ownerDocument = useWorkbenchDocument()
   const agentNames = useAppStore(state => state.agentNames)
   // A list item requires its schema container even when its subtree is the requested projection.
-  const doc = useMemo(() => content.type === 'doc' ? content : ({ type: 'doc', content: [content.type === 'listItem' ? { type: 'bulletList', content: [content] } : content.type === 'taskItem' ? { type: 'taskList', content: [content] } : content] }), [content])
+  const doc = useMemo(() => {
+    const block = content.type === 'listItem' ? { type: 'bulletList', content: [content] }
+      : content.type === 'taskItem' ? { type: 'taskList', content: [content] } : content
+    return recallReadingDocument(content.type === 'doc' ? content : { type: 'doc', content: [block] })
+  }, [content])
   const context = useContext(ReferenceContext), openLink = useRef(context?.onOpenLink); openLink.current = context?.onOpenLink
   const openRecall = useRef(context?.onOpenRecall); openRecall.current = context?.onOpenRecall
   const resource = useNoteFileResource()
@@ -160,6 +165,11 @@ export function ReadOnlyBlock({ content, label = 'Original block, read only', no
   }, [editor])
   useEffect(() => { snapshot.current?.update(doc) }, [editor, doc])
   return <>{issue && <p role="status">{issue} <button type="button" onClick={() => snapshot.current?.retry()}>Retry incoming update</button></p>}<NoteLinkActions editor={editor} /><EditorContent editor={editor} /><NoteBlockAuthors editor={editor} agentNames={agentNames} /></>
+}
+
+// The enclosing card already owns attribution. Its transient children have no authors.
+function RecallBodyPreview({ content }: { content: JSONContent }) {
+  return <NoteAuthorVisibility.Provider value={false}><ReadOnlyBlock content={content} label="Markdown 预览" /></NoteAuthorVisibility.Provider>
 }
 
 export type NoteEditorHandle = { onNavigationReady?: (listener: () => void) => () => void; editor: Editor; focusBlock: (blockId: string, focus?: boolean, reveal?: boolean) => boolean; bindLink: (link: NoteLinkOpenRequest, target: NoteLinkTarget) => boolean }
@@ -199,7 +209,7 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
   const extensions = useMemo(() => [...noteEditorExtensions(() => folded.current), noteWikiInputExtension((link, previous) => wikiHandlers.current.created(link, previous)), noteWikiLiteralExtension(link => wikiHandlers.current.open(link)), ...(openRecall.current || cardSource.current ? [noteRecallCardView(card => openRecall.current?.(card), cardSource.current ? blockId => {
     const resource = cardSource.current
     return resource ? copyRecallLink(props.current.note.noteId, blockId, resource) : Promise.resolve(false)
-  } : undefined)] : [])], [])
+  } : undefined, RecallBodyPreview)] : [])], [])
   const publishContent = (editor: Editor, before: JSONContent) => {
     // The IME owns its intermediate text. Wiki attributes are canonicalized only
     // after composition ends, before this original onChange publishes a draft.

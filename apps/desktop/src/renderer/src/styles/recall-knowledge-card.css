@@ -147,3 +147,22 @@
   cursor: pointer;
 }
 .note-recall-convert:is(:hover, :focus-visible), .recall-card-link-copy:is(:hover, :focus-visible) { color: var(--text); background: var(--wash-1); }
+
+.note-recall-rendered { min-width: 0; user-select: text; }
+.note-recall-rendered .note-embedded-content { margin: 0; }
+.recall-knowledge-card:has(> .note-recall-rendered .note-embedded-content) .note-recall-literal { display: none; }
+.note-recall-rendered .note-embedded-content > :first-child { margin-block-start: 0; }
+.note-recall-rendered .note-embedded-content > :last-child { margin-block-end: 0; }
+.note-recall-duplicate { display: none; }
+.recall-knowledge-card > :has(> .note-recall-edit-title) + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: 0; }
+:is(.note-recall-source-toggle, .note-recall-edit-title) {
+  margin-inline-start: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  font: 500 var(--fs-meta)/1.5 var(--font-sans);
+  cursor: pointer;
+}
+:is(.note-recall-source-toggle, .note-recall-edit-title):is(:hover, :focus-visible) { color: var(--text); background: var(--wash-1); }
