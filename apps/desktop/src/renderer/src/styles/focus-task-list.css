@@ -183,6 +183,11 @@
     max-inline-size: 100%;
   }
   .focus-task-list__summary--excerpt { display: none; }
+  .global-focus-main .focus-task-list__copy:has(> .focus-task-list__summary:not(.focus-task-list__summary--excerpt)) {
+    flex-wrap: wrap;
+    gap: 1px 8px;
+  }
+  .global-focus-main .focus-task-list__summary:not(.focus-task-list__summary--excerpt) { flex: 0 1 auto; max-width: 100%; }
   .focus-task-list__subagent-states { display: none; }
   .focus-task-list__subagent-count { display: inline; }
 }

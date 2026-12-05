@@ -646,7 +646,18 @@ div.agent-former-names, .agent-former-names > summary { display: flex; align-ite
 .focus-project-launcher__notice { padding: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
 
 /* A remembered route: tint affects the surface, never text or state contrast. */
-.focus-project-frame { position: relative; isolation: isolate; overflow: clip; background: color-mix(in srgb, var(--focus-project-color) 5%, var(--surface-0)); border-top: 1px solid var(--line-soft); }
+[data-focus-order-key] + [data-focus-order-key] { margin-top: var(--sp-2); }
+.focus-project-lanes__axis .host-identity {
+  display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; max-width: min(24ch, 100%);
+  padding: 1px 5px; border-radius: var(--radius-sm); font-size: var(--fs-micro); line-height: 1.4;
+  color: var(--text-2); background: var(--surface-2);
+}
+.focus-project-lanes__axis .host-identity[data-host-kind="ssh"] {
+  color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, var(--surface-0));
+}
+.focus-project-lanes__axis .host-identity__device { flex: none; }
+.focus-project-lanes__axis .host-identity__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-project-frame { position: relative; isolation: isolate; overflow: clip; background: color-mix(in srgb, var(--focus-project-color) 5%, var(--surface-0)); border-top: 1px solid var(--line); }
 .focus-project-frame > .focus-project-lanes__row { background: transparent; border-top: 0; }
 .focus-project-frame__heading { flex: 1; min-width: 0; }
 .focus-project-frame__title { display: flex; flex: 1; min-width: 0; }

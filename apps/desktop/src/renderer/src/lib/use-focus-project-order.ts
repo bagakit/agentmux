@@ -26,7 +26,7 @@ export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[
   interaction: RefObject<boolean>, preferences: readonly FocusProjectPreference[] = EMPTY_FOCUS_PROJECTS,
   order: FocusProjectOrder = 'activity', revision = 0): T[] {
   const committed = useRef<Position | null>(null)
-  const pointer = useRef<{ over?: string; down?: string }>({})
+  const pointer = useRef<{ over?: string | undefined; down?: string | undefined }>({})
   const [, release] = useReducer(value => value + 1, 0)
   const groups = new Map<string, T[]>()
   for (const lane of lanes) {
