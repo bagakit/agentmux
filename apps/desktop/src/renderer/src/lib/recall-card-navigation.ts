@@ -9,6 +9,7 @@ import { openNotebookFile, openNotebookPage, resolveNotebookPageWorkface } from 
 import { canvasSharedObservation } from './note-canvas-model'
 
 type CardNoteAddress = Pick<NotebookPage, 'noteId' | 'resource' | 'title' | 'workface'> & Partial<Pick<NotebookPage, 'notebookId'>>
+export type SavedReference = { href: string; destination: RecallDestination }
 export type RecallDestination = { page: CardNoteAddress; blockId: string; title?: string }
 export type RecallBacklinks = {
   complete: boolean

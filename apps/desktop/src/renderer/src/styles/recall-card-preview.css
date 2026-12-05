@@ -1,0 +1,56 @@
+/* Only the linked card stays visible when the rest of the message tools recede. */
+.log-turn__actions:has(> .conversation-landmark__trigger[data-saved]) { opacity: 1; }
+@media (hover: hover) {
+  .log-turn:not(:hover, :focus-within, [data-compact='true']) > .log-turn__head >
+    .log-turn__actions:not([data-copy-state="failed"]):has(> .conversation-landmark__trigger[data-saved]) >
+    :not(.conversation-landmark__trigger, .conversation-landmark__announcement, [aria-expanded='true']) { opacity: 0; }
+}
+.log-turn__actions > .conversation-landmark__trigger[data-saved] {
+  display: inline-flex;
+  width: auto;
+  min-width: var(--conversation-message-action-size, 24px);
+  padding-inline: 7px;
+  font-weight: 550;
+  color: color-mix(in srgb, var(--green) 50%, var(--text));
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+.log-turn__actions > .conversation-landmark__trigger[data-saved]:is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--green) 22%, transparent);
+}
+.conversation-landmark__trigger[data-saved] > svg { fill: currentColor; }
+@container conversation-reading (max-width: 460px) {
+  .log-turn__actions:has(> .conversation-actions-trigger) > .conversation-landmark__trigger[data-saved] { display: inline-flex; padding-inline: 4px; }
+  .recall-card-label { display: none; }
+}
+.recall-card-preview {
+  position: fixed;
+  z-index: var(--layer-popover);
+  width: min(390px, 100vw - 20px);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--sp-6) var(--sp-6);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface-1);
+  box-shadow: var(--elev-2), var(--hl);
+  font: var(--fs-body)/1.55 var(--font-sans);
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.recall-card-preview > header, .recall-card-preview h2 {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.recall-card-preview > header { justify-content: space-between; padding-block: var(--sp-4) var(--sp-2); }
+.recall-card-preview h2 { margin: 0; font-size: var(--fs-meta); color: var(--text-2); }
+.recall-card-preview h2 svg { color: var(--green); }
+.recall-card-preview .recall-knowledge-card { padding: 0; gap: var(--sp-3); border: none; border-radius: 0; background: transparent; }
+.recall-card-preview .recall-knowledge-card + .recall-knowledge-card { margin-top: var(--sp-6); padding-top: var(--sp-6); border-top: 1px solid var(--line); }
+.recall-card-preview .recall-knowledge-card::before { content: none; }
+.recall-card-preview .recall-knowledge-card__title { font-size: var(--fs-title); line-height: 1.4; text-wrap: balance; }
+.recall-card-preview .recall-card-reference-actions { order: 1; border-top: 1px solid var(--line-soft); padding-top: var(--sp-3); }
+.recall-card-update { display: flex; gap: var(--sp-2); align-items: baseline; flex-wrap: wrap; color: var(--text-3); font-size: var(--fs-meta); }
+.recall-card-update bdi { color: var(--text-2); font-weight: 500; }
