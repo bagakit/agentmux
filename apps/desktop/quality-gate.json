@@ -173,6 +173,7 @@
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
     "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
     "focus-derive-recipient": "apps/desktop/test/focus-group-discussion.test.tsx",
+    "focus-derive-collection": "apps/desktop/test/focus-collection-layout.test.tsx",
     "focus-original-reader": "apps/desktop/test/focus-source-unification.test.tsx",
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
     "focus-history-window": "apps/desktop/test/focus-history-search.test.tsx",
@@ -516,6 +517,7 @@
       "focus-original-reader",
       "focus-consumer-cost",
       "focus-derive-recipient",
+      "focus-derive-collection",
       "focus-history-window",
       "focus-agent-navigation",
       "focus-fork-receipt",
@@ -695,6 +697,7 @@
       "focus-relation-terminal-capture",
       "focus-task-and-resume-presentation",
       "focus-derive-recipient",
+      "focus-derive-collection",
       "focus-resume-cards-and-list-capture",
       "focus-consumer-cost",
       "focus-ticket-reading",
@@ -983,5 +986,5 @@
       "idle-run-residency"
     ]
   },
-  "revision": "744dc6015754255a05c944b053b44e4334c50e14ec6dc7807059dd86f00819ec"
+  "revision": "d0aac17978af47eaf0f0ea7f4c04b3ff22deabf9ac6a3129a381e1284c4a62ec"
 }

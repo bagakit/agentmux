@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const topicLauncher = require('./topic-launcher.cjs')
 
 module.exports = async function captureCompactDiscussion({win,read,click,frame,until,settle,result,key}) {
   const menu = '[data-focus-project-preferences]'
@@ -330,12 +331,17 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]')===null`),true,'Collection has no Project editor')
   await click(analyze)
   await click('[data-derive-target="new-agent"]')
-  const projectChoice='[aria-label="Project for new Agent"]'
-  assert.equal(await read(`document.querySelector(${JSON.stringify(projectChoice)}).dataset.value`),'','Collection does not infer an active Project')
-  await click('[aria-label="Project for new Agent"]');await choice('[role="option"]','Design Systems')
-  const target = JSON.parse(await read(`document.querySelector(${JSON.stringify(projectChoice)}).dataset.value`))
-  assert.deepEqual(target.slice(0,2),['local','beta'])
-  assert.ok(target[2].endsWith('/focus-composable/beta'), 'Collection keeps the exact project directory')
+  const initial = await read('window.appearanceProof.discussionFacts()')
+  assert.equal(initial.memberTopics.length, 1)
+  assert.equal(initial.memberSessions.length, 2)
+  assert.equal(initial.topicCreations.length, 0)
+  const topic = initial.memberTopics[0]
+  const destination = '[aria-label="Launcher destination"]'
+  assert.equal(await read(`Boolean(document.querySelector('[aria-label="Project for new Agent"],[aria-label="Collection for new Topic"]'))`), false)
+  assert.equal(await read(`document.querySelector('${destination} strong')?.textContent`), topic.title)
+  assert.match(await read(`document.querySelector('${destination} small').textContent`), /Research/)
+  await settleReview()
+  await frame('dark-original-topic-review-420.png','Both sources share the same original Topic in Research','task-review')
   await read("window.appearanceProof.theme('light')");await settle()
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   await close();await open(true)
@@ -362,7 +368,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await key('Tab')
   assert.equal(await read(`document.activeElement.matches('${preview} button')`), true, 'Native Tab reaches the separate edit button')
   await key('Enter')
-  await until('Project prompt editor opens without a Launcher',()=>read(`document.activeElement.matches('${editor}')`))
+  await until('Collection prompt editor opens without a Launcher',()=>read(`document.activeElement.matches('${editor}')`))
   result.scenarios.push({ label: 'Native keyboard opens and edits the reduced-motion prompt', input: ['Tab to action', 'ArrowRight to prompt', 'Tab to edit', 'Enter'] })
   const edited = '从旁分析这个组\n\n优先梳理链接关系的验收证据。'
   await read(`document.querySelector('${editor}').select()`)
@@ -376,23 +382,13 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(await read(`document.querySelector('${editor}').value`),edited)
   assert.ok(Object.values((await read('window.appearanceProof.discussionFacts()')).controls).every(value=>value===0),'Typing still performs no Runtime operation')
   win.setContentSize(1440,900);await settle();await click('[data-task-confirm]')
-  await until('exact original Launcher owns the reference note',()=>read(`window.appearanceProof.discussionFacts().launchers.some(e=>e.workspaceId==='beta'&&e.note.includes('read-via="focus read --ref -"'))`))
-  const facts=await read('window.appearanceProof.discussionFacts()'),prepared=facts.launchers.filter(e=>e.workspaceId==='beta'&&e.note.includes('read-via="focus read --ref -"'))
-  assert.equal(prepared.length,1);assert.equal(prepared[0].prompt,edited,'The exact edited prompt reaches the original Launcher')
+  const { facts, prepared, exactLauncher } = await topicLauncher({ read, until, result, initial, create: false })
+  assert.equal(prepared[0].prompt,edited,'The exact edited prompt reaches the original Launcher')
   assert.ok(!prepared[0].prompt.includes('Group reference data (JSON):')&&!prepared[0].prompt.includes('organization-second-task'))
-  assert.ok(prepared[0].note.includes('local/organization-second-task'),'Original separate note retains exact displayed references')
   assert.equal(await read(`document.querySelectorAll('${menu}').length`),0,'Leaving Focus closes the original menu')
-  const launcherRegion = `[data-workbench-region-id=${JSON.stringify(prepared[0].regionId)}] .launch-surface`
-  const exactLauncher = `${launcherRegion} [aria-label="Agent prompt"]`
-  await until('actual original Launcher composer in the prepared Region', () => read(`Boolean(document.querySelector(${JSON.stringify(exactLauncher)}))`))
-  const displayedDestination = await read(`(()=>{
-    const header=document.querySelector(${JSON.stringify(launcherRegion + ' .launcher-environment')})
-    return { hostId:header.querySelector('[data-host-id]').dataset.hostId, directory:header.querySelector('.launcher-environment__path').title }
-  })()`)
-  assert.deepEqual(displayedDestination, { hostId: target[0], directory: target[2] })
   const screenshotSource='[aria-label="Choose screenshot source"][aria-expanded=true]'
   if(await read(`Boolean(document.querySelector(${JSON.stringify(screenshotSource)}))`))await key('Escape')
-  await frame('light-reference-launcher-1440.png','Exact Project Launcher displays the edited task and awaits explicit Launch','launcher')
+  await frame('light-reference-launcher-1440.png','Original Topic Launcher displays the edited task and awaits explicit Launch','launcher')
   await click('button.surface-navigation__focus')
   await until('original Focus returns with no replayed project menu', () => read(`window.appearanceProof.facts().mainSurface==='agents'&&!document.querySelector('${menu}')`))
   await open(true)
@@ -401,10 +397,11 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await click('[data-task-confirm]')
   await until('same prepared Launcher reopens', () => read(`window.appearanceProof.facts().mainSurface==='workbench'&&Boolean(document.querySelector(${JSON.stringify(exactLauncher)}))`))
   const reopened = await read('window.appearanceProof.discussionFacts()')
+  assert.equal(reopened.topicCreations.length, 0, 'Reopening uses the original Topic without creating another')
   assert.deepEqual(reopened.launchers, facts.launchers, 'Reopening retains the same Launcher, original task and reference without creating another')
   const preservation=await read('window.appearanceProof.preservation()')
   assert.equal(reopened.originalTabsPreserved,true);assert.equal(reopened.originalDraft,facts.originalDraft);assert.ok(facts.originalDraft.includes('Original unsent draft'))
   assert.equal(preservation.sameQueues,true);assert.equal(preservation.sameRuns,true)
   assert.ok(Object.values(reopened.controls).every(value=>value===0),'Preparing and reopening perform no Agent lifecycle or input action')
-  result.scenarios.push({label:'Original Launcher and work preserved with no replay',prepared,facts,reopened,displayedDestination,preservation})
+  result.scenarios.push({label:'Original Launcher and work preserved with no replay',prepared,facts,reopened,preservation})
 }

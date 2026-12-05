@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { chooseField } from './helpers/selection-field'
+import { focusTaskTopics } from '../src/renderer/src/lib/focus-task-topics'
 import { focusScanAction } from './fixtures/focus-scan-actions'
 import { act, useRef } from 'react'
 import type { Root } from 'react-dom/client'
@@ -56,7 +58,9 @@ function agent(id: string, value: ScratchTopicSnapshot | null, entered: number, 
   return { ...composerSession(id), label: `Task ${id}`, workspacePath: value?.directoryPath ?? composerConfig.workspaces[0]!.path,
     status, semanticStatus: { ...status, stateEnteredAt: entered },
     control: { ...composerSession(id).control, agentSessionId: `canonical-${id}` },
-    ...(attention ? { pendingInteraction: { id: `permission-${id}`, kind: 'permission' as const, title: 'Allow editing original file?', operation: 'edit' } } : {}) }
+    ...(attention ? { pendingInteraction: { id: `permission-${id}`, kind: 'permission' as const, title: 'Allow editing original file?', operation: 'edit',
+      agentSessionId: `canonical-${id}`, options: [{ id: 'once', label: 'Allow once', kind: 'allow-once' as const }],
+      evidence: { source: 'native-hook' as const, observedAt, run: composerSession(id).control.run, hookReceiptId: `request-receipt-${id}` } } } : {}) }
 }
 function topicSnapshot(values = topics) {
   return { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: values, error: null, reading: false } }
@@ -695,4 +699,122 @@ it('actual Global keeps live order through filtering and reentry without replaci
   expect(laneFor('hot-topic').dataset.focusCurrent).toBe('true')
   for (const [id, body] of bodies) expect(card(id)).toBe(body)
   for (const field of ['tabs', 'layouts', 'sessions', 'agentComposerDrafts', 'agentSteerQueues', 'agentFocus'] as const) expect(useAppStore.getState()[field]).toBe(before[field])
+})
+
+async function clickDerive(selector: string) {
+  const button = document.querySelector<HTMLButtonElement>(selector)
+  expect(button, selector).toBeTruthy()
+  await act(async () => { button!.focus(); button!.click() })
+  await settle()
+}
+async function reviewCollectionTask() {
+  await clickDerive('[aria-label="Collection preferences · Research"]')
+  await clickDerive('[data-mote-task-action-id="organize"]')
+  if (!document.querySelector('[data-derive-target="new-agent"][aria-pressed="true"]')) await clickDerive('[data-derive-target="new-agent"]')
+  expect(document.querySelector('[data-derived-page]')).toBeTruthy()
+  expect(document.querySelector('[aria-label="Project for new Agent"]')).toBeNull()
+  return document.querySelector('[aria-label="Launcher destination"]')?.textContent
+}
+
+it('prepares one original Collection Topic across sources, repeating the same creation after a lost response', async () => {
+  const original = useAppStore.getState(), category = categories[0]!
+  const start = vi.fn(), terminal = vi.fn()
+  let created: ScratchTopicSnapshot
+  const create = vi.spyOn(api.topics, 'call').mockRejectedValueOnce(new Error('Creation receipt unavailable'))
+    .mockImplementation(async (_method, params) => {
+      const { topicId } = params as { topicId: string }
+      created = { ...moteTopic(topicId, 'New Topic', false), kind: 'topic' }
+      return { topic: { topicId, hostId: scratchWorkspace.hostId, zoneId: source(created).zoneId,
+        categorySpaceIds: [category.spaceId], chatIds: [], spatialRevision: 2, title: created.title, summary: '', directoryPath: created.directoryPath },
+        diskDurability: 'confirmed' }
+    })
+  vi.spyOn(api.scratch, 'readTopic').mockImplementation(async () => created)
+  useAppStore.setState({ promoteWarmTerminal: terminal, launchAgent: start, refreshSpatialState: async () => {
+    const address = source(created)
+    useAppStore.setState({ spaceZoneBindings: { ...bindings, [address.zoneId]: { spaceId: address.spaceId, topicId: created.id,
+      workspaceId: scratchWorkspace.id, directoryPath: created.directoryPath, contentKind: 'topic', relations: { [category.spaceId]: true },
+      resource: { kind: 'home', hostId: 'local', directoryPath: created.directoryPath, branch: null } } } })
+  } })
+  await render()
+  const destination = await reviewCollectionTask()
+  expect(destination).toContain('Research')
+  expect(destination).toContain('New Topic')
+  expect(create).not.toHaveBeenCalled()
+  expect(useAppStore.getState().tabs).toBe(original.tabs)
+  await clickDerive('[data-task-confirm]')
+  expect(create).toHaveBeenCalledWith('topic.create', { topicId: expect.any(String), title: 'New Topic', categoryId: category.categoryId })
+  expect(document.querySelector('[data-derived-page]')?.textContent).toContain('Creation receipt unavailable')
+  expect(useAppStore.getState().tabs).toBe(original.tabs)
+  const open = vi.spyOn(useAppStore.getState(), 'openLauncher').mockReturnValueOnce(undefined)
+  await clickDerive('[data-task-confirm]')
+  expect(document.querySelector('[data-derived-page]')?.textContent).toContain('No Launcher was opened')
+  expect(useAppStore.getState().tabs).toBe(original.tabs)
+  await clickDerive('[data-task-confirm]')
+  expect(open).toHaveBeenCalledTimes(2)
+  expect(create).toHaveBeenCalledTimes(3)
+  expect(create.mock.calls[2]).toEqual(create.mock.calls[0])
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0])
+  const state = useAppStore.getState(), added = Object.values(state.tabs).filter(tab => !original.tabs[tab.id])
+  expect(added).toHaveLength(1)
+  const tab = added[0]!, region = tab.layout.activeRegionId
+  expect(tab).toMatchObject({ workspaceId: scratchWorkspace.id, topicId: created!.id, space: { zoneId: source(created!).zoneId } })
+  expect(tab.regions[region]?.kind).toBe('launcher')
+  expect(state.agentComposerDrafts[region]).toBeTruthy()
+  expect(state.agentComposerNotes[region]).toContain('focus read --ref -')
+  expect(state.agentComposerDrafts.a1).toBe('Original unsent input')
+  expect(start).not.toHaveBeenCalled()
+  expect(terminal).not.toHaveBeenCalled()
+})
+
+it('reuses the exact original Topic Zone for checked sources in one Topic of a larger Collection', async () => {
+  const original = useAppStore.getState(), create = vi.spyOn(api.topics, 'call')
+  await render()
+  for (const id of ['a1', 'a2']) await clickDerive(`[aria-label="Select Task ${id} for Derive"]`)
+  expect(await reviewCollectionTask()).toContain(topicBy('a').title)
+  await clickDerive('[data-task-confirm]')
+  expect(create).not.toHaveBeenCalled()
+  const added = Object.values(useAppStore.getState().tabs).filter(tab => !original.tabs[tab.id])
+  expect(added).toHaveLength(1)
+  expect(added[0]).toMatchObject({ workspaceId: scratchWorkspace.id, topicId: topicBy('a').id, space: { zoneId: source(topicBy('a')).zoneId } })
+})
+
+it('does not redirect a Collection task to a same-name replacement while its review is open', async () => {
+  const original = useAppStore.getState(), create = vi.spyOn(api.topics, 'call')
+  await render()
+  expect(await reviewCollectionTask()).toContain('Research')
+  await act(async () => useAppStore.setState({ topicCategories: [category('replacement', 'Research'), ...categories.slice(1)] }))
+  await clickDerive('[data-task-confirm]')
+  expect(create).not.toHaveBeenCalled()
+  expect(useAppStore.getState().tabs).toBe(original.tabs)
+  expect(document.querySelector('[data-derived-page]')?.textContent).toContain('original Topic or Collection changed')
+})
+
+it('keeps every original Topic of one multi-location Agent and allows correcting the shared category', async () => {
+  const { state, scan } = readCollectionLanes()
+  const group = scan.find(item => item.collection?.categories.length === 2)!
+  const refs = group.contextRefs.slice(0, 1)
+  const both = { ...group, contextRefs: refs, collection: { ...group.collection!,
+    topics: group.collection!.topics.map(lane => ({ ...lane, contextRefs: refs })) } }
+  expect(focusTaskTopics(state, [], both)?.topics.map(item => item.topicId).sort()).toEqual([topicBy('c').id, topicBy('d').id].sort())
+  await render()
+  await clickDerive('[aria-label^="Collection preferences · Multiple Collections"]')
+  await clickDerive('[data-mote-task-action-id="organize"]')
+  if (!document.querySelector('[data-derive-target="new-agent"][aria-pressed="true"]')) await clickDerive('[data-derive-target="new-agent"]')
+  const field = () => document.querySelector<HTMLButtonElement>('[aria-label="Collection for new Topic"]')!
+  expect(document.querySelector('[aria-label="Project for new Agent"]')).toBeNull()
+  for (const category of categories.slice(0, 2)) {
+    await chooseField(field(), category.spaceId)
+    expect(field().textContent).toContain(category.title)
+  }
+  expect(useAppStore.getState().tabs).toBe(state.tabs)
+})
+
+it('never writes a draft into a different Topic when the requested Zone and Topic disagree', () => {
+  const state = useAppStore.getState(), original = topicBy('a')
+  useAppStore.setState({ reportError: vi.fn() })
+  const id = state.openLauncher({ workspaceId: scratchWorkspace.id, zoneId: source(original).zoneId, topicId: topicBy('b').id,
+    reveal: true, initialTask: { prompt: 'keep out of other work' } })
+  expect(id).toBeUndefined()
+  expect(useAppStore.getState().tabs).toBe(state.tabs)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts)
 })

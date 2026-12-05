@@ -1,5 +1,6 @@
 import { requestDesktopSettingsNavigation } from '../../../src/renderer/src/lib/desktop-presentation'
 import '../focus-composable-filters/entry.mjs'
+import { parseFocusHandoffNote } from '@agentmux/core/focus-task-guidance'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
@@ -9,7 +10,9 @@ import { addWorkbenchRegion, createWorkbenchTab } from '../../../src/renderer/sr
 import { SCRATCH_WORKSPACE_ID } from '../../../src/shared/contracts'
 import { directoryIdentity, homeZoneId } from '../../../src/shared/space-addresses'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
+import { scratchTopicDirectoryName } from '@agentmux/host/mote-model'
+import { categoriesFromSpatial } from '@agentmux/host/topic-categories'
+import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
 import { createFocusContextIdentitySelector } from '../../../src/renderer/src/lib/focus-context-identity'
 import { createFocusProjectionSelector } from '../../../src/renderer/src/lib/focus-context'
 import { workbenchSelectionCatalog } from '../../../src/renderer/src/lib/desktop-focus-navigation'
@@ -39,26 +42,43 @@ const topicSnapshot = before.scratchTopicSnapshots[scratch.id]
 const originalTopic = topicSnapshot.topics.find(topic => topic.kind === 'topic')
 const secondTopic = { ...originalTopic, id: 'launcher:organization-second', title: 'Reading complete product evidence while preserving the original shared workspace and its exact source identity',
   directoryPath: scratch.path + '/organization-second', identityDirectoryPath: scratch.path + '/organization-second', topicPath: scratch.path + '/organization-second/topic.md' }
-const categoryPath = scratch.path + '/category--research'
-const category = { categoryId: '11111111-1111-4111-8111-111111111111', hostId: 'local', directoryPath: categoryPath, title: 'Research', revision: 'original-category', spaceId: directoryIdentity('local', categoryPath) }
+const macDiscussion = fixtureMode === '--group-discussion', compactDiscussion = fixtureMode === '--group-compact'
+const categoryPath = scratch.path + (macDiscussion ? '/category--mac' : '/category--research')
+const category = { categoryId: '11111111-1111-4111-8111-111111111111', hostId: 'local', directoryPath: categoryPath, title: macDiscussion ? 'MAC' : 'Research', revision: 'original-category', spaceId: directoryIdentity('local', categoryPath) }
 const collectionKey = JSON.stringify(['collection', 'local', category.spaceId])
 const collectionBindings = { ...before.spaceZoneBindings }
-for (const topic of [originalTopic, secondTopic]) {
-  const spaceId = directoryIdentity('local', topic.identityDirectoryPath ?? topic.directoryPath)
-  collectionBindings[homeZoneId(spaceId)] = { spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', directoryPath: topic.directoryPath,
-    relations: { [category.spaceId]: true }, resource: { kind: 'home', hostId: 'local', directoryPath: topic.directoryPath, branch: null } }
+const memberTopics = compactDiscussion ? [originalTopic] : [originalTopic, secondTopic]
+function topicBinding(topic) {
+  const spaceId = directoryIdentity(scratch.hostId, topic.identityDirectoryPath ?? topic.directoryPath)
+  return { spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', directoryPath: topic.directoryPath,
+    relations: { [category.spaceId]: true }, resource: { kind: 'home', hostId: scratch.hostId, directoryPath: topic.directoryPath, branch: null } }
 }
-sessions.push({ ...sample, id: 'organization-second-task', label: 'Read the latest implementation evidence', workspacePath: secondTopic.directoryPath,
-  control: { ...sample.control, agentSessionId: 'organization-second-task', run: { runId: 'original-second-topic-run' } } })
+for (const topic of memberTopics) {
+  const binding = topicBinding(topic)
+  collectionBindings[homeZoneId(binding.spaceId)] = binding
+}
 const tabs = { ...before.tabs }, layouts = { ...before.layouts }
-if (fixtureMode === '--group-compact') {
+if (compactDiscussion) {
   tabs.original = addWorkbenchRegion(tabs.original, 'original-region', 'right', {
     kind: 'agent', phase: 'attached', workspaceId: alpha.id, sessionId: 'alpha-attention', regionId: 'original-sibling-region'
   })
 }
-const secondTab = createWorkbenchTab('organization-second-tab', { kind: 'agent', phase: 'attached', workspaceId: scratch.id, sessionId: 'organization-second-task', regionId: 'organization-second-region' })
-tabs[secondTab.id] = secondTab
-layouts[scratch.id] = { ...layouts[scratch.id], groups: layouts[scratch.id].groups.map((group, index) => index === 0 ? { ...group, tabOrder: [...group.tabOrder, secondTab.id] } : group) }
+const memberSessions = ['topic-working']
+for (let n = 1; n < (macDiscussion ? 9 : 2); n++) {
+  const topic = memberTopics[n % memberTopics.length], name = n === 1 ? 'organization-second' : 'mac-' + n
+  const id = name + '-task'
+  memberSessions.push(id)
+  sessions.push({ ...sample, id, label: 'Read the latest implementation evidence', workspacePath: topic.directoryPath,
+    control: { ...sample.control, agentSessionId: id, run: { runId: n === 1 ? 'original-second-topic-run' : name + '-run' } } })
+  const tab = createWorkbenchTab(name + '-tab', { kind: 'agent', phase: 'attached', workspaceId: scratch.id, sessionId: id, regionId: name + '-region' })
+  if (macDiscussion || compactDiscussion) {
+    const spaceId = topicBinding(topic).spaceId
+    tab.topicId = topic.id
+    tab.space = { spaceId, zoneId: homeZoneId(spaceId) }
+  }
+  tabs[tab.id] = tab
+  layouts[scratch.id] = { ...layouts[scratch.id], groups: layouts[scratch.id].groups.map((group, index) => index === 0 ? { ...group, tabOrder: [...group.tabOrder, tab.id] } : group) }
+}
 for (const workspace of added) {
   const session = sessions.find(session => session.workspacePath === workspace.path)
   const tab = createWorkbenchTab('appearance-tab-' + workspace.id, { kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: session.id, regionId: 'appearance-region-' + workspace.id })
@@ -94,7 +114,7 @@ const save = api.config.save
 api.config.save = (...args) => saveFailure ? Promise.reject(Error(('The original project settings changed while editing. Your note and color draft remain here. Review current settings and retry. ').repeat(3))) : save(...args)
 useAppStore.setState({ config: { ...before.config, workspaces: [root, beta, ...before.config.workspaces.filter(workspace => !['alpha', 'beta'].includes(workspace.id)), ...added],
   focus: { ...before.config.focus, projects: [{ key: JSON.stringify(['local', 'alpha']), pinned: true, note: 'Daily collaboration', color: 'blue', collapsed: null }] } },
-  spaceZoneBindings: collectionBindings, topicCategories: [category], scratchTopicSnapshots: { ...before.scratchTopicSnapshots, [scratch.id]: { ...topicSnapshot, topics: [...topicSnapshot.topics, secondTopic] } },
+  spaceZoneBindings: collectionBindings, topicCategories: [category], scratchTopicSnapshots: { ...before.scratchTopicSnapshots, [scratch.id]: { ...topicSnapshot, topics: [...topicSnapshot.topics, ...memberTopics.slice(1)] } },
   agentSteerQueues: { ...before.agentSteerQueues, 'retained-design': [{ operationId: 'original-review-input', text: 'Review the original workspace without sending this retained input.', status: 'deferred', archived: true, awaitingExplicitSend: true,
     directInputControl: { kind: 'agent', hostId: 'local', agentSessionId: 'retained-design', run: { runId: 'retained-original-run' } } }] },
   tabs, layouts, sessions: [...before.sessions, ...sessions], agentNames: { ...before.agentNames, ...names } })
@@ -120,6 +140,35 @@ if (takeoverRecipients && !takeoverRecipients.accepted(agentRegionLocationBindin
 dispose()
 api.sessions.snapshot = snapshot
 useAppStore.setState(arranged, true)
+const topicCreations = []
+if (macDiscussion || compactDiscussion) {
+  // This private preview disposes its live observer after restore. Use the
+  // production graph conversion to project the controlled Host's reply.
+  const observed = [...topics]
+  const call = api.topics.call
+  api.topics.call = async (method, input) => {
+    if (method !== 'topic.create') return call.call(api.topics, method, input)
+    topicCreations.push({ ...input })
+    const { topicId, title, categoryId } = input
+    if (categoryId !== category.categoryId || !topicId || observed.some(topic => topic.id === topicId))
+      throw Error('Expected a fresh Topic in the exact original Collection')
+    const directoryPath = scratch.path + '/' + scratchTopicDirectoryName(topicId)
+    const snapshot = { ...originalTopic, id: topicId, title, summary: '', directoryPath, identityDirectoryPath: directoryPath, topicPath: directoryPath + '/topic.md' }
+    const binding = topicBinding(snapshot), zoneId = homeZoneId(binding.spaceId)
+    const current = useAppStore.getState(), saved = await api.spatial.read()
+    const graph = desktopSpatialGraph({ ...current, spaceZoneBindings: { ...current.spaceZoneBindings, [zoneId]: binding } }, [...observed, snapshot], saved.graph)
+    const committed = await api.spatial.commit({ expectedRevision: saved.revision, graph })
+    observed.push(snapshot)
+    return { topic: { topicId, title, directoryPath, hostId: scratch.hostId, workspaceId: scratch.id, zoneId, summary: '',
+      categorySpaceIds: [category.spaceId], contentKind: 'topic', chatIds: [], spatialRevision: committed.revision }, diskDurability: 'confirmed' }
+  }
+  api.scratch.listTopics = async () => observed.slice()
+  api.scratch.readTopic = async (workspaceId, id) => workspaceId === scratch.id ? observed.find(topic => topic.id === id) ?? null : null
+  useAppStore.setState({ refreshSpatialState: async () => {
+    const { graph } = await api.spatial.read()
+    useAppStore.setState({ topicCategories: categoriesFromSpatial(graph), spaceZoneBindings: desktopBindingsFromSpatial(graph, useAppStore.getState().config) })
+  } })
+}
 const savedInputArchiveCalls = [], inputHistoryCalls = []
 let knownInputContext
 let emptyInputHistory = false
@@ -264,7 +313,17 @@ window.appearanceProof = {
   },
   copiedInputs, collectionKey,
   projectAddress(id) { const matches=arranged.config.workspaces.filter(p=>p.id===id);if(matches.length!==1)throw Error('Exact original fixture Project required');return formatSpaceAddress({spaceId:folderSpaceFacts(matches[0]).space.spaceId}) },
-  discussionFacts() { const state=useAppStore.getState();return {activeWorkspaceId:state.activeWorkspaceId,savedMote:useLauncherState.getState().moteTopicId,originalDraft:state.agentComposerDrafts['alpha-working'],originalTabsPreserved:Object.entries(preserved.tabs).every(([id,tab])=>state.tabs[id]===tab),launchers:Object.values(state.tabs).flatMap(tab=>Object.values(tab.regions).filter(region=>region.kind==='launcher').map(region=>({tabId:tab.id,regionId:region.regionId,workspaceId:region.workspaceId,prompt:state.agentComposerDrafts[region.regionId]??'',note:state.agentComposerNotes[region.regionId]??''}))),controls:window.filterProof.facts().calls} },
+  taskReference(regionId) { return parseFocusHandoffNote(useAppStore.getState().agentComposerNotes[regionId]) },
+  discussionFacts() {
+    const state = useAppStore.getState()
+    return { activeWorkspaceId: state.activeWorkspaceId, savedMote: useLauncherState.getState().moteTopicId,
+      originalDraft: state.agentComposerDrafts['alpha-working'], originalTabsPreserved: Object.entries(preserved.tabs).every(([id, tab]) => state.tabs[id] === tab),
+      category, memberSessions, memberTopics, topicCreations, scratchId: scratch.id,
+      launchers: Object.values(state.tabs).flatMap(tab => Object.values(tab.regions).filter(region => region.kind === 'launcher').map(region => ({
+        tabId: tab.id, regionId: region.regionId, workspaceId: region.workspaceId, topicId: tab.topicId, zoneId: tab.space?.zoneId,
+        binding: state.spaceZoneBindings[tab.space?.zoneId], prompt: state.agentComposerDrafts[region.regionId] ?? '', note: state.agentComposerNotes[region.regionId] ?? ''
+      }))), controls: window.filterProof.facts().calls }
+  },
   selection() { return useAppStore.getState().workbenchSpaceSelection },
   preservation() { const state = useAppStore.getState(); return { sameTabs: state.tabs === preserved.tabs, sameLayouts: state.layouts === preserved.layouts,
     sameDrafts: state.agentComposerDrafts === preserved.agentComposerDrafts, sameQueues: state.agentSteerQueues === preserved.agentSteerQueues,

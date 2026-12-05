@@ -83,7 +83,7 @@ app.whenReady().then(async () => { try {
     })
     await settle()
   }
-  await win.loadFile(html, takeoverRecipients || savedInputs || compactDiscussion ? { query: { fixtureMode: mode } } : undefined); win.webContents.debugger.attach('1.3')
+  await win.loadFile(html, takeoverRecipients || savedInputs || compactDiscussion || mode === '--group-discussion' ? { query: { fixtureMode: mode } } : undefined); win.webContents.debugger.attach('1.3')
   await until('actual App ready', () => read('Boolean(window.appearanceProof)'))
   await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
   await until('original workface',()=>read('!!document.querySelector("[data-owner-tab=original] textarea")'))

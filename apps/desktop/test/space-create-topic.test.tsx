@@ -32,7 +32,7 @@ async function fixture() {
   const read = vi.spyOn(api.scratch, 'readTopic').mockImplementation((_workspaceId, topicId) => owner.read(workspace, topicId))
   return { root, workspace, owner, ensure, read }
 }
-it('creates a durable Topic from a different Project before its independent Tab projection exists', async () => {
+async function topicOwnerFixture() {
   const { root, workspace, owner } = await fixture()
   const spatialState = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
   const content = new TopicKnowledgeOwner(owner, new OrdinaryWorkspaceFiles(), () => workspace)
@@ -44,6 +44,10 @@ it('creates a durable Topic from a different Project before its independent Tab 
   // This factory test supplies the Host transport and confirms its durable graph;
   // Renderer graph subscriptions have their own original consumer tests.
   useAppStore.setState({ refreshSpatialState: async () => { expect(await spatialState.read()).not.toBeNull() } })
+  return { root, workspace, owner, content, create }
+}
+it('creates a durable Topic from a different Project before its independent Tab projection exists', async () => {
+  const { workspace, create } = await topicOwnerFixture()
   const created = await useAppStore.getState().createScratchTopic()
   expect(create).toHaveBeenCalledWith('topic.create', { topicId: created.id, title: 'New Topic' })
   expect(isObjectId(created.id)).toBe(true)
@@ -57,6 +61,29 @@ it('creates a durable Topic from a different Project before its independent Tab 
   expect(state.workspaceFileRevisions[SCRATCH_WORKSPACE_ID]).toBeGreaterThan(0)
   useAppStore.setState({ tabs: {}, layouts: {} })
   expect(await api.scratch.readTopic(SCRATCH_WORKSPACE_ID, created.id)).toMatchObject({ id: created.id, directoryPath: created.directoryPath })
+})
+
+it('registers a retryable categorized Topic without creating a workface, Terminal or Agent', async () => {
+  const { content, workspace, owner, root } = await topicOwnerFixture()
+  const { category } = await content.call('topic.category.create', { categoryId: mintObjectId(), title: 'Research' })
+  const topicId = mintObjectId(), original = useAppStore.getState()
+  const promoteWarmTerminal = vi.fn(), launchAgent = vi.fn()
+  useAppStore.setState({ promoteWarmTerminal, launchAgent })
+  const register = (categorySpaceId: string) => useAppStore.getState().createScratchTopic(undefined, undefined,
+    { categoryId: category.categoryId }, { resourceOnly: { topicId, categorySpaceId } })
+  const created = await register(category.spaceId)
+  expect((await register(category.spaceId)).id).toBe(topicId)
+  await expect(register('another-space')).rejects.toThrow('original Topic category')
+  expect((await owner.list(workspace)).map(topic => topic.id)).toEqual([topicId])
+  const saved = await new AgentMuxSpatialStateStore(join(root, 'spatial.json')).read()
+  expect(saved?.graph.bindings.some(binding => binding.spaceId === category.spaceId)).toBe(true)
+  const state = useAppStore.getState()
+  expect(state.scratchTopicSnapshots[workspace.id]?.topics).toEqual([created])
+  expect(state.tabs).toBe(original.tabs)
+  expect(state.layouts).toBe(original.layouts)
+  expect(state.activeWorkspaceId).toBe(original.activeWorkspaceId)
+  expect(promoteWarmTerminal).not.toHaveBeenCalled()
+  expect(launchAgent).not.toHaveBeenCalled()
 })
 
 it('continues a retained Club preparation after a lost ensure receipt without minting a second Topic or replacing its original draft', async () => {
