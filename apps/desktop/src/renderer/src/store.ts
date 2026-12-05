@@ -7408,7 +7408,7 @@ export async function applyNotesStorageSnapshot(snapshot: NotesStorageInspection
 export async function applyNoteResourceChanges(resourceChanges: NotesStorageInspection['resourceChanges'], directoryChanges?: NotesStorageInspection['directoryChanges']): Promise<void> {
   const before = useAppStore.getState()
   const relocated = reconcileNotesStorageResources(before, resourceChanges, directoryChanges)
-  const recallCardIntents = relocateRecallCardIntents(before.recallCardIntents, resourceChanges)
+  const recallCardIntents = relocateRecallCardIntents(before.recallCardIntents, resourceChanges, directoryChanges)
   const next = recallCardIntents === before.recallCardIntents ? relocated : { ...relocated, recallCardIntents }
   if (next !== before) {
     for (const change of resourceChanges) {

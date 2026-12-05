@@ -1,6 +1,8 @@
 import { recallCardHref, readRecallCard, type RecallCard } from '@agentmux/core/notebook-observation'
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
 import type { NotesResourceChange } from '@agentmux/core/notebook-store'
+import { directoryIdentity, workspaceZoneId } from '@agentmux/core/space-identity'
+import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { isNoteJournalDay } from '@agentmux/core/note-format-metadata'
 
 export type RecallCardIntent = {
@@ -15,20 +17,31 @@ export type RecallCardIntents = Record<string, RecallCardIntent>
 
 export const recallIntentKey = (card: RecallCard): string => JSON.stringify([card.routeHostId, card.reference.agentSessionId, card.id])
 
+const directoryZone = (resource: NoteResource) => workspaceZoneId(directoryIdentity(resource.hostId, resource.workspacePath), resource.workspaceId)
+
 /** Only a confirmed storage receipt may move an existing save's readback to a new path. */
-export function relocateRecallCardIntents(intents: RecallCardIntents, changes: readonly NotesResourceChange[]): RecallCardIntents {
+export function relocateRecallCardIntents(intents: RecallCardIntents, changes: readonly NotesResourceChange[],
+  directoryChanges: readonly { from: string; to: string }[] = []): RecallCardIntents {
   let next = intents
   for (const [key, intent] of Object.entries(intents)) {
     const original = intent.location.resource
-    let resource = original
+    let { resource, zoneId } = intent.location
     for (const change of changes) {
-      if (change.noteId === intent.location.noteId && !change.conversion && change.from.hostId === resource.hostId &&
-        change.from.workspaceId === resource.workspaceId && change.from.workspacePath === resource.workspacePath && change.from.path === resource.path &&
-        change.to.hostId === resource.hostId && change.to.workspaceId === resource.workspaceId && change.to.workspacePath === resource.workspacePath) resource = change.to
+      const { from, to } = change
+      if (change.noteId !== intent.location.noteId || change.conversion || from.hostId !== resource.hostId ||
+        from.workspaceId !== resource.workspaceId || from.workspacePath !== resource.workspacePath || from.path !== resource.path ||
+        to.hostId !== resource.hostId || to.workspaceId !== resource.workspaceId) continue
+      if (to.workspacePath !== from.workspacePath) {
+        if (from.workspaceId !== NOTES_WORKSPACE_ID || from.hostId !== 'local' || to.path !== from.path ||
+          !directoryChanges.some(move => move.from === from.workspacePath && move.to === to.workspacePath)) continue
+        // Dedicated Zones follow their binding. Only the factory Zone derives its ID from the library root.
+        if (zoneId === directoryZone(from)) zoneId = directoryZone(to)
+      }
+      resource = to
     }
     if (resource !== original) {
       if (next === intents) next = { ...intents }
-      next[key] = { ...intent, location: { ...intent.location, resource } }
+      next[key] = { ...intent, location: { ...intent.location, resource, zoneId } }
     }
   }
   return next
