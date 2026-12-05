@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { RuntimeEvent, SessionSnapshot, TerminalSessionSnapshot } from '../../../shared/contracts'
-import type { MemberConversationEvent, SpaceMountMemberSurface, SpaceMountMemberTarget, SpaceMountReadingSurface, SpaceMountReadingTarget, SpaceMountRecord } from '../../../shared/space-mount'
+import type { MemberConversationEvent, SpaceMountMemberEvent, SpaceMountMemberSurface, SpaceMountMemberTarget, SpaceMountReadingSurface, SpaceMountReadingTarget, SpaceMountRecord } from '../../../shared/space-mount'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { api } from '../lib/api'
 import { checkpointMountedSpaceInputs, consumeOriginalMemberInputReceipt, handoffOriginalMemberComposerInput, useAppStore } from '../store'
+import { terminalObservationErrorCode } from '../lib/terminal-attach-recovery'
+import { recoverableInitialTerminalObservation, TerminalInitialObservationRecovery } from '../lib/terminal-initial-observation-recovery'
 import { spaceMemberTerminalSource } from '../lib/space-member-terminal'
 import { AgentSessionComposer } from './AgentSessionComposer'
 import { TerminalView } from './TerminalView'
@@ -18,6 +20,7 @@ import { activityCapability } from '../lib/agent-observation'
 import { originalSourceInputOwnerKey } from '../lib/original-space-navigation'
 import { usePendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import { SourceComposerRecovery } from './SourceComposerRecovery'
+import { MemberTerminalConnection } from './MemberTerminalConnection'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { ConversationReadingFeedback } from './ConversationReadingFeedback'
@@ -91,7 +94,7 @@ export function SpaceMemberWorkface({
   const currentKey = useRef(key); currentKey.current = key
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const [read, setRead] = useState<{ key: string; session?: SessionSnapshot; readIssue?: string | undefined; watchIssue?: string | undefined; inputIssue?: string | undefined }>({ key })
+  const [read, setRead] = useState<{ key: string; session?: SessionSnapshot; terminalIssue?: string | undefined; readIssue?: string | undefined; watchIssue?: string | undefined; inputIssue?: string | undefined }>({ key })
   const observed = read.key === key ? read : undefined
   const session = observed?.session
   const mode = viewPreference ?? structuredSessionViewMode(session) ?? 'terminal'
@@ -162,50 +165,93 @@ export function SpaceMemberWorkface({
     const conversations = new Map<string, (event: MemberConversationEvent) => void>()
     let acquired: SpaceMountMemberSurface | undefined
     setReader(undefined)
-    const issue = (cause: unknown, source: 'readIssue' | 'watchIssue' | 'inputIssue' = 'readIssue') => { if (!controller.signal.aborted && currentKey.current === key)
+    const issue = (cause: unknown, source: 'readIssue' | 'watchIssue' | 'terminalIssue' = 'readIssue') => { if (!controller.signal.aborted && currentKey.current === key)
       setRead(prior => ({ ...(prior.key === key ? prior : {}), key, [source]: cause instanceof Error ? cause.message : String(cause) })) }
-    void api.spaceMounts.member(target, event => {
-      if (controller.signal.aborted || currentKey.current !== key) return
+    let opening = false, generation = 0
+    const current = () => !controller.signal.aborted && currentKey.current === key
+    const recovery = new TerminalInitialObservationRecovery(true, () => !opening, open)
+    const failed = (cause: unknown) => {
+      if (!current()) return
+      const code = terminalObservationErrorCode(cause)
+      issue(cause, 'terminalIssue')
+      // The original target stays frozen. A rejected instance or timeout grants
+      // one independent read. Only known disconnects spend the full retry window.
+      if (code === 'RUNTIME_OWNER_CHANGED' || code === 'CONTROL_TIMEOUT' || recoverableInitialTerminalObservation(cause)) {
+        recovery.failure(cause)
+        recovery.settled()
+      } else recovery.acquired()
+    }
+    const receive = (event: SpaceMountMemberEvent) => {
+      if (!current()) return
       if (event.type === 'runtime') {
-        if (event.event.type === 'core' && event.event.event.type === 'agent-input')
-          consumeOriginalMemberInputReceipt(target, event.event.event.receipt)
+        if (event.event.type === 'core') {
+          const fact = event.event.event
+          if (fact.type === 'agent-input') consumeOriginalMemberInputReceipt(target, fact.receipt)
+          if (fact.type === 'connection-state' && fact.state === 'restored') recovery.ownerRestored()
+          if (fact.type === 'session-observation-state' && fact.observation.state === 'ready') {
+            setRead(prior => prior.key === key && prior.watchIssue ? { ...prior, watchIssue: undefined } : prior)
+          }
+        }
         for (const listener of [...listeners]) listener(event.event)
       }
       else if (event.type === 'conversation') conversations.get(event.readerId)?.(event.observation)
       else if (event.type === 'observation-error') issue(event.error.message, 'watchIssue')
-      else if (event.type === 'error') { issue(event.error.message, 'watchIssue'); setReader(undefined) }
+      else if (event.type === 'error') {
+        generation++
+        if (acquired) release(acquired)
+        acquired = undefined
+        setReader(undefined)
+        failed(Object.assign(new Error(event.error.message), { code: event.error.code }))
+      }
       else if (event.session.kind === 'agent' && event.session.control.agentSessionId === target.target.agentSessionId && event.session.control.run.runId === target.target.expectedRun.runId)
-        setRead(prior => ({ ...(prior.key === key ? prior : {}), key, session: event.session }))
+        setRead(prior => ({ ...(prior.key === key ? prior : {}), key, session: event.session, readIssue: undefined }))
       else issue(new Error('The member observation belongs to another original Session or Run. Its reference is kept.'), 'watchIssue')
-    }, controller.signal).then(async surface => {
-      if (controller.signal.aborted || currentKey.current !== key) { release(surface); return }
-      acquired = surface
-      const conversation = sourceConversationPort(surface, target.target.agentSessionId, conversations, controller.signal)
+    }
+    const observe = (surface: SpaceMountMemberSurface) => {
       // The original fixed read is independent of the optional general-event opening.
       void surface.call('read', {}).then(session => {
-        if (controller.signal.aborted || currentKey.current !== key) return
+        if (!current() || surface !== acquired) return
         if (session.kind === 'agent' && session.id === surface.initial.id && session.hostId === surface.initial.hostId &&
             session.control.kind === 'agent' && session.control.hostId === surface.initial.hostId && session.control.agentSessionId === target.target.agentSessionId && session.control.run.runId === target.target.expectedRun.runId) {
           // A fixed snapshot confirms this read, not the independent event stream.
           setRead(prior => ({ ...(prior.key === key ? prior : {}), key, session, readIssue: undefined }))
         }
         else issue(new Error('The member observation belongs to another original Session or Run. Its reference is kept.'))
-      }).catch(issue)
-      // The terminal starts from its exact Core attachment receipt. Supplemental
-      // Session/event observation must not gate the already readable original Run.
-      const regionId = readingPlacement?.regionId
-      const position = regionId ? terminalRegionReadPosition(regionId, {
-        hostId: surface.initial.hostId, sessionId: surface.initial.id, runtimeId: readingPlacement?.runtimeId,
-        runId: target.target.expectedRun.runId
-      }) : undefined
-      const reading = regionId ? { kind: 'terminal-read' as const, ...(position ? { position } : {}) } : undefined
-      const attached = terminalRequested ? await attachTerminalReading(reading, request =>
-        surface.call('attach', { afterByte: 0, ...(request ? { reading: request } : {}) }), () => controller.signal.aborted) : undefined
-      if (controller.signal.aborted || currentKey.current !== key) return
-      const source = spaceMemberTerminalSource(surface, target.target, subscribe, attached)
-      setReader({ key, lifetime: controller.signal, surface, source, conversation, ...(attached ? { terminal: attached.session } : {}) })
-    }).catch(issue)
-    return () => { controller.abort(); if (acquired) release(acquired) }
+      }).catch(cause => { if (surface === acquired) issue(cause) })
+    }
+    async function open() {
+      if (!current() || opening) return
+      opening = true
+      const own = generation
+      setRead(prior => prior.key === key && prior.terminalIssue ? { ...prior, terminalIssue: undefined } : prior)
+      try {
+        if (!acquired) {
+          const surface = await api.spaceMounts.member(target, event => { if (generation === own) receive(event) }, controller.signal)
+          if (!current() || generation !== own) { release(surface); return }
+          acquired = surface
+          observe(surface)
+        }
+        const surface = acquired
+        // The terminal starts from its exact Core attachment receipt. Supplemental
+        // Session/event observation must not gate the already readable original Run.
+        const regionId = readingPlacement?.regionId
+        const position = regionId ? terminalRegionReadPosition(regionId, {
+          hostId: surface.initial.hostId, sessionId: surface.initial.id, runtimeId: readingPlacement?.runtimeId,
+          runId: target.target.expectedRun.runId
+        }) : undefined
+        const reading = regionId ? { kind: 'terminal-read' as const, ...(position ? { position } : {}) } : undefined
+        const attached = terminalRequested ? await attachTerminalReading(reading, request =>
+          surface.call('attach', { afterByte: 0, ...(request ? { reading: request } : {}) }), () => controller.signal.aborted) : undefined
+        if (!current() || surface !== acquired) return
+        recovery.acquired()
+        const conversation = sourceConversationPort(surface, target.target.agentSessionId, conversations, controller.signal)
+        const source = spaceMemberTerminalSource(surface, target.target, subscribe, attached)
+        setReader({ key, lifetime: controller.signal, surface, source, conversation, ...(attached ? { terminal: attached.session } : {}) })
+      } catch (cause) { if (generation === own) failed(cause) }
+      finally { opening = false; recovery.settled() }
+    }
+    void open()
+    return () => { controller.abort(); recovery.dispose(); if (acquired) release(acquired) }
   }, [key, visible, listeners, attempt, subscribe, terminalRequested, readingPlacement?.regionId, readingPlacement?.runtimeId])
   const original = reader?.key === key ? reader : undefined
   async function refresh() {
@@ -213,10 +259,10 @@ export function SpaceMemberWorkface({
     if (!original) { setAttempt(value => value + 1); return }
     try {
       const session = await original.surface.call('read', {})
-      if (currentKey.current === key && session.kind === 'agent' && session.control.agentSessionId === target.target.agentSessionId && session.control.run.runId === target.target.expectedRun.runId)
+      if (!original.lifetime.aborted && currentKey.current === key && session.kind === 'agent' && session.control.agentSessionId === target.target.agentSessionId && session.control.run.runId === target.target.expectedRun.runId)
           // An explicit refresh leaves a separate watch failure intact.
           setRead(prior => ({ ...(prior.key === key ? prior : {}), key, session, readIssue: undefined }))
-    } catch (cause) { if (currentKey.current === key) setRead(prior => ({ ...(prior.key === key ? prior : {}), key, readIssue: cause instanceof Error ? cause.message : String(cause) })) }
+    } catch (cause) { if (!original.lifetime.aborted && currentKey.current === key) setRead(prior => ({ ...(prior.key === key ? prior : {}), key, readIssue: cause instanceof Error ? cause.message : String(cause) })) }
   }
   async function retryInputRecovery() {
     try {
@@ -224,7 +270,7 @@ export function SpaceMemberWorkface({
       if (currentKey.current === key) setRead(prior => ({ ...prior, inputIssue: undefined }))
     } catch (cause) { if (currentKey.current === key) setRead(prior => ({ ...prior, inputIssue: cause instanceof Error ? cause.message : String(cause) })) }
   }
-  const hasIssue = observed?.watchIssue || observed?.readIssue
+  const hasIssue = observed?.terminalIssue || observed?.watchIssue || observed?.readIssue
   const terminalSession = original?.terminal ? session ?? original.terminal : undefined
   const originalReading = conversationReader?.key === readingKey ? conversationReader : undefined
   // Keep the accepted frame mounted across a presentation change. Only the
@@ -243,19 +289,19 @@ export function SpaceMemberWorkface({
     [readingKey, sessionMetadata?.run.runId, target.target.expectedRun.runId, original?.surface])
   const conversationIssue = readingIssue?.key === readingKey ? readingIssue.message : undefined
   const revealIssue = readingTarget ? (readingIssue?.lifetime.aborted ? undefined : conversationIssue) : target.target.expectedRun.runId
-    ? observed?.readIssue ?? observed?.watchIssue : 'The original reading connection is unconfirmed. The message is kept.'
+    ? observed?.terminalIssue ?? observed?.readIssue ?? observed?.watchIssue : 'The original reading connection is unconfirmed. The message is kept.'
   // When the parked page owns the same failure, keep the exact member error
   // and retry there. A usable terminal still has its own inline service notice.
   const recovery = mode === 'terminal' && !terminalSession && !session && runtimeRecovery && hasIssue
-    ? runtimeRecovery('surface', [...new Set([observed?.watchIssue, observed?.readIssue].filter(Boolean))].join(' · '), refresh) : null
+    ? runtimeRecovery('surface', [...new Set([observed?.terminalIssue, observed?.watchIssue, observed?.readIssue].filter(Boolean))].join(' · '), refresh) : null
   const revealRequest = useMemberRecordReveal(reveal, ownerKey, readingReady, readingReady ? undefined : revealIssue, conversationIdentity)
   return <LoadedConversationProseScope><div ref={surfaceRef} className="agent-surface mounted-space-agent" aria-label="Original member workface" data-agent-surface-mode={mode}>
-    {hasIssue && !recovery || (session?.kind === 'agent' && !session.semanticStatus) ? <ServiceWindowNotice
-      disclosure={{ scope: key, id: 'member-observation', cause: JSON.stringify([observed?.watchIssue, observed?.readIssue, session?.kind === 'agent' ? session.semanticStatus?.state ?? null : null]), visible }}
+    {!(mode === 'terminal' && !terminalSession) && (hasIssue || session?.kind === 'agent' && !session.semanticStatus) ? <ServiceWindowNotice
+      disclosure={{ scope: key, id: 'member-observation', cause: JSON.stringify([observed?.terminalIssue, observed?.watchIssue, observed?.readIssue, session?.kind === 'agent' ? session.semanticStatus?.state ?? null : null]), visible }}
       title="Agent observation unconfirmed"
       notice={{ kind: 'indeterminate', notice: {
         step: 'Agent observation unconfirmed',
-        mode: [observed?.watchIssue ? `Updates: ${observed.watchIssue}` : undefined,
+        mode: [observed?.terminalIssue ? `Member connection: ${observed.terminalIssue}` : undefined, observed?.watchIssue ? `Updates: ${observed.watchIssue}` : undefined,
           observed?.readIssue && observed.readIssue !== observed.watchIssue ? `Session read: ${observed.readIssue}` : undefined,
           session ? `Last confirmed: ${sessionStatusLabel(session)}.` : terminalSession ? `Last confirmed terminal: ${terminalSession.processState}. Session details are unconfirmed.` : 'The current Session and Run state are unknown.',
           'Original conversation reading is separate. Your draft is kept.'].filter(Boolean).join(' '),
@@ -277,10 +323,9 @@ export function SpaceMemberWorkface({
         <div className="mounted-space-agent__terminal" hidden={mode !== 'terminal'}><TerminalView session={terminalSession} sessionSource={original.source} readingPlacement={readingPlacement}
           themeId={appearance?.terminalTheme ?? 'graphite'} {...(appearance?.terminalFontSize === undefined ? {} : { fontSize: appearance.terminalFontSize })}
           interactiveResize={interactiveResize} visible={visible && mode === 'terminal'} autoFocus={active && mode === 'terminal'} /></div>
-        : mode === 'terminal' ? recovery ?? runtimeRecovery?.('surface') ?? <FullPageLoadingSurface scope="region" visible={visible}
-          phase={hasIssue ? 'parked' : 'loading'} title={hasIssue ? 'Terminal observation unconfirmed' : 'Reading the original terminal'}
-          detail="The original Agent and draft are kept. Conversation reading has its own original source."
-          actions={<Button type="button" onClick={() => void refresh()}>Refresh member observation</Button>} /> : null}
+        : mode === 'terminal' ? recovery ?? runtimeRecovery?.('surface') ?? <MemberTerminalConnection
+          visible={visible} session={session} error={observed?.terminalIssue} updates={observed?.watchIssue}
+          snapshot={observed?.readIssue} reconnect={refresh} /> : null}
       {activityOpened.current || revealRequest ? <div className="mounted-space-agent__terminal" hidden={mode !== 'activity'} inert={mode !== 'activity'}>
         {conversation ? <ActivityView readingPositionRef={readingPosition} revealRequest={revealRequest} readHistoryResource={conversation.resource} sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey} inspectLoadedProse
           capability={session?.kind === 'agent' ? activityCapability(session) : undefined}
