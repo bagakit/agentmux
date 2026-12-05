@@ -4,7 +4,9 @@ import { isFolderWorkspace, isScratchWorkspaceId, type WorkspaceRecord } from '.
 import type { FileReadResource } from '@agentmux/core/files'
 import { fileExplorerContains } from '../lib/file-explorer-scope'
 import type { SourceFilesResolution } from '../../../shared/source-files'
-import { chooseWorkspaceDirectory, useAppStore } from '../store'
+import { openSourceDirectoryProject, registeringSourceProject, sourceProjectKey } from '../lib/source-directory-project'
+import type { SourceFolderRequest } from '../lib/source-files-workbench'
+import { chooseWorkspaceDirectory, useAppStore, watchFileNavigation } from '../store'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { SurfaceState } from './SurfaceState'
@@ -108,11 +110,51 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
       <p>{creation.issue ?? 'The original creation reply is unconfirmed. This API has no creation operation ID; checking the current file does not repeat it.'}</p>
       <button className="small-button" disabled={busy} onClick={() => { setBusy(true); void useAppStore.getState().inspectFileCreation(key).catch(cause => setIssue(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false)) }}>Check original file</button>
     </div>)}
-    {retainedFolders.map(([key, folder]) => <div key={key} className="file-operation-service__request">
+    {retainedFolders.map(([key, folder]) => key === sourceProjectKey(folder.packet.runtimeId, folder.packet.directory.workspacePath)
+      ? <ProjectRegistration key={key} folder={folder} workspace={workspace} />
+      : <div key={key} className="file-operation-service__request">
       <span>Folder registration · {folder.packet.directory.workspacePath}</span>
       <small>{folder.packet.runtimeId}</small>
       <p>{folder.issue ?? 'The original folder registration request is retained at its original Source.'}</p>
       <button className="small-button" disabled={busy} onClick={() => { setBusy(true); void useAppStore.getState().inspectFilesFolderRequest(key).catch(cause => setIssue(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false)) }}>Check original registration</button>
     </div>)}
   </div>
+}
+
+function ProjectRegistration({ folder, workspace }: { folder: SourceFolderRequest; workspace: WorkspaceRecord }) {
+  const [checked, setChecked] = useState<SourceFolderRequest>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const path = folder.packet.directory.workspacePath
+  const name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+  const registering = registeringSourceProject(folder)
+  const register = checked === folder
+  async function resume() {
+    const navigation = watchFileNavigation()
+    setBusy(true)
+    setError(undefined)
+    try {
+      const status = await openSourceDirectoryProject(workspace, folder.target, path, name, navigation.current, { request: folder, register })
+      setChecked(status === 'registration-required' ? folder : undefined)
+    } catch (cause) {
+      setChecked(undefined)
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      navigation.release()
+      setBusy(false)
+    }
+  }
+  return <SurfaceState layout="inline" className="file-operation-service__source" aria-busy={busy || registering}
+    identity={<Info size={14} aria-hidden="true" />}
+    title={registering ? 'Opening ' + name + '…' : register ? 'Register ' + name + ' as a project?' : 'Open ' + name + ' as a project'}
+    description={registering ? 'Waiting for the original device.' : error ?? (register ? 'The folder exists. No project is registered.'
+      : 'Registration unconfirmed. Check the original device.')}
+    actions={registering ? null : <button type="button" className="small-button" disabled={busy} onClick={() => void resume()}>
+      {register ? busy ? 'Registering…' : 'Register and open' : busy ? 'Checking…' : 'Check and open'}
+    </button>}
+    details={{ summary: 'Details', content: <>
+      <p>{path}</p>
+      {folder.issue && folder.issue !== error ? <p>{folder.issue}</p> : null}
+      <p>Device runtime · {folder.packet.runtimeId}</p>
+    </> }} />
 }

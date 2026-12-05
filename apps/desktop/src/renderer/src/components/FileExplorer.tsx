@@ -892,8 +892,9 @@ export function FileExplorer({
         const navigation = watchFileNavigation(undefined, intent.signal)
         try {
           const path = await nativeDirectoryPath(node.path)
-          await openSourceDirectoryProject(workspace, locator, path, node.name, () => navigation.current() &&
+          const result = await openSourceDirectoryProject(workspace, { hostId: locator.mount.hostId, expectedRuntimeId: locator.mount.reference.runtimeId }, path, node.name, () => navigation.current() &&
             useAppStore.getState().sourceFilesInputs.selections[workspace.id]?.locator === locator)
+          if (result === 'registration-required') reportError(new Error('Check the saved project in Files to register this folder again.'))
         } finally { navigation.release() }
         return
       }
