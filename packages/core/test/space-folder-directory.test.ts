@@ -179,3 +179,57 @@ it.skipIf(!process.env.SPACE_FOLDER_CLI)('the real CLI inspects, explicitly regi
   const current=await invoke(['space','folder','inspect','--input='+inspectPath])
   expect(current.registrations).toHaveLength(1);expect(current.registrations[0].reference).toEqual(saved.reference)
 })
+
+async function retainedDirectory(variant: 'directory' | 'topic' | 'home' | 'other-zone' | 'ambiguous' | 'other-host') {
+  const f = await fixture()
+  const configured = { id: 'retained-id', hostId: 'local', path: f.directory, name: 'Retained name' }
+  const { space, zone } = folderSpaceFacts(configured)
+  space.kind = 'container'
+  space.projectId = null
+  space.issue = 'Discovery pending'
+  if (variant === 'topic') space.topicId = 'original-topic'
+  if (variant === 'home') zone.kind = 'home'
+  if (variant === 'other-zone') zone.zoneId = 'other-location'
+  if (variant === 'other-host') zone.hostId = 'another-host'
+  const zones = variant === 'ambiguous' ? [zone, folderSpaceFacts({ ...configured, id: 'second-id' }).zone] : [zone]
+  const before = await f.spatial.commit({ expectedRevision: 0, graph: {
+    spaces: [space], zones, bindings: zones.map(item => ({ spaceId: space.spaceId, zoneId: item.zoneId })),
+    tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: { 'private-unrelated': { draft: 'preserve' } }
+  } })
+  const runtimeId = f.source.runtimeId
+  const observed = await f.rpc.call('space.folder.inspect', { runtimeId, path: f.directory })
+  expect(observed.resource?.workspacePath).toBe(f.directory)
+  expect(observed.registrations).toEqual([])
+  expect((await f.spatial.read())!.revision).toBe(before.revision)
+  return { ...f, space, zone, before, packet: { runtimeId, directory: observed.resource! } }
+}
+
+it('restores a retained directory on explicit admission with the original Space, Zone, Workspace and Files', async () => {
+  const f = await retainedDirectory('directory')
+  const config = await readFile(f.configurationPath, 'utf8')
+  const saved = await f.rpc.call('space.folder.register', f.packet)
+  expect(saved).toMatchObject({ reference: { spaceId: f.space.spaceId }, workspaceId: f.zone.workspaceId,
+    zoneId: f.zone.zoneId, diskDurability: 'confirmed', created: true })
+  const snapshot = await readSpaceSnapshot(f.rpc, saved.reference)
+  expect(snapshot.scope.space).toEqual({ ...folderSpaceFacts({ id: f.zone.workspaceId, hostId: 'local',
+    path: f.directory, name: f.space.name }).space })
+  expect(snapshot.scope.zones).toEqual(f.before.graph.zones)
+  const file = await f.rpc.call('file.read', { zoneId: saved.zoneId, spaceId: saved.reference.spaceId, path: 'hello.txt',
+    expectedResource: { hostId: 'local', workspaceId: f.zone.workspaceId, workspacePath: f.directory } })
+  expect(file.result).toMatchObject({ status: 'read', document: { content: 'Source original file\n' } })
+  const observed = await f.rpc.call('space.folder.inspect', { runtimeId: f.source.runtimeId, path: f.directory, expectedResource: f.packet.directory })
+  expect(observed.registrations.map(r => r.workspaceId)).toEqual([f.zone.workspaceId])
+  const reopened = await new AgentMuxSpatialStateStore(f.spatial.path).read()
+  expect(reopened!.graph.resources['private-unrelated']).toEqual({ draft: 'preserve' })
+  expect(reopened!.graph.bindings).toEqual(f.before.graph.bindings)
+  expect(await f.rpc.call('space.folder.register', f.packet)).toMatchObject({ created: false, revision: saved.revision, workspaceId: saved.workspaceId })
+  expect(await readFile(f.configurationPath, 'utf8')).toBe(config)
+})
+
+it.each(['topic', 'home', 'other-zone', 'other-host', 'ambiguous'] as const)('never converts an unrelated or disputed container · %s', async variant => {
+  const f = await retainedDirectory(variant)
+  await expect(f.rpc.call('space.folder.register', f.packet)).rejects.toMatchObject({
+    code: variant === 'ambiguous' ? 'SPACE_REGISTRATION_AMBIGUOUS' : 'SPACE_RESOURCE_CHANGED'
+  })
+  expect(await f.spatial.read()).toEqual(f.before)
+})

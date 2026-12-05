@@ -104,7 +104,8 @@
     "original-input-retry-restart": "packages/core/test/controlled-input-retry-restart.test.ts",
     "cli-leaf-help": "packages/core/test/cli-leaf-help-disambiguation.test.ts",
     "system-context-history": "packages/core/test/message-system-context.integration.test.ts",
-    "route-window-ownership": "packages/core/test/conversation-route-owner.test.ts"
+    "route-window-ownership": "packages/core/test/conversation-route-owner.test.ts",
+    "retained-folder-registration": "packages/core/test/space-folder-directory.test.ts"
   },
   "coverage": {
     "performance": [
@@ -226,7 +227,8 @@
       "capsule-quiet-observation",
       "backup-independent-restart",
       "original-input-retry-restart",
-      "system-context-history"
+      "system-context-history",
+      "retained-folder-registration"
     ],
     "memory": [
       "local-guide-isolation",
@@ -244,5 +246,5 @@
       "route-window-ownership"
     ]
   },
-  "revision": "292a218a85e783baaafb00bdc59c6cdeb6b7761afa1d11cb8b38d0742e6b4e9d"
+  "revision": "9531ca5c47bcdfece4fc3dbb69013ec79811d6c3b4729d64dfafa36e4d20b37f"
 }
