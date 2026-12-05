@@ -302,7 +302,7 @@ Git 分支比较沿原 Git owner公开准确base／target分支与merge-base／t
 
 - **选中和运行状态是两件独立的事实。** 选中项目只用中性的整行 Surface 与 `aria-current` 表达；项目行尾的独立状态槽对所有有 Agent 的项目都显示，不因项目未选中而隐藏，也不因选中而变亮。状态槽沿[全窗共享的 Agent 状态判定](agent-capabilities-and-messaging.md#agent-全局状态唯一事实与投影)计数，不维护第二份 Session 状态：进程存活但当前回合安静计为 idle，只有已确认的当前语义活动计为 working，Run 未观察到、进程不在运行或活动无法确认计为 unknown，同一 Agent 不能同时读成 working 和 idle。待回答与错误即使活动未确认也照常计入；已确认的完成结果不因之后失去 Run 观察而消失。图形与数量的呈现只见密度 SSOT[《Project Rail 与 Topic 行密度》](../presentation/spaces-and-layout.md#project-rail-与-topic-行密度)。
 
-- **Project 的共同父目录与真实嵌套必须可辨。** 同目录的项目按组呈现，真实子项目相邻缩进；判据如下：
+- **Project 的共同父目录与真实嵌套必须可辨。** 同目录的项目按组呈现，真实子项目相邻缩进。本机和各设备上已打开的 Folder 共用同一套树、折叠和查找规则，路径只在原设备内比较。判据如下：
   - 分组的键是「同 Host + 共同父目录」，不是路径字面相同。`~/proj/agentmux` 与 `~/proj/bagakit` 归到 `~/proj` 一组；远程 Host 上的 `~/proj` 与本机 `~/proj` 不同组，因为路径字符串相同不代表是同一个地方，跨 Host 混排会让用户点错机器。
   - 只有真实嵌套才缩进：一个 Project 位于另一个 Project 的目录内时，两者相邻排列，子项缩进成树。
   - 判断“在目录内”必须按路径段边界，不能用裸字符串前缀。`bagakit/agentmux-preview` 以 `bagakit/agentmux` 开头，但它是 `agentmux` 的兄弟而不在其内；比较前给祖先补上分隔符（`ancestor + '/'`）。一个 Project 嵌在多个 Project 里时，以最深的祖先为父节点，否则中间那层会从树上消失。
