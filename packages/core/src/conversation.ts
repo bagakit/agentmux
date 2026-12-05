@@ -37,19 +37,33 @@ export type AgentConversationRecord = {
 /** Read-only content and attribution over the same accepted events, without versioned event/record DTOs. */
 export type AgentConversationSummary = Omit<AgentConversationRecord, 'event' | 'records' | 'input'>
 
-/** A validated event owns the association. Its native body may have left
- * this window while the same original receipt is still on screen. */
-export function conversationSubmissionAdopted(record: AgentConversationRecord, submission: ConversationSourceRecord): boolean {
+export type ConversationSubmissionAdoption = 'confirmed' | 'unlinked' | 'ambiguous' | 'unconfirmed' | 'content-differs'
+
+/** Explain this contribution using only its accepted event. A native anchor
+ * can represent another input, and its body may already have left the page. */
+export function conversationSubmissionAdoption(record: AgentConversationRecord, submission: ConversationSourceRecord): ConversationSubmissionAdoption {
   const event = record.event
-  if (!event || submission.original.kind !== 'captured') return false
-  const anchor = record.records?.find(source => source.id === event.anchorId)
-  if (anchor) return anchor.original.kind === 'native' && !anchor.original.item.conversation?.inputContentDifference
+  if (!event || submission.original.kind !== 'captured') return 'unlinked'
   const identity = conversationInputKey(submission)
-  return !!identity && !!event.inputAdoption && !event.inputAdoption.unconfirmed &&
-    event.relations.some(edge => edge.kind === 'same-event' && conversationRecordId(edge.from) === submission.id &&
-      conversationRecordId(edge.to) === event.anchorId) &&
-    event.inputAdoption.witnesses.some(fact => !fact.contentDiffers && conversationInputWitnessKey(fact) === identity &&
-      conversationRecordId(fact.record) === event.anchorId)
+  if (!identity) return 'unlinked'
+  if (event.diagnostics?.some(issue => issue.recordId === submission.id && issue.code === 'CONVERSATION_INPUT_ADOPTION_AMBIGUOUS'))
+    return 'ambiguous'
+  if (event.inputAdoption?.unconfirmed) return 'unconfirmed'
+  const relation = event.relations.find(edge => edge.kind === 'same-event' && conversationRecordId(edge.from) === submission.id)
+  if (relation?.kind !== 'same-event') return 'unlinked'
+  const target = conversationRecordId(relation.to)
+  const native = record.records?.find(source => source.id === target)
+  if (native) {
+    if (native.original.kind !== 'native' || conversationInputKey(native) !== identity) return 'unlinked'
+    return native.original.item.conversation?.inputContentDifference ? 'content-differs' : 'confirmed'
+  }
+  const witness = event.inputAdoption?.witnesses.find(fact => conversationInputWitnessKey(fact) === identity &&
+    conversationRecordId(fact.record) === target)
+  return !witness ? 'unconfirmed' : witness.contentDiffers ? 'content-differs' : 'confirmed'
+}
+
+export function conversationSubmissionAdopted(record: AgentConversationRecord, submission: ConversationSourceRecord): boolean {
+  return conversationSubmissionAdoption(record, submission) === 'confirmed'
 }
 
 /** Use the original attachment positions in an event already joined by Core. No resource reads. */
