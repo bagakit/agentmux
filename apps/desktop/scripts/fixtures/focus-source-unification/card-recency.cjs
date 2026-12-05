@@ -16,6 +16,21 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
     return Boolean(r?.width && viewport && r.left>=viewport.left && r.right<=viewport.right && r.top>=viewport.top && r.bottom<=viewport.bottom)
   })()`)
   const layout = () => read(`document.querySelector(${JSON.stringify(focus)})?.dataset.taskLayout`)
+  async function checkCompactTitles(ids) {
+    for (const id of ids) {
+      const row = await read(`(() => {
+        const card = document.querySelector('button.focus-context[data-session-id="'+${JSON.stringify(id)}+'"]')
+        const bounds = card.getBoundingClientRect()
+        const title = card.querySelector('.focus-task-list__title').getBoundingClientRect()
+        const recovery = card.querySelector('.focus-recovery-mark').getBoundingClientRect()
+        const marker = card.querySelector('.focus-task-list__mark').getBoundingClientRect()
+        const time = card.querySelector('time')?.getBoundingClientRect()
+        return { titleWidth: title.width, noticeBelow: recovery.top >= title.bottom,
+          fits: [title, recovery, marker, time].every(box => !box || box.left >= bounds.left && box.right <= bounds.right) }
+      })()`)
+      assert.ok(row.titleWidth >= 44 && row.noticeBelow && row.fits, 'Narrow task identity and recovery must remain readable for ' + id + ' ' + JSON.stringify(row))
+    }
+  }
   await until('original cards and exact project', async () => (await order()).length === original.length)
   assert.deepEqual(await order(), original, 'Original activity orders the whole status bucket across worktrees and keeps unknown last')
   if (restoreOnly) {
@@ -67,6 +82,14 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   await showBucket()
   await until('known timestamps remain in view at narrow width', async () => (await readable('branch-web')) && (await readable('branch-api')) && (await readable('interrupted')))
   await capture('card-recency-compact.png', 'Compact list retains the same route with the original worktree labels')
+  await checkCompactTitles(original)
+  await read('window.focusCardRecencyProof.addReply("unobserved-run", 0.1)')
+  await until('first confirmed activity places the previously unknown row', async () => (await order())[0] === 'unobserved-run')
+  assert.deepEqual(await order(), ['unobserved-run', ...reentered.slice(0, -1)])
+  await showBucket()
+  await until('first activity is visible', () => readable('unobserved-run'))
+  await capture('card-recency-first-activity.png', 'The first confirmed reply places the unknown row without disturbing the other rows')
+  await checkCompactTitles(original)
 
   const trigger = focus + ' button[aria-label="Focus filters"]'
   await click(trigger)
@@ -78,6 +101,7 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27, nativeVirtualKeyCode:27 })
   assert.ok(await read(`document.querySelector('button[data-session-id="branch-web"] [data-focus-interaction-at]')?.title.includes('Last interaction')`))
   await capture('card-recency-interaction.png', 'A verified manual input determines the matching interaction clock and order')
+  await checkCompactTitles(['branch-web', 'branch-api'])
   await click(trigger)
   const clear = await read(`(() => {
     const item = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent.trim() === 'Clear filters')
@@ -111,13 +135,17 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
     const box = slot.querySelector('.focus-context__group-change')?.getBoundingClientRect()
     const mid = rect => (rect.top + rect.bottom) / 2
     const time = line.querySelector('time')?.getBoundingClientRect()
-    return { width: slotBox.width, trailingInset: lineBox.right - slotBox.right,
+    const trailing = line.querySelector('.focus-task-list__trailing')?.getBoundingClientRect() ?? lineBox
+    const state = line.querySelector('.focus-task-list__mark')?.getBoundingClientRect()
+    return { width: slotBox.width, trailingInset: trailing.right - slotBox.right,
+      stateInset: state && lineBox.right - state.right,
       titleOffset: line.querySelector('strong').getBoundingClientRect().left - lineBox.left,
       timeInset: time && lineBox.right - time.right, verticalOffset: box && mid(box) - mid(lineBox) }
   })()`)
   const assertAligned = geometry => {
     assert.equal(geometry.width, 6, 'The fixed slot stays narrow')
-    assert.ok(Math.abs(geometry.trailingInset) <= 1, 'The slot ends at the heading edge')
+    assert.ok(Math.abs(geometry.trailingInset) <= 1, 'The marker ends the heading metadata')
+    if (geometry.stateInset != null) assert.ok(Math.abs(geometry.stateInset) <= 1, 'The compact state remains at the row edge')
     assert.ok(Number.isFinite(geometry.verticalOffset) && Math.abs(geometry.verticalOffset) <= 1,
       'The marker shares the heading center line')
   }

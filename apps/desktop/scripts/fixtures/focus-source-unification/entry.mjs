@@ -176,7 +176,8 @@ if (window.__focusCardRecencyScene) {
    useAppStore.setState(state => {
     const timeline=state.timelines[id]
     return { timelines:{...state.timelines,[id]:{...timeline,revision:timeline.revision+1,items:[...timeline.items,
-     {...timeline.items[0],id:'new-confirmed-work',createdAt:at,updatedAt:at,source:'acp'}]}} }
+     {agentSessionId:id,kind:'assistant_message',title:'Confirmed activity',status:'complete',content:localReply,
+      id:'new-confirmed-work',createdAt:at,updatedAt:at,source:'acp'}]}} }
    })
   },
   enter(active) { useAppStore.getState().setMainSurface(active ? 'agents' : 'workbench') },
