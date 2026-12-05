@@ -65,7 +65,7 @@ function seed(throughWire: boolean) {
   return { session, observation, clear: { ...clear, updatedAt: 3 } }
 }
 
-it.each(['Focus', 'Hidden Focus', 'Workspace', 'Workspace from the Desktop wire'])(
+it.each(['Focus', 'Focus from the Desktop wire', 'Hidden Focus', 'Workspace', 'Workspace from the Desktop wire'])(
   'the mounted %s consumer releases obsolete frozen input after unchanged presentation cache hits', async consumer => {
   expect(globalThis.gc, 'GC belongs only to this private test fork').toBeTypeOf('function')
   const before = useAppStore.getState(), stackTraceLimit = Error.stackTraceLimit
@@ -76,8 +76,8 @@ it.each(['Focus', 'Hidden Focus', 'Workspace', 'Workspace from the Desktop wire'
   try {
     let inactiveRetirements = 0
     if (consumer === 'Hidden Focus') vi.stubGlobal('__agentmuxFocusSnapshotRetired', () => inactiveRetirements++)
-    const throughWire = consumer === 'Workspace from the Desktop wire'
-    const workspace = consumer === 'Workspace' || throughWire
+    const throughWire = consumer.endsWith('from the Desktop wire')
+    const workspace = consumer.startsWith('Workspace')
     const { session, observation, clear } = seed(throughWire)
     await act(async () => root.render(workspace
       ? <WorkspaceAgentsTool workspace={composerConfig.workspaces[0]!} onOpen={() => {}} /> : <GlobalFocusSurface />))
@@ -143,5 +143,33 @@ it.each(['Focus', 'Hidden Focus', 'Workspace', 'Workspace from the Desktop wire'
     document.getElementById('agentmux-window-overlay-host')?.remove()
     useAppStore.setState(before, true); Error.stackTraceLimit = stackTraceLimit
     vi.restoreAllMocks(); vi.unstubAllGlobals()
+  }
+})
+
+it('releases discarded drafts and Session snapshots after a single public directory read', async () => {
+  expect(globalThis.gc).toBeTypeOf('function')
+  const before = useAppStore.getState()
+  async function readOnce() {
+    const drafts = { independent: 'discarded draft'.repeat(20_000) }
+    const sessions = [composerSession('sample')]
+    const draft = { collected: false }, snapshot = { collected: false }
+    registry.register(drafts, draft)
+    registry.register(sessions, snapshot)
+    useAppStore.setState({ agentComposerDrafts: drafts, config: composerConfig, sessions, tabs: {}, layouts: {}, loading: false })
+    const reply = await useAppStore.getState().executeControl({
+      schemaVersion: 5, requestId: 'lookup', operation: 'focus.ls', input: {},
+      source: { clientId: 'client', rendererId: 'renderer', documentGeneration: 1 }
+    })
+    expect(reply.operation).toBe('focus.ls')
+    if (reply.operation === 'focus.ls') expect(reply.page.items.length).toBeGreaterThan(0)
+    useAppStore.setState({ agentComposerDrafts: {}, sessions: [] })
+    return { draft, snapshot }
+  }
+  try {
+    const { draft, snapshot } = await readOnce()
+    await Promise.all([collect(draft), collect(snapshot)])
+    expect([draft.collected, snapshot.collected]).toEqual([true, true])
+  } finally {
+    useAppStore.setState(before, true)
   }
 })
