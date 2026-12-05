@@ -439,7 +439,7 @@ function createFocusProjectionCache() {
       // even if its producer reused the individual Timeline object.
       let subjectsChanged = false
       for (const [id, row] of cache) {
-        const timeline = focusTimelineForSession(input.timelines[id], row.session?.kind === 'agent' ? row.session.control.agentSessionId : undefined)
+        const timeline = sameTimelines ? row.timeline : focusTimelineForSession(input.timelines[id], row.session?.kind === 'agent' ? row.session.control.agentSessionId : undefined)
         const metadataChanged = !sameMetadata && row.session?.kind === 'agent' &&
           row.promptTitle !== originalSessionNameMetadata(input.sessionNameMetadata, row.session.control)?.promptTitle
         const labelChanged = !sameLabels && row.durableLabel !== (input.nameLabels?.[nameTargetKey({ kind: 'agent-session', id })] ?? null)
@@ -461,12 +461,15 @@ function createFocusProjectionCache() {
     const retained = new Set<string>()
     const now = Date.now()
     const scopeFor = createFocusScopeReader(input)
+    const sameTimelines = previous?.timelines === input.timelines
     for (const session of input.sessions) {
       // Focus scans Agent work; plain Terminals keep their original workbench and history.
       if (session.kind !== 'agent') continue
       retained.add(session.id)
       const activitySemantic = observeAgentSession(session, now).semantic
-      const timeline = focusTimelineForSession(input.timelines[session.id], session.control.agentSessionId), name = input.agentNames[session.id], old = cache.get(session.id)
+      const old = cache.get(session.id), name = input.agentNames[session.id]
+      const timeline = sameTimelines && old?.session?.kind === 'agent' && old.session.control.agentSessionId === session.control.agentSessionId
+        ? old.timeline : focusTimelineForSession(input.timelines[session.id], session.control.agentSessionId)
       const durableLabel = input.nameLabels?.[nameTargetKey({ kind: 'agent-session', id: session.id })] ?? null
       const promptTitle = originalSessionNameMetadata(input.sessionNameMetadata, session.control)?.promptTitle
       // A retained card can reuse a held result; it never requests history to classify the task.
