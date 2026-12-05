@@ -1,6 +1,7 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { reopenWorkbenchDocument } from './helpers/reopen-workbench-document'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installFileTreeGeometry } from './helpers/file-tree-geometry'
@@ -50,6 +51,7 @@ vi.mock('../src/renderer/src/components/file-tree/useWorkspaceFileTree.js', () =
 }))
 
 import * as moveModel from '../src/renderer/src/lib/file-explorer-move.js'
+import { SourceFilesAccess } from '../src/renderer/src/components/SourceFilesAccess'
 import { FileExplorer } from '../src/renderer/src/components/FileExplorer.js'
 import { CONFIG_VERSION, type AppConfig, type WorkspaceRecord } from '../src/shared/contracts.js'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source'
@@ -263,12 +265,12 @@ describe('FileExplorer directory context menu', () => {
     return { item, root }
   }
 
-  it.each(['registered', 'new', 'lost reply', 'moved away'] as const)('opens a Mesh directory on its original device only · %s', async scenario => {
+  it.each(['registered', 'new', 'lost reply', 'missing', 'found', 'changed', 'moved away'] as const)('opens a Mesh directory on its original device only · %s', async scenario => {
     const hostId = meshSpaceSourceId({ domain: 'team', peerId: 'peer', runtimeId: 'remote', serverId: 'server', daemonPublicKeyB64: 'key' })
     const target = { hostId, reference: { runtimeId: 'remote', spaceId: 'home' }, zoneId: 'home-zone', workspaceId: workspace.id }
     const child = { hostId, reference: { runtimeId: 'remote', spaceId: 'child' }, zoneId: 'child-zone', workspaceId: created.id }
     const resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: workspace.path, zoneId: target.zoneId, zonePath: workspace.path, path: '.' }
-    const directory = { hostId: 'local', workspacePath: created.path, projectRootPath: created.path, witness: { realPath: created.path, device: '1', inode: '2' } }
+    const directory = { hostId: 'local' as const, workspacePath: created.path, projectRootPath: created.path, witness: { realPath: created.path, device: '1', inode: '2' } }
     const packet = { runtimeId: 'remote', directory }
     const located = { status: 'located', locator: { mount: child, resource: { ...resource, workspaceId: created.id, zoneId: child.zoneId,
       workspacePath: created.path, zonePath: created.path } } }
@@ -278,13 +280,15 @@ describe('FileExplorer directory context menu', () => {
     useAppStore.getState().openOriginalSpaceLocation({ target, resource: workspace })
     const id = useAppStore.getState().activeWorkspaceId!
     const inputs = useAppStore.getState().sourceFilesInputs
-    useAppStore.setState({ sourceFilesInputs: { ...inputs, selections: { [id]: { ...inputs.selections[id]!, locator: { mount: target, resource } } } } })
+    const unrelated = scenario === 'missing' ? Object.fromEntries(Array.from({ length: 400 }, (_, n) => ['other-' + n,
+      { packet, target: { hostId, expectedRuntimeId: packet.runtimeId }, workspace: { ...workspace, id: 'other-' + n } }])) : {}
+    useAppStore.setState({ sourceFilesInputs: { ...inputs, folderRequests: unrelated, selections: { [id]: { ...inputs.selections[id]!, locator: { mount: target, resource } } } } })
     stat.mockResolvedValue({ carrierCurrent: true, result: { resource: { ...resource, path: 'packages/core' },
       result: { status: 'observed', observation: { entry: { kind: 'directory' } } } } })
     resolveFolder.mockResolvedValue(located)
     if (scenario !== 'registered') resolveFolder.mockResolvedValueOnce({ status: 'registration-required', registration: packet })
     registerFolder.mockImplementation(async () => {
-      if (scenario === 'lost reply') throw Error('connection lost')
+      if (scenario === 'lost reply' || (['found', 'missing', 'changed'].includes(scenario) && registerFolder.mock.calls.length === 1)) throw Error('connection lost')
       if (scenario === 'moved away') useAppStore.setState({ activeWorkspaceId: workspace.id })
       return { ...child, diskDurability: 'confirmed', directory, resource: directory }
     })
@@ -309,6 +313,50 @@ describe('FileExplorer directory context menu', () => {
       await chooseProject()
       expect(resolveFolder).toHaveBeenLastCalledWith({ hostId, expectedRuntimeId: 'remote' }, { kind: 'directory', path: created.path, expectedResource: directory })
       expect(registerFolder).toHaveBeenCalledTimes(1)
+    }
+    if (['found', 'missing', 'changed'].includes(scenario)) {
+      const saved = useAppStore.getState().sourceFilesInputs
+      const restored: typeof saved = scenario === 'missing'
+        ? (await reopenWorkbenchDocument(useAppStore.persist.getOptions().partialize!(useAppStore.getState()))).sourceFilesInputs
+        : structuredClone(saved)
+      expect(restored.folderRequests).toEqual(saved.folderRequests)
+      const parent = restored.selections[id]!
+      const checkParent = vi.fn().mockResolvedValue({ status: 'located', locator: parent.locator })
+      useAppStore.setState({ sourceFilesInputs: restored, resolveFilesSource: checkParent, observeFilesSource: vi.fn().mockResolvedValue(() => {}) })
+      const panel = document.createElement('div')
+      const root = createRoot(panel)
+      const action = async (label: string) => {
+        const button = [...panel.querySelectorAll('button')].find(item => item.textContent === label)
+        expect(button, panel.textContent ?? '').toBeTruthy()
+        await act(async () => button!.click())
+      }
+      await act(async () => root.render(<SourceFilesAccess visible workspace={{ ...workspace, ...parent.workspace }} />))
+      expect(panel.textContent).toContain('connection lost')
+      expect(registerFolder).toHaveBeenCalledTimes(1)
+      if (scenario !== 'found') resolveFolder.mockResolvedValueOnce({ status: 'registration-required', registration: packet })
+      await action('Check and open')
+      expect(registerFolder).toHaveBeenCalledTimes(1)
+      expect(resolveFolder).toHaveBeenLastCalledWith({ hostId, expectedRuntimeId: 'remote' }, { kind: 'directory', path: created.path, expectedResource: directory })
+      if (scenario !== 'found') {
+        expect(useAppStore.getState().activeWorkspaceId).toBe(id)
+        resolveFolder.mockResolvedValueOnce(scenario === 'changed' ? { status: 'unconfirmed', issue: { message: 'original directory changed' } } :
+          { status: 'registration-required', registration: packet })
+        await action('Register and open')
+        expect(resolveFolder).toHaveBeenCalledTimes(3)
+        if (scenario === 'changed') {
+          expect(panel.textContent).toContain('original directory changed')
+          expect(registerFolder).toHaveBeenCalledTimes(1)
+          expect(useAppStore.getState().activeWorkspaceId).toBe(id)
+          expect(useAppStore.getState().sourceFilesInputs.folderRequests).toEqual(saved.folderRequests)
+          await act(async () => root.unmount())
+          return
+        }
+        expect(registerFolder).toHaveBeenCalledTimes(2)
+        expect(registerFolder).toHaveBeenLastCalledWith('register', { hostId, registration: packet })
+      }
+      expect(useAppStore.getState().sourceFilesInputs.folderRequests).toEqual(unrelated)
+      expect(checkpoint).toHaveBeenCalledTimes(scenario === 'missing' ? 2 : 1)
+      await act(async () => root.unmount())
     }
     if (scenario === 'moved away') expect(useAppStore.getState().activeWorkspaceId).toBe(workspace.id)
     else expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: 'remote', spaceId: 'child', zoneId: 'child-zone' })

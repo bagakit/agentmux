@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { reopenWorkbenchDocument } from './helpers/reopen-workbench-document'
 import type { Editor } from '@tiptap/core'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../src/renderer/src/lib/api'
@@ -276,22 +277,7 @@ it('the real Source plus opens independent drafts which survive a Desktop docume
   const second = await create()
   await act(async () => useAppStore.getState().setAgentComposerDraft(second.regionId!, 'Independent second task'))
   const state = useAppStore.getState(), saved = useAppStore.persist.getOptions().partialize!(state)
-  const { mkdtemp, rm } = await import('node:fs/promises'), { tmpdir } = await import('node:os')
-  const { resolve, join } = await import('node:path'), { execFileSync } = await import('node:child_process')
-  const dir = await mkdtemp(join(tmpdir(), 'amux-source-launchers-'))
-  cleanup.push(() => rm(dir, { recursive: true, force: true }))
-  const loader = resolve('packages/core/scripts/helpers/core-source-loader.mjs')
-  const worker = `
-    import { WorkbenchUserStateStore } from './apps/desktop/src/main/workbench-user-state.ts'
-    import { readFileSync } from 'node:fs'
-    const store = new WorkbenchUserStateStore(process.argv[1])
-    if (process.argv[2] === 'write') process.stdout.write((await store.write(readFileSync(0,'utf8'))).diskDurability)
-    else process.stdout.write(await store.read())
-    await store.flushDiagnostics()`
-  const restart = (mode: string, input = '') => execFileSync(process.execPath, ['--import', loader, '--input-type=module', '--eval', worker,
-    '--', join(dir, 'workbench-user-state.json'), mode], { input, encoding: 'utf8' })
-  expect(restart('write', JSON.stringify({ version: 1, state: saved }))).toBe('confirmed')
-  const recovered = JSON.parse(restart('read')).state
+  const recovered = await reopenWorkbenchDocument(saved)
   const restored = restorePersistedWorkbench({ config: state.config!, sessions: [], persisted: recovered.restoredWorkbench, createTabGroupId: () => 'empty' })
   expect(restored.repairs).toEqual([])
   await act(async () => {
