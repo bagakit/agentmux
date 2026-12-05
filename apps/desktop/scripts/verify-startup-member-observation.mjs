@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, writeFile, rm, access, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm, access, symlink, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join, relative } from 'node:path'
 import { createRequire } from 'node:module'
@@ -8,6 +8,7 @@ import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 
 const root = resolve(import.meta.dirname, '../../..'), require = createRequire(join(root, 'packages/core/package.json'))
 const { build } = require('esbuild'), electron = createRequire(join(root, 'apps/desktop/package.json'))('electron')
+const headless = createRequire(join(root, 'packages/terminal-semantics/package.json')).resolve('@xterm/headless')
 const evidence = resolve(process.env.AGENTMUX_STARTUP_MEMBER_EVIDENCE ?? join(root, '.local/state/startup-member-observation'))
 await mkdir(evidence, { recursive: true })
 const temporary = await mkdtemp(join(tmpdir(), 'amux-startup-member-')), hash = value => createHash('sha256').update(value).digest('hex')
@@ -43,6 +44,8 @@ try {
     const directory = join(temporary, mutation), caseEvidence = join(evidence, mutation)
     await mkdir(directory); await mkdir(caseEvidence, { recursive: true })
     await symlink(join(root, 'packages/core/node_modules'), join(directory, 'node_modules'), 'dir')
+    // The terminal reader resolves its packaged dependency beside the Main bundle.
+    await copyFile(headless, join(directory, 'xterm-headless.cjs'))
     // Re-running a candidate must not consume a prior failure/result receipt.
     await rm(join(caseEvidence, 'bridge.json'), { force: true }); await rm(join(caseEvidence, 'bridge-failure.json'), { force: true })
     const plugin = { name: 'current-startup-member-bridge', setup(builder) {
