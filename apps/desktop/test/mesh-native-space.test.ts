@@ -40,6 +40,42 @@ async function availablePort() {
   return address.port
 }
 
+it('renews a rejected Mesh owner on the next member read while an older conversation retains its loan', async () => {
+  const f = await createSpaceSessionsFixture(cleanup), agentSessionId = 'retained-member'
+  const original = await f.d.put(agentSessionId)
+  const admitted = await f.admit('D-in-B', f.d.owner.runtimeId, agentSessionId, 'retained-member-open')
+  const source = { runtimeId: f.b.owner.runtimeId, domain: 'member-source', peerId: 'a'.repeat(64),
+    serverId: 'member-entry', daemonPublicKeyB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' }
+  const open = vi.fn(async () => {
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.b.server.path } })
+    vi.spyOn(rpc, 'dispose')
+    return rpc
+  })
+  const mesh = new MeshSpaceConnections(open)
+  cleanup.push(() => mesh.dispose())
+  const conversation = mesh.transport(source)
+  const release = conversation.retainReader()
+  cleanup.push(release)
+  const originalFence = await conversation.acquireReadingFence()
+  const originalRpc = await open.mock.results[0]!.value
+  const member = mesh.transport(source)
+  const read = () => member.rpc.call('space.member.call', {
+    target: { reference: f.reference, regionId: admitted.address.regionId, runtimeId: f.d.owner.runtimeId, agentSessionId, expectedRun: original.run },
+    call: { method: 'runtime.owner.identity', params: { expectedRuntimeId: f.d.owner.runtimeId } }
+  })
+  await read()
+  await f.b.disconnect()
+  await f.b.reconnect()
+  await expect(read()).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
+  expect(open).toHaveBeenCalledTimes(1)
+  await read()
+  expect(open).toHaveBeenCalledTimes(2)
+  expect(originalRpc.dispose).not.toHaveBeenCalled()
+  expect(() => conversation.viewReleasePort(originalFence)).toThrow()
+  release()
+  await vi.waitFor(() => expect(originalRpc.dispose).toHaveBeenCalledOnce())
+})
+
 it('keeps Mesh conversation returns on their issuing client across a Runtime change and a foreign receipt', async () => {
   const f = await createSpaceSessionsFixture(cleanup), agentSessionId = 'mesh-original'
   const session = await f.d.put(agentSessionId)
