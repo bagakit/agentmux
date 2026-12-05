@@ -1,3 +1,4 @@
+import { nativeInputDouble } from './browser-native-input-double.js'
 import { importTaskRecording } from './helpers/import-task-recording.js'
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -11,6 +12,7 @@ const native = vi.hoisted(() => ({ views: [] as any[] }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   class Contents extends EventEmitter {
+    private readonly input = nativeInputDouble(id => Number(id.split('-').at(-1)))
     readonly id = 91
     url = ''; attached = false; destroyed = false; clicks = 0; loads: string[] = []; resolves = 0; snapshots = 0
     failResolves = 0; rejectAction = false; failLoad = false; onResolve?: () => Promise<void>
@@ -29,7 +31,7 @@ vi.mock('electron', async () => {
         }
         if (method === 'Runtime.evaluate') return { result: { value: '[]' } }
         // The native click's own lookups in its isolated world are not ref resolutions.
-        if (method === 'DOM.resolveNode' && parameters.executionContextId !== undefined) return { object: { objectId: 'native-input-object' } }
+        if (method === 'DOM.resolveNode' && parameters.executionContextId !== undefined) return { object: { objectId: `native-input-object-${parameters.backendNodeId}` } }
         if (method === 'DOM.resolveNode') {
           this.resolves++
           if (this.failResolves > 0) { this.failResolves--; this.targetMissing = this.removeTargetOnFailure; throw new Error('Backend node detached') }
@@ -37,9 +39,8 @@ vi.mock('electron', async () => {
           return { object: { objectId: `object-${parameters.backendNodeId}` } }
         }
         // A native click: an uncovered target at its box center, then a press that reaches the page.
-        if (method === 'DOM.getContentQuads') return { quads: [[10, 10, 50, 10, 50, 30, 10, 30]] }
-        if (method === 'DOM.getNodeForLocation') return { backendNodeId: 11 }
-        if (method === 'Runtime.callFunctionOn' && parameters.objectId === 'native-input-object') return { result: { value: true } }
+        const response = this.input.answer(method, parameters)
+        if (response !== undefined && method !== 'Input.dispatchMouseEvent') return response
         if (method === 'Runtime.callFunctionOn') {
           // Only the scroll before reading geometry; the click itself is the native press below.
           expect(parameters.functionDeclaration).toContain('scrollIntoView')
@@ -57,6 +58,10 @@ vi.mock('electron', async () => {
     })
     isDestroyed() { return this.destroyed }
     isLoading() { return false }
+    isLoadingMainFrame() { return false }
+    backgroundThrottling = true
+    getBackgroundThrottling() { return this.backgroundThrottling }
+    setBackgroundThrottling(value: boolean) { this.backgroundThrottling = value }
     getURL() { return this.url }
     getTitle() { return 'Generic page' }
     getZoomFactor() { return 1 }
@@ -70,14 +75,18 @@ vi.mock('electron', async () => {
       this.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false })
       this.url = url
       if (this.failLoad) { this.failLoad = false; throw new Error('Native load rejected without effect certainty') }
+      this.emit('did-navigate', {}, url)
       this.emit('did-finish-load')
+      this.emit('did-stop-loading')
     }
     close() { this.destroyed = true; this.emit('destroyed') }
   }
   class View {
     readonly webContents = new Contents()
     constructor() { native.views.push(this) }
-    setVisible() {}
+    private visible = true
+    getVisible(): boolean { return this.visible }
+    setVisible(visible: boolean): void { this.visible = visible }
     setBounds() {}
   }
   return { WebContentsView: View, app: { getPath: () => tmpdir() } }
@@ -102,6 +111,7 @@ async function fixture(kind: 'click' | 'navigate' = 'click', declared = true) {
   const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(root, 'journal.json')))
   const assets = new BrowserTaskAssets(new BrowserTaskAssetFileStore(join(root, 'assets.json')))
   const children: any[] = [], window = { contentView: { addChildView: (view: any) => children.push(view), removeChildView() {} },
+    getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
     isDestroyed: () => false, webContents: { isDestroyed: () => false, send() {} } }
   const manager = new BrowserViewManager(window as never, { defaultProfileId: () => 'default', resolvePartition: () => 'persist:local' },
     new BrowserRefLedgerStore(join(root, 'refs.json')), { rememberedSchemes: async () => ({}), rememberScheme: async () => {}, openExternal() {} },
@@ -190,7 +200,7 @@ describe('local recovery uses the actual Main task caller', () => {
 
   it('human takeover during real ref resolution stops before the native action boundary', async () => {
     const f = await fixture(); f.contents.failResolves = 1
-    f.contents.onResolve = async () => { f.contents.emit('input-event', {}, { type: 'mouseDown' }) }
+    f.contents.onResolve = async () => { f.manager.takeControl(browserId) }
     const run = await f.run()
     expect(['failed', 'interrupted', 'stopped']).toContain(run.status)
     expect(f.contents.clicks).toBe(1)
