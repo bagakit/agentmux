@@ -2,8 +2,7 @@ import { DEFAULT_WAIT_MS, WAIT_RETURN_MARGIN_MS, waitForBrowserCondition, waitFo
 import type { BrowserPageNode } from './model/page.js'
 import type { BrowserReplayTarget } from './model/browser-operation.js'
 import type { BrowserPageTransport } from './browser-page-transport.js'
-import { createBrowserPageObservation } from './browser-page-observation.js'
-import type { BrowserRefLedger } from './browser-ref-ledger.js'
+import { createBrowserPageObservation, type BrowserObservationContext } from './browser-page-observation.js'
 import { buildBrowserElementContextDeclaration } from './browser-selection-script.js'
 import { sanitizeBrowserElementSelection } from './browser-selection.js'
 import { readBrowserResultArtifact, type BrowserResultArtifactStore } from './browser-result-artifact.js'
@@ -30,7 +29,7 @@ import { isBrowserViewport, type BrowserViewport } from '@agentmux/core/browser-
 export { renderBrowserSnapshotText } from './browser-page-observation.js'
 
 /** 一次驱动期间，这一层需要从 Browser 那里知道的东西。传闭包而不是传整个 manager：依赖收到最小。 */
-export type BrowserPageContext = {
+export interface BrowserPageContext extends BrowserObservationContext {
   /** Original program owner awaits protocol cleanup before releasing its native session. */
   registerCleanup?(cleanup: () => Promise<void>): void
   session: BrowserPageTransport
@@ -44,18 +43,6 @@ export type BrowserPageContext = {
   gotoUrl(url: string): Promise<void>
   /** The original host captures the same page; options never change its input or viewport. */
   captureScreenshot(options?: BrowserScreenshotOptions): Promise<unknown>
-  /** 这个 Browser 上一轮留下的 ref 账本；没有就是 null。 */
-  readLedger(): Promise<BrowserRefLedger | null>
-  /** 记下这一轮最新的一批 ref，供下一轮（乃至下次启动）认回来。 */
-  writeLedger(ledger: BrowserRefLedger): Promise<void>
-  /**
-   * 报一件「做了，但有损」的事——目前只有 ref 自愈。
-   *
-   * 必须有这个出口：自愈按外观匹配，可能落在一个长得一样的**另一个**元素上。不说出来，Agent 收到的
-   * 是一次干净的成功（AGENTS.md《健康能力与未知状态》）。抛又是错的——页面好好的，
-   * 是我们的中间步骤没跟上，属第 2 类，不许阻断。
-   */
-  note(text: string): void
   /** Receives the semantic identity of the ref that is about to be acted on. */
   recordTarget?(target: BrowserReplayTarget, endpoint?: 'destination'): void
   /** Main rechecks original stop/control/view after resolving a handle, before an action is sent. */

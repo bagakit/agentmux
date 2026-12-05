@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import type { BrowserPageNode, BrowserPageSnapshot } from './model/page.js'
 import type { BrowserScopedSnapshot, BrowserSnapshotObservation } from './model/browser-snapshot-query.js'
-import type { BrowserPageContext } from './browser-page-dispatch.js'
+import type { BrowserPageTransport } from './browser-page-transport.js'
 import { captureBrowserPageObservation, type BrowserPageSnapshotInput } from './browser-page-snapshot.js'
 import { parseBrowserSnapshotQuery, projectBrowserSnapshot, type NormalizedBrowserSnapshotQuery } from './browser-snapshot-query.js'
 import { browserSnapshotBaseline, projectBrowserChanges, type BrowserSnapshotBaseline } from './browser-snapshot-changes.js'
-import { healRef, ledgerFromSnapshot } from './browser-ref-ledger.js'
+import { healRef, ledgerFromSnapshot, type BrowserRefLedger } from './browser-ref-ledger.js'
 import { resolveBrowserRef } from './browser-ref-resolve.js'
 import { BrowserLocalRecoveryFailure } from './browser-recovery-failure.js'
 
@@ -65,7 +65,15 @@ export function renderBrowserSnapshotText(snapshot: BrowserPageSnapshot & Pick<B
   return lines.join('\n')
 }
 
-type ObservationContext = Pick<BrowserPageContext, 'session' | 'pageInfo' | 'readLedger' | 'writeLedger' | 'note'>
+/** Host facts needed for reads and lossy recovery, independent of the action dispatcher. */
+export interface BrowserObservationContext {
+  session: Pick<BrowserPageTransport, 'sendCommand' | 'frames' | 'frameDiscoveryFailure'>
+  pageInfo(): Pick<BrowserPageSnapshot, 'url' | 'title' | 'navigationId'>
+  readLedger(): Promise<BrowserRefLedger | null>
+  writeLedger(ledger: BrowserRefLedger): Promise<void>
+  /** Report a lossy match so the owner can qualify the outcome. */
+  note(text: string): void
+}
 type Work = BrowserSnapshotObservation['work']
 
 /** The full graph determines replay ordinals even when the caller saw just a delta. */
@@ -85,7 +93,7 @@ function replayTarget(graph: BrowserPageSnapshot, node: BrowserPageNode) {
  * authorizes direct resolution. Internal reads never advance the comparison
  * baseline or displace the graph that issued the caller's handles.
  */
-export function createBrowserPageObservation(context: ObservationContext) {
+export function createBrowserPageObservation(context: BrowserObservationContext) {
   const { session } = context
   let published: { graph: BrowserPageSnapshot; issued: Set<string>; start: number } | null = null
   let baseline: BrowserSnapshotBaseline | null = null
@@ -183,14 +191,18 @@ export function createBrowserPageObservation(context: ObservationContext) {
         throw new Error(`${ref} was superseded by a later snapshot in this run. Use a ref from the latest snapshot().`)
       }
     }
-    const graph = published?.graph ?? (recoveryGraph ??= (await capture(undefined, undefined, work)).graph)
     if (!ledger) {
       throw new Error(!published
-        ? `No element ${ref} in this Browser. This run has not taken a snapshot yet, and no earlier ` +
-          'run left any refs on it either. Call snapshot() and use a ref from it.'
+        ? `No current snapshot for ${ref} on this page and no earlier refs to recover. Call snapshot() and use a ref from it.`
         : `No element ${ref} in the current snapshot, and no earlier run left that ref on this ` +
           'Browser either. Take a fresh snapshot() and use a ref from it.')
     }
+    // With no previous handle there is nothing a new AX tree could match.
+    if (!ledger.entries.length) {
+      throw new BrowserLocalRecoveryFailure(`No previous refs were retained for ${ref}. Take a new snapshot().`,
+        'locator-changed', 'not-dispatched')
+    }
+    const graph = published?.graph ?? (recoveryGraph ??= (await capture(undefined, undefined, work)).graph)
     const heal = healRef(ledger, ref, graph)
     if (!heal.healed) throw new BrowserLocalRecoveryFailure(heal.reason, 'locator-changed', 'not-dispatched')
     context.note(heal.note)
