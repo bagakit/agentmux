@@ -1,3 +1,4 @@
+import { readSamples } from './regression-benchmarks.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -205,4 +206,85 @@ test('rejects empty checks and a workspace without modules', t => {
   f.fail(/packages\/a: Declare at least one named check/)
   f.write('pnpm-workspace.yaml', 'packages:\n  - absent/*\n')
   f.fail(/No workspace modules found/)
+})
+
+const benchmark = {
+  config: 'scripts/fixtures/vitest.config.mts',
+  scenario: 'Read one changed entry',
+  invariant: 'Return the same entry',
+  adversary: 'Add unrelated entries',
+  samples: { small: ['missing'], large: ['missing'] }
+}
+
+test('lists all verifications and gaps, but runs only declared measurements for the requested module', t => {
+  const f = fixture(t)
+  f.write('apps/b/package.json', { name: 'b', scripts: { test: 'vitest', 'benchmark:cutover': 'node scripts/verify-b.mjs' } })
+  f.write(benchmark.config, 'export default { test: { globals: true } }')
+  f.write(f.checkPath, `
+    it('measures a bounded read', ({ task }) => {
+      const rows = new Map([['a', 1]])
+      const read = () => ({ rows: rows.size, missing: Number(!rows.has('a')) })
+      const small = read()
+      rows.set('b', 2)
+      task.meta.benchmark = { small, large: read() }
+    })
+  `)
+  f.write(f.gate, { checks: { growth: f.checkPath }, coverage: f.coverage, benchmarks: { growth: benchmark } })
+  f.pass('--update', 'packages/a')
+  f.pass('--update', 'apps/b')
+  f.commit()
+  const catalog = JSON.parse(f.pass('--benchmarks'))
+  assert.equal(catalog.checkCount, 2)
+  assert.deepEqual(catalog.ids, ['packages/a:growth'])
+  assert.deepEqual(catalog.modulesWithoutBenchmarks, ['apps/b'])
+  assert.equal(catalog.modules['apps/b'].checks.growth, f.sharedCheck)
+  assert.deepEqual(catalog.modules['apps/b'].benchmarkScripts, ['benchmark:cutover'])
+  assert.deepEqual(catalog.modules['apps/b'].coverage, f.coverage)
+  assert.equal(catalog.modules['packages/a'].reviewed, true)
+  const report = JSON.parse(f.pass('--run', 'all'))
+  assert.deepEqual(report.results['packages/a:growth'].samples, { small: { rows: 1, missing: 0 }, large: { rows: 2, missing: 0 } })
+  f.fail(/Unknown benchmark/, '--run', 'apps/b:growth')
+  f.fail(/unique benchmark/, '--run', 'packages/a:growth', 'packages/a:growth')
+  f.write(benchmark.config, 'export default { test: { globals: true, retry: 1 } }')
+  f.fail(/packages\/a: Stale revision/)
+  assert.equal(JSON.parse(f.pass('--benchmarks')).modules['packages/a'].reviewed, false)
+  f.pass('--update', 'packages/a')
+  f.write(f.gate, { checks: { growth: f.checkPath }, coverage: f.coverage, revision: f.revision(f.gate),
+    benchmarks: { growth: { ...benchmark, samples: { ...benchmark.samples, new: ['missing'] } } } })
+  f.fail(/packages\/a: Stale revision/)
+  rmSync(join(f.cwd, f.otherGate))
+  const missing = f.checkIn(f.cwd, '--run', 'packages/a:growth')
+  assert.equal(missing.status, 1)
+  assert.match(JSON.parse(missing.stdout).results['packages/a:growth'].error, /Missing sample new/)
+})
+
+test('rejects unresolved benchmark declarations and empty runs', t => {
+  const f = fixture(t)
+  const declare = benchmarks => f.write(f.gate, { checks: { growth: f.checkPath }, coverage: f.coverage, benchmarks })
+  f.fail(/unique benchmark/, '--run', 'all')
+  f.fail(/unique benchmark/, '--run')
+  declare({ missing: benchmark })
+  f.fail(/Unknown benchmark check/, '--benchmarks')
+  declare({ growth: benchmark })
+  f.fail(/Missing file/, '--update', 'packages/a')
+  for (const change of [{ samples: {} }, { samples: { small: [] } }, { samples: { small: ['cost', 'cost'] } }, { adversary: '' }]) {
+    declare({ growth: { ...benchmark, ...change } })
+    f.fail(/required sample metrics/, '--benchmarks')
+  }
+})
+
+test('rejects incomplete, ambiguous or nonnumeric benchmark evidence', () => {
+  const file = 'packages/a/test/growth.test.ts'
+  const pass = { status: 'passed', meta: { benchmark: { small: { cost: 0 } } } }
+  const report = (assertionResults, name = file) => ({ success: true, testResults: [{ name, status: 'passed', assertionResults }] })
+  const read = input => readSamples(input, file, { small: ['cost'] })
+  assert.throws(() => read(report([pass], 'other.test.ts')), /one passing suite/)
+  const regression = report([{ status: 'failed', fullName: 'bounded read', failureMessages: ['cost grew'] }])
+  assert.throws(() => read({ ...regression, success: false }), /bounded read: cost grew/)
+  assert.throws(() => read(report([])), /Missing sample/)
+  assert.throws(() => read(report([pass, pass])), /duplicate/)
+  assert.throws(() => read(report([{ ...pass, status: 'pending' }])), /Incomplete/)
+  for (const small of [{}, [], { rows: 1 }, { cost: '0' }, { cost: null }, { cost: NaN }]) {
+    assert.throws(() => read(report([{ status: 'passed', meta: { benchmark: { small } } }])), /numeric/)
+  }
 })
