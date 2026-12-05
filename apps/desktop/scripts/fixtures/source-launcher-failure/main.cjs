@@ -52,6 +52,12 @@ app.whenReady().then(async()=>{
    }
    await frame(`${scenario}-${width}-${theme}${details?'-details':''}`)
   }
+  for(const [width,height,theme] of [[1180,850,'dark'],[460,760,'light'],[840,430,'dark']]){
+   await window.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false})
+   await evaluate(`sourceFailure.theme(${JSON.stringify(theme)});sourceFailure.scenario('missing');document.querySelector('.source-launch-feedback details').open=false;document.querySelector('.launch-surface').scrollTop=0`)
+   await wait("Array.from(document.querySelectorAll('.source-launch-feedback button')).some(b=>b.textContent==='New tab'&&!b.disabled)")
+   await frame(`missing-${width}-${theme}`)
+  }
   const facts=await evaluate('sourceFailure.facts()');assert.equal(facts.effects,0);assert(facts.prompt.includes('newer private draft'));assert.equal(facts.calls.launches.length,0);assert.equal(facts.calls.submissions.length,0);receipt.facts=facts;receipt.passed=true
  }catch(error){receipt.failure={message:error.message,stack:error.stack};process.exitCode=1}
  finally{await fs.writeFile(path.join(output,'ui-receipt.json'),JSON.stringify(receipt,null,2));window?.destroy();app.exit(process.exitCode||0)}

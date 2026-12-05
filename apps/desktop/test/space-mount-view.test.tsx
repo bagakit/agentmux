@@ -10,9 +10,10 @@ import * as storeModule from '../src/renderer/src/store'
 import { acceptsMountedSnapshot, initialMountedSpaceView, mountedRegionKey, mountedSpaceInput, mountedSpaceTarget } from '../src/renderer/src/lib/space-mount-view'
 import { createWorkspaceLayout, setWorkbenchRegionSplitRatio } from '@agentmux/layout'
 import { dispatchWorkbenchCommand } from '../src/renderer/src/lib/workbench-shortcuts'
+import { restorePersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { spaceMountKey, type SpaceMountRecord } from '../src/shared/space-mount'
-import { originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation'
+import { originalSourceLauncherExecution, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation'
 import { mountedAgentOpenInput, mountedAgentOpenKey, mountedOperationKey, type MountedAgentOpenInput } from '../src/renderer/src/lib/space-mount-launch'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -254,6 +255,58 @@ it('source absence keeps the last confirmed ordinary members and private input, 
   expect(current.mountedSpaceObservations[f.key]!.lastPresentSnapshot!.scope.regions[0]!.regionId).toBe(f.regionId)
 })
 
+it('the real Source plus opens independent drafts which survive a Desktop document writer restart', async () => {
+  const f = await mountedFixture()
+  useAppStore.getState().mountSpace(f.target)
+  await dom.render(<SourceWorkbench mountKey={f.key} visible />)
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('Original B tab'))
+  const create = async () => {
+    const plus = dom.container.querySelector<HTMLButtonElement>('button.pane-action[aria-label="New Tab"]')
+    expect(plus?.disabled).toBe(false)
+    const before = useAppStore.getState().workbenchSpaceSelection
+    await act(async () => plus!.click())
+    const selected = useAppStore.getState().workbenchSpaceSelection!
+    expect(selected.tabId).not.toBe(before?.tabId)
+    expect(selected.regionId).not.toBe(before?.regionId)
+    expect(selected.groupId).toBe(before?.groupId)
+    return selected
+  }
+  const first = await create()
+  await act(async () => useAppStore.getState().setAgentComposerDraft(first.regionId!, 'Saved first task'))
+  const second = await create()
+  await act(async () => useAppStore.getState().setAgentComposerDraft(second.regionId!, 'Independent second task'))
+  const state = useAppStore.getState(), saved = useAppStore.persist.getOptions().partialize!(state)
+  const { mkdtemp, rm } = await import('node:fs/promises'), { tmpdir } = await import('node:os')
+  const { resolve, join } = await import('node:path'), { execFileSync } = await import('node:child_process')
+  const dir = await mkdtemp(join(tmpdir(), 'amux-source-launchers-'))
+  cleanup.push(() => rm(dir, { recursive: true, force: true }))
+  const loader = resolve('packages/core/scripts/helpers/core-source-loader.mjs')
+  const worker = `
+    import { WorkbenchUserStateStore } from './apps/desktop/src/main/workbench-user-state.ts'
+    import { readFileSync } from 'node:fs'
+    const store = new WorkbenchUserStateStore(process.argv[1])
+    if (process.argv[2] === 'write') process.stdout.write((await store.write(readFileSync(0,'utf8'))).diskDurability)
+    else process.stdout.write(await store.read())
+    await store.flushDiagnostics()`
+  const restart = (mode: string, input = '') => execFileSync(process.execPath, ['--import', loader, '--input-type=module', '--eval', worker,
+    '--', join(dir, 'workbench-user-state.json'), mode], { input, encoding: 'utf8' })
+  expect(restart('write', JSON.stringify({ version: 1, state: saved }))).toBe('confirmed')
+  const recovered = JSON.parse(restart('read')).state
+  const restored = restorePersistedWorkbench({ config: state.config!, sessions: [], persisted: recovered.restoredWorkbench, createTabGroupId: () => 'empty' })
+  expect(restored.repairs).toEqual([])
+  await act(async () => {
+    useAppStore.setState({ tabs: restored.tabs, layouts: restored.layouts, mountedSpaceInputs: recovered.mountedSpaceInputs,
+      agentComposerDrafts: recovered.agentComposerDrafts })
+    useAppStore.getState().observeSpaceMount(f.target, { snapshot: state.mountedSpaceObservations[f.key]!.snapshot!, reading: false })
+  })
+  const reopened = useAppStore.getState()
+  expect(reopened.layouts[second.workspaceId]!.groups.find(group => group.id === second.groupId)).toMatchObject({
+    activeTabId: second.tabId, tabOrder: expect.arrayContaining([first.tabId, second.tabId]) })
+  expect(reopened.agentComposerDrafts[first.regionId!]).toBe('Saved first task')
+  expect(reopened.agentComposerDrafts[second.regionId!]).toBe('Independent second task')
+  expect(originalSourceLauncherExecution(reopened, second.tabId!, second.regionId!)?.target).toEqual(f.target)
+})
+
 it('the actual window shortcut owner selects only the qualified ordinary Source view and never falls back to the parked A Launcher', async () => {
   const f = await mountedFixture(), snapshot = await f.api.call('snapshot', { hostId: f.target.hostId, reference: f.target.reference })
   const localTab = createWorkbenchTab('local-tab', { kind: 'launcher', regionId: 'local-region', workspaceId: 'workspace' })
@@ -266,7 +319,21 @@ it('the actual window shortcut owner selects only the qualified ordinary Source 
   expect(dispatchWorkbenchCommand({ kind: 'new-tab' }, useAppStore.getState())).toBe(true)
   expect(open).not.toHaveBeenCalled()
   expect(openSource).toHaveBeenCalledWith(workspaceId, expect.any(String))
-  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ workspaceId, tabId: expect.stringContaining('new-work'), regionId: originalSourceRegionProjectionId(f.target, 'new-work') })
+  const first = useAppStore.getState().workbenchSpaceSelection!
+  useAppStore.getState().setAgentComposerDraft(first.regionId!, 'Unsent before creating another tab')
+  expect(dispatchWorkbenchCommand({ kind: 'new-tab' }, useAppStore.getState())).toBe(true)
+  const second = useAppStore.getState().workbenchSpaceSelection!
+  expect(second).toMatchObject({ workspaceId, groupId: first.groupId, sourceRuntimeId: f.target.reference.runtimeId })
+  expect(second.tabId).not.toBe(first.tabId)
+  expect(second.regionId).not.toBe(first.regionId)
+  useAppStore.getState().observeSpaceMount(f.target, { snapshot, reading: false })
+  const refreshed = useAppStore.getState()
+  for (const slot of [first, second]) {
+    expect(refreshed.layouts[workspaceId]!.groups[0]!.tabOrder).toContain(slot.tabId)
+    expect(originalSourceLauncherExecution(refreshed, slot.tabId!, slot.regionId!)?.target).toEqual(f.target)
+  }
+  expect(refreshed.agentComposerDrafts[first.regionId!]).toBe('Unsent before creating another tab')
+  expect(refreshed.agentComposerDrafts[second.regionId!]).toBeUndefined()
   expect(dispatchWorkbenchCommand({ kind: 'select-tab', ordinal: 1 }, useAppStore.getState())).toBe(true)
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ workspaceId,
     tabId: originalSourceTabProjectionId(f.target, f.tabId), regionId: originalSourceRegionProjectionId(f.target, f.regionId) })
@@ -527,6 +594,16 @@ it('a failed native checkpoint retains the exact unsent mounted task and only a 
   const status = dom.container.querySelector('[aria-label="Original launch status"]')!
   expect(status.querySelector('.source-launch-feedback__status')!.textContent).toContain('Launch not confirmed')
   expect(status.querySelector('details')!.textContent).toContain('Private user-document writer unavailable')
+  const prior = useAppStore.getState()
+  const escape = Array.from(status.querySelectorAll('button')).find(button => button.textContent === 'New tab')
+  expect(escape).toBeDefined()
+  await act(async () => escape!.click())
+  const after = useAppStore.getState()
+  expect(after.workbenchSpaceSelection?.tabId).not.toBe(prior.workbenchSpaceSelection?.tabId)
+  expect(after.workbenchSpaceSelection?.workspaceId).toEqual(originalSourceWorkspaceId(f.target))
+  expect(after.mountedSpaceInputs).toBe(prior.mountedSpaceInputs)
+  expect(after.agentComposerDrafts[originalSourceRegionProjectionId(f.target, f.regionId)]).toBe('Keep this task and original operation')
+  expect(opened).toHaveLength(1)
 })
 
 it('a foreign original project defaults to its own B-realm Agent device instead of the source Core or A local', async () => {

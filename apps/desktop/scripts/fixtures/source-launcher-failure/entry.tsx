@@ -1,12 +1,11 @@
 import { flushSync } from 'react-dom'
-import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
+import { updateThemeSelection } from '@agentmux/client-ui/theme'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { mountedAgentOpenKey, type MountedAgentOpenInput } from '../../../src/renderer/src/lib/space-mount-launch'
 
 // The existing complete Workbench/NewTabSurface fixture owns native preview IO.
 // This extension controls only public Source reply DTOs, never a real task.
-mountThemeRuntime(window, { appAppearance: 'dark' })
 await import('../launcher-launchpad/entry')
 const launchpad = (window as any).launchpad
 launchpad.scene({ executorCount: 2 })
@@ -42,6 +41,10 @@ Object.assign(window, { sourceFailure: {
   scenario: (next: string) => {
     scenario = next; failed = false
     receipt = { ...receipt, execution: next === 'writer' ? { ...execution, inspection: null } : next === 'confirmed' ? { ...execution, inspection: { ...connectedInspection, state: 'connected' } } : execution, outcome: next === 'confirmed' ? 'opened' : next === 'retired' ? 'retired' : 'unknown', agent: next === 'confirmed' || next === 'retired' ? { hostId: 'original-agent-host', agentSessionId: 'original-agent-session', createOperationId: request.operationId, runId: 'original-agent-run', providerId: 'codex', executorId: 'original-executor', cwd: '/original/agent', initialPrompt: 'confirmed', ...(next === 'retired' ? { retirement: { source: 'user', observedAt: 2 } } : {}) } : null, issues: [next === 'writer' ? writer : attach] }
+    if (next === 'missing') receipt = { ...receipt, to: { spaceId: target.reference.spaceId, zoneId: target.zoneId, workspaceId: target.workspaceId,
+      displayWorkspaceId: target.workspaceId, groupId: 'source-group', tabId: 'reserved-tab', regionId: 'reserved-region' }, issues: [{ step: 'creation', code: 'AGENT_NOT_FOUND',
+      message: 'The configured executable was not found on this device. Check its path or choose another Agent.',
+      recovery: 'Inspect the original request.' }] }
     const withoutReply = next === 'recorded' || next === 'unplaced'
     if (withoutReply) {
       const helper = { start: { outcome: 'not-submitted' as const, runId: null }, cursor: null, ownerInstanceId: null }

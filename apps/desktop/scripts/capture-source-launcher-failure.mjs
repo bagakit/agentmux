@@ -4,9 +4,10 @@ import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {createHash} from 'node:crypto'
-import {sourceAliases} from './fixtures/launcher-launchpad/vitest.owning.config.mts'
+import {sourceAliases as launcherAliases} from './fixtures/launcher-launchpad/vitest.owning.config.mts'
 import {runProbeProcess} from './probe-process.mjs'
 const repository=resolve(import.meta.dirname,'../../..'),fixture=join(import.meta.dirname,'fixtures/source-launcher-failure')
+const sourceAliases=[{find:'@agentmux/host/goal-discussion-bindings',replacement:join(repository,'apps/host/src/goal-discussion-bindings.ts')},...launcherAliases]
 const evidence=resolve(process.argv[2]??'.tmp/source-launcher-failure'),temporaryRoot=await mkdtemp(join(tmpdir(),'amux-source-failure-'))
 const require=createRequire(join(repository,'apps/desktop/package.json')),{build}=await import(require.resolve('vite'))
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex'),sources={}

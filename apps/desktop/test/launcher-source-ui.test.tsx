@@ -331,7 +331,7 @@ it.each([0, 1000])('only the exact failed Tab can read a launch failure among %i
       reads.push(String(property))
       return Reflect.get(object, property, receiver)
     }, ownKeys() { throw Error('Do not enumerate unrelated private drafts') } })
-    expect(projectedLaunchFailure(inputs, target, member)).toEqual(failure)
+    expect(projectedLaunchFailure(inputs, target, member)).toEqual({ issue: failure, slot })
     expect(reads).toHaveLength(slot.kind === 'region' ? 2 : 3)
     const addressed = mountedOperationKey(target, operationId)
     const original = data[key]
@@ -342,7 +342,7 @@ it.each([0, 1000])('only the exact failed Tab can read a launch failure among %i
       },
       ownKeys() { throw Error('History lookups must remain targeted') }
     })
-    expect(projectedLaunchFailure(exact, target, member)).toEqual(failure)
+    expect(projectedLaunchFailure(exact, target, member)).toEqual({ issue: failure, slot })
     expect(projectedLaunchFailure(inputs, { ...target, hostId: 'other' }, member)).toBeUndefined()
     expect(projectedLaunchFailure(inputs, target, { ...member, reference: { ...reference, runtimeId: 'other' } })).toBeUndefined()
     expect(projectedLaunchFailure(inputs, target, { ...member, region: { ...member.region, creationOperationId: 'other' } })).toBeUndefined()

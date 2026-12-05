@@ -87,7 +87,7 @@ it('a confirmed Source snapshot reconciles ordinary qualified workbench state wi
   expect((await inspectSourceWorkbench()).sourceTabProjections).toEqual([])
 })
 
-it('observes a mixed Source Tab by the original kind of each unavailable Region', async () => {
+it('keeps an attached Terminal distinct from Launcher and unavailable Browser Regions in the same Source Tab', async () => {
   const f = await sourceFolderFixture(cleanup), observed = await f.rpc.call('space.folder.inspect', { runtimeId: f.source.runtimeId, path: f.directory })
   const saved = await f.rpc.call('space.folder.register', { runtimeId: f.source.runtimeId, directory: observed.resource! })
   const before = (await f.spatial.read())!, graph = structuredClone(before.graph), tabId = 'mixed-source-tab'
@@ -116,17 +116,17 @@ it('observes a mixed Source Tab by the original kind of each unavailable Region'
   const projectedRegions = regionIds.map(sourceRegionId => ({ regionId: originalSourceRegionProjectionId(target, sourceRegionId), sourceRegionId }))
   const tab = useAppStore.getState().tabs[displayedTabId]!
   const terminal = tab.regions[projectedRegions[1]!.regionId]!, browser = tab.regions[projectedRegions[2]!.regionId]!
-  expect(terminal).toMatchObject({ kind: 'launcher', source: { runId: 'original-source-run' }, sourceUnavailable: { kind: 'terminal' } })
+  expect(terminal).toMatchObject({ kind: 'terminal', phase: 'attached', source: { runId: 'original-source-run' } })
   expect(browser).toMatchObject({ kind: 'launcher', sourceUnavailable: { kind: 'browser' } })
   const confirmed = await inspectSourceWorkbench()
   expect(confirmed.sourceTabProjections).toEqual([{ tabId: displayedTabId, workspaceId: displayedWorkspaceId,
     source: { ...saved.reference, ownerInstanceId: snapshot.source.ownerInstanceId, workspaceId: saved.workspaceId,
       zoneId: saved.zoneId, tabId, revision: snapshot.revision }, regions: projectedRegions }])
-  expect(confirmed.tabs.find(tab => tab.id === displayedTabId)?.regions.map(region => region.kind)).toEqual(['launcher', 'launcher', 'launcher'])
+  expect(confirmed.tabs.find(tab => tab.id === displayedTabId)?.regions.map(region => region.kind)).toEqual(['launcher', 'terminal', 'launcher'])
 
-  if (terminal.kind !== 'launcher' || !terminal.sourceUnavailable) throw Error('Expected the original Terminal placeholder')
+  if (browser.kind !== 'launcher' || !browser.sourceUnavailable) throw Error('Expected the original Browser placeholder')
   useAppStore.setState({ tabs: { [displayedTabId]: { ...tab, regions: { ...tab.regions,
-    [terminal.regionId]: { ...terminal, sourceUnavailable: { ...terminal.sourceUnavailable, kind: 'browser' } } } } } })
+    [browser.regionId]: { ...browser, sourceUnavailable: { ...browser.sourceUnavailable, kind: 'terminal' } } } } } })
   const wrongKind = await inspectSourceWorkbench()
   expect(wrongKind.sourceTabProjections, 'A wrong original kind cannot confirm this Source Tab').toEqual([])
   expect(wrongKind.tabs).toEqual(confirmed.tabs)
