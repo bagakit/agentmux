@@ -35,6 +35,12 @@ it('treats equivalent authored Map defaults as unchanged and actually previews c
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '64'); slider.dispatchEvent(new Event('input', { bubbles: true })) })
   expect(dom.container.querySelector('.focus-map-preview__identity .collaboration-agent__status')?.textContent).toContain('Completed')
   expect(dom.container.querySelector('.focus-map-preview__detail')).toBeNull()
+  const line = dom.container.querySelector<SVGPathElement>('.focus-map-preview__route')!
+  expect(line.getAttribute('stroke-dasharray')).toBe('5 3.5')
+  const end = line.getAttribute('marker-end')!.slice(5, -1)
+  const marker = document.getElementById(end)!
+  expect(marker.querySelector('[data-direction-head="filled"]')).not.toBeNull()
+  expect(Number(marker.getAttribute('markerWidth')) * .64).toBeCloseTo(20)
 })
 
 it('edits complete Map drafts with production preview geometry, keeps invalid input and restores only Map defaults', async () => {

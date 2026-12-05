@@ -90,7 +90,7 @@ function scenario(count = 480) {
 type Scene = ReturnType<typeof scenario>
 let requests: engine.CollaborationLayoutRequest[], boxes: Map<string, engine.CollaborationLayoutBox>, paths: Map<string, engine.CollaborationPath>
 let holdResponses = false, heldResponses: { response: engine.CollaborationLayoutResponse; deliver(): void }[] = []
-function graph(scene: Scene, selection: CollaborationSelection = null, relations: readonly CollaborationRelation[] = scene.relations, pulses: readonly CollaborationPulse[] = [], agents: ReadonlyMap<string, CollaborationAgent> = scene.agents, options: Pick<ComponentProps<typeof AgentCollaborationGraph>, 'ready' | 'active' | 'locate' | 'context' | 'onPreviewAgent' | 'peeked' | 'onVisibleAgents'> = {}) {
+function graph(scene: Scene, selection: CollaborationSelection = null, relations: readonly CollaborationRelation[] = scene.relations, pulses: readonly CollaborationPulse[] = [], agents: ReadonlyMap<string, CollaborationAgent> = scene.agents, options: Pick<ComponentProps<typeof AgentCollaborationGraph>, 'ready' | 'active' | 'locate' | 'context' | 'onPreviewAgent' | 'peeked' | 'onVisibleAgents' | 'referenceRelations'> = {}) {
   return <AgentCollaborationGraph agents={agents} areas={scene.areas} relations={relations} pulses={pulses} selection={selection} onSelect={select} onOpen={open} ready={false} {...options} />
 }
 async function viewport(x: number, y: number, width = 600, height = 400, zoom = 1) {
@@ -901,7 +901,7 @@ it('joins the drawn hull of every Agent tier and clips only the inspected Agent 
   }
   const step = (id: string) => renderedAgent(id).step
   const agentNodes = () => captured.nodes.filter(node => node.type === 'agent')
-  expect(agentNodes().map(node => step(node.id))).toEqual(['recent', 'recent', 'today', 'today', 'older', 'older', 'recent'])
+  expect(agentNodes().map(node => step(node.id))).toEqual(['recent', 'recent', 'today', 'today', 'unknown', 'older', 'recent'])
   let previousGlyphs: { avatar: number; disc: boolean; title: string }[] | undefined
   for (const zoom of [.319, .321, .44, .46, .69, .71, .9]) {
     await viewport(60, 60, 4000, 4000, zoom)
@@ -920,6 +920,9 @@ it('joins the drawn hull of every Agent tier and clips only the inspected Agent 
     // A retirement time is presented as retirement, never as observed activity.
     expect(glyphs[3]!.title).toMatch(/^Closed · Retired /); expect(glyphs[3]!.title).not.toContain('Last activity')
     expect(glyphs[4]!.title).toContain('Activity time unknown')
+    const unknown = nodeElement(agentNodes()[4]!.id)!.querySelector('button')!
+    expect(unknown.getAttribute('aria-label')).toContain(scene.contexts[4]!.stateLabel)
+    expect(unknown.getAttribute('aria-label')).toContain('Activity time unknown')
     if (zoom === .319) for (const node of agentNodes()) {
       const element = nodeElement(node.id)!, dot = element.querySelector<HTMLElement>('.collaboration-agent__dot')!
       const body = element.querySelector<HTMLElement>('.collaboration-agent__body')!
@@ -2794,6 +2797,14 @@ it('separates projected paths from direct creation when folding and selecting th
   expect(dom.container.querySelector('[aria-label="Relation legend"]')?.textContent).toContain('Relation path')
   const edges = () => [...dom.container.querySelectorAll<SVGGElement>('.collaboration-connections .react-flow__edge')]
   expect(edges().filter(edge => edge.getAttribute('aria-label')?.includes('2 跳'))).toHaveLength(2)
+  const jobs = requests.length
+  const render = (relations: CollaborationRelation[]) => dom.render(graph(scene, null, relations, [], scene.agents, { referenceRelations: scene.relations }))
+  await render(scene.relations.filter(relation => relation.kind === 'creation'))
+  expect(edges()).toHaveLength(1)
+  expect(dom.container.querySelector('[aria-label="Relation legend"]')?.textContent).toContain('Relation path')
+  await render(scene.relations)
+  expect(edges()).toHaveLength(3)
+  expect(requests).toHaveLength(jobs)
   await dom.click('[aria-label="Collapse Targets"]')
   await settleCollaborationCanvas(() => expect(edges()).toHaveLength(2))
   const grouped = edges().find(edge => edge.getAttribute('aria-label')?.includes('2 paths'))!
@@ -2843,7 +2854,16 @@ it('keeps creation category, original direction and recorded phase distinct thro
   }
   const originalMarker = marker(prepared)
   expect(originalMarker.getAttribute('orient')).toBe('auto-start-reverse'); expect(originalMarker.getAttribute('refX')).toBe('19')
-  expect(originalMarker.querySelector('[data-direction-head="open"]')?.getAttribute('d')).toBe('M 13 2 L 19 6 L 13 10')
+  expect(originalMarker.querySelector('[data-direction-head="open"]')?.getAttribute('fill')).toBe('none')
+  const legend = (kind: string) => dom.container.querySelector(`[aria-label="Relation legend"] [data-kind="${kind}"]`)!
+  for (const [edge, kind, dash] of [[prepared, 'creation', null], [forward, 'communication', '5 3.5'], [dispatch, 'supervision', '7 3 1 3']] as const) {
+    const sample = legend(kind)
+    expect(sample.querySelector('path')!.getAttribute('stroke-dasharray')).toBe(dash)
+    expect(path(edge).getAttribute('stroke-dasharray')).toBe(dash)
+    expect(path(edge).getAttribute('stroke')).toBe(sample.getAttribute('stroke'))
+  }
+  expect(marker(dispatch).querySelector('[data-semantic-icon="object.clipboard"]')).not.toBeNull()
+  expect(legend('derivation').querySelector('[data-semantic-icon="object.branch"]')).not.toBeNull()
   const category = originalMarker.querySelector('[data-semantic-icon="object.agent-creation"] use')!
   expect(category).not.toBeNull()
   expect(category.getAttribute('href')).toBe('#agentmux-icon-object.agent-creation')
