@@ -117,12 +117,16 @@ it('does not reuse the local Mote scope for the same path on another Host', () =
   }
 })
 
-it('the product projection delegates turn work rather than copying a literal status comparison', () => {
-  const source = ts.createSourceFile('focus-context.ts', readFileSync(new FileURL('../../../packages/client-ui/src/lib/agent-presentation.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
-  const owner = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'agentPresentationBucket')
-  expect(owner).toBeTruthy()
-  const calls: string[] = []
-  const visit = (node: ts.Node) => { if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) calls.push(node.expression.text); node.forEachChild(visit) }
-  if (owner) visit(owner)
-  expect(calls.length).toBeGreaterThan(0); expect(calls).toContain('turnWorking'); expect(calls).toContain('isNeedsYouState')
+it('a pending interaction on a working Session moves both navigation and the task into attention', () => {
+  const working = agent('worker', 'working')
+  const pending = { ...working, pendingInteraction: {
+    kind: 'question' as const, id: 'request', agentSessionId: working.control.agentSessionId,
+    evidence: { source: 'native-hook' as const, observedAt: Date.now(), run: working.control.run, hookReceiptId: 'receipt' },
+    questions: [{ id: 'scope', title: 'Scope', prompt: 'Which scope?', options: [{ id: 'all', label: 'All' }] }]
+  } }
+  const summary = (session: SessionSnapshot) => focusNavigationSummary({ sessions: [session], config: null, scratchTopicSnapshots: {} })
+  expect(focusBucketForSession(working, false)).toBe('working')
+  expect(summary(working)).toMatchObject({ working: 1, requests: 0 })
+  expect(focusBucketForSession(pending, false)).toBe('attention')
+  expect(summary(pending)).toMatchObject({ working: 0, requests: 1 })
 })

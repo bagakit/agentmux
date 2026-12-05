@@ -33,14 +33,15 @@ it('keeps an unavailable selected project visible with its original identity and
 it('refines activity unknown and confirmed recovery without turning an unobserved healthy Run into recovery', () => {
   const rows = [
     { id:'unobserved',bucket:'idle',processState:'interrupted',runUnobserved:true,activitySemantic:'unknown' },
-    { id:'interrupted',bucket:'idle',processState:'interrupted',runUnobserved:false },
+    { id:'interrupted',bucket:'idle',processState:'interrupted',runUnobserved:false,recovery:'pending' },
+    { id:'no-plan',bucket:'idle',processState:'interrupted',runUnobserved:false },
     { id:'idle',bucket:'idle',processState:'running',activitySemantic:'idle' },
     { id:'unknown',bucket:'idle',processState:'running',activitySemantic:'unknown' },
     { id:'working',bucket:'working',processState:'running',activitySemantic:'active' }
   ] as FocusContext[]
   expect(rows.filter(row=>focusMatchesState(row,['recovery'])).map(row=>row.id)).toEqual(['interrupted'])
   expect(rows.filter(row=>focusMatchesState(row,['unknown'])).map(row=>row.id)).toEqual(['unobserved','unknown'])
-  expect(rows.filter(row=>focusMatchesState(row,['idle'])).map(row=>row.id)).toEqual(['unobserved','interrupted','idle','unknown'])
+  expect(rows.filter(row=>focusMatchesState(row,['idle'])).map(row=>row.id)).toEqual(['unobserved','interrupted','no-plan','idle','unknown'])
 })
 
 it('provides keyboard option search, reflects current names and returns chip removal focus to the visible trigger', async () => {
