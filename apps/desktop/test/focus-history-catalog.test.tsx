@@ -13,8 +13,8 @@ const sources = (count: number): AgentSessionHistoryDescriptor[] => Array.from({
   hostId: 'original-host', agentSessionId: `retained-original-${index}`, state: 'retired'
 }))
 let observed: FocusHistoryCatalogue
-function Catalogue({ enabled = true }: { enabled?: boolean }) {
-  observed = useFocusHistorySources(enabled)
+function Catalogue({ enabled = true, complete = false }: { enabled?: boolean; complete?: boolean }) {
+  observed = useFocusHistorySources(enabled, undefined, complete)
   return <output data-count={observed.sources.length} data-available={observed.available}>{observed.error}</output>
 }
 beforeEach(() => {
@@ -64,17 +64,22 @@ it('does not start catalogue observation for an inactive consumer or apply its l
 })
 
 it('finds a retained conversation beyond the old threshold in the real Focus consumer without reading bodies or controlling Runs', async () => {
-  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: sources(513), warnings: [] })
+  const all = sources(513)
+  const read = vi.spyOn(api.sessions, 'historySources')
+    .mockResolvedValueOnce({ sources: all.slice(0, 1), warnings: [], next: [{ hostId: 'original-host', agentSessionId: 'retained-original-0' }] })
+    .mockResolvedValueOnce({ sources: all.slice(1), warnings: [] })
   const history = vi.spyOn(api.sessions, 'historyPage'), search = vi.spyOn(api.search, 'query')
   const controls = (['launchAgent', 'recover', 'resume', 'stop', 'write', 'interrupt'] as const)
     .map(name => vi.spyOn(api.sessions, name))
   await dom.render(<GlobalFocusSurface workspaceOpen={false} />)
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')
   expect(input).not.toBeNull()
+  expect(read).toHaveBeenCalledExactlyOnceWith({ observation: true, page: true })
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'retained-original-512')
     input!.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  expect(read).toHaveBeenLastCalledWith({ observation: true, page: true, hostId: 'original-host', afterAgentSessionId: 'retained-original-0' })
   const result = dom.container.querySelector('[aria-label="Matching retained conversations"]')
   expect(result).not.toBeNull()
   expect(result!.querySelectorAll('strong')).toHaveLength(1)
@@ -83,4 +88,34 @@ it('finds a retained conversation beyond the old threshold in the real Focus con
   expect(dom.container.textContent).not.toContain('Core catalogue limit')
   expect(history).not.toHaveBeenCalled(); expect(search).not.toHaveBeenCalled()
   for (const control of controls) expect(control).not.toHaveBeenCalled()
+})
+
+it('keeps the initial page bounded and retries a failed continuation without rereading other Hosts', async () => {
+  const [first, second, final] = sources(3)
+  const next = [{ hostId: first!.hostId, agentSessionId: first!.agentSessionId }]
+  const unrelated = { ...first!, hostId: 'another' }
+  const read = vi.spyOn(api.sessions, 'historySources')
+    .mockResolvedValueOnce({ sources: [first!, unrelated], warnings: [], next })
+    .mockRejectedValueOnce(Error('Owner temporarily unavailable'))
+    .mockResolvedValueOnce({ sources: [second!], warnings: [], next: [{ ...next[0]!, agentSessionId: second!.agentSessionId }] })
+    .mockResolvedValueOnce({ sources: [final!], warnings: [] })
+  await dom.render(<Catalogue />)
+  expect(read).toHaveBeenCalledExactlyOnceWith({ observation: true, page: true })
+  expect(observed.available).toBe(false)
+  expect(observed.loading).toBe(false)
+  await act(async () => observed.loadMore!())
+  const continuation = { observation: true, page: true, hostId: first!.hostId, afterAgentSessionId: first!.agentSessionId }
+  expect(read).toHaveBeenLastCalledWith(continuation)
+  expect(observed.error).toContain('Owner temporarily unavailable')
+  expect(observed.sources).toEqual([first, unrelated])
+  await act(async () => observed.refresh())
+  expect(read).toHaveBeenLastCalledWith(continuation)
+  expect(observed.error).toBeNull()
+  expect(observed.sources).toEqual([first, unrelated, second])
+  await dom.render(<Catalogue complete />)
+  expect(read).toHaveBeenCalledTimes(4)
+  expect(read).toHaveBeenLastCalledWith({ ...continuation, afterAgentSessionId: second!.agentSessionId })
+  expect(observed.sources).toEqual([first, unrelated, second, final])
+  expect(observed.loadMore).toBeUndefined()
+  expect(observed.available).toBe(true)
 })
