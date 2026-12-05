@@ -343,7 +343,8 @@
     "focus-rename-cost": "apps/desktop/test/focus-context-cost.test.ts",
     "focus-live-order": "apps/desktop/test/focus-stable-routes.test.tsx",
     "focus-reading-withdrawal": "apps/desktop/test/focus-timeline-conversation-records.test.tsx",
-    "focus-source-isolation": "apps/desktop/test/focus-timeline-original-source.test.tsx"
+    "focus-source-isolation": "apps/desktop/test/focus-timeline-original-source.test.tsx",
+    "focus-project-bar-contrast": "apps/desktop/scripts/capture-focus-collection-layout.mjs"
   },
   "coverage": {
     "performance": [
@@ -735,7 +736,8 @@
       "focus-source-lifecycle",
       "focus-source-catalog",
       "focus-live-order",
-      "focus-reading-withdrawal"
+      "focus-reading-withdrawal",
+      "focus-project-bar-contrast"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -786,5 +788,5 @@
       "focus-source-isolation"
     ]
   },
-  "revision": "0d400e6dd8ae5dda239baa861d9201cd192b13b9a1858809c334ed9f65637a39"
+  "revision": "75ec134cc695fd70701bb49ef8f6871dc2e703a0d6983c2ef0e2512420239209"
 }
