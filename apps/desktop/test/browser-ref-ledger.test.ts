@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +29,12 @@ function snapshotOf(
   url = 'https://example.invalid/'
 ): BrowserPageSnapshot {
   return { url, title: 'Example', navigationId: 'nav-1', nodes, missingFrames: [] }
+}
+
+async function temporaryLedgerStore() {
+  const directory = await mkdtemp(join(tmpdir(), 'agentmux-ref-dispatch-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  return new BrowserRefLedgerStore(join(directory, 'l.json'))
 }
 
 describe('账本记的是内容身份，不是 backendNodeId', () => {
@@ -241,7 +248,7 @@ describe('派发层：上一轮的 ref 走账本，不许撞进这一轮的新�
   it('第二轮拿第一轮的 ref 来点，解的是账本认回来的那个元素，并留下自愈说明', async () => {
     // 这条是整个 T-011 的核心判据。两轮之间元素顺序换了，于是「按编号解」和「按内容认」会指向
     // **不同的元素**——少了这个差异，一个完全没实现账本的版本也能让这条全绿。
-    const store = new BrowserRefLedgerStore(join(await mkdtemp(join(tmpdir(), 'agentmux-ref-dispatch-')), 'l.json'))
+    const store = await temporaryLedgerStore()
     const first = axTree({ id: 11, role: 'button', name: 'Save' }, { id: 12, role: 'button', name: 'Cancel' })
     const second = axTree({ id: 91, role: 'button', name: 'Cancel' }, { id: 92, role: 'button', name: 'Save' })
 
@@ -294,7 +301,7 @@ describe('派发层：上一轮的 ref 走账本，不许撞进这一轮的新�
   it('认不回来时抛的是「没派发的定位变化」，复核过的恢复和程序自己的 catch 都能据此判安全', async () => {
     // 认不回来就什么都没点。这个事实要挂在 error 上（kind + effects），不能只是一句话：
     // 复核过的恢复只认 locator-changed + not-dispatched，裸 Error 会被当成「不知道做没做」。
-    const store = new BrowserRefLedgerStore(join(await mkdtemp(join(tmpdir(), 'agentmux-ref-miss-')), 'l.json'))
+    const store = await temporaryLedgerStore()
     const first = axTree({ id: 11, role: 'button', name: 'Next' }, { id: 12, role: 'button', name: 'Next' }, { id: 13, role: 'button', name: 'Next' })
     const second = axTree({ id: 71, role: 'button', name: 'Next' }, { id: 72, role: 'button', name: 'Next' })
     const contextFor = (nodes: unknown[]): Parameters<typeof createBrowserPageDispatch>[0] => ({
@@ -316,7 +323,7 @@ describe('派发层：上一轮的 ref 走账本，不许撞进这一轮的新�
   it('本轮自己发出的 ref 不走账本，也不该留下自愈说明', async () => {
     // 反向的一半。少了它，一个「每次都走自愈」的实现会让上面那条全绿——而那等于每次操作都
     // 附一句"可能认错了"，狼来了喊多了就没人信。
-    const store = new BrowserRefLedgerStore(join(await mkdtemp(join(tmpdir(), 'agentmux-ref-dispatch-')), 'l.json'))
+    const store = await temporaryLedgerStore()
     const nodes = axTree({ id: 11, role: 'button', name: 'Save' })
     const notes: string[] = []
     const dispatch = createBrowserPageDispatch({
@@ -336,7 +343,7 @@ describe('派发层：上一轮的 ref 走账本，不许撞进这一轮的新�
   })
 
   it('账本里也没有的 ref，明说没有，不许在新快照里撞一个同号的出来', async () => {
-    const store = new BrowserRefLedgerStore(join(await mkdtemp(join(tmpdir(), 'agentmux-ref-dispatch-')), 'l.json'))
+    const store = await temporaryLedgerStore()
     await store.write('b1', ledgerFromSnapshot(snapshotOf([node('@e1', 'button', 'Save', 11)])))
     const dispatch = createBrowserPageDispatch({
       session: fakeSession(() => axTree({ id: 91, role: 'button', name: 'Save' })),
@@ -368,28 +375,33 @@ describe('自愈过的运行不许报成干净的成功', () => {
     }))
     vi.doMock('electron', () => ({
       WebContentsView: class {
-        readonly webContents = {
+        readonly webContents = Object.assign(new EventEmitter(), {
           ...contents,
           session: { on() { return this }, removeListener() { return this }, setPermissionCheckHandler() {}, setPermissionRequestHandler() {}, setDevicePermissionHandler() {} },
           navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-          on() { return this }, once() { return this }, removeListener() { return this },
           setWindowOpenHandler() {}, setZoomFactor() {}, getZoomFactor: () => 1,
           getURL: () => 'https://example.invalid/', getTitle: () => 'Example',
           isLoading: () => false, isLoadingMainFrame: () => false, isDestroyed: () => false,
           // 驱动期间 runScript 会往隔离世界里注一个角标。这里给个空壳：本文件判的是结局降级，
           // 不判角标（那一半在 browser-ownership.test.ts 上真机判）。
           executeJavaScriptInIsolatedWorld: async () => true,
-          async loadURL() {}, close() {}
-        }
+          async loadURL(this: EventEmitter, url: string) {
+            this.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false })
+            this.emit('did-navigate', {}, url)
+            this.emit('did-finish-load')
+            this.emit('did-stop-loading')
+          },
+          close() {}
+        })
         setVisible() {}
         setBounds() {}
       }
     }))
     const { BrowserViewManager } = await import('../src/main/browser-view-manager.js')
     const manager = new BrowserViewManager(
-      { isDestroyed: () => false, contentView: { addChildView() {}, removeChildView() {} }, webContents: { isDestroyed: () => false, send() {} } } as never,
+      { getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }), isDestroyed: () => false, contentView: { addChildView() {}, removeChildView() {} }, webContents: { isDestroyed: () => false, send() {} } } as never,
       { defaultProfileId: () => 'default', resolvePartition: (id: string) => `persist:${id}` },
-      new BrowserRefLedgerStore(join(await mkdtemp(join(tmpdir(), 'agentmux-ref-run-')), 'l.json')),
+      await temporaryLedgerStore(),
       // 本文件判的是 ref 账本，应用链接一次都不会走到；给一个什么都不做的宿主而不是真 shell。
       {
       rememberedSchemes: async () => ({}),
@@ -397,6 +409,7 @@ describe('自愈过的运行不许报成干净的成功', () => {
       openExternal: () => {}
     }
     )
+    onTestFinished(() => { manager.dispose() })
     await manager.create('b1', 'https://example.invalid/')
 
     const report = await manager.runScript('b1', 'await click("@e1"); return "done"')
@@ -406,7 +419,7 @@ describe('自愈过的运行不许报成干净的成功', () => {
     expect(report.outcome.kind === 'indeterminate' ? report.outcome.message : '').toMatch(/recovered/)
     // 返回值照常带回去：程序真算出来了，丢掉它只会逼 Agent 再跑一遍（而重跑正是 indeterminate 要劝阻的）。
     expect(report.result, '把程序的返回值一并丢了').toBe('done')
-    vi.doUnmock('@agentmux/browser/page')
+    vi.doUnmock('../../../packages/browser/src/browser-page-dispatch.ts')
     vi.doUnmock('electron')
   }, 30_000)
 })

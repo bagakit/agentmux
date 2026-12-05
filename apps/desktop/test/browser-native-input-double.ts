@@ -59,6 +59,8 @@ export function nativeInputDouble(backendOf: (objectId: string) => number = () =
       }
       if (method === 'Runtime.callFunctionOn' && params?.returnByValue === false) return { result: { objectId: 'pointer-witness' } }
       if (method === 'Runtime.callFunctionOn' && isNativeInputCheck(params)) return { result: { value: true } }
+      // Disposing the witness cannot act on a DOM target.
+      if (method === 'Runtime.callFunctionOn' && params?.objectId === 'pointer-witness') return { result: { value: null } }
       return undefined
     }
   }
