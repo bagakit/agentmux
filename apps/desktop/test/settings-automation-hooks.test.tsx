@@ -115,11 +115,15 @@ it('keeps automation delegation separate from Calendar recording and never broad
   const { target } = call.mock.calls[0]![1]
   expect(pane().textContent).toContain('Event execution unavailable')
   expect(pane().querySelectorAll('[aria-label="Set up Group messages"]')).toHaveLength(1)
+  expect(pane().textContent).toContain('subscription ID, account, chat and calendar setting')
+  expect(pane().textContent).toContain('Managing hooks grants no message access')
+  expect(pane().textContent).toContain('Turn this on to let this Mote’s current and future private Main')
   const manage = () => pane().querySelector<HTMLInputElement>('[aria-label^="Allow Main"]')!
   await act(async () => manage().click())
   expect(call.mock.calls[1]).toEqual(['automation.hook', { target, subscriptionId: source.subscriptionId, enabled: true, delegated: true }])
   expect(manage().checked && toggle().checked).toBe(true)
-  expect(pane().textContent).toContain('pauses hooks managed by Main')
+  expect(pane().textContent).toContain('Permission stays with this Mote when Main changes')
+  expect(pane().textContent).toContain('pauses hooks last saved by Main')
   expect(grants).not.toHaveBeenCalled()
 })
 

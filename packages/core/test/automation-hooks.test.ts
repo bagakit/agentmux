@@ -18,7 +18,16 @@ it('discovers separate Automation controls and the read-only calendar projection
     expect(agentMuxCliGroupHelp('automation')).toContain('automation ' + action)
     expect(agentMuxCommandHelp('automation.' + action)).toContain('--input FILE|-')
   }
-  expect(agentMuxCommandHelp('automation.hook', 'full')).toContain('delegated private Main')
+  const help = agentMuxCommandHelp('automation.hook', 'full')
+  expect(help).toContain('delegated private Main')
+  expect(help).toContain('when Main changes')
+  expect(agentMuxCommandHelp('automation.hooks', 'full')).toContain('subscriptionId, source and enabled')
+  expect(agentMuxCommandHelp('automation.history', 'full')).toContain('Local user only')
+  for (const method of ['automation.hits','automation.hit']) {
+    const access = agentMuxCommandHelp(method, 'full')
+    expect(access).toContain('authorized private execution')
+    expect(access).not.toContain('delegated private Main')
+  }
 })
 
 it('binds the returned rule to the requested subscription and rejects grants or forged receipts', () => {

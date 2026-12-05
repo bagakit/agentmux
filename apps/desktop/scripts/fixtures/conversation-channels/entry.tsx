@@ -80,16 +80,17 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
     return { ...(input as UserContextParamsMap['context.disclose']), status: 'disclosed', messageId: null } as UserContextResultMap[M]
   throw new Error('This preview never grants access or sends messages.')
 }
-let enabled = false
+let enabled = false, delegated = true
 api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M, input: AutomationHookParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
-  const rule = { subscriptionId: 'preview-subscription', executable: true, delegated: true,
+  const rule = { subscriptionId: 'preview-subscription', executable: true, delegated,
     rules: [{ event: 'group', enabled: true, thread: 'reuse', access: 'around', prompt: 'Summarize the new decisions and list questions that still need a reply.',
       debounceMs: 30000, maxWaitMs: 120000, revision: 2 }], source: { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' } }
   if (method === 'automation.hooks') return { hooks: [{ ...rule, enabled }], next: null } as AutomationHookResultMap[M]
   if (method === 'automation.hook' && 'enabled' in input && input.subscriptionId === rule.subscriptionId) {
     enabled = input.enabled
-    return { ...rule, enabled } as AutomationHookResultMap[M]
+    if (input.delegated !== undefined) delegated = input.delegated
+    return { ...rule, enabled, delegated } as AutomationHookResultMap[M]
   }
   throw new Error('Unknown preview subscription')
 }

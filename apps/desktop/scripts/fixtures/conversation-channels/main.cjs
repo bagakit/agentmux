@@ -58,6 +58,14 @@ app.whenReady().then(async () => {
           await until('document.querySelector("' + control + '")')
           if (!narrow) await click(control)
           await until('document.querySelector("' + control + '")?.checked')
+          const manage = '[data-settings-pane=automation-hooks] [aria-label^="Allow Main"]'
+          for (const state of [true, false]) {
+            await until('document.querySelector(`' + manage + '`)?.checked === ' + state)
+            await read('document.querySelector("[data-settings-pane=automation-hooks] h3").scrollIntoView({block:"start"})')
+            await capture('automation-delegation-' + (state ? 'on-' : 'off-') + suffix)
+            await click(manage)
+          }
+          await until('document.querySelector(`' + manage + '`)?.checked')
           const edit = '[aria-label="Edit Group messages"]'
           if (!await read('!!document.querySelector(".hook-rule fieldset")')) await click(edit)
           await until('document.querySelector(".hook-rule textarea")?.value.includes("Summarize")')
@@ -181,7 +189,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(facts.errors, [])
     assert.deepEqual([...new Set(facts.calls.map(call => call.method).filter(name => name.startsWith('context.')))].sort(),
       ['context.account', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sources'])
-    assert.equal(facts.calls.filter(call => call.method === 'automation.hook').length, 1)
+    assert.deepEqual(facts.calls.filter(call => call.method === 'automation.hook').map(call => call.input.delegated),
+      [undefined, false, true, false, true])
     assert.equal(facts.calls.filter(call => call.method === 'device.link').length, 1)
     assert.equal(facts.calls.some(call => /(?:begin|advance|configure|revoke)$/u.test(call.method)), false, 'Navigation and original inspection create no new side effects')
     result.facts = facts; result.passed = true
