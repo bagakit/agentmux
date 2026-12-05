@@ -2,6 +2,7 @@ import { browserSourceBuild } from '../../../packages/browser/scripts/source-bui
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { coldBrowserTargets } from '../src/main/browser-cold-descriptor'
 import { browserResourceLocations } from '../src/main/browser-resource-directory'
+import { createBrowserAutomationGate } from '../src/main/browser-automation-gate'
 import { browserRunResult, unwrapBrowserRunResult } from '../src/shared/browser-run-result'
 import { browserOperationAlreadyExistsError } from '@agentmux/browser/operations'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
@@ -660,16 +661,24 @@ async function sourceBrowserExecutor(f: Awaited<ReturnType<typeof fixture>>, o: 
     runScript: vi.fn(async () => { throw new Error('Unexpected embedded-page run') }),
     stopOperationById: vi.fn(async (id: string) => journalOwner.stopOperationById(id)) }
   const main = ast('../src/main/ipc.ts')
+  const owners = select(main, node => ts.isFunctionDeclaration(node) &&
+    ['readBrowserTargets', 'stopBrowserOperation'].includes(node.name?.text ?? ''))
+  const gate = select(main, node => ts.isVariableDeclaration(node) && node.name.getText(main) === 'browserAutomation')
+  expect(owners).toHaveLength(2)
+  expect(gate).toHaveLength(1)
+  const declarations = [`const ${gate[0]!.getText(main)};`, ...owners.map(node => node.getText(main))].join('\n')
   const callbacks = new Map<string, (...args: unknown[]) => Promise<unknown>>()
   for (const channel of ['browser:listTargets', 'browser:runScript', 'browser:stopOperationById', 'browser:getOperation']) {
-    const nodes = select(main, node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'handleWithEvent' &&
+    const withEvent = channel !== 'browser:listTargets'
+    const nodes = select(main, node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === (withEvent ? 'handleWithEvent' : 'handle') &&
       !!node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]) && node.arguments[0].text === channel)
     expect(nodes, `Original Main registration must be unique: ${channel}`).toHaveLength(1)
     const call = nodes[0] as import('typescript').CallExpression
-    callbacks.set(channel, compiled(`return ${call.arguments[1]!.getText(main)};`, {  config, workspace,
+    const callback = compiled(`${declarations}\nreturn ${call.arguments[1]!.getText(main)};`, { config, workspace, createBrowserAutomationGate,
       browsers, externalBrowsers: o.page, externalBridge: f.bridge, app: { getAppMetrics: () => [] },
       spatialState: { read: async () => ({ graph: { tabs: [], regions: [], resources: {} } }) }, coldBrowserTargets, browserResourceLocations,
-      browserRunResult, browserOperationAlreadyExistsError, ensureBrowser: async () => { throw new Error('Unexpected embedded Browser acquisition') } }))
+      browserRunResult, browserOperationAlreadyExistsError, ensureBrowser: async () => { throw new Error('Unexpected embedded Browser acquisition') } })
+    callbacks.set(channel, withEvent ? callback : (_frame, ...args) => callback(...args))
   }
   const preload = ast('../src/preload/index.ts')
   const names = ['listTargets', 'runScript', 'stopOperationById', 'getOperation']
@@ -900,7 +909,8 @@ describe('external page owner uses the existing program and journal', () => {
       for (const args of [['--help'], ['--help', 'browser'], ['--help', 'browser', 'stop'], ['browser', '--help']]) {
         const output = await cli.run(args)
         expect(output.code, output.stderr).toBe(0)
-        expect(output.stdout).toContain('Stop an active Browser operation; return retained state if finished.')
+        if (args.length === 1) expect(output.stdout).toContain('amux browser')
+        else expect(output.stdout).toContain('Stop an active Browser operation; return retained state if finished.')
         if (args.length === 3) {
           expect(output.stdout).toContain('other targets retain their grants')
           expect(output.stdout).toContain('Reader cancellation only detaches the reader')
