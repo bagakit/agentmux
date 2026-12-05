@@ -115,8 +115,8 @@
     "focus-current-card": {
       "config": "apps/desktop/test/vitest.focus-consumer-cost.config.mts",
       "scenario": "Open a live Focus card alongside stopped Agents and saved project timelines.",
-      "invariant": "Keep the draft and skip unrelated Session reads, card commits and saved timeline visits.",
-      "adversary": "Select the last card, change its state and replace its error detail. Replace a prior visit and check its activity group.",
+      "invariant": "Keep the draft, skip unrelated Session reads on click and avoid unrelated card commits across all three actions. Skip unchanged timeline visits.",
+      "adversary": "Mix pinned and ordinary placements. Select the last card, change its state and replace its error detail. Replace a prior visit and check its activity group.",
       "samples": {
         "cards-8": [
           "stopped",
@@ -139,6 +139,20 @@
         "saved-512": [
           "retained",
           "revisited"
+        ],
+        "pinned-8": [
+          "stopped",
+          "peerReads",
+          "clickCommits",
+          "changeCommits",
+          "detailCommits"
+        ],
+        "pinned-128": [
+          "stopped",
+          "peerReads",
+          "clickCommits",
+          "changeCommits",
+          "detailCommits"
         ]
       }
     },
@@ -157,6 +171,76 @@
           "documents",
           "draftReads",
           "relatedReads"
+        ]
+      }
+    },
+    "hidden-session-presentation": {
+      "config": "apps/desktop/test/vitest.hidden-session-presentation.config.mts",
+      "scenario": "Publish working details while the original Composer is hidden.",
+      "invariant": "Preserve the draft and selection. Show the latest detail on reveal without intermediate commits.",
+      "adversary": "Run separate bursts of short status updates and full Session updates with no turn ID.",
+      "samples": {
+        "agent-status": [
+          "updates",
+          "changes",
+          "commits"
+        ],
+        "agent-session": [
+          "updates",
+          "changes",
+          "commits"
+        ]
+      }
+    },
+    "terminal-live-queue": {
+      "config": "apps/desktop/test/vitest.terminal-search.config.mts",
+      "scenario": "Recover a missing prefix before parsing live terminal bytes.",
+      "invariant": "Compose one batch after backfill and preserve the original user input and query response.",
+      "adversary": "Overlap events and replay across a native query while manual input arrives.",
+      "samples": {
+        "overlap": [
+          "prefixBytes",
+          "liveBytes",
+          "backfills",
+          "compositions"
+        ]
+      }
+    },
+    "activity-layout-cost": {
+      "config": "apps/desktop/test/vitest.activity-layout-cost.config.mts",
+      "scenario": "Keep the same conversation visible while facts change and the latest reply grows.",
+      "invariant": "Skip measurements for unchanged content and measure once per growth or resize while following.",
+      "adversary": "Replace snapshots with equivalent content and then deliver late resize notifications.",
+      "samples": {
+        "unchanged": [
+          "updates",
+          "viewportReads",
+          "tailReads"
+        ],
+        "growing": [
+          "resizesAfterGrowth",
+          "viewportReads",
+          "tailReads"
+        ]
+      }
+    },
+    "session-history-reconnect": {
+      "config": "apps/desktop/test/vitest.persistence-inputs.config.mts",
+      "scenario": "Settle background inputs while a history batch is in flight.",
+      "invariant": "Skip unread bodies after settlement. Keep the current reader and fetch one history on reopen.",
+      "adversary": "Open one reader during the batch and leave another input waiting for its receipt.",
+      "samples": {
+        "settled-1": [
+          "settled",
+          "coldItemReads",
+          "batchRequests",
+          "reopenRequests"
+        ],
+        "settled-32": [
+          "settled",
+          "coldItemReads",
+          "batchRequests",
+          "reopenRequests"
         ]
       }
     }
@@ -422,6 +506,7 @@
     "terminal-osc-framing": "apps/desktop/test/terminal-osc-clipboard.test.ts",
     "mailbox-incremental-return": "apps/desktop/test/mailbox-message-navigation.integration.test.tsx",
     "activity-reading-demand": "apps/desktop/test/activity-reading-demand.test.tsx",
+    "activity-layout-cost": "apps/desktop/test/activity-content-layout-cost.test.tsx",
     "retained-activity-cost": "apps/desktop/test/retained-activity-cost.test.tsx",
     "retained-status-motion": "apps/desktop/test/semantic-icon-activity-observation.test.tsx",
     "mounted-input-release": "apps/desktop/test/session-pane-retention.test.tsx",
@@ -510,7 +595,8 @@
     "project-entry-restart": "apps/desktop/scripts/verify-project-entry-restart.mjs",
     "focus-topic-launcher": "apps/desktop/test/focus-topic-launcher.test.tsx",
     "focus-topic-device": "apps/desktop/test/focus-topic-launcher-device.test.tsx",
-    "focus-topic-appearance": "apps/desktop/scripts/fixtures/focus-project-appearance/topic-project-launcher.cjs"
+    "focus-topic-appearance": "apps/desktop/scripts/fixtures/focus-project-appearance/topic-project-launcher.cjs",
+    "session-history-reconnect": "apps/desktop/test/session-history-reconnect.test.ts"
   },
   "coverage": {
     "performance": [
@@ -654,6 +740,7 @@
       "mote-entry-cost",
       "terminal-osc-framing",
       "activity-reading-demand",
+      "activity-layout-cost",
       "retained-activity-cost",
       "terminal-search-visibility",
       "host-executor-probe",
@@ -691,7 +778,8 @@
       "recall-card-library-move",
       "focus-current-card",
       "composer-draft-cost",
-      "settings-domains"
+      "settings-domains",
+      "session-history-reconnect"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -890,6 +978,7 @@
       "terminal-osc-framing",
       "mailbox-incremental-return",
       "activity-reading-demand",
+      "activity-layout-cost",
       "retained-activity-cost",
       "retained-status-motion",
       "terminal-search-visibility",
@@ -1010,8 +1099,9 @@
       "focus-reading-withdrawal",
       "focus-source-isolation",
       "recall-reading-points",
-      "idle-run-residency"
+      "idle-run-residency",
+      "session-history-reconnect"
     ]
   },
-  "revision": "2335e8d51390676478690b03cfe7c0f0cd2548dab0813230bc17af07b014b16c"
+  "revision": "8b79db40ba6fe5cc0242019168fb7b6cca94210c1092ff122a148defaf33c951"
 }
