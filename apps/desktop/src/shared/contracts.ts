@@ -2610,7 +2610,6 @@ export type AgentMuxDesktopApi = {
     retrySitePermissions(id: string): Promise<BrowserSnapshot>
     cancelElementSelection(id: string): Promise<void>
     setAnnotationMarkers(id: string, navigationId: string, markers: BrowserAnnotationMarker[]): Promise<void>
-    setBounds(id: string, bounds: BrowserBounds | null): Promise<void>
     registerPresentation(input: {
       window?: import('./workbench-windows').WorkbenchWindowDocument
       browserId: string

@@ -1814,7 +1814,6 @@ const mockApi: AgentMuxDesktopApi = {
     activatePresentation: async () => { throw new Error('Native Browser presentation requires the desktop app.') },
     onPresentationEvent: () => () => {},
     onPageKey: () => () => {},
-    setBounds: async () => {},
     release: async (id, navigationId) => ({ browserId: id, navigationId, status: 'unknown', reasons: ['owner-unavailable'] }),
     restore: async (id, input) => {
       if (!isBrowserViewport(input.viewport)) throw new Error('Unknown browser viewport or invalid dimensions')

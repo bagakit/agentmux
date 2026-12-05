@@ -53,7 +53,6 @@ import type {
   AgentMuxPreloadApi,
   AgentSessionControl,
   AppConfig,
-  BrowserBounds,
   BrowserPresentationGeometry,
   BrowserPresentationOccurrence,
   BrowserPresentationCaptureAck,
@@ -1094,7 +1093,6 @@ const api: AgentMuxPreloadApi = {
     cancelElementSelection: (id: string) => ipcRenderer.invoke('browser:cancelElementSelection', id),
     setAnnotationMarkers: (id, navigationId, markers) =>
       ipcRenderer.invoke('browser:setAnnotationMarkers', id, navigationId, markers),
-    setBounds: (id: string, bounds: BrowserBounds | null) => ipcRenderer.invoke('browser:setBounds', id, bounds),
     registerPresentation: (input: { browserId: string; occurrence: BrowserPresentationOccurrence; geometry: BrowserPresentationGeometry }) =>
       ipcRenderer.invoke('browser:registerPresentation', input),
     updatePresentation: (leaseId: string, geometry: BrowserPresentationGeometry) =>

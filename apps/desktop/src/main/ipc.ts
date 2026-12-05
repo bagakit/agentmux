@@ -236,7 +236,6 @@ import type {
   AgentSessionControl,
   AppConfig,
   BrowserAnnotationMarker,
-  BrowserBounds,
   BrowserPresentationGeometry,
   BrowserPresentationOccurrence,
   BrowserPresentationCaptureAck,
@@ -3048,9 +3047,6 @@ export async function registerIpc(args: {
       }
     }
     return receipt
-  })
-  handle('browser:setBounds', (id: string, bounds: BrowserBounds | null) => {
-    browsers.setBounds(id, bounds)
   })
   registerBrowserResourceIpc({ handle,
     browsers: { release: browsers.release.bind(browsers), restore: ensureBrowser },
