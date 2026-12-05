@@ -91,9 +91,19 @@ it('still measures and pins an actual growing tail while the original reader is 
   await render(originalItems)
   const view = geometry(); view.grow()
   await render(revised(_historyFixtureEpoch(0, 0, 3), 'The current reply grows in place.'))
-  expect(view.tailRect.mock.calls.length).toBeGreaterThan(0)
   expect(view.feed.scrollTop).toBe(800)
-  expect(view.writes).toContain(800)
+  expect(view.writes).toEqual([800])
+  expect(view.readViewportHeight).toHaveBeenCalledTimes(1)
+  expect(view.tailRect).toHaveBeenCalledTimes(1)
+  const observer = resizes.find(owner => owner.targets.has(view.feed))!
+  view.readViewportHeight.mockClear(); view.tailRect.mockClear()
+  for (let resize = 1; resize <= 8; resize++) {
+    view.grow()
+    await act(async () => observer.invoke())
+    expect(view.feed.scrollTop).toBe(800 + resize * 200)
+    expect(view.readViewportHeight).toHaveBeenCalledTimes(resize)
+    expect(view.tailRect).toHaveBeenCalledTimes(resize)
+  }
   expect(container.querySelector('.activity-feed')).toBe(view.feed)
 })
 
@@ -162,6 +172,13 @@ it('rechecks the loaded tail after real resize clamps a detached reader, preserv
   expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).not.toBeNull()
   expect(vi.mocked(api.conversation.readAgentConversation)).toHaveBeenCalledTimes(reads)
   expect(vi.mocked(api.conversation.readConversationChanges)).toHaveBeenCalledTimes(changes)
+  // The reading marker can reach the viewport before the physical end with bottom padding.
+  view.setHeight(466)
+  view.tailRect.mockImplementationOnce(() => new DOMRect(0, 400, 600, 0))
+  await resize()
+  expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).toBeNull()
+  view.setHeight(1000); await resize()
+  expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).not.toBeNull()
   view.tailRect.mockClear(); view.grow(); await resize()
   expect(view.tailRect, 'A real resize still far from the physical tail needs no loaded-tail measurement').not.toHaveBeenCalled()
   await render(revised(_historyFixtureEpoch(0, 0, 3), 'New output after the physical resize.'))
