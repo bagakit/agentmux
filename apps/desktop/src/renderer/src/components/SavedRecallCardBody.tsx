@@ -1,33 +1,32 @@
-import { memo, useMemo, type ComponentProps } from 'react'
+import { memo, useMemo } from 'react'
+import type { JSONContent } from '@tiptap/core'
 import { dequal } from 'dequal'
 import { NoteFileContext } from '@agentmux/client-ui/components/NoteFileContext'
 import { fileUploadRevision } from '@agentmux/core/files'
 import type { NotebookActor } from '@agentmux/core/notebook-catalog'
 import { recallCardHref } from '@agentmux/core/notebook-observation'
 import { recallOriginsForNote, type NoteDocument } from '@agentmux/client-ui/note/note-document'
-import { noteContentSchema } from '@agentmux/client-ui/note/note-content-schema'
-import { noteSemanticText } from '@agentmux/client-ui/note/note-wikilinks'
 import { useAppStore } from '../store'
 import type { FileDocument } from '../../../shared/contracts'
 import { noteKnowledge } from '../lib/note-knowledge'
 import { sameNoteResource } from '../lib/notebook-library'
-import { repeatsRecallLine } from '../lib/recall-card-markdown'
+import { recallBodyReading } from '../lib/recall-card-markdown'
 import { recallCardUpdate } from '../lib/recall-card-update'
 import { useSavedNote } from '../lib/saved-note-read'
 import { openRecallCardNote, type RecallDestination } from '../lib/recall-card-navigation'
 import { useNoteLinkNavigation } from '../lib/use-note-link-navigation'
 import { useNoteSourceTitle } from '../lib/note-source-name'
 import { useWorkbenchDocument } from '../lib/workbench-document'
-import { NoteReferenceScope } from './NoteBlockEditor'
-import { RecallCardContent } from './RecallCardBody'
+import { NoteReferenceScope, ReadOnlyBlock } from './NoteBlockEditor'
 import { RecallCardLinkCopy, RecallCardReference, RecallKnowledgeCard } from './RecallKnowledgeCard'
 
 const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' })
 
 // ReadOnlyBlock normally applies incoming changes asynchronously. Replace a changed
 // body with its title in one render, keeping the editor and selection of untouched cards.
-const SavedBody = memo(function SavedBody({ revision, blocks }: ComponentProps<typeof RecallCardContent> & { revision: string }) {
-  return <RecallCardContent key={revision} blocks={blocks} />
+const SavedBody = memo(function SavedBody({ revision, blocks }: { blocks: readonly JSONContent[]; revision: string }) {
+  const content = useMemo(() => ({ type: 'doc', content: [...blocks] }), [blocks])
+  return <ReadOnlyBlock key={revision} content={content} />
 }, (before, after) => dequal(before.blocks, after.blocks))
 
 function CardUpdate({ edit, self, local }: { edit: ReturnType<typeof recallCardUpdate>; self: NotebookActor | null; local: boolean }) {
@@ -56,7 +55,7 @@ function matchingCard(note: NoteDocument, blockId: string, href: string) {
 
 // A draft keeps the saved revision across edits. Compare only this card's
 // visible data and ignore out-of-band authorship on untouched paragraphs.
-function visibleBody(body: ComponentProps<typeof RecallCardContent>['blocks'] | undefined) {
+function visibleBody(body: readonly JSONContent[] | undefined) {
   return JSON.stringify(body ?? [], (key, value) => key === 'provenance' ? undefined : value)
 }
 
@@ -97,13 +96,12 @@ export function SavedRecallCardBody({ destination, href, observation, bookmark, 
     const candidate = previewDraft(draft, destination, href, result.revision, original)
     const local = candidate === 'unconfirmed' ? undefined : candidate
     const occurrence = local?.occurrence ?? original
-    const first = occurrence.body?.[0]
-    const line = first ? noteSemanticText(noteContentSchema.nodeFromJSON(first), '\n').split('\n', 1)[0]!.trim() : ''
+    const { preview: formatted, line, repeated } = recallBodyReading(occurrence)
     const sentence = sentences.segment(line).containing(0)?.segment.trim()
-    const showTitle = occurrence.card.title !== sentence && !repeatsRecallLine(occurrence.card.title, line)
+    const showTitle = !repeated && occurrence.card.title !== sentence
     const edit = showUpdate ? recallCardUpdate(result.knowledge.sources[0], original.legacyContainerId ?? blockId) : undefined
     return { knowledge: local?.knowledge ?? result.knowledge, revision: local?.revision ?? result.revision,
-      local: !!local, unconfirmed: candidate === 'unconfirmed', edit, showTitle, title: occurrence.card.title, body: occurrence.body, line, sentence }
+      local: !!local, unconfirmed: candidate === 'unconfirmed', edit, showTitle, title: occurrence.card.title, body: formatted?.content ?? occurrence.body, line, sentence }
   }, [result, destination, blockId, href, draft, showUpdate])
   const retryButton = <button type="button" className="note-text-button" onClick={retry}>重新读取正文</button>
   return <RecallKnowledgeCard title={view?.title ?? page.title}

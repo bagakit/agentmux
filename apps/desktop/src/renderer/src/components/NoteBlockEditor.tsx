@@ -33,7 +33,7 @@ import { useSavedNote } from '../lib/saved-note-read'
 import { useNoteSourceTitle } from '../lib/note-source-name'
 import { MONACO_THEME_ID } from '../lib/monaco-theme'
 import { copyRecallLink } from '../lib/recall-object-links'
-import { recallReadingDocument } from '../lib/recall-card-markdown'
+import { originalRecallCard, recallReadingDocument } from '../lib/recall-card-markdown'
 import { noteRecallCardView } from '../lib/note-recall-card-view'
 import type { RecallCard } from '@agentmux/core/notebook-observation'
 import '../styles/recall-knowledge-card.css'
@@ -149,8 +149,11 @@ export function ReadOnlyBlock({ content, label = 'Original block, read only', no
   const context = useContext(ReferenceContext), openLink = useRef(context?.onOpenLink); openLink.current = context?.onOpenLink
   const openRecall = useRef(context?.onOpenRecall); openRecall.current = context?.onOpenRecall
   const resource = useNoteFileResource()
-  const original = useRef({ resource, noteId }); original.current = { resource, noteId }
-  const editor = useEditor({ extensions: [...noteRichContentExtensions().map(extension => extension.name === NoteIncludeNode.name ? includeExtension(true) : extension.name === NoteBlockReferenceNode.name ? referenceExtension() : extension.name === NoteInlineLinkNode.name ? inlineLinkExtension() : extension), noteWikiLiteralExtension(link => openLink.current?.(link)), ...(context?.onOpenRecall || noteId && resource ? [noteRecallCardView(card => openRecall.current?.(card),
+  const original = useRef({ resource, noteId, content }); original.current = { resource, noteId, content }
+  const editor = useEditor({ extensions: [...noteRichContentExtensions().map(extension => extension.name === NoteIncludeNode.name ? includeExtension(true) : extension.name === NoteBlockReferenceNode.name ? referenceExtension() : extension.name === NoteInlineLinkNode.name ? inlineLinkExtension() : extension), noteWikiLiteralExtension(link => openLink.current?.(link)), ...(context?.onOpenRecall || noteId && resource ? [noteRecallCardView((card, blockId) => {
+      const target = originalRecallCard(original.current.content, blockId, card)
+      if (target) openRecall.current?.(target)
+    },
     noteId && resource ? blockId => {
       const held = original.current
       return held.noteId && held.resource ? copyRecallLink(held.noteId, blockId, held.resource) : Promise.resolve(false)

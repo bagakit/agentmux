@@ -20,7 +20,8 @@ import { useAppStore, retainConversationLandmarkIntent, clearConversationLandmar
 import { conversationLandmarkIntentKey, conversationLandmarkRecordKey } from '../lib/conversation-landmark-intent'
 import { checkRecallCard, saveRecallCard } from '../lib/recall-card-capture'
 import type { RecallCardIntent } from '../lib/recall-card-intent'
-import { readRecallSource, recallSourceTitle } from '../lib/recall-card-source'
+import { readRecallSource } from '../lib/recall-card-source'
+import { recallSourceTitle } from '../lib/recall-card-markdown'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 const BookmarkIcon = semanticIconComponent('object.bookmark'), CloseIcon = semanticIconComponent('action.close')

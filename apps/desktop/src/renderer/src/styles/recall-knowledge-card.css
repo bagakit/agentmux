@@ -150,7 +150,7 @@
 
 .note-recall-rendered { min-width: 0; user-select: text; }
 .note-recall-rendered .note-embedded-content { margin: 0; }
-.recall-knowledge-card:has(> .note-recall-rendered .note-embedded-content) .note-recall-literal { display: none; }
+:is(.recall-knowledge-card, .note-recall-card):has(> .note-recall-rendered .note-embedded-content) .note-recall-literal { display: none; }
 .note-recall-rendered .note-embedded-content > :first-child { margin-block-start: 0; }
 .note-recall-rendered .note-embedded-content > :last-child { margin-block-end: 0; }
 .note-recall-duplicate { display: none; }
