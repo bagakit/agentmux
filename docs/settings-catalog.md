@@ -108,16 +108,27 @@ Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/d
 | 页面 | 可修改内容与管理动作 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
 | User Input | 新挂载的 Message Tool 初始一行／两行，默认一行；快捷输入可分别配置 commands（默认 `/`）、skills（默认 `$`）、Agents／files（默认 `@`）前缀和 prompt keyword 候选。空前缀关闭该快捷输入但保留工具按钮；前缀互不相同且不互为前缀。发送、steer、换行、历史和候选键盘操作沿只读手册。 | `amux settings inspect messageToolInitialLayout`、`amux settings inspect messageToolCompletion`；快捷输入的前缀与组合校验由原 Main 模块持有。按键沿原 `help.shortcuts`，无自定义键位 setter。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/message-tool.tsx)、[共享按键声明](../packages/client-ui/src/lib/composer-keyboard.ts)、[Main 原字段](../apps/desktop/src/main/settings/modules/general.ts) |
-| InApp | 四档阅读详情和发送记录偏好提供随草稿变化的示意，在本页统一明确保存。发送记录默认显示，确认后可保持、弱化或隐藏，默认弱化一行；未知发送偏好按默认读取并保留原 JSON。User Input、Appearance 沿原共享偏好分区，Keyboard shortcuts 与 amux Protocols 是只读参考。Show Activity／Show Terminal 仍作用于准确 Session。 | `amux settings inspect appearance.conversationDetailLevel`；`amux settings inspect appearance.conversationShowSendReceipts`（boolean，默认 `true`）；`amux settings inspect appearance.conversationConfirmedSendReceipt`（`keep` / `compact` / `hide`，默认 `compact`）；三者沿原 `settings set` 写入。逐会话显示切换仍沿 `amux agent view`，不新增 InApp RPC／CLI。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/inapp-conversation.tsx)、[详情与发送记录](design/behavior/conversation-mode.md#对话详情分级)、[共享发送读取规则](../packages/client-ui/src/lib/conversation-send-receipts.ts)、[Main](../apps/desktop/src/main/settings/modules/appearance.ts)、[Host watch](../apps/host/src/theme-observation.ts) |
+| Conversation | 四档阅读详情和发送记录偏好提供随草稿变化的示意，在本页统一明确保存。发送记录默认显示，确认后可保持、弱化或隐藏，默认弱化一行；未知发送偏好按默认读取并保留原 JSON。User Input、Appearance 沿原共享偏好分区，Keyboard shortcuts 与 amux Protocols 是只读参考。Show Activity／Show Terminal 仍作用于准确 Session。 | `amux settings inspect appearance.conversationDetailLevel`；`amux settings inspect appearance.conversationShowSendReceipts`（boolean，默认 `true`）；`amux settings inspect appearance.conversationConfirmedSendReceipt`（`keep` / `compact` / `hide`，默认 `compact`）；三者沿原 `settings set` 写入。逐会话显示切换仍沿 `amux agent view`，不新增 Conversation RPC／CLI。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/conversation.tsx)、[详情与发送记录](design/behavior/conversation-mode.md#对话详情分级)、[共享发送读取规则](../packages/client-ui/src/lib/conversation-send-receipts.ts)、[Main](../apps/desktop/src/main/settings/modules/appearance.ts)、[Host watch](../apps/host/src/theme-observation.ts) |
 | A2A | 后台收件 Agent 的新来信面向用户的系统提醒：跟随全局、静默、提示。提示在全局关闭时使用默认时长；声音始终沿全局 Notifications。不改 Agent 的入箱、空闲引用通知或主动取信，不以提醒代签已读。 | `amux settings inspect a2a`。真实来信事实沿同一 Core journal 与 `runtime.events` 观察，投递和通知回执不重复弹窗，初始与断线补读不回放旧信。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/a2a.tsx)、[默认与解析](../apps/desktop/src/shared/a2a-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/a2a.ts) |
-| Automation | 恢复后续行与 Provider 不支持中断识别时的 active 兜底；持续推进新任务默认周期／Prompt，日历安排默认时区、quiet follow-up 默认策略。保存不创建、启停或改写任务，不改已有草稿／在途操作；当前 Agent 任务操作仍在 Progress。 | `amux settings inspect automation` 查询新任务默认；`amux settings inspect continuity.continuationEnabled`、`amux settings inspect continuity.activeInterruptionFallback` 查询原恢复后续行政策。时长键用毫秒，空时区在新表单打开时解析系统时区。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/automation.tsx)、[默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/automation.ts)、[Core quiet policy](../packages/core/src/agent-schedule.ts) |
 | Prompts | 名称、正文、关键字、Provider 绑定、状态可用范围与快捷回复图标；引用继续指向同一条保存的 Prompt。 | `amux settings prompts ls`、`amux settings prompts inspect`、`amux settings prompts create`、`amux settings prompts update`、`amux settings prompts delete`；inspect 可用精确 ID 或 `--keyword`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/prompts.tsx)、[ComposerShortcut 字段](../apps/desktop/src/shared/contracts.ts)、[资源 owner](../apps/desktop/src/main/settings-resources-control.ts)、[Prompt 合同](design/behavior/settings-and-observation.md#设置页的信息架构) |
 
-五项配置各自独立。Prompt 仍是同一可复用资源库；Goals、快捷回复及状态动作保留原 ID 引用，分组不建立新库。全局 Keyboard shortcuts 也显示同源 Message Tool 按键；Notifications 保留在 Preferences。协议参考独立于设置，见下文[《Documentation》](#documentation)。
+四项配置各自独立。Prompt 仍是同一可复用资源库；Goals、快捷回复及状态动作保留原 ID 引用，分组不建立新库。全局 Keyboard shortcuts 也显示同源 Message Tool 按键；Notifications 保留在 Preferences。协议参考独立于设置，见下文[《Documentation》](#documentation)。
+
+## Automation
+
+[分组与保存范围](design/behavior/settings-and-observation.md#automation-设置分组)由[同一个模块目录](../apps/desktop/src/renderer/src/components/settings/modules/automation.tsx)提供给设置导航和搜索。原 `automation` 直达 Schedules，原 `inapp-conversation` 直达 Messages 的 Conversation。每页只保存所编辑的字段。
+
+| 页面 | 可修改内容与管理动作 | CLI 范围 | 原 owner |
+| --- | --- | --- | --- |
+| Schedules | 新安排的默认时区。空值随系统时区。具体安排在 Agent 的 Progress 或 Mote 的 Calendar 管理。 | `amux settings inspect automation`、`amux schedule --skill` | [默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Host 调度](../apps/host/src/automation-owner.ts) |
+| Hooks | 按 Mote 和已授权会话开启或关闭[新内容日历记录](design/behavior/motes-and-coordination.md#mote-安排日历)。 | 本机用户使用 `amux automation hooks`、`amux automation hook`、`amux automation history`，参数见[命令手册](../packages/core/guides/modules/automation.md)。 | [事件规则与记录](../apps/host/src/automation-hooks.ts)、[设置页](../apps/desktop/src/renderer/src/components/settings/automation/AutomationHooksPane.tsx) |
+| Continuous Progress | 持续推进新任务的默认周期和 Prompt。 | `amux settings inspect automation`，时长用毫秒。 | [Main](../apps/desktop/src/main/settings/modules/automation.ts)、[默认值编辑](../apps/desktop/src/renderer/src/components/settings/automation/TaskDefaults.tsx) |
+| Continuation | 恢复后续行与 Provider 不支持中断识别时的 active 兜底。 | `amux settings inspect continuity.continuationEnabled`、`amux settings inspect continuity.activeInterruptionFallback` | [续行](../apps/desktop/src/renderer/src/components/settings/ContinuationSettingsPane.tsx)、[恢复政策](../packages/core/src/agent-session-recovery.ts) |
+| Check-in | 新安排的 quiet follow-up 默认策略。 | `amux settings inspect automation` | [默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Core quiet policy](../packages/core/src/agent-schedule.ts) |
 
 ## Connectors
 
-[两种身份连接器](architecture/context/README.md)按身份再按平台选择。InApp 位于 [Messages](#messages)，Mobile 仍在 Preferences。
+[两种身份连接器](architecture/context/README.md)按身份再按平台选择。Conversation 位于 [Messages](#messages)，Mobile 仍在 Preferences。
 
 ### Agent Connectors
 
@@ -164,7 +175,7 @@ Toolkit Library 的唯一[设置模块](../apps/desktop/src/renderer/src/compone
 
 ## Documentation
 
-Documentation 不是设置分组。窗口工具栏的 Documentation 与 InApp 的协议参考链接打开同一独立只读阅读面，提供本版本格式的用途、语法、原始 wire 示例、文档内搜索及共享消息卡预览。目录直接消费同一 Core 定义，展开后才挂载原 reader；不读取用户历史、执行协议提示或保存偏好。关闭后返回原工作面、设置草稿和触发点。
+Documentation 不是设置分组。窗口工具栏的 Documentation 与 Conversation 的协议参考链接打开同一独立只读阅读面，提供本版本格式的用途、语法、原始 wire 示例、文档内搜索及共享消息卡预览。目录直接消费同一 Core 定义，展开后才挂载原 reader；不读取用户历史、执行协议提示或保存偏好。关闭后返回原工作面、设置草稿和触发点。
 
 本地 `settings --skill` 继续提供同源目录，没有新增 RPC、配置键、CLI 根或保存动作，也不声明远端 Runtime 或旧安装支持。实现来源为[文档入口](../apps/desktop/src/renderer/src/components/documentation/DocumentationNavigation.tsx)、[协议阅读面](../apps/desktop/src/renderer/src/components/documentation/AmuxProtocolReference.tsx)、[Core 目录](../packages/core/src/agent-message-render.ts)和[格式合同](specs/amux-protocol.md#通用命名协议与阅读目录)。
 
