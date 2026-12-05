@@ -109,6 +109,11 @@ it('keeps ACK pending while the original durable handler is pending', async () =
 it.each([
   { message_type: 'image', content: JSON.stringify({ image_key: 'original-image-key', untouched: 'complete attachment metadata' }) },
   { message_type: 'text', content: 'unrecognized text encoding' },
+  ...[
+    { tag: 'code_block', language: 'SQL' },
+    { tag: 'code_block', language: 'a\n```', text: 'x' },
+    { tag: 'code_block', language: 'SQL', text: 'x', extra: 'unread' }
+  ].map(node => ({ message_type: 'post', content: JSON.stringify({ content: [[{ tag: 'text', text: 'partial' }, node]] }) })),
   { message_type: 'text', content: { original: ['unrecognized', 'content shape'] } }
 ])('retains authenticated unsupported content before ACK without fabricating text', async format => {
   const f = await fixture(), payload = feishuPayload(format)
@@ -215,6 +220,25 @@ it('does not duplicate the SDK app ID syntax gate into REST authentication or co
   expect(f.connections.readConfiguration(original.connectionId)!.config).toEqual(original)
   expect((await f.connections.test({ connectionId: original.connectionId })).observation.authentication.state).toBe('ready')
   expect(f.transport.sockets).toHaveLength(1)
+})
+
+it.each([false, true])('keeps code in place and only recognizes a typed mention (at node %s)', async at => {
+  const f = await fixture(), key = '@_user_1'
+  const content = [[
+    ...(at ? [{ tag: 'at', user_id: key, user_name: 'Bot' }] : [{ tag: 'text', text: '@Bot' }]),
+    { tag: 'code_block', text: '  -- @_user_1\n' }, { tag: 'text', text: '  after  ' }
+  ]]
+  const payload = feishuPayload({
+    message_type: 'post', mentions: [{ key, id: { open_id: botOpenId } }],
+    content: JSON.stringify({ zh_cn: { title: 'Title', content } })
+  })
+  await f.transport.receive(payload)
+  const row = f.database.prepare('SELECT event_json,raw_payload FROM connection_ingress_event').get()!
+  expect(JSON.parse(String(row.event_json))).toMatchObject({
+    body: 'Title\n@Bot\n```\n  -- @_user_1\n```\n  after  ', selection: at ? 'mention' : 'message'
+  })
+  expect(JSON.parse(String(row.raw_payload))).toEqual(payload)
+  expect(f.transport.ack()).toEqual([{ code: 200 }])
 })
 
 it('uses original sender and typed mentions, preserving parent IDs without guessing reply qualification', async () => {

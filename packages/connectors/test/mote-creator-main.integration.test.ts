@@ -56,10 +56,22 @@ it('delivers the authenticated creator to the original logical Main once and kee
   expect((await f.records())).toHaveLength(1)
 })
 
-it('delivers a native shared chat reference to the original private Main once', async () => {
+const sharedChat = 'oc_shared_group'
+const code = "  SELECT '```' AS sample;\n  -- @_user_1  "
+const block = [[{ tag: 'code_block', language: 'SQL', text: code }]]
+it.each([
+  {
+    type: 'share_chat', content: { chat_id: sharedChat }, invalidContent: { chat_id: 'oc_group&openChatId=oc_other' },
+    originalBody: `[转发的飞书群名片：${sharedChat}](https://applink.feishu.cn/client/chat/open?openChatId=${sharedChat})`
+  },
+  {
+    type: 'post', content: { title: '', content: block, content_v2: block },
+    invalidContent: { content: block, content_v2: [[{ ...block[0]![0], text: 'different' }]] },
+    originalBody: '````SQL\n' + code + '\n````'
+  }
+])('delivers a native $type to the original private Main once', async ({ type, content, invalidContent, originalBody }) => {
   const author = 'original-external-user'
   const sourceChat = 'oc_original_private'
-  const sharedChat = 'oc_shared_group'
   const sdk = feishuSdkTransport()
   const http = await feishuPublicationHttp(call => call.path.includes('/application/v6/') ? {
     status: 200,
@@ -72,18 +84,17 @@ it('delivers a native shared chat reference to the original private Main once', 
     await vi.waitFor(() => expect(sdk.sockets).toHaveLength(1))
     const { configuration } = await f.cli('inspect', { target: f.target })
     const saved = await f.cli('configure', {
-      operationId: 'confirm-feishu-shared-chat-creator', target: f.target,
+      operationId: 'confirm-feishu-private-creator', target: f.target,
       expectedRevision: configuration.revision, expectedConnectionRevision: 1, refreshCreator: true, values: configuration.values
     })
     expect(saved).toMatchObject({ configuration: { creator: { userId: author } } })
     const original = feishuPayload({
-      chat_type: 'p2p', chat_id: sourceChat, message_id: 'original-shared-chat', message_type: 'share_chat',
-      mentions: [], content: JSON.stringify({ chat_id: sharedChat })
+      chat_type: 'p2p', chat_id: sourceChat, message_id: 'original-private-message', message_type: type,
+      mentions: [], content: JSON.stringify(content)
     })
     await sdk.receive(original)
-    const originalBody = `[转发的飞书群名片：${sharedChat}](https://applink.feishu.cn/client/chat/open?openChatId=${sharedChat})`
     const expectedInput = {
-      conversationKind: 'direct', externalConversationId: sourceChat, externalMessageId: 'original-shared-chat', body: originalBody,
+      conversationKind: 'direct', externalConversationId: sourceChat, externalMessageId: 'original-private-message', body: originalBody,
       state: 'claimed', input: { agentSessionId: 'original-main', author: { actor: { userId: author }, externalConversationId: sourceChat } }
     }
     await vi.waitFor(async () => expect((await f.records())[0]).toMatchObject(expectedInput), { timeout: 8_000 })
@@ -98,11 +109,11 @@ it('delivers a native shared chat reference to the original private Main once', 
     expect(JSON.parse(String(raw.raw_payload))).toEqual(original)
     await sdk.receive(original)
     const invalid = structuredClone(original)
-    invalid.header.event_id = 'invalid-shared-chat-event'
-    invalid.event.message.message_id = 'invalid-shared-chat'
-    invalid.event.message.content = JSON.stringify({ chat_id: 'oc_group&openChatId=oc_other' })
+    invalid.header.event_id = 'invalid-private-message-event'
+    invalid.event.message.message_id = 'invalid-private-message'
+    invalid.event.message.content = JSON.stringify(invalidContent)
     await sdk.receive(invalid)
-    await vi.waitFor(async () => expect((await f.records()).find(value => value.externalMessageId === 'invalid-shared-chat'))
+    await vi.waitFor(async () => expect((await f.records()).find(value => value.externalMessageId === 'invalid-private-message'))
       .toMatchObject({ state: 'refused', code: 'INGRESS_CONTENT_UNSUPPORTED', body: '' }))
     expect(await f.records()).toHaveLength(2)
     expect(sdk.ack()).toEqual([{ code: 200 }, { code: 200 }, { code: 200 }])
