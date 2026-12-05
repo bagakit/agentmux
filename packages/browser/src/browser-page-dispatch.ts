@@ -1,12 +1,9 @@
 import { DEFAULT_WAIT_MS, WAIT_RETURN_MARGIN_MS, waitForBrowserCondition, waitForBrowserLoad, waitForBrowserUrl, waitForBrowserNetworkIdle } from './browser-page-waits.js'
-import type { BrowserPageNode, BrowserPageSnapshot } from './model/page.js'
-import type { BrowserScopedSnapshot, BrowserSnapshotObservation } from './model/browser-snapshot-query.js'
+import type { BrowserPageNode } from './model/page.js'
 import type { BrowserReplayTarget } from './model/browser-operation.js'
 import type { BrowserPageTransport } from './browser-page-transport.js'
-import { captureBrowserPageSnapshot, type BrowserPageCapture, type BrowserPageSnapshotInput } from './browser-page-snapshot.js'
-import { parseBrowserSnapshotQuery, projectBrowserSnapshot, type NormalizedBrowserSnapshotQuery } from './browser-snapshot-query.js'
-import { healRef, ledgerFromSnapshot, type BrowserRefLedger } from './browser-ref-ledger.js'
-import { resolveBrowserRef } from './browser-ref-resolve.js'
+import { createBrowserPageObservation } from './browser-page-observation.js'
+import type { BrowserRefLedger } from './browser-ref-ledger.js'
 import { buildBrowserElementContextDeclaration } from './browser-selection-script.js'
 import { sanitizeBrowserElementSelection } from './browser-selection.js'
 import { readBrowserResultArtifact, type BrowserResultArtifactStore } from './browser-result-artifact.js'
@@ -30,21 +27,7 @@ import { openBrowserHarCapture } from './browser-har-capture.js'
 import { parseBrowserScreenshotOptions, type BrowserScreenshotOptions } from './browser-screenshot-options.js'
 import { isBrowserViewport, type BrowserViewport } from '@agentmux/core/browser-viewport'
 
-/**
- * 页面函数真正干活的那一头。
- *
- * 子进程里那段 Agent 程序调 `click('@e3')`，请求经 IPC 回到主进程，落到这里。这一层的职责只有
- * 三件：**按 ref 解出句柄、在句柄上派发、把失败说清楚**。
- *
- * 为什么单独成文件而不是留在 `browser-view-manager.ts` 里：那个类已经管着 view 生命周期、profile
- * 切换、选区、标注、截图。页面派发挂进去会让它继续长，而这一层**不需要 Electron**——它只吃一个
- * CDP 会话和一个 `pageInfo` 闭包。分出来之后它可以用假会话完整测掉分派逻辑，真机那条只用来证
- * CDP 域本身可用（两者缺一不可，见 browser-drive-e2e.test.ts 的分工说明）。
- *
- * **快照缓存是这一层存在的第二个理由**：ref 是上一次 `snapshot()` 发出的，下一次 `click(ref)` 要
- * 解开它就必须还记得那张快照。缓存只活在一次驱动之内；跨轮次、跨重启那一半由 ref 账本
- * （`browser-ref-ledger.ts`）承担——它记的是内容身份而不是 backendNodeId，因为后者随 CDP 会话消亡。
- */
+export { renderBrowserSnapshotText } from './browser-page-observation.js'
 
 /** 一次驱动期间，这一层需要从 Browser 那里知道的东西。传闭包而不是传整个 manager：依赖收到最小。 */
 export type BrowserPageContext = {
@@ -172,61 +155,6 @@ function pageAuthoredText(text: string | undefined): string {
   return `[page-authored text] ${oneLine}`
 }
 
-/**
- * 把一次 ref 解析的失败翻译成抛给脚本的异常。
- *
- * 三类失败对 Agent 意味着**三种不同的下一步**，所以每一句都说到那一步为止：重取快照、检查把手、
- * 页面已经换了。折成一句 "element not found" 会让 Agent 在三种情况下做同一件事，而其中两种是错的。
- */
-function refFailureError(failure: Awaited<ReturnType<typeof resolveBrowserRef>> & { resolved: false }): Error {
-  const { failure: reason } = failure
-  if (reason.kind === 'unknown-ref') {
-    return new Error(
-      `No element ${reason.ref} in the current snapshot. Refs come from the snapshot that produced them — ` +
-        'take a fresh snapshot() and use a ref from it.'
-    )
-  }
-  if (reason.kind === 'stale-snapshot') {
-    return new BrowserLocalRecoveryFailure(
-      `The page navigated since that snapshot was taken (${reason.snapshotNavigationId} → ` +
-        `${reason.currentNavigationId}), so every ref in it is void, ${reason.ref} included. Take a new snapshot().`,
-      'locator-changed', 'not-dispatched'
-    )
-  }
-  return new BrowserLocalRecoveryFailure(`Element ${reason.ref} is gone from the page (${reason.reason}). Take a new snapshot().`,
-    'locator-changed', 'not-dispatched')
-}
-
-/**
- * 把一棵快照渲染成给 Agent 读的文本。
- *
- * 缩进表示结构，`@eN` 是可操作的把手。**缺失的 frame 附在末尾**——一张有洞的地图必须自己说明哪里
- * 有洞，否则 Agent 会把"没列出来"读成"页面上没有"。
- */
-export function renderBrowserSnapshotText(snapshot: BrowserPageSnapshot, observation?: BrowserSnapshotObservation): string {
-  const lines = [`${snapshot.title} — ${snapshot.url}`]
-  if (observation) {
-    lines.push(`(observation ${observation.scope.kind}, document ${observation.scope.document ?? 'all discovered documents'}: ${observation.fullObserved} observed, ${observation.scoped} scoped, ${observation.matched} matched, ${observation.returned} returned; truncated=${observation.truncated})`)
-    if (observation.omittedFrames.length) lines.push(`(documents excluded by scope, not failed reads: ${observation.omittedFrames.join(', ')})`)
-    if (observation.unlocated) lines.push(`(${observation.unlocated} nodes omitted because their viewport location could not be established)`)
-  }
-  for (const node of snapshot.nodes) {
-    const indent = '  '.repeat(node.depth)
-    const handle = node.ref === '' ? '' : `${node.ref} `
-    lines.push(`${indent}${handle}${node.role}: ${node.name}`)
-  }
-  for (const missing of snapshot.missingFrames) {
-    lines.push(`(frame ${missing.frameId} could not be read: ${missing.reason})`)
-  }
-  return lines.join('\n')
-}
-
-/**
- * 建一个页面函数派发器。
- *
- * 返回的闭包就是 `runBrowserScript` 的 `onPageCall`——**这是那两个模块唯一的生产调用点**，
- * 也是 T-010 验收里那条零调用者 grep 要看到的答案。
- */
 type BrowserPageActionScope = { feedback?: BrowserPageContext['actionFeedback']; beforeAction?: BrowserPageContext['beforeAction']; recordTarget?: BrowserPageContext['recordTarget']; dispatched?(): void | Promise<void> }
 
 export function createBrowserPageDispatch(
@@ -238,141 +166,11 @@ export function createBrowserPageDispatch(
   const networkObservations = () => network ??= createBrowserNetworkObservations(context)
   let routes: ReturnType<typeof createBrowserNetworkRouting> | undefined
   const networkRouting = () => routes ??= createBrowserNetworkRouting(context)
-  // 最近一张快照。ref 只在发出它的那张快照里有意义，所以这里只留一张——留多张等于允许
-  // Agent 拿两轮之前的 ref 说话，而那些 ref 指向的元素早就不在了。
-  let current: BrowserPageSnapshot | null = null
-  /**
-   * **本轮真正交到 Agent 手里的那批 ref**，没交过任何一张快照时为 null。
-   *
-   * 完整身份图还包含被范围或预算裁掉的节点；它们的 ref 没有交付，不能被猜出来后使用。
-   * 本轮编号单调递增，旧快照已交付的 ref 明确过期；上一轮的编号预留，沿原账本有损认回。
-   * 不能把「完整图里存在」等同于「这轮授权了这个把手」。
-   */
-  let issued: Set<string> | null = null
-  const expired = new Set<string>()
-  let refCounter: number | null = null
-  // 上一轮的账本**在任何快照落盘之前**读出来。晚一步读到的就是本轮自己刚写下的那份，
-  // 于是跨轮自愈会静默退化成「永远认不出旧 ref」。
-  const prior = context.readLedger()
-
-  async function takeSnapshot(query?: NormalizedBrowserSnapshotQuery, withinTarget?: BrowserPageSnapshotInput['withinTarget'], onCapture?: (snapshot: BrowserPageCapture) => void): Promise<BrowserPageCapture> {
-    if (refCounter === null) {
-      const previous = await prior
-      // Reserve the prior run's names: publishing a new graph must not turn an
-      // earlier run's appearance-based ref into an unmarked identity match.
-      refCounter ??= Math.max(0, ...(previous?.entries ?? []).map((entry) => Number(/^@e(\d+)$/.exec(entry.ref)?.[1] ?? 0)))
-    }
-    const info = context.pageInfo()
-    const snapshot = await captureBrowserPageSnapshot({
-      send: session.sendCommand,
-      url: info.url,
-      title: info.title,
-      navigationId: info.navigationId,
-      frames: session.frames,
-      nextRef: () => `@e${(refCounter! += 1)}`,
-      ...(query ? { query } : {}),
-      ...(withinTarget ? { withinTarget } : {})
-    })
-    // Discovery can fail after some embedded documents were attached and read.
-    // Preserve those observations, but disclose the unknown remainder rather
-    // than presenting an empty missingFrames list as complete discovery.
-    const discovery = session.frameDiscoveryFailure
-    if (discovery !== null) {
-      snapshot.missingFrames.push({
-        frameId: '(undiscovered embedded documents)',
-        reason:
-          `Frame discovery was incomplete (${discovery}). Some embedded documents may be missing; ` +
-          'see identified missingFrames and retry snapshot(). Already observed documents remain available.'
-      })
-    }
-    if (context.pageInfo().navigationId !== info.navigationId) throw new Error('The page navigated during snapshot capture. Take a new snapshot() of the current page.')
-    onCapture?.(snapshot)
-    current = snapshot
-    return snapshot
-  }
-
-  /**
-   * 取一张快照并交给 Agent。
-   *
-   * 与 {@link takeSnapshot} 的区别只有一件事：**这些 ref 现在归本轮所有**。自愈内部那次取快照
-   * 走的是前者——它的编号从没离开过这个进程，认领它等于把旧 ref 洗成新 ref。
-   */
-  async function publishSnapshot(query: NormalizedBrowserSnapshotQuery): Promise<BrowserScopedSnapshot> {
-    const work = { axTrees: 0, axNodes: 0, layoutTrees: 0, cdpCommands: 0 }
-    const recordCapture = (capture: BrowserPageCapture): void => {
-      for (const key of ['axTrees', 'axNodes', 'layoutTrees', 'cdpCommands'] as const) work[key] += capture.scopeFacts.work[key]
-    }
-    const within = query.withinRef ? await handleFor(query.withinRef, recordCapture) : undefined
-    const snapshot = await takeSnapshot(query, within ? { objectId: within.objectId,
-      ...(within.node.frameId ? { frameId: within.node.frameId } : {}),
-      ...(within.node.sessionId ? { sessionId: within.node.sessionId } : {}) } : undefined, recordCapture)
-    // A prior-run withinRef can require an initial full capture for appearance
-    // recovery. Count that capture too instead of hiding its AX work.
-    snapshot.scopeFacts.work = work
-    const projected = projectBrowserSnapshot(snapshot, snapshot.scopeFacts, query)
-    for (const ref of issued ?? []) expired.add(ref)
-    issued = new Set(projected.nodes.filter((node) => node.ref !== '').map((node) => node.ref))
-    // Ordinals come from the full graph; only handles actually handed out go on
-    // disk. Computing nth after clipping would recover a same-named neighbour.
-    const ledger = ledgerFromSnapshot(snapshot)
-    ledger.entries = ledger.entries.filter((entry) => issued!.has(entry.ref))
-    await context.writeLedger(ledger)
-    return projected
-  }
-
-  /** 在一张指定的快照里把 ref 解成句柄。三类失败各自成话。 */
-  async function handleIn(
-    snapshot: BrowserPageSnapshot,
-    ref: string
-  ): Promise<{ objectId: string; send: typeof session.sendCommand; node: BrowserPageNode; navigationId: string }> {
-    const resolution = await resolveBrowserRef({
-      snapshot,
-      ref,
-      send: session.sendCommand,
-      frames: session.frames,
-      currentNavigationId: context.pageInfo().navigationId
-    })
-    if (!resolution.resolved) throw refFailureError(resolution)
-    const send = resolution.sessionId ? session.frames.get(resolution.sessionId) : session.sendCommand
-    // 解开的那一刻 frame 还在，取 sender 时没了。这条极少发生，但不判就会变成一句
-    // "cannot read property of undefined"——那看起来像我们的 bug，而不是页面变了。
-    if (!send) throw new BrowserLocalRecoveryFailure(`The frame holding ${ref} went away. Take a new snapshot().`,
-      'locator-changed', 'not-dispatched')
-    return { objectId: resolution.objectId, send, node: snapshot.nodes.find((node) => node.ref === ref)!, navigationId: snapshot.navigationId }
-  }
-
-  /** 把 ref 解成可派发的句柄。本轮没发出过的 ref 交给账本认领，绝不撞进新快照的编号。 */
-  async function handleFor(ref: string, onCapture?: (snapshot: BrowserPageCapture) => void): Promise<{ objectId: string; send: typeof session.sendCommand; node: BrowserPageNode; navigationId: string }> {
-    if (expired.has(ref)) throw new Error(`${ref} was superseded by a later snapshot in this run. Use a ref from the latest snapshot().`)
-    if (issued !== null && current !== null && issued.has(ref)) return await handleIn(current, ref)
-
-    // 到这里说明这个 ref 不是本轮发出的：可能来自上一轮（甚至上次启动），也可能是拼错的。
-    const ledger = await prior
-    const fresh = current ?? (await takeSnapshot(undefined, undefined, onCapture))
-    if (!ledger) {
-      // 两种"账本帮不上忙"要分开说，因为下一步不同：这一轮取过快照就说明 ref 确实不在页面上
-      // （Agent 拼错了或记串了）；一次都没取过则是它在用一个更早的 ref，而更早的那批没留下来。
-      throw new Error(
-        issued === null
-          ? `No element ${ref} in this Browser. This run has not taken a snapshot yet, and no earlier ` +
-            'run left any refs on it either. Call snapshot() and use a ref from it.'
-          : `No element ${ref} in the current snapshot, and no earlier run left that ref on this ` +
-            'Browser either. Take a fresh snapshot() and use a ref from it.'
-      )
-    }
-    const heal = healRef(ledger, ref, fresh)
-    // Nothing was dispatched: the ref could not be matched, so the same typed fact as any other gone
-    // element lets reviewed recovery and the program's own catch treat it as a safe miss.
-    if (!heal.healed) throw new BrowserLocalRecoveryFailure(heal.reason, 'locator-changed', 'not-dispatched')
-    // 自愈是有损的，所以它必须留下痕迹。不阻断（页面好好的，是我们的快照没了——原则 11 第 2 类），
-    // 但也绝不静默：静默自愈让一次"点中了长得一样的邻居"看起来和一次干净的成功完全一致。
-    context.note(heal.note)
-    return await handleIn(fresh, heal.node.ref)
-  }
+  const observation = createBrowserPageObservation(context)
 
   /** Resolves the ref, records its semantic target and passes the first dispatch guard. Every action starts here. */
   async function actionTarget(scope: BrowserPageActionScope | undefined, ref: string, endpoint?: 'destination') {
-    const { objectId, send, node, navigationId } = await handleFor(ref)
+    const { objectId, send, node, navigationId, replayTarget } = await observation.resolve(ref)
     const actionFeedback = scope?.feedback ?? context.actionFeedback
     const beforeAction = scope?.beforeAction ?? context.beforeAction
     const guard = () => {
@@ -382,11 +180,8 @@ export function createBrowserPageDispatch(
       if (node.sessionId && session.frames.get(node.sessionId) !== send) throw new BrowserLocalRecoveryFailure(
         'The original frame sender changed before this action was dispatched. Take a new snapshot().', 'locator-changed', 'not-dispatched')
     }
-    if (node) {
-      const same = current?.nodes.filter((candidate) => candidate.role === node.role && candidate.name === node.name) ?? []
-      const recordTarget = scope?.recordTarget ?? context.recordTarget
-      recordTarget?.({ role: node.role, name: node.name, ordinal: same.findIndex((candidate) => candidate.ref === node.ref) + 1, count: same.length }, endpoint)
-    }
+    const recordTarget = scope?.recordTarget ?? context.recordTarget
+    recordTarget?.(replayTarget, endpoint)
     guard()
     return { objectId, send, node, guard, actionFeedback }
   }
@@ -1023,15 +818,15 @@ export function createBrowserPageDispatch(
     let send = session.sendCommand
     let sessionId: string | undefined
     let backendNodeId: number | undefined
+    let refIsCurrent: (() => boolean) | undefined
     if (request.withinRef) {
-      if (!issued?.has(request.withinRef) || !current || expired.has(request.withinRef)) {
-        throw new Error('Structured withinRef requires an issued ref from this run’s latest snapshot(). Take a current snapshot before extraction.')
-      }
-      const target = await handleIn(current, request.withinRef)
+      const target = await observation.resolveLatest(request.withinRef, 'structured')
+      refIsCurrent = target.isCurrent
       send = target.send
       sessionId = target.node.sessionId
       backendNodeId = target.node.backendNodeId
       await send('Runtime.releaseObject', { objectId: target.objectId }).catch(() => {})
+      if (!refIsCurrent()) throw new Error('The structured observation snapshot changed. Take a current snapshot before extraction.')
     }
     const target = await resolveBrowserStructuredTarget(send, {
       ...(request.within ? { within: request.within } : {}), ...(backendNodeId !== undefined ? { backendNodeId } : {})
@@ -1044,10 +839,10 @@ export function createBrowserPageDispatch(
           scope: { kind: request.within || request.withinRef ? 'subtree' : 'page',
             ...(request.within ? { within: request.within } : {}), ...(request.withinRef ? { withinRef: request.withinRef } : {}) } },
         isCurrent: async () => {
-          if (!context.structuredOutput!.isCurrent(owner.navigationId) ||
+          if (refIsCurrent?.() === false || !context.structuredOutput!.isCurrent(owner.navigationId) ||
               context.pageInfo().navigationId !== owner.navigationId || session.endedReason !== null ||
               (sessionId ? session.frames.get(sessionId) !== send : send !== session.sendCommand)) return false
-          return await target.isCurrent() && context.structuredOutput!.isCurrent(owner.navigationId)
+          return await target.isCurrent() && refIsCurrent?.() !== false && context.structuredOutput!.isCurrent(owner.navigationId)
         },
         read: async (functionDeclaration, value) => {
           const response = await send('Runtime.callFunctionOn', { objectId: target.objectId, functionDeclaration,
@@ -1157,18 +952,10 @@ export function createBrowserPageDispatch(
         const ref = requireString(args[0], 'ref')
         // A chooser the page opened: resolve its file input on the session it opened in, then the same upload owner.
         if (ref.startsWith('chooser-')) return await uploadToChooser(ref, args[1])
-        if (!current || !issued?.has(ref) || expired.has(ref)) {
-          throw new Error('Upload requires a ref issued by the latest snapshot in this run. Take a fresh snapshot and choose the actual file input.')
-        }
-        const snapshot = current
-        const target = await handleIn(snapshot, ref)
-        if (current !== snapshot || !issued?.has(ref) || expired.has(ref) || context.pageInfo().navigationId !== snapshot.navigationId) {
-          throw new Error('The upload snapshot changed. Take a fresh snapshot and choose the actual file input again.')
-        }
-        const same = snapshot.nodes.filter(node => node.role === target.node.role && node.name === target.node.name)
+        const target = await observation.resolveLatest(ref, 'upload')
+        if (!target.isCurrent()) throw new Error('The upload snapshot changed. Take a fresh snapshot and choose the actual file input again.')
         const recordTarget = scope?.recordTarget ?? context.recordTarget
-      recordTarget?.({ role: target.node.role, name: target.node.name,
-          ordinal: same.findIndex(node => node.ref === ref) + 1, count: same.length })
+        recordTarget?.(target.replayTarget)
         try {
           return await context.uploads.upload({ objectId: target.objectId, sendCommand: target.send }, args[1])
         } catch (error) {
@@ -1187,11 +974,8 @@ export function createBrowserPageDispatch(
       }
       // ── 观察 ──────────────────────────────────────────────────────────
       case 'snapshot':
-        return await publishSnapshot(parseBrowserSnapshotQuery(args[0]))
-      case 'snapshotText': {
-        const snapshot = await publishSnapshot(parseBrowserSnapshotQuery(args[0]))
-        return renderBrowserSnapshotText(snapshot, snapshot.observation)
-      }
+      case 'snapshotText':
+        return await observation.publish(args[0], name === 'snapshotText')
       case 'pageInfo': {
         // A chooser the page opened is part of what the page is showing; a program fills it with uploadFiles(handle, paths).
         const fileChooser = context.interrupts?.pendingChooser()
@@ -1219,7 +1003,7 @@ export function createBrowserPageDispatch(
         const ref = requireString(args[0], 'ref')
         const raw = await callOn(scope, ref, buildBrowserElementContextDeclaration(), [], 'observe')
         // `this` 不是 Element 时页面侧返回 null。这一条要单独成话：它和"ref 解不开"是完全不同的
-        // 下一步——前者是 ref 指向了一个文本节点之类，后者是那个 ref 根本不在页面上（`handleFor`
+        // 下一步——前者是 ref 指向了一个文本节点之类，后者是那个 ref 根本不在页面上（`observation.resolve`
         // 已经各自成话了）。含混成一句会让 Agent 不知道该换 ref 还是该重新 snapshot。
         if (raw === null) {
           throw new Error(`${ref} does not point at an element, so it has no element context. Take a fresh snapshot() and use a ref from it.`)
@@ -1277,14 +1061,9 @@ export function createBrowserPageDispatch(
         const exact = options.exact === true
         const role = typeof options.role === 'string' ? options.role : undefined
         // A substring match takes "Save" for "Save draft"; exact and role say which one is meant.
-        const matches = (node: BrowserPageNode) => node.ref !== '' && (exact ? node.name === wanted : node.name.includes(wanted)) && (role === undefined || node.role === role)
-        await waitForBrowserCondition(context, `${role ? `a ${role}` : 'an element'} named ${exact ? 'exactly ' : ''}${JSON.stringify(wanted)}`, timeoutMs, async () => {
-          const snapshot = await takeSnapshot()
-          return snapshot.nodes.some(matches)
-        })
-        // 等到了才认领这批 ref：轮询途中那些快照的编号从没离开过这里，认领它们等于把还没
-        // 交给 Agent 的 ref 当成已交付的。
-        return await publishSnapshot(parseBrowserSnapshotQuery(undefined))
+        await waitForBrowserCondition(context, `${role ? `a ${role}` : 'an element'} named ${exact ? 'exactly ' : ''}${JSON.stringify(wanted)}`, timeoutMs,
+          () => observation.hasElement(wanted, exact, role))
+        return await observation.publish()
       }
       case 'waitForLoad':
         return await waitForBrowserLoad(context, args[0])
@@ -1301,11 +1080,7 @@ export function createBrowserPageDispatch(
       // ── 导航 ──────────────────────────────────────────────────────────
       case 'gotoUrl': {
         await context.gotoUrl(requireString(args[0], 'url'))
-        // 导航之后旧快照的每个 ref 都作废。不丢掉它，下一次 click 会拿旧地图去解——
-        // backendNodeId 可能还解得开，只是解到了新页面上一个毫不相干的节点。
-        // `issued` 也要一起丢：留着它，旧编号会在新页面的快照里"认识"，而那是撞号不是认领。
-        current = null
-        issued = null
+        observation.navigated()
         return null
       }
 
