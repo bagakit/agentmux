@@ -365,6 +365,40 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   await key('Backspace', 8)
   await until('clearing the filter restores the same tree', async () => (await descendants()).length === tree.length)
 
+  await click(search)
+  await win.webContents.debugger.sendCommand('Input.insertText', { text: '核' })
+  const mark = slot('audit') + ' .focus-creation-path'
+  await until('nearest visible ancestor past filtered coverage', () => read(`document.querySelector(${JSON.stringify(mark)})?.textContent === '2 跳'`))
+  assert.equal(await read(`!!document.querySelector(${JSON.stringify(button('coverage'))})`), false)
+  await key('Tab', 9)
+  await read(`document.querySelector(${JSON.stringify(mark)}).focus()`)
+  await until('keyboard reads all three Agents', () => read(`document.querySelector('[role="tooltip"]')?.textContent.includes('补齐周报的渠道覆盖率')`))
+  assert.ok(await read(`[...document.querySelectorAll('.focus-creation-path')].every(mark =>
+    mark.getBoundingClientRect().right < mark.parentElement.querySelector('button.focus-context').getBoundingClientRect().left + 1)`),
+    'Each original row starts beyond its path label')
+  await capture('filtered-path-list.png', 'Filtered List keeps the two-hop distance and reads the original intermediate Agent')
+  await key('Escape', 27)
+  await controls.choose('cards')
+  await click(button('working'))
+  await reveal('audit')
+  await until('two-hop creation caption', () => read(`document.querySelector('.focus-creation-hops')?.textContent === '2 跳'`))
+  await read("document.querySelector('.focus-creation-hops').parentElement.focus()")
+  await until('Cards expose the original path', () => read(`document.querySelector('[role="tooltip"]')?.textContent.includes('补齐周报的渠道覆盖率')`))
+  await capture('filtered-path-cards.png', 'The Cards path connects only visible endpoints and discloses its two original edges')
+  await key('Escape', 27)
+  await controls.choose('map')
+  const bridge = '[role="button"][aria-label*="2 跳"]'
+  await until('Map reads the same two-hop relationship', () => read(`document.querySelector(${JSON.stringify(bridge)})?.getAttribute('aria-label').includes('补齐周报的渠道覆盖率')`))
+  await read(`document.querySelector(${JSON.stringify(bridge)}).focus()`)
+  await key('Enter', 13)
+  await until('Map inspector opens the original path', () => read("document.querySelector('.collaboration-creation-path')?.textContent.includes('补齐周报的渠道覆盖率')"))
+  await capture('filtered-path-map.png', 'Map and the inspector keep the original path through the filtered Agent')
+  await controls.choose('list')
+  await click(search)
+  await read(`document.querySelector(${JSON.stringify(search)}).select()`)
+  await key('Backspace', 8)
+  await until('clearing the path query restores direct descendants', async () => (await descendants()).length === tree.length)
+
   const sizes = [1200, 1130, 1060, 1000, 935, 870, 820]
   for (const width of sizes) {
     win.setContentSize(width, 850); await settle()

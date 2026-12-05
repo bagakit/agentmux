@@ -93,7 +93,7 @@ async function showGroup() {
     .map(icon => icon.getAttribute('data-semantic-icon'))).toEqual(icons)
 }
 
-it('opens a project preview on demand and returns to the same action without delivering a task', async () => {
+it('opens a project preview on demand and returns to its group trigger without delivering a task', async () => {
   await showGroup()
   const menu = document.querySelector<HTMLElement>('[data-focus-project-preferences]')!
   const action = menu.querySelector<HTMLButtonElement>('[data-mote-task-action-id="analyze"]')!
@@ -102,8 +102,8 @@ it('opens a project preview on demand and returns to the same action without del
   const recipient = heading?.nextElementSibling
   expect(heading?.textContent).toBe('Derive')
   expect(heading?.querySelector('svg[data-semantic-icon="object.derived-actions"][aria-hidden="true"]')).toBeTruthy()
-  expect(recipient?.textContent).toMatch(/^\d+ Agents?\s*→/)
-  expect(recipient?.querySelector('button[aria-label^="Choose recipient:"]')).toBeTruthy()
+  expect(recipient?.textContent).toBe('2 Agents')
+  expect(menu.querySelector('[data-derive-target], [aria-label^="Choose recipient:"]')).toBeNull()
   expect(preview()).toBeNull()
   await act(async () => action.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
   expect(preview()).toBeNull()
@@ -115,22 +115,25 @@ it('opens a project preview on demand and returns to the same action without del
   expect(document.activeElement).toBe(preview())
   expect(preview()?.textContent).toBe(agentTaskPresetPrompt('analyze', 'mote'))
   await click('[data-prompt-preview="analyze"] .mote-task-prompt__caption')
-  expect(menu.querySelector('.derive-panel__preview textarea')).toBe(document.activeElement)
-  expect(menu.querySelector('[data-prompt-preview]')).toBeNull()
-  await act(async () => [...menu.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back')!.click())
-  expect(document.activeElement).toBe(action)
-  expect(preview()).toBeNull()
-  await actionKey(action, 'ArrowRight')
-  expect(preview()?.textContent).toBe(agentTaskPresetPrompt('analyze', 'mote'))
+  const page = document.querySelector<HTMLElement>('.agent-task-review')!
+  expect(document.activeElement).toBe(page.querySelector('textarea'))
+  expect(page.querySelector('textarea')?.value).toBe(agentTaskPresetPrompt('analyze', 'new-agent'))
+  await actionKey(page, 'Escape')
+  expect(document.querySelector('.agent-task-review')).toBeNull()
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="Project preferences · Project"]'))
+
   expect(useAppStore.getState().agentSteerQueues).toEqual({})
 })
 
-async function chooseRecipient(label = '新 Agent') {
-  const chooser = document.querySelector<HTMLElement>('[aria-label^="Choose recipient:"]')!
-  await act(async () => chooser.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes(label))
-  expect(item).toBeDefined(); await act(async () => item!.click())
+async function reviewTask(id: string, kind: 'mote' | 'new-agent' | 'existing-agent' = 'new-agent') {
+  await click(`[data-mote-task-action-id="${id}"]`)
+  const page = document.querySelector<HTMLElement>('[data-derived-page].agent-task-review')!
+  expect(page).toBeTruthy()
+  const target = page.querySelector<HTMLButtonElement>(`[data-derive-target="${kind}"]`)!
+  if (target.getAttribute('aria-pressed') !== 'true') await act(async () => target.click())
+  return page
 }
+async function submitTask() { await click('[data-task-confirm]') }
 
 it('routes checked cards to the full cross-project Derive selection and keeps the unchecked card menu individual', async () => {
   await dom.render(<GlobalFocusSurface />)
@@ -156,7 +159,7 @@ it('routes checked cards to the full cross-project Derive selection and keeps th
   expect(document.querySelector('[role="menu"]')?.textContent).toContain('Task second')
   await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   await openMenu('other')
-  await click('[data-mote-task-action-id="organize"]')
+  await reviewTask('organize', 'mote'); await submitTask()
   const state = useAppStore.getState()
   const delivered = Object.values(state.agentSteerQueues).flat().find(item => item.focusTask)!
   const reference = parseFocusHandoffNote(delivered.agentMuxNote!)
@@ -182,12 +185,13 @@ it.each(AGENT_TASK_PRESETS)('actual Focus $id delivers the selected task and exa
     return content!.textContent
   })
   await actionKey(document.activeElement as HTMLElement, 'ArrowLeft')
-  await click(`[data-mote-task-action-id="${action.id}"]`)
+  await reviewTask(action.id, 'mote'); await submitTask()
   const queue = useAppStore.getState().agentSteerQueues['main-ui']
   expect(queue).toHaveLength(1)
   expect(queue![0]!.moteMain).toEqual({ target: moteConnectionTarget(moteScope, {}), expectedRoleRevision: 'role-original' })
   const prompt = queue![0]!.text
-  expect(prompt).toBe(preview)
+  expect(preview).toBe(agentTaskPresetPrompt(action.id, 'new-agent'))
+  expect(prompt).toBe(agentTaskPresetPrompt(action.id, 'mote'))
   expect(prompt).toContain({
     organize: '已 Pin 或 Pin 未确认的会话保留',
     analyze: '同一件事被多人转述只算一次',
@@ -212,7 +216,7 @@ it.each(AGENT_TASK_PRESETS)('actual Focus $id delivers the selected task and exa
   await click('[aria-label="Project preferences · Project"]')
   // Closing and reopening the menu keeps its admitted or unconfirmed original task.
   if (!document.querySelector('[data-mote-task-action-id]')) await click('[aria-label="Project preferences · Project"]')
-  await click(`[data-mote-task-action-id="${action.id}"]`)
+  await reviewTask(action.id, 'mote'); await submitTask()
   expect(useAppStore.getState().agentSteerQueues['main-ui']).toHaveLength(1)
 })
 
@@ -240,7 +244,7 @@ it('uses only checked sources in the opened project and delivers one applicable 
   await actionKey(compare, 'ArrowRight')
   await vi.waitFor(() => expect(document.querySelector('[data-prompt-preview="custom:compare"] .mote-task-prompt__body')?.textContent).toBe(multiPrompt))
   await actionKey(document.activeElement as HTMLElement, 'ArrowLeft')
-  await click('[data-mote-task-action-id="custom:compare"]')
+  await reviewTask('custom:compare', 'mote'); await submitTask()
   const queue = useAppStore.getState().agentSteerQueues['main-ui']
   expect(queue).toHaveLength(1)
   expect(queue![0]!.focusTask?.selection).toEqual({ kind: 'members', references: [
@@ -251,12 +255,19 @@ it('uses only checked sources in the opened project and delivers one applicable 
 
 it('New Agent prepares the exact non-active project Launcher with its own prompt and starts no Run', async () => {
   const before = useAppStore.getState(), launch = vi.spyOn(before, 'launchAgent')
-  await showGroup(); await chooseRecipient()
+  await showGroup()
+  expect(document.querySelector('[aria-label="Launcher destination"]')).toBeNull()
+  expect(document.querySelector('[aria-label^="Choose recipient:"]')).toBeNull()
+  const page = await reviewTask('organize')
+  expect(page.closest('.focus-workspace-stage')).toBeTruthy()
+  expect(document.querySelector('[data-focus-project-preferences]')).toBeNull()
+  expect(page.textContent).toContain('Project · 2 Agents')
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
   const destination = document.querySelector('[aria-label="Launcher destination"]')
   expect(destination?.textContent).toContain(project.name)
   expect(destination?.textContent).toContain(project.path)
   expect(document.querySelector('button[aria-label="Project for new Agent"]')).toBeNull()
-  await click('[data-mote-task-action-id="organize"]')
+  await submitTask()
   const state = useAppStore.getState(), added = Object.values(state.tabs).filter(tab => !before.tabs[tab.id])
   expect(added).toHaveLength(1); const tab = added[0]!, surface = tab.regions[tab.layout.activeRegionId]!
   expect(tab.workspaceId).toBe(project.id); expect(surface).toMatchObject({ kind: 'launcher', workspaceId: project.id })
@@ -285,8 +296,8 @@ it('carries a derived Executor range with the original Focus task through Launch
     sourceCount: 'multiple' as const, allowedExecutorIds: ['codex'], executorId: 'codex' }
   await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, agentDerivedActions: { actions: [action] } } })))
   await showGroup()
-  await chooseRecipient()
-  await click('[data-mote-task-action-id="custom:restricted-review"]')
+  await reviewTask('custom:restricted-review')
+  await submitTask()
   const state = useAppStore.getState()
   const tab = Object.values(state.tabs).find(value => Object.values(value.regions).some(region => region.kind === 'launcher' &&
     state.agentComposerDrafts[region.regionId] === action.instruction))!
@@ -302,8 +313,8 @@ it('carries a derived Executor range with the original Focus task through Launch
 
 it('keeps the reference while editing and detaches it when replacing the Launcher draft', async () => {
   const before = useAppStore.getState()
-  await showGroup(); await chooseRecipient()
-  await click('[data-mote-task-action-id="learn"]')
+  await showGroup(); await reviewTask('learn')
+  await submitTask()
   const state = useAppStore.getState()
   const launcher = Object.values(state.tabs).find(tab => !before.tabs[tab.id])!
   const region = launcher.layout.activeRegionId
@@ -335,17 +346,17 @@ it('equal task bodies from different group scopes reopen their own original prep
   const first = lanes.find(lane => lane.projectId === project.id)!, second = lanes.find(lane => lane.projectId === other.id)!
   const host = document.createElement('div'); document.body.append(host)
   const render = async (lane: typeof first) => dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
-  await render(first); await chooseRecipient(); await click('[data-mote-task-action-id="analyze"]')
+  await render(first); await reviewTask('analyze'); await submitTask(); await click('[aria-label="Cancel Derive"]')
   const afterFirst = useAppStore.getState(), firstTab = Object.values(afterFirst.tabs).find(tab => !state.tabs[tab.id])!
   const firstPrompt = afterFirst.agentComposerDrafts[firstTab.layout.activeRegionId]
   expect(firstPrompt).toBe(getAmuxProtocolTemplate('focus-task', 'analyze'))
   expect(firstPrompt).toContain('哪种结果会让你换一个建议')
-  await render(second); await chooseRecipient(); await click('[data-mote-task-action-id="analyze"]')
+  await render(second); await reviewTask('analyze'); await submitTask(); await click('[aria-label="Cancel Derive"]')
   const afterSecond = useAppStore.getState(), secondTab = Object.values(afterSecond.tabs).find(tab => !afterFirst.tabs[tab.id])!
   expect(afterSecond.agentComposerDrafts[secondTab.layout.activeRegionId]).toBe(firstPrompt)
   expect(firstTab.workspaceId).toBe(project.id); expect(secondTab.workspaceId).toBe(other.id)
   const tabs = afterSecond.tabs
-  await render(first); await chooseRecipient(); await click('[data-mote-task-action-id="analyze"]')
+  await render(first); await reviewTask('analyze'); await submitTask(); await click('[aria-label="Cancel Derive"]')
   const reopened = useAppStore.getState()
   expect(reopened.tabs).toEqual(tabs)
   expect(reopened.activeWorkspaceId).toBe(project.id)
@@ -365,13 +376,13 @@ it('different actions with identical instructions in one group reopen their own 
   const lane = deriveFocusProjectLanes(contexts, config).find(lane => lane.projectId === project.id)!
   const host = document.createElement('div'); document.body.append(host)
   await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
-  await chooseRecipient(); await click('[data-mote-task-action-id="custom:compare"]')
+  await reviewTask('custom:compare'); await submitTask(); await click('[aria-label="Cancel Derive"]')
   const afterCompare = useAppStore.getState(), comparison = Object.values(afterCompare.tabs).find(tab => !before.tabs[tab.id])!
-  await click('[data-mote-task-action-id="custom:audit"]')
+  await reviewTask('custom:audit'); await submitTask(); await click('[aria-label="Cancel Derive"]')
   const afterAudit = useAppStore.getState(), audit = Object.values(afterAudit.tabs).find(tab => !afterCompare.tabs[tab.id])!
   expect(afterAudit.agentComposerDrafts[audit.layout.activeRegionId]).toBe(instruction)
   expect(afterAudit.agentComposerDrafts[comparison.layout.activeRegionId]).toBe(instruction)
-  await click('[data-mote-task-action-id="custom:compare"]')
+  await reviewTask('custom:compare'); await submitTask(); await click('[aria-label="Cancel Derive"]')
   const reopened = useAppStore.getState()
   expect(reopened.layouts[project.id]!.groups.find(group => group.id === 'group-' + project.id)!.activeTabId).toBe(comparison.id)
   expect(Object.keys(reopened.tabs)).toEqual(Object.keys(afterAudit.tabs))
@@ -380,9 +391,76 @@ it('different actions with identical instructions in one group reopen their own 
   await act(async () => reopened.moveTabToNewGroup(project.id, comparison.id, originalGroup, originalGroup, 'right'))
   const movedGroup = useAppStore.getState().layouts[project.id]!.groups.find(group => group.tabOrder.includes(comparison.id))!
   expect(movedGroup.id).not.toBe(originalGroup)
-  await click('[data-mote-task-action-id="custom:audit"]')
-  await click('[data-mote-task-action-id="custom:compare"]')
+  await reviewTask('custom:audit'); await submitTask(); await click('[aria-label="Cancel Derive"]')
+  await reviewTask('custom:compare'); await submitTask(); await click('[aria-label="Cancel Derive"]')
   expect(useAppStore.getState().layouts[project.id]!.activeGroupId).toBe(movedGroup.id)
+  host.remove()
+})
+
+it('a Collection with one confirmed source project reviews edits across targets before opening its original Launcher', async () => {
+  const before = useAppStore.getState(), contexts = createFocusProjectionSelector()(before).laneContexts
+  const lane = deriveFocusProjectLanes(contexts, before.config).find(item => item.projectId === project.id)!
+  const collection = { ...lane, id: 'same-project', projectId: '', name: 'Shared project', collection: { categories: [], topics: [lane], confirmed: false } }
+  const host = document.createElement('div'); document.body.append(host)
+  await dom.render(<FocusGroupDiscussion lane={collection} contexts={contexts} active container={host} />)
+  const review = await reviewTask('analyze')
+  expect(review.querySelector('[aria-label="Launcher destination"]')?.textContent).toContain(project.path)
+  expect(review.querySelector('[aria-label="Project for new Agent"]')).toBeNull()
+  const editor = review.querySelector('textarea')!
+  const edited = '  Only compare the selected tasks.\nPreserve my wording.  '
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, edited)
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  for (const target of ['existing-agent', 'mote', 'new-agent']) {
+    await click(`[data-derive-target="${target}"]`)
+    expect(review.querySelector('textarea')?.value).toBe(edited)
+    expect(useAppStore.getState().tabs).toBe(before.tabs)
+    expect(useAppStore.getState().agentSteerQueues).toBe(before.agentSteerQueues)
+  }
+  await submitTask()
+  const state = useAppStore.getState(), added = Object.values(state.tabs).filter(tab => !before.tabs[tab.id])
+  expect(added).toHaveLength(1)
+  expect(added[0]!.workspaceId).toBe(project.id)
+  const region = added[0]!.layout.activeRegionId
+  expect(state.agentComposerDrafts[region]).toBe(edited)
+  expect(parseFocusHandoffNote(state.agentComposerNotes[region]!)).toEqual(focusGroupTaskReference(collection, before.config!.workspaces))
+  host.remove()
+})
+
+it('uses the one registered project root shared by a selection across its checkouts', async () => {
+  const before = useAppStore.getState()
+  const checkout = { ...other, repoPath: project.path, branch: 'review' }
+  useAppStore.setState({ config: { ...before.config!, workspaces: [project, checkout, scratchWorkspace] } })
+  const host = document.createElement('div'); document.body.append(host)
+  await dom.render(<FocusGroupDiscussion references={['first', 'other'].map(contextId => ({ contextId, hostId: project.hostId }))} active container={host} />)
+  const page = await reviewTask('analyze')
+  expect(page.querySelector('[aria-label="Project for new Agent"]')).toBeNull()
+  expect(page.querySelector('[aria-label="Launcher destination"]')?.textContent).not.toContain(checkout.path)
+  await submitTask()
+  const added = Object.values(useAppStore.getState().tabs).filter(tab => !before.tabs[tab.id])
+  expect(added.map(tab => tab.workspaceId)).toEqual([project.id])
+  host.remove()
+})
+
+it('a mixed-project selection requires a project only for creation, never to review another recipient', async () => {
+  const before = useAppStore.getState()
+  const host = document.createElement('div'); document.body.append(host)
+  await dom.render(<FocusGroupDiscussion references={['first', 'other'].map(contextId => ({ contextId, hostId: project.hostId }))} active container={host} />)
+  const page = await reviewTask('organize')
+  expect(page.querySelector('[aria-label="Project for new Agent"]')?.textContent).toContain('Choose a project')
+  expect(page.querySelector<HTMLButtonElement>('[data-task-confirm]')!.disabled).toBe(true)
+  for (const kind of ['existing-agent', 'mote']) {
+    await click(`[data-derive-target="${kind}"]`)
+    expect(page.querySelector('[aria-label="Project for new Agent"]')).toBeNull()
+    expect(page.querySelector(kind === 'existing-agent' ? '.existing-agent-field' : '.launcher-mote__target')).toBeTruthy()
+  }
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+  await submitTask()
+  const queue = useAppStore.getState().agentSteerQueues['main-ui']
+  expect(queue).toHaveLength(1)
+  expect(queue![0]!.focusTask?.selection).toEqual({ kind: 'members', references: ['first', 'other'].map(contextId => ({ contextId, hostId: project.hostId })) })
+  requestPmoTeamsTopicFloatingClose()
   host.remove()
 })
 
@@ -395,15 +473,15 @@ it('a Collection requires an explicit project and keeps New Agent selected after
   } })
   const state = useAppStore.getState(), contexts = createFocusProjectionSelector()(state).laneContexts
   const lane = deriveFocusProjectLanes(contexts, state.config)[0]!
-  const collection = { ...lane, id: 'original-collection', projectId: '', name: 'Original Collection', collection: { categories: [], topics: [lane], confirmed: false } }
+  const collection = { ...lane, contextRefs: [...lane.contextRefs, { hostId: 'audit-remote', id: 'unconfirmed' }], id: 'original-collection', projectId: '', name: 'Original Collection', collection: { categories: [], topics: [lane], confirmed: false } }
   const host = document.createElement('div'); document.body.append(host)
   await dom.render(<FocusGroupDiscussion lane={collection} contexts={contexts} active container={host} />)
-  await chooseRecipient()
+  await reviewTask('analyze')
   expect(document.querySelector('[aria-label="Project for new Agent"]')?.textContent).toContain('Choose a project')
   await chooseField(document.querySelector<HTMLButtonElement>('[aria-label="Project for new Agent"]')!, focusGroupProjectKey(remote))
   expect(document.querySelector('[aria-label="Project for new Agent"]')?.textContent).toContain('Audit Remote')
-  expect(document.querySelector('[aria-label="Choose recipient: 新 Agent"]')).not.toBeNull()
-  await click('[data-mote-task-action-id="analyze"]')
+  expect(document.querySelector('[data-derive-target="new-agent"][aria-pressed=true]')).not.toBeNull()
+  await submitTask()
   const added = Object.values(useAppStore.getState().tabs).filter(tab => !state.tabs[tab.id])
   expect(added).toHaveLength(1); expect(added[0]!.workspaceId).toBe(other.id)
   host.remove()
@@ -443,7 +521,7 @@ it('actual group membership changes supersede a pending consultation before orig
   let finish!: (page: MoteDialoguePage) => void
   vi.mocked(api.moteDialogue.read).mockImplementationOnce(input => new Promise(resolve => { finish = resolve }))
   await showGroup()
-  await click('[data-mote-task-action-id="learn"]')
+  await reviewTask('learn', 'mote'); await submitTask()
   expect(document.querySelector('[data-mote-task-action]')?.getAttribute('aria-busy')).toBe('true')
   const before = useAppStore.getState()
   await act(async () => useAppStore.setState({ sessions: before.sessions.filter(session => session.id !== 'second') }))
@@ -459,15 +537,15 @@ it('changing the open group keeps its admitted task receipt and original member 
   const host = document.createElement('div'); document.body.append(host)
   const render = (currentLane: typeof lane) => dom.render(<FocusGroupDiscussion lane={currentLane} contexts={contexts} active container={host} />)
   await render(lane)
-  await click('[data-mote-task-action-id="analyze"]')
+  await reviewTask('analyze', 'mote'); await submitTask()
   const queue = useAppStore.getState().agentSteerQueues['main-ui']
   expect(queue).toHaveLength(1)
   await render({ ...lane, contextRefs: lane.contextRefs.slice(0, 1) })
   expect(host.querySelector('[data-mote-task-action-id]')).toBeNull()
-  const receipt = host.querySelector('.mote-task-action__result')
+  const receipt = document.querySelector('.mote-task-action__result')
   expect(receipt).not.toBeNull()
   expect(receipt!.textContent).toContain('Task queued')
-  expect(host.querySelector('.mote-task-details pre')?.textContent).toBe(queue![0]!.text)
+  expect(document.querySelector('.mote-task-details pre')?.textContent).toBe(queue![0]!.text)
   expect(useAppStore.getState().agentSteerQueues['main-ui']).toBe(queue)
   requestPmoTeamsTopicFloatingClose()
   host.remove()
@@ -478,18 +556,18 @@ it('keeps the original Launcher target when its project directory changes while 
   const lane = deriveFocusProjectLanes(contexts, before.config).find(lane => lane.projectId === project.id)!
   const host = document.createElement('div'); document.body.append(host)
   await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
-  await chooseRecipient()
+  await reviewTask('organize')
   const relocated = { ...project, path: project.path + '/later-config' }
   await act(async () => useAppStore.setState({ config: { ...before.config!, workspaces: before.config!.workspaces.map(workspace =>
     workspace.id === project.id ? relocated : workspace) } }))
-  expect(host.querySelector('[aria-label="Launcher destination"]')?.textContent).toContain(project.path)
-  expect(host.querySelector('[aria-label="Launcher destination"]')?.textContent).not.toContain(relocated.path)
-  await click('[data-mote-task-action-id="organize"]')
+  expect(document.querySelector('[aria-label="Launcher destination"]')?.textContent).toContain(project.path)
+  expect(document.querySelector('[aria-label="Launcher destination"]')?.textContent).not.toContain(relocated.path)
+  await submitTask()
   expect(useAppStore.getState().tabs).toBe(before.tabs)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(document.querySelector('.mote-task-action__result')?.textContent).toContain('selected project is no longer confirmed')
   await act(async () => useAppStore.setState({ config: before.config }))
-  await click('[data-mote-task-action-id="organize"]')
+  await submitTask()
   const recovered = useAppStore.getState(), newTabs = Object.values(recovered.tabs).filter(tab => !before.tabs[tab.id])
   expect(newTabs).toHaveLength(1)
   expect(newTabs[0]!.workspaceId).toBe(project.id)
@@ -508,7 +586,7 @@ it.each([0, 100, 1000])('a display update reads no extra members in a stable ope
   const first = original.contextRefs[0]!, selection = new Set([JSON.stringify([first.hostId, first.id])])
   const host = document.createElement('div'); document.body.append(host)
   await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} selection={selection} active container={host} />)
-  expect(host.querySelector('.mote-task-action__recipient')?.textContent).toContain('1 Agent')
+  expect(host.querySelector('.agent-task-source-count')?.textContent).toContain('1 Agent')
   reads = 0
   await act(async () => useAppStore.setState({ config: { ...config, hosts: config.hosts.map(host => ({ ...host, label: `${host.label} renamed` })) } }))
   expect(reads).toBe(0)
@@ -544,9 +622,9 @@ it.each(['recipient', 'core-recipient'])('sends a Focus task to the exact existi
   useAppStore.setState({ sessions: [...before.sessions, target], sendQueuedAgentSteer,
     agentComposerDrafts: { ...before.agentComposerDrafts, recipient: 'Keep this draft' } })
   await showGroup()
-  await chooseRecipient('已有 Agent')
+  await reviewTask('learn', 'existing-agent')
   expect(existingField()).toBeTruthy()
-  expect(document.querySelector<HTMLButtonElement>('[data-mote-task-action-id="learn"]')!.disabled).toBe(true)
+  expect(document.querySelector<HTMLButtonElement>('[data-task-confirm]')!.disabled).toBe(true)
   await act(async () => existingField().click())
   const options = [...document.querySelectorAll<HTMLElement>('.selection-field__menu [role=option]')]
   expect(options.map(option => option.textContent).join()).not.toMatch(/core-first|core-second/)
@@ -556,7 +634,7 @@ it.each(['recipient', 'core-recipient'])('sends a Focus task to the exact existi
   await act(async () => option!.click())
   expect(useAppStore.getState().agentSteerQueues).toEqual({})
   expect(useLauncherState.getState().moteTopicId).toBe(mote.id)
-  await click('[data-mote-task-action-id="learn"]')
+  await submitTask()
   const state = useAppStore.getState(), entry = state.agentSteerQueues.recipient![0]!
   expect(entry.moteMain).toBeUndefined()
   expect(entry.text).toBe(agentTaskPresetPrompt('learn', 'new-agent'))
@@ -571,7 +649,7 @@ it.each(['recipient', 'core-recipient'])('sends a Focus task to the exact existi
   expect(submit.mock.calls[0]!.slice(0, 7)).toEqual([target.control, entry.text, entry.operationId,
     { expectedRun: target.control.run, admissionIntent: { kind: 'session-conversation' } },
     { execution: 'immediate', focusTask: entry.focusTask }, true, entry.agentMuxNote])
-  await click('[data-mote-task-action-id="learn"]')
+  await submitTask()
   expect(submit).toHaveBeenCalledOnce()
   expect(useAppStore.getState().agentSteerQueues.recipient).toHaveLength(1)
   const original = useAppStore.getState().agentSteerQueues.recipient![0]!.inputReceipt!
@@ -632,17 +710,17 @@ it('retains the original task when another Host takes its presentation before ex
 
 it('keeps the task and refuses a same-name replacement in the selected presentation', async () => {
   await showGroup()
-  await chooseRecipient('已有 Agent')
+  await reviewTask('analyze', 'existing-agent')
   await chooseField(existingField(), JSON.stringify(['local', 'core-other']))
   const state = useAppStore.getState()
   await act(async () => useAppStore.setState({ sessions: state.sessions.map(session => session.id === 'other' && session.kind === 'agent'
     ? { ...session, control: { ...session.control, agentSessionId: 'another' } } : session) }))
-  await click('[data-mote-task-action-id="analyze"]')
+  await submitTask()
   expect(document.querySelector('.mote-task-action__result')?.textContent).toContain('任务未发送')
   expect(document.querySelector('.mote-task-details pre')?.textContent).toBe(agentTaskPresetPrompt('analyze', 'existing-agent'))
   expect(useAppStore.getState().agentSteerQueues).toEqual({})
   await chooseField(existingField(), JSON.stringify(['local', 'another']))
-  await click('[data-mote-task-action-id="analyze"]')
+  await submitTask()
   expect(useAppStore.getState().agentSteerQueues.other?.[0]?.directInputControl?.agentSessionId).toBe('another')
 })
 
@@ -656,9 +734,9 @@ it('keeps the checked cross-project scope when choosing an existing Agent by Hos
   await click('[aria-label="Select Task other for Derive"]')
   const card = document.querySelector<HTMLElement>('button.focus-context[data-session-id="first"]')!
   await act(async () => card.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
-  await chooseRecipient('已有 Agent')
+  await reviewTask('organize', 'existing-agent')
   await chooseField(existingField(), JSON.stringify(['remote-host', 'core-second']))
-  await click('[data-mote-task-action-id="organize"]')
+  await submitTask()
   const queues = useAppStore.getState().agentSteerQueues
   expect(Object.keys(queues)).toEqual(['remote'])
   expect(queues.remote![0]!.directInputControl).toEqual(remote.control)
@@ -679,7 +757,7 @@ it.each([1, 1000])('reads candidate labels only inside the picker with %i unrela
   try {
     await dom.render(<FocusGroupDiscussion references={references} active container={host} />)
     reads = 0
-    await chooseRecipient('已有 Agent')
+    await reviewTask('analyze', 'existing-agent')
     expect(reads).toBe(0)
     await chooseField(existingField(), JSON.stringify(['local', 'core-other']))
     expect(reads).toBeGreaterThanOrEqual(count)
@@ -697,9 +775,9 @@ it('reopens the same queued handoff after the menu remounts without resending or
   useAppStore.setState({ sessions: [...before.sessions, target] })
   const handoff = async () => {
     await showGroup()
-    await chooseRecipient('已有 Agent')
+    await reviewTask('organize', 'existing-agent')
     await chooseField(existingField(), JSON.stringify(['local', target.id]))
-    await click('[data-mote-task-action-id="organize"]')
+    await submitTask()
   }
   await handoff()
   const original = useAppStore.getState().agentSteerQueues.reopen!
@@ -765,9 +843,8 @@ it('confirms a single material-only task in Launcher even with a direct Executor
   try {
     await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
     expect(host.querySelector('[data-focus-source-actions]')).toBeNull()
-    await chooseRecipient()
     expect(host.querySelector('[data-mote-task-action-id="custom:deliver"]')).not.toBeNull()
-    await click('[data-mote-task-action-id="custom:deliver"]')
+    await reviewTask('custom:deliver'); await submitTask()
     const after = useAppStore.getState()
     const tab = Object.values(after.tabs).find(candidate => !state.tabs[candidate.id])!
     expect(tab?.workspaceId).toBe(other.id)
@@ -787,7 +864,7 @@ it('keeps the single source task when the discussion has no standalone Agent men
   try {
     await dom.render(<FocusGroupDiscussion references={[{ hostId: 'local', contextId: 'first' }]} active container={host} />)
     expect(host.querySelector('[data-focus-source-actions]')).toBeNull()
-    await click('[data-mote-task-action-id="custom:deliver"]')
+    await reviewTask('custom:deliver', 'mote'); await submitTask()
     expect(useAppStore.getState().agentSteerQueues['main-ui']?.[0]?.text).toBe(action.instruction)
     expect(useAppStore.getState().regionDerivedActionRequest).toBeFalsy()
   } finally { host.remove() }

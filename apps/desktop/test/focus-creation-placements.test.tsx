@@ -298,3 +298,30 @@ it('keeps missing and ambiguous creation endpoints unresolved until the exact or
   expect(exact.parents.get(focusContextIdentityKey(direct.hostId, direct.id))?.child).toBe(direct)
   expect(resolve(parent, direct, { ...direct }, child).parents.size).toBe(0)
 })
+
+it('links each first visible descendant across an unmounted Agent and stops at conflicting presentations', () => {
+  const root = sourceContext('parent-runtime', 'creator', 'Original')
+  const leaf = sourceContext('child-runtime', 'result', 'Result')
+  const sibling = sourceContext('child-runtime', 'review', 'Review')
+  const middle = sourceContext('child-runtime', 'child', 'Middle')
+  const from = focusContextIdentityKey(root.hostId, root.id)
+  const descendants = [leaf, sibling].map(context => ({
+    hostId: 'child-host', agentSessionId: context.access!.identity.agentSessionId, state: 'active' as const,
+    history: { creation: { createOperationId: 'create-' + context.id, initialPrompt: 'confirmed' as const,
+      createdBy: { owner: { kind: 'local' as const }, agentSessionId: 'child', run: { runId: 'middle-run' } } } }
+  }))
+  const read = (...others: typeof root[]) => focusAgentCreations([...creationSources, ...descendants], [root, leaf, sibling, ...others], [], routes)
+  const released = read()
+  const visible = new Set([from, ...[leaf, sibling].map(row => focusContextIdentityKey(row.hostId, row.id))])
+  const query = vi.spyOn(released.index, 'project')
+  const { edges } = focusSelectedCreations(released, from, visible)
+  expect(edges.map(edge => [edge.child, edge.via?.hops, edge.via?.labels()])).toEqual([
+    ['Result', 2, 'Original → child · child-host → Result'],
+    ['Review', 2, 'Original → child · child-host → Review']
+  ])
+  expect(released.children.get(from)).toHaveLength(1)
+  expect(released.project(visible).parents.size).toBe(2)
+  expect(query).toHaveBeenCalledOnce()
+  expect(focusSelectedCreations(read(middle, { ...middle, id: 'duplicate' }), from, visible).edges).toEqual([])
+  expect(focusSelectedCreations(read(middle), from).edges.map(edge => [edge.child, edge.via])).toEqual([['Middle', undefined]])
+})

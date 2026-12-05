@@ -4,8 +4,12 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   const menu = '[data-focus-project-preferences]'
   const agentMenu = '.focus-context-menu[data-state="open"]'
   const preview = '[data-prompt-preview="analyze"]'
-  const editor = '[data-prompt-editor="analyze"] textarea'
+  const editor = '.agent-task-review textarea'
   const analyze = '[data-mote-task-action-id="analyze"]'
+  const settleReview = async () => {
+    await read("Promise.all(document.querySelector('.agent-task-review').getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})))")
+    await settle()
+  }
   const previewLayout = () => read(`(()=>{
     const panel = document.querySelector('${preview}')
     if (!panel) return null
@@ -46,7 +50,10 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   }
   const closeAgentMenu = async () => { await key('Escape'); await until('original Agent menu closes',()=>read(`!document.querySelector(${JSON.stringify(agentMenu)})`)) }
   let openedAt
-  const close = async () => { await key('Escape'); await until('original menu closes',()=>read(`!document.querySelector('${menu}')`)) }
+  const close = async () => {
+    await key('Escape')
+    await until('original menu or review closes',()=>read(`!document.querySelector('${menu}, .agent-task-review')`))
+  }
   const open = async (collection=false) => {
     openedAt=Date.now()
     await click(`[aria-label="${collection?'Collection preferences · Research':'Project preferences · AgentMux'}"]`)
@@ -105,17 +112,17 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await click('.focus-view-switch [data-surface-mode="cards"]')
   await until('the original card layout returns',()=>read(`!document.querySelector('${selected}').matches('.focus-context--list')`))
   await open()
-  assert.equal(await read(`document.querySelector('${menu} .mote-task-action__recipient').textContent.includes('1 Agent')`), true)
-  await click('[aria-label^="Choose recipient:"]')
-  await waitForMenu('.composer-menu [role="menuitem"]')
-  await frame('dark-derive-destination-1440.png','One source and explicitly selectable original destinations','menu')
-  await key('Escape')
-  if (await read(`Boolean(document.querySelector('${menu}'))`)) await close()
+  assert.equal(await read(`document.querySelector('${menu} .agent-task-source-count').textContent.includes('1 Agent')`), true)
+  await click(analyze)
+  await until('one source opens the shared task page',()=>read("Boolean(document.querySelector('.agent-task-review [data-derive-target]'))"))
+  await settleReview()
+  await frame('dark-derive-destination-1440.png','One source and explicitly selectable original destinations','task-review')
+  await close()
   const otherSource = `[data-focus-presentation-session="${selection.neighbor}"]`
   await move(`${otherSource} .focus-context`)
   await click(`${otherSource} .focus-derive-selection input`)
   await open()
-  assert.equal(await read(`document.querySelector('${menu} .mote-task-action__recipient').textContent.includes('2 Agents')`), true)
+  assert.equal(await read(`document.querySelector('${menu} .agent-task-source-count').textContent.includes('2 Agents')`), true)
   await frame('dark-derive-multiselect-1440.png','Two checked original cards feed the one group Derive menu','menu')
   await close()
   await click('[aria-label^="Clear Derive selection"]')
@@ -169,7 +176,9 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await until('original prompt opens the exact task editor',()=>read(`document.activeElement.matches('${editor}')`))
   assert.equal(await read(`document.querySelector('${editor}').value`),hoveredText)
   assert.ok(Object.values((await read('window.appearanceProof.discussionFacts()')).controls).every(value=>value===0),'Reading and editing produce no Runtime operations')
-  await frame('dark-prompt-editor-1440.png','The explicit edit button opens a focused editor without sending','menu',true)
+  await frame('dark-prompt-editor-enter-1440.png','Opening the shared task editor from a preview','task-review',true)
+  await settleReview()
+  await frame('dark-prompt-editor-1440.png','The explicit edit button opens a focused editor without sending','task-review',true)
   await close()
   await openAgentMenu(selected)
   assert.equal(await read(`Boolean(document.querySelector('${agentMenu} .derive-panel__preview'))`),false,'A pointer-opened Agent menu starts without a preview')
@@ -254,10 +263,22 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.ok(short.top>=8&&short.bottom<=252,'Original compact menu fits the short viewport')
   result.scenarios.push({label:'Short original menu geometry',...short})
   await frame('light-compact-short.png','Short viewport keeps the instruction and editing action reachable','compact-reader')
+  win.setContentSize(420,300); await settle()
   await click(`${preview} button`)
   await until('short prompt editor is focused',()=>read(`document.activeElement.matches('${editor}')`))
-  await read(`document.querySelector('[data-prompt-editor] .derive-panel__editor-actions').scrollIntoView({block:'nearest'})`);await settle()
-  await frame('light-short-edit-confirm.png','Short viewport scrolls to the clear edit and confirmation actions','compact-reader')
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:415,y:2})
+  await settleReview()
+  await read(`document.querySelector('.agent-task-review').scrollBy(0, innerHeight)`);await settle()
+  const shortReview = await read(`['.agent-task-review', '${editor}', '[data-task-confirm]'].map(selector=>{
+    const element=document.querySelector(selector), rect=element.getBoundingClientRect()
+    const xs=[rect.left+5,rect.left+rect.width/2,rect.right-5]
+    const ys=[rect.top+4,rect.top+rect.height/2,rect.bottom-4]
+    return { selector, left:rect.left, top:rect.top, bottom:rect.bottom, height:rect.height, width:rect.width,
+      visible:xs.every(x=>ys.every(y=>element.contains(document.elementFromPoint(x,y)))) }
+  })`)
+  result.scenarios.push({label:'Short review bounds and hit testing',shortReview})
+  assert.ok(shortReview.slice(1).every(item=>item.visible), 'The short editor and its confirmation button are both visible and reachable')
+  await frame('light-short-edit-confirm.png','420 × 300 review keeps the editor and confirmation button visible after scrolling','task-review')
   await close();win.setContentSize(420,900);await read("window.appearanceProof.theme('dark')");await settle()
   await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
   await until('Electron exposes a coarse pointer',()=>read("matchMedia('(any-pointer: coarse)').matches"))
@@ -293,17 +314,22 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await tap(await bounds(`${menu} .derive-panel__back`))
   await until('touch returns to the original action list',()=>read(`!document.querySelector('${preview}')`))
   await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:false})
-  await click('[aria-label^="Choose recipient:"]');await choice('.composer-menu [role="menuitem"]','Research Mote')
-  await click('[data-mote-task-action-id="analyze"]')
-  await until('honest preview unavailable receipt',()=>read(`Boolean(document.querySelector('${menu} .mote-task-action__result'))`))
+  await click(analyze)
+  await click('[data-derive-target="mote"]')
+  await click('[aria-label^="Choose Mote:"]');await choice('.composer-menu [role="menuitem"]','Research Mote')
+  await click('[data-task-confirm]')
+  await until('honest preview unavailable receipt',()=>read(`Boolean(document.querySelector('.agent-task-review .mote-task-action__result'))`))
   await click('.mote-task-action__result summary')
-  const task = await read(`(()=>{const e=document.querySelector('${menu} .mote-task-action__result');return{prompt:e.querySelector('pre').textContent,status:e.querySelector('[role=status]').textContent}})()`)
+  const task = await read(`(()=>{const e=document.querySelector('.agent-task-review .mote-task-action__result');return{prompt:e.querySelector('pre').textContent,status:e.querySelector('[role=status]').textContent}})()`)
   assert.equal(task.prompt,hoveredText,'The full preview is the exact body supplied by the original action');assert.ok(task.status.includes('preview'))
   assert.ok(!task.prompt.includes('Group reference data (JSON):')&&!task.prompt.includes('alpha-working'),'Task body contains intent rather than card facts')
   result.scenarios.push({label:'Reference-first task details with original unavailable reply',...task})
-  await frame('dark-compact-task-details-420.png','Task details retain the consultation body without a card snapshot','menu')
-  await close();await open(true);await click('[aria-label^="Choose recipient:"]');await choice('.composer-menu [role="menuitem"]','新 Agent')
+  await settleReview()
+  await frame('dark-compact-task-details-420.png','Task details retain the consultation body without a card snapshot','task-review')
+  await close();await open(true)
   assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]')===null`),true,'Collection has no Project editor')
+  await click(analyze)
+  await click('[data-derive-target="new-agent"]')
   const projectChoice='[aria-label="Project for new Agent"]'
   assert.equal(await read(`document.querySelector(${JSON.stringify(projectChoice)}).dataset.value`),'','Collection does not infer an active Project')
   await click('[aria-label="Project for new Agent"]');await choice('[role="option"]','Design Systems')
@@ -312,6 +338,12 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.ok(target[2].endsWith('/focus-composable/beta'), 'Collection keeps the exact project directory')
   await read("window.appearanceProof.theme('light')");await settle()
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  await close();await open(true)
+  await waitForMenu(menu)
+  await click(`${menu} .derive-panel__action-row:first-child .derive-panel__touch-preview`)
+  await until('first Collection preview visible',()=>read("Boolean(document.querySelector('[data-prompt-preview=organize]'))"))
+  await key('ArrowLeft')
+  await until('keyboard returns from the preview to its trigger',()=>read("document.activeElement.matches('.derive-panel__touch-preview')"))
   const focusedAction = () => read('document.activeElement?.dataset.moteTaskActionId')
   for (let tabs = 0; tabs < 12 && await focusedAction() !== 'analyze'; tabs++) await key('Tab')
   assert.equal(await focusedAction(), 'analyze', 'Native Tab reaches the exact original action')
@@ -336,15 +368,14 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await read(`document.querySelector('${editor}').select()`)
   await win.webContents.debugger.sendCommand('Input.insertText',{text:edited});await settle()
   assert.equal(await read(`document.querySelector('${editor}').value`),edited)
-  await read(`(()=>{const button=[...document.querySelectorAll('[data-prompt-editor] button')].find(e=>e.textContent==='Back');button.dataset.backToPrompt=''})()`)
-  await click('[data-back-to-prompt]')
-  await until('leaving the editor returns to its original action',()=>read(`document.activeElement.matches('${analyze}')`))
+  await close()
+  await until('leaving the editor returns to its original group trigger',()=>read(`document.activeElement.matches('[aria-label="Collection preferences · Research"]')`))
+  await open(true)
   await click(analyze)
-  await until('a saved edit reopens rather than sending the default prompt',()=>read(`document.activeElement.matches('${editor}')`))
+  await until('a saved edit reopens rather than sending the default prompt',()=>read(`Boolean(document.querySelector('${editor}'))`))
   assert.equal(await read(`document.querySelector('${editor}').value`),edited)
-  await read(`(()=>{const button=[...document.querySelectorAll('[data-prompt-editor] button')].find(e=>e.textContent==='Prepare task');button.dataset.prepareEditedTask=''})()`)
   assert.ok(Object.values((await read('window.appearanceProof.discussionFacts()')).controls).every(value=>value===0),'Typing still performs no Runtime operation')
-  win.setContentSize(1440,900);await settle();await click('[data-prepare-edited-task]')
+  win.setContentSize(1440,900);await settle();await click('[data-task-confirm]')
   await until('exact original Launcher owns the reference note',()=>read(`window.appearanceProof.discussionFacts().launchers.some(e=>e.workspaceId==='beta'&&e.note.includes('read-via="focus read --ref -"'))`))
   const facts=await read('window.appearanceProof.discussionFacts()'),prepared=facts.launchers.filter(e=>e.workspaceId==='beta'&&e.note.includes('read-via="focus read --ref -"'))
   assert.equal(prepared.length,1);assert.equal(prepared[0].prompt,edited,'The exact edited prompt reaches the original Launcher')
@@ -366,6 +397,8 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await until('original Focus returns with no replayed project menu', () => read(`window.appearanceProof.facts().mainSurface==='agents'&&!document.querySelector('${menu}')`))
   await open(true)
   await click(analyze)
+  await until('review offers the original Launcher', () => read("document.querySelector('[data-task-confirm]')?.textContent === 'Open original Launcher'"))
+  await click('[data-task-confirm]')
   await until('same prepared Launcher reopens', () => read(`window.appearanceProof.facts().mainSurface==='workbench'&&Boolean(document.querySelector(${JSON.stringify(exactLauncher)}))`))
   const reopened = await read('window.appearanceProof.discussionFacts()')
   assert.deepEqual(reopened.launchers, facts.launchers, 'Reopening retains the same Launcher, original task and reference without creating another')

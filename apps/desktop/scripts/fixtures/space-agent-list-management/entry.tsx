@@ -15,7 +15,7 @@ import { WorkspaceWorkbench } from '../../../src/renderer/src/components/Workspa
 import { GlobalFocusSurface } from '../../../src/renderer/src/components/GlobalFocusSurface'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { GlobalSystemNotices } from '../../../src/renderer/src/components/GlobalSystemNotices'
-import type { ProviderCatalogObservation, RuntimeSnapshot, SessionSnapshot } from '../../../src/shared/contracts'
+import type { ProviderCatalogObservation, SessionSnapshot } from '../../../src/shared/contracts'
 import '../../../src/renderer/src/styles/index.css'
 
 const phase = new URL(location.href).searchParams.get('phase')
@@ -43,7 +43,7 @@ const now = Date.now(), sessions: Extract<SessionSnapshot, { kind: 'agent' }>[] 
 const timelines = Object.fromEntries(sessions.map((session, index) => [session.id, { agentSessionId: session.id, revision: 1, items: index === 4 ? [] : [
   { id: `prompt-${session.id}`, agentSessionId: session.id, kind: 'user_message', status: 'complete', source: 'native-hook', title: 'User prompt', content: '保留原工作面、原草稿和精确 Agent 身份，验证真实产品交互。', createdAt: now - 12000, updatedAt: now - 12000 },
   { id: `response-${session.id}`, agentSessionId: session.id, kind: 'assistant_message', status: 'complete', source: 'native-hook', title: 'Assistant reply', content: ['已核对原 Session 与终端阅读，正在检查状态变动不会改变列表位置。', '公共顺序偏好由原 Space owner 持久保存，新 Agent 按启动时间追加。', '等待原权限请求处理，不推测授权或关闭健康 Agent。', '卡片、菜单和详情沿同一 Focus 入口，保留已有响应。'][index]!, createdAt: now - 10000, updatedAt: now - 10000 }
-] } satisfies RuntimeSnapshot['timelines'][string]]))
+] } satisfies ReturnType<typeof useAppStore.getState>['timelines'][string]]))
 const singleTab = createWorkbenchTab('private-retained-tab', { kind: 'agent', phase: 'attached', workspaceId: workspace.id,
   sessionId: 'alpha', regionId: 'private-retained-region' }, '原会话 · 保留工作面')
 const splitTab = addWorkbenchRegion(singleTab, singleTab.layout.activeRegionId, 'right', { kind: 'agent', phase: 'attached',
@@ -65,6 +65,8 @@ if (relationsScenario) {
       creation: { createOperationId: 'private-closed-create', initialPrompt: 'confirmed' as const,
         createdBy: { agentSessionId: 'alpha', run: sessions[0]!.control.run, owner: { kind: 'local' as const } } },
       nativeHandle: { kind: 'provider' as const, providerId: base.providerId, sessionId: 'private-native-closed' } } }
+  // One closed intermediate between alpha and beta. The active list must retain its actual distance.
+  sessions[1]!.creation!.createdBy = { agentSessionId: source.agentSessionId, run: { runId: 'closed-original-run' }, owner: { kind: 'local' } }
   api.sessions.historySources = (async (options?: { observation: true }) => {
     const sources = retained ? [source] : []
     return options ? { sources, warnings: [] } : sources
@@ -85,6 +87,7 @@ api.ui.writeClipboardText = async text => { clipboard.push(text) }
 api.sessions.stop = async control => {
   if (control.kind !== 'agent') throw new Error('Only the original private Agent stop target is configured')
   controls.push(structuredClone(control)); if (control.agentSessionId === failedAgent) throw new Error('Original gamma stop receipt unavailable')
+  return undefined
 }
 let releaseRestart: (() => void) | undefined
 api.sessions.restart = async (control, operationId, observeOnly = false) => {
@@ -113,7 +116,7 @@ api.sessions.snapshot = async () => ({ sessions, timelines, recoveryCandidates: 
 async function privateProviders(options: { observation: true }): Promise<ProviderCatalogObservation>
 async function privateProviders(): Promise<ProviderCatalogObservation['catalog']>
 async function privateProviders(options?: { observation: true }): Promise<ProviderCatalogObservation | ProviderCatalogObservation['catalog']> {
-  return options ? { catalog: [], warnings: [] } : []
+  return options ? { catalog: [], catalogsByHost: { local: [] }, warnings: [] } : []
 }
 api.providers.list = privateProviders
 api.demands.list = async () => []

@@ -63,6 +63,26 @@ describe('Space derivation groups through the actual Dock and ordering owner', (
     await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => ({ ...session, updatedAt: Math.random() * 10000 })) })))
     expect(ids()).toEqual(['unrelated', 'root', 'peer'])
   })
+  it('bridges a closed middle Session without changing the original group, drafts, or direct parent', async () => {
+    const middle = { ...retired, history: { ...retired.history!, creation: parent('root') } }
+    vi.mocked(api.sessions.historySources).mockResolvedValue({ sources: [middle], warnings: [] })
+    useAppStore.setState({ sessions: [agent('root', 1), agent('other', 2), agent('leaf', 3, 'retired')] })
+    const before = useAppStore.getState()
+    await render()
+    expect(ids()).toEqual(['root', 'leaf', 'other'])
+    expect(dom.container.querySelector('.workspace-agent-path button')?.textContent).toBe('2 hops')
+    const distance = button('2 hops · Show creation path')
+    expect(distance.closest('[data-agent-depth]')?.getAttribute('data-agent-depth')).toBe('1')
+    await act(async () => distance.focus())
+    expect(dom.container.querySelector('.workspace-agent-path [role="tooltip"]')?.textContent).toBe('root → retired → leaf')
+    expect(dom.container.querySelectorAll('.workspace-agent-list-item__drag')).toHaveLength(2)
+    await closed()
+    expect(ids()).toEqual(['root', 'retired', 'leaf', 'other'])
+    expect(dom.container.querySelector('.workspace-agent-path')).toBeNull()
+    expect([...dom.container.querySelectorAll<HTMLElement>('[data-agent-depth]')].map(node => node.dataset.agentDepth)).toEqual(['0', '1', '2', '0'])
+    expect(useAppStore.getState().sessions).toBe(before.sessions)
+    expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+  })
   it('includes only exact retired members on an additive checkbox and keeps an invisible parent in the group', async () => {
     vi.mocked(api.sessions.historySources).mockResolvedValue({ sources: [retired, { ...retired, agentSessionId: 'foreign', history: { ...retired.history!, workspacePath: '/foreign' } }], warnings: [] })
     useAppStore.setState({ sessions: [agent('child', 10, 'retired'), { ...agent('exited', 20), processState: 'exited' }] })
@@ -78,7 +98,9 @@ describe('Space derivation groups through the actual Dock and ordering owner', (
   })
   it('resumes the original native identity once, and only reconciles the same operation after an unknown reply', async () => {
     vi.mocked(api.sessions.historySources).mockResolvedValue({ sources: [retired], warnings: [] })
-    const native = { source: { nativeHandle: retired.history!.nativeHandle!, workspacePath: workspace.path, revision: 'native-lifetime' }, updatedAt: 100,
+    const nativeHandle = retired.history!.nativeHandle!
+    if (nativeHandle.kind !== 'provider') throw new Error('Expected a provider Session fixture')
+    const native = { source: { nativeHandle, workspacePath: workspace.path, revision: 'native-lifetime' }, updatedAt: 100,
       managed: { agentSessionId: 'retired', executorId: 'codex', run: { runId: 'original-retired-run' }, state: 'retired' as const, retiredAt: 100 } }
     vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue({ hostId: 'local', executorId: 'codex', providerId: 'codex', availability: 'available',
       capabilities: composerSession().capabilities, sessions: [native], issues: [] })
@@ -149,15 +171,17 @@ describe('Space derivation groups through the actual Dock and ordering owner', (
   it('keeps a newer original Core Session visible when the retirement catalogue cannot refresh', async () => {
     let publish: ((value: Parameters<Parameters<typeof api.sessions.onEvent>[0]>[0]) => void)[] = []
     vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { publish.push(listener); return () => { publish = publish.filter(value => value !== listener) } })
-    vi.mocked(api.sessions.historySources).mockResolvedValueOnce({ sources: [retired], warnings: [] }).mockRejectedValue(new Error('Catalogue unavailable'))
+    vi.mocked(api.sessions.historySources).mockResolvedValueOnce({ sources: [retired], warnings: [] })
+    const read = vi.spyOn(api.sessions, 'historySource').mockRejectedValue(new Error('Catalogue unavailable'))
     await render(); expect(ids()).not.toContain('retired')
     const resumed = { ...agent('retired', 5), nativeSessionId: 'native-retired', agentSessionUpdatedAt: 101 }
     await act(async () => {
       useAppStore.setState(state => ({ sessions: [...state.sessions, resumed] }))
-      for (const listener of publish) listener({ type: 'core', hostId: 'local', event: { type: 'run-removed', agentSessionId: 'retired', runId: 'old-retired-run' } } as Parameters<typeof listener>[0])
+      for (const listener of publish) listener({ type: 'core', hostId: 'local', event: { type: 'run-removed', agentSessionId: 'retired', run: { runId: 'old-retired-run' }, evidence: { source: 'run-process', observedAt: 100 } } })
     })
     expect(ids()).toContain('retired')
     expect(button('Resume Agent retired')).toBeUndefined()
+    expect(read).toHaveBeenCalledWith({ hostId: 'local', agentSessionId: 'retired' })
     expect(dom.container.textContent).toContain('Catalogue unavailable')
     await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'retired' ? { ...session, runUnobserved: true } : session) })))
     expect(ids()).toContain('retired')

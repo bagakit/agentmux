@@ -556,3 +556,63 @@ it('keeps a bounded candidate window and reaches the last Map match without open
   expect(options()).toHaveLength(0)
   expect(input.value).toBe('candidate-')
 })
+
+it('bridges the filtered creation path across Cards, List and Map without promoting an indirect child', async () => {
+  useAppStore.setState(state => ({ agentNames: { ...state.agentNames,
+    [session.id]: 'Signal origin', [peer.id]: 'Middle task', [isolated.id]: 'Signal review' } }))
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [forkSource(peer, session), forkSource(isolated, peer)] })
+  await dom.render(createElement(Fixture))
+  const slot = (id: string) => document.querySelector<HTMLElement>(`[data-focus-presentation-session="${id}"]`)
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search contexts"]')!
+  async function filter(value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  await click('Cards')
+  await settleCollaborationCanvas(() => expect(slot(peer.id)?.dataset.focusCreationRelated).toBe('true'))
+  expect(slot(isolated.id)?.dataset.focusCreationRelated).toBeUndefined()
+  await filter('Signal')
+  await settleCollaborationCanvas(() => expect(slot(isolated.id)?.dataset.focusCreationRelated).toBe('true'))
+  expect(slot(peer.id)).toBeNull()
+  expect(slot(session.id)?.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('title')).toBe('1 child Agent')
+  expect(slot(isolated.id)?.querySelector('[data-focus-creation-port="incoming"]')?.getAttribute('title')).toBe('Derived from Middle task')
+  await click('List')
+  const mark = () => slot(isolated.id)?.querySelector<HTMLElement>('.focus-creation-path')
+  await settleCollaborationCanvas(() => expect(mark()?.textContent).toBe('2 跳'))
+  expect(slot(isolated.id)?.dataset.focusCreationDepth).toBe('1')
+  await click('Collapse agents created by Signal origin')
+  expect(slot(isolated.id)).toBeNull()
+  await click('Expand agents created by Signal origin')
+  expect(mark()?.textContent).toBe('2 跳')
+  await click('Map')
+  const path = () => graph().querySelector<SVGGElement>('[role="button"][aria-label*="2 跳"]')
+  await settleCollaborationCanvas(() => expect(path()?.getAttribute('aria-label')).toContain('Signal origin → Middle task → Signal review'))
+  await act(async () => path()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(reading().querySelector('.collaboration-creation-path')?.textContent).toBe('2 跳 · Signal origin → Middle task → Signal review')
+  await filter('')
+  await settleCollaborationCanvas(() => expect(path()).toBeNull())
+  await click('List')
+  expect(slot(peer.id)?.dataset.focusCreationDepth).toBe('1')
+  expect(slot(isolated.id)?.dataset.focusCreationDepth).toBe('2')
+  expect(mark()?.textContent).not.toContain('跳')
+  expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('keeps both direct derivations when the Map still includes a retired middle Agent', async () => {
+  useAppStore.setState(state => ({ sessions: state.sessions.filter(item => item.id !== peer.id) }))
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [
+    { ...forkSource(peer, session), state: 'retired' }, forkSource(isolated, peer)
+  ] })
+  await dom.render(createElement(Fixture))
+  await click('Map')
+  await settleCollaborationCanvas(() => {
+    const edges = [...graph().querySelectorAll('.collaboration-edge-group--derivation')].map(edge => edge.getAttribute('aria-label'))
+    expect(edges).toEqual(expect.arrayContaining([
+      expect.stringContaining('Graph task → Peer task'), expect.stringContaining('Peer task → Isolated task')
+    ]))
+    expect(edges).toHaveLength(2)
+  })
+})

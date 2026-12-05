@@ -5,6 +5,10 @@ import { resolve, relative } from 'node:path'
 import base from './vitest.focus-project-appearance.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
+  'skip-review': ['renderer/src/components/AgentTaskAction.tsx', 'if (review) { review.open(action.id); return }', 'if (false) { review.open(action.id); return }'],
+  'forget-shared-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'members.length === keys.size ? sharedTaskProject(projects, members)', 'false ? sharedTaskProject(projects, members)'],
+  'lose-reviewed-instruction': ['renderer/src/components/AgentTaskAction.tsx', 'handoff(reviewed, button, editValue)', 'handoff(reviewed, button)'],
+  'guess-first-project': ['renderer/src/lib/focus-group-task.ts', 'selected && selected !== project) return undefined', 'selected && selected !== project) return selected'],
   'duplicate-single-custom': ['renderer/src/components/FocusGroupDiscussion.tsx', 'sourceCount, packet, Boolean(single)', 'sourceCount, packet, false'],
   'drop-single-custom': ['renderer/src/components/FocusAgentDerive.tsx', 'onDerived={derive.onDerived} ', ''],
   'drop-group-custom': ['renderer/src/components/FocusGroupDiscussion.tsx', 'sourceCount, packet, Boolean(single)', 'sourceCount, packet, sourceCount === 1'],
@@ -20,13 +24,13 @@ const mutations = {
   'wrong-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId, allowedExecutorIds)', 'openFocusGroupAgentLauncher(useAppStore.getState().config!.workspaces.find(p => p.id === useAppStore.getState().activeWorkspaceId)!, prompt, current, focusTask, executorId, allowedExecutorIds)'],
   'include-unselected': ['renderer/src/components/FocusGroupDiscussion.tsx', 'selection?.size ? lane.contextRefs.filter(reference => selection.has(focusContextIdentityKey(reference.hostId, reference.id))) : lane.contextRefs', 'lane.contextRefs'],
   'live-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'const { scopeKey, project: exactProject } = source', 'const { scopeKey } = source; const exactProject = lane.collection ? undefined : projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId)'],
-  'read-closed-directory': ['renderer/src/components/FocusGroupDiscussion.tsx', 'if (!active) source.active = false', 'if (!active) { source.active = false; contexts.flatMap(context => context.workspace ? [context.workspace] : []) }'],
+  'read-closed-directory': ['renderer/src/components/FocusGroupDiscussion.tsx', 'if (!active) source.active = false', 'if (!active) { source.active = false; if ("contexts" in input) input.contexts.flatMap(context => context.workspace ? [context.workspace] : []) }'],
   'fixed-project-select': ['renderer/src/components/FocusGroupDiscussion.tsx', 'className="focus-group-discussion__project">{exactProject ?', 'className="focus-group-discussion__project">{false ?'],
   'stale-launcher-reference': ['renderer/src/store.ts', 'if (clearFocusReference) delete notes[owner]', 'if (false) delete notes[owner]'],
   'latest-launcher-receipt': ['renderer/src/components/AgentTaskAction.tsx', 'open(capturedRecipient, original); return', 'open(capturedRecipient, Object.values(ownedResults ?? {}).at(-1)); return'],
-  'hide-admitted-receipts': ['renderer/src/components/AgentTaskAction.tsx', 'Object.entries(ownedResults ?? {}).map', 'Object.entries(actions.length ? ownedResults ?? {} : {}).map'],
+  'hide-admitted-receipts': ['renderer/src/components/AgentTaskAction.tsx', 'Object.entries(ownedResults ?? {}).map', 'Object.entries(!sourceChanged ? ownedResults ?? {} : {}).map'],
   'lose-refused-retry': ['renderer/src/components/AgentTaskAction.tsx', "{ state: 'not-queued', ...task, detail: preparation.detail }", "{ state: 'unconfirmed', ...task, detail: preparation.detail }"],
-  'scan-unchanged-members': ['renderer/src/components/FocusGroupDiscussion.tsx', '[active, source, laneMembers])', '[active, source, laneMembers, hosts])']
+  'scan-unchanged-members': ['renderer/src/components/FocusGroupDiscussion.tsx', '[available, source, laneMembers])', '[available, source, laneMembers, hosts])']
 } as const
 const selected = process.env.AGENTMUX_FOCUS_GROUP_MUTANT as keyof typeof mutations | undefined
 if (selected && !mutations[selected]) throw Error('Unknown Focus group source inverse')

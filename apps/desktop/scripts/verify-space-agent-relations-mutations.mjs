@@ -10,8 +10,9 @@ await verifyRendererSourceMutations({ name: 'mutations', evidenceRoot: resolve(p
     'apps/desktop/src/renderer/src/store.ts','apps/desktop/test/helpers/composer-dom-fixture.tsx','apps/desktop/test/helpers/client-ui-render.tsx',
     'apps/desktop/test/helpers/agent-information-root.tsx','apps/desktop/scripts/lib/fixture-values.mjs'],
   mutations: [
-    { label:'parents-must-stay-in-one-group',file:arrangement,before:'if (parent && parent !== key && entries.has(parent)) parents.set(key, parent)',after:'if (false) parents.set(key, parent)' },
-    { label:'observed-a2a-must-affect-auto-order',file:component,before:'workspaceAgentGroups(entries, manualOrder, relations.links)',after:'workspaceAgentGroups(entries, manualOrder, [])' },
+    { label:'parents-must-stay-in-one-group',file:arrangement,before:'const parents = creation.project(new Set(keys))',after:'const parents = new Map()' },
+    { label:'hidden-ancestor-remains-readable',file:arrangement,before:'const paths = creation.project(visible)',after:'const paths = new Map()' },
+    { label:'observed-a2a-must-affect-auto-order',file:component,before:'workspaceAgentGroups(entries, manualOrder, relations.links, creation)',after:'workspaceAgentGroups(entries, manualOrder, [])' },
     { label:'descendants-must-not-move-separately',file:component,before:'move={index === 0 ? move : undefined}',after:'move={move}' },
     { label:'closed-must-be-opt-in',file:component,before:'const [includeClosed, setIncludeClosed] = useState(false)',after:'const [includeClosed, setIncludeClosed] = useState(true)' },
     { label:'unknown-restore-must-not-replay',file:component,before:'reopenRetiredSession(source, intent.operationId, observeOnly, reveal)',after:'reopenRetiredSession(source, intent.operationId, false, reveal)' },

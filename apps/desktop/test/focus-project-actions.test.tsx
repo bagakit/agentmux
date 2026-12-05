@@ -79,7 +79,7 @@ it('the actual default project menu is a compact action surface and appearance e
  for(const task of tasks){
   expect(task.classList.contains('tab-context-menu__item')).toBe(true)
   expect(task.querySelector('small')).toBeNull()
-  expect(task.getAttribute('aria-description')).toBeTruthy();expect(task.title).toBe(task.getAttribute('aria-description'))
+  expect(task.getAttribute('aria-description')).toBeTruthy();expect(task.getAttribute('aria-keyshortcuts')).toBe('ArrowRight')
  }
  await note('Original unsaved appearance draft')
  expect(panel.querySelector('.focus-project-preferences__actions')).not.toBeNull()

@@ -104,7 +104,7 @@ try{
     builder.onLoad({filter:/\.[cm]?[jt]sx?$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8');inputs.set(path,hash(source));const component=path.slice(path.lastIndexOf('/')+1)
-    if (addressing && component === 'use-collaboration-layout.ts') {
+    if ((addressing || creationRelations) && component === 'use-collaboration-layout.ts') {
       const file = join(desktop, 'src/renderer/src/lib/collaboration-layout.worker.ts')
       const worker = await build({absWorkingDir:root,entryPoints:[file],bundle:true,format:'esm',platform:'browser',target:'es2022',write:false,logLevel:'silent'})
       const script = worker.outputFiles[0].text
@@ -168,9 +168,9 @@ try{
       return {contents:code,loader:'ts'}
     }
     if(creationRelations && creationMutation==='omit-creation' && component==='focus-agent-creations.ts'){
-      const target='const creator = source.history?.creation?.createdBy'
+      const target='agentCreationIndex(sources, {'
       assert.equal(source.split(target).length,2,'One original creation observation')
-      const code=source.replace(target,'const creator = undefined')
+      const code=source.replace(target,'agentCreationIndex([], {')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }
@@ -433,7 +433,7 @@ try{
   const out=join(privateRoot,'out');await mkdir(out)
   const renderer=join(out,'app.js')
   const buildResult=await build({entryPoints:[join(fixture,'entry.mjs')],outfile:renderer,bundle:true,platform:'browser',format:'esm',conditions:['production'],target:'es2022',jsx:'automatic',metafile:true,minify:workfaces,plugins:[packageSources,observe],logLevel:'silent',
-    define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.avif':'file','.gif':'file','.jpg':'file','.png':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
+    define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.webp':'file','.avif':'file','.gif':'file','.jpg':'file','.png':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
   receipt.metafile={inputCount:Object.keys(buildResult.metafile.inputs).length,outputs:Object.fromEntries(Object.entries(buildResult.metafile.outputs).map(([name,value])=>[relative(privateRoot,resolve(root,name)),{bytes:value.bytes}])),sha256:hash(JSON.stringify(buildResult.metafile))};receipt.inputs=Object.fromEntries([...inputs].map(([path,sha])=>[relative(root,path),sha]));receipt.transformations=transformations
   for(const suffix of ['App.tsx','GlobalFocusSurface.tsx','WorkspaceWorkbench.tsx','StableWorkbenchView.tsx','store.ts','focus-tab-projection.ts','agent-focus.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual loaded '+suffix)
   if(denseMap)for(const suffix of ['AgentCollaborationMap.tsx','AgentCollaborationGraph.tsx','CollaborationMinimap.tsx','collaboration-layout.worker.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual dense map consumer loaded '+suffix)

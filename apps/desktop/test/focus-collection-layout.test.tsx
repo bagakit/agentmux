@@ -367,27 +367,27 @@ it('offscreen original pending cards still show their exact Topic without mounti
   expect(pending.querySelector('strong')?.textContent).toBe('Task a1'); expect(read).not.toHaveBeenCalled()
 })
 
-it('keeps the original Collection discussion chooser while portaled focus defers a confirmed regroup', async () => {
+it('keeps the original Collection instruction preview while portaled focus defers a confirmed regroup', async () => {
   await render()
   const research = laneFor('a1'), originalCard = card('a1'), before = useAppStore.getState()
   const trigger = research.querySelector<HTMLButtonElement>('[aria-label="Collection preferences · Research"]')!
   expect(trigger).toBeTruthy(); await act(async () => trigger.click()); await settle()
   const panel = document.querySelector<HTMLElement>('[data-focus-project-preferences]')!
-  const chooser = panel.querySelector<HTMLButtonElement>('[aria-label^="Choose recipient:"]')!
-  expect(chooser).toBeTruthy()
-  await act(async () => chooser.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
-  const recipient = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('新 Agent'))!
-  expect(recipient).toBeTruthy(); await act(async () => recipient.focus())
-  expect(panel.contains(recipient)).toBe(true) // The submenu keeps this exact discussion host.
-  expect(host.contains(recipient)).toBe(false) // Both original menu surfaces remain outside the board.
+  const action = panel.querySelector<HTMLButtonElement>('[data-mote-task-action-id="analyze"]')!
+  expect(action).toBeTruthy()
+  await act(async () => { action.focus(); action.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })) })
+  const preview = panel.querySelector<HTMLElement>('[data-derive-preview-focus]')!
+  expect(preview).toBeTruthy()
+  expect(document.activeElement).toBe(preview)
+  expect(host.contains(preview)).toBe(false) // Both original menu surfaces remain outside the board.
   const next = Object.fromEntries(Object.entries(bindings).map(([zone, binding]) => [zone,
     binding.topicId === topicBy('a').id || binding.topicId === topicBy('b').id
       ? { ...binding, relations: { [categories[1]!.spaceId]: true } } : binding]))
   await act(async () => useAppStore.setState({ spaceZoneBindings: next }))
   expect(document.querySelector('[data-focus-project-preferences]')).toBe(panel)
-  expect(panel.querySelector('[aria-label^="Choose recipient:"]')).toBe(chooser)
-  expect(recipient.isConnected).toBe(true)
-  expect(document.activeElement).toBe(recipient); expect(card('a1')).toBe(originalCard); expect(laneFor('a1')).toBe(research)
+  expect(panel.querySelector('[data-mote-task-action-id="analyze"]')).toBe(action)
+  expect(preview.isConnected).toBe(true)
+  expect(document.activeElement).toBe(preview); expect(card('a1')).toBe(originalCard); expect(laneFor('a1')).toBe(research)
   expect(research.textContent).toContain('Update pending')
   for (const key of ['sessions', 'tabs', 'layouts', 'agentFocus', 'agentComposerDrafts'] as const) expect(useAppStore.getState()[key]).toBe(before[key])
   await act(async () => trigger.click()); await act(async () => { later.focus(); later.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })) }); await settle()

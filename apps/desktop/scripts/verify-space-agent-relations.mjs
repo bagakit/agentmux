@@ -17,8 +17,16 @@ const receipt = { passed: false, captureOnly: true, independentAestheticReview: 
 try {
   const out = join(privateRoot, 'out'); await mkdir(out)
   await build({ entryPoints: [join(fixture, 'entry.tsx')], outfile: join(out, 'app.js'), bundle: true, platform: 'browser', conditions: ['browser', 'production'], format: 'esm', target: 'es2022', jsx: 'automatic', logLevel: 'silent',
-    define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.png':'file','.avif':'file','.webp':'file','.gif':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file' },
+    define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.jpg':'file','.png':'file','.avif':'file','.webp':'file','.gif':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file' },
     plugins: [{ name: 'actual-source-and-unrelated-paint-boundary', setup(builder) {
+      builder.onResolve({filter:/\?url$/},args=>({path:createRequire(args.importer).resolve(args.path.slice(0,-4)),namespace:'actual-url'}))
+      builder.onLoad({filter:/.*/,namespace:'actual-url'},async args=>{const bytes=await readFile(args.path),name='asset-'+hash(bytes).slice(0,12)+'.mjs';await writeFile(join(out,name),bytes);return{contents:`export default new URL('./${name}',import.meta.url).href`,loader:'js'}})
+      builder.onResolve({filter:/\?worker$/},args=>({path:createRequire(args.importer).resolve(args.path.slice(0,-7)),namespace:'actual-worker'}))
+      builder.onLoad({filter:/.*/,namespace:'actual-worker'},async args=>{
+        const name='worker-'+hash(args.path).slice(0,12)+'.js'
+        await build({absWorkingDir:root,entryPoints:[args.path],outfile:join(out,name),bundle:true,format:'esm',platform:'browser',target:'esnext',logLevel:'silent'})
+        return{contents:`export default class extends Worker {constructor(options){super(new URL('./${name}',import.meta.url),{...options,type:'module'})}}`,loader:'js'}
+      })
       builder.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async ({ path }) => {
         if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return
         const source = await readFile(path, 'utf8'); inputs.set(relative(root, path), hash(source))
