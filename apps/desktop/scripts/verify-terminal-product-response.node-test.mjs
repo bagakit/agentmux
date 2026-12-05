@@ -7,8 +7,10 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { createRequire } from 'node:module'
+import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork } from './fixtures/terminal-product-response/protocol.mjs'
 import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
-import { installFrameProbe, installTerminalProbe } from './fixtures/terminal-product-response/observers.mjs'
+import { installFrameProbe, installTerminalProbe, installHiddenProtocolProbe } from './fixtures/terminal-product-response/observers.mjs'
 import { measureHistoryScroll } from './fixtures/terminal-product-response/active-reading.mjs'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
@@ -19,6 +21,79 @@ import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-pro
 
 const background = { id: 'background', pid: 123 }
 const chatRun = { id: 'chat', pid: 456 }
+
+for (const split of [false, true]) test(`separates hidden xterm writes, native query receipts, Renderer replies and draws (split ${split})`, async t => {
+  const { Terminal } = createRequire(import.meta.url)('@xterm/xterm')
+  const terminal = new Terminal({ allowProposedApi: true, vtExtensions: { kittyKeyboard: 'state-only' } })
+  t.after(() => terminal.dispose())
+  // The Node parser has no DOM selection service. The product probe
+  // verifies real selection and viewport retention on the opened xterm.
+  terminal.select = () => {}
+  const original = terminal.write
+  const probe = runInNewContext(`(${installHiddenProtocolProbe})(terminal, replies)`, {
+    terminal, replies: [nativeProbe.reply, rendererProbe.reply], TextEncoder
+  })
+  const write = bytes => new Promise(resolve => terminal.write(Buffer.from(bytes), resolve))
+  try {
+    for (const query of [rendererProbe, nativeProbe]) {
+      const before = probe.read()
+      // Native projection cancels the last query byte. DECRQSS is answered
+      // by xterm and can cross physical parser calls.
+      const projected = query.owner === 'native' ? '\x1b[5\x18' : query.query
+      const record = hiddenReplyRecord(query.reply)
+      if (split) {
+        await write(projected.slice(0, -1))
+        await write(projected.slice(-1))
+        assert.equal(probe.read(hiddenReplyLine(query.reply)).received, false)
+        await write(record)
+      } else await write(projected + record)
+      const after = probe.read(hiddenReplyLine(query.reply))
+      assert.equal(after.received, true)
+      assert.equal(probe.emissions(), 1)
+      const trigger = { start_byte: 16, end_byte: 17 }
+      const output = { startByte: 48, endByte: 48 + query.query.length + record.length }
+      const replied = { ...background, applied_input_bytes: 17 + query.reply.length }
+      const receipt = { query_end_byte: 52, outcome: { state: 'applied', applied_range: { start_byte: 17, end_byte: 21 } } }
+      const observation = { run_id: background.id, process_id: background.pid, covers_after_output_byte: 48,
+        through_output_byte: output.endByte, applied_input_bytes: replied.applied_input_bytes, replies: query.owner === 'native' ? [receipt] : [] }
+      const check = (work = {}, ledger = {}) => verifyHiddenWork({ ...query }, before, { ...after, ...work }, { ...observation, ...ledger }, output, trigger, replied)
+      // The fixture controls its own calls. The acceptance rule permits any
+      // nonempty segmentation and any positive number of parse callbacks.
+      assert.equal(check().xtermWrites, split ? 3 : 1)
+      assert.equal(check({ parsed: before.parsed + 1 }).parsed, 1)
+      assert.throws(() => check({}, { run_id: 'different' }), /strictly equal/)
+      assert.throws(() => check({}, { process_id: background.pid + 1 }), /strictly equal/)
+      assert.throws(() => check({}, { through_output_byte: output.endByte - 1 }), /strictly equal/)
+      assert.throws(() => check({ bytes: after.bytes + 1 }), /one projection/)
+      assert.throws(() => check({ bytes: after.bytes + projected.length + record.length }), /one projection/)
+      if (query.owner === 'native') {
+        const deferred = check(before)
+        assert.deepEqual([deferred.xtermWrites, deferred.xtermBytes, deferred.parsed], [0, 0, 0])
+        assert.equal(check({ bytes: before.bytes + projected.length }).xtermBytes, projected.length)
+      } else {
+        assert.throws(() => check(before), /parser must run/)
+        assert.throws(() => check({ writes: before.writes }), /parser must run/)
+        assert.throws(() => check({ parsed: before.parsed }), /parser must run/)
+        assert.throws(() => check({ bytes: after.bytes - 1 }), /one projection/)
+      }
+      assert.throws(() => check({ drawn: after.drawn + 1 }), /must not draw/)
+      assert.throws(() => check({ replies: before.replies + (query.owner === 'native' ? 1 : 0) }), /Renderer-owned/)
+      assert.throws(() => check({}, { covers_after_output_byte: 49 }), /ledger must cover/)
+      assert.throws(() => check({}, { replies: query.owner === 'native' ? [] : [receipt] }), /Native ownership/)
+      if (query.owner === 'native') {
+        assert.throws(() => check({}, { replies: [receipt, receipt] }), /Native ownership/)
+        assert.throws(() => check({}, { replies: [{ ...receipt, query_end_byte: 53 }] }), /Native ownership/)
+        assert.throws(() => check({}, { replies: [{ ...receipt, outcome: { state: 'applied',
+          applied_range: { start_byte: 16, end_byte: 20 } } }] }), /Native ownership/)
+        assert.throws(() => check({}, { replies: [{ ...receipt, outcome: { state: 'pending' } }] }), /Native ownership/)
+      }
+    }
+  } finally {
+    probe.dispose()
+    assert.equal(terminal.write, original)
+    assert.equal(Object.hasOwn(terminal, 'write'), false)
+  }
+})
 
 test('times a parsed key only when xterm renders its row in the current reading viewport', () => {
   let parse, draw, now = 10

@@ -52,14 +52,31 @@ export function installTerminalProbe(terminal) {
   }
 }
 
-export function installHiddenProtocolProbe(terminal, expectedReply) {
+export function installHiddenProtocolProbe(terminal, expectedReplies) {
   terminal.select(0, terminal.buffer.active.viewportY, 6)
-  let parsed = 0, drawn = 0, replies = 0
+  // Count physical calls only on this isolated xterm. onWriteParsed can
+  // coalesce calls, and the Desktop write counter includes framing batches.
+  const original = terminal.write, own = Object.getOwnPropertyDescriptor(terminal, 'write')
+  let parsed = 0, drawn = 0, replies = 0, writes = 0, bytes = 0
+  terminal.write = function (data, callback) {
+    writes++
+    bytes += typeof data === 'string' ? new TextEncoder().encode(data).length : data.byteLength
+    return original.call(this, data, callback)
+  }
   const observations = [terminal.onWriteParsed(() => parsed++), terminal.onRender(() => drawn++),
-    terminal.onData(bytes => { if (bytes === expectedReply) replies++ })]
+    terminal.onData(bytes => { if (expectedReplies.includes(bytes)) replies++ })]
   return {
-    read: () => ({ parsed, drawn, replies, selection: terminal.getSelection(), range: terminal.getSelectionPosition() }),
-    dispose() { for (const observation of observations) observation.dispose() },
+    emissions: () => replies,
+    read(record) {
+      const buffer = terminal.buffer.active
+      const received = record && buffer.getLine(buffer.baseY + buffer.cursorY - 1)?.translateToString(true) === record
+      return { parsed, drawn, replies, writes, bytes, received, selection: terminal.getSelection(), range: terminal.getSelectionPosition() }
+    },
+    dispose() {
+      if (own) Object.defineProperty(terminal, 'write', own)
+      else delete terminal.write
+      for (const observation of observations) observation.dispose()
+    },
   }
 }
 

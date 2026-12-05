@@ -1,5 +1,5 @@
 import { markerRecord } from './marker.mjs'
-import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyRecord } from './protocol.mjs'
+import { nativeProbe, rendererProbe, hiddenReplyRecord } from './protocol.mjs'
 
 // Executed inside the real PTY. Input echo is disabled and each byte produces
 // a unique printable marker with a swatch owned by the same output record.
@@ -24,9 +24,9 @@ if (background) {
   process.stdin.on('data', input => {
     for (const byte of input) {
       if (reply) {
-        reply.push(byte)
-        if (reply.length === hiddenReply.length) {
-          process.stdout.write(hiddenReplyRecord(reply))
+        reply.bytes.push(byte)
+        if (reply.bytes.length === reply.expected) {
+          process.stdout.write(hiddenReplyRecord(reply.bytes))
           reply = undefined
         }
         continue
@@ -44,9 +44,10 @@ if (background) {
         process.stdout.write('READING_DONE\r\n')
         continue
       }
-      if (byte === hiddenQueryTrigger) {
-        reply = []
-        process.stdout.write(hiddenQuery)
+      const probe = byte === nativeProbe.trigger ? nativeProbe : byte === rendererProbe.trigger ? rendererProbe : null
+      if (probe) {
+        reply = { bytes: [], expected: probe.reply.length }
+        process.stdout.write(probe.query)
         continue
       }
       process.stdout.write(markerRecord(byte))

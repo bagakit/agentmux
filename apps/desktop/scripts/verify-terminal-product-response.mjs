@@ -13,7 +13,7 @@ import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.
 import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
-import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
+import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork } from './fixtures/terminal-product-response/protocol.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { measureConversationNavigation, readReplySources } from './fixtures/terminal-product-response/chat-navigation.mjs'
 import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-product-response/chat-reading.mjs'
@@ -166,8 +166,8 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
   const original = await sdk.status(runId)
   const reading = await view(regionId)
   assert.ok(reading && reading.top < reading.base, 'Read a historical line before hiding')
-  await renderer.evaluate(`globalThis.hiddenProtocolProbe = (${installHiddenProtocolProbe})((${findVisibleTerminal})(${JSON.stringify(regionId)}), ${JSON.stringify(hiddenReply)})`)
-  const readProbe = () => renderer.evaluate('hiddenProtocolProbe.read()')
+  await renderer.evaluate(`globalThis.hiddenProtocolProbe = (${installHiddenProtocolProbe})((${findVisibleTerminal})(${JSON.stringify(regionId)}), ${JSON.stringify([nativeProbe.reply, rendererProbe.reply])})`)
+  const readProbe = (record = '') => renderer.evaluate(`hiddenProtocolProbe.read(${JSON.stringify(record)})`)
   const visibleRecord = record => renderer.evaluate(
     `(${findVisibleTerminalRecord})((${findVisibleTerminal})(${JSON.stringify(regionId)}), ${JSON.stringify(record)})`)
   try {
@@ -175,29 +175,34 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
     assert.ok(selection.selection && selection.range, 'Expected a selected historical range')
     await click(`button.workbench-tab[data-workbench-tab-id="${background.tabId}"]`)
     await waitFor('original terminal hidden', async () => await view(background.regionId) && !(await view(regionId)))
-    const hidden = await readProbe()
-    const before = await sdk.status(runId)
-    const trigger = await sdk.input(runId, Uint8Array.of(hiddenQueryTrigger))
-    assert.equal(trigger.receipt.type, 'input')
-    assert.equal(trigger.run.id, runId)
-    assert.deepEqual(trigger.receipt.range, { start_byte: before.applied_input_bytes, end_byte: before.applied_input_bytes + 1 })
-    const reply = Buffer.from(hiddenReply)
-    const expected = Buffer.from(hiddenQuery + hiddenReplyRecord(reply))
-    const replied = await waitFor('the hidden original PTY to report its protocol input', async () => {
-      const current = await sdk.status(runId)
-      return current.latest_output_bytes >= before.latest_output_bytes + expected.length && current
-    })
-    assert.equal(await view(regionId), null)
-    const output = await assertOutput(sdk, runId, before.latest_output_bytes, expected)
-    const after = await readProbe()
-    const appliedInputBytes = replied.applied_input_bytes - before.applied_input_bytes
-    assert.equal(appliedInputBytes, 1 + Buffer.byteLength(hiddenReply), 'One trigger and one protocol response')
-    assert.deepEqual([replied.id, replied.pid], [original.id, original.pid])
-    const observed = { output, appliedInputBytes, triggerInput: trigger.receipt.range,
-      replyInput: { startByte: trigger.receipt.range.end_byte, endByte: replied.applied_input_bytes },
-      parsed: after.parsed - hidden.parsed, drawn: after.drawn - hidden.drawn,
-      rendererReplyEmissions: after.replies - hidden.replies }
-    assert.equal(observed.drawn, 0, 'Hidden protocol traffic must not draw terminal rows')
+    async function queryWhileHidden(probe) {
+      const hidden = await readProbe()
+      const before = await sdk.status(runId)
+      const trigger = await sdk.input(runId, Uint8Array.of(probe.trigger))
+      assert.equal(trigger.receipt.type, 'input')
+      assert.equal(trigger.run.id, runId)
+      assert.deepEqual(trigger.receipt.range, { start_byte: before.applied_input_bytes, end_byte: before.applied_input_bytes + 1 })
+      const expected = Buffer.from(probe.query + hiddenReplyRecord(probe.reply))
+      const replied = await waitFor('the hidden original PTY to report the ' + probe.owner + ' reply', async () => {
+        const current = await sdk.status(runId)
+        return current.latest_output_bytes >= before.latest_output_bytes + expected.length && current
+      })
+      assert.deepEqual([replied.id, replied.pid], [original.id, original.pid])
+      const output = await assertOutput(sdk, runId, before.latest_output_bytes, expected)
+      const { observation } = await sdk.observeTerminalReplies(runId, output.startByte)
+      // Finish the Renderer sample first. Native ownership allows the
+      // original canvas to defer its entire projection until reveal.
+      const after = probe.owner === 'native' ? await readProbe() : await waitFor('hidden parser to consume the Renderer reply record', async () => {
+        const current = await readProbe(hiddenReplyLine(probe.reply))
+        return current.received && current
+      })
+      assert.equal(await view(regionId), null)
+      return verifyHiddenWork(probe, hidden, after, observation, output, trigger.receipt.range, replied)
+    }
+    const rendererQuery = await queryWhileHidden(rendererProbe)
+    const query = await queryWhileHidden(nativeProbe)
+    assert.equal(query.triggerInput.start_byte, rendererQuery.replyInput.endByte)
+    assert.equal(query.output.startByte, rendererQuery.output.endByte)
 
     await click(`button.workbench-tab[data-workbench-tab-id="${tabId}"]`)
     const returned = await waitFor('the original reading line and position', async () => {
@@ -209,7 +214,9 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
       return { selection: terminal.getSelection(), range: terminal.getSelectionPosition() }
     })()`)
     assert.deepEqual(reopened, { selection: selection.selection, range: selection.range })
-    const hiddenRecord = hiddenReplyLine(reply)
+    const hiddenRecord = hiddenReplyLine(nativeProbe.reply)
+    const rendererRecord = hiddenReplyLine(rendererProbe.reply)
+    assert.equal(await visibleRecord(rendererRecord), null, 'Keep the original reading position before either reply')
     assert.equal(await visibleRecord(hiddenRecord), null, 'The saved reading viewport must still precede the hidden record')
     await renderer.call('Input.dispatchMouseEvent', {
       type: 'mouseWheel', x: returned.box.x + 40, y: returned.box.y + 40, deltaY: returned.box.height * 4, deltaX: 0,
@@ -218,8 +225,12 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
       const record = await visibleRecord(hiddenRecord)
       return record && record.top > returned.top && record
     })
+    const readRenderer = await visibleRecord(rendererRecord)
+    assert.ok(readRenderer && readRenderer.row + 2 === readHidden.row, 'The original replies must be readable in PTY order')
+    assert.equal(await renderer.evaluate('hiddenProtocolProbe.emissions()'), selection.replies + 1,
+      'Only the Renderer query may emit a response, including deferred work on reveal')
     const beforeKey = await sdk.status(runId)
-    assert.equal(beforeKey.applied_input_bytes, replied.applied_input_bytes, 'Reveal must not duplicate the protocol response')
+    assert.equal(beforeKey.applied_input_bytes, query.replyInput.endByte, 'Reveal must not duplicate the protocol response')
     await click(`[data-workbench-region-id="${regionId}"] .xterm-screen`)
     assert.equal((await view(regionId))?.focused, true)
     await renderer.call('Input.dispatchKeyEvent', { type: 'char', text: '~' })
@@ -230,7 +241,8 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
     await waitFor('the keyboard echo in the original visible terminal', () => visibleRecord('KEY_~'))
     const afterKey = await sdk.status(runId)
     assert.deepEqual([afterKey.id, afterKey.pid, afterKey.applied_input_bytes], [original.id, original.pid, beforeKey.applied_input_bytes + 1])
-    return { runId, pid: original.pid, query: observed, first: returned.first, top: returned.top, selection: reopened,
+    return { runId, pid: original.pid, query, rendererQuery, first: returned.first, top: returned.top, selection: reopened,
+      visibleRendererRecord: { text: rendererRecord, ...readRenderer },
       visibleHiddenRecord: { text: hiddenRecord, ...readHidden }, returnedInput: { output: inputOutput,
         afterByte: beforeKey.applied_input_bytes, throughByte: afterKey.applied_input_bytes, visibleRecord: 'KEY_~' } }
   } finally {
