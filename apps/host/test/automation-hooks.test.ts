@@ -139,16 +139,41 @@ it('reads only the selected Home and visible window, with stable keyset pages an
     ]})
     const queries = traced.mock.calls.map(([sql])=>sql).filter(sql=>sql.includes('FROM context_ready'))
     traced.mockRestore()
-    expect(queries).toHaveLength(3)
-    for (const sql of queries) {
-      const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all()
-      expect(plan.some(row=>String(row.detail).includes('SEARCH context_ready USING') && String(row.detail).includes('context_ready_window'))).toBe(true)
-    }
+    const plans = queries.map(sql=>db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(row=>String(row.detail)).join(' '))
+    expect(plans).toEqual(['context_ready_page','context_ready_window','context_ready_page','context_ready_window']
+      .map(index=>expect.stringMatching(new RegExp('SEARCH context_ready USING .*'+index))))
+    expect(plans[0]).not.toContain('TEMP B-TREE')
     db.exec("CREATE TRIGGER no_update BEFORE UPDATE ON context_hooks BEGIN SELECT RAISE(ABORT,'unexpected write'); END")
     const before = db.prepare('PRAGMA page_count').get()
     await f.tick('same-content')
     expect(db.prepare('SELECT count(*) AS n FROM context_ready').get()?.n).toBe(2003)
     expect(db.prepare('PRAGMA page_count').get()).toEqual(before)
     expect((await f.history()).events.map(event => event.at)).toEqual([35,20,10])
+  } finally { db.close() }
+})
+
+it('seeks a dense receipt page by Home and ID without sorting the rest of the same period', async () => {
+  const f = fixture()
+  await f.grant()
+  await f.set(true)
+  f.batch('one')
+  await f.tick('first')
+  const db = new DatabaseSync(f.path)
+  try {
+    db.exec(`WITH RECURSIVE burst(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM burst WHERE n<10000)
+      INSERT INTO context_ready(scope,at,subscription,schedule,submission,through)
+      SELECT seed.scope,100,'first','many',n,n FROM burst CROSS JOIN (SELECT scope FROM context_ready LIMIT 1) seed`)
+    const traced = vi.spyOn(DatabaseSync.prototype,'prepare')
+    const first = await f.history({from:100,to:101})
+    const older = await f.history({from:100,to:101,before:first.next!,limit:1})
+    const reads = traced.mock.calls.map(([sql])=>sql).filter(sql=>sql.includes('FROM context_ready'))
+    traced.mockRestore()
+    expect(first.events).toHaveLength(20)
+    expect(older.events.map(row=>row.id)).toEqual([first.next!-1])
+    expect(reads).toHaveLength(2)
+    for (const sql of reads) {
+      const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(step=>String(step.detail))
+      expect(plan).toEqual([expect.stringMatching(/SEARCH context_ready USING INDEX context_ready_page .*scope=.*id</)])
+    }
   } finally { db.close() }
 })

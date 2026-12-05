@@ -12,9 +12,10 @@ import { moteConfig, moteTopics, scratchWorkspace } from './fixtures/mote-workfa
 const dom = composerDOM()
 const rule = { subscriptionId: 'first', source: { adapterId: 'fixture', accountId: 'user-a', channelId: 'room-a' }, enabled: false }
 const page = { hooks: [rule], next: null }
-async function open(count = 1) {
+async function open(count = 1, archived = false) {
   useAppStore.setState({ config: moteConfig, refreshScratchTopics: vi.fn(), scratchTopicSnapshots: {
-    [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), topics: moteTopics.slice(0, count),
+    [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), topics: moteTopics.slice(0, count).map(topic =>
+      archived ? { ...topic, moteArchive: { state: 'archived' as const, version: 'v1' } } : topic),
       revision: 1, error: null, reading: false }
   } })
   await dom.render(<SettingsPanel visible initialSection="automation-hooks" onClose={() => {}} />)
@@ -356,6 +357,15 @@ it('uses the group rule for a native mention when mention handling is paused and
   expect(radio().textContent).toBe('Direct message')
   expect(preview()).toContain('No run')
   expect(preview()).not.toContain('Goes to')
+})
+
+it('keeps live rules and their pause action visible when a Mote is archived', async () => {
+  vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [configured], next: null })
+  await open(1, true)
+  expect(preview()).toContain('Pause this rule')
+  expect(preview()).toContain('Goes to')
+  expect(pane().textContent).not.toContain('Unavailable')
+  expect(pane().querySelector<HTMLButtonElement>('button[aria-label^="Pause "]')?.disabled).toBe(false)
 })
 
 it.each<[AutomationHook, string]>([

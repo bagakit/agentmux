@@ -100,6 +100,49 @@ describe('Calendar Automation hook history', () => {
   const month = { buckets: [{ ...bucket, from: day.from }], events: [], next: null }
   const latest = { buckets: [], events: receipts.slice(0, 20), next: 2 }
 
+  it('fills a gap after a burst and continues below the already opened Hook pages', async () => {
+    await owner([])
+    const row = (n: number) => ({
+      ...receipts[0]!, id: 3 * n, through: n, at: now - (142 - n) * 1000, submissionId: 'tick-' + n
+    })
+    // Other Homes can consume IDs between consecutive receipts for this Mote.
+    const all = Array.from({ length: 120 }, (_, index) => row(120 - index))
+    let reads = 0
+    vi.mocked(api.automation.call).mockImplementation(async (_, input) => {
+      if ('bucketStarts' in input) return {
+        buckets: [{ from: day.from, count: all.length, firstAt: all.at(-1)!.at, lastAt: all[0]!.at }],
+        events: [], next: null
+      }
+      if (!('from' in input)) throw new Error('Expected a history read')
+      reads++
+      const { before, limit = 20 } = input
+      const rows = all.filter(item => before === undefined || item.id < before)
+      const events = rows.slice(0, limit)
+      return { events, next: rows.length > limit ? events.at(-1)!.id : null, buckets: [] }
+    })
+    const timeline = () => [...dom.container.querySelectorAll<HTMLElement>('[data-event-kind="hook"] [data-event-occurrence]')]
+      .map(node => Number(node.dataset.eventOccurrence))
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await dom.click('button[data-hook]')
+    for (let i = 0; i < 4; i++) await button('Earlier hooks')
+    const opened = all.slice(0, 100).reverse().map(item => item.at)
+    expect(timeline()).toEqual(opened)
+
+    // The refreshed first page leaves one unseen receipt above the five open pages.
+    all.unshift(...Array.from({ length: 21 }, (_, index) => row(141 - index)))
+    reads = 0
+    await button('Refresh hooks')
+    expect(timeline()).toEqual(expect.arrayContaining(opened))
+    for (let i = 0; i < 2 && timeline().length < all.length; i++) {
+      const count = timeline().length
+      await button('Earlier hooks')
+      expect(timeline().length).toBeGreaterThan(count)
+    }
+    expect(timeline()).toEqual(all.map(item => item.at).reverse())
+    expect(dom.container.textContent).not.toContain('Earlier hooks')
+    expect(reads).toBeLessThanOrEqual(3)
+  })
+
   it('scopes a single grid read, then pages, retries and merges original hooks with scheduled events', async () => {
     await owner([saved('calendar-reminder')])
     const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockResolvedValueOnce(latest)

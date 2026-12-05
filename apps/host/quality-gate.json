@@ -32,6 +32,8 @@
     "thread-wait-and-ownership": "apps/host/test/automation-targets.test.ts",
     "automation-delegation": "apps/host/test/automation-delegation.test.ts",
     "automation-main": "apps/host/test/automation-main.test.ts",
+    "hook-original-versions": "apps/host/test/automation-live.test.ts",
+    "hook-wait-recovery": "apps/host/test/automation-wait.test.ts",
     "automation-execution": "apps/host/test/automation-execution.test.ts",
     "schedule-scope-delivery": "apps/host/test/direct-schedule-recovery.test.ts",
     "automation-threads": "apps/host/test/mote-schedule-threads.test.ts",
@@ -68,6 +70,8 @@
       "automation-delegation",
       "automation-main",
       "automation-execution",
+      "hook-original-versions",
+      "hook-wait-recovery",
       "schedule-scope-delivery",
       "automation-threads",
       "context-query-window",
@@ -88,5 +92,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e879009e83edd5eac15264687cb383bb8c02d46733adcbe0a25065034c7f03be"
+  "revision": "f8e697bfc468a5d148765fa40934aabe4b0f40096e4c48b4cda6932b3e9f7add"
 }
