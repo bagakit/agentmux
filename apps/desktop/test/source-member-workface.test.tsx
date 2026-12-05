@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
-import type { AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
+import { AgentMuxError, type AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { SpaceMemberWorkface } from '../src/renderer/src/components/MountedSpaceAgent'
@@ -68,7 +68,7 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close()
   useAppStore.setState(before, true); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
-async function fixture(suffix = 'a') {
+async function fixture(suffix = 'a', carrierId = 'source-carrier-' + suffix) {
   const f = await createSpaceSessionsFixture(cleanup), sid = 'original-member-' + suffix
   const original = await f.d.put(sid), admitted = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'original-creation-' + suffix)
   await f.b.spatial.settleAgentOpen('original-creation-' + suffix, original, { workspaceId: 'original-b-project', phase: 'attached', agentPresentation: { sessionId: sid, agentSessionId: sid, hostId: 'D-in-B', runtimeId: f.d.owner.runtimeId } })
@@ -85,13 +85,13 @@ async function fixture(suffix = 'a') {
   const resize = vi.spyOn(f.d.core, 'resizeAgent').mockImplementation(async (_sid, _run, cols, rows) => ({ ...subject.run, cols, rows }))
   const writes = vi.spyOn(f.d.core, 'writeAgent').mockRejectedValue(Error('This observation must not send input'))
   const prompt = vi.spyOn(f.d.core, 'submitAgentPrompt').mockRejectedValue(Error('This observation must not send a prompt'))
-  const main = spaceMountTransport(cleanup, [{ id: 'source-carrier-' + suffix, carrier: { forwardRpc: f.b.rpc.call.bind(f.b.rpc), subscribeRpc: f.b.rpc.subscribe.bind(f.b.rpc) } }], structuredClone(DEFAULT_CONFIG))
+  const main = spaceMountTransport(cleanup, [{ id: carrierId, carrier: { forwardRpc: f.b.rpc.call.bind(f.b.rpc), subscribeRpc: f.b.rpc.subscribe.bind(f.b.rpc) } }], structuredClone(DEFAULT_CONFIG))
   const observeMember = vi.fn<(event: SpaceMountMemberEvent) => void>()
   vi.spyOn(api.spaceMounts, 'member').mockImplementation((input, receive, signal) => main.api.member(input, event => {
     observeMember(event)
     receive(event)
   }, signal))
-  const target = { hostId: 'source-carrier-' + suffix, target: { reference: f.reference, regionId: admitted.address.regionId, runtimeId: f.d.owner.runtimeId, agentSessionId: sid, expectedRun: original.run } }
+  const target = { hostId: carrierId, target: { reference: f.reference, regionId: admitted.address.regionId, runtimeId: f.d.owner.runtimeId, agentSessionId: sid, expectedRun: original.run } }
   const key = spaceMountKey(f.reference), tabId = admitted.address.tabId!; const zoneId = admitted.address.zoneId!
   useAppStore.getState().mountSpace({ hostId: target.hostId, reference: f.reference, zoneId, workspaceId: 'original-b-project' })
   useAppStore.getState().setAgentComposerDraft(originalSourceInputOwnerKey(target.target.runtimeId, sid), 'Private draft remains unsent ' + suffix)
@@ -136,7 +136,41 @@ it('keeps a mounted Agent on its original controls and defaults to Activity only
   expect(f.writes).not.toHaveBeenCalled()
 })
 
-it('the original member stream updates only its canonical input queue and frozen admission', async () => {
+it('retries a disconnected first terminal lease without replacing a healthy member stream or sending input', async () => {
+  const f = await fixture('lease-retry')
+  vi.mocked(f.d.core.runtimeSubject).mockResolvedValue({ ...f.subject, agentSession: { ...f.subject.agentSession,
+    pendingInteraction: { request: { id: 'still-open', kind: 'permission', agentSessionId: f.sid, title: 'Allow command?',
+      options: [], permissionHook: { receiptId: 'original-callback' }, evidence: { source: 'native-hook', observedAt: 1 } } } } })
+  f.attach.mockRejectedValueOnce(new AgentMuxError('Lost the terminal connection', 'CONTROL_UNAVAILABLE'))
+  await act(async () => root.render(f.view()))
+  await vi.waitFor(() => expect(f.resize).toHaveBeenCalledWith(f.sid, f.original.run, 117, 31), { timeout: 5000 })
+  expect(f.attach).toHaveBeenCalledTimes(2)
+  expect(api.spaceMounts.member).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(f.observeMember.mock.calls.some(([event]) => event.type === 'session' &&
+    event.session.kind === 'agent' && event.session.pendingInteraction?.id === 'still-open')).toBe(true))
+  expect(paint.terminals).toHaveLength(1)
+  expect(container.textContent).not.toContain('Lost the terminal connection')
+  expect(f.writes).not.toHaveBeenCalled()
+  expect(f.prompt).not.toHaveBeenCalled()
+})
+
+it('keeps a rejected attachment visible across a later Session read and reconnects only on request', async () => {
+  const f = await fixture('lease-denied')
+  f.attach.mockRejectedValueOnce(new AgentMuxError('This terminal requires access', 'CONTROL_PERMISSION_DENIED'))
+  await act(async () => root.render(f.view()))
+  await vi.waitFor(() => expect(f.observeMember.mock.calls.some(([event]) => event.type === 'session')).toBe(true))
+  await vi.waitFor(() => expect(container.textContent).toContain('This terminal requires access'))
+  expect(container.textContent).not.toContain('Agent observation unconfirmed')
+  expect(f.attach).toHaveBeenCalledOnce()
+  await click('Reconnect terminal')
+  await vi.waitFor(() => expect(f.resize).toHaveBeenCalledWith(f.sid, f.original.run, 117, 31))
+  expect(f.attach).toHaveBeenCalledTimes(2)
+  expect(container.textContent).not.toContain('This terminal requires access')
+  expect(f.writes).not.toHaveBeenCalled()
+  expect(f.prompt).not.toHaveBeenCalled()
+})
+
+async function pendingMemberInput() {
   const f = await fixture('input-receipt'), target = { ...f.target, target: { ...f.target.target,
     expectedAdmission: { kind: 'creation' as const, operationId: 'original-creation-input-receipt' } } }
   const owner = originalSourceInputOwnerKey(target.target.runtimeId, f.sid), operationId = 'original-live-input'
@@ -148,6 +182,32 @@ it('the original member stream updates only its canonical input queue and frozen
   const otherOwner = originalSourceInputOwnerKey('unrelated-runtime', f.sid)
   useAppStore.setState({ agentSteerQueues: { [owner]: [entry], [otherOwner]: [{ ...entry,
     originalMember: { ...target, target: { ...target.target, runtimeId: 'unrelated-runtime' } } }] } })
+  return { f, target, entry, waiting, owner, otherOwner }
+}
+
+it('inspects the original pending message once after stream admission and closes the gap without a resend', async () => {
+  const { f, target, entry, waiting, owner, otherOwner } = await pendingMemberInput()
+  const terminal = promptCarrierTerminal(f.sid, f.original.run.runId, entry.operationId, entry.text)
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockImplementation((control, key) => f.main.runtime.inspectInput(control, key))
+  const original = vi.spyOn(f.d.core, 'inspectAgentInput').mockResolvedValue(terminal)
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting')
+  await act(async () => root.render(<DesktopClientUiProvider><SpaceMemberWorkface target={target} visible active /></DesktopClientUiProvider>))
+  const current = () => useAppStore.getState().agentSteerQueues[owner]![0]!
+  await vi.waitFor(() => expect(current().archived).toBe(true), { timeout: 3000 })
+  expect(current().inputReceipt).toEqual(terminal)
+  expect(inspect).toHaveBeenCalledWith({ kind: 'space-member-target', target }, waiting.key)
+  expect(original).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().agentSteerQueues[otherOwner]![0]!.inputReceipt).toEqual(waiting)
+  expect(submit).not.toHaveBeenCalled()
+  expect(rejoin).not.toHaveBeenCalled()
+  expect(f.writes).not.toHaveBeenCalled()
+  expect(f.prompt).not.toHaveBeenCalled()
+})
+
+it('the original member stream updates only its canonical input queue and frozen admission', async () => {
+  const { f, target, entry, owner, otherOwner, waiting } = await pendingMemberInput()
+  vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(waiting)
   let observed: Parameters<typeof api.spaceMounts.member>[1] | undefined
   const open = vi.mocked(api.spaceMounts.member).getMockImplementation()!
   vi.mocked(api.spaceMounts.member).mockImplementation((request, listener, signal) => {
@@ -214,7 +274,7 @@ it('settles the actual original member viewport, suspends only during drag and r
   await act(async () => root.render(f.view()))
   await vi.waitFor(() => expect(f.resize).toHaveBeenCalledWith(f.sid, f.original.run, 117, 31))
   expect(paint.terminals).toHaveLength(1)
-  expect(container.textContent).toContain('Agent observation unconfirmed')
+  await vi.waitFor(() => expect(container.textContent).toContain('Agent observation unconfirmed'))
   await new Promise(done => setTimeout(done, 100))
   const count = f.resize.mock.calls.length
   await act(async () => root.render(f.view(true, true)))
@@ -272,7 +332,20 @@ it('the common ActivityView reads actual original conversation through Main/Prel
   const readsBeforeLive = originalRead.mock.calls.length + changesRead.mock.calls.length
   const ingestion = f.d.core as unknown as { persistAndPublishTimeline(mutation: unknown, evidence: unknown, hostId: string): Promise<void> }
   await ingestion.persistAndPublishTimeline({ type: 'append', agentSessionId: f.sid, item: { id: 'live-original-message', agentSessionId: f.sid, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Live original result', content: 'Live original answer reaches the common Reader.', createdAt: Date.now(), updatedAt: Date.now() } }, { source: 'native-hook', run: f.original.run, observedAt: Date.now() }, 'local')
-  await vi.waitFor(async () => { await act(async () => {}); expect(originalRead.mock.calls.length + changesRead.mock.calls.length).toBeGreaterThan(readsBeforeLive); expect(container.textContent).toContain('Live original answer reaches the common Reader.'); expect(diagnostics.mock.calls.some(([record]) => record.scope.agentSessionId === f.sid && record.events.some(event => event.phase === 'invalidation-received'))).toBe(true) })
+  // Adjacent captured replies share a disclosure. Exercise the actual path
+  // to the new record instead of assuming every original starts expanded.
+  const group = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.activity-feed button'))
+    .find(button => button.textContent?.includes('回复快照') && button.textContent.includes('2 条'))
+  await vi.waitFor(() => {
+    expect(originalRead.mock.calls.length + changesRead.mock.calls.length).toBeGreaterThan(readsBeforeLive)
+    expect(diagnostics.mock.calls.some(([record]) => record.scope.agentSessionId === f.sid && record.events.some(event => event.phase === 'invalidation-received'))).toBe(true)
+    expect(group()).toBeDefined()
+  })
+  await act(async () => group()!.click())
+  const message = () => container.querySelector<HTMLButtonElement>('[data-captured-reply-observation="live-original-message"] button[aria-expanded]')
+  await vi.waitFor(() => expect(message()).not.toBeNull())
+  if (message()!.getAttribute('aria-expanded') === 'false') await act(async () => message()!.click())
+  await vi.waitFor(() => expect(container.textContent).toContain('Live original answer reaches the common Reader.'))
   expect(container.querySelector('[role="textbox"]')?.textContent).toContain('Private draft remains unsent conversation')
   await click('Show Terminal')
   await vi.waitFor(() => expect(container.querySelector('[data-agent-surface-mode="terminal"]')).not.toBeNull())
@@ -470,15 +543,17 @@ it('updates received during an in-flight original snapshot read are coalesced in
 
 it('public view changes the actual ordinary foreign workface without borrowing a same-SID local mode', async () => {
   vi.spyOn(readingPublication, 'publishReadingDiagnostic').mockImplementation(() => {})
-  const f = await fixture('ordinary-public-view')
+  const f = await fixture('ordinary-public-view', 'local')
+  const { hydratePersistedTab } = await import('../src/renderer/src/lib/workbench-persistence')
   const { desktopWorkbenchFromSpatial } = await import('../src/renderer/src/lib/desktop-spatial-state')
   const { ordinarySpaceMember } = await import('../src/renderer/src/lib/ordinary-space-member')
   const { executeWorkfaceAgentView } = await import('../src/renderer/src/lib/workface-agent-view')
   const { composerSession } = await import('./helpers/composer-dom-fixture')
   const document = (await f.b.spatial.readForLayout())!, workbench = desktopWorkbenchFromSpatial(document.graph)
   const local = { ...composerSession(), id: f.sid, control: { kind: 'agent' as const, hostId: 'local', agentSessionId: f.sid, run: { runId: 'different-local-run' } } }
-  useAppStore.setState({ ...workbench, originalSpatialGraph: document.graph, sessions: [local], viewModes: { [f.sid]: 'terminal' },
-    config: { ...structuredClone(DEFAULT_CONFIG), hosts: [{ id: f.target.hostId, kind: 'local', label: 'Original Core carrier' }] } })
+  const tabs = Object.fromEntries(Object.entries(workbench.tabs).map(([id, tab]) => [id, hydratePersistedTab(tab)]))
+  useAppStore.setState({ tabs, layouts: workbench.layouts, sessions: [local], viewModes: { [f.sid]: 'terminal' },
+    config: { ...structuredClone(DEFAULT_CONFIG), hosts: [{ id: 'local', kind: 'local', label: 'Original Core carrier' }] } })
   const reference = { tabId: f.tabId, regionId: f.target.target.regionId, sessionId: f.sid }
   const occurrence = ordinarySpaceMember(document.graph, reference, f.target.hostId, local)
   expect(occurrence.kind).toBe('foreign')
@@ -503,7 +578,7 @@ it('public view changes the actual ordinary foreign workface without borrowing a
     diskDurability: 'unconfirmed' as const, reason: 'Private test has no confirmed Desktop save owner.' }))
   const change = async (runtimeId: string | undefined, mode?: 'activity' | 'terminal') => {
     let result!: Awaited<ReturnType<typeof executeWorkfaceAgentView>>
-    await act(async () => { result = await executeWorkfaceAgentView({ get: useAppStore.getState,
+    await act(async () => { result = await executeWorkfaceAgentView({ get: () => ({ ...useAppStore.getState(), originalSpatialGraph: document.graph }),
       setViewMode: (id, next, options) => useAppStore.getState().setViewMode(id, next, options), save },
     { schemaVersion: 5, requestId: 'ordinary-view-' + (mode ?? 'read') + '-' + (runtimeId ?? 'bare'), operation: 'agent.view', agentSessionId: f.sid, ...(runtimeId ? { runtimeId } : {}), ...(mode ? { mode } : {}) }) })
     return result
