@@ -32,7 +32,8 @@ export function focusWorkSegment(enteredAt: number | null, window: FocusTimeWind
 }
 
 export function focusTimeSegments(entries: readonly AgentFocusHistoryEntry[], window: FocusTimeWindow, now: number): Map<string, FocusTimeSegment[]> {
-  const ordered = entries.filter(entry => entry.focusedAt <= now).sort((a, b) => a.focusedAt - b.focusedAt)
+  // History is newest first. Restore insertion order before the stable time sort so ties end on the last visit.
+  const ordered = entries.filter(entry => entry.focusedAt <= now).reverse().sort((a, b) => a.focusedAt - b.focusedAt)
   const tracks = new Map<string, FocusTimeSegment[]>()
   for (let index = 0; index < ordered.length; index++) {
     const entry = ordered[index]!, end = ordered[index + 1]?.focusedAt
