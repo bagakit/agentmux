@@ -148,37 +148,97 @@
   .goals-detail__brief .goals-intent__reading--clamped { max-height: calc(min(var(--goals-intent-lines), 8) * 1.65em); }
 }
 
-/* Keep a human decision in the reading column, above the work it affects. */
+/* One question and a single list of mutually exclusive choices. */
 .goal-decision, .goal-decision__receipt {
-  margin-block: var(--sp-1) var(--sp-3); overflow-wrap: anywhere; color: var(--text-2); font-size: var(--fs-body); line-height: 1.5;
+  --decision-inset: clamp(var(--sp-6), 2cqw, var(--sp-7));
+  margin-block: var(--sp-1) var(--sp-3);
+  min-width: 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+  box-shadow: inset 0 0 0 1px var(--line-soft), var(--elev-1);
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  line-height: 1.5;
 }
-.goal-decision {
-  padding: clamp(12px, 2.4cqw, 20px); border-radius: var(--radius);
-  background: color-mix(in srgb, var(--amber) 5%, var(--surface-1));
-  border: 1px solid color-mix(in srgb, var(--amber) 25%, var(--line-soft));
+.goal-decision__heading { padding: var(--sp-6) var(--decision-inset) 0; }
+.goal-decision__from {
+  display: flex; align-items: center; gap: var(--sp-3);
+  font-size: var(--fs-meta); line-height: 16px;
 }
-.goal-decision__from { color: var(--amber-text); font-size: var(--fs-meta); font-weight: 550; }
-.goal-decision h3 { margin: var(--sp-1) 0; color: var(--text); font-size: max(15px, var(--fs-body)); font-weight: 600; line-height: 1.4; }
-.goal-decision p, .goal-decision__receipt p { white-space: pre-wrap; margin: 0; }
-.goal-decision__options {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
-  gap: 10px; margin: 14px 0 12px;
+.goal-decision__from > span[aria-hidden] { display: inline-flex; flex: none; }
+.goal-decision__receipt svg { flex: none; }
+.goal-decision__from strong { min-width: 0; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-decision__from > span:last-child { flex: none; color: var(--text-3); }
+.goal-decision__from > span:last-child::before { content: '·'; margin-inline-end: var(--sp-3); }
+.goal-decision__heading h3 {
+  margin: var(--sp-4) 0 var(--sp-2); color: var(--text); font-size: var(--fs-title);
+  letter-spacing: -.012em; line-height: 1.4; font-weight: 620;
 }
-.goal-decision__options label {
-  display: flex; align-items: start; gap: 9px; padding: 10px 12px;
-  border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--surface-0); cursor: pointer;
+.goal-decision p, .goal-decision__receipt p { margin: 0; white-space: pre-wrap; }
+.goal-decision__options { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-4) calc(var(--decision-inset) - var(--sp-4)) var(--sp-5); }
+.goal-decision__option {
+  position: relative; display: flex; align-items: flex-start; gap: var(--sp-5);
+  padding: var(--sp-4); min-height: 44px; border-radius: var(--radius);
+  cursor: pointer; transition: background-color var(--dur-fast) ease;
 }
-.goal-decision__options input { flex: none; margin: 3px 0 0; accent-color: var(--green); }
-.goal-decision__options input:focus-visible { outline: none; }
-.goal-decision__options label:hover { border-color: var(--text-3); }
-.goal-decision__options label:has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; }
-.goal-decision__options label:has(:checked) { border-color: var(--green); background: color-mix(in srgb, var(--green) 7%, var(--surface-0)); }
-.goal-decision__options strong, .goal-decision__receipt strong { color: var(--text); font-weight: 600; }
-.goal-decision__options small { display: inline-block; margin-inline-start: 7px; color: var(--green-text); font-size: var(--fs-meta); }
-.goal-decision__options span > span { display: block; margin-top: var(--sp-1); white-space: pre-wrap; }
-.goal-decision__send, div.goal-decision__receipt { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
-.goal-decision__send > span, .goal-decision__receipt > details { min-width: 0; flex: 1 1 28ch; }
-.goal-decision__send > span, .goal-decision__receipt summary span { font-size: var(--fs-meta); color: var(--text-2); }
-.goal-decision__receipt summary { cursor: pointer; }
-.goal-decision__receipt summary span { display: inline-block; margin-inline-start: var(--sp-2); }
-.goal-decision__receipt > p { flex-basis: 100%; font-size: var(--fs-meta); }
+.goal-decision__option input {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  opacity: 0; cursor: inherit;
+}
+.goal-decision__option:has(input:disabled) { cursor: progress; }
+.goal-decision__option:hover:has(input:enabled:not(:checked)) { background: var(--wash-2); }
+.goal-decision__option:has(input:checked) { background: var(--green-bg); }
+.goal-decision__option:has(input:focus-visible) { outline: 1px solid var(--focus-line); outline-offset: 0; }
+.goal-decision__index, .goal-decision__saved {
+  display: inline-grid; place-items: center; flex: none;
+  min-width: 20px; height: 20px; padding-inline: var(--sp-1); border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--text-2);
+  font-size: var(--fs-meta); font-weight: 550; font-variant-numeric: tabular-nums;
+}
+.goal-decision__option:has(input:checked) .goal-decision__index { background: var(--green); color: var(--bg); }
+@media (forced-colors: active) {
+  .goal-decision__option:has(input:checked) { outline: 1px solid Highlight; }
+  .goal-decision__option:has(input:focus-visible) { outline: 2px dashed Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .goal-decision__option { transition: none; }
+}
+.goal-decision__copy { display: grid; min-width: 0; gap: var(--sp-1); white-space: pre-wrap; }
+.goal-decision__title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); min-height: 20px; }
+.goal-decision__title strong { min-width: 0; color: var(--text); font-weight: 550; font-size: var(--fs-prose); }
+.goal-decision__title small {
+  padding-inline: var(--sp-3); border-radius: var(--radius-sm); background: var(--surface-1);
+  color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; line-height: 18px;
+}
+.goal-decision__send, .goal-decision__error, div.goal-decision__receipt {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4) var(--sp-6);
+}
+.goal-decision__send {
+  padding: var(--sp-5) var(--decision-inset); border-top: 1px solid var(--line-soft);
+  font-size: var(--fs-meta); color: var(--text-2);
+}
+.goal-decision__send > span, .goal-decision__error > span, .goal-decision__receipt > details { min-width: 0; flex: 1 1 24ch; }
+.goal-decision__send > .agent-button {
+  display: inline-flex; justify-content: center; align-items: center; gap: var(--sp-3);
+  min-height: 30px; padding: var(--sp-3) var(--sp-5); font-size: var(--fs-body); font-weight: 550;
+}
+.goals-document .goal-decision__send > .agent-button.primary-button:disabled {
+  background: var(--surface-1); color: var(--text-3); opacity: 1; box-shadow: none;
+}
+.goal-decision__error { margin: 0 var(--decision-inset) var(--sp-5); color: var(--amber-text); }
+.goal-decision__receipt { padding: var(--sp-5) var(--decision-inset); }
+/* Keep the document disclosure at the trailing edge. Only delivery consumes spare space. */
+.goals-document .goal-decision__receipt summary::before { order: 1; }
+.goals-document details.goal-decision__receipt > summary::before { margin-inline-start: auto; }
+.goals-document .goal-decision__receipt summary > .goal-decision__saved {
+  margin: 0; background: var(--green-bg); color: var(--green-text); border-radius: 50%;
+}
+.goal-decision__receipt strong { color: var(--text); font-weight: 550; }
+.goal-decision__receipt p { margin-block-start: var(--sp-3); }
+div.goal-decision__receipt > p { flex-basis: 100%; font-size: var(--fs-meta); }
+@container goal-detail (width < 500px) {
+  .goal-decision__send > .agent-button { width: 100%; }
+  .goal-decision__receipt:has(.goal-decision__saved) summary { display: grid; grid-template-columns: auto 1fr auto; row-gap: var(--sp-2); }
+  .goals-document .goal-decision__receipt summary > .goal-decision__delivery { grid-column: 2; grid-row: 2; margin: 0; }
+}
