@@ -1,3 +1,4 @@
+import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendFileSync } from 'node:fs'
@@ -53,6 +54,43 @@ async function fixture() {
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   return { io, goals, spatial, primary, rpc, socketPath: server.path }
 }
+
+it('keeps one manager role on the first Goal discussion and delivers only the requested context on reuse', async () => {
+  const f = await fixture(), goalId = 'original-discussion'
+  await seedStoredDemand(f.goals.demands, { id: goalId, title: 'Original Goal', description: 'Retain the initial evidence.' })
+  const request = { goalId, mode: 'grill' as const, operationId: 'clarify-first' }
+  const before = f.io.start.mock.calls.length
+  const { receipt } = await f.rpc.call('goal.discuss', request)
+  const sessionId = receipt.agentSessionId!
+  const goal = (await f.goals.demands.get(goalId))!
+  const initial = goal.discussionIntent!
+  const role = goalRoleGuidance({ role: 'manager', goalId, source: { kind: 'goal-pmo-launch', operationId: goal.discussionOperationId! } })
+  expect(initial.agentMuxNote.split(role)).toHaveLength(2)
+  const first = (await f.io.core.sessionTimeline(sessionId)).items
+  const context = first.find(item => item.kind === 'system_message')!.content
+  expect(context).toContain(initial.agentMuxNote)
+  expect(context.split('Goal role: manager')).toHaveLength(2)
+  expect(first.find(item => item.kind === 'user_message')?.content).toBe('Clarify this existing Goal.')
+
+  const next = { ...request, operationId: 'clarify-again' }
+  const reused = await f.rpc.call('goal.discuss', next)
+  expect(reused.receipt.agentSessionId).toBe(sessionId)
+  const saved = (await f.goals.demands.get(goalId))!
+  expect(saved.discussionIntent).toEqual(initial)
+  const input = saved.discussionInputs!.find(item => item.operationId === next.operationId)!
+  expect(input.agentMuxNote).toContain(goalId)
+  expect(input.agentMuxNote).not.toContain('Goal role: manager')
+  const claim = await f.io.core.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: sessionId,
+    expectedRun: { runId: input.runId }, submissionId: next.operationId })
+  expect(claim?.admission).toMatchObject({ acknowledged: true, intent: { message: {
+    systemContext: input.agentMuxNote, userContent: 'Clarify this existing Goal.'
+  } } })
+  await f.rpc.call('goal.discuss', next)
+  const timeline = (await f.io.core.sessionTimeline(sessionId)).items
+  expect(timeline.filter(item => item.kind === 'user_message')).toHaveLength(2)
+  expect(f.io.start.mock.calls.length).toBe(before + 1)
+  expect(f.io.stop).not.toHaveBeenCalled()
+})
 
 it('concurrent public first discussions converge on one original Core creation and retain both explicit clarification inputs', async () => {
   const f = await fixture(), goalId = 'legacy-concurrent'

@@ -159,7 +159,10 @@ describe('T-006 以方向、可读性、最小扰动决策并回读', () => {
     expect(section).toMatch(/unknown[\s\S]*unconfirmed[\s\S]*do not blindly retry/i)
     const splitGuide = skillSection('## Choose a split from the visible layout', '## Move a Region into its own Tab')
     expect(splitGuide.length).toBeGreaterThan(0)
-    expect(splitGuide).toMatch(/visible view[\s\S]*readable[\s\S]*least disturbance/i)
+    expect(splitGuide).toContain('inspected anchor and a readable direction')
+    const placement = skillSection('Before opening an Agent or file', 'For web pages,')
+    expect(placement).toContain('whole visible layout')
+    expect(placement).toContain('Preserve existing content, readable text/actions and later human focus')
     for (const path of ['space', 'space.mv', 'space.promote', 'agent.open', 'file.open']) {
       const help = agentMuxCommandHelp(path)
       expect(help, path).not.toBeNull()
@@ -173,7 +176,7 @@ describe('T-006 不列窄宽特例（负向要求要真的咬）', () => {
   const spatialText = `${launchGuide}\n${directionSection}`
 
   it('正向承重：引导把"拆哪格"委托给 Agent 对可见版面的判断，而不是按尺寸给规则', () => {
-    expect(skillSection('## Choose a split from the visible layout', '## Open a file beside')).toMatch(/Decide from the visible view/i)
+    expect(skillSection('Before opening an Agent or file', 'For web pages,')).toContain('Choose the exact anchor and direction from content and current geometry')
   })
 
   it('负向边界：不枚举窄/宽尺寸特例、不要求面积相等', () => {

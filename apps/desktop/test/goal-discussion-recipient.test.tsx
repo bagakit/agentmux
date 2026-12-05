@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import './helpers/current-demand-product'
-import { demands, root, container, session, writes } from './helpers/current-demand-product'
+import { bridge, client, demands, root, container, session, writes } from './helpers/current-demand-product'
 import { act, Profiler } from 'react'
 import { expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -37,8 +37,21 @@ it('the shared recipient projection names the dedicated Agent; opening only navi
   expect(writes).toEqual(accepted)
   expect(useAppStore.getState().agentComposerDrafts[session.agentSessionId]).toBe(draft)
   await act(async () => { await useAppStore.getState().requestDemandPmoTask('goal', 'grill'); await useAppStore.getState().flushAgentSteerQueue(session.agentSessionId) })
-  expect(writes.join('')).toContain('align the goal')
-  expect(writes.join('')).toContain(before.id)
+  const discussion = bridge.invoke.mock.calls.find(([channel, input]) =>
+    channel === 'goals:execute' && input.operation === 'demand.discuss' && input.mode === 'grill')
+  expect(discussion).toBeDefined()
+  const [, request] = discussion!
+  const saved = (await demands.get('goal'))!.discussionInputs!.find(input => input.operationId === request.requestId)!
+  expect(saved.agentSessionId).toBe(session.agentSessionId)
+  expect(saved.agentMuxNote).not.toContain('Goal role: manager')
+  const claim = await client.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: session.agentSessionId,
+    expectedRun: session.run, submissionId: request.requestId })
+  expect(claim?.admission).toMatchObject({ acknowledged: true, intent: { message: {
+    systemContext: saved.agentMuxNote, userContent: 'Clarify this existing Goal.'
+  } } })
+  expect(saved.agentMuxNote).toContain('Coordinate the existing Goal ' + before.id)
+  expect(writes.slice(accepted.length).join('')).toContain(saved.agentMuxNote)
+  expect(writes.slice(accepted.length).join('')).toContain(saved.prompt)
   expect(useAppStore.getState().agentSteerQueues['a-different-supervisor']).toBeUndefined()
   expect(useAppStore.getState().demandPmoTabIds.goal).toBeUndefined()
 })

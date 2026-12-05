@@ -25,7 +25,7 @@ const task = (nodeId: string): DemandDelegationIntent => ({ operationId: `delega
   hostId: 'local', workerHostId: 'worker-host', ownerAgentSessionId: 'supervisor', ownerRunId: 'original-run', workerAgentSessionId: 'worker', workerRunId: 'worker-run',
   text: `Original task body ${nodeId}`, alignmentRevision: 1, criterionIds: ['accepted'], planNodeId: nodeId })
 
-async function fixture() {
+async function fixture(route = 'local') {
   // The test owns due times. Do not race a wall-clock tick while publishing the real plan.
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const root = await mkdtemp(join(tmpdir(), 'amux-plan-continuation-'))
@@ -38,13 +38,13 @@ async function fixture() {
     terminalPromptReadiness: { source: 'native-stop', id: 'original-completion', run: { runId: 'original-run' }, observedAt: now - 1000, outputCursorBytes: 0, readyThroughByte: 0 } })
   cleanup.push(native.dispose)
   vi.spyOn((native.core as unknown as { screenEvidence: { wait(): Promise<number> } }).screenEvidence, 'wait').mockResolvedValue(0)
-  const runtime = createGoalRuntime({ clients: () => [{ hostId: 'local', client: native.core }], inputOccupied: async () => false,
+  const runtime = createGoalRuntime({ clients: () => [{ hostId: route, client: native.core }], inputOccupied: async () => false,
     checkIn: async () => ({ known: false, reason: 'This original Goal is not a check-in schedule.' }) })
   const tickets = goalTickets(join(root, 'goals')), goals = tickets.store
   await seedStoredDemand(goals, { id: 'goal', title: 'Original Goal', status: 'in_progress', sessionIds: ['supervisor', 'worker', 'reviewer'], assigneeSessionIds: ['supervisor', 'worker', 'reviewer'], supervisorSessionId: 'supervisor' })
   await goals.proposeAlignment('goal', { summary: 'Original scope', criteria, openQuestions: [] }); await goals.confirmAlignment('goal', 1)
   const loops = new ContinuousProgressLoopStore(join(root, 'loops.json'))
-  const loop: ContinuousProgressLoop = { loopId: 'original-loop', creationOperationId: 'original-start', revision: 1, hostId: 'local', agentSessionId: 'supervisor', providerId: 'codex', workspacePath: root,
+  const loop: ContinuousProgressLoop = { loopId: 'original-loop', creationOperationId: 'original-start', revision: 1, hostId: route, agentSessionId: 'supervisor', providerId: 'codex', workspacePath: root,
     intervalMs: 60_000, nextCheckAt: now, status: 'active', prompt: 'Original no-plan continuation body\r\n ', taskSource: { kind: 'goal', goalId: 'goal', alignmentRevision: 1 },
     initialDelivery: { operationId: 'original-start', startedAt: now - 1000, state: 'confirmed', prompt: 'Original first input', condition: { expectedRun: { runId: 'original-run' }, afterSubmissionId: null } } }
   await loops.save([loop])
@@ -73,6 +73,26 @@ function handoff(prompt: string) {
   expect(payload, 'input includes the frozen Goal handoff').toBeDefined()
   return JSON.parse(payload!)
 }
+
+it.each(['local', 'remote-route'])('keeps the original %s service route and manager identity on a Goal continuation', async route => {
+  const f = await fixture(route)
+  await f.manager.check()
+  expect(f.submitted).toHaveBeenCalledOnce()
+  const [target, prompt, operationId, , , , , note] = f.submitted.mock.calls[0]!
+  expect(target).toMatchObject({ hostId: route, agentSessionId: 'supervisor', run: { runId: 'original-run' } })
+  expect(prompt).toContain('Goal: amux://goal/goal')
+  expect(prompt).toContain('Confirmed proposal: 1')
+  expect(note).toBeDefined()
+  expect(note).toContain('Goal role: manager')
+  expect(note).toContain('"kind":"goal-native-continuation"')
+  expect(note).toContain('"operationId":' + JSON.stringify(operationId))
+  const claim = await f.native.core.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: 'supervisor',
+    expectedRun: { runId: 'original-run' }, submissionId: operationId })
+  expect(claim?.admission).toMatchObject({ acknowledged: true, intent: { message: { systemContext: note, userContent: prompt } } })
+  expect(f.native.writes.length).toBeGreaterThan(0)
+  expect(f.native.start).not.toHaveBeenCalled()
+  expect(f.native.stop).not.toHaveBeenCalled()
+})
 
 it('a real planned tick reaches Core as a manager with every open node and its original thread', async () => {
   const f = await fixture(), ready = Array.from({ length: 40 }, (_, i) => node(`ready-${i}`))

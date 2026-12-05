@@ -215,8 +215,21 @@ it('keeps a known unsent Goal Start inspectable when a later manual submission c
 it('uses executor guidance for the original finite Goal Start', async () => {
   const f = await originalContinuation('goal-finite-start-role')
   await f.turn('done')
-  await f.host.call(null, ['goal', 'start', '--goal', f.goalId, '--session', 'supervisor', '--operation-id', f.operationId])
-  expect((await f.input())?.admission?.intent?.message?.systemContext).toContain('Goal role: executor')
+  const args = ['goal', 'start', '--goal', f.goalId, '--session', 'supervisor', '--operation-id', f.operationId]
+  await f.host.call(null, args)
+  const original = await f.input()
+  const message = original?.admission?.intent?.message
+  expect(message?.systemContext).toContain('Goal role: executor')
+  expect(message?.systemContext).toContain('amux goal --skill')
+  const identity = message!.systemContext!.split('Known original context: ')[1]!.split('\n')[0]!
+  expect(JSON.parse(identity)).toEqual({ goalId: f.goalId, agentSessionId: 'supervisor', runId: f.expectedRun.runId,
+    source: { kind: 'goal-start', operationId: f.operationId } })
+  expect((await f.inspect()).goal.dispatches).toContainEqual(expect.objectContaining({
+    operationId: f.operationId, stage: 'confirmed', prompt: message!.userContent
+  }))
+  await f.host.call(null, args)
+  expect((await f.input())?.admission?.intent).toEqual(original?.admission?.intent)
+  expect(f.host.native.input).toHaveBeenCalledTimes(1)
   expect((await f.inspect()).goalContinuations).toEqual([])
 })
 
