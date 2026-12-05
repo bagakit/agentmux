@@ -192,7 +192,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }
   const filtering = Boolean(trimmedQuery || filters.projects.length || filters.states.length || filters.types.length || filters.interactionMinutes !== undefined)
   const contextSelector = useMemo(createFocusProjectionSelector, [])
-  const {contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts} = useAppStore(state => contextSelector(state, addressingVisible, trimmedQuery ? 'full' : 'metadata', filtering || inspectingFilters))
+  const {contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts} = useAppStore(state => contextSelector(state, addressingVisible, trimmedQuery ? 'full' : 'metadata', mapMode || filtering || inspectingFilters))
   const [sourceChoices, setSourceChoices] = useState<{ locations: FocusContextAccess['locations']; choose(location: FocusContextAccess['locations'][number]): void } | null>(null)
   const chooseSourceLocation = useCallback((request: NonNullable<typeof sourceChoices>) => {
     dismissProjectLauncher(); setSourceChoices(request)
@@ -634,7 +634,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const filtered = revealRow && !separateReveal && !matchedExecution.includes(revealRow) ? [...matchedExecution, revealRow] : matchedExecution
   const selected = sourceSelection?.context ?? (shownSessionId && projection?.selection[0]
     ? focusContextAtRegion(executionRows.filter(row => row.id === shownSessionId), projection.selection[0], agentRegionExecution) ?? undefined : undefined)
-  const addressedContext = mapAddress ? executionRows.find(context => collaborationSubjectKey({
+  const addressedContext = mapAddress ? filterContexts.find(context => collaborationSubjectKey({
     hostId: context.control?.hostId ?? context.hostId, agentSessionId: context.control?.agentSessionId ?? context.id
   }) === mapAddress) : undefined
   const mapContext = revealedContext?.context ?? addressedContext ?? selected
@@ -650,14 +650,14 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const choices: MapSearchOption[] = []
     if (!mapMode || !filtering) return { scope: undefined, choices }
     const scope = new Set<string>()
-    for (const context of matchedExecution) {
+    for (const context of matched) {
       const subject = context.control ?? { hostId: context.hostId, agentSessionId: context.id }
       const id = collaborationSubjectKey(subject)
       if (trimmedQuery && !scope.has(id)) choices.push({ id, name: context.name, detail: subject.hostId + ' · ' + subject.agentSessionId })
       scope.add(id)
     }
     return { scope, choices }
-  }, [mapMode, filtering, trimmedQuery, matchedExecution])
+  }, [mapMode, filtering, trimmedQuery, matched])
   const selectMapWorkface = useCallback((context: FocusContext, reference: WorkbenchProjectionSelection) => {
     const applied = onSelectContext ? onSelectContext(context.id, reference) : storedFocusExecutionSession(context.id, reference)
     if (applied !== false) {
