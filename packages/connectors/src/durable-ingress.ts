@@ -124,6 +124,14 @@ function nativeEventFacts(event: VerifiedIngressEvent) {
   return facts
 }
 
+/** A new decoder can read previously unsupported content. Only the identical delivery may reuse its original refusal. */
+function newlyReadableContent(event: VerifiedIngressEvent, saved: string): boolean {
+  if (event.kind === 'action' || event.unsupportedContent) return false
+  const original: VerifiedIngressEvent = JSON.parse(saved)
+  return original.kind !== 'action' && original.unsupportedContent === true &&
+    isDeepStrictEqual(original, { ...nativeEventFacts(event), body: original.body, unsupportedContent: true })
+}
+
 function needsReplyAddress(binding: RoomBinding, event: VerifiedIngressMessage, record: ConnectionIngressMessage): boolean {
   return binding.scope.input === 'mentions-and-replies' && event.selection === 'message' && !record.group?.mote?.guidance
 }
@@ -262,7 +270,9 @@ export class DurableIngressHost implements ConnectionIngressPort {
       const { appId } = current.config.application, domain = connectionApplicationScope(current.config.application), encoded = JSON.stringify(nativeEventFacts(event))
       const originalEvent = this.database.prepare('SELECT ingress_id,event_json,raw_payload FROM connection_ingress_event WHERE domain=? AND app_id=? AND event_id=?').get(domain, appId, event.eventId)
       if (originalEvent) {
-        if (String(originalEvent.event_json) !== encoded || event.kind === 'action' && String(originalEvent.raw_payload) !== input.raw) fail('INGRESS_EVENT_CONFLICT')
+        const saved = String(originalEvent.event_json), projectionChanged = saved !== encoded
+        if ((event.kind === 'action' || projectionChanged) && originalEvent.raw_payload !== input.raw) fail('INGRESS_EVENT_CONFLICT')
+        if (projectionChanged && !newlyReadableContent(event, saved)) fail('INGRESS_EVENT_CONFLICT')
         return { ingress: this.read(String(originalEvent.ingress_id))!, duplicate: 'event' as const }
       }
       if (event.kind === 'action') {
