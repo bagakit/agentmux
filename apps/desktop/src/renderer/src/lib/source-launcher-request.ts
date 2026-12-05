@@ -7,12 +7,31 @@ import { applyOriginalLaunchNames } from './original-launch-names'
 import { warmLauncherId } from './warm-terminal-preview'
 import { originalSpaceResource, originalSourceLauncherTabId, originalSourceLauncherRegionId, originalSourceRegionProjectionId } from './original-space-navigation'
 
+// Mounted input edits replace the snapshot. Index only addresses so each Launcher
+// validates its own requests, and an old snapshot can be collected with its index.
+const requestsBySnapshot = new WeakMap<object, Map<string, string[]>>()
+
+function launcherRequestKeys(entries: Record<string, unknown>) {
+  const known = requestsBySnapshot.get(entries)
+  if (known) return known
+  const keys = new Map<string, string[]>()
+  for (const key of Object.keys(entries)) {
+    const raw = entries[key]
+    if (!raw || typeof raw !== 'object' || !('kind' in raw) || raw.kind !== 'agent-open' || !('origin' in raw)) continue
+    const origin = raw.origin
+    if (!origin || typeof origin !== 'object' || !('launcherId' in origin) || typeof origin.launcherId !== 'string') continue
+    const group = keys.get(origin.launcherId)
+    if (group) group.push(key)
+    else keys.set(origin.launcherId, [key])
+  }
+  requestsBySnapshot.set(entries, keys)
+  return keys
+}
+
 /** A changed Source carrier/selection never hides this original ordinary slot's request. */
 export function ordinarySourceLauncherRequests(value: unknown, launcherId: string): MountedAgentOpenInput[] {
   const entries = mountedSpaceInputs(value), result: MountedAgentOpenInput[] = []
-  for (const [key, raw] of Object.entries(entries)) {
-    if (!raw || typeof raw !== 'object' || !('kind' in raw) || raw.kind !== 'agent-open' || !('origin' in raw) ||
-      !raw.origin || typeof raw.origin !== 'object' || !('launcherId' in raw.origin) || raw.origin.launcherId !== launcherId) continue
+  for (const key of launcherRequestKeys(entries).get(launcherId) ?? []) {
     const input = mountedAgentOpenInput(entries, key)
     if (input) result.push(input)
   }
