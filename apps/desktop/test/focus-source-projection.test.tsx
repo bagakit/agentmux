@@ -12,6 +12,8 @@ import type { MountedSpaceRegion } from '../src/renderer/src/lib/space-mount-vie
 import { useFocusSources } from '../src/renderer/src/lib/use-focus-sources'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { FocusProjectLanes } from '../src/renderer/src/components/FocusProjectLanes'
+import { deriveFocusProjectLanes, focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
 import { composerDOM } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
@@ -36,6 +38,31 @@ it('two access routes preserve one original configured project by exact resource
   expect(focusSourceWorkspace(local, member, snapshot, composerConfig)).not.toBe(resource)
   const changed = { ...member, zone: { ...member.zone!, directoryPath: resource.path + '/different-resource' } }
   expect(focusSourceWorkspace(target, changed, snapshot, composerConfig, new Map([['local', 'runtime-b']]))).not.toBe(resource)
+})
+
+it('labels the original project by its witnessed device without changing the selection identity', async () => {
+  const resource = composerConfig.workspaces[0]!
+  const target: SpaceMountRecord = { hostId: 'carrier', reference: { runtimeId: 'source', spaceId: 'origin' }, zoneId: 'zone', workspaceId: resource.id }
+  const config = { ...composerConfig, hosts: [...composerConfig.hosts, { id: 'carrier', kind: 'ssh' as const, label: 'Build machine', hostname: 'farm' }] }
+  useAppStore.setState({ config })
+  const snapshot = { scope: { space: { kind: 'folder', name: 'Original project', directoryPath: resource.path } } } as SpaceSnapshot
+  const access = { identity: { runtimeId: 'source', agentSessionId: 'sid' }, locations: [], open() {}, select() {}, refresh() {} }
+  const onSelect = vi.fn()
+  async function heading(hostId: string, runtime: string) {
+    const member = { zone: { zoneId: 'zone', workspaceId: resource.id, hostId, directoryPath: resource.path, kind: 'directory' } } as MountedSpaceRegion
+    const workspace = focusSourceWorkspace(target, member, snapshot, config, new Map([['carrier', runtime]]))
+    const context = unobservedFocusContext('source', 'sid', workspace, undefined, undefined, access)
+    const lanes = deriveFocusProjectLanes([context], config)
+    await dom.render(<FocusProjectLanes lanes={lanes} selectedProjectKey="all" onSelect={onSelect} renderLane={(_, title) => title} />)
+    return dom.container.querySelector<HTMLButtonElement>('[data-focus-project-scope-control]')!
+  }
+  const original = await heading('local', 'source')
+  expect(original.textContent).toBe('Original projectRemoteBuild machine')
+  await act(async () => original.click())
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(focusProjectKey(JSON.stringify(['source-host', 'source', 'local']), JSON.stringify(['source-workspace', 'source', resource.id])))
+  // A changed binding or a different Host in the Source namespace cannot borrow this device.
+  expect((await heading('local', 'other')).textContent).toBe('Original projectUnknown')
+  expect((await heading('carrier', 'source')).textContent).toBe('Original projectUnknown')
 })
 
 it('a source locator without a Run stays an unknown Context and cannot acquire recovery or control', () => {

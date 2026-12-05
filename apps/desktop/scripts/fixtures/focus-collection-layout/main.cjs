@@ -50,15 +50,30 @@ app.whenReady().then(async()=>{try{
         const [r, g, b] = paint.getImageData(0, 0, 1, 1).data
         return Math.round((r + g + b) / 3)
       }
-      return [...document.querySelectorAll('.global-focus-main .focus-project-lanes__title')].map(bar => ({
-        kind: bar.closest('[data-focus-collection]') ? 'collection' : 'project',
-        title: tone(bar), body: tone(bar.parentElement)
-      }))
+      return [...document.querySelectorAll('.global-focus-main .focus-project-lanes__title')].map(bar => {
+        const { left, right, top, height } = bar.getBoundingClientRect()
+        const controls = [...bar.querySelectorAll('button, .focus-context-group__bucket')].filter(node => node.offsetWidth)
+        const misplaced = controls.filter(node => {
+          const rect = node.getBoundingClientRect()
+          return rect.left < left - 1 || rect.right > right + 1 || Math.abs(rect.y + rect.height / 2 - top - height / 2) > 2
+        })
+        return {
+          kind: bar.closest('[data-focus-collection]') ? 'collection' : 'project',
+          title: tone(bar), body: tone(bar.parentElement), height,
+          nameWidth: bar.querySelector('.focus-project-lanes__label strong')?.offsetWidth,
+          menuWidth: bar.querySelector('.focus-project-preferences__trigger')?.offsetWidth,
+          misplaced: misplaced.map(node => node.getAttribute('aria-label') || node.className)
+        }
+      })
     })()`)
     result.groupBars ??= []
     result.groupBars.push({ theme, width, bars })
     assert.deepEqual([...new Set(bars.map(bar => bar.kind))].sort(), ['collection', 'project'])
-    for (const { kind, title, body } of bars) {
+    for (const { kind, title, body, height, nameWidth, menuWidth, misplaced } of bars) {
+      const scene = `${theme} ${width} ${kind}`
+      assert.ok(height <= 36, `${scene} heading wrapped to ${height}px`)
+      assert.ok(nameWidth > 0 && menuWidth > 0, `${scene} missing title or menu`)
+      assert.deepEqual(misplaced, [], `${scene} controls left the heading row`)
       assert.ok(Math.abs(title - body) >= 16, `${theme} ${width} ${kind} bar blends into its lane (${title} vs ${body})`)
     }
   }
