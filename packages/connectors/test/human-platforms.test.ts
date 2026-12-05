@@ -128,7 +128,7 @@ it('freezes a precise Slack range across restarts, including short pages and edi
   slackPage([message(`${historySecond}.124000`), message(`${historySecond}.123999`), file, edited, message(`${historySecond}.000999`)], 'next=+/')
   const first = await open().collect(slack, initial, current)
   expect(first.events).toEqual([
-    { id: edited.ts, kind: 'text', senderId: 'U10', at: range.from, updatedAt: historySecond * 1000 + 1_123, text: 'changed' },
+    { id: edited.ts, kind: 'text', senderId: 'U10', at: range.from, updatedAt: historySecond * 1000 + 1_123, updatedAtUs: historySecond * 1_000_000 + 1_123_999, text: 'changed' },
     { id: file.ts, kind: 'file', senderId: 'B20', at: range.from, text: '', resources: ['F99'], threadId: file.thread_ts, parentId: file.thread_ts },
     { id: `${historySecond}.123999`, kind: 'text', senderId: 'U10', at: range.to - 1, text: 'plain' }
   ])
@@ -163,23 +163,29 @@ it('keeps Slack page count and checkpoints bounded and retries the same window a
   expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThanOrEqual(1)
   expect(transport).toHaveBeenCalledTimes(80)
   expect(Object.fromEntries(url(1).searchParams)).toMatchObject({ oldest: `${syncSecond - 86_400}.000000`, latest: `${syncSecond - 1}.999999` })
+  const adapter = open()
   ack(auth)
   transport.mockResolvedValueOnce(new Response('busy', { status: 429, headers: { 'retry-after': '60' } }))
-  await expect(open().collect(slack, cursor, current)).rejects.toMatchObject({ code: 'SLACK_RATE_LIMITED', retrySeconds: 60 })
+  const retryAt = Date.now() + 60_000
+  await expect(adapter.collect(slack, cursor, current)).rejects.toMatchObject({ code: 'SLACK_RATE_LIMITED', retrySeconds: 60, retryAt })
+  vi.mocked(Date.now).mockReturnValue(retryAt - 1)
+  await expect(adapter.collect(slack, cursor, current)).rejects.toMatchObject({ retryAt })
+  await expect(adapter.collect({ ...slack, channelId: 'C99' }, null, current)).rejects.toMatchObject({ retryAt })
   expect(transport).toHaveBeenCalledTimes(82)
+  vi.mocked(Date.now).mockReturnValue(retryAt)
   slackPage([], '039')
-  await expect(open().collect(slack, cursor, current)).rejects.toMatchObject({ code: 'SLACK_CONTEXT_PAGE_INVALID' })
+  await expect(adapter.collect(slack, cursor, current)).rejects.toMatchObject({ code: 'SLACK_CONTEXT_PAGE_INVALID' })
   slackPage([])
-  expect((await open().collect(slack, cursor, current)).more).toBe(false)
+  expect((await adapter.collect(slack, cursor, current)).more).toBe(false)
   expect(url(85).href).toEqual(url(81).href)
   expect(transport).toHaveBeenCalledTimes(86)
 })
 
 it.each([
-  { messages: [{ ...message('1.001000'), channel: 'C99' }] },
-  { messages: [{ ...message('1.001000'), edited: { ts: 'unknown' } }] },
+  { messages: [{ ...message(`${syncSecond - 1}.001000`), channel: 'C99' }] },
+  { messages: [{ ...message(`${syncSecond - 1}.001000`), edited: { ts: 'unknown' } }] },
   { messages: [message('not-a-ts')] },
-  { messages: Array(16).fill(message('1.001000')) },
+  { messages: Array(16).fill(message(`${syncSecond - 1}.001000`)) },
   { messages: [], has_more: true },
   { messages: [], response_metadata: { next_cursor: 3 } },
   { messages: [], channel: 'G99' }
@@ -223,4 +229,90 @@ it('keeps a Feishu backfill in its original millisecond cut with late signals, r
   page([{ ...original, update_time: 'invalid' }])
   await expect(open().collect(feishu, initial, current)).rejects.toThrow()
   expect(() => open().openWindow!(feishu, null, { from: 1, to: 1 })).toThrow()
+})
+
+it('rejects the whole live Slack page outside its frozen window, including its exclusive end', async () => {
+  const channel = createSlackContextChannel(directory)
+  const cursor = channel.openWindow!(slack, null)
+  const first = message(`${syncSecond - 86_400}.000000`)
+  const last = message(`${syncSecond - 1}.999999`)
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 60_000)
+  for (const ts of [`${historySecond}.000001`, `${syncSecond - 86_401}.999999`, `${syncSecond}.000000`]) {
+    slackPage([last, message(ts)], 'do-not-advance')
+    await expect(channel.collect(slack, cursor, current)).rejects.toMatchObject({ code: 'SLACK_CONTEXT_PAGE_INVALID' })
+  }
+  slackPage([last, first])
+  const recovered = await channel.collect(slack, cursor, current)
+  expect(url(7).href).toBe(url(1).href)
+  expect(recovered.events.map(e => e.id)).toEqual([first.ts, last.ts])
+})
+
+it('checks Feishu live history at second precision against the original page, including the boundary second', async () => {
+  const channel = createFeishuContextChannel(directory)
+  const cursor = channel.openWindow!(feishu, null)
+  const page = (...times: number[]) => {
+    ack({ code: 0, data: { open_id: feishu.accountId } })
+    const items = times.map(at => ({ message_id: 'om_' + at, chat_id: feishu.channelId, create_time: String(at),
+      sender: { id: 'ou_user' }, msg_type: 'text', body: { content: '{"text":"ok"}' } }))
+    ack({ code: 0, data: { items, has_more: false } })
+  }
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 60_000)
+  const first = syncSecond * 1000 - 86_400_000, last = syncSecond * 1000 + 999
+  for (const at of [historySecond * 1000, first - 1, last + 1]) {
+    page(first, at)
+    await expect(channel.collect(feishu, cursor, current)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PAGE_INVALID' })
+  }
+  page(first, last)
+  const recovered = await channel.collect(feishu, cursor, current)
+  expect(url(7).href).toBe(url(1).href)
+  expect(recovered.events.map(e => e.at)).toEqual([first, last])
+})
+
+it('preserves separate Slack edits in the same millisecond and never rounds an unsafe revision', async () => {
+  const channel = createSlackContextChannel(directory)
+  const revision = (ts: string) => ({ ...message(`${syncSecond - 1}.001000`), edited: { ts } })
+  for (const [ts, expected] of [[`${syncSecond - 1}.432001`, syncSecond * 1_000_000 - 567_999], [`${syncSecond - 1}.432002`, syncSecond * 1_000_000 - 567_998]] as const) {
+    slackPage([revision(ts)])
+    const { events } = await channel.collect(slack, null, current)
+    expect(events[0]).toMatchObject({ updatedAt: syncSecond * 1000 - 568, updatedAtUs: expected })
+  }
+  for (const ts of ['9007199254.740992', `${syncSecond - 1}.1234567`]) {
+    slackPage([revision(ts)])
+    await expect(channel.collect(slack, null, current)).rejects.toThrow()
+  }
+})
+
+it('honors a Slack history delay across chats and tokens in the team without blocking auth or another team', async () => {
+  const channel = createSlackContextChannel(directory)
+  ack(auth)
+  transport.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '20' } }))
+  const retryAt = Date.now() + 20_000
+  await expect(channel.collect(slack, null, current)).rejects.toMatchObject({ retryAt })
+  writeFileSync(file, 'xoxp-next')
+  ack({ ...auth, user_id: 'U45' })
+  await expect(channel.account()).resolves.toBe('T01:U45')
+  await expect(channel.collect({ ...slack, accountId: 'T01:U45', channelId: 'G77' }, null, current)).rejects.toMatchObject({ retryAt })
+  expect(transport).toHaveBeenCalledTimes(3)
+  writeFileSync(file, 'xoxp-another')
+  ack({ ...auth, team_id: 'T77' })
+  ack({ ok: true, messages: [], has_more: false })
+  await expect(channel.collect({ ...slack, accountId: 'T77:W02' }, null, current)).resolves.toMatchObject({ more: false })
+  expect(transport).toHaveBeenCalledTimes(5)
+})
+
+it('scopes an auth delay to the credential without trusting the requested team or inventing a retry time', async () => {
+  const channel = createSlackContextChannel(directory)
+  transport.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '10' } }))
+  const retryAt = Date.now() + 10_000
+  await expect(channel.account()).rejects.toMatchObject({ retryAt })
+  await expect(channel.collect(slack, null, current)).rejects.toMatchObject({ retryAt })
+  expect(transport).toHaveBeenCalledOnce()
+  writeFileSync(file, 'xoxp-replacement')
+  for (const header of ['0', 'malformed', '9000000000000', '9007199254740991']) {
+    transport.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': header } }))
+    await expect(channel.account()).rejects.toMatchObject({ code: 'SLACK_RATE_LIMITED', retryAt: undefined })
+  }
+  ack(auth)
+  await expect(channel.account()).resolves.toBe(slack.accountId)
+  expect(transport).toHaveBeenCalledTimes(6)
 })
