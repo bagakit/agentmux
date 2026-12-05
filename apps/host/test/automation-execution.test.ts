@@ -288,3 +288,22 @@ it('recovers a frozen preparation after a transient failure without merging late
   expect(retried).toHaveBeenCalledWith(first.submissionId,threads.dispatch.mock.calls[0]![1])
   expect((await f.history()).events.map(row=>[row.execution?.status,row.execution?.count])).toEqual([['accepted',1],['unknown',1]])
 })
+
+it.each(['temporary','permission'])('never reopens a marked batch when its Thread journal becomes unavailable (%s)', async reason=>{
+  const {f,threads,edit,advance,message,page,poll,start}=live()
+  await f.grant()
+  await edit({...group,debounceMs:0})
+  advance(10)
+  page([message('one')])
+  await poll()
+  threads.dispatch.mockImplementationOnce(async (...args)=>{
+    args[10]!({threadId:'original',agentSessionId:'worker'})
+    if (reason==='permission') throw new AgentMuxError('Check permission','CONTROL_PERMISSION_DENIED')
+    throw Error('Lost acknowledgement')
+  })
+  await poll()
+  f.reopen();start()
+  await poll(20000)
+  expect(threads.dispatch).toHaveBeenCalledTimes(1)
+  expect((await f.history()).events[0]?.execution).toMatchObject({status:'unknown',threadId:'original',agentSessionId:'worker'})
+})
