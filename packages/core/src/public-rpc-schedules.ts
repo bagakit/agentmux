@@ -478,17 +478,18 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   }
   if (p.managedSource !== undefined) parseAutomaticInputSource(p.managedSource)
   if (p.managedScheduleNote !== undefined) string(p.managedScheduleNote, code, 64 * 1024)
-  if (p.currentDefinition !== undefined) parseContinuousProgressDefinition(p.currentDefinition)
-  if (p.guidanceAdoptions !== undefined) parseContinuousProgressGuidanceAdoptions(p.guidanceAdoptions)
+  const definition = p.currentDefinition === undefined ? undefined : parseContinuousProgressDefinition(p.currentDefinition)
+  const adoptions = p.guidanceAdoptions === undefined ? undefined : parseContinuousProgressGuidanceAdoptions(p.guidanceAdoptions)
   if (p.lastInputRef !== undefined) {
     const reference = parseContinuousProgressInputReference(p.lastInputRef, code)
-    const definitions = [
-      { intentId: p.currentDefinition ? parseContinuousProgressDefinition(p.currentDefinition).baseIntentId : p.futureIntentId, operationId: p.creationOperationId },
-      ...(p.currentDefinition ? [parseContinuousProgressDefinition(p.currentDefinition)] : []),
-      ...(p.guidanceAdoptions ? parseContinuousProgressGuidanceAdoptions(p.guidanceAdoptions).flatMap(item => [item.oldDefinition, item.newDefinition]) : [])
-    ]
-    if (reference.inputKey.agentSessionId !== (originalAutomationTarget ?? p).agentSessionId || !sameAutomaticInputSource(reference.managedSource, p.managedSource as AutomaticInputSource | undefined) ||
-      !definitions.some(item => item.intentId === reference.futureIntent.intentId && item.operationId === reference.definitionOperationId)) invalid('The original input reference belongs to another schedule target, source or definition.', code)
+    const matches = (item: { intentId: string; operationId: string }) =>
+      item.intentId === reference.futureIntent.intentId && item.operationId === reference.definitionOperationId
+    const base = (definition?.baseIntentId ?? p.futureIntentId) === reference.futureIntent.intentId &&
+      p.creationOperationId === reference.definitionOperationId
+    if (reference.inputKey.agentSessionId !== (originalAutomationTarget ?? p).agentSessionId ||
+        !sameAutomaticInputSource(reference.managedSource, p.managedSource as AutomaticInputSource | undefined) ||
+        !(base || definition && matches(definition) || adoptions?.some(item => matches(item.oldDefinition) || matches(item.newDefinition))))
+      invalid('The original input reference belongs to another schedule target, source or definition.', code)
   }
   if (work?.kind === 'internal' && !migration) {
     if (p.agentSessionId !== '' || p.providerId !== '' || p.inputEpoch !== undefined || p.lastInputRef !== undefined)

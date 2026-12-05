@@ -1,3 +1,4 @@
+import { parseScheduleRpcParams } from './public-rpc-schedules.js'
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult } from './mote/direct.js'
 import { isMoteGroupMethod, parseMoteGroupParams, parseMoteGroupResult } from './mote/group.js'
 import { MOTE_GROUP_THREAD_CALL, parseMoteGroupThreadRequest, parseMoteGroupThreadResult } from './mote/group-thread-call.js'
@@ -587,9 +588,11 @@ class RpcClient implements AgentMuxRpcClient {
     if (isAgentMuxRpcStream(method, body)) throw new AgentMuxError('This method returns a subscription; use subscribe().', 'INVALID_CONTROL_REQUEST')
     if (method === 'goal.decision') rpcControlRequest('goal.decision', body)
     if (method === 'app.focus' && rpcRecord(body.target).kind === 'recall') rpcControlRequest('app.focus', body)
-    const exchange = await this.exchange(method, params, undefined, options.signal, options)
+    // An older owner treats a missing scope as a series write. Normalize before transport.
+    const request = method === 'schedule.update' ? parseScheduleRpcParams('schedule.update', body) as AgentMuxRpcParams<M> : params
+    const exchange = await this.exchange(method, request, undefined, options.signal, options)
     try {
-      const result = resultBody(method, exchange.response.result, params, options.credentials ?? this.credentials) as AgentMuxRpcResult<M>
+      const result = resultBody(method, exchange.response.result, request, options.credentials ?? this.credentials) as AgentMuxRpcResult<M>
       if (method === 'device.hello' && this.endpoint.transport === 'relay' && (result as AgentMuxRpcResult<'device.hello'>).hostId !== this.endpoint.offer.serverId) throw new AgentMuxError('The encrypted reply belongs to another original Host.', 'CONTROL_PROTOCOL_ERROR')
       return result
     }
