@@ -2,6 +2,10 @@ import { defineConfig } from 'vitest/config'
 import base from './vitest.mote-context.config.mts'
 
 const inverses = {
+  'broadcast-caret': ['/lib/use-observed-app-store.ts', 'composerCaretReaders.get(nextCaret.regionId) ?? []', 'Array.from(composerCaretReaders.values()).flatMap(set => [...set])'],
+  'miss-local-history': ['/lib/use-composer-input-history.tsx', 'history[sessionId] ?? EMPTY : EMPTY, visible)', 'history[sessionId] ?? EMPTY : EMPTY, false)'],
+  'direct-optional-reader': ['/lib/use-observed-app-store.ts', 'active ? useAppStore.subscribe : inactiveSubscription', 'useAppStore.subscribe'],
+  'broadcast-field': ['/lib/use-observed-app-store.ts', 'if (current[key] !== previous[key]) for (const reader of readers)', 'for (const reader of readers)'],
   'parent-refresh': ['/components/SessionPane.tsx', 'const PaneAgentComposer = memo(AgentSessionComposer)',
     'const PaneAgentComposer = AgentSessionComposer'],
   'status-clock': ['/components/AgentSessionComposer.tsx', 'processState, state: status.state,',
@@ -31,6 +35,7 @@ export default defineConfig({
   }],
   test: { ...base.test, include: [
     'apps/desktop/test/hidden-session-presentation.test.tsx',
+    'apps/desktop/test/client-ui-platform.test.ts',
     'apps/desktop/test/agent-session-composer.test.tsx',
     'apps/desktop/test/composer-send-while-request-pending.test.ts'
   ], passWithNoTests: false }
