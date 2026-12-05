@@ -35,7 +35,9 @@ function observe(session: ReturnType<typeof agent>, previouslyRead = false) {
     useAppStore.setState(state => ({ timelines: { ...state.timelines,
       [session.id]: { agentSessionId: session.control.agentSessionId, revision: 0, items: [] } } }))
   }
-  consumers.push(useAppStore.getState().observeTimeline(session.id, session.control))
+  const release = useAppStore.getState().observeTimeline(session.id, session.control)
+  consumers.push(release)
+  return release
 }
 
 function restore(hostId: string) {
@@ -455,6 +457,46 @@ it.for([1, 32])('keeps late membership bodies only for current consumers after %
     settled: count, coldItemReads: materialized, batchRequests: histories.mock.calls.length, reopenRequests: read.mock.calls.length
   } } })
 })
+
+it.each(['history', 'source failure', 'transport failure'] as const)(
+  'keeps the new Run’s notice and input when a reader takes over an in-flight batch with %s', async outcome => {
+    const original = agent('handoff'), peer = agent('unchanged')
+    const { histories } = harness([original, peer])
+    const pending = Promise.withResolvers<SessionTimelineObservation[]>()
+    histories.mockReturnValueOnce(pending.promise)
+    const release = observe(original, true)
+    observe(peer, true)
+    restore(original.hostId)
+    await vi.waitFor(() => expect(histories.mock.calls[0]?.[0]).toHaveLength(2))
+
+    const run = { runId: 'next-run' }
+    const notice = { run, code: 'CURRENT_RUN_NOTICE', message: 'Current observation pending' }
+    const next = { ...original, control: { ...original.control, run }, timelineObservation: notice }
+    const queue = [{ operationId: 'captured', text: 'New input', status: 'queued' as const, runId: run.runId }]
+    useAppStore.setState({ sessions: [next, peer], agentSteerQueues: { [next.id]: queue } })
+    observe(next)
+    release()
+
+    const body = timeline(original.control)
+    const recorded = { ...body, items: [{ ...body.items[0]!, kind: 'user_message' as const, id: 'prompt:captured' }] }
+    const issue = { code: 'HISTORY_UNAVAILABLE', message: 'Previous read failed' }
+    if (outcome === 'transport failure') pending.reject(new Error(issue.message))
+    else pending.resolve(outcome === 'history'
+      ? [{ source: original.control, timeline: recorded }, { source: peer.control, timeline: timeline(peer.control) }]
+      : [{ source: original.control, issue }, { source: peer.control, issue }])
+
+    // The unchanged peer proves the batch reached the Store, including on failure.
+    await vi.waitFor(() => {
+      const state = useAppStore.getState()
+      if (outcome === 'history') expect(state.timelines[peer.id]).toEqual(timeline(peer.control))
+      else expect(state.sessions.find(s => s.id === peer.id)).toHaveProperty('timelineObservation.code',
+        outcome === 'source failure' ? issue.code : 'TIMELINE_OBSERVATION_FAILED')
+    })
+    const state = useAppStore.getState()
+    if (outcome === 'history') expect(state.timelines[next.id]).toEqual(recorded)
+    expect(state.sessions.find(s => s.id === next.id)).toMatchObject({ control: next.control, timelineObservation: notice })
+    expect(state.agentSteerQueues[next.id]).toEqual(queue)
+  })
 
 it('reports a failed membership batch only to consumers still waiting for it', async () => {
   const settled = agent('settled-before-failure'), visible = agent('visible-during-failure')
