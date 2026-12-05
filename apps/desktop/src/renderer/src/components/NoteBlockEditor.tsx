@@ -194,7 +194,9 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
   const sourceName = useNoteSourceTitle()
   const props = useRef({ note, onChange, onSave, onIssue, onSelectedBlock, onCompositionChange, onSnapshotIssue, onKeepDisplayedDraft })
   props.current = { note, onChange, onSave, onIssue, onSelectedBlock, onCompositionChange, onSnapshotIssue, onKeepDisplayedDraft }
-  const compositionBefore = useRef<JSONContent | null>(null)
+  type EditorDoc = Editor['state']['doc']
+  const compositionBefore = useRef<EditorDoc | null>(null)
+  const lastEncoding = useRef<{ doc: EditorDoc; header: string; raw: string } | null>(null)
   const composing = useRef(false), snapshot = useRef<NoteSnapshotSync | null>(null)
   const [mappingIssue, setMappingIssue] = useState<string | null>(null)
   const [mappingDrafts, setMappingDrafts] = useState<{ displayed: string; incoming: string } | null>(null), [compareIncoming, setCompareIncoming] = useState(false)
@@ -208,7 +210,7 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
     const resource = cardSource.current
     return resource ? copyRecallLink(props.current.note.noteId, blockId, resource) : Promise.resolve(false)
   } : undefined, 'editor')] : [])], [])
-  const publishContent = (editor: Editor, before: JSONContent) => {
+  const publishContent = (editor: Editor, before: EditorDoc) => {
     // The IME owns its intermediate text. Wiki attributes are canonicalized only
     // after composition ends, before this original onChange publishes a draft.
     if (editor.view.composing) return
@@ -217,8 +219,15 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
     // Serialization validates the original schema and identities. Re-parsing the
     // emitted Markdown here would run the full reading pipeline on every key.
     try {
-      raw = serializeNoteDocument({ ...current.note, content: editor.getJSON() })
-      editorBefore = serializeNoteDocument({ ...current.note, content: before })
+      const doc = editor.state.doc
+      raw = serializeNoteDocument({ ...current.note, content: doc.toJSON() })
+      // Consecutive transactions share the immutable before-document. A rename
+      // or an incoming snapshot must still use its own canonical baseline.
+      const header = JSON.stringify({ ...current.note, content: undefined })
+      const previous = lastEncoding.current
+      editorBefore = previous?.doc === before && previous.header === header ? previous.raw
+        : serializeNoteDocument({ ...current.note, content: before.toJSON() })
+      lastEncoding.current = { doc, header, raw }
     }
     catch (error) { current.onIssue(error instanceof Error ? error.message : String(error)); return }
     current.onIssue(null)
@@ -241,7 +250,7 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
       if (!files.length) return false
       event.preventDefault(); attachmentRef.current.importFiles(files, current); return true
     },
-    handleDOMEvents: { compositionstart(view) { if (!composing.current) { compositionBefore.current = view.state.doc.toJSON(); composing.current = true; snapshot.current?.pause(); props.current.onCompositionChange?.(true) }; return false } },
+    handleDOMEvents: { compositionstart(view) { if (!composing.current) { compositionBefore.current = view.state.doc; composing.current = true; snapshot.current?.pause(); props.current.onCompositionChange?.(true) }; return false } },
     handleKeyDown(view, event) {
       if (event.isComposing || view.composing) return false
       if (wikiHandlers.current.keyDown(event)) return true
@@ -270,12 +279,12 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
     // The original wiki plugin completes normalization before this event. Publish
     // final local input before the owner recomputes a queued incoming snapshot.
     if (transaction.getMeta('noteWikiCompositionEnd') && !editor.view.composing) {
-      publishContent(editor, compositionBefore.current ?? transaction.before.toJSON())
+      publishContent(editor, compositionBefore.current ?? transaction.before)
       compositionBefore.current = null
       if (composing.current) { composing.current = false; props.current.onCompositionChange?.(false) }
     }
   }, onUpdate({ editor, transaction }) {
-    if (!composing.current && !transaction.getMeta('noteWikiCompositionEnd')) publishContent(editor, transaction.before.toJSON())
+    if (!composing.current && !transaction.getMeta('noteWikiCompositionEnd')) publishContent(editor, transaction.before)
   } }, [note.noteId])
   editorRef.current = editor
   useEffect(() => {
