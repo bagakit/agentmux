@@ -145,6 +145,7 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
     ...(toolExecution ? { toolExecution } : {}), ...(workPlacement ? { workPlacement } : {}),
     ...(pendingInteraction ? { pendingInteraction } : {}), ...(nativeConfiguration ? { nativeConfiguration } : {}),
     nativeInformation, mainSessionActivity,
+    nativeTurnModel: session.nativeTurnModel,
     turnUsage: visible ? session.turnUsage : undefined,
     contextWindowUsage: visible ? session.contextWindowUsage : undefined,
     ...(nativeBinding ? { nativeBinding } : {}),
@@ -808,7 +809,7 @@ export function AgentSessionComposer({
       {...(submitMode.canSubmit ? { onSubmit: () => void submit() } : {})}
       {...(session?.kind === 'agent' ? {
         configurationTool: <NativeConfigurationPicker key={JSON.stringify([session.control, session.nativeHandle?.sessionId])}
-          snapshot={nativeConfiguration.snapshot} information={session.nativeInformation} loading={nativeConfiguration.loading} issue={nativeConfiguration.issue}
+          turnModelId={session.nativeTurnModel?.id} snapshot={nativeConfiguration.snapshot} information={session.nativeInformation} loading={nativeConfiguration.loading} issue={nativeConfiguration.issue}
           disabled={readOnly || disabled || Boolean(source) || session.processState !== 'running'} onRefresh={async () => { await nativeConfiguration.refresh().catch(() => {}) }}
           onInspect={operationId => useAppStore.getState().inspectConfigurationOperation(sessionId, operationId)}
           onSet={async (configId, value, revision) => {

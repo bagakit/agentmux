@@ -78,9 +78,10 @@ export function PosturePicker({
   )
 }
 
-export function NativeConfigurationPicker({ snapshot, information, disabled, loading, issue, onSet, onInspect, onRefresh }: {
+export function NativeConfigurationPicker({ snapshot, information, turnModelId, disabled, loading, issue, onSet, onInspect, onRefresh }: {
   snapshot?: AgentConfigurationSnapshot | undefined
   information?: AgentInformationSnapshot | undefined
+  turnModelId?: string | undefined
   disabled?: boolean
   loading?: boolean
   issue?: string | undefined
@@ -142,7 +143,11 @@ export function NativeConfigurationPicker({ snapshot, information, disabled, loa
   const uncertain = snapshot?.observation?.state === 'unconfirmed'
   const last = model ? model.choices.find(choice => choice.value === model.currentValue)?.name ?? model.currentValue : undefined
   const observationIssue = snapshot?.observation?.issue?.message ?? (uncertain ? 'The current model is unconfirmed. Available model choices are kept.' : undefined)
-  const label = current?.name ?? current?.id ?? (uncertain && last ? `Last: ${last}` : 'Model')
+  // A recorded turn never supplies a selected value or an available choice.
+  const recorded = !current && !model ? turnModelId : undefined
+  const previous = uncertain && last ? last : recorded
+  const label = current?.name ?? current?.id ?? (previous ? `Last: ${previous}` : 'Model —')
+  const turnNote = recorded ? `Last observed turn: ${recorded}. The current selection is unknown.` : undefined
   const feedback = operation?.issue ?? observationIssue ?? issue
   const notice = feedback ?? (unresolved.length ? 'An earlier setting operation has no confirmed result.' : undefined)
   const pending = operation?.pending === 'checking' ? 'Checking the original setting operation…'
@@ -155,8 +160,9 @@ export function NativeConfigurationPicker({ snapshot, information, disabled, loa
         disabled: operation?.pending === 'setting' }))}
         className="composer-tool composer-model-picker" menuClassName="model-picker" menuBoundary={anchor.current?.closest<HTMLElement>('[data-workbench-region-id]') ?? null} triggerLabel={label} searchable={(model?.choices.length ?? 0) > 8}
         describedBy={statusId} disabled={Boolean(disabled)} open={open} onOpenChange={next => { setOpen(next); if (next) void onRefresh() }}
-        missingOptionLabel={current?.name ?? current?.id ?? 'Current model'} missingOptionDescription={current ? 'Current native model, outside the available choices.' : observationIssue ?? issue ?? 'The current native model is unconfirmed.'}
+        missingOptionLabel={current?.name ?? current?.id ?? 'Current model'} missingOptionDescription={current ? 'Current native model, outside the available choices.' : turnNote ?? observationIssue ?? issue ?? 'The current native model is unconfirmed.'}
         onValueChange={value => void select(value)} footer={<>
+          {turnNote ? <p className="model-picker__scope">{turnNote}</p> : null}
           {current?.scope === 'next-turn' ? <p className="model-picker__scope">Applies to the next turn.</p> : null}
           {!model?.choices.length ? <p className="model-picker__unavailable">{loading ? 'Reading native model choices…' : 'Native model choices are not available.'}</p> : null}
           {pending ? <p className="model-picker__feedback" role="status">{pending}</p> : null}

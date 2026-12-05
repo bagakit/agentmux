@@ -8,6 +8,7 @@ import type { NativeProviderError } from '../provider-error.js'
 type CodexSessionStatus = {
   recordId: string
   nativeTurnId: string
+  turnModelId?: string
   nativeRecordId?: string
   initialSnapshot?: true
   sequence?: number
@@ -37,6 +38,7 @@ const READ_BYTES = 512 * 1024
 function status(evidence: CodexPromptEvidence | null, context: CodexEvidenceContext): CodexSessionStatus | null {
   if (!evidence?.nativeTurnId || evidence.state === 'idle' || context.nativePromptPredecessor?.evidenceId === evidence.id) return null
   return { recordId: evidence.id, nativeTurnId: evidence.nativeTurnId,
+    ...(evidence.turnModelId ? { turnModelId: evidence.turnModelId } : {}),
     ...(evidence.nativeRecordId ? { nativeRecordId: evidence.nativeRecordId } : {}),
     ...(evidence.nativeOrdinal === undefined ? {} : { sequence: evidence.nativeOrdinal }),
     state: evidence.state === 'working' ? 'working' : evidence.endReason === 'failed' ? 'error' : evidence.endReason === 'completed' ? 'done' : 'unknown',

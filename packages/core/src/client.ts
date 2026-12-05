@@ -512,6 +512,12 @@ type AgentInputObservation = {
   protocolInput?: AgentPromptProtocolInputBoundary
 }
 
+type NativeStatusWatch = {
+  key: string; controller: AbortController; observer?: { dispose(): void }; pending: Promise<void>
+  recordId?: string; sequence?: number; unconfirmed?: boolean; ingressRecordId?: string; ingressSequence?: number | undefined
+  turnModel?: AgentMuxAgentSession['nativeTurnModel']
+}
+
 type TerminalFrontendWatch = {
   key: string; controller: AbortController; attempt?: AbortController; observer?: { dispose(): void }; pending: Promise<boolean>; frontend?: AgentTerminalFrontend
   retry?: ReturnType<typeof setTimeout>; failures: number; ready: Set<() => void>
@@ -1548,10 +1554,7 @@ export class AgentMuxClient {
   private readonly hookNativeWitnesses = new Map<string, { candidate: string; handle?: AgentNativeSessionHandle; childSessionIds?: readonly string[]; candidates?: readonly Extract<AgentNativeSessionHandle, { kind: 'provider' }>[]; reason?: string }>()
   private readonly hookTurnPhases = new Map<string, HookTurnPhase>()
   private readonly nativeStatusSettlements = new Set<Promise<void>>()
-  private readonly nativeStatusWatches = new Map<string, {
-    key: string; controller: AbortController; observer?: { dispose(): void }; pending: Promise<void>
-    recordId?: string; sequence?: number; unconfirmed?: boolean; ingressRecordId?: string; ingressSequence?: number | undefined
-  }>()
+  private readonly nativeStatusWatches = new Map<string, NativeStatusWatch>()
   private readonly nativeConfigurationWatches = new Map<string, {
     key: string; runId: string; controller: AbortController; observer?: { dispose(): void }; starting?: Promise<boolean>; sequence?: number; unsupported?: true
   }>()
@@ -11723,6 +11726,10 @@ export class AgentMuxClient {
       projected.retainedTaskIdle = true
     }
     const watch = this.nativeStatusWatches.get(session.agentSessionId)
+    if (watch?.turnModel && watch.key === JSON.stringify([session.run.runId, session.nativeHandle]) &&
+        !this.endedRuns.has(session.run.runId) && !nativeTargetSourceUnconfirmed(session)) {
+      projected.nativeTurnModel = { ...watch.turnModel }
+    }
     if (projected.semanticStatus?.source === 'native-transcript' && (!provider || provider.observeSessionStatus &&
         (!watch || watch.key !== JSON.stringify([session.run.runId, session.nativeHandle]) || watch.unconfirmed))) {
       projected.semanticStatus = transitionAgentSemanticStatus(projected.semanticStatus, {
@@ -13192,10 +13199,7 @@ export class AgentMuxClient {
     const existing = this.nativeStatusWatches.get(session.agentSessionId)
     if (existing?.key === key && !existing.controller.signal.aborted) { await existing.pending; return Boolean(existing.observer) }
     existing?.controller.abort(); existing?.observer?.dispose()
-    const watch: {
-      key: string; controller: AbortController; observer?: { dispose(): void }; pending: Promise<void>
-      recordId?: string; sequence?: number; unconfirmed?: boolean; ingressRecordId?: string; ingressSequence?: number | undefined
-    } = {
+    const watch: NativeStatusWatch = {
       key, controller: new AbortController(), pending: Promise.resolve(), unconfirmed: true
     }
     this.nativeStatusWatches.set(session.agentSessionId, watch)
@@ -13378,6 +13382,10 @@ export class AgentMuxClient {
                 evidence: { source: 'agentmux', run: { ...next.run }, observedAt: Date.now() } })
               return
             }
+            // The observation stays on this exact live reader. It grants no setting operation.
+            watch.turnModel = observation.turnModelId && next.nativeHandle?.kind === 'provider'
+              ? { nativeSessionId: next.nativeHandle.sessionId, nativeTurnId: observation.nativeTurnId, id: observation.turnModelId }
+              : undefined
             // Preserve the original failure even when a newer turn owns current activity.
             // The captured record observes this source, not a claim that this Run caused it.
             if (observation.failure) {

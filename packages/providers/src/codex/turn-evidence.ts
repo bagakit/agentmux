@@ -10,6 +10,7 @@ export type CodexPromptEvidence = {
   id: string
   state: 'idle' | 'working' | 'ended'
   nativeTurnId?: string
+  turnModelId?: string
   nativeRecordId?: string
   nativeOrdinal?: number
   recordOffset?: number
@@ -30,7 +31,7 @@ export const codexNativeSourceId = (sessionId: string, source: { dev: bigint; in
   createHash('sha256').update(`[${JSON.stringify(sessionId)},${source.dev},${source.ino}]`).digest('base64url')
 
 type CodexTurnRecord = { timestamp?: unknown; type?: unknown; ordinal?: unknown; payload?: {
-  type?: unknown; turn_id?: unknown; thread_id?: unknown; completed_at_ms?: unknown
+  type?: unknown; model?: unknown; turn_id?: unknown; thread_id?: unknown; completed_at_ms?: unknown
   event_id?: unknown; kind?: unknown; agent_thread_id?: unknown
   item?: { type?: unknown; id?: unknown; kind?: unknown; agent_thread_id?: unknown }
 } }
@@ -94,9 +95,14 @@ export function codexTurnRecordEvidence(value: unknown, sourceId: string, native
     if (event.type === 'item_completed' && (!sameTurn || previous.state === 'ended')) return undefined
     if (state === 'ended' && !sameTurn || state === 'working' && sameTurn && previous.state === 'ended') return undefined
   }
+  // Only the original turn context declares its model. Later items and the end
+  // keep that observation for this turn, never for the next one.
+  const model = item.type === 'turn_context' ? event.model
+    : previous?.nativeTurnId === event.turn_id ? previous.turnModelId : undefined
   const outcome = codexTurnOutcome(item as Record<string, unknown>, nativeSessionId)
   const observedAt = typeof item.timestamp === 'string' ? Date.parse(item.timestamp) : NaN
   return { sourceId, id: createHash('sha256').update(JSON.stringify([sourceId, ordinal ?? ['byte', recordOffset], item.type, event.type, event.turn_id])).digest('base64url'),
+    ...(typeof model === 'string' && model.trim() && !/[\0\r\n]/u.test(model) ? { turnModelId: model } : {}),
     nativeTurnId: event.turn_id, nativeRecordId: codexTurnRecordId(value, recordOffset), recordOffset, state,
     ...(ordinal === undefined ? {} : { nativeOrdinal: ordinal }),
     ...(Number.isSafeInteger(observedAt) && observedAt >= 0 ? { observedAt } : {}),

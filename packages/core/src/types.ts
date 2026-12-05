@@ -536,6 +536,8 @@ export type AgentPromptExecutionEvidence = {
 
 /** A Provider's exact native turn record; never inferred from terminal output. */
 export type AgentProviderSessionStatus = {
+  /** Reported by this turn only. Never a configuration or control fact. */
+  turnModelId?: string
   recordId: string
   /** Exact record identity in the already-qualified native history source. */
   nativeRecordId?: string
@@ -1334,6 +1336,8 @@ export type AgentMuxAgentSession = {
   pendingInteraction?: AgentMuxPendingInteraction
   /** This original Run accepts typed conversation prompts through a managed protocol. */
   structuredPromptInput?: true
+  /** Model recorded for an observed native turn, independent of the current selection. */
+  nativeTurnModel?: { nativeSessionId: string; nativeTurnId: string; id: string }
   nativeConfiguration?: import('./agent-configuration.js').AgentConfigurationSnapshot
   nativeInformation?: import('./agent-information.js').AgentInformationSnapshot
   /** Latest live report from this Run's native Session binding. */
@@ -1647,7 +1651,7 @@ export type AgentHookDeliveryObservation = {
  * PTY, process, replay, terminal snapshot, terminal output bytes or ephemeral Hook observation. */
 export type AgentMuxNativeCreationKeys = { keys: readonly string[]; coverage: 'complete' | 'partial' }
 
-export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngressObservation' | 'hookDeliveryObservation' | 'nativeHandlePersistence' | 'currentActivity' | 'mainSessionActivity' | 'terminalFrontend' | 'contextWindowUsage' | 'nativeInformation'> & {
+export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngressObservation' | 'hookDeliveryObservation' | 'nativeHandlePersistence' | 'currentActivity' | 'mainSessionActivity' | 'terminalFrontend' | 'contextWindowUsage' | 'nativeInformation' | 'nativeTurnModel'> & {
   /** Most recent source-qualified native input observation for read-only suggestions. */
   latestNativeUserPrompt?: { run: AgentMuxRunRef; nativeSessionId: string; observedAt: number }
   /** Private original adopted machine keys, not Native liveness or a public role catalog. */

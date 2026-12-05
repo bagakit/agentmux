@@ -377,6 +377,7 @@ function projectSession(
       ...runInterruptionFact(run),
       status,
       ...(subject.agentSession.structuredPromptInput ? { structuredPromptInput: true as const } : {}),
+      ...(subject.agentSession.nativeTurnModel ? { nativeTurnModel: { ...subject.agentSession.nativeTurnModel } } : {}),
       ...(subject.agentSession.nativeConfiguration ? { nativeConfiguration: structuredClone(subject.agentSession.nativeConfiguration) } : {}),
       ...(subject.agentSession.nativeInformation ? { nativeInformation: structuredClone(subject.agentSession.nativeInformation) } : {}),
       ...(subject.agentSession.contextWindowUsage ? { contextWindowUsage: { ...subject.agentSession.contextWindowUsage } } : {}),

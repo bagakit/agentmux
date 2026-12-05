@@ -1161,6 +1161,12 @@ export function parseRpcAgentSession(value: unknown): ReturnType<typeof normaliz
       session.retainedTaskIdle = true
     }
     if (source.nativeConfiguration !== undefined) session.nativeConfiguration = parseAgentConfigurationSnapshot(source.nativeConfiguration)
+    if (source.nativeTurnModel !== undefined) {
+      const model = record(source.nativeTurnModel, ['nativeSessionId', 'nativeTurnId', 'id'])
+      if (session.nativeHandle?.kind !== 'provider' || model.nativeSessionId !== session.nativeHandle.sessionId) fail()
+      string(model.nativeTurnId); string(model.id)
+      session.nativeTurnModel = { nativeSessionId: model.nativeSessionId as string, nativeTurnId: model.nativeTurnId as string, id: model.id as string }
+    }
     if (source.nativeInformation !== undefined) {
       const information = parseAgentInformationSnapshot(source.nativeInformation)
       if (session.nativeHandle?.kind !== 'provider' || information.nativeSessionId !== session.nativeHandle.sessionId) fail()
