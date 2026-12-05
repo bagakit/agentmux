@@ -64,7 +64,9 @@ export async function startChatFixture(executable, home) {
         '-c', 'model_providers.probe.base_url="http://127.0.0.1:' + server.address().port + '/v1"',
         '-c', 'model_providers.probe.wire_api="responses"', '-c', 'model_providers.probe.requires_openai_auth=false',
         '-c', 'model_providers.probe.supports_websockets=false', '-c', 'features.plugins=false',
-        '-c', 'features.memories=false', '-c', 'features.chronicle=false'],
+        '-c', 'features.memories=false', '-c', 'features.chronicle=false',
+        // The private stream probe needs a live TUI and cannot approve hooks at startup.
+        '-c', 'features.hooks=false'],
       env: { CODEX_HOME: home }, injectAgentMuxGuide: false },
     release() { assert.ok(request && !request.destroyed); released() },
     readDeltas() { return deltaWrites.slice() },
