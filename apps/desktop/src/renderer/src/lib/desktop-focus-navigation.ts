@@ -158,7 +158,7 @@ export function sessionWorkbenchLocationSummary(
   return summarizeAgentWorkLocations({ state: 'confirmed', positions })
 }
 
-type OccurrenceAddress = { workspaceId: string; groupId: string; tabId: string; regionId?: string }
+type OccurrenceAddress = { displaySpaceId?: string | undefined; workspaceId: string; groupId: string; tabId: string; regionId?: string }
 function projectedOccurrence(state: DesktopPlacementFacts, reference: OccurrenceAddress, choice?: WorkbenchSpaceSelection | null): WorkbenchSpaceSelection | undefined {
   const tab = state.tabs[reference.tabId]
   if (!tab?.source) return undefined
@@ -181,6 +181,12 @@ export function resolveWorkbenchOccurrenceSelection(state: DesktopPlacementFacts
   if (projected) return projected
   const catalog = spatialTabCatalog(directory, reference.tabId, reference.regionId)
   const tab = catalog.tabs.find(tab => tab.tabId === reference.tabId)
+  // An explicit parent must still contain this occurrence. Never silently replace
+  // it with the currently displayed Space, or change the Tab's resource owner.
+  if (reference.displaySpaceId) return resolveDesktopSpaceSelection(state, catalog, {
+    spaceId: reference.displaySpaceId, displayWorkspaceId: reference.workspaceId, groupId: reference.groupId,
+    tabId: reference.tabId, ...(reference.regionId ? { regionId: reference.regionId } : {})
+  })
   const sameSpace = choice?.spaceId && catalog.bindings.some(binding => binding.spaceId === choice.spaceId && binding.zoneId === tab?.zoneId)
   const originalSpace = state.tabs[reference.tabId]?.space?.spaceId
   const sourceSpace = originalSpace && catalog.bindings.some(binding => binding.spaceId === originalSpace && binding.zoneId === tab?.zoneId) ? originalSpace : undefined

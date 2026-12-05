@@ -20,6 +20,15 @@ export function originalTopicAddress(workspace: Pick<WorkspaceRecord, 'id' | 'ho
   return { spaceId, zoneId: homeZoneId(spaceId) };
 }
 
+/** Both Launcher entry points need the original Topic resource, not just a possible home address. */
+export function boundTopicZone(workspace: WorkspaceRecord, topic: ScratchTopicSnapshot, bindings: SpaceZoneBindings) {
+  const address = originalTopicAddress(workspace, topic, bindings)
+  const binding = address && bindings[address.zoneId]
+  if (!address || !binding || binding.workspaceId !== workspace.id || binding.topicId !== topic.id ||
+      binding.directoryPath && binding.directoryPath !== scratchTopicPhysicalPath(workspace, topic)) return undefined
+  return { zoneId: address.zoneId, relations: binding.relations }
+}
+
 /** Content identity fixes the Topic Zone; Category membership fixes its display Space. */
 export function topicSpatialAddress(config: AppConfig | null, topic: ScratchTopicSnapshot,
   bindings: SpaceZoneBindings = {}, categories: readonly TopicCategory[] = []): { spaceId: string; zoneId: string } | null {

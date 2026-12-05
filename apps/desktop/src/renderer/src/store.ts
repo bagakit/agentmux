@@ -1834,7 +1834,7 @@ export type AppState = GitReadingActions & {
   createWorkbenchZone(input: { workspaceId: string; spaceIds: readonly string[] }): Promise<{ zone: AgentMuxZoneFact; save: AgentMuxSpatialSave; issues: AgentMuxSpatialIssue[] }>
   setZoneSpaceRelation(zoneId: string, spaceId: string, linked: boolean): Promise<AgentMuxSpaceBindingReport>
   setTabDisplayPlacement(tabId: string, displayWorkspaceId: string, groupId: string, present: boolean): Promise<AgentMuxSpaceBindingReport>
-  openLauncher(target: { workspaceId: string; displayWorkspaceId?: string; tabGroupId?: string; topicId?: string; zoneId?: string; reveal: boolean;
+  openLauncher(target: { workspaceId: string; displayWorkspaceId?: string; displaySpaceId?: string; tabGroupId?: string; topicId?: string; zoneId?: string; reveal: boolean;
     initialExecution?: LauncherExecutionSelection
     initialTask?: { prompt: string; focusTask?: AgentMuxFocusTaskReference | undefined; executorId?: string | undefined; allowedExecutorIds?: string[] | undefined }
     /** Claim an empty Group's original input in its new real Region, without navigating another surface. */
@@ -1868,7 +1868,7 @@ export type AppState = GitReadingActions & {
   // `cause` 决定这次落焦除了搬绿环要不要把 DOM caret 也搬进去（键盘导航要，指针点击不要——原生 mousedown
   // 已把焦点放对）。判定是纯的（regionFocusClaimsCaret），这里只按它的结果投/不投 caret 意图。默认 'pointer'：
   // 调用方不显式说明时按最保守的一路走，不夺焦。
-  focusRegion(workspaceId: string, tabId: string, regionId: string, cause?: RegionFocusCause, groupId?: string): void
+  focusRegion(workspaceId: string, tabId: string, regionId: string, cause?: RegionFocusCause, groupId?: string, displaySpaceId?: string): AgentMuxDesktopSpaceSelection | void
   // 被点名那格的表面消费完 caret 意图后调它清除（只清自己那条 nonce，避免抹掉更晚一次导航投的新意图）。
   // reveal: 'latest' 让终端同时回到当前输出：只聚焦一块已显示的终端看不出任何变化。
   requestRegionCaretFocus(regionId: string, options?: { reveal?: 'latest' }): void
@@ -10948,7 +10948,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (result.operation !== 'space.bind' && result.operation !== 'space.unbind') throw new Error('The binding owner returned a different operation.')
     return result
   },
-  openLauncher({ workspaceId, displayWorkspaceId, tabGroupId, topicId: requestedTopicId, zoneId, reveal, initialInputs, initialExecution, initialTask }) {
+  openLauncher({ workspaceId, displayWorkspaceId, displaySpaceId, tabGroupId, topicId: requestedTopicId, zoneId, reveal, initialInputs, initialExecution, initialTask }) {
     const state = get()
     if (initialExecution && initialExecution.resourceWorkspaceId !== workspaceId) {
       throw new Error('Initial execution must use this Launcher project. Open the other project with its own draft instead.')
@@ -11023,7 +11023,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (reveal) {
       const next = { ...state, tabs: { ...state.tabs, [tab.id]: tab }, layouts: { ...state.layouts, [displayId]: nextLayout } }
       try { selectedObject = resolveWorkbenchOccurrenceSelection(next, workbenchSelectionCatalog(next),
-        { workspaceId: displayId, groupId: targetTabGroupId, tabId: tab.id }, 'navigation') }
+        { workspaceId: displayId, displaySpaceId, groupId: targetTabGroupId, tabId: tab.id }, 'navigation') }
       catch (error) { state.reportError(error, { kind: 'indeterminate' }); return }
     }
     if (initialInputs) useLauncherState.getState().copyUtilityDraft(
@@ -11265,7 +11265,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
     }))
   },
-  focusRegion(workspaceId, tabId, regionId, cause = 'pointer', exactGroupId) {
+  focusRegion(workspaceId, tabId, regionId, cause = 'pointer', exactGroupId, displaySpaceId) {
     const tab = get().tabs[tabId]
     const layout = get().layouts[workspaceId]
     const candidates = layout?.groups.filter(group => group.tabOrder.includes(tabId)) ?? []
@@ -11288,7 +11288,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     let choice: AgentMuxDesktopSpaceSelection
     try { choice = resolveWorkbenchOccurrenceSelection(get(), workbenchSelectionCatalog(get()),
-      { workspaceId, groupId: tabGroupId, tabId, regionId }, cause === 'navigation' ? 'navigation' : 'local') }
+      { workspaceId, displaySpaceId, groupId: tabGroupId, tabId, regionId }, cause === 'navigation' ? 'navigation' : 'local') }
     catch (error) { get().reportError(error, { kind: 'indeterminate' }); return }
     set((state) => ({
       workbenchSpaceSelection: choice, activeWorkspaceId: choice.workspaceId, workbenchNavigationInputPolicy: null, retainedSpatialFocus: null,
@@ -11308,6 +11308,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ...(focusedSessionId ? { agentFocus: focusSessionContext(state, focusedSessionId, undefined,
         { displayWorkspaceId: workspaceId, groupId: tabGroupId, tabId, regionId }) } : {})
     }))
+    return choice
   },
   requestRegionCaretFocus(regionId, options) {
     set({ regionCaretFocus: { regionId, nonce: ++regionCaretFocusNonce, target: 'terminal', ...(options?.reveal ? { reveal: options.reveal } : {}) } })

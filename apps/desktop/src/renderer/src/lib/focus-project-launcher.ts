@@ -5,7 +5,7 @@ import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { focusWorkspaceProject } from './focus-project-lanes'
 import type { FocusScanLane } from './focus-collection-lanes'
-import { originalTopicAddress, workspaceZoneId } from '../../../shared/space-addresses'
+import { boundTopicZone, workspaceZoneId } from '../../../shared/space-addresses'
 import { useLauncherState } from './launcher-state'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
@@ -43,15 +43,19 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
   const workspaces = new Map(state.config.workspaces.map(workspace => [workspace.id, workspace]))
   const topics = new Map<string, ScratchTopicSnapshot>()
   if (project.collection?.confirmed) {
+    const byWorkspace = new Map<string, Map<string, ScratchTopicSnapshot>>()
     for (const topic of project.collection.topics) {
       const workspace = workspaces.get(topic.workspaceId)
       if (topic.objectKind !== 'topic' || !topic.topicId || workspace?.hostId !== topic.hostId) continue
-      const original = scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.find(candidate => candidate.id === topic.topicId)
-      const address = original && originalTopicAddress(workspace, original, state.spaceZoneBindings)
-      if (!address || !original) continue
-      const binding = state.spaceZoneBindings[address.zoneId]
-      if (binding?.workspaceId === workspace.id && binding.topicId === original.id &&
-          (!binding.directoryPath || binding.directoryPath === scratchTopicPhysicalPath(workspace, original))) topics.set(address.zoneId, original)
+      let snapshots = byWorkspace.get(workspace.id)
+      if (!snapshots) {
+        snapshots = new Map(scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.map(item => [item.id, item]))
+        byWorkspace.set(workspace.id, snapshots)
+      }
+      const original = snapshots.get(topic.topicId)
+      if (!original) continue
+      const bound = boundTopicZone(workspace, original, state.spaceZoneBindings)
+      if (bound) topics.set(bound.zoneId, original)
     }
   }
   if (project.collection && !project.collection.confirmed) return []

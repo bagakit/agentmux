@@ -97,21 +97,26 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
   const single = origin && originals?.single && { ...originals.single, origin }
   const { topics } = source
   const topic = topics?.topics.length === 1 ? topics.topics[0] : undefined
-  const selection = choice?.scopeKey === scopeKey ? choice.projectKey : ''
+  const selection = choice?.scopeKey === scopeKey ? choice.projectKey : topics?.displaySpaceId ?? ''
   const category = topics?.categories.length === 1 ? topics.categories[0] : topics?.categories.find(item => item.spaceId === selection)
   const project = topics?.workspace ?? exactProject ?? (source.collection ? undefined : projects.find(project => focusGroupProjectKey(project) === selection))
   const selectedKey = topics ? JSON.stringify([focusGroupProjectKey(topics.workspace), topic?.zoneId, category?.spaceId])
     : exactProject ? focusGroupProjectKey(exactProject) : selection
-  const hasDestination = topics ? Boolean(topic || category) : Boolean(project)
+  const hasDestination = topics ? Boolean(category || topic && !topics.categories.length) : Boolean(project)
   const projectLocation = ({ hostId, path }: typeof projects[number]) => `${hosts?.find(host => host.id === hostId)?.label ?? hostId} · ${path}`
   const choose = (projectKey: string) => setChoice({ scopeKey, projectKey })
   const destination = () => {
-    if (topics && !topic && topics.categories.length > 1) return <SelectionField label="Collection for new Topic" value={selection}
-      options={topics.categories.map(item => ({ value: item.spaceId, label: item.title, description: item.directoryPath }))}
-      missingOptionLabel="Choose a Collection" missingOptionDescription="Create a Topic in one of the original Collections."
-      onValueChange={choose} />
+    const host = topics && (hosts?.find(host => host.id === topics.workspace.hostId)?.label ?? topics.workspace.hostId)
+    if (topics && topics.categories.length > 1) return <>
+      {topic ? <div className="focus-group-discussion__destination" role="group" aria-label="Launcher destination">
+        <strong>{topic.title}</strong><small>{host}</small>
+      </div> : null}
+      <SelectionField label={topic ? 'Collection for this Topic' : 'Collection for new Topic'} value={selection}
+        options={topics.categories.map(item => ({ value: item.spaceId, label: item.title, description: item.directoryPath }))}
+        missingOptionLabel="Choose a Collection" missingOptionDescription={topic ? 'Open this Topic in one of its Collections.' : 'Create a Topic in one of the original Collections.'}
+        onValueChange={choose} />
+    </>
     if (topics || exactProject) {
-      const host = topics && (hosts?.find(host => host.id === topics.workspace.hostId)?.label ?? topics.workspace.hostId)
       return <div className="focus-group-discussion__destination" role="group" aria-label="Launcher destination">
         <strong>{topics ? topic?.title ?? 'New Topic' : exactProject!.name}</strong>
         <small>{topics ? [host, category?.title ?? source.name].join(' · ') : projectLocation(exactProject!)}</small>
@@ -151,19 +156,7 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
             : openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId, allowedExecutorIds)
           if (!target) return
           topicRequests.current.delete(requestKey)
-          const projectKey = focusGroupProjectKey(project)
-          return { kind: 'prepared', open() {
-            const state = useAppStore.getState(), tab = state.tabs[target.tabId]
-            const resources = state.config?.workspaces.filter(workspace => workspace.id === target.workspaceId) ?? []
-            const groups = state.layouts[target.workspaceId]?.groups.filter(group => group.tabOrder.includes(target.tabId)) ?? []
-            const group = groups.find(group => group.id === target.groupId) ?? (groups.length === 1 ? groups[0] : undefined)
-            if (!tab?.regions[target.regionId] || tab.topicId !== target.topicId || tab.workspaceId !== target.workspaceId || !group || resources.length !== 1 || focusGroupProjectKey(resources[0]!) !== projectKey) {
-              state.reportError(new Error('The original Launcher location could not be confirmed. Review the original project to find its task.'))
-              return
-            }
-            state.focusRegion(target.workspaceId, target.tabId, target.regionId, 'navigation', group.id)
-            state.setMainSurface('workbench')
-          } }
+          return { kind: 'prepared', open: target.open }
         } catch (error) {
           if (error instanceof FocusGroupLauncherRefused) return { kind: 'refused', detail: error.message }
           throw error

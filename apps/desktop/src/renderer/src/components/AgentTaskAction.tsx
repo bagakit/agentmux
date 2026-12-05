@@ -73,7 +73,6 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
   const inputReady = useLauncherInputReady()
   const inputIssue = useLauncherState(state => inputReady ? null : state.persistenceIssue)
   const selectMote = useLauncherState(state => state.selectMote)
-  const workspace = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
   const legacy = input.actions === undefined
   // Agent destinations are local to this discussion and never replace the saved Mote.
   const [agentChoice, setAgentChoice] = useState<{ scopeKey: string; kind: 'new-agent' } |
@@ -98,8 +97,12 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
     : newAgent && allowNew ? { kind: 'new-agent', targetKey: newAgent.key } : { kind: 'mote', topicId }
   const { topics, error } = useScratchTopics(SCRATCH_WORKSPACE_ID, active && allowMotes && (!review || reviewing && recipient.kind === 'mote'))
   const recipientReady = recipient.kind === 'existing-agent' ? !!recipient.target : recipient.kind === 'new-agent' || inputReady
-  const ownerKey = recipient.kind === 'existing-agent' ? JSON.stringify([scopeKey, recipient])
-    : JSON.stringify([scopeKey, workspace?.id, workspace?.hostId, workspace?.path, recipient])
+  // Only Mote targets are relative to the configured Topics workspace.
+  const workspace = useAppStore(state => recipient.kind === 'mote'
+    ? state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID) : undefined)
+  const ownerKey = recipient.kind === 'mote'
+    ? JSON.stringify([scopeKey, workspace?.id, workspace?.hostId, workspace?.path, recipient])
+    : JSON.stringify([scopeKey, recipient])
   // Existing inline help may finish its authorized handoff while hidden. A detached menu
   // has no current submission intent; already admitted queue receipts are still retained.
   const permitted = portalContainer === undefined && legacy || active && (review ? reviewing : portalContainer !== null)
@@ -142,9 +145,10 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
     } else task?.openPrepared?.()
   }
   async function handoff(action: AgentTaskActionItem, invoker: HTMLElement, editedPrompt?: string) {
-    if (!recipientReady || inFlight.current) return
+    if (inFlight.current) return
     const capturedRecipient = recipient, original = ownedResults?.[action.id]
     if (original && hasRetainedTask(original)) { open(capturedRecipient, original); return }
+    if (!recipientReady) return
     const generation = lifetime.current.generation
     const current = () => live.current && lifetime.current.permitted && lifetime.current.key === ownerKey && lifetime.current.generation === generation
     const mayNavigate = () => current() && activeRef.current && root.current?.isConnected &&
@@ -282,7 +286,10 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
         target={recipient.target} busy={busy} allowedExecutorIds={reviewed.allowedExecutorIds}
         onSelect={target => setAgentChoice({ scopeKey, kind: 'existing-agent', target })} />
       : <MoteActionChooser motes={motes} topicId={topicId} active={active} pending={busy} onSelect={id => selectMote(id)} />
-    const ready = active && recipientReady && (recipient.kind !== 'new-agent' || newAgent?.ready !== false)
+    // Reading an existing receipt needs no new delivery authorization.
+    const ready = retained
+      ? recipient.kind !== 'new-agent' || !!original?.openPrepared
+      : active && recipientReady && (recipient.kind !== 'new-agent' || newAgent?.ready !== false)
     return review.present(<AgentTaskReviewPage review={review} count={sourceCount ?? 0} action={reviewed.label}
       busy={busy} targets={routesFor(reviewed).map(route => route.target).filter((kind): kind is AgentTaskRecipient['kind'] =>
         kind === 'new-agent' ? allowNew : kind === 'existing-agent' ? allowExisting : kind === 'mote' && allowMotes)}
@@ -290,8 +297,7 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
         : { scopeKey, kind, target: recipient.kind === kind ? recipient.target : null })}
       recipient={<div ref={root}>{recipientField}</div>} instruction={retained && original ? original.prompt : editValue}
       retained={retained} onEdit={value => setDraftIssue(!useLauncherState.getState().setDraft(`focus-task-prompt:${editorKey}`, 'prompt', value))}
-      onSubmit={ready && (!retained || recipient.kind !== 'new-agent' || original?.openPrepared)
-        ? button => void handoff(reviewed, button, editValue) : undefined}>
+      onSubmit={ready ? button => void handoff(reviewed, button, editValue) : undefined}>
       {draftIssue ? <p role="status">Could not confirm saving this draft. Your text is still available here.</p> : null}
       {sourceChanged ? <p role="status">The original selection changed. Reopen Derive to choose the sources.</p> : null}
       {feedback}
