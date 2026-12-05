@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { NOTES_WORKSPACE_ID as workspaceId } from '@agentmux/host/notes-library'
 import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import recallReturn from '@agentmux/client-ui/brand/illustrations/concepts/recall-return.avif'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { directoryIdentity, homeZoneId } from '../src/shared/space-addresses'
 import { sourceFilesQuery } from '../src/shared/source-files'
@@ -82,6 +83,9 @@ it('retries the visible restored file in place, keeping the Region after another
   const view = <EditorPane tabId={tab.id} surface={surface} preview={<span>Original preview</span>} />
   await dom.render(view)
   await vi.waitFor(() => expect(dom.container.textContent).toContain('No file was found'))
+  const art = dom.container.querySelector('img')
+  expect(art?.getAttribute('src')).toBe(recallReturn)
+  expect(art?.getAttribute('alt')).toBe('')
   const tabs = useAppStore.getState().tabs
   await dom.render(<EditorPane tabId={tab.id} surface={{ ...surface }} />)
   expect(read).toHaveBeenCalledTimes(1)
@@ -94,6 +98,13 @@ it('retries the visible restored file in place, keeping the Region after another
   expect(read).toHaveBeenCalledTimes(3)
   expect(write).not.toHaveBeenCalled()
   expect(wrongSource).not.toHaveBeenCalled()
+})
+
+it('keeps ordinary file recovery free of artwork from other surfaces', async () => {
+  await dom.render(<EditorUnavailableState fileName="index.ts" note={false} source="Local" missing onRetry={vi.fn()} />)
+  expect(dom.container.querySelector('img')).toBeNull()
+  expect(action('Retry').disabled).toBe(false)
+  expect(action('Copy diagnostics').disabled).toBe(false)
 })
 
 it('copies only the displayed safe report, exposing manual selection on failure', async () => {
