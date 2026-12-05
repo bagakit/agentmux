@@ -150,11 +150,22 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       expect(subscription).toMatchObject({ ...grant, active: true, pending: false, collectedAt: null })
       await expect(call('context.read', { ...ref, sequence })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
       const rules = () => api.automation.call('automation.hooks', { target })
-      expect(await rules()).toEqual({ hooks: [{ ...ref, source, enabled: false }], next: null })
+      const context = {receiving:true,archive:false,retention:'metadata',read:'full'}
+      const pause = {...ref,target,receiving:false,expectedRevision:0}
+      expect(await call('context.delivery',pause)).toMatchObject({receiving:false,active:true,deliveryRevision:1})
+      expect(route).toHaveBeenCalledWith('local','context.delivery',pause,{transport:'unix'})
+      expect(await call('context.sharing',{source})).toMatchObject({items:[{
+        subscription:{...grant,receiving:false},personal:paused,hook:{context:{...context,receiving:false}}
+      }],next:null})
+      expect((await rules()).hooks[0]?.context).toEqual({...context,receiving:false})
+      expect(collect).toHaveBeenCalledOnce()
+      await expect(call('context.delivery',{...pause,receiving:true})).rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
+      await call('context.delivery',{...pause,receiving:true,expectedRevision:1})
+      expect(await rules()).toEqual({ hooks: [{ ...ref, source, enabled: false,context }], next: null })
       const change = { target, ...ref, enabled: true }
-      expect(await api.automation.call('automation.hook', change)).toEqual({ ...ref, source, enabled: true })
+      expect(await api.automation.call('automation.hook', change)).toEqual({ ...ref, source, enabled: true,context })
       expect(route).toHaveBeenCalledWith('local', 'automation.hook', change, { transport: 'unix' })
-      expect(await rules()).toEqual({ hooks: [{ ...ref, source, enabled: true }], next: null })
+      expect(await rules()).toEqual({ hooks: [{ ...ref, source, enabled: true,context }], next: null })
       expect(await call('context.sync', ref)).toMatchObject({ ...grant, pending: true, issue: null })
       expect(collect).toHaveBeenCalledTimes(2)
       expect(collect.mock.calls[0]![0]).toEqual(source)
@@ -210,6 +221,7 @@ it('rejects foreign frames, extra credentials and non-settings methods before ro
     const operation = { ...ref, operationId: 'original-operation' }
     const approval = { ...operation, source: { adapterId: 'fixture', accountId: 'account', channelId: 'room' }, text: 'original' }
     for (const [method, input] of [
+      ['context.sharing', {userId:'someone-else'}], ['context.delivery',{...ref,receiving:true}],
       ['context.approve', { ...approval, send: true }], ['context.send', operation], ['context.inspect', { ...operation, hostId: 'remote' }],
       ['context.profile', ref], ['context.connectors', { token: 'unsolicited' }], ['context.collect', { source: { ...approval.source, token: 'unsolicited' } }],
       ['context.disclose', approval], ['context.events', { ...ref, agent: true }], ['context.read', { ...ref, sequence: 0 }],

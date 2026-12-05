@@ -32,7 +32,8 @@ it('keeps connector identity independent of the platform, the original conversat
   expect(ids('messages')).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'prompts'])
   expect(ids('connectors')).toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark', 'human-slack'])
   expect(groups.find(item => item.id === 'human-context')?.icon).toBe('object.human-context')
-  expect(ids('human-context')).toEqual(['profile', 'context-sources', 'context-access'])
+  expect(ids('human-context')).toEqual(['profile', 'context-sources', 'context-sharing', 'context-access'])
+  expect(settingsCatalog.visibleSections('共享').map(item => item.id)).toContain('context-sharing')
   expect(ids('mote-context')).toEqual(['context-subscriptions'])
   expect(settingsCatalog.channelEntries.map(entry => entry.section)).toEqual(['lark', 'discord', 'telegram', 'slack'])
   for (const domain of ['open.feishu.cn', 'open.larksuite.com']) {

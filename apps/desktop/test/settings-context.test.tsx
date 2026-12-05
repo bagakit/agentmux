@@ -8,9 +8,9 @@ import type { DesktopContextMethod } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
-import { contextAccessSettingsModule, contextSubscriptionsSettingsModule } from '../src/renderer/src/components/settings/modules/context'
+import { contextAccessSettingsModule, contextSubscriptionsSettingsModule, contextSharingSettingsModule } from '../src/renderer/src/components/settings/modules/context'
 import { composerDOM } from './helpers/composer-dom-fixture'
-import { moteConfig, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { moteConfig, moteTopic, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 
 function deferred<T>() {
   let resolve!: (result: T) => void, reject!: (reason: Error) => void
@@ -21,6 +21,7 @@ function deferred<T>() {
 const dom = composerDOM()
 const render = (element: ReactNode) => dom.render(<ContextHomeProvider>{element}</ContextHomeProvider>)
 const props = { active: true, config: moteConfig, onClose() {}, onNavigate: vi.fn() }
+const { Pane: Sharing } = contextSharingSettingsModule
 const { Pane: Access } = contextAccessSettingsModule, { Pane: Subscriptions } = contextSubscriptionsSettingsModule
 const account = { adapterId: 'feishu', accountId: 'ou_original' }
 const source = { ...account, channelId: 'oc_selected' }
@@ -107,7 +108,7 @@ it('requires verified user and explicit chat, reads the original grant back and 
   await type('oc_new')
   await click('Grant read access')
   const grant = calls[3]![1] as UserContextParamsMap['context.subscribe']
-  expect(calls[3]).toEqual(['context.subscribe', { target, scope: { read: 'metadata' }, userId: 'local', subscriptionId: expect.any(String), source: { ...account, channelId: 'oc_new' } }])
+  expect(calls[3]).toEqual(['context.subscribe', { target, receiving: false, scope: { read: 'metadata' }, userId: 'local', subscriptionId: expect.any(String), source: { ...account, channelId: 'oc_new' } }])
   expect(dom.container.querySelector('li')?.textContent).toContain('oc_new')
   await click('Revoke…')
   await click('Cancel')
@@ -186,6 +187,8 @@ it('returns from Subscriptions to the same Mote, even when Access kept another m
   expect(pane.querySelector('select')?.selectedIndex).toBe(2)
   expect(pane.querySelector('[aria-label="Conversation ID"]')).toBeNull()
   expect(pane.textContent).not.toContain('["local"')
+  await select(1)
+  expect(pane.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe('oc_first')
 })
 
 it('keeps existing permissions visible for an archived Mote without offering a new grant', async () => {
@@ -249,7 +252,7 @@ it('limits Slack access to the chosen level and a complete half-open personal ar
   await click('Grant read access')
   expect(calls[3]).toEqual(['context.subscribe', {
     userId: 'local', target: (calls[0]![1] as UserContextParamsMap['context.ls']).target,
-    source: slack, subscriptionId: expect.any(String), scope: { read: 'summary', range: { from: Date.parse(start), to: Date.parse(end) } }
+    source: slack, receiving: false, subscriptionId: expect.any(String), scope: { read: 'summary', range: { from: Date.parse(start), to: Date.parse(end) } }
   }])
   expect(dom.container.querySelector('[data-subscription]')?.textContent).toContain('Text previews · History only')
   expect(dom.container.textContent).not.toContain('Message approval')
@@ -449,4 +452,179 @@ it('recovers the first unconfirmed operation after a second destination was appr
   expect(mock.mock.calls.at(-1)).toEqual(['context.inspect', { subscriptionId: 'other', operationId: second.operationId }])
   expect(dom.container.querySelector('.context-lookup .context-exact-message')?.textContent).toBe(second.text)
   expect(mock.mock.calls.filter(([method]) => method === 'context.approve')).toHaveLength(2)
+})
+
+it('grants a saved source from its exact page, opting in separately, and restores the manual draft', async () => {
+  await render(<Access {...props} />)
+  await click('Check account')
+  const context = vi.mocked(api.userContext.call)
+  context.mockResolvedValueOnce({ ...account, conversations: [{ name: 'Reviews', channelId: source.channelId }], next: null })
+  await click('Browse conversations')
+  expect(calls).toHaveLength(3)
+  expect(context.mock.calls.at(-1)).toEqual(['context.discover', account])
+  await choose('Conversations', source.channelId)
+  await choose('Reading level', 'summary')
+  context.mockResolvedValueOnce({ sources: [], next: source })
+  await click('Use a saved source')
+  expect(context.mock.calls.at(-1)).toEqual(['context.sources', {}])
+  context.mockResolvedValueOnce({ sources: [{ source: slack, retention: 'metadata', enabled: false, coverage: 'unknown',
+    more: false, range: null, revision: 'r1', collectedAt: null, issue: null }], next: null })
+  await click('Next sources')
+  expect(context.mock.calls.at(-1)).toEqual(['context.sources', { after: source }])
+  await choose('Saved source', '0')
+  expect(dom.container.textContent).toContain('Only metadata is kept')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Start receiving now"]')?.checked).toBe(false)
+  await dom.click('[aria-label="Start receiving now"]')
+  await click('Grant read access')
+  expect(calls[3]).toEqual(['context.subscribe', { target: (calls[0]![1] as UserContextParamsMap['context.ls']).target,
+    subscriptionId: expect.any(String), source: slack, scope: { read: 'metadata' }, receiving: true, userId: 'local' }])
+  await click('Check a new account')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe(source.channelId)
+  expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Reading level"]')?.value).toBe('summary')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Start receiving now"]')?.checked).toBe(false)
+})
+
+it('changes receiving on one exact grant only after confirmation, preserves review position and checks a failed resume', async () => {
+  fixtures = target => [{ ...row(target), deliveryRevision: 7 }, { ...row(target), source: slack, subscriptionId: 'other' }]
+  await render(<Subscriptions {...props} />)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  const pending = deferred<ContextSubscription>()
+  const context = vi.mocked(api.userContext.call)
+  context.mockReturnValueOnce(pending.promise)
+  const toggle = '[aria-label="Receive messages for first"]'
+  await dom.click(toggle)
+  expect(context.mock.calls.at(-1)).toEqual(['context.delivery', { target, subscriptionId: 'first', receiving: false, expectedRevision: 7 }])
+  expect(dom.container.querySelector<HTMLInputElement>(toggle)?.disabled).toBe(true)
+  expect(dom.container.querySelector<HTMLInputElement>(toggle)?.checked).toBe(true)
+  await act(async () => pending.resolve({ ...row(target), deliveryRevision: 8, receiving: false }))
+  const first = dom.container.querySelector('[data-subscription=first]')!
+  expect(first.textContent).toContain('Paused')
+  expect(first.textContent).toContain('Reviewed through #41')
+  expect(first.textContent).not.toContain('Sync next page')
+  expect(dom.container.querySelector('[data-subscription=other]')?.textContent).toContain('Sync next page')
+  context.mockRejectedValueOnce(new Error('Access changed'))
+  await dom.click(toggle)
+  expect(context.mock.calls.at(-1)).toEqual(['context.delivery', { target, subscriptionId: 'first', receiving: true, expectedRevision: 8 }])
+  expect(first.textContent).toContain('Refresh')
+  expect(dom.container.querySelector<HTMLInputElement>(toggle)?.checked).toBe(false)
+  await click('Refresh')
+  expect(dom.container.querySelector<HTMLInputElement>(toggle)?.checked).toBe(true)
+})
+
+function shared(target: ContextSubscription['target']): UserContextResultMap['context.sharing']['items'][number] {
+  return { subscription: { ...row(target), receiving: true, deliveryRevision: 9, scope: { read: 'summary' } },
+    personal: { source, retention: 'metadata', enabled: true, continuous: true, more: false, coverage: 'unknown',
+      revision: 'r1', collectedAt: null, range: null, issue: null },
+    hook: { subscriptionId: 'first', source, enabled: false, executable: true,
+      context: { read: 'summary', archive: false, retention: 'metadata', receiving: true },
+      rules: [{ event: 'direct', enabled: true, thread: 'reuse', prompt: 'Private prompt', debounceMs: 0, maxWaitMs: 60, revision: 1 }] },
+    latest: { id: 42, at: 5321, through: 8, subscriptionId: 'first', scheduleId: 'private', submissionId: 's',
+      execution: { event: 'direct', status: 'unknown', count: 3, revision: 1, issue: 'Private issue' } } }
+}
+
+it('routes Sharing to the original Home and grant, then offers the full list without scanning other Homes', async () => {
+  directory(3)
+  await dom.render(<SettingsPanel initialSection="context-access" onClose={() => {}} />)
+  await select(2)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  await select(1)
+  const context = vi.mocked(api.userContext.call)
+  context.mockClear().mockResolvedValueOnce({ items: [shared(target)], next: null })
+  await dom.click('nav [data-settings-target="context-sharing"]')
+  expect(context.mock.calls).toEqual([['context.sharing', {}]])
+  const pane = dom.container.querySelector('[data-settings-pane=context-sharing]')!
+  for (const fact of ['Analyst with a long persistent name', 'Background', 'Metadata only', 'Text previews', 'Direct messages', 'unknown'])
+    expect(pane.textContent).toContain(fact)
+  for (const privateValue of [account.accountId, source.channelId, 'Private prompt', 'Private issue', scratchWorkspace.path])
+    expect(pane.textContent).not.toContain(privateValue)
+  await click('Subscriptions', pane)
+  expect(context.mock.calls.slice(1)).toEqual([['context.ls', { target, subscriptionId: 'first' }]])
+  const subscriptions = dom.container.querySelector('[data-settings-pane=context-subscriptions]:not([hidden])')!
+  expect(subscriptions.querySelector('select')?.selectedIndex).toBe(2)
+  await click('Show all', subscriptions)
+  expect(context.mock.calls.at(-1)).toEqual(['context.ls', { target }])
+})
+
+it('keeps sharing observable without a local Home, filters exactly and retries uncertainty before revocation', async () => {
+  await render(<Subscriptions {...props} />)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  const item = shared({ ...target, expectedResource: { ...target.expectedResource, workspacePath: target.expectedResource.workspacePath + '-lost' } })
+  const context = vi.mocked(api.userContext.call)
+  context.mockClear().mockRejectedValueOnce(new Error('Private account failure'))
+  await render(<Sharing {...props} />)
+  expect(dom.container.textContent).toContain('Sharing status unknown')
+  expect(dom.container.textContent).not.toContain('Private account')
+  context.mockResolvedValueOnce({ items: [item], next: null })
+  await click('Refresh')
+  expect(dom.container.textContent).toContain('Home unavailable')
+  expect(dom.container.textContent).not.toContain('Subscriptions')
+  context.mockResolvedValueOnce({ items: [item], next: 'first' })
+  await click('Same conversation')
+  expect(context.mock.calls.at(-1)).toEqual(['context.sharing', { source }])
+  context.mockResolvedValueOnce({ items: [], next: null })
+  await click('Next page')
+  expect(context.mock.calls.at(-1)).toEqual(['context.sharing', { source, after: 'first' }])
+  expect(dom.container.textContent).toContain('No more grants')
+  context.mockResolvedValueOnce({ items: [item], next: null })
+  await click('First page')
+  const paused = { ...item.subscription, receiving: false, deliveryRevision: 10 }
+  context.mockResolvedValueOnce(paused).mockResolvedValueOnce({ items: [{ ...item, subscription: paused,
+    hook: { ...item.hook, context: { ...item.hook.context!, receiving: false } },
+    latest: { ...item.latest!, execution: { ...item.latest!.execution!, status: 'cancelled' } } }], next: null })
+  await dom.click('[role=switch]')
+  expect(context.mock.calls.slice(-2)).toEqual([['context.delivery',
+    { target: item.subscription.target, subscriptionId: 'first', receiving: false, expectedRevision: 9 }], ['context.sharing', { source }]])
+  expect(dom.container.querySelector<HTMLInputElement>('[role=switch]')?.disabled).toBe(true)
+  expect(dom.container.textContent).toContain('cancelled')
+  expect(dom.container.textContent).toContain('Paused · Direct messages')
+  await click('Revoke…')
+  await click('Cancel')
+  expect(context.mock.calls.some(([method]) => method === 'context.revoke')).toBe(false)
+  await click('Revoke…')
+  context.mockResolvedValueOnce({ ...item.subscription, active: false }).mockResolvedValueOnce({ items: [], next: null })
+  await click('Revoke access')
+  expect(context.mock.calls.slice(-2)).toEqual([['context.revoke', { subscriptionId: 'first' }], ['context.sharing', { source }]])
+  expect(dom.container.textContent).toContain('No grants for this conversation.')
+})
+
+it('opens an external calendar target on the original Home without showing a missing setting', async () => {
+  directory(2)
+  await render(<Subscriptions {...props} />)
+  await select(2)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  const field = JSON.stringify({ target })
+  calls.length = 0
+  await dom.render(<SettingsPanel initialSection="context-access" navigationRequest={{ section: 'context-access', field }} onClose={() => {}} />)
+  expect(calls).toEqual([['context.ls', { target }], ['context.connectors', {}]])
+  expect(dom.container.querySelector('[data-settings-target-issue]')).toBeNull()
+  expect(dom.container.querySelector('[data-settings-pane=context-access] select')?.textContent).toContain('Analyst')
+  expect(dom.container.querySelector<HTMLSelectElement>('[data-settings-pane=context-access] select')?.selectedIndex).toBe(2)
+})
+
+it('fetches one overview page regardless of the number of unrelated Homes, and keeps Hooks and Permissions exact', async () => {
+  await render(<Subscriptions {...props} />)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  const context = vi.mocked(api.userContext.call)
+  context.mockClear().mockResolvedValueOnce({ items: [shared(target)], next: null })
+  const navigate = vi.fn()
+  await render(<Sharing {...props} onNavigate={navigate} />)
+  expect(context.mock.calls).toEqual([['context.sharing', {}]])
+  const extra = Array.from({ length: 200 }, (_, i) => moteTopic('launcher:related-' + i, 'Mote', true))
+  await act(async () => {
+    useAppStore.setState({ scratchTopicSnapshots: {
+      [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), topics: [moteTopics[0]!, ...extra],
+        revision: 2, error: null, reading: false }
+    } })
+  })
+  expect(context.mock.calls).toEqual([['context.sharing', {}]])
+  await click('Hooks')
+  await click('Permissions')
+  const field = JSON.stringify({ target, subscriptionId: 'first' })
+  expect(navigate.mock.calls).toEqual([['automation-hooks', field], ['context-access', field]])
+  await render(<Sharing {...props} active={false} />)
+  expect(context.mock.calls).toEqual([['context.sharing', {}]])
+  context.mockResolvedValueOnce({ items: [], next: null })
+  await render(<Sharing {...props} />)
+  expect(context.mock.calls).toEqual([['context.sharing', {}], ['context.sharing', {}]])
+  expect(dom.container.textContent).toContain('No conversations shared yet.')
 })

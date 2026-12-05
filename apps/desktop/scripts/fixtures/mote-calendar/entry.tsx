@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { useEffect, useState } from 'react'
 import { DateTime } from 'luxon'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import type { AutomationHookParamsMap, AgentMuxRpcParams, AgentMuxRpcResult, ContinuousProgressLoop, ContinuousProgressTarget, FileReadResult,
+import type { ContextSubscription, UserContextParamsMap, AutomationHookParamsMap, AgentMuxRpcParams, AgentMuxRpcResult, ContinuousProgressLoop, ContinuousProgressTarget, FileReadResult,
   MoteDirectParamsMap, MoteGroupMessage, MoteGroupParamsMap, MoteGroupSummary, ScheduleParamsMap } from '@agentmux/core'
 import { parseMoteGroupResult } from '@agentmux/core/mote/group'
 import { parseMoteDirectResult } from '../../../../../packages/core/src/mote/direct'
@@ -22,6 +22,7 @@ import { MoteSpaceFrame } from '../../../src/renderer/src/components/MoteSpaceFr
 import { SpaceContentPresentationContext, useSpaceContentPresentationOwner } from '../../../src/renderer/src/lib/space-content-presentation'
 import { MoteFilesTool } from '../../../src/renderer/src/components/MoteFilesTool'
 import { MoteProfilePopover } from '../../../src/renderer/src/components/MoteProfilePopover'
+import { SettingsNavigation } from '../../../src/renderer/src/components/SettingsNavigation'
 import { WindowOverlayHost } from '../../../src/renderer/src/components/WindowOverlayHost'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
@@ -46,10 +47,11 @@ const scenario = new URLSearchParams(location.search).get('scenario')
 const discussionFilesProof = scenario === 'discussion-files'
 const occurrenceProof = scenario === 'calendar-occurrences'
 const hookProof = scenario === 'calendar-hooks'
+const contextProof = scenario === 'calendar-context'
 const densityProof = scenario === 'calendar-density' || hookProof
 const assignmentProof = scenario === 'calendar-assignments'
 const subscriptionProof = scenario === 'calendar-subscriptions'
-const navigationProof = discussionFilesProof || scenario === 'companion-navigation' || densityProof || occurrenceProof || assignmentProof || subscriptionProof
+const navigationProof = contextProof || discussionFilesProof || scenario === 'companion-navigation' || densityProof || occurrenceProof || assignmentProof || subscriptionProof
 mountThemeRuntime(window, { appAppearance: 'dark' })
 const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: workspacePath, name: 'Motes', kind: 'folder' }
 const rootPath = scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID)
@@ -86,6 +88,24 @@ const calendar = { kind: 'daily' as const, time: (new Date(_batchFixtureEpoch(0,
 const make = (id: string, index: number, prompt: string, due: number, rest: Partial<ContinuousProgressLoop> = {}): ContinuousProgressLoop => ({ ...targets[index]!,
   loopId: id, creationOperationId: 'original-' + id, futureIntentId: 'private-intent-' + id, revision: 2, intervalMs: 60_000, calendar, prompt, status: 'active', nextCheckAt: due, ...rest })
 const assignmentMote = { spaceId, zoneId, expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
+if (contextProof) {
+  const list: ContextSubscription[] = ['design-reviews','product-research','archive-design-review-2026-project-leads'].map((channelId,i) => ({
+    subscriptionId:'sub-'+i, target:assignmentMote, userId:'local', active:true, receiving:i !== 1, deliveryRevision:2,
+    source:{ adapterId:'chat',accountId:'studio',channelId }, reviewed:i === 0 ? 42 : 0, pending:i === 0,
+    scope:i === 0 ? { read:'summary' } : i === 1 ? { read:'metadata' } : { read:'full',range:{ from:nextNine-day,to:nextNine } },
+    more:false, collectedAt:null, issue:null
+  }))
+  api.userContext.call = (async (method:string,params:UserContextParamsMap['context.delivery']) => {
+    if (!sameMotePreferencesTarget(params.target,assignmentMote)) throw new Error('Unexpected Home')
+    calls.push({ method,params })
+    if (method === 'context.ls') return { subscriptions:list.slice(),next:null }
+    const index = list.findIndex(item => item.subscriptionId === params.subscriptionId)
+    const original = list[index]
+    if (method !== 'context.delivery' || !original || original.deliveryRevision !== params.expectedRevision)
+      throw new Error('Unexpected subscription or revision')
+    return list[index] = { ...original,receiving:params.receiving,deliveryRevision:params.expectedRevision+1 }
+  }) as typeof api.userContext.call
+}
 api.automation.call = (async (method: string, params: AutomationHookParamsMap['automation.history']) => {
   if (!sameMotePreferencesTarget(params.target, assignmentMote)) throw new Error('PRIVATE_FIXTURE_AUTOMATION_MISMATCH')
   calls.push({ method, params })
@@ -482,9 +502,13 @@ function Scene() {
         <div className="calendar-fixture__composer"><AgentSessionComposer key={sessionId} sessionId={sessionId} /></div>
       </section>
     </div>
-  return <DesktopClientUiProvider><WindowSidebarLayoutContext.Provider value={sidebars}><WindowOverlayHost /><main className="calendar-fixture" data-presentation={card ? 'card' : 'space'} data-navigation-proof={navigationProof || undefined}>
+  return <DesktopClientUiProvider><SettingsNavigation.Provider value={contextProof ? {
+    open:(section,_,field) => calls.push({ method:'settings.open',params:{ section,field } }),
+    openToolkit:() => {}, openHost:() => {}, openChannel:() => {}, channelEntries:[],channelPresentation:() => null,
+    openMoteConnection:() => {},chooseAgent:() => {}
+  } : null}><WindowSidebarLayoutContext.Provider value={sidebars}><WindowOverlayHost /><main className="calendar-fixture" data-presentation={card ? 'card' : 'space'} data-navigation-proof={navigationProof || undefined}>
     <header className="calendar-fixture__top"><span className="calendar-fixture__brand">Mote</span><span className="calendar-fixture__space-name">项目与日常合作</span><span className="calendar-fixture__private">Private visual fixture</span>{subscriptionProof ? <ToolsToggle /> : null}</header>
     {navigationProof ? <SpaceContentPresentationContext.Provider value={presentation}><MoteSpaceFrame workspaceId={workspace.id} active>{content}</MoteSpaceFrame></SpaceContentPresentationContext.Provider> : content}
-  </main></WindowSidebarLayoutContext.Provider></DesktopClientUiProvider>
+  </main></WindowSidebarLayoutContext.Provider></SettingsNavigation.Provider></DesktopClientUiProvider>
 }
 createRoot(document.getElementById('root')!).render(<Scene />)

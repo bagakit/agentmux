@@ -56,6 +56,27 @@ app.whenReady().then(async () => {
         if (page === 'automation-hooks') {
           const control = '[data-settings-pane=automation-hooks] [role=switch]'
           await until('document.querySelector("' + control + '")')
+          const reads = 'window.conversationChannelsProof.calls.filter(c=>/^(automation|context)\\./.test(c.method)).length'
+          const before = await read(reads)
+          const preview = '.hook-source:first-child .hook-preview'
+          for (const [i, name, outcome] of [
+            [1, 'group', '240 characters'], [2, 'mention', 'Mote main conversation'], [3, 'direct', 'Existing internal Thread']
+          ]) {
+            await click(preview + ' button:nth-child(' + i + ')')
+            await until('document.querySelector("' + preview + ' [role=status]").textContent.includes("' + outcome + '")')
+            await read('document.querySelector(".hook-source").scrollIntoView({block:"start"})')
+            await capture('automation-preview-' + name + '-' + suffix)
+            if (name === 'group') {
+              await read('window.conversationChannelsProof.theme("light")')
+              await capture('automation-preview-light-' + suffix)
+              await read('window.conversationChannelsProof.theme("dark")')
+            }
+          }
+          await click(preview + ' button:first-child')
+          await read('document.querySelector(".hook-source:last-child").scrollIntoView({block:"start"})')
+          await until('document.querySelector(".hook-source:last-child .hook-preview [role=status]").textContent.includes("Receiving is off")')
+          await capture('automation-preview-off-' + suffix)
+          assert.equal(await read(reads), before, 'Examples only change the preview')
           if (!narrow) await click(control)
           await until('document.querySelector("' + control + '")?.checked')
           const manage = '[data-settings-pane=automation-hooks] [aria-label^="Allow Main"]'
@@ -81,7 +102,7 @@ app.whenReady().then(async () => {
       }
       const button = (pane, text) => 'js:[...document.querySelectorAll("[data-settings-pane=' + pane + '] button")].find(b => b.textContent === "' + text + '")'
       const theme = mode => read('window.conversationChannelsProof.theme("' + mode + '")')
-      for (const page of ['human-lark', 'human-slack', 'context-sources', 'context-access', 'context-subscriptions']) {
+      for (const page of ['human-lark', 'human-slack', 'context-sources', 'context-access', 'context-subscriptions', 'context-sharing']) {
         const checks = await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length')
         await navigate(page, narrow)
         assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
@@ -141,6 +162,19 @@ app.whenReady().then(async () => {
           await capture('source-history-' + suffix)
         }
         if (page === 'context-access') {
+          await click(button(page, 'Use a saved source'))
+          const picker = panel + ' select[aria-label="Saved source"]'
+          await until('!!document.querySelector(`' + picker + '`)')
+          await read('document.querySelector(`' + picker + '`).focus()')
+          for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? 's' : 'S' })
+          await until('!!document.querySelector("' + panel + ' fieldset [role=switch]")')
+          await read('document.querySelector("' + panel + ' fieldset").scrollIntoView({block:"center"})')
+          await capture('context-grant-' + suffix)
+          await click(panel + ' fieldset [role=switch]')
+          await until('document.querySelector("' + panel + ' fieldset [role=switch]").checked')
+          await capture('context-grant-on-' + suffix)
+          await click(button(page, 'Change source'))
+          await click(button(page, 'Check a new account'))
           await click(button(page, 'Message approval'))
           await read('document.querySelector("' + panel + ' [data-subscription]").scrollIntoView({block:"start"})')
           await capture('context-approval-' + suffix)
@@ -196,7 +230,7 @@ app.whenReady().then(async () => {
     const facts = await read('({calls:window.conversationChannelsProof.calls,errors:window.conversationChannelsProof.errors})')
     assert.deepEqual(facts.errors, [])
     assert.deepEqual([...new Set(facts.calls.map(call => call.method).filter(name => name.startsWith('context.')))].sort(),
-      ['context.account', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sources'])
+      ['context.account', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sharing', 'context.sources'])
     assert.deepEqual(facts.calls.filter(call => call.method === 'automation.hook').map(call => call.input.delegated),
       [undefined, false, true, false, true])
     assert.equal(facts.calls.filter(call => call.method === 'device.link').length, 1)

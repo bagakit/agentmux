@@ -11,6 +11,7 @@ import { DateTime } from 'luxon'
 import * as scheduleClock from '../src/renderer/src/lib/schedule-clock'
 import * as scheduleCalendar from '@agentmux/core/schedule-calendar'
 import { MoteCalendar } from '../src/renderer/src/components/MoteCalendar'
+import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { motePresenceSourceId } from '@agentmux/core/mote-preferences'
 import { MoteUpcoming } from '../src/renderer/src/components/MoteUpcoming'
 import { MoteDetailsPanel } from '../src/renderer/src/components/MoteDetailsPanel'
@@ -1716,4 +1717,94 @@ it('combines calendar filters across views and restores original arrangements wi
   expect(api.schedule.pause).not.toHaveBeenCalled()
   expect(api.schedule.resume).not.toHaveBeenCalled()
   expect(api.schedule.cancel).not.toHaveBeenCalled()
+})
+
+describe('Mote calendar Human Context', () => {
+  const subscription = {
+    userId:'local' as const, target:moteTarget, source:{ adapterId:'chat',accountId:'work',channelId:'design' },
+    subscriptionId:'design-access', active:true, pending:true, reviewed:42, more:false, collectedAt:null, issue:null,
+    scope:{ read:'metadata' as const }
+  }
+  const dialog = () => document.querySelector<HTMLElement>('.mote-context')!
+  const toggle = () => dialog().querySelector<HTMLInputElement>('[role=switch]')!
+  const click = async (title:string) => {
+    const control = [...dialog().querySelectorAll('button')].find(el => el.textContent?.trim() === title)
+    expect(control,title).toBeDefined()
+    await act(async () => control!.click())
+  }
+
+  it('reads only on demand and uses the confirmed delivery revision and exact Home without changing schedules', async () => {
+    await owner([saved('scheduled')])
+    const open = vi.fn()
+    const call = vi.spyOn(api.userContext,'call').mockResolvedValueOnce({ subscriptions:[subscription],next:null })
+      .mockResolvedValueOnce({ ...subscription,receiving:false,deliveryRevision:1 })
+      .mockRejectedValueOnce(new Error('Subscription changed'))
+      .mockResolvedValueOnce({ subscriptions:[{ ...subscription,receiving:false,deliveryRevision:3 }],next:null })
+      .mockResolvedValueOnce({ ...subscription,receiving:true,deliveryRevision:4 })
+    await dom.render(<SettingsNavigation.Provider value={{ open, openToolkit:vi.fn(), openHost:vi.fn(), openChannel:vi.fn(),
+      channelEntries:[],channelPresentation:() => null,openMoteConnection:vi.fn(),chooseAgent:vi.fn() }}>
+      <MoteCalendar scope={scope} reference={reference} active />
+    </SettingsNavigation.Provider>)
+    expect(call).not.toHaveBeenCalled()
+    const schedules = vi.mocked(api.schedule.list).mock.calls.length
+    await button('Context')
+    expect(call.mock.calls).toEqual([['context.ls',{ target:moteTarget }]])
+    expect(toggle().checked).toBe(true)
+    expect(dialog().textContent).toContain('Metadata only')
+    await act(async () => toggle().click())
+    expect(call).toHaveBeenLastCalledWith('context.delivery',{ target:moteTarget,subscriptionId:'design-access',receiving:false,expectedRevision:0 })
+    expect(toggle().checked).toBe(false)
+    expect(dialog().textContent).toContain('Reviewed through #42')
+    await act(async () => toggle().click())
+    expect(call).toHaveBeenLastCalledWith('context.delivery',{ target:moteTarget,subscriptionId:'design-access',receiving:true,expectedRevision:1 })
+    expect(toggle().checked).toBe(false)
+    expect(dialog().querySelector('[role=alert]')?.textContent).toContain('Refresh')
+    await click('Refresh')
+    await act(async () => toggle().click())
+    expect(call).toHaveBeenLastCalledWith('context.delivery',{ target:moteTarget,subscriptionId:'design-access',receiving:true,expectedRevision:3 })
+    expect(toggle().checked).toBe(true)
+    await click('Manage access')
+    expect(open).toHaveBeenCalledWith('context-access',undefined,JSON.stringify({ target:moteTarget }))
+    expect(dialog()).toBeNull()
+    expect(call).toHaveBeenCalledTimes(5)
+    expect(api.schedule.list).toHaveBeenCalledTimes(schedules)
+  })
+
+  it('allows an archived Mote to pause and restores the resume action when its original Home returns', async () => {
+    await owner([])
+    const archived = { ...scope,topic:{ ...scope.topic,moteArchive:{ state:'archived' as const,version:'v2' } } }
+    const call = vi.spyOn(api.userContext,'call').mockResolvedValueOnce({ subscriptions:[subscription],next:null })
+      .mockResolvedValueOnce({ ...subscription,receiving:false,deliveryRevision:1 })
+    await dom.render(<MoteCalendar scope={archived} active />)
+    await button('Context')
+    expect(toggle().disabled).toBe(false)
+    await act(async () => toggle().click())
+    expect(toggle().disabled).toBe(true)
+    expect(dialog().textContent).toContain('Restore this archived Mote')
+    await dom.render(<MoteCalendar scope={scope} active />)
+    expect(toggle().disabled).toBe(false)
+    expect(toggle().checked).toBe(false)
+    expect(call).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a failed page retryable and retires its response on a Home change', async () => {
+    await owner([])
+    const late = Promise.withResolvers<{ subscriptions:typeof subscription[]; next:null }>()
+    const call = vi.spyOn(api.userContext,'call')
+      .mockResolvedValueOnce({ subscriptions:[subscription],next:subscription.subscriptionId })
+      .mockRejectedValueOnce(new Error('Read interrupted')).mockReturnValueOnce(late.promise)
+    await dom.render(<MoteCalendar scope={scope} active />)
+    await button('Context')
+    await click('Next page')
+    expect(dialog().querySelector('[role=alert]')).not.toBeNull()
+    await click('Refresh')
+    expect(call.mock.calls.slice(1)).toEqual(Array(2).fill(['context.ls',{ target:moteTarget,after:'design-access' }]))
+    await dom.render(<MoteCalendar scope={{ ...scope,workspace:{ ...scope.workspace,hostId:'remote' } }} active />)
+    await act(async () => { late.resolve({ subscriptions:[subscription],next:null }); await late.promise })
+    expect(dialog()).toBeNull()
+    await button('Context')
+    expect(dialog().textContent).toContain('original local Home')
+    expect(dialog().querySelector('[role=switch]')).toBeNull()
+    expect(call).toHaveBeenCalledTimes(3)
+  })
 })

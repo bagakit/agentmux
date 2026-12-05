@@ -4,6 +4,7 @@ const { join } = require('node:path')
 const assert = require('node:assert/strict')
 
 const [html, evidence] = process.argv.slice(2)
+const contextProof = process.argv.includes('--context')
 const hookProof = process.argv.includes('--hooks')
 const occurrenceProof = process.argv.includes('--occurrences')
 const assignmentProof = process.argv.includes('--assignments')
@@ -21,7 +22,7 @@ app.whenReady().then(async () => {
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } })
     win.webContents.on('console-message', (_event, info) => { if (info.level === 'error') result.errors.push(info.message) })
-    await win.loadFile(html, { query: { workspacePath: join(evidence, 'workspace'), scenario: hookProof ? 'calendar-hooks' : occurrenceProof ? 'calendar-occurrences' : subscriptionProof ? 'calendar-subscriptions' : assignmentProof ? 'calendar-assignments' : 'calendar-density' } })
+    await win.loadFile(html, { query: { workspacePath: join(evidence, 'workspace'), scenario: contextProof ? 'calendar-context' : hookProof ? 'calendar-hooks' : occurrenceProof ? 'calendar-occurrences' : subscriptionProof ? 'calendar-subscriptions' : assignmentProof ? 'calendar-assignments' : 'calendar-density' } })
     win.webContents.focus()
     const read = async script => {
       try { return await win.webContents.executeJavaScript(script) }
@@ -99,6 +100,71 @@ app.whenReady().then(async () => {
     }
     await waitFor(`!!${control('[role="tab"]', 'Calendar')}`, 'Calendar tab')
     await click(control('[role="tab"]', 'Calendar'))
+    if (contextProof) {
+      const trigger = locator('.mote-calendar__context'), panel = locator('.mote-context')
+      const toggle = locator('.mote-context [role=switch]')
+      const facts = 'window.moteCalendarScene.facts()'
+      const initial = await read(facts)
+      await waitFor(trigger+'?.getBoundingClientRect().width > 0','context trigger')
+      await settleMotion()
+      await reach(trigger)
+      await capture('context-toolbar')
+      assert.equal(await read(facts+'.calls.some(c=>c.method.startsWith("context."))'),false)
+      const slow = await win.webContents.insertCSS('.mote-context[data-state="open"]{animation-duration:1800ms!important}')
+      await click(trigger)
+      await waitFor(toggle+'?.checked','original subscription')
+      const opacity = await read(`(async () => {
+        const anim=${panel}.getAnimations().find(a=>a.animationName==='dialog-surface-enter')
+        anim.pause()
+        await anim.ready
+        anim.currentTime=Number(anim.effect.getTiming().duration)/2
+        window.contextOpening=anim
+        return Number(getComputedStyle(${panel}).opacity)
+      })()`)
+      assert.ok(opacity>0 && opacity<1)
+      await capture('context-enter')
+      await read('window.contextOpening.finish()')
+      await win.webContents.removeInsertedCSS(slow)
+      await settleMotion()
+      await capture('context-receiving')
+      await click(toggle)
+      await waitFor(toggle+'?.checked===false','paused')
+      await settleMotion()
+      await capture('context-paused')
+      key('Escape')
+      await waitFor('!'+panel+'&& document.activeElement==='+trigger,'restored focus')
+      win.webContents.debugger.attach('1.3')
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{ features:[{ name:'prefers-reduced-motion',value:'reduce' }] })
+      await read('window.moteCalendarScene.theme("light")')
+      win.setContentSize(390,670)
+      await waitFor('window.innerWidth===390','narrow window')
+      await settleMotion()
+      await reach(trigger)
+      await reach(locator('.mote-calendar__saved-button'))
+      await reach(locator('.mote-calendar__discover-button'))
+      await reach(locator('.mote-calendar__create'))
+      await capture('context-toolbar-narrow')
+      await click(trigger)
+      await waitFor(toggle+'?.checked===false','paused after reopen')
+      await click(toggle)
+      await waitFor(toggle+'?.checked','resumed')
+      await settleMotion()
+      assert.ok(await read('[...document.querySelectorAll(".mote-context .context-delivery strong")].every(el => el.getClientRects().length===1 && el.offsetHeight<24)'))
+      await capture('context-resumed-narrow')
+      assert.equal(await read(panel+'.scrollWidth<='+panel+'.clientWidth'),true)
+      const final = await read(facts)
+      assert.deepEqual(final.sessions,initial.sessions)
+      assert.deepEqual(final.drafts,initial.drafts)
+      assert.deepEqual(final.records,initial.records)
+      const calls = final.calls.filter(item=>item.method.startsWith('context.'))
+      assert.deepEqual(calls.map(item=>item.method),['context.ls','context.delivery','context.ls','context.delivery'])
+      assert.deepEqual([calls[1],calls[3]].map(({params})=>[params.subscriptionId,params.receiving,params.expectedRevision]),
+        [['sub-0',false,2],['sub-0',true,3]])
+      result.observations = { calls,opacity,focusRestored:true,wide:[1440,900],narrow:[390,670],reducedMotion:true }
+      assert.deepEqual(result.errors,[])
+      result.passed = true
+      return
+    }
     if (subscriptionProof) {
       await view('Upcoming')
       const thread = '[data-schedule-id="calendar-thread-preview"]'

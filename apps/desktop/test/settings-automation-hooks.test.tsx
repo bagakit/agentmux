@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { AutomationHook } from '@agentmux/core'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
@@ -259,4 +260,142 @@ it.each([
   expect(call.mock.calls[1]?.[1]).toHaveProperty('rule',input)
   await action('Pause Group messages')
   expect(call.mock.calls[3]?.[1]).toHaveProperty('rule',{...input,revision:2})
+})
+
+const live = { receiving: true, archive: false, read: 'summary', retention: 'full' } as const
+const dedicated = { ...saved.rules[0]!, thread: 'reuse' as const, access: 'around' as const }
+const mention = { ...saved.rules[0]!, event: 'mention' as const, debounceMs: 1250, maxWaitMs: 4000, prompt: 'Check the mention.' }
+const direct = { ...dedicated, event: 'direct' as const, access: 'hits' as const, debounceMs: 0 }
+const preview = () => pane().querySelector('[aria-label="Preview the next message"] [role="status"]')!.textContent
+const configured = { ...source, rules: [dedicated, mention, direct], context: live }
+
+it.each([0, 49])('previews saved routes without reading, writing or revisiting %i unrelated subscriptions', async count => {
+  const other = vi.fn(() => configured.rules)
+  const unrelated = Array.from({ length: count }, (_, index) => ({
+    ...configured, subscriptionId: 'other-' + index, source: { ...source.source, channelId: 'room-' + index },
+    get rules() { return other() }
+  }))
+  const grants = vi.spyOn(api.userContext, 'call')
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [configured, ...unrelated], next: null })
+  await open()
+  expect(preview()).toContain('Dedicated Thread')
+  expect(preview()).toContain('240 characters')
+  expect(preview()).toContain('5 shared messages before and 5 after')
+  expect(preview()).toContain('30 s without another match')
+  expect(preview()).toContain('120 s from the first match')
+  await action('Edit Group messages')
+  await field('Hook prompt', 'Unsaved instructions')
+  await field('Hook Thread', 'shared')
+  expect(other.mock.calls.length).toBeGreaterThanOrEqual(count)
+  other.mockClear()
+  await click('Group @me')
+  expect(preview()).toContain('takes priority')
+  expect(preview()).toContain('Shared automation Thread')
+  expect(preview()).toContain('Event and count only')
+  expect(preview()).toContain('1.25 s without another match')
+  expect(preview()).not.toContain(dedicated.prompt)
+  await click('Direct message')
+  expect(preview()).toContain('as soon as a match is detected')
+  expect(preview()).not.toContain('5 shared messages')
+  await click('Group message')
+  expect(preview()).toContain(dedicated.prompt)
+  expect(preview()).toContain('Dedicated Thread')
+  expect(pane().querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Unsaved instructions')
+  expect(other).not.toHaveBeenCalled()
+  expect(call).toHaveBeenCalledOnce()
+  expect(grants).not.toHaveBeenCalled()
+})
+
+it('uses the group rule for a native mention when mention handling is paused and withholds its preview', async () => {
+  vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [
+    { ...configured, rules: [dedicated, { ...mention, enabled: false }] }
+  ], next: null })
+  await open()
+  await click('Group @me')
+  expect(preview()).toContain('group rule handles this once')
+  expect(preview()).toContain('Previews hide mentions')
+  expect(preview()).not.toContain('240 characters')
+  const radio = () => pane().querySelector<HTMLButtonElement>('[role="radio"][aria-checked=true]')!
+  expect(radio().textContent).toBe('Group @me')
+  await dom.press('ArrowRight', {}, radio())
+  expect(radio().textContent).toBe('Direct message')
+  expect(preview()).toContain('No run')
+  expect(preview()).not.toContain('Goes to')
+})
+
+it.each<[AutomationHook, string]>([
+  [{ ...configured, context: { ...live, receiving: false } }, 'Receiving is off'],
+  [{ ...configured, context: { ...live, archive: true }, executable: false }, 'History only'],
+  [{ ...configured, rules: [{ ...dedicated, enabled: false }] }, 'This rule is paused'],
+  [{ ...source, rules: configured.rules }, 'reading limits are unknown'],
+  [{ ...configured, executable: false }, 'Event execution unavailable']
+])('does not promise a run when %s is restricted', async (hook, reason) => {
+  vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [hook], next: null })
+  await open()
+  expect(preview()).toContain(reason)
+  expect(preview()).not.toContain('Goes to')
+  expect(preview()).not.toContain(dedicated.prompt)
+})
+
+it.each([
+  ['metadata', 'full', 'cannot read text'],
+  ['full', 'metadata', 'keeps no text'],
+  ['full', 'full', 'Full text of the matched message']
+] as const)('applies the %s read and %s retention limits to matched content', async (read, retention, expected) => {
+  vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [
+    { ...configured, context: { ...live, read, retention } }
+  ], next: null })
+  await open()
+  expect(preview()).toContain(expected)
+  expect(preview()).not.toContain('240 characters')
+})
+
+it('opens just the requested chat, handles missing access, and returns to all chats in that Home', async () => {
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page)
+    .mockResolvedValueOnce({ hooks: [], next: null }).mockResolvedValueOnce({ hooks: [configured], next: null })
+  await open(2)
+  await select(2)
+  const { target } = call.mock.calls[0]![1]
+  const field = JSON.stringify({ target, subscriptionId: ' chosen chat ' })
+  await dom.render(<SettingsPanel visible navigationRequest={{ section: 'automation-hooks', field }} onClose={() => {}} />)
+  expect(call.mock.calls[1]).toEqual(['automation.hooks', { target, subscriptionId: ' chosen chat ' }])
+  expect(pane().querySelector('[data-settings-target-issue]')).toBeNull()
+  expect(pane().textContent).toContain('subscription is unavailable')
+  expect(pane().textContent).not.toContain('room-a')
+  await click('Show all')
+  expect(call.mock.calls[2]).toEqual(['automation.hooks', { target }])
+  expect(preview()).toContain('Dedicated Thread')
+})
+
+it('keeps unsaved edits with the exact subscription when returning to all chats', async () => {
+  const other = { ...configured, subscriptionId: 'other' }
+  const call = vi.spyOn(api.automation, 'call')
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce({ hooks: [configured], next: null })
+    .mockResolvedValueOnce({ hooks: [other, configured], next: null })
+  await open()
+  const { target } = call.mock.calls[0]![1]
+  const address = JSON.stringify({ target, subscriptionId: configured.subscriptionId })
+  await dom.render(<SettingsPanel visible navigationRequest={{ section: 'automation-hooks', field: address }} onClose={() => {}} />)
+  await action('Edit Group messages')
+  await field('Hook prompt', 'Keep the unsubmitted draft')
+  await click('Show all')
+  const rows = pane().querySelectorAll('.hook-source')
+  expect(rows[0]?.querySelector('textarea')).toBeNull()
+  expect(rows[1]?.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Keep the unsubmitted draft')
+  expect(call.mock.calls.map(([method]) => method)).toEqual(['automation.hooks', 'automation.hooks', 'automation.hooks'])
+})
+
+it.each(['Subscriptions', 'Access & Permissions'])('takes the same chat and Home to %s without changing the grant', async label => {
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValue({ hooks: [configured], next: null })
+  const context = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce({ subscriptions: [], next: null }).mockResolvedValue({ connectors: [] })
+  await open(2)
+  await select(2)
+  const { target } = call.mock.calls[0]![1]
+  await click(label)
+  expect(context.mock.calls[0]).toEqual(['context.ls', { target, subscriptionId: configured.subscriptionId }])
+  expect(context.mock.calls.map(([method]) => method)).toEqual(label === 'Subscriptions'
+    ? ['context.ls'] : ['context.ls', 'context.connectors'])
+  expect(call).toHaveBeenCalledOnce()
 })
