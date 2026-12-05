@@ -39,8 +39,8 @@ function CreationPathMark({ path, chinese }: { path: FocusCreationPath; chinese:
 }
 
 function disclosureName(branch: FocusCreationRow, name: string, chinese: boolean) {
-  if (chinese) return `${branch.expanded ? '折叠' : '展开'} ${name} ${branch.creationOnly ? '创建的会话' : '的下级任务'}`
-  return `${branch.expanded ? 'Collapse' : 'Expand'} ${branch.creationOnly ? 'agents created by' : 'child tasks of'} ${name}`
+  if (chinese) return `${branch.expanded ? '折叠' : '展开'} ${name} 的下级会话`
+  return `${branch.expanded ? 'Collapse' : 'Expand'} child tasks of ${name}`
 }
 
 export function FocusCreationBranch({ branch, name, guides, language = 'en', onToggle, onOpenRelated }: {

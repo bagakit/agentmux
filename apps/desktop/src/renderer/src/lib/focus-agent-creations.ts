@@ -187,7 +187,6 @@ export type FocusCreationRow = {
   guides: readonly number[]
   depth: number
   childCount: number
-  creationOnly: boolean
   path?: FocusCreationPath | undefined
   references: readonly { context: FocusContext; label: string | undefined; path: FocusCreationPath }[]
   expanded: boolean
@@ -232,15 +231,13 @@ export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentC
       const { context, depth, guides } = stack.pop()!
       const key = contextKey(context)
       const descendants = children.get(key) ?? []
-      const branches = projected.children.get(key) ?? []
-      const references = branches.flatMap(({ child, path }) => {
+      const references = (projected.children.get(key) ?? []).flatMap(({ child, path }) => {
         const childKey = contextKey(child)
         return needsReference(key, childKey) && visible.has(childKey)
           ? [{ context: child, path, label: local.has(childKey) ? section?.get(childKey)?.name : child.workspaceName }] : []
       })
       const expanded = !collapsed.has(key) || revealAncestors.has(key)
       rows.set(key, { depth, guides, path: depth ? projected.parents.get(key)?.path : undefined,
-        creationOnly: branches.every(branch => branch.path.kind === 'creation'),
         childCount: descendants.length + references.length, references: expanded ? references : [], expanded })
       displayed[bucket].push(context)
       if (expanded && descendants.length) {
