@@ -1043,6 +1043,71 @@ it('a failed source watch stays visible until that subscription actually recover
   expect(recovery.status().state).toBe('idle'); expect(healthy.subscribe).toHaveBeenCalledTimes(1)
 })
 
+it('bounds subscription gaps across unrelated cuts and rechecks missed writes on reattachment', async ({ task }) => {
+  const path = await root(), original = join(path, 'original'), draft = join(path, 'draft')
+  await writeFile(original, 'before')
+  await writeFile(draft, 'initial')
+  const file = fileSource('watched', original)
+  const watchGap = { sourceId: file.id, code: 'EIO' }
+  const memberGap = { ...watchGap, memberId: 'missing-member' }
+  let broken = true, missing = true, notify!: () => void
+  const subscribe = vi.fn((changed: () => void) => {
+    if (broken) throw Object.assign(Error('subscription unavailable'), { code: watchGap.code })
+    notify = changed
+    return () => {}
+  })
+  const watched: RecoverySource = { id: file.id, subscribe, async capture(output) {
+    return { ...await file.capture(output), gaps: missing ? [memberGap] : [] }
+  } }
+  const other = fileSource('draft', draft), recovery = owner(path, [watched, other])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const automatic = () => {
+    vi.advanceTimersByTime(30_000)
+    expect(recovery.status().state).toBe('capturing')
+    return recovery.capture({ changedOnly: true })
+  }
+  try {
+    recovery.start()
+    const first = await automatic()
+    expect(first.gaps).toEqual([watchGap, memberGap])
+    const initialGapBytes = Buffer.byteLength(JSON.stringify(first.gaps))
+    let maxGapBytes = initialGapBytes
+    await writeFile(original, 'missed while offline')
+    for (let index = 0; index < 12; index++) {
+      await writeFile(draft, 'revision-' + index)
+      recovery.changed(other.id)
+      const cut = await automatic()
+      expect(cut.gaps).toEqual(first.gaps)
+      maxGapBytes = Math.max(maxGapBytes, Buffer.byteLength(JSON.stringify(cut.gaps)))
+      expect(recovery.status().issue).toBe('EIO')
+    }
+    const unrelatedCuts = other.capture.mock.calls.length - 1
+    const sourceCapturesBeforeRecovery = file.capture.mock.calls.length
+    expect(unrelatedCuts).toBe(12)
+    expect(sourceCapturesBeforeRecovery).toBe(1)
+    expect(maxGapBytes).toBe(initialGapBytes)
+    broken = false
+    recovery.changed(other.id)
+    const recovered = await automatic()
+    const sourceCapturesAfterRecovery = file.capture.mock.calls.length
+    const watchAttempts = subscribe.mock.calls.length
+    expect(sourceCapturesAfterRecovery).toBe(2)
+    expect(recovered.gaps).toEqual([memberGap])
+    expect(recovery.status().issue).toBe('RECOVERY_COVERAGE_INCOMPLETE')
+    const cold = owner(path, [watched, other])
+    const { manifest } = await cold.readManifest(recovered.generationId, true)
+    const member = manifest.sources.find(source => source.id === file.id)!.members[0]!
+    expect(await readFile(cold.blobPath(member.sha256), 'utf8')).toBe('missed while offline')
+    missing = false
+    notify()
+    expect((await automatic()).gaps).toEqual([])
+    expect(recovery.status()).toMatchObject({ state: 'idle', issue: null, pending: false })
+    expect(subscribe).toHaveBeenCalledTimes(watchAttempts)
+    Object.assign(task.meta, { benchmark: { subscription: { unrelatedCuts, watchAttempts, sourceCapturesBeforeRecovery,
+      sourceCapturesAfterRecovery, initialGapBytes, maxGapBytes, remainingGaps: recovered.gaps.length } } })
+  } finally { await recovery.dispose(); vi.useRealTimers() }
+})
+
 it('the Session source observes another valid Store writer rather than only its own object callbacks', async () => {
   const path = await root(), first = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite')), second = new AgentMuxFileAgentSessionStore(first.path)
   await first.loadMetadata()
