@@ -61,9 +61,10 @@ async function fixture(total: number, unrelated: number, sourcePages = 8) {
   return { ...f, rpc, ref, snapshot: snapshot! }
 }
 
-it('opens the same latest page in bounded work and replays it without rereading or measuring original bodies', async () => {
+it('opens the same latest page in bounded work and replays it without rereading or measuring original bodies', async ({ task }) => {
   const pageSize = 20, latest = Array.from({ length: pageSize }, (_, index) => native(`latest-${index}`, 'Original body 中🙂. '.repeat(72)))
   const coldByteCounts: number[] = []
+  const benchmark: Record<string, Record<string, number>> = {}
   for (const total of [100, 1000]) {
     const prefix = Array.from({ length: total - pageSize }, (_, index) => native(`earlier-${index}`, 'Earlier body. '.repeat(110)))
     const f = await nativeHistoryFixture('claude', jsonl([...prefix, ...latest])); closes.push(f.close)
@@ -97,6 +98,10 @@ it('opens the same latest page in bounded work and replays it without rereading 
       expect(warm.revisionCalls).toBeLessThanOrEqual(4 * pageSize)
     }
 
+    benchmark['records-' + total] = {
+      total, pageItems: page.window.itemCount, coldBytes: cold.nativeBytes, coldRevisionCalls: cold.revisionCalls,
+      replays: repeats.length, replayBytes: repeats.reduce((bytes, replay) => bytes + replay.nativeBytes, 0)
+    }
     let snapshot = accepted.snapshot
     for (let index = 0; index < 3; index++) {
       await appendFile(f.path, jsonl([native(`later-${index}`)]))
@@ -113,6 +118,7 @@ it('opens the same latest page in bounded work and replays it without rereading 
     ]) }) }))
   }
   expect(coldByteCounts[1]).toBe(coldByteCounts[0])
+  Object.assign(task.meta, { benchmark })
 })
 
 function writerExit(agentSessionId: string, run: { runId: string }): AgentMuxContinuityOperation {

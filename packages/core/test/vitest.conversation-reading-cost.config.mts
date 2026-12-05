@@ -26,9 +26,9 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
       const target = '): HistoryNavigation {'
       if (source.split(target).length !== 2) throw Error('Missing unique actual navigation owner')
       code = source.replace(target, target + '\n  ' + counter('navigationCalls'))
-      const signing = "function encode(value: Cursor, marker = ''): string {"
+      const signing = "return body + '.' + createHmac('sha256', key).update(body)"
       if (code.split(signing).length !== 2) throw Error('Missing unique signed reader cursor owner')
-      code = code.replace(signing, signing + '\n  if (value.group) { ' + counter('groupSignatures') + ' }')
+      code = code.replace(signing, 'if (value.group) { ' + counter('groupSignatures') + ' }\n  ' + signing)
       const size = 'Buffer.byteLength(JSON.stringify(entry))'
       if (code.split(size).length !== 2) throw Error('Missing unique wire entry measurement')
       code = code.replace(size, 'measureWireEntry(entry)') +
@@ -90,8 +90,8 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
     const selected = mutation === 'legacy-all' ? [edits['repeat-navigation']!, edits['restore-unused-locators']!] :
       mutation === 'pin-unchanged-receipt' ? [
         ['packages/core/src/conversation-reader.ts', 'const key = randomBytes(32)', 'const receipts = new Map<string, ConversationChangesPage>(); const key = randomBytes(32)'],
-        ['packages/core/src/conversation-reader.ts', 'if (!state.snapshotId) {', 'const cachedReceipt = receipts.get(requestKey); if (cachedReceipt) return cachedReceipt; if (!state.snapshotId) {'],
-        ['packages/core/src/conversation-reader.ts', 'return unchanged(prior.frame, prior.id)', '{ const receipt = unchanged(prior.frame, prior.id); receipts.set(requestKey, receipt); return receipt }']
+        ['packages/core/src/conversation-reader.ts', 'if (!state.snapshotId) {', 'if (!state.snapshotId) { const cachedReceipt = relativeView && receipts.get(relativeView); if (cachedReceipt) return cachedReceipt;'],
+        ['packages/core/src/conversation-reader.ts', 'return unchanged(prior.frame, prior.id, live?.pendingOnly)', 'const receipt = unchanged(prior.frame, prior.id, live?.pendingOnly); receipts.set(relativeView, receipt); return receipt']
       ] : mutation && edits[mutation] ? [edits[mutation]!] : []
     if (mutation && !selected.length) throw Error('Unknown work counter mutation')
     let changed = false
