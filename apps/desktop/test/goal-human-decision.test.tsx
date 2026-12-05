@@ -31,6 +31,35 @@ function pick() { return act(async () => container.querySelector<HTMLInputElemen
 const requests = () => bridge.invoke.mock.calls.flatMap(([channel, request]) =>
   channel === 'goals:execute' && (request as { operation?: string }).operation === 'demand.decision' ? [request] : [])
 
+function recipientDescription() {
+  return document.getElementById(button().getAttribute('aria-describedby')!)!.textContent
+}
+
+it('names the original Supervisor by Session and Host beside Send, even without a matching view', async () => {
+  await mount()
+  const { sessions, agentNames } = useAppStore.getState()
+  const original = sessions.find(item => item.kind === 'agent' && item.control.agentSessionId === session.agentSessionId)
+  if (original?.kind !== 'agent') throw new Error('Expected the original Supervisor view')
+  const other = { ...original, id: 'other-view', hostId: 'other-host', control: { ...original.control, hostId: 'other-host' } }
+  try {
+    await act(async () => useAppStore.setState({ sessions: [other, original],
+      agentNames: { ...agentNames, [original.id]: 'Review lead', [other.id]: 'Unrelated lead' } }))
+    const footer = container.querySelector('.goal-decision__send')!
+    expect(footer.querySelector('strong')?.textContent).toBe('Review lead')
+    expect(recipientDescription()).toMatch(/To.*Review lead.*Supervisor/)
+    expect(recipientDescription()).not.toContain('Unrelated lead')
+    expect(button().disabled).toBe(true)
+    await pick()
+    await act(async () => useAppStore.setState({ sessions: [other] }))
+    expect(recipientDescription()).toContain(`Session ${session.agentSessionId} · Host ${session.hostId}`)
+    expect(recipientDescription()).not.toContain('Unrelated lead')
+    expect(button().disabled).toBe(false)
+    expect(requests()).toEqual([])
+  } finally {
+    await act(async () => useAppStore.setState({ sessions, agentNames }))
+  }
+})
+
 it('compares the original consequences and keeps the recommendation separate from the selected row', async () => {
   await mount()
   const group = container.querySelector<HTMLElement>('.goal-decision [role="radiogroup"]')!
@@ -85,9 +114,12 @@ it('keeps a selection on mismatched receipt, retries the original operation and 
       decisionId: ids.length === 1 ? 'another-question' : 'original-question' },
       demand: { ...goal, decisionRequests: [{ ...goal.decisionRequests![0], resolution: { ...resolution, operationId: request.requestId } }] } } as never
   })
+  const recipient = recipientDescription()
   await act(async () => button().click())
   const alert = container.querySelector('.goal-decision [role="alert"]')
   expect(alert).not.toBeNull()
+  expect(recipientDescription()).toBe(recipient)
+  expect(recipient).toMatch(/To.*Supervisor/)
   expect(alert!.textContent).toContain('unconfirmed')
   expect(container.querySelector<HTMLInputElement>('.goal-decision :checked')?.value).toBe('first')
   await act(async () => button().click())
