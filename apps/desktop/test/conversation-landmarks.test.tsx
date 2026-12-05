@@ -14,7 +14,8 @@ import { StaticConversationView as ConversationView } from './helpers/conversati
 import { ConversationAnnotationOwner } from './helpers/conversation-annotation-owner'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { StaticActivityView as ActivityView } from './helpers/conversation-static-fixture'
-import { ConversationLandmarkList, SaveConversationLandmark, renderConversationLandmarkAction } from '../src/renderer/src/components/ConversationLandmarks'
+import { fileUploadRevision } from '@agentmux/core/files'
+import { ConversationLandmarkScope, ConversationLandmarkList, SaveConversationLandmark, renderConversationLandmarkAction } from '../src/renderer/src/components/ConversationLandmarks'
 import { createConversationLandmarksApi } from '../src/renderer/src/lib/conversation-landmarks-api'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -489,4 +490,107 @@ it('separates the original source reference from two route catalogs at the actua
   const {conversationLandmarkIntentKey}=await import('../src/renderer/src/lib/conversation-landmark-intent')
   const other={...original,hostId:'route-b',change:{...original.change,point:{...original.change.point,routeHostId:'route-b'}}}
   expect(conversationLandmarkIntentKey(original)).not.toBe(conversationLandmarkIntentKey(other))
+})
+
+it('keeps a saved card beside its message and reads the same revision and editor only during preview', async () => {
+  const { snapshot, originalCard, noteId, content } = await linkedPoint()
+  const graph = vi.spyOn(api.notebooks, 'graph').mockResolvedValue(snapshot)
+  const edited = (title: string, text: string) => {
+    const note = newNoteDocument('Another paragraph', noteId, 'intro')
+    note.content.content!.push(recallCardNoteBlock({ ...originalCard, title }, 'research-block', [
+      { type: 'paragraph', attrs: { blockId: 'detail' }, content: [{ type: 'text', text }] }
+    ]))
+    const resource = snapshot.catalog.pages[noteId]!.resource
+    const markdown = serializeNoteDocument(note)
+    const revision = fileUploadRevision(new TextEncoder().encode(markdown))
+    const block = (id: string, order: number) => {
+      const edit = { actor: { kind: 'user' as const, id }, at: _historyFixtureEpoch(order) }
+      return { created: edit, lastEdited: edit }
+    }
+    const blocks = { intro: block('unrelated', 3), 'research-block': block('creator', 1), detail: block('editor', 2) }
+    return { status: 'read' as const, noteId, actualNoteId: noteId, resource, content: markdown, revision,
+      blockIds: Object.keys(blocks), noteProvenance: { status: 'recorded' as const, noteId, resource, revision, blocks } }
+  }
+  const identity = vi.spyOn(api.notebooks, 'actor').mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValue({ kind: 'user', id: 'editor' })
+  content.mockResolvedValue(edited('Revised title', 'Latest card body'))
+  await render(<ConversationLandmarkScope>
+    <ConversationLandmarkList reference={scope} reveal={vi.fn()} active/>
+    <ConversationView page={page()} sessionId={scope.agentSessionId} executionHostId={scope.hostId} renderRecordActions={renderConversationLandmarkAction}/>
+    <SaveConversationLandmark reference={ref('wrong-thread')}/>
+    <SaveConversationLandmark reference={ref()} routeHostId="other-route"/>
+  </ConversationLandmarkScope>)
+  await until(() => expect(host.querySelectorAll('button[data-saved]')).toHaveLength(1))
+  const record = host.querySelector('[data-native-record-id="original-message"]')!
+  const bookmark = record.querySelector<HTMLButtonElement>('button[data-saved]')!
+  const original = record.querySelector('.log-turn__body')
+  expect(bookmark.textContent).toContain('卡片')
+  expect(content).not.toHaveBeenCalled()
+  expect(identity).not.toHaveBeenCalled()
+  const preview = () => document.querySelector<HTMLElement>('.recall-card-preview')
+  await act(async () => { bookmark.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' })) })
+  await until(() => expect(preview()?.textContent).toContain('Latest card body'))
+  expect(preview()?.textContent).toContain('Revised title')
+  expect(preview()?.querySelector('time')?.dateTime).toBe(new Date(_historyFixtureEpoch(2)).toISOString())
+  expect(preview()?.querySelector('.recall-card-update')?.textContent).toContain('editor')
+  expect(preview()?.textContent).not.toContain('unrelated')
+  expect(content).toHaveBeenCalledTimes(1)
+  await click(named('关闭卡片预览'))
+  await until(() => expect(preview()).toBeNull())
+  expect(content.mock.calls[0]![1]?.signal?.aborted).toBe(true)
+  content.mockResolvedValue(edited('New title', 'Reopened card'))
+  await click(bookmark)
+  await until(() => expect(preview()?.textContent).toContain('Reopened card'))
+  expect(preview()?.textContent).not.toContain('Latest card body')
+  expect(preview()?.querySelector('bdi')?.textContent).toBe('你')
+  expect(preview()?.querySelector('bdi')?.title).toContain('editor')
+  expect(identity).toHaveBeenCalledTimes(2)
+  expect(graph).toHaveBeenCalledTimes(1)
+  expect(content).toHaveBeenCalledTimes(2)
+  expect(api.landmarks.apply).not.toHaveBeenCalled()
+  expect(record.querySelector('.log-turn__body')).toBe(original)
+})
+
+it('shares one address lookup across mounted records and distinguishes a named point from a saved card', async () => {
+  const { snapshot, content } = await linkedPoint()
+  const graph = vi.spyOn(api.notebooks, 'graph').mockResolvedValue({ ...snapshot, graph: { ...snapshot.graph, recallCards: [] } })
+  const view = (matched: boolean) => <ConversationLandmarkScope>
+    <ConversationLandmarkList reference={scope} reveal={vi.fn()} active/>
+    {Array.from({ length: 80 }, (_, i) => <SaveConversationLandmark key={i} reference={ref('another-' + i)} />)}
+    {matched && <><SaveConversationLandmark reference={ref()} /><SaveConversationLandmark reference={ref()} /></>}
+  </ConversationLandmarkScope>
+  await render(view(false))
+  await until(() => expect(host.querySelector('.conversation-landmark__count')?.textContent).toBe('1'))
+  expect(graph).not.toHaveBeenCalled()
+  await render(view(true))
+  await render(view(false))
+  await render(view(true))
+  expect(graph).toHaveBeenCalledTimes(1)
+  expect(content).not.toHaveBeenCalled()
+  expect(host.querySelector('button[data-saved]')).toBeNull()
+})
+
+it('keeps the visible message lookup alive when its other consumer closes and releases it on deactivation', async () => {
+  const { snapshot, content } = await linkedPoint()
+  let complete!: (value: typeof snapshot) => void
+  const graph = vi.spyOn(api.notebooks, 'graph').mockImplementation(() => new Promise(resolve => { complete = resolve }))
+  const view = (active: boolean) => <ConversationLandmarkScope>
+    <ConversationLandmarkList reference={scope} reveal={vi.fn()} active={active}/>
+    <SaveConversationLandmark reference={ref()} active={active}/>
+  </ConversationLandmarkScope>
+  await render(view(true))
+  await until(() => expect(graph).toHaveBeenCalledTimes(1))
+  await click(named('阅读点'))
+  await click(named('关闭阅读点'))
+  expect(graph.mock.calls[0]![1]?.signal?.aborted).toBe(false)
+  await act(async () => complete(snapshot))
+  await until(() => expect(host.querySelector('button[data-saved]')).not.toBeNull())
+  expect(content).not.toHaveBeenCalled()
+  await render(view(false))
+  await render(view(true))
+  await until(() => expect(graph).toHaveBeenCalledTimes(2))
+  await render(view(false))
+  expect(graph.mock.calls[1]![1]?.signal?.aborted).toBe(true)
+  await act(async () => complete(snapshot))
+  expect(host.querySelector('button[data-saved]')).toBeNull()
 })
