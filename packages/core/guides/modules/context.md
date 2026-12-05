@@ -97,7 +97,9 @@ Example input with placeholders
 
 Use a fresh ID. By default the grant reads shared intake only. To limit fields,
 add `"scope":{"read":"metadata"}` for identifiers, type and timestamps or use
-`summary` for a preview without mentions or attachment references. Only
+`summary` for plain text only. Media, structured content and messages with
+native mentions or attachment references have no preview body in this scope.
+The view does not classify personal information in ordinary prose. Only
 `full` allows a full read. To share a bounded part of the personal archive,
 include `range` in scope, e.g. `{"read":"summary","range":{"from":1000,"to":2000}}`.
 A range applies to the original event time in milliseconds, including the start
@@ -142,7 +144,9 @@ the exact destination subscriptionId, source, operationId, text and an
 `origin` object naming the original subscriptionId and current item sequence.
 Both grants must belong to the same Mote. Only a full current item is eligible.
 The disclosed state cannot send. Approve with that same input to authorize a send.
-A changed or withdrawn item or a revoked grant prevents the pending operation.
+A changed or withdrawn item or a revoked grant prevents the pending operation
+and blocks Agent access to the unexecuted disclosure. The local user retains
+the original receipt.
 
 For a standalone message, only the local user may approve {subscriptionId,operationId,source,text}. Verify the
 recipient and content with the person. Send and inspect accept just
