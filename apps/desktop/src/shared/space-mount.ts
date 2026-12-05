@@ -27,7 +27,7 @@ export type OriginalFolderSpace = {
 }
 export type OriginalFolderIndexEntry = {
   target: SpaceMountTarget
-  resource: Pick<OriginalFolderSpace['resource'], 'name' | 'path'>
+  resource: Pick<OriginalFolderSpace['resource'], 'name' | 'path' | 'hostId'>
 }
 
 /** Only bindings supplied by this original catalog or selected Space can identify a workspace. */
@@ -96,6 +96,7 @@ export function sourceAgentLocations(catalog: AgentMuxSpaceCatalog, runtimeId: s
 export type SpaceMountMethods = {
   projectTerminal: { input: import('./project-terminal.js').ProjectTerminalIntent; result: { operationId: string; runId: string } }
   resources: { input: { hostId: string }; result: SpaceMountResources }
+  pathStyle: { input: { hostId: string; expectedRuntimeId?: string }; result: { runtimeId: string; home: string; copyPathsAsAbsolute?: boolean } }
   meshSpaceIndex: { input: { hostId: string }; result: OriginalFolderIndexEntry[] }
   meshFolders: { input: { hostId: string }; result: OriginalFolderSpace[] }
   linkedMote: { input: import('./linked-mote').LinkedMoteAddress; result: import('./linked-mote').LinkedMoteSource }

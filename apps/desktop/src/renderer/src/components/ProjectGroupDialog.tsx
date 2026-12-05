@@ -78,10 +78,11 @@ export function ProjectGroupDialog({ projects, onOpen, seed, editing, related, o
               const hostLabel = member.project?.deviceLabel ?? hosts?.find(host => host.id === member.hostId)?.label ?? member.hostId ?? 'Device unconfirmed'
               const observation = observations.get(member.id)
               const note = memberships.length ? `Also in ${memberships.map(group => group.name).join(', ')}` : !member.project ? 'Registration unavailable · original member retained' : suggested.has(member.id) ? 'Related Git project' : observation?.kind === 'unavailable' ? 'Git association unconfirmed' : undefined
-              return <label key={member.id} className="project-group-dialog__member" title={`${member.name}\n${hostLabel}\n${member.path}`}>
+              const path = displayPath(member.path, member.hostId ?? undefined)
+              return <label key={member.id} className="project-group-dialog__member" title={`${member.name}\n${hostLabel}\n${path}`}>
                 <input type="checkbox" checked={selected.includes(member.id)} disabled={busy}
                   onChange={event => setSelected(previous => event.target.checked ? [...previous, member.id] : previous.filter(id => id !== member.id))} />
-                <span><strong>{member.name}</strong><small>{hostLabel} · {displayPath(member.path, member.hostId ?? undefined)}</small>{note ? <small className="project-group-dialog__note">{note}</small> : null}</span>
+                <span><strong>{member.name}</strong><small>{hostLabel} · {path}</small>{note ? <small className="project-group-dialog__note">{note}</small> : null}</span>
               </label>
             })}
           </div>

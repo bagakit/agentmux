@@ -1,6 +1,8 @@
 import { currentFolder, folderGroups, folderKey, readFolderDirectory } from '../lib/use-original-folder-labels'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useState, type ReactNode } from 'react'
+import { originalPathHost, usePathDisplay } from '../hooks/usePathDisplay'
+import { useSpaceDevicePaths } from '../hooks/useSpaceDevicePaths'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import type { SpaceDevice } from './space-device-directory'
@@ -76,7 +78,7 @@ export function useSpaceMesh(visible: boolean) {
       useAppStore.getState().openOriginalSpaceLocation(folder)
     }
   }
-  return { opening, selectFolder, openRetained, active, devices: observation?.devices, hasDomains: Boolean(observation?.directory.domains.length), issue, stale: Boolean(error), reading, refresh }
+  return { opening, selectFolder, openRetained, active, revision: attempt, devices: observation?.devices, hasDomains: Boolean(observation?.directory.domains.length), issue, stale: Boolean(error), reading, refresh }
 }
 
 type Observation = ReturnType<typeof useSpaceMesh>
@@ -100,7 +102,8 @@ export function DeviceDirectoryHeader({ count, observation }: { count: number; o
   </>
 }
 
-export function SpaceDeviceSection({ device, observation, retained, query, matches, renderHost, onChangeIcon }: {
+export function SpaceDeviceSection({ device, observation, retained, query, matches, renderHost, onChangeIcon, configured }: {
+  configured: boolean
   onChangeIcon(target: SpaceIconTarget): void
   device: SpaceDevice; observation: Observation; retained: Retained; query: string; matches: boolean
   renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode,
@@ -143,7 +146,10 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   }, [attempt, hostId])
 
   const current = hostId && read?.hostId === hostId ? read : undefined
-  const folders = current?.folders?.filter(({ resource }) => matchesSpaceQuery(query, context, resource.name, resource.path))
+  const displayPath = usePathDisplay()
+  useSpaceDevicePaths(device, active, configured, current?.folders?.length ? hostId : undefined, observation.revision)
+  const pathFor = ({ target, resource }: FolderEntry) => displayPath(resource.path, originalPathHost(target.reference.runtimeId, resource.hostId))
+  const folders = current?.folders?.filter(entry => matchesSpaceQuery(query, context, entry.resource.name, entry.resource.path, pathFor(entry)))
   const [choices, setChoices] = useState<{ entry: FolderEntry; folders: OriginalFolderSpace[] }>()
   const entries = folders?.flatMap<FolderEntry>(entry => choices?.entry === entry ? choices.folders : [entry])
   const { opening, selectFolder, openRetained } = observation
@@ -241,7 +247,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
           title={path.domain + ' · ' + status(path)}
           onClick={() => changePath(path.id)}>{path.id === selected.id ? <SelectedIcon size={11} aria-hidden="true" /> : null}{path.domain}</button>)}
       </div> : null}
-      {selected.route ? hostId && <MeshFolderList key={hostId} hostId={hostId} deviceLabel={mesh.label} domain={selected.domain} navId={navId}
+      {selected.route ? hostId && <MeshFolderList pathFor={pathFor} key={hostId} hostId={hostId} deviceLabel={mesh.label} domain={selected.domain} navId={navId}
         folders={entries} selected={request?.entry} chooseFolder={entry => selectFolder({ entry })} empty={current?.folders?.length === 0} readError={current?.error}
         directoryIssue={current?.directoryIssue}
         retry={() => { setRead(undefined); setAttempt(value => value + 1) }} retained={retained} />
@@ -261,7 +267,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
     {openError ? <MeshNotice summary="Open failed" action="Refresh" onClick={() => { setOpenError(undefined); setAttempt(n => n + 1) }}>{openError}</MeshNotice> : null}
     {options ? <div className="original-folder-choices" aria-label="Choose workspace">
       <span>{options.issue ?? 'Choose a workspace for this folder.'}</span>
-      {options.folders.map(folder => <button key={folder.target.zoneId} title={folder.resource.path + '\n' + folder.target.zoneId}
+      {options.folders.map(folder => <button key={folder.target.zoneId} title={pathFor(folder) + '\n' + folder.target.zoneId}
         onClick={() => selectFolder({ entry: folder, exact: true })}>{folder.resource.branch || folder.resource.name} · {folder.resource.id}</button>)}
       <button onClick={() => selectFolder({ entry: options.folders[0]! })}>Check again</button>
     </div> : null}
@@ -307,7 +313,8 @@ function MeshNotice({ summary, action, label, busy, onClick, children }: {
   </div>
 }
 
-function MeshFolderList({ hostId, deviceLabel, domain, navId, folders, selected, chooseFolder, empty, readError, directoryIssue, retry, retained }: {
+function MeshFolderList({ pathFor, hostId, deviceLabel, domain, navId, folders, selected, chooseFolder, empty, readError, directoryIssue, retry, retained }: {
+  pathFor(entry: FolderEntry): string
   hostId: string; deviceLabel: string; domain: string; navId: string; folders: FolderEntry[] | undefined
   selected: FolderEntry | undefined; chooseFolder(folder: FolderEntry): void
   empty: boolean; readError: ReadFailure | undefined; directoryIssue: string | undefined; retry(): void; retained: Retained
@@ -338,11 +345,12 @@ function MeshFolderList({ hostId, deviceLabel, domain, navId, folders, selected,
       {folders && !folders.length ? <p className="space-tree-empty">{empty ? 'No folder Spaces registered on this device.' : 'No matching folder Spaces.'}</p> : null}
       {available?.map(entry => {
         const { target, resource } = entry
+        const path = pathFor(entry)
         const choose = !('zoneId' in target) && opened?.has(spaceMountKey(target.reference))
         const key = JSON.stringify([target.reference.spaceId, 'zoneId' in target ? target.zoneId : null])
         return <button key={key} type="button" data-space-entry data-space-nav={JSON.stringify([navId, key])} data-space-parent={navId}
-          className="project-rail-row" aria-busy={selected === entry || undefined} title={resource.path} onClick={() => chooseFolder(entry)}>
-          <FolderIcon size={14} aria-hidden="true"/><span className="project-rail-row__identity"><strong>{choose ? 'Choose workspace…' : resource.name}</strong><small>{resource.path}</small></span>
+          className="project-rail-row" aria-busy={selected === entry || undefined} title={path} onClick={() => chooseFolder(entry)}>
+          <FolderIcon size={14} aria-hidden="true"/><span className="project-rail-row__identity"><strong>{choose ? 'Choose workspace…' : resource.name}</strong><small>{path}</small></span>
         </button>
       })}
     </div>

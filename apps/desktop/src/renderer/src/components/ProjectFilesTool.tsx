@@ -1,3 +1,4 @@
+import { originalPathHost, PathResource, usePathDisplay } from '../hooks/usePathDisplay'
 import { currentFolder, listedFolder, folderGroups, useOriginalFolderLabels } from '../lib/use-original-folder-labels'
 import type { ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -27,12 +28,15 @@ const SelectedIcon = semanticIconComponent('status.selected')
 
 /** Source Zone ids and Host ids belong to the original Core. Never look them up in observer config. */
 function SourceProjectFiles({ workspace, visible, actions }: ProjectFilesProps) {
+  const displayPath = usePathDisplay()
   const source = useAppStore(state => originalSourceEntryForSelection(state, workspace.id))
   const observation = useAppStore(state => source && state.mountedSpaceObservations[source.key])
   const snapshot = observation?.snapshot
   const space = snapshot?.scope.space
   const folders = source && snapshot && space && acceptsMountedSnapshot(source.target, snapshot) && source.target.hostId === workspace.hostId
     ? originalFolderSpaces(workspace.hostId, snapshot.reference.runtimeId, { ...snapshot.scope, spaces: [space] }) : []
+  const pathHost = ({ target, resource }: typeof folders[number]) => target.hostId === 'local'
+    ? resource.hostId : originalPathHost(target.reference.runtimeId, resource.hostId)
   const groups = folderGroups(folders)
   const { directory, retry } = useOriginalFolderLabels(groups, visible)
   const selected = folders.find(({ target, resource }) => target.zoneId === source?.target.zoneId &&
@@ -67,7 +71,7 @@ function SourceProjectFiles({ workspace, visible, actions }: ProjectFilesProps) 
         const title = listed === undefined ? 'Workspace' : listed ? 'Current workspace' : 'Saved workspace'
         const tabs = snapshot?.scope.tabs.filter(tab => tab.zoneId === folder.target.zoneId && tab.workspaceId === folder.target.workspaceId)
         const identity = folder.resource.id + ' · ' + folder.target.zoneId
-        return <button type="button" key={folder.target.zoneId} title={folder.resource.path + '\n' + identity} aria-description={identity}
+        return <button type="button" key={folder.target.zoneId} title={displayPath(folder.resource.path, pathHost(folder)) + '\n' + identity} aria-description={identity}
           aria-pressed={folder === selected} data-zone-id={folder.target.zoneId} onClick={() => choose(folder)}>
           <span>{title}{tabs?.length ? ' · ' + tabs.length + (tabs.length === 1 ? ' tab' : ' tabs') : ''}</span>
             {(counts.get(listed) ?? 0) > 1 ? <small>{folder.resource.id}</small> : null}
@@ -77,34 +81,37 @@ function SourceProjectFiles({ workspace, visible, actions }: ProjectFilesProps) 
       <button type="button" className="original-folder-refresh" onClick={retry}><RefreshIcon size={12} aria-hidden="true" />Check folder</button>
     </details> : null}
   </>
-  return <WorkspaceFilesFrame workspace={fileWorkspace} visible={visible} presentation={FOLDER_PRESENTATION}
-    title={fileWorkspace.name} subtitle={fileWorkspace.branch} actions={actions} folderDetails={details}
-    explorer={{ rootLabel: fileWorkspace.name, rootPath: '' }}>
-    {groups.length > 1 ? <section className="workspace-zones-panel" aria-label="Original working directories">
-      <SelectorListHeader title="Working directories" count={groups.length} />
-      <div className="workspace-zones-list" role="group" aria-label="Original folder bindings">
-        {groups.map(items => {
-          const chosen = selected && items.includes(selected)
-          const folder = currentFolder(items, directory) ?? (chosen ? selected : undefined)
-          const resource = items[0]!.resource
-          if (!folder) return <details className="original-folder-choices" key={items[0]!.target.zoneId}>
-            <summary>{resource.path}</summary>
-            {items.map(item => <button key={item.target.zoneId} type="button" onClick={() => choose(item)}>{item.resource.id}</button>)}
-            <button type="button" className="original-folder-refresh" onClick={retry}><RefreshIcon size={12} aria-hidden="true" />Check folder</button>
-          </details>
-          return <div className="workspace-zone-item" key={folder.target.zoneId}>
-            <button className="workspace-zone-entry" type="button" data-zone-id={folder.target.zoneId}
-              aria-pressed={!!chosen} title={resource.path} onClick={() => choose(folder)}>
-              <SelectorRow leading={<FolderIcon size={14} aria-hidden="true" />}
-                title={resource.branch || resource.path.split('/').filter(Boolean).at(-1) || resource.name}
-                subtitle={<span className="workspace-zone-entry__path">{resource.path}</span>}
-                trailing={chosen ? <SelectedIcon size={12} aria-label="Selected Zone" /> : null} />
-            </button>
-          </div>
-        })}
-      </div>
-    </section> : null}
-  </WorkspaceFilesFrame>
+  return <PathResource.Provider value={selected ? { carrier: workspace.hostId, hostId: pathHost(selected) } : null}>
+    <WorkspaceFilesFrame workspace={fileWorkspace} visible={visible} presentation={FOLDER_PRESENTATION}
+      title={fileWorkspace.name} subtitle={fileWorkspace.branch} actions={actions} folderDetails={details}
+      explorer={{ rootLabel: fileWorkspace.name, rootPath: '' }}>
+      {groups.length > 1 ? <section className="workspace-zones-panel" aria-label="Original working directories">
+        <SelectorListHeader title="Working directories" count={groups.length} />
+        <div className="workspace-zones-list" role="group" aria-label="Original folder bindings">
+          {groups.map(items => {
+            const chosen = selected && items.includes(selected)
+            const folder = currentFolder(items, directory) ?? (chosen ? selected : undefined)
+            const resource = items[0]!.resource
+            const path = displayPath(resource.path, pathHost(items[0]!))
+            if (!folder) return <details className="original-folder-choices" key={items[0]!.target.zoneId}>
+              <summary>{path}</summary>
+              {items.map(item => <button key={item.target.zoneId} type="button" onClick={() => choose(item)}>{item.resource.id}</button>)}
+              <button type="button" className="original-folder-refresh" onClick={retry}><RefreshIcon size={12} aria-hidden="true" />Check folder</button>
+            </details>
+            return <div className="workspace-zone-item" key={folder.target.zoneId}>
+              <button className="workspace-zone-entry" type="button" data-zone-id={folder.target.zoneId}
+                aria-pressed={!!chosen} title={path} onClick={() => choose(folder)}>
+                <SelectorRow leading={<FolderIcon size={14} aria-hidden="true" />}
+                  title={resource.branch || resource.path.split('/').filter(Boolean).at(-1) || resource.name}
+                  subtitle={<span className="workspace-zone-entry__path">{path}</span>}
+                  trailing={chosen ? <SelectedIcon size={12} aria-label="Selected Zone" /> : null} />
+              </button>
+            </div>
+          })}
+        </div>
+      </section> : null}
+    </WorkspaceFilesFrame>
+  </PathResource.Provider>
 }
 
 function WorkspaceProjectFiles({ workspace, visible, onOpenPath, onOpenTerminal, actions }: ProjectFilesProps) {

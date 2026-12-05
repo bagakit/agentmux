@@ -47,7 +47,7 @@ export function ProjectGroupsTree({ projects, onOpen, query, activeProjectId, on
       createLabel="Create project group" onCreate={async () => onCreate()} />
     {sectionCollapsed ? null : groups.map(group => {
       const members = group.projectIds.map(id => ({ id, ...projectGroupMember(id, projects) }))
-      const shown = filtering ? members.filter(member => matchesSpaceQuery(query, group.name, member.name, member.path,
+      const shown = filtering ? members.filter(member => matchesSpaceQuery(query, group.name, member.name, member.path, displayPath(member.path, member.hostId ?? undefined),
         member.project?.deviceLabel ?? hosts?.find(host => host.id === member.hostId)?.label, member.hostId ?? undefined)) : members
       if (!shown.length) return null
       const key = `project-group:${group.groupId}`, folded = !filtering && collapsed[key] === true

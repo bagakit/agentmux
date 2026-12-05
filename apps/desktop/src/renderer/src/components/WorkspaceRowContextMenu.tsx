@@ -3,7 +3,6 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ReactNode } from 'react'
 import { api } from '../lib/api'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
-import { formatPathForDisplay } from '../lib/copy-path-display'
 import { revealInFileManagerLabel } from '../lib/host-platform'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { useSpaceObjectMenu } from './SpaceObjectContextMenu'
@@ -142,13 +141,10 @@ export function WorkspaceRowContextMenu({
   const reportError = useAppStore((state) => state.reportError)
   const selectWorkspace = useAppStore((state) => state.selectWorkspace)
   const launchTerminal = useAppStore((state) => state.launchTerminal)
-  const localHome = useAppStore((state) => state.localHome)
-  const copyPathsAsAbsolute = useAppStore((state) => state.config?.copyPathsAsAbsolute)
 
   const model = createWorkspaceRowMenuModel({
-    // 路径复制走「路径怎么表示」这一层：本机行缩写 home 成 `~`（除非用户选了绝对路径），远端行原样。
-    // 分支名不是路径，不缩写——它经 copyText 直达剪贴板出口。
-    path: isLocal ? formatPathForDisplay(path, { home: localHome, copyPathsAsAbsolute }) : path,
+    // The row supplies exactly the path it displays. Actions still use workspaceId.
+    path,
     branch,
     isLocal,
     revealLabel: revealInFileManagerLabel(),

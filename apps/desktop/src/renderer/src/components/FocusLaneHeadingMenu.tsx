@@ -1,3 +1,4 @@
+import { usePathDisplay } from '../hooks/usePathDisplay'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ReactNode } from 'react'
@@ -31,6 +32,7 @@ export function FocusLaneHeadingMenu({ lane, children, enabled = false, collapse
 function ProjectHeadingMenu({ lane, children, onChangeIcon }: {
   lane: FocusScanLane; children: ReactNode; onChangeIcon(target: SpaceIconTarget): void
 }) {
+  const displayPath = usePathDisplay()
   const config = useAppStore(state => state.config)
   // A retained checkout can share its repository's ID without sharing its path.
   // The existing path actions may run only against this exact registered resource.
@@ -38,7 +40,7 @@ function ProjectHeadingMenu({ lane, children, onChangeIcon }: {
     workspace.hostId === lane.hostId && workspace.path === lane.path)
   const project = config?.workspaces.find(workspace => workspace.id === lane.projectWorkspaceId && workspace.hostId === lane.hostId)
   const iconTarget = project ? folderSpaceIconTarget({ hostId: project.hostId, repoPath: project.repoPath ?? project.path, name: project.name }) : null
-  return <WorkspaceRowContextMenu path={lane.path} branch={workspace?.branch ?? null}
+  return <WorkspaceRowContextMenu path={displayPath(lane.path, lane.hostId)} branch={workspace?.branch ?? null}
     workspaceId={workspace?.id ?? lane.workspaceId}
     isLocal={Boolean(workspace && config?.hosts.some(host => host.id === workspace.hostId && host.kind === 'local'))}
     {...(iconTarget ? { onChangeIcon: () => onChangeIcon(iconTarget) } : {})}>{children}</WorkspaceRowContextMenu>

@@ -46,7 +46,8 @@ export function matchesSpaceQuery(query: string, ...fields: (string | undefined)
 /** Search the same project and worktree facts wherever the directory came from. */
 export function matchesProjectQuery(query: string, context: string | undefined,
   project: { name: string; repoPath: string }, members: readonly { name: string; path: string; branch?: string | null | undefined }[],
-  group?: { label: string | null; groupPath: string | null }): boolean {
+  group?: { label: string | null; groupPath: string | null }, display?: (path: string) => string): boolean {
   return matchesSpaceQuery(query, context, group?.label ?? undefined, group?.groupPath ?? undefined, project.name, project.repoPath,
-    ...members.flatMap(member => [member.name, member.path, member.branch ?? undefined]))
+    display?.(project.repoPath), group?.groupPath ? display?.(group.groupPath) : undefined,
+    ...members.flatMap(member => [member.name, member.path, display?.(member.path), member.branch ?? undefined]))
 }

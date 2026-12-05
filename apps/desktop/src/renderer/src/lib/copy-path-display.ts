@@ -16,20 +16,23 @@
  *   - `path === home`            → `~`
  *   - `path` 以 `home + '/'` 开头 → `~` + 其余部分（含那个 `/`）
  *
- * `home` 为空串表示「不知道本机家目录」（渲染层还没拿到），此时不缩写——宁可长，不可错。远程主机的
- * 路径由调用方负责不传本机 home 进来（缩写以「该路径属于本机」为前置条件），这个纯函数只管边界。
+ * `home` 为空串表示「不知道所属主机的家目录」（渲染层还没拿到），此时不缩写——宁可长，不可错。远程主机的
+ * 路径由调用方负责不传本机 home 进来，这个纯函数只管边界。
  */
 export function abbreviateHomePath(path: string, home: string): string {
   if (!home) return path
   if (path === home) return '~'
-  if (path.startsWith(`${home}/`)) return `~${path.slice(home.length)}`
+  const windows = /^(?:[a-z]:[\\/]|\\\\)/iu.test(home)
+  const root = home.replace(windows ? /[\\/]+$/u : /\/+$/u, '')
+  if (path === root) return '~'
+  if (path.startsWith(root + '/') || windows && path.startsWith(root + '\\')) return '~' + path.slice(root.length)
   return path
 }
 
 /** A single path is opaque, including any literal newline in its name. */
 export function formatPathForDisplay(
   path: string,
-  options: { home: string; copyPathsAsAbsolute: boolean | undefined }
+  options: { home: string; copyPathsAsAbsolute?: boolean | undefined }
 ): string {
   return options.copyPathsAsAbsolute === true ? path : abbreviateHomePath(path, options.home)
 }
@@ -56,7 +59,7 @@ export function summarizeRelatedPath(path: string, basePath: string, displayedPa
  */
 export function applyCopyPathStyle(
   text: string,
-  options: { home: string; copyPathsAsAbsolute: boolean | undefined }
+  options: { home: string; copyPathsAsAbsolute?: boolean | undefined }
 ): string {
   return text
     .split('\n')

@@ -123,7 +123,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const devices = useMemo(() => spaceDeviceDirectory(config?.hosts ?? [],
     [...new Set(['local', ...projects.map(project => project.hostId)])], mesh.devices ?? [], sourceFolders.byHost),
     [config?.hosts, projects, mesh.devices, sourceFolders.byHost])
-  const groupProjects = useMemo(() => {
+  const groupProjects = useMemo<GroupProject[]>(() => {
     const labels = new Map(devices.map(device => [device.runtimeId, device.label]))
     return [...projects, ...Array.from(sourceFolders.originals.values(), project => {
       const runtime = project.original!.target.reference.runtimeId
@@ -147,6 +147,8 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     return sections
   }, [config?.hosts, devices, projects])
 
+  const removeDevice = removeRequest && (groupProjects.find(project => project.id === removeRequest.id)?.deviceLabel
+    ?? config?.hosts.find(host => host.id === removeRequest.hostId)?.label)
   const activeWorkspace = useMemo(() => originalSpaceWorkspace(useAppStore.getState(), activeWorkspaceId, currentCoreSpatialGraph()),
     [config, activeWorkspaceId, workbenchSpaceSelection, sourceInputs])
   // 密度是看法不是数据：缺席即默认档，读处一律 `?? 'default'`，不改树结构/归属/选中/滚动位置。
@@ -303,18 +305,19 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const groupNames = memberships.map(group => group.name).join(', ')
       const related = associations.related.get(project.id) ?? []
       const active = project.id === activeProjectId
+      const path = displayPath(project.repoPath, project.hostId)
       const { preferred, branch, sourceFacts, originalSource } = projectTarget(project)
       return (
         <div key={project.id} data-space-folder={project.id}
           className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
-          <ProjectRailRow folder={project} path={project.repoPath} branch={branch} icons={icons}
+          <ProjectRailRow folder={project} path={path} branch={branch} icons={icons}
             workspaceId={preferred ?? project.preferredWorkspaceId} registeredWorkspaceId={project.preferredWorkspaceId}
             lastActivityAt={lastActivityAt} visible={visible} disclosure={disclosure}
             depth={depth} active={active} navigationId={project.id} parentId={parentKey}
             onRemove={() => setRemoveRequest(project)} onChangeIcon={changeIcon}
             onGroupProjects={() => setGroupDialog({ seed: project.id })}
             data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
-            title={`${memberships.length ? `In ${groupNames}\n` : ''}${displayPath(project.repoPath, project.hostId)} · ${countTitle}`}
+            title={`${memberships.length ? `In ${groupNames}\n` : ''}${path} · ${countTitle}`}
             aria-label={[project.name, memberships.length ? `In ${groupNames}` : null, rowStateLabel].filter(Boolean).join(' · ')}
             data-workspace-id={preferred ?? undefined}
             data-original-source-space={originalSource?.spaceId}
@@ -427,9 +430,10 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
         <div className="space-devices">
           {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
+            configured={device.hostIds.some(id => !!folderSections.get(id)?.projects.length || sourceFolders.byHost.has(id))}
             retained={sourceFolders} onChangeIcon={changeIcon} query={query} renderHost={renderHost}
             matches={!filtering || matchesSpaceQuery(query, device.context) ||
-              device.hostIds.some(id => folderSections.get(id)!.projects.some(p => matchesProjectQuery(query, device.context, p, p.workspaces))) ||
+              device.hostIds.some(id => folderSections.get(id)!.projects.some(p => matchesProjectQuery(query, device.context, p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
               [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
         </div>
         {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Folders</p> : null}
@@ -460,7 +464,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
             ? `This removes ${removeRequest.name} from the Project Rail only. Its files, layouts, Sessions and running Agents stay untouched.`
             : ''
         }
-        {...(removeRequest ? { subject: displayPath(removeRequest.repoPath, removeRequest.hostId) } : {})}
+        {...(removeRequest ? { subject: [removeDevice, displayPath(removeRequest.repoPath, removeRequest.hostId)].filter(Boolean).join(' · ') } : {})}
         confirmLabel="Remove view"
         busy={removing}
         onCancel={() => {

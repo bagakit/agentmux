@@ -11,6 +11,7 @@ import type { WorkspaceRecord } from '../../../shared/contracts'
 import { mountedFolder, mountedSpaceInputs, hiddenFromProjectRail } from '../lib/space-mount-view'
 import { originalSourceWorkspaceId } from '../lib/original-space-navigation'
 import { originalGroupId, projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
+import { originalPathHost, usePathDisplay } from '../hooks/usePathDisplay'
 import { matchesProjectQuery } from '../lib/space-tree-navigation'
 
 type SourceFolderFact = Omit<FolderDirectoryFact, 'directory'> & { directory?: FolderDirectoryFact['directory'] | undefined; carrierHostId?: string | undefined }
@@ -19,10 +20,14 @@ type SourceProject = { key: string; folders: SourceFolderFact[] }
 type DirectoryProject = WorkspaceProject & { source?: SourceProject }
 const empty: WorkspaceProject[] = []
 
-function matchesSourceProject(query: string, context: string, project: SourceProject, group?: { label: string | null; groupPath: string | null }) {
+function pathHost(fact: SourceFolderFact) {
+  return !fact.carrierHostId || fact.carrierHostId === 'local' ? fact.resource.hostId : originalPathHost(fact.runtimeId, fact.resource.hostId)
+}
+
+function matchesSourceProject(displayPath: ReturnType<typeof usePathDisplay>, query: string, context: string, project: SourceProject, group?: { label: string | null; groupPath: string | null }) {
   const first = project.folders[0]!.resource
   return matchesProjectQuery(query, context, { name: first.name, repoPath: first.repoPath ?? first.path },
-    project.folders.map(fact => fact.resource), group)
+    project.folders.map(fact => fact.resource), group, path => displayPath(path, pathHost(project.folders[0]!)))
 }
 
 function targetFor(fact: SourceFolderFact, hostId = fact.carrierHostId ?? 'local') {
@@ -37,6 +42,7 @@ export function useSourceFolderNavigation(query: string, actions?: {
   remove(project: GroupProject): void
   group(id: string): void
 }) {
+  const displayPath = usePathDisplay()
   useAppStore(state => state.spaceZoneBindings)
   const config=useAppStore(state=>state.config),inputs=useAppStore(state=>state.mountedSpaceInputs),graph=currentCoreSpatialGraph()
   const owned=useMemo(()=>graph?folderDirectoryFacts(graph):{folders:[],issues:[]},[graph])
@@ -53,7 +59,7 @@ export function useSourceFolderNavigation(query: string, actions?: {
       const workspace = configured.get(resource.id)
       const matched = workspace && sourceFolderMatchesWorkspace(fact, workspace)
       if (target && !matched) {
-        const hostId = target.hostId === 'local' ? resource.hostId : JSON.stringify([fact.runtimeId, resource.hostId])
+        const hostId = pathHost(fact)
         originals.set(key, { id: originalGroupId(target.reference), name: resource.name, hostId,
           repoPath: resource.repoPath ?? resource.path, original: { target, resource },
           preferredWorkspaceId: originalSourceWorkspaceId(target), workspaces: [] })
@@ -104,7 +110,7 @@ export function useSourceFolderNavigation(query: string, actions?: {
   function forHost(hostId: string, context = '') {
     const projects = Array.from(byHost.get(hostId)?.values() ?? [])
     if (!query.trim()) return projects
-    return projects.filter(project => matchesSourceProject(query, context, project))
+    return projects.filter(project => matchesSourceProject(displayPath, query, context, project))
   }
   return { byHost, forHost, byWorkspace, actions, originals: sourceFacts.originals, issues: sourceFacts.issues, carrier, query }
 }
@@ -124,6 +130,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   parentId?: string
   context?: string
 }) {
+  const displayPath = usePathDisplay()
   const projectGroups = useAppStore(state => state.projectGroups)
   const icons = useAppStore(state => state.spaceObjectIcons)
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
@@ -142,7 +149,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
         const local = !carrierHostId || carrierHostId === 'local'
         const host = local ? resource.hostId
           : typeof hostId === 'string' && runtimeId === first.runtimeId && resource.hostId === 'local'
-            ? hostId : JSON.stringify([first.runtimeId, resource.hostId])
+            ? hostId : pathHost(first)
         projects.push({ source, id: JSON.stringify([source.key, first.zoneId]), name: resource.name,
           hostId: host, repoPath: resource.repoPath ?? resource.path, workspaces: [], preferredWorkspaceId: resource.id })
       }
@@ -155,8 +162,8 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   }, [navigation.byHost, configured, hostId, meshRoutes, runtimeId])
   const filtering = Boolean(navigation.query.trim())
   const groups = filtering ? filterProjectRail(tree, (project, group) => project.source
-    ? matchesSourceProject(navigation.query, context, project.source, group)
-    : matchesProjectQuery(navigation.query, context, project, project.workspaces, group)) : tree
+    ? matchesSourceProject(displayPath, navigation.query, context, project.source, group)
+    : matchesProjectQuery(navigation.query, context, project, project.workspaces, group, path => displayPath(path, project.hostId))) : tree
   function open(fact: SourceFolderFact) {
     const carrierHostId = fact.carrierHostId ?? navigation.carrier?.id
     if (!carrierHostId) return
@@ -180,14 +187,15 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const actions = navigation.actions
           const memberships = original ? projectGroupsFor(projectGroups, original.id) : []
           const folder = original ?? { hostId: resource.hostId, name: resource.name, repoPath: resource.repoPath ?? resource.path }
-          return <ProjectRailRow key={fact.zoneId} folder={folder} path={resource.path} branch={resource.branch ?? null} icons={icons}
+          const path = displayPath(resource.path, pathHost(fact))
+          return <ProjectRailRow key={fact.zoneId} folder={folder} path={path} branch={resource.branch ?? null} icons={icons}
             navigationId={JSON.stringify([source.key, fact.zoneId])} parentId={parent} depth={depth}
             active={active} disabled={!(fact.carrierHostId ?? navigation.carrier?.id)}
             disclosure={index === 0 ? disclosure : undefined} workspaceId={originalSourceWorkspaceId(targetFor(fact))}
             onChangeIcon={onChangeIcon}
             data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
             {...(original && actions ? { onRemove: () => actions.remove(original), onGroupProjects: () => actions.group(original.id) } : {})}
-            title={`${memberships.length ? 'In ' + memberships.map(group => group.name).join(', ') + '\n' : ''}${resource.path} · Source ${fact.runtimeId}`} onClick={() => open(fact)} />
+            title={`${memberships.length ? 'In ' + memberships.map(group => group.name).join(', ') + '\n' : ''}${path} · Source ${fact.runtimeId}`} onClick={() => open(fact)} />
         })}</div>
       }} />
     {hostId==='local'&&!navigation.carrier&&navigation.byHost.has(hostId)?<p role="status">The original local Source carrier is unconfirmed. Its folders and existing work are retained.</p>:null}

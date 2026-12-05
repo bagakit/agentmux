@@ -1370,6 +1370,8 @@ export type AppState = GitReadingActions & {
    * it is re-supplied by the snapshot on every launch, so it must not live in `partialize`.
    */
   localHome: string
+  /** Presentation only, owned by visible Space readers. Never persisted or used for navigation. */
+  spacePathStyles: ReadonlyMap<string, import('../../shared/space-mount').SpaceMountMethods['pathStyle']['result']>
   /** Durable placement intent for healthy Agents whose requested Region vanished mid-launch.
    * Current notices derive from Session/layout facts; successful placement clears the marker.
    */
@@ -8484,6 +8486,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   environmentWarning: undefined,
   appIconIssue: undefined,
   localHome: '',
+  spacePathStyles: new Map(),
   displacedAgentSessionIds: [],
   error: null,
   lastError: null,

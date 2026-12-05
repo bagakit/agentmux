@@ -12,6 +12,7 @@ import { parseFocusTaskReference } from '@agentmux/core/focus-control'
 import { createSpaceMemberSurface } from './space-member-surface.js'
 import { connectSpaceMember, type SpaceMemberClient } from '@agentmux/core/space-member-client'
 import { parseSpaceMemberTarget } from '@agentmux/core/space-member-codec'
+import { readSpacePathStyle } from './space-path-style.js'
 import { readSpaceSnapshot, observeSpace, type AgentMuxRpcClient } from '@agentmux/core'
 import type { OriginalFolderSpace, SpaceMountSourceTarget, SpaceMountTarget, SpaceMountResources, SpaceMountWatch, SpaceMountEvent } from '../shared/space-mount.js'
 import type { LinkedMoteAddress } from '../shared/linked-mote.js'
@@ -3162,6 +3163,23 @@ export class RuntimeController {
       return { hostId, runtimeId: owner.runtimeId, workspaces: snapshot.workspaces, ...(workspaceIssue ? { workspaceIssue } : {}) }
     })
   }
+  async spacePathStyle(hostId: string, expectedRuntimeId?: string, signal?: AbortSignal) {
+    return this.readOriginal(hostId, expectedRuntimeId, signal, async (carrier, attempt) => {
+      // Hold the same authenticated Mesh connection until both observations settle.
+      const mesh = 'acquireReadingFence' in carrier ? carrier : undefined
+      const release = mesh?.retainReader()
+      try {
+        const owner = mesh ? await mesh.acquireReadingFence(attempt) : carrier.readingFence() ??
+          (await carrier.rpc.call('runtime.owner.identity', expectedRuntimeId ? { expectedRuntimeId } : {}, attempt ? { signal: attempt } : {})).owner
+        if (expectedRuntimeId && owner.runtimeId !== expectedRuntimeId) throw new AgentMuxError(
+          'The original path belongs to a different Runtime. Refresh this device to check its home.', 'RUNTIME_OWNER_MISMATCH')
+        const fence = mesh ? owner : { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+        const style = await readSpacePathStyle(carrier.rpc, fence, attempt)
+        carrier.assertCurrent()
+        return style
+      } finally { release?.() }
+    })
+  }
   async meshFolderSpaces(hostId: string, signal?: AbortSignal): Promise<OriginalFolderSpace[]> {
     const source = readMeshSpaceSource(hostId)
     if (!source) throw new AgentMuxError('Choose the original Mesh device from Space.', 'INVALID_CONTROL_REQUEST')
@@ -3178,7 +3196,7 @@ export class RuntimeController {
     if (issue) throw new AgentMuxError(issue.message, issue.code)
     return spaces.filter(space => space.kind === 'folder').map(space => ({
       target: { hostId, reference: { runtimeId: source.runtimeId, spaceId: space.spaceId } },
-      resource: { name: space.name, path: space.directoryPath }
+      resource: { hostId: space.hostId, name: space.name, path: space.directoryPath }
     }))
   }
   async readMountedMoteLink(input: LinkedMoteAddress, signal?: AbortSignal) {
