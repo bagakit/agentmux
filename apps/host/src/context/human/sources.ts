@@ -27,11 +27,15 @@ type SourceRow = {
 }
 
 function describe(row: SourceRow): HumanSource {
+  // A frozen backfill survives a restart even before its first page. Older rows
+  // can retain the last finished range after a later live page failed.
+  const pendingBackfill = row.replay_cursor !== null
+  const partial = pendingBackfill || !!row.more || row.issue !== null
   return {
     source: JSON.parse(row.source), enabled: !!row.enabled, retention: row.retention,
     collectedAt: row.collected, issue: row.issue, more: !!row.more,
-    range: row.range_start === null ? null : { from: row.range_start, to: row.range_end! },
-    coverage: row.more || row.issue ? 'partial' : 'unknown'
+    range: row.range_start !== null && (pendingBackfill || !partial) ? { from: row.range_start, to: row.range_end! } : null,
+    coverage: partial ? 'partial' : 'unknown'
   }
 }
 
@@ -45,9 +49,12 @@ export class PersonalSources {
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
-  configure({ source, enabled, retention, cancelRange }: UserContextParamsMap['context.source']) {
+  configure({ source, enabled, retention, expectedPolicy, cancelRange }: UserContextParamsMap['context.source']) {
     const key = sourceKey(source)
     return this.transaction(db => {
+      if (expectedPolicy && !db.prepare('SELECT 1 FROM personal_sources WHERE source=? AND enabled=? AND retention=?')
+        .get(key, Number(expectedPolicy.enabled), expectedPolicy.retention))
+        throw new AgentMuxError('Refresh personal sources. The original source is missing or its policy has changed.', 'INVALID_CONTROL_REQUEST')
       if (cancelRange) {
         const cancelled = db.prepare(`UPDATE personal_sources SET replay_cursor=NULL,range_start=NULL,range_end=NULL,
           generation=generation+1,issue=NULL,more=0 WHERE source=? AND range_start=? AND range_end=? AND replay_cursor IS NOT NULL`)

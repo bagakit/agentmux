@@ -1,6 +1,6 @@
 import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
-  parseContextRange, protocol, sameSource, type ContextCapability, type ContextRange, type ContextSignal, type ContextSource } from './human.js'
+  parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSignal, type ContextSource } from './human.js'
 
 /** Local personal archive. Its collection and retention do not confer a Mote grant. */
 export type HumanSource = {
@@ -11,13 +11,15 @@ export type HumanSource = {
   more: boolean
   issue: string | null
   coverage: 'unknown' | 'partial'
+  /** With partial coverage this is the pending backfill, otherwise the last finished backfill. */
   range: ContextRange | null
 }
+type SourcePolicy = Pick<HumanSource, 'enabled' | 'retention'>
 export type HumanSourceParamsMap = {
   'context.account': { adapterId: string }
   'context.connectors': Record<string, never>
   'context.sources': { after?: ContextSource }
-  'context.source': Pick<HumanSource, 'source' | 'enabled' | 'retention'> & { cancelRange?: ContextRange }
+  'context.source': SourcePolicy & { source: ContextSource; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.collect': { source: ContextSource; range?: ContextRange; restartWindow?: true }
   'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
@@ -43,11 +45,15 @@ const fields = {
   'context.account': ['adapterId'],
   'context.connectors': [],
   'context.sources': ['after'],
-  'context.source': ['source', 'enabled', 'retention', 'cancelRange'],
+  'context.source': ['source', 'enabled', 'retention', 'expectedPolicy', 'cancelRange'],
   'context.collect': ['source', 'range', 'restartWindow'],
   'context.history': ['source', 'range', 'after', 'limit'],
   'context.item': ['source', 'sequence']
 } as const satisfies Record<HumanSourceMethod, readonly string[]>
+
+function checkPolicy(p: Record<string, unknown>, code: Code) {
+  if (typeof p.enabled !== 'boolean' || p.retention !== 'full' && p.retention !== 'metadata') invalid(code)
+}
 
 export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, value: unknown): HumanSourceParamsMap[M] {
   const code = 'INVALID_CONTROL_REQUEST'
@@ -63,7 +69,10 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       break
     default:
       parseContextSource(p.source, code)
-      if (method === 'context.source' && (typeof p.enabled !== 'boolean' || p.retention !== 'full' && p.retention !== 'metadata')) invalid(code)
+      if (method === 'context.source') {
+        checkPolicy(p, code)
+        if ('expectedPolicy' in p) checkPolicy(rpcRecord(p.expectedPolicy, ['enabled', 'retention'], code), code)
+      }
       if (method === 'context.item') integer(p.sequence, code, 1)
       if ('restartWindow' in p && (p.restartWindow !== true || 'range' in p)) invalid(code)
       if ('cancelRange' in p) parseContextRange(p.cancelRange, code)
@@ -77,8 +86,8 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
 function parseHumanSource(value: unknown): HumanSource {
   const p = rpcRecord(value, ['source', 'enabled', 'retention', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
-  if (typeof p.enabled !== 'boolean' || typeof p.more !== 'boolean' ||
-    p.retention !== 'full' && p.retention !== 'metadata' || p.coverage !== 'unknown' && p.coverage !== 'partial') invalid()
+  checkPolicy(p, protocol)
+  if (typeof p.more !== 'boolean' || p.coverage !== 'unknown' && p.coverage !== 'partial') invalid()
   if (p.collectedAt !== null) integer(p.collectedAt)
   if (p.issue !== null) id(p.issue)
   if (p.range !== null) parseContextRange(p.range)
