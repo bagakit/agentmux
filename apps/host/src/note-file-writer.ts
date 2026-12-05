@@ -10,6 +10,8 @@ import type { WorkspaceFiles } from './content-types.js'
 
 import { prepareNoteWikiLinks, bindNoteWikiLink } from '@agentmux/client-ui/note/note-wikilinks'
 import { NOTEBOOK_JOURNAL_SLOT_OCCUPIED, notebookJournalCandidates, type NotebookLibrarySnapshot, type NotebookState } from '@agentmux/core/notebook-catalog'
+import { recallCardBlocks, recallCardHref } from '@agentmux/core/notebook-observation'
+import { noteJournalDay } from '@agentmux/core/note-format-metadata'
 import type { NotebookObservationOwner } from './notebook-observation-owner.js'
 import type { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import type { NoteProvenanceSnapshot, NoteBlockProvenance } from '@agentmux/core/note-provenance'
@@ -30,6 +32,18 @@ function blockMetadata(note: NoteDocument): Record<string, NoteBlockProvenance> 
   }
   visit(note.content); return blocks
 }
+// Two disjoint text edits can still file a new capture under a different
+// journal day or insert the same reading point in two different blocks.
+function conflictsWithCapture(base: NoteDocument, current: NoteDocument, proposed: NoteDocument): boolean {
+  const proposedCards = recallCardBlocks(proposed.content)
+  if (!proposedCards.length) return false
+  const prior = new Set(recallCardBlocks(base.content).map(entry => recallCardHref(entry.card)))
+  const added = new Set(proposedCards.map(entry => recallCardHref(entry.card)).filter(href => !prior.has(href)))
+  if (!added.size) return false
+  return noteJournalDay(current) !== noteJournalDay(base) ||
+    recallCardBlocks(current.content).some(entry => added.has(recallCardHref(entry.card)))
+}
+
 /** The original Files writer, enriched with Note metadata; neither a content store nor a new save lane. */
 export class NoteFileWriter {
   constructor(private readonly files: Pick<WorkspaceFiles, 'read' | 'write'>,
@@ -197,6 +211,7 @@ export class NoteFileWriter {
       const current = readNoteDocument(baseline.document.content)
       if (candidate.status !== 'valid' || current.status !== 'valid') return conflict('invalid-structure')
       if (candidate.note.noteId !== submissionBaseline!.noteId || current.note.noteId !== submissionBaseline!.noteId || replacesEditedBlock(submissionBaseline!, current.note, candidate.note)) return conflict('identity')
+      if (baseline.document.revision !== input.expectedRevision && conflictsWithCapture(submissionBaseline!, current.note, candidate.note)) return conflict('overlap')
       let merged: Awaited<ReturnType<typeof mergeNoteTextInWorker>>
       try { merged = await mergeNoteTextInWorker(submitted.baseContent!, baseline.document.content, submitted.content) }
       catch (error) { return { status: 'unknown', code: 'NOTE_MERGE_UNAVAILABLE', message: error instanceof Error ? error.message : String(error), noteHistory: { status: 'unconfirmed', eventId: submitted.operationId!, reason: 'The merge could not be observed; the original file and proposed bytes are retained without a write.' } } }
