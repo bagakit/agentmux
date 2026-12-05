@@ -4647,9 +4647,6 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
     { hostId: control.hostId, agentSessionId: control.agentSessionId }]))
   const read = { refreshed: new Set<string>() }
   const receipts = new Map(sessions.map(({ id, control }) => [id, sessionTimelineDemand.beginRead(id, control)]))
-  const initial = useAppStore.getState()
-  const readerOwned = new Set(sessions.filter(session => sessionTimelineDemand.hasReaders(session.id, session.control) &&
-    !needsCapturedTimelineReceipt(initial, session.id)).map(session => session.id))
   for (const { id } of sessions) membershipTimelineReads.set(id, read)
   try {
     const observations = await api.sessions.timelineObservations([...sources.values()])
@@ -4666,8 +4663,8 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
         const key = savedAgentExecutionKey(control.hostId, control.agentSessionId)
         if (membershipTimelineReads.get(original.id) !== read || active?.kind !== 'agent' || active.control.hostId !== control.hostId ||
           active.control.agentSessionId !== control.agentSessionId) continue
-        if (readerOwned.has(original.id) && !sessionTimelineDemand.hasReaders(original.id, control) &&
-            !needsCapturedTimelineReceipt(state, original.id)) continue
+        // Live delivery may settle the last receipt while a reader opens or closes.
+        if (!shouldObserveTimelineBody(state, active)) continue
         const result = bySource.get(key)
         if (!result) continue
         const sameRun = active.control.run.runId === control.run.runId
@@ -4724,8 +4721,7 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
       if (!control || current.kind !== 'agent' || current.control.agentSessionId !== control.agentSessionId ||
         !sessionOwnsControl(current, control) || uniqueSessionPresentation(state.sessions, current.id) !== current ||
           membershipTimelineReads.get(current.id) !== read || read.refreshed.has(current.id) ||
-          readerOwned.has(current.id) && !sessionTimelineDemand.hasReaders(current.id, control) &&
-            !needsCapturedTimelineReceipt(state, current.id)) return current
+          !shouldObserveTimelineBody(state, current)) return current
       reported = true
       return { ...current, timelineObservation: {
         run: current.control.run, code: 'TIMELINE_OBSERVATION_FAILED', message: presentError(error)
