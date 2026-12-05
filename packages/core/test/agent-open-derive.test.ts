@@ -13,12 +13,12 @@ import { agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { composeAgentDerivedAction } from '../src/agent-derived-actions.js'
 import { AgentMuxError } from '../src/errors.js'
 import { spatialAgentFact } from '../src/spatial-agent-open-contract.js'
-import type { AgentMuxControlRequest } from '../src/control.js'
+import type { AgentMuxControlRequest, AgentMuxControlSettingsResourceFields } from '../src/control.js'
 
 const native = { kind: 'provider' as const, providerId: 'claude', sessionId: 'native-original', transcriptPath: '/fixture/original.jsonl' }
 const source = { agentSessionId: 'original-session', hostId: 'local', run: { runId: 'original-run' }, providerId: 'claude', executorId: 'claude',
   workspacePath: '/fixture/repo', nativeHandle: native }
-const actions: Record<string, Record<string, unknown>> = {
+const actions: Record<string, AgentMuxControlSettingsResourceFields> = {
   review: { label: 'Review this work', base: 'new-agent', instruction: 'Review the changes and list concrete bugs.', executorId: 'codex' },
   retry: { label: 'Try another approach', base: 'fork', instruction: 'Try a different design.' },
   ask: { label: 'Explain', base: 'new-agent', instruction: 'Explain the work in plain words.' },

@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { agentTakeoverInput, type AgentTakeoverContextSource } from '../src/agent-takeover-context.js'
 import {
   composeAgentDerivedAction, parseAgentDerivedActionFields, parseAgentDerivedActionId, parseAgentDerivedActionsConfig,
+  agentDeriveDefinition, agentDeriveRoutes, agentDeriveHandoffChoices, resolveAgentDeriveCatalog, AGENT_TASK_PRESETS,
   agentDeriveTargets, resolveAgentDerivedActions, supportsAgentDerivedActionSources, AGENT_BUILT_IN_DERIVED_ACTIONS
 } from '../src/agent-derived-actions.js'
 
@@ -97,4 +98,87 @@ it('resolves Derive recipients by action and source count independently of the p
   expect(agentDeriveTargets('pass-on-experience', 1)).toEqual([])
   expect(agentDeriveTargets('task', 0)).toEqual([])
   expect(agentDeriveTargets({ base: 'new-agent', sourceCount: 'multiple' }, 1)).toEqual([])
+})
+
+it('keeps hidden capabilities and distinguishes a preset from a draft with the same ID without saving or validating drafts', () => {
+  const draft = { id: 'organize', label: '', instruction: '', base: 'new-agent' as const, allowedExecutorIds: [] as string[] }
+  const retry = { id: 'retry', label: 'Retry', instruction: 'Try again.', base: 'fork' as const }
+  const config = { hidden: ['take-over' as const], actions: [retry, draft] }
+  const before = structuredClone(config)
+  const catalog = resolveAgentDeriveCatalog(config)
+  expect(catalog.map(item => [item.kind, item.id])).toEqual([
+    ['built-in', 'take-over'], ['built-in', 'fork'], ['built-in', 'pass-on-experience'],
+    ['preset', 'organize'], ['preset', 'analyze'], ['preset', 'learn'], ['custom', 'retry'], ['custom', 'organize']
+  ])
+  expect(catalog[0]).toEqual({ ...agentDeriveDefinition('take-over'), hidden: true })
+  expect(catalog.slice(1).every(item => !item.hidden)).toBe(true)
+  expect(catalog.at(-1)).toEqual(agentDeriveDefinition(draft))
+  expect(catalog.at(-2)).toMatchObject({ flow: 'fork', configurableSources: false, configurableExecutors: false, action: retry })
+  expect(resolveAgentDerivedActions(config)).toHaveLength(4)
+  expect(config).toEqual(before)
+  draft.allowedExecutorIds.push('another')
+  draft.label = 'Ready'
+  expect(catalog.at(-1)).toMatchObject({ label: '', action: { label: '', allowedExecutorIds: [] } })
+  expect(resolveAgentDeriveCatalog(config).at(-1)).toMatchObject({ label: 'Ready', action: { allowedExecutorIds: ['another'] } })
+})
+
+it('distinguishes handoff, native fork and experience review from task delivery for every official entry', () => {
+  const [takeover, fork, experience] = resolveAgentDeriveCatalog(undefined)
+  expect(takeover).toMatchObject({ flow: 'takeover', single: [
+    { target: 'new-agent', trigger: 'choose-executor' }, { target: 'existing-agent', trigger: 'confirm-handoff' }
+  ], handoffChoices: [{ id: 'transfer-automation' }, { id: 'close-original' }] })
+  expect(agentDeriveHandoffChoices('take-over')).toEqual(takeover!.handoffChoices)
+  expect(fork).toMatchObject({ flow: 'fork', single: [{ target: 'native-fork', trigger: 'review-fork' }], handoffChoices: [] })
+  expect(experience).toMatchObject({ flow: 'learning', single: [
+    { target: 'experience-mote', trigger: 'review-experience' }, { target: 'topic', trigger: 'review-experience' }
+  ], handoffChoices: [] })
+  for (const official of [takeover!, fork!, experience!]) {
+    expect(official).toMatchObject({ configurableSources: false, configurableExecutors: false })
+    expect(agentDeriveRoutes(official, 2)).toEqual([])
+  }
+  const custom = agentDeriveDefinition({ id: 'retry', label: 'Retry', instruction: 'Try again.', base: 'fork' })
+  expect(custom.single).toEqual(fork!.single)
+  expect(custom.multiple).toEqual([])
+  expect(custom.handoffChoices).toEqual([])
+})
+
+it('keeps automatic launch scoped to a single custom source with a default, and confirms every preset or multiple-source launch', () => {
+  const launcher = [
+    { target: 'new-agent', trigger: 'confirm-launcher' }, { target: 'existing-agent', trigger: 'send-task' }, { target: 'mote', trigger: 'send-task' }
+  ]
+  const presets = resolveAgentDeriveCatalog(undefined).filter(entry => entry.kind === 'preset')
+  expect(presets.map(({ id, label, description }) => ({ id, label, description }))).toEqual(AGENT_TASK_PRESETS)
+  for (const preset of [...presets, agentDeriveDefinition('task')]) {
+    expect(preset).toMatchObject({ flow: 'task', configurableSources: false, configurableExecutors: false, handoffChoices: [] })
+    expect(agentDeriveRoutes(preset, 1)).toEqual(launcher)
+    expect(agentDeriveRoutes(preset, 9)).toEqual(launcher)
+    for (const count of [-1, 0, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) expect(agentDeriveRoutes(preset, count)).toEqual([])
+  }
+  const action = { id: 'review', label: 'Review', instruction: 'Inspect.', base: 'new-agent' as const }
+  for (const fields of [{}, { skipDerivePage: true }, { executorId: 'configured' }]) {
+    expect(agentDeriveDefinition({ ...action, ...fields })).toMatchObject({
+      flow: 'task', configurableSources: true, configurableExecutors: true, handoffChoices: [],
+      single: [{ target: 'new-agent', trigger: 'choose-executor' }, ...launcher.slice(1)], multiple: []
+    })
+  }
+  const both = { ...action, sourceCount: 'both' as const, skipDerivePage: true, executorId: 'configured' }
+  const definition = agentDeriveDefinition(both)
+  expect(definition.single).toEqual([{ target: 'new-agent', trigger: 'launch-if-ready', materialTrigger: 'confirm-launcher' }, ...launcher.slice(1)])
+  for (const task of [definition, agentDeriveDefinition(action)]) expect(agentDeriveRoutes(task, 1, 'material')).toEqual(launcher)
+  for (const source of ['take-over', 'fork', 'pass-on-experience'] as const) {
+    expect(agentDeriveRoutes(agentDeriveDefinition(source), 1, 'material')).toEqual([])
+  }
+  expect(definition.multiple).toEqual(launcher)
+  expect(agentDeriveDefinition({ ...both, sourceCount: 'multiple' })).toMatchObject({ single: [], multiple: launcher })
+  for (const count of [1, 2]) expect(agentDeriveTargets(both, count)).toEqual(agentDeriveRoutes(definition, count).map(route => route.target))
+})
+
+it('protects shared routes and handoff choices from JavaScript callers editing a previous definition', () => {
+  const takeover = agentDeriveDefinition('take-over')
+  expect(Reflect.set(takeover.single[1]!, 'trigger', 'send-task')).toBe(false)
+  expect(Reflect.set(takeover.handoffChoices[0]!, 'id', 'close-original')).toBe(false)
+  expect(Reflect.set(takeover.multiple, 0, takeover.single[0])).toBe(false)
+  expect(Reflect.set(agentDeriveDefinition('task').single, 0, takeover.single[0])).toBe(false)
+  expect(resolveAgentDeriveCatalog(undefined)[0]!.single[1]!.trigger).toBe('confirm-handoff')
+  expect(agentDeriveHandoffChoices('take-over')[0]!.id).toBe('transfer-automation')
 })

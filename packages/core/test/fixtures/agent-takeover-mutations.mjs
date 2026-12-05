@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto'
 export const takeoverMutations = {
+  'derive-ignore-hidden': { path: 'packages/core/src/agent-derived-actions.ts', before: 'config?.hidden?.includes(action.id) ?? false', after: 'false', test: 'keeps hidden capabilities' },
+  'derive-handoff-as-task': { path: 'packages/core/src/agent-derived-actions.ts', before: "trigger: 'confirm-handoff'", after: "trigger: 'send-task'", test: 'distinguishes handoff' },
+  'derive-direct-material': { path: 'packages/core/src/agent-derived-actions.ts', before: 'route.materialTrigger ? { target: route.target', after: 'false ? { target: route.target', test: 'keeps automatic launch scoped' },
+  'derive-direct-multiple': { path: 'packages/core/src/agent-derived-actions.ts', before: "multiple: scope === 'multiple' || scope === 'both' ? launcherRoutes", after: "multiple: scope === 'multiple' || scope === 'both' ? single", test: 'keeps automatic launch scoped' },
+  'derive-edit-fork-executor': { path: 'packages/core/src/agent-derived-actions.ts', before: "return { flow: 'fork', ...BUILT_IN.fork }", after: "return { flow: 'fork', ...BUILT_IN.fork, configurableExecutors: true }", test: 'validates exact Executor ranges' },
+  'derive-mutable-trigger': { path: 'packages/core/src/agent-derived-actions.ts', before: 'for (const row of rows) Object.freeze(row)', after: '', test: 'protects shared routes' },
+  'derive-admit-multiple': { path: 'packages/core/src/agent-derived-actions.ts', before: "single: scope === 'single' || scope === 'both' ? single : NONE", after: 'single', test: 'rejects a multiple-only action' },
+  'derive-public-count': { path: 'packages/core/src/public-rpc-service.ts', before: 'agentDeriveRoutes(agentDeriveDefinition(action), 1)', after: 'agentDeriveRoutes(agentDeriveDefinition(action), 2)', test: 'rejects a multiple-only action' },
   'existing-accept-late-stop': { path: 'packages/core/src/public-rpc-takeover-delivery.ts', before: 'if (retained && retained.route.requestDigest !== requestDigest) throw mismatch()', after: '', test: 'refuses replacement Runs' },
   'existing-advance-on-inspect': { path: 'packages/core/src/public-rpc-takeover-delivery.ts', before: "!inspectOnly && !retained.restored && report.handoff === 'confirmed'", after: "!retained.restored && report.handoff === 'confirmed'", test: 'requires an explicit continuation' },
   'existing-stop-before-transfer': { path: 'packages/core/src/public-rpc-takeover-delivery.ts', before: 'advance && (!source.automationOperationId || report.automationTransfer)', after: 'advance', test: 'requires an explicit continuation' },

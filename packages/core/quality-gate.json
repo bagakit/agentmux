@@ -110,7 +110,8 @@
     "existing-takeover-delivery": "packages/core/test/agent-takeover-delivery.test.ts",
     "agent-derive-targets": "packages/core/test/agent-derived-actions.test.ts",
     "user-context-channel-cost": "apps/host/test/user-context-store.test.ts",
-    "context-api": "packages/core/test/user-context.test.ts"
+    "context-api": "packages/core/test/user-context.test.ts",
+    "derive-cli-source-scope": "packages/core/test/agent-open-derive.test.ts"
   },
   "coverage": {
     "performance": [
@@ -205,7 +206,8 @@
       "input-claim-read-cost",
       "original-input-retry",
       "cli-leaf-help",
-      "agent-derive-targets"
+      "agent-derive-targets",
+      "derive-cli-source-scope"
     ],
     "disk": [
       "terminal-readiness",
@@ -258,5 +260,5 @@
       "context-api"
     ]
   },
-  "revision": "f8d8aef7b7f1815c4bd9b1b6367dd3b1986023656eaafe09c98b45fce744a5f5"
+  "revision": "c61181f94032d57008d9f3e4e089a510ab48e2a4b03c988464f66719fccd3324"
 }
