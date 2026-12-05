@@ -21,6 +21,7 @@
 | 工作移到别处，哪些身份仍然不变？ | [空间、资源和执行身份](design/behavior/spaces-and-layout.md#统一概念与空间寻址) · [从 Launcher 开始工作](design/behavior/workface-launcher.md) |
 | 重开工作台，为什么能读到历史却还不能执行？ | [原 Session 与 Run](design/behavior/session-recovery.md#durable-runtime-健康) · [按需恢复](design/behavior/session-recovery.md#冷启动按需恢复p0-末位) · [持久化与保存确认](design/behavior/persistence.md) |
 | 谁在等我，哪件事还需要确认？ | [Focus](design/behavior/focus-context.md) · [Goal 确认与验收](design/behavior/goals.md) · [协作图](design/behavior/collaboration-map.md) |
+| 怎样把工作交给已有或新建的 Agent，接手后原会话会怎样？ | [Derive 派生动作](design/behavior/agent-capabilities-and-messaging.md#agent-派生动作) · [Take over 接手](design/behavior/session-recovery.md#接手原会话的工作) · [公共接口](specs/public-capabilities.md) |
 | 一条消息从哪里来，是否已经送达？ | [对话与来源](design/behavior/conversation-mode.md) · [输入、草稿与邮箱](design/behavior/conversation-input.md) · [Agent 间协作](design/behavior/a2a-collaboration.md) |
 | 怎样保存调研结果和可复用的工作？ | [Survey 与 Recall](design/behavior/knowledge-workflows.md) · [多人协作编辑 Note](design/behavior/knowledge-workflows.md#note-中-agent-与人的协同编辑) · [托管 Capsule 页面](design/behavior/local-page-hosting.md) |
 

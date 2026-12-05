@@ -14,7 +14,12 @@ Mote 的公开定位关系由同一 [`AgentMuxSpatialStateStore`](../../packages
 
 ### Derive 的交接步骤
 
-Core 的 Derive 目录声明哪些动作支持哪些交接项，Settings owner 保存该动作默认选中的项。Desktop 在打开明确来源时读取默认项；发起时把这次的选择编译进 `agent.open` 原请求，其中每个交接项有自己的操作 ID。老请求仍以已有字段读取。Core 在接收者创建、交接输入和空间保存确认后推进原请求。各步骤由已有业务 owner 校验和提交，`space.inspect` 只读原回执。Take over 中 Automation 归 Host，关闭原 Run 归 Core Stop；两项同时选择时，Stop 等待 Automation 回执。未来 Derive 动作只有在声明可用项、确认条件与业务 owner 后，才将其加入自己的执行入口。 [Derive 目录](../../packages/core/src/agent-derived-actions.ts) · [接手执行与检查](../../packages/core/src/public-rpc-service.ts)
+[Core 的 Derive 目录](../../packages/core/src/agent-derived-actions.ts)按动作与来源数给出目标类型和交接选项。Settings 保存各动作的默认项，Desktop 在明确来源后读取，提交时冻结本次选择。普通任务沿原输入通路投递。[正式接手](../design/behavior/session-recovery.md#接手原会话的工作)按接收者区分两条路径。
+
+- **已有 Agent**。Desktop 的 [existing-takeover](../../apps/desktop/src/renderer/src/lib/existing-takeover.ts)保留完整原请求。[Core 交接](../../packages/core/src/public-rpc-takeover-delivery.ts)按操作 ID 在[原消息日志](../../packages/core/src/agent-global-message-queue.ts)记录双方 Runtime、原请求和交接输入的摘要。核对接收方、准确 Run、输入条件与原会话投递回执。检查只读，恢复后待核对的日志不能推进来源操作。此路径不写创建关系或新增空间位置。
+- **新建 Agent**。Desktop 将选择编入 `agent.open` 的 `takeover-agent` 请求。Core 确认接收者创建、交接输入和空间保存后继续原请求。`space.inspect` 只读原回执。已有创建记录仍可沿原字段核对。
+
+转移 Automation 与关闭原 Run 各有自己的操作 ID。Host 核对转移资格与原事务，Core Stop 核对原 Run。两项都选时，须先得到转移回执。新增交接项时由动作声明支持范围，原业务 owner 校验并提交。[接手执行与检查](../../packages/core/src/public-rpc-service.ts)
 
 ## 持久化与跨进程观察
 
@@ -113,7 +118,7 @@ Host 校验原 Mote 归属时，直接消费持久图的 Space、Home Zone 和�
 
 Core 在 [prepareTakeover](../../packages/core/src/public-rpc-service.ts)核实原来源并组装接手上下文。[Host 准入](../../apps/host/src/promotion-policy.ts)按 Core 图的原 Zone 资源定位 Mote，并在持久提交时复核目标。[归档写入与文件 CAS](files-and-git.md#文件读写与修订)和新晋升的空间受理共用该 Mote 的目录锁。锁覆盖归档读取及 Core 空间受理。本地接手在同一锁内准备可能改动目标 Mote 的文件上下文。分端接手的 launch note 在取得锁前准备，仍经同一锁提交 Source 受理。实际 Agent 创建、首条输入与初始 Main 跟进沿其各自回执在锁外执行。每个 Mote 独立定序。
 
-接手的源 Run 关闭在原受理 Core 对同一接手操作登记派发，并与接手取消在同一持久事务边界内定序。原 Host 的 Stop owner 持有实际关闭结果和回执，重读不派发。 空间图的布局提交保全原 Core 持有的接手取消记录。
+新建接手的源 Run 关闭在原受理 Core 对同一接手操作登记派发，并与接手取消在同一持久事务边界内定序。原 Host 的 Stop owner 持有实际关闭结果和回执，重读不派发。 空间图的布局提交保全原 Core 持有的接手取消记录。
 
 Desktop 的 [prepareTakeoverClub](../../apps/desktop/src/renderer/src/lib/session-takeover.ts)先持久保存原准备、通过 Mote 工厂确认目录与空间，再提交 Takeover。已保存准备与 Core 持久受理分别确认。历史字段 `clubPreparation` 和 `destinationKind: 'club'` 在此仍指目标 Mote，产品中的 Club 对应原内置群。当前行为沿[普通 Agent 进入 Mote](../design/behavior/companions-from-work.md#普通-agent-进入-mote)。
 

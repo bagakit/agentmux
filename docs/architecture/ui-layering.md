@@ -20,6 +20,10 @@ Portal 使用稳定的 DOM host。工作面跨 document 移动时，host 随原�
 
 ## 共享菜单
 
+[动作目录](../../packages/core/src/agent-derived-actions.ts)用来源 Agent 的 Host 和 Session 标识表达上下文。选区如何形成由调用入口处理。[单来源的目标选择](../../apps/desktop/src/renderer/src/components/AgentDeriveDestination.tsx)与[任务选择](../../apps/desktop/src/renderer/src/components/AgentTaskAction.tsx)共用 Core 目标规则。普通任务沿[会话输入](../../apps/desktop/src/renderer/src/lib/agent-task-handoff.ts)交付，正式接手沿[原交接操作](spatial-state.md#derive-的交接步骤)确认。资料引用保留上游选定的范围。
+
+[Agent 目录](../../apps/desktop/src/renderer/src/lib/agent-directory.ts)的候选选择和搜索同时服务于 [Composer 的 @](../../apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx)、[已有 Agent 选择器](../../apps/desktop/src/renderer/src/components/ExistingAgentField.tsx)与 [`focus.agents` 查询](../../apps/desktop/src/renderer/src/lib/focus-read-projection.ts)。界面打开候选时按需订阅。关闭后选人控件只跟随选中的原会话。只读来源可用于识别对象，投递前仍需核对原会话、执行条件及动作限制。
+
 Desktop 的 Focus 卡片与 Agent Region 通过 [`AgentMenuContent`](../../apps/desktop/src/renderer/src/components/AgentMenuContent.tsx) 共享菜单正文。入口保留触发、返回焦点与原动作控制器，并用显式扩展位提供终端正文工具、行内改名、布局和连接；正文不解析 Session、推断权限或持有另一份业务状态。
 
 [`session-presentation`](../../apps/desktop/src/renderer/src/lib/session-presentation.ts) 为 Desktop 的不可变 Session 投影索引位置。已知只在原槽替换同一 ID、且接管成员资格相同时，新快照复用位置，调用方仍从各自的快照取得原对象。集合变化时重新索引；重复身份的准确操作仍由唯一性查询判定。Pane、Composer 与 Focus 共用此查询，普通运行观测无需逐个重建无关 Session 的索引。

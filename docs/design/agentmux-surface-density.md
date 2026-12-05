@@ -32,6 +32,7 @@
 | --- | --- |
 | 身份、消息正文、资源、过程与请求卡 | [对话模式](presentation/conversation-mode.md) |
 | 输入工具、待发队列、邮箱与持续推进 | [Composer 与 Message Tools](presentation/conversation-input.md) |
+| Derive 菜单、目标选择与接手回执 | [共享菜单](presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级) · [接手的中央 Agent 选择](presentation/session-recovery.md#接手的中央-agent-选择) |
 | Agent 身份、能力、状态、注入上下文与 A2A 消息队列 | [Agent 身份与消息](presentation/agent-capabilities-and-messaging.md) |
 | 外部渠道、机器人与接入状态 | [Conversation Channels](presentation/settings-and-observation.md#conversation-channels-与机器人接入工作面) |
 

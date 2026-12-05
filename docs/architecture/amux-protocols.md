@@ -27,7 +27,7 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 ### 知识沉淀的业务入口
 
-场景模板限定当前任务，阶段手册组合步骤，共用片段定义单个判断。普通 Takeover 不附加 Mote 任务。对晋升的两个分支，先看 Core 确定的目标，再读初始化或加入已有 Mote 的模板。
+场景模板限定当前任务，阶段手册组合步骤，共用片段定义单个判断。普通 Takeover 由 [agentTakeoverInput](../../packages/core/src/agent-takeover-context.ts)提供接手指令及准确来源，交给[已有会话](../../packages/core/src/public-rpc-takeover-delivery.ts)和新建接手都使用这一入口。原资料引用只确定读取范围。普通交接不附加 Mote 任务。对晋升的两个分支，先看 Core 确定的目标，再读初始化或加入已有 Mote 的模板。
 
 | 场景 | 任务模板 | 按需读取 | 业务入口 |
 | --- | --- | --- | --- |

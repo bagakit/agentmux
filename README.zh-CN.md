@@ -194,7 +194,7 @@ Mote 主 Agent 和成员可分页读取机器人在私聊和群里收到的消�
 
 ### 一套 API 接入 Agent CLI
 
-Provider 把各家 CLI 的原生协议接到 Core。想知道某台主机能否回答权限请求、读取原生历史、恢复或派生会话，先查这台主机的声明。
+Provider 把各家 CLI 的原生协议接到 Core。想知道某台主机能否回答权限请求、读取原生历史、恢复或原生分叉会话，先查这台主机的声明。
 
 ```sh
 amux agent provider ls --host '<host-id>'

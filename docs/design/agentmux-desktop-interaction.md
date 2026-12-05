@@ -38,6 +38,7 @@
 | 阅读当前消息、历史、过程与资源，回复或验收对话 | [对话视图](behavior/conversation-mode.md) |
 | 编辑草稿，管理待发队列、邮箱与持续推进 | [Composer 与 Message Tools](behavior/conversation-input.md) |
 | 核对 Provider 能力、语义身份、注入上下文与命名，判断能否输入 | [Agent 能力](behavior/agent-capabilities-and-messaging.md) · [输入环境](behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界) |
+| 用一个或多个 Agent 的上下文派生任务，选择新建或已有的接手者 | [Derive](behavior/agent-capabilities-and-messaging.md#agent-派生动作) · [Agent 目录](behavior/agent-capabilities-and-messaging.md#agent-目录与操作资格) · [Take over](behavior/session-recovery.md#接手原会话的工作) |
 | 隔离 Hook 配置，管理运行器生命周期 | [Agent Hook 与各 Provider 的取舍](behavior/agent-hooks.md) |
 | 发现 Agent、启动协作 Agent、广播消息、核对双向事件与投递 | [A2A 协作与可观测性](behavior/a2a-collaboration.md) |
 | 核对内置 Prompt 的来源、发送端与设置中的协议参考 | [AMUX 协议与内置 Prompt](behavior/amux-protocols.md) |

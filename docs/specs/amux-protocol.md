@@ -170,7 +170,7 @@ Agent 引用通知按原顺序列出一个或多个 `a2a` 节点，结束于 `</
 
 ## 资料引用
 
-`<amux:ref>` 声明原资料及其 CLI 查阅入口。协议名表达信息用途，目录的 `form` 描述阅读形式。引用的数据由原业务对象持有，CLI 参数、分页及用法由当前版本的 help 持有。
+`<amux:ref>` 声明原资料及其 CLI 查阅入口。协议名表达信息用途，目录的 `form` 描述阅读形式。引用的数据由原业务对象持有，CLI 参数、分页及用法由当前版本的 help 持有。引用只说明材料范围和读取方式。[Derive](../design/behavior/agent-capabilities-and-messaging.md#agent-派生动作) 的接收者、投递资格和接手确认分别从所选 Agent、原授权与实际操作回执核对，不从引用类型或正文推断。
 
 Focus 引用的起始行是 `<amux:ref kind="focus-selection" read-via="focus read --ref -">`。正文给出点击时固定的 Project Space 或 Collection 类别、原 Host 以及所选 Focus 成员标识。多选 Agent 菜单的引用以独立的 Focus 选区标记开头，逐项提供 Host 和原 Focus 成员标识。该引用按列出的成员读取，可跨组且没有整组读取模式。标识中的换行和分隔符在呈现时转义，引用不内联卡片事实、历史或 CLI 的 JSON 入参。收尾使用独立的 `</amux:ref>` 行。CLI 从文件或 stdin 接收独立的完整引用。先按协议边界分隔 Host、成员与类别，再解码标识。旧版 `read-via="focus read --help"` 声明维持原字节，能唯一还原范围时可直接读取。旧版单个类别值「未确认」与未确认类别桶同形，须沿原结构化范围读取。[协议模板及示例](../../packages/core/protocols/focus-reference.amux.prompt.md)
 

@@ -100,7 +100,7 @@ Message Tool 与现有设置组采用同一导航层级，配置入口的职责�
 
 ### Derived actions 库与编辑工作面
 
-Derived actions 沿 [Prompt 库与编辑工作面](#prompt-库与编辑工作面)的主从构图与密度。左侧单列库先列「Official」三项，再列「Yours」，每行以图标、名称与一行起点说明认出对象，隐藏、未保存与待校验用具名小标记。官方动作的编辑区提供「Show in the Agent menu」开关。Take over 的详情列「Default handoff choices」并提供以该动作为起点新建动作的入口。用户动作编辑区依次为菜单名、起点、适用来源数、指令正文、新 Agent 起点的 Executor 范围和默认值，以及相应菜单预览。Executor 范围允许全部或按名称多选。默认值从当前范围选择，具备唯一默认值后显示「Skip Derive page」开关。执行资格归[直接启动](../behavior/agent-capabilities-and-messaging.md#agent-派生动作)。可同时用于两种来源时，预览在宽窗并排，窄窗纵向排布。全库 Save、删除、校验与窄窗返回沿 Prompts 的同一保存栏与焦点规则。
+Derived actions 沿 [Prompt 库与编辑工作面](#prompt-库与编辑工作面)的主从构图与密度。左侧单列库先列「Official」三项，再列「Yours」，每行以图标、名称与一行起点说明认出对象，隐藏、未保存与待校验用具名小标记。官方动作的编辑区提供「Show in the Agent menu」开关。Take over 的详情列「Default handoff choices」并提供以该动作为起点新建动作的入口。用户动作编辑区依次为菜单名、起点、适用来源数、指令正文、读取来源上下文时的 Executor 范围、新建时的默认值，以及相应菜单预览。Executor 范围允许全部或按名称多选。默认值从当前范围选择，具备唯一默认值后显示「Skip Derive page」开关。执行资格归[直接启动](../behavior/agent-capabilities-and-messaging.md#agent-派生动作)。可同时用于两种来源时，预览在宽窗并排，窄窗纵向排布。全库 Save、删除、校验与窄窗返回沿 Prompts 的同一保存栏与焦点规则。
 
 ### 分区层级与通用反馈
 

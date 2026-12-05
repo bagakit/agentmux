@@ -91,7 +91,7 @@ AgentMux 的 Automation 依赖 [`@agentmux/cadence`](../../packages/cadence/READ
 
 Agent 范围读取使用 Core 的 Session 反查来确认当前 Agent。Host 在既有安排索引中按 Agent 归属选取相符记录，结果用 `agentScope` 给出原 owner 确认的 Agent 和精确查询地址。普通 Progress 的原操作回查只在这个范围内点读持久记录。已有旧直接安排可按原 Session 查询。旧版普通本地 Progress 和 Thread 在准备下一次尚未认领的检查时，沿原安排确认并保存 Agent 归属。Progress 的执行地址未变化时保留原输入代次。管理普通安排时沿当前 Agent 重新核对准确接收者，Mote 角色与 Goal 权限继续沿各自的原 owner。实际派发的 Session／Run 与单轮回执独立保留。 [公共回执](../../packages/core/src/public-rpc-schedules.ts) · [Host Agent 接线](../../apps/host/src/automation-owner.ts)
 
-同一 Derive 的核对读到原 Host 的已提交转移回执时，Host 用本次待确认的记录更新调度索引并释放写保护。该核对不写安排或空间图，也不补发关闭请求。转移结果未知期间，旧创建重试从原 Host 点读持久记录，接收 Agent 的待转入范围防止创建第二条普通持续推进。 [Derive 与 Host 调用链](../../apps/desktop/test/takeover-flow-main.test.tsx)
+[正式接手](spatial-state.md#derive-的交接步骤)通过同一 Host 安排管理入口核对接收者。新建或已有 Agent 的接手操作读到原 Host 的已提交转移回执时，Host 用本次待确认的记录更新调度索引并释放写保护。该核对不写安排或空间图，也不补发关闭请求。转移结果未知期间，旧创建重试从原 Host 点读持久记录，接收 Agent 的待转入范围防止创建第二条普通持续推进。 [Derive 与 Host 调用链](../../apps/desktop/test/takeover-flow-main.test.tsx)
 
 实际消费验证从 [Host 调度与恢复](../../apps/host/test/vitest.automation-targets.config.mts) 进入。
 
