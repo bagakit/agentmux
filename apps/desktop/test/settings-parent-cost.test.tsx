@@ -92,6 +92,14 @@ async function mount() {
   expect(connected('.settings-page').dataset.settingsPage).toBe('overview')
 }
 async function section(id: SettingsSectionId) { await click(`[data-settings-target="${id}"]`) }
+async function openConfiguredHost() {
+  await section('network-node')
+  await act(async () => { await vi.dynamicImportSettled() })
+  const pane = connected('[data-settings-pane="network-node"]')
+  await click('[role="tab"][id$="-tab-mesh-devices"]', pane)
+  await selectSettingsHost(connected('[data-settings-field="mesh-devices"]', pane), 'configured-0')
+  return pane
+}
 function hostField(card: ParentNode, name: string): HTMLInputElement {
   const labels = [...card.querySelectorAll<HTMLLabelElement>('label')]
   expect(labels.length).toBeGreaterThan(0)
@@ -117,9 +125,8 @@ function sameWorkingFacts(before: ReturnType<typeof useAppStore.getState>) {
 it.skipIf(process.env.AGENTMUX_SETTINGS_PARENT_SOURCE_OBSERVATION !== '1')('actual App parent cost stays zero with nonempty stable original JSX callback samples', async () => {
   let summary: ReturnType<typeof observation.summary> | undefined, passed = false
   try {
-    await mount(); await section('hosts')
-    await selectSettingsHost(container, 'configured-0')
-    const pane = connected('[data-settings-pane="hosts"]'), cards = pane.querySelectorAll<HTMLElement>('.host-settings-card')
+    await mount()
+    const pane = await openConfiguredHost(), cards = pane.querySelectorAll<HTMLElement>('.host-settings-card')
     expect(pane.querySelectorAll('[data-host-disclosure]')).toHaveLength(8)
     expect(cards).toHaveLength(1)
     const input = hostField(cards[0]!, 'Name')
@@ -184,9 +191,8 @@ it('actual App hidden config publication preserves dirty authored field, clean r
     const previous = configFixture.owner.current
     await act(async () => configFixture.owner.edit(previous, { ...previous,
       hosts: previous.hosts.map(host => host.kind === 'ssh' ? { ...host, hostname: `${host.id}.invalid` } : host) }))
-    await mount(); await section('hosts')
-    await selectSettingsHost(container, 'configured-0')
-    const pane = connected('[data-settings-pane="hosts"]'), cards = pane.querySelectorAll<HTMLElement>('.host-settings-card')
+    await mount()
+    const pane = await openConfiguredHost(), cards = pane.querySelectorAll<HTMLElement>('.host-settings-card')
     expect(pane.querySelectorAll('[data-host-disclosure]')).toHaveLength(8)
     expect(cards).toHaveLength(1)
     const dirty = hostField(cards[0]!, 'Name'), clean = hostField(cards[0]!, 'Host or SSH alias')
@@ -197,8 +203,8 @@ it('actual App hidden config publication preserves dirty authored field, clean r
     expect(pane.hidden).toBe(true); expect(dirty.isConnected).toBe(true)
     expect(dirty.value).toBe('Authored dirty label'); expect(clean.value).toBe('published.invalid')
     expect(pane.querySelector('[data-host-disclosure="configured-1"]')!.textContent).toContain('Published neighbor')
-    await section('hosts'); expect(hostField(cards[0]!, 'Name')).toBe(dirty)
-    await click('.settings-pane-actions button', pane)
+    await section('network-node'); expect(hostField(cards[0]!, 'Name')).toBe(dirty)
+    await click('[data-resource-view] > [data-settings-save-bar] button', pane)
     expect(api.config.save).toHaveBeenCalledTimes(1)
     await act(async () => { await vi.mocked(api.config.save).mock.results[0]!.value })
     const [submitted, expected] = vi.mocked(api.config.save).mock.calls[0]!
