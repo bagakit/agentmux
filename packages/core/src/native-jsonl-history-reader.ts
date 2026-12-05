@@ -504,6 +504,34 @@ export class NativeJsonlHistoryReader {
     } finally { stream.destroy() }
   }
 
+  /** One physical page behind a validated continuation. Byte matches only
+   * select rows for the ordinary Provider parser; they never establish identity.
+   * The first partial row belongs to normal pagination, which remains untouched. */
+  async *messageCandidates(ids: readonly string[]): AsyncGenerator<NativeJsonlHistoryRecord> {
+    const end = this.position, base = Math.max(0, end - SESSION_HISTORY_MAX_PAGE_BYTES)
+    const bytes = await this.read(base, end - base)
+    const starts = new Set<number>()
+    // Include JSON-escaped IDs. The common case needs no JSON decoding of
+    // unrelated process records and no allocation per line.
+    for (const token of [...ids, '\\u00']) {
+      this.check()
+      if (!token) continue
+      let at = bytes.indexOf(token)
+      while (at >= 0) {
+        const start = at === 0 ? 0 : bytes.lastIndexOf(10, at - 1) + 1
+        const newline = bytes.indexOf(10, at)
+        if (newline < 0) break
+        if (base === 0 || start > 0) starts.add(start)
+        at = bytes.indexOf(token, newline + 1)
+      }
+    }
+    for (const start of starts) {
+      const stop = base + bytes.indexOf(10, start)
+      const value = await this.parseRange(base + start, stop)
+      if (value) yield { value, start: base + start, end: stop }
+    }
+  }
+
   /** Latest complete record first. A partial append at EOF is excluded from this snapshot. */
   async readPrevious(correlation?: string): Promise<NativeJsonlHistoryRecord | null> {
     while (this.position > 0) {

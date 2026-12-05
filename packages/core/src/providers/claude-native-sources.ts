@@ -35,4 +35,5 @@ const nativeHistory = createClaudeNativeHistory<NativeText, AgentProviderSession
 export const readClaudeSessionHistoryPage: NonNullable<AgentProvider['readSessionHistoryPage']> = nativeHistory.readClaudeSessionHistoryPage
 export const readClaudeSessionHistoryRecord: NonNullable<AgentProvider['readSessionHistoryRecord']> = nativeHistory.readClaudeSessionHistoryRecord
 export const readClaudeConversationChanges: NonNullable<AgentProvider['readConversationChanges']> = nativeHistory.readClaudeConversationChanges
+export const readClaudeMessageCandidates: NonNullable<AgentProvider['readNativeMessageCandidates']> = nativeHistory.readClaudeMessageCandidates
 export const readClaudeInputCandidates: NonNullable<AgentProvider['readNativeInputCandidates']> = nativeHistory.readClaudeInputCandidates

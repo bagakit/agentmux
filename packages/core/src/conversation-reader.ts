@@ -1,5 +1,6 @@
 import { projectConversationOutline, type ConversationGroupEntry, type ConversationGroupSpan, type ConversationOutlineFrame } from './conversation-outline.js'
 import { readConversationNoticeOrigins } from './conversation-notice-origin.js'
+import { promptMessageId } from './agent-message-identity.js'
 import { ConversationInputWitnessIndex } from './conversation-input-witness-index.js'
 import { conversationProcessWitness, deferConversationProcessRecord, isCompleteConversationRecord, type ConversationReadRecord } from './conversation-process-detail.js'
 import { mintObjectId } from './object-id.js'
@@ -10,8 +11,8 @@ import { capturedBodyGaps } from './captured-history.js'
 import { capturedOrderWork, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage, type CapturedOrderPosition } from './captured-history-contract.js'
 import { CAPTURE_ORDER_UNAVAILABLE } from './captured-history-order.js'
 import { rpcRecord } from './rpc-data.js'
-import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, isCapturedProcessDetailGap, withinConversationGapBudget, conversationInputAdoptionEdges,
-  type CapturedPageRank, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
+import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, isCapturedProcessDetailGap, withinConversationGapBudget, conversationInputKey, conversationInputAdoptionEdges,
+  type CapturedPageRank, type ConversationInputRecord, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
   CONVERSATION_BACKGROUND_DEFERRED, CONVERSATION_OPEN_PREFIX, CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, opensConversationView, originalRelativeConversationView, requestRelativeConversationView,
   CONVERSATION_DEFAULT_READ_BYTES, CONVERSATION_MAX_READ_BYTES, CONVERSATION_MAX_UNIT_BYTES, CONVERSATION_MAX_WINDOW_RECORDS, type ConversationTimelineReadInput, type ConversationChangesInput, type ConversationFrontier,
@@ -44,6 +45,7 @@ export type ConversationReaderPort = {
   nativeCheckpoint(position?: 'beginning', snapshot?: 'scope' | 'range'): Promise<NativeConversationCheckpoint>
   nativeChanges(checkpoint: NativeConversationCheckpoint, limit: number, through?: NativeConversationCheckpoint, recover?: NativeConversationCheckpoint,
     supplementalRecords?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<ConversationNativeChangesPage>
+  nativeMessages?(cursor: string, messageIds: readonly string[]): Promise<AgentSessionHistoryItem[]>
   /** Original Provider interface fact. Unsupported sources retain complete process bodies. */
   nativeRecordAvailable?: boolean
   nativeRecord(source: { providerId: string; nativeSessionId: string }, id: string, checkpoint?: NativeConversationCheckpoint): Promise<AgentSessionHistoryItem>
@@ -98,7 +100,7 @@ type ProcessGapPage = { peers: readonly string[]; gaps: ConversationSourceCovera
 type Snapshot = { acceptedCoverage?: readonly ConversationSourceCoverage[]; processGapPages?: ProcessGapPage[]; frozenCaptured?: FrozenCapturedPage; outline?: ConversationOutlineFrame; groupNext?: number; groupOffset?: number; rows: ConversationReadRecord[]; batch: Batch; units: ConversationUnit[]; deferredUnits?: ConversationUnit[];
   pendingFragment?: { unit: ConversationUnit | ConversationGroupEntry; bytes: Uint8Array }; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
   order: ReturnType<typeof projection>['order']; revision: number; checkpoint: ConversationFrontier; acceptedWindow?: ConversationReadWindow; relative?: RelativeFrame;
-  completesOpening?: PendingOpening; liveChanges?: { work: LiveChanges; sources: SourceDelta[] }; relocations?: ReadonlyMap<string, NativeLocation>; requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationReadRecord[]; navigation: HistoryNavigation }
+  completesOpening?: PendingOpening; liveChanges?: { work: LiveChanges; sources: SourceDelta[] }; relocations?: ReadonlyMap<string, NativeLocation>; requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationReadRecord[]; messageWitnesses?: ConversationInputRecord[]; navigation: HistoryNavigation }
 /** Accepted source position. The view's lookup borrows the ID and witness of its measured history page. */
 type NativeLocation = { witness: string; offset: number; revisioned?: true }
 type ReadingView = ConversationRef & { frozenCaptured?: { epoch: string; sequence: number; byFirst: Map<number, CapturedPageRank> }; group?: ConversationGroupSpan; openingScope?: ConversationFrontier['scope']; pendingOpening?: PendingOpening; nativeLocations: Map<string, NativeLocation>; processDetails?: 'deferred' | 'outline'; id: string; scope: ConversationFrontier['scope']; revision: number; rows: ConversationReadRecord[];
@@ -385,6 +387,40 @@ function row(ref: ConversationRef, original: ConversationSourceRecord['original'
   const reference = { hostId: ref.hostId, agentSessionId: ref.agentSessionId, source }
   return { id: conversationRecordId(reference), reference, revision: version ?? conversationRevision(original.item), order, original }
 }
+/** The original Provider and captured streams can advance at very different
+ * rates. Query only this page's unresolved sends, sharing one frozen native
+ * continuation. Never insert a preview into page order or the record directory. */
+async function originalMessageWitnesses(ref: ConversationRef, port: ConversationReaderPort, cursor: string,
+  source: Extract<ConversationSourceRef, { kind: 'native' }>, submissions: readonly ConversationReadRecord[],
+  known: ReturnType<typeof conversationInputAdoptionEdges>): Promise<ConversationInputRecord[]> {
+  const wanted = new Map<string, string>()
+  for (const record of submissions) {
+    if (!isCompleteConversationRecord(record) || record.original.kind !== 'captured') continue
+    const item = record.original.item
+    if (item.kind !== 'user_message' || item.source !== 'user' || item.inputSubmission?.status !== 'terminal-confirmed' || !item.inputRef) continue
+    const identity = conversationInputKey(record)
+    if (identity && !known.byKey.has(identity)) wanted.set(identity, promptMessageId(item.inputRef))
+  }
+  if (!wanted.size || !port.nativeMessages) return []
+  try {
+    const candidates = await port.nativeMessages(cursor, [...new Set(wanted.values())])
+    return candidates.flatMap(item => {
+      const input = item.conversation?.nativeInput
+      if (!input?.textMessage || !item.conversation?.adoptedInput) return []
+      const reference = { ...ref, source: { ...source, recordId: item.id } }
+      const record: ConversationInputRecord = { id: conversationRecordId(reference), reference, revision: conversationRevision(item),
+        original: { kind: 'native', item: { kind: item.kind, conversation: item.conversation } } }
+      const identity = conversationInputKey(record)
+      return identity && wanted.get(identity) === input.messageId ? [record] : []
+    })
+  } catch {
+    // Optional evidence cannot take away an already readable page. Its native
+    // continuation remains available and the receipt remains unconfirmed.
+    port.signal?.throwIfAborted()
+    return []
+  }
+}
+
 type CapturedVersion = CapturedConversationPage['records'][number]
 
 function capturedRecordId(record: CapturedVersion): string {
@@ -1905,6 +1941,11 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const inputWitnesses = view.inputWitnesses.preview(accepted.filter(isCompleteConversationRecord))
       const completeRows = rows.filter(isCompleteConversationRecord)
       const knownInputs = conversationInputAdoptionEdges(completeRows, inputWitnesses.context(completeRows))
+      const continuation = history.at(-1)?.after.native
+      const nativeSource = frontier.scope.sources.find(source => source.kind === 'native')
+      const messageWitnesses = (mode === 'inspect' || late) && port.nativeMessages && continuation && nativeSource
+        ? await originalMessageWitnesses(ref, port, continuation, nativeSource, late ? completeRows : accepted, knownInputs) : []
+      inputWitnesses.accept(messageWitnesses)
       // Bound the temporary accepted window before duplicating bodies into a projection.
       // Whole existing event groups leave the window; their original owners and exact
       // versioned anchors remain available. Incoming originals never disappear here.
@@ -1977,7 +2018,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const cut = loaded.batch.after.capturedCut ?? view.frozenCaptured
       snapshot = { rows, batch, ...(processGapPages?.length ? { processGapPages } : {}), ...(extended && cut ? { frozenCaptured: { epoch: cut.epoch, sequence: cut.sequence, members, ranks } } : {}),
         ...(late && pending ? { completesOpening: pending } : {}), ...(live ? { liveChanges: live.receipt } : {}), ...(relocated?.size ? { relocations: relocated } : {}), units: projected.units.reverse(), coverage: projected.coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), order: projected.order, navigation,
-        ...(state.anchor ? { anchor: state.anchor } : {}), revision: baseRevision + 1, checkpoint: frontier, requestKey, outside, history, inputAdoption, inputRecords: accepted }
+        ...(state.anchor ? { anchor: state.anchor } : {}), revision: baseRevision + 1, checkpoint: frontier, requestKey, outside, history, inputAdoption, inputRecords: accepted, messageWitnesses }
       if (state.processDetails === 'outline') {
         // Only this parent's accepted outline can supply a frozen span. Advancing
         // the read extent alone leaves its own cut, coverage and order intact.
@@ -2162,6 +2203,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       retainLiveChanges(view, snapshot.liveChanges)
       delete snapshot.liveChanges
       delete snapshot.frozenCaptured
+      if (snapshot.messageWitnesses) { view.inputWitnesses.accept(snapshot.messageWitnesses); delete snapshot.messageWitnesses }
       snapshot.inputRecords = []; snapshot.acceptedWindow = parsed.window
       view.accepted = { id: state.snapshotId!, frame: snapshot }
       if (view.retainLatest && !snapshot.anchor && snapshot.navigation.newer === null && snapshot.units.length) view.latest = view.accepted

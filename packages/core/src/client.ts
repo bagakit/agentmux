@@ -4009,7 +4009,9 @@ export class AgentMuxClient {
       return { ...stream, ...(inputJournal ? { inputJournal } : {}), gaps: [...stream.gaps, ...(failure ? [failure] : [])] }
     }
     const fileStore = this.store instanceof AgentMuxFileAgentSessionStore ? this.store : undefined
-    return { reference, port: { state: this.conversationReadState, descriptor, committedInput, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
+    const historyProvider = source && this.providers.list().find(provider => provider.id === source.providerId)
+    const conversationRead = active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }
+    return { reference, port: { state: this.conversationReadState, descriptor, committedInput, nativeRecordAvailable: !!historyProvider?.readSessionHistoryRecord, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
       ...(fileStore ? { capturedRecord: (query: Required<Pick<AgentCapturedTimelineRead, 'epoch' | 'throughSequence' | 'recordId'>>) =>
         fileStore[readCommittedCapturedRecord](input.agentSessionId, query, options.signal) } : {}),
       captured: async (query, signal = options.signal) => {
@@ -4034,7 +4036,10 @@ export class AgentMuxClient {
         return { ...opening, stream: applyInputCut(opening.stream, cut) }
       } } : {}),
       nativePage: (cursor, limit, signal = options.signal, optionalEarlier) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(signal ? { signal } : {}) }, source, 'conversation',
-        active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }, inspectPriority, optionalEarlier && inspectPriority === 'ordinary'),
+        conversationRead, inspectPriority, optionalEarlier && inspectPriority === 'ordinary'),
+      ...(historyProvider?.readNativeMessageCandidates ? { nativeMessages: async (cursor: string, messageIds: readonly string[]) =>
+        (await this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit: 100, cursor,
+          ...(options.signal ? { signal: options.signal } : {}) }, source, { cursor, messageIds }, conversationRead, inspectPriority, true)).items } : {}),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source, inspectPriority)).checkpoint,
       nativeChanges: (checkpoint, limit, through, recover, supplementalRecords, signal = options.signal) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(signal ? { signal } : {}) }, source, inspectPriority),
@@ -4943,7 +4948,7 @@ export class AgentMuxClient {
   }
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
-    originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' = 'history',
+    originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' | { cursor: string; messageIds: readonly string[] } = 'history',
     conversationRead?: ConversationNativeRead, priority: ProviderReadPriority = 'ordinary', deferIfBusy = false): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
@@ -4984,7 +4989,7 @@ export class AgentMuxClient {
       const source = { providerId: session.providerId, nativeSessionId: handle.sessionId }
       const metadata = await read(binding.readMetadata())
       const contentSigningSecret = metadata?.hookToken
-      const page = await read(provider.readSessionHistoryPage({
+      const context: import('./types.js').AgentProviderSessionHistoryContext = {
         agentSessionId, ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), source, limit, signal: controller.signal,
         ...(purpose === 'conversation' ? { trackSupplementalRecords: true } : {}),
         ...this.nativeWriterEvidence(binding, metadata),
@@ -4992,7 +4997,10 @@ export class AgentMuxClient {
         args: options.args ?? [], env: options.env ?? {}, workspacePath: session.workspacePath,
         ...(handle.transcriptPath === undefined ? {} : { transcriptPath: handle.transcriptPath }),
         ...(options.cursor === undefined ? {} : { cursor: options.cursor })
-      }))
+      }
+      const page: AgentProviderSessionHistoryPage = typeof purpose === 'object'
+        ? { source, items: await read(provider.readNativeMessageCandidates!({ ...context, ...purpose })), nextCursor: null }
+        : await read(provider.readSessionHistoryPage(context))
       controller.signal.throwIfAborted()
       await read(binding.assertCurrent())
       const normalized = normalizeSessionHistoryPage(source, page, limit)
@@ -5000,6 +5008,8 @@ export class AgentMuxClient {
         isDeepStrictEqual(item.conversation?.nativeInput, normalized.items[index]?.conversation?.nativeInput))
       const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source,
         key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, source, controller.signal, metadata)))
+      // Reading ahead contributes only exact text witnesses, never a control receipt.
+      if (typeof purpose === 'object') return { agentSessionId, sourceHostId: binding.sourceHostId, ...normalized, items }
       await this.observeNotificationAdoptions(items)
       // A single page/record is only an adoption candidate. Only this original
       // whole cut may settle a queued input; no extra history scan is started.

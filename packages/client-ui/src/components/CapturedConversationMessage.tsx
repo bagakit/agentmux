@@ -4,7 +4,7 @@ import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { AgentTimelineItem } from '@agentmux/core'
 import { readCapturedHumanQuestionReply } from '@agentmux/core/agent-message-render'
 import { ConversationMessage, type ConversationMessageProps } from './ConversationMessage.js'
-import { conversationA2ANotificationId, conversationItemRef } from '@agentmux/core/conversation'
+import { conversationA2ANotificationId, conversationItemRef, conversationSubmissionAdopted } from '@agentmux/core/conversation'
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { conversationSelectedRange } from '../lib/use-conversation-reading-selection.js'
@@ -40,8 +40,7 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
   const submission = record?.original.kind === 'captured' && record.role === 'message' && item.kind === 'user_message' && item.source === 'user'
   const originalSubmission = submission ? record?.records?.find(source => source.original.kind === 'captured' && source.original.item.id === item.id && source.original.item.agentSessionId === item.agentSessionId) : undefined
   const sendReceipt = originalSubmission && item.inputRef ? originalSubmission : undefined
-  const nativeAccepted = Boolean(record?.event && record.records?.some(source => source.id === record.event?.anchorId &&
-    source.original.kind === 'native' && !source.original.item.conversation?.inputContentDifference))
+  const nativeAccepted = !!record && !!sendReceipt && conversationSubmissionAdopted(record, sendReceipt)
   const confirmed = sendReceipt && conversationSendReceiptState(sendReceipt, nativeAccepted).confirmed
   const a2aNotificationId = conversationA2ANotificationId({ original: { kind: 'captured', item } })
   const direct = capturedDirectMessage(item, props.conversationSessionId ?? item.agentSessionId)

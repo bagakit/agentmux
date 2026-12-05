@@ -1,4 +1,4 @@
-import { readNativeInputCandidates } from '../jsonl-history-services.js'
+import { readMessageCandidates, readNativeInputCandidates } from '../jsonl-history-services.js'
 import { stat } from 'node:fs/promises'
 import { codexTurnOutcome, codexTurnRecordId } from './turn-outcome.js'
 import type { AgentSessionHistoryQuestionAnswer, AgentSessionHistoryQuestionRequest, createCodexQuestionProtocol } from './question.js'
@@ -676,6 +676,18 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     finally { await reader.close() }
   }
 
+  async function readCodexMessageCandidates(context: Context & { messageIds: readonly string[]; cursor: string }) {
+    const { reader, paginated } = await open(context)
+    return readMessageCandidates(reader, context, async entry => {
+      // A model-context copy of the wire does not own the paginated utterance.
+      const payload = object(entry.value.payload)
+      if (paginated && !isCanonicalUser(entry.value, payload, object(payload.item), context.source.nativeSessionId, true)) return null
+      const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
+      return converted?.kind === 'user-message'
+        ? materializeSavedItem(reader, context, entry.value, entry.start, converted, paginated) : null
+    })
+  }
+
   async function readCodexInputCandidates(context: Context & { clientCorrelation: string }) {
     const { reader, paginated } = await open(context)
     return readNativeInputCandidates(reader, context.clientCorrelation, async entry => {
@@ -696,5 +708,5 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     })
   }
 
-  return { readCodexInputCandidates, readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges }
+  return { readCodexMessageCandidates, readCodexInputCandidates, readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges }
 }

@@ -1,5 +1,5 @@
 import { listClaudeNativeSessions, assertClaudeNativeResumeSource, claudeRecoveryFiles, discoverClaudeNativeSession,
-  readClaudeInputCandidates, readClaudeSessionHistoryPage, readClaudeSessionHistoryRecord, readClaudeConversationChanges } from './claude-native-sources.js'
+  readClaudeMessageCandidates, readClaudeInputCandidates, readClaudeSessionHistoryPage, readClaudeSessionHistoryRecord, readClaudeConversationChanges } from './claude-native-sources.js'
 import { inspectClaudeHookSettings, prepareClaudeOwnedWorkspaceTrust, readClaudeInputInitialization } from './claude-native-settings.js'
 import { prepareClaudeToolExecutionLaunch } from './claude-tool-execution-launch.js'
 import { prepareClaudeExecutionHelper } from './claude-execution-helper.js'
@@ -44,6 +44,7 @@ export function createClaudeProvider(defineAgentProvider: ProviderFactory): Agen
     planManagedHooks: () => createClaudeManagedHookPlan(),
     prepareOwnedWorkspaceTrust: prepareClaudeOwnedWorkspaceTrust,
     readInputInitialization: readClaudeInputInitialization,
+    readNativeMessageCandidates: readClaudeMessageCandidates,
     readNativeInputCandidates: readClaudeInputCandidates,
     readSessionHistoryPage: readClaudeSessionHistoryPage,
     recoveryFiles: claudeRecoveryFiles,

@@ -46,6 +46,7 @@ export type NativeHistoryReaderContext<Context> = Omit<Context, 'cursor' | 'tran
 export type NativeJsonlHistoryReader<Text, Item> = {
   readonly continuation: string | undefined
   readFirst(): Promise<Record<string, unknown> | null>
+  messageCandidates(ids: readonly string[]): AsyncIterable<{ value: Record<string, unknown>; start: number; end: number }>
   readPrevious(correlation?: string): Promise<{ value: Record<string, unknown>; start: number; end: number } | null>
   repeatPrevious(): void
   acceptHistoryItem(item: Item, cursors?: { changesCursor: string; replayCursor: string }): boolean
@@ -61,6 +62,27 @@ export type NativeJsonlHistoryServices<Text, Context, Item> = {
   isNativeText(value: unknown): value is NativeHistoryText<Text>
   nativeJsonStringify(value: unknown, replacer?: null, space?: number): NativeHistoryText<Text>
   nativeTextConcat(...values: NativeHistoryText<Text>[]): NativeHistoryText<Text>
+}
+
+/** Read ahead without publishing another page or advancing either original
+ * cursor. Reject an overflowing batch as a whole: truncation can hide ambiguity. */
+export async function readMessageCandidates<Item>(
+  reader: Pick<NativeJsonlHistoryReader<unknown, Item>, 'messageCandidates' | 'verifyUnchanged' | 'close' | 'acceptHistoryItem'>,
+  context: { messageIds: readonly string[]; limit: number },
+  project: (row: { value: Record<string, unknown>; start: number; end: number }) => Promise<Item | null>
+) {
+  try {
+    const items: Item[] = []
+    for await (const row of reader.messageCandidates(context.messageIds)) {
+      const item = await project(row)
+      if (item) {
+        if (items.length >= context.limit || !reader.acceptHistoryItem(item)) return []
+        items.push(item)
+      }
+    }
+    await reader.verifyUnchanged()
+    return items
+  } finally { await reader.close() }
 }
 
 /** Two candidate records suffice to distinguish a unique occurrence from ambiguity. */

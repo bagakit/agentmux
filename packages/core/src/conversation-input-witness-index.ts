@@ -1,7 +1,7 @@
 import {
   conversationInputKey, conversationInputWitnessGroup, conversationInputWitnessKey, conversationInputWitnessTurn,
   conversationNativeInputWitness, mergeConversationInputWitness,
-  type ConversationInputAdoptionEvidence, type ConversationInputWitness, type ConversationSourceRecord
+  type ConversationInputAdoptionEvidence, type ConversationInputRecord, type ConversationInputWitness, type ConversationSourceRecord
 } from './conversation-stream.js'
 
 /** Lightweight evidence retained by one temporary Reader, never a second adoption authority. */
@@ -22,7 +22,7 @@ export class ConversationInputWitnessIndex {
     return next
   }
 
-  accept(records: readonly ConversationSourceRecord[]): void {
+  accept(records: readonly ConversationInputRecord[]): void {
     for (const record of records) {
       const prior = this.record(record.id), next = conversationNativeInputWitness(record)
       if (prior && prior.recordRevision !== record.revision && (!next ||

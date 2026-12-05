@@ -9,7 +9,7 @@ import { projectSessionUserMessages, sessionHistoryTextForReading } from './sess
 import { isPublicReplyText } from './agent-follow-up-prompts.js'
 import { projectConversationTimeline, projectConversationEventFacts, type ConversationProjectionInput } from './conversation-timeline.js'
 import { inputImagesMatchNative } from './agent-input-resource.js'
-import { conversationCoverageWithDiagnostics, conversationInputKey, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
+import { conversationCoverageWithDiagnostics, conversationInputKey, conversationInputWitnessKey, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
 export { projectSessionInputs, sessionInputGroupId, sessionInputMailboxAuthor, type SessionInputGroup } from './session-inputs.js'
 export { capturedToolEdit, type ConversationToolEdit } from './conversation-tool-edit.js'
 
@@ -36,6 +36,21 @@ export type AgentConversationRecord = {
 
 /** Read-only content and attribution over the same accepted events, without versioned event/record DTOs. */
 export type AgentConversationSummary = Omit<AgentConversationRecord, 'event' | 'records' | 'input'>
+
+/** A validated event owns the association. Its native body may have left
+ * this window while the same original receipt is still on screen. */
+export function conversationSubmissionAdopted(record: AgentConversationRecord, submission: ConversationSourceRecord): boolean {
+  const event = record.event
+  if (!event || submission.original.kind !== 'captured') return false
+  const anchor = record.records?.find(source => source.id === event.anchorId)
+  if (anchor) return anchor.original.kind === 'native' && !anchor.original.item.conversation?.inputContentDifference
+  const identity = conversationInputKey(submission)
+  return !!identity && !!event.inputAdoption && !event.inputAdoption.unconfirmed &&
+    event.relations.some(edge => edge.kind === 'same-event' && conversationRecordId(edge.from) === submission.id &&
+      conversationRecordId(edge.to) === event.anchorId) &&
+    event.inputAdoption.witnesses.some(fact => !fact.contentDiffers && conversationInputWitnessKey(fact) === identity &&
+      conversationRecordId(fact.record) === event.anchorId)
+}
 
 /** Use the original attachment positions in an event already joined by Core. No resource reads. */
 export function conversationAdoptedImagePlacements(records: readonly ConversationSourceRecord[], recordId: string,

@@ -272,6 +272,8 @@ export type AgentProvider = {
   assertNativeResumeSource?(context: AgentProviderNativeResumeContext): Promise<void>
   /** Original native recovery cohort; this read grants neither input nor resume authority. */
   recoveryFiles?(context: AgentProviderSessionHistoryContext): Promise<{ files: { id: string; path: string; format: 'file' | 'sqlite' }[]; gaps: string[]; assertCurrent?(): Promise<void> }>
+  /** Supplemental original user records behind a frozen page, without moving the reading cursor. */
+  readNativeMessageCandidates?(context: AgentProviderSessionHistoryContext & { cursor: string; messageIds: readonly string[] }): Promise<AgentSessionHistoryItem[]>
   readNativeInputCandidates?(context: AgentProviderSessionHistoryContext & { clientCorrelation: string }): Promise<AgentSessionHistoryItem[]>
   readSessionHistoryPage?(context: AgentProviderSessionHistoryContext): Promise<AgentProviderSessionHistoryPage>
   readConversationChanges?(context: ProviderConversationChangesContext): Promise<ProviderConversationChangesPage>
@@ -358,6 +360,7 @@ export type AgentProviderDefinition = {
   listNativeSessions?: AgentProvider['listNativeSessions']
   assertNativeResumeSource?: AgentProvider['assertNativeResumeSource']
   recoveryFiles?: AgentProvider['recoveryFiles']
+  readNativeMessageCandidates?: AgentProvider['readNativeMessageCandidates']
   readNativeInputCandidates?: AgentProvider['readNativeInputCandidates']
   readSessionHistoryPage?: (context: AgentProviderSessionHistoryContext) => Promise<AgentProviderSessionHistoryPage>
   readConversationChanges?: AgentProvider['readConversationChanges']
@@ -615,6 +618,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
       const update = projectFollowUpPage({ items: projected.supplementalUpdates }, SESSION_HISTORY_MAX_PAGE_BYTES)
       return { ...projected, supplementalUpdates: update.items }
     } } : {}),
+    ...(definition.readNativeMessageCandidates ? { readNativeMessageCandidates: definition.readNativeMessageCandidates } : {}),
     ...(definition.readNativeInputCandidates ? { readNativeInputCandidates: definition.readNativeInputCandidates } : {}),
     ...(definition.readSessionHistoryPage ? { async readSessionHistoryPage(context: AgentProviderSessionHistoryContext) {
       return projectFollowUpPage(await definition.readSessionHistoryPage!(context), SESSION_HISTORY_MAX_PAGE_BYTES)
