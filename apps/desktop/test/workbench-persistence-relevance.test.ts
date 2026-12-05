@@ -803,6 +803,45 @@ describe('actual Store persistence relevance', () => {
     expect(store.getState().agentSteerQueues[sessionId]?.[0]?.inputReceipt).toEqual(receipt)
   })
 
+  for (const count of [1, 100]) it(`saves composer edits without reading unrelated documents (count: ${count})`, async ({ task }) => {
+    await initialize()
+    let reads = 0
+    const documents: ReturnType<typeof store.getState>['documents'] = {}
+    const path = _hygiene_fixturePath('private/persistence/draft.txt'), key = `${workspaceId}\0${path}`
+    for (let index = 0; index < count; index++) {
+      const file = index ? `${path}.${index}` : path
+      const document = { path: file, content: 'Retained text', revision: 'original' }
+      Object.defineProperty(documents, `${workspaceId}\0${file}`, { enumerable: true, get() { reads++; return document } })
+    }
+    store.setState({ documents, dirtyDocuments: {} })
+    vi.advanceTimersByTime(400)
+    expect(saved().state.documents).toEqual({})
+    writes.length = reads = 0
+    store.getState().setAgentComposerDraft(sessionId, 'First')
+    vi.advanceTimersByTime(300)
+    store.getState().setAgentComposerDraft(sessionId, 'Second')
+    store.setState({ agentComposerNotes: { [sessionId]: 'Retained note' } })
+    const draftReads = reads
+    expect(draftReads).toBe(0)
+    vi.advanceTimersByTime(100)
+    expect(writes).toHaveLength(1)
+    expect(saved().state.agentComposerDrafts).toEqual({ [sessionId]: 'Second' })
+    expect(saved().state.agentComposerNotes).toEqual({ [sessionId]: 'Retained note' })
+
+    // A simultaneous non-draft edit must still reach the original document projection.
+    reads = 0
+    store.setState({ agentComposerDrafts: { [sessionId]: 'Third' }, dirtyDocuments: { [key]: true } })
+    const relatedReads = reads
+    expect(relatedReads).toBeGreaterThanOrEqual(count)
+    vi.advanceTimersByTime(400)
+    expect(saved().state.documents).toEqual({ [key]: documents[key] })
+    store.setState({ agentComposerDrafts: {}, documents: {}, dirtyDocuments: {} })
+    await store.persist.rehydrate()
+    expect(store.getState().agentComposerDrafts).toEqual({ [sessionId]: 'Third' })
+    expect(store.getState().documents[key]).toEqual(documents[key])
+    Object.assign(task.meta, { benchmark: { [`draft-${count}`]: { documents: count, draftReads, relatedReads } } })
+  })
+
   it('persists actual dirty document edits and stops saving the buffer when it becomes clean', async () => {
     await initialize()
     const path = _hygiene_fixturePath("private/persistence/edit.txt"), key = `${workspaceId}\0${path}`
