@@ -94,15 +94,14 @@ describe('rollUpSubtrees', () => {
     let pidVisits = 0
     const iterator = Array.prototype[Symbol.iterator]
     const observation = vi.spyOn(Array.prototype, Symbol.iterator).mockImplementation(function (this: unknown[]) {
-      const original = iterator.call(this)
-      return {
-        next() {
-          const item = original.next()
-          if (!item.done && typeof item.value === 'number') pidVisits++
-          return item
-        },
-        [Symbol.iterator]() { return this }
+      const items = iterator.call(this)
+      const next = items.next.bind(items)
+      items.next = () => {
+        const item = next()
+        if (!item.done && typeof item.value === 'number') pidVisits++
+        return item
       }
+      return items
     })
     let usage
     try {
