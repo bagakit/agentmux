@@ -8,10 +8,11 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { NoteViewToolbarContext } from '../lib/note-view-toolbar'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { createWorkspaceResourceSelector } from '../hooks/useWorkspaceResource'
+import { ambientFileSource } from '../lib/file-source-workspace'
 import { fileViewActionLocation, fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
 import { effectiveFileRegionMode } from '../lib/file-region-presentation'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
-import { revealInFileManagerLabel } from '../lib/host-platform'
+import { EditorUnavailableState } from './EditorUnavailableState'
 import { detectLanguage } from '../lib/language-detect'
 import { FilePathLabel } from './FilePathLabel'
 import { useNoteFileName } from '../lib/note-source-name'
@@ -26,7 +27,6 @@ import { canFormatFile } from '@agentmux/editor-extensions/engines/format-suppor
 import { cancelFileRegionFormat, formatFileRegion, type FileFormatResult } from '../lib/file-formats/format-file-region'
 
 const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
-const ThemeObjectFolderOpenIcon = semanticIconComponent('object.folder-open')
 const ThemeObjectSourceCodeIcon = semanticIconComponent('object.source-code')
 const ThemeActionPreviewIcon = semanticIconComponent('action.preview')
 const ThemeActionSaveIcon = semanticIconComponent('action.save')
@@ -41,42 +41,6 @@ const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
 
 const FileSourceEditor = lazy(loadFileSourceEditor)
 const GitDiffCanvas = lazy(async () => ({ default: (await import('../features/git/diff/GitDiffCanvas')).GitDiffCanvas }))
-
-// The failure state of a file surface. It stays hookless so it can be exercised without a Monaco
-// render context: the reveal action is the one output an unopenable file must still offer, and the
-// only escape hatch that answers "is it actually still there?". Absent — not disabled — when reveal
-// cannot work, because a button that is guaranteed to error is not an offer.
-export function EditorUnavailableState({
-  canReveal,
-  onReveal,
-  message,
-  onRetry,
-  onPreview,
-  title,
-  retryLabel = 'Retry'
-}: {
-  canReveal: boolean
-  onReveal: () => void
-  message?: string
-  onRetry?: () => void
-  onPreview?: () => void
-  title?: string
-  retryLabel?: string
-}) {
-  return (
-    <section className="pane-state pane-state--error">
-      <strong>{title ?? (message ? 'File could not be read' : 'File is no longer available')}</strong>
-      <span>{message ?? 'Refresh the explorer and open it again.'}</span>
-      {onRetry ? <button className="small-button" onClick={onRetry}><ThemeActionRefreshIcon size={13} /> {retryLabel}</button> : null}
-      {onPreview ? <button className="small-button" onClick={onPreview}>Preview saved file</button> : null}
-      {canReveal ? (
-        <button className="small-button" onClick={onReveal}>
-          <ThemeObjectFolderOpenIcon size={13} /> {revealInFileManagerLabel()}
-        </button>
-      ) : null}
-    </section>
-  )
-}
 
 export function EditorPane({
   tabId,
@@ -139,7 +103,7 @@ export function EditorPane({
   const save = useAppStore((state) => state.saveDocument)
   const reload = useAppStore((state) => state.reloadDocument)
   const refresh = useAppStore((state) => state.refreshDocument)
-  const sourceFilesLocator = useAppStore(state => state.sourceFilesInputs.selections[surface.workspaceId]?.locator)
+  const sourceFilesLocator = useAppStore(state => ambientFileSource(state.sourceFilesInputs, surface.workspaceId, surface.path)?.locator)
   const overwrite = useAppStore((state) => state.overwriteDocument)
   const source = useAppStore(state => fileViewReadSource(state, tabId, surface))
   const workspaceSelector = useMemo(() => createWorkspaceResourceSelector(surface.workspaceId), [surface.workspaceId])
@@ -210,15 +174,19 @@ export function EditorPane({
     const available = !issue && !sshProblem ? <FullPageLoadingSurface scope="region" phase="loading" visible={visible} title="Loading file" detail={visible ? 'Reading file content' : 'File content loads when shown'}
       actions={previewReadsSavedFile && onTogglePreview ? <button className="small-button" onClick={onTogglePreview}>Preview saved file</button> : undefined} />
       : null
-    const message = sshProblem?.message ?? (issue?.kind === 'read-error' ? issue.message : undefined)
+    const host = fileViewHost(location, workspace?.hostId)
+    const missing = issue?.kind === 'deleted' && !sshProblem
+    const code = sshProblem?.code ?? (issue?.kind === 'read-error' ? issue.code : undefined)
     const body = available ?? (
-      <EditorUnavailableState
-        {...(!sshProblem && previewReadsSavedFile && onTogglePreview ? { onPreview: onTogglePreview } : {})}
-        {...(message ? { message, onRetry: () => { void reload(tabId, surface.regionId) } } : {})}
-        {...(sshProblem ? { title: 'SSH connection unconfirmed' } : {})}
+      <EditorUnavailableState key={JSON.stringify([key, code, missing])}
+        fileName={surface.path.split('/').at(-1) || surface.path} note={note}
+        source={source ? 'Source' : !host || sshProblem ? 'Unconfirmed' : host === 'local' ? 'Local' : 'Remote'}
+        missing={missing} code={code}
+        onPreview={!sshProblem && previewReadsSavedFile ? onTogglePreview : undefined}
+        onRetry={sshProblem?.code === 'WORKSPACE_FILE_HOST_CHANGED' ? undefined : () => { void reload(tabId, surface.regionId) }}
+        title={sshProblem ? 'SSH connection unconfirmed' : undefined}
         retryLabel={sshProblem?.code === 'WORKSPACE_FILE_HOST_UNCONFIRMED' ? 'Read current connection' : 'Retry'}
-        canReveal={canReveal}
-        onReveal={() => { if (location) void revealFileInFileManager(location, reportError) }}
+        onReveal={canReveal && location ? () => { void revealFileInFileManager(location, reportError) } : undefined}
       />
     )
     return surface.documentScope ? <section className="editor-pane"><header className="editor-header"><FilePathLabel path={surface.path} source={source} /></header>

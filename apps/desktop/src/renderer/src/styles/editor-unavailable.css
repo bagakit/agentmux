@@ -1,0 +1,54 @@
+.editor-unavailable {
+  --surface-state-width: 464px;
+  container: unreadable / size;
+  padding-block: clamp(12px, 3vh, 28px);
+}
+.editor-unavailable .surface-state__identity {
+  width: 100%;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.editor-unavailable__art {
+  display: block;
+  width: 100%;
+  height: clamp(72px, 25cqi, 126px);
+  object-fit: cover;
+  object-position: center;
+}
+.editor-unavailable__target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-3);
+  color: var(--text-2);
+}
+.editor-unavailable__target > strong { color: var(--text); font-weight: 650; }
+.editor-unavailable__target > span { color: var(--text-3); }
+.editor-unavailable__target > bdi { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.editor-unavailable .surface-state__description { margin-top: var(--sp-2); user-select: text; }
+.editor-unavailable .surface-state__actions { width: 100%; }
+.editor-unavailable .agent-button { min-height: 32px; max-width: 100%; white-space: normal; }
+.editor-unavailable .surface-state__body { color: var(--text-2); font-size: var(--fs-meta); }
+.editor-unavailable pre {
+  background: var(--surface-1);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--fs-meta)/1.6 var(--font-mono);
+  user-select: all;
+}
+.editor-unavailable :is(button, pre):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+@container unreadable (max-width: 320px) {
+  .editor-unavailable .agent-button { justify-content: center; width: 100%; }
+  .editor-unavailable .surface-state__title { font-size: var(--fs-title); }
+}
+
+@container unreadable (max-height: 330px) {
+  .editor-unavailable .surface-state__identity { display: none; }
+  .editor-unavailable .surface-state__content { gap: var(--sp-3); }
+  .editor-unavailable .surface-state__eyebrow { margin-bottom: var(--sp-1); }
+  .editor-unavailable .surface-state__description { margin-top: var(--sp-1); line-height: 1.4; }
+}
