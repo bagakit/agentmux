@@ -73,6 +73,7 @@ describe('compiled object CLI through a private RPC transport probe', () => {
       'space.mote.connection.advance': JSON.stringify({ operationId: 'mote-original' }),
       'browser.task.parallel': JSON.stringify({ operationId: 'parallel-original', targets: [{ id: 'TARGET', browserId: 'B2', profileId: 'PROFILE', parameters: {} }] }),
       'browser.task.parallel-continue': JSON.stringify({ continuationId: 'continuation-original', expectedRevision: 'a'.repeat(64), parameters: {} }),
+      'goal.decision': JSON.stringify({ kind: 'withdraw', decisionId: 'original-question' }),
       'connection.api.request': JSON.stringify(apiInput),
       'connection.enrollment.advance': JSON.stringify({ operationId: 'enroll-original', ownRevision: 1, decision: { actionId: 'decision-original', kind: 'continue-authentication' } }),
       'connection.receiver.recover': JSON.stringify({ operationId: 'receiver-original', connectionId: 'connection-original', expectedRevision: 1, receiverRef: null }),

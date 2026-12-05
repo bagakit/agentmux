@@ -66,6 +66,7 @@
     "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "cold-startup-predecessor-recheck": "packages/core/test/startup-recovery-start-capacity.test.ts",
+    "goal-decision": "packages/core/test/goal-decision-rpc.test.ts",
     "revision-explanation-cli": "apps/host/test/goal-plan-revision-product.test.ts",
     "native-receipt-lifetime": "packages/core/test/ctxmux-cold-start-readiness.test.ts",
     "native-owner-restart": "packages/core/test/ctxmux-activation-public.integration.test.ts",
@@ -310,5 +311,5 @@
       "focus-source-discovery"
     ]
   },
-  "revision": "758d84135ee590cff8649fdafd6d0a6f86ae769efdd6e8d6fb769c3f660de7bf"
+  "revision": "d80c52c18676f72216c36c310669e7e9d95d853d283d8046b552056e5ef6d2b4"
 }

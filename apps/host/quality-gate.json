@@ -1,6 +1,8 @@
 {
   "checks": {
     "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
+    "goal-human-decision": "apps/host/test/goal-decision-product.test.ts",
+    "goal-decision-progress": "apps/host/test/goal-decision-progress.test.ts",
     "goal-read-cost": "apps/host/test/goal-active-cost.test.ts",
     "portable-host": "apps/host/test/portable-host-materializer.node-test.mjs",
     "portable-peers": "apps/host/test/portable-host-peers.node-test.mjs",
@@ -28,6 +30,7 @@
     "performance": [
       "derived-creation-and-inspection",
       "exact-takeover-recipient-observation",
+      "goal-decision-progress",
       "goal-read-cost",
       "topic-path-lookup",
       "goal-loop-cost",
@@ -50,5 +53,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "781d1bd80b521ad5d354e3b77a5933cf95ffcee32d771cf8d08d84a2161cad45"
+  "revision": "c64ea8c733b2e51b144118beb2fed4b324e01f9b31e4fd3c33f972d2da082d24"
 }
