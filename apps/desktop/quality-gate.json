@@ -51,6 +51,50 @@
           "reads"
         ]
       }
+    },
+    "idle-run-residency": {
+      "config": "apps/desktop/test/performance-source-independence.config.mts",
+      "scenario": "Observe one foreground Run while idle roots repeatedly gain and lose tool descendants in a controlled process table.",
+      "invariant": "Read one table per tick, attribute each process once and return to the retained roots after each exit.",
+      "adversary": "Keep the original roots and replace every tool PID between bursts. This measures attribution, not native tool shutdown.",
+      "samples": {
+        "idle-1": [
+          "retainedRuns",
+          "reads",
+          "peakKib",
+          "retainedKib",
+          "descendantsAfterExit"
+        ],
+        "idle-25": [
+          "retainedRuns",
+          "reads",
+          "peakKib",
+          "retainedKib",
+          "descendantsAfterExit"
+        ],
+        "siblings": [
+          "width",
+          "pidVisits"
+        ]
+      }
+    },
+    "hidden-terminal-updates": {
+      "config": "apps/desktop/test/vitest.terminal-search.config.mts",
+      "scenario": "Render the same hidden Sessions twice while their original terminals remain live.",
+      "invariant": "Unrelated parent renders do not reread terminal service evidence. A change to the original Session still reaches its terminal.",
+      "adversary": "Recreate equivalent Region references and then change the read-only state of just one Session.",
+      "samples": {
+        "hidden-1": [
+          "hiddenViews",
+          "serviceReads",
+          "relatedServiceReads"
+        ],
+        "hidden-17": [
+          "hiddenViews",
+          "serviceReads",
+          "relatedServiceReads"
+        ]
+      }
     }
   },
   "checks": {
@@ -376,7 +420,9 @@
     "published-settings": "apps/desktop/test/settings-modules-control.test.ts",
     "recall-card-attribution": "apps/desktop/test/recall-card-update.test.ts",
     "composer-line-selection": "apps/desktop/test/composer-paste-selection.test.tsx",
-    "composer-follow-up-refresh": "apps/desktop/test/composer-follow-up-selection.test.tsx"
+    "composer-follow-up-refresh": "apps/desktop/test/composer-follow-up-selection.test.tsx",
+    "idle-run-residency": "apps/desktop/test/process-resource-sampler.test.ts",
+    "hidden-terminal-updates": "apps/desktop/test/terminal-native-history-retention.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -547,7 +593,9 @@
       "automation-calendar-cost",
       "published-settings",
       "recall-card-attribution",
-      "recall-reading-points"
+      "recall-reading-points",
+      "idle-run-residency",
+      "hidden-terminal-updates"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -789,7 +837,8 @@
       "automation-calendar",
       "composer-line-selection",
       "composer-follow-up-refresh",
-      "focus-document-consumer"
+      "focus-document-consumer",
+      "hidden-terminal-updates"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -839,8 +888,9 @@
       "focus-session-retention",
       "focus-reading-withdrawal",
       "focus-source-isolation",
-      "recall-reading-points"
+      "recall-reading-points",
+      "idle-run-residency"
     ]
   },
-  "revision": "16f1ff44888903d170e3da460b910e8369a132ceacb4371be33b14ca842afd6a"
+  "revision": "ff575e136a36423c0b39b15e0ba1c0ef70dfdca20a83181d5dd6f6617c7da0de"
 }
