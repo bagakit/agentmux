@@ -6,7 +6,15 @@ import { defineConfig } from 'vitest/config'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 const owner = 'apps/desktop/src/renderer/src/components/BrowserPresentationStage.tsx'
+const placement = 'apps/desktop/src/renderer/src/lib/workbench-host-placement.ts'
 const mutations = {
+  'decode-parked-stream': ['if (nativeCovered || !hostVisible || !presentation.visible || blocked) {',
+    'if (nativeCovered || !presentation.visible || blocked) {'],
+  'allow-parked-ancestor': ['if (!placement.slot || placement.slot !== host.parentElement) placed = false',
+    'if (false) placed = false', placement],
+  'rebind-unchanged-host': ['if (placement.slot === slot) return', 'if (false) return', placement],
+  'reuse-retired-slot': ['if (placement.slot === slot) return',
+    'if (placement.slot === slot || slot && placement.slot?.id === slot.id) return', placement],
   'ignore-created-identity': ['registrationRetry.current?.()', 'void 0'],
   'miss-pending-identity': ['if (!cancelled && attemptNavigationId !== latest.current.navigationId) retry()', 'void 0'],
   'reuse-older-registration-failure': ['registering = true\n      registrationFailed = false', 'registering = true'],
@@ -34,10 +42,14 @@ export default defineConfig({ root, esbuild: { jsx: 'automatic' }, define: { __A
     if (!path.startsWith(root + '/apps/desktop/src/')) return
     let code = source
     const mutation = process.env.AGENTMUX_STAGE_REGISTRATION_MUTATION as keyof typeof mutations | undefined
-    if (mutation && path === resolve(root, owner)) {
-      const change = mutations[mutation]; assert.ok(change, 'Known registration mutation')
-      assert.equal(source.split(change[0]).length - 1, 1, 'Unique loaded mutation anchor')
-      code = source.replace(change[0], change[1])
+    if (mutation) {
+      const change = mutations[mutation]
+      assert.ok(change, 'Known registration mutation')
+      const [before, after, file = owner] = change
+      if (path === resolve(root, file)) {
+        assert.equal(source.split(before).length - 1, 1, 'Unique loaded mutation anchor')
+        code = source.replace(before, after)
+      }
     }
     if (process.env.AGENTMUX_STAGE_REGISTRATION_LOADED) appendFileSync(process.env.AGENTMUX_STAGE_REGISTRATION_LOADED,
       JSON.stringify({ path: relative(root, path), sourceSHA256: createHash('sha256').update(source).digest('hex'),
@@ -45,6 +57,9 @@ export default defineConfig({ root, esbuild: { jsx: 'automatic' }, define: { __A
     return code === source ? undefined : { code, map: null }
   }}],
   cacheDir: resolve(root, '.tmp/stage-registration-vitest-cache'),
-  test: { include: ['apps/desktop/test/browser-presentation-registration-recovery.test.tsx'],
+  test: { include: [
+    'apps/desktop/test/browser-presentation-registration-recovery.test.tsx',
+    'apps/desktop/test/browser-presentation-placement.test.tsx'
+  ],
     passWithNoTests: false, fileParallelism: false, maxWorkers: 1, testTimeout: 5000 }
 })
