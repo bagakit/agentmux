@@ -289,12 +289,15 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const currentContext = sourceSelection?.context ?? (currentSurface && (currentSurface.kind === 'agent' || currentSurface.kind === 'terminal') && currentReference
     ? focusContextAtRegion(executionRows.filter(context => context.id === currentSurface.sessionId), currentReference, agentRegionExecution) : null)
   const showWorkspace = Boolean(projectLauncher || sourceChoices) || (workspaceOpen ?? Boolean(sourceSelection || projection || presentation?.unselected || presentation?.issue || selectedId))
+  // Closing the workspace retains execution focus. Only recovery without a location
+  // and the unprojected observation view consume that Session here.
+  const showSessionDetails = workspaceVisible && showWorkspace && !projectLauncher && !sourceChoices && !projection && !directoryIssue
+    && (presentation?.issue ? !presentation.references.length : !presentation?.unselected)
+  const selectedSession = useAppStore(state => showSessionDetails && selectedId ? uniqueSessionPresentation(state.sessions, selectedId) : null)
   const selectedSessionIds = useMemo(() => selectedId ? [selectedId] : [], [selectedId])
-  const sessions = useAppStore(useShallow(state => selectedTab ? [] : selectedSessionIds.flatMap(id => { const session = uniqueSessionPresentation(state.sessions, id); return session ? [session] : [] })))
   // A Session Core still lists, with no Region occurrence at all: the reachable recovery is to give it one.
   // Placing it starts, stops, resumes and sends nothing; its own Region then owns any recovery.
-  const placeless = !projection && !directoryIssue && presentation?.issue && !presentation.references.length &&
-    sessions.length === 1 && sessions[0]!.id === selectedId ? sessions[0]! : null
+  const placeless = presentation?.issue ? selectedSession : null
   const executionHistory = sourceFacts.history
   const focusVisits = useMemo(() => focusVisitTimes(executionHistory), [executionHistory])
   const cardPresentation = useMemo(() => ({ active: taskScanVisible, retainedRegionId: null }), [taskScanVisible])
@@ -1303,7 +1306,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           </div>
           : presentation?.unselected ? <div className="global-session-workspace__empty" data-focus-unselected>
             <strong>Choose a work surface</strong><span>Select a context or Region to continue here.</span>
-          </div> : <><AgentTopologySummary sessionIds={selectedSessionIds} sessions={sessions} tabs={tabs} config={config} /><SessionObservationRegions sessionIds={selectedSessionIds} contextId={`agent:${selectedId}`} /></>)}
+          </div> : <><AgentTopologySummary sessionIds={selectedSessionIds} sessions={selectedSession ? [selectedSession] : []} tabs={tabs} config={config} /><SessionObservationRegions sessionIds={selectedSessionIds} contextId={`agent:${selectedId}`} /></>)}
     </aside></> : null}
     </div>
     <div ref={setMapReading} className="focus-map-reading" hidden={!mapMode || !showingContexts} />
