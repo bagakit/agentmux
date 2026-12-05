@@ -1,3 +1,4 @@
+import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
 import { denied } from './context/store.js'
 import type { UserContextCaller } from '@agentmux/core'
@@ -15,6 +16,7 @@ export const scopeKey = (target: MotePreferencesTarget, mote: string) => JSON.st
 // The row exists exactly while enabled and holds the last observed position.
 // Receipts outlive this row. Sharing the grant database keeps the read of the
 // committed source position, the receipt and its deduplication in one transaction.
+const latestIndex = 'CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id);'
 const schema = `
   CREATE TABLE IF NOT EXISTS context_hooks (
     subscription TEXT PRIMARY KEY REFERENCES subscriptions(id), through INTEGER NOT NULL);
@@ -22,6 +24,7 @@ const schema = `
     id INTEGER PRIMARY KEY, scope TEXT NOT NULL, at INTEGER NOT NULL, subscription TEXT NOT NULL,
     schedule TEXT NOT NULL, submission TEXT NOT NULL, through INTEGER NOT NULL,
     UNIQUE(subscription,schedule,submission));
+  ${latestIndex}
   CREATE INDEX IF NOT EXISTS context_rule_latest ON context_ready(subscription,schedule,id);
   CREATE INDEX IF NOT EXISTS context_ready_window ON context_ready(scope,at);`
 
@@ -29,7 +32,10 @@ export class AutomationJournal {
   constructor(private readonly db: DatabaseSync,
     private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
     private readonly position: (target: MotePreferencesTarget, mote: string, id: string) =>
-      { source: ContextSource; reviewed: number; through: number }) {}
+      { source: ContextSource; reviewed: number; through: number }) {
+    // Existing journals can be read before the next rule change.
+    if (this.installed()) db.exec(latestIndex)
+  }
 
   execution(input:MatchRequest, mote:string, agent:NonNullable<UserContextCaller['agent']>) {
     if (!this.rules) denied()
@@ -42,6 +48,7 @@ export class AutomationJournal {
     const row = matchReceipt(this.db,input,scopeKey(input.target,mote),agent)
     if (agent && (!row.threadId || !verify?.(row.schedule,row.at,row.threadId))) denied()
     const sub=subscription(row.subscription)
+    if (agent && !sub.receiving) denied()
     this.position(input.target,mote,row.subscription)
     return readMatches(this.db,input,sub)
   }
@@ -55,14 +62,41 @@ export class AutomationJournal {
       ? new AutomationRules(this.db,this.transaction) : undefined
   }
 
+  latest(subscriptionId: string): AutomationHookReceipt | undefined {
+    if (!this.installed()) return
+    const row = this.db.prepare(`SELECT id,at,subscription AS subscriptionId,schedule AS scheduleId,
+      submission AS submissionId,through FROM context_ready WHERE subscription=? ORDER BY id DESC LIMIT 1`)
+      .get(subscriptionId) as AutomationHookReceipt | undefined
+    if (!row) return
+    const execution = this.rules?.execution(row.id)
+    if (execution) row.execution = execution
+    return row
+  }
+
+  delivery(sub: ContextSubscription, mote: string, receiving: boolean) {
+    if (!this.installed()) return
+    if (receiving) {
+      const position = this.position(sub.target,mote,sub.subscriptionId)
+      this.db.prepare('UPDATE context_hooks SET through=? WHERE subscription=?').run(position.through,sub.subscriptionId)
+    }
+    this.rules?.delivery(sub.subscriptionId,receiving)
+  }
+
+  private limits({source,scope,receiving}:ContextSubscription) {
+    const row = this.db.prepare('SELECT retention FROM personal_sources WHERE source=?').get(sourceKey(source))
+    return {receiving:receiving !== false,read:scope?.read ?? 'full', archive:!!scope?.range,
+      retention:row?.retention === 'metadata' ? 'metadata' as const : 'full' as const}
+  }
+
   list(subscriptions: ContextSubscription[], supported: (adapter:string) => boolean = () => false, agent=false) {
     const enabled = this.installed() ? this.db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?') : null
     const rules = this.rules
-    return subscriptions.map(({ subscriptionId, source, scope }) => {
+    return subscriptions.map(subscription => {
+      const { subscriptionId, source, scope } = subscription
       const executable = !scope?.range && supported(source.adapterId)
-      const details = agent && !rules?.delegated(subscriptionId) ? {} :
+      const details = agent && (!subscription.receiving || !rules?.delegated(subscriptionId)) ? {} :
         rules?.describe(subscriptionId,executable) ?? (executable ? {executable,delegated:false,rules:[]} : {})
-      return { subscriptionId, source, enabled: !!enabled?.get(subscriptionId), ...details }
+      return { subscriptionId, source, enabled: !!enabled?.get(subscriptionId), ...details, ...(!agent && {context:this.limits(subscription)}) }
     })
   }
 
@@ -72,13 +106,14 @@ export class AutomationJournal {
     this.rules?.revoke(subscriptionId)
   }
 
-  set(params: AutomationHookParamsMap['automation.hook'], mote: string, executable=false, agent=false) {
+  set(params: AutomationHookParamsMap['automation.hook'], mote: string, executable=false, agent=false, subscription?:ContextSubscription) {
     const { target,subscriptionId,enabled } = params
     return this.transaction(db => {
       const { source, through } = this.position(target, mote, subscriptionId)
+      if (agent && subscription?.receiving === false) denied()
       if (params.rule || params.delegated !== undefined) {
         db.exec(schema + ruleSchema)
-        this.rules!.configure(params,executable,agent)
+        this.rules!.configure(params,executable,agent,subscription?.receiving !== false)
       }
       if (!params.rule && params.delegated === undefined) {
         if (enabled) {
@@ -87,14 +122,16 @@ export class AutomationJournal {
         } else if (this.installed()) db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId)
       }
       const recording = this.installed() && !!db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?').get(subscriptionId)
-      return { subscriptionId, source, enabled: recording,
+      return { subscriptionId, source, enabled: recording, ...(!agent && subscription && {context:this.limits(subscription)}),
         ...this.rules?.describe(subscriptionId,executable) ?? (executable ? {executable,delegated:false,rules:[]} : {}) }
     })
   }
 
-  record({ target, subscriptionId }: ContextSubscription, mote: string, tick: HookOccurrence) {
+  record({ target, subscriptionId, deliveryRevision }: ContextSubscription, mote: string, tick: HookOccurrence) {
     if (!this.installed()) return
     this.transaction(db => {
+      const gate = db.prepare('SELECT receiving,revision FROM context_delivery WHERE subscription=?').get(subscriptionId)
+      if (gate && (!gate.receiving || gate.revision !== deliveryRevision)) return
       const hook = db.prepare('SELECT through FROM context_hooks WHERE subscription=?').get(subscriptionId)
       if (!hook) return
       const { through, reviewed } = this.position(target, mote, subscriptionId)

@@ -7,11 +7,12 @@ import { HumanContext, type HumanContextOptions } from '../human/index.js'
 import { humanChannels } from '../connectors/human.js'
 import { denied, ContextStore } from '../store.js'
 
-type SharedMethod = Exclude<UserContextMethod,HumanSourceMethod>
+type SharedMethod = Exclude<UserContextMethod,HumanSourceMethod | 'context.sharing'>
 type Options = {
   channels?: readonly UserContextChannel[]
   profile: HumanContextOptions['profile']
   path: string
+  resumeHooks?(): void
   authorize(target: MotePreferencesTarget, caller: UserContextCaller): Promise<string>
 }
 
@@ -37,7 +38,7 @@ export class ContextMux implements UserContextPort {
     return this.adapters.connectors().connectors.some(c => c.identity === 'human' && c.adapterId === adapterId && c.capabilities.includes('automation'))
   }
   close() { this.checks.close(); this.store.close() }
-  isRevoked(id: string) { return !this.store.get(id).subscription.active }
+  receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
 
   private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
@@ -85,6 +86,13 @@ export class ContextMux implements UserContextPort {
   }
 
   private async execute(method: SharedMethod, input: UserContextParamsMap[SharedMethod], caller: UserContextCaller) {
+    if ('expectedRevision' in input) {
+      const mote = input.receiving ? await this.options.authorize(input.target,caller) : undefined
+      await caller.assertCurrent()
+      const result = this.store.delivery(input,mote)
+      if (result.receiving) this.options.resumeHooks?.()
+      return result
+    }
     if ('target' in input) {
       const mote = await this.options.authorize(input.target,caller)
       await caller.assertCurrent()
@@ -92,7 +100,7 @@ export class ContextMux implements UserContextPort {
         this.adapters.channel(input.source.adapterId)
         return this.store.grant(input,mote)
       }
-      return this.store.list(input.target,mote,input.after)
+      return this.store.list(input.target,mote,input.after,input.subscriptionId,!!caller.agent)
     }
     if (method === 'context.revoke') return this.store.revoke(input.subscriptionId)
     const { subscription: sub, mote } = this.store.get(input.subscriptionId)
@@ -100,7 +108,9 @@ export class ContextMux implements UserContextPort {
     const current = async () => {
       if (!sub.active || await this.options.authorize(sub.target,caller) !== mote) denied()
       await caller.assertCurrent()
-      if (this.isRevoked(sub.subscriptionId)) denied()
+      if (caller.agent || method === 'context.sync') {
+        if (!sub.receiving || !this.store.receiving(sub.subscriptionId,sub.deliveryRevision)) denied()
+      } else if (!this.store.get(sub.subscriptionId).subscription.active) denied()
     }
     await current()
     switch (method) {
@@ -165,7 +175,9 @@ export class ContextMux implements UserContextPort {
     const input = parseUserContextParams(method,raw)
     await caller.assertCurrent()
     if (caller.agent && requiresLocalContextUser(method)) denied()
-    const result = isHumanSourceMethod(method)
+    const result = method === 'context.sharing'
+      ? this.store.sharing(input as UserContextParamsMap['context.sharing'],adapter=>this.supportsAutomation(adapter))
+      : isHumanSourceMethod(method)
       ? await this.personal(method,input as UserContextParamsMap[HumanSourceMethod],caller)
       : await this.execute(method,input as UserContextParamsMap[SharedMethod],caller)
     return parseUserContextResult(method,result,input)

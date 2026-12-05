@@ -116,18 +116,19 @@ export class HookRunner {
     const signal = this.stop.signal
     signal.throwIfAborted()
     const {subscription,mote} = this.store.get(id)
-    if (!subscription.active || subscription.scope?.range || !this.owner.supportsAutomation(subscription.source.adapterId)) denied()
+    if (!subscription.receiving || subscription.scope?.range || !this.owner.supportsAutomation(subscription.source.adapterId)) denied()
     const current = await this.authorize(subscription.target,{ signal,assertCurrent:async () => signal.throwIfAborted() })
     signal.throwIfAborted()
-    if (mote !== current || !this.store.get(id).subscription.active) denied()
+    if (mote !== current || !this.store.receiving(id,subscription.deliveryRevision)) denied()
     return { subscription,mote }
   }
 
-  private async collect(rules:AutomationRules,{subscription:id,cursor,since,more}:Check) {
+  private async collect(rules:AutomationRules,{subscription:id,cursor,since,more,revision}:Check) {
     const signal = AbortSignal.any([this.stop.signal,AbortSignal.timeout(30000)])
     const check = async () => {
       await this.grant(id)
       signal.throwIfAborted()
+      if (!this.store.receiving(id,revision)) denied()
       rules.current(id,cursor)
     }
     try {
@@ -159,7 +160,7 @@ export class HookRunner {
           page.more && start === page.cursor || !Array.isArray(page.events) || page.events.length > 50) denied()
       rules.page(sub,scopeKey(sub.target,mote),cursor,page.cursor,page.more,page.events.map(parseContextSignal))
     } catch (error) {
-      if (this.stop.signal.aborted) return
+      if (this.stop.signal.aborted || !this.store.receiving(id,revision)) return
       if (cursor && more && error instanceof Error && !('retryAt' in error)) {
         try {
           const reopened = this.owner.automationChannel(this.store.get(id).subscription.source.adapterId)

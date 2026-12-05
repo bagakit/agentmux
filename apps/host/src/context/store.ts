@@ -2,7 +2,7 @@ import { query, around } from './human/query.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, statSync } from 'node:fs'
 import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type ContextSource,
-  type ContextSubscription, type UserContextParamsMap } from '@agentmux/core'
+  type ContextSubscription, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { AutomationJournal } from '../automation-hook-journal.js'
@@ -42,6 +42,10 @@ export class ContextStore {
         CREATE TABLE IF NOT EXISTS subscriptions (
           id TEXT PRIMARY KEY, target TEXT NOT NULL, mote TEXT NOT NULL, source TEXT NOT NULL REFERENCES channels(source),
           grant_json TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, reviewed INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS context_delivery (
+          subscription TEXT PRIMARY KEY REFERENCES subscriptions(id), receiving INTEGER NOT NULL, revision INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS shared_grants ON subscriptions(id) WHERE active=1;
+        CREATE INDEX IF NOT EXISTS sharing_by_source ON subscriptions(source,id) WHERE active=1;
         CREATE INDEX IF NOT EXISTS by_mote ON subscriptions(target,mote,active,id);
         CREATE UNIQUE INDEX IF NOT EXISTS one_active ON subscriptions(target,mote,source) WHERE active=1;
         CREATE TABLE IF NOT EXISTS signals (
@@ -58,6 +62,8 @@ export class ContextStore {
           operation TEXT PRIMARY KEY REFERENCES actions(id), origin TEXT NOT NULL REFERENCES subscriptions(id), seq INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS by_origin ON disclosures(origin);
       `)
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_ready'").get())
+        db.exec('CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id)')
     } catch (error) { db.close(); throw error }
     this.database = db
     return db
@@ -73,8 +79,8 @@ export class ContextStore {
     this.transaction(db => {
       const prior = db.prepare('SELECT source,target,mote,grant_json FROM subscriptions WHERE id=?').get(input.subscriptionId)
       if (prior) {
-        const { scope } = JSON.parse(String(prior.grant_json)) as Grant
-        if (prior.source !== source || prior.target !== target || prior.mote !== mote || scope?.read !== input.scope?.read ||
+        const { scope, receiving = true } = JSON.parse(String(prior.grant_json)) as Grant
+        if (receiving !== (input.receiving ?? true) || prior.source !== source || prior.target !== target || prior.mote !== mote || scope?.read !== input.scope?.read ||
           scope?.range?.from !== input.scope?.range?.from || scope?.range?.to !== input.scope?.range?.to) conflict()
         return // Retrying a grant cannot resurrect a revoked subscription.
       }
@@ -82,9 +88,43 @@ export class ContextStore {
       db.prepare('INSERT OR IGNORE INTO channels(source) VALUES (?)').run(source)
       db.prepare('INSERT INTO subscriptions(id,target,mote,source,grant_json) VALUES (?,?,?,?,?)')
         .run(input.subscriptionId,target,mote,source,JSON.stringify(input))
+      if (input.receiving === false) db.prepare('INSERT INTO context_delivery VALUES (?,0,0)').run(input.subscriptionId)
     })
     return this.get(input.subscriptionId).subscription
   }
+  delivery({target,subscriptionId,receiving,expectedRevision}: UserContextParamsMap['context.delivery'], mote?: string) {
+    return this.transaction(db => {
+      const {subscription: sub, mote: original} = this.get(subscriptionId)
+      // A user can always turn off an exact grant, even if the Home is offline.
+      if (!sub.active || !sameMotePreferencesTarget(sub.target,target) || receiving && original !== mote) denied()
+      if (sub.deliveryRevision !== expectedRevision) {
+        if (sub.deliveryRevision === expectedRevision+1 && sub.receiving === receiving) return sub
+        throw new AgentMuxError('Subscription changed. Refresh and check the original conversation before editing.', 'INVALID_CONTROL_REQUEST')
+      }
+      if (sub.receiving === receiving) return sub
+      db.prepare(`INSERT INTO context_delivery VALUES (?,?,?) ON CONFLICT(subscription) DO UPDATE SET
+        receiving=excluded.receiving,revision=excluded.revision`).run(subscriptionId,Number(receiving),expectedRevision+1)
+      this.hooks.delivery(sub,original,receiving)
+      return this.get(subscriptionId).subscription
+    })
+  }
+
+  /** Local inventory over grants, including paused grants and unavailable Homes. No account calls. */
+  sharing({source,after = ''}: UserContextParamsMap['context.sharing'], supported:(adapter:string)=>boolean): UserContextResultMap['context.sharing'] {
+    if (!this.exists) return {items:[],next:null}
+    const ids = source
+      ? this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND source=? AND id>? ORDER BY id LIMIT 51').all(sourceKey(source),after)
+      : this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND id>? ORDER BY id LIMIT 51').all(after)
+    const rows = ids.slice(0,50).map(row=>this.get(String(row.id)).subscription)
+    const hooks = this.hooks.list(rows,supported)
+    const items = rows.map((subscription,index)=>{
+      const personal = this.sources.find(subscription.source)
+      const latest = this.hooks.latest(subscription.subscriptionId)
+      return {subscription,hook:hooks[index]!,...(personal && {personal}),...(latest && {latest})}
+    })
+    return {items,next:ids.length>50 ? rows.at(-1)!.subscriptionId : null}
+  }
+
   revoke(id: string) {
     this.transaction(db => {
       db.prepare('UPDATE subscriptions SET active=0 WHERE id=?').run(id)
@@ -95,21 +135,29 @@ export class ContextStore {
     return this.get(id).subscription
   }
   get(id: string) {
-    const row = this.db.prepare(`SELECT s.grant_json,s.source,s.mote,s.active,s.reviewed,c.collected,c.more,c.issue,c.cursor
-      FROM subscriptions s JOIN channels c USING(source) WHERE s.id=?`).get(id)
+    const row = this.db.prepare(`SELECT s.grant_json,s.source,s.mote,s.active,s.reviewed,c.collected,c.more,c.issue,c.cursor,d.receiving,d.revision
+      FROM subscriptions s JOIN channels c USING(source) LEFT JOIN context_delivery d ON d.subscription=s.id WHERE s.id=?`).get(id)
     if (!row) denied()
     const grant: Grant = JSON.parse(String(row.grant_json))
     const { table,condition,args } = visibility(grant.scope)
     const pending = this.db.prepare(`SELECT 1 FROM ${table} AS available WHERE source=? AND seq>?${condition} LIMIT 1`)
       .get(row.source!,row.reviewed!,...args)
     const archive = !!grant.scope?.range
-    const subscription: ContextSubscription = { ...grant, active: !!row.active, reviewed: Number(row.reviewed), pending: !!pending,
+    const subscription: ContextSubscription = { ...grant, active: !!row.active,
+      receiving: !!row.active && row.receiving !== 0, deliveryRevision: Number(row.revision ?? 0), reviewed: Number(row.reviewed), pending: !!pending,
       collectedAt: archive ? null : row.collected as number | null, more: !archive && !!row.more, issue: archive ? null : row.issue as string | null }
     return { subscription, cursor: row.cursor as string | null, mote: String(row.mote) }
   }
+  receiving(id:string, revision?:number) {
+    const row = this.db.prepare(`SELECT d.revision FROM subscriptions s LEFT JOIN context_delivery d ON d.subscription=s.id
+      WHERE s.id=? AND s.active=1 AND COALESCE(d.receiving,1)=1`).get(id)
+    return !!row && (revision === undefined || Number(row.revision ?? 0) === revision)
+  }
+
   hasSubscriptions(target: MotePreferencesTarget) {
     if (!this.exists) return false
-    return !!this.db.prepare('SELECT 1 FROM subscriptions WHERE target=? AND active=1 LIMIT 1').get(targetKey(target))
+    return !!this.db.prepare(`SELECT 1 FROM subscriptions s LEFT JOIN context_delivery d ON d.subscription=s.id
+      WHERE s.target=? AND s.active=1 AND COALESCE(d.receiving,1)=1 LIMIT 1`).get(targetKey(target))
   }
   /** The original grant and last committed position. No message body or native cursor leaves Context. */
   private position(target: MotePreferencesTarget, mote: string, id: string) {
@@ -120,8 +168,16 @@ export class ContextStore {
       .get(sourceKey(subscription.source),...args)
     return { source: subscription.source, reviewed: subscription.reviewed, through: Number(row?.last ?? 0) }
   }
-  list(target: MotePreferencesTarget, mote: string, after = '') {
-    const ids = this.db.prepare('SELECT id FROM subscriptions WHERE target=? AND mote=? AND active=1 AND id>? ORDER BY id LIMIT 51')
+  list(target: MotePreferencesTarget, mote: string, after = '', exact?: string, receivingOnly = false) {
+    // A paused grant can still have pending data through another consumer of the same source.
+    const visible = receivingOnly
+      ? ' AND NOT EXISTS (SELECT 1 FROM context_delivery d WHERE d.subscription=subscriptions.id AND d.receiving=0)' : ''
+    if (exact) {
+      const row = this.db.prepare('SELECT 1 FROM subscriptions WHERE id=? AND target=? AND mote=? AND active=1'+visible)
+        .get(exact,targetKey(target),mote)
+      return {subscriptions:row ? [this.get(exact).subscription] : [], next:null}
+    }
+    const ids = this.db.prepare('SELECT id FROM subscriptions WHERE target=? AND mote=? AND active=1 AND id>?'+visible+' ORDER BY id LIMIT 51')
       .all(targetKey(target),mote,after)
     const subscriptions = ids.slice(0,50).map(row => this.get(String(row.id)).subscription)
     return { subscriptions, next: ids.length > 50 ? subscriptions.at(-1)!.subscriptionId : null }
@@ -142,7 +198,7 @@ export class ContextStore {
         this.sources.access(access.source, access.generation)
         this.sources.commit(access.source,prior,page)
       } else {
-        if (!this.get(access.subscriptionId).subscription.active) denied()
+        if (!this.receiving(access.subscriptionId,access.deliveryRevision)) denied()
         if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
           .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
       }
@@ -189,7 +245,7 @@ export class ContextStore {
   /** A disclosure identifies an exact current revision and a different audience of this same Mote. */
   private checkOrigin(destination: ContextSubscription, origin: NonNullable<Approval['origin']>) {
     const original = this.get(origin.subscriptionId)
-    if (!original.subscription.active || !sameMotePreferencesTarget(original.subscription.target,destination.target) ||
+    if (!original.subscription.receiving || !sameMotePreferencesTarget(original.subscription.target,destination.target) ||
       original.mote !== this.get(destination.subscriptionId).mote ||
       sourceKey(destination.source) === sourceKey(original.subscription.source)) denied()
     const { event } = this.read(original.subscription,origin.sequence)

@@ -12,7 +12,7 @@ export type MoteContextOptions = {
 
 type Subscriptions = UserContextPort & {
   hasSubscriptions(target: MotePreferencesTarget): boolean
-  isRevoked(subscriptionId: string): boolean
+  receiving(subscriptionId: string, revision?: number): boolean
 }
 
 // Limit channel I/O across Homes. A page holds up to 50 signals. A busy source
@@ -115,19 +115,20 @@ export function createMoteContext(options: MoteContextOptions) {
     const caller = { agent: { agentSessionId, hostId: 'local' }, signal, scheduledMain: main,
       assertCurrent: async () => signal.throwIfAborted() }
     const mote = main.identity.moteId
-    async function check(subscriptionId: string) {
+    async function check(subscriptionId: string, revision?: number) {
       let checked: UserContextResultMap['context.sync']
       let pages = 0
       try {
         do {
+          if (!owner.receiving(subscriptionId,revision)) return
           checked = await owner.call('context.sync', { subscriptionId }, caller)
           signal.throwIfAborted()
           pages++
         } while (checked.more && !checked.issue && pages < pagesPerSource)
       } catch (error) {
         signal.throwIfAborted()
-        // Only a proven revocation may be skipped. Audience failures remain retryable.
-        if (!(error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED' && owner.isRevoked(subscriptionId))) throw error
+        // A pause or revocation invalidates this check. Audience failures remain retryable.
+        if (!(error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED' && !owner.receiving(subscriptionId,revision))) throw error
         return options.main.assertCurrent(main, signal)
       }
       // Re-read the committed, authorized position inside the receipt transaction.
@@ -146,11 +147,12 @@ export function createMoteContext(options: MoteContextOptions) {
     try {
       do {
         const page: UserContextResultMap['context.ls'] = await owner.call('context.ls', { target, ...(after ? { after } : {}) }, caller)
-        for (const { subscriptionId } of page.subscriptions) {
+        for (const { subscriptionId, receiving, deliveryRevision } of page.subscriptions) {
+          if (receiving === false) continue
           if (inFlight < parallelSources) inFlight++
           else await new Promise<void>(resolve => waiting.push(resolve))
           signal.throwIfAborted()
-          const job = check(subscriptionId).catch(error => { failure ??= { error } }).finally(() => {
+          const job = check(subscriptionId,deliveryRevision).catch(error => { failure ??= { error } }).finally(() => {
             jobs.delete(job)
             const next = waiting.shift()
             if (next) next()

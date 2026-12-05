@@ -21,7 +21,10 @@ export type AutomationHookExecution = {
 }
 /** The original enabled flag controls only calendar recording. Executions require explicit rules. */
 type Home = { target: MotePreferencesTarget }
-export type AutomationHook = { subscriptionId: string; source: ContextSource; enabled: boolean
+export type AutomationHook = {
+  /** The local user's current limits on future arrivals. Saved rules alone do not start delivery. */
+  context?: { receiving: boolean; read: 'full' | 'summary' | 'metadata'; retention: 'full' | 'metadata'; archive: boolean }
+  subscriptionId: string; source: ContextSource; enabled: boolean
   executable?: boolean; delegated?: boolean
   rules?: (AutomationHookRule & { enabled: boolean; issue?: string })[] }
 export type AutomationHookReceipt = {
@@ -33,7 +36,7 @@ export type AutomationHit = { sequence:number; state:'current'|'unavailable'; pr
 export type AutomationHookParamsMap = {
   'automation.hits': HitAddress & { after?:number; limit?:number }
   'automation.hit': HitAddress & { sequence:number; before?:number; after?:number }
-  'automation.hooks': Home & { after?: string }
+  'automation.hooks': Home & { after?: string; subscriptionId?: string }
   'automation.hook': Home & { subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean }
   'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number }
 }
@@ -65,7 +68,7 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
   const keys = {
     'automation.hits':['target','receiptId','after','limit'],
     'automation.hit':['target','receiptId','sequence','before','after'],
-    'automation.hooks': ['target', 'after'],
+    'automation.hooks': ['target', 'after', 'subscriptionId'],
     'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated'],
     'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit']
   }
@@ -86,6 +89,10 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
     if (typeof p.enabled !== 'boolean' || ('delegated' in p && (typeof p.delegated !== 'boolean' || 'rule' in p))) invalid(request)
     if ('rule' in p) checkRule(p.rule, request)
   } else if (method === 'automation.hooks') {
+    if ('subscriptionId' in p) {
+      if ('after' in p) invalid(request)
+      id(p.subscriptionId, request)
+    }
     if ('after' in p) id(p.after, request)
   } else {
     const from = integer(p.from, request), to = integer(p.to, request)
@@ -126,7 +133,13 @@ function checkRule(value: unknown, code: typeof request | typeof response) {
 }
 
 function hook(value: unknown): AutomationHook {
-  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','executable','rules'], response)
+  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','executable','rules','context'], response)
+  if ('context' in item) {
+    const view = rpcRecord(item.context, ['receiving','read','retention','archive'], response)
+    if (typeof view.receiving !== 'boolean' || typeof view.archive !== 'boolean' ||
+      !['metadata','summary','full'].includes(id(view.read)) ||
+      view.retention !== 'full' && view.retention !== 'metadata') invalid(response)
+  }
   if (typeof item.enabled !== 'boolean' || ('delegated' in item && typeof item.delegated !== 'boolean') ||
       ('executable' in item && typeof item.executable !== 'boolean')) invalid(response)
   if ('rules' in item && (!Array.isArray(item.rules) || item.rules.length > 3 ||
@@ -248,6 +261,7 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
   const page = rpcRecord(value, ['hooks', 'next'], response)
   if (!Array.isArray(page.hooks) || page.hooks.length > 50) invalid(response)
   const hooks = page.hooks.map(hook)
+  if ('subscriptionId' in input && (page.next !== null || hooks.some(h => h.subscriptionId !== input.subscriptionId))) invalid(response)
   if (new Set(hooks.map(item => item.subscriptionId)).size !== hooks.length ||
       ('after' in input && hooks.some(item => item.subscriptionId === input.after)) ||
       (page.next !== null && (!hooks.length || page.next !== hooks.at(-1)?.subscriptionId))) invalid(response)

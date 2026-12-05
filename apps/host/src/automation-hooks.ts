@@ -51,11 +51,11 @@ export class AutomationHooks implements AutomationHookPort {
         if (!this.context.exists) denied()
         const { subscription } = this.context.get(params.subscriptionId)
         const executable = !subscription.scope?.range && this.supported(subscription.source.adapterId)
-        const result = this.context.hooks.set(params, mote, executable, !!caller.agent)
-        if (params.rule && params.enabled) this.runner?.wake()
+        const result = this.context.hooks.set(params, mote, executable, !!caller.agent,subscription)
+        if (subscription.receiving && params.rule && params.enabled) this.runner?.wake()
         return result as AutomationHookResultMap[M]
       }
-      const page = this.context.exists ? this.context.list(params.target, mote, params.after) : { subscriptions: [], next: null }
+      const page = this.context.exists ? this.context.list(params.target, mote, params.after,params.subscriptionId,!!caller.agent) : { subscriptions: [], next: null }
       const hooks = page.subscriptions.length ? this.context.hooks.list(page.subscriptions,this.supported,!!caller.agent) : []
       return { hooks, next: page.next } as AutomationHookResultMap[M]
     })

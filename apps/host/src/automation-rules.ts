@@ -67,6 +67,23 @@ export class AutomationRules {
     this.db.prepare("UPDATE hook_batches SET status='cancelled' WHERE rule=? AND (status='pending' OR (status='unknown' AND due<0))").run(id)
   }
 
+  /** Keep prompts and original receipts. Never replay a pending batch from a prior delivery period. */
+  delivery(subscription:string, receiving:boolean) {
+    const now = Date.now()
+    let enabled = false
+    for (const row of this.rows(subscription)) {
+      const saved = decodeRule(row.body)
+      if (!saved.enabled) continue
+      enabled = true
+      this.cancel(row.id)
+      this.db.prepare('UPDATE hook_rules SET body=?,start=? WHERE id=?')
+        .run(encodeRule({...saved,revision:saved.revision+1}),now,row.id)
+    }
+    this.db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(subscription)
+    if (receiving && enabled)
+      this.db.prepare('INSERT INTO hook_watches(subscription,since,due) VALUES (?,?,0)').run(subscription,now)
+  }
+
   revoke(subscription:string) {
     for (const row of this.rows(subscription)) this.cancel(row.id)
     this.db.prepare('DELETE FROM hook_delegates WHERE subscription=?').run(subscription)
@@ -74,7 +91,7 @@ export class AutomationRules {
     this.db.prepare('DELETE FROM hook_rules WHERE subscription=?').run(subscription)
   }
 
-  configure({subscriptionId: sub,rule,enabled,delegated}:Settings, executable:boolean, agent:boolean) {
+  configure({subscriptionId: sub,rule,enabled,delegated}:Settings, executable:boolean, agent:boolean, receiving=true) {
     const db = this.db, now = Date.now()
     if (agent && (!rule || rule.destination || rule.access || !this.delegated(sub))) denied()
     // Older databases remain read-only on inspection. Add the optional snapshot
@@ -110,7 +127,7 @@ export class AutomationRules {
         body=excluded.body,start=excluded.start,managed=excluded.managed`)
         .run(id,sub,rule.event,encodeRule({...rule,revision:revision+1,enabled}),now,Number(agent))
     }
-    if (this.rows(sub).some(row => decodeRule(row.body).enabled))
+    if (receiving && this.rows(sub).some(row => decodeRule(row.body).enabled))
       db.prepare('INSERT OR IGNORE INTO hook_watches(subscription,since,due) VALUES (?,?,0)').run(sub,now)
     else db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(sub)
   }
@@ -154,8 +171,9 @@ export class AutomationRules {
   }
 
   due(now:number) {
-    return this.db.prepare('SELECT subscription,cursor,since,more FROM hook_watches WHERE due<=? ORDER BY due LIMIT 4')
-      .all(now) as {subscription:string;cursor:string|null;since:number;more:number}[]
+    return this.db.prepare(`SELECT w.subscription,w.cursor,w.since,w.more,COALESCE(d.revision,0) AS revision
+      FROM hook_watches w LEFT JOIN context_delivery d USING(subscription) WHERE w.due<=? ORDER BY w.due LIMIT 4`)
+      .all(now) as {subscription:string;cursor:string|null;since:number;more:number;revision:number}[]
   }
 
   freeze(sub:string, prior:string|null, cursor:string) {

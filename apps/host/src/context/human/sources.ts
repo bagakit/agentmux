@@ -18,7 +18,7 @@ export function sourceKey(source: ContextSource) {
 }
 
 export type Collection = { source: ContextSource } & (
-  { subscriptionId: string } | { generation: number; retention: HumanSource['retention'] }
+  { subscriptionId: string; deliveryRevision?: number } | { generation: number; retention: HumanSource['retention'] }
 )
 export function sourceConflict(): never {
   throw new AgentMuxError('Check the original source, collection setting and outstanding page before retrying.', 'INVALID_CONTROL_REQUEST')
@@ -108,6 +108,11 @@ export class PersonalSources {
       throw new AgentMuxError('Refresh personal sources. The source, its policy or its page has changed.', 'INVALID_CONTROL_REQUEST')
     if (!row) sourceConflict()
     return row
+  }
+
+  find(source: ContextSource) {
+    const row = this.db.prepare(selectPersonal+' WHERE p.source=?').get(sourceKey(source)) as SourceRow | undefined
+    return row && describe(row)
   }
 
   info(source: ContextSource) { return describe(this.row(source)) }

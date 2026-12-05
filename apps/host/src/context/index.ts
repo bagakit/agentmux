@@ -26,6 +26,7 @@ export function createHostContext(options: {
       if (!config || typeof config !== 'object') throw new AgentMuxError('Check the original user profile settings.', 'CONTROL_UNAVAILABLE')
       return (config as { profile?: Partial<UserProfile> }).profile
     },
+    resumeHooks: () => runner.wake(),
     authorize: mote.authorize
   }, store)
   const runner = new HookRunner(store,owner,mote.authorize,privateAgentCheck(options.agentAudience))
