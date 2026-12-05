@@ -158,6 +158,7 @@ import { displayLabel, nameTargetKey } from '@agentmux/core/spatial-graph'
 import { createSurveyBrowser } from './lib/survey-browser-creation'
 import { reorderSurveyResearchTabs, type SurveyResearchTabOrder } from './lib/survey-research-tab-order'
 import { surveyPageTimes, type SurveyPageTimes } from './lib/survey-page-organization'
+import { resolveSurveyBrowsing } from '../../shared/survey-browsing'
 import { planSurveyTabComposition, reconcileResearchCompositionSelection, type SurveyCompositionRequest, type SurveyCompositionReport } from './lib/survey-tab-composition'
 import { retainSurveyComposition, surveyCompositionTargetConfirmed, restoreSurveyCompositionRecoveries, changeSurveyCompositionRecovery, isSurveyCompositionRecovery, type SurveyCompositionRecovery, type SurveyCompositionReview } from './lib/survey-composition-recovery'
 import { readSurveyProfileView, surveySelectionProfileMatch, type SurveyProfileView, type SurveyProfileViewRecovery } from './lib/survey-profile-view'
@@ -8293,9 +8294,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async setSurveyPageCollected(reference, collected, onApplied) {
     const state = get(), pages = state.surveyPageReferences
-    const next = collected
-      ? (pages.some(page => page.regionId === reference.regionId && page.browserId === reference.browserId) ? pages : [...pages.filter(page => page.regionId !== reference.regionId), { ...reference }])
-      : pages.filter(page => page.regionId !== reference.regionId || page.browserId !== reference.browserId)
+    const matches = (page: typeof reference) => page.regionId === reference.regionId && page.browserId === reference.browserId
+    let next = pages
+    if (!collected) {
+      next = pages.filter(page => !matches(page))
+    } else if (!pages.some(matches)) {
+      const others = pages.filter(page => page.regionId !== reference.regionId)
+      const { pageGrouping } = resolveSurveyBrowsing(state.config?.browser.surveyBrowsing)
+      next = pageGrouping === 'day' || pageGrouping === 'time' ? [{ ...reference }, ...others] : [...others, { ...reference }]
+    }
     return executeSurveyList({ get, set: next => { set(next); onApplied?.(next.surveyPageReferences) },
       hasZone: zoneId => confirmedSurveyZones(get())(zoneId),
       hasPage: page => Boolean(surveyPageOwner(get().tabs, page)),

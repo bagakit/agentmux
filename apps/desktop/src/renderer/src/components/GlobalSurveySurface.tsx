@@ -21,7 +21,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { SurveyBrowserPreparation } from '../lib/survey-browser-creation'
 import { isSurveyPage, surveyCatalogScope, surveyPageOwner, type SurveyPageSelection } from '../lib/survey-page-references'
 import { surveyPageReuseCandidates } from '../lib/survey-page-navigation'
-import { localDayStart, surveyPagesByDay, surveyPagesBySite, surveyPagesByTime } from '../lib/survey-page-organization'
+import { localDayStart, surveyPagesByDay, surveyPagesBySite, surveyPagesByTime, type SurveyPageGroup } from '../lib/survey-page-organization'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { surveyBrowserControl, surveyInitialZoneSelection, surveySelectReference, surveySelectedBrowser, surveyZoneItems, type ResolvedSurveyZoneSelection } from '../lib/survey-workface'
@@ -774,19 +774,21 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const ordinaryPages = useShallow((pages: typeof profileReferences.pages) =>
     pages.filter(page => !pinnedKeys.has(surveyPinKey({ kind: 'page', ...page }))))(profileReferences.pages)
   const { pageGrouping, groupGapMinutes } = resolveSurveyBrowsing(config?.browser.surveyBrowsing)
-  const day = useSurveyDay(visible && pageGrouping === 'day', ownerDocument)
-  const byDay = useMemo(() => pageGrouping === 'day' ? surveyPagesByDay(ordinaryPages, pageAddedAt, day) : null,
-    [pageGrouping, ordinaryPages, pageAddedAt, day])
+  const day = useSurveyDay(visible && (pageGrouping === 'day' || pageGrouping === 'time'), ownerDocument)
+  const sections = useMemo(() => {
+    if (pageGrouping === 'day') return surveyPagesByDay(ordinaryPages, pageAddedAt, day)
+    if (pageGrouping === 'time') return surveyPagesByTime(ordinaryPages, pageAddedAt, groupGapMinutes, day)
+    return null
+  }, [pageGrouping, ordinaryPages, pageAddedAt, groupGapMinutes, day])
   const automaticGroups = useMemo(() => {
-    if (byDay) return byDay.older
+    if (sections) return sections.older
     if (sidebarCollapsed || pageGrouping === 'none') return null
-    if (pageGrouping === 'time') return surveyPagesByTime(ordinaryPages, pageAddedAt, groupGapMinutes)
     return surveyPagesBySite(ordinaryPages, page => {
       const browser = surveyPageOwner(tabs, page, catalog)?.surface
       return browser?.kind === 'browser' && browser.mode === 'normal' && !browser.capsuleId && isSystemWebUrl(browser.url)
         ? new URL(browser.url).hostname : undefined
     })
-  }, [byDay, sidebarCollapsed, pageGrouping, ordinaryPages, pageAddedAt, groupGapMinutes, tabs, catalog])
+  }, [sections, sidebarCollapsed, pageGrouping, ordinaryPages, tabs, catalog])
   function pageOptionsFor(page: SurveyPageSelection): SurveyItemOptionsProps {
     const surface = surveyPageOwner(tabs, page, catalog)?.surface, browser = surface?.kind === 'browser' ? surface : null
     return { ...itemOptionsFor(undefined, browser ? <span>{browser.url}</span> : <span>Original Browser unconfirmed; its exact reference is retained.</span>),
@@ -812,17 +814,17 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       close: page => closePage({ kind: 'page', ...page }),
       context: (page, button) => { contextOrigin.current = button; setContextItem({ kind: 'page', ...page }) }
     }} /> : null
-  const groupRows = (id: string, title: string, pages: typeof ordinaryPages) =>
-    <section key={id} className="survey-automatic-page-group" aria-label={title}>
-      {!sidebarCollapsed && <h3 className="survey-pinned-heading" title={title}>{title}</h3>}
-      {pageItems(pages, true)}
-    </section>
-  const todayPages = byDay?.current.length ? groupRows('today', 'Today', byDay.current) : null
-  const ordinaryPageRows = automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(group => {
-    const title = group.site ?? (group.start !== undefined ? (byDay ? surveyGroupDay : surveyGroupTime).format(group.start)
+  const groupRows = (group: SurveyPageGroup) => {
+    const title = group.id === 'today' ? 'Today' : group.site ?? (group.start !== undefined
+      ? (pageGrouping === 'day' ? surveyGroupDay : surveyGroupTime).format(group.start)
       : pageGrouping === 'site' ? 'Other webpages' : 'Earlier webpages')
-    return groupRows(group.id, title, group.pages)
-  })
+    return <section key={group.id} className="survey-automatic-page-group" aria-label={title}>
+      {!sidebarCollapsed && <h3 className="survey-pinned-heading" title={title}>{title}</h3>}
+      {pageItems(group.pages, true)}
+    </section>
+  }
+  const todayPages = sections?.current.map(groupRows)
+  const ordinaryPageRows = automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(groupRows)
   const selectionControls = selectingContent ? <div className="survey-composition-toolbar" role="group" aria-label="Select content to combine">
     {selectingContent ? <><span role="status">{selectedSources.length} selected</span><Menu.Root modal={false}>
       <Menu.Trigger asChild><button type="button" disabled={!selectedSources.length} aria-label="Actions for selected content">Actions</button></Menu.Trigger>

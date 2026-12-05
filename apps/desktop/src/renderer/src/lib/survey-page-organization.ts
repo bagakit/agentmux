@@ -23,10 +23,11 @@ export function updateSurveyPageTimes(before: readonly Page[], pages: readonly P
   return next
 }
 
-type Group = { id: string; pages: Page[]; site?: string; start?: number }
+export type SurveyPageGroup = { id: string; pages: Page[]; site?: string; start?: number }
+type TimeSections = { current: SurveyPageGroup[]; older: SurveyPageGroup[] }
 
-export function surveyPagesBySite(pages: readonly Page[], siteFor: (page: Page) => string | undefined): Group[] {
-  const groups = new Map<string, Group>()
+export function surveyPagesBySite(pages: readonly Page[], siteFor: (page: Page) => string | undefined): SurveyPageGroup[] {
+  const groups = new Map<string, SurveyPageGroup>()
   for (const page of pages) {
     const site = siteFor(page), id = site ? 'site:' + site : 'other'
     let group = groups.get(id)
@@ -38,22 +39,30 @@ export function surveyPagesBySite(pages: readonly Page[], siteFor: (page: Page) 
   return [...groups.values(), ...(other ? [other] : [])]
 }
 
-export function surveyPagesByTime(pages: readonly Page[], times: SurveyPageTimes, gapMinutes: number): Group[] {
+export function surveyPagesByTime(pages: readonly Page[], times: SurveyPageTimes, gapMinutes: number, today: number): TimeSections {
   const chronologic = pages.flatMap(page => {
     const time = times[surveyPageKey(page)]
     return time === undefined ? [] : [{ page, time }]
   }).sort((a, b) => a.time - b.time)
-  const groups: Group[] = [], memberships = new Map<Page, Group>()
-  let last: number | undefined
+  const groups: (SurveyPageGroup & { latest: number })[] = [], memberships = new Map<Page, SurveyPageGroup>()
   for (const { page, time } of chronologic) {
-    if (last === undefined || time - last >= gapMinutes * 60_000)
-      groups.push({ id: 'time:' + time, start: time, pages: [] })
-    memberships.set(page, groups.at(-1)!)
-    last = time
+    let group = groups.at(-1)
+    if (!group || time - group.latest >= gapMinutes * 60_000) {
+      group = { id: 'time:' + time, start: time, latest: time, pages: [] }
+      groups.push(group)
+    }
+    group.latest = time
+    memberships.set(page, group)
   }
-  const undated: Group = { id: 'undated', pages: [] }
+  const undated: SurveyPageGroup = { id: 'undated', pages: [] }
   for (const page of pages) (memberships.get(page) ?? undated).pages.push(page)
-  return [...groups.reverse(), ...(undated.pages.length ? [undated] : [])]
+  const current: SurveyPageGroup[] = [], older: SurveyPageGroup[] = []
+  for (const group of groups.reverse()) {
+    const section = localDayStart(group.latest) === today ? current : older
+    section.push(group)
+  }
+  if (undated.pages.length) older.push(undated)
+  return { current, older }
 }
 
 export function localDayStart(value: number): number {
@@ -62,19 +71,19 @@ export function localDayStart(value: number): number {
 }
 
 /** Calendar buckets are a view over first admission, never a second order or a visit log. */
-export function surveyPagesByDay(pages: readonly Page[], times: SurveyPageTimes, today: number) {
-  const days = new Map<number, Group>()
+export function surveyPagesByDay(pages: readonly Page[], times: SurveyPageTimes, today: number): TimeSections {
+  const days = new Map<number, SurveyPageGroup>()
   const current: Page[] = [], undated: Page[] = []
   for (const page of pages) {
     const added = times[surveyPageKey(page)]
     if (added === undefined) { undated.push(page); continue }
     const start = localDayStart(added)
     if (start === today) { current.push(page); continue }
-    const group: Group = days.get(start) ?? { id: 'day:' + start, start, pages: [] }
+    const group: SurveyPageGroup = days.get(start) ?? { id: 'day:' + start, start, pages: [] }
     group.pages.push(page)
     days.set(start, group)
   }
   const older = [...days.values()].sort((a, b) => b.start! - a.start!)
   if (undated.length) older.push({ id: 'undated', pages: undated })
-  return { current, older }
+  return { current: current.length ? [{ id: 'today', pages: current }] : [], older }
 }
