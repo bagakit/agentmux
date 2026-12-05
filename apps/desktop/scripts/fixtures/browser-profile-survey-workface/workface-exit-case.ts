@@ -106,14 +106,17 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
     assert.deepEqual(hiddenRequests, [], 'No native presentation work for a split without a host')
     assert.equal(receipt.launch.editing, true)
     assert.deepEqual((await read()).workbenchSpaceSelection, selection)
+    const stageSelector = JSON.stringify('.focused-tab-workspace [data-native-browser-stage="' + split.browserId + '"]')
+    const matchesStage = (view: WebContentsView, rect: Electron.Rectangle) => {
+      const actual = view.getBounds(), scale = contents.getZoomFactor()
+      return view.getVisible() && (['x', 'y', 'width', 'height'] as const).every(key => actual[key] === Math.round(rect[key] * scale))
+    }
     const resume = async () => {
       await click(back)
       await until(async () => {
-        const stage = await evaluate(`document.querySelector('.focused-tab-workspace [data-native-browser-stage="${split.browserId}"]')?.getBoundingClientRect().toJSON()`)
-        const actual = late.getBounds(), scale = contents.getZoomFactor()
-        receipt.launch.resumed = { stage, actual, scale }
-        return stage && late.getVisible() && (['x', 'y', 'width', 'height'] as const)
-          .every(key => actual[key] === Math.round(stage[key] * scale))
+        const stage = await evaluate(`document.querySelector(${stageSelector})?.getBoundingClientRect().toJSON()`)
+        receipt.launch.resumed = { stage, actual: late.getBounds(), scale: contents.getZoomFactor() }
+        return stage && matchesStage(late, stage)
       }, 'same split in the actual Focus stage after leaving New Agent')
       assert.equal(late.webContents.id, receipt.launch.id)
     }
@@ -125,9 +128,43 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
     assert.equal(await evaluate('document.querySelector(' + JSON.stringify(composer) + ').textContent'), 'Pending launcher draft')
     await resume()
 
+    // Splitting a leaf replaces the Region slot but preserves its address.
+    // The original page must follow the new upper slot, even with a live sibling.
+    await evaluate(`(() => {
+      const stage = document.querySelector(${stageSelector})
+      const slot = stage.closest('[data-workbench-region-reference]').parentElement
+      window.readReplacement = () => {
+        const current = document.querySelector(${stageSelector})
+        const next = current?.closest('[data-workbench-region-reference]')?.parentElement
+        return { retained: current === stage, replaced: !slot.isConnected && next?.id === slot.id,
+          rect: current?.getBoundingClientRect().toJSON() }
+      }
+    })()`)
+    const belowUrl = pageUrl + '?workface=below'
+    const below = await cli(['browser', 'open', '--url', belowUrl, '--below', split.regionId], '', 'workface')
+    assert.equal(below.value.ok, true, JSON.stringify(below.value.error))
+    assert.equal(below.value.result.region.tabId, split.tabId)
+    const lower = await until(() => window.contentView.children.find((view): view is WebContentsView =>
+      view instanceof WebContentsView && view.webContents.getURL() === belowUrl && !view.webContents.isLoading() && view.getVisible()),
+    'second native page in the new lower split')
+    const lowerId = below.value.result.region.browserId
+    await until(async () => {
+      const { retained, replaced, rect } = await evaluate('window.readReplacement()')
+      const sibling = await evaluate(`document.querySelector('.focused-tab-workspace [data-native-browser-stage="${lowerId}"]')?.getBoundingClientRect().toJSON()`)
+      const actual = late.getBounds(), scale = contents.getZoomFactor()
+      receipt.launch.replacement = { retained, replaced, rect, actual, scale, sibling, lower: lower.getBounds() }
+      return retained && replaced && sibling && matchesStage(late, rect) && matchesStage(lower, sibling) &&
+        actual.y + actual.height <= lower.getBounds().y
+    }, 'the original native page follows the replacement Region slot')
+    await evaluate('delete window.readReplacement')
+    assert.deepEqual((await read()).workbenchSpaceSelection, selection)
+    assert.equal(late.webContents.id, receipt.launch.id)
+    await capture('focus-split')
+
     await click('[aria-label="Space: show terminal and file workbench"]')
     await click('button.workbench-tab[data-workbench-tab-id="' + opened.region.tabId + '"]')
     await until(() => window.contentView.children.includes(page) && page.getVisible(), 'original native page returned')
+    await until(() => !late.getVisible() && !lower.getVisible(), 'both split pages retired from the other Tab')
     assert.equal(page.webContents.id, id)
     assert.equal(await page.webContents.executeJavaScript(draft + '.value'), 'Original text')
     const after = await read()
