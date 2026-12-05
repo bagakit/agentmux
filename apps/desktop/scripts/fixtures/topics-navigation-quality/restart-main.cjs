@@ -8,7 +8,7 @@ app.whenReady().then(async()=>{try{
   const spatial=new AgentMuxSpatialStateStore(path.join(temporary,'spatial-state.json'))
   ipcMain.handle('topics-restart:request',async(_event,operation,...args)=>{
     result.calls.push({operation})
-    if(operation==='setup')return {phase,scope}
+    if(operation==='setup')return {phase,scope,project:scene==='project'}
     if(operation==='spatial-read')return spatial.readForLayout()
     if(operation==='spatial-commit')return spatial.commit(args[0])
     if(operation==='spatial-labels')return spatial.retainDisplayLabels(args[0])
@@ -25,6 +25,11 @@ app.whenReady().then(async()=>{try{
   }
   const until=async(label,code)=>{const end=Date.now()+15000;do{if(await read(code))return;await new Promise(done=>setTimeout(done,40))}while(Date.now()<end);throw Error('Restart scene not ready: '+label)}
   await win.loadFile(html);win.webContents.debugger.attach('1.3')
+  if (scene === 'project') {
+    await require('./project-topic-restart.cjs')({ phase, result, win, spatial, evidence, temporary, read, click, until })
+    result.passed = true
+    return
+  }
   await until('original Topics workface','window.topicsRestartReady && topicsRestartFacts().rows===8 && document.querySelectorAll(".editor-pane").length>=2')
   if(phase==='restore'){
     result.restoredBeforeInspection=await read('topicsRestartFacts()')

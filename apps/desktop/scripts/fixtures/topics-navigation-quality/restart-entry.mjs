@@ -1,19 +1,24 @@
+import { useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
 import { createElement as h } from 'react'
-import { addTabOccurrence, splitWorkbenchRegion } from '@agentmux/layout'
+import { createWorkspaceLayout, addTabOccurrence, splitWorkbenchRegion } from '@agentmux/layout'
 import { createClientUiRoot } from '../../../test/helpers/client-ui-render'
 import { App } from '../../../src/renderer/src/App'
 import { api } from '../../../src/renderer/src/lib/api'
-import { useAppStore } from '../../../src/renderer/src/store'
+import { useAppStore, checkpointSpatialWorkbench } from '../../../src/renderer/src/store'
 import { projectPersistedWorkbench } from '../../../src/renderer/src/lib/workbench-persistence'
 import { createWorkbenchTab, fileTabId, initialWorkbenchRegionId } from '../../../src/renderer/src/lib/workbench-tabs'
 import { originalTopicAddress } from '../../../src/shared/space-addresses'
 import { qualityTopics, seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from '../../../test/fixtures/topics-navigation-quality'
 import '../../../src/renderer/src/styles/index.css'
 
-const request=window.topicsRestartBoundary.request, {phase,scope}=await request('setup'), controls=[], fileOpens=[]
+const request=window.topicsRestartBoundary.request, {phase,scope,project}=await request('setup'), controls=[], fileOpens=[]
 const originalPath='topic--view--quality-0/research.md',foreignFileId=fileTabId(topicWorkspace.id,originalPath)
 const content='# Original research workface\n\nThe original file, layout and unsent work survive a real process restart.\n'
-api.config.get=async()=>topicConfig
+const repo = { ...topicWorkspace, id: 'search', name: 'Search', path: topicWorkspace.path + '/search' }
+const projectConfig = { ...topicConfig, workspaces: [repo] }
+api.config.get=async()=>project ? projectConfig : topicConfig
+if (project) api.git.worktrees=async()=>({kind:'not-a-git-repository',hostId:repo.hostId,workspacePath:repo.path,
+  checkedAt:Date.now(),directories:[{kind:'directory',path:repo.path,canonicalPath:repo.path}]})
 api.providers.list=async options=>options?.observation?{catalog:[],warnings:[]}:[]
 api.demands.list=async()=>[]
 api.sessions.snapshot=async()=>({sessions:[],timelines:{},recoveryCandidates:[]})
@@ -42,10 +47,43 @@ if(scope){
     return opened
   }})
 }
+if (project) {
+  api.files.readDirectory = async () => []
+  const topics = api.topics.call
+  api.topics.call = async (method,params) => {
+    if (method==='topic.knowledge.project') {
+      const state=useAppStore.getState(), selection=state.workbenchSpaceSelection
+      if (params.spaceId!==selection.spaceId) throw Error('Another project')
+      const resource={hostId:repo.hostId,workspaceId:repo.id,workspacePath:repo.path,zonePath:repo.path,zoneId:selection.zoneId}
+      return {spaceId:params.spaceId,revision:1,unavailable:[],sources:[{resource,path:'.',kind:'directory'}],documents:[]}
+    }
+    if (method==='topic.knowledge.template') {
+      const selection=useAppStore.getState().workbenchSpaceSelection, r=params.resource
+      if (params.action!=='preview'||params.spaceId!==selection.spaceId||r.zoneId!==selection.zoneId||r.hostId!==repo.hostId||
+        r.workspaceId!==repo.id||r.workspacePath!==repo.path||r.zonePath!==repo.path) throw Error('Unexpected template operation')
+      return {...params,preview:'b'.repeat(64),items:['README.md','refs','outcome'].map(path=>({path,kind:path==='README.md'?'file':'directory',status:'absent'}))}
+    }
+    return topics(method,params)
+  }
+}
 if(phase==='seed') useAppStore.setState({mainSurface:'board'})
 useAppStore.setState({initialize:async()=>{
   const dispose=await initialize()
-  if(phase==='seed') {
+  if (project) {
+    if (phase === 'seed') {
+      useLauncherState.getState().setSection(repo.id,'terminal','collapsed')
+      useAppStore.setState({ activeWorkspaceId:repo.id,config:projectConfig, mainSurface:'workbench', loading:false,
+        workspaceTool:'files-branches', toolsOpen:true, projectRailOpen:true, layouts:{[repo.id]:createWorkspaceLayout('search-group')}, tabs:{}, workbenchSpaceSelection:null })
+      await checkpointSpatialWorkbench()
+    }
+    window.projectTopicLauncher=async()=>{
+      const state=useAppStore.getState(), zoneId=state.workbenchSpaceSelection.zoneId
+      const current=useAppStore.getState(), tab=Object.values(current.tabs).find(tab=>tab.space?.zoneId===zoneId)
+      if (!tab) throw new Error('Missing original Topic launcher')
+      useAppStore.setState({agentComposerDrafts:{...current.agentComposerDrafts,[tab.layout.activeRegionId]:'Original draft for '+zoneId}})
+      await checkpointSpatialWorkbench()
+    }
+  } else if(phase==='seed') {
     seedTopicNavigation({collapsed:true})
     useAppStore.setState(state=>({tabs:Object.fromEntries(Object.entries(state.tabs).map(([id,tab],index)=>[id,{...tab,
       regions:{[tab.layout.activeRegionId]:{kind:'file',regionId:tab.layout.activeRegionId,workspaceId:topicWorkspace.id,path:`topic--view--quality-${index}/research.md`}}}]))}))
@@ -87,6 +125,11 @@ window.topicsRestartFacts=()=>{
     dirtyDocuments:Object.fromEntries(Object.entries(state.dirtyDocuments).filter(([,dirty])=>dirty)),collapsed:state.explorerCollapsed,activeWorkspaceId:state.activeWorkspaceId,
     mainSurface:state.mainSurface,focus:state.agentFocus,error:state.error,workbenchSave:state.workbenchSave,
     rows:document.querySelectorAll('.workspace-topic-entry').length,
-    regions:[...document.querySelectorAll('[data-workbench-region-id]')].map(node=>node.dataset.workbenchRegionId).sort()}
+    regions:[...document.querySelectorAll('[data-workbench-region-id]')].filter(node=>{
+      if(!project) return true
+      // Background panes can remain mounted with nonempty bounds until restart.
+      const box=node.getBoundingClientRect()
+      return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))
+    }).map(node=>node.dataset.workbenchRegionId).sort()}
 }
 createClientUiRoot(document.getElementById('root')).render(h(App))

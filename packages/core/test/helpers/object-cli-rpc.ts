@@ -147,6 +147,7 @@ export function objectCliSeedFixtures(input: string): Record<string, string[]> {
     'agent.interrupt': ['--session', ids.agent], 'agent.resume': ['--session', ids.agent, '--text', 'continue'], 'agent.stop': ['--session', ids.agent],
     'agent.recovery.activity': ['--host', 'local', '--since-ms', '0'],
     'agent.role.ls': [], 'agent.role.register': ['--role', 'writer'], 'agent.role.resolve': ['--role', 'writer'],
+    'space.project-topic.create': ['--space', ids.space, '--from-zone', ids.zone, '--topic', '23456789ABCD', '--title', 'Index', '--revision', '1'],
     'space.state': [], 'space.commit': ['--revision', '0'],
     'space.resolve': ['--tab', 'TAB', '--region', ids.region, '--direction', 'left'],
     'space.ls': [], 'space.inspect': ['--region', ids.region], 'space.rename': ['--tab', 'TAB', '--name-revision', '0', '--clear'],
