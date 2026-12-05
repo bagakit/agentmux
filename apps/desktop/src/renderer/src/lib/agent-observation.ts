@@ -9,6 +9,13 @@ export function activityCapability(session: Pick<AgentSnapshot, 'capabilities' |
   return session.structuredPromptInput ? 'streaming' : session.capabilities.timeline
 }
 
+/** Only Core can disqualify a native source for activity attribution. */
+export function activitySourceConflict(session: SessionSnapshot) {
+  if (session.kind !== 'agent' || !nativeActivityConflicted(session)) return
+  const state = session.nativeSourceObservation?.state
+  return state === 'unknown' ? undefined : state
+}
+
 /** Child evidence belongs only to the original provider session in this exact Run. */
 export function observedNativeSubagents(session: AgentSnapshot): AgentSnapshot['nativeSubagents'] {
   const roster = session.nativeSubagents, handle = session.nativeHandle
@@ -52,6 +59,7 @@ export function agentObservationInput(session: AgentSnapshot): Parameters<typeof
     process: session.processState,
     status: session.status,
     retainedStatus: session.semanticStatus,
+    nativeSourceConflict: nativeActivityConflicted(session),
     currentActivity: session.currentActivity,
     mainSessionActivity: session.mainSessionActivity,
     ...(subagents ? { subagentSessions: subagents } : {}),

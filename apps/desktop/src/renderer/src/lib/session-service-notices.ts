@@ -6,7 +6,7 @@ import { steerEntryTargetsRun, steerQueueCanEverDrain } from './agent-steer-queu
 import { errorIdentity } from '@agentmux/client-ui/error-presentation'
 import { agentPromptDeliveryServiceOutcome, agentSessionServiceOutcome, nativeSessionServiceOutcome, nativeSessionServiceCause, hookIngressServiceOutcome, hookDeliveryServiceOutcome, classifyServiceNotice, serviceNoticeToRender } from './service-window-notice'
 import type { ServiceNoticeItem } from './use-service-notices'
-import { observeAgentSession } from './agent-observation'
+import { activitySourceConflict, observeAgentSession } from './agent-observation'
 import { activityObservationPresentation } from '@agentmux/client-ui/agent-presentation'
 
 const NO_QUEUE: readonly AgentSteerQueueEntry[] = Object.freeze([])
@@ -83,8 +83,9 @@ export function sessionServiceNotices(session: SessionSnapshot | undefined, queu
   const identity = [session.hostId, session.id, session.control.run.runId]
   const activityObservation = observed ?? observeAgentSession(session, Date.now())
   const activityAvailable = observationAvailable && session.status.state !== 'disconnected'
-  const activity = activityObservationPresentation(activityObservation, activityAvailable)
-  if (activity) notices.push({ id: 'activity-observation', occurrence: JSON.stringify(identity),
+  const conflict = activityObservation.reason && activityAvailable && !session.runUnobserved ? activitySourceConflict(session) : undefined
+  const activity = activityObservationPresentation(activityObservation, activityAvailable, conflict)
+  if (activity && !conflict) notices.push({ id: 'activity-observation', occurrence: JSON.stringify(identity),
     cause: JSON.stringify([activityObservation.reason, activityObservation.lastKnownActivity, activityObservation.process,
       activityObservation.readiness, activityAvailable]), notice: { kind: 'indeterminate', notice: {
       step: activity.label, mode: activity.detail,
@@ -93,7 +94,10 @@ export function sessionServiceNotices(session: SessionSnapshot | undefined, queu
   const nativeSource = session.nativeSourceObservation
   if (nativeSource && nativeSourceUnconfirmed(session)) notices.push({ id: 'native-source',
     occurrence: JSON.stringify(identity), cause: JSON.stringify([nativeSource.state, nativeSource.reason]), observedAt: nativeSource.observedAt,
-    notice: { kind: 'indeterminate', notice: {
+    notice: { kind: 'indeterminate', notice: conflict && activity ? {
+      step: activity.label, mode: activity.detail,
+      restore: 'Open the Agent menu and review the conversation target. Confirming it also sets the target for future input and recovery.'
+    } : {
       step: nativeSource.state === 'changed' ? 'Native conversation source changed'
         : nativeSource.state === 'ambiguous' ? 'Native conversation source is ambiguous' : 'Native conversation source is unconfirmed',
       mode: `${nativeSource.reason}. This source observation is separate from current activity. The original Session and available input are kept.`,

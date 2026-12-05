@@ -35,12 +35,19 @@ export function agentStatusLabel(session: Pick<AgentPresentationFacts, 'kind' | 
           : state === 'starting' ? 'Starting' : 'Working'
 }
 /** Explanatory copy only; a historical work signal cannot prove current activity. */
-export function activityObservationPresentation(observation: AgentObservation, observationAvailable = true): { label: string; detail: string } | null {
+export function activityObservationPresentation(observation: AgentObservation, observationAvailable = true,
+  sourceConflict?: 'ambiguous' | 'changed'): { label: string; detail: string } | null {
   if (!observation.reason) return null
   const last = observation.lastKnownActivity
   const confirmed = last ? `Last confirmed ${last.state} · ${new Date(last.observedAt).toLocaleString()}` : 'Last confirmed activity unavailable'
-  return { label: observation.reason === 'activity-stale' ? 'Activity signal expired' : 'Activity not confirmed',
-    detail: `${observation.reason === 'activity-stale' ? 'The last work signal is out of date; current work is unknown' : 'No current work signal has been received'} · ${confirmed} · ${observationAvailable
+  const [label, explanation] = sourceConflict === 'ambiguous'
+    ? ['Multiple conversations', 'Choose a conversation to track activity']
+    : sourceConflict === 'changed'
+      ? ['Conversation changed', 'Check the current conversation to track activity']
+      : observation.reason === 'activity-stale'
+        ? ['Activity signal expired', 'The last work signal is out of date; current work is unknown']
+        : ['Activity not confirmed', 'No current work signal has been received']
+  return { label, detail: `${explanation} · ${confirmed} · ${observationAvailable
       ? `Run ${observation.process} · Prompt readiness ${observation.readiness}` : `Last observed Run ${observation.process} · Current input availability unconfirmed`}` }
 }
 export function agentPresentationState(session: AgentPresentationFacts, observation: AgentObservation | undefined,

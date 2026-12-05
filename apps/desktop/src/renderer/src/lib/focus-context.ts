@@ -20,7 +20,7 @@ import { sessionRecentActivity } from './session-recency'
 import { agentStateEnteredAt } from './agent-state-time'
 import { launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
 import { timelineSummaryItems } from './captured-timeline-presentation'
-import { observedNativeSubagents, observeAgentSession } from './agent-observation'
+import { activitySourceConflict, observedNativeSubagents, observeAgentSession } from './agent-observation'
 import { focusNativeSubagents, type FocusNativeSubagents } from './focus-native-subagents'
 import { agentTaskStateTime, projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import { needsYou, focusTaskPresentation, focusRecoveryState, activityObservationPresentation } from '@agentmux/client-ui/agent-presentation'
@@ -297,7 +297,8 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const now = Date.now()
   const observation = session.kind === 'agent' ? observeAgentSession(session, now) : undefined
   const activitySemantic = observation?.semantic
-  const activityExplanation = observation ? activityObservationPresentation(observation, state !== 'disconnected') : null
+  const conflict = observation?.reason && !session.runUnobserved && state !== 'disconnected' ? activitySourceConflict(session) : undefined
+  const activityExplanation = observation ? activityObservationPresentation(observation, state !== 'disconnected', conflict) : null
   const presentation = focusTaskPresentation(session, observation, Boolean(result))
   const recovery = session.kind === 'agent' ? focusRecoveryState(session.control.agentSessionId, session.control.run.runId, session.processState,
     session.runUnobserved === true, session.continuity) : undefined
@@ -308,7 +309,8 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
     ? (matchingRecovery?.kind === 'pending' || matchingRecovery?.kind === 'unavailable' || matchingRecovery?.kind === 'conflict'
       ? agentContinuityDetail(matchingRecovery) : session.status.detail ?? (session.processState === 'interrupted' && !session.runUnobserved ? 'Run interrupted · Cause unknown' : undefined))
     : undefined
-  const { bucket, stateLabel } = presentation
+  const { bucket } = presentation
+  const stateLabel = conflict && bucket === 'idle' && activityExplanation ? activityExplanation.label : presentation.stateLabel
   const nativeSubagents = session.kind === 'agent' ? focusNativeSubagents(session, now) : undefined
   const resolvedName = session.kind === 'agent'
     ? resolveAgentPresentationName({
@@ -374,6 +376,7 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
     liveAgent: session.kind === 'agent' && session.processState === 'running', actionable: needsYou(session) || session.kind === 'agent' && state === 'error', lastActivityAt,
     ...(lastHumanInputAt === undefined ? {} : { lastHumanInputAt }),
     runId: session.control.run.runId, ...(stateEnteredAt === undefined ? {} : { stateEnteredAt }), workingEnteredAt: activitySemantic === 'active' && !(session.kind === 'agent' && session.currentActivity) ? workingEntryTime(session) : null,
+    ...(conflict && bucket === 'idle' ? { sourceIssueLabel: stateLabel } : {}),
     recap: recovery && session.kind === 'agent' && session.semanticStatus?.state === 'working' ? null : recap, detailIsRecap, ...(detailKind ? { detailKind } : {}), ...(recovery ? { recovery } : {}), ...(recoveryDetail ? { recoveryDetail } : {}),
     ...(activitySemantic === undefined ? {} : { activitySemantic }), ...(nativeSubagents ? { nativeSubagents } : {}) }
 }
@@ -399,6 +402,7 @@ function sameSessionPresentation(a: SessionSnapshot, b: SessionSnapshot, now: nu
     && (a.kind === 'agent' ? (a.continuity?.newRun ?? a.continuity?.previousRun)?.runId : undefined)
       === (b.kind === 'agent' ? (b.continuity?.newRun ?? b.continuity?.previousRun)?.runId : undefined)
     && (a.kind === 'agent' ? a.currentActivity : undefined) === (b.kind === 'agent' ? b.currentActivity : undefined)
+    && activitySourceConflict(a) === activitySourceConflict(b)
     && (a.kind === 'agent' ? observedNativeSubagents(a) : undefined) === (b.kind === 'agent' ? observedNativeSubagents(b) : undefined)
     && (a.kind !== 'terminal' || a.status.exitCode === b.status.exitCode && a.status.exitReason === b.status.exitReason)
     && focusActivityEntryTime(a) === focusActivityEntryTime(b)

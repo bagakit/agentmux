@@ -102,7 +102,7 @@ export function decayStaleAgentStatuses(sessions: readonly SessionSnapshot[], no
 function subjectRefreshDelay(subject: DecaySubject, now: number, observation = observeAgent(subject, now)) {
   // A Run may already display neutral process state while its retained working
   // evidence will still change the explanation from unconfirmed to stale.
-  const retained = observation.reason && subject.retainedStatus && msUntilSemanticStatusStale(subject.retainedStatus, now)
+  const retained = !subject.nativeSourceConflict && observation.reason && subject.retainedStatus && msUntilSemanticStatusStale(subject.retainedStatus, now)
   const children = subject.observeChildren ? workingSubagentRefreshDelay(subject.subagentSessions, now) : 0
   return Math.min(msUntilSemanticStatusStale(subject.status, now) || Infinity, retained || Infinity,
     agentActivityRemainingMs(observation, now) || Infinity, children || Infinity)
