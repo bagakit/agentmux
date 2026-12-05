@@ -38,6 +38,20 @@ function fixture() {
   return { root,path,authorize,collect,open }
 }
 
+async function startCli(root: string, userContext: ContextMux) {
+  const server = new AgentMuxControlServer({ socketPath: join(root,'c.sock'),coreClients: () => [],userContext })
+  await server.start()
+  cleanup.push(() => server.stop())
+  const cli = async (name: string, input: unknown) => {
+    const result = await runCompiledObjectCli(['--endpoint','unix:'+server.path,'context',name,'--input','-'],
+      objectCliEnvironment(root),JSON.stringify(input),30000)
+    expect(result.code,result.stderr + result.stdout).toBe(0)
+    expect(result.stdout).not.toMatch(/xoxp-first-test|private-cursor|test-user-secret/)
+    return JSON.parse(result.stdout).result
+  }
+  return cli
+}
+
 it('real compiled CLI reaches two identity catalogs and a private user archive with zero Homes, Agents, bot bindings or schedules', async () => {
   const f = fixture()
   writeFileSync(join(f.root,'slack-user-token'),'xoxp-first-test',{ mode: 0o600 })
@@ -57,16 +71,7 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
       ts:cursor ? `${historySecond}.100001` : `${historySecond}.200002`,text:cursor ? 'second' : content}],
       response_metadata: { next_cursor: cursor ? '' : 'private-cursor' } })
   }))
-  const server = new AgentMuxControlServer({ socketPath: join(f.root,'c.sock'),coreClients: () => [],userContext:f.open(true) })
-  await server.start()
-  cleanup.push(() => server.stop())
-  const cli = async (name: string, input: unknown) => {
-    const result = await runCompiledObjectCli(['--endpoint','unix:'+server.path,'context',name,'--input','-'],
-      objectCliEnvironment(f.root),JSON.stringify(input),30000)
-    expect(result.code,result.stderr + result.stdout).toBe(0)
-    expect(result.stdout).not.toMatch(/xoxp-first-test|private-cursor/)
-    return JSON.parse(result.stdout).result
-  }
+  const cli = await startCli(f.root,f.open(true))
   const { connectors } = await cli('connectors',{})
   expect(connectors).toEqual(expect.arrayContaining([
     expect.objectContaining({ identity:'agent',adapterId:'slack',capabilities:expect.arrayContaining(['publish']) }),
@@ -328,3 +333,76 @@ it('paginates an exact personal source without scanning unrelated channels or wr
     expect(db.prepare('PRAGMA data_version').get()).toEqual(saved)
   } finally { db.close() }
 })
+
+it('compiled local CLI selects a Lark profile, keeping OpenAPI permissions and records independent', async () => {
+  const f = fixture()
+  const id = 'ou_person'
+  const profile = { brand:'feishu',profile:'work',appId:'cli_demo',identity:'user',identitySource:'flag',
+    available:true,onBehalfOf:{openId:id} }
+  const account = { adapterId:'feishu-cli',accountId:'feishu:work:cli_demo:ou_person' }
+  const source = { ...account,channelId:'oc_team' }
+  const direct = { adapterId:'feishu',accountId:id,channelId:source.channelId }
+  const at = historySecond * 1000
+  const range = { from:at, to:at + 1000 }
+  const item = { chat_id:source.channelId,message_id:'om_copy',create_time:String(at),sender:{id:'ou_sender'},
+    msg_type:'text',body:{content:JSON.stringify({text:'Shared original'})} }
+  writeFileSync(join(f.root,'config.json'),'fixture')
+  writeFileSync(join(f.root,'lark-cli'),`#!${process.execPath}
+const [command,method,path] = process.argv.slice(2)
+if (command==='profile') console.log('[{"name":"work","appId":"cli_demo","brand":"feishu"}]')
+else if (command==='whoami') console.log('${JSON.stringify(profile)}')
+else if (command==='api' && method==='GET') {
+  const data = path.endsWith('/user_info') ? {open_id:'ou_person'} :
+    path.endsWith('/chats') ? {items:[{chat_id:'oc_team',name:'Team'}],has_more:false} :
+    {items:[${JSON.stringify(item)}],has_more:false}
+  console.log(JSON.stringify({ok:true,identity:'user',data}))
+} else process.exit(1)
+`,{mode:0o700})
+  vi.stubEnv('HOME',f.root)
+  vi.stubEnv('PATH',f.root)
+  vi.stubEnv('LARKSUITE_CLI_CONFIG_DIR',f.root)
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE',undefined)
+  writeFileSync(join(f.root,'feishu-user-token'),'test-user-secret',{mode:0o600})
+  const fetch = vi.fn(async (url: string) => Response.json({code:0,data:url.endsWith('/user_info')
+    ? {open_id:id} : {items:[item],has_more:false}}))
+  vi.stubGlobal('fetch',fetch)
+  const owner = f.open(true)
+  const cli = await startCli(f.root,owner)
+  const catalog = (await cli('connectors',{})).connectors
+  expect(catalog).toContainEqual({identity:'human',adapterId:account.adapterId,
+    capabilities:['account','discover','history','range','edits','deletions','on-demand']})
+  expect(await cli('accounts',{adapterId:account.adapterId})).toMatchObject({accountIds:[account.accountId]})
+  expect(await cli('account',account)).toEqual(account)
+  expect(await cli('discover',account)).toMatchObject({conversations:[{channelId:'oc_team',name:'Team'}]})
+  const policy = {source,enabled:true,retention:'full' as const}
+  await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect(await cli('sources',{})).toEqual({sources:[],next:null})
+  await cli('source',policy)
+  expect(await cli('collect',{source,range})).toMatchObject({source,issue:null,more:false})
+  expect(fetch).not.toHaveBeenCalled()
+  expect(f.authorize).not.toHaveBeenCalled()
+  await owner.call('context.source',{...policy,source:direct},person)
+  await owner.call('context.collect',{source:direct,range},person)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  const sources = [direct,source]
+  const first = await cli('query',{sources,limit:1})
+  expect(first).toMatchObject({through:1,more:true,items:[{ref:{source,sequence:1},event:{text:'Shared original'}}]})
+  expect(await cli('query',{sources,limit:1,after:first.through})).toMatchObject({items:[],copies:1,through:2,more:false})
+  expect(await cli('item',{source:direct,sequence:2})).toMatchObject({source:direct,event:{id:'om_copy'}})
+  expect((await cli('history',{source})).events).toHaveLength(1)
+  const target = {spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'homes',workspacePath:'/home'}}
+  f.authorize.mockResolvedValue('mote')
+  const grant = {userId:'local' as const,subscriptionId:'share',source,target}
+  await expect(owner.call('context.subscribe',grant,person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect(owner.supportsAutomation(source.adapterId)).toBe(false)
+  expect(() => owner.automationChannel(source.adapterId)).toThrow()
+  // Archived access works offline, without invoking either transport again.
+  rmSync(join(f.root,'lark-cli'))
+  await owner.call('context.subscribe',{...grant,scope:{range,read:'full'}},person)
+  const op = {subscriptionId:'share',operationId:'op-read-only'}
+  await expect(owner.call('context.approve',{...op,source,text:'blocked'},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  await expect(owner.call('context.send',op,person)).rejects.toThrow()
+  await owner.call('context.sync',{subscriptionId:'share'},person)
+  expect((await owner.call('context.read',{subscriptionId:'share',sequence:1},person)).source).toEqual(source)
+  expect(fetch).toHaveBeenCalledTimes(2)
+},90000)

@@ -83,7 +83,7 @@ it('a contributed module reaches Overview, sidebar, compact menu, search and its
   expect(registration.originalIds).toContain('mobile')
   expect(registration.originalIds).not.toContain('amux-conversation')
   const catalog = visibleSettingsSections('')
-  const details = ['lark', 'discord', 'telegram', 'slack', 'human-lark', 'human-slack']
+  const details = ['lark', 'discord', 'telegram', 'slack', 'human-lark-cli', 'human-lark', 'human-slack']
   expect(new Set([...catalog.map(module => module.id), ...details])).toEqual(new Set([...registration.originalIds, 'fixture-module']))
   expect(catalog.length + details.length).toBe(registration.originalIds.length + 1)
   const navigation = settingsNavGroups('').flatMap(group => group.items)

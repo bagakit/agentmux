@@ -207,3 +207,50 @@ test('a sparse page inspects a bounded prefix, resumes after a miss and reads no
     check()
   }
 })
+
+test('collapse only confirmed copies across profiles, regardless of selection order and page boundaries', async () => {
+  const root = mkdtempSync(join(tmpdir(),'query-copies-'))
+  dispose.push(() => rmSync(root,{recursive:true,force:true}))
+  const collect = vi.fn<UserContextChannel['collect']>()
+  const channels: UserContextChannel[] = ['cli','api','other','unknown'].map(adapterId => ({
+    adapterId,collect,account:async () => 'person',
+    nativeAccount(accountId) {
+      if (adapterId === 'unknown') return
+      return {namespace:adapterId === 'other' ? 'elsewhere' : 'platform',accountId:accountId.split('/')[0]!}
+    }
+  }))
+  const owner = new ContextMux({path:join(root,'store.sqlite'),channels,profile:async () => undefined,authorize:async () => target.spaceId})
+  dispose.push(() => owner.close())
+  const first = {adapterId:'cli',accountId:'user/first',channelId:'channel'}
+  const second = {...first,accountId:'user/second'}
+  const direct = {...first,adapterId:'api',accountId:'user'}
+  const item = message('original')
+  async function add(source: ContextSource, event = item, retention: 'metadata' | 'full' = 'full') {
+    await owner.call('context.source',{source,retention,enabled:true},person)
+    collect.mockResolvedValueOnce({events:[event],more:false,cursor:'next'})
+    await owner.call('context.collect',{source},person)
+  }
+  await add(first)
+  await add(second)
+  await add(direct)
+  for (const sources of [[first,second,direct],[direct,second,first],[second,first]]) {
+    const request = {sources,limit:1}
+    const page = await owner.call('context.query',request,person)
+    expect(page).toMatchObject({through:1,more:true,items:[{ref:{source:first,sequence:1}}]})
+    const rest = await owner.call('context.query',{...request,after:1},person)
+    expect(rest).toEqual(expect.objectContaining({through:sources.length,copies:sources.length-1,items:[],more:false}))
+    for (const copies of [0,-1,1.5,sources.length])
+      expect(() => parseQueryResult({...rest,copies},{...request,after:1})).toThrow()
+  }
+  expect((await owner.call('context.query',{sources:[direct]},person)).items[0]?.ref).toEqual({source:direct,sequence:3})
+  const distinct = [{...direct,accountId:'another'},{...direct,channelId:'other'},{...direct,adapterId:'other'},
+    {...direct,adapterId:'unknown'},{...first,accountId:'user/limited'}]
+  for (const source of distinct) await add(source,item,source.accountId === 'user/limited' ? 'metadata' : 'full')
+  const sources = [first,second,direct,...distinct]
+  const refs = async () => (await owner.call('context.query',{sources},person)).items.map(r => r.ref.source)
+  expect(await refs()).toEqual([first,...distinct])
+  await add(first,message('original',{updatedAt:11,text:'edited'}))
+  expect(await refs()).toEqual([second,...distinct,first])
+  await add(second,message('original',{updatedAt:12,text:'',deleted:true}))
+  expect(await refs()).toEqual([direct,...distinct,first,second])
+})

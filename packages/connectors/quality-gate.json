@@ -14,6 +14,7 @@
     "human-platforms": "packages/connectors/test/human-platforms.test.ts",
     "main-reply-isolation": "packages/connectors/test/mote-creator-main.integration.test.ts",
     "human-automation": "packages/connectors/test/human-automation.test.ts",
+    "feishu-cli": "packages/connectors/test/feishu-cli.test.ts",
     "human-discovery": "packages/connectors/test/human-discovery.test.ts"
   },
   "coverage": {
@@ -27,6 +28,7 @@
       "human-platforms",
       "main-reply-isolation",
       "human-automation",
+      "feishu-cli",
       "human-discovery"
     ],
     "fluency": {
@@ -39,5 +41,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ef3a6cc43ef7f92c9b2e526631b101dda119751ebe45d2a4280060d62e423b41"
+  "revision": "8ad4b5cfa9ec16924eafd13b8733a49c056057453573fe5677eeec295ba68e8e"
 }

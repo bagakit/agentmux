@@ -31,6 +31,7 @@ const config = { ...await api.config.get(), workspaces: [workspace] }
 useAppStore.setState({ config, sessions: [], refreshScratchTopics: async () => {},
   scratchTopicSnapshots: { [workspace.id]: { scope: scratchTopicsScope(workspace), revision: 1, topics: [], reading: false, error: null } } })
 api.connections.hostingTarget = async () => ({ hostId: 'local', runtimeId: 'preview-runtime' })
+const cli = { adapterId: 'feishu-cli', accountId: 'feishu:work:cli_demo:ou_45e89c24be510a233482bf380c020c79' }
 const account = { adapterId: 'feishu', accountId: 'ou_45e89c24be510a233482bf380c020c79' }
 const conversation = { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' }
 const slack = { adapterId: 'slack', accountId: 'T2G6K170S:U8R752A01', channelId: 'C0821RTL6W' }
@@ -42,6 +43,7 @@ const pausedSource = { ...account, channelId: 'oc_research_design_reviews' }
 let archiveSubscription: ContextSubscription | undefined
 let live: ContextSubscription | undefined
 let paused: ContextSubscription | undefined
+let missingCli = false
 let missingToken: 'default' | 'custom' | undefined
 api.userContext.configureAccount = async ({ adapterId, token }) => {
   if (adapterId !== account.adapterId || token !== 'illustration-only') throw new Error('Invalid example input')
@@ -51,12 +53,19 @@ api.userContext.configureAccount = async ({ adapterId, token }) => {
 api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   if (method === 'context.connectors') return { connectors: [
+    { adapterId: cli.adapterId, identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'on-demand'] },
     { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
     { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] }
   ] } as UserContextResultMap[M]
+  if (method === 'context.accounts' && 'adapterId' in input && input.adapterId === cli.adapterId && missingCli) {
+    missingCli = false
+    throw new Error('Install lark-cli on this Host and make it available on PATH.')
+  }
   if (method === 'context.accounts' && 'adapterId' in input)
     return { adapterId: input.adapterId, custom: false, hasDefault: input.adapterId === 'feishu',
-      accountIds: input.adapterId === 'slack' ? [slack.accountId] : [] } as UserContextResultMap[M]
+      accountIds: input.adapterId === cli.adapterId ? [cli.accountId] : input.adapterId === 'slack' ? [slack.accountId] : [] } as UserContextResultMap[M]
+  if (method === 'context.account' && 'adapterId' in input && 'accountId' in input && input.adapterId === cli.adapterId && input.accountId === cli.accountId)
+    return cli as UserContextResultMap[M]
   if (method === 'context.account' && missingToken) {
     const custom = missingToken === 'custom'
     missingToken = undefined
@@ -67,6 +76,8 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   }
   if (method === 'context.account' && 'adapterId' in input) return (input.adapterId === 'slack'
     ? { adapterId: slack.adapterId, accountId: slack.accountId } : account) as UserContextResultMap[M]
+  if (method === 'context.discover' && 'adapterId' in input && input.adapterId === cli.adapterId) return { ...cli,
+    conversations: [{name:'Product design',channelId:'oc_demo'}], next:null } as UserContextResultMap[M]
   if (method === 'context.discover') return { ...account,
     conversations: [{ name: 'Design review', channelId: conversation.channelId }], next: 'next-page' } as UserContextResultMap[M]
   if (method === 'context.source' && 'enabled' in input) {
@@ -162,6 +173,7 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
   return structuredClone(value) as ConnectionResultMap[M]
 }
 const proof = { ready: false, calls, errors: [] as string[],
+  requireCliSetup() { missingCli = true },
   requireAccountSetup(location: 'default' | 'custom' = 'default') { missingToken = location },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) }
 }

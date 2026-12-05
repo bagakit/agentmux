@@ -102,12 +102,18 @@ app.whenReady().then(async () => {
       }
       const button = (pane, text) => 'js:[...document.querySelectorAll("[data-settings-pane=' + pane + '] button")].find(b => b.textContent === "' + text + '")'
       const theme = mode => read('window.conversationChannelsProof.theme("' + mode + '")')
-      for (const page of ['human-lark', 'human-slack', 'context-sources', 'context-access', 'context-subscriptions', 'context-sharing']) {
+      for (const page of ['human-lark', 'human-lark-cli', 'human-slack', 'context-sources', 'context-access', 'context-subscriptions', 'context-sharing']) {
         const checks = await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length')
         if (page.startsWith('human-')) {
           await navigate('human-connectors', narrow)
           await until('document.querySelector("[data-settings-pane=human-connectors] [data-connector-instance]")')
-          if (page === 'human-lark') await capture('human-directory-' + suffix)
+          if (page === 'human-lark') {
+            await capture('human-directory-' + suffix)
+            await theme('light')
+            await capture('human-directory-light-' + suffix)
+            await theme('dark')
+          }
+          if (page === 'human-lark-cli') await read('window.conversationChannelsProof.requireCliSetup()')
           await click('[data-settings-pane=human-connectors] [data-connector-type=' + page + ']')
         } else await navigate(page, narrow)
         assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
@@ -125,6 +131,18 @@ app.whenReady().then(async () => {
               await capture('account-' + location + '-' + suffix)
             }
             await click(button(page, 'Check again'))
+          } else if (page === 'human-lark-cli') {
+            await until('!!document.querySelector("' + panel + ' [role=alert]")')
+            await click(panel + ' .human-setup-help summary')
+            await capture('account-cli-setup-' + suffix)
+            await click(button(page, 'Refresh profiles'))
+            await until('!!document.querySelector("' + panel + ' select")')
+            assert.equal(await read('!!document.querySelector("' + panel + ' input[type=password]")'), false)
+            await capture('account-cli-' + suffix)
+            await theme('light')
+            await capture('account-cli-light-' + suffix)
+            await theme('dark')
+            await click(button(page, 'Check account'))
           } else {
             const account = '[data-settings-pane=human-connectors] [data-connector-instance^=slack]'
             await click('[data-connector-identity=human].settings-content__back')
@@ -152,6 +170,18 @@ app.whenReady().then(async () => {
         await theme('dark')
         if (page === 'context-sources') {
           await click(button(page, 'Add source'))
+          await click(panel + ' [data-connector-type=human-lark-cli]')
+          await until('!!document.querySelector("' + panel + ' [data-account-editor] select")')
+          await click(button(page, 'Check account'))
+          await click(button(page, 'Browse conversations'))
+          await until('!!document.querySelector("' + panel + ' select[aria-label=Conversations]")')
+          assert.equal(await read('!!document.querySelector("' + panel + ' option[value=background]")'), false)
+          await read('document.querySelector("' + panel + ' .context-detail").scrollIntoView({block:"start"})')
+          await capture('source-cli-' + suffix)
+          await theme('light')
+          await capture('source-cli-light-' + suffix)
+          await theme('dark')
+          await click(button(page, 'Change account'))
           await click(panel + ' [data-connector-type=human-lark]')
           await until('document.querySelector("' + panel + ' input[type=password]")')
           await capture('source-setup-' + suffix)

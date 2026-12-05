@@ -69,6 +69,7 @@ it('discovers both identities from the actual built-ins without opening a connec
   const channels = createUserContextChannels(join(directory, 'empty'))
   expect(channels.map(({ adapterId, capabilities }) => ({ adapterId, capabilities }))).toEqual([
     { adapterId: 'feishu', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
+    { adapterId: 'feishu-cli', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'on-demand'] },
     { adapterId: 'slack', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] }
   ])
   expect(channels.find(item => item.adapterId === 'slack')?.send).toBeUndefined()

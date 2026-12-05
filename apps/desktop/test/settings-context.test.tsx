@@ -18,11 +18,14 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+const localMinute = (day: number, hour: number, minutes = 0) =>
+  new Date(Date.UTC(new Date().getFullYear(), 0, day, hour, minutes)).toISOString().slice(0, 16)
 const dom = composerDOM()
 const render = (element: ReactNode) => dom.render(<ContextHomeProvider>{element}</ContextHomeProvider>)
 const props = { active: true, config: moteConfig, onClose() {}, onNavigate: vi.fn() }
 const { Pane: Sharing } = contextSharingSettingsModule
 const { Pane: Access } = contextAccessSettingsModule, { Pane: Subscriptions } = contextSubscriptionsSettingsModule
+const profile = { adapterId: 'feishu-cli', accountId: 'feishu:work:cli_demo:ou_person' }
 const account = { adapterId: 'feishu', accountId: 'ou_original' }
 const source = { ...account, channelId: 'oc_selected' }
 const slack = { adapterId: 'slack', accountId: 'T12345:U54321', channelId: 'CABCDEF' }
@@ -31,7 +34,7 @@ const calls: [string, unknown][] = []
 const inventories: string[] = []
 async function chooseAccount(adapterId = 'feishu') {
   await dom.click(`[data-connector-instance="${adapterId}:file"]`)
-  expect(inventories).toEqual(['feishu', 'slack', adapterId])
+  expect(inventories).toEqual(['feishu-cli', 'feishu', 'slack', adapterId])
   await click('Check account')
 }
 let fixtures: (target: ContextSubscription['target'], after?: string) => ContextSubscription[]
@@ -76,15 +79,21 @@ beforeEach(() => {
     method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]> => {
     if (method === 'context.accounts' && 'adapterId' in input) {
       inventories.push(input.adapterId)
-      return { adapterId: input.adapterId, accountIds: [], custom: false, hasDefault: true } as UserContextResultMap[M]
+      const cli = input.adapterId === profile.adapterId
+      const inventory: UserContextResultMap['context.accounts'] = {
+        adapterId: input.adapterId, accountIds: cli ? [profile.accountId] : [], custom: false, hasDefault: !cli
+      }
+      return inventory as UserContextResultMap[M]
     }
     calls.push([method, input])
     let result: unknown
     if (method === 'context.connectors') result = { connectors: [
+      { adapterId: profile.adapterId, identity: 'human', capabilities: ['account', 'history', 'range', 'on-demand'] },
       { adapterId: 'feishu', identity: 'human', capabilities: ['send', 'account', 'history', 'range'] },
       { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range'] },
       { adapterId: 'slack', identity: 'agent', capabilities: ['send'] }
     ] }
+    else if (method === 'context.account' && 'adapterId' in input && input.adapterId === profile.adapterId) result = profile
     else if (method === 'context.account' && 'adapterId' in input) result = input.adapterId === 'slack'
       ? { adapterId: 'slack', accountId: slack.accountId } : account
     else if (method === 'context.ls' && 'target' in input) result = {
@@ -251,9 +260,7 @@ it('limits Slack access to the chosen level and a complete half-open personal ar
   await choose('Reading level', 'summary')
   await choose('History access', 'range')
   const [from, to] = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
-  const minute = (day: number, hour: number, minutes = 0) =>
-    new Date(Date.UTC(new Date().getFullYear(), 0, day, hour, minutes)).toISOString().slice(0, 16)
-  const start = minute(1, 9), end = minute(2, 10, 15)
+  const start = localMinute(1, 9), end = localMinute(2, 10, 15)
   await type(start, from!)
   await type(start, to!)
   await click('Grant read access')
@@ -352,7 +359,7 @@ it('preserves the original standalone request after a missing reply and never re
   expect(dom.container.textContent).toContain('Delivery unknown')
   expect(dom.container.textContent).not.toContain('Approve this message')
   expect(mock.mock.calls.map(([name]) => name)).toEqual([
-    'context.accounts', 'context.accounts', 'context.ls', 'context.connectors', 'context.approve', 'context.approve', 'context.inspect'
+    'context.accounts', 'context.accounts', 'context.accounts', 'context.ls', 'context.connectors', 'context.approve', 'context.approve', 'context.inspect'
   ])
 })
 
@@ -639,4 +646,26 @@ it('fetches one overview page regardless of the number of unrelated Homes, and k
   await render(<Sharing {...props} />)
   expect(context.mock.calls).toEqual([['context.sharing', {}], ['context.sharing', {}]])
   expect(dom.container.textContent).toContain('No conversations shared yet.')
+})
+
+it('keeps the exact CLI account after returning from saved sources and offers only dated archive grants', async () => {
+  await render(<Access {...props} />)
+  await dom.click('[data-connector-type="human-lark-cli"]')
+  await click('Check account')
+  await type('oc_work')
+  await click('Use a saved source')
+  await click('Check a new account')
+  await click('Check again')
+  expect(calls.filter(([name]) => name === 'context.account')).toEqual([['context.account', profile], ['context.account', profile]])
+  expect(dom.container.querySelector('select[aria-label="History access"]')).toBeNull()
+  await type('oc_team')
+  await click('Grant read access')
+  expect(calls.some(([name]) => name === 'context.subscribe')).toBe(false)
+  const [from, to] = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
+  await type(localMinute(1, 10), from!)
+  await type(localMinute(2, 10), to!)
+  await click('Grant read access')
+  expect(calls.find(([name]) => name === 'context.subscribe')?.[1]).toMatchObject({
+    source: { ...profile, channelId: 'oc_team' }, scope: { range: { from: expect.any(Number), to: expect.any(Number) } }
+  })
 })

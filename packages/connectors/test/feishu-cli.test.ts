@@ -1,0 +1,245 @@
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createFeishuCliContextChannel, createFeishuContextChannel, createHumanAccounts, createUserContextChannels } from '../src/human/index.js'
+
+const self = {
+  brand: 'feishu', profile: '工作', appId: 'cli_work', identity: 'user', identitySource: 'flag', available: true,
+  onBehalfOf: { openId: 'ou_owner', userName: 'private' }
+}
+const accountId = 'feishu:工作:cli_work:ou_owner'
+const source = { adapterId: 'feishu-cli', accountId, channelId: 'oc_chat' }
+const current = async () => {}
+const info = '/open-apis/authen/v1/user_info'
+const chats = '/open-apis/im/v1/chats'
+const messages = '/open-apis/im/v1/messages'
+const channel = createFeishuCliContextChannel()
+const eventSecond = 20_000 * 86_400 + 101
+const at = eventSecond * 1000 + 765
+const row = {
+  chat_id: source.channelId, message_id: 'om_native', create_time: String(at), sender: { id: 'ou_author' },
+  msg_type: 'text', body: { content: JSON.stringify({ text: '你好' }) }
+}
+
+// Use an executable on a private PATH. Only the fixture knows this protocol;
+// the product traverses its real CLI argument, environment and stream handling.
+const fixture = `#!${process.execPath}
+const fs = require('node:fs')
+process.chdir(process.env.LARKSUITE_CLI_CONFIG_DIR)
+const args = process.argv.slice(2)
+const config = JSON.parse(fs.readFileSync('fixture', 'utf8'))
+const params = fs.readFileSync(0, 'utf8')
+const env = Object.keys(process.env)
+fs.appendFileSync('calls', JSON.stringify({ args, env, params: params && JSON.parse(params) }) + '\\n')
+const selected = args.includes('--profile') ? args[args.indexOf('--profile') + 1] : config.default
+const print = value => console.log(JSON.stringify(value))
+if (args[0] === 'profile') print(config.profiles)
+else if (args[0] === 'whoami') {
+  if (config.hang) setInterval(() => {}, 1000)
+  else if (config.large) print('x'.repeat(600000))
+  else print(config.identities[selected])
+} else {
+  const path = args[2]
+  if (path.endsWith('/user_info')) print({ ok: true, identity: 'user', data: { open_id: config.openId } })
+  else {
+    if (config.change) {
+      config.identities[selected].onBehalfOf.openId = 'ou_other'
+      fs.writeFileSync('fixture', JSON.stringify(config))
+    }
+    if (config.replace) {
+      for (const v of ['B', 'A']) {
+        fs.writeFileSync('replacement', v)
+        fs.renameSync('replacement', 'config.json')
+      }
+    }
+    if (config.denied) {
+      console.error('private token and profile details')
+      process.exit(3)
+    }
+    print(config.reply)
+  }
+}
+`
+let dir: string
+const calls = (): { args: string[]; env: string[]; params: Record<string, string> }[] => {
+  const path = join(dir, 'calls')
+  return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []
+}
+const requests = () => calls().filter(c => c.args[0] === 'api')
+function configure(options: Record<string, unknown> = {}) {
+  writeFileSync(join(dir, 'fixture'), JSON.stringify({
+    default: self.profile, identities: { [self.profile]: self }, profiles: [{ name: self.profile, appId: self.appId, brand: self.brand }],
+    openId: self.onBehalfOf.openId, reply: { ok: true, identity: 'user', data: { items: [], has_more: false } }, ...options
+  }))
+}
+const page = (items: unknown[], next?: string) => configure({ reply: {
+  ok: true, identity: 'user', data: { items, has_more: !!next, page_token: next }
+} })
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'amux-lark-cli-'))
+  writeFileSync(join(dir, 'lark-cli'), fixture, { mode: 0o700 })
+  writeFileSync(join(dir, 'config.json'), 'A')
+  configure()
+  vi.stubEnv('PATH', dir)
+  vi.stubEnv('HOME', dir)
+  vi.stubEnv('LARKSUITE_CLI_CONFIG_DIR', dir)
+  for (const key of ['LARKSUITE_CLI_APP_ID', 'LARKSUITE_CLI_USER_ACCESS_TOKEN', 'LARKSUITE_CLI_AUTH_PROXY',
+    'LARKSUITE_CLI_PROFILE', 'AGENTMUX_FEISHU_USER_TOKEN_FILE', 'OPENCLAW_HOME', 'NODE_OPTIONS']) vi.stubEnv(key, 'forbidden')
+  vi.stubGlobal('fetch', vi.fn())
+  vi.spyOn(Date, 'now').mockReturnValue(at + 10_000)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+it('isolates the two transports and enumerates only available CLI users without a network read', async () => {
+  const channel = createUserContextChannels(dir).find(c => c.adapterId === source.adapterId)!
+  expect(channel.send).toBeUndefined()
+  expect(channel.openLiveWindow).toBeUndefined()
+  expect(calls()).toEqual([])
+  const overseas = { ...self, profile: 'intl', brand: 'lark' }
+  const users = [self, { ...self, profile: 'expired', available: false }, { ...self, profile: 'bot', identity: 'bot' }, overseas]
+  configure({
+    identities: Object.fromEntries(users.map(entry => [entry.profile, entry])),
+    profiles: users.map(({ profile, appId, brand }) => ({ name: profile, appId, brand }))
+  })
+  const intl = 'lark:intl:cli_work:ou_owner'
+  expect(await channel.accounts!()).toEqual({ adapterId: 'feishu-cli', accountIds: [accountId, intl], custom: false, hasDefault: false })
+  expect(calls()).toHaveLength(5)
+  expect(requests()).toEqual([])
+  const native = createFeishuContextChannel().nativeAccount!('ou_owner')
+  expect(native).toEqual({ namespace: 'feishu', accountId: 'ou_owner' })
+  expect(channel.nativeAccount!(accountId)).toEqual(native)
+  expect(channel.nativeAccount!(intl)).not.toEqual(native)
+  expect(channel.nativeAccount!('ou_owner')).toBeUndefined()
+  expect(createFeishuContextChannel().nativeAccount!(accountId)).toBeUndefined()
+  await expect(createHumanAccounts(dir).save({ adapterId: source.adapterId, token: 'private' }))
+    .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('distinguishes an empty inventory from unavailable users and unsupported CLI responses', async () => {
+  configure({ profiles: [] })
+  expect(await channel.accounts!()).toMatchObject({ accountIds: [] })
+  configure({ identities: { [self.profile]: { ...self, available: false } } })
+  await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_LOGIN_REQUIRED' })
+  configure({ identities: { [self.profile]: { unsupportedVersion: true } } })
+  await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_READ_UNCONFIRMED' })
+  configure({ identities: { [self.profile]: { ...self, appId: 'cli_changed' } } })
+  await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(requests()).toEqual([])
+})
+
+it('checks the active user once, pins the selected profile even after switching defaults and paginates native GETs via stdin', async () => {
+  expect(await channel.account()).toBe(accountId)
+  configure({ default: 'other', reply: { ok: true, identity: 'user', data: {
+    items: [
+      { chat_id: 'oc_chat', chat_mode: 'group', name: 'Team', owner_id: 'private' },
+      { chat_id: 'oc_direct', chat_mode: 'p2p', name: 'Peer', p2p_target_id: 'ou_private', p2p_target_type: 'user' }
+    ], has_more: true, page_token: 'next'
+  } } })
+  const recheck = vi.fn(current)
+  expect(await channel.discover!(accountId, 'private-cursor', recheck))
+    .toEqual({ conversations: [{ channelId: 'oc_chat', name: 'Team' }, { channelId: 'oc_direct', name: 'Peer' }], next: 'next' })
+  expect(recheck).toHaveBeenCalledOnce()
+  expect(requests().map(c => c.args[2])).toEqual([info, info, chats])
+  expect(requests().at(-1)?.params).toEqual({ page_size: '50', page_token: 'private-cursor', types: 'p2p,group' })
+  const direct = { ...source, channelId: 'oc_direct' }
+  page([{ ...row, chat_id: direct.channelId }])
+  const result = await channel.collect(direct, null, current)
+  expect(result.events[0]?.id).toBe(row.message_id)
+  expect(requests().at(-1)?.params).toMatchObject({ container_id_type: 'chat', container_id: direct.channelId })
+  for (const { args, env } of calls()) {
+    expect(env).not.toContain('LARKSUITE_CLI_USER_ACCESS_TOKEN')
+    expect(env).not.toContain('LARKSUITE_CLI_APP_ID')
+    expect(env).not.toContain('LARKSUITE_CLI_AUTH_PROXY')
+    expect(env).not.toContain('LARKSUITE_CLI_PROFILE')
+    expect(env).not.toContain('AGENTMUX_FEISHU_USER_TOKEN_FILE')
+    expect(env).not.toContain('OPENCLAW_HOME')
+    expect(env).not.toContain('NODE_OPTIONS')
+    if (args[0] === 'api') expect(args).toEqual(['api', 'GET', args[2], '--as', 'user', '--profile', self.profile, '--json', '--jq', '.', '--params', '-'])
+  }
+})
+
+it('keeps raw message IDs, updates and references, a frozen cursor and the exact backfill cut', async () => {
+  const range = { from: at, to: at + 1 }
+  const cursor = channel.openWindow!(source, null, range)
+  page([{ ...row, parent_id: 'om_parent', update_time: String(at + 30), mentions: [{ id: 'ou_peer' }] },
+    { ...row, create_time: String(at + 1), message_id: 'om_outside' }], 'secret-next')
+  const first = await channel.collect(source, cursor, current)
+  expect(first.more).toBe(true)
+  expect(first.events).toEqual([{ id: row.message_id, at, updatedAt: at + 30, senderId: 'ou_author', kind: 'text',
+    text: '你好', parentId: 'om_parent', mentions: ['ou_peer'] }])
+  page([{ ...row, deleted: true }])
+  const second = await channel.collect(source, first.cursor, current)
+  expect(second.more).toBe(false)
+  expect(second.events).toEqual([{ id: row.message_id, at, senderId: 'ou_author', kind: 'other', text: '', deleted: true }])
+  const q = { container_id_type: 'chat', container_id: source.channelId, sort_type: 'ByCreateTimeAsc', page_size: '50',
+    start_time: String(eventSecond), end_time: String(eventSecond + 1), card_msg_content_type: 'user_card_content' }
+  expect(requests().map(c => c.args[2])).toEqual([info, messages, info, messages])
+  expect(requests().filter(c => c.args[2] === messages).map(c => c.params)).toEqual([q, { ...q, page_token: 'secret-next' }])
+  expect(calls().flatMap(c => c.args)).not.toContain('secret-next')
+  await expect(channel.collect({ ...source, accountId: 'feishu:other:cli_work:ou_owner' }, first.cursor, current)).rejects.toThrow()
+  expect(requests()).toHaveLength(4)
+})
+
+it('requires an exact source and refuses automation, account changes, and a missing authority before any chat read', async () => {
+  for (const override of [{ adapterId: 'feishu' }, { channelId: 'oc_chat?extra=1' }, { accountId: '工作' }, { accountId: 'ou_owner' }])
+    await expect(channel.collect({ ...source, ...override }, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_SOURCE_INVALID' })
+  await expect(channel.collect(source, null, current, undefined, { automation: true })).rejects.toThrow()
+  expect(calls()).toEqual([])
+  for (const accountId of ['feishu:工作:cli_other:ou_owner', 'feishu:工作:cli_work:ou_other', 'lark:工作:cli_work:ou_owner'])
+    await expect(channel.collect({ ...source, accountId }, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(requests()).toEqual([])
+  configure({ openId: 'ou_someone_else' })
+  await expect(channel.discover!(accountId, undefined, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  configure()
+  await expect(channel.collect(source, null, async () => { throw new Error('withdrawn') })).rejects.toThrow('withdrawn')
+  await expect(channel.discover!(accountId, undefined, async () => {
+    writeFileSync(join(dir, 'next'), 'B')
+    renameSync(join(dir, 'next'), join(dir, 'config.json'))
+  })).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(requests().map(c => c.args[2])).toEqual([info, info, info])
+})
+
+it.each([{ change: true }, { replace: true }])('discards the page when the account or configuration changes during GET %o', async mode => {
+  configure(mode)
+  await expect(channel.collect(source, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(requests().map(c => c.args[2])).toEqual([info, messages])
+})
+
+it('does not accept bot results, unconfirmed pages, oversize output or permission errors as history', async () => {
+  for (const reply of [{ ok: true, identity: 'bot', data: { items: [], has_more: false } }, { ok: false, identity: 'user', data: {} }]) {
+    configure({ reply })
+    await expect(channel.collect(source, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_READ_UNCONFIRMED' })
+  }
+  page([{ ...row, chat_id: 'oc_another' }])
+  await expect(channel.collect(source, null, current)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PAGE_INVALID' })
+  page(Array(51).fill(row))
+  await expect(channel.collect(source, null, current)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PAGE_INVALID' })
+  configure({ large: true })
+  await expect(channel.account()).rejects.toMatchObject({ code: 'FEISHU_CLI_READ_UNCONFIRMED' })
+  configure({ denied: true })
+  await expect(channel.collect(source, null, current)).rejects.toMatchObject({
+    code: 'FEISHU_CLI_LOGIN_REQUIRED', message: expect.not.stringContaining('private')
+  })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('cancels a running CLI and keeps missing CLI discovery local to this connector', async () => {
+  configure({ hang: true })
+  const abort = new AbortController()
+  const probe = channel.account(abort.signal)
+  await vi.waitFor(() => expect(calls()).toHaveLength(1))
+  abort.abort(new Error('stop'))
+  await expect(probe).rejects.toThrow('stop')
+  expect(requests()).toEqual([])
+  rmSync(join(dir, 'lark-cli'))
+  await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_UNAVAILABLE' })
+  await expect(channel.account()).rejects.toMatchObject({ code: 'FEISHU_CLI_UNAVAILABLE' })
+  expect(fetch).not.toHaveBeenCalled()
+})

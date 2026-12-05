@@ -7,7 +7,7 @@ vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 import { ConnectorTypeGrid } from '../src/renderer/src/components/settings/ConnectorDirectory'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { larkSettingsModule } from '../src/renderer/src/components/settings/modules/lark'
-import { humanLarkSettingsModule } from '../src/renderer/src/components/settings/modules/context'
+import { humanAdapterSettingsModules } from '../src/renderer/src/components/settings/modules/context'
 import { createSettingsCatalog } from '../src/renderer/src/components/settings/settings-catalog'
 import { settingsCatalog, settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
 import { api } from '../src/renderer/src/lib/api'
@@ -18,7 +18,7 @@ const directories = ['agent-connectors', 'human-connectors']
 
 function expectConnectorSections(root: ParentNode) {
   const rows = [...root.querySelectorAll<HTMLElement>('[data-settings-target]')].filter(item =>
-    ['agent-connectors','human-connectors','lark','discord','telegram','slack','human-lark','human-slack'].includes(item.dataset.settingsTarget!))
+    ['agent-connectors','human-connectors','lark','discord','telegram','slack','human-lark-cli','human-lark','human-slack'].includes(item.dataset.settingsTarget!))
   expect(rows.map(row => row.dataset.settingsTarget)).toEqual(directories)
   expect(rows.map(row => row.querySelector('strong')?.textContent ?? row.textContent)).toEqual(['Agent Connectors', 'Human Connectors'])
   expect(rows.map(row => row.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon'))).toEqual(['object.agent', 'object.human'])
@@ -91,14 +91,14 @@ it.each([
 })
 
 it.each([
-  ['飞书个人账号', 'human-lark'], ['飞书机器人', 'lark'], ['Slack account', 'human-slack'],
+  ['飞书个人账号', 'human-lark'], ['Lark CLI', 'human-lark-cli'], ['Lark OpenAPI', 'human-lark'], ['飞书机器人', 'lark'], ['Slack account', 'human-slack'],
   ['Slack bot', 'slack'], ['Discord bot', 'discord'], ['Telegram bot', 'telegram']
 ])('resolves %s to the requested connector identity alone', (query, target) => {
   expect(settingsCatalog.searchResults(query).map(({ module }) => module.id)).toEqual([target])
 })
 
 it('does not register a human account as an Agent route even when it shares platform metadata', () => {
-  const shared = { ...humanLarkSettingsModule, channel: larkSettingsModule.channel }
+  const shared = { ...humanAdapterSettingsModules.find(adapter => adapter.id === 'human-lark')!, channel: larkSettingsModule.channel }
   const catalog = createSettingsCatalog([shared, larkSettingsModule])
   expect(catalog.channelEntries.map(entry => entry.section)).toEqual(['lark'])
   expect(catalog.channelPresentation({ domain: 'open.feishu.cn', appId: 'cli_example' })?.section).toBe('lark')
@@ -106,6 +106,7 @@ it('does not register a human account as an Agent route even when it shares plat
 
 it('distinguishes personal accounts in Overview, sidebar and compact menu with local discovery only', async () => {
   const human = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce({ adapterId: 'feishu-cli', accountIds: [], custom: false, hasDefault: false })
     .mockResolvedValueOnce({ adapterId: 'feishu', accountIds: [], custom: false, hasDefault: false })
     .mockResolvedValueOnce({ adapterId: 'slack', accountIds: [], custom: false, hasDefault: false })
   const agent = vi.spyOn(api.connections, 'call')
@@ -122,9 +123,9 @@ it('distinguishes personal accounts in Overview, sidebar and compact menu with l
   expect(dom.container.querySelector('[data-settings-pane="human-connectors"]:not([hidden])')).not.toBeNull()
   expect(dom.container.querySelector('[data-settings-pane="human-lark"]')).toBeNull()
   expect(dom.container.querySelector('[data-settings-pane="lark"]')).toBeNull()
-  expect(human.mock.calls).toEqual([['context.accounts', { adapterId: 'feishu' }], ['context.accounts', { adapterId: 'slack' }]])
+  expect(human.mock.calls).toEqual([['context.accounts', { adapterId: 'feishu-cli' }], ['context.accounts', { adapterId: 'feishu' }], ['context.accounts', { adapterId: 'slack' }]])
   expect([...dom.container.querySelectorAll('[data-connector-type]')].map(item => item.getAttribute('data-connector-type')))
-    .toEqual(['human-lark', 'human-slack'])
+    .toEqual(['human-lark-cli', 'human-lark', 'human-slack'])
   expect(agent).not.toHaveBeenCalled()
 })
 
@@ -137,7 +138,9 @@ it.each(['Lark', 'Slack'])('keeps %s identity labels after filtering and opens t
   expectConnectorSections(dom.container.querySelector('nav[aria-label="Settings sections"]')!)
   const rows = [...dom.container.querySelectorAll<HTMLElement>('[data-settings-search-section]')]
   expect(rows.map(row => [row.dataset.settingsSearchSection, row.querySelector('small')?.textContent]))
-    .toEqual([[key, 'Organization / Connectors / Agent Connectors'], [target, 'Organization / Connectors / Human Connectors']])
+    .toEqual([[key, 'Organization / Connectors / Agent Connectors'], ...(key === 'lark' ?
+      [['human-lark-cli', 'Organization / Connectors / Human Connectors']] : []),
+      [target, 'Organization / Connectors / Human Connectors']])
   await dom.click(`[data-settings-search-section="${target}"]`)
   expect(dom.container.querySelector('.settings-content__back')?.textContent).toBe('Human Connectors')
   expect(dom.container.querySelector('nav [aria-current="page"]')?.getAttribute('data-settings-target')).toBe('human-connectors')
@@ -150,6 +153,7 @@ it.each(['Lark', 'Slack'])('keeps %s identity labels after filtering and opens t
 it('returns to the exact personal account after a temporary settings search', async () => {
   const accounts = { adapterId: 'feishu', accountIds: ['ou_first', 'ou_second'], custom: false, hasDefault: false }
   const human = vi.spyOn(api.userContext, 'call').mockImplementation(async method => method === 'context.connectors' ? { connectors: [] } : accounts)
+    .mockResolvedValueOnce({ ...accounts, adapterId: 'feishu-cli', accountIds: [] })
     .mockResolvedValueOnce(accounts)
     .mockResolvedValueOnce({ ...accounts, adapterId: 'slack', accountIds: [] })
   await dom.render(<SettingsPanel initialSection="human-connectors" onClose={() => {}} />)

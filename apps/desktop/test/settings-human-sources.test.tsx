@@ -92,7 +92,7 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(dom.container.textContent).not.toContain('Add a conversation from a personal account to get started.')
   await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
-  expect(calls.at(-1)).toEqual(['context.account', { adapterId: 'slack' }])
+  expect(calls.slice(-2)).toEqual([['context.account', { adapterId: 'slack' }], ['context.connectors', {}]])
   expect(dom.container.textContent).toContain('Where do I find the conversation ID?')
   await change(dom.container.querySelector('[data-settings-pane=context-sources] input')!, source.channelId)
   await click('Save source')
@@ -108,7 +108,8 @@ it('browses only the verified account on request, follows an empty page and save
   await click('Add source')
   await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
-  expect(calls.map(([name]) => name)).toEqual(['context.sources', 'context.accounts', 'context.accounts', 'context.accounts', 'context.account'])
+  expect(calls.map(([name]) => name)).toEqual(['context.sources', 'context.accounts', 'context.accounts', 'context.accounts',
+    'context.accounts', 'context.account', 'context.connectors'])
   const account = { adapterId: source.adapterId, accountId: source.accountId }
   await click('Browse conversations')
   expect(calls.at(-1)).toEqual(['context.discover', account])
@@ -117,9 +118,9 @@ it('browses only the verified account on request, follows an empty page and save
   expect(dom.container.textContent).toContain('Design review')
   await change(dom.container.querySelector('select[aria-label=Conversations]')!, source.channelId)
   await change(dom.container.querySelector('.context-policy select')!, 'background')
-  expect(calls).toHaveLength(7)
+  expect(calls).toHaveLength(9)
   await click('Save source')
-  expect(calls.slice(7)).toEqual([['context.source', { source, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
+  expect(calls.slice(9)).toEqual([['context.source', { source, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
   expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Background')
 })
 
@@ -338,7 +339,7 @@ it('connects a personal account inside Human Context, then discovers and saves a
   await click('Next conversations')
   await change(dom.container.querySelector('select[aria-label=Conversations]')!, source.channelId)
   await click('Save source')
-  expect(calls.filter(([name]) => !['context.sources','context.accounts','context.discover'].includes(name)))
+  expect(calls.filter(([name]) => !['context.sources','context.accounts','context.discover','context.connectors'].includes(name)))
     .toEqual([['context.source', { source, enabled: true, continuous: false, retention: 'metadata' }]])
   expect(JSON.stringify(calls)).not.toContain('fixture')
   expect(navigate).not.toHaveBeenCalled()
@@ -355,4 +356,28 @@ it('locks a new token to the existing source on account repair', async () => {
   expect(dom.container.textContent).toContain('Different identity')
   expect(dom.container.textContent).toContain('Expired token')
   expect(calls.some(([method]) => method === 'context.collect' || method === 'context.source')).toBe(false)
+})
+
+it('keeps on-demand collection available while capabilities load, fail and recover for the chosen profile', async () => {
+  const profile = {adapterId:'feishu-cli',accountId:'feishu:work:cli_demo:ou_person',channelId:'oc_team'}
+  items = [row({source:profile})]
+  await render()
+  const held = Promise.withResolvers<UserContextResultMap['context.connectors']>()
+  vi.mocked(api.userContext.call).mockReturnValueOnce(held.promise).mockResolvedValueOnce({
+    connectors:[{adapterId:profile.adapterId,identity:'human',capabilities:['history','on-demand']}]
+  })
+  await click('Edit source')
+  const policy = () => [...dom.container.querySelectorAll<HTMLOptionElement>('.context-policy select:first-of-type option')]
+    .map(item => item.value)
+  expect(policy()).toContain('on')
+  expect(policy()).not.toContain('background')
+  await act(async () => held.reject(new Error('Offline connector catalog')))
+  expect(dom.container.textContent).toContain('Offline connector catalog')
+  expect(policy()).not.toContain('background')
+  await click('Retry connectors')
+  expect(dom.container.textContent).toContain('only reads messages when you collect')
+  expect(policy()).not.toContain('background')
+  await change(dom.container.querySelector('.context-policy select')!, 'off')
+  await click('Save changes')
+  expect(calls.at(-1)).toEqual(['context.source',{source:profile,enabled:false,continuous:false,retention:'metadata',expectedRevision:'initial'}])
 })

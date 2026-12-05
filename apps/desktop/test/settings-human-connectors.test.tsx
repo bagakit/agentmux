@@ -57,8 +57,8 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect(pane.textContent).toContain('account permissions')
     expect(pane.textContent).toContain(adapterId === 'slack' ? 'read-only' : 'Each message needs your approval')
     expect([...pane.querySelectorAll('li')].map(item => item.textContent)).toEqual(adapterId === 'slack'
-      ? ['Account check', 'Browse conversations', 'History', 'Date range', 'Edits', 'Automation events']
-      : ['Account check', 'History', 'Deletions', 'Send with approval', 'Automation events'])
+      ? ['Account check', 'Browse conversations', 'History', 'Date range', 'Detect edits', 'Automation events']
+      : ['Account check', 'History', 'Detect deletions', 'Send with approval', 'Automation events'])
     expect(verify).not.toHaveBeenCalled()
     await click('Check token file')
     expect(pane.querySelector('[role=status]')?.textContent).toContain(account.accountId)
@@ -178,7 +178,7 @@ it('explains a retained Slack draft when returning from the same Lark shortcut',
   expect(dom.container.textContent).not.toContain('draft is still open')
   await dom.render(<AccountPicker active={false} {...props} />)
   await dom.render(<AccountPicker active {...props} />)
-  expect(dom.container.textContent).toContain('Slack draft is still open. Choose Change account to switch to Lark')
+  expect(dom.container.textContent).toContain('Slack OpenAPI draft is still open. Choose Change account to switch to Lark OpenAPI')
   expect(dom.container.textContent).toContain(slack.accountId)
   expect(verify).toHaveBeenCalledOnce()
 })
@@ -206,4 +206,66 @@ it('selects a precise managed account and renews its token in place without expo
   expect(sources.textContent).toContain(lark.accountId)
   expect(sources.querySelector('input[type=password]')).toBeNull()
   expect(verify).toHaveBeenCalledOnce()
+})
+
+it('distinguishes both Lark transports by label and badge, without routing CLI credentials to OpenAPI', async () => {
+  const first = 'feishu:work:cli_first:ou_owner', second = 'lark:home:cli_other:ou_other'
+  const profile = { adapterId: 'feishu-cli', accountId: second }
+  const { verify, call } = setup({ 'feishu-cli': { accountIds: [first,second], hasDefault: false } })
+  const write = vi.spyOn(api.userContext, 'configureAccount')
+  verify.mockRejectedValueOnce(new Error('Profile changed')).mockResolvedValueOnce(profile)
+  await dom.render(<SettingsPanel initialSection="human-connectors" onClose={() => {}} />)
+  for (const [id, badge, label] of [['human-lark-cli','CLI','Lark CLI'], ['human-lark','API','Lark OpenAPI']]) {
+    const card = dom.container.querySelector('[data-connector-type="' + id + '"]')!
+    expect(card.querySelector('[data-mode]')?.textContent).toBe(badge)
+    expect(card.querySelector('strong')?.textContent).toBe(label)
+  }
+  expect(verify).not.toHaveBeenCalled()
+  await dom.click('[data-connector-type="human-lark-cli"]')
+  expect(secret()).toBeNull()
+  expect(dom.container.querySelector('.human-token-setup')).toBeNull()
+  await click('Check account')
+  expect(verify).not.toHaveBeenCalled()
+  const field = dom.container.querySelector<HTMLSelectElement>('[data-account-editor] select')!
+  await act(async () => { field.value = second; field.dispatchEvent(new Event('change', { bubbles:true })) })
+  await click('Check account')
+  expect(dom.container.textContent).toContain('Profile changed')
+  await click('Check again')
+  expect(verify.mock.calls).toEqual([[profile],[profile]])
+  await click('Open Sources')
+  await click('Add source')
+  await click('Check account')
+  expect(call.mock.calls.filter(([method]) => method === 'context.account').map(([,input]) => input)).toEqual([profile,profile,profile])
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('recovers from an unavailable CLI in place, with no automatic verification or file fallback', async () => {
+  const { call, verify } = setup({ 'feishu-cli': { hasDefault: false } })
+  call.mockRejectedValueOnce(new Error('Install lark-cli on this Host'))
+  await dom.render(<SettingsPanel initialSection="human-lark-cli" onClose={() => {}} />)
+  expect(dom.container.textContent).toContain('Install lark-cli')
+  await click('Refresh profiles')
+  expect(dom.container.textContent).toContain('No user profiles found')
+  expect(secret()).toBeNull()
+  expect(verify).not.toHaveBeenCalled()
+})
+
+it('keeps the original CLI draft and identifies a different requested profile on the same connector', async () => {
+  const props = { initialAdapter: 'feishu-cli', onReset: vi.fn(), onVerified: vi.fn() }
+  const first = 'feishu:work:cli_demo:ou_person'
+  const second = 'lark:home:cli_other:ou_other'
+  const { verify } = setup({ 'feishu-cli': { accountIds: [first,second], hasDefault: false } })
+  verify.mockResolvedValueOnce({adapterId:props.initialAdapter,accountId:first})
+    .mockResolvedValueOnce({adapterId:props.initialAdapter,accountId:second})
+  await dom.render(<AccountPicker active {...props} initialAccountId={first} />)
+  await click('Check account')
+  await dom.render(<AccountPicker active {...props} initialAccountId={second} />)
+  expect(dom.container.querySelector('[role=status]')?.textContent).toContain('draft is still open')
+  expect(dom.container.querySelector('[role=status]')?.textContent).toContain(second)
+  expect(dom.container.querySelector('[data-account-editor] code')?.textContent).toBe(first)
+  expect(verify).toHaveBeenCalledOnce()
+  await click('Change account')
+  await dom.click('[data-connector-instance="feishu-cli:' + second + '"]')
+  await click('Check account')
+  expect(verify.mock.calls).toEqual([[{adapterId:props.initialAdapter,accountId:first}],[{adapterId:props.initialAdapter,accountId:second}]])
 })
