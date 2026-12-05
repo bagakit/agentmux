@@ -1,23 +1,34 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react'
 import { expect, it, vi } from 'vitest'
+import { createWorkspaceLayout } from '@agentmux/layout'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 vi.mock('react-resizable-panels', async () => { const { createRequire } = await import('node:module'); return createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js') })
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div>Controlled terminal rendering</div> }))
 import { connectorJourneyFixture } from './fixtures/connector-journey'
+import { composerSession } from './helpers/composer-dom-fixture'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { invalidateConnectorTarget } from '../src/renderer/src/lib/connector-room-intent'
+import { SessionPane } from '../src/renderer/src/components/SessionPane'
+import { settingsCatalog } from '../src/renderer/src/components/settings/settings-modules'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
 import { FocusContextMenu } from '../src/renderer/src/components/FocusContextMenu'
 import { AgentConnections } from '../src/renderer/src/components/AgentConnections'
 import { agentContextForSession, type FocusContext } from '../src/renderer/src/lib/focus-context'
-import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
+import { WorkbenchPresentationContext, workbenchSessionStageHostId } from '../src/renderer/src/lib/workbench-presentation'
 
 const f = connectorJourneyFixture({ retired: false })
 const target = { executionHostId: 'local', agentSessionId: 'original-agent' }
 const select = vi.fn()
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 6000 }) }
 async function ready(text: string) { await wait(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain(text)) }
+async function linked(groupId: string) {
+  await wait(() => expect(document.querySelector('[role="dialog"] .connector-group-details [aria-label="Group information"]')?.textContent).toContain(groupId))
+  const { bindings } = await f.services.connections.bindings!.list({})
+  expect(bindings).toContainEqual(expect.objectContaining({ ...target, externalConversationId: groupId, state: 'active' }))
+}
 function context() { return agentContextForSession(f.session, undefined, 'Original Focus Agent', useAppStore.getState().config!.workspaces[0], null) }
 function SessionMenu({ source }: { source: FocusContext }) {
   const [open, setOpen] = useState(false)
@@ -57,7 +68,7 @@ it('Focus consumes the original creator and binding owner with canonical Session
   noAnchor(create.input)
   const intent = useAppStore.getState().connectorRoomIntents[(create.input as { operationId: string }).operationId]!
   expect(intent.target).toEqual(target); expect(intent.input).toEqual(create.input); expect(intent.phase).toBe('may-have-dispatched')
-  await consent(); await f.button('Connect group'); await ready('Group linked')
+  await consent(); await f.button('Connect group'); await linked('created-room')
   const bind = f.calls.find(call => call.method === 'connection.bind')!
   noAnchor(bind.input)
   const [binding] = (await f.services.connections.bindings!.list({})).bindings
@@ -124,6 +135,65 @@ it('closed Focus cards add no global subscribers, service reads or unrelated-upd
   expect(f.calls).toHaveLength(reads); expect(api.connections.hostingTarget).toHaveBeenCalledTimes(hosting)
 })
 
+async function expectBindingReads(...expected: typeof target[]) {
+  // The binding reply triggers the channel policy reads in a second commit.
+  const settleCalls = () => act(async () => { await Promise.all(vi.mocked(api.connections.call).mock.results.map(result => result.value)) })
+  await settleCalls()
+  await settleCalls()
+  const calls = f.calls.filter(call => call.method === 'connection.binding.ls')
+  expect(calls.map(call => call.input)).toEqual(expected)
+  for (const call of calls) expect(call.result).toMatchObject({ bindings: [] })
+  expect(api.connections.hostingTarget).toHaveBeenCalledTimes(expected.length)
+}
+
+it.each([0, 24])('only visible Agent headers read bindings across Tab switches with %i extra retained Tabs', async count => {
+  const next = { ...target, agentSessionId: 'next-agent' }
+  const sessions = [f.session, composerSession(next.agentSessionId), ...Array.from({ length: count }, (_, i) => composerSession('parked-' + i))]
+  const tabs = sessions.map(({ id }) => createWorkbenchTab('tab-' + id, { kind: 'agent', phase: 'attached',
+    workspaceId: 'workspace', regionId: 'region-' + id, sessionId: id }))
+  useAppStore.setState({ sessions, tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])),
+    layouts: { workspace: createWorkspaceLayout('ui-group', tabs.map(tab => tab.id)) },
+    viewModes: Object.fromEntries(sessions.map(session => [session.id, 'terminal' as const])) })
+  await f.mount()
+  const headers = () => [...f.dom.container.querySelectorAll('.agent-region-header')]
+  const original = headers()
+  expect(original).toHaveLength(count + 2)
+  await expectBindingReads(target)
+  expect(f.calls.filter(call => call.method === 'connection.service.get').map(call => call.input))
+    .toEqual([{}, ...settingsCatalog.channelEntries.map(({ adapterId }) => ({ adapterId }))])
+  await f.dom.click('button[data-workbench-tab-id="tab-next-agent"]')
+  await expectBindingReads(target, next)
+  await act(async () => { invalidateConnectorTarget(target); invalidateConnectorTarget(next) })
+  await expectBindingReads(target, next, next)
+  await f.dom.click('button[data-workbench-tab-id="tab-original-agent"]')
+  await expectBindingReads(target, next, next, target)
+  expect(headers()).toHaveLength(original.length)
+  headers().forEach((node, index) => expect(node).toBe(original[index]))
+  expect(useAppStore.getState().agentComposerDrafts['original-agent']).toBe('Keep the original draft 中')
+  await f.original.unchanged()
+})
+
+it('the projected Agent header reads bindings independently of its hidden original', async () => {
+  const reference = { displayWorkspaceId: 'workspace', groupId: 'ui-group', tabId: 'ui-tab', regionId: 'original-region' }
+  const projection = { reference, hostId: 'projected-header', active: true }
+  const render = (visible: boolean) => f.dom.render(<>
+    <div id={workbenchSessionStageHostId(projection, reference.regionId)} />
+    <SessionPane sessionId={f.session.id} surfaceKind="agent" visible={false} interactiveResize={false}
+      linkOrigin={{ workspaceId: 'workspace', tabId: reference.tabId, regionId: reference.regionId }}
+      presentations={[{ ...projection, visible }]} renderPresentationFrame={content => content} />
+  </>)
+  await render(true)
+  const header = f.dom.container.querySelector('[data-session-presentation] .agent-region-header')
+  expect(header).not.toBeNull()
+  await expectBindingReads(target)
+  await render(false)
+  await act(async () => invalidateConnectorTarget(target))
+  await expectBindingReads(target)
+  await render(true)
+  await expectBindingReads(target, target)
+  expect(f.dom.container.querySelector('[data-session-presentation] .agent-region-header')).toBe(header)
+})
+
 it('the original Region menu keeps its confirmed anchor on the same public creator', async () => {
   await f.mount(); await f.journey('create'); await f.button('Create group'); await ready('Group created')
   expect(f.calls.find(call => call.method === 'connection.room.create')?.input).toMatchObject({ ...target, regionAnchor: { regionId: 'original-region' } })
@@ -141,7 +211,7 @@ it('the original Region owner refuses its changed anchored target without changi
 
 it('Session-only AgentConnections opens original saved binding details without a historical Region', async () => {
   await f.dom.render(<SessionMenu source={context()} />)
-  await openFocus(); await f.fill('Existing group ID', 'existing-session-group'); await consent(); await f.button('Connect group'); await ready('Group linked'); await f.button('Close')
+  await openFocus(); await f.fill('Existing group ID', 'existing-session-group'); await consent(); await f.button('Connect group'); await linked('existing-session-group'); await f.button('Close')
   const [binding] = (await f.services.connections.bindings!.list({})).bindings
   expect(binding).toBeDefined(); expect(binding).not.toHaveProperty('regionAnchor')
   const session = f.session
@@ -152,7 +222,7 @@ it('Session-only AgentConnections opens original saved binding details without a
   await act(async () => { trigger!.focus(); trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   let item: HTMLElement | undefined
   await wait(() => { item = [...document.querySelectorAll<HTMLElement>('.connector-header-menu__item')].find(node => node.getAttribute('aria-label')?.includes('existing-session-group')); expect(item, 'original binding entry').toBeDefined() })
-  await act(async () => item!.click()); await ready('Group linked')
+  await act(async () => item!.click()); await linked('existing-session-group')
   expect(f.calls.filter(call => call.method === 'connection.bind')).toHaveLength(1)
   expect(f.calls.filter(call => call.method === 'connection.binding.inspect').some(call => (call.input as { bindingId: string }).bindingId === binding!.bindingId)).toBe(true)
   await f.original.unchanged()
