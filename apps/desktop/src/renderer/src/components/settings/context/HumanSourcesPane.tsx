@@ -188,7 +188,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       {adding && <AddSource active={active} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId} cancel={() => add(false)}
         onSaved={value => { setSaved(value); add(false); reload() }} />}
       {saved && <p role="status">Saved <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>.</p>}
-      {!active ? null : error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
+      {!active ? null : error ? <p role="alert" className="context-notice">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
         !page.sources.length ? !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p> :
           <ul>{page.sources.map(item => <SourceRow key={JSON.stringify(item.source)} initial={item} />)}</ul>}
       <div className="context-actions">

@@ -7,6 +7,20 @@
 .context-settings :is(p, code, strong) { overflow-wrap: anywhere; user-select: text; }
 .context-settings code { font-size: var(--fs-meta); color: var(--text); }
 .context-settings [role="alert"] { color: var(--red-text); }
+.context-settings .context-notice {
+  max-width: none;
+  margin: var(--sp-3) 0;
+  padding: var(--sp-4) var(--sp-5);
+  border-inline-start: 2px solid var(--red-text);
+  background: var(--surface-1);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.context-notice > p { margin: 0; color: var(--text-2); }
+.context-sharing-rules { display: grid; gap: var(--sp-5); margin: 0; }
+.context-sharing-rules > div { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); }
+.context-sharing-rules dt { flex: 0 0 9rem; color: var(--text); font-weight: 550; }
+.context-sharing-rules dd { flex: 1 1 17rem; margin: 0; }
 .context-line, .context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .context-line { justify-content: space-between; }
 .context-line > :first-child:not(:only-child) { min-width: 0; flex: 1 1 16rem; }

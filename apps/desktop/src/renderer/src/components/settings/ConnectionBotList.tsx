@@ -19,8 +19,8 @@ export function ConnectionBotList({ records, readings, listIssue, onManage }: {
 }) {
   const navigation = useContext(SettingsNavigation)
   if (!records.length) return listIssue ? null : <div className="connector-library-empty">
-    <ConnectionIcon size={28} /><strong>Your first bot starts here</strong>
-    <p>Add a bot above, then connect it to an Agent’s conversation. A Mote is optional.</p>
+    <ConnectionIcon size={22} />
+    <p>After setup, connect a bot to an Agent’s conversation. A Mote is optional.</p>
   </div>
   const cards = records.map(record => {
     const presentation = navigation?.channelPresentation(record.config.application, record.config.adapterId)

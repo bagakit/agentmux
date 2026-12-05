@@ -3,7 +3,7 @@
 .connector-directory { min-width: 0; display: grid; gap: var(--sp-3); container: connector-directory / inline-size; }
 .connector-directory__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 214px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 214px), 1fr));
   gap: var(--sp-3);
 }
 .connector-directory [role="listitem"] { min-width: 0; }
@@ -26,9 +26,17 @@
 }
 button.connector-directory__entry { cursor: pointer; }
 .connector-directory__grid .connector-directory__entry {
-  align-items: start;
+  gap: var(--sp-5);
+  padding: var(--sp-5);
   border: 1px solid var(--line-soft);
   background: var(--surface-1);
+}
+@container connector-directory (width < 654px) {
+  .connector-directory__grid:has(> :nth-child(3):last-child) { grid-template-columns: minmax(0, 1fr); }
+}
+/* Keep four platform choices paired instead of stranding the fourth on a new row. */
+@container connector-directory (width >= 450px) and (width < 880px) {
+  .connector-directory__grid:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .connector-directory__list [role="listitem"] + [role="listitem"] { border-top: 1px solid var(--line-soft); }
 .connector-directory__list .connector-directory__entry:has(.connector-directory__status) {

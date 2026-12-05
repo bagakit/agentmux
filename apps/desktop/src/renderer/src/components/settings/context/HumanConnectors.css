@@ -41,3 +41,4 @@
 }
 .human-connector-icon[data-mode="CLI"] > span { background: var(--text); }
 .context-account-picker select { max-width: 100%; }
+.context-account-picker__platforms { border-top: 1px solid var(--line-soft); padding-top: var(--sp-5); margin-top: var(--sp-3); }

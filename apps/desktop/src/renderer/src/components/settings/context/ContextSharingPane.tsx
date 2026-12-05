@@ -77,12 +77,10 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
           <Button disabled={action.saving} onClick={() => show(source, after)}>Refresh</Button>
         </div>
       </div>
-      <p>This snapshot shows saved settings and activity at last refresh. Live connection status is unknown.</p>
-      <p>Pausing keeps the grant but stops reading, sync and new triggers. Other grants, personal collection and delivered work stay unchanged.</p>
-      <p>Retention applies to new records. Older messages may still contain text.</p>
+      {page && !error && <p>This snapshot shows saved settings and activity at last refresh. Live connection status is unknown.</p>}
       {directory.error && <p role="alert">Could not verify Mote homes. Check Mote availability in the directory.</p>}
       {action.error && <p role="alert">Revocation unconfirmed. Refresh to check access.</p>}
-      {error ? <p role="alert">Sharing status unknown. Refresh to retry.</p> :
+      {error ? <p role="alert" className="context-notice">Sharing status unknown. Refresh to retry.</p> :
         !page ? <p role="status">Loading shared conversations…</p> :
           !page.items.length ? <p>{after ? 'No more grants.' : source ? 'No grants for this conversation.' : 'No conversations shared yet.'}</p> :
             <ul>{page.items.map(item => {
@@ -134,6 +132,18 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
         {after && <Button onClick={() => show(source)}>First page</Button>}
         {page?.next && <Button onClick={() => show(source, page.next!)}>Next page</Button>}
       </div>
+    </section>
+    <section aria-label="Sharing rules">
+      <dl className="context-sharing-rules">
+        <div>
+          <dt>Pause delivery</dt>
+          <dd>Pausing keeps the grant but stops reading, sync and new triggers. Other grants, personal collection and delivered work stay unchanged.</dd>
+        </div>
+        <div>
+          <dt>Retention</dt>
+          <dd>Retention applies to new records. Older messages may still contain text.</dd>
+        </div>
+      </dl>
     </section>
   </div>
 }

@@ -54,13 +54,13 @@ export function MoteDirectorySettingsPane({ view, avatarSize, onSave, onOpen }: 
         onChange={event => draft.setField('avatarSize', Number(event.target.value))} /><output>{draft.value.avatarSize} px</output></label>
       </div></div>
     </section>
-    <section className="settings-group" data-settings-field="mote-profiles">
-      <header><span>Individual Motes</span></header>
-      <div className="settings-workflows__inline-action">
-        <p className="settings-workflows__note">Open the directory to edit a Mote’s profile, avatar and SOUL.</p>
-        <Button type="button" onClick={onOpen}>Open Motes</Button>
+    <SettingsSaveBar label="Save directory preferences" scopeLabel="Directory preferences" save={save} dirty={draft.dirty} resolution={draft} onSave={() => void commit()} />
+    <section className="settings-group settings-mote__profiles" data-settings-field="mote-profiles">
+      <div>
+        <h3>Individual Motes</h3>
+        <p className="settings-workflows__note">Edit a Mote’s profile, avatar and SOUL in the directory.</p>
       </div>
+      <Button type="button" onClick={onOpen}>Open Motes</Button>
     </section>
-    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} onSave={() => void commit()} />
   </div>
 }

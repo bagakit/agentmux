@@ -469,7 +469,7 @@ const mockApi: AgentMuxDesktopApi = {
   userContext: {
     configureAccount: async () => { throw new Error('Open Desktop on the original Host to connect an account.') },
     openDefaultFolder: async () => { throw new Error('Open Desktop to view this Host’s default folder.') },
-    call: async () => { throw new Error('请在 Desktop 中管理用户上下文。') }
+    call: async () => { throw new Error('Open AgentMux Desktop to manage Human Context.') }
   },
   moteGroup: { call: async () => { throw new Error('请在 Desktop 中连接原群聊来源。') } },
   moteDialogue: { inspectSetup: async () => { throw new Error('Open Desktop to inspect the original Main setup.') }, advanceSetup: async () => { throw new Error('Open Desktop to continue the original Main setup.') }, read: async () => { throw new Error('Mote conversation sources are not connected in this preview. Original conversations and input remain available.') },

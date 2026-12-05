@@ -1,5 +1,4 @@
 import { Switch } from '@agentmux/client-ui/input'
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/promotion-identity.png'
 import { requestPmoTeamsTopicFloatingOpen } from '../../lib/pmo-teams-topic-floating'
 import type { SettingsPaneProps } from './settings-catalog'
@@ -9,8 +8,6 @@ import { saveConfigSlice } from './save-config-slice'
 import { TopicDirectoryAction } from './TopicDirectoryAction'
 import './settings-concept-intro.css'
 import './settings-promotion.css'
-
-const PromotionMark = semanticIconComponent('object.promotion')
 
 function PromotionSettings({ config }: Pick<SettingsPaneProps, 'config'>) {
   const saved = config.promotion?.enabled ?? true
@@ -28,7 +25,7 @@ function PromotionSettings({ config }: Pick<SettingsPaneProps, 'config'>) {
       <Switch aria-label="Allow promotion" checked={draft.value} onChange={event => draft.setValue(event.target.checked)} />
     </label>
     <p className="settings-workflows__note">Turning this off prevents new promotions. Existing Motes and unfinished operations remain available, and Agents keep working.</p>
-    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} label="Save Promotion settings" onSave={() => void commit()} />
+    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} scopeLabel="Promotion settings" label="Save Promotion settings" onSave={() => void commit()} />
   </section>
 }
 
@@ -44,7 +41,6 @@ export function PromotionSettingsPane({ config, onClose }: Pick<SettingsPaneProp
     <PromotionSettings config={config} />
     <section className="settings-concept-intro promotion-settings__intro" aria-label="Promotion">
       <div className="settings-concept-intro__copy">
-        <PromotionMark className="promotion-settings__mark" size={19} aria-hidden="true" />
         <h3 className="settings-concept-intro__title" id="promotion-routes-title">Paths into a Mote</h3>
         <p className="settings-concept-intro__description">A Topic gains its own identity. An Agent’s work continues in a new or existing Mote.</p>
       </div>

@@ -2,12 +2,12 @@ import { presentKnowledgeSurface } from '../../../lib/knowledge-surface-navigati
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../../../store'
 import { BrowserStartPageSettings } from '../BrowserStartPageSettings'
-import type { BrowserStartPageConfig } from '../../../../../shared/browser-start-page'
+import { resolveBrowserStartPage, type BrowserStartPageConfig } from '../../../../../shared/browser-start-page'
 import type { SettingsModule } from '../settings-catalog'
 import { saveConfigSlice } from '../save-config-slice'
 import { SurveyThumbnailSettings } from '../SurveyThumbnailSettings'
 import { clampSurveySidebarWidth } from '../../../lib/survey-sidebar-width'
-import type { SurveyThumbnailLayout } from '../../../../../shared/survey-thumbnail-layout'
+import { resolveSurveyThumbnailLayout, type SurveyThumbnailLayout } from '../../../../../shared/survey-thumbnail-layout'
 import type { SurveyBrowsingPreferences } from '../../../../../shared/survey-browsing'
 import { SurveyBrowsingSettings } from '../SurveyBrowsingSettings'
 import { SettingsDisclosure } from '../SettingsDisclosure'
@@ -36,13 +36,15 @@ export const surveySettingsModule = {
   savedSummary: config => config.browser.startPage?.title ?? 'AMUX - Survey',
   Pane({ config, onClose }) {
     const sidebarWidth = useAppStore(state => state.surveySidebarWidth)
+    const thumbnails = resolveSurveyThumbnailLayout(config.browser.surveyThumbnails)
+    const start = resolveBrowserStartPage(config.browser.startPage)
     return <div className="settings-pane-stack settings-preference-surface settings-survey-pane">
       <SurveyBrowsingSettings preferences={config.browser.surveyBrowsing} onSave={saveBrowsing} />
       <div>
-        <SettingsDisclosure title="Research thumbnails" description="Adjust the size and density of research previews in the sidebar.">
+        <SettingsDisclosure title="Research thumbnails" description={`Saved · ${thumbnails.height} px high · Up to ${thumbnails.maxColumns} per row`}>
           <SurveyThumbnailSettings preferences={config.browser.surveyThumbnails} navigationWidth={clampSurveySidebarWidth(sidebarWidth)} onSave={saveThumbnails} />
         </SettingsDisclosure>
-        <SettingsDisclosure title="Start page" description="Edit the welcome text, images and recent addresses.">
+        <SettingsDisclosure title="Start page" description={`Welcome text and images · ${start.showHistory ? `Up to ${start.historyLimit} recent inputs on first view` : 'Recent inputs hidden'}`}>
           <BrowserStartPageSettings config={config.browser.startPage} onSave={saveStartPage}
             onOpen={() => { onClose(); void presentKnowledgeSurface('survey', useAppStore.getState().setMainSurface, { inputPolicy: 'target' }) }} />
         </SettingsDisclosure>

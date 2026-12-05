@@ -24,7 +24,7 @@
 .connector-identities-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-4); }
 .connector-identities-heading > div { min-width: 0; }
 .connector-identities-heading__actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
-.channel-settings .connector-identities-heading h3 { margin: 0; color: var(--text); font-size: 22px; font-weight: 600; letter-spacing: -.025em; }
+.channel-settings .connector-identities-heading h3 { margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 600; letter-spacing: -.01em; }
 .channel-settings .connector-identities-heading p { margin: var(--sp-2) 0 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.6; max-width: 48ch; }
 .channel-settings .connector-saved-identities { border: 0; margin: 0; padding: 0; }
 .connector-bot-filter { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
@@ -53,10 +53,9 @@
 .channel-settings .connector-record__facts [data-identity-setup='incomplete'] { color: var(--amber-text); }
 .channel-settings .connector-record__facts [data-identity-motes] { padding-top: var(--sp-3); border-top: 1px solid var(--line-soft); }
 .channel-settings .connector-record__action { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); font-size: var(--fs-meta); color: var(--text-2); }
-.connector-library-empty { display: grid; justify-items: center; gap: var(--sp-3); padding: var(--sp-8) var(--sp-5); text-align: center; border-radius: var(--radius-lg); background: var(--surface-1); color: var(--text-3); }
-.connector-library-empty > svg { color: var(--green); margin-bottom: var(--sp-2); }
-.connector-library-empty > strong { color: var(--text); font-size: var(--fs-title); font-weight: 550; }
-.connector-library-empty > p { max-width: 44ch; margin: 0; font-size: var(--fs-body); line-height: 1.6; }
+.connector-library-empty { display: flex; align-items: center; gap: var(--sp-5); padding: var(--sp-6); border-radius: var(--radius); background: var(--surface-1); color: var(--text-2); }
+.connector-library-empty > svg { flex: none; color: var(--green); }
+.connector-library-empty > p { margin: 0; font-size: var(--fs-body); line-height: 1.6; }
 .connector-mote-entry { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-5) 0; border: 0; border-top: 1px solid var(--line-soft); background: transparent; color: var(--text-2); text-align: left; cursor: pointer; }
 .connector-mote-entry > span:nth-child(2) { min-width: 0; flex: 1; display: grid; gap: var(--sp-1); }
 .connector-mote-entry strong { font-size: var(--fs-body); font-weight: 500; }

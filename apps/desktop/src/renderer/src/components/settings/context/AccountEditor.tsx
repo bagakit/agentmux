@@ -84,7 +84,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
         <h3><HumanConnectorIcon adapterId={adapter.id} />Personal {adapter.name} account</h3>
         {verified ? <p role="status">Verified user <code>{verified.accountId}</code></p> :
           profile ? <p>Use a signed-in profile on this Host. You choose when to read messages. The CLI keeps your credentials.</p> :
-          <p>{accountId ? <code>{accountId}</code> : 'Verify your identity without reading any conversations.'}</p>}
+          accountId ? <p><code>{accountId}</code></p> : null}
       </div>
       {verified && <div className="context-actions">
         {checkButton}
@@ -110,7 +110,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
       </div>
     </>}
     {!verified && !profile && <>
-      {error && <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Refresh accounts</Button></div>}
+      {error && <div className="context-line context-notice" role="alert"><p>{error}</p><Button onClick={reload}>Refresh accounts</Button></div>}
       {custom && <TokenSetup adapter={adapter} source={tokenVariable(adapter)} />}
       {!editing && <div className="context-actions">
         {checkButton}

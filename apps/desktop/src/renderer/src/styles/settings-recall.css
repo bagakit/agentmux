@@ -19,6 +19,12 @@
 .settings-recall__choice strong, .settings-recall__missing strong, .settings-recall__roots legend, .settings-recall__location strong { font-size: var(--fs-body); font-weight: 500; }
 .settings-recall__choice small, .settings-recall__missing small, .settings-recall__location > span, .settings-recall .settings-notes-directory small { font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
 .settings-recall__roots { min-width: 0; border: 0; padding: 0; margin: var(--sp-4) 0 0; }
+.settings-recall__roots .settings-recall__missing[role="status"] {
+  margin-block: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-inline-start: 2px solid var(--red-text);
+  background: var(--surface-1);
+}
 .settings-recall__roots legend { padding: 0; margin-bottom: var(--sp-1); }
 .settings-recall__roots > p { margin-bottom: var(--sp-2); }
 .settings-recall__missing { flex-wrap: wrap; justify-content: space-between; font-size: var(--fs-body); overflow-wrap: anywhere; }

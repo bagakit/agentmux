@@ -35,9 +35,15 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
     return () => { current = false }
   }, [active, revision])
   const rows: ConnectorInstance[] = []
+  const issues = new Map<string, string[]>()
   for (const adapter of humanAdapters) {
     const result = results[adapter.id]
-    if (!result || typeof result === 'string') continue
+    if (typeof result === 'string') {
+      // Local CLI discovery is optional. Its tile keeps the setup path available.
+      if (adapter.mode !== 'CLI') issues.set(result, [...(issues.get(result) ?? []), adapter.name])
+      continue
+    }
+    if (!result) continue
     const common = { icon: icon(adapter), keywords: adapter.id }
     for (const accountId of result.accountIds)
       rows.push({ ...common, id: adapter.id + ':' + accountId, title: adapter.mode === 'CLI' ? adapter.name : accountId,
@@ -54,11 +60,16 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
     </div>
     <ConnectorInstanceList items={rows} />
     {loading && <p role="status">Loading accounts…</p>}
-    {humanAdapters.map(({ id, name, mode }) => mode !== 'CLI' && typeof results[id] === 'string' && <p key={id} role="alert">{name} · {results[id]}</p>)}
+    {Array.from(issues, ([message, names]) => <div key={message} role="alert" className="context-notice">
+      <strong>{names.join(' · ')}</strong>
+      <p>{message}</p>
+    </div>)}
     {!rows.length && !loading && Object.values(results).every(item => typeof item !== 'string') &&
       <p>No saved accounts or token files on this Host.</p>}
-    <h3>Connect an account</h3>
-    <p>Verification checks your identity without reading messages or granting access to a Mote.</p>
+    <div className="context-account-picker__platforms">
+      <h3>Connect an account</h3>
+      <p>Verification checks your identity without reading messages or granting access to a Mote.</p>
+    </div>
     <ConnectorTypeGrid items={humanAdapters.map(adapter => {
       const result = results[adapter.id]
       const custom = typeof result !== 'string' && result?.custom
@@ -127,8 +138,8 @@ export function HumanConnectorPane({ adapter, active, onNavigate, navigationRequ
     </section>
     <section>
       <h3>Connector capabilities</h3>
-      {error ? <div className="context-line">
-        <p role="alert">{error}</p>
+      {error ? <div className="context-line context-notice" role="alert">
+        <p>{error}</p>
         <Button onClick={reload}>Retry</Button>
       </div> : capabilities?.length ? <>
         <p>{capabilities.includes('send') ? 'Each message needs your approval before sending.' : 'This connector is read-only.'} Actual access depends on your account permissions.</p>

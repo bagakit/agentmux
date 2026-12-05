@@ -60,7 +60,7 @@ function LoopDefaultsSettings({ preferences, onSave }: { preferences?: GoalLoopD
         onChange={event => draft.setField('intervalMs', event.currentTarget.valueAsNumber * 60_000)} /></label>
       <label>Additional instruction<ComposerTextarea syntax="markdown" value={draft.value.instruction} onValueChange={value => draft.setField('instruction', value)} /></label>
     </div>
-    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} label="Save Loop defaults" blocked={valid ? undefined : 'Enter a positive interval.'} onSave={() => void submit()} />
+    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} scopeLabel="Loop defaults" label="Save Loop defaults" blocked={valid ? undefined : 'Enter a positive interval.'} onSave={() => void submit()} />
   </section>
 }
 
@@ -118,7 +118,7 @@ export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness
     <div className="settings-goals-actions__save">
       <p>Saves these shortcuts and their edited instructions. Other prompt drafts and all library deletions stay in Prompts.</p>
       {owner.commonProblems.length ? <p className="settings-inline-error">{owner.commonProblems.map(problem => problem.message).join(' ')}</p> : null}
-      <SettingsSaveBar save={owner.saveState} dirty={owner.commonDirty} resolution={owner.commonResolution} label="Save common actions"
+      <SettingsSaveBar save={owner.saveState} dirty={owner.commonDirty} resolution={owner.commonResolution} scopeLabel="Common actions" label="Save common actions"
         blocked={owner.commonProblems.length ? 'Referenced prompts need attention. Open their instruction to edit.' : undefined} onSave={() => void owner.saveCommon()} />
     </div>
     <FreshnessSettings preferences={preferences?.freshness} onSave={onSaveFreshness} />

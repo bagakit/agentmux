@@ -48,13 +48,15 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
           <option value="" disabled>Choose a Mote</option>
           {homes.map(item => <option key={item.id} value={item.id}>{item.name}{item.archived ? ' (archived)' : ''} · {item.path}</option>)}
         </NativeSelect>
-      </label> : <p role="status">{directory.reading ? 'Loading Motes…' : 'No local Mote home is available.'}</p>}
+      </label> : <div className="context-line">
+        <p role="status">{directory.reading ? 'Loading Motes…' : 'No local Mote home is available.'}</p>
+        {!directory.reading && <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
+      </div>}
       {home && <p className="context-home">Local home <code>{home.path}</code></p>}
       {home?.archived && <p role="status">Archived Mote. Restore it in Motes to grant new access. Existing access can still be revoked.</p>}
       {home?.issue && <p role="alert">{home.issue}</p>}
       {key && !home && homes.length > 0 && <p role="alert">The selected home is unavailable. Choose a Mote to continue.</p>}
       {directory.error && <p role="alert">{directory.error}</p>}
-      {!homes.length && !directory.reading && <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
     </section>
     {home && children(home)}
     {footer}

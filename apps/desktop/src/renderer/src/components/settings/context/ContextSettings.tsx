@@ -260,7 +260,10 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
   function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest} intro={<ContextScene scene={view} />}
     footer={view === 'access' ? <ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} />
-      : <div><Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button></div>}>
+      : <section className="context-line" aria-label="Reading permissions">
+        <div><h3>Reading permissions</h3><p>Grant access to a conversation or change how much a Mote can read.</p></div>
+        <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
+      </section>}>
     {home => <SubscriptionPage drafts={drafts} navigationRequest={navigationRequest} key={home.id} home={home} active={active} view={view} remember={remember} />}
   </LocalMotePane>
 }
