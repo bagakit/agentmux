@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core'
-import type { RootContent } from 'mdast'
+import type { Link, RootContent } from 'mdast'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import remarkStringify, { type Options as StringifyOptions } from 'remark-stringify'
@@ -11,10 +11,11 @@ import { noteRawFence } from './note-raw-block.js'
 import { decodeHTML, escapeAttribute } from 'entities'
 import { readNoteMarkdownHeader, NOTE_MARKDOWN_SCHEMA, isNoteWorkspaceRelativePath } from '@agentmux/core/note-format'
 import { parseNoteLinkTarget, scanNoteWikiLinks } from '@agentmux/core/note-links'
-import { markdownCardGroups, markdownCardMarker, markdownReadingGrammar } from '../lib/markdown-source.js'
+import { parseHttpLinkUrl } from '../lib/link-url.js'
+import { markdownCardGroups, markdownCardMarker, markdownReadingGrammar, splitBareMarkdownLink } from '../lib/markdown-source.js'
 import { NOTE_SCHEMA } from './note-format.js'
 import { noteContentSchema } from './note-content-schema.js'
-import { noteInlineLinkContent, noteWikiQueryForLabel } from './note-wikilinks.js'
+import { noteInlineLinkContent, noteWikiQueryForLabel, noteWikiTextTokens } from './note-wikilinks.js'
 import { NoteSourceError, validateNoteDocument, type NoteSourceRange } from './note-document-validation.js'
 import type { NoteDocument } from './note-document.js'
 
@@ -58,7 +59,9 @@ function inline(nodes: readonly Md[], body: string, literalWiki = true): JSONCon
     const node = nodes[index]!
     if (node.type === 'text') {
       if (!literalWiki || stack.some(value => value.mark.type === 'code' || value.mark.type === 'link')) { if (node.value) emit({type:'text',text:node.value}); continue }
-      const value = node.value ?? '', raw = body.slice(node.position?.start.offset, node.position?.end.offset), escaped = new Set<number>()
+      const value = node.value ?? '', wiki = scanNoteWikiLinks(value)
+      if (!wiki.length) { if (value) emit({ type: 'text', text: value }); continue }
+      const raw = body.slice(node.position?.start.offset, node.position?.end.offset), escaped = new Set<number>()
       for (const match of raw.matchAll(/\\\[/gu)) {
         const at = match.index!; let slashes = 1
         for (let cursor = at - 1; cursor >= 0 && raw[cursor] === '\\'; cursor--) slashes++
@@ -68,7 +71,7 @@ function inline(nodes: readonly Md[], body: string, literalWiki = true): JSONCon
         escaped.add(prefix.length)
       }
       let from = 0
-      for (const token of scanNoteWikiLinks(value)) if (escaped.has(token.from)) {
+      for (const token of wiki) if (escaped.has(token.from)) {
         if (token.from > from) emit({ type: 'text', text: value.slice(from,token.from) })
         emit({ type: 'text', text: value.slice(token.from,token.to) },[{type:'noteWikiLiteral'}]); from = token.to
       }
@@ -449,26 +452,58 @@ export function detachNoteForwardingDeclarations(raw: string): string {
 }
 
 const messageMarkdownTypes = new Set([
-  'paragraph', 'heading', 'text', 'break', 'strong', 'emphasis', 'delete', 'inlineCode',
+  'paragraph', 'heading', 'text', 'break', 'strong', 'emphasis', 'delete', 'inlineCode', 'link', 'inlineMath', 'math',
   'code', 'blockquote', 'thematicBreak', 'list', 'listItem', 'table', 'tableRow', 'tableCell'
 ])
-const messageStructureTypes = new Set(['heading', 'code', 'blockquote', 'thematicBreak', 'list', 'table'])
 
-/** Import ordinary message Markdown into Note blocks without carrying over any Note identities or links. */
+/** Import the readable parts of a message without giving it Note identities, embeds or source links. */
 export function noteBlocksFromMessageMarkdown(source: string): JSONContent[] | null {
-  let structured = false
-  const allowed = (node: Md): boolean => {
-    if (messageStructureTypes.has(node.type)) structured = true
-    return messageMarkdownTypes.has(node.type) && (node.type !== 'code' || node.lang !== 'note-raw' && !node.meta) &&
-      (node.type !== 'text' || !scanNoteWikiLinks(node.value ?? '').length) && (node.children ?? []).every(allowed)
+  const original = (node: Md) => source.slice(node.position!.start.offset, node.position!.end.offset)
+  function prepare(node: Md): Md[] {
+    if (node.type === 'link' && parseHttpLinkUrl(node.url ?? '')) {
+      const split = splitBareMarkdownLink(node as Link, source)
+      if (split) return [
+        { type: 'link', url: split.href, children: [{ type: 'text', value: split.address }] },
+        { type: 'text', value: split.prose }
+      ]
+    } else if (node.type === 'image' || node.type === 'link') {
+      // A message cannot cause a resource fetch or create another Recall origin.
+      return [{ type: 'inlineCode', value: original(node) }]
+    }
+    if (node.children) node.children = node.children.flatMap(prepare)
+    return [node]
   }
-  const hasIdentity = (block: JSONContent): boolean => Boolean(block.attrs?.blockId) || (block.content ?? []).some(hasIdentity)
+  const allowed = (node: Md): boolean => messageMarkdownTypes.has(node.type) && !node.meta &&
+    !(node.type === 'code' && node.lang === 'note-raw') && (node.children ?? []).every(allowed)
+  function independent(block: JSONContent): boolean {
+    if (block.attrs?.blockId) return false
+    if (!block.content || block.type === 'codeBlock') return true
+    if (noteWikiTextTokens(block.content).length) {
+      for (const part of block.content) {
+        if (part.type === 'text' && scanNoteWikiLinks(part.text ?? '').length && !part.marks?.some(mark => mark.type === 'code' || mark.type === 'link')) {
+          part.marks = [...part.marks ?? [], { type: 'noteWikiLiteral' }]
+        }
+      }
+      if (noteWikiTextTokens(block.content).length) return false
+    }
+    return block.content.every(independent)
+  }
   try {
     const nodes = (parser.parse(source) as unknown as Md).children ?? []
-    if (!nodes.every(allowed) || !structured) return null
-    const content = blocks(nodes, source, false, false)
-    if (content.some(hasIdentity)) return null
-    return content
+    const content = nodes.flatMap((node): JSONContent[] => {
+      try {
+        const prepared = prepare(node)
+        if (prepared.every(allowed)) {
+          const parsed = blocks(prepared, source, false, false)
+          if (parsed.length && parsed.every(independent)) return parsed
+        }
+      } catch { /* An unsupported block must not flatten its neighbours. */ }
+      return [{ type: 'paragraph', content: [{ type: 'text', text: original(node), marks: [{ type: 'noteWikiLiteral' }] }] }]
+    })
+    // An entirely plain message keeps its exact original whitespace and escapes.
+    const formatted = content.some(block => block.type !== 'paragraph' || block.content?.some(child =>
+      child.type !== 'text' || child.marks?.some(mark => mark.type !== 'noteWikiLiteral')))
+    return formatted ? content : null
   } catch {
     return null
   }
