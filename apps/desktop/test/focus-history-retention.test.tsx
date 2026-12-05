@@ -21,7 +21,7 @@ afterEach(() => { useAppStore.setState(baseline, true); vi.restoreAllMocks() })
 
 it('bounds the same history UTF-16 material under actual long-name Store input without truncating observed identities', () => {
   const long = '\\"\ud83d\ude80'.repeat(4096)
-  useAppStore.getState().renameAgent('a', long)
+  useAppStore.setState({ agentNames: { a: long } })
   for (let i = 0; i < 180; i++) record(i % 2 ? 'a' : 'b', NOW - 10_000 + i)
   const history = useAppStore.getState().agentFocus.execution.history
   expect(history.length).toBeGreaterThan(0)
@@ -53,7 +53,7 @@ it('applies the same serialized-material rule to restored Store persist data and
 it('preserves current focus when a single complete observation exceeds retention and resumes recording the next small observation', () => {
   const stop = vi.spyOn(api.sessions, 'stop'), recover = vi.spyOn(api.sessions, 'recover'), create = vi.spyOn(api.sessions, 'launchAgent')
   const long = '🚀\\"'.repeat(100_000)
-  useAppStore.getState().renameAgent('a', long)
+  useAppStore.setState({ agentNames: { a: long } })
   record('a', NOW)
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe('a')
   expect(useAppStore.getState().agentFocus.execution.history).toEqual([])
@@ -83,4 +83,17 @@ it('observes related production writer cost with bounded complete real identitie
   }
   const output = process.env.AGENTMUX_FOCUS_RETENTION_COST_OUTPUT
   if (output) writeFileSync(output, JSON.stringify({ samples, boundary: 'Related production writer only; not browser quota, full-layout storage or GUI latency.' }) + '\n')
+})
+
+it('encodes only the new observation when prepending to a restored history, including at capacity', () => {
+  for (const count of [1, 100, 2000]) {
+    const history = Array.from({ length: count }, (_, i) => ({ sessionId: String(i), focusedAt: count - i }))
+    const restored = restoreAgentFocus({ execution: { sessionId: '0', history } })
+    const encode = vi.spyOn(JSON, 'stringify')
+    const focus = focusExecution(restored, 'new', count + 1)
+    const encoded = encode.mock.calls.map(([value]) => value)
+    encode.mockRestore()
+    expect(focus.execution.history).toEqual([{ sessionId: 'new', focusedAt: count + 1 }, ...history.slice(0, 1999)])
+    expect(encoded).toEqual([focus.execution.history[0]])
+  }
 })
