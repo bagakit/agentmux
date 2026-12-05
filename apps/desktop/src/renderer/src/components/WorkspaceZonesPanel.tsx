@@ -8,6 +8,7 @@ import { useAppStore } from '../store'
 import { summarizeRelatedPath } from '../lib/copy-path-display'
 import { workspaceProjectId } from '../lib/workspace-projects'
 import { SelectorListHeader, SelectorRow } from './SelectorList'
+import { ProjectViewLinks } from './ProjectViewLinks'
 import { useZoneWorktrees } from '../hooks/useZoneWorktrees'
 import { directoryStatus, folderInventoryWorkspace, unrepresentedWorktrees, worktreeKind } from '../lib/zone-worktree-observation'
 
@@ -37,12 +38,12 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
   const ready = git.snapshot?.kind === 'ready' ? git.snapshot : null
   const notHere = ready && !git.stale ? unrepresentedWorktrees(ready, context.zones, git.directories) : null
   const directories = useMemo(() => new Map(git.directories.map(value => [value.path, value])), [git.directories])
-  const [view, setView] = useState<{ spaceId: string; topics: boolean } | null>(null)
+  const view = useAppStore(state => state.projectTopicViews[context.spaceId])
   const [editing, setEditing] = useState<{ spaceId: string; topicId: string; submitted?: boolean; source: typeof context.zones[number] } | null>(null)
   const [titleDraft, setTitleDraft] = useState('')
   const [pending, setPending] = useState(false)
   const source = context.zones.find(zone => zone.zoneId === context.selectedZoneId)
-  const topics = view?.spaceId === context.spaceId ? view.topics : Boolean(source?.projectTopic || git.snapshot?.kind === 'not-a-git-repository')
+  const topics = view ?? Boolean(source?.projectTopic || git.snapshot?.kind === 'not-a-git-repository')
   // Keep the original directory usable as the starting point before the first Topic.
   const topicZones = useMemo(() => context.zones.filter(zone => zone.projectTopic), [context.zones])
   const duplicates = useMemo(() => {
@@ -60,6 +61,10 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
   const editingHere = editing?.spaceId === context.spaceId && editing.source.zoneId === context.selectedZoneId
   const panel = useRef<HTMLElement>(null)
   const navigation = useRef(0)
+  function chooseView(topics: boolean) {
+    navigation.current++
+    useAppStore.getState().setProjectTopicView(context.spaceId, topics)
+  }
   useLayoutEffect(() => { navigation.current++ }, [visible, context.spaceId, context.selectedZoneId, view])
   const list = useRef<HTMLDivElement>(null)
   const selectedItem = useRef<HTMLDivElement>(null)
@@ -124,7 +129,6 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
       setTitleDraft('')
       if (panel.current && navigation.current === intent && current.mainSurface === original.mainSurface && current.activeWorkspaceId === original.activeWorkspaceId &&
           current.workbenchSpaceSelection === original.workbenchSpaceSelection && list.current?.isConnected) {
-        setView({ spaceId: editing.spaceId, topics: true })
         await selectZone(zoneId)
       }
     } catch (error) {
@@ -137,8 +141,8 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
   if (!visible) return null
   return <section ref={panel} className="workspace-zones-panel" aria-label="Zones">
     <div className="project-zone-views" role="group" aria-label="Project views">
-      <button type="button" aria-pressed={!topics} onClick={() => setView({ spaceId: context.spaceId, topics: false })}>Directories</button>
-      <button type="button" aria-pressed={topics} onClick={() => setView({ spaceId: context.spaceId, topics: true })}>Topics</button>
+      <button type="button" aria-pressed={!topics} onClick={() => chooseView(false)}>Directories</button>
+      <button type="button" aria-pressed={topics} onClick={() => chooseView(true)}>Topics</button>
       <button type="button" aria-label="New project Topic" disabled={pending} title="New project Topic" onClick={() => {
         if (!source?.directoryPath || !source.hostId || source.kind === 'home' || source.kind === 'unknown') {
           useAppStore.getState().reportError(new Error('Select a saved project directory to start a Topic. Your current work is kept.'))
@@ -148,6 +152,8 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
         setEditing({ spaceId: context.spaceId, source, topicId: mintObjectId() })
       }}>＋</button>
     </div>
+    {source && !editingHere && <ProjectViewLinks key={JSON.stringify([context.spaceId, source.zoneId])}
+      workspace={workspace} context={context} source={source} />}
     {editingHere && <form className="project-topic-create" aria-label="Create project Topic"
       onSubmit={event => { event.preventDefault(); void saveTopic() }}>
       <input autoFocus aria-label="Topic title" placeholder="Topic title" value={titleDraft} readOnly={pending || editing.submitted}

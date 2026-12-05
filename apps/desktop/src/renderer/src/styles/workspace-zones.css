@@ -52,3 +52,18 @@
 .project-topic-create input { min-width: 0; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--sp-2); }
 .project-topic-create button:disabled { opacity: 0.55; cursor: default; }
 .project-topic-create > div { justify-content: flex-end; }
+
+.project-view-links { flex: 0 1 auto; max-height: 55%; display: flex; flex-direction: column; min-height: 0; margin: var(--sp-1) var(--sp-4); font-size: var(--fs-meta); color: var(--text-2); }
+.project-view-links button { min-height: 24px; min-width: 0; border: 0; border-radius: var(--radius-sm); text-align: left; padding: var(--sp-1) var(--sp-2); background: transparent; color: inherit; cursor: pointer; }
+.project-view-links button:disabled { color: var(--text-3); cursor: default; }
+.project-view-links button:enabled:hover { background: var(--surface-2); color: var(--text); }
+.project-view-links button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.project-link-heading, .project-linked-view { display: flex; align-items: center; gap: var(--sp-2); }
+.project-link-heading button:first-child, .project-link-target { min-width: 0; flex: 1; }
+.project-link-heading button:first-child, .project-view-back, .project-link-target strong, .project-link-target small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-link-list { min-height: 0; overflow: auto; border-bottom: 1px solid var(--line); }
+.project-link-list p { color: var(--text-3); margin: var(--sp-1) var(--sp-2); overflow-wrap: anywhere; line-height: 1.4; }
+.project-link-list .project-link-issue { color: var(--amber-text); }
+.project-link-target { line-height: 1.4; padding: var(--sp-2); }
+.project-linked-view .project-link-target small { color: var(--text-3); font-size: var(--fs-micro); }
+.project-linked-view > button:last-child { flex: none; background: var(--surface-2); }

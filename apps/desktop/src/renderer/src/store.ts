@@ -1735,6 +1735,9 @@ export type AppState = GitReadingActions & {
   toolsOpen: boolean
   workspaceTool: WorkspaceTool
   workspaceGitView: WorkspaceGitView
+  projectTopicViews: Record<string, boolean>
+  /** Window-only history for explicit jumps. No copied layouts, members or execution state. */
+  projectViewTrail: { spaceId: string; to: string; title: string; from: AgentMuxDesktopSpaceSelection; resource: import('@agentmux/core/control').TopicKnowledgeResource | null }[]
   gitCommitDrafts: Record<string, string>
   projectRailWidth: number
   toolDockWidth: number
@@ -1951,6 +1954,7 @@ export type AppState = GitReadingActions & {
   toggleProjectGroup(key: string): void
   setWorkspaceTool(tool: WorkspaceTool): void
   setWorkspaceGitView(view: WorkspaceGitView): void
+  setProjectTopicView(spaceId: string, topics: boolean): void
   setGitCommitDraft(scope: string, message: string): void
   toggleTools(): void
   setProjectRailWidth(width: number): void
@@ -5383,6 +5387,7 @@ type PersistedAppState = {
   toolsOpen?: boolean
   workspaceTool?: WorkspaceTool
   workspaceGitView?: WorkspaceGitView
+  projectTopicViews?: Record<string, boolean>
   gitCommitDrafts?: Record<string, string>
   projectRailWidth?: number
   toolDockWidth?: number
@@ -5431,6 +5436,7 @@ export type RestoredUiState = Pick<
   | 'toolsOpen'
   | 'workspaceTool'
   | 'workspaceGitView'
+  | 'projectTopicViews'
   | 'gitCommitDrafts'
   | 'projectRailWidth'
   | 'toolDockWidth'
@@ -5463,11 +5469,11 @@ function restoredCollapsedGroups(candidate: unknown): Record<string, true> {
 }
 
 /**
- * Explorer 折叠覆盖的读回。逐条筛（同 restoredCollapsedGroups 的立场，坏记录不拖垮整份），但这里
+ * Explorer 折叠和项目视图覆盖的读回。逐条筛（同 restoredCollapsedGroups 的立场，坏记录不拖垮整份），但这里
  * `false` 是**合法值**——它是「用户显式展开一个默认折叠的 Scratch」这一意图，与缺席（按 kind 默认）
  * 必须区分开。所以只丢掉「key 是空串 / 值不是 boolean」的垃圾，两个布尔值都收下。
  */
-function restoredExplorerCollapsed(candidate: unknown): Record<string, boolean> {
+function restoredBooleanOverrides(candidate: unknown): Record<string, boolean> {
   if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) return {}
   const restored: Record<string, boolean> = {}
   for (const [key, value] of Object.entries(candidate)) {
@@ -5538,6 +5544,7 @@ export function restorePersistedUiState(
     | 'toolsOpen'
     | 'workspaceTool'
     | 'workspaceGitView'
+    | 'projectTopicViews'
     | 'gitCommitDrafts'
     | 'projectRailWidth'
   | 'toolDockWidth'
@@ -5603,13 +5610,14 @@ export function restorePersistedUiState(
     surveySidebarWidth: clampSurveySidebarWidth(persisted.surveySidebarWidth ?? SURVEY_SIDEBAR_DEFAULT_WIDTH),
     projectRailOpen: restoredBoolean(persisted.projectRailOpen, true),
     collapsedProjectGroups: restoredCollapsedGroups(persisted.collapsedProjectGroups),
-    explorerCollapsed: restoredExplorerCollapsed(persisted.explorerCollapsed),
+    explorerCollapsed: restoredBooleanOverrides(persisted.explorerCollapsed),
     ...restoreSurveyPinPreferences(restoredPinnedItems(persisted.pinnedItems), persisted.pinnedItems),
     spaceObjectIcons: restoreSpaceIconOverrides(Object.hasOwn(config.appearance, 'spaceObjectIcons') ? config.appearance.spaceObjectIcons : retainedSpaceIconHandoff ?? persisted.spaceObjectIcons),
     toolkitPresentation: restoreToolkitPresentations(persisted.toolkitPresentation),
     toolsOpen: restoredBoolean(persisted.toolsOpen, true),
     workspaceTool: restoredWorkspaceTool(persisted.workspaceTool),
     workspaceGitView: restoreWorkspaceGitView(persisted.workspaceGitView),
+    projectTopicViews: restoredBooleanOverrides(persisted.projectTopicViews),
     gitCommitDrafts: restoreGitCommitDrafts(persisted.gitCommitDrafts),
     projectRailWidth: clampProjectRailWidth(persisted.projectRailWidth ?? PROJECT_RAIL_DEFAULT_WIDTH),
     toolDockWidth: clampToolDockWidth(
@@ -5750,6 +5758,7 @@ function workbenchSaveSources(state: AppState) {
     toolsOpen: state.toolsOpen,
     workspaceTool: state.workspaceTool,
     workspaceGitView: state.workspaceGitView,
+    projectTopicViews: state.projectTopicViews,
     gitCommitDrafts: state.gitCommitDrafts,
     projectRailWidth: state.projectRailWidth,
     toolDockWidth: state.toolDockWidth,
@@ -8546,6 +8555,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   toolsOpen: true,
   workspaceTool: 'files-branches',
   workspaceGitView: 'changes',
+  projectTopicViews: {}, projectViewTrail: [],
   gitCommitDrafts: {},
   projectRailWidth: PROJECT_RAIL_DEFAULT_WIDTH,
   toolDockWidth: TOOL_DOCK_DEFAULT_WIDTH,
@@ -12045,6 +12055,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   setWorkspaceTool(workspaceTool) {
     set({ workspaceTool, toolsOpen: true, mainSurface: 'workbench' })
+  },
+  setProjectTopicView(spaceId, topics) {
+    if (get().projectTopicViews[spaceId] !== topics)
+      set(state => ({ projectTopicViews: { ...state.projectTopicViews, [spaceId]: topics } }))
   },
   setWorkspaceGitView(workspaceGitView) {
     set({ workspaceGitView })
