@@ -28,7 +28,8 @@
     "automation-hook-window": "apps/host/test/automation-hooks.test.ts",
     "human-sources": "apps/host/test/human-sources.test.ts",
     "context-catchup": "apps/host/test/context-catchup.test.ts",
-    "context-boundaries": "apps/host/test/context-boundaries.test.ts"
+    "context-boundaries": "apps/host/test/context-boundaries.test.ts",
+    "thread-wait-and-ownership": "apps/host/test/automation-targets.test.ts"
   },
   "coverage": {
     "performance": [
@@ -49,7 +50,8 @@
       "automation-hook-window",
       "human-sources",
       "context-catchup",
-      "context-boundaries"
+      "context-boundaries",
+      "thread-wait-and-ownership"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -61,5 +63,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "a9a71888effacd2e2dfd8018f112c410afc2347b8e325f35774ca0d2ad230ef6"
+  "revision": "b9f115d8f27a3404156f5278dde5aaeb73af93d8ca47ea0035f5f671abaffb90"
 }
