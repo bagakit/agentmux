@@ -138,6 +138,8 @@ export class AgentSessionContinuityInputs {
   private readonly owner = mintObjectId()
   private readonly saves = new Set<Promise<void>>()
   private readonly tracked = new Map<string, { operations: Set<string>; observed?: ReturnType<typeof observedInputFacts> }>()
+  private readonly boundaries = new WeakMap<NonNullable<AgentMuxStoredAgentSession['continuityOperations']>,
+    { runId: string; ids: string[] }>()
   private readonly tails = new Map<string, { pending: Promise<void>; again: boolean }>()
   constructor(private readonly deps: Dependencies) {}
 
@@ -176,12 +178,28 @@ export class AgentSessionContinuityInputs {
     if (!tracked.operations.size) this.tracked.delete(id)
   }
 
+  /** A registry commit replaces the operation set. Discover the exact Run's
+   * candidates once on demand, including before restoration and for late ACKs. */
+  private boundaryIds(id: string, runId: string): readonly string[] {
+    const operations = this.deps.read(id).continuityOperations
+    if (!operations) return []
+    const cached = this.boundaries.get(operations)
+    if (cached?.runId === runId) return cached.ids
+    const ids: string[] = []
+    for (const op of Object.values(operations)) {
+      if (op.newRun?.runId === runId && op.resumedInputBoundary && !op.resumedInputBoundary.superseded && !op.recoveryDelivery) ids.push(op.operationId)
+    }
+    this.boundaries.set(operations, { runId, ids })
+    return ids
+  }
+
   /** Explicit new terminal input supersedes only not-yet-dispatched automatic work. */
   async userInput(id: string, runId: string): Promise<void> {
     if (this.controller.signal.aborted) return
-    for (const op of Object.values(this.deps.read(id).continuityOperations ?? {})) if (op.newRun?.runId === runId &&
-        op.resumedInputBoundary && !op.resumedInputBoundary.superseded && !op.recoveryDelivery) {
-      await this.deps.updateOperation?.(id, op.operationId, value => { if (value.resumedInputBoundary) value.resumedInputBoundary.superseded = true })
+    for (const operationId of this.boundaryIds(id, runId)) {
+      await this.deps.updateOperation?.(id, operationId, value => {
+        if (value.newRun?.runId === runId && value.resumedInputBoundary && !value.recoveryDelivery) value.resumedInputBoundary.superseded = true
+      })
     }
     for (const operationId of this.tracked.get(id)?.operations ?? []) {
       const operation = this.deps.read(id).continuityOperations?.[operationId]
@@ -195,11 +213,10 @@ export class AgentSessionContinuityInputs {
   /** Credit only a real protocol ACK which immediately follows this plan's known boundary. */
   async protocolAccepted(id: string, runId: string, protocolOperationId: string, range: { startByte: number; endByte: number }): Promise<void> {
     if (this.controller.signal.aborted) return
-    for (const op of Object.values(this.deps.read(id).continuityOperations ?? {})) if (op.newRun?.runId === runId &&
-        op.resumedInputBoundary && !op.resumedInputBoundary.superseded && !op.recoveryDelivery) {
-      await this.deps.updateOperation?.(id, op.operationId, value => {
+    for (const operationId of this.boundaryIds(id, runId)) {
+      await this.deps.updateOperation?.(id, operationId, value => {
         const boundary = value.resumedInputBoundary, handshake = this.deps.read(id).terminalHandshake
-        if (!boundary || boundary.superseded) return
+        if (value.newRun?.runId !== runId || value.recoveryDelivery || !boundary || boundary.superseded) return
         let end = boundary.protocolInput?.endByte ?? boundary.initialInputByte
         if (handshake?.acknowledged && handshake.run.runId === runId && handshake.inputByteRange.startByte === end) end = handshake.inputByteRange.endByte
         if (range.startByte === end) boundary.protocolInput = { operationId: protocolOperationId, ...range }
