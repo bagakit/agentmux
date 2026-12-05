@@ -2,6 +2,7 @@ import { fixtureEpoch as _tailRefreshFixtureEpoch } from "../../../test/fixture-
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { projectRuntimeEvent } from '../src/renderer/src/lib/session-state'
 import { activityCertaintyClient } from '../../../packages/core/test/fixtures/activity-certainty-client'
@@ -64,7 +65,8 @@ it('actual Main snapshot and real Focus card explain expired work while preservi
 })
 it('Renderer display decay keeps the last confirmed working and cache updates another unknown reason', async () => {
   const { h, config, session } = await fixture()
-  const event = { type: 'core' as const, hostId: 'local', event: { type: 'agent-session' as const, session: (await h.client.statusAgent('reason-main-ui')).session } }
+  const event = { type: 'core' as const, hostId: 'local', event: projectDesktopRuntimeEvent({
+    type: 'agent-session', session: (await h.client.statusAgent('reason-main-ui')).session }) }
   const view = { sessions: [session], timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
   const projected = projectRuntimeEvent(view, event).state.sessions[0] as typeof session
   const decayed = { ...projected, status: { ...projected.status, state: 'running' as const } }
@@ -72,7 +74,7 @@ it('Renderer display decay keeps the last confirmed working and cache updates an
   const select = createFocusProjectionSelector()
   const input = { sessions: [decayed], timelines: {}, agentNames: {}, config, scratchTopicSnapshots: {} }
   expect(select(input).contexts[0]!.stateLabel).toBe('Activity signal expired')
-  const next = { ...decayed, semanticStatus: { state: 'done' as const, source: 'native-hook' as const, observedAt: OLD + 1, idleEvidenceConsumed: true } }
+  const next = { ...decayed, semanticStatus: { state: 'done' as const, source: 'native-hook' as const, observedAt: OLD + 1, idleEvidenceConsumed: true as const } }
   // Same displayed status and semantic=unknown, but its explanatory native fact changed.
   const context = select({ ...input, sessions: [next] }).contexts[0]!
   expect(context.stateLabel).toBe('Activity not confirmed'); expect(context.detail).toContain('Last confirmed done')

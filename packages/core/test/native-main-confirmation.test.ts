@@ -168,7 +168,8 @@ it('retains exact native channel selection for unknown observation and does not 
   f.client.providers.replace({ ...provider, prepareNativeInput: prepare })
   const receipt = await f.submit('native-original')
   await until(() => expect(send, 'unknown optional observation must retain the qualified native channel').toHaveBeenCalledOnce())
-  expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ processId: 1234 }), { providerId: 'grok', nativeSessionId: f.nativeHandle.sessionId })
+  expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ processId: 1234 }),
+    { providerId: 'grok', nativeSessionId: f.nativeHandle.sessionId, allowIdleQueue: true })
   await until(async () => expect((await f.client.inspectAgentInput({ key: receipt.key }))?.status).toBe('unknown'))
   const before = await f.client.inspectAgentInput({ key: receipt.key })
   await f.submit('native-original')
