@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config'
 import base from './vitest.focus-project-appearance.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
+  'ignore-task-routes': ['components/AgentTaskAction.tsx', 'action.routes ?? defaultRoutes', 'defaultRoutes'],
   'shared-action-receipt': ['components/AgentTaskAction.tsx', 'JSON.stringify([ownerKey, action.id])', 'JSON.stringify([ownerKey])'],
   'late-mote-admission': ['components/AgentTaskAction.tsx', 'rootPath }, create, current, rejected', 'rootPath }, create, () => true, rejected'],
   'drop-recovery-reason': ['lib/agent-task-handoff.ts', 'reason: suffix && message.endsWith(suffix) ? message.slice(0, -suffix.length) : message', "reason: ''"],

@@ -203,3 +203,99 @@ it('adopts a committed visibility change while this page has no unsaved choice',
   expect(pane().querySelector<HTMLInputElement>('[data-derived-editor="fork"] input[type="checkbox"]')!.checked).toBe(false)
   expect(pane().querySelector('.settings-pane-actions [role="status"]')?.textContent).toBe('All changes saved')
 })
+
+const matrixRow = (key: string) => pane().querySelector<HTMLTableRowElement>(`[data-derive-definition="${key}"]`)!
+async function openMatrix() {
+  await act(async () => button('Support matrix').click())
+  expect(pane().querySelector('table[aria-label="Support matrix"]')).toBeTruthy()
+}
+async function backToActions() {
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Back to Derived actions"]')!.click())
+  expect(document.activeElement).toBe(button('Support matrix'))
+}
+
+it('compares the complete catalog and separates hidden, changed and default handoff choices without dispatching', async () => {
+  const open = vi.spyOn(api.spatial, 'openAgent').mockRejectedValue(new Error('Unexpected creation'))
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  expect(pane().querySelectorAll('[aria-label="Default handoff choices"] input')).toHaveLength(2)
+  await act(async () => pane().querySelector<HTMLInputElement>('[aria-label="Default handoff choices"] input')!.click())
+  await act(async () => row('fork').click())
+  await act(async () => pane().querySelector<HTMLInputElement>('[data-derived-editor="fork"] input[type="checkbox"]')!.click())
+  await openMatrix()
+  expect([...pane().querySelectorAll<HTMLElement>('[data-derive-definition]')].map(tr => tr.dataset.deriveDefinition)).toEqual([
+    'built-in:take-over', 'built-in:fork', 'built-in:pass-on-experience', 'preset:organize', 'preset:analyze', 'preset:learn'
+  ])
+  const takeover = matrixRow('built-in:take-over')
+  expect(takeover.cells[0]!.textContent).toContain('Transfer Automation (default)')
+  expect(takeover.cells[0]!.textContent).toContain('Close original session after handoff')
+  expect(takeover.cells[0]!.textContent).toContain('Unsaved')
+  expect(takeover.cells[1]!.textContent).toMatch(/New Agent.*Choose an Executor.*Existing Agent.*Confirm handoff/)
+  expect(takeover.cells[1]!.textContent).not.toContain('Mote')
+  expect(takeover.cells[2]!.textContent).toContain('Not supported')
+  const fork = matrixRow('built-in:fork')
+  expect(fork.cells[0]!.textContent).toMatch(/Hidden.*Unsaved/)
+  expect(fork.cells[1]!.textContent).toMatch(/Native fork.*original Provider/)
+  const learning = matrixRow('built-in:pass-on-experience')
+  expect(learning.cells[1]!.textContent).toMatch(/Mote or Topic.*Review the proposal/)
+  expect(learning.cells[0]!.textContent).not.toMatch(/Unsaved|Hidden|handoff/)
+  for (const id of ['organize', 'analyze', 'learn']) {
+    for (const i of [1, 2]) expect(matrixRow(`preset:${id}`).cells[i]!.textContent).toMatch(/New Agent.*Confirm in Launcher.*Existing Agent or Mote Main.*Send task/)
+  }
+  await backToActions()
+  await act(async () => row('take-over').click())
+  expect(pane().querySelector('[aria-label="Single Agent menu preview"]')?.textContent).not.toContain('Fork current conversation')
+  expect((await f.disk()).agentDerivedActions).toBeUndefined()
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('recomputes the draft routes independently of a preset with the same id and retains the original saved action', async () => {
+  const action = { id: 'learn', label: 'My review', base: 'new-agent' as const, instruction: 'Review the work.', executorId: 'codex' }
+  await f.owner.update(current => ({ ...current, agentDerivedActions: { actions: [action] } }))
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => row('learn').click())
+  await act(async () => pane().querySelector<HTMLInputElement>('.derived-actions__scope-choices input[value="both"]')!.click())
+  await openMatrix()
+  const contextOnly = 'Confirm in Launcher when only context is available.'
+  const manual = matrixRow('custom:learn').cells[1]!.querySelector('.derive-matrix__route')!
+  expect(manual.textContent).toContain('Choose an Executor')
+  expect(manual.textContent).toContain(contextOnly)
+  await backToActions()
+  await act(async () => pane().querySelectorAll<HTMLInputElement>('fieldset.derived-actions__agent input[role="switch"]')[1]!.click())
+  const preview = (count: string) => pane().querySelector(`[aria-label="${count} Agent menu preview"] [data-derive-previewing]`)!
+  expect(preview('Single').querySelector('[data-derive-trigger] > span')?.textContent).toBe('My review')
+  expect(preview('Single').querySelector('small')?.textContent).toBe('Run if ready')
+  expect(preview('Multiple').textContent).toBe('My review')
+  await openMatrix()
+  const draft = matrixRow('custom:learn')
+  expect(draft.cells[0]!.textContent).toMatch(/My review.*Unsaved/)
+  expect(draft.cells[1]!.textContent).toMatch(/New Agent.*default Executor.*confirmed.*Existing Agent or Mote Main.*Send task/)
+  const conditional = [...pane().querySelectorAll('.derive-matrix__route')].filter(route => route.textContent?.includes(contextOnly))
+  expect(conditional).toEqual([draft.cells[1]!.querySelector('.derive-matrix__route')])
+  expect(draft.cells[2]!.textContent).toMatch(/New Agent.*Confirm in Launcher/)
+  expect(matrixRow('preset:learn').textContent).not.toMatch(/Unsaved|My review|default Executor/)
+  await backToActions()
+  await act(async () => pane().querySelector<HTMLInputElement>('[data-derived-editor] input[value="fork"]')!.click())
+  expect(pane().querySelector('fieldset.derived-actions__agent')).toBeNull()
+  expect(pane().querySelector('[aria-label="Multiple Agent menu preview"]')).toBeNull()
+  await openMatrix()
+  expect(matrixRow('custom:learn').cells[1]!.textContent).toMatch(/Native fork.*original Provider/)
+  expect(matrixRow('custom:learn').textContent).not.toContain(contextOnly)
+  expect(matrixRow('custom:learn').cells[2]!.textContent).toContain('Not supported')
+  expect((await f.disk()).agentDerivedActions).toEqual({ actions: [action] })
+})
+
+it('keeps the matrix and editor usable with an unfinished action and an empty Executor range', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => button('Add action').click())
+  await act(async () => pane().querySelector<HTMLInputElement>('fieldset.derived-actions__agent input[role="switch"]')!.click())
+  await act(async () => pane().querySelector<HTMLInputElement>('.derived-actions__scope-choices input[value="multiple"]')!.click())
+  await openMatrix()
+  const draft = matrixRow('custom:action')
+  expect(draft.cells[0]!.textContent).toMatch(/Untitled action.*Unsaved.*Check/)
+  expect(draft.cells[1]!.textContent).toContain('Not supported')
+  expect(draft.cells[2]!.textContent).toContain('Confirm in Launcher')
+  await backToActions()
+  expect(pane().querySelector('[aria-label="Allowed Executors"]')).toBeTruthy()
+  expect(pane().querySelector<HTMLButtonElement>('.settings-pane-actions button')!.disabled).toBe(true)
+  expect((await f.disk()).agentDerivedActions).toBeUndefined()
+})

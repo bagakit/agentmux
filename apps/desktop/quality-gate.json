@@ -326,6 +326,9 @@
     "derive-existing-recipient": "apps/desktop/test/session-takeover.test.tsx",
     "recall-open-recovery": "apps/desktop/test/recall-open-recovery.test.tsx",
     "editor-reveal": "apps/desktop/test/editor-pane-reveal.test.tsx",
+    "derive-recipient-routes": "apps/desktop/test/mote-task-actions.test.tsx",
+    "derive-support-matrix": "apps/desktop/test/settings-derived-actions.test.tsx",
+    "derive-experience-targets": "apps/desktop/test/derived-experience-flow.test.tsx",
     "settings-connector-identity": "apps/desktop/test/settings-connector-groups.test.tsx",
     "settings-context-consumption": "apps/desktop/test/settings-context.test.tsx",
     "settings-context-ipc": "apps/desktop/test/settings-context-ipc.test.ts"
@@ -483,6 +486,7 @@
       "shared-agent-directory",
       "existing-agent-picker",
       "recall-open-recovery",
+      "derive-recipient-routes",
       "settings-context-consumption",
       "settings-context-ipc"
     ],
@@ -703,6 +707,9 @@
       "derive-existing-recipient",
       "recall-open-recovery",
       "editor-reveal",
+      "derive-recipient-routes",
+      "derive-support-matrix",
+      "derive-experience-targets",
       "settings-connector-identity"
     ],
     "disk": {
@@ -749,5 +756,5 @@
       "shared-agent-directory"
     ]
   },
-  "revision": "5e101cf8960d8cb3fc342e34b21541c30b605ea8dd594b2e229f1283d5cea429"
+  "revision": "3e0ed0301c4ee5600ebcfd536163a3e87c87b63c11ec1045f9f130dc5a374310"
 }

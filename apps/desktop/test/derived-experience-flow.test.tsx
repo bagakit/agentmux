@@ -6,6 +6,7 @@ import { act, StrictMode, useMemo, useRef, useState } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import * as derive from '@agentmux/core/agent-derived-actions'
 import { learningPublicFixture } from '../../host/test/agent-learning-public-fixture'
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
@@ -83,6 +84,43 @@ async function choose(label: string, choice: string) {
   await waitFor(() => expect(matches()).toHaveLength(0))
 }
 
+function offerLearningDestination(only: 'experience-mote' | 'topic') {
+  const resolve = derive.agentDeriveDefinition
+  vi.spyOn(derive, 'agentDeriveDefinition').mockImplementation(input => {
+    const definition = resolve(input)
+    if (input !== 'pass-on-experience') return definition
+    return { ...definition, single: definition.single.map(route =>
+      route.target === only ? route : { ...route, trigger: 'send-task' as const }) }
+  })
+}
+
+it.each([
+  ['experience-mote', 'Mote', 'Topic', 0],
+  ['topic', 'Topic', 'Mote', 1]
+] as const)('offers only the %s review route for a new learning choice', async (route, allowed, excluded, targetIndex) => {
+  const f = await learningScenario()
+  offerLearningDestination(route)
+  await act(async () => root.render(<SessionLearningSurface active source={f.operation.source} label="Original work" onClose={() => {}} />))
+  await waitFor(() => {
+    expect(stage()?.querySelector('textarea')?.value).toBe(f.operation.candidate!.content)
+    expect(api.topics.call).toHaveBeenCalledWith('topic.ls', {})
+    expect(stage()?.textContent).not.toContain('Reading Topics')
+  })
+  const trigger = button('Learning destination')
+  expect(trigger.textContent).toContain('Choose a ' + allowed)
+  await act(async () => { trigger.focus(); press(trigger, 'ArrowDown') })
+  const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+  await waitFor(() => expect(options().some(item => item.textContent?.includes(allowed + ' · local'))).toBe(true))
+  expect(options().some(item => item.textContent?.includes(excluded + ' · local'))).toBe(false)
+  const option = options().find(item => item.textContent?.includes(allowed + ' · local'))!
+  await act(async () => { option.focus(); press(option, 'Enter') })
+  await choose('Learning Executor', 'Original saved Executor')
+  expect(api.agentLearning.confirm).not.toHaveBeenCalled()
+  await act(async () => button('Confirm & send for learning').click())
+  await waitFor(() => expect(stage()?.textContent).toContain('Reviewed candidate confirmed'))
+  expect(vi.mocked(api.agentLearning.confirm).mock.calls[0]![0].target).toEqual(f.targets[targetIndex])
+})
+
 it('distinguishes same-name Topics through explicit review and records the actual chosen Topic', async () => {
   const f = await learningScenario()
   const first = f.targets[1]!
@@ -141,11 +179,13 @@ it.each([false, true])('checks a retained confirmation without resending it afte
 
   const call = vi.mocked(api.agentLearning.call)
   call.mockClear()
+  // A change to new choices must not erase a persisted Mote request or prevent its inspection.
+  offerLearningDestination('topic')
   let inspectAvailable = false
   call.mockImplementation((method, params) => {
     if (method === 'agent.learning.ls') return Promise.reject(new Error('The operation list is unavailable.'))
     if (method === 'agent.learning.inspect' && !inspectAvailable) return Promise.reject(new Error('The exact operation read is unavailable.'))
-    return f.client.call(method, params)
+    return f.client.call<Parameters<typeof api.agentLearning.call>[0]>(method, params)
   })
   await act(async () => {
     root.unmount()
@@ -172,9 +212,12 @@ it.each([false, true])('checks a retained confirmation without resending it afte
   if (delivered) {
     expect(stage()?.textContent).toContain('Reviewed candidate confirmed')
     expect(operation.approved?.target).toEqual(f.targets[0])
+    expect(stage()?.querySelector('.session-learning__status')?.textContent).toContain('Mote · local')
   } else {
     expect(operation.approved).toBeNull()
     expect(f.started).toHaveLength(1)
+    expect(button('Learning destination').dataset.value).toBe(JSON.stringify(f.targets[0]))
+    await waitFor(() => expect(button('Learning destination').title).toContain('Mote · local'))
     await choose('Learning destination', 'Topic · local')
     await act(async () => button('Confirm & send for learning').click())
     await waitFor(() => expect(stage()?.textContent).toContain('Reviewed candidate confirmed'))
@@ -382,7 +425,7 @@ it('keeps IME Escape in the candidate and returns a Focus handoff to the exact R
     const { contexts } = useAppStore(select)
     return <>{contexts.map(context => <FocusContextRow key={context.id} context={context} selected onSelect={() => {}} />)}</>
   }
-  await act(async () => root.render(<><Focus /><SessionPane sessionId={session.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={origin} />
+  await act(async () => root.render(<><Focus /><SessionPane sessionId={session.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={origin} />
     <input aria-label="Later work in another Region" /></>))
   const trigger = host.querySelector<HTMLButtonElement>(`.agent-region-header[data-owner-region-id="${origin.regionId}"] .agent-region-header__more`)!
   const openFocusExperience = async () => {

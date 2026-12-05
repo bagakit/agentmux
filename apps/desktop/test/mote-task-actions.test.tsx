@@ -272,3 +272,47 @@ it('checks the custom action Executor against the selected Mote Main before queu
   expect(dom.container.textContent).toContain('Choose another recipient')
   expect(useAppStore.getState().agentComposerDrafts['main-ui']).toBe('Keep Main draft')
 })
+
+it('declared existing-only tasks omit Mote and New Agent without reading either destination', async () => {
+  const task = actions()[0]!, onTask = vi.fn()
+  await dom.render(<AgentTaskAction scopeKey="exact" orientation="vertical" sourceCount={2}
+    actions={[{ ...task, routes: [{ target: 'existing-agent', trigger: 'send-task' }] }]}
+    existingAgentSources={[{ hostId: 'local', agentSessionId: 'other' }]} newAgent={{ key: 'exact', onTask }} />)
+  expect(dom.container.querySelector('.existing-agent-field')).not.toBeNull()
+  expect(dom.container.querySelector<HTMLButtonElement>('[data-mote-task-action-id="Organize"]')?.disabled).toBe(true)
+  const trigger = dom.container.querySelector('[aria-label="Choose recipient: 已有 Agent"]')
+  expect(trigger).not.toBeNull()
+  await act(async () => trigger!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())).toEqual(['已有 Agent'])
+  expect(useAppStore.getState().refreshScratchTopics).not.toHaveBeenCalled()
+  expect(api.moteDialogue.read).not.toHaveBeenCalled()
+  expect(onTask).not.toHaveBeenCalled()
+  expect(task.createTask).not.toHaveBeenCalled()
+})
+
+it('declared task recipients determine which actions appear without preparing a task on selection', async () => {
+  const items = actions(), onTask = vi.fn()
+  await dom.render(<AgentTaskAction scopeKey="mixed" orientation="vertical" sourceCount={2}
+    actions={[{ ...items[0]!, routes: [{ target: 'mote', trigger: 'send-task' }] },
+      { ...items[1]!, routes: [{ target: 'new-agent', trigger: 'confirm-launcher' }] }]}
+    newAgent={{ key: 'exact', onTask }} />)
+  const visible = () => [...dom.container.querySelectorAll<HTMLElement>('[data-mote-task-action-id]')].map(node => node.dataset.moteTaskActionId)
+  expect(visible()).toEqual(['Organize'])
+  await choose('New Agent')
+  expect(visible()).toEqual(['Analyze'])
+  expect(onTask).not.toHaveBeenCalled()
+  for (const item of items) expect(item.createTask).not.toHaveBeenCalled()
+  await click('Analyze')
+  expect(onTask).toHaveBeenCalledOnce()
+  expect(queue()).toHaveLength(0)
+})
+
+it('omits the chooser when no recipient can perform the declared operation', async () => {
+  await dom.render(<AgentTaskAction scopeKey="no-target" orientation="vertical" sourceCount={1}
+    actions={[{ ...actions()[0]!, routes: [{ target: 'existing-agent', trigger: 'confirm-handoff' }] }]}
+    existingAgentSources={[{ hostId: 'local', agentSessionId: 'other' }]} />)
+  expect(dom.container.querySelector('.mote-task-action__recipient')).toBeNull()
+  expect(dom.container.querySelector('[data-mote-task-action-id]')).toBeNull()
+  expect(dom.container.textContent).toContain('No supported recipient')
+  expect(useAppStore.getState().refreshScratchTopics).not.toHaveBeenCalled()
+})

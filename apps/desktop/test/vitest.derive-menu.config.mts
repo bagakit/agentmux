@@ -12,7 +12,7 @@ const mutations = {
   'preview-escape-dismisses-menu': ["(event.key === 'ArrowLeft' || event.key === 'Escape')", "(event.key === 'ArrowLeft')"],
   'preview-shifts-on-wide-focus': ["back={compact && !lockedPreviewId ? returnToAction : undefined}", "back={!isSample && !lockedPreviewId && (compact || selection?.via === 'reading') ? returnToAction : undefined}"],
   'show-unsupported-derivation': ['if (!fork?.unsupported || !fork.reason) return fork?.control', 'if (!fork?.unsupported || !fork.reason || fork.unsupported) return fork?.control'],
-  'ignore-direct-launch': ["!source.derived?.skipDerivePage || source.coreRequest", "true || source.coreRequest"]
+  'ignore-direct-launch': ["newAgentRoute?.trigger !== 'launch-if-ready' || source.coreRequest", "true || source.coreRequest"]
 } as const
 const mutation = process.env.AGENTMUX_DERIVE_MENU_MUTANT as keyof typeof mutations | undefined
 if (mutation && !mutations[mutation]) throw new Error('Unknown Derive menu mutation')

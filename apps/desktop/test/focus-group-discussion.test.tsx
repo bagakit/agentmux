@@ -21,7 +21,8 @@ import { moteTopic, scratchWorkspace } from './fixtures/mote-workface'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { moteConnectionTarget } from '../src/renderer/src/lib/mote-connection-default'
 import { focusGroupProjectKey, focusGroupTaskScopeKey } from '../src/renderer/src/lib/focus-group-task'
-import { agentTaskPresetPrompt, AGENT_TASK_PRESETS } from '../src/renderer/src/lib/agent-task-presets'
+import { AGENT_TASK_PRESETS } from '@agentmux/core/agent-derived-actions'
+import { agentTaskPresetPrompt } from '../src/renderer/src/lib/agent-task-presets'
 import { focusGroupTaskReference } from '../src/renderer/src/lib/focus-group-reference'
 import { openFocusGroupAgentLauncher } from '../src/renderer/src/lib/focus-group-launcher'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
@@ -694,6 +695,32 @@ it('routes a single source custom deliver action through the original Agent with
   expect(state.agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(Object.keys(state.tabs)).toEqual(Object.keys(before.tabs))
   expect(document.querySelector('[data-focus-source-menu],.focus-project-preferences')).toBeNull()
+})
+
+it('confirms a single material-only task in Launcher even with a direct Executor default', async () => {
+  const state = useAppStore.getState(), launch = vi.spyOn(state, 'launchAgent')
+  const contexts = createFocusProjectionSelector()(state).laneContexts
+  const lane = deriveFocusProjectLanes(contexts, state.config).find(item => item.projectId === other.id)!
+  expect(lane.contextRefs).toHaveLength(1)
+  const action = { id: 'deliver', label: 'Deliver task', base: 'new-agent' as const, instruction: 'Read this context.',
+    executorId: 'codex', skipDerivePage: true }
+  useAppStore.setState({ config: { ...state.config!, agentDerivedActions: { actions: [action] } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  try {
+    await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
+    expect(host.querySelector('[data-focus-source-actions]')).toBeNull()
+    await chooseRecipient()
+    expect(host.querySelector('[data-mote-task-action-id="custom:deliver"]')).not.toBeNull()
+    await click('[data-mote-task-action-id="custom:deliver"]')
+    const after = useAppStore.getState()
+    const tab = Object.values(after.tabs).find(candidate => !state.tabs[candidate.id])!
+    expect(tab?.workspaceId).toBe(other.id)
+    const regionId = tab.layout.activeRegionId
+    expect(tab.regions[regionId]).toMatchObject({ kind: 'launcher', executorId: action.executorId })
+    expect(after.agentComposerDrafts[regionId]).toBe(action.instruction)
+    expect(launch).not.toHaveBeenCalled()
+  } finally { host.remove() }
 })
 
 it('keeps the single source task when the discussion has no standalone Agent menu', async () => {

@@ -5,9 +5,9 @@ import { resolve, relative } from 'node:path'
 import base from './vitest.focus-project-appearance.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
-  'duplicate-single-custom': ['renderer/src/components/FocusGroupDiscussion.tsx', 'single ? [] : deriveTaskActions(', 'false ? [] : deriveTaskActions('],
+  'duplicate-single-custom': ['renderer/src/components/FocusGroupDiscussion.tsx', 'sourceCount, packet, Boolean(single)', 'sourceCount, packet, false'],
   'drop-single-custom': ['renderer/src/components/FocusAgentDerive.tsx', 'onDerived={derive.onDerived} ', ''],
-  'drop-group-custom': ['renderer/src/components/FocusGroupDiscussion.tsx', 'single ? [] : deriveTaskActions(', 'sourceCount === 1 ? [] : deriveTaskActions('],
+  'drop-group-custom': ['renderer/src/components/FocusGroupDiscussion.tsx', 'sourceCount, packet, Boolean(single)', 'sourceCount, packet, sourceCount === 1'],
   'choose-first-source': ['renderer/src/components/FocusGroupDiscussion.tsx', 'reference.selection.references.length === 1', 'reference.selection.references.length >= 1'],
   'forget-source-region': ['renderer/src/components/FocusAgentDerive.tsx', 'setReference(focusAgentMenuLocation(useAppStore.getState(), session).reference)', 'setReference(undefined)'],
   'reuse-source-run': ['renderer/src/components/FocusAgentDerive.tsx', '!sameAgentControl(current.control, context.control)', 'false'],
