@@ -228,13 +228,15 @@ Focus 卡片、Agents 列表、Agent Region 的右键与 More 使用同一个共
 
 ## Agent 派生动作
 
-Derive 把一个或多个准确原 Agent 的资料交给一个明确的 Agent 目的地。普通 Agent 菜单限定当前来源，Focus 使用[本次组或右键选区](focus-context.md#项目组讨论与建议)。多来源交付是一份任务和一份目标回执，原 Session、Run、工作面及未发送草稿继续保留。派生与会话生命周期分开，呈现归[共享 Agent 菜单的动作层级](../presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级)。
+**Derive（派生）是以一个或多个明确的来源 Agent 为上下文，按本次指令运行一个目标 Agent 的过程。** 未加限定的 Derive 涵盖所有派生动作和入口，包括 Take over 等官方动作、自定义动作和 Focus 预设。仅适用于某个动作或入口的规则须明确写出范围。
+
+来源决定使用哪些上下文，指令说明要做什么，目标决定由哪个 Agent 执行。目标可以是已有 Agent，也可以为本次任务新建，具体选择取决于动作支持的能力。普通 Agent 菜单限定当前来源，Focus 组菜单或多选操作使用[本次组或右键选区](focus-context.md#项目组讨论与建议)。多来源交付是一份任务和一份目标回执，原 Session、Run、工作面及未发送草稿继续保留。派生与会话生命周期分开，呈现归[共享 Agent 菜单的动作层级](../presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级)。
 
 - **派生创建的父节点。** 从一个准确原 Agent 派生并创建新的 Agent 时，原 Agent 是新 Session 的直接父节点。Core 在原创建事实中保留准确来源和操作，沿[创建关系](focus-context.md#创建关系)与 Agent 经 CUI 创建的子节点共用关联箭头和层级规则。实际认证发起者、首条输入作者及 Provider 原生会话来源各沿原事实核对，父节点关系不授予权限。多来源动作可保留所有来源，只有本次有明确的单一父节点时才进入子树。将资料交给已有 Agent、只打开派生页或尚无已确认新 Session 时，不生成新的子节点。
 - **创建与核对。** GUI 与 CUI 的 Fork 共享原 `agent.open` 的创建归属与核对入口。准确来源及选定的目的地随原操作核对，切换展示焦点不改变任一对象。原生分叉、Session 创建、实际放置及首条输入各保留独立回执，沿[从 Region 显式 fork 到新工作面](session-recovery.md#从-region-显式-fork-到新工作面)处理部分完成。
 - **官方动作。** Take over、Fork current conversation 与 Pass on experience 为官方默认提供，行为与确认各归原合同：[接手原会话的工作](session-recovery.md#接手原会话的工作)、[从 Region 显式 fork 到新工作面](session-recovery.md#从-region-显式-fork-到新工作面)与[Agent 工作经验的转正](knowledge-workflows.md#agent-工作经验的转正)。官方动作的定义只读。用户可以设置菜单显隐和该动作提供的交接默认项；隐藏只影响菜单，恢复失败等入口仍可使用 Take over。
 - **交接选择。** 支持交接的 Derive 动作为自己的可用交接项提供设置入口。未配置时各交接项均不预选；已保存偏好只预选下一次打开的、对该来源可用的选项，用户可逐项覆写。明确发起派生时冻结所选项及准确来源；继续、核对原请求沿原选择。确认条件、操作顺序和回执由各交接业务 owner 决定。当前单一来源 Take over 提供[转移 Automation 与关闭原会话](session-recovery.md#接手原会话的工作)。
-- **用户动作。** 用户可新增自己的派生动作，定义菜单名、起点及动作自有的指令正文。新 Agent 起点可允许全部 Executor，或保存一组准确 Executor ID；默认 Executor 属于这个范围。运行时按准确去向的原 Host 候选求交集。原生 Fork 继续原 Provider。派生指令是交给新会话的任务说明。
+- **用户动作。** 用户可新增自己的派生动作，定义菜单名、起点及交给目标 Agent 的任务指令。新 Agent 起点可允许全部 Executor，或保存一组准确 Executor ID；默认 Executor 属于这个范围。运行时按准确去向的原 Host 候选求交集。原生 Fork 继续原 Provider。
 - **直接启动。** 新 Agent 动作可在设置了唯一默认 Executor 后勾选「Skip Derive page」。用户明确选中单来源菜单动作时，只有默认 Executor 在当前 Host 上可用、来源与去向已唯一确认、所有启动选项均有准确值，才直接交给原派生的准入与回执路径。需选目的地、确认新值或处理未知时，打开原派生工作面并保留本次指令。Focus 选区把多来源任务交给已选接收方。去向是新 Agent 时，先准备目标项目的 Launcher，用户在那里确认启动。更改设置、打开菜单、预览和编辑均不启动 Agent。
 - **来源数。** 自定义指令可用于单个、多个或两种来源。已有指令未配置时沿用单个。Provider 原生 Fork 使用一个准确原对话；Take over、Fork 和 Pass on experience 继续沿各自单来源确认。菜单只显示能处理当前来源的动作。
 - **唯一目录。** 官方动作定义在 Core，不复制进用户列表；用户列表、官方动作的显隐与交接默认项由 Settings 的唯一 owner 保存，缺席即「没有用户动作、官方全部显示」且不回写，显式空列表保持为空。菜单、Settings 与公共 CLI 读取同一解析顺序：显示中的官方动作在前，用户动作按保存顺序在后。
