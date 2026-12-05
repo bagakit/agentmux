@@ -1,4 +1,5 @@
 import { fixtureEpoch as _followupFixtureEpoch } from '../../../test/fixture-values.mjs'
+import assert from 'node:assert/strict'
 import { appendFile, rename, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
@@ -15,6 +16,8 @@ import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { CONVERSATION_MAX_WINDOW_RECORDS, consumeConversationWindowPage, projectConversationReading, projectConversationSummary, projectConversationWindow, requestRelativeConversationView,
   type AgentConversationReadPage, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
+import type { AgentProvider } from '../src/agent-provider.js'
+import { isCompleteConversationRecord, type ConversationReadRecord } from '../src/conversation-process-detail.js'
 import type { AgentTimelineItem } from '../src/types.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
@@ -29,7 +32,25 @@ afterEach(async () => {
 })
 const native = (id: string, body = id) => ({ type: 'user', uuid: id, sessionId: 'native-main', message: { role: 'user', content: body } })
 const captured = (sid: string, id: string): AgentTimelineItem => ({ id, agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content: id, createdAt: _followupFixtureEpoch(0, 0, 1), updatedAt: _followupFixtureEpoch(0, 0, 1) })
-async function localReader(f: Awaited<ReturnType<typeof nativeHistoryFixture>>, routes = ['local']) {
+type NativeFixture = Awaited<ReturnType<typeof nativeHistoryFixture>>
+function originalItem(record: ConversationReadRecord | undefined) {
+  assert(record && isCompleteConversationRecord(record))
+  return record.original.item
+}
+function spyOnHistoryRead<K extends 'readConversationChanges' | 'readSessionHistoryPage' | 'readSessionHistoryRecord'>(provider: AgentProvider, method: K) {
+  vi.spyOn(provider, method)
+  const read = provider[method]
+  assert(read)
+  return vi.mocked(read)
+}
+async function useCapturedOnly(f: NativeFixture) {
+  const session = await f.store.readMetadata(f.session.agentSessionId)
+  assert(session)
+  const { nativeHandle, ...capturedOnly } = session
+  assert(nativeHandle)
+  await f.store.compareAndSwap(session, capturedOnly)
+}
+async function localReader(f: NativeFixture, routes = ['local']) {
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => routes.map(hostId => ({ hostId, client: f.client })) })
   await server.start(); closes.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
@@ -39,8 +60,9 @@ async function fixture(total: number, unrelated: number, sourcePages = 8) {
   const half = total / 2, f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: half }, (_, i) => native('native-' + i))))
   closes.push(f.close)
   for (let index = 0; index < half; index++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: captured(f.session.agentSessionId, 'captured-' + index) })
+  assert(f.session.nativeHandle)
   for (let index = 0; index < unrelated; index++) await f.store.compareAndSwap(null, { ...f.session, agentSessionId: 'unrelated-session-' + index,
-    run: { runId: 'unrelated-run-' + index }, nativeHandle: { ...f.session.nativeHandle!, sessionId: 'unrelated-native-' + index } as typeof f.session.nativeHandle })
+    run: { runId: 'unrelated-run-' + index }, nativeHandle: { ...f.session.nativeHandle, sessionId: 'unrelated-native-' + index } })
   const { rpc, ref } = await localReader(f)
   const read = (input: ConversationTimelineReadInput) => rpc.call('agent.conversation.inspect', input)
   const options = { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }
@@ -76,7 +98,7 @@ it('opens the same latest page in bounded work and replays it without rereading 
       ? rpc.call('agent.conversation.inspect', request) : Promise.resolve(first), input)
     const coldMs = performance.now() - coldStart
     expect(page.window.complete).toBe(true)
-    expect(page.items.map(entry => entry.kind === 'item' && entry.item.records[0]?.original.item.id)).toEqual(latest.map(item => item.uuid).reverse())
+    expect(page.items.map(entry => entry.kind === 'item' && originalItem(entry.item.records[0]).id)).toEqual(latest.map(item => item.uuid).reverse())
     const accepted = consumeConversationWindowPage(page)
     if (accepted.kind !== 'complete') throw Error('The original latest page did not complete')
     coldByteCounts.push(cold.nativeBytes)
@@ -160,8 +182,8 @@ it.each([1, 128])('native delta metadata keeps signing and the original human cl
   try { rowBytes = Number(db.prepare('SELECT octet_length(json) AS bytes FROM sessions WHERE id=?').get(agentSessionId)!.bytes) }
   finally { db.close() }
   const source = f.client.providers.get('claude')
-  const provider = vi.spyOn(source, 'readConversationChanges')
-  const history = vi.spyOn(source, 'readSessionHistoryPage'), exact = vi.spyOn(source, 'readSessionHistoryRecord')
+  const provider = spyOnHistoryRead(source, 'readConversationChanges')
+  const history = spyOnHistoryRead(source, 'readSessionHistoryPage'), exact = spyOnHistoryRead(source, 'readSessionHistoryRecord')
   const fullReads = vi.spyOn(f.store, 'readMetadata')
   const rows: number[] = []
   let readMs = 0, cloned = 0
@@ -184,8 +206,8 @@ it.each([1, 128])('native delta metadata keeps signing and the original human cl
   const page = await rpc.call('agent.conversation.changes', input)
   const result = consumeConversationWindowPage(page, undefined, base.snapshot)
   if (result.kind !== 'complete') throw Error('Expected the updated conversation')
-  const adopted = result.snapshot.units.flatMap(unit => unit.records).find(record => record.original.item.id === 'adopted')!
-  expect(adopted.original.item.conversation?.adoptedInput?.key).toEqual(key)
+  const adopted = result.snapshot.units.flatMap(unit => unit.records).find(record => originalItem(record).id === 'adopted')!
+  expect(originalItem(adopted).conversation?.adoptedInput?.key).toEqual(key)
   const deltaRows = rows.slice(), deltaReadMs = readMs
   const later = await f.client.sessionHistoryPage(agentSessionId)
   expect(later.items.find(item => item.id === 'adopted')?.conversation?.adoptedInput?.key).toEqual(key)
@@ -224,7 +246,7 @@ it.each(['operation', 'row'])('native delta metadata fences a foreign %s on the 
   const f = await nativeHistoryFixture('claude', jsonl([native('before')]))
   closes.push(f.close)
   const { agentSessionId, run } = f.session
-  const provider = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  const provider = spyOnHistoryRead(f.client.providers.get('claude'), 'readConversationChanges')
   await f.store.compareAndSwap(f.session, { ...f.session, continuity: writerExit(agentSessionId, run) })
   const checkpoint = await f.client.sessionHistoryCheckpoint(agentSessionId)
   const confirm = provider.mock.calls[0]![0].confirmNativeWriterEnded!
@@ -253,7 +275,7 @@ it.each(['withdrawn', 'other Run'])('native delta metadata rechecks %s exit evid
   const f = await nativeHistoryFixture('claude', jsonl([native('before')]))
   closes.push(f.close)
   const { agentSessionId, run } = f.session
-  const provider = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  const provider = spyOnHistoryRead(f.client.providers.get('claude'), 'readConversationChanges')
   const original = { ...f.session, continuity: writerExit(agentSessionId, run) }
   await f.store.compareAndSwap(f.session, original)
   const checkpoint = await f.client.sessionHistoryCheckpoint(agentSessionId)
@@ -274,7 +296,7 @@ it('native delta metadata retains current writer exit evidence and rechecks the 
   const f = await nativeHistoryFixture('claude', jsonl([native('before')]))
   closes.push(f.close)
   const { agentSessionId, run } = f.session
-  const provider = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  const provider = spyOnHistoryRead(f.client.providers.get('claude'), 'readConversationChanges')
   const checkpoint = await f.client.sessionHistoryCheckpoint(agentSessionId)
   expect(provider.mock.calls[0]![0].confirmNativeWriterEnded).toBeUndefined()
   await f.store.compareAndSwap(f.session, { ...f.session, continuity: writerExit(agentSessionId, run) })
@@ -327,7 +349,7 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   // Count actual Provider reads; Core may retain an exact native source without
   // traversing the public convenience methods for an unqualified current source.
   const provider = f.client.providers.get('claude')
-  const pageRead = vi.spyOn(provider, 'readSessionHistoryPage'), changes = vi.spyOn(provider, 'readConversationChanges'), capturedRead = vi.spyOn(f.store, 'readCapturedHistory'), targets = vi.spyOn(f.store, 'readHistorySource'), all = vi.spyOn(f.store, 'load')
+  const pageRead = spyOnHistoryRead(provider, 'readSessionHistoryPage'), changes = spyOnHistoryRead(provider, 'readConversationChanges'), capturedRead = vi.spyOn(f.store, 'readCapturedHistory'), targets = vi.spyOn(f.store, 'readHistorySource'), all = vi.spyOn(f.store, 'load')
   await appendFile(f.path, jsonl([native('related-native-delta', 'Original delta body '.repeat(6000))]))
   const started = performance.now()
   let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined, accepted: ConversationWindowSnapshot | undefined
@@ -358,7 +380,7 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   const originalRecords = new Map(f.snapshot.units.flatMap(unit => unit.records).map(record => [record.id, record]))
   const afterRecords = accepted!.units.flatMap(unit => unit.records)
   expect(afterRecords).toHaveLength(Math.min(total + 1, CONVERSATION_MAX_WINDOW_RECORDS))
-  const delta = afterRecords.find(record => record.original.item.id === 'related-native-delta')!
+  const delta = afterRecords.find(record => originalItem(record).id === 'related-native-delta')!
   expect(delta).toBeTruthy()
   expect(delta.original.kind === 'native' && delta.original.item.contentParts).toEqual([{ kind: 'text', text: 'Original delta body '.repeat(6000), contentEligibility: 'unconfirmed' }])
   for (const record of afterRecords) if (record !== delta) expect(record).toEqual(originalRecords.get(record.id))
@@ -374,6 +396,7 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   expect(cost.bodyMeasurements, 'Only the appended row and its new semantic unit need original body sizes').toBe(2)
   expect(cost.assemblyMeasurements, 'The consumer must measure only the new complete unit').toBe(1)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+  assert(replay)
   const replayed = await f.rpc.call('agent.conversation.changes', { ...input, cursor: replay })
   expect(replayed).toMatchObject({ update: 'unchanged', items: [], checkpoint: input.checkpoint,
     window: { view: f.snapshot.window.view, revision: f.snapshot.window.revision, replay } })
@@ -447,8 +470,7 @@ it('delivers source coverage changes with only retained base ranges', async () =
 
 it('keeps a captured-only original readable across a Hosted connection and a later real captured append', async () => {
   const f = await nativeHistoryFixture('claude', ''); closes.push(f.close)
-  const session = await f.store.readMetadata(f.session.agentSessionId)
-  await f.store.compareAndSwap(session!, { ...session!, nativeHandle: undefined })
+  await useCapturedOnly(f)
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
   const append = (id: string) => f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: captured(ref.agentSessionId, id) })
   await append('original-captured')
@@ -474,7 +496,7 @@ it('keeps a captured-only original readable across a Hosted connection and a lat
   const changed = await hosted.readConversationChanges(input)
   expect(changed.update).toMatchObject({ kind: 'relative' })
   const snapshot = consumeConversationWindowPage(changed, undefined, base)
-  expect(snapshot.kind === 'complete' && snapshot.snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))).toEqual(['later-captured', 'original-captured'])
+  expect(snapshot.kind === 'complete' && snapshot.snapshot.units.flatMap(unit => unit.records.map(record => originalItem(record).id))).toEqual(['later-captured', 'original-captured'])
   const legacy = await hosted.readConversationChanges({ ...ref, view: changed.window.view!, checkpoint: changed.checkpoint })
   expect(legacy.update).toBeUndefined()
   expect(legacy.items).toHaveLength(2)
@@ -507,17 +529,14 @@ it('keeps a captured-only original readable across a Hosted connection and a lat
   expect(response.update).toMatchObject({ kind: 'relative' })
   expect(response.items).toContainEqual({ kind: 'base', from: 0, count: 2 })
   const fromCli = consumeConversationWindowPage(response, undefined, cliBase.snapshot)
-  expect(fromCli.kind === 'complete' && fromCli.snapshot.units.flatMap(unit => unit.records).map(record => record.original.item.id))
+  expect(fromCli.kind === 'complete' && fromCli.snapshot.units.flatMap(unit => unit.records).map(record => originalItem(record).id))
     .toContain('compiled-cli-append')
 })
 
 async function outlineFixture(withNative = false) {
   const f = await nativeHistoryFixture('claude', withNative ? jsonl([native('native-opening')]) : ''); closes.push(f.close)
   const { ref, rpc } = await localReader(f, ['local', 'other-route'])
-  if (!withNative) {
-    const session = await f.store.readMetadata(ref.agentSessionId)
-    await f.store.compareAndSwap(session!, { ...session!, nativeHandle: undefined })
-  }
+  if (!withNative) await useCapturedOnly(f)
   const write = (id: string, time: number, kind: 'step' | 'peer' | 'message' = 'message', content = id) =>
     f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
       id, agentSessionId: ref.agentSessionId, source: kind === 'peer' ? 'native-hook' : 'agentmux', status: 'complete',
