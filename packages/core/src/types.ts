@@ -903,8 +903,12 @@ export type AgentSessionHistoryDescriptor = {
   history?: AgentSessionHistoryMetadata
 }
 
-/** Exact original source observation; omission reads the full retained catalog. */
-export type AgentSessionHistorySourcesOptions = { agentSessionId?: string; signal?: AbortSignal }
+/** Read one exact identity, or a bounded page ordered by Session ID (UTF-8 bytes).
+ * Resume after the last returned ID until a short page. Omission reads the complete catalogue. */
+export type AgentSessionHistorySourcesOptions = { signal?: AbortSignal } & (
+  | { agentSessionId?: string; limit?: never; afterAgentSessionId?: never }
+  | { agentSessionId?: never; limit: number; afterAgentSessionId?: string }
+)
 
 /** Native conversation pages are separate from captured AgentMux Timeline and Run byte Replay. */
 export type AgentSessionHistoryPage = {

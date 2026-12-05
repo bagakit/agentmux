@@ -496,7 +496,7 @@ export class AgentMuxHostedRuntimeService {
     if (context.signal && (invocation.method === 'clientPerformanceDiagnostics' || invocation.method === 'runtimeDiagnostics' || invocation.method === 'runtimeResourceSnapshot' || invocation.method === 'agentSessionResourceSnapshot' || invocation.method === 'runningSavedAgentResourceSnapshot')) invocation.args[0] = { signal: context.signal }
     if (invocation.method === 'sessionHistorySources') {
       if (invocation.args.length > 1) throw new AgentMuxError('Source observation accepts one exact optional scope.', 'INVALID_CONTROL_REQUEST')
-      const scope = record(invocation.args[0] === undefined ? {} : invocation.args[0], ['agentSessionId'])
+      const scope = record(invocation.args[0] === undefined ? {} : invocation.args[0], ['agentSessionId', 'limit', 'afterAgentSessionId'])
       invocation.args = [{ ...scope, ...(context.signal ? { signal: context.signal } : {}) }]
     }
     const source = context.sourceDevice

@@ -412,6 +412,8 @@ export type AgentMuxAgentSessionStore = {
   settlePromptAdmission(expected: AgentPromptSubmissionRecord, next: AgentPromptSubmissionRecord, signal?: AbortSignal): Promise<void>
   /** Resolve one original active/retired source and its reopen correlation, without catalog discovery. */
   readHistorySource(agentSessionId: string, signal?: AbortSignal): Promise<AgentSessionHistoryDescriptor | null>
+  /** Keyset read on the same retained namespace, with no cumulative body or inventory materialization. */
+  readHistorySourcesPage(after: string, limit: number, signal?: AbortSignal): Promise<AgentSessionHistoryDescriptor[]>
   /** Existing captured body bytes only; a bounded read, never imports or touches Runtime. */
   readCapturedUsage(agentSessionId: string, input: { cursor?: string; limit?: number }, signal?: AbortSignal): Promise<AgentSessionUsagePage['captured']>
   readFuturePromptIntent(agentSessionId: string, intentId: string): Promise<AgentFuturePromptIntent | null>
@@ -1695,11 +1697,29 @@ function reopenCorrelations(reservations: readonly AgentMuxLifecycleReservation[
         ? { operationId: reservation.callerOperationId } : {}) }))
 }
 
-/** One bounded catalogue, derived from the existing durable Store. */
+/** The in-memory and recovered documents have no SQL index. Only project selected IDs. */
+function historyDocumentPage(active: Iterable<AgentMuxStoredAgentSession>, retired: readonly AgentMuxRetiredAgentSession[],
+  reservations: Iterable<AgentMuxLifecycleReservation>, after: string, limit: number): AgentSessionHistoryDescriptor[] {
+  const sessions = new Map(Array.from(active, session => [session.agentSessionId, session]))
+  const closed = new Map(retired.map(session => [session.agentSessionId, session]))
+  const compare = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b))
+  const ids = [...new Set([...sessions.keys(), ...closed.keys()])].filter(id => compare(id, after) > 0).sort(compare).slice(0, limit)
+  const index = new Map(Array.from(reservations, item => [item.agentSessionId, item]))
+  return ids.map(id => {
+    const current = sessions.get(id), pending = index.get(id)
+    return sessionHistorySources(current ? [current] : [], current ? [] : [closed.get(id)!],
+      pending ? reopenCorrelations([pending]) : [])[0]!
+  })
+}
+
+/** One catalogue, derived from the existing durable Store. */
 export async function loadSessionHistorySources(store: AgentMuxAgentSessionStore, options: AgentSessionHistorySourcesOptions = {}): Promise<AgentSessionHistoryDescriptor[]> {
-  if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['agentSessionId', 'signal'].includes(key)) ||
+  if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['agentSessionId', 'signal', 'limit', 'afterAgentSessionId'].includes(key)) ||
+    options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.agentSessionId !== undefined) ||
+    options.afterAgentSessionId !== undefined && (options.limit === undefined || typeof options.afterAgentSessionId !== 'string' ||
+      !options.afterAgentSessionId || /[\0\r\n]/u.test(options.afterAgentSessionId)) ||
     options.agentSessionId !== undefined && (typeof options.agentSessionId !== 'string' || !options.agentSessionId || /[\0\r\n]/u.test(options.agentSessionId)) ||
-    options.signal !== undefined && !(options.signal instanceof AbortSignal)) throw new AgentMuxError('Source observation requires an exact optional Session selector and AbortSignal.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
+    options.signal !== undefined && !(options.signal instanceof AbortSignal)) throw new AgentMuxError('Source observation requires a valid Session selector or an ordered page and an optional AbortSignal.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
   const { signal, agentSessionId } = options
   signal?.throwIfAborted()
   return await observeRead((async () => {
@@ -1707,6 +1727,11 @@ export async function loadSessionHistorySources(store: AgentMuxAgentSessionStore
       const source = await store.readHistorySource(agentSessionId, signal)
       signal?.throwIfAborted()
       return source ? [source] : []
+    }
+    if (options.limit !== undefined) {
+      const sources = await store.readHistorySourcesPage(options.afterAgentSessionId ?? '', options.limit, signal)
+      signal?.throwIfAborted()
+      return sources
     }
     const [sessions, retired, correlations] = await Promise.all([loadAgentSessionMetadata(store, signal), store.loadRetiredAgentSessions(signal), store.loadReopenCorrelations(signal)])
     signal?.throwIfAborted()
@@ -2435,6 +2460,10 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
         !this.retiredAgentSessions.some(retired => retired.agentSessionId === value.agentSessionId)).map(value => spawnRecord('prepared', value))
     ].filter((value): value is AgentMuxSpawnRecord => value !== null)
     return structuredClone(agentSpawnPage(query, this.spawnQueryOwner, rows))
+  }
+  async readHistorySourcesPage(after: string, limit: number, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    return historyDocumentPage(this.sessions.values(), this.retiredAgentSessions, this.reservations.values(), after, limit)
   }
   async readHistorySource(agentSessionId: string, signal?: AbortSignal): Promise<AgentSessionHistoryDescriptor | null> {
     signal?.throwIfAborted()
@@ -3847,6 +3876,16 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       this.savePromptAdmission(this.db, next, true)
       this.dirty = true
     }, signal, expected.agentSessionId, undefined, false)
+  }
+
+  async readHistorySourcesPage(after: string, limit: number, signal?: AbortSignal) {
+    // Merge the primary-key ranges inside one committed read. Resolve only those
+    // IDs through the same metadata projection and reopen checks as exact reads.
+    return await this.withReadDatabase(db => {
+      const rows = db.prepare(`SELECT id FROM sessions WHERE id > ?
+        UNION SELECT id FROM retired_sessions WHERE id > ? ORDER BY id LIMIT ?`).all(after, after, limit)
+      return rows.map(row => this.historySource(db, String(row.id))!)
+    }, document => historyDocumentPage(document.sessions, document.retiredAgentSessions, document.reservations, after, limit), signal, true)
   }
 
   async readHistorySource(agentSessionId: string, signal?: AbortSignal): Promise<AgentSessionHistoryDescriptor | null> {
