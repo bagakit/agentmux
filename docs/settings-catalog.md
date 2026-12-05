@@ -67,14 +67,14 @@ AppConfig 偏好的 GUI 与 CLI 写入都经过唯一 [Main ConfigOwner](../apps
 | --- | --- | --- | --- |
 | Motes | 全局目录视图与头像尺寸。打开准确 Mote 管理其名称、头像、角色、Profile 与 SOUL。 | `amux settings inspect moteDirectoryView`、`amux settings inspect moteDirectoryAvatarSize` 查询全局目录偏好。具体 Mote 的内容沿原对象管理。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/general.ts)、[Mote 身份与协作合同](design/behavior/motes-and-coordination.md) |
 | Threads | 内部、Club、外部与 Handson 的创建方式和原关系。每种类型可以直接打开当前 Mote 的主对话设置、Club、外部交互或 Handson。 | 原 Mote 主角色、外部连接、Club 与工作 Thread 各自的公共入口管理对应配置和关系。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote-threads.tsx)、[Thread 类型与设置](design/behavior/motes-and-coordination.md#thread-类型与设置) |
-| Promotion | 允许新的 Topic 晋升与 Agent Promotion。路径及已受理请求的续办见[开关合同](design/behavior/companions-from-work.md#promotion-配置与允许开关)。 | `amux settings inspect/set promotion.enabled`。对象操作与公开入口见[公共能力](specs/public-capabilities.md)。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Agent 新晋升准入](../apps/host/src/promotion-policy.ts)、[Topic 晋升](../apps/host/src/topic-promotion.ts) |
+| Promotion | 允许新的 Topic 晋升与 Agent Promotion。路径及已受理请求的续办见[开关合同](design/behavior/companions-from-work.md#promotion-配置与允许开关)。 | `amux settings inspect promotion.enabled`、`amux settings set promotion.enabled`。对象操作与公开入口见[公共能力](specs/public-capabilities.md)。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Agent 新晋升准入](../apps/host/src/promotion-policy.ts)、[Topic 晋升](../apps/host/src/topic-promotion.ts) |
 
 ## Work
 
 | 页面 | 可修改的偏好与管理入口 | CLI 范围 | 字段与原 owner |
 | --- | --- | --- | --- |
 | Space | 项目栏密度、Git History 提交行时间（默认显示）；Open Topic directory 进入原目录。目录未确认时，Open Space 返回原工作面。Projects 转到 Mesh 的原 Host 项目入口。Topic/Project 内容仍就地管理。 | `amux settings inspect projectRailDensity`、`amux settings inspect gitHistoryShowTime`；Topic 管理另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/space.tsx)、[Main](../apps/desktop/src/main/settings/modules/general.ts)、[空间合同](design/behavior/spaces-and-layout.md) |
-| Topic | 新目录面板初次显示 Topics 或 Knowledge，默认 Topics；保存不切换已打开面板、分类或 Topic。分类、Wiki、知识和讨论继续在原对象中管理。 | `amux settings inspect/set topicDirectoryInitialView`；Topic 内容另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/topic.ts)、[真实目录消费者](../apps/desktop/src/renderer/src/components/TopicNavigationPanel.tsx) |
+| Topic | 新目录面板初次显示 Topics 或 Knowledge，默认 Topics；保存不切换已打开面板、分类或 Topic。分类、Wiki、知识和讨论继续在原对象中管理。 | `amux settings inspect topicDirectoryInitialView`、`amux settings set topicDirectoryInitialView`；Topic 内容另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/topic.ts)、[真实目录消费者](../apps/desktop/src/renderer/src/components/TopicNavigationPanel.tsx) |
 | Focus | 近期活动窗口、回复摘要、Agent 预览、近期输入、链接打开位置、新固定 Agent 的默认展示类型，个人项目固定顺序、备注、背景色与紧凑偏好，以及 Map 边界、逐级 LOD 与动态效果。当前时间尺、时区、筛选与布局留在 Focus 工作面。Map 的 Icon 形态消费 Executor 图标，大小随最近活动分档；存储表示与范围沿原字段和合同。 | `amux settings inspect focus`、`amux settings inspect focus.projects`；项目偏好沿完整 JSON 数组和原 ConfigOwner 保存，准确字段及恢复边界见[设置手册](../packages/core/guides/modules/settings.md#focus-personal-project-routes)。Map 的级数、各级字段和合法值由当前目录派生，保存语义沿 owning 合同。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/focus.tsx)、[项目偏好字段](../apps/desktop/src/shared/focus-project-preferences.ts)、[Map 字段](../apps/desktop/src/shared/focus-map-preferences.ts)、[Main 偏好](../apps/desktop/src/main/settings/modules/focus.ts)、[Main Map](../apps/desktop/src/main/settings/modules/focus-map.ts)、[Focus 合同](design/behavior/focus-context.md)、[Map 偏好合同](design/behavior/collaboration-map.md#地图呈现偏好) |
 | Goals | 新打开工作面的默认列表/看板、已完成目标显隐；常用操作默认折叠；新需求首次让准确提需 Agent 担任 Supervisor（默认开启，保存不开始 Loop）。已打开工作面仍保留自己的临时视图选择。 | `amux settings inspect goals`、`amux settings inspect goalsCommonActions.collapsed`；Goal 内容与执行另走 `goal` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/goals.tsx)、[字段](../apps/host/src/goals-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/goals.ts)、[Goals 合同](design/behavior/goals.md) |
 
@@ -145,21 +145,22 @@ Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/d
 
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
-| Lark | Check account 主动验证本机 Host 的飞书用户令牌，仅显示确认的用户 ID。具体令牌位置和权限见[配置说明](../packages/core/guides/modules/context.md)。 | `amux context account --input FILE\|-` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx)、[飞书用户适配器](../packages/connectors/src/human/feishu.ts) |
+| Lark | 主动核验本机飞书个人账号，查看适配器能力和[令牌配置](../packages/core/guides/modules/context.md#verify-a-user-account)，转到 Sources。 | `amux context connectors`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[飞书](../packages/connectors/src/human/feishu.ts) |
+| Slack | 主动核验本机工作区与用户，查看只读能力和令牌配置，转到 Sources。 | `amux context connectors`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[Slack](../packages/connectors/src/human/slack.ts) |
 
 ## Human Context
 
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
 | My Profile | 本人称呼、头像、协作背景；是否分享给新 Agent。头像为界面资料，分享开关不代表访问隔离。 | `amux settings inspect profile`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/profile.tsx)、[字段](../apps/host/src/context/human/profile.ts)、[Main](../apps/desktop/src/main/settings/modules/profile.ts) |
-| Sources | 选择本地 Mote，按页查看已共享来源和最近采集情况。可同步一页，在续页失败后重开原时间窗。 | `amux context ls`、`amux context sync` | [人侧采集](../apps/host/src/context/human/index.ts) |
-| Access & Permissions | 核对个人账号、指定会话与 Mote 后授予阅读权。撤销时核对原订阅，同时取消未使用的代发批准。 | `amux context subscribe`、`amux context revoke` | [授权与回执](../apps/host/src/context/amux/index.ts) |
+| Sources | 本人按账号和会话管理采集开关与保留方式。按页采集、补采日期范围、续页、恢复或停止补采。筛选本地历史并点读一条记录。无需 Mote。 | `amux context sources`、`amux context source`、`amux context collect`、`amux context history`、`amux context item`。[用法](../packages/core/guides/modules/context.md#manage-personal-sources-as-the-local-user) | [设置](../apps/desktop/src/renderer/src/components/settings/context/HumanSourcesPane.tsx)、[个人采集](../apps/host/src/context/human/index.ts) |
+| Access & Permissions | 按伙伴、账号和会话授权元数据、文本预览或完整内容，可限定本地历史范围。核对原消息与目的地，分别允许披露、批准单条代发或查询回执。撤销原关系和未用批准。 | `amux context subscribe`、`amux context revoke`、`amux context events`、`amux context read`、`amux context disclose`、`amux context approve`、`amux context inspect` | [设置](../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx)、[授权与回执](../apps/host/src/context/amux/index.ts) |
 
 ## Mote Context
 
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
-| Subscriptions | 查看指定 Mote 的有效订阅与已阅位置，打开页面不代为标记已读。 | `amux context ls` | [订阅视图](../apps/desktop/src/renderer/src/components/settings/modules/context.tsx)、[Mote 心跳](../apps/host/src/context/mote/index.ts) |
+| Subscriptions | 查看指定 Mote 的授权范围和已阅位置。实时订阅支持按页同步和重开失败的时间窗。仅共享指定历史的订阅不向平台采集。 | `amux context ls`、`amux context sync` | [订阅视图](../apps/desktop/src/renderer/src/components/settings/modules/context.tsx)、[Mote 心跳](../apps/host/src/context/mote/index.ts) |
 
 ## Mods
 

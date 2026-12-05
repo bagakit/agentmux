@@ -25,7 +25,7 @@
 
 [设置目录](../../settings-catalog.md#connectors)的 Connectors 先区分外部身份，再选平台。应用内对话的偏好归 Messages 下的 Conversation。[Automation](../system-ownership.md#automation) 管理时间和事件触发，使用授权后的上下文。两个 Lark 入口的图标可以相同，机器人直达链接只使用[目录中声明为 Agent 的平台](../../../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts)。个人账号由原 Host 按用户操作验证。
 
-[Desktop 的三个上下文视图](../../../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx)都通过原本机用户通道按 Mote Home 查询。Human Context 的 Sources 关注来源的采集状态，Access & Permissions 管理谁能读。Mote Context 的 Subscriptions 关注该伙伴可读的来源和当前进度。打开任一视图都不产生发送批准，也不推进已阅位置。
+Desktop 在 [Human Connectors](../../../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx) 查看用户适配器能力和核验结果。[Sources](../../../apps/desktop/src/renderer/src/components/settings/context/HumanSourcesPane.tsx) 按账号与会话管理本机个人来源，全程无需 Mote Home。[Access & Permissions 和 Subscriptions](../../../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx) 才按原 Home 查询授权和进度。三者沿用本机用户的 Core RPC。单次批准沿用原回执，桌面设置不接入发送方法。打开各页不产生发送批准，也不推进已阅位置。
 
 ## AMUX 如何连接两侧
 

@@ -434,8 +434,8 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 | Browser use | [浏览器设置与 Agent 操作](#browser-use-与-agent-操作呈现)。 |
 | Messages | [输入、对话、来信与指令](#messages-设置分组)。 |
 | Automation | [时间与事件触发、持续推进、恢复后续行与跟进](#automation-设置分组)。 |
-| Connectors | Agent Connectors 下的 Lark、Discord、Telegram 和 Slack 沿用各自的应用与机器人接入。Human Connectors 下的 Lark 单独核验本机用户身份。 |
-| Human Context | My Profile 沿用原资料和共享开关。Sources 核对来源与采集状态。Access & Permissions 按准确的 Mote Home 管理对个人账号下指定会话的授权。 |
+| Connectors | Agent Connectors 下的 Lark、Discord、Telegram 和 Slack 沿用各自的应用与机器人接入。Human Connectors 下的 Lark 和 Slack 分别核验本机用户账号。 |
+| Human Context | My Profile 沿用原资料和共享开关。Sources 由本人管理来源、采集、保留和本地历史。Access & Permissions 按准确的 Mote Home 管理阅读范围、披露和单次代发批准。 |
 | Mote Context | Subscriptions 按 Mote Home 查看该伙伴获准阅读的来源和各自进度。 |
 | Mods | 提供 Toolkit Library。 |
 
@@ -501,7 +501,11 @@ Agent Connectors 覆盖主流国内与国际对话渠道，持续补齐已有渠
 
 用户可删除一个准确的本地已保存身份。确认面展示原应用及受影响的 Mote、群或私聊关联，删除沿当前修订和同一操作回执执行，不调用远端应用删除，不删除 Mote、原会话、历史绑定、凭据历史或未知请求。既有引用明确显示身份不可用，由原配置 owner 提供改选路径，不能静默改投另一应用；该身份的自动收发停止，独立机器人和健康 Agent 继续可用。结果未确认时保留原删除请求并提供查询，不用新 operation ID 重做。
 
-[身份连接器与上下文](../../architecture/context/README.md)在设置中按主体区分。搜索同名平台须能识别身份。Agent 绑定、群和原机器人应用的直达入口只认 Agent Connectors。用户主动检查 Human Connectors 的账号时，只核对当前个人凭据；打开设置不读取凭据、不访问外部平台。用户令牌留在原 Host，账号检查不授予订阅或发送权。来源、授权和订阅页从不同视角查看同一份关系。选中本机 Mote Home 后，授权须明确账号和会话。撤销只影响该关系，采集、已阅和单次代操作边界沿[用户上下文与渠道订阅](motes-and-coordination.md#用户上下文与渠道订阅)。未确认时可重查原对象。
+[身份连接器与上下文](../../architecture/context/README.md)在设置中按主体区分。搜索同名平台须能识别身份。Agent 绑定、群和原机器人应用的直达入口只认 Agent Connectors。Human Connectors 区分适配器支持的能力与当前账号的实际权限。用户主动核验个人账号时才检查原 Host 的凭据。打开设置不访问外部平台，令牌不进入界面。账号核验不授权采集、订阅或代发。
+
+本人可在没有任何伙伴时使用 Sources。逐项确认账号、会话、是否启用与今后的保留方式，主动按页采集或补采一段时间，核对范围、缺口和失败后可用的恢复动作。停用保留本地历史。编辑现有策略或停止补采时，若原开关或保留方式已改变，提示重新核对。停止补采只影响所选范围。历史支持按时间查找、翻页和点读原件，标明仅存元数据、编辑和删除。私人采集与分享分别管理。
+
+Access & Permissions 选定本机 Mote Home，明确账号、会话、阅读级别及是否只共享指定历史。撤销前核对原关系和受影响的批准。披露时另核对同一伙伴的原件与目的地，代发按确切正文单独批准，界面不发送消息。回执不确定时按原操作查询。Subscriptions 展示同一伙伴的获授权范围、已阅位置与共享采集状态，允许按需同步实时订阅。浏览各页不推进已阅，也不改变 Automation 规则。授权和采集语义沿[用户上下文与渠道订阅](motes-and-coordination.md#用户上下文与渠道订阅)。
 
 Conversation 沿 Messages 定位，Mobile 沿 Preferences 定位。各外部渠道管理对应平台的应用、机器人身份与群关系，页内保留准确平台及实际适配器能力。分组不建立统一 Channel Runtime 或第二份配置库：设备继续由原 Host Authority 持有，应用与凭据继续由原 Connection owner 持有。共用本地存储、各 Channel 自有资料缓存与共同 amux 声明沿[《统一 timeline 的外部接入方》](conversation-channels.md#统一-timeline-的外部接入方)与[《平台资料与头像》](conversation-channels.md#平台资料与头像)，设置不另存业务事实。产品入口变化保全已保存身份、原请求、现有接收与群绑定；打开设置或发现适配器不自动注册、建群、授权或启动 Agent。
 
