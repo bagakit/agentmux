@@ -7376,9 +7376,12 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
     operationId,
     ...(mainThread ? { mainThread: true as const } : inputEpoch === undefined ? {} : { inputEpoch }),
     promptCondition: options?.goalContinuation ? validateAgentPromptCondition(options.goalContinuation.condition) : null,
-    ...(directInputBinding ? mainThread ? { mainThreadTerminal: { expectedRoleRevision: options.moteMain!.expectedRoleRevision,
-      hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, expectedRun: directInputBinding.expectedRun } }
-      : { directInputBinding, runId: directInputBinding.expectedRun.runId } : {}),
+    // Supplying an original terminal authorizes that carrier on the same healthy Run.
+    ...(mainThread && directInputBinding?.admissionIntent.kind === 'manual-actor'
+      ? { mainThreadTerminal: { expectedRoleRevision: options.moteMain!.expectedRoleRevision,
+          hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, expectedRun: directInputBinding.expectedRun } }
+      : {}),
+    ...(!mainThread && directInputBinding ? { directInputBinding, runId: directInputBinding.expectedRun.runId } : {}),
     ...(!mainThread && (directInputBinding || options?.originalSession) ? { directInputControl: structuredClone(browserRecipient ?? session.control) } : {}),
     ...(options?.originalMember ? { originalMember: structuredClone(options.originalMember) } : {}),
     ...(options?.execution === undefined ? {} : { execution: options.execution }),
