@@ -56,6 +56,10 @@ const postFields = new Map<string, readonly string[]>([
   ['code_block', ['tag', 'text', 'language']]
 ])
 
+function unreadImage(key: unknown, ordinal: number): string {
+  return `[Image ${ordinal} not read; original Feishu resource ${JSON.stringify(feishuIdentity(key))}]`
+}
+
 /** Inbound post at-nodes reference mention keys, not the outbound user-id namespace. Images retain an explicit unread position. */
 function postBody(content: string, mentions: FeishuMessageEvent['event']['message']['mentions'], botOpenId: string): { body: string; mentioned: boolean } {
   const parsed = object(JSON.parse(content))
@@ -96,8 +100,7 @@ function postBody(content: string, mentions: FeishuMessageEvent['event']['messag
         return `[${node.text}](${node.href})`
       }
       if (node.tag === 'img') {
-        const imageKey = feishuIdentity(node.image_key)
-        return `[Image ${++imageOrdinal} not read; original Feishu resource ${JSON.stringify(imageKey)}]`
+        return unreadImage(node.image_key, ++imageOrdinal)
       }
       const key = feishuIdentity(node.user_id), target = byKey.get(key)
       if (node.user_name !== undefined && typeof node.user_name !== 'string' || target?.name !== undefined && typeof target.name !== 'string') feishuFailure('FEISHU_CONTENT_INVALID')
@@ -117,7 +120,14 @@ export function projectFeishuMessage(payload: FeishuMessageEvent, application: C
     if (typeof content !== 'string') unsupported = true
     else if (type === 'post') ({ body, mentioned } = postBody(content, message.mentions, botOpenId))
     else if (type === 'share_chat') body = sharedChatBody(content, application.domain)
-    else if (type === 'text') {
+    else if (type === 'image') {
+      const image = object(JSON.parse(content))
+      if (Object.keys(image).some(key => key !== 'image_key')) feishuFailure('FEISHU_CONTENT_INVALID')
+      body = unreadImage(image.image_key, 1)
+    } else if (type === 'merge_forward' && content.trim()) {
+      // Only the outer message identifies the container. Its opaque placeholder cannot speak for the authors inside.
+      body = `[Merged forward not read; original Feishu message ${JSON.stringify(message.message_id)}]`
+    } else if (type === 'text') {
       body = feishuTextBody(content)
       mentioned = message.mentions?.some(mention => mention.id.open_id === botOpenId) ?? false
     } else unsupported = true
