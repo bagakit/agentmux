@@ -15,7 +15,8 @@
     "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts",
     "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
     "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts",
-    "original-message-candidates": "packages/core/test/conversation-input-entity.test.ts"
+    "original-message-candidates": "packages/core/test/conversation-input-entity.test.ts",
+    "native-turn-model": "packages/core/test/native-completion-authority.test.ts"
   },
   "coverage": {
     "performance": [
@@ -37,5 +38,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "b1afb64fd14dd5725d2de9c141474111e99ede0d68d8569323ca598266c4b148"
+  "revision": "e9f3bd84d54decf287c9f6dc746a84083be662cd9d7afcb2b9b94c39518a3764"
 }

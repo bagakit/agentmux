@@ -60,7 +60,8 @@
     "agent-selector-lazy-search": "apps/desktop/test/existing-agent-field.test.tsx",
     "recall-recovery-art": "apps/desktop/test/recall-open-recovery.test.tsx",
     "historical-input-receipts": "packages/client-ui/test/conversation-event-reading.test.tsx",
-    "recall-message-markdown": "packages/client-ui/test/note-message-markdown.test.ts"
+    "recall-message-markdown": "packages/client-ui/test/note-message-markdown.test.ts",
+    "composer-line-selection": "apps/desktop/test/composer-paste-selection.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -146,7 +147,8 @@
       "selection-ranked-filter",
       "recall-recovery-art",
       "historical-input-receipts",
-      "recall-message-markdown"
+      "recall-message-markdown",
+      "composer-line-selection"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -155,5 +157,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "f8f107daf20c6c1e12bc6caee67afdfc584d43a914f6e2ea4fb0597069c02625"
+  "revision": "b08883618c14f725c15d55538960b2814cc58589f099415cc1c27296823b2275"
 }

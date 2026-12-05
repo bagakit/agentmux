@@ -374,7 +374,9 @@
     "automation-calendar": "apps/desktop/test/mote-calendar.test.tsx",
     "automation-calendar-cost": "apps/desktop/test/mote-calendar-related-cost.test.tsx",
     "published-settings": "apps/desktop/test/settings-modules-control.test.ts",
-    "recall-card-attribution": "apps/desktop/test/recall-card-update.test.ts"
+    "recall-card-attribution": "apps/desktop/test/recall-card-update.test.ts",
+    "composer-line-selection": "apps/desktop/test/composer-paste-selection.test.tsx",
+    "composer-follow-up-refresh": "apps/desktop/test/composer-follow-up-selection.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -784,7 +786,9 @@
       "automation-hooks-settings",
       "automation-navigation",
       "automation-fields",
-      "automation-calendar"
+      "automation-calendar",
+      "composer-line-selection",
+      "composer-follow-up-refresh"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -837,5 +841,5 @@
       "recall-reading-points"
     ]
   },
-  "revision": "464178b118bceb905e5576306d789e7d117ec2a5fddbb11dade81e367dfa30f6"
+  "revision": "bb26ac6c46660568f3e9f315b3a9043dcc56b5e7bdc35879a98aa027e279adaa"
 }
