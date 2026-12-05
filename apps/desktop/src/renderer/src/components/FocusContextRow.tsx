@@ -16,7 +16,7 @@ import { FocusAgentNameEdit } from './FocusAgentNameEdit'
 import { AgentContextContent, FocusShortcutHeading, mandatoryAgentContextDetails } from './AgentContextContent'
 import type { FocusContextIdentity } from '../lib/focus-context-identity'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
-import { FocusGoalLinks } from './FocusGoalLinks'
+import { FocusDecision, FocusGoalLinks } from './FocusGoalLinks'
 import { FocusContextStatus, FocusRecoveryMark } from './FocusContextState'
 import type { FocusGoalLinks as GoalLinks } from '../lib/focus-goal-links'
 import type { FocusTopicHeading } from '../lib/focus-collection-lanes'
@@ -132,6 +132,7 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   const fork = operations.length ? <OperationFeedback originals={operations} compact="focus-fork" onOpen={hover.close} /> : null
   return <div className="focus-context-card">
     {main}
+    {goalLinks?.items.map(link => link.decision ? <FocusDecision key={link.goalId} goal={link} /> : null)}
     {!list ? <FocusZoneFooter zone={topic} card status={<>{status}{fork}</>}
       metadata={<>{deviceLabel}{rename ? age : null}{context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}</>}
       actions={goal || pinControl || createdBy || createdAgents ? <>{goal}{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : null} /> : null}

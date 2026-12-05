@@ -33,7 +33,7 @@ const ticketStep: Record<Ticket['next'], string> = {
 }
 const resultStep: Record<NonNullable<Goal['resultState']>, string> = {
   'awaiting-report': 'Awaiting result report', 'awaiting-evidence': 'Agent to verify evidence',
-  'awaiting-acceptance': 'Review results', 'mote-verifying': 'Mote to verify results', 'handoff-unconfirmed': 'Mote handoff unconfirmed'
+  'awaiting-decision': 'Decide', 'awaiting-acceptance': 'Review results', 'mote-verifying': 'Mote to verify results', 'handoff-unconfirmed': 'Mote handoff unconfirmed'
 }
 
 function TicketExecutor({ executor, host }: { executor: NonNullable<Ticket['executor']>; host: HostConfig }) {
@@ -75,7 +75,7 @@ function ticketRows(sources: TicketSource[], project: string, query: string) {
         if (rows) rows.push(row)
         else groups.set(state, [row])
       }
-      if (resultState) add(!stale && resultState === 'awaiting-acceptance' ? 'you' : 'results')
+      if (resultState) add(!stale && (resultState === 'awaiting-acceptance' || resultState === 'awaiting-decision') ? 'you' : 'results')
       for (const node of nodes) add(node.state, node)
     }
   }
@@ -191,7 +191,7 @@ export function GoalActiveTickets({ search, viewSwitch, demands, project, onProj
                   <span className="goals-row__copy"><strong>{node?.title ?? title}</strong>
                     <span className="goals-ticket-row__context">
                       {projectName && <span className="goals-row__project">{projectName}</span>}
-                      {node ? title : 'Goal result'}
+                      {node ? title : resultState === 'awaiting-decision' ? 'Decision requested' : 'Goal result'}
                     </span>
                   </span>
                   <span className="goals-ticket-row__next">

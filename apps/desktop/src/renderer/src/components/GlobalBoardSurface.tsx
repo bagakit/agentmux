@@ -201,6 +201,7 @@ export function GlobalBoardSurface() {
       </div>
     }
     if (acknowledgementFailed(demand.id)) return entry('Check acknowledgement', 'Check', 'refresh')
+    if (action === 'answer') return entry('Decide', 'Decide', 'review')
     if (action === 'handoff') return closeoutAction(demand, action, compact, tone)
     if (action === 'review-results' || action === 'review-proposal')
       return entry(action === 'review-results' ? 'Review results' : 'Review proposal', action === 'review-results' ? 'Review' : 'Proposal', 'review', 'results')

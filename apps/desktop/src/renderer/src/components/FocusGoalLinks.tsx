@@ -9,6 +9,7 @@ import { GoalPlanThumbnail } from './GoalPlanThumbnail'
 import { GoalPlanMark, goalPlanStateLabel } from './GoalPlanState'
 
 const GoalIcon = semanticIconComponent('object.goal')
+const ForwardIcon = semanticIconComponent('navigation.forward')
 const TicketIcon = semanticIconComponent('object.goal-ticket')
 
 function ticketCountLabel(count: number, incomplete: boolean, acrossGoals = false) {
@@ -71,13 +72,23 @@ function GoalEntry({ goal, sources, onSelect, onSelectTicket }: { goal: FocusGoa
   const closed = goal.status === 'done' || goal.status === 'cancelled'
   return <Menu.Group className="focus-goal__group">
     <Menu.Item className="tab-context-menu__item focus-goal__item" data-goal-id={goal.goalId} onSelect={onSelect}>
-      <span><strong>{goal.title}</strong><small>{goal.status.replaceAll('_', ' ')}{closed ? ' · Historical Goal' : ''}</small>
+      <span><strong>{goal.title}</strong>
+        {goal.decision && <span className="focus-goal__question">{goal.decision.question}</span>}<small>{goal.status.replaceAll('_', ' ')}{closed ? ' · Historical Goal' : ''}</small>
         {goal.confirmedRoles.length ? <Roles roles={goal.confirmedRoles} sources={sources} /> : null}
         {goal.unconfirmedRoles.length ? <Roles roles={goal.unconfirmedRoles} sources={sources} showHostLabel={goal.confirmed} unconfirmed /> : null}
       </span>
     </Menu.Item>
     {goal.ticketReading ? <TicketEntries reading={goal.ticketReading} onSelect={onSelectTicket} /> : null}
   </Menu.Group>
+}
+
+/** The question opens its own Goal. It never sends input or changes the card's workface. */
+export function FocusDecision({ goal }: { goal: FocusGoalLink }) {
+  const navigate = useGoalNavigation()
+  return <button type="button" className="focus-decision" onClick={() => void navigate(goal.goalId)}
+    title={goal.title + ' · ' + goal.decision!.question}>
+    <strong>Decide</strong><span>{goal.decision!.question}</span><ForwardIcon size={13} aria-hidden="true" />
+  </button>
 }
 
 /** Secondary Goal viewing; the original card remains an independent workface action. */
@@ -94,6 +105,7 @@ export const FocusGoalLinks = memo(function FocusGoalLinks({ links, onOpenChange
   const hasTicketCount = Boolean(links.ticketCount || links.ticketsIncomplete)
   const goalLabel = unknown ? 'Possible Goal links · Session Host unconfirmed' : `${links.confirmedCount} ${links.confirmedCount === 1 ? 'Goal' : 'Goals'}${candidates.length ? ' · additional possible Goal links' : ''}`
   const label = hasTicketCount ? `${goalLabel} · ${ticketCountLabel(links.ticketCount, links.ticketsIncomplete, links.confirmedCount > 1)}` : goalLabel
+  const requests = confirmed.filter(goal => goal.decision)
   const single = links.items.length === 1 ? links.items[0] : undefined
   const select = (goalId: string) => { change(false); void navigate(goalId) }
   const selectTicket = (goal: FocusGoalLink, nodeId: string) => { change(false); void navigate(goal.goalId, { nodeId, address: goal.ticketReading?.address }) }
@@ -116,7 +128,7 @@ export const FocusGoalLinks = memo(function FocusGoalLinks({ links, onOpenChange
         }
       }}>
       {confirmed.length ? <><Menu.Label className="focus-goal__label">{links.confirmedCount === 1 ? 'Goal relationship' : `${links.confirmedCount} Goal relationships`}</Menu.Label>
-        {confirmed.map(entry)}</> : null}
+        {requests.map(entry)}{confirmed.filter(goal => !goal.decision).map(entry)}</> : null}
       {candidates.length ? <>{confirmed.length ? <Menu.Separator /> : null}<Menu.Label className="focus-goal__label">Possible Goal links · Session Host unconfirmed</Menu.Label>
         {candidates.map(entry)}</> : null}
       <Menu.Separator /><Menu.Item className="tab-context-menu__item focus-goal__references" aria-expanded={sources}
@@ -133,6 +145,7 @@ export function AgentGoalRelationships({ links }: { links: Links }) {
     <ul>{links.items.map(goal => <li key={goal.goalId} data-goal-id={goal.goalId}>
       <button type="button" onClick={() => void navigate(goal.goalId)}>{goal.title}</button>
       <small>{goal.status.replaceAll('_', ' ')}{goal.status === 'done' || goal.status === 'cancelled' ? ' · Historical Goal' : ''}</small>
+      {goal.decision && <small className="focus-goal__question">{goal.decision.question}</small>}
       {goal.ticketReading ? <small>{ticketCountLabel(goal.ticketReading.items.length, goal.ticketReading.incomplete)}</small> : null}
       {goal.confirmedRoles.length ? <Roles roles={goal.confirmedRoles} sources={false} /> : null}
       {goal.unconfirmedRoles.length ? <Roles roles={goal.unconfirmedRoles} sources={false} unconfirmed /> : null}

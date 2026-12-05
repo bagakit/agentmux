@@ -2,6 +2,7 @@ import type { GoalFreshness } from '../lib/goal-freshness'
 import { GoalFreshnessBanner } from './GoalFreshness'
 import { GoalClosure } from './GoalClosure'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { GoalDecision } from './GoalDecision'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { deriveObjectId } from '@agentmux/identity'
 import { goalConclusion, goalWorkEnded } from '@agentmux/demand/goals'
@@ -337,7 +338,8 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
       </button> : null} />
   </div>
   const stage = acknowledgementFeedback.failure ? 'you' : fact.stage
-  const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.text
+  const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.action === 'answer' ? 'Needs your decision' : fact.text
+  const decision = demand.decisionRequests?.at(-1)
   const missingDoneReport = demand.status === 'done' && !demand.grounding
   const readReport = Boolean(demand.grounding) && (fact.source.kind === 'results' || fact.source.kind === 'definition' && !demand.alignment)
   const reviewResults = fact.action === 'review-results'
@@ -417,6 +419,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             </div>
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
+          {decision && <GoalDecision key={JSON.stringify([demand.id, decision.id])} demand={demand} request={decision} />}
           {chooseSupervisor ? <div className="goal-handoff-options">{closeoutAction}
             <button type="button" className="goals-detail__current-work" onClick={() => setInspectorRole('assign-and-request')}>{supervisorAction === 'inspect' ? 'Choose Supervisor to inspect' : 'Choose Supervisor to advance'}</button>
           </div> : closeoutAction}

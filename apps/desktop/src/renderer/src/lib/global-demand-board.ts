@@ -62,6 +62,7 @@ export type DemandRecord = {
   patrolObservations?: import('@agentmux/core/goal-patrol').GoalPatrolObservation[]
   responsibility?: import('@agentmux/core/goal-responsibility').GoalResponsibilityObservation
   activities?: DemandActivity[]
+  decisionRequests?: import('@agentmux/demand/goals').GoalDecisionRequest[]
   decisions?: DemandDecision[]
   alignment?: DemandAlignment
   closures?: GoalClosure[]

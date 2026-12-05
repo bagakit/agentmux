@@ -1653,6 +1653,7 @@ export type AppState = GitReadingActions & {
   refreshDemand(demandId: string, activity?: 'latest'): Promise<void>
   confirmDemandGoal(demandId: string, expectedRevision: number, continueWith?: import('@agentmux/demand/goal-patrol').GoalConfirmationRecipient): Promise<void>
   closeDemandGoal(demandId: string, request: import('@agentmux/demand/goals').GoalClosureRequest): Promise<void>
+  answerGoalDecision(demandId: string, decisionId: string, optionId: string, operationId: string): Promise<void>
   acceptDemandResult(demandId: string, expectedAlignmentRevision: number, expectedSubmissionId: string, acceptGaps?: boolean, finish?: boolean, unknownResults?: import('@agentmux/demand/goals').UnknownGoalResult[], expectedWorkRound?: number): Promise<void>
   createDemand(input: {
     title: string
@@ -2380,6 +2381,7 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     ...(sameOwner && retained?.responsibility ? { responsibility: retained.responsibility } : {}),
     ...(demand.progressUpdates ? { progressUpdates: demand.progressUpdates } : {}),
     ...(demand.patrols ? { patrols: demand.patrols } : {}),
+    ...(demand.decisionRequests ? { decisionRequests: demand.decisionRequests } : {}),
     ...(demand.plan ? { plan: demand.plan, ...(demand.planState ? { planState: demand.planState } : {}) } : {}),
     ...(demand.planStateIssue ? { planStateIssue: demand.planStateIssue } : {}),
     ...(demand.goalLoop ? { goalLoop: demand.goalLoop } : {}),
@@ -11826,6 +11828,24 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     set(state => {
       const current = state.demands[id]
       return current && current.updatedAt > demand.updatedAt ? state : { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } }
+    })
+    refreshKnownGoalResponsibilities([id])
+  },
+  async answerGoalDecision(id, decisionId, optionId, operationId) {
+    const owner = get().demands[id]?.address
+    const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.decision',
+      requestId: operationId, demandId: id, action: { kind: 'answer', decisionId, optionId } })
+    if (result.operation !== 'demand.decision' || result.receipt.demandId !== id || result.receipt.requestId !== operationId ||
+        result.receipt.decisionId !== decisionId || result.demand.id !== id || !sameGoalOwner(owner, result.demand.address))
+      throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The receipt does not match this decision.')
+    const demand = hostGoalRecord(result.demand)
+    const answer = demand.decisionRequests?.find(request => request.id === decisionId)?.resolution
+    if (answer?.kind !== 'answer' || answer.operationId !== operationId || answer.optionId !== optionId)
+      throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The saved choice could not be verified.')
+    set(state => {
+      const current = state.demands[id]
+      return current && sameGoalOwner(current.address, owner)
+        ? { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } } : state
     })
     refreshKnownGoalResponsibilities([id])
   },

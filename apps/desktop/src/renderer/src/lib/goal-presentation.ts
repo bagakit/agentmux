@@ -1,6 +1,6 @@
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
-import { alignmentConfirmationIssue, goalConclusion, goalPlanReviewState, groundingAcceptanceIssue, isDemandEvidenceReference, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
+import { pendingGoalDecision, alignmentConfirmationIssue, goalConclusion, goalPlanReviewState, groundingAcceptanceIssue, isDemandEvidenceReference, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
 import type { DemandPatrol } from '@agentmux/demand/goal-patrol'
 import type { DemandRecord } from './global-demand-board'
@@ -21,6 +21,7 @@ import { goalStartNextRow, type GoalStartRow } from './goal-start-presentation'
 export const GOAL_STAGES = ['you', 'attention', 'define', 'agents', 'unknown', 'finished'] as const
 export type GoalStage = (typeof GOAL_STAGES)[number]
 export function goalPatrolRequestLabel(patrol: DemandPatrol): string {
+  if (patrol.purpose === 'decision') return 'Decision notification'
   if (patrol.purpose === 'plan') return 'Plan requested'
   if (patrol.purpose === 'confirmation') return 'Continuation requested'
   if (patrol.purpose === 'advance') return 'Supervisor reminder prepared'
@@ -33,10 +34,11 @@ export type GoalNextStepSource =
   | { kind: 'delegation'; operationId: string; sourceMessageId: string; hostId: string; agentSessionId: string; runId: string; replyMessageId?: string }
   | { kind: 'patrol'; operationId: string }
   | { kind: 'closeout'; operationId: string }
+  | { kind: 'decision'; decisionId: string }
   | { kind: 'plan' }
   | { kind: 'goal' }
-export type GoalNextStepFact = { stage: GoalStage; text: string; source: GoalNextStepSource; action?: 'handoff' | 'review-results' | 'review-proposal' | 'view-ready'; mark?: 'unknown' }
-type GoalNextStepInput = Pick<DemandRecord, 'id' | 'alignment' | 'grounding' | 'closures' | 'status' | 'supervisorSessionId' | 'delegations' | 'delegationObservations' | 'delegationObservationIssue' | 'dispatches' | 'startObservations' | 'patrols' | 'patrolObservations' | 'plan' | 'planState' | 'closeoutHandoff' | 'responsibility'>
+export type GoalNextStepFact = { stage: GoalStage; text: string; source: GoalNextStepSource; action?: 'answer' | 'handoff' | 'review-results' | 'review-proposal' | 'view-ready'; mark?: 'unknown' }
+type GoalNextStepInput = Pick<DemandRecord, 'id' | 'decisionRequests' | 'alignment' | 'grounding' | 'closures' | 'status' | 'supervisorSessionId' | 'delegations' | 'delegationObservations' | 'delegationObservationIssue' | 'dispatches' | 'startObservations' | 'patrols' | 'patrolObservations' | 'plan' | 'planState' | 'closeoutHandoff' | 'responsibility'>
 
 const DELEGATION_STAGE: Record<GoalDelegationRow['state'], GoalStage> = {
   // A worker report is collected and verified by the Supervisor Agent before a person reviews it.
@@ -88,6 +90,8 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   if (conclusion.kind === 'finished' || conclusion.kind === 'finished-with-gaps') {
     return { stage: 'finished', text: conclusion.kind === 'finished' ? 'Accepted · Finished' : 'Accepted with gaps · Finished', source: resultSource }
   }
+  const decision = pendingGoalDecision(demand)
+  if (decision) return { stage: 'you', text: decision.question, action: 'answer', source: { kind: 'decision', decisionId: decision.id } }
   if (conclusion.kind === 'accepted-open') return { stage: 'agents',
     text: hasGaps ? 'Accepted with gaps · Goal open' : 'Accepted · Goal open', source: resultSource }
   const planReview = goalPlanReviewState(demand.status, alignment, grounding)

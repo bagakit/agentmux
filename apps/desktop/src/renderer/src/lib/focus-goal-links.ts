@@ -1,3 +1,4 @@
+import { pendingGoalDecision } from '@agentmux/demand/goals'
 import { demandRelationKey, projectDemandRelations, type GoalRelationRole, type GoalRelation, type DemandRelations } from '@agentmux/demand/relations'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
 import type { GoalPlanStateNode } from '@agentmux/demand/goal-plan'
@@ -15,12 +16,23 @@ export type FocusGoalLink = Pick<GoalRelation, 'goalId' | 'title' | 'status'> & 
   confirmedRoles: readonly GoalRelationRole[]
   unconfirmedRoles: readonly GoalRelationRole[]
   ticketReading?: FocusGoalTicketReading
+  decision?: { id: string; question: string }
 }
 export type FocusGoalLinks = { items: readonly FocusGoalLink[]; confirmedCount: number; ticketCount: number; ticketsIncomplete: boolean }
 export const focusGoalCardKey = (hostId: string, presentationId: string) => JSON.stringify([hostId, presentationId])
 const EMPTY_ROLES: readonly GoalRelationRole[] = []
-type IndexedRelation = GoalRelation & Pick<FocusGoalLink, 'ticketReading'>
+type IndexedRelation = GoalRelation & Pick<FocusGoalLink, 'ticketReading' | 'decision'>
 type RelationRows = ReadonlyMap<string, readonly IndexedRelation[]>
+
+function qualifyCurrentWork(goal: DemandRecord, qualified: DemandRelations['qualified']): RelationRows {
+  const rows = qualifyTickets(goal, qualified)
+  const request = pendingGoalDecision(goal)
+  if (!request) return rows
+  const key = demandRelationKey(request.askedBy.hostId, request.askedBy.agentSessionId)
+  const original = rows.get(key)
+  if (!original?.some(row => row.roles.some(role => role.source.kind === 'decision' && role.source.id === request.id))) return rows
+  return new Map(rows).set(key, original.map(row => ({ ...row, decision: { id: request.id, question: request.question } })))
+}
 
 function merge(confirmed: readonly IndexedRelation[] = [], unconfirmed: readonly IndexedRelation[] = []): FocusGoalLinks {
   const goals = new Map<string, FocusGoalLink>()
@@ -114,7 +126,7 @@ export function createFocusGoalLinksSelector() {
         const old = contributions.get(id), goal = input.demands[id]
         if (old?.goal === goal) continue
         const value = goal ? projectDemandRelations([goal]) : undefined
-        const exact = goal && value ? qualifyTickets(goal, value.qualified) : undefined
+        const exact = goal && value ? qualifyCurrentWork(goal, value.qualified) : undefined
         replace(qualified, id, old?.qualified, exact, affectedQualified)
         replace(unqualified, id, old?.unqualified, value?.unqualified, affectedBare)
         if (goal && value && exact) contributions.set(id, { goal, qualified: exact, unqualified: value.unqualified }); else contributions.delete(id)
