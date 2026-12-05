@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readPage, userToken } from './access.js'
+import { ContextAccessError, readPage, userToken } from './access.js'
+import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
@@ -22,10 +23,21 @@ async function request(path: string, token: string, signal?: AbortSignal, body?:
     // Bound a single decoded page before buffering it. Allow for escaped bodies plus native metadata.
     const limit = path.startsWith(messages) && !body ? pageSize * FEISHU_MESSAGE_BODY_BYTES * 8 : 512 * 1024
     const reply = record(await readPage(response, limit))
-    if (reply.code !== 0) return invalid()
+    if (!response.ok || reply.code !== 0) {
+      switch (reply.code) {
+        case 20006: case 99991677:
+          throw new ContextAccessError('Feishu user token expired. Renew the original user token, replace the private Host file and verify the account.', 'FEISHU_CONTEXT_CREDENTIAL_EXPIRED')
+        case 99991668: case 99991671:
+          throw new ContextAccessError('Feishu rejected authentication. Check the original user token and API support for user access.', 'FEISHU_CONTEXT_CREDENTIAL_REJECTED')
+        case 99991672: case 99991676: case 99991679:
+          throw new ContextAccessError('Check Feishu application scopes and original user authorization for this operation.', 'FEISHU_CONTEXT_PERMISSION_DENIED')
+        default: return invalid()
+      }
+    }
     return record(reply.data)
-  } catch {
+  } catch (error) {
     if (body !== undefined) throw new AgentMuxError('Feishu send unconfirmed. Inspect the original operation before any further action.', 'FEISHU_CONTEXT_SEND_UNCONFIRMED')
+    if (error instanceof ContextAccessError) throw error
     throw new AgentMuxError('Feishu read unconfirmed. Check the user token and permissions on this Host, then retry.', 'FEISHU_CONTEXT_READ_UNCONFIRMED')
   }
 }
@@ -44,9 +56,13 @@ async function userIdentity(directory?: string, signal?: AbortSignal) {
 async function authenticate(source: ContextSource, directory?: string, signal?: AbortSignal) {
   if (source.adapterId !== 'feishu' || !isOpenId(source.accountId) || !/^oc_[\w-]+$/u.test(source.channelId))
     throw new AgentMuxError('Select a Feishu user open ID and a chat ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
+  return accountToken(source.accountId, directory, signal)
+}
+
+async function accountToken(expected: string, directory?: string, signal?: AbortSignal) {
   const { token, accountId } = await userIdentity(directory, signal)
-  if (accountId !== source.accountId)
-    throw new AgentMuxError('The authorized Feishu user differs from the subscription. Restore the original account.', 'FEISHU_CONTEXT_ACCOUNT_MISMATCH')
+  if (accountId !== expected)
+    throw new AgentMuxError('Restore the original Feishu user account.', 'FEISHU_CONTEXT_ACCOUNT_MISMATCH')
   return token
 }
 
@@ -119,9 +135,20 @@ function matchesText(body: unknown, expected: string) {
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
   return {
     adapterId: 'feishu',
-    capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
+    capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
     async account(signal) {
       return (await userIdentity(directory, signal)).accountId
+    },
+    async discover(accountId, after, assertCurrent, signal) {
+      if (!isOpenId(accountId)) throw new AgentMuxError('Select a Feishu user open ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
+      const query = new URLSearchParams({ page_size: String(discoverySize) })
+      if (after !== undefined) query.set('page_token', discoveryCursor(after))
+      const token = await accountToken(accountId, directory, signal)
+      await assertCurrent()
+      signal?.throwIfAborted()
+      const data = await request('/im/v1/chats?' + query, token, signal)
+      if (typeof data.has_more !== 'boolean') invalidDiscovery()
+      return discoveryPage(data.items, data.has_more ? discoveryCursor(data.page_token) : null, after, 'chat_id', /^oc_[\w-]+$/u)
     },
     openWindow: openHistoryWindow,
     openLiveWindow,

@@ -1,3 +1,6 @@
+import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
+import { denied } from './context/store.js'
+import type { UserContextCaller } from '@agentmux/core'
 import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap,
@@ -27,6 +30,21 @@ export class AutomationJournal {
     private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
     private readonly position: (target: MotePreferencesTarget, mote: string, id: string) =>
       { source: ContextSource; reviewed: number; through: number }) {}
+
+  execution(input:MatchRequest, mote:string, agent:NonNullable<UserContextCaller['agent']>) {
+    if (!this.rules) denied()
+    return matchReceipt(this.db,input,scopeKey(input.target,mote),agent)
+  }
+
+  matches(input:MatchRequest, mote:string, agent:UserContextCaller['agent'],
+    subscription:(id:string)=>ContextSubscription, verify?:(id:string,at:number,thread:string)=>boolean) {
+    if (!this.rules) denied()
+    const row = matchReceipt(this.db,input,scopeKey(input.target,mote),agent)
+    if (agent && (!row.threadId || !verify?.(row.schedule,row.at,row.threadId))) denied()
+    const sub=subscription(row.subscription)
+    this.position(input.target,mote,row.subscription)
+    return readMatches(this.db,input,sub)
+  }
 
   private installed() {
     return !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_hooks'").get()

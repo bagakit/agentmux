@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type UserContextChannel } from '@agentmux/core'
 import { messageTs, object, slackId, SlackRateLimit, userId } from '../adapters/slack/protocol.js'
-import { readPage, userToken } from './access.js'
+import { ContextAccessError, readPage, userToken } from './access.js'
+import { discoveryCursor, discoveryPage, discoverySize } from './discovery.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 
 // Unlisted apps can be limited to 15 results. Read a single native page, including short pages.
@@ -91,7 +92,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
   }
 
   async function read(scope: string, token: string, signal?: AbortSignal, query?: URLSearchParams,
-    method: 'conversations.history' | 'conversations.info' = 'conversations.history') {
+    method: 'conversations.history' | 'conversations.info' | 'users.conversations' = 'conversations.history') {
     available(scope)
     const timeout = AbortSignal.timeout(20_000)
     const endpoint = query ? method + '?' + query : 'auth.test'
@@ -111,10 +112,22 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
         throw blocked.get(scope) ?? limit
       }
       const reply = object(await readPage(response, query && method === 'conversations.history' ? 4 * 1024 * 1024 : 512 * 1024))
-      if (reply.ok !== true) return invalid()
+      if (reply.ok === false) {
+        switch (reply.error) {
+          case 'token_expired':
+            throw new ContextAccessError('Slack user token expired. Renew the original user token, replace the private Host file and verify the account.', 'SLACK_CONTEXT_CREDENTIAL_EXPIRED')
+          case 'token_revoked':
+            throw new ContextAccessError('Slack user token revoked. Verify workspace access and reauthorize the original user before replacing the private Host file.', 'SLACK_CONTEXT_CREDENTIAL_REVOKED')
+          case 'invalid_auth':
+            throw new ContextAccessError('Slack rejected authentication. Check the original user token and Host IP restrictions.', 'SLACK_CONTEXT_CREDENTIAL_REJECTED')
+          case 'missing_scope': case 'team_access_not_granted':
+            throw new ContextAccessError('Check Slack workspace access and user scopes for this operation.', 'SLACK_CONTEXT_PERMISSION_DENIED')
+        }
+      }
+      if (!response.ok || reply.ok !== true) return invalid()
       return reply
     } catch (error) {
-      if (error instanceof SlackRateLimit) throw error
+      if (error instanceof SlackRateLimit || error instanceof ContextAccessError) throw error
       throw new AgentMuxError('Slack read unconfirmed. Check the original user token and conversation permissions.', 'SLACK_CONTEXT_READ_UNCONFIRMED')
     }
   }
@@ -133,10 +146,31 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     return { token, team, self, accountId: team + ':' + self }
   }
 
+  async function authenticate(expected: string, signal?: AbortSignal) {
+    const identity = await userIdentity(signal)
+    if (expected !== identity.accountId)
+      throw new AgentMuxError('Restore the original Slack workspace and user account.', 'SLACK_CONTEXT_ACCOUNT_MISMATCH')
+    return identity
+  }
+
   return {
     adapterId: 'slack',
-    capabilities: ['account', 'history', 'range', 'edits', 'automation'],
+    capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'],
     async account(signal) { return (await userIdentity(signal)).accountId },
+    async discover(accountId, after, assertCurrent, signal) {
+      if (!/^T[A-Z0-9]+:[UW][A-Z0-9]+$/u.test(accountId))
+        throw new AgentMuxError('Choose an exact Slack team:user account.', 'SLACK_CONTEXT_SOURCE_INVALID')
+      const scope = 'users.conversations:' + accountId.split(':')[0]
+      available(scope)
+      const query = new URLSearchParams({ types: 'public_channel,private_channel,im,mpim', limit: String(discoverySize) })
+      if (after !== undefined) query.set('cursor', discoveryCursor(after))
+      const { token } = await authenticate(accountId, signal)
+      await assertCurrent()
+      signal?.throwIfAborted()
+      const data = await read(scope, token, signal, query, 'users.conversations')
+      const next = data.response_metadata === undefined ? undefined : object(data.response_metadata).next_cursor
+      return discoveryPage(data.channels, next == null || next === '' ? null : discoveryCursor(next), after, 'id', /^[CGD][A-Z0-9]+$/u)
+    },
     openWindow: openHistoryWindow,
     openLiveWindow,
     async collect(input, cursor, assertCurrent, signal, options) {
@@ -147,9 +181,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       const window = historyWindow(source, cursor, 'exclusive')
       const scope = 'conversations.history:' + source.accountId.split(':')[0]
       available(scope)
-      const { token, team, self, accountId } = await userIdentity(signal)
-      if (source.accountId !== accountId)
-        throw new AgentMuxError('Restore the original Slack workspace and user account.', 'SLACK_CONTEXT_ACCOUNT_MISMATCH')
+      const { token, team, self } = await authenticate(source.accountId, signal)
       const query = new URLSearchParams({ channel: source.channelId, limit: String(pageSize), inclusive: 'true',
         oldest: timestamp(window.range?.from ?? window.liveFrom ?? window.start * 1000, '000'),
         latest: timestamp((window.range?.to ?? window.end * 1000) - 1, '999') })

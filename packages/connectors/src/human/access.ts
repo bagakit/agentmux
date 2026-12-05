@@ -39,9 +39,12 @@ export async function userToken(platform: 'feishu' | 'slack', directory?: string
   }
 }
 
-/** Decode a bounded page. Platform adapters own the URL, headers and error mapping. */
+/** Only adapter-generated diagnostics may cross the transport error boundary. */
+export class ContextAccessError extends AgentMuxError {}
+
+/** Decode bounded success and 4xx envelopes. Callers must require response.ok before accepting data. */
 export async function readPage(response: Response, limit: number): Promise<unknown> {
-  if (!response.ok || !response.body) { await response.body?.cancel(); return null }
+  if (!response.body || !response.ok && (response.status < 400 || response.status >= 500)) { await response.body?.cancel(); return null }
   const chunks: Uint8Array[] = []
   let bytes = 0
   for await (const chunk of response.body) {

@@ -1,0 +1,73 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { AutomationHit, AutomationHookParamsMap, AutomationHookResultMap, AutomationHookRule,
+  ContextReadScope, ContextSignal, ContextSubscription, UserContextCaller } from '@agentmux/core'
+import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
+import { preview } from './context/human/signals.js'
+import { around } from './context/human/query.js'
+import { sourceKey } from './context/human/sources.js'
+import { denied } from './context/store.js'
+
+export type MatchRequest = AutomationHookParamsMap['automation.hits'|'automation.hit']
+type Receipt = { subscription:string; schedule:string; submission:string; at:number; status:string; revision:number
+  agentSessionId:string|null; threadId:string|null; body:string|null }
+
+export function matchReceipt(db:DatabaseSync, input: MatchRequest, scope:string, agent?:UserContextCaller['agent']) {
+  const row = db.prepare(`SELECT r.subscription,r.schedule,r.submission,r.at,b.status,b.revision,b.agentSessionId,b.threadId,q.body
+    FROM context_ready r JOIN hook_batches b ON b.id=r.id AND b.rule=r.schedule
+    LEFT JOIN hook_rules q ON q.id=b.rule AND q.subscription=r.subscription AND q.event=b.event
+    WHERE r.id=? AND r.scope=?`).get(input.receiptId,scope) as Receipt|undefined
+  if (!row || row.submission!==moteScheduleInputOperationId(row.schedule,row.at)) denied()
+  if (agent) {
+    const rule: (AutomationHookRule & {enabled:boolean})|null = row.body && JSON.parse(row.body)
+    if (!rule?.enabled || rule.thread!=='reuse' || !rule.access || row.revision!==rule.revision ||
+        agent.hostId!=='local' || !agent.runId || row.agentSessionId!==agent.agentSessionId ||
+        row.submission!==agent.submissionId || row.status!=='accepted' || !row.threadId ||
+        'sequence' in input && (input.before || input.after) && rule.access!=='around') denied()
+  }
+  return row
+}
+
+function describe(sequence:number, event:ContextSignal|undefined, read:ContextReadScope['read'], nativeMention=false):AutomationHit {
+  if (!event || event.deleted) return {sequence,state:'unavailable',issue:'Original changed or withdrawn.'}
+  const item = preview(event,read)
+  const issue = event.retained ? 'Only metadata was retained.' : read==='metadata' ? 'Metadata access only.' :
+    read==='summary' && (nativeMention || event.kind!=='text' || event.mentions?.length || event.resources?.length)
+      ? 'Preview withheld for mentions, attachments or structured content.' : undefined
+  return {sequence,state:'current',...(issue ? {issue} : {preview:item.text,truncated:item.truncated})}
+}
+
+/** Join the exact batch members, not a high-water mark or a copy of message bodies. */
+export function readMatches(db:DatabaseSync, input:MatchRequest, sub:ContextSubscription):
+    AutomationHookResultMap['automation.hits'|'automation.hit'] {
+  const {source,subscriptionId} = sub
+  if (!sub.active || sub.scope?.range) denied()
+  const read = sub.scope?.read ?? 'full'
+  const {receiptId} = input
+  const mention=read==='summary' && db.prepare('SELECT event FROM hook_batches WHERE id=?').get(receiptId)?.event==='mention'
+  const prefix = `SELECT h.seq,s.data FROM hook_hits h LEFT JOIN signals s ON s.seq=h.seq AND s.source=?
+    WHERE h.batch=? AND h.subscription=? AND h.seq`
+  const args = [sourceKey(source),receiptId,subscriptionId] as const
+  if ('sequence' in input) {
+    const {sequence,before=0,after=0} = input
+    const row = db.prepare(prefix+'=?').get(...args,sequence)
+    if (!row) denied()
+    const event:ContextSignal|undefined = row.data ? JSON.parse(String(row.data)) : undefined
+    const hit = describe(sequence,event,read,mention)
+    if (!event || hit.state==='unavailable') return {receiptId,source,hit}
+    const result:AutomationHookResultMap['automation.hit'] = {receiptId,source,hit}
+    if (read==='full' && !event.retained) result.event = event
+    if (before || after) {
+      const page = around(db,{ref:{source,sequence},before,after},{read})
+      result.neighbors = page.items.filter(item=>item.ref.sequence!==sequence).map(item => {
+        const neighbor = describe(item.ref.sequence,item.event,read)
+        if (item.truncated) neighbor.truncated=true
+        return neighbor
+      })
+    }
+    return result
+  }
+  const limit=input.limit ?? 10
+  const rows=db.prepare(prefix+'>? ORDER BY h.seq LIMIT ?').all(...args,input.after ?? 0,limit+1)
+  const items=rows.slice(0,limit).map(row=>describe(Number(row.seq),row.data ? JSON.parse(String(row.data)) : undefined,read,mention))
+  return {receiptId,source,items,next:rows.length>limit ? items.at(-1)!.sequence : null}
+}

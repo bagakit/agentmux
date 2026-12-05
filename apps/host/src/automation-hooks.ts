@@ -16,6 +16,23 @@ export class AutomationHooks implements AutomationHookPort {
   async call<M extends AutomationHookMethod>(method: M, raw: AutomationHookParamsMap[M], caller: UserContextCaller): Promise<AutomationHookResultMap[M]> {
     const params = structuredClone(parseAutomationHookParams(method, raw))
     await caller.assertCurrent()
+    if ('receiptId' in params) {
+      if (!this.context.exists) denied()
+      const {agent,...local} = caller
+      // An execution is not the Main. Qualify the Home, then the caller's own membership and input.
+      if (agent) {
+        if (!this.runner) denied()
+        await this.runner.verifyAudience(params.target,agent,caller)
+      }
+      const mote=await this.authorize(params.target,{...local,assertCurrent:()=>caller.assertCurrent()})
+      if (agent) {
+        const receipt=this.context.hooks.execution(params,mote,agent)
+        await this.runner!.verifyExecution(receipt,agent,caller.signal)
+      }
+      await caller.assertCurrent()
+      return this.context.hooks.matches(params,mote,agent,id=>this.context.get(id).subscription,
+        (schedule,at,thread)=>!!agent && !!this.runner?.ownsInput(schedule,at,thread,agent)) as AutomationHookResultMap[M]
+    }
     if (caller.agent && method !== 'automation.hooks' && !('rule' in params)) denied()
     // Even an empty calendar must distinguish an unverified Home from a confirmed empty window.
     const mote = await this.authorize(params.target, caller)

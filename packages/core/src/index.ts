@@ -2,6 +2,7 @@ export { type HumanSource, type HumanSourceMethod, isHumanSourceMethod } from '.
 export { parseContextRange, type ContextRange, type ContextCapability, parseContextSource, parseContextSignal, type ContextSource, type ContextSignal, type UserContextChannel } from './context/human.js'
 export * from './automation-hooks.js'
 export * from './context/amux.js'
+export * from './context/query.js'
 export type { AgentSessionDirectoryEntry } from './session-directory.js'
 export * from './goal-input-epoch.js'
 export * from './agent-takeover.js'

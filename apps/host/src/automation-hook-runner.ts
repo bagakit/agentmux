@@ -1,8 +1,9 @@
-import { AgentMuxError, parseContextSignal, type AutomationHookReceipt, type UserContextCaller } from '@agentmux/core'
+import { AgentMuxError, parseContextSignal, type AutomationHookReceipt, type UserContextCaller, type UserContextChannel } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
+import { sourceKey } from './context/human/sources.js'
 import { scopeKey } from './automation-hook-journal.js'
 import type { AutomationRules } from './automation-rules.js'
 import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
@@ -12,7 +13,7 @@ import { denied, type ContextStore } from './context/store.js'
 
 type Threads = ReturnType<typeof createMoteScheduleThreads>
 export type HookDestination = {
-  threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'>
+  threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'> & Partial<Pick<Threads,'ownsInput'|'executionFacts'>>
   resource(work:MoteInternalSchedule):Promise<{path:string}>
 }
 type Check = ReturnType<AutomationRules['due']>[number]
@@ -25,12 +26,31 @@ export class HookRunner {
   private readonly stop = new AbortController()
   private timer?: NodeJS.Timeout
   private destination?: HookDestination
+  private readonly pages = new Map<string,ReturnType<UserContextChannel['collect']>>()
   private readonly checking = new Set<string>()
   private readonly delivering = new Set<number>()
 
   constructor(private readonly store:ContextStore,private readonly owner:ContextMux,
     private readonly authorize:(target:MotePreferencesTarget,caller:UserContextCaller)=>Promise<string>,
     private readonly privateAgent:MoteContextOptions['assertPrivateAgent']) {}
+
+  async verifyAudience(target:MotePreferencesTarget,agent:NonNullable<UserContextCaller['agent']>,caller:UserContextCaller) {
+    await this.privateAgent(target,agent,()=>caller.assertCurrent())
+  }
+
+  async verifyExecution(receipt:{schedule:string;at:number;threadId:string|null},agent:NonNullable<UserContextCaller['agent']>,signal?:AbortSignal) {
+    const {schedule,at,threadId}=receipt
+    if (!threadId || !this.ownsInput(schedule,at,threadId,agent)) denied()
+    // A calendar visit must not be necessary to close a completed execution's access.
+    const facts=await this.destination?.threads.executionFacts?.(schedule,at)
+    signal?.throwIfAborted()
+    if (!facts || facts.returnedIdle || facts.delivery!=='terminal-confirmed' && facts.delivery!=='native-admitted' ||
+      ['completed','failed','interrupted'].includes(facts.nativeResult.state)) denied()
+  }
+
+  ownsInput(schedule:string,at:number,thread:string,agent:NonNullable<UserContextCaller['agent']>) {
+    return !!agent.runId && !!this.destination?.threads.ownsInput?.(schedule,at,thread,agent.agentSessionId,agent.runId)
+  }
 
   start(destination:HookDestination) {
     this.destination = destination
@@ -105,7 +125,16 @@ export class HookRunner {
         cursor = first
       }
       const start = cursor
-      const page = await adapter.collect({...sub.source},start,check,signal,{automation:true})
+      // A fetch is shareable only for the same verified account, conversation and frozen cut.
+      // Each consumer retains its own watch, authorization recheck and commit transaction.
+      const pageKey=JSON.stringify([sourceKey(sub.source),start,start===null ? since : null])
+      let fetch=this.pages.get(pageKey)
+      if (!fetch) {
+        fetch=adapter.collect({...sub.source},start,check,signal,{automation:true})
+          .finally(()=>this.pages.delete(pageKey))
+        this.pages.set(pageKey,fetch)
+      }
+      const page = await fetch
       await check()
       if (page.automationIssue) {
         rules.postpone(id,cursor,'Native event classification unavailable. Verify conversation type and account permissions.',Date.now()+60000)
@@ -146,7 +175,9 @@ export class HookRunner {
       claimed = true
       const note = renderAmuxProtocol('schedule-input','mote-event',{event:rule.event,count:String(batch.size),
         receipt:String(id),rule:scheduleId,revision:String(batch.revision)})
-      const result = await threads.dispatch(work,rule.prompt+'\n\n'+note,{scheduleId,occurrenceAt,operationId},check,false,path,
+      const guide = rule.access ? '\n'+renderAmuxProtocol('schedule-input','mote-event-access',{
+        request:JSON.stringify({target:sub.target,receiptId:id}),access:rule.access}) : ''
+      const result = await threads.dispatch(work,rule.prompt+'\n\n'+note+guide,{scheduleId,occurrenceAt,operationId},check,false,path,
         undefined,undefined,undefined,async agentSessionId => {
           await this.privateAgent(sub.target,{hostId:'local',agentSessionId},check)
           await check()

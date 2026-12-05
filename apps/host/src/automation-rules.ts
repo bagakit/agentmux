@@ -65,7 +65,7 @@ export class AutomationRules {
 
   configure({subscriptionId: sub,rule,enabled,delegated}:Settings, executable:boolean, agent:boolean) {
     const db = this.db, now = Date.now()
-    if (agent && (!rule || !this.delegated(sub))) denied()
+    if (agent && (!rule || rule.access || !this.delegated(sub))) denied()
     if (delegated === true) {
       if (!executable) denied()
       db.prepare('INSERT OR IGNORE INTO hook_delegates VALUES (?)').run(sub)
@@ -83,8 +83,13 @@ export class AutomationRules {
       const previous = this.rows(sub).find(r => r.event === rule.event)
       const revision = previous ? (JSON.parse(previous.body) as Rule).revision : 0
       if (revision !== rule.revision || (!previous && !enabled)) conflict()
-      const id = previous?.id ?? 'hook-' + randomUUID()
-      if (previous) this.cancel(id)
+      // A change of disclosure scope must not expose old dedicated history to a new prompt owner.
+      const separate = previous && JSON.parse(previous.body).access !== rule.access
+      if (previous) {
+        this.cancel(previous.id)
+        if (separate) db.prepare('DELETE FROM hook_rules WHERE id=?').run(previous.id)
+      }
+      const id = previous && !separate ? previous.id : 'hook-' + randomUUID()
       db.prepare(`INSERT INTO hook_rules VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
         body=excluded.body,start=excluded.start,managed=excluded.managed`)
         .run(id,sub,rule.event,JSON.stringify({...rule,revision:revision+1,enabled}),now,Number(agent))

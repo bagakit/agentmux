@@ -43,7 +43,7 @@ export type UserContextResultMap = HumanSourceResultMap & {
   'context.inspect': ContextActionReceipt
 }
 export type UserContextMethod = keyof UserContextParamsMap
-export type UserContextCaller = { agent?: { hostId: string; agentSessionId: string }; assertCurrent(): Promise<void>; signal?: AbortSignal }
+export type UserContextCaller = { agent?: { hostId: string; agentSessionId: string; runId?: string; submissionId?:string }; assertCurrent(): Promise<void>; signal?: AbortSignal }
 export type UserContextPort = {
   call<M extends UserContextMethod>(method: M, input: UserContextParamsMap[M], caller: UserContextCaller): Promise<UserContextResultMap[M]>
 }

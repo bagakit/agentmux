@@ -1,12 +1,13 @@
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
-import { id, integer, parseContextSource, type ContextSource } from './context/human.js'
+import { id, integer, parseContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
 
 import type { UserContextCaller } from './context/amux.js'
 
 export type AutomationHookEvent = 'group' | 'mention' | 'direct'
 export type AutomationHookRule = {
+  access?: 'hits' | 'around'
   event: AutomationHookEvent; thread: 'shared' | 'reuse'; prompt: string
   debounceMs: number; maxWaitMs: number; revision: number
 }
@@ -24,12 +25,18 @@ export type AutomationHookReceipt = {
   id: number; at: number; subscriptionId: string; scheduleId: string; submissionId: string; through: number; execution?: AutomationHookExecution
 }
 export type AutomationHookBucket = { from: number; count: number; firstAt: number; lastAt: number }
+type HitAddress = Home & { receiptId:number }
+export type AutomationHit = { sequence:number; state:'current'|'unavailable'; preview?:string; issue?:string; truncated?:boolean }
 export type AutomationHookParamsMap = {
+  'automation.hits': HitAddress & { after?:number; limit?:number }
+  'automation.hit': HitAddress & { sequence:number; before?:number; after?:number }
   'automation.hooks': Home & { after?: string }
   'automation.hook': Home & { subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean }
   'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number }
 }
 export type AutomationHookResultMap = {
+  'automation.hits': { receiptId:number; source:ContextSource; items:AutomationHit[]; next:number|null }
+  'automation.hit': { receiptId:number; source:ContextSource; hit:AutomationHit; event?:ContextSignal; neighbors?:AutomationHit[] }
   'automation.hooks': { hooks: AutomationHook[]; next: string | null }
   'automation.hook': AutomationHook
   'automation.history': { events: AutomationHookReceipt[]; next: number | null; buckets: AutomationHookBucket[] }
@@ -40,7 +47,7 @@ export type AutomationHookPort = {
     caller: UserContextCaller): Promise<AutomationHookResultMap[M]>
 }
 export const AUTOMATION_HOOK_METHODS = {
-  'automation.hooks': 'short', 'automation.hook': 'short', 'automation.history': 'short'
+  'automation.hits':'short', 'automation.hit':'short', 'automation.hooks': 'short', 'automation.hook': 'short', 'automation.history': 'short'
 } as const satisfies Record<AutomationHookMethod, 'short'>
 export const isAutomationHookMethod = (value: unknown): value is AutomationHookMethod =>
   typeof value === 'string' && Object.hasOwn(AUTOMATION_HOOK_METHODS, value)
@@ -53,6 +60,8 @@ function invalid(code: typeof request | typeof response): never {
 
 export function parseAutomationHookParams<M extends AutomationHookMethod>(method: M, value: unknown): AutomationHookParamsMap[M] {
   const keys = {
+    'automation.hits':['target','receiptId','after','limit'],
+    'automation.hit':['target','receiptId','sequence','before','after'],
     'automation.hooks': ['target', 'after'],
     'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated'],
     'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit']
@@ -60,7 +69,16 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
   if (!isAutomationHookMethod(method)) invalid(request)
   const p = rpcRecord(value, keys[method])
   if (parseMotePreferencesTarget(p.target).expectedResource.hostId !== 'local') invalid(request)
-  if (method === 'automation.hook') {
+  if (method === 'automation.hits' || method === 'automation.hit') {
+    integer(p.receiptId,request,1)
+    if (method === 'automation.hit') {
+      integer(p.sequence,request,1)
+      for (const k of ['before','after']) if (k in p && integer(p[k],request) > 5) invalid(request)
+    } else {
+      if ('limit' in p && integer(p.limit,request,1)>20) invalid(request)
+      if ('after' in p) integer(p.after,request)
+    }
+  } else if (method === 'automation.hook') {
     id(p.subscriptionId, request)
     if (typeof p.enabled !== 'boolean' || ('delegated' in p && (typeof p.delegated !== 'boolean' || 'rule' in p))) invalid(request)
     if ('rule' in p) checkRule(p.rule, request)
@@ -87,8 +105,9 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
 }
 
 function checkRule(value: unknown, code: typeof request | typeof response) {
-  const item = rpcRecord(value, ['event','thread','prompt','debounceMs','maxWaitMs','revision',
+  const item = rpcRecord(value, ['event','access','thread','prompt','debounceMs','maxWaitMs','revision',
     ...(code === response ? ['enabled','issue'] : [])], code)
+  if ('access' in item && (item.thread !== 'reuse' || item.access !== 'hits' && item.access !== 'around')) invalid(code)
   if (!['group','mention','direct'].some(key => key === item.event) ||
       item.thread !== 'reuse' && item.thread !== 'shared' || typeof item.prompt !== 'string' ||
       !item.prompt.trim() || item.prompt.length > 8192 || item.prompt.includes('\0') ||
@@ -156,6 +175,50 @@ function history(value: unknown, input: AutomationHookParamsMap['automation.hist
 
 export function parseAutomationHookResult<M extends AutomationHookMethod>(method: M, value: unknown,
   input: AutomationHookParamsMap[M]): AutomationHookResultMap[M] {
+  if ('receiptId' in input) {
+    const one = 'sequence' in input
+    const data = rpcRecord(value,['receiptId','source',...(one ? ['hit','event','neighbors'] : ['items','next'])],response)
+    if (input.receiptId !== data.receiptId) invalid(response)
+    parseContextSource(data.source)
+    const check = (hit:unknown) => {
+      const h = rpcRecord(hit,['sequence','state','preview','issue','truncated'],response)
+      if (h.state !== 'current' && h.state !== 'unavailable' ||
+          'preview' in h && (h.state !== 'current' || typeof h.preview !== 'string' || h.preview.length>240) ||
+          'truncated' in h && typeof h.truncated !== 'boolean') invalid(response)
+      if ('issue' in h) id(h.issue)
+      return integer(h.sequence,response,1)
+    }
+    if (one) {
+      if (check(data.hit) !== input.sequence) invalid(response)
+      if ('event' in data) {
+        if ((data.hit as AutomationHit).state !== 'current') invalid(response)
+        parseContextSignal(data.event)
+      }
+      if ('neighbors' in data) {
+        if (!Array.isArray(data.neighbors)) invalid(response)
+        let left = 0, right = 0, last = 0
+        for (const hit of data.neighbors) {
+          const seq = check(hit)
+          if (seq === input.sequence || seq <= last) invalid(response)
+          last = seq
+          if (seq<input.sequence) left++
+          else right++
+        }
+        if (left > (input.before ?? 0) || right > (input.after ?? 0)) invalid(response)
+      }
+    } else {
+      const limit = input.limit ?? 10
+      if (!Array.isArray(data.items) || data.items.length>limit) invalid(response)
+      let last = input.after ?? 0
+      for (const hit of data.items) {
+        const seq = check(hit)
+        if (seq<=last) invalid(response)
+        last=seq
+      }
+      if (data.next !== null && (data.items.length !== limit || data.next !== last)) invalid(response)
+    }
+    return data as AutomationHookResultMap[M]
+  }
   if (method === 'automation.history' && 'from' in input)
     return history(value, input) as AutomationHookResultMap[M]
   if (method === 'automation.hook' && 'enabled' in input) {
@@ -164,7 +227,7 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
     if (input.rule) {
       const saved = result.rules?.find(rule => rule.event === input.rule!.event)
       if (!saved || saved.enabled !== input.enabled || saved.revision !== input.rule.revision + 1 ||
-          saved.prompt !== input.rule.prompt || saved.thread !== input.rule.thread ||
+          saved.access !== input.rule.access || saved.prompt !== input.rule.prompt || saved.thread !== input.rule.thread ||
           saved.debounceMs !== input.rule.debounceMs || saved.maxWaitMs !== input.rule.maxWaitMs) invalid(response)
     } else if (input.delegated === undefined && result.enabled !== input.enabled) invalid(response)
     return result as AutomationHookResultMap[M]

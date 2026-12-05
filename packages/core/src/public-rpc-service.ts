@@ -2007,23 +2007,27 @@ export class AgentMuxRpcService {
       const caller = await this.authenticated(context, true)
       const input = parseAutomationHookParams(method, params)
       if (caller ? context.transport !== 'unix' || context.routeDelegation || caller.hostId !== 'local' ||
-          method !== 'automation.hooks' && !('rule' in input) : !isOriginalLocalUser(context))
+          method !== 'automation.hooks' && !('receiptId' in input) && !('rule' in input) : !isOriginalLocalUser(context))
         throw new AgentMuxError('Use the original local user or a delegated private Mote Main.', 'CONTROL_PERMISSION_DENIED')
       if (!this.ports.automationHooks)
         throw new AgentMuxError('Reconnect to the original local Automation Host to check event rules.', 'CONTROL_UNAVAILABLE')
+      const key = caller?.session.promptCompletionAdmission?.inputKey
+      const submissionId = key?.kind==='prompt' && key.agentSessionId===caller?.agentSessionId &&
+        key.expectedRun.runId===caller.session.run.runId ? key.submissionId : undefined
       const assertCurrent = async () => {
         context.signal?.throwIfAborted()
         await context.assertCurrent?.()
         await this.assertRuntimeFence(context)
         if (caller) {
           const fresh = await this.authenticated(context, true)
-          if (fresh?.hostId !== caller.hostId || fresh.agentSessionId !== caller.agentSessionId)
+          if (fresh?.hostId !== caller.hostId || fresh.agentSessionId !== caller.agentSessionId || fresh.session.run.runId !== caller.session.run.runId ||
+              'receiptId' in input && (!submissionId || !isDeepStrictEqual(fresh.session.promptCompletionAdmission?.inputKey,key)))
             throw new AgentMuxError('Recheck the original Automation caller.', 'CONTROL_PERMISSION_DENIED')
         }
       }
       await assertCurrent()
       const result = await this.ports.automationHooks.call(method, input, { assertCurrent,
-        ...(caller ? { agent: { hostId: caller.hostId, agentSessionId: caller.agentSessionId } } : {}),
+        ...(caller ? { agent: { hostId: caller.hostId, agentSessionId: caller.agentSessionId, runId:caller.session.run.runId, ...(submissionId ? {submissionId} : {}) } } : {}),
         ...(context.signal ? { signal: context.signal } : {}) })
       await assertCurrent()
       return parseAutomationHookResult(method, result, input) as unknown as AgentMuxRpcResult<M>

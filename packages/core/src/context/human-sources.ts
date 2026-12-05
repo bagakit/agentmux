@@ -1,3 +1,5 @@
+import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
+  type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
 import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
   parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSignal, type ContextSource } from './human.js'
@@ -8,6 +10,7 @@ export type HumanSource = {
   /** Opaque equality token for this source's policy and page, never a credential or a platform cursor. */
   revision: string
   enabled: boolean
+  continuous?: boolean
   retention: 'full' | 'metadata'
   collectedAt: number | null
   more: boolean
@@ -19,15 +22,21 @@ export type HumanSource = {
 type SourceMutation = { source: ContextSource; expectedRevision?: string }
 type SourcePolicy = Pick<HumanSource, 'enabled' | 'retention'>
 export type HumanSourceParamsMap = {
+  'context.query': ContextQuery
+  'context.around': ContextAround
+  'context.discover': { adapterId:string; accountId:string; after?:string }
   'context.account': { adapterId: string }
   'context.connectors': Record<string, never>
   'context.sources': { after?: ContextSource }
-  'context.source': SourceMutation & SourcePolicy & { expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
+  'context.source': SourceMutation & SourcePolicy & { continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
   'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
 }
 export type HumanSourceResultMap = {
+  'context.query': ContextQueryResult
+  'context.around': ContextAroundResult
+  'context.discover': { adapterId:string; accountId:string; conversations:{channelId:string; name?:string}[]; next:string|null }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
   'context.sources': { sources: HumanSource[]; next: ContextSource | null }
@@ -38,6 +47,7 @@ export type HumanSourceResultMap = {
 }
 export type HumanSourceMethod = keyof HumanSourceParamsMap
 export const HUMAN_SOURCE_METHODS = {
+  'context.query':'short', 'context.around':'short', 'context.discover':'long',
   'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
   'context.collect': 'long', 'context.history': 'short', 'context.item': 'short'
 } as const satisfies Record<HumanSourceMethod, 'short' | 'long'>
@@ -45,23 +55,32 @@ export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod 
   typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
 
 const fields = {
+  'context.discover':['adapterId','accountId','after'],
   'context.account': ['adapterId'],
   'context.connectors': [],
   'context.sources': ['after'],
-  'context.source': ['source', 'enabled', 'retention', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
+  'context.source': ['source', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
   'context.history': ['source', 'range', 'after', 'limit'],
   'context.item': ['source', 'sequence']
-} as const satisfies Record<HumanSourceMethod, readonly string[]>
+} as const satisfies Record<Exclude<HumanSourceMethod,'context.query'|'context.around'>, readonly string[]>
 
 function checkPolicy(p: Record<string, unknown>, code: Code) {
+  if ('continuous' in p && (typeof p.continuous !== 'boolean' || p.continuous && !p.enabled)) invalid(code)
   if (typeof p.enabled !== 'boolean' || p.retention !== 'full' && p.retention !== 'metadata') invalid(code)
 }
 
 export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, value: unknown): HumanSourceParamsMap[M] {
   const code = 'INVALID_CONTROL_REQUEST'
-  const p = rpcRecord(value, fields[method], code)
+  if (method==='context.query') return parseQuery(value) as HumanSourceParamsMap[M]
+  if (method==='context.around') return parseAround(value) as HumanSourceParamsMap[M]
+  const p = rpcRecord(value, fields[method as keyof typeof fields], code)
   switch (method) {
+    case 'context.discover':
+      id(p.adapterId,code)
+      id(p.accountId,code)
+      if ('after' in p) discoveryPosition(p.after,code)
+      break
     case 'context.account':
       id(p.adapterId, code)
       break
@@ -87,8 +106,8 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
   return structuredClone(p) as HumanSourceParamsMap[M]
 }
 
-function parseHumanSource(value: unknown): HumanSource {
-  const p = rpcRecord(value, ['source', 'revision', 'enabled', 'retention', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
+export function parseHumanSource(value: unknown): HumanSource {
+  const p = rpcRecord(value, ['source', 'revision', 'enabled', 'retention', 'continuous', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
   id(p.revision)
   checkPolicy(p, protocol)
@@ -116,7 +135,21 @@ function connectors(value: unknown) {
 export function parseHumanSourceResult<M extends HumanSourceMethod>(
   method: M, value: unknown, input: HumanSourceParamsMap[M]
 ): HumanSourceResultMap[M] {
-  if (method === 'context.account') {
+  if (method==='context.query') return parseQueryResult(value,input as ContextQuery) as HumanSourceResultMap[M]
+  if (method==='context.around') return parseAroundResult(value,input as ContextAround) as HumanSourceResultMap[M]
+  if (method==='context.discover') {
+    const page = rpcRecord(value,['adapterId','accountId','conversations','next'],protocol)
+    if (!('accountId' in input) || page.adapterId!==input.adapterId || page.accountId!==input.accountId ||
+      !Array.isArray(page.conversations) || page.conversations.length>50 || page.next!==null && discoveryPosition(page.next)===input.after) invalid()
+    const seen = new Set<string>()
+    for (const raw of page.conversations) {
+      const item = rpcRecord(raw,['channelId','name'],protocol)
+      const channel = id(item.channelId)
+      if (seen.has(channel)) invalid()
+      seen.add(channel)
+      if ('name' in item) id(item.name)
+    }
+  } else if (method === 'context.account') {
     const p = rpcRecord(value, ['adapterId', 'accountId'], protocol)
     if (!('adapterId' in input) || id(p.adapterId) !== input.adapterId) invalid()
     id(p.accountId)
@@ -150,7 +183,14 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if (!('source' in input) || !sameSource(current.source, input.source)) invalid()
     if ('range' in input && input.range && (current.range?.from !== input.range.from || current.range.to !== input.range.to)) invalid()
     if ('cancelRange' in input && (current.range || current.more || current.issue)) invalid()
+    if ('continuous' in input && !!current.continuous !== input.continuous) invalid()
     if ('enabled' in input && (current.enabled !== input.enabled || current.retention !== input.retention)) invalid()
   }
   return value as HumanSourceResultMap[M]
+}
+
+// An opaque position can include two escaped IDs and a platform cursor.
+function discoveryPosition(value: unknown, code: Code = protocol) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 65536 || /[\0-\x1f\x7f]/u.test(value)) invalid(code)
+  return value
 }

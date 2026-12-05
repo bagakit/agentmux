@@ -148,6 +148,16 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
     if (delivery) return { state: 'accepted', accepted: { delivery, runId: agentInputDeliveryKey(receipt.control).expectedRun.runId } } as const
   }
 
+  async function inputFacts(claim:Claim, operationId:string) {
+    const receipt=await client().inspectAgentInput({key:key(claim,operationId)})
+    const original=receipt?.admission
+    const outcome=deliveryOf(receipt,claim,operationId)
+    if (!receipt || !original?.admission || outcome?.state!=='accepted' || outcome.accepted.runId!==claim.accepted?.runId) return
+    const delivered=agentInputDeliveryKey(receipt.control)
+    if (delivered.kind==='prompt' && original.run.runId===claim.accepted.runId && original.agentSessionId===claim.sessionId)
+      return projectContinuousProgressInputFacts(original,original.admission,delivered)
+  }
+
   // Only identity crosses a generation. Recap and input history stay scoped to the original rule.
   function predecessorFor(db: DatabaseSync, threadId: string, sessionId: string) {
     const entry = db.prepare(`SELECT schedule,occurrence,json_extract(body,'$.sessionId') AS session FROM thread_receipts
@@ -181,6 +191,17 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
   const pending = new Map<string, Promise<unknown>>()
   const owner = {
     resource,
+    async executionFacts(scheduleId:string,at:number) {
+      const claim=claimAt(scheduleId,at)
+      if (claim?.accepted) return inputFacts(claim,moteScheduleInputOperationId(scheduleId,at))
+    },
+    ownsInput(scheduleId:string, at:number, threadId:string, sessionId:string, runId:string) {
+      const input=claimAt(scheduleId,at)
+      if (!input?.persistent || input.threadId!==threadId || input.sessionId!==sessionId ||
+        input.accepted?.runId!==runId || thread(threadId)?.sessionId!==sessionId) return false
+      return !!read(db=>db.prepare('SELECT 1 FROM thread_receipts WHERE thread=? AND schedule=? AND occurrence=?')
+        .get(threadId,scheduleId,at))
+    },
     inspectOccurrence(scheduleId: string, occurrenceAt: number) {
       return occurrenceOf(claimAt(scheduleId, occurrenceAt))
     },
@@ -323,15 +344,9 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
         const { delivery, runId } = claim.accepted!
         let nativeResult: ScheduleHistoryEntry['nativeResult'] = { state: 'unknown' }
         try {
-          const receipt = await client().inspectAgentInput({ key: key(claim, operationId) })
-          const original = receipt?.admission
-          const outcome = deliveryOf(receipt, claim, operationId)
-          if (receipt && original?.admission && outcome?.state === 'accepted' && outcome.accepted.runId === runId) {
-            const delivered = agentInputDeliveryKey(receipt.control)
-            if (delivered.kind === 'prompt' && original.run.runId === runId && original.agentSessionId === claim.sessionId)
-              nativeResult = projectContinuousProgressInputFacts(original, original.admission, delivered).nativeResult
-            else result.coverage = 'unconfirmed'
-          } else result.coverage = 'unconfirmed'
+          const facts=await inputFacts(claim,operationId)
+          if (facts) nativeResult=facts.nativeResult
+          else result.coverage='unconfirmed'
         } catch {
           result.coverage = 'unconfirmed'
         }

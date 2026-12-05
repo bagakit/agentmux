@@ -3,7 +3,7 @@ import { rpcRecord } from '../rpc-data.js'
 
 /** User-account channels have no bot binding, raw credentials or caller-selected API path. */
 export type ContextSource = { adapterId: string; accountId: string; channelId: string }
-export const contextCapabilities = ['account', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'ingress', 'publish', 'rooms', 'api'] as const
+export const contextCapabilities = ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'ingress', 'publish', 'rooms', 'api'] as const
 export type ContextCapability = typeof contextCapabilities[number]
 /** UTC epoch milliseconds. Includes from and excludes to. */
 export type ContextRange = { from: number; to: number }
@@ -21,6 +21,10 @@ export type UserContextChannel = {
   readonly capabilities?: readonly ContextCapability[]
   /** Verify the original user credential without accessing a conversation. Return only the platform account ID. */
   account(signal?: AbortSignal): Promise<string>
+  /** Verify this account and recheck authority before reading one native page of at most 50
+   * conversations. Even an empty page may have a continuation. Discovery grants no access. */
+  discover?(accountId: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal):
+    Promise<{ conversations: { channelId: string; name?: string }[]; next: string | null }>
   /** Build a durable first-page cursor, or reopen the same unfinished window without its page token. No I/O. */
   openWindow?(source: ContextSource, cursor: string | null, range?: ContextRange): string
   /** Freeze an initial live window from this inclusive UTC millisecond. Unlike a backfill,

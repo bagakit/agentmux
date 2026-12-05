@@ -1,3 +1,4 @@
+import { query, around } from './human/query.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, statSync } from 'node:fs'
 import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type ContextSource,
@@ -147,6 +148,13 @@ export class ContextStore {
       }
       appendSignals(db,key,access,page.events)
     })
+  }
+  query(input:UserContextParamsMap['context.query']) {
+    return query(this.db,input,source=>this.sources.info(source))
+  }
+  around(input:UserContextParamsMap['context.around']) {
+    this.sources.info(input.ref.source)
+    return around(this.db,input)
   }
   history({ source, range, after = 0, limit = 10 }: UserContextParamsMap['context.history']) {
     this.sources.info(source)

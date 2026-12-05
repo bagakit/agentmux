@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import type { ContextReadScope, ContextSignal } from '@agentmux/core'
 import type { Collection } from './sources.js'
@@ -24,6 +25,10 @@ function revision(event: ContextSignal) {
 export function appendSignals(db: DatabaseSync, key: string, access: Collection, events: ContextSignal[]) {
   if (!events.length) return
   const personal = 'generation' in access
+  // Every writer uses this exact source's ceiling in the write transaction. Grants only
+  // narrow reading. Disabling personal checks does not lift a configured retention limit.
+  const limited = personal ? access.retention==='metadata' :
+    db.prepare('SELECT retention FROM personal_sources WHERE source=?').get(key)?.retention==='metadata'
   const current = db.prepare(`SELECT seq,data,0 AS personal FROM signals WHERE source=? AND native=?
     UNION ALL SELECT seq,data,1 AS personal FROM personal_signals WHERE source=? AND native=?`)
   const insert = db.prepare(`INSERT INTO ${personal ? 'personal_signals' : 'signals'}(seq,source,native,data) VALUES (?,?,?,?)`)
@@ -33,7 +38,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
     IFNULL((SELECT MAX(seq) FROM personal_signals),0)) AS seq`).get()!
   let next = Number(head.seq)
   for (const item of events) {
-    let event = personal && access.retention === 'metadata' && !item.deleted ? metadata(item) : item
+    let event = limited && !item.deleted ? metadata(item) : item
     const prior = current.get(key,event.id,key,event.id)
     if (prior) {
       const saved: ContextSignal = JSON.parse(String(prior.data))
@@ -41,6 +46,8 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
       if (saved.at !== event.at) event = { ...event, at: saved.at }
       // Only the shared adapter's own observation may promote a private version.
       const share = !personal && prior.personal && !!saved.deleted === !!event.deleted
+      // Relocating an unchanged, already retained original is not a new capture.
+      if (share && limited && isDeepStrictEqual(saved,item)) event=saved
       if (saved.deleted) {
         if (!share) continue
       } else if (!event.deleted) {
@@ -71,13 +78,16 @@ export function historyPage(db: DatabaseSync, key: string, after: number, limit:
     .all(key,after,...args,limit+1)
   const events = rows.slice(0,limit).map(row => {
     const event = JSON.parse(String(row.data)) as ContextSignal
-    if (!scope || scope.read === 'full')
-      return { ...event, text: event.text.slice(0,240), truncated: event.text.length > 240, sequence: row.seq }
-    // A media or rich-text body can itself contain native attachment keys and user references.
-    const plain = scope.read === 'summary' && event.kind === 'text' && !event.mentions?.length && !event.resources?.length
-    const { id, kind, at, senderId } = event
-    return { id, kind, at, senderId, sequence: row.seq, text: plain ? event.text.slice(0,240) : '',
-      truncated: plain && event.text.length > 240, ...(event.deleted && { deleted:true }), ...(event.retained && { retained:event.retained }) }
+    return { ...preview(event,scope?.read ?? 'full'), sequence:Number(row.seq) }
   })
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
+}
+
+export function preview(event:ContextSignal, read:ContextReadScope['read']) {
+  if (read === 'full') return { ...event, text:event.text.slice(0,240), truncated:event.text.length > 240 }
+  // Structured content, mentions and attachments may disclose references beyond a text preview.
+  const plain = read === 'summary' && event.kind === 'text' && !event.mentions?.length && !event.resources?.length
+  const { id, kind, at, senderId } = event
+  return { id, kind, at, senderId, text: plain ? event.text.slice(0,240) : '',
+    truncated: plain && event.text.length > 240, ...(event.deleted && { deleted:true as const }), ...(event.retained && { retained:event.retained }) }
 }

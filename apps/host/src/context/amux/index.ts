@@ -2,6 +2,7 @@ import { AgentMuxError, isHumanSourceMethod, type HumanSourceMethod, parseUserCo
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { PersonalChecks } from '../human/checks.js'
 import { HumanContext, type HumanContextOptions } from '../human/index.js'
 import { humanChannels } from '../connectors/human.js'
 import { denied, ContextStore } from '../store.js'
@@ -17,11 +18,14 @@ type Options = {
 /** AMUX owns cross-identity grants, review positions and single-use action claims. */
 export class ContextMux implements UserContextPort {
   private readonly human: HumanContext
+  private readonly checks: PersonalChecks
   private readonly adapters: ReturnType<typeof humanChannels>
 
   constructor(private readonly options: Options, private readonly store = new ContextStore(options.path)) {
     this.adapters = humanChannels(options.path, options.channels)
     this.human = new HumanContext({ profile: options.profile, channel: this.adapters.channel }, this.store)
+    this.checks = new PersonalChecks(store,this.human)
+    this.checks.wake()
   }
 
   automationChannel(adapterId:string) {
@@ -32,12 +36,33 @@ export class ContextMux implements UserContextPort {
   supportsAutomation(adapterId:string) {
     return this.adapters.connectors().connectors.some(c => c.identity === 'human' && c.adapterId === adapterId && c.capabilities.includes('automation'))
   }
-  close() { this.store.close() }
+  close() { this.checks.close(); this.store.close() }
   isRevoked(id: string) { return !this.store.get(id).subscription.active }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
 
   private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
     switch (method) {
+      case 'context.query': return this.store.query(input as UserContextParamsMap['context.query'])
+      case 'context.around': return this.store.around(input as UserContextParamsMap['context.around'])
+      case 'context.discover': {
+        const {adapterId,accountId,after} = input as UserContextParamsMap['context.discover']
+        const channel = this.adapters.channel(adapterId)
+        if (!channel.discover || !channel.capabilities?.includes('discover'))
+          throw new AgentMuxError('Conversation discovery unavailable. Enter an exact conversation ID.', 'CONTROL_UNAVAILABLE')
+        let cursor:string|undefined
+        if (after) {
+          let saved:unknown
+          try { saved=JSON.parse(after) } catch { denied() }
+          if (!Array.isArray(saved) || saved.length!==3 || saved[0]!==adapterId || saved[1]!==accountId ||
+            typeof saved[2] !== 'string' || !saved[2]) denied()
+          cursor=saved[2]
+        }
+        const page=await channel.discover(accountId,cursor,()=>caller.assertCurrent(),caller.signal)
+        await caller.assertCurrent()
+        if (page.next!==null && (!page.next || page.next===cursor)) denied()
+        return {adapterId,accountId,conversations:page.conversations,
+          next:page.next===null ? null : JSON.stringify([adapterId,accountId,page.next])}
+      }
       case 'context.connectors': return this.adapters.connectors()
       case 'context.account': {
         const channel = this.adapters.channel((input as UserContextParamsMap['context.account']).adapterId)
@@ -49,7 +74,9 @@ export class ContextMux implements UserContextPort {
       case 'context.source': {
         const settings = input as UserContextParamsMap['context.source']
         if (settings.enabled) this.adapters.channel(settings.source.adapterId)
-        return this.store.sources.configure(settings)
+        const saved=this.store.sources.configure(settings)
+        if (saved.continuous) this.checks.wake()
+        return saved
       }
       case 'context.collect': return this.human.personal(input as UserContextParamsMap['context.collect'],caller)
       case 'context.history': return this.store.history(input as UserContextParamsMap['context.history'])

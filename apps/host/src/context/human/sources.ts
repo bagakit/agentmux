@@ -8,6 +8,9 @@ export const personalSchema = `
     source TEXT PRIMARY KEY REFERENCES channels(source), enabled INTEGER NOT NULL, retention TEXT NOT NULL,
     generation INTEGER NOT NULL DEFAULT 1, cursor TEXT, collected INTEGER, more INTEGER NOT NULL DEFAULT 0, issue TEXT,
     range_start INTEGER, range_end INTEGER, replay_cursor TEXT);
+  CREATE TABLE IF NOT EXISTS personal_checks (
+    source TEXT PRIMARY KEY REFERENCES personal_sources(source), due INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS by_due_check ON personal_checks(due);
 `
 
 export function sourceKey(source: ContextSource) {
@@ -22,7 +25,7 @@ export function sourceConflict(): never {
 }
 
 type SourceRow = {
-  source: string; enabled: number; retention: HumanSource['retention']; generation: number
+  continuous:number; source: string; enabled: number; retention: HumanSource['retention']; generation: number
   cursor: string | null; collected: number | null; more: number; issue: string | null
   range_start: number | null; range_end: number | null; replay_cursor: string | null
 }
@@ -39,18 +42,21 @@ function describe(row: SourceRow): HumanSource {
   const pendingBackfill = row.replay_cursor !== null
   const partial = pendingBackfill || !!row.more || row.issue !== null
   return {
-    source: JSON.parse(row.source), revision: revision(row), enabled: !!row.enabled, retention: row.retention,
+    ...(row.continuous ? {continuous:true} : {}), source: JSON.parse(row.source), revision: revision(row), enabled: !!row.enabled, retention: row.retention,
     collectedAt: row.collected, issue: row.issue, more: !!row.more,
     range: row.range_start !== null && (pendingBackfill || !partial) ? { from: row.range_start, to: row.range_end! } : null,
     coverage: partial ? 'partial' : 'unknown'
   }
 }
 
+const selectPersonal = `SELECT p.*, EXISTS(SELECT 1 FROM personal_checks c WHERE c.source=p.source) AS continuous
+  FROM personal_sources p`
+
 export class PersonalSources {
   constructor(private readonly db: DatabaseSync, private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T) {}
 
   list(after?: ContextSource) {
-    const rows = this.db.prepare('SELECT * FROM personal_sources WHERE source>? ORDER BY source LIMIT 51')
+    const rows = this.db.prepare(selectPersonal+' WHERE p.source>? ORDER BY p.source LIMIT 51')
       .all(after ? sourceKey(after) : '') as SourceRow[]
     const sources = rows.slice(0,50).map(describe)
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
@@ -71,12 +77,31 @@ export class PersonalSources {
       db.prepare(`INSERT INTO personal_sources(source,enabled,retention) VALUES (?,?,?)
         ON CONFLICT(source) DO UPDATE SET enabled=excluded.enabled,retention=excluded.retention,generation=generation+1
         WHERE enabled<>excluded.enabled OR retention<>excluded.retention`).run(key,Number(enabled),retention)
+      if (input.continuous!==undefined || !enabled) {
+        const changed = enabled && input.continuous
+          ? db.prepare('INSERT OR IGNORE INTO personal_checks VALUES (?,0)').run(key)
+          : db.prepare('DELETE FROM personal_checks WHERE source=?').run(key)
+        if (changed.changes) db.prepare('UPDATE personal_sources SET generation=generation+1 WHERE source=?').run(key)
+      }
       return this.info(source)
     })
   }
 
+  nextCheck() {
+    return this.db.prepare('SELECT due FROM personal_checks ORDER BY due LIMIT 1').get()?.due as number|undefined
+  }
+
+  due(now:number, limit:number) {
+    return this.db.prepare('SELECT source FROM personal_checks WHERE due<=? ORDER BY due LIMIT ?').all(now,limit)
+      .map(row=>parseContextSource(JSON.parse(String(row.source))))
+  }
+
+  delay(source:ContextSource, when:number) {
+    this.db.prepare('UPDATE personal_checks SET due=? WHERE source=?').run(when,sourceKey(source))
+  }
+
   private row(source: ContextSource, expected?: Pick<UserContextParamsMap['context.source'], 'expectedPolicy' | 'expectedRevision'>) {
-    const row = this.db.prepare('SELECT * FROM personal_sources WHERE source=?').get(sourceKey(source)) as SourceRow | undefined
+    const row = this.db.prepare(selectPersonal+' WHERE p.source=?').get(sourceKey(source)) as SourceRow | undefined
     const policy = expected?.expectedPolicy
     if ((policy && (!row || !!row.enabled !== policy.enabled || row.retention !== policy.retention)) ||
         (expected?.expectedRevision && (!row || revision(row) !== expected.expectedRevision)))
