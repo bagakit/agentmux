@@ -56,7 +56,7 @@ function MoteThreadsSettingsPane({ onClose }: Pick<SettingsPaneProps, 'onClose'>
 export const moteThreadsSettingsModule = {
   id: 'mote-threads', archetype: 'reference', group: 'mote', title: 'Threads', icon: ThreadsIcon,
   description: 'Where a Mote’s Agents work, and where to return to their conversations.',
-  keywords: 'mote thread agent session type 线程 会话 创建 接续',
+  keywords: 'mote thread agent session type 伙伴会话 对话线程 线程 会话 创建 接续',
   searchTargets: [
     ...threadKinds.map(({ id, title, keywords }) => ({ id, title: `${title} Thread`, keywords, kind: 'info' as const })),
     { id: 'mote-thread-workface', title: 'Open Motes for Thread settings', keywords: 'quick main executor profile connection 设置 配置', kind: 'action' }

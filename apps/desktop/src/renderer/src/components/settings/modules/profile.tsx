@@ -12,12 +12,12 @@ async function saveProfile(profile: UserProfile, expected: UserProfile): Promise
 }
 
 export const profileSettingsModule = {
-  id: 'profile', archetype: 'preference', group: 'human-context', title: 'My Profile',
+  id: 'profile', archetype: 'preference', group: 'human-context', title: 'About Me',
   description: 'Your photo, background, and how you work with agents.', icon: HumanIcon,
-  keywords: 'user human person avatar photo name about background collaboration identity profile context mote soul',
+  keywords: 'user human person avatar photo name about background collaboration identity profile context mote soul my profile 关于我 个人资料 我的资料',
   searchTargets: [
-    { id: 'display-name', title: 'Display name', keywords: 'name identity nickname' },
-    { id: 'profile-photo', title: 'Profile photo', keywords: 'avatar change photo image' },
+    { id: 'display-name', title: 'Display name', keywords: 'name identity nickname 显示名称 昵称' },
+    { id: 'profile-photo', title: 'Profile photo', keywords: 'avatar change photo image 个人头像' },
     { id: 'profile-about', title: 'About you and how you work', keywords: 'background collaboration context' },
     { id: 'profile-sharing', title: 'Share with new agents', keywords: 'profile sharing context' },
   ],

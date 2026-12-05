@@ -7,9 +7,9 @@ function ChannelIcon({ size = 14 }: { size?: number | undefined }) { return <img
 const platform = CHANNEL_PRESENTATIONS.lark
 export const larkSettingsModule = {
   id: 'lark', archetype: 'console', group: 'connectors', connectorIdentity: 'agent', title: 'Lark',
-  description: 'Chat with your Agents from Feishu or Lark.',
+  description: 'Connect a Feishu or Lark bot to chat with your Agents.',
   channel: { adapterId: platform.adapterId, domains: [{ domain: 'open.feishu.cn', title: 'Feishu' }, { domain: 'open.larksuite.com', title: 'Lark' }], icon: ChannelIcon },
-  icon: ChannelIcon, keywords: 'channel agent conversation feishu lark chat connector application bot scan qr Agent 对话 飞书 群聊 连接器 扫码 机器人',
+  icon: ChannelIcon, keywords: 'channel agent conversation feishu lark chat connector application bot scan qr lark bot feishu bot 对话 飞书机器人 飞书 群聊 连接器 扫码 机器人',
   savedSummary: () => 'Service control, bot applications and connection setup',
   Pane({ active, onClose, navigationRequest }) { return <div className="settings-pane-stack lark-settings"><LarkDocumentTitleSettings active={active} /><ConnectionHostingSettings platform={platform} active={active} onClose={onClose} navigationRequest={navigationRequest} /></div> }
 } as const satisfies SettingsModule

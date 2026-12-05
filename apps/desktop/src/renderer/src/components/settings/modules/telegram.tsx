@@ -9,7 +9,7 @@ export const telegramSettingsModule = {
   id: 'telegram', archetype: 'console', group: 'connectors', connectorIdentity: 'agent', title: platform.title,
   description: 'Share conversations with your Agents through a Telegram bot.',
   channel: { adapterId: platform.adapterId, domains: [{ domain: platform.domain, title: platform.title }], icon: ChannelIcon },
-  icon: ChannelIcon, keywords: 'telegram channel bot token chat group topic 电报 频道 群 机器人',
+  icon: ChannelIcon, keywords: 'telegram channel bot token chat group topic telegram bot telegram 机器人 电报机器人 电报 频道 群 机器人',
   savedSummary: () => 'Bot credentials, connection checks and conversation setup',
   Pane({ active, onClose, navigationRequest }) { return <ConnectionHostingSettings platform={platform} platformIcon={ChannelIcon} active={active} channel="telegram" onClose={onClose} navigationRequest={navigationRequest} /> }
 } as const satisfies SettingsModule

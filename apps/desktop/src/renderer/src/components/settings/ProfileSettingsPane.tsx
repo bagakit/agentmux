@@ -61,7 +61,7 @@ export function ProfileSettingsPane({ profile, onSave }: {
     submitted.finish(await saveState.run(() => onSave(submitted.value, submitted.expected)))
   }
 
-  return <div className="settings-pane-stack settings-profile" aria-label="My Profile">
+  return <div className="settings-pane-stack settings-profile" aria-label="About Me">
     <section className="settings-profile__identity" aria-label="Your identity">
       <div className="settings-profile__photo" data-settings-field="profile-photo">
       <div className="settings-profile__portrait" role="img" aria-label={value.displayName || 'Your avatar'}>
