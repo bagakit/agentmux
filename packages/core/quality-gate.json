@@ -165,7 +165,9 @@
     "context-query-window": "apps/host/test/context-query.test.ts",
     "hook-receipt-cli": "apps/host/test/mote-schedule-threads.test.ts",
     "native-turn-model": "packages/core/test/native-completion-authority.test.ts",
-    "context-delivery": "apps/host/test/context-delivery.test.ts"
+    "context-delivery": "apps/host/test/context-delivery.test.ts",
+    "retained-creation-branches": "packages/core/test/agent-creation-index.test.ts",
+    "creation-path-restart": "packages/core/test/agent-creation-path.test.ts"
   },
   "coverage": {
     "performance": [
@@ -234,7 +236,9 @@
       "automation-hooks",
       "context-query-window",
       "hook-receipt-cli",
-      "context-delivery"
+      "context-delivery",
+      "retained-creation-branches",
+      "creation-path-restart"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -270,7 +274,8 @@
       "original-input-retry",
       "cli-leaf-help",
       "agent-derive-targets",
-      "derive-cli-source-scope"
+      "derive-cli-source-scope",
+      "creation-path-restart"
     ],
     "disk": [
       "terminal-readiness",
@@ -307,7 +312,8 @@
       "retained-folder-registration",
       "existing-takeover-delivery",
       "retained-session-pages",
-      "focus-source-discovery"
+      "focus-source-discovery",
+      "creation-path-restart"
     ],
     "memory": [
       "local-guide-isolation",
@@ -326,8 +332,9 @@
       "existing-takeover-delivery",
       "context-api",
       "focus-source-discovery",
-      "human-sources"
+      "human-sources",
+      "retained-creation-branches"
     ]
   },
-  "revision": "7a6fa5c31fbee3295d690dabf89bb517e372e3b69cf0ae6229f94c219a509912"
+  "revision": "40d747d1003884f9c94e31e68d0e5c3552c953458d0ba8e851cb59743cbc80a1"
 }

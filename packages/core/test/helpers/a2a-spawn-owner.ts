@@ -32,7 +32,7 @@ export async function spawnOwnerFixture(cleanups: Array<() => Promise<void>>, re
   const inner = h.client as unknown as { hookServer: Record<string, unknown>; ensureManagedHooks: unknown;
     ensureTerminalHandshakeOrDegrade: unknown }
   const runs: CtxmuxAdapterRun[] = [], launches: Array<{ env: Record<string, string>; args: readonly string[] }> = []
-  const start = vi.fn(async (input: { operationKey: string; cwd: string; program: string; args: readonly string[]; env: Record<string, string> }) => {
+  const start = vi.fn(async (input: { operationKey: string; cwd: RunSpec['cwd']; program: string; args: readonly string[]; env: Record<string, string> }) => {
     launches.push(input)
     const run: CtxmuxAdapterRun = { ...h.run('child-run-' + launches.length), program: input.program,
       args: [...input.args], workspacePath: input.cwd, lifecycleOperationId: input.operationKey }
