@@ -95,6 +95,10 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
   const displayPath = usePathDisplay()
   const icons = useAppStore(state => state.spaceObjectIcons)
   const hosts = useAppStore(state => state.config?.hosts)
+  function groupHost(lane: FocusScanLane) {
+    const id = lane.sourceDeviceId === undefined ? lane.hostId : lane.sourceDeviceId
+    return hostIdentityProjection(id, hosts?.find(host => host.id === id))
+  }
   const workspaces = useAppStore(state => state.config?.workspaces)
   const preferences = useAppStore(state => state.config?.focus?.projects)
   const zonePreferences = useAppStore(state => state.config?.focus?.zonePresentations)
@@ -192,7 +196,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
         const title = <button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-current={currentProject ? 'location' : undefined} aria-pressed={selectedProjectKey === key} title={[resource ? displayPath(resource.path, resource.hostId) : name, ...(frame.lanes.length === 1 ? [first.summary, origins?.get(first.id)?.label, ...(origins?.get(first.id)?.locations ?? []), ...(origins?.get(first.id)?.addresses ?? [])] : [])].filter(Boolean).join('\n')} onClick={() => onSelect(key)}>
           {resource && resourceMenus ? <ProjectIcon workspaceId={resource.id} name={name} visible={visible} backdrop /> : <CollectionIcon size={15} />}
           <span className="focus-project-lanes__label"><strong>{name}</strong></span>
-          <HostBadge context="Group Host" host={hostIdentityProjection(first.hostId, hosts?.find(host => host.id === first.hostId))} />
+          <HostBadge context="Group Host" host={groupHost(first)} />
         </button>
         const category = first.collection?.confirmed && first.collection.categories.length === 1 ? first.collection.categories[0] : null
         const containerKey = frame.project ? focusZoneContainerKey('project', first.hostId, first.projectId)
@@ -269,7 +273,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
               title={lane.name} onClick={() => toggleCollection(lane.id, compact)}>
               <ThemeNavigationDisclosureIcon size={11} aria-hidden="true" /><FocusCollectionHeadingIcon lane={lane} icons={icons} resourceMenus={resourceMenus} />
               <span className="focus-project-lanes__label"><strong>{lane.name}</strong></span>
-              <HostBadge context="Group Host" host={hostIdentityProjection(lane.hostId, hosts?.find(host => host.id === lane.hostId))} />
+              <HostBadge context="Group Host" host={groupHost(lane)} />
             </button></FocusLaneHeadingMenu>
             {personalNote}
             {lane.summary ? <span className="focus-project-lanes__recovery focus-project-lanes__collection-notice" role="status" title={lane.summary}>Details unconfirmed</span> : null}
@@ -277,11 +281,11 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             <span className="focus-project-lanes__collection-count">{collectionCountLabel(lane)}</span>
             {onLaunch ? <FocusProjectLauncherButton project={{ key: lane.id, name: lane.name, collection: lane.collection }} onOpen={onLaunch} /> : null}
           </> : <><FocusProjectOrigin origin={origins?.get(lane.id)} />
-          {!frame.project || lane.labels.length > 1 ? <FocusLaneHeadingMenu enabled={resourceMenus} lane={lane} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-describedby={lane.summary ? descriptionId + lane.id : undefined} aria-current={currentLaneId === lane.id ? 'location' : undefined} aria-pressed={selectedProjectKey === focusLaneProjectKey(lane)} title={[`${lane.name} · ${lane.activeAgentRefs.length} live`, hosts?.find(host => host.id === lane.hostId)?.label ?? lane.hostId, displayPath(lane.path, lane.hostId)].filter(Boolean).join('\n')} onClick={() => onSelect(focusLaneProjectKey(lane))}>
+          {!frame.project || lane.labels.length > 1 ? <FocusLaneHeadingMenu enabled={resourceMenus} lane={lane} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-describedby={lane.summary ? descriptionId + lane.id : undefined} aria-current={currentLaneId === lane.id ? 'location' : undefined} aria-pressed={selectedProjectKey === focusLaneProjectKey(lane)} title={[`${lane.name} · ${lane.activeAgentRefs.length} live`, groupHost(lane).label, displayPath(lane.path, lane.hostId)].filter(Boolean).join('\n')} onClick={() => onSelect(focusLaneProjectKey(lane))}>
             {lane.objectKind === 'topic' || lane.objectKind === 'mote'
               ? <><SpaceObjectIcon kind={lane.objectKind} name={lane.labels.at(-1)!} topicGlyph manualIcon={lane.objectIconKey ? icons[lane.objectIconKey] ?? null : null} avatarWorkspaceId={lane.workspaceId} avatarTopicId={lane.topicId ?? undefined} avatarObjectKey={lane.objectIconKey} /><span className="focus-project-lanes__label"><strong>{lane.labels.at(-1)}</strong></span></>
               : <>{(frame.project ? lane.labels.slice(1) : lane.labels).map((label, index) => <span className="focus-project-lanes__label" key={index}><ThemeObjectBranchIcon size={11} /><strong>{label}</strong></span>)}</>}
-            {!frame.project ? <HostBadge context="Group Host" host={hostIdentityProjection(lane.hostId, hosts?.find(host => host.id === lane.hostId))} /> : null}
+            {!frame.project ? <HostBadge context="Group Host" host={groupHost(lane)} /> : null}
           </button></FocusLaneHeadingMenu> : null}
           {lane.summary ? <span id={descriptionId + lane.id} className="focus-project-lanes__summary">{lane.summary}</span> : null}</>}
           {!frame.project || lane.labels.length > 1 ? <FocusProjectActivity at={lane.lastActivityAt ?? null} active={visible} interactionAt={interactionTimes ? interactionAt([lane]) : undefined} /> : null}

@@ -5,6 +5,7 @@ import { spaceSessionExecutionRuntime } from '@agentmux/core/space-sessions'
 import type { SourceAgentLocation, SpaceMountRecord } from '../../../shared/space-mount'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 import type { FocusContext } from './focus-context'
+import type { FocusProjectResource } from './focus-context-identity'
 import type { FocusContextAccess } from './focus-context-access'
 import type { AgentFocusHistoryEntry } from './agent-focus'
 import { mountedSpaceRegions, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
@@ -117,7 +118,7 @@ const resourceIndexes = new WeakMap<AppConfig, Map<string, WorkspaceRecord[]>>()
 
 /** These resources are the answering Source's own facts, never a path-name guess. */
 export function focusSourceWorkspace(target: Pick<SpaceMountRecord, 'reference'>, member: MountedSpaceRegion, snapshot: SpaceSnapshot | undefined,
-  config: AppConfig | null, runtimeByHost: ReadonlyMap<string, string> = new Map(), originalSpace?: SourceAgentLocation['space']): WorkspaceRecord | undefined {
+  config: AppConfig | null, runtimeByHost: ReadonlyMap<string, string> = new Map(), originalSpace?: SourceAgentLocation['space']): FocusProjectResource | undefined {
   const zone = member.zone, space = snapshot?.scope.space ?? originalSpace
   if (!zone?.directoryPath || !zone.hostId || !space || space.kind !== 'folder') return
   // A local alias here belongs to the original Source; its confirmed carrier is
@@ -136,7 +137,14 @@ export function focusSourceWorkspace(target: Pick<SpaceMountRecord, 'reference'>
     zone.hostId === 'local' && runtimeByHost.get(workspace.hostId) === target.reference.runtimeId) ?? []
   const configured = matches.length === 1 ? matches[0] : undefined
   if (configured) return configured
+  // A carrier can name the Source's own machine, never another Host inside it.
+  // Conflicting or ambiguous routes do not establish a device for the badge.
+  const devices = zone.hostId === 'local' ? config?.hosts.filter(host => {
+    const observed = runtimeByHost.get(host.id), bound = host.kind === 'ssh' ? host.runtimeId : undefined
+    return (observed ?? bound) === target.reference.runtimeId && (!bound || bound === target.reference.runtimeId)
+  }) : undefined
   return { id: JSON.stringify(['source-workspace', target.reference.runtimeId, zone.workspaceId]), name: space.name, hostId, path: zone.directoryPath, kind: 'folder',
+    sourceDeviceId: devices?.length === 1 ? devices[0]!.id : null,
     ...(space.directoryPath && space.directoryPath !== zone.directoryPath ? { repoPath: space.directoryPath } : {}),
     ...(zone.branch ? { branch: zone.branch } : {}) }
 }

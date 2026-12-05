@@ -31,7 +31,11 @@ export type FocusSourceObject = { id: string; kind: 'topic' | 'mote'; name: stri
 const NO_OCCURRENCES: readonly FocusContextOccurrence[] = []
 const same = (left: readonly unknown[], right: readonly unknown[]) => left.length === right.length && left.every((value, index) => value === right[index])
 
-export type FocusProjectResource = AppConfig['workspaces'][number] & { originalSpaceId?: string }
+export type FocusProjectResource = AppConfig['workspaces'][number] & {
+  originalSpaceId?: string
+  /** Source hosts are scoped to their Runtime. Only this observer-side device can supply a badge. */
+  sourceDeviceId?: string | null
+}
 const NO_RESOURCES = new Map<string, FocusProjectResource[]>()
 const boundResources = new WeakMap<AgentMuxSpatialGraph, Map<string, FocusProjectResource[]>>()
 

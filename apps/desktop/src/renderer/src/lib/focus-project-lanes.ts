@@ -44,6 +44,7 @@ export type FocusContextReference = Pick<FocusContext, 'hostId' | 'id'>
 export type FocusProjectLane = {
   /** The lane belongs to its Project; each Agent keeps its own qualified identity. */
   id: string; workspaceId: string; projectId: string; name: string; path: string; hostId: string
+  sourceDeviceId?: string | null
   locationUnconfirmed?: boolean
   labels: string[]; topicId: string | null; recovery: 'removed' | 'unknown' | null
   projectWorkspaceId: string | null; summary: string | null
@@ -130,6 +131,8 @@ export function deriveFocusProjectLanes(rows: readonly FocusContext[], config: P
         ...(!topicId && workspace ? { projectSpaceId: display?.originalSpaceId ?? directoryIdentity(projectHostId, repoPath ?? workspace.path) } : {}),
         name: labels.join(' / '), labels, summary: topic?.readError ? null : topic?.summary.trim() || null,
         path: displayPath, hostId: projectHostId, topicId,
+        ...(display?.sourceDeviceId !== undefined ? { sourceDeviceId: display.sourceDeviceId }
+          : row.access && !workspace && !object ? { sourceDeviceId: null } : {}),
         ...(identity?.sourceIssue || located && (!workspace || knownPlacements.length > 0 && identity?.locations.status !== 'confirmed') ? { locationUnconfirmed: true } : {}),
         ...(topicId ? { objectKind: object?.kind ?? scratchTopicKind(topicId, topics),
           ...(iconTarget ? { objectIconKey: iconTarget.key } : {}) } : {}),
