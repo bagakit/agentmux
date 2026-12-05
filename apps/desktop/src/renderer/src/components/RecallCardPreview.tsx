@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { autoUpdate, computePosition, hide, offset, shift, size } from '@floating-ui/dom'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { NoteAuthorVisibility } from '@agentmux/client-ui/components/NoteBlockAuthors'
@@ -44,6 +44,9 @@ export function RecallCardPreview({ id, anchor, avoid, links, mode, onMode }: {
   const restore = useRef(false)
   const [self, setSelf] = useState<NotebookActor | null>(null)
   const open = mode !== null
+  // The same links can outlive a preview while Daily still holds its read.
+  // Pinning keeps the current read, reopening starts a new one.
+  const observation = useMemo(() => open ? { links } : null, [open, links])
   useEffect(() => {
     if (!open) return
     let reading = true
@@ -137,8 +140,8 @@ export function RecallCardPreview({ id, anchor, avoid, links, mode, onMode }: {
           </Dialog.Close>
         </header>
         <NoteAuthorVisibility.Provider value={false}>
-          {open && links.map(link => <PreviewCard key={JSON.stringify([link.href, link.destination.page.noteId, link.destination.blockId])}
-            link={link} observation={links} self={self}
+          {observation?.links.map(link => <PreviewCard key={JSON.stringify([link.href, link.destination.page.noteId, link.destination.blockId])}
+            link={link} observation={observation} self={self}
             onOpen={doc => { void openRecallCardNote(link.destination.page, link.destination.blockId, doc)
               .then(() => onMode(null), error => setIssue(presentError(error))) }} />)}
         </NoteAuthorVisibility.Provider>
