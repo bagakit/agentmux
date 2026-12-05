@@ -555,7 +555,9 @@ describe('native image seam for the actual shared-page program', () => {
     const original = f.api.debugger.sendCommand.getMockImplementation()!
     const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6V8AAAAASUVORK5CYII='
     f.api.debugger.sendCommand.mockImplementation(async (target, method, params) => {
-      if (method === 'Page.getLayoutMetrics') return { cssLayoutViewport: { clientWidth: 390, clientHeight: 844 } }
+      if (method === 'Runtime.evaluate' && params?.expression === '({width:innerWidth,height:innerHeight,deviceScaleFactor:devicePixelRatio})') {
+        return { result: { value: { width: 390, height: 844 } } }
+      }
       if (method === 'Page.captureScreenshot') return { data }
       if (method === 'Runtime.evaluate' && params?.expression === '({url:location.href,title:document.title})') return { result: { value: { url: binding.url, title: 'Exact shared page' } } }
       if (method === 'Runtime.evaluate' && params?.expression?.includes('url:location.href')) return { result: { value: { value: { url: binding.url, title: 'Exact shared page' }, revision: 0 } } }
@@ -568,7 +570,9 @@ describe('native image seam for the actual shared-page program', () => {
       source: { url: binding.url, title: 'Exact shared page', viewport: { width: 390, height: 844, deviceScaleFactor: null } },
       image: { dataUrl: 'data:image/png;base64,' + data, width: 1, height: 1 } })
     expect(validate).toHaveBeenCalledOnce()
-    expect(f.api.debugger.sendCommand.mock.calls.filter(call => call[1] === 'Page.captureScreenshot')).toEqual([[{ tabId: 1 }, 'Page.captureScreenshot', { format: 'png' }]])
+    expect(f.api.debugger.sendCommand.mock.calls.filter(call => call[1] === 'Page.captureScreenshot')).toEqual([
+      [{ tabId: 1 }, 'Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, fromSurface: true }]
+    ])
     const record = await o.journal.get('native-image-external')
     expect(record?.steps).toMatchObject([{ method: 'captureScreenshot', status: 'completed' }])
     expect(record?.steps[0]?.evidence).toHaveLength(1)
