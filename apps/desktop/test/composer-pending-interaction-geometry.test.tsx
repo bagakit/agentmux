@@ -235,3 +235,18 @@ it('releases terminal geometry subscriptions while the original surface is hidde
   expect(top() + geometry.height).toBeLessThanOrEqual(requestRect.top - 2)
   expect(send).not.toHaveBeenCalled(); expect(respond).not.toHaveBeenCalled()
 })
+
+it('clears the reading inset without forcing layout when the pending queue empties', async () => {
+  await render()
+  const body = container.querySelector<HTMLElement>('.agent-body')!
+  const inset = () => parseFloat(body.style.getPropertyValue('--pending-delivery-inset'))
+  expect(inset()).toBeGreaterThan(0)
+  const measure = vi.spyOn(body, 'getBoundingClientRect')
+  await render(undefined, [])
+  expect(inset()).toBe(0)
+  expect(measure).not.toHaveBeenCalled()
+  await render()
+  expect(measure).toHaveBeenCalled()
+  expect(inset()).toBeGreaterThan(0)
+  expect(send).not.toHaveBeenCalled()
+})
