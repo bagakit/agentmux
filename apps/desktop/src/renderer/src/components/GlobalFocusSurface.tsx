@@ -397,7 +397,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   useEffect(() => { setManualSegment(mapMode ? 'contexts' : null) }, [trimmedQuery, workfaceScan, mapMode, mapTarget])
   useEffect(() => { setMoteExpanded(false) }, [trimmedQuery, filters])
   const copySearchLink = useCallback((uri: string) => copyTextToClipboard(uri, error => useAppStore.getState().reportError(error)), [])
-  const historySearch = useFocusHistorySearch(query, taskSearchVisible)
+  const historySearch = useFocusHistorySearch(query, taskSearchVisible, catalogue.sources)
   const historyOpen = Boolean(historySearch.result)
   const historyOrigin = useRef<HTMLButtonElement | null>(null)
   const restoreHistoryFocus = useRef(false)
@@ -978,7 +978,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         .map(location => ({ kind: 'location' as const, location }))
     }
     if (activeSearchSegment === 'history' && searchResult) {
-      return searchResult.sources.map(source => ({ kind: 'source' as const, key: JSON.stringify([source.hostId, source.agentSessionId]), source }))
+      return searchResult.sources.filter(source => source.state !== 'deleted').map(source => ({ kind: 'source' as const, key: JSON.stringify([source.hostId, source.agentSessionId]), source }))
     }
     return []
   }, [workfaceScan, trimmedQuery, historyOpen, activeSearchSegment, mapMode, moteCollapsed, visibleCoordination, boardLanes, rowsByLane, compareSearchCards, searchResult, searchNames])
