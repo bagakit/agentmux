@@ -52,6 +52,24 @@ function damaged(record: AgentPromptSubmissionRecord, field: 'digest' | 'operati
   return next
 }
 
+it('keeps both logical and transport identity when confirming a retry', () => {
+  const record = ptyRecord('retry'), { control, key } = receipt(record)
+  const originalKey = { ...key, kind: 'prompt' as const, submissionId: 'saved-input' }
+  const deliveryKey = { ...originalKey, attemptId: submissionId }
+  control.ref.key = originalKey
+  const claim = record.admission!
+  claim.inputKey = deliveryKey
+  claim.inputDispatch = { ...claim.inputDispatch!, ref: control.ref, deliveryKey }
+  const waiting = { ...control, deliveryKey }
+  expect(agentInputSubmissionStatus(waiting, record)).toBe('terminal-confirmed')
+  const unrelated = { ...deliveryKey, kind: 'prompt' as const, submissionId: 'different-input' }
+  claim.inputKey = unrelated
+  expect(agentInputSubmissionStatus(waiting, record)).toBe('unknown')
+  claim.inputKey = deliveryKey
+  claim.inputDispatch.deliveryKey = unrelated
+  expect(agentInputSubmissionStatus(waiting, record)).toBe('unknown')
+})
+
 it('matches original Node UTF-8 JSON SHA-256 identities for every phase and surrogate vector', () => {
   for (const text of ['', ...values]) for (const phase of ['refresh', 'interrupt', 'payload', 'submit'] as const) {
     const identity = terminalPromptPhaseOperationIdentity(original, submissionId, phase, text)
