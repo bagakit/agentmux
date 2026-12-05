@@ -1,4 +1,4 @@
-import { issueCode, providerSource, type RecoveryGap, type RecoverySource } from './storage-snapshot.js'
+import { issueCode, providerSource, type RecoveryGap, type RecoverySource, type RecoverySubscription } from './storage-snapshot.js'
 
 const captureDelay = 30_000
 const maximumRetryDelay = 300_000
@@ -14,6 +14,7 @@ const retryableCaptureIssues = new Set([
   'RECOVERY_SQLITE_UNCONFIRMED', 'RECOVERY_SQLITE_TIMEOUT', 'RECOVERY_SQLITE_STALLED', 'RECOVERY_SOURCE_CHANGED'
 ])
 type CaptureRetry = { delay: number; due: number }
+type Subscription = { stop: RecoverySubscription; attempt?: object }
 function deferCaptureRetry(previous?: CaptureRetry, maximum = maximumRetryDelay, cost = 0): CaptureRetry {
   const delay = Math.min(maximum, Math.max(cost, previous?.delay ? previous.delay * 2 : captureDelay))
   return { delay, due: performance.now() + delay }
@@ -25,7 +26,7 @@ function deferCaptureRetry(previous?: CaptureRetry, maximum = maximumRetryDelay,
  * a background writer. No archive, Session or restore I/O happens here.
  */
 export class BackupScheduler {
-  private readonly subscriptions = new Map<string, { stop(): void; token: object }>()
+  private readonly subscriptions = new Map<string, Subscription>()
   readonly failedSubscriptions = new Map<string, string>()
   private readonly dirtySources = new Set<string>()
   private readonly sourceSchedule = new Map<string, CaptureRetry>()
@@ -49,13 +50,27 @@ export class BackupScheduler {
     if (!source.subscribe) return
     const old = this.subscriptions.get(source.id)
     try { old?.stop() } catch (error) { this.failedSubscriptions.set(source.id, issueCode(error)); return }
-    const token = {}, subscription = { token, stop: () => {} }
+    const subscription: Subscription = { stop: () => {} }
     this.subscriptions.set(source.id, subscription); this.failedSubscriptions.delete(source.id)
-    try { subscription.stop = source.subscribe(() => { if (this.subscriptions.get(source.id)?.token === token) this.changed(source.id) }, issue => {
-      if (this.subscriptions.get(source.id)?.token !== token) return
+    try { subscription.stop = source.subscribe(() => { if (this.subscriptions.get(source.id) === subscription) this.changed(source.id) }, issue => {
+      if (this.subscriptions.get(source.id) !== subscription) return
+      delete subscription.attempt
       this.failedSubscriptions.set(source.id, issue.code); this.changed(source.id)
     }) }
     catch (error) { this.failedSubscriptions.set(source.id, issueCode(error)) }
+  }
+  private async retryWatch(id: string, subscription: Subscription, retry: () => Promise<void>): Promise<void> {
+    const attempt = subscription.attempt = {}
+    let issue: string | undefined
+    try { await retry() } catch (error) { issue = issueCode(error) }
+    // Disposal or a later failure supersedes this observation.
+    if (this.subscriptions.get(id) !== subscription || subscription.attempt !== attempt) return
+    delete subscription.attempt
+    if (this.failedSubscriptions.get(id) !== issue) {
+      if (issue) this.failedSubscriptions.set(id, issue)
+      else this.failedSubscriptions.delete(id)
+      this.changed(id)
+    }
   }
   changed(sourceId?: string): void {
     for (const id of sourceId ? [sourceId] : this.sources.keys()) this.dirtySources.add(id)
@@ -81,9 +96,14 @@ export class BackupScheduler {
     this.running = true
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined }
     for (const [id, issue] of [...this.failedSubscriptions]) {
-      this.attachSource(this.sources.get(id)!)
-      // A restored watch cannot report writes missed during the outage.
-      if (this.failedSubscriptions.get(id) !== issue) this.dirtySources.add(id)
+      const subscription = this.subscriptions.get(id)
+      if (subscription?.stop.retry) {
+        if (!subscription.attempt) void this.retryWatch(id, subscription, subscription.stop.retry)
+      } else {
+        this.attachSource(this.sources.get(id)!)
+        // A restored watch cannot report writes missed during the outage.
+        if (this.failedSubscriptions.get(id) !== issue) this.dirtySources.add(id)
+      }
     }
     const now = performance.now()
     const selected = changedOnly

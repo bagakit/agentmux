@@ -8,7 +8,7 @@ import { canonicalSessionFile, sessionDatabaseFile } from './agent-session-datab
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import type { RecoveryInputSelector, RecoveryRestoreMember } from './storage-snapshot.js'
-import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, directoryRevision, recoveryDirectorySource, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
+import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, directoryRevision, recoveryDirectorySource, watchRecoveryPaths, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
 
 /** Exact file contribution from its composing owner, without a second business parser. */
 export function recoveryFileSource(id: string, path: string, format: 'file' | 'sqlite' = 'file'): RecoverySource {
@@ -272,7 +272,7 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
 export function coreJournalRecoverySource(id: string, paths: readonly string[]): RecoverySource {
   const directorySources = paths.map((path, index) => recoveryDirectorySource(id + ':' + index, path))
   return { id, ownedPaths: paths,
-    subscribe(changed, unavailable) { const stops = directorySources.map(source => source.subscribe?.(changed, gap => unavailable?.({ ...gap, sourceId: id }))); return () => { for (const stop of stops) stop?.() } },
+    subscribe(changed, unavailable) { return watchRecoveryPaths(id, paths, changed, unavailable) },
     ...recoverySourceCapture(async (directory, reuseFile, automatic) => {
       const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
       for (let index = 0; index < directorySources.length; index++) {

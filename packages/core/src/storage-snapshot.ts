@@ -12,6 +12,8 @@ export const providerSource = 'provider.native'
 export const pendingCapture = 'RECOVERY_CAPTURE_PENDING'
 
 export type RecoveryGap = { sourceId: string; memberId?: string; code: string }
+/** Re-arm missing watches in place. Only a fulfilled retry confirms the entire subscription. */
+export type RecoverySubscription = (() => void) & { retry?: () => Promise<void> }
 export type RecoverySourceMember = { id: string; file: string; target: string; kind: 'file' | 'session-database'; capturedAt: number; revision?: string }
 export type RecoveryRestoreMember = RecoverySourceMember & { sha256: string; operationId: string; originalSHA256?: string }
 export type RecoveryCaptureIdentity = Pick<RecoverySourceMember, 'id' | 'target' | 'kind'>
@@ -33,7 +35,7 @@ export type RecoverySource = {
   restoreInput?(file: string, selector: RecoveryInputSelector, baselineHash: string, resultHash: string): Promise<void>
   /** The original Session Store confirms Provider reading identity across committed cuts. */
   confirmProviderCoverage?(originalDatabase: string, retainedDatabase: string, sessionIds: readonly string[]): Promise<boolean>
-  subscribe?(changed: () => void, unavailable?: (issue: RecoveryGap) => void): () => void
+  subscribe?(changed: () => void, unavailable?: (issue: RecoveryGap) => void): RecoverySubscription
 }
 export type RecoveryRestoreContext = { original(memberId: string): Promise<RecoveryRestoreMember | null>; inputCutSourceSHA256: string }
 export type RecoveryInputCuts = { admit(input: { operationId: string; sourceSHA256: string }): Promise<
@@ -377,30 +379,57 @@ export function recoveryDirectorySource(id: string, directory: string, options: 
       return await restoreMissingRecoveryFile(member.file, member.target, member.sha256)
     } } : {}),
     subscribe(changed, unavailable) {
-      const watchers = new Map<string, FSWatcher>(); let active = true
-      const roots = options.watchPaths ?? [directory]
-      const observe = async (selected: string): Promise<void> => {
-        let attributes; try { attributes = await lstat(selected) } catch (error) { if (!absent(error)) { if (active) { unavailable?.({ sourceId: id, code: issueCode(error) }); changed() }; return } }
-        const parent = dirname(selected), watched = attributes?.isDirectory() ? selected : parent, recursive = options.recursive ?? attributes?.isDirectory() ?? false
-        const key = watched + ':' + recursive
-        if (!active || watchers.has(key)) return
-        try {
-          const watcher = watch(watched, { recursive }, (_event, name) => {
-            if (!active || !name) return
-            const path = join(watched, String(name))
-            // A missing owner borrows its parent watcher. Sibling activity
-            // (including recovery's own lock) cannot dirty that owner.
-            if (roots.some(root => path === root || path.startsWith(root + sep)) && !options.exclude?.(path)) {
-              changed()
-              for (const root of roots) if (path === root) void observe(root)
-            }
-          }); watchers.set(key, watcher); watcher.on('error', error => { if (active) { unavailable?.({ sourceId: id, code: issueCode(error) }); changed() } })
-        } catch (error) { if (active) { unavailable?.({ sourceId: id, code: issueCode(error) }); changed() } }
-      }
-      for (const path of roots) void observe(path)
-      return () => { active = false; for (const watcher of watchers.values()) watcher.close(); watchers.clear() }
+      return watchRecoveryPaths(id, options.watchPaths ?? [directory], changed, unavailable, options)
     }
   }
+}
+
+export function watchRecoveryPaths(id: string, roots: readonly string[], changed: () => void,
+  unavailable?: (issue: RecoveryGap) => void, options: { exclude?: (path: string) => boolean; recursive?: boolean } = {}): RecoverySubscription {
+  const watchers = new Map<string, FSWatcher>(); let active = true
+  const failed = (error: unknown) => {
+    if (active) {
+      if (unavailable) unavailable({ sourceId: id, code: issueCode(error) })
+      else changed()
+    }
+  }
+  const observe = async (selected: string): Promise<boolean> => {
+    let attributes; try { attributes = await lstat(selected) } catch (error) { if (!absent(error)) throw error }
+    const parent = dirname(selected), watched = attributes?.isDirectory() ? selected : parent, recursive = options.recursive ?? attributes?.isDirectory() ?? false
+    const key = watched + ':' + recursive
+    if (!active || watchers.has(key)) return false
+    const watcher = watch(watched, { recursive }, (_event, name) => {
+      if (!active || !name) return
+      const path = join(watched, String(name))
+      // A missing owner borrows its parent watcher. Sibling activity
+      // (including recovery's own lock) cannot dirty that owner.
+      if (roots.some(root => path === root || path.startsWith(root + sep)) && !options.exclude?.(path)) {
+        changed()
+        for (const root of roots) if (path === root) void observe(root).catch(failed)
+      }
+    })
+    watchers.set(key, watcher)
+    watcher.on('error', error => {
+      if (watchers.get(key) === watcher) {
+        watchers.delete(key)
+        watcher.close()
+        failed(error)
+      }
+    })
+    return true
+  }
+  for (const root of roots) void observe(root).catch(failed)
+  const retry = async () => {
+    // Settle the entire watch set in root order, independent of I/O completion order.
+    const results = await Promise.allSettled(roots.map(observe))
+    const failure = results.find(result => result.status === 'rejected')
+    if (failure) {
+      // One root can recover while another still reports the same failure.
+      if (active && results.some(result => result.status === 'fulfilled' && result.value)) changed()
+      throw failure.reason
+    }
+  }
+  return Object.assign(() => { active = false; for (const watcher of watchers.values()) watcher.close(); watchers.clear() }, { retry })
 }
 
 /** No replacement: an existing different object remains a conflict, including after a lost publication ACK. */
