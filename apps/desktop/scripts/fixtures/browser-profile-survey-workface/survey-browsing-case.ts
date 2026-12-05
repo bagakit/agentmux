@@ -47,6 +47,10 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
           : visible('[data-survey-opening-page]', home) ? 'opening' : browser ? 'browser:' + browser.dataset.browserSurface
           : visible('[data-browser-module-pending]', home) ? 'pending-controls'
           : 'empty';
+        if (frame === 'empty' && !probe.gap) {
+          probe.gap = [...home.querySelectorAll('.survey-content, .survey-content .pane-body, .survey-content .pane-body *')]
+            .slice(0, 25).map(node => [node.className, node.childElementCount, node.checkVisibility(), node.clientWidth, node.clientHeight]);
+        }
         if (probe.frames.at(-1) !== frame) probe.frames.push(frame);
       }
       if (probe.active) requestAnimationFrame(sample);
@@ -60,6 +64,7 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
     const frames = await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
       window.surveyFrameProbe.active = false; resolve(window.surveyFrameProbe.frames)
     })))`)
+    if (frames.includes('empty')) receipt.openingGap = await evaluate('window.surveyFrameProbe.gap')
     assert.deepEqual(frames, ['opening', 'browser:' + browserId], 'Survey must paint only the exact opening status followed by its Browser')
     return frames
   }
@@ -101,6 +106,7 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
       const guest = await until(() => window.contentView.children.find((view): view is WebContentsView => view instanceof WebContentsView &&
         !view.webContents.isDestroyed() && view.webContents.getURL() === firstUrl && view.webContents.getTitle() === 'Profile workface'),
       'the real webpage delivered before the Core position write')
+      assert.ok(guest, 'The held position write must leave the original native Browser available')
       const loadedAtMs = performance.now() - start
       await waitForOpening()
       assert.equal((await profileSelection()).selection, null)
@@ -134,7 +140,8 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
     for (const page of [first, second, third]) assert.equal(page.state, 'opened', JSON.stringify(page))
     assert.equal(new Set([first.browserId, second.browserId, third.browserId]).size, 3)
     const original = await pageReferences()
-    assert.equal(original.length, 3)
+    assert.deepEqual(original.map((page: { browserId: string }) => page.browserId),
+      [third.browserId, second.browserId, first.browserId], 'CLI reports new admissions first')
     const creates = receipt.ipc.filter((entry: { channel: string }) => entry.channel === 'browser:create').length
     const navigations = receipt.ipc.filter((entry: { channel: string }) => entry.channel === 'browser:navigate').length
     assert.ok(creates >= 3, 'The original pages must use native create IPC')
@@ -185,6 +192,10 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
     assert.equal((await getSettings()).pageGrouping, 'time', 'The settings view saved to the public configuration owner')
     await click('[aria-label="Close settings"]')
     await wait('document.querySelectorAll(".survey-automatic-page-group > h3").length === 1')
+    assert.ok(await evaluate(`document.querySelector('.survey-automatic-page-group')
+      .compareDocumentPosition(document.querySelector('.survey-list-ungrouped')) & Node.DOCUMENT_POSITION_FOLLOWING`),
+      'The group containing fresh webpages comes before the research list')
+    await verifySelectedSurveyRow(window, first.browserId)
     await capture('time', 'dark', 880, 580)
     await result(['settings', 'set', prefix + '.pageGrouping', 'site'])
     await wait('document.querySelectorAll(".survey-automatic-page-group > h3").length >= 1')
