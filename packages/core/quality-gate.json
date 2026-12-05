@@ -158,7 +158,9 @@
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
     "hosted-source-observation": "packages/core/test/search-source-observation.test.ts",
     "automation-hooks": "packages/core/test/automation-hooks.test.ts",
-    "human-sources": "packages/core/test/human-sources.test.ts"
+    "human-sources": "packages/core/test/human-sources.test.ts",
+    "context-query-window": "apps/host/test/context-query.test.ts",
+    "hook-receipt-cli": "apps/host/test/mote-schedule-threads.test.ts"
   },
   "coverage": {
     "performance": [
@@ -222,7 +224,9 @@
       "retained-session-pages",
       "focus-source-discovery",
       "hosted-source-observation",
-      "automation-hooks"
+      "automation-hooks",
+      "context-query-window",
+      "hook-receipt-cli"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -315,5 +319,5 @@
       "human-sources"
     ]
   },
-  "revision": "2b0732e0fde6a989fe449622f48ef2591f25d6bf7c8eab757f90d8fddec21b96"
+  "revision": "b1f4e5a8e6d64846bf3e0111844918689a9e94001009f40c8b40b7c4ce009a9c"
 }

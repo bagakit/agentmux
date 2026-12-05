@@ -1,0 +1,220 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createUserContextChannels } from '../src/human/index.js'
+
+const transport = vi.fn<typeof fetch>()
+const ack = (data: unknown, status = 200) => transport.mockResolvedValueOnce(Response.json(data, { status }))
+const current = async () => {}
+const cursor = 'next+/=&user=ignored'
+const feishu = {
+  adapterId: 'feishu', accountId: 'ou_owner', token: 'feishu-local',
+  auth: { code: 0, data: { open_id: 'ou_owner' } },
+  changed: { code: 0, data: { open_id: 'ou_other' } },
+  expired: { code: 99991677, msg: 'server_detail' },
+  denied: { code: 99991679, msg: 'server_detail' },
+  endpoint: 'https://open.feishu.cn/open-apis/im/v1/chats',
+  query: { page_size: '50' }, continuation: 'page_token',
+  row: (i: number) => ({ chat_id: 'oc_' + i, name: '组 ' + i, owner_id: 'server_detail' }),
+  page: (items: unknown[], page_token?: unknown) => ({ code: 0, data: { items, has_more: page_token !== undefined, page_token } })
+}
+const slack = {
+  adapterId: 'slack', accountId: 'T01:U02', token: 'xoxp-local',
+  auth: { ok: true, team_id: 'T01', user_id: 'U02' },
+  changed: { ok: true, team_id: 'T03', user_id: 'U02' },
+  expired: { ok: false, error: 'token_expired', detail: 'server_detail' },
+  denied: { ok: false, error: 'missing_scope', detail: 'server_detail' },
+  endpoint: 'https://slack.com/api/users.conversations',
+  query: { types: 'public_channel,private_channel,im,mpim', limit: '50' }, continuation: 'cursor',
+  row: (i: number) => ({ id: 'D' + i, user: 'server_detail' }),
+  page: (channels: unknown[], next_cursor?: unknown) => ({ ok: true, channels, response_metadata: { next_cursor } })
+}
+let directory: string
+const file = (adapterId: string) => join(directory, adapterId + '-user-token')
+const channel = (id: string) => createUserContextChannels(directory).find(item => item.adapterId === id)!
+
+beforeEach(() => {
+  directory = mkdtempSync(join(tmpdir(), 'human-discovery-'))
+  for (const p of [slack, feishu]) {
+    writeFileSync(file(p.adapterId), p.token, { mode: 0o600 })
+    vi.stubEnv('AGENTMUX_' + p.adapterId.toUpperCase() + '_USER_TOKEN_FILE', undefined)
+  }
+  vi.stubGlobal('fetch', transport.mockReset())
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  rmSync(directory, { recursive: true })
+})
+
+it.each([feishu, slack])('reads only one native $adapterId page per call, including an empty continuation and a full page', async p => {
+  const adapter = channel(p.adapterId)
+  ack(p.auth)
+  ack(p.page([], cursor))
+  const check = vi.fn(async () => {
+    expect(transport).toHaveBeenCalledOnce()
+    writeFileSync(file(p.adapterId), p.token + '-rotated')
+  })
+  const first = await adapter.discover!(p.accountId, undefined, check)
+  expect(check).toHaveBeenCalledOnce()
+  expect(first).toEqual({ conversations: [], next: cursor })
+  expect(transport).toHaveBeenCalledTimes(2)
+  const rows = Array.from({ length: 50 }, (_, i) => p.row(i))
+  ack(p.auth)
+  ack(p.page(rows))
+  expect(await adapter.discover!(p.accountId, first.next!, current)).toEqual({
+    conversations: rows.map((_, i) => p === slack ? { channelId: 'D' + i } : { channelId: 'oc_' + i, name: '组 ' + i }),
+    next: null
+  })
+  expect(transport).toHaveBeenCalledTimes(4)
+  for (const [index, [url, init]] of transport.mock.calls.entries()) {
+    expect(init).toMatchObject({ redirect: 'error', headers: { authorization: 'Bearer ' + p.token + (index < 2 ? '' : '-rotated') } })
+    if (index % 2) {
+      const parsed = new URL(String(url))
+      expect(init?.method).toBe('GET')
+      expect(parsed.origin + parsed.pathname).toBe(p.endpoint)
+      expect(Object.fromEntries(parsed.searchParams)).toEqual(index === 1 ? p.query : { ...p.query, [p.continuation]: cursor })
+    }
+  }
+})
+
+it.each([feishu, slack])('stops before listing $adapterId conversations on account drift, revocation or cancellation', async p => {
+  const discover = channel(p.adapterId).discover!
+  await expect(discover('wrong', undefined, current)).rejects.toThrow()
+  await expect(discover(p.accountId, ' ', current)).rejects.toThrow()
+  expect(transport).not.toHaveBeenCalled()
+  ack(p.changed)
+  await expect(discover(p.accountId, cursor, current)).rejects.toMatchObject({ code: p.adapterId.toUpperCase() + '_CONTEXT_ACCOUNT_MISMATCH' })
+  ack(p.auth)
+  await expect(discover(p.accountId, cursor, async () => { throw Error('revoked') })).rejects.toThrow('revoked')
+  ack(p.auth)
+  const controller = new AbortController()
+  await expect(discover(p.accountId, cursor, async () => controller.abort(), controller.signal)).rejects.toThrow()
+  expect(transport).toHaveBeenCalledTimes(3)
+  expect(transport.mock.calls.map(([path]) => new URL(String(path)).pathname)).toEqual(
+    Array(3).fill(p === slack ? '/api/auth.test' : '/open-apis/authen/v1/user_info'))
+})
+
+it.each([feishu, slack])('reports $adapterId expiry and scope denial without leaking details or caching failure', async p => {
+  const adapter = channel(p.adapterId)
+  const prefix = p.adapterId.toUpperCase() + '_CONTEXT_'
+  ack(p.expired, 401)
+  await expect(adapter.account()).rejects.toMatchObject({ code: prefix + 'CREDENTIAL_EXPIRED', message: expect.not.stringContaining('server_detail') })
+  writeFileSync(file(p.adapterId), p.token + '-renewed')
+  ack(p.auth)
+  ack(p.denied)
+  await expect(adapter.discover!(p.accountId, undefined, current)).rejects.toMatchObject({
+    code: prefix + 'PERMISSION_DENIED', message: expect.not.stringContaining('server_detail')
+  })
+  expect(transport.mock.calls[1]![1]!.headers).toMatchObject({ authorization: 'Bearer ' + p.token + '-renewed' })
+  ack(p.auth, 403)
+  await expect(adapter.account()).rejects.toMatchObject({ code: prefix + 'READ_UNCONFIRMED' })
+  ack(p.auth)
+  await expect(adapter.account()).resolves.toBe(p.accountId)
+  expect(transport).toHaveBeenCalledTimes(5)
+})
+
+it.each([feishu, slack])('rejects malformed $adapterId identities and pagination without partial results', async p => {
+  const discover = channel(p.adapterId).discover!
+  const rows = Array.from({ length: 51 }, (_, i) => p.row(i))
+  for (const data of [p.page(rows), p.page([p.row(0), { id: 'U1', chat_id: 'ou_1' }]), p.page([], cursor), p.page([], 42)]) {
+    ack(p.auth)
+    ack(data)
+    await expect(discover(p.accountId, cursor, current)).rejects.toMatchObject({ code: 'CONTEXT_DISCOVERY_INVALID' })
+  }
+  expect(transport).toHaveBeenCalledTimes(8)
+})
+
+it('keeps Slack channels and group DMs without rendering peer names, and respects an empty cursor', async () => {
+  const adapter = channel('slack')
+  ack(slack.auth)
+  ack(slack.page([{ id: 'C01', name: 'general', topic: { value: 'server_detail' } }, { id: 'G02' }], ''))
+  await expect(adapter.discover!(slack.accountId, cursor, current)).resolves.toEqual({
+    conversations: [{ channelId: 'C01', name: 'general' }, { channelId: 'G02' }], next: null
+  })
+})
+
+it('keeps Slack discovery cooldown independent of account checks and user history', async () => {
+  const adapter = channel('slack')
+  ack({ ok: false, error: 'token_revoked' })
+  await expect(adapter.account()).rejects.toMatchObject({ code: 'SLACK_CONTEXT_CREDENTIAL_REVOKED' })
+  writeFileSync(file('slack'), 'xoxp-renewed')
+  ack(slack.auth)
+  transport.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '60' } }))
+  for (const after of [undefined, cursor])
+    await expect(adapter.discover!(slack.accountId, after, current)).rejects.toMatchObject({ code: 'SLACK_RATE_LIMITED' })
+  expect(transport).toHaveBeenCalledTimes(3)
+  ack(slack.auth)
+  ack({ ok: true, messages: [], has_more: false })
+  await expect(adapter.collect({ adapterId: 'slack', accountId: slack.accountId, channelId: 'G03' }, null, current)).resolves.toMatchObject({ more: false })
+  expect(transport).toHaveBeenCalledTimes(5)
+})
+
+it('preserves Feishu unknown send outcome even when the response mentions expiry', async () => {
+  const adapter = channel('feishu')
+  ack({ code: 99991668 })
+  await expect(adapter.account()).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_CREDENTIAL_REJECTED' })
+  ack(feishu.auth)
+  ack(feishu.expired, 400)
+  await expect(adapter.send!({ adapterId: 'feishu', accountId: feishu.accountId, channelId: 'oc_team' },
+    { operationId: 'operation', text: 'approved' }, current)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_SEND_UNCONFIRMED' })
+  expect(transport).toHaveBeenCalledTimes(3)
+})
+
+it.each([feishu, slack])('keeps $adapterId requests and bytes fixed as membership beyond page one grows', async p => {
+  const adapter = channel(p.adapterId)
+  const delivered: number[] = []
+  for (const total of [51, 10001]) {
+    const rows = Array.from({ length: total }, (_, i) => p.row(i))
+    let bytes = 0
+    transport.mockClear().mockImplementation(async target => {
+      const url = new URL(String(target))
+      const size = Number(url.searchParams.get(p === slack ? 'limit' : 'page_size'))
+      const payload = url.origin + url.pathname === p.endpoint
+        ? p.page(rows.slice(0, size), size < total ? cursor : undefined) : p.auth
+      const body = JSON.stringify(payload)
+      bytes += Buffer.byteLength(body)
+      return new Response(body)
+    })
+    const result = await adapter.discover!(p.accountId, undefined, current)
+    expect(result.conversations).toHaveLength(50)
+    expect(result.next).toBe(cursor)
+    expect(transport).toHaveBeenCalledTimes(2)
+    delivered.push(bytes)
+  }
+  expect(delivered[0]).toBeGreaterThan(0)
+  expect(delivered[1]).toBe(delivered[0])
+})
+
+it.each([feishu, slack])('keeps the $adapterId override authoritative across expiry, replacement and recovery', async p => {
+  const adapter = channel(p.adapterId)
+  const prefix = p.adapterId.toUpperCase() + '_CONTEXT_'
+  const variable = 'AGENTMUX_' + p.adapterId.toUpperCase() + '_USER_TOKEN_FILE'
+  const path = join(directory, 'custom-location')
+  const discover = () => adapter.discover!(p.accountId, cursor, current)
+  // A valid default exists throughout. An empty override or missing custom file must not select it.
+  for (const value of ['', path]) {
+    vi.stubEnv(variable, value)
+    await expect(discover()).rejects.toMatchObject({ code: prefix + 'CREDENTIAL_UNAVAILABLE', detail: variable })
+  }
+  expect(transport).not.toHaveBeenCalled()
+  writeFileSync(path, p.token + '-expired', { mode: 0o600 })
+  ack(p.expired, 400)
+  await expect(adapter.account()).rejects.toMatchObject({ code: prefix + 'CREDENTIAL_EXPIRED' })
+  writeFileSync(path, p.token + '-changed')
+  ack(p.changed)
+  await expect(discover()).rejects.toMatchObject({ code: prefix + 'ACCOUNT_MISMATCH' })
+  writeFileSync(path, p.token + '-renewed')
+  transport.mockRejectedValueOnce(new Error('offline ' + path))
+  await expect(discover()).rejects.toMatchObject({ code: prefix + 'READ_UNCONFIRMED', message: expect.not.stringContaining(path) })
+  ack(p.auth)
+  ack(p.page([]))
+  await expect(discover()).resolves.toEqual({ conversations: [], next: null })
+  expect(new URL(String(transport.mock.calls[4]![0])).searchParams.get(p.continuation)).toBe(cursor)
+  vi.stubEnv(variable, undefined)
+  ack(p.auth)
+  await expect(adapter.account()).resolves.toBe(p.accountId)
+  expect(transport.mock.calls.map(([, init]) => new Headers(init?.headers).get('authorization'))).toEqual(
+    ['-expired', '-changed', '-renewed', '-renewed', '-renewed', ''].map(suffix => 'Bearer ' + p.token + suffix))
+})

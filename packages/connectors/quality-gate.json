@@ -12,7 +12,8 @@
     "ingress-custody": "packages/connectors/test/ingress-custody-recovery-consumer.test.ts",
     "human-platforms": "packages/connectors/test/human-platforms.test.ts",
     "main-reply-isolation": "packages/connectors/test/mote-creator-main.integration.test.ts",
-    "human-automation": "packages/connectors/test/human-automation.test.ts"
+    "human-automation": "packages/connectors/test/human-automation.test.ts",
+    "human-discovery": "packages/connectors/test/human-discovery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -23,7 +24,8 @@
       "ingress-custody",
       "human-platforms",
       "main-reply-isolation",
-      "human-automation"
+      "human-automation",
+      "human-discovery"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -35,5 +37,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "43be8a921aaff245543e30a09dbdc4aaa0576de5598e483b6a3560b7dbc73423"
+  "revision": "4a89b787a713311ca4840b8c4c60a49cf11fba58bc34f281bef472159da9146e"
 }

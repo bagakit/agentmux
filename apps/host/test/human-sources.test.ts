@@ -48,6 +48,7 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
     const api = new URL(url)
     expect(api.origin).toBe('https://slack.com')
     if (api.pathname === '/api/auth.test') return Response.json({ ok:true, team_id:'T123',user_id:'U123' })
+    if (api.pathname === '/api/users.conversations') return Response.json({ok:true,channels:[{id:'C123',name:'Project'}],response_metadata:{next_cursor:''}})
     expect(api.pathname).toBe('/api/conversations.history')
     expect(api.searchParams.get('channel')).toBe('C123')
     const cursor = api.searchParams.get('cursor') ?? ''
@@ -70,11 +71,12 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   expect(connectors).toEqual(expect.arrayContaining([
     expect.objectContaining({ identity:'agent',adapterId:'slack',capabilities:expect.arrayContaining(['publish']) }),
     expect.objectContaining({ identity:'human',adapterId:'feishu',capabilities:expect.arrayContaining(['send']) }),
-    { identity:'human',adapterId:'slack',capabilities:['account','history','range','edits','automation'] }
+    { identity:'human',adapterId:'slack',capabilities:['account','discover','history','range','edits','automation'] }
   ]))
   expect(await cli('sources',{})).toEqual({ sources:[],next:null })
   const account = await cli('account',{adapterId:'slack'})
   expect(account.accountId).toBe('T123:U123')
+  expect(await cli('discover',account)).toEqual({...account,conversations:[{channelId:'C123',name:'Project'}],next:null})
   const source = { ...account,channelId:'C123' }
   expect(await cli('source',{ source, enabled:true,retention:'full' })).toMatchObject({ source,enabled:true })
   const range = { from:historySecond * 1000,to:historySecond * 1000 + 1_000 }
@@ -88,6 +90,8 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   expect(await cli('item',{source,sequence})).toMatchObject({source,sequence,event:{text:content}})
   expect((await cli('history',{source,after:sequence})).events[0].text).toBe('second')
   expect(requests).toEqual(['','private-cursor'])
+  expect(await cli('source',{source,enabled:true,retention:'full',continuous:true})).toMatchObject({continuous:true})
+  expect((await cli('source',{source,enabled:true,retention:'full',continuous:false})).continuous).toBeFalsy()
   expect(f.authorize).not.toHaveBeenCalled()
   const db = new DatabaseSync(f.path,{readOnly:true})
   try { expect(db.prepare('SELECT count(*) AS n FROM subscriptions').get()?.n).toBe(0) } finally { db.close() }

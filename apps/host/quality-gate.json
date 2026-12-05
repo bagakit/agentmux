@@ -31,7 +31,10 @@
     "context-boundaries": "apps/host/test/context-boundaries.test.ts",
     "thread-wait-and-ownership": "apps/host/test/automation-targets.test.ts",
     "automation-execution": "apps/host/test/automation-execution.test.ts",
-    "automation-threads": "apps/host/test/mote-schedule-threads.test.ts"
+    "automation-threads": "apps/host/test/mote-schedule-threads.test.ts",
+    "context-query-window": "apps/host/test/context-query.test.ts",
+    "hook-receipt-access": "apps/host/test/automation-context.test.ts",
+    "source-collection-cost": "apps/host/test/context-retention.test.ts"
   },
   "coverage": {
     "performance": [
@@ -55,7 +58,10 @@
       "context-boundaries",
       "thread-wait-and-ownership",
       "automation-execution",
-      "automation-threads"
+      "automation-threads",
+      "context-query-window",
+      "hook-receipt-access",
+      "source-collection-cost"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -67,5 +73,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "c9823da1a925e2f0e62f57d64a705a5d5855ed8355534627f774d6a92395263c"
+  "revision": "1e39115f7909e5ec5396107d84dc99ed3fa2e4321d5bc9174595b7af028c5732"
 }

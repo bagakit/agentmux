@@ -313,3 +313,83 @@ it('delivers native Hook hits without a Main to the same durable Thread as a clo
     expect(assertOwnAgent).toHaveBeenCalled()
   } finally {context.close();await server.stop();await f.close()}
 },30000)
+
+it('reads exact matches through the admitted private Thread input and the compiled CLI without Main access',async()=>{
+  const { createHostContext } = await import('../src/context/index.js')
+  const { runCompiledObjectCli } = await import('../../../packages/core/test/helpers/object-cli-rpc.js')
+  const f = await fixture()
+  const owner=f.open(), target=f.shared.mote, subscriptionId='verified'
+  const source={adapterId:'test',accountId:'user',channelId:'room'}
+  const person={assertCurrent:current}
+  const manager=new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root,'loops.json')),
+    async()=>{throw Error('Unexpected schedule')},Date.now,async()=>{throw Error('Unexpected inspection')})
+  manager.setMoteScheduleThreads(owner)
+  let followUp=false
+  const context=createHostContext({path:join(f.root,'events.sqlite'),configurationPath:join(f.root,'settings.json'),
+    agentAudience:async()=>({assertOwnAgent:current}), main:{
+      readCurrentMoteMain:async()=>({target,identity:{hostId:'local',moteId:'stable'},current:null,status:'ready',
+        roleRevision:null,resource:null,documentRevision:null,issue:null}),assertCurrent:current
+    },channels:[{adapterId:'test',capabilities:['automation'],account:async()=>source.accountId,
+      collect:async(_,cursor,check)=>{
+        await check()
+        return {events:cursor ? (followUp ? [{id:'update',kind:'text' as const,at:Date.now(),text:'resolved',senderId:'other',automationEvent:'mention' as const}] : []) : ['first','middle','last'].map((id,i)=>({id,kind:'text' as const,text:'note-'+id,
+          senderId:'other',automationEvent:i===1?'group' as const:'mention' as const,at:Date.now()})),
+          cursor:String(Number(cursor)+1),more:false}
+      }}]})
+  const server=new AgentMuxControlServer({socketPath:join(f.root,'events.sock'),automationHooks:context.automationHooks,
+    coreClients:f.coreClients,userContext:context.owner,schedules:manager})
+  try {
+    await manager.start()
+    await server.start()
+    await context.owner.call('context.subscribe',{source,target,userId:'local',subscriptionId},person)
+    const config={target,subscriptionId,enabled:true,rule:{thread:'reuse',event:'mention',prompt:'Private mention review. Leave a private suggestion only.',access:'hits',
+      debounceMs:0,maxWaitMs:10000,revision:0}} as const
+    await context.automationHooks.call('automation.hook',config,person)
+    context.runner.start({threads:owner,resource:async()=>({path:f.root})})
+    await new Promise(resolve=>setTimeout(resolve,5))
+    await context.runner.poll()
+    await context.runner.poll()
+    const receipt=async()=>(await context.automationHooks.call('automation.history',{target,from:0,to:Date.now()+10},person)).events[0]!
+    await vi.waitFor(async()=>expect((await receipt()).execution?.status).toBe('accepted'),{timeout:5000})
+    const request={target,receiptId:(await receipt()).id}
+    const env=objectCliEnvironment(f.root,{AGENTMUX_AGENT_SESSION_ID:f.credentials.agentSessionId,AGENTMUX_AGENT_CAPABILITY:f.capability})
+    const calls=vi.mocked(f.inner.kernel.input as (...args:unknown[])=>void).mock.calls
+    expect(JSON.stringify(calls)).toContain('amux automation --skill')
+    expect(JSON.stringify(calls)).not.toContain('note-middle')
+    const guide=await runCompiledObjectCli(['automation','--skill'],env)
+    expect(guide.stdout).toContain('Private mention review')
+    const list=await runCompiledObjectCli(['--endpoint','unix:'+server.path,'schedule','list','--self'],env)
+    expect(list.code,list.stderr+list.stdout).toBe(0)
+    expect(JSON.parse(list.stdout).result.selfScope.target.agentSessionId).toBe(f.credentials.agentSessionId)
+    const page=await runCompiledObjectCli(['--endpoint','unix:'+server.path,'automation','hits','--input','-'],env,JSON.stringify(request))
+    expect(page.code,page.stdout+page.stderr).toBe(0)
+    expect(JSON.parse(page.stdout).result.items.map((i:{sequence:number})=>i.sequence)).toEqual([1,3])
+    const rpc=await connectAgentMuxRpc({endpoint:{transport:'unix',path:server.path},credentials:f.credentials})
+    try {
+      const exact={...request,sequence:3}
+      expect((await rpc.call('automation.hit',exact)).event?.text).toBe('note-last')
+      await expect(rpc.call('automation.hit',{...exact,sequence:2})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+      await expect(rpc.call('automation.hit',{...exact,before:1})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+      await expect(rpc.call('context.events',{subscriptionId})).rejects.toThrow()
+      expect((await context.owner.call('context.events',{subscriptionId},person)).subscription.reviewed).toBe(0)
+      const initial=(await receipt()).execution!
+      followUp=true
+      const db=new DatabaseSync(join(f.root,'events.sqlite'))
+      try { db.exec('UPDATE hook_watches SET due=0') } finally {db.close()}
+      await context.runner.poll()
+      await context.runner.poll()
+      await vi.waitFor(async()=>{
+        const latest=await receipt()
+        expect(latest.id).not.toBe(request.receiptId)
+        expect(latest.execution).toMatchObject({status:'accepted',threadId:initial.threadId,count:1})
+      },{timeout:5000})
+      expect(f.launch).toHaveBeenCalledTimes(1)
+      const next={target,receiptId:(await receipt()).id,sequence:4}
+      await expect(rpc.call('automation.hit',exact)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+      expect((await rpc.call('automation.hit',next)).event?.text).toBe('resolved')
+      expect((await context.owner.call('context.events',{subscriptionId},person)).subscription.reviewed).toBe(0)
+      await context.owner.call('context.revoke',{subscriptionId},person)
+      await expect(rpc.call('automation.hit',next)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+    } finally {rpc.dispose()}
+  } finally {manager.stop();context.close();await server.stop();await f.close()}
+},30000)
