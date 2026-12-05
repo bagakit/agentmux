@@ -1303,6 +1303,28 @@ export function consumeOriginalMemberInputReceipt(target: SpaceMountMemberTarget
   consumeInputReceipt(owner, receipt)
 }
 
+/** A member stream has no backlog of input decisions. After it opens, inspect
+ * only unsettled original keys. Never enter the queue drain or rejoin a wait. */
+export async function inspectOriginalMemberReceipts(target: SpaceMountMemberTarget, signal: AbortSignal): Promise<void> {
+  const owner = originalSourceInputOwnerKey(target.target.runtimeId, target.target.agentSessionId)
+  let failure: unknown
+  for (const entry of useAppStore.getState().agentSteerQueues[owner] ?? []) {
+    if (signal.aborted) return
+    const saved = entry.inputReceipt
+    if (entry.archived || !saved || !entry.originalMember || !configValuesEqual(entry.originalMember, target) ||
+        saved.status !== 'waiting' && saved.status !== 'unknown' && saved.persistence === 'confirmed') continue
+    const key = directSteerInputKey(owner, entry)
+    if (!key || !dequal(key, saved.key)) continue
+    try {
+      const receipt = await api.sessions.inspectInput(originalInputRoute(entry), key)
+      if (!receipt || !dequal(key, receipt.key) || !dequal(key, receipt.ref.key))
+        throw new Error('The original message receipt could not be verified. The message was kept.')
+      if (!signal.aborted) consumeOriginalMemberInputReceipt(target, receipt)
+    } catch (cause) { failure ??= cause }
+  }
+  if (!signal.aborted && failure) throw failure
+}
+
 /** This producer can still continue the original save. A restored error grants no wake. */
 export function isAgentInputIntakeWaiting(sessionId: string, entry: AgentSteerQueueEntry): boolean {
   return !entry.archived && !entry.awaitingExplicitSend && !entry.inputReceipt &&

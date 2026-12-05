@@ -4,7 +4,7 @@ import type { RuntimeEvent, SessionSnapshot, TerminalSessionSnapshot } from '../
 import type { MemberConversationEvent, SpaceMountMemberEvent, SpaceMountMemberSurface, SpaceMountMemberTarget, SpaceMountReadingSurface, SpaceMountReadingTarget, SpaceMountRecord } from '../../../shared/space-mount'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { api } from '../lib/api'
-import { checkpointMountedSpaceInputs, consumeOriginalMemberInputReceipt, handoffOriginalMemberComposerInput, useAppStore } from '../store'
+import { checkpointMountedSpaceInputs, consumeOriginalMemberInputReceipt, handoffOriginalMemberComposerInput, inspectOriginalMemberReceipts, useAppStore } from '../store'
 import { terminalObservationErrorCode } from '../lib/terminal-attach-recovery'
 import { recoverableInitialTerminalObservation, TerminalInitialObservationRecovery } from '../lib/terminal-initial-observation-recovery'
 import { spaceMemberTerminalSource } from '../lib/space-member-terminal'
@@ -94,7 +94,7 @@ export function SpaceMemberWorkface({
   const currentKey = useRef(key); currentKey.current = key
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const [read, setRead] = useState<{ key: string; session?: SessionSnapshot; terminalIssue?: string | undefined; readIssue?: string | undefined; watchIssue?: string | undefined; inputIssue?: string | undefined }>({ key })
+  const [read, setRead] = useState<{ key: string; session?: SessionSnapshot; terminalIssue?: string | undefined; readIssue?: string | undefined; watchIssue?: string | undefined; receiptIssue?: string | undefined; inputIssue?: string | undefined }>({ key })
   const observed = read.key === key ? read : undefined
   const session = observed?.session
   const mode = viewPreference ?? structuredSessionViewMode(session) ?? 'terminal'
@@ -124,6 +124,7 @@ export function SpaceMemberWorkface({
       if (mounted.current && currentKey.current === key) setRead(prior => ({ ...(prior.key === key ? prior : {}), key, inputIssue: cause instanceof Error ? cause.message : String(cause) }))
     })
   }, [key, sourceTabId, visible, savedInput])
+  const inspectReceipts = useRef<() => void>(() => {})
   const release = (surface: SpaceMountMemberSurface) => { void Promise.resolve(surface.dispose()).catch(cause => console.warn('[mounted-space] Member reader release unconfirmed', cause)) }
   // A displayed page may need the original Core view even while its observer is stopped.
   // Terminal attachments and Runtime events remain bound to visibility below.
@@ -168,6 +169,21 @@ export function SpaceMemberWorkface({
     const issue = (cause: unknown, source: 'readIssue' | 'watchIssue' | 'terminalIssue' = 'readIssue') => { if (!controller.signal.aborted && currentKey.current === key)
       setRead(prior => ({ ...(prior.key === key ? prior : {}), key, [source]: cause instanceof Error ? cause.message : String(cause) })) }
     let opening = false, generation = 0
+    let inspecting = false, inspectAgain = false
+    const inspect = async () => {
+      if (inspecting) { inspectAgain = true; return }
+      inspecting = true
+      do {
+        inspectAgain = false
+        let receiptIssue: string | undefined
+        try { await inspectOriginalMemberReceipts(target, controller.signal) }
+        catch (cause) { receiptIssue = cause instanceof Error ? cause.message : String(cause) }
+        if (!current()) return
+        setRead(prior => prior.key === key && prior.receiptIssue !== receiptIssue ? { ...prior, receiptIssue } : prior)
+      } while (inspectAgain)
+      inspecting = false
+    }
+    inspectReceipts.current = inspect
     const current = () => !controller.signal.aborted && currentKey.current === key
     const recovery = new TerminalInitialObservationRecovery(true, () => !opening, open)
     const failed = (cause: unknown) => {
@@ -189,6 +205,7 @@ export function SpaceMemberWorkface({
           if (fact.type === 'agent-input') consumeOriginalMemberInputReceipt(target, fact.receipt)
           if (fact.type === 'connection-state' && fact.state === 'restored') recovery.ownerRestored()
           if (fact.type === 'session-observation-state' && fact.observation.state === 'ready') {
+            void inspect()
             setRead(prior => prior.key === key && prior.watchIssue ? { ...prior, watchIssue: undefined } : prior)
           }
         }
@@ -251,12 +268,13 @@ export function SpaceMemberWorkface({
       finally { opening = false; recovery.settled() }
     }
     void open()
-    return () => { controller.abort(); recovery.dispose(); if (acquired) release(acquired) }
+    return () => { inspectReceipts.current = () => {}; controller.abort(); recovery.dispose(); if (acquired) release(acquired) }
   }, [key, visible, listeners, attempt, subscribe, terminalRequested, readingPlacement?.regionId, readingPlacement?.runtimeId])
   const original = reader?.key === key ? reader : undefined
   async function refresh() {
     onRefreshSource?.()
     if (!original) { setAttempt(value => value + 1); return }
+    inspectReceipts.current()
     try {
       const session = await original.surface.call('read', {})
       if (!original.lifetime.aborted && currentKey.current === key && session.kind === 'agent' && session.control.agentSessionId === target.target.agentSessionId && session.control.run.runId === target.target.expectedRun.runId)
@@ -307,6 +325,11 @@ export function SpaceMemberWorkface({
           'Original conversation reading is separate. Your draft is kept.'].filter(Boolean).join(' '),
         restore: 'Refresh this observation, or check the original terminal for startup and permission questions.'
       } }} actions={<Button type="button" onClick={() => void refresh()}>Refresh member observation</Button>} /> : null}
+    {observed?.receiptIssue ? <ServiceWindowNotice
+      disclosure={{ scope: key, id: 'member-receipts', cause: observed.receiptIssue, visible }}
+      notice={{ kind: 'indeterminate', notice: { step: 'Couldn’t check message delivery', mode: observed.receiptIssue,
+        restore: 'Check the original messages again without resending them.' } }}
+      actions={<Button type="button" onClick={() => inspectReceipts.current()}>Check delivery</Button>} /> : null}
     {observed?.inputIssue ? <ServiceWindowNotice
       disclosure={{ scope: key + ':saved-input', id: 'saved-input', cause: observed.inputIssue, visible }}
       notice={{ kind: 'indeterminate', notice: { step: 'Saved input recovery unconfirmed', mode: observed.inputIssue,
