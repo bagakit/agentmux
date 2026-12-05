@@ -101,7 +101,7 @@ export async function surfaceWindowsCase({ phase, directory, window, result, cli
       }, 'new page opened and selected inside Survey while Focus stays active')
       await nativeUntil(() => survey.win.contentView.children.find((view: any) =>
         view.webContents?.getURL() === pageUrl && !view.webContents.isLoading() && view.getVisible()), 'original native browser attached in Survey')
-      await recall.inWindow.click('.survey-notebook-new-page')
+      await recall.inWindow.click('.recall-directory-toolbar .notebook-create-page')
       await nativeUntil(() => noteId(recall.inWindow), 'selected Note in detached Recall')
       await recall.inWindow.click('.ProseMirror[contenteditable=true]')
       await recall.win.webContents.debugger.sendCommand('Input.insertText', { text: notesText })
