@@ -149,18 +149,27 @@ function observe(label) {
     geometry: { boxes: owner.boxes.size, paths: owner.paths.size, pathIds: [...owner.paths.keys()], issues: [...owner.issues] }, packets: document.querySelectorAll('.collaboration-edge__packet').length, pulses: document.querySelectorAll('.collaboration-edge__pulse').length }
 }
 
-module.exports = async function endpoints({ win, result, read, click, key, move, frame, check, facts, intact, matrix, mapReady, closeReader, closeDetails, locate, pause, until, settle, fillSearch, waitCamera, rect }) {
+module.exports = async function endpoints({ win, result, read, click, key, move, frame, check, facts, intact, matrix, mapReady, closeReader, closeDetails, pause, until, settle, waitCamera, rect }) {
   const data = result.endpoints = { schema: 'agentmux.collaboration-endpoints-native.v1', scope: await read('window.graphCapture.endpoints()'), samples: [], selections: [], boundary: 'Exact source App/Graph/Worker and original input. Only private typed platform facts and unrelated painting are controlled. No user profile, Run, Provider, real message or persistence claim.' }
   data.beforeControls = (await facts()).controls
   const scope = data.scope
   async function locateTarget(id) {
-    if (![scope.prepared, scope.retired].includes(id)) return locate(id)
-    await read('globalThis.__collaborationCapturePreviousLocate=globalThis.__collaborationCaptureCamera?.locate?.token; true')
-    await fillSearch(id)
-    await until('exact original reference search result', () => read(`document.querySelector('[aria-label="Matching Agents"] [role="option"]')?.textContent.includes(${JSON.stringify(id)})`))
+    // Find the actual creation edge and use its From / To action. Searching
+    // the embedded Focus view would filter out the other end of this edge.
+    await click('[aria-label="Overview"]')
+    await settle()
+    await until('overview exposes all original creations', () => read(`document.querySelectorAll('.collaboration-edge-group--creation').length >= 3 &&
+      !document.querySelector('.collaboration-canvas[data-camera-moving]')`))
+    const from = id === scope.source
+    const edge = await markEdge('creation', from ? scope.active : id)
+    await read(`document.querySelector(${JSON.stringify(edge)}).focus()`)
     await key('Enter')
-    await until('original reference combobox committed', () => read(`document.querySelector('[aria-label="Find Agent in map"]').value===''&&!document.querySelector('[aria-label="Matching Agents"]')`))
+    const endpoint = '.collaboration-endpoints button:' + (from ? 'first' : 'last') + '-child'
+    await until('the original edge opens the endpoint actions', () => read(`document.querySelector(${JSON.stringify(endpoint)})?.getClientRects().length`))
+    await read('globalThis.__collaborationCapturePreviousLocate=globalThis.__collaborationCaptureCamera?.locate?.token; true')
+    await click(endpoint)
     await waitCamera('locate', id, id)
+    if (from || id === scope.active) return
     const selector = '[data-capture-reference-target]'
     await until('exact original reference has an actionable mark', () => read(`(()=>{for(const e of document.querySelectorAll('${selector}'))e.removeAttribute('data-capture-reference-target');const node=[...document.querySelectorAll('.collaboration-map [data-collaboration-agent]')].find(e=>e.dataset.collaborationAgent===${JSON.stringify(canonical(scope.hostId, id))}),button=node?.querySelector('[data-map-layer]:not([inert]) button');if(!button)return false;button.setAttribute('data-capture-reference-target','');return true})()`))
     assert.equal((await rect(selector)).hit, true, 'The original only-reference mark stays actionable without inventing a Session context')
@@ -184,28 +193,46 @@ module.exports = async function endpoints({ win, result, read, click, key, move,
   const wheelTo = async target => {
     for (let iteration = 0; iteration < 10; iteration++) {
       const zoom = await read(`new DOMMatrix(getComputedStyle(document.querySelector('.collaboration-map .react-flow__viewport')).transform).a`)
-      if (Math.abs(zoom - target) < .002) return
+      if (Math.abs(zoom - target) < .002) {
+        await until('endpoint zoom settled', () => read("!document.querySelector('.collaboration-canvas[data-camera-moving]')"))
+        return
+      }
       const pane = await read(`(()=>{const r=document.querySelector('.collaboration-canvas').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
-      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...pane, modifiers: 2, deltaX: 0, deltaY: Math.max(-18, Math.min(18, -Math.log2(target / zoom) / .02)), modifiers: 0 })
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...pane, modifiers: 2, deltaX: 0, deltaY: Math.max(-18, Math.min(18, -Math.log2(target / zoom) / .02)) })
       await pause(120)
     }
     throw Error('Actual native wheel did not reach endpoint scale')
   }
   const tooltip = async selector => read(`(()=>{const edge=document.querySelector(${JSON.stringify(selector)}),path=edge?.querySelector('.react-flow__edge-path'),id=edge?.getAttribute('aria-describedby'),panel=id&&document.getElementById(id);if(!panel)return null;const r=panel.getBoundingClientRect(),style=getComputedStyle(panel),x=r.x+r.width/2,y=r.y+r.height/2;return{id:edge.dataset.id,aria:edge.getAttribute('aria-label'),title:panel.querySelector('strong')?.textContent,detail:panel.querySelector('span')?.textContent,role:panel.getAttribute('role'),focused:document.activeElement===edge,anchor:{path:path.getAttribute('d'),held:path===globalThis.__endpointTooltipAnchor},layer:panel.closest('[data-overlay-layer]')?.dataset.overlayLayer,inMap:Boolean(panel.closest('.collaboration-map')),visible:style.visibility==='visible'&&Number(style.opacity)>0,overflow:panel.scrollWidth>panel.clientWidth+1||panel.scrollHeight>panel.clientHeight+1,pointerEvents:style.pointerEvents,hitTooltip:document.elementsFromPoint(x,y).some(hit=>panel.contains(hit)),bounds:{x:r.x,y:r.y,width:r.width,height:r.height},viewport:{width:innerWidth,height:innerHeight}}})()`)
   const focusEdge = async selector => { await read(`(()=>{const edge=document.querySelector(${JSON.stringify(selector)});globalThis.__endpointTooltipAnchor=edge.querySelector('.react-flow__edge-path');edge.focus()})()`); await until('original focused relation tooltip', async () => Boolean((await tooltip(selector))?.visible)) }
-  async function select(selector, phase) {
+  async function openRelation(selector) {
     await focusEdge(selector); await key('Enter')
-    await until('original exact relation detail', () => read(`Boolean(document.querySelector('.collaboration-evidence article'))`))
+    await until('original exact relation detail', () => read(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-pressed') === 'true' && Boolean(document.querySelector('.collaboration-evidence article'))`))
+  }
+  async function showParallelCreation() {
+    await locateTarget(scope.active)
+    await wheelTo(.8)
+    // Locating selects a node. Select the exact edge to expose its caption
+    // even when the map suppresses overlapping labels in a dense bundle.
+    await openRelation(await markEdge('creation', scope.active))
+    await closeDetails()
+    await settle()
+  }
+  async function select(selector, phase) {
+    await openRelation(selector)
     const selected = await read(`(()=>{const edge=document.querySelector(${JSON.stringify(selector)});return{phase:${JSON.stringify(phase)},pressed:edge.getAttribute('aria-pressed'),title:document.querySelector('.collaboration-inspector__heading h3')?.textContent,endpoints:[...document.querySelectorAll('.collaboration-endpoints button')].map(e=>e.textContent),evidence:document.querySelector('.collaboration-evidence')?.textContent,grouped:document.querySelector('[aria-label="Grouped connections"]')?.children.length??1}})()`)
     assert.equal(selected.pressed, 'true'); data.selections.push(selected)
   }
   await check('endpoints-original-phases-parallel-and-input', async () => {
     await click('button.surface-navigation__focus')
     await until('visible Focus view switch', () => read(`Boolean(document.querySelector('.global-focus-surface:not([hidden]) [data-surface-mode="map"]')?.getClientRects().length)`))
-    await click('.global-focus-surface:not([hidden]) [data-surface-mode="map"]'); await mapReady(); await read('window.graphCapture.rememberMap()')
+    await click('.global-focus-surface:not([hidden]) [data-surface-mode="map"]'); await mapReady()
+    await click('[aria-label="Expand map"]')
+    await until('expanded Map is visible', () => read(`Boolean(document.querySelector('[aria-label="Restore Focus workspace"]'))`))
+    await read('window.graphCapture.rememberMap()')
     await locateTarget(scope.source); await mapReady()
     await until('all three original creation phases arrive', () => read(`document.querySelectorAll('.collaboration-edge-group--creation').length>=3`))
-    await click('[aria-label="Arrange map"]'); await mapReady(); await locateTarget(scope.active); await wheelTo(.8); await closeDetails()
+    await click('[aria-label="Arrange map"]'); await mapReady(); await showParallelCreation()
     await sample('endpoints-dark-parallel')
     await locateTarget(scope.prepared); await wheelTo(.8); await closeDetails(); await sample('endpoints-prepared')
     const prepared = await markEdge('creation', scope.prepared)
@@ -215,7 +242,7 @@ module.exports = async function endpoints({ win, result, read, click, key, move,
     await locateTarget(scope.retired); await wheelTo(.8); await closeDetails(); const retired = await markEdge('creation', scope.retired); await select(retired, 'retired'); await sample('endpoints-retired-selected'); await key('Escape'); await closeDetails(); await intact()
   })
   await check('endpoints-original-theme-point-and-static', async () => {
-    await locateTarget(scope.active); await wheelTo(.8); await closeDetails(); await read('window.graphCapture.appearance("light")'); await pause(200); await sample('endpoints-light-parallel')
+    await showParallelCreation(); await read('window.graphCapture.appearance("light")'); await pause(200); await sample('endpoints-light-parallel')
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedVisionDeficiency', { type: 'achromatopsia' }); data.grayscale = { protocol: 'Emulation.setEmulatedVisionDeficiency', type: 'achromatopsia', restored: false }
     try { await sample('endpoints-grayscale-parallel') } finally { await win.webContents.debugger.sendCommand('Emulation.setEmulatedVisionDeficiency', { type: 'none' }); data.grayscale.restored = true }
     await read('window.graphCapture.appearance("dark")'); await locateTarget(scope.prepared); await wheelTo(.3); await closeDetails()
