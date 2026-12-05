@@ -8,12 +8,13 @@ import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 import { root, desktopRequire as require, aliases } from './fixtures/settings-resource-library/environment.mjs'
 
 const fixture = path.join(root,'apps/desktop/scripts/fixtures/settings-home')
+const domains = process.argv.includes('--domains')
 const conceptIntros = process.argv.includes('--concept-intros')
 const conceptIntroMutant = process.argv.includes('--concept-intro-mutation')
 const goalsArtMutant = process.argv.includes('--goals-art-mutation')
 assert.ok(!goalsArtMutant || conceptIntros, 'The Goals artwork mutation requires its bounded scenario')
 assert.ok(!conceptIntroMutant || conceptIntros, 'The concept mutation requires its bounded scenario')
-const evidenceRoot = path.join(root,conceptIntros?'.tmp/settings-companion-intros':'.tmp/settings-home')
+const evidenceRoot = path.join(root,domains?'.tmp/settings-domains':conceptIntros?'.tmp/settings-companion-intros':'.tmp/settings-home')
 const evidence = path.join(evidenceRoot,'run-'+randomUUID())
 const owned = await fs.mkdtemp(path.join(os.tmpdir(),'amux-settings-home-'))
 const env = {...process.env,TMPDIR:owned,TEMP:owned,TMP:owned}; delete env.ELECTRON_RUN_AS_NODE
@@ -29,9 +30,11 @@ const focusContentMutant = process.argv.includes('--focus-content-mutation')
 const toolkitModelMutant = process.argv.includes('--toolkit-model-mutation')
 assert.ok([navigationMutant,providerMutant,takeoverMutant,appearanceMutant,previewReturnMutant,larkNavigationMutant,larkPublicationMutant,focusContentMutant,toolkitModelMutant,conceptIntroMutant,goalsArtMutant].filter(Boolean).length<=1,'One native source mutation per receipt')
 const nativeMutant = goalsArtMutant || conceptIntroMutant || navigationMutant || providerMutant || takeoverMutant || appearanceMutant || previewReturnMutant || larkNavigationMutant || larkPublicationMutant || focusContentMutant || toolkitModelMutant
+if (domains) assert.ok(!conceptIntros && !nativeMutant && process.argv.includes('--visual-only'), 'Use --domains --visual-only for the navigation review')
 const pageArguments = process.argv.filter(argument => argument.startsWith('--pages='))
 assert.ok(pageArguments.length <= 1, 'One explicit page selection')
-const requestedPages = pageArguments.length ? pageArguments[0].slice('--pages='.length).split(',') : conceptIntros ? ['capsule','goals'] : null
+const requestedPages = pageArguments.length ? pageArguments[0].slice('--pages='.length).split(',') : domains ? ['overview'] : conceptIntros ? ['capsule','goals'] : null
+if (domains) assert.deepEqual(requestedPages,['overview'])
 if (conceptIntros) assert.deepEqual([...requestedPages].sort(),['capsule','goals'],'Concept scope is exactly Capsule and Goals')
 if (requestedPages) {
   assert.ok(requestedPages.every(Boolean), 'Page selection is nonempty')
@@ -209,7 +212,7 @@ try {
   const visual = path.join(evidence,'visual'), stderr=[]
   await fs.mkdir(visual)
   if(takeoverMutant) assert.equal(takeoverMutationLoads,1,'One exact compact preview declaration is mutated')
-  const capture = await runProbeProcess(require('electron'),[path.join(fixture,'main.cjs'),path.join(compiled,'index.html'),owned,visual,conceptIntros?'concept-intros':toolkitModelMutant?'toolkit-model':focusContentMutant?'focus-content':larkPublicationMutant?'lark-publication-density':larkNavigationMutant?'lark-navigation':previewReturnMutant?'preview-return':navigationMutant?'navigation':providerMutant?'provider-scroll':takeoverMutant?'takeover-scroll':'full',requestedPages?.join(',')??''],{
+  const capture = await runProbeProcess(require('electron'),[path.join(fixture,'main.cjs'),path.join(compiled,'index.html'),owned,visual,domains?'domains':conceptIntros?'concept-intros':toolkitModelMutant?'toolkit-model':focusContentMutant?'focus-content':larkPublicationMutant?'lark-publication-density':larkNavigationMutant?'lark-navigation':previewReturnMutant?'preview-return':navigationMutant?'navigation':providerMutant?'provider-scroll':takeoverMutant?'takeover-scroll':'full',requestedPages?.join(',')??''],{
     cwd:root,env,timeoutMs:1200000,onLine:line=>stderr.push(line)
   })
   await fs.writeFile(path.join(visual,'stderr.log'),stderr.join('\n'))
@@ -273,6 +276,7 @@ try {
   } else {
     assert.equal(capture.exitCode,0,render.failure?.message)
     assert.equal(render.passed,true,render.failure?.message)
+    if (domains) assert.equal(render.frames.length,16, 'Full domain navigation review')
     assert.ok(render.catalog.length>0)
     assert.ok(render.scope.resolved.length > 0)
     for (const entry of render.catalog.filter(entry=>render.scope.resolved.includes(entry.id))) for (const theme of ['dark','light']) {

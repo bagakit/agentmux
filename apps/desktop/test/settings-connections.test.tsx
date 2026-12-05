@@ -79,12 +79,12 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 describe('Messages and Connectors settings', () => {
   it('catalog: every navigation projection distinguishes Messages and Connectors without authorization guesses', async () => {
     const groups = settingsNavGroups(''), connections = groups.find(group => group.id === 'connectors')
-    expect(groups.find(group => group.id === 'cluster')?.items.map(item => item.id), 'Cluster groups Node publication, Host connections and Remote work').toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
+    expect(groups.find(group => group.id === 'cluster')?.items.map(item => item.id), 'Cluster groups Node publication, Host connections and Remote work').toEqual(['remote-execution', 'hosts', 'devices', 'network-node'])
     expect(groups.find(group => group.id === 'messages')?.items.map(item => item.id), 'Messages owns Conversation').toContain('inapp-conversation')
     expect(connections?.items.map(item => item.id), 'Connectors lists both identities and no Conversation').toEqual(['agent-connectors', 'human-connectors'])
     expect(hostsSettingsModule.title).toBe('Mesh')
     expect(groups.find(group => group.id === 'cluster')?.title).toBe('Cluster')
-    expect(groups.find(group => group.id === 'preferences')?.items[0]?.id).toBe('mobile')
+    expect(groups.find(group => group.id === 'mobile')?.items[0]?.id).toBe('mobile')
     expect(groups.find(group => group.id === 'human-context')?.items[0]?.id).toBe('profile')
     expect(groups.find(group => group.id === 'cluster')?.items.find(item => item.id === 'network-node')?.title).toBe('Node')
     expect(groups.find(group => group.id === 'toolkit')?.items.map(item => item.id)).not.toContain('lark')
@@ -101,12 +101,12 @@ describe('Messages and Connectors settings', () => {
     await dom.render(<Shell section="overview" />)
     expect(dom.container.querySelector('#settings-overview-connectors')).not.toBeNull()
     expect(dom.container.querySelector('#settings-overview-cluster')).not.toBeNull()
-    expect(dom.container.querySelector('[aria-labelledby="settings-overview-preferences"] [data-settings-section="mobile"]')).not.toBeNull()
+    expect(dom.container.querySelector('[aria-labelledby="settings-overview-mobile"] [data-settings-section="mobile"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-settings-section="network-node"] .settings-overview__entry-label')?.textContent).toBe('Node')
     expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-connectors"] [data-settings-section]')]
       .map(node => node.dataset.settingsSection)).toEqual(['agent-connectors', 'human-connectors'])
     expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-cluster"] [data-settings-section]')]
-      .map(node => node.dataset.settingsSection)).toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
+      .map(node => node.dataset.settingsSection)).toEqual(['remote-execution', 'hosts', 'devices', 'network-node'])
     expect(dom.container.querySelectorAll('[data-settings-pane]')).toHaveLength(0)
     expect(api.deviceManagement.ls).not.toHaveBeenCalled()
   })

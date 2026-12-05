@@ -3,6 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const [html, owned, evidence, mode = 'full', pages = ''] = process.argv.slice(2)
+if (mode === 'domains') app.disableHardwareAcceleration()
 app.setPath('userData', path.join(owned, 'user-data'))
 app.setPath('sessionData', path.join(owned, 'session-data'))
 const result = { passed: false, captureOnly: true, aestheticReview: 'not-performed', frames: [], interactions: [],
@@ -103,7 +104,14 @@ app.whenReady().then(async () => {
     assert.equal(checks.horizontalOverflow,false,'Settings has no document horizontal overflow')
     assert.ok(checks.frameScrolls.every(owner=>owner.top===0&&owner.left===0),'Settings frame ancestors remain anchored around the original reader')
     const file = name + '.png'
-    fs.writeFileSync(path.join(evidence,file),(await bounded(win.webContents.capturePage(undefined,{stayHidden:true}),'capture '+file)).toPNG())
+    if (mode === 'domains') {
+      const [width, height] = checks.viewport
+      const scale = 1 / await read('devicePixelRatio')
+      const snapshot = await bounded(win.webContents.debugger.sendCommand('Page.captureScreenshot', {
+        format: 'png', clip: {x:0, y:0, width, height, scale}
+      }), 'domain capture ' + name)
+      fs.writeFileSync(path.join(evidence,file),Buffer.from(snapshot.data, 'base64'))
+    } else fs.writeFileSync(path.join(evidence,file),(await bounded(win.webContents.capturePage(undefined,{stayHidden:true}),'capture '+file)).toPNG())
     result.frames.push({file,page,theme,position,checks})
     checkpoint('captured:' + file)
   }
@@ -249,7 +257,7 @@ app.whenReady().then(async () => {
     } else if (await read('document.querySelector(".settings-section-picker").checkVisibility()')) {
       await click(node('.settings-section-picker'))
       await until('!!document.querySelector("[role=menuitemradio]")')
-      await click(`Array.from(document.querySelectorAll('[role=menuitemradio]')).find(n=>n.textContent.trim()===${JSON.stringify(entry.title)})`)
+      await click(`Array.from(document.querySelectorAll('[role=menuitemradio]')).find(n=>n.dataset.settingsTarget===${JSON.stringify(id)})`)
     } else {
       if (entry.group && await read(`${node(`[data-settings-group-toggle="${entry.group}"]`)}?.getAttribute('aria-expanded')==='false'`))
         await click(node(`[data-settings-group-toggle="${entry.group}"]`))
@@ -981,6 +989,42 @@ app.whenReady().then(async () => {
     assert.equal(await title(),'Overview','Ordinary App Settings opens Overview')
     assert.equal(await read('document.querySelectorAll("[data-settings-pane]").length'),0,'Home does not mount configuration editors')
     assert.deepEqual(await read('Array.from(document.querySelectorAll("[data-settings-directory] [data-settings-section]")).map(n=>n.dataset.settingsSection)'),catalog.filter(item=>!item.library).map(item=>item.id))
+    if (mode === 'domains') {
+      await theme('dark')
+      await capture('home', 'overview', 'dark')
+      const names = ['Preferences', 'User Interface', 'Agent', 'Organization', 'Attention Operations', 'Infra']
+      assert.deepEqual(await read('Array.from(document.querySelectorAll(".settings-domain-index button"), n=>n.textContent.trim())'), names)
+      for (const [index, name] of names.entries()) {
+        await click(`document.querySelectorAll('.settings-domain-index button')[${index}]`)
+        await until(`document.activeElement.dataset.settingsDomain===${JSON.stringify(name)}`)
+        assert.notEqual(await read('getComputedStyle(document.activeElement.querySelector("h3")).boxShadow'), 'none', 'Focused domain remains distinguishable at scroll limits')
+        await capture('domain-' + index, 'overview', 'dark', name)
+      }
+      assert.equal(await read('document.querySelectorAll("[data-settings-pane]").length'),0)
+      await fill('[aria-label="Search settings"]','会话恢复')
+      await capture('search','continuity','dark')
+      await click(node('[aria-label="Clear settings search"]'))
+      for (const id of ['agents', 'capsule', 'notes', 'space']) {
+        await nav(id)
+        await capture(id, id, 'dark')
+      }
+      await theme('light')
+      await resize(500,840)
+      await nav('overview')
+      await capture('compact', 'overview','light')
+      await click(node('.settings-section-picker'))
+      await until('!!document.querySelector("[role=menuitemradio]")')
+      await capture('picker','overview','light')
+      await click(node('[role=menuitemradio][data-settings-target="continuity"]'))
+      await until(`!!document.querySelector('[data-settings-pane="continuity"]:not([hidden])')`)
+      await capture('recovery','continuity','light')
+      await resize(320,700)
+      await nav('overview')
+      await capture('narrow','overview','light')
+      assert.equal(await read('window.settingsHomeProbe.saves.length'), 0)
+      result.passed = true
+      return
+    }
     if (mode==='concept-intros') { await conceptIntroductions(); result.passed=true; return }
     if (mode==='navigation') { await disclosureGeometry(); result.passed=true; return }
     if (mode==='lark-navigation'||mode==='lark-publication-density') {
@@ -1000,9 +1044,9 @@ app.whenReady().then(async () => {
     if(selected.includes('agents')&&selected.includes('continuity')) {
       const initialSaves=await read('window.settingsHomeProbe.saves.length')
       await resize(1440,940);await theme('dark')
-      assert.deepEqual(await read(`Array.from(document.querySelectorAll('[data-settings-group-toggle]')).slice(0,2).map(n=>n.textContent.trim())`),['Preferences','Agents'],'Agent setup is a normal group after Preferences')
-      assert.deepEqual(await read(`Array.from(document.querySelectorAll('#settings-nav-agents [data-settings-target]')).map(n=>({id:n.dataset.settingsTarget,title:n.textContent.trim()}))`),[{id:'agents',title:'Agent CLIs'},{id:'continuity',title:'Session recovery'}],'The Agent group names its original CLI and recovery editors')
-      assert.equal(await read(`${node('[data-settings-directory] [data-settings-group="agents"] header h3')}.textContent`),'Agents')
+      assert.deepEqual(await read(`Array.from(document.querySelectorAll('nav [data-settings-domain]'), n=>n.dataset.settingsDomain)`),['Preferences','User Interface','Agent','Organization','Attention Operations','Infra'],'The sidebar follows domain order')
+      assert.deepEqual(await read(`Array.from(document.querySelectorAll('#settings-nav-agents [data-settings-target] strong'), n=>n.textContent.trim())`),['Runtime','Session recovery','A2A','Derived actions'],'The Agent group names its original CLI and recovery editors')
+      assert.equal(await read(`${node('[data-settings-directory] [data-settings-group="agents"] header h3')}.textContent`),'Agent')
       for(const color of ['dark','light']) { await theme(color);await capture('agents-navigation-expanded-'+color,'overview',color,'Agent group expanded') }
       await theme('dark');await nav('continuity')
       const pane='[data-settings-pane="continuity"]'
@@ -1025,21 +1069,21 @@ app.whenReady().then(async () => {
       await fill(field,before)
       await fill('[aria-label="Search settings"]','agents')
       await until(`!!${node('[data-settings-search-section="agents"]')}`)
-      assert.equal(await read(`${node('[data-settings-search-section="agents"] strong')}.textContent`),'Agent CLIs')
+      assert.equal(await read(`${node('[data-settings-search-section="agents"] strong')}.textContent`),'Runtime')
       await click(node('[data-settings-search-section="agents"]'))
-      assert.equal(await title(),'Agent CLIs')
+      assert.equal(await title(),'Executors')
       await click(node('[aria-label="Clear settings search"]'))
       await resize(500,840);await nav('agents')
       for(const color of ['dark','light']) {
         await theme(color);await click(node('.settings-section-picker'))
         await until(`!!${node('[role="menuitemradio"]')}`)
-        assert.ok(await read(`Array.from(document.querySelectorAll('.settings-section-menu__label')).some(n=>n.textContent==='Agents')`),'Compact navigation includes the same Agent group heading')
-        for(const label of ['Agent CLIs','Session recovery'])assert.ok(await read(`Array.from(document.querySelectorAll('[role="menuitemradio"]')).some(n=>n.textContent.trim()===${JSON.stringify(label)})`))
+        assert.ok(await read(`Array.from(document.querySelectorAll('.settings-section-menu__label')).some(n=>n.textContent==='Agent')`),'Compact navigation includes the same Agent group heading')
+        for(const label of ['Runtime','Session recovery'])assert.ok(await read(`Array.from(document.querySelectorAll('[role="menuitemradio"]')).some(n=>n.textContent.trim()===${JSON.stringify(label)})`))
         await capture('agents-navigation-menu-'+color,'agents',color,'Compact Agent group')
         await key('Escape')
       }
       assert.equal(await read('window.settingsHomeProbe.saves.length'),initialSaves,'Regrouping navigation never saves configuration')
-      result.interactions.push({kind:'agent-navigation-group',items:['agents','continuity'],labels:['Agent CLIs','Session recovery'],aliases:['agents','execution'],sameRecoveryField:true,recoveryDraftPreserved:true,implicitSaves:0})
+      result.interactions.push({kind:'agent-navigation-group',items:['agents','continuity'],labels:['Runtime','Session recovery'],aliases:['agents','execution'],sameRecoveryField:true,recoveryDraftPreserved:true,implicitSaves:0})
       await resize(1440,940);await theme('dark');await nav('overview')
     }
     await until(`${node('.settings-overview__art')}.complete&&${node('.settings-overview__art')}.naturalWidth>0`,'The actual Overview artwork is decoded before its normal visual baseline')
@@ -1076,7 +1120,7 @@ app.whenReady().then(async () => {
     await read(`${home}.scrollTop=0`)
     await click(node('[aria-label="Search settings"]'))
     let focusedShortcut
-    for (let step=0;step<60;step++) {
+    for (let step=0;step<110;step++) {
       await key('Tab')
       focusedShortcut=await read('document.activeElement?.dataset.settingsShortcut')
       if (focusedShortcut) break

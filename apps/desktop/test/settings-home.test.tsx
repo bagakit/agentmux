@@ -110,7 +110,7 @@ it('an external exact route during a search visit reveals the new destination gr
   expect(node('nav [data-settings-target="hosts"]').getAttribute('aria-current')).toBe('page')
 })
 
-it('every sidebar group starts expanded with Agent CLIs, Derived actions and Session recovery together', async () => {
+it('every sidebar group starts expanded with Runtime, Derived actions and Session recovery together', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} />)
   const toggles = [...dom.container.querySelectorAll('[data-settings-group-toggle]')]
   expect(toggles.length).toBeGreaterThan(0)
@@ -120,11 +120,11 @@ it('every sidebar group starts expanded with Agent CLIs, Derived actions and Ses
   expect(entries.map(entry => entry.dataset.settingsTarget)).toEqual(['overview', ...targets])
   expect(entries.every(entry => !entry.closest('[hidden]'))).toBe(true)
   expect(group('agents').getAttribute('aria-expanded')).toBe('true')
-  expect([...node('#settings-nav-agents').querySelectorAll<HTMLElement>('[data-settings-target]')].map(item => item.dataset.settingsTarget)).toEqual(['agents', 'agents:providers', 'agents:executors', 'derived-actions', 'continuity'])
-  expect([...node('[data-settings-directory] [data-settings-group="agents"]').querySelectorAll('[data-settings-section]')].map(item => item.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Agent CLIs'), expect.stringContaining('Derived actions'), expect.stringContaining('Session recovery')]))
-  expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].slice(0,3).map(item => item.textContent)).toEqual(['Preferences','Cluster','Agents'])
+  expect([...node('#settings-nav-agents').querySelectorAll<HTMLElement>('[data-settings-target]')].map(item => item.dataset.settingsTarget)).toEqual(['agents', 'agents:providers', 'agents:executors', 'continuity', 'a2a', 'derived-actions'])
+  expect([...node('[data-settings-directory] [data-settings-group="agents"]').querySelectorAll('[data-settings-section]')].map(item => item.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Runtime'), expect.stringContaining('Derived actions'), expect.stringContaining('Session recovery')]))
+  expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].slice(0,3).map(item => item.textContent)).toEqual(['Preferences','Messages','Browser'])
   expect(node('nav [data-settings-target="hosts"]').textContent).toBe('Mesh')
-  expect(node('nav [data-settings-target="agents"]').textContent).toBe('Agent CLIs')
+  expect(node('nav [data-settings-target="agents"]').textContent).toBe('Runtime')
   expect(node('nav [data-settings-target="continuity"]').textContent).toBe('Session recovery')
   expect(dom.container.querySelector('[data-standalone]')).toBeNull()
   expect(dom.container.querySelector('nav')!.textContent).not.toMatch(/Resources|Environments/)
@@ -157,13 +157,45 @@ it('an exact field search reveals its original advanced disclosure and keeps the
   expect(node('[aria-label="Additional retries"]')).toBe(input)
   expect(input.value).toBe('7')
   await query('agents')
-  expect(node('[data-settings-search-section="agents"] strong').textContent).toBe('Agent CLIs')
+  expect(node('[data-settings-search-section="agents"] strong').textContent).toBe('Runtime')
   await dom.click('[data-settings-search-section="agents"]')
   expect(node('.settings-content__header h2').textContent).toBe('Executors')
-  expect(node('.settings-content__breadcrumb').textContent).toBe('Agents / Agent CLIs')
+  expect(node('.settings-content__breadcrumb').textContent).toBe('Agent / Runtime')
   await dom.click('[aria-label="Clear settings search"]')
   expect(node('[aria-label="Additional retries"]')).toBe(input)
   expect(input.value).toBe('7')
   expect(group('agents').getAttribute('aria-expanded')).toBe('true')
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('six domains keep their actual landmarks, independent mobile entry and original editors', async () => {
+  const save = vi.spyOn(api.config, 'save').mockResolvedValue(undefined)
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  const names = ['Preferences', 'User Interface', 'Agent', 'Organization', 'Attention Operations', 'Infra']
+  for (const scope of ['nav', '[data-settings-directory]']) {
+    const headings = Array.from(node(scope).querySelectorAll<HTMLElement>('[data-settings-domain]'))
+    expect(headings.map(item => item.dataset.settingsDomain), 'six domain landmarks').toEqual(names)
+    expect(headings.map(item => item.dataset.settingsGroup)).toEqual(['preferences', 'messages', 'agents', 'human-context', 'work', 'space'])
+  }
+  const jump = [...node('.settings-domain-index').querySelectorAll('button')]
+  expect(jump.map(b => b.textContent)).toEqual(names)
+  for (const button of jump) {
+    await act(async () => button.click())
+    expect(document.activeElement?.getAttribute('data-settings-domain')).toBe(button.textContent)
+  }
+  await query('User Interface')
+  expect(node('nav [data-settings-target="mobile"]').closest('[data-settings-group]')?.getAttribute('data-settings-group'), 'Mobile belongs to the interface domain').toBe('mobile')
+  expect(dom.container.querySelector('nav [data-settings-target="devices"]')).toBeNull()
+  await query('session recovery')
+  expect(node('[data-settings-search-section]').dataset.settingsSearchSection).toBe('continuity')
+  await query('会话恢复')
+  expect(node('[data-settings-search-section]').dataset.settingsSearchSection).toBe('continuity')
+  await query('Agent Context')
+  expect(node('[data-settings-search-section="context-subscriptions"] small').textContent).toBe('Organization / Mote / Agent Context')
+  await query('Human Context')
+  expect(node('[data-settings-search-section="context-sources"] small').textContent).toBe('Organization / Human / Human Context')
+  expect(dom.container.querySelectorAll('[data-settings-pane]')).toHaveLength(0)
+  expect(useAppStore.getState().detectExecutors).not.toHaveBeenCalled()
+  expect(useAppStore.getState().checkHost).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
 })

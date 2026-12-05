@@ -63,7 +63,7 @@ describe('设置搜索', () => {
     const all = visibleSettingsSections('')
     expect(all.length, '空查询应返回全部 section').toBeGreaterThan(1)
     expect(visibleSettingsSections('tmux').map((section) => section.id)).toEqual(['general'])
-    expect(visibleSettingsSections('worktree').map((section) => section.id)).toEqual(['hosts'])
+    expect(visibleSettingsSections('worktree').map((section) => section.id)).toEqual(['space'])
     expect(visibleSettingsSections('copy').map(section => section.id)).toEqual(['general', 'capsule'])
     for (const keyword of ['clipboard', 'tilde', '~', 'absolute']) {
       expect(visibleSettingsSections(keyword).map((section) => section.id)).toEqual(['general'])
@@ -82,10 +82,8 @@ describe('设置搜索', () => {
       fileURLToPath(new URL('../src/renderer/src/components/SettingsPanel.tsx', import.meta.url)),
       'utf8'
     )
-    const forwarding = source.match(/useMemo\(\(\) => visibleSettingsSections\(query\), \[query\]\)/gu)
-    expect(forwarding?.length, '组件不再把搜索过滤转发给 visibleSettingsSections').toBe(1)
-    // 侧栏导航的分组列表也必须来自纯函数。壳里原先留着一句 `visibleSections.filter(…group…)`，
-    // 而那一句才是侧栏真正渲染用的列表——它现在归 settingsNavGroups 算。
+    // 紧凑选择器和侧栏共用已经过滤的分组，避免为判断空态再扫描一次目录。
+    expect(source).not.toContain('visibleSettingsSections(query)')
     const navForwarding = source.match(/useMemo\(\(\) => settingsNavGroups\(query\), \[query\]\)/gu)
     expect(navForwarding?.length, '侧栏分组不再来自 settingsNavGroups——壳里又自己算了一遍').toBe(1)
     expect(source.match(/useMemo\(\(\) => settingsCatalog\.searchResults\(query\), \[query\]\)/gu)?.length,
@@ -180,12 +178,12 @@ describe('设置搜索', () => {
       .toBeGreaterThan(0)
     expect(readsOfQuery.length, [
       `\`query\` 在壳里的读取点变成了 ${readsOfQuery.length} 处（行号：${readsOfQuery.join(', ')}）。`,
-      '合法的15处：三个目录投影的实参与依赖共6，searching判定1；Escape条件与依赖2；',
-      '搜索框value与Clear条件2；Overview菜单条件和Esc提示各1；结果页query与返回结果的回显各1。',
+      '合法的12处：分组和字段结果两个目录投影的实参与依赖共4，searching判定1；Escape条件与依赖2；',
+      '搜索框value 1；Overview菜单条件和Esc提示各1；结果页query与返回结果的回显各1。',
       'JSX的静态属性名query不算state读取。真实搜索→明确选择→清空返回由workbench行为验证。',
       '过滤及字段匹配只归原catalog，路由和反馈读取不产生第二套搜索。',
       '多出来的读取点通常意味着壳里又判了一次「哪些 section 匹配搜索词」——那就是第二份过滤逻辑。',
       '如果这次新增是别的正当用途，把这个数字连同理由一起更新。'
-    ].join('\n')).toBe(15)
+    ].join('\n')).toBe(12)
   })
 })
