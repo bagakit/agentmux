@@ -152,7 +152,10 @@
     "agent-derive-targets": "packages/core/test/agent-derived-actions.test.ts",
     "user-context-channel-cost": "apps/host/test/user-context-store.test.ts",
     "context-api": "packages/core/test/user-context.test.ts",
-    "derive-cli-source-scope": "packages/core/test/agent-open-derive.test.ts"
+    "derive-cli-source-scope": "packages/core/test/agent-open-derive.test.ts",
+    "retained-session-pages": "packages/core/test/retired-session-history.test.ts",
+    "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
+    "hosted-source-observation": "packages/core/test/search-source-observation.test.ts"
   },
   "coverage": {
     "performance": [
@@ -212,7 +215,10 @@
       "original-input-retry",
       "route-window-ownership",
       "existing-takeover-delivery",
-      "user-context-channel-cost"
+      "user-context-channel-cost",
+      "retained-session-pages",
+      "focus-source-discovery",
+      "hosted-source-observation"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -281,7 +287,9 @@
       "original-input-retry-restart",
       "system-context-history",
       "retained-folder-registration",
-      "existing-takeover-delivery"
+      "existing-takeover-delivery",
+      "retained-session-pages",
+      "focus-source-discovery"
     ],
     "memory": [
       "local-guide-isolation",
@@ -298,8 +306,9 @@
       "passive-hook-load",
       "route-window-ownership",
       "existing-takeover-delivery",
-      "context-api"
+      "context-api",
+      "focus-source-discovery"
     ]
   },
-  "revision": "d333132a49e10c94f8b7ee706c2076ce4b04d8c48ee738c57ba49c886116494d"
+  "revision": "758d84135ee590cff8649fdafd6d0a6f86ae769efdd6e8d6fb769c3f660de7bf"
 }
