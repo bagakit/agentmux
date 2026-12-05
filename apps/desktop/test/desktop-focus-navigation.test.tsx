@@ -866,7 +866,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
   })
   it.each(['unavailable', 'transferred'] as const)('keeps the existing Mote composer after the original mode switch while a different target is pending and %s', async outcome => {
     const { mote, tab, floating, input: firstInput } = await arrangePrimaryInputMote()
-    firstInput.focus()
+    await act(async () => firstInput.focus())
     await control({ kind: 'space', regionId: 'primary-input-region' })
     await act(async () => useAppStore.getState().setViewMode(mote.id, 'terminal')); await settle()
     await control({ kind: 'space', regionId: 'primary-input-region' }, 'target')
@@ -874,7 +874,8 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     await showSecondActivityPresentation(tab.id)
     const input = floating.querySelector<HTMLElement>('[data-workbench-region-id="primary-input-region"] [role="textbox"]')!
     expect(input.textContent).toBe('Primary unsent draft')
-    input.focus()
+    // Commit the floating slot’s focusin selection before the next control request.
+    await act(async () => input.focus())
     expect(input.closest('[data-workbench-primary-tab-id]')).toBeNull()
     const primary = document.querySelector<HTMLElement>('[data-workbench-primary-tab-id="primary-input-tab"]')!
     const secondary = input.closest<HTMLElement>('.retained-workbench-view')!
@@ -1650,7 +1651,7 @@ async function closeSelectedTabKeepingSession(tabId: string) {
 
 it('keeps both original Mote regions after human Focus navigation cancels a pending input', async () => {
   const { mote, tab, floating, input: initialInput } = await arrangePrimaryInputMote(true)
-  initialInput.focus(); await control({ kind: 'space', regionId: 'primary-input-region' })
+  await act(async () => initialInput.focus()); await control({ kind: 'space', regionId: 'primary-input-region' })
   await act(async () => useAppStore.getState().setViewMode(mote.id, 'terminal')); await settle()
   await control({ kind: 'space', regionId: 'primary-input-region' }, 'target')
   await act(async () => useAppStore.getState().setViewMode(mote.id, 'activity')); await settle()
@@ -1662,7 +1663,7 @@ it('keeps both original Mote regions after human Focus navigation cancels a pend
   }
   const left = read('primary-input-region'), right = read('primary-input-right')
   expect(left.host).toBe(right.host); expect(left.host.dataset.workbenchPrimaryTabId).toBeUndefined()
-  left.input.focus()
+  await act(async () => left.input.focus())
   const primaries = [...document.querySelectorAll<HTMLElement>('[data-workbench-primary-tab-id]')].filter(node => node.dataset.workbenchPrimaryTabId === tab.id)
   expect(primaries).toHaveLength(1)
   const primary = primaries[0]!, primaryParent = primary.parentElement, secondaryParent = left.host.parentElement
@@ -2004,8 +2005,9 @@ it('source-qualified Goal links distinguish stores on one real semantic Runtime 
     expect(JSON.stringify(address)).not.toContain(first.root)
     const request = parseAgentMuxControlRequest({ schemaVersion: 5, requestId: 'original-reading', operation: 'focus',
       target: { kind: 'goal', goalId: 'exact', runtimeId: address.runtimeId, namespace: address.namespace, section: 'plan' }, inputPolicy: 'preserve' })
+    if (request.operation !== 'focus') throw Error('Expected the original Goal focus request')
     const before = useAppStore.getState()
-    const outcome = await control(request.target as AgentMuxDesktopFocusTarget).then(result => ({ result }), error => ({ error: String(error) }))
+    const outcome = await control(request.target).then(result => ({ result }), error => ({ error: String(error) }))
     expect(outcome).not.toHaveProperty('error')
     const rejected = 'result' in outcome ? outcome.result! : undefined
     expect(rejected!.navigation.state).toBe('rejected')
@@ -2025,7 +2027,7 @@ it('source-qualified Goal links distinguish stores on one real semantic Runtime 
     expect(fixture.native.owner.runtimeId).toBe(oldOwner.runtimeId)
     expect(fixture.native.owner.ownerInstanceId).not.toBe(oldOwner.ownerInstanceId)
     expect(read.goal!.address).toEqual(address)
-    expect((await control(request.target as AgentMuxDesktopFocusTarget)).navigation.state).not.toBe('rejected')
+    expect((await control(request.target)).navigation.state).not.toBe('rejected')
     await act(async () => useAppStore.setState({ demands: { exact: { ...publicGoalRecord(b.goal), source: 'default-topic' } } }))
     const bare = await control({ kind: 'goal', goalId: 'exact' })
     expect(bare.navigation.state).toMatch(/applied|unchanged/u)
@@ -2321,6 +2323,7 @@ it('copied Goal plan links, active Ticket links and the real CLI reveal the orig
     await expect(owner.client.call('goal.create', {
       goalId, title: 'Namesake after removal', risk: 'low', confirmation: 'user', operationId: 'namesake-create',
     } as never)).rejects.toThrow('allocates Goal IDs')
+    if (!address.creationOperationId) throw Error('The original Goal creation operation is required')
     await expect(owner.client.call('goal.create', {
       title: 'An addressable Goal', risk: 'low', confirmation: 'user', operationId: address.creationOperationId,
     })).rejects.toThrow('belongs to a removed Goal')

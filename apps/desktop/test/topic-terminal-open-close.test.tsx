@@ -8,6 +8,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout, splitWorkbenchRegion } from '@agentmux/layout'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
+import { fixtureMoteProjection, moteConfig, moteTopic, scratchWorkspace } from './fixtures/mote-workface'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { workbenchProjectionSlotId } from '../src/renderer/src/lib/workbench-projection'
+import { originalTopicAddress } from '../src/shared/space-addresses'
 import { App } from '../src/renderer/src/App'
 import { useAppStore } from '../src/renderer/src/store'
 import { warmCandidates } from './helpers/reusable-shell-candidates'
@@ -39,7 +45,10 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({
 const initial = useAppStore.getState()
 const containers: HTMLElement[] = []
 const roots: Root[] = []
+let closeOwner: Awaited<ReturnType<typeof connectWorkbenchCloseApiOwner>> | undefined
 afterEach(async () => {
+  await closeOwner?.dispose()
+  closeOwner = undefined
   await act(async () => roots.splice(0).forEach(root => root.unmount()))
   containers.splice(0).forEach(container => container.remove())
   renderer.mounted.clear(); renderer.unmounted.clear()
@@ -62,9 +71,7 @@ function seed() {
     workspaceId: SCRATCH_WORKSPACE_ID, sessionId: 'ordinary-run' })
   const mote = createWorkbenchTab('mote-tab', { regionId: 'mote-region', kind: 'terminal', phase: 'attached',
     workspaceId: SCRATCH_WORKSPACE_ID, sessionId: 'mote-run' })
-  useAppStore.setState({ config: { ...initial.config!, version: 9,
-    hosts: [{ id: 'local', kind: 'local', label: 'Fixture' }], executors: {}, appearance: { terminalTheme: 'graphite' },
-    workspaces: [{ id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Topics', path: _hygiene_fixturePath("topics"), kind: 'folder' }] },
+  useAppStore.setState({ config: { ...moteConfig, workspaces: [scratchWorkspace] },
     tabs: { [ordinary.id]: { ...ordinary, topicId: 'launcher:ordinary' }, [mote.id]: { ...mote, topicId: PMO_TEAMS_TOPIC_ID } },
     layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('group', [ordinary.id, mote.id]) },
     sessions: [session('ordinary-run'), session('mote-run')],
@@ -91,27 +98,35 @@ it('does not mount a second ordinary Topic terminal when the resident Mote proje
 
 it('moves the same Mote terminal DOM between main, floating and Focus slots without remounting', async () => {
   const h = seed()
+  useAppStore.getState().activateTab(SCRATCH_WORKSPACE_ID, 'group', h.mote.id)
+  const reference = { displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'group', tabId: h.mote.id, regionId: 'mote-region' }
+  const { projection } = fixtureMoteProjection({ open: true, preview: false, targetTopicId: PMO_TEAMS_TOPIC_ID,
+    targetTabId: h.mote.id, reference, size: { width: 720, height: 520 } }, vi.fn())
+  expect(projection).not.toBeNull()
+  const floatingSlot = workbenchProjectionSlotId(PMO_FLOATING_TAB_SLOT_PREFIX, reference)
   function render(target?: string, focus = false) {
     return act(async () => h.root.render(createElement('div', {},
       createElement('div', { id: 'focus-view' }),
       createElement(WorkspaceWorkbench, { workspaceId: SCRATCH_WORKSPACE_ID,
-        viewTargets: focus ? { [h.mote.id]: { hostId: 'focus-view', active: true, visible: true, surface: 'focus' } }
-          : target ? { [h.mote.id]: { hostId: target, active: true, visible: true } } : {} }),
+        viewTargets: focus ? { [h.mote.id]: [{ hostId: 'focus-view', active: true, visible: true, surface: 'focus', reference }] }
+          : target ? { [h.mote.id]: [{ hostId: target, active: true, visible: true, surface: 'mote', reference, projection: projection! }] } : {} }),
       createElement(WorkspaceWorkbench, { workspaceId: SCRATCH_WORKSPACE_ID, topicId: PMO_TEAMS_TOPIC_ID,
-        topicIsolation: 'bound-only', viewOwnership: 'projection', viewHostPrefix: PMO_FLOATING_TAB_SLOT_PREFIX, projectionTabId: h.mote.id,
+        topicIsolation: 'bound-only', projection: projection!, viewOwnership: 'projection', viewHostPrefix: PMO_FLOATING_TAB_SLOT_PREFIX,
         visible: Boolean(target) })
     )))
   }
   await render()
   const node = h.container.querySelector('[data-rendered-terminal="mote-run"]')!
   expect(node).not.toBeNull()
+  const homeSlot = workbenchProjectionSlotId('workbench-tab-slot', reference)
+  expect(document.getElementById(homeSlot)?.contains(node)).toBe(true)
   const originalSessions = useAppStore.getState().sessions
-  await render(`${PMO_FLOATING_TAB_SLOT_PREFIX}:${h.mote.id}`)
-  expect(document.getElementById(`${PMO_FLOATING_TAB_SLOT_PREFIX}:${h.mote.id}`)?.contains(node)).toBe(true)
-  await render(`${PMO_FLOATING_TAB_SLOT_PREFIX}:${h.mote.id}`, true)
+  await render(floatingSlot)
+  expect(document.getElementById(floatingSlot)?.contains(node)).toBe(true)
+  await render(floatingSlot, true)
   expect(document.getElementById('focus-view')?.contains(node)).toBe(true)
   await render()
-  expect(document.getElementById(`workbench-tab-slot:${h.mote.id}`)?.contains(node)).toBe(true)
+  expect(document.getElementById(homeSlot)?.contains(node)).toBe(true)
   expect(h.container.querySelectorAll('[data-rendered-terminal="mote-run"]')).toHaveLength(1)
   expect(h.container.querySelectorAll('[data-rendered-terminal="ordinary-run"]')).toHaveLength(1)
   expect(renderer.mounted.get('mote-run')).toBe(1)
@@ -119,12 +134,34 @@ it('moves the same Mote terminal DOM between main, floating and Focus slots with
   expect(useAppStore.getState().sessions).toBe(originalSessions)
 })
 
-it('opens a Topic once across concurrent metadata reads and leaves its original Terminal on later opens', async () => {
+async function prepareTopicCreation() {
   seed()
-  useAppStore.setState({ tabs: {}, layouts: {}, sessions: [] })
-  const topic = await api.scratch.ensureTopic(SCRATCH_WORKSPACE_ID, 'launcher:rapid')
+  useAppStore.setState({ tabs: {}, layouts: {}, sessions: [], workbenchSpaceSelection: null })
+  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) })
+  await initializeSpatialControlFixture()
+  let created: ReturnType<typeof moteTopic>
+  vi.spyOn(api.topics, 'call').mockImplementation(async (method, input) => {
+    expect(method).toBe('topic.create')
+    const { topicId, title } = input as { topicId: string; title: string }
+    created = moteTopic(topicId, title, false)
+    const { zoneId } = originalTopicAddress(scratchWorkspace, created, {})!
+    return { topic: { topicId, hostId: 'local', zoneId, directoryPath: created.directoryPath, title, summary: '',
+      categorySpaceIds: [], chatIds: [], spatialRevision: 1 }, diskDurability: 'confirmed' }
+  })
+  const readTopic = api.scratch.readTopic
+  vi.spyOn(api.scratch, 'readTopic').mockImplementation(async (...args) => created?.id === args[1] ? created : readTopic(...args))
+}
+
+it('creates one Terminal and reuses its original Topic across concurrent metadata reads and later opens', async () => {
+  await prepareTopicCreation()
   const launch = vi.spyOn(api.sessions, 'launchTerminal').mockResolvedValue(session('created-once'))
+  const topic = await useAppStore.getState().createScratchTopic()
+  const original = Object.values(useAppStore.getState().tabs)[0]!
+  const reads = vi.mocked(api.scratch.readTopic)
+  reads.mockClear()
   await Promise.all([useAppStore.getState().openScratchTopic(topic.id), useAppStore.getState().openScratchTopic(topic.id)])
+  expect(reads).toHaveBeenCalledTimes(2)
+  expect(useAppStore.getState().tabs[original.id]).toBe(original)
   expect(launch).toHaveBeenCalledTimes(1)
   expect(Object.values(useAppStore.getState().tabs)).toHaveLength(1)
   const tab = Object.values(useAppStore.getState().tabs)[0]!
@@ -137,8 +174,7 @@ it('opens a Topic once across concurrent metadata reads and leaves its original 
 })
 
 it('creates one usable Terminal for an ordinary Topic while Mote creation keeps its agent launcher', async () => {
-  seed()
-  useAppStore.setState({ tabs: {}, layouts: {}, sessions: [] })
+  await prepareTopicCreation()
   const launch = vi.spyOn(api.sessions, 'launchTerminal').mockResolvedValue(session('new-topic-terminal'))
   const ordinary = await useAppStore.getState().createScratchTopic()
   const mote = await useAppStore.getState().createScratchTopic('mote')
@@ -151,21 +187,58 @@ it('creates one usable Terminal for an ordinary Topic while Mote creation keeps 
   expect(launch).toHaveBeenCalledTimes(1)
 })
 
+async function connectTerminalClose() {
+  const runtime = { runtimeId: 'test-runtime', instanceId: 'test-native', buildIdentity: 'test-build', protocolVersion: 1 }
+  type TerminalPort = NonNullable<Parameters<typeof connectWorkbenchCloseApiOwner>[0]>
+  const stop = vi.fn<TerminalPort['stop']>(async request => ({
+    ...request, runtime, actor: { kind: 'user', id: 'private-ui-person' }, nativeOperationId: request.operationId,
+    phase: 'settled', outcome: 'applied', diskDurability: 'confirmed',
+    acknowledgement: { kind: 'stop', runId: request.target.run.runId, disposition: 'graceful', state: 'exited' }
+  }))
+  closeOwner = await connectWorkbenchCloseApiOwner({
+    prepare: async ({ control }, operationId) => {
+      if (control.kind !== 'terminal') throw Error('Expected a Terminal')
+      return { action: 'terminal-stop', operationId, ownerInstanceId: runtime.instanceId,
+        target: { hostId: control.hostId, runtimeId: runtime.runtimeId, run: control.run } }
+    },
+    stop
+  })
+  return stop
+}
+
 it('closes a current terminal Tab through its visible close entry and stops only that Terminal', async () => {
   const h = seed()
-  const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined)
+  const stop = await connectTerminalClose()
   await act(async () => h.root.render(createElement(WorkspaceWorkbench, { workspaceId: SCRATCH_WORKSPACE_ID })))
   const style = document.createElement('style')
-  style.textContent = readFileSync('apps/desktop/src/renderer/src/styles/workbench.css', 'utf8')
+  style.textContent = readFileSync('apps/desktop/src/renderer/src/styles/workbench-tabs.css', 'utf8')
   document.head.append(style); containers.push(style)
   const button = h.container.querySelector<HTMLElement>('[data-workbench-tab-id="ordinary-tab"] .workbench-tab__close')!
   expect(button).not.toBeNull()
   expect(Number(getComputedStyle(button).opacity)).toBeGreaterThan(0)
   expect(button.getAttribute('title')).toBe('Close Terminal')
   expect(button.getAttribute('aria-label')).toBe('Close Terminal')
-  await act(async () => { button.click(); await vi.waitFor(() => expect(useAppStore.getState().tabs[h.ordinary.id]).toBeUndefined()) })
-  expect(stop).toHaveBeenCalledExactlyOnceWith(session('ordinary-run').control)
+  await act(async () => { button.click(); await closeOwner!.settle() })
+  expect(useAppStore.getState().tabs[h.ordinary.id]).toBeUndefined()
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ action: 'terminal-stop', operationId: expect.any(String), ownerInstanceId: 'test-native',
+    target: { hostId: 'local', runtimeId: 'test-runtime', run: { runId: 'ordinary-run' } } })
   expect(useAppStore.getState().tabs[h.mote.id]?.regions['mote-region']).toMatchObject({ sessionId: 'mote-run', phase: 'attached' })
+})
+
+it('retains the original Terminal when Native cannot confirm the target', async () => {
+  const h = seed()
+  const original = useAppStore.getState().tabs[h.ordinary.id]
+  closeOwner = await connectWorkbenchCloseApiOwner()
+  await act(async () => h.root.render(createElement(WorkspaceWorkbench, { workspaceId: SCRATCH_WORKSPACE_ID })))
+  const button = h.container.querySelector<HTMLButtonElement>('[data-workbench-tab-id="ordinary-tab"] .workbench-tab__close')!
+  await act(async () => { button.click(); await closeOwner!.settle() })
+  const close = vi.mocked(api.workbenchClose.call)
+  expect(close.mock.calls[0]?.[0]).toBe('space.close.prepare')
+  await expect(close.mock.results[0]!.value).resolves.toMatchObject({
+    operation: { plan: { children: [{ issue: 'native-unconfirmed', terminal: null }] } }
+  })
+  expect(useAppStore.getState().tabs[h.ordinary.id]).toBe(original)
+  expect(useAppStore.getState().sessions.map(one => one.id)).toEqual(['ordinary-run', 'mote-run'])
 })
 
 it('closes only the chosen split projection and preserves another healthy Terminal and draft', async () => {
@@ -173,9 +246,14 @@ it('closes only the chosen split projection and preserves another healthy Termin
   const split = { ...h.ordinary, topicId: 'launcher:ordinary', layout: splitWorkbenchRegion(h.ordinary.layout, 'ordinary-region', 'right', 'second-region'),
     regions: { ...h.ordinary.regions, 'second-region': { regionId: 'second-region', kind: 'terminal' as const,
       phase: 'attached' as const, workspaceId: SCRATCH_WORKSPACE_ID, sessionId: 'second-run' } } }
-  useAppStore.setState({ tabs: { ...useAppStore.getState().tabs, [split.id]: split }, sessions: [...useAppStore.getState().sessions, session('second-run')],
+  // Closing a split only retains its running Terminal when another occurrence owns it.
+  const retained = createWorkbenchTab('retained-ordinary-tab', { regionId: 'retained-region', kind: 'terminal', phase: 'attached',
+    workspaceId: SCRATCH_WORKSPACE_ID, sessionId: 'ordinary-run' })
+  useAppStore.setState({ tabs: { ...useAppStore.getState().tabs, [split.id]: split, [retained.id]: retained },
+    layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('group', [split.id, h.mote.id, retained.id]) },
+    sessions: [...useAppStore.getState().sessions, session('second-run')],
     agentComposerDrafts: { 'mote-run': 'An untouched unsent draft' } })
-  const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined)
+  const stop = await connectTerminalClose()
   await act(async () => h.root.render(createElement(WorkspaceWorkbench, { workspaceId: SCRATCH_WORKSPACE_ID })))
   const style = document.createElement('style')
   style.textContent = readFileSync('apps/desktop/src/renderer/src/styles/workbench.css', 'utf8')
@@ -184,7 +262,8 @@ it('closes only the chosen split projection and preserves another healthy Termin
   expect(close).not.toBeNull()
   expect(Number(getComputedStyle(close).opacity)).toBeGreaterThan(0)
   expect(close.getAttribute('aria-label')).toBe('Close split')
-  await act(async () => { close.click() })
+  await act(async () => { close.click(); await closeOwner!.settle() })
+  expect(useAppStore.getState().tabs[retained.id]).toBe(retained)
   expect(Object.keys(useAppStore.getState().tabs[split.id]!.regions)).toEqual(['second-region'])
   expect(useAppStore.getState().tabs[split.id]!.regions['second-region']).toMatchObject({ sessionId: 'second-run', phase: 'attached' })
   expect(useAppStore.getState().agentComposerDrafts['mote-run']).toBe('An untouched unsent draft')
@@ -253,6 +332,9 @@ it('background Mote preparation preserves the original Topic selection for exist
   useAppStore.setState({ tabs: { [h.ordinary.id]: original! }, layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('group', [h.ordinary.id]) } })
   const before = useAppStore.getState().layouts[SCRATCH_WORKSPACE_ID]!
   await useAppStore.getState().openScratchTopic(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, { reveal: false })
+  expect(useAppStore.getState().layouts[SCRATCH_WORKSPACE_ID]).toBe(before)
+  expect(Object.keys(useAppStore.getState().tabs)).toEqual([h.ordinary.id])
+  await useAppStore.getState().openScratchTopic(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, { reveal: false, newTab: true })
   const after = useAppStore.getState().layouts[SCRATCH_WORKSPACE_ID]!
   expect(after.groups[0]!.activeTabId).toBe(h.ordinary.id)
   expect(after.activeGroupId).toBe(before.activeGroupId)

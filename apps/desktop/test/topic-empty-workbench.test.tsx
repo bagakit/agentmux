@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { api } from '../src/renderer/src/lib/api'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { useAppStore } from '../src/renderer/src/store'
@@ -66,10 +68,15 @@ const mount = async (props: Partial<Parameters<typeof WorkspaceWorkbench>[0]> = 
   await act(async () => root.render(createElement(WorkspaceWorkbench, { workspaceId: SCRATCH_WORKSPACE_ID, topicId: topic.id, visible: true, ...props })))
 }
 async function closeTarget() {
-  // When mounted, use the actual Tab close button and its requestTabsClose/Store operation.
   const close = container.querySelector<HTMLElement>('.workbench-tab[data-workbench-tab-id="empty-target-tab"] .workbench-tab__close')
-  if (close) await act(async () => close.click())
-  else await act(async () => expect(await useAppStore.getState().closeTab(SCRATCH_WORKSPACE_ID, groupId, target.id, { keepAgentSessions: true })).toBe(true))
+  expect(close).not.toBeNull()
+  await act(async () => close!.click())
+  expect(useAppStore.getState().tabs[target.id]).toBeUndefined()
+}
+async function prepareEmptyTopic() {
+  await mount()
+  await closeTarget()
+  await act(async () => root.render(null))
 }
 function startButton() { return container.querySelector<HTMLButtonElement>('.launcher-launch-button') }
 
@@ -120,7 +127,7 @@ it('reselecting an existing empty Topic does not reopen a Terminal or make a pla
   expect(api.sessions.launchTerminal).not.toHaveBeenCalled()
 })
 it('entering an already empty Topic from another context shows its Launcher without borrowing the active neighbor', async () => {
-  await closeTarget()
+  await prepareEmptyTopic()
   useAppStore.setState({ activeWorkspaceId: 'project', workbenchSpaceSelection: null })
   const before = useAppStore.getState()
   await act(async () => expect(await useAppStore.getState().openScratchTopic(topic.id, SCRATCH_WORKSPACE_ID)).toBe(true))
@@ -134,7 +141,7 @@ it('entering an already empty Topic from another context shows its Launcher with
   expect(api.sessions.launchTerminal).not.toHaveBeenCalled(); expect(api.sessions.launchAgent).not.toHaveBeenCalled()
 })
 it('two empty Topics keep separate inputs and transfer only the submitted original draft into the created Agent', async () => {
-  await closeTarget()
+  await prepareEmptyTopic()
   useAppStore.setState({ tabs: {}, layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout(groupId) } })
   const key = (zoneId: string) => `zone:${JSON.stringify([zoneId, SCRATCH_WORKSPACE_ID, groupId])}`
   useLauncherState.getState().setDraft(key(address.zoneId), 'prompt', 'Original Topic request')
@@ -160,7 +167,7 @@ it('two empty Topics keep separate inputs and transfer only the submitted origin
   expect(useLauncherState.getState().drafts[`region:${created[0]!.layout.activeRegionId}`]?.note).toBe('Original Topic note')
 })
 it.each(['terminal', 'browser', 'note'] as const)('the empty Topic %s action materializes its own Zone before invoking the existing tool owner', async kind => {
-  await closeTarget()
+  await prepareEmptyTopic()
   const action = vi.fn().mockResolvedValue({ status: 'cancelled' })
   useAppStore.setState(kind === 'terminal' ? { promoteWarmTerminal: action } : kind === 'browser' ? { createBrowser: action } : { createNote: action })
   await mount()
@@ -201,7 +208,7 @@ it('ordinary project branch still uses the existing virtual Launcher without cre
 })
 it('a direct known empty Zone projection resolves to a starting surface, while a missing loaded member never becomes empty', async () => {
   const originalMember = workbenchSelectionCatalog(useAppStore.getState()).tabs.find(tab => tab.tabId === target.id)!
-  await closeTarget(); const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state)
+  await prepareEmptyTopic(); const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state)
   const projection = resolveWorkbenchZone(address.zoneId, catalog, state.layouts, state.tabs, 'direct-zone', [], vi.fn())
   expect(projection).not.toBeNull()
   await mount({ viewOwnership: 'projection', projection: projection! })
@@ -215,7 +222,7 @@ it('a direct known empty Zone projection resolves to a starting surface, while a
   expect(retained.layout).toBeNull(); expect(retained.issues.length).toBeGreaterThan(0)
 })
 it('unknown Zone resource or an explicit missing occurrence is never a confirmed empty Zone', async () => {
-  await closeTarget(); const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state)
+  await prepareEmptyTopic(); const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state)
   const unknownCatalog = { ...catalog, zones: catalog.zones.map(zone => zone.zoneId === address.zoneId
     ? { ...zone, kind: 'unknown' as const, hostId: null, directoryPath: null, branch: null, issue: 'Original resource unavailable' } : zone) }
   const choice = state.workbenchSpaceSelection!
@@ -274,9 +281,9 @@ it('explicit original Topic creation still creates its first attached Terminal t
     return { topic: { topicId: born.id, hostId: 'local', zoneId: original.zoneId, directoryPath: born.directoryPath,
       title: born.title, summary: '', categorySpaceIds: [], chatIds: [], spatialRevision: 1 }, diskDurability: 'confirmed' }
   }) as typeof api.topics.call)
-  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: {
-    spaces: [], zones: [], tabs: [], regions: [], bindings: [], resources: {}, layouts: {}, tabLayouts: {}
-  } })
+  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1,
+    graph: desktopSpatialGraph(useAppStore.getState(), [topic, other]) })
+  await initializeSpatialControlFixture([topic, other])
   vi.mocked(api.scratch.readTopic).mockImplementation(async () => born)
   const terminal = { ...ordinaryAgent, id: 'explicit-created-terminal', kind: 'terminal' as const, providerId: null,
     control: { kind: 'terminal' as const, hostId: 'local', runId: 'explicit-created-run', run: { runId: 'explicit-created-run' } } }
