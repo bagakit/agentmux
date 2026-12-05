@@ -260,7 +260,9 @@ action. When both are selected, transfer must confirm before Stop.
 Run `agent takeover deliver inspect --input FILE|-` with that identical JSON
 for a read-only check. Read `handoff`, `issues`, `automationTransfer` and
 `sourceStop` separately. Only `handoff: "confirmed"` establishes delivery.
-While `inputStatus` is `waiting`, keep checking. Verify task completion separately.
+A confirmed receipt includes the original `inputKey` and an `inputStatus` of
+`admitted` or `terminal-confirmed`. The status alone cannot prove handoff.
+An unconfirmed receipt may lack `inputStatus`. While it is `waiting`, keep checking. Verify task completion separately.
 For `unconfirmed` or `not-found`, preserve the request and check the original
 owner. Never mint a second operation for an unknown outcome. To explicitly continue,
 repeat the same delivery request. The recipient keeps its own Session, parent

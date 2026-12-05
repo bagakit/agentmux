@@ -76,7 +76,9 @@ ID and the complete request. When both are requested, transfer confirms before S
 
 `initialPrompt: confirmed` can precede handoff. Core checks that the recipient's
 creation Run is still running and `agent.takeoverRecipient.handoff` is `confirmed`
-before advancing either action. A partial reply exits with code 1 and retains the
+before advancing either action. Confirmation requires `launch-carried`,
+`terminal-confirmed` or `native-admitted` in `agent.takeoverRecipient.initialInput`.
+Input status alone cannot authorize source actions. A partial reply exits with code 1 and retains the
 result on stdout. Read `space inspect --operation-id ID` with the opening ID.
 Its `result.request.report` shows the original Agent, issues and available receipts
 without starting either action. With `TAKEOVER_HANDOFF_UNCONFIRMED`, check the
