@@ -1336,6 +1336,8 @@ export type AgentMuxAgentSession = {
   pendingInteraction?: AgentMuxPendingInteraction
   /** This original Run accepts typed conversation prompts through a managed protocol. */
   structuredPromptInput?: true
+  /** Live progress on an exact retained member. Grants no foreground, idle or input authority. */
+  nativeMemberActivity?: { nativeSessionId: string; nativeTurnId: string; observedAt: number }
   /** Model recorded for an observed native turn, independent of the current selection. */
   nativeTurnModel?: { nativeSessionId: string; nativeTurnId: string; id: string }
   nativeConfiguration?: import('./agent-configuration.js').AgentConfigurationSnapshot
@@ -1651,7 +1653,7 @@ export type AgentHookDeliveryObservation = {
  * PTY, process, replay, terminal snapshot, terminal output bytes or ephemeral Hook observation. */
 export type AgentMuxNativeCreationKeys = { keys: readonly string[]; coverage: 'complete' | 'partial' }
 
-export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngressObservation' | 'hookDeliveryObservation' | 'nativeHandlePersistence' | 'currentActivity' | 'mainSessionActivity' | 'terminalFrontend' | 'contextWindowUsage' | 'nativeInformation' | 'nativeTurnModel'> & {
+export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngressObservation' | 'hookDeliveryObservation' | 'nativeHandlePersistence' | 'currentActivity' | 'mainSessionActivity' | 'terminalFrontend' | 'contextWindowUsage' | 'nativeInformation' | 'nativeTurnModel' | 'nativeMemberActivity'> & {
   /** Most recent source-qualified native input observation for read-only suggestions. */
   latestNativeUserPrompt?: { run: AgentMuxRunRef; nativeSessionId: string; observedAt: number }
   /** Private original adopted machine keys, not Native liveness or a public role catalog. */

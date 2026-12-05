@@ -117,7 +117,7 @@ import type { AgentMuxAcpEvent, AgentMuxEvidence } from './types.js'
 import { normalizeNativeSessionId, normalizeNativeTranscriptPath, matchesProviderNativeSessionTarget } from './agent-native-locator.js'
 import { captureAgentNativeSessionIdentity } from './agent-native-session-capture.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
-import { currentNativeMainHook, hasCurrentNativeMainBinding, hasSelectedNativeTarget, nativeActivitySourceConflicted, nativeTargetSourceUnconfirmed, resolveNativeSessionWitness } from './agent-native-source.js'
+import { currentNativeMainHook, hasCurrentNativeMainBinding, hasSelectedNativeTarget, nativeActivitySourceConflicted, nativeMemberActivityMatches, nativeTargetSourceUnconfirmed, resolveNativeSessionWitness } from './agent-native-source.js'
 import { parseAgentNativeSessionConfirmation } from './agent-native-session-confirmation.js'
 import { parseAgentNativeResumeSource } from './agent-native-sessions.js'
 import { nativeCatalogIssue } from './providers/native-session-catalog-files.js'
@@ -516,6 +516,7 @@ type NativeStatusWatch = {
   key: string; controller: AbortController; observer?: { dispose(): void }; pending: Promise<void>
   recordId?: string; sequence?: number; unconfirmed?: boolean; ingressRecordId?: string; ingressSequence?: number | undefined
   turnModel?: AgentMuxAgentSession['nativeTurnModel']
+  memberActivity?: AgentMuxAgentSession['nativeMemberActivity']
 }
 
 type TerminalFrontendWatch = {
@@ -5804,6 +5805,7 @@ export class AgentMuxClient {
     const observation = observeAgent({
       process: projectedRun.state,
       nativeSourceConflict,
+      nativeMemberActivity: session.nativeMemberActivity,
       status,
       retainedStatus: session.semanticStatus,
       currentActivity: session.currentActivity,
@@ -11750,6 +11752,11 @@ export class AgentMuxClient {
       projected.retainedTaskIdle = true
     }
     const watch = this.nativeStatusWatches.get(session.agentSessionId)
+    if (watch?.memberActivity && watch.key === JSON.stringify([session.run.runId, session.nativeHandle]) &&
+        !watch.controller.signal.aborted && !this.endedRuns.has(session.run.runId) &&
+        nativeMemberActivityMatches(session, watch.memberActivity) && !agentNativeTurnEnd(session, watch.memberActivity.nativeTurnId)) {
+      projected.nativeMemberActivity = { ...watch.memberActivity }
+    }
     if (watch?.turnModel && watch.key === JSON.stringify([session.run.runId, session.nativeHandle]) &&
         !this.endedRuns.has(session.run.runId) && !nativeTargetSourceUnconfirmed(session)) {
       projected.nativeTurnModel = { ...watch.turnModel }
@@ -13239,6 +13246,8 @@ export class AgentMuxClient {
       if (!currentWatch()) return
       unavailableObservation = true
       watch.unconfirmed = true
+      delete watch.memberActivity
+      delete watch.ingressRecordId
       // A gap keeps the live reader. Retire a lost source before projecting its Session
       // so subscribers and direct reads see the same remaining observations.
       if (code !== 'AGENT_NATIVE_STATUS_GAP') {
@@ -13297,6 +13306,7 @@ export class AgentMuxClient {
           if (currentWatch() && observation.recordId !== (watch.ingressRecordId ?? watch.recordId) &&
               (latestSequence === undefined || observation.sequence === undefined || observation.sequence > latestSequence)) {
             watch.unconfirmed = true
+            delete watch.memberActivity
             watch.ingressRecordId = observation.recordId; watch.ingressSequence = observation.sequence
           }
           watch.pending = watch.pending.then(async () => {
@@ -13407,6 +13417,14 @@ export class AgentMuxClient {
                 message: 'The retained initial snapshot cannot confirm a new turn for this restored Run. Existing live activity, history and input remain available.',
                 evidence: { source: 'agentmux', run: { ...next.run }, observedAt: Date.now() } })
               return
+            }
+            // Keep work on a verified member out of the durable main status and admission paths.
+            if (watch.ingressRecordId === observation.recordId && observation.state === 'working' &&
+                observation.nativeObservedAt !== undefined && next.nativeHandle?.kind === 'provider' &&
+                next.nativeSourceObservation?.state === 'ambiguous') {
+              const work = { nativeSessionId: next.nativeHandle.sessionId, nativeTurnId: observation.nativeTurnId,
+                observedAt: observation.nativeObservedAt }
+              if (nativeMemberActivityMatches(next, work)) watch.memberActivity = work
             }
             // The observation stays on this exact live reader. It grants no setting operation.
             watch.turnModel = observation.turnModelId && next.nativeHandle?.kind === 'provider'

@@ -26,6 +26,7 @@ import { normalizePromptCompletionAdmission, MAX_STORED_TEXT_BYTES, terminalProm
 import { type AgentSessionHistoryMetadata, type AgentMuxInteractionRequest, isPermissionOptionKind, RISK_TIERS, type RiskTier, type AgentMuxAgentSession, type AgentNativeSessionHandle, type AgentMuxInteractionOperationReceipt, type AgentMuxEvidence, type AgentMuxInteractionResponse, type AgentMuxRunRef, type AgentMuxStoredAgentSession, type AgentTerminalCapabilityState, type AgentTerminalPromptDeliveryState, isPromptDeliveryDegradedReason, type AgentTerminalOutputChannelState, type AgentStatus, type AgentMuxPendingInteraction, type AgentNativeSessionConfirmationReceipt, type AgentHookReceipt, type AgentTurnUsage } from './types.js'
 import { parseWorkspaceTrustPreparation } from './workspace-trust-preparation.js'
 import { parseCumulativeUsage } from './agent-cumulative-usage.js'
+import { nativeMemberActivityMatches } from './agent-native-source.js'
 import { agentLifecycleOperationIdentity } from './agent-session-identity.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { base64urlnopad } from '@scure/base'
@@ -1161,6 +1162,13 @@ export function parseRpcAgentSession(value: unknown): ReturnType<typeof normaliz
       session.retainedTaskIdle = true
     }
     if (source.nativeConfiguration !== undefined) session.nativeConfiguration = parseAgentConfigurationSnapshot(source.nativeConfiguration)
+    if (source.nativeMemberActivity !== undefined) {
+      const work = record(source.nativeMemberActivity, ['nativeSessionId', 'nativeTurnId', 'observedAt'])
+      string(work.nativeSessionId); string(work.nativeTurnId); count(work.observedAt)
+      const activity = { nativeSessionId: work.nativeSessionId as string, nativeTurnId: work.nativeTurnId as string, observedAt: work.observedAt as number }
+      if (!nativeMemberActivityMatches(session, activity)) fail()
+      session.nativeMemberActivity = activity
+    }
     if (source.nativeTurnModel !== undefined) {
       const model = record(source.nativeTurnModel, ['nativeSessionId', 'nativeTurnId', 'id'])
       if (session.nativeHandle?.kind !== 'provider' || model.nativeSessionId !== session.nativeHandle.sessionId) fail()

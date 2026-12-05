@@ -263,6 +263,7 @@ export function observeAgent(
     retainedStatus?: AgentStatus | undefined
     /** Old work cannot explain a gap in attribution to the current native target. */
     nativeSourceConflict?: boolean
+    nativeMemberActivity?: import('./types.js').AgentMuxAgentSession['nativeMemberActivity']
     currentActivity?: AgentCurrentActivity | undefined
     mainSessionActivity?: AgentCurrentActivity | undefined
     subagentSessions?: import('./agent-subagent-state.js').AgentNativeSubagents
@@ -314,8 +315,11 @@ export function observeAgent(
   const childWaiting = running && childSessions?.sessions.some(child => child.phase === 'running' && child.state === 'waiting') === true
   const childUnknown = running && (childSessions?.unconfirmed || childSessions?.sessions.some(child =>
     child.phase === 'running' && (child.state === 'unknown' || child.state === 'working' && agentEvidenceStale(child, now))))
+  // Session-wide work is observable without claiming which conversation receives input.
+  const member = running && mainSemantic === 'unknown' && input.nativeSourceConflict &&
+    input.nativeMemberActivity && !agentEvidenceStale(input.nativeMemberActivity, now) ? input.nativeMemberActivity : undefined
   const semantic: AgentObservation['semantic'] = !running || mainSemantic === 'unsupported' ? mainSemantic
-    : childWorking ? 'active' : mainSemantic === 'awaiting-input' ? 'awaiting-input'
+    : childWorking || member ? 'active' : mainSemantic === 'awaiting-input' ? 'awaiting-input'
     : mainSemantic === 'active' ? 'active' : childWaiting ? 'awaiting-input'
     : childUnknown ? 'unknown' : mainSemantic
   const childEvidence = childWorking ? childSessions?.sessions.reduce<import('./agent-subagent-state.js').AgentSubagentSession | undefined>((latest, child) =>
@@ -348,9 +352,9 @@ export function observeAgent(
       ...(mainTurnId ? { nativeTurnId: mainTurnId } : {}) },
     ...(childSessions ? { subagentSessions: structuredClone(childSessions) } : {}),
     readiness,
-    source: childEvidence ? 'native-hook' : mainEvidence?.source ?? input.status.source,
-    observedAt: childEvidence?.observedAt ?? mainEvidence?.observedAt ?? input.status.observedAt,
-    stale: childEvidence || mainEvidence ? false : agentEvidenceStale(input.status, now),
+    source: childEvidence ? 'native-hook' : member ? 'native-transcript' : mainEvidence?.source ?? input.status.source,
+    observedAt: childEvidence?.observedAt ?? member?.observedAt ?? mainEvidence?.observedAt ?? input.status.observedAt,
+    stale: childEvidence || member || mainEvidence ? false : agentEvidenceStale(input.status, now),
     ...(reason ? { reason } : {}),
     ...(lastKnownActivity ? { lastKnownActivity } : {})
   }

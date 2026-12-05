@@ -46,6 +46,18 @@ export function nativeActivitySourceConflicted(session: NativeTarget & Pick<Agen
   return (state === 'changed' || state === 'ambiguous') && nativeTargetSourceUnconfirmed(session)
 }
 
+/** A known member can report its own progress even when no foreground is selected.
+ * Evidence predating the conflict or a new binding cannot cross that boundary. */
+export function nativeMemberActivityMatches(session: NativeTarget & Pick<AgentMuxAgentSession, 'nativeSourceObservation'>,
+  activity: NonNullable<AgentMuxAgentSession['nativeMemberActivity']>): boolean {
+  const { nativeSourceObservation: observation, nativeBinding: binding, nativeHandle: handle } = session
+  return observation?.state === 'ambiguous' && sameRun(observation.run, session.run) &&
+    binding !== undefined && sameRun(binding.run, session.run) && NATIVE_STARTED_BINDING_SOURCES.has(binding.source) &&
+    handle?.kind === 'provider' && handle.sessionId === activity.nativeSessionId &&
+    activity.observedAt > Math.max(binding.observedAt, observation.observedAt) &&
+    observation.candidates?.some(member => sameNativeHandle(member, handle)) === true
+}
+
 /** Select the proof before checking it; failed uniqueness never downgrades to membership. */
 export function resolveNativeSessionWitness(discovery: AgentProviderNativeSessionDiscovery | null | undefined,
   selectedTarget?: AgentNativeSessionHandle) {
