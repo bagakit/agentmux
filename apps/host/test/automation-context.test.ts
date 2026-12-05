@@ -1,5 +1,5 @@
 import type { ContinuousProgressInputFacts } from '@agentmux/core/schedule-rpc'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { it, expect, vi, afterEach } from 'vitest'
 import { type AutomationHookRule, type UserContextCaller, parseAutomationHookParams } from '@agentmux/core'
 import { fixture, source, ref, person, target, other } from './helpers/context-heartbeat.js'
@@ -32,12 +32,12 @@ async function batch(access?:AutomationHookRule['access'], read:'metadata'|'summ
   vi.setSystemTime(Date.now()+10)
   await f.host.runner.poll()
   await f.host.runner.poll()
-  const receipt=(await f.history()).events[0]!
+  const receipt=(await f.host.owner.call('context.sharing',{source},person)).items[0]!.latest!
   expect(receipt.execution).toMatchObject({status:'accepted',count:2})
   const request={target,receiptId:receipt.id}
   const hit={...request,sequence:3}
   const readHit=()=>hooks().call('automation.hit',hit,worker)
-  return {f,facts,worker,events,ownsInput,start,request,hit,readHit,hooks,dispatch,config}
+  return {f,facts,worker,events,ownsInput,start,request,hit,readHit,hooks,dispatch,config,threads,receipt}
 }
 
 it('binds only A and C to a paged receipt, keeps B unread, and rechecks access on reopen',async()=>{
@@ -77,6 +77,97 @@ it('binds only A and C to a paged receipt, keeps B unread, and rechecks access o
   expect(dispatch).toHaveBeenCalledTimes(1)
 })
 
+const accepted = {threadId:'thread',agentSessionId:'worker',accepted:true}
+
+async function reopenUnconfirmed() {
+  const prepared=await batch('hits')
+  const {f,start,receipt}=prepared
+  const db=new DatabaseSync(f.path)
+  try {db.prepare("UPDATE hook_batches SET status='unknown' WHERE id=?").run(receipt.id)} finally {db.close()}
+  f.reopen()
+  start()
+  return prepared
+}
+
+it('retains an unconfirmed submission until the exact private Thread and current input agree',async()=>{
+  const {hooks,worker,hit,readHit,threads,receipt,ownsInput,f}=await reopenUnconfirmed()
+  const check=threads.reconcileOccurrence
+  for (const changed of [{agentSessionId:'new'},{submissionId:'earlier'}]) {
+    await expect(hooks().call('automation.hit',hit,{...worker,agent:{...worker.agent!,...changed}})).rejects.toMatchObject(deny)
+  }
+  expect(check).not.toHaveBeenCalled()
+  for (const ref of [undefined,{...accepted,accepted:false},{...accepted,threadId:'other'},{...accepted,agentSessionId:'other'}]) {
+    check.mockResolvedValueOnce(ref)
+    await expect(readHit()).rejects.toMatchObject(deny)
+    expect(check).toHaveBeenLastCalledWith(receipt.scheduleId,receipt.at)
+  }
+  check.mockResolvedValue(accepted)
+  ownsInput.mockReturnValueOnce(false)
+  await expect(readHit()).rejects.toMatchObject(deny)
+  expect((await f.host.owner.call('context.sharing',{source},person)).items[0]?.latest?.execution?.status).toBe('unknown')
+  expect((await readHit()).event?.text).toBe('body-c')
+  expect(threads.dispatch).toHaveBeenCalledOnce()
+})
+
+for (const status of ['unknown','accepted'] as const) {
+  it.each(['delivery','audience','mote'] as const)(`rechecks %s after a delayed ${status} receipt before sharing matches`,async change=>{
+    const {f,threads,readHit,facts}=status==='unknown' ? await reopenUnconfirmed() : await batch('hits')
+    const changeGrant=async()=>{
+      if (change==='delivery') await f.host.owner.call('context.delivery',{target,...ref,receiving:false,expectedRevision:0},person)
+      else if (change==='mote') f.changeMote('replacement')
+      else f.assertOwnAgent.mockRejectedValue(Object.assign(Error('No longer private'),deny))
+    }
+    if (status==='unknown') threads.reconcileOccurrence.mockImplementationOnce(async()=>{
+      await changeGrant()
+      return accepted
+    })
+    else facts.mockImplementationOnce(async()=>{
+      await changeGrant()
+      return {delivery:'terminal-confirmed',nativeResult:{state:'unknown'}}
+    })
+    await expect(readHit()).rejects.toMatchObject(deny)
+    expect(status==='unknown' ? threads.reconcileOccurrence : facts).toHaveBeenCalledOnce()
+    expect(threads.dispatch).toHaveBeenCalledOnce()
+  })
+}
+
+it('reconciles one submitted receipt without reading unrelated history or rewriting a confirmed read',async()=>{
+  const {f,start,threads,readHit,receipt}=await reopenUnconfirmed()
+  threads.reconcileOccurrence.mockResolvedValue(accepted)
+  const read=async()=>{
+    const rows=vi.spyOn(StatementSync.prototype,'all')
+    const gets=vi.spyOn(StatementSync.prototype,'get')
+    const writes=vi.spyOn(StatementSync.prototype,'run')
+    const start=performance.now()
+    try {
+      expect((await readHit()).event?.text).toBe('body-c')
+      const records=rows.mock.results.flatMap(r=>r.value).concat(gets.mock.results.map(r=>r.value))
+      return {cost:{records:records.length,bytes:Buffer.byteLength(JSON.stringify(records)),writes:writes.mock.calls.length},
+        ms:performance.now()-start}
+    } finally {rows.mockRestore();gets.mockRestore();writes.mockRestore()}
+  }
+  const first=await read()
+  expect(first.cost.writes).toBe(1)
+  expect((await read()).cost.writes).toBe(0)
+  expect(threads.reconcileOccurrence).toHaveBeenCalledExactlyOnceWith(receipt.scheduleId,receipt.at)
+  const db=new DatabaseSync(f.path)
+  try {
+    db.exec(`INSERT INTO context_ready(scope,at,subscription,schedule,submission,through)
+      SELECT original.scope,1,'other','outside',value,value FROM context_ready original CROSS JOIN json_each('[${Array.from({length:2000},(_,i)=>i).join(',')}]') WHERE original.subscription='first';
+      INSERT INTO hook_batches(id,rule,event,revision,status,due,size)
+      SELECT id,schedule,'group',1,'unknown',0,1 FROM context_ready WHERE subscription='other'`)
+    db.prepare("UPDATE hook_batches SET status='unknown' WHERE id=?").run(receipt.id)
+  } finally {db.close()}
+  f.reopen()
+  start()
+  const later=await read()
+  console.log(JSON.stringify({probe:'original-hook-receipt',unrelated:2000,first,later}))
+  expect(later.cost).toEqual(first.cost)
+  expect(threads.reconcileOccurrence).toHaveBeenCalledTimes(2)
+  expect(threads.readHistory).not.toHaveBeenCalled()
+  expect(threads.dispatch).toHaveBeenCalledOnce()
+})
+
 it('does not restore a worker’s earlier access when the user reopens the subscription',async()=>{
   const {f,readHit,hit,hooks}=await batch('hits')
   expect((await readHit()).event?.text).toBe('body-c')
@@ -112,6 +203,7 @@ it('limits expansion to five shared neighbors, and a rule edit or grant revocati
 it.each(['metadata','summary'] as const)('does not disclose mentions or originals in %s',async read=>{
   const {readHit,hit,hooks,worker}=await batch('around',read)
   const page=await hooks().call('automation.hits',{target,receiptId:hit.receiptId},worker)
+  expect(page.items).toHaveLength(2)
   expect(page.items.every(i=>i.issue && i.preview===undefined)).toBe(true)
   expect(await readHit()).toMatchObject({hit:{issue:expect.stringMatching(/metadata|withheld/i)}})
   const result=await hooks().call('automation.hit',{...hit,before:1},worker)

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { createFeishuContextChannel, createSlackContextChannel } from '../src/human/index.js'
+import { createHostContext } from '../../../apps/host/src/context/index.js'
 
 const syncSecond = 20_000 * 86_400
 const slack = { adapterId: 'slack', accountId: 'T01:W02', channelId: 'C03' }
@@ -90,6 +91,62 @@ it('uses authored Slack user elements and excludes app users, bots, self, edits 
     'group', 'mention', 'mention', 'group', 'group', ...Array(9).fill(undefined)
   ])
   expect(String(transport.mock.calls[2]![0])).toBe('https://slack.com/api/conversations.info?channel=C03')
+})
+
+it('preserves authored user references for history and keeps text-only references out of triggers', async () => {
+  const section = {type:'rich_text_section',elements:[{type:'user',user_id:'W02'},{type:'user',user_id:'U04'}]}
+  const rows = [
+    {text:'fallback',blocks:[{type:'rich_text',elements:[section]}]},
+    {text:'<@W02>',blocks:[{type:'rich_text',elements:[{type:'rich_text_list',elements:[section]}]}]},
+    {text:'<@W02>'}
+  ]
+  const channel = createSlackContextChannel(directory)
+  for (const options of [undefined,live]) {
+    slackPage(rows)
+    if (options) ack({ok:true,channel:{id:slack.channelId,is_channel:true}})
+    const page = await channel.collect(slack,null,current,undefined,options)
+    expect(page.events.map(item=>item.mentions)).toEqual([['W02','U04'],['W02','U04'],['W02']])
+    expect(page.events.map(item=>item.automationEvent)).toEqual(options ? ['mention','mention','group'] : Array(3).fill(undefined))
+  }
+  expect(transport).toHaveBeenCalledTimes(5)
+})
+
+it('withholds native mentions from both Main summaries and group-rule hits when fallback text omits them', async()=>{
+  const target = {spaceId:'space',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'motes',workspacePath:'/homes'}}
+  const person = {assertCurrent:current}
+  const snapshot = {hostId:'local',sessionId:'main',displayWorkspaceId:'space',groupId:'group',tabId:'tab',regionId:'region'}
+  const host = createHostContext({
+    path:join(directory,'context.sqlite'),configurationPath:join(directory,'configuration.json'),
+    channels:[createSlackContextChannel(directory)],agentAudience:async()=>({assertOwnAgent:current}),
+    main:{assertCurrent:current,async readCurrentMoteMain(home) {
+      return {target:home,identity:{hostId:'local',moteId:'mote'},status:'ready',current:snapshot,
+        roleRevision:'original',documentRevision:null,resource:null,issue:null}
+    }}
+  })
+  try {
+    const ref = {subscriptionId:'first'}
+    vi.mocked(Date.now).mockReturnValue(now-3000)
+    await host.owner.call('context.subscribe',{...ref,userId:'local',target,source:slack,scope:{read:'summary'}},person)
+    await host.automationHooks.call('automation.hook',{...ref,target,enabled:true,
+      rule:{event:'group',thread:'reuse',prompt:'Review',debounceMs:0,maxWaitMs:30000,revision:0}},person)
+    const threads = {dispatch:vi.fn(),isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
+    host.runner.start({threads,resource:async()=>({path:'/homes'})})
+    vi.mocked(Date.now).mockReturnValue(now)
+    slackPage([{text:'private fallback',blocks:[{type:'rich_text',elements:[
+      {type:'rich_text_section',elements:[{type:'user',user_id:'W02'}]}
+    ]}]},{text:'ordinary text'}])
+    ack({ok:true,channel:{id:slack.channelId,is_channel:true}})
+    await host.runner.poll()
+    const caller = {...person,agent:{agentSessionId:'main',hostId:'local'}}
+    const events = await host.owner.call('context.events',ref,caller)
+    const history = await host.automationHooks.call('automation.history',{target,from:0,to:now+1},person)
+    expect(history.events).toMatchObject([{execution:{event:'group',count:2}}])
+    const hits = await host.automationHooks.call('automation.hits',{target,receiptId:history.events[0]!.id},person)
+    expect.soft(events.events.map(item=>item.text)).toEqual(['','ordinary text'])
+    expect(hits.items.map(item=>item.preview)).toEqual([undefined,'ordinary text'])
+    expect(hits.items[0]?.issue).toMatch(/withheld/i)
+    expect(transport).toHaveBeenCalledTimes(3)
+  } finally {host.close()}
 })
 
 it('requires native direct mode, and on Slack also the exact peer', async () => {

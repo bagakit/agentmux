@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError, type AutomationHookRule, type ContextSignal } from '@agentmux/core'
 import type { HookDestination } from '../src/automation-hook-runner.js'
-import { fixture, person, ref, target, source } from './helpers/context-heartbeat.js'
+import { fixture, other, person, ref, target, source } from './helpers/context-heartbeat.js'
 
 afterEach(() => {vi.useRealTimers()})
 const group:AutomationHookRule = { event:'group',prompt:'Review changes',thread:'shared',debounceMs:30000,maxWaitMs:40000,revision:0 }
@@ -70,6 +70,89 @@ it('keeps approved native hits independent of history, Main heartbeat and review
     expect(JSON.stringify(history)).not.toContain(value)
   }
   expect(f.send).not.toHaveBeenCalled()
+})
+
+it.each(['live','sync','personal'])('does not fire a native message twice when %s collection restores the body', async path=>{
+  const {f,threads,start,edit,advance,message,page,poll} = live()
+  const policy = (retention:'metadata'|'full') => f.host.owner.call('context.source',{source,enabled:true,retention},person)
+  const rule = {...group,thread:'reuse',event:'mention',debounceMs:0} as const
+  await policy('metadata')
+  // The same source is also watched by a second Home, whose next check is not due yet.
+  await f.grant('second',source.channelId,other)
+  await f.host.automationHooks.call('automation.hook',{target:other,subscriptionId:'second',enabled:true,rule},person)
+  page([])
+  await poll()
+  await f.grant()
+  await edit(rule)
+  advance(20)
+  const original = message('same',{automationEvent:'mention'})
+  page([original])
+  await poll()
+  await poll()
+  const [first] = (await f.history()).events
+  expect(first?.execution).toMatchObject({status:'accepted',count:1})
+  expect((await f.history({target:other})).events).toEqual([])
+  expect((await f.host.owner.call('context.events',ref,person)).events).toMatchObject([{id:'same',text:'',retained:'metadata'}])
+  await policy('full')
+  if (path !== 'live') {
+    const {automationEvent:_,...item} = original
+    page([item])
+    if (path === 'sync') await f.sync()
+    else await f.host.owner.call('context.collect',{source},person)
+  }
+  f.reopen();start()
+  advance(16000)
+  const fresh = message('fresh',{automationEvent:'mention'})
+  f.collect.mockResolvedValue({events:[original,fresh],more:false,cursor:'next'})
+  await poll()
+  await poll()
+  const events = (await f.history()).events
+  expect(events.map(e=>e.execution?.count)).toEqual([1,1])
+  expect(events[1]).toEqual(first)
+  expect((await f.history({target:other})).events.map(e=>e.execution?.count)).toEqual([2])
+  const history = (await f.host.owner.call('context.events',ref,person)).events
+  expect(history).toMatchObject([{id:'same',text:original.text},{id:'fresh',text:fresh.text}])
+  expect(history[0]!.sequence).toBeGreaterThan(first!.through)
+  const hits = (receiptId:number) => f.host.automationHooks.call('automation.hits',{target,receiptId},person)
+  expect((await hits(first!.id)).items).toEqual([{sequence:first!.through,state:'unavailable',issue:expect.any(String)}])
+  expect((await hits(events[0]!.id)).items).toMatchObject([{sequence:history[1]!.sequence,state:'current'}])
+  expect(threads.dispatch).toHaveBeenCalledTimes(3)
+})
+
+it('checks retired versions by native identity even after unrelated history grows', async()=>{
+  const {f,edit,advance,message,page,poll} = live()
+  await f.grant()
+  await edit(group)
+  await f.host.owner.call('context.source',{source,enabled:true,retention:'metadata'},person)
+  advance(20)
+  const first = message('same')
+  page([first])
+  await poll()
+  await f.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  const db = new DatabaseSync(f.path)
+  try {
+    const sample = async (size:number) => {
+      advance(16000)
+      page([first,message('fresh-'+size)])
+      const trace = vi.spyOn(DatabaseSync.prototype,'prepare')
+      await poll()
+      const reads = trace.mock.calls.map(([sql])=>sql).filter(sql=>/^\s*SELECT\b/iu.test(sql) && /\bpast_signals\b/iu.test(sql))
+      trace.mockRestore()
+      const plan = reads.flatMap(sql=>db.prepare('EXPLAIN QUERY PLAN '+sql).all().map(row=>String(row.detail)))
+      expect(plan).toContainEqual(expect.stringMatching(/SEARCH past_signals .*source=\? AND <expr>=\?/u))
+      expect(plan.some(step=>step.startsWith('SCAN '))).toBe(false)
+      return reads.length
+    }
+    const before = await sample(0)
+    db.exec(`WITH RECURSIVE noise(n) AS (VALUES(10001) UNION ALL SELECT n+1 FROM noise WHERE n<20000)
+      INSERT INTO past_signals(seq,source,data) SELECT n,source,json_object('id','past-'||n,'retained','metadata')
+      FROM noise CROSS JOIN subscriptions`)
+    expect(await sample(10000)).toBe(before)
+    const [receipt] = (await f.history()).events
+    expect(receipt?.execution?.count).toBe(3)
+    expect((await f.host.automationHooks.call('automation.hits',{target,receiptId:receipt!.id},person)).items.map(hit=>hit.state))
+      .toEqual(['unavailable','current','current'])
+  } finally {db.close()}
 })
 
 it('revokes only the last Main edits while the user rule and calendar remain active until unsubscribe',async()=>{

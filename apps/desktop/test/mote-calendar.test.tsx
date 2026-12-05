@@ -139,6 +139,91 @@ describe('Calendar Automation hook history', () => {
     expect(read).toHaveBeenCalledTimes(4)
   })
 
+  it('refreshes unfinished older receipts without walking settled or unopened history', async () => {
+    await owner([])
+    const row = (id: number, status: 'accepted' | 'pending' | 'unknown' | 'completed') => ({
+      ...receipts[0]!, id, at: now - (2001 - id) * 1000, submissionId: 'entry-' + id,
+      execution: { event: 'group' as const, status, revision: 1, count: 1, threadId: 'original', agentSessionId: 'worker' }
+    })
+    const all = Array.from({ length: 2000 }, (_, i) => row(2000 - i,
+      i === 19 ? 'unknown' : i === 43 ? 'pending' : i === 44 || i >= 80 ? 'accepted' : 'completed'))
+    const calls: { before?: number; limit?: number }[] = []
+    let fail = false
+    const read = vi.mocked(api.automation.call).mockImplementation(async (_, input) => {
+      if ('bucketStarts' in input) return month
+      if (!('from' in input)) throw new Error('Expected a history read')
+      const { before, limit = 20 } = input
+      calls.push({ ...(before && { before }), limit })
+      if (fail && before && before < 1980) throw new Error('Interrupted earlier page')
+      const rows = all.filter(entry => !before || entry.id < before)
+      return { events: structuredClone(rows.slice(0, limit)), next: rows.length > limit ? rows[limit - 1]!.id : null, buckets: [] }
+    })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await dom.click('button[data-hook]')
+    await button('Earlier hooks')
+    await button('Earlier hooks')
+    const states = () => [...dom.container.querySelectorAll('[data-event-kind=hook] button.mote-calendar__event small')].map(node => node.textContent)
+    expect(states()).toHaveLength(60)
+    expect(states()).toEqual(expect.arrayContaining(['Input accepted', 'Outcome unknown', 'Matched · Pending']))
+
+    // One fresh arrival pushes an unresolved original just outside the first page.
+    for (const i of [19, 43, 44]) all[i]!.execution.status = 'completed'
+    all.unshift(row(2001, 'completed'))
+    calls.length = 0
+    fail = true
+    await button('Refresh hooks')
+    expect(states()).toHaveLength(61)
+    expect(states()).not.toContain('Outcome unknown')
+    expect(states()).toEqual(expect.arrayContaining(['Input accepted', 'Matched · Pending']))
+    expect(dom.container.textContent).toContain('Hook history unavailable')
+    expect(calls).toHaveLength(3)
+    expect(read.mock.calls.at(-1)?.[1]).toMatchObject({ ...day, target: moteTarget })
+    fail = false
+    await button('Earlier hooks')
+    expect(calls.at(-1)).toEqual({ before: 1941, limit: 20 })
+    expect(states()).toHaveLength(81)
+    expect(dom.container.textContent).toContain('Hook history unavailable')
+    calls.length = 0
+    await button('Retry hooks')
+    expect(states()).toEqual(Array(81).fill('Completed'))
+    expect(dom.container.textContent).not.toContain('Hook history unavailable')
+    expect(calls.length).toBeLessThanOrEqual(2)
+    calls.length = 0
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(calls).toEqual([{ limit: 20 }])
+    await button('Earlier hooks')
+    expect(calls.at(-1)).toEqual({ before: 1921, limit: 20 })
+    expect(states()).toHaveLength(101)
+    expect(states().filter(value => value === 'Input accepted')).toHaveLength(20)
+  })
+
+  it('keeps the last open receipt while refreshing and retires its check on leaving Calendar history', async () => {
+    await owner([])
+    const tail = (status: 'accepted' | 'completed') => ({ next: null, buckets: [], events: [{ ...receipts.at(-1)!,
+      execution: { event: 'group' as const, status, count: 1, revision: 1, threadId: 'original', agentSessionId: 'worker' } }] })
+    let resolve!: (page: ReturnType<typeof tail>) => void
+    const delayed = new Promise<ReturnType<typeof tail>>(done => { resolve = done })
+    let rechecking = false
+    const read = vi.mocked(api.automation.call).mockImplementation(async (_, input) => {
+      if ('bucketStarts' in input) return month
+      if (!('before' in input)) return latest
+      return rechecking ? delayed : tail('accepted')
+    })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await dom.click('button[data-hook]')
+    await button('Earlier hooks')
+    expect(dom.container.textContent).toContain('Input accepted')
+    expect(dom.container.textContent).not.toContain('Earlier hooks')
+    rechecking = true
+    await button('Refresh hooks')
+    expect(read).toHaveBeenLastCalledWith('automation.history', { target: moteTarget, ...day, before: 2, limit: 1 })
+    expect(dom.container.textContent).toContain('Input accepted')
+    await button('Upcoming')
+    await act(async () => resolve(tail('completed')))
+    expect(dom.container.querySelector('[data-event-kind=hook]')).toBeNull()
+    expect(read).toHaveBeenCalledTimes(6)
+  })
+
   it('shows a persistent Agent separately from the Session that received the original event',async()=>{
     await owner([])
     const open = vi.fn(()=>true)

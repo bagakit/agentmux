@@ -324,7 +324,7 @@ it('delivers native Hook hits without a Main to the same durable Thread as a clo
   } finally {context.close();await server.stop();await f.close()}
 },30000)
 
-it('reads exact matches through the admitted private Thread input and the compiled CLI without Main access',async()=>{
+it('reads a private Thread’s exact hits through the compiled CLI after a lost ACK without opening the calendar',async()=>{
   const { createHostContext } = await import('../src/context/index.js')
   const { runCompiledObjectCli } = await import('../../../packages/core/test/helpers/object-cli-rpc.js')
   const f = await fixture()
@@ -355,13 +355,26 @@ it('reads exact matches through the admitted private Thread input and the compil
     const config={target,subscriptionId,enabled:true,rule:{thread:'reuse',event:'mention',prompt:'Private mention review. Leave a private suggestion only.',access:'hits',
       debounceMs:0,maxWaitMs:10000,revision:0}} as const
     await context.automationHooks.call('automation.hook',config,person)
+    const submit = f.client.submitAgentPrompt.bind(f.client)
+    const submissions = vi.spyOn(f.client,'submitAgentPrompt').mockImplementationOnce(async (input,authority) => {
+      await submit(input,authority)
+      throw Error('Lost ACK')
+    })
+    // The sharing inventory reads the saved address without reconciling delivery.
+    const receipt=async()=>(await context.owner.call('context.sharing',{source},person)).items[0]!.latest!
+    const deliver=async()=>{
+      await context.runner.poll()
+      await context.runner.poll()
+      const saved=await receipt()
+      await vi.waitFor(async()=>expect(await owner.reportingInput(saved.scheduleId,saved.at,saved.submissionId))
+        .toMatchObject({agentSessionId:f.credentials.agentSessionId}),{timeout:5000})
+      return saved
+    }
     context.runner.start({threads:owner,resource:async()=>({path:f.root})})
     await new Promise(resolve=>setTimeout(resolve,5))
-    await context.runner.poll()
-    await context.runner.poll()
-    const receipt=async()=>(await context.automationHooks.call('automation.history',{target,from:0,to:Date.now()+10},person)).events[0]!
-    await vi.waitFor(async()=>expect((await receipt()).execution?.status).toBe('accepted'),{timeout:5000})
-    const request={target,receiptId:(await receipt()).id}
+    const first=await deliver()
+    expect(first.execution?.status).toBe('unknown')
+    const request={target,receiptId:first.id}
     const env=objectCliEnvironment(f.root,{AGENTMUX_AGENT_SESSION_ID:f.credentials.agentSessionId,AGENTMUX_AGENT_CAPABILITY:f.capability})
     const calls=vi.mocked(f.inner.kernel.input as (...args:unknown[])=>void).mock.calls
     expect(JSON.stringify(calls)).toContain('amux automation --skill')
@@ -383,20 +396,20 @@ it('reads exact matches through the admitted private Thread input and the compil
       await expect(rpc.call('context.events',{subscriptionId})).rejects.toThrow()
       expect((await context.owner.call('context.events',{subscriptionId},person)).subscription.reviewed).toBe(0)
       const initial=(await receipt()).execution!
+      expect(initial.status).toBe('accepted')
+      expect(submissions).toHaveBeenCalledTimes(1)
       followUp=true
       const db=new DatabaseSync(join(f.root,'events.sqlite'))
       try { db.exec('UPDATE hook_watches SET due=0') } finally {db.close()}
-      await context.runner.poll()
-      await context.runner.poll()
-      await vi.waitFor(async()=>{
-        const latest=await receipt()
-        expect(latest.id).not.toBe(request.receiptId)
-        expect(latest.execution).toMatchObject({status:'accepted',threadId:initial.threadId,count:1})
-      },{timeout:5000})
-      expect(f.launch).toHaveBeenCalledTimes(1)
-      const next={target,receiptId:(await receipt()).id,sequence:4}
+      const latest=await deliver()
+      expect(latest.id).not.toBe(request.receiptId)
+      const next={target,receiptId:latest.id,sequence:4}
       await expect(rpc.call('automation.hit',exact)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
       expect((await rpc.call('automation.hit',next)).event?.text).toBe('resolved')
+      expect((await receipt()).execution).toMatchObject({status:'accepted',threadId:initial.threadId,count:1})
+      expect(f.launch).toHaveBeenCalledTimes(1)
+      expect(submissions).toHaveBeenCalledTimes(2)
+      expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
       expect((await context.owner.call('context.events',{subscriptionId},person)).subscription.reviewed).toBe(0)
       await context.owner.call('context.revoke',{subscriptionId},person)
       await expect(rpc.call('automation.hit',next)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
