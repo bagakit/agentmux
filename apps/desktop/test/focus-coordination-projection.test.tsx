@@ -121,6 +121,25 @@ it.each(['list', 'cards'] as const)('keeps pending Mote out of %s and discoverab
   expect(useAppStore.getState().sessions[0]).toBe(session)
 })
 
+it('locates a Mote by its original Host and Session in Map search without changing Work', async () => {
+  const { input, session } = scene()
+  useAppStore.setState({ ...input, mainSurface: 'agents', focusView: 'map' })
+  const before = useAppStore.getState().agentFocus
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  await act(async () => root!.render(<GlobalFocusSurface />))
+  const search = host.querySelector<HTMLInputElement>('input[role="combobox"][aria-label="Search contexts"]')!
+  await act(async () => {
+    search.focus()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Original coordination')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const choice = document.querySelector<HTMLButtonElement>('[aria-label="Matching Agents"] [role="option"]')
+  expect(choice?.title).toBe('Original coordination Agent\nlocal · ' + session.id)
+  await act(async () => choice!.click())
+  expect(search.getAttribute('aria-expanded')).toBe('false')
+  expect(useAppStore.getState().agentFocus).toBe(before)
+})
+
 it.each(['metadata', 'full'] as const)('does not iterate retained Mote records or read body/name text in %s mode', mode => {
   const { input, session } = scene(), { timeline, reads } = poisonTimeline(session.id)
   input.timelines[session.id] = timeline
