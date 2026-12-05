@@ -128,6 +128,7 @@
     "browser-control": "apps/desktop/test/browser-operation-surface.test.tsx",
     "phone-network": "apps/desktop/test/settings-direct-actions.test.tsx",
     "remote-application-receipts": "apps/desktop/test/remote-application-access.test.tsx",
+    "scheduled-backup-notice": "apps/desktop/test/storage-recovery-notice.test.ts",
     "recovery-input": "apps/desktop/test/session-recovery-actions.test.tsx",
     "restart-target": "apps/desktop/test/session-restart.test.tsx",
     "file-thumbnail-lifetime": "apps/desktop/test/file-preview-pane.test.tsx",
@@ -466,6 +467,7 @@
       "focus-task-and-resume-presentation",
       "focus-derive-recipient",
       "focus-resume-cards-and-list-capture",
+      "focus-consumer-cost",
       "focus-ticket-reading",
       "mote-quick-settings",
       "mote-settings-renderer",
@@ -525,6 +527,7 @@
       "knowledge-draft-continuity",
       "group-inheritance",
       "reviewed-git-discard",
+      "scheduled-backup-notice",
       "recovery-input",
       "launcher-creation-target",
       "phone-network",
@@ -704,5 +707,5 @@
       "shared-agent-directory"
     ]
   },
-  "revision": "7d304e1a94fe6d1227ae3606c082164ac7073f60be3bdcd9d6e46677bd1e0f82"
+  "revision": "902d07e9742a0985623fd051595594bb18774edee5f26c53dee9850ec1e6957c"
 }

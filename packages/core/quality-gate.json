@@ -70,6 +70,7 @@
     "cli-usage-modes": "packages/core/test/cli-help-modes.test.ts",
     "original-creation-receipts": "packages/core/test/durable-local-creation.test.ts",
     "timeline-input-deltas": "packages/core/test/timeline-commit-metadata.test.ts",
+    "backup-session-witness": "packages/core/test/storage-recovery-session-witness.test.ts",
     "retained-backup-references": "packages/core/test/storage-recovery-retention.test.ts",
     "routed-launch-authority": "packages/core/test/host-route-gateway.test.ts",
     "launch-option-precedence": "packages/core/test/agent-open-launch-contract.test.ts",
@@ -226,6 +227,7 @@
       "browser-export-identity",
       "exact-name-history",
       "ticket-workflow-review",
+      "backup-session-witness",
       "retained-backup-references",
       "passive-hook-load",
       "spatial-backup-idle",
@@ -256,5 +258,5 @@
       "context-api"
     ]
   },
-  "revision": "9ae32a7e29b2e15d3b04c036e63cac7a28f3e6005ac4020949d105614319d9e0"
+  "revision": "5ac0b1b39f4c426e0ebd8201b2c5e794ffde7d7c8aef73b99019c3d0fc17b188"
 }
