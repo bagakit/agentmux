@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { healRef, ledgerFromSnapshot } from '@agentmux/browser/page'
-import { BrowserRefLedgerStore, MAX_TRACKED_BROWSERS } from '@agentmux/browser/operations'
+import { BrowserRefLedgerStore, BrowserRefLedgerUnavailableError, MAX_TRACKED_BROWSERS } from '@agentmux/browser/operations'
 import { createBrowserPageDispatch } from '@agentmux/browser/page'
 import { BrowserLocalRecoveryFailure } from '../src/main/browser-local-recovery.js'
 import { nativeInputDouble } from './browser-native-input-double.js'
@@ -161,10 +161,48 @@ describe('账本落盘：重启之后读得回来，读坏了不许把应用挡�
     expect((await fresh.read('b2'))?.entries[0]?.name).toBe('B')
   })
 
-  it('文件坏了读成「没有账本」，不抛——ref 解不开顶多是重取一张快照，崩在这里会挡住整个应用', async () => {
-    await writeFile(storePath(), '{ this is not json')
+  it.each(['首次读取', '写入前复核'])('历史账本在%s时不可读，保留本程序的 ref，文件恢复后原派发器可继续读写', async phase => {
+    const saved = new BrowserRefLedgerStore(storePath())
+    const earlier = ledgerFromSnapshot(snapshotOf([node('@e7', 'button', 'Save', 11)]))
+    await saved.write('b1', earlier)
+    await saved.write('b2', earlier)
+    const original = await readFile(storePath())
+    const damaged = '{ this is not json'
+    if (phase === '首次读取') await writeFile(storePath(), damaged)
+    else await rm(storePath())
 
-    await expect(new BrowserRefLedgerStore(storePath()).read('b1')).resolves.toBeNull()
+    const store = new BrowserRefLedgerStore(storePath())
+    const warnings: string[] = [], notes: string[] = []
+    let firstWrite = true
+    const dispatch = createBrowserPageDispatch({
+      session: fakeSession(() => axTree({ id: 92, role: 'button', name: 'Save' })),
+      pageInfo: () => ({ url: earlier.url, title: 'Example', navigationId: 'nav-1' }),
+      gotoUrl: async () => {}, captureScreenshot: async () => ({}),
+      readLedger: () => store.read('b1'),
+      writeLedger: async ledger => {
+        if (phase === '写入前复核' && firstWrite) await writeFile(storePath(), damaged)
+        firstWrite = false
+        await store.write('b1', ledger)
+      },
+      ledgerWarning: message => warnings.push(message), note: message => notes.push(message)
+    })
+    const local = await dispatch('snapshot', []) as BrowserPageSnapshot
+    expect(local.nodes).toMatchObject([{ name: 'Save', backendNodeId: 92 }])
+    expect(warnings).toEqual([expect.stringMatching(/ledger.*retry snapshot/i)])
+    await expect(store.read('b1')).rejects.toBeInstanceOf(BrowserRefLedgerUnavailableError)
+    await dispatch('click', [local.nodes[0]!.ref])
+    await expect(dispatch('click', ['@e7'])).rejects.toBeInstanceOf(BrowserRefLedgerUnavailableError)
+    expect(notes).toEqual([])
+    expect(await readFile(storePath(), 'utf8')).toBe(damaged)
+
+    await writeFile(storePath(), original)
+    await dispatch('click', ['@e7'])
+    expect(notes).toEqual([expect.stringMatching(/appearance, not identity/)])
+    const recovered = await dispatch('snapshot', []) as BrowserPageSnapshot
+    expect(recovered.nodes[0]!.ref).not.toBe(local.nodes[0]!.ref)
+    const reopened = new BrowserRefLedgerStore(storePath())
+    expect(await reopened.read('b1')).toEqual(ledgerFromSnapshot(recovered))
+    expect(await reopened.read('b2')).toEqual(earlier)
   })
 
   it('落盘的是内容身份，不是 backendNodeId——记了它就是在诱使下一轮拿它去解', async () => {
