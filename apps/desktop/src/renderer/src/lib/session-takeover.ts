@@ -46,7 +46,7 @@ type TakeoverSourceDetails = {
   existingDelivery?: import('@agentmux/core/agent-takeover').AgentTakeoverDelivery
   coreRequest?: AgentMuxRpcParams<'agent.open'> & { operationId: string }
   /** A user's custom derived action retains its own instruction and creation contract. */
-  derived?: Pick<AgentDerivedAction, 'id' | 'label' | 'instruction' | 'executorId' | 'allowedExecutorIds' | 'skipDerivePage'>
+  derived?: Pick<AgentDerivedAction, 'id' | 'label' | 'instruction' | 'executorId' | 'allowedExecutorIds' | 'skipDerivePage' | 'sourceCount'>
 }
 
 export type TakeoverSource = TakeoverSourceDetails & (

@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { agentDeriveTargets, type AgentDeriveTargetKind } from '@agentmux/core/agent-derived-actions'
+import type { AgentDeriveRoute, AgentDeriveTargetKind } from '@agentmux/core/agent-derived-actions'
 import type { AgentTakeoverDelivery } from '@agentmux/core/agent-takeover'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { ownsTakeoverSource, takeoverInput, takeoverOperationSubject, type TakeoverSource } from '../lib/session-takeover'
@@ -15,11 +15,11 @@ const labels = { 'new-agent': 'New Agent', 'existing-agent': 'Existing Agent', m
 type Selection = { target: ExistingAgentTarget; recipient: AgentTakeoverDelivery['recipient'] }
 type Receipt = { operation?: Awaited<ReturnType<typeof prepareExistingTakeover>>; complete: boolean; message: string }
 
-export function AgentDeriveDestination({ source, active, disabled, container, choices, children }: {
-  source: TakeoverSource; active: boolean; disabled: boolean; container: HTMLElement | null
+export function AgentDeriveDestination({ source, routes, active, disabled, container, choices, children }: {
+  source: TakeoverSource; routes: readonly AgentDeriveRoute[]; active: boolean; disabled: boolean; container: HTMLElement | null
   choices?: ReactNode; children: ReactNode
 }) {
-  const [kind, setKind] = useState<AgentDeriveTargetKind>('new-agent')
+  const [selected, setKind] = useState<AgentDeriveTargetKind>()
   const [selection, setSelection] = useState<Selection>()
   const [receipt, setReceipt] = useState<Receipt>()
   const [issue, setIssue] = useState<string>()
@@ -30,7 +30,16 @@ export function AgentDeriveDestination({ source, active, disabled, container, ch
   live.current = active
   const subject = takeoverOperationSubject(source)
   const sources = subject.agentSessionId ? [{ hostId: subject.hostId, agentSessionId: subject.agentSessionId }] : []
-  const targets = agentDeriveTargets(source.derived ? 'task' : 'take-over', 1)
+  const targets = routes.flatMap<AgentDeriveTargetKind>(({ target, trigger }) => {
+    if (target === 'new-agent' && (trigger === 'choose-executor' || trigger === 'launch-if-ready')) return [target]
+    if (source.derived && trigger === 'send-task' && (target === 'existing-agent' || target === 'mote')) return [target]
+    if (!source.derived && trigger === 'confirm-handoff' && target === 'existing-agent') return [target]
+    return []
+  })
+  const kind = selected ?? targets[0]
+  const route = routes.find(item => item.target === kind)
+  if (!route || !kind || !targets.includes(kind)) return <p role="status">This action is unavailable for the original source. Reopen the Agent menu to review the action.</p>
+  const formal = route.trigger === 'confirm-handoff'
   const locked = busy || disabled || !!receipt
   function select(target: ExistingAgentTarget) {
     setIssue(undefined)
@@ -48,7 +57,7 @@ export function AgentDeriveDestination({ source, active, disabled, container, ch
     setIssue(undefined)
     let operation = receipt?.operation
     try {
-      if (source.derived) {
+      if (!formal && source.derived) {
         let rejected = false
         const reply = handoffAgentTask(selection.target, { prompt: task() }, failure => {
           rejected = true
@@ -77,18 +86,18 @@ export function AgentDeriveDestination({ source, active, disabled, container, ch
     </div>
     {kind === 'new-agent' ? children : kind === 'mote' ? <AgentTaskAction
       active={active} scopeKey={JSON.stringify([subject, source.derived])} actions={[{
-        id: source.derived!.id, label: 'Send task', allowedExecutorIds: source.derived!.allowedExecutorIds, createTask: async () => task()
+        id: source.derived!.id, label: 'Send task', routes: [route], allowedExecutorIds: source.derived!.allowedExecutorIds, createTask: async () => task()
       }]} /> : <div className="derive-recipient__existing">
       <ExistingAgentField sources={sources} target={selection?.target ?? null} busy={locked}
         allowedExecutorIds={source.derived?.allowedExecutorIds} container={container} onSelect={select} />
-      <fieldset disabled={locked}>{choices}
+      {formal && choices ? <fieldset disabled={locked}>{choices}
         {source.handoff?.['transfer-automation'] ? <small>To transfer Automation, choose an Agent working in the same directory on this device.</small> : null}
-      </fieldset>
+      </fieldset> : null}
       {issue ? <p role="alert">{issue}</p> : null}
       {receipt ? <p role="status">{receipt.message}</p> : null}
       <div className="derive-recipient__actions">
         {!receipt ? <Button variant="primary" type="button" disabled={!selection || locked} onClick={() => void submit('deliver')}>
-          {busy ? 'Sending…' : source.derived ? 'Send task' : 'Hand over'}
+          {busy ? 'Sending…' : formal ? 'Hand over' : 'Send task'}
         </Button> : <>
           {receipt.operation && !receipt.complete ? <>
             <Button type="button" disabled={busy} onClick={() => void submit('inspect')}>Check handoff</Button>

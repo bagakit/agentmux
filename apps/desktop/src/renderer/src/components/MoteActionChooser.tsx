@@ -22,8 +22,8 @@ function LauncherMoteAvatar({ mote, topicId, active }: { mote?: ScratchTopicSnap
 }
 
 /** One existing Mote choice, shared by creation and ordinary task handoffs. */
-export function MoteActionChooser({ motes, topicId, pending, onSelect, active = true, newAgent, existingAgent, menuContainer }: {
-  motes: readonly ScratchTopicSnapshot[]; topicId: string; pending: boolean; onSelect(id: string): void; active?: boolean
+export function MoteActionChooser({ motes, topicId, pending, onSelect, active = true, showMotes = true, newAgent, existingAgent, menuContainer }: {
+  motes: readonly ScratchTopicSnapshot[]; topicId: string; pending: boolean; onSelect(id: string): void; active?: boolean; showMotes?: boolean
   existingAgent?: { selected: boolean; onSelect(): void } | undefined
   newAgent?: MoteChooserNewAgent | undefined; menuContainer?: HTMLElement | null | undefined
 }) {
@@ -45,8 +45,8 @@ export function MoteActionChooser({ motes, topicId, pending, onSelect, active = 
           <LauncherMoteAvatar mote={mote} topicId={mote.id} active={active} /><span>{mote.title}</span>
           {!agentSelected && mote.id === topicId ? <span aria-label="Selected Mote"><ThemeStatusSelectedIcon size={12} /></span> : null}
         </DropdownMenu.Item>)}
-        {availableMotes.length === 0 ? <DropdownMenu.Item className="tab-context-menu__item" disabled>No active Motes</DropdownMenu.Item> : null}
-        {existingAgent || newAgent ? <DropdownMenu.Separator className="tab-context-menu__separator" /> : null}
+        {showMotes && availableMotes.length === 0 ? <DropdownMenu.Item className="tab-context-menu__item" disabled>No active Motes</DropdownMenu.Item> : null}
+        {showMotes && (existingAgent || newAgent) ? <DropdownMenu.Separator className="tab-context-menu__separator" /> : null}
         {existingAgent ? <DropdownMenu.Item className="tab-context-menu__item" onSelect={existingAgent.onSelect}>
           <AgentIcon size={18} /><span>已有 Agent</span>{existingAgent.selected ? <span aria-label="Selected recipient"><ThemeStatusSelectedIcon size={12} /></span> : null}
         </DropdownMenu.Item> : null}

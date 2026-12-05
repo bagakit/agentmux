@@ -1,6 +1,7 @@
 import { Notice } from '@agentmux/client-ui/components/Notice'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
+import { agentDeriveDefinition, agentDeriveRoutes } from '@agentmux/core/agent-derived-actions'
 import type { AgentLearningOperation, AgentLearningSource, AgentLearningTarget } from '@agentmux/core/agent-learning'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -39,6 +40,16 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
   const executorId = review?.executorId ?? null
   const pendingId = review?.operationId ?? null
   const targetKey = review?.target ? JSON.stringify(review.target) : ''
+  const destinations = useMemo(() => {
+    const kinds = new Set<AgentLearningTarget['kind']>()
+    for (const route of agentDeriveRoutes(agentDeriveDefinition('pass-on-experience'), 1)) {
+      if (route.trigger !== 'review-experience') continue
+      if (route.target === 'experience-mote') kinds.add('mote')
+      if (route.target === 'topic') kinds.add('topic')
+    }
+    const names = [...kinds].map(kind => kind === 'mote' ? 'Mote' : 'Topic')
+    return { kinds, label: names.length ? 'Choose a ' + names.join(' or ') : 'No learning destinations' }
+  }, [])
   const [operation, publishOperation] = useLearningOperation(key)
   const [operations, setOperations] = useState<AgentLearningOperation[]>([])
   const draft = review?.draft?.content ?? operation?.candidate?.content ?? ''
@@ -245,6 +256,9 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
       }
     }
   }, [active])
+  // New choices follow the definition. The original review and approval keep their exact destination.
+  const choices = useMemo(() => targetChoices.filter(item => item.value === targetKey ||
+    !item.unconfirmed && destinations.kinds.has(item.target.kind)), [targetChoices, targetKey, destinations])
   const selectedChoice = targetChoices.find(item => item.value === targetKey)
   const selectedTarget = selectedChoice?.target
   const approved = operation?.approved?.target
@@ -349,8 +363,8 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
             <div className="session-learning__actions"><Button type="button" disabled={busy || confirmationPending || conflict || !dirty || !draft.trim()} onClick={() => void save()}>Save draft</Button>
               <span>{confirmationPending ? 'Later edits stay here while you check the original request.' : dirty ? 'Save your edits before confirmation.' : 'Review the sources, conditions and uncertainty.'}</span></div>
             <div className="session-learning__field"><span aria-hidden="true">Learning destination</span>
-              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => chooseConfirmation({ target: targetChoices.find(item => item.value === key)?.target ?? null })} disabled={busy || confirmationPending}
-                options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targetChoices.filter(item => !item.unconfirmed || item.value === targetKey)]} />
+              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => chooseConfirmation({ target: choices.find(item => item.value === key)?.target ?? null })} disabled={busy || confirmationPending}
+                options={[{ value: '', label: destinations.label }, ...choices]} />
               {selectedChoice ? <p id={destinationDescriptionId} className="session-learning__destination">{selectedChoice.description}</p> : null}</div>
             <div className="session-learning__field"><span aria-hidden="true">Learning Executor</span>
               <AgentExecutorPicker presentation="field" label="Learning Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => chooseConfirmation({ executorId: id || null })} disabled={busy || confirmationPending} /></div>

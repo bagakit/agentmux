@@ -8,7 +8,9 @@ import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchMoteTopics } from '../lib/scratch-topic-snapshots'
 import { initializeLauncherState, useLauncherInputReady, useLauncherState } from '../lib/launcher-state'
 import { useAppStore } from '../store'
-import { agentDeriveTargets, type AgentDeriveSource, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
+import { agentDeriveDefinition, agentDeriveRoutes, resolveAgentDeriveCatalog, type AgentDeriveRoute, type AgentDeriveSource, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
+import { agentDeriveMenu } from '../lib/agent-derive-menu'
+import { agentTaskPresetIcon, agentTaskPresetPrompt } from '../lib/agent-task-presets'
 import { ExistingAgentField } from './ExistingAgentField'
 import type { ExistingAgentTarget } from '../lib/session-presentation'
 import { handoffAgentTask, handoffMoteTask, type AgentTaskDelivery, type AgentTaskDeliveryIssue } from '../lib/agent-task-handoff'
@@ -19,15 +21,26 @@ import { prepareAgentTask, taskMaterialCommand, taskPacket, type AgentTaskPacket
 
 export type AgentTaskRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
   | { kind: 'existing-agent'; target: ExistingAgentTarget | null }
-/** Adapt configured tasks once for every source count. Native forks use their Provider owner. */
+/** Adapt the selected material only after the user chooses a task and a recipient. */
 export function deriveTaskActions(actions: readonly AgentDerivedAction[], count: number,
-  packet: (prompt: string) => AgentTaskPacket): AgentTaskActionItem[] {
-  return actions.filter(action => agentDeriveTargets(action, count).length > 0).map(action => ({
-    id: `custom:${action.id}`, label: action.label, icon: 'action.derived-action', executorId: action.executorId,
-    allowedExecutorIds: action.allowedExecutorIds, previewPrompt: () => action.instruction, createTask: async () => packet(action.instruction)
-  }))
+  packet: (prompt: string) => AgentTaskPacket, hasAgentMenu: boolean): AgentTaskActionItem[] {
+  const catalogue = resolveAgentDeriveCatalog({ actions: [...actions] })
+  return agentDeriveMenu(catalogue, count, 'tasks', hasAgentMenu).flatMap<AgentTaskActionItem>(item => {
+    const { routes } = item
+    if (item.kind === 'preset') {
+      const prompt = (recipient: AgentTaskRecipient) => agentTaskPresetPrompt(item.id, recipient.kind)
+      return [{ id: item.id, label: item.label, description: item.description, icon: agentTaskPresetIcon(item.id), routes,
+        previewPrompt: prompt, createTask: async recipient => packet(prompt(recipient)) }]
+    }
+    if (item.kind !== 'custom') return []
+    const { action } = item
+    return [{ id: `custom:${action.id}`, label: action.label, icon: 'action.derived-action', routes,
+      executorId: action.executorId, allowedExecutorIds: action.allowedExecutorIds,
+      previewPrompt: () => action.instruction, createTask: async () => packet(action.instruction) }]
+  })
 }
 export type AgentTaskActionItem = {
+  routes?: readonly AgentDeriveRoute[]
   id: string; label: string; description?: string; icon?: SemanticIconId; executorId?: string | undefined; allowedExecutorIds?: string[] | undefined
   previewPrompt?(recipient: AgentTaskRecipient): string
   createTask(recipient: AgentTaskRecipient): Promise<AgentTaskPacket>
@@ -59,17 +72,28 @@ export function AgentTaskAction({ scopeKey, active = true, orientation = 'horizo
   const inputReady = useLauncherInputReady()
   const inputIssue = useLauncherState(state => inputReady ? null : state.persistenceIssue)
   const selectMote = useLauncherState(state => state.selectMote)
-  const { topics, error } = useScratchTopics(SCRATCH_WORKSPACE_ID, active)
   const workspace = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
   const legacy = input.actions === undefined
   // Agent destinations are local to this discussion and never replace the saved Mote.
   const [agentChoice, setAgentChoice] = useState<{ scopeKey: string; kind: 'new-agent' } |
     { scopeKey: string; kind: 'existing-agent'; target: ExistingAgentTarget | null } | null>(null)
-  const targets = agentDeriveTargets('task', sourceCount ?? 1)
-  const choice = agentChoice?.scopeKey === scopeKey ? agentChoice : null
-  const recipient: AgentTaskRecipient = choice?.kind === 'existing-agent'
-    ? { kind: choice.kind, target: choice.target }
-    : newAgent && choice ? { kind: 'new-agent', targetKey: newAgent.key } : { kind: 'mote', topicId }
+  const tasks: readonly AgentTaskActionItem[] = input.actions ?? [{ id: 'task', label: 'Ask Mote to handle setup', createTask: input.createTask! }]
+  const defaultRoutes = agentDeriveRoutes(agentDeriveDefinition('task'), sourceCount ?? 1)
+  const routesFor = (action: AgentTaskActionItem) => action.routes ?? defaultRoutes
+  const supports = (action: AgentTaskActionItem, kind: AgentTaskRecipient['kind']) => routesFor(action).some(route =>
+    route.target === kind && (kind === 'new-agent' ? route.trigger === 'confirm-launcher' : route.trigger === 'send-task'))
+  const allowMotes = tasks.some(action => supports(action, 'mote'))
+  const allowExisting = !!existingAgentSources && tasks.some(action => supports(action, 'existing-agent'))
+  const allowNew = !!newAgent && tasks.some(action => supports(action, 'new-agent'))
+  const { topics, error } = useScratchTopics(SCRATCH_WORKSPACE_ID, active && allowMotes)
+  const hasRecipient = allowMotes || allowExisting || allowNew
+  const choice = agentChoice?.scopeKey === scopeKey && (agentChoice.kind === 'existing-agent' ? allowExisting : allowNew)
+    ? agentChoice : null
+  const recipient: AgentTaskRecipient = choice?.kind === 'existing-agent' ? { kind: choice.kind, target: choice.target }
+    : newAgent && choice ? { kind: 'new-agent', targetKey: newAgent.key }
+    : allowMotes ? { kind: 'mote', topicId }
+    : allowExisting ? { kind: 'existing-agent', target: null }
+    : newAgent && allowNew ? { kind: 'new-agent', targetKey: newAgent.key } : { kind: 'mote', topicId }
   const recipientReady = recipient.kind === 'existing-agent' ? !!recipient.target : recipient.kind === 'new-agent' || inputReady
   const ownerKey = recipient.kind === 'existing-agent' ? JSON.stringify([scopeKey, recipient])
     : JSON.stringify([scopeKey, workspace?.id, workspace?.hostId, workspace?.path, recipient])
@@ -84,7 +108,7 @@ export function AgentTaskAction({ scopeKey, active = true, orientation = 'horizo
   const root = useRef<HTMLDivElement>(null), live = useRef(true)
   const activeRef = useRef(active); activeRef.current = active
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
-  const actions: readonly AgentTaskActionItem[] = input.actions ?? [{ id: 'task', label: 'Ask Mote to handle setup', createTask: input.createTask! }]
+  const actions = tasks.filter(action => supports(action, recipient.kind))
   const resultKey = (action: AgentTaskActionItem) => JSON.stringify([ownerKey, action.id])
   const editorField = useRef<HTMLTextAreaElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
@@ -172,11 +196,11 @@ export function AgentTaskAction({ scopeKey, active = true, orientation = 'horizo
   }
   // Keep the original handoff owner and its receipts mounted without rebuilding a closed preview.
   if (portalContainer === null) return null
-  const motes = scratchMoteTopics(topics)
-  const chooser = <MoteActionChooser active={active} motes={motes} topicId={topicId} pending={busy} {...(portalContainer ? { menuContainer: portalContainer } : {})}
-    existingAgent={existingAgentSources && targets.includes('existing-agent') ? { selected: recipient.kind === 'existing-agent',
+  const motes = allowMotes ? scratchMoteTopics(topics) : []
+  const chooser = hasRecipient && <MoteActionChooser active={active} showMotes={allowMotes} motes={motes} topicId={topicId} pending={busy} {...(portalContainer ? { menuContainer: portalContainer } : {})}
+    existingAgent={allowExisting ? { selected: recipient.kind === 'existing-agent',
       onSelect: () => setAgentChoice({ scopeKey, kind: 'existing-agent', target: recipient.kind === 'existing-agent' ? recipient.target : null }) } : undefined}
-    onSelect={id => { setAgentChoice(null); selectMote(id) }} newAgent={newAgent && targets.includes('new-agent') ? { kind: 'new-agent', key: newAgent.key,
+    onSelect={id => { setAgentChoice(null); selectMote(id) }} newAgent={newAgent && allowNew ? { kind: 'new-agent', key: newAgent.key,
       ...(newAgent.label !== undefined ? { label: newAgent.label } : {}), selected: recipient.kind === 'new-agent', onSelect: () => setAgentChoice({ scopeKey, kind: 'new-agent' }) } : undefined} />
   function actionButton(action: AgentTaskActionItem) {
     const key = resultKey(action), original = ownedResults?.[action.id]
@@ -227,18 +251,19 @@ export function AgentTaskAction({ scopeKey, active = true, orientation = 'horizo
   }
   const content = <div ref={root} className={`mote-task-action mote-task-action--${orientation}`} data-mote-task-action aria-busy={busy || undefined}>
     {orientation === 'vertical' ? <><DeriveHeading />
-      <div className="mote-task-action__recipient">
+      {hasRecipient ? <div className="mote-task-action__recipient">
         <span>{sourceCount === 1 ? '1 Agent' : `${sourceCount ?? 0} Agents`}</span><span aria-hidden="true">→</span>{chooser}
-      </div>
-      {recipient.kind === 'new-agent' ? newAgent?.details : null}
-      {recipient.kind === 'existing-agent' && existingAgentSources ? <ExistingAgentField sources={existingAgentSources}
+      </div> : null}
+      {recipient.kind === 'new-agent' && allowNew ? newAgent?.details : null}
+      {recipient.kind === 'existing-agent' && existingAgentSources && allowExisting ? <ExistingAgentField sources={existingAgentSources}
         container={portalContainer} target={recipient.target} busy={busy}
         onSelect={target => setAgentChoice({ scopeKey, kind: 'existing-agent', target })} /> : null}
       {actions.length ? <DerivePanel lockedPreviewId={editorAction?.id}
         entries={actions.map(action => ({ id: action.id, label: action.label, control: actionButton(action), preview: () => previewAction(action) }))} />
-        : <p role="status">{sourceChanged ? 'The original selection changed. Reopen Derive to choose the sources.' : 'No selected Agents in this group.'}</p>}</>
+        : <p role="status">{sourceChanged ? 'The original selection changed. Reopen Derive to choose the sources.'
+          : tasks.length ? 'No supported recipient here. Reopen Derive from the original Agent.' : 'No selected Agents in this group.'}</p>}</>
       : <div className="launcher-mote__actions">{actions.map(actionButton)}{chooser}</div>}
-    {recipient.kind === 'mote' && !recipientReady ? <p role="status">{inputIssue ?? 'Reading saved Mote choice…'} {inputIssue ? <Button type="button" onClick={() => void initializeLauncherState().catch(() => {})}>Retry saved input</Button> : null}</p> : null}
+    {allowMotes && recipient.kind === 'mote' && !recipientReady ? <p role="status">{inputIssue ?? 'Reading saved Mote choice…'} {inputIssue ? <Button type="button" onClick={() => void initializeLauncherState().catch(() => {})}>Retry saved input</Button> : null}</p> : null}
     {!legacy && busy ? <p role="status">Preparing task…</p> : null}
     {Object.entries(ownedResults ?? {}).map(([actionId, original]) => <div className="mote-task-action__result" key={actionId}>
       <div role="status"><p className={original.reason ? 'mote-task-action__delivery-status' : undefined}>{original.state === 'queued'

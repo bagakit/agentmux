@@ -5,10 +5,9 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusScanLane } from '../lib/focus-collection-lanes'
 import { focusGroupProjectKey, focusGroupTaskScopeKey } from '../lib/focus-group-task'
-import { AGENT_TASK_PRESETS, agentTaskPresetPrompt } from '../lib/agent-task-presets'
 import { FocusGroupLauncherRefused, openFocusGroupAgentLauncher } from '../lib/focus-group-launcher'
 import { useAppStore } from '../store'
-import { AgentTaskAction, deriveTaskActions, type AgentTaskRecipient } from './AgentTaskAction'
+import { AgentTaskAction, deriveTaskActions } from './AgentTaskAction'
 import { FocusSourceActions, type FocusDiscussionOrigin } from './FocusAgentDerive'
 import { SelectionField } from './SelectionField'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
@@ -84,10 +83,7 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
   }
   return <><AgentTaskAction scopeKey={scopeKey} orientation="vertical" active={active && !sourceChanged} portalContainer={container} sourceCount={sourceCount} sourceChanged={sourceChanged}
     existingAgentSources={originals?.sources}
-    actions={!active || sourceCount === 0 || sourceChanged ? [] : [...AGENT_TASK_PRESETS.map(action => ({ ...action,
-      previewPrompt: (recipient: AgentTaskRecipient) => agentTaskPresetPrompt(action.id, recipient.kind),
-      createTask: async (recipient: AgentTaskRecipient) => packet(agentTaskPresetPrompt(action.id, recipient.kind)) })),
-      ...(single ? [] : deriveTaskActions(source.actions ?? [], sourceCount, packet))]}
+    actions={!active || sourceChanged ? [] : deriveTaskActions(source.actions ?? [], sourceCount, packet, Boolean(single))}
     newAgent={{ key: selectedKey || JSON.stringify(['unselected-project', scopeKey]), label: '新 Agent',
       details: <div className="focus-group-discussion__project">{exactProject ? <div className="focus-group-discussion__destination" role="group" aria-label="Launcher destination">
         <strong>{exactProject.name}</strong><small>{projectLocation(exactProject)}</small>

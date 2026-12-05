@@ -5,7 +5,8 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Textarea } from '@agentmux/client-ui/input'
 import type { AgentSessionControl } from '../../../shared/contracts'
 import { sameAgentControl } from '../lib/agent-menu-target'
-import { parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
+import { parseAgentDerivedActionFields, resolveAgentDeriveCatalog, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
+import { agentDeriveMenu } from '../lib/agent-derive-menu'
 import { useAppStore } from '../store'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
 import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel, type DerivePanelEntry } from './DerivePanel'
@@ -55,8 +56,8 @@ export function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn
   // Keep the opened definition and source while the caller qualifies current control.
   const [reviewedControl] = useState(deriveControl)
   const sourceChanged = Boolean(reviewedControl && deriveControl && !sameAgentControl(reviewedControl, deriveControl))
-  const [catalogue] = useState(() => resolveAgentDerivedActions(useAppStore.getState().config?.agentDerivedActions)
-    .map(item => item.kind === 'custom' ? { ...item, action: { ...item.action } } : item))
+  const [catalogue] = useState(() => agentDeriveMenu(
+    resolveAgentDeriveCatalog(useAppStore.getState().config?.agentDerivedActions), 1, 'agent'))
   const [edits, setEdits] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [editor, setEditor] = useState<{ id: string; text: string; issue?: string } | null>(null)
   const reading = useRef<HTMLDivElement>(null)
@@ -99,7 +100,7 @@ export function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn
       aria-label="Action description" role="region">{description}</DeriveInstruction>
   }
 
-  function previewAction(action: AgentDerivedAction, reason?: string | null) {
+  function previewAction(action: AgentDerivedAction, direct: boolean, reason?: string | null) {
     if (editor?.id === action.id) return <>
       <Textarea aria-label="Instruction for this run" data-derive-preview-focus="" ref={editorInput} value={editor.text} readOnly={sourceChanged}
         aria-invalid={editor.issue ? true : undefined} onChange={event => setEditor({ id: editor.id, text: event.currentTarget.value })} />
@@ -113,7 +114,7 @@ export function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn
     return <>
       <DeriveInstruction data-derive-preview-focus="" ref={reading} tabIndex={-1}
         aria-label="Full instruction" role="region">{action.instruction}</DeriveInstruction>
-      {action.skipDerivePage ? <p>Starts with {action.executorId} when all choices are ready. Otherwise, Derive opens for review.</p> : null}
+      {direct ? <p>Starts with {action.executorId} when all choices are ready. Otherwise, Derive opens for review.</p> : null}
       {reason ? <p role="status">{reason}</p> : null}
       {!sourceChanged ? <>
         {edits.has(action.id) ? <p>Edited for this run</p> : null}
@@ -134,22 +135,25 @@ export function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn
     return null
   }
   const entries = catalogue.flatMap<DerivePanelEntry>(item => {
+    const nativeFork = item.routes.some(route => route.trigger === 'review-fork')
     if (item.kind === 'custom') {
-      if (!canControl || !supportsAgentDerivedActionSources(item.action, 1)) return []
+      if (!canControl) return []
+      const { direct } = item
       const edited = edits.get(item.action.id)
       const action = edited === undefined ? item.action : { ...item.action, instruction: edited }
-      const fork = action.base === 'fork' ? forkAction?.(action) : null
-      const control = action.base === 'fork' ? forkControl(action.label, fork) : onDerived
+      const fork = nativeFork ? forkAction?.(action) : null
+      const control = nativeFork ? forkControl(action.label, fork) : onDerived
         ? <Menu.Item className="tab-context-menu__item" {...deriveTriggerProps} data-derived-action={action.id} onSelect={() => reviewedControl ? onDerived(action, reviewedControl) : onDerived(action)}>
-          <DeriveActionLabel icon="action.derived-action">{action.label}{action.skipDerivePage ? '' : '…'}</DeriveActionLabel>
-          {action.skipDerivePage ? <small className="derive-panel__shortcut">Run if ready</small> : null}
+          <DeriveActionLabel icon="action.derived-action">{action.label}{direct ? '' : '…'}</DeriveActionLabel>
+          {direct ? <small className="derive-panel__shortcut">Run if ready</small> : null}
         </Menu.Item> : null
-      return control ? [{ id: action.id, label: action.label, control, preview: () => previewAction(action, fork?.reason) }] : []
+      return control ? [{ id: action.id, label: action.label, control, preview: () => previewAction(action, direct, fork?.reason) }] : []
     }
-    const onSelect = item.id === 'take-over' ? onTakeOver : onLearn
-    const control = item.id === 'fork' ? forkControl(item.label, controls) : canControl && onSelect
+    if (item.kind !== 'built-in') return []
+    const onSelect = item.flow === 'takeover' ? onTakeOver : item.flow === 'learning' ? onLearn : undefined
+    const control = nativeFork ? forkControl(item.label, controls) : canControl && onSelect
       ? <Menu.Item className="tab-context-menu__item" {...deriveTriggerProps} onSelect={onSelect}><DeriveActionLabel icon={DERIVE_OFFICIAL_ICONS[item.id]}>{item.label}</DeriveActionLabel></Menu.Item> : null
-    return control ? [{ ...item, control, preview: () => describe((item.id === 'fork' ? controls?.reason : null) ?? item.description) }] : []
+    return control ? [{ ...item, control, preview: () => describe((nativeFork ? controls?.reason : null) ?? item.description) }] : []
   })
   if (unavailable.length) {
     const label = `Unavailable actions (${unavailable.length})`

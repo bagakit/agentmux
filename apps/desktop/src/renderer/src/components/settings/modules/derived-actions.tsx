@@ -21,7 +21,7 @@ export const derivedActionsSettingsModule = {
   title: 'Derived actions',
   description: 'Start new work from an Agent: official Take over, Fork and Pass on experience, plus your own.',
   icon: DerivedActionsIcon,
-  keywords: 'derived action take over takeover fork pass on experience learning review second agent menu custom instruction handover',
+  keywords: 'derive support matrix 支持矩阵 派生 derived action take over takeover fork pass on experience learning review second agent menu custom instruction handover',
   savedSummary(config) {
     const shown = AGENT_BUILT_IN_DERIVED_ACTIONS.length - (config.agentDerivedActions?.hidden?.length ?? 0)
     const own = config.agentDerivedActions?.actions?.length ?? 0

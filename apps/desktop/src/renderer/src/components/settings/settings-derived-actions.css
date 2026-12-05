@@ -75,3 +75,32 @@
 @container prompt-settings (max-width: 520px) {
   .derived-actions__bases { grid-template-columns: minmax(0, 1fr); }
 }
+
+.derived-actions .prompt-workbench__body[hidden] { display: none; }
+.derive-matrix { min-height: 0; overflow: auto; border-radius: var(--radius); }
+.derive-matrix:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.derive-matrix table { width: 100%; border-spacing: 0; table-layout: fixed; text-align: start; font-size: var(--fs-meta); line-height: 1.45; }
+.derive-matrix thead th { position: sticky; top: 0; }
+.derive-matrix thead th:first-child { width: 28%; }
+.derive-matrix tbody :is(th, td) { padding: var(--sp-4) var(--sp-3); text-align: start; vertical-align: top; border-bottom: 1px solid var(--line-soft); font-weight: 400; overflow-wrap: anywhere; }
+.derive-matrix tbody tr:hover { background: var(--wash-1); }
+.derive-matrix strong { color: var(--text); font-weight: 550; }
+.derive-matrix th strong { font-size: var(--fs-body); }
+.derive-matrix__heading { display: none; }
+.derive-matrix__status { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-top: var(--sp-1); color: var(--text-3); }
+.derive-matrix__unsupported, .derive-matrix__handoff { color: var(--text-3); }
+.derive-matrix__handoff { margin-top: var(--sp-3); }
+.derive-matrix__handoff > div { color: var(--text-2); }
+.derive-matrix__handoff > div::before { content: '· '; }
+.derive-matrix__route { color: var(--text-2); }
+.derive-matrix__route span::before { content: '· '; color: var(--text-3); }
+.derive-matrix__route + .derive-matrix__route { margin-top: var(--sp-2); }
+
+@container prompt-settings (max-width: 660px) {
+  .derive-matrix :is(table, tbody) { display: block; }
+  .derive-matrix thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .derive-matrix tbody tr { display: grid; gap: var(--sp-3); padding: var(--sp-4) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
+  .derive-matrix tbody :is(th, td) { padding: 0; border: 0; }
+  .derive-matrix__heading { display: block; color: var(--text-3); margin-bottom: var(--sp-1); }
+  .derive-matrix__route + .derive-matrix__route { margin-top: var(--sp-1); }
+}

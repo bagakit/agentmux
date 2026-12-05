@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { isLocalTakeoverResource, type AgentMuxSpaceDestination, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { takeoverRecipientExited } from '@agentmux/core/agent-takeover'
-import { agentDeriveHandoffChoices, allowsAgentDerivedExecutor, type AgentDeriveHandoffChoiceId } from '@agentmux/core/agent-derived-actions'
+import { agentDeriveDefinition, allowsAgentDerivedExecutor, type AgentDeriveHandoffChoiceId } from '@agentmux/core/agent-derived-actions'
 import { groupIds } from '@agentmux/layout'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -43,7 +43,6 @@ const DestinationIcon = semanticIconComponent('object.folder')
 const GroupIcon = semanticIconComponent('object.tabs')
 
 const takeoverBoundary = (trigger: HTMLButtonElement) => trigger.closest<HTMLElement>('.session-takeover')
-const takeoverHandoffChoices = agentDeriveHandoffChoices('take-over')
 
 function TakeoverNaturePreview({ source, agentSessionId, destination }: { source: TakeoverSource; agentSessionId: string | undefined; destination: AgentNewTabDestination }) {
   const [owner, setOwner] = useState<string | null>(null)
@@ -69,7 +68,11 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   onSubmitted?(): void
 }) {
   const promotion = !source.derived && source.destinationKind === 'club'
-  const ordinary = !promotion && !source.derived
+  const definition = useMemo(() => agentDeriveDefinition(source.derived
+    ? { ...source.derived, base: 'new-agent' } : 'take-over'), [source.derived])
+  const ordinary = !promotion && definition.flow === 'takeover'
+  const handoffChoices = definition.handoffChoices
+  const newAgentRoute = definition.single.find(route => route.target === 'new-agent')
   const customNewTab = Boolean(source.derived && source.kind === 'session')
   const needsDestination = !source.derived || customNewTab
   const config = useAppStore(state => state.config)
@@ -96,7 +99,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const liveSourceRunId = useAppStore(selectSourceRun)
   const handoffSource = JSON.stringify([source.coreRuntimeId, sourceHostId, sourceAgentSessionId, expectedSourceRunId])
   const [handoff, setHandoff] = useState(() => {
-    const defaults = ordinary && sourceAgentSessionId ? config?.agentDerivedActions?.handoffDefaults?.['take-over'] ?? [] : []
+    const saved = ordinary && sourceAgentSessionId && definition.kind === 'built-in'
+      ? config?.agentDerivedActions?.handoffDefaults?.[definition.id] : undefined
+    const defaults = handoffChoices.flatMap(choice => saved?.includes(choice.id) ? [choice.id] : [])
     return { source: handoffSource, choices: defaults, stopRun: expectedSourceRunId ?? liveSourceRunId }
   })
   const selectedHandoff = handoff.source === handoffSource ? handoff.choices : []
@@ -223,7 +228,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     .filter(executor => !source.derived || allowsAgentDerivedExecutor(source.derived, executor.id)) : [],
   [config?.executors, detections, inventory, host, targetHostId, source.derived])
   const [directLaunch] = useState(() => {
-    if (!active || !source.derived?.skipDerivePage || source.coreRequest || !preferred ||
+    if (!active || newAgentRoute?.trigger !== 'launch-if-ready' || source.coreRequest || !preferred ||
       !executors.some(executor => executor.id === preferred && executor.detection?.state === 'ready')) return null
     const target = source.kind === 'session' ? source.destination && destination
       : source.kind !== 'saved' && source.expectedControl ? derivedRegionDestination(source, catalog) : undefined
@@ -638,8 +643,8 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         onSelect={id => { void choose(id) }}
         onConfigure={host?.kind === 'ssh' && settings ? () => settings.openHostExecutors
           ? settings.openHostExecutors(host.id) : settings.openHost(host.id) : undefined} /> : null}</> : null
-  const handoffOptions = ordinary && sourceAgentSessionId && !workingSource.coreRequest && !workingSource.afterFirstRunExit ? <div className="session-takeover__handoff-options">
-              {takeoverHandoffChoices.map(choice => choice.id === 'close-original' && !liveSourceRunId ? null :
+  const handoffOptions = ordinary && handoffChoices.length > 0 && sourceAgentSessionId && !workingSource.coreRequest && !workingSource.afterFirstRunExit ? <div className="session-takeover__handoff-options">
+              {handoffChoices.map(choice => choice.id === 'close-original' && !liveSourceRunId ? null :
                 <label key={choice.id} className="session-takeover__close-source" data-handoff-choice={choice.id}>
                   <input type="checkbox" checked={choice.id === 'close-original' ? closeOriginal : selectedHandoff.includes(choice.id)}
                     disabled={destinationDisabled} onChange={event => selectHandoff(choice.id, event.target.checked)} />
@@ -780,7 +785,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           {chooseDisplayFirst ? null : placementField}
         </> : <>
           {workingSource.coreRequest || workingSource.afterFirstRunExit || workingSource.clubPreparation ? launchFields :
-            <AgentDeriveDestination key={handoffSource} active={active && !closing} container={surface.current}
+            <AgentDeriveDestination key={handoffSource} routes={definition.single} active={active && !closing} container={surface.current}
               source={withHandoff(workingSource)} disabled={destinationDisabled} choices={handoffOptions}>
               {launchFields}
             </AgentDeriveDestination>}
