@@ -18,6 +18,8 @@ import { fileUploadRevision } from '@agentmux/core/files'
 import { ConversationLandmarkScope, ConversationLandmarkList, SaveConversationLandmark, renderConversationLandmarkAction } from '../src/renderer/src/components/ConversationLandmarks'
 import { createConversationLandmarksApi } from '../src/renderer/src/lib/conversation-landmarks-api'
 import { useAppStore } from '../src/renderer/src/store'
+import { documentKey } from '../src/renderer/src/lib/workbench-tabs'
+import { composerConfig } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -490,6 +492,83 @@ it('separates the original source reference from two route catalogs at the actua
   const {conversationLandmarkIntentKey}=await import('../src/renderer/src/lib/conversation-landmark-intent')
   const other={...original,hostId:'route-b',change:{...original.change,point:{...original.change.point,routeHostId:'route-b'}}}
   expect(conversationLandmarkIntentKey(original)).not.toBe(conversationLandmarkIntentKey(other))
+})
+
+it('previews only the matching local card draft, then follows further edits and discard without writing', async () => {
+  const { snapshot, noteId, originalCard, content } = await linkedPoint()
+  const resource = snapshot.catalog.pages[noteId]!.resource
+  const workspace = { ...composerConfig.workspaces[0]!, id: resource.workspaceId, hostId: resource.hostId, path: resource.workspacePath }
+  const key = documentKey(resource.workspaceId, resource.path)
+  const graph = vi.spyOn(api.notebooks, 'graph').mockResolvedValue(snapshot)
+  vi.spyOn(api.notebooks, 'actor').mockResolvedValue(actor)
+  const write = vi.spyOn(api.files, 'write')
+  const markdown = (title: string, text: string, point = originalCard, block = 'research-block') => {
+    const note = newNoteDocument('Separate paragraph', noteId, 'intro')
+    note.content.content!.push(recallCardNoteBlock({ ...point, title }, block, [
+      { type: 'paragraph', attrs: { blockId: 'detail' }, content: [{ type: 'text', text }] }
+    ]))
+    return serializeNoteDocument(note)
+  }
+  const saved = markdown('Original title', 'Published paragraph')
+  const revision = fileUploadRevision(new TextEncoder().encode(saved))
+  const edit = { actor, at: _historyFixtureEpoch(1) }
+  const block = { created: edit, lastEdited: edit }
+  const noteProvenance = { noteId, resource, revision, status: 'recorded' as const, blocks: { 'research-block': block, detail: block } }
+  content.mockResolvedValue({ status: 'read', noteId, actualNoteId: noteId, resource, content: saved, revision,
+    blockIds: ['intro', 'research-block', 'detail'], noteProvenance })
+  const original = useAppStore.getState()
+  const change = (text: string, hostId = resource.hostId, base = revision) => act(async () => {
+    useAppStore.setState({
+      config: { ...composerConfig, workspaces: [{ ...workspace, hostId }] },
+      documents: { [key]: { path: resource.path, content: text, revision: base, noteProvenance,
+        noteEditing: { baseline: { content: saved, revision: base } } } },
+      dirtyDocuments: text === saved ? {} : { [key]: true }
+    })
+  })
+  const preview = () => document.querySelector('.recall-card-preview')
+  try {
+    await change(markdown('Revised heading', 'Local paragraph'))
+    await render(<ConversationLandmarkScope>
+      <ConversationLandmarkList reference={scope} reveal={vi.fn()} active/>
+      <SaveConversationLandmark reference={ref()}/>
+    </ConversationLandmarkScope>)
+    await until(() => expect(host.querySelector('button[data-saved]')).not.toBeNull())
+    expect(content).not.toHaveBeenCalled()
+    const bookmark = host.querySelector('button[data-saved]')!
+    await act(async () => { bookmark.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' })) })
+    await until(() => expect(preview()?.textContent).toContain('Local paragraph'))
+    expect(preview()?.textContent).toContain('Revised heading')
+    expect(preview()?.textContent).toContain('未保存')
+    expect(preview()?.textContent).toContain('上次保存')
+    expect(preview()?.querySelector('time')?.dateTime).toBe(new Date(edit.at).toISOString())
+    await change(markdown('Further heading', 'More local text'))
+    await until(() => expect(preview()?.textContent).toContain('More local text'))
+    expect(preview()?.textContent).not.toContain('Local paragraph')
+    await change(saved.replace('Separate paragraph', 'Edited elsewhere'))
+    await until(() => expect(preview()?.textContent).toContain('Published paragraph'))
+    expect(preview()?.textContent).not.toContain('未保存')
+    const other = markdown('Foreign', 'Do not display')
+    for (const input of [
+      () => change(other, 'another-host'),
+      () => change(other, resource.hostId, 'another-revision'),
+      () => change(other.replace(noteId, 'different-note')),
+      () => change(markdown('Foreign', 'Do not display', { ...originalCard, reference: ref('other-record') })),
+      () => change(markdown('Foreign', 'Do not display', originalCard, 'different-block'))
+    ]) {
+      await input()
+      expect(preview()?.textContent).not.toContain('Do not display')
+      expect(preview()?.textContent).toContain('已保存版本')
+    }
+    await change(saved)
+    expect(preview()?.textContent).toContain('Published paragraph')
+    expect(preview()?.textContent).not.toContain('已保存版本')
+    expect(content).toHaveBeenCalledTimes(1)
+    expect(graph).toHaveBeenCalledTimes(1)
+    expect(write).not.toHaveBeenCalled()
+  } finally {
+    await render(null)
+    useAppStore.setState(original, true)
+  }
 })
 
 it('keeps a saved card beside its message and reads the same revision and editor only during preview', async () => {
