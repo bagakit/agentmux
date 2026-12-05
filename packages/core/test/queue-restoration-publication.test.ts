@@ -162,6 +162,10 @@ it('an original pre-epoch remote route retains its exact digest and remains usab
    await sourceServer.start();const rpc=await connectAgentMuxRpc({endpoint:{transport:'unix',path:sourceServer.path}})
    try{await expect(rpc.call('agent.send',{target:address,operationId,messageId,text,execution:'immediate'})).resolves.toMatchObject({envelope:{messageId,body:text,recipientSessionId:'recipient'}})}finally{await rpc.dispose()}
    expect((await queue.readMessageRoute(operationId,messageId))?.intentDigest).toBe(intentDigest)
+   // agent.send can return the original durable wait before its terminal write settles.
+   const key={kind:'message' as const,agentSessionId:address.agentSessionId,expectedRun:{runId:'run-recipient'},messageId}
+   await vi.waitFor(async()=>expect((await targetRpc.call('agent.input.inspect',{key})).input)
+     .toMatchObject({key,persistence:'confirmed',status:'terminal-confirmed'}),{timeout:8000,interval:60})
    expect(target.inner.kernel.input).toHaveBeenCalledTimes(1)
   }finally{await targetRpc.dispose()}
  }finally{await sourceServer?.stop();await targetServer.stop();await target.close();await source.close()}

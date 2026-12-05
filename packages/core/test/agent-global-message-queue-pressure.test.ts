@@ -347,14 +347,24 @@ describe('journal persistence under isolated resource pressure', () => {
     const q=await queue(); const original=record()
     if(phase.startsWith('cutover')) await writeFile(q.path,JSON.stringify(original)+'\n')
     else { await q.append(input()); await q.preparePrompt('message-one',async()=>condition) }
+    // SQLite reports the physical filename even when tmpdir() uses an alias such as /var.
+    const queuePath = await realpath(q.path)
     const modulePath=fileURLToPath(new URL('../dist/agent-global-message-queue.js',import.meta.url))
     const script=`import {DatabaseSync,StatementSync} from 'node:sqlite';import fs from 'node:fs/promises';import {syncBuiltinESMExports} from 'node:module';
       const phase=process.env.PHASE;const pause=()=>{process.send('crash-point');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0)};
       if(phase==='before-commit'){const run=StatementSync.prototype.run;StatementSync.prototype.run=function(...args){const value=run.apply(this,args);if(this.sourceSQL.startsWith('INSERT INTO records'))pause();return value}}
-      if(phase==='after-commit'||phase==='cutover-commit'){const exec=DatabaseSync.prototype.exec;DatabaseSync.prototype.exec=function(sql){const value=exec.call(this,sql);if(sql==='COMMIT'&&(phase!=='cutover-commit'||this.prepare('PRAGMA database_list').all().some(db=>db.file.startsWith(process.env.QUEUE_PATH+'.')&&!db.file.includes('.mutex.sqlite.'))))pause();return value}}
+      if(phase==='after-commit'||phase==='cutover-commit'){
+        const exec=DatabaseSync.prototype.exec;
+        DatabaseSync.prototype.exec=function(sql){
+          const value=exec.call(this,sql);
+          if(sql==='COMMIT'&&(phase==='after-commit'||this.prepare('PRAGMA database_list').all().some(db=>
+            db.name==='main'&&db.file.startsWith(process.env.QUEUE_PATH+'.')&&db.file.endsWith('.tmp')&&!db.file.startsWith(process.env.QUEUE_PATH+'.mutex.sqlite.'))))pause();
+          return value
+        }
+      }
       if(phase==='cutover-rename'){const rename=fs.rename;fs.rename=async(from,to)=>{await rename(from,to);if(to===process.env.QUEUE_PATH)pause()};syncBuiltinESMExports()}
       const {DurableAgentMuxMessageQueue}=await import(${JSON.stringify(modulePath)});await new DurableAgentMuxMessageQueue(process.env.QUEUE_PATH).append(JSON.parse(process.env.QUEUE_INPUT));`
-    const child=spawn(process.execPath,['--input-type=module','-e',script],{env:{...process.env,PHASE:phase,QUEUE_PATH:q.path,QUEUE_INPUT:JSON.stringify(input('two'))},stdio:['ignore','ignore','pipe','ipc']})
+    const child=spawn(process.execPath,['--input-type=module','-e',script],{env:{...process.env,PHASE:phase,QUEUE_PATH:queuePath,QUEUE_INPUT:JSON.stringify(input('two'))},stdio:['ignore','ignore','pipe','ipc']})
     let stderr='';child.stderr!.on('data',value=>{stderr+=String(value)})
     const exited=new Promise<void>(resolve=>child.once('exit',()=>resolve()))
     try {
@@ -420,11 +430,12 @@ describe('journal persistence under isolated resource pressure', () => {
     const store = new AgentMuxFileAgentSessionStore(storePath)
     await store.compareAndSwap(null, { kind: 'agent', agentSessionId: 'recipient', providerId: 'synthetic', executorId: 'synthetic', hostId: 'local', workspacePath: root,
       run: condition.expectedRun, retiredRuns: [], hookBindingId: 'hook', hookToken: 'token', createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1) })
-    const core = await privateRpcCorePort(storePath, q.path); const sends = vi.spyOn(core.client, 'submitAgentMessage')
+    const core = await privateRpcCorePort(storePath, q.path)
+    const submissions = vi.spyOn(core.client, 'submitAgentMessage')
     // Registry identity is real; no native Provider behavior is invoked by this persisted-facts port.
     const provider = core.client.providers.list()[0]!
-    core.client.providers.register({ ...provider, id: 'synthetic', label: 'Private journal target',
-      catalog: { ...provider.catalog, id: 'synthetic' } })
+    const identity = { id: 'synthetic', label: 'Private journal target' }
+    core.client.providers.register({ ...provider, ...identity, catalog: { ...provider.catalog, ...identity } })
     const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: core.clients,
       execute: async request => {
         if (request.operation === 'list.active-agents') return { operation: 'list.active-agents', agents: [{
@@ -438,24 +449,36 @@ describe('journal persistence under isolated resource pressure', () => {
     const args = [cli, 'agent', 'send', '--to-session', 'recipient', '--text', 'opaque CLI body', '--execution', 'immediate', '--operation-id', 'cli-operation', '--message-id', 'cli-message']
     const env = { ...objectCliEnvironment(root), AGENTMUX_RUNTIME_DIRECTORY: root, AGENTMUX_STATE_DIRECTORY: join(root, 'durable'), AGENTMUX_AGENT_SESSION_STORE: storePath,
       AGENTMUX_MESSAGE_QUEUE_PATH: q.path, AGENTMUX_ENV: '', AGENTMUX_AGENT_SESSION_ID: undefined, AGENTMUX_AGENT_CAPABILITY: undefined }
+    const appends = vi.spyOn(DurableAgentMuxMessageQueue.prototype, 'append')
     try {
       probe.fault('write')
       const rejected = await exec(process.execPath, args, { env, timeout: 5000 }).catch(error => error)
       console.log('__JOURNAL_CLI_REJECTED__', rejected.stderr)
-      expect(rejected.stderr).toContain('MESSAGE_QUEUE_UNAVAILABLE'); expect(rejected.stderr).toContain('disk I/O error'); expect(sends).not.toHaveBeenCalled()
+      expect(rejected.stderr).toContain('MESSAGE_QUEUE_UNAVAILABLE'); expect(rejected.stderr).toContain('disk I/O error')
+      expect(submissions).not.toHaveBeenCalled()
+      expect(probe.stats().failures).toBe(1)
       io.fault = undefined; probe.reset()
       const accepted = JSON.parse((await exec(process.execPath, args, { env, timeout: 5000 })).stdout)
       console.log('__JOURNAL_CLI_ACCEPTED__', JSON.stringify(accepted))
+      const key = { kind: 'message' as const, agentSessionId: 'recipient', expectedRun: condition.expectedRun, messageId: 'cli-message' }
       expect(accepted).toMatchObject({ ok: true, operationId: 'cli-operation', result: { messageId: 'cli-message', delivery: { state: 'queued' },
-        inputReceipt: { persistence: 'confirmed', status: 'waiting', observation: 'owned', admission: null, originalControlOperationId: 'cli-operation' } } })
-      // This persisted-facts fixture supplies no Native status/input consumer. An original
-      // journal admission must not be promoted to delivered or bypass that input owner.
-      expect(sends).toHaveBeenCalledTimes(1)
+        inputReceipt: { key, ref: { key, waitGeneration: 1 }, persistence: 'confirmed', status: 'waiting', observation: 'owned', admission: null, originalControlOperationId: 'cli-operation' } } })
+      expect(submissions).toHaveBeenCalledTimes(1)
+      expect(appends).toHaveBeenCalledTimes(1)
+      // Each immediate request obtains its receipt from the same input owner. A retry
+      // must reuse the original waiting input without a second write or Native admission.
       const retry=JSON.parse((await exec(process.execPath, args, { env, timeout: 5000 })).stdout)
-      expect(retry.result).toMatchObject({receiptId:accepted.result.receiptId,sequence:accepted.result.sequence,envelope:accepted.result.envelope,
-        inputReceipt:{ref:accepted.result.inputReceipt.ref,originalControlOperationId:'cli-operation'}})
-      expect(sends).toHaveBeenCalledTimes(1)
-      expect((await q.readJournal()).filter(row => row.kind === 'message')).toHaveLength(1)
-    } finally { await server.stop(); await core.dispose() }
+      expect(retry).toMatchObject({ ok: true, operationId: 'cli-operation', result: {
+        receiptId: accepted.result.receiptId, sequence: accepted.result.sequence, envelope: accepted.result.envelope, delivery: accepted.result.delivery,
+        inputReceipt: { key, ref: accepted.result.inputReceipt.ref, originalControlOperationId: 'cli-operation', status: 'waiting', admission: null }
+      } })
+      expect(submissions).toHaveBeenCalledTimes(2)
+      expect(appends).toHaveBeenCalledTimes(2)
+      const journal = await q.readJournal()
+      expect(journal.filter(row => row.kind === 'message')).toHaveLength(1)
+      expect(journal.filter(row => row.kind === 'input-intent')).toHaveLength(1)
+      expect((await q.inspectInput({ key }))?.control).toMatchObject({ ref: accepted.result.inputReceipt.ref, state: 'enabled' })
+      expect(await core.client.inspectAgentPromptSubmission(key)).toBeNull()
+    } finally { appends.mockRestore(); await server.stop(); await core.dispose() }
   })
 })
