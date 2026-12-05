@@ -26,7 +26,7 @@ import type { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type IBuffer, type IMarker } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { SemanticIcon, semanticIconComponent, type SemanticIconId } from '@agentmux/client-ui/icons'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RuntimeEvent, SessionControl, SessionSnapshot, TerminalThemeId } from '../../../shared/contracts'
 import { TERMINAL_FONT_SIZE_DEFAULT } from '../../../shared/contracts'
 import { api } from '../lib/api'
@@ -38,6 +38,7 @@ import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { observeTerminalAssociation, terminalConnectionWarnings, useObservedAppStore } from '../lib/use-observed-app-store'
 import { useShallow } from 'zustand/react/shallow'
+import { shallow } from 'zustand/shallow'
 import { guardUnclassifiedTerminalReplies, installTerminalOscHandlers } from '../lib/terminal-capability-replies'
 import {
   isTerminalLinkClick,
@@ -265,10 +266,11 @@ function terminalSessionFacts(session: TerminalSessionSnapshot): TerminalSession
   }
 }
 
-/** Keep full Session props outside the Context retained by terminal IO and cleanup callbacks. */
-export function TerminalView(props: TerminalViewProps) {
+/** Keep full Session props outside the Context retained by terminal IO and cleanup callbacks.
+ * A visible parent render can renew a pending caret request even with identical props. */
+export const TerminalView = memo(function TerminalView(props: TerminalViewProps) {
   return <TerminalViewOwner {...props} session={terminalSessionFacts(props.session)} />
-}
+}, (previous, next) => next.visible === false && shallow(previous, next))
 
 function TerminalViewOwner({
   session,

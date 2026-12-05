@@ -450,10 +450,13 @@ export function SessionPane({
     trigger: HTMLElement | null; expectedControl: AgentSessionControl | undefined } | null>(null)
   const primaryPresentation = useWorkbenchBrowserPresentation()
   const primaryReference = primaryPresentation.reference
-  const mailboxOrigin = useMemo(() => primaryReference ? { ...linkOrigin, workspaceId: primaryReference.displayWorkspaceId,
-    tabGroupId: primaryReference.groupId, tabId: primaryReference.tabId } : linkOrigin,
-  [linkOrigin.workspaceId, linkOrigin.tabGroupId, linkOrigin.tabId, linkOrigin.regionId, linkOrigin.sessionId,
-    primaryReference?.displayWorkspaceId, primaryReference?.groupId, primaryReference?.tabId])
+  // The workbench recreates this address on render. Keep the original Region
+  // stable independently of the presentation used to open its mailbox.
+  const terminalOrigin = useMemo(() => linkOrigin,
+    [linkOrigin.workspaceId, linkOrigin.tabGroupId, linkOrigin.tabId, linkOrigin.regionId, linkOrigin.sessionId])
+  const mailboxOrigin = useMemo(() => primaryReference ? { ...terminalOrigin, workspaceId: primaryReference.displayWorkspaceId,
+    tabGroupId: primaryReference.groupId, tabId: primaryReference.tabId } : terminalOrigin,
+  [terminalOrigin, primaryReference?.displayWorkspaceId, primaryReference?.groupId, primaryReference?.tabId])
   const consumerScope = useMemo(() => ({ sessionIds: [sessionId], navigation: visible && !readOnly,
     pane: { tabId: mailboxOrigin.tabId, regionId: linkOrigin.regionId },
     timeline: observationVisible, liveSessionDisplay: observationVisible, displayNames: observationVisible }),
@@ -977,12 +980,13 @@ export function SessionPane({
 
   const unobservedActions = unobservedActionsAt()
 
-  async function recover(trigger: 'manual' | 'startup' = 'manual', inspectTerminal = false): Promise<void> {
+  const retryFrontend = !pendingResume && Boolean(recoverableFrontendNotice)
+  const recover = useCallback(async (trigger: 'manual' | 'startup' = 'manual', inspectTerminal = false): Promise<void> => {
     if (recovering) return
     setRecovering(true)
     let operationId: string | undefined
     try {
-      if (!pendingResume && recoverableFrontendNotice && session?.kind === 'agent') {
+      if (retryFrontend && session?.kind === 'agent') {
         const scope = JSON.stringify([session.control.hostId, session.id, session.control.run.runId, session.terminalFrontend?.frontendId])
         if (frontendRecoveryIntent.current?.scope !== scope) frontendRecoveryIntent.current = { scope, operationId: originalFrontendRecovery(session)?.operationId ?? mintObjectId() }
         operationId = frontendRecoveryIntent.current.operationId
@@ -993,7 +997,13 @@ export function SessionPane({
         ...(frontendSurface ? { lifecycle: { step: 'resume', subject: session.control, lastProcessState: session.processState,
           ...(operationId ? { operationId } : {}) } as const } : {}) } : undefined)
     } finally { setRecovering(false) }
-  }
+  }, [recovering, retryFrontend, session, recoverSession, sessionId, frontendSurface])
+
+  const canRetry = projectionPolicy.allowsRecovery && (!continuityNotice || continuityRetryEnabled(continuityNotice))
+  const resumeFeedback = useMemo(() => agentControl ? {
+    owner: { subject: agentControl }, visible, busy: recovering || refreshing,
+    ...(canRetry ? { retry: () => void recover() } : {})
+  } : undefined, [agentControl, visible, recovering, refreshing, canRetry, recover])
 
   async function reopenRetained(): Promise<void> {
     const source = retainedHistory
@@ -1493,11 +1503,6 @@ export function SessionPane({
     ((!frontendSurface && !pendingAgentRestore) || readingRetainedOutput)
   const deferTerminalHistory = session.kind === 'terminal' && exited && !session.runUnobserved &&
     !visible && !terminalLifetime.current.opened
-  const resumeFeedback = session.kind === 'agent' ? {
-    owner: { subject: session.control }, visible, busy: recovering || refreshing,
-    ...(projectionPolicy.allowsRecovery && (!continuityNotice || continuityRetryEnabled(continuityNotice)) ? { retry: () => void recover() } : {}),
-    ...(observationMounted ? { refreshObservation: () => void refresh(true) } : {})
-  } : undefined
   const nativeRepairReceipt = visible && projectionPolicy.allowsRecovery && session.kind === 'agent' &&
     session.control.hostId === 'local' && linkOrigin.tabId && linkOrigin.regionId
     ? <NativeRuntimeRepairAction key={`native-repair:${activitySourceKey}`} tabId={linkOrigin.tabId} regionId={linkOrigin.regionId}
@@ -1553,7 +1558,8 @@ export function SessionPane({
       {launchNotice}
       {nativeRepairReceipt}
       {session.kind === 'agent' ? <ContinuitySupervisionNotice key={activitySourceKey} session={session} readOnly={!projectionPolicy.allowsRecovery} /> : null}
-      {resumeFeedback && !terminalNoticeSurface ? <AgentLifecycleFeedback {...resumeFeedback} /> : null}
+      {resumeFeedback && !terminalNoticeSurface ? <AgentLifecycleFeedback {...resumeFeedback}
+        {...(observationMounted ? { refreshObservation: () => void refresh(true) } : {})} /> : null}
       {frontendObservationNotice}
       {session.kind === 'agent' && session.toolExecution ? <AgentToolExecutionNotice session={session} visible={visible} /> : null}
       {session.kind === 'agent' && mailboxOrigin.tabId && mailboxOrigin.regionId ? <SourceCoordinatorRequests active={visible} coordinatorControls={!pendingLaunch} origin={{ tabId: mailboxOrigin.tabId, regionId: mailboxOrigin.regionId }} /> : null}
@@ -1576,7 +1582,7 @@ export function SessionPane({
                 interactiveResize={!readingRetainedOutput && projectionPolicy.interactiveResize && interactiveResize}
                 visible={visible && terminalNoticeSurface}
                 readOnly={frontendSurface || readingRetainedOutput || !projectionPolicy.acceptsInput}
-                linkOrigin={linkOrigin}
+                linkOrigin={terminalOrigin}
                 onObservationRefresh={bindObservationRefresh}
                 {...(resumeFeedback && terminalNoticeSurface ? { resumeFeedback } : {})}
               /> : null}
