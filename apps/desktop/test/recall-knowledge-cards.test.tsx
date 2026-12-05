@@ -31,6 +31,7 @@ import { installDesktopPresentationOwner } from '../src/renderer/src/lib/desktop
 import { FocusScanActions } from '../src/renderer/src/components/FocusScanActions'
 import { focusScanAction } from './fixtures/focus-scan-actions'
 import { GlobalRecallSurface } from '../src/renderer/src/components/GlobalRecallSurface'
+import { ReadOnlyBlock } from '../src/renderer/src/components/NoteBlockEditor'
 import { NoteFileView } from '../src/renderer/src/components/NoteFileView'
 import { useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
 import { createWorkbenchTab, documentKey } from '../src/renderer/src/lib/workbench-tabs'
@@ -495,11 +496,12 @@ it('does not reparse unchanged card bodies on unrelated edits and converts at th
   await act(async () => last.click())
   const cards = container!.querySelectorAll('[data-note-card]')
   expect(cards[19]?.querySelector('strong')?.textContent).toBe('Item 19')
-  expect(cards[0]?.querySelector('strong')).toBeNull()
+  expect(cards[0]?.querySelector('.note-embedded-content strong')?.textContent).toBe('Item 0')
+  expect(cards[19]?.querySelector('.note-embedded-content')).toBeNull()
   expect(parse).toHaveBeenCalledTimes(20)
 })
 
-it.each(['paragraph', 'noteRawBlock'])('only converts a literal %s in an editable Thought card on request and lets the reader undo it', async type => {
+it.each(['paragraph', 'noteRawBlock'])('previews a literal %s before any edit, then converts only on request and lets the reader undo it', async type => {
   const message = '请**先保存**，用 `Tab` 返回[清单](https://example.org/guide)。\n\n- 核对草稿\n- 返回消息'
   const literal = type === 'paragraph'
     ? { type, content: [{ type: 'text', text: '**先保存**，用 `Tab` 返回' }] }
@@ -515,11 +517,22 @@ it.each(['paragraph', 'noteRawBlock'])('only converts a literal %s in an editabl
     knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} />)
   const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
   const buttons = () => container!.querySelectorAll<HTMLButtonElement>('.note-recall-convert')
+  const preview = () => container!.querySelector('[data-note-card] .note-embedded-content')
+  const toggle = () => container!.querySelector<HTMLButtonElement>('.note-recall-source-toggle')!
   expect(buttons()).toHaveLength(1)
+  expect(preview()?.querySelector('strong')?.textContent).toBe('先保存')
+  expect(preview()?.querySelector('code')?.textContent).toBe('Tab')
+  expect(container!.querySelectorAll('[data-note-card]')[1]?.querySelector('strong')).toBeNull()
+  await act(async () => toggle().click())
+  expect(preview()).toBeNull()
+  expect(container!.querySelector('[data-note-card]')?.textContent).toContain('**先保存**')
+  await act(async () => toggle().click())
+  expect(preview()?.querySelector('strong')?.textContent).toBe('先保存')
   expect(changed).not.toHaveBeenCalled()
   await act(async () => buttons()[0]!.click())
   expect(changed).toHaveBeenCalledTimes(1)
   expect(buttons()).toHaveLength(0)
+  expect(editor.state.selection.$from.parent.textContent).toContain('先保存')
   const updated = readNoteDocument(changed.mock.calls[0]![0])
   if (updated.status !== 'valid') throw new Error(updated.message)
   const cards = recallCardBlocks(updated.note.content)
@@ -535,6 +548,66 @@ it.each(['paragraph', 'noteRawBlock'])('only converts a literal %s in an editabl
   await act(async () => { editor.commands.undo() })
   expect(buttons()).toHaveLength(1)
   expect(changed.mock.calls.at(-1)![0]).toBe(content)
+  expect(preview()?.querySelector('strong')?.textContent).toBe('先保存')
+})
+
+it('keeps a repeated message title editable and follows the original body when its text changes', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  const title = '## **Decision**'
+  note.content.content!.push(recallCardNoteBlock({ ...card, title }, 'original-card', [
+    { type: 'paragraph', content: [{ type: 'text', text: title + '\n\n**First**' }] }
+  ]))
+  const content = serializeNoteDocument(note)
+  const changed = vi.fn()
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} />)
+  const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
+  const click = (name: string) => act(async () => container!.querySelector<HTMLButtonElement>('.note-recall-' + name)!.click())
+  await click('source-toggle')
+  const end = editor.state.doc.child(0).nodeSize + 1 + editor.state.doc.child(1).child(0).nodeSize + 1 + title.length + 2
+  await act(async () => { editor.commands.insertContentAt({ from: end, to: end + '**First**'.length }, '**Next**') })
+  await click('source-toggle')
+  expect(container!.querySelector('.note-embedded-content p strong')?.textContent).toBe('Next')
+  expect(changed).toHaveBeenCalledTimes(1)
+  await click('convert')
+  expect(editor.state.selection.$from.parent.textContent).toBe('Decision')
+  expect(container!.querySelector('.note-recall-duplicate')?.textContent).toBe(title)
+  await click('edit-title')
+  expect(editor.state.selection.$from.parent.textContent).toBe(title)
+  expect(container!.querySelector('.note-recall-duplicate')).toBeNull()
+  expect(changed).toHaveBeenCalledTimes(2)
+})
+
+it('renders legacy tables in a read-only Daily without changing authored blocks or activating message resources', async () => {
+  const title = '### **Plan**'
+  const message = [title, '| Stage | Key |\n| --- | --- |\n| **Review** | `Tab` |',
+    '![asset](https://example.org/asset.png) [other](note:other)', '- Keep\n- Return'].join('\n\n')
+  const text = (value: string) => ({ type: 'paragraph', content: [{ type: 'text', text: value }] })
+  const note = newNoteDocument('**Literal outside**', 'selected-note', 'intro')
+  note.content.content!.push(recallCardNoteBlock({ ...card, title }, 'old', [text(message)]),
+    recallCardNoteBlock({ ...card, id: 'edited' }, 'native', [text('**First**'), text('**Second**')]),
+    { type: 'noteCard', attrs: { blockId: 'handwritten' }, content: [text('**Keep this**')] })
+  const linked = recallCardNoteBlock({ ...card, id: 'linked', title: 'Plan' }, 'linked', [text('Plan\n\n**Read**')])
+  linked.content![0]!.content![0]!.marks = [{ type: 'link', attrs: { href: 'https://example.org/plan' } }]
+  note.content.content!.push(linked)
+  const content = serializeNoteDocument(note)
+  const parsed = readNoteDocument(content)
+  if (parsed.status !== 'valid') throw new Error(parsed.message)
+  const original = structuredClone(parsed.note.content)
+  await display(<ReadOnlyBlock content={parsed.note.content} label="Daily Note, read only" />)
+  const [old, edited, handwritten] = container!.querySelectorAll('[data-note-card]')
+  expect(old?.querySelector('td strong')?.textContent).toBe('Review')
+  expect(old?.querySelector('td code')?.textContent).toBe('Tab')
+  expect(old?.querySelectorAll('li')).toHaveLength(2)
+  expect(old?.querySelector('img, a[href^="note:"]')).toBeNull()
+  expect(old?.querySelectorAll('h3')).toHaveLength(1)
+  expect(old?.textContent).not.toContain(title)
+  expect(old?.querySelector('a[title="Recall source"]')).not.toBeNull()
+  expect(edited?.textContent).toContain('**First**')
+  expect(handwritten?.textContent).toBe('**Keep this**')
+  expect(container!.querySelector('h3 a[href="https://example.org/plan"]')?.textContent).toBe('Plan')
+  expect(container!.textContent).toContain('**Literal outside**')
+  expect(parsed.note.content).toEqual(original)
 })
 
 it('keeps Note-looking message syntax literal and preserves already saved title-link cards', async () => {
