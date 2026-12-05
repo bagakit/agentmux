@@ -120,6 +120,7 @@ const MAX_CAPTURED_BYTES = 1_000_000
  */
 const RUNNER_SOURCE = String.raw`
 import { inspect } from 'node:util'
+import { isPromise } from 'node:util/types'
 import { writeFile } from 'node:fs/promises'
 
 // 先把 IPC 句柄抢到闭包里，再从 process 上摘掉 send。
@@ -205,6 +206,24 @@ function fail(message, stack) {
 // 因为只有它持有 WebContentsView。名单在主进程侧定义并随握手传进来，这样加一个函数不用改两处。
 const PAGE_FUNCTION_NAMES = JSON.parse(process.argv[1] ?? '[]')
 const pageFunctions = PAGE_FUNCTION_NAMES.map((name) => (...args) => callHost(name, args))
+
+// Keep the original calls separate so the host checks and journals each step.
+const snapshot = pageFunctions[PAGE_FUNCTION_NAMES.indexOf('snapshot')]
+if (snapshot) {
+  snapshot.after = async (action, query = { changes: true }) => {
+    if (!isPromise(action)) throw new TypeError('Pass an action promise to snapshot.after(), e.g. snapshot.after(click(ref)).')
+    // Preserve action failures and their effects. JSON would omit a void result.
+    const result = (await action) ?? null
+    try {
+      const observation = await snapshot(query)
+      if (observation != null) return { result, observation }
+    } catch {
+      // A failed read can include private page data in its error.
+    }
+    return { result, observation: null,
+      observationError: 'The follow-up snapshot was not confirmed. Retry snapshot() separately without repeating the action.' }
+  }
+}
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 let fn
