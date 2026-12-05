@@ -1,8 +1,9 @@
 import { closeHistory } from '@tiptap/pm/history'
-import { Selection, type EditorState } from '@tiptap/pm/state'
+import { Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { selectionToInsertionEnd, type Editor, type JSONContent } from '@tiptap/core'
 
 export type { ComposerImagePreparation } from './composer-image-preparation.js'
+import { draftDocument } from './composer-document.js'
 import { pendingInsertion } from './composer-pending-insertion.js'
 import { createImagePreviews, type ComposerImagePreparation } from './composer-image-preparation.js'
 
@@ -23,17 +24,40 @@ export type ComposerInsertionHandle = {
 export type ComposerPasteImage = (file: File, insert: ComposerInsert) => void
 
 /** An open document slice joins its edge paragraphs to the surrounding text, like a native paste. */
-function replaceRange(state: EditorState, content: JSONContent, range: { from: number; to: number }) {
+function replaceRange(state: EditorState, content: JSONContent, range: { from: number; to: number }, moveCaret = false) {
   const parsed = state.schema.nodeFromJSON(content)
   const slice = parsed.slice(1, parsed.content.size - 1)
   const transaction = state.tr.replaceRange(range.from, range.to, slice)
-  if (state.selection.from === range.from && state.selection.to === range.to)
+  if (moveCaret || state.selection.from === range.from && state.selection.to === range.to)
     selectionToInsertionEnd(transaction, transaction.steps.length - 1, -1)
   return transaction
 }
 
+// Newlines belong to the surrounding typing group, just like consecutive characters.
+export function insertComposerLineBreak(editor: Editor): void {
+  const { state, view } = editor
+  view.dispatch(replaceRange(state, draftDocument('\n'), state.selection).scrollIntoView())
+}
+
+// An independent append during composition must survive Undo and leave typing at the IME caret.
+export function appendComposerSuffix(editor: Editor, suffix: string): void {
+  const { state, view } = editor
+  // Whole paragraphs start outside the edited paragraph. Its undo bookmark stays on the original line.
+  if (suffix.startsWith('\n')) {
+    const blocks = state.schema.nodeFromJSON(draftDocument(suffix.slice(1))).content
+    view.dispatch(state.tr.insert(state.doc.content.size, blocks).setMeta('addToHistory', false))
+    return
+  }
+  const end = Selection.atEnd(state.doc)
+  const tr = replaceRange(state, draftDocument(suffix), end)
+  if (state.selection.eq(end)) tr.setSelection(TextSelection.create(tr.doc, end.from))
+  view.dispatch(tr.setMeta('addToHistory', false))
+}
+
 export function replaceComposerRange(editor: Editor, content: JSONContent, range: { from: number; to: number } = editor.state.selection): void {
-  editor.view.dispatch(replaceRange(editor.state, content, range).scrollIntoView())
+  // Keep explicit replacements (paste, completion, prompt expansion) separate from typing on either side.
+  editor.view.dispatch(closeHistory(replaceRange(editor.state, content, range, true)).scrollIntoView())
+  editor.view.dispatch(closeHistory(editor.state.tr))
 }
 
 /** Whole-draft history selection is a synchronous, single undoable edit in the same editor. */

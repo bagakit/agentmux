@@ -18,7 +18,7 @@ export function encodeSemanticReference(item: ComposerSemanticReference): string
 export type ComposerDraftPart = { text: string } | { reference: ComposerSemanticReference; raw: string }
 export function parseComposerDraft(draft: string): ComposerDraftPart[] {
   const parts: ComposerDraftPart[] = []
-  const pattern = /\[([^\]\n]+)\]\(agentmux-(skill|component|subcommand|file|agent|image|mote):([^\s)]*)\)/g
+  const pattern = /\[([^\[\]\n]+)\]\(agentmux-(skill|component|subcommand|file|agent|image|mote):([^\s)]*)\)/g
   let offset = 0
   for (const match of draft.matchAll(pattern)) {
     let reference: string

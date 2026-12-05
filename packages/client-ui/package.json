@@ -570,10 +570,25 @@
       "browser": "./src/lib/composer-command-candidates.ts",
       "import": "./dist/lib/composer-command-candidates.js"
     },
+    "./composer-completion": {
+      "types": "./src/lib/composer-completion.ts",
+      "browser": "./src/lib/composer-completion.ts",
+      "import": "./dist/lib/composer-completion.js"
+    },
     "./composer-composition": {
       "types": "./src/lib/composer-composition.ts",
       "browser": "./src/lib/composer-composition.ts",
       "import": "./dist/lib/composer-composition.js"
+    },
+    "./composer-decorations": {
+      "types": "./src/lib/composer-decorations.ts",
+      "browser": "./src/lib/composer-decorations.ts",
+      "import": "./dist/lib/composer-decorations.js"
+    },
+    "./composer-document": {
+      "types": "./src/lib/composer-document.ts",
+      "browser": "./src/lib/composer-document.ts",
+      "import": "./dist/lib/composer-document.js"
     },
     "./composer-file-reference": {
       "types": "./src/lib/composer-file-reference.ts",
@@ -599,6 +614,11 @@
       "types": "./src/lib/composer-keywords.ts",
       "browser": "./src/lib/composer-keywords.ts",
       "import": "./dist/lib/composer-keywords.js"
+    },
+    "./composer-preedit": {
+      "types": "./src/lib/composer-preedit.ts",
+      "browser": "./src/lib/composer-preedit.ts",
+      "import": "./dist/lib/composer-preedit.js"
     },
     "./composer-semantic-reference": {
       "types": "./src/lib/composer-semantic-reference.ts",

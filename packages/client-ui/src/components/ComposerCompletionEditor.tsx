@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { DismissableLayer } from '@radix-ui/react-dismissable-layer'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
@@ -29,8 +29,10 @@ export type ComposerCompletionEditorProps = Omit<InlineComposerProps, 'onKeyDown
   onKeyDown(event: KeyboardEvent, caret: number, selectionEmpty: boolean, suggestionsOpen: boolean): void
 }
 
+const noSuggestions: ComposerSuggestion[] = []
+
 /** Shared editor completion; clients own discovery, the original editor owns selection and Undo. */
-export function ComposerCompletionEditor({ completionConfig, commands = [], skills = [], references = [], promptKeywords = [],
+export function ComposerCompletionEditor({ completionConfig, commands = noSuggestions, skills = noSuggestions, references = noSuggestions, promptKeywords = noSuggestions,
   onCompletionQuery, completionFeedback, suggestionListLabel, onSelectSuggestion, onSuggestionApplied, insertionRef, onKeyDown, onSelectionChange, ...editorProps }: ComposerCompletionEditorProps) {
   const platform = useClientUiPlatform()
   const overlayContainer = useModalOverlayContainer(platform.overlayContainer())
@@ -47,11 +49,14 @@ export function ComposerCompletionEditor({ completionConfig, commands = [], skil
   }, [insertionRef])
   const range = completionAtCaret(caret, config)
   const source = range?.kind === 'command' ? commands : range?.kind === 'skill' ? skills : range?.kind === 'reference' ? references : promptKeywords
-  const choices = range ? matchingComposerSuggestions(source, range) : []
   const queryKey = range ? `${range.kind}:${range.from}:${range.to}:${range.expected}` : ''
-  const suggestions = !editorProps.disabled && editorProps.active !== false && dismissed !== queryKey ? choices : []
-  const queryKind = !editorProps.disabled && editorProps.active !== false && range && (range.kind !== 'keyword' || choices.length) && dismissed !== queryKey ? range.kind : null
-  const queryText = queryKind ? range!.query : ''
+  const enabled = !editorProps.disabled && editorProps.active !== false && dismissed !== queryKey
+  const kind = enabled ? range?.kind : undefined
+  const query = range?.query ?? ''
+  const suggestions = useMemo(() => kind ? matchingComposerSuggestions(source, { kind, query }) : noSuggestions, [source, kind, query])
+  const keywordNames = useMemo(() => config.keywords ? promptKeywords.map(item => item.text) : [], [config.keywords, promptKeywords])
+  const queryKind = kind && (kind !== 'keyword' || suggestions.length) ? kind : null
+  const queryText = queryKind ? query : ''
   const open = Boolean(queryKind && (suggestions.length || completionFeedback))
   useLayoutEffect(() => {
     const anchor = shell.current?.closest<HTMLElement>('.composer, [data-completion-anchor]') ?? shell.current, floating = panel.current
@@ -133,14 +138,14 @@ export function ComposerCompletionEditor({ completionConfig, commands = [], skil
     }
     return true
   }
-  const groups = groupComposerSuggestions(suggestions)
+  const groups = useMemo(() => groupComposerSuggestions(suggestions), [suggestions])
   return <div ref={shell} className="composer-completion-editor" data-completion-open={open || undefined}>
     <InlineComposer {...editorProps} onActivateLink={platform.activateComposerLink} previewLinks completionConfig={config} insertionRef={editorHandle} onSelectionChange={selectionChanged}
-      keywords={config.keywords ? promptKeywords.map(item => item.text) : []}
+      keywords={keywordNames}
       onKeyDown={(event, position, empty) => {
         if (empty && suggestionKeyDown(event)) return
         if (empty && config.keywords && caret && !caret.composing && matchComposerShortcut(event) === 'message-tool.expand-prompt' && !hasExplicitComposerTrigger(caret.before, caret.before.length, config)) {
-          const keyword = composerKeywordAtCaret(caret.before + (caret.after ?? ''), caret.before.length, promptKeywords.map(item => item.text))
+          const keyword = composerKeywordAtCaret(caret.before + (caret.after ?? ''), caret.before.length, keywordNames)
           const original = promptKeywords.find(item => item.text === keyword)
           const keywordRange = keyword ? { kind: 'keyword' as const, query: keyword, expected: keyword, from: caret.from - keyword.length, to: caret.to } : null
           if (original && choose(original, keywordRange)) { event.preventDefault(); return }
