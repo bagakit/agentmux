@@ -7,7 +7,7 @@ export const diagnosticsRecoverySettingsModule = {
   title: 'Diagnostics & recovery',
   description: 'Check this Mac’s workbench, recovery points, and Agent signing key.',
   icon: semanticIconComponent('object.session-recovery'),
-  keywords: 'local data storage restore backup repair workbench sqlite diagnostics launcher bookmarks mesh 诊断 恢复 存储 修复',
+  keywords: 'local data storage restore backup repair workbench sqlite diagnostics launcher bookmarks mesh 诊断 恢复 存储 修复 恢复数据 数据恢复 备份 恢复点',
   searchTargets: [
     { id: 'original-workbench-recovery', title: 'Recover the original workbench' },
     { id: 'agent-signing-key', title: 'Agent signing key', keywords: 'fingerprint route trust replace 签名 指纹 换钥' },

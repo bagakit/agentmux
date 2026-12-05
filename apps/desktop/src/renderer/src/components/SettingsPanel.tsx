@@ -21,7 +21,7 @@ import { SettingsDetailHeadingContext } from './settings/use-settings-detail-hea
 import { SettingsSearchResults } from './settings/SettingsSearchResults'
 import { SettingsSidebarNavigation } from './settings/SettingsSidebarNavigation'
 import type { SettingsDetailHeading, SettingsModule } from './settings/settings-catalog'
-import { settingsCatalog, settingsModules, visibleSettingsSections, settingsNavGroups, type SettingsPageId, type SettingsSectionId } from './settings/settings-modules'
+import { settingsCatalog, settingsModules, settingsNavGroups, type SettingsPageId, type SettingsSectionId } from './settings/settings-modules'
 
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
@@ -199,7 +199,6 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     if (active === 'overview') return
     setVisited((current) => current.includes(active) ? current : [...current, active])
   }, [active])
-  const visibleSections = useMemo(() => visibleSettingsSections(query), [query])
   // Search and grouping have one owner; the shell only consumes their result.
   const navGroups = useMemo(() => settingsNavGroups(query), [query])
   const searchResults = useMemo(() => settingsCatalog.searchResults(query), [query])
@@ -322,15 +321,20 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   if (!config) return null
   const currentSection: SettingsModule | undefined = settingsModules.find(candidate => candidate.id === active)
   const subpages = currentSection?.subpages
-  const subpage = subpages?.find(item => item.field === activeSubpage)
+  const subpage = subpages?.find(item => item.field === (item.revealField
+    ? destination?.section === active ? destination.request.field : undefined
+    : activeSubpage))
   const library = currentSection && settingsCatalog.connectorLibrary(currentSection)
   const navigationSelection = subpage ? `${active}:${subpage.field}` : library?.id ?? active
-  const openNavigation = (id: string, field?: string) => chooseSection(id as SettingsPageId, field, true)
+  const openNavigation = (id: string, field?: string) => {
+    const entry: SettingsModule | undefined = settingsModules.find(item => item.id === id)
+    const reveal = entry?.subpages?.some(item => item.field === field && item.revealField)
+    chooseSection(id as SettingsPageId, field, true, undefined, reveal)
+  }
   const section = searching && showResults ? { title: 'Search results', description: '' } : active === 'overview' ? { title: 'Overview', description: '' } : currentSection!
   const description = showResults ? section.description : detail ? detail.description : subpage?.description ?? section.description
   const groupTitle = showResults || !currentSection ? 'Settings' : settingsCatalog.category(currentSection)
   const wideContent = !showResults && (active === 'overview' || currentSection?.wideContent)
-  const overviewGroups = settingsNavGroups('')
 
   const renderPane = (pane: SettingsSectionId) => {
     const module = settingsModules.find((module) => module.id === pane)! as SettingsModule
@@ -367,7 +371,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           autoFocus={!preserveInput} value={query} onValueChange={updateQuery} placeholder="Search settings" />
         <DropdownMenu.Root modal={false} open={visible && sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
           <DropdownMenu.Trigger asChild>
-            <button type="button" className="settings-section-picker" aria-label={recovery.issue ? 'Settings section, this Mac’s Node needs attention' : 'Settings section'} disabled={!visibleSections.length}>{visibleSections.length ? showResults ? section.title : library?.title ?? subpage?.title ?? section.title : 'No matches'}{recovery.issue ? <LocalNodeRecoveryDot /> : null}<ThemeNavigationDownIcon size={13} /></button>
+            <button type="button" className="settings-section-picker" aria-label={recovery.issue ? 'Settings section, this Mac’s Node needs attention' : 'Settings section'} disabled={!navGroups.length}>{navGroups.length ? showResults ? section.title : library?.title ?? subpage?.title ?? section.title : 'No matches'}{recovery.issue ? <LocalNodeRecoveryDot /> : null}<ThemeNavigationDownIcon size={13} /></button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content className="settings-section-menu" align="end" sideOffset={6} collisionPadding={{ top: 34, right: 8, bottom: 40, left: 8 }} onEscapeKeyDown={(event) => event.stopPropagation()} onCloseAutoFocus={(event) => {
@@ -383,12 +387,13 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
               }}>
                 {!query.trim() ? <DropdownMenu.RadioItem value="overview" className="settings-section-menu__item" data-settings-target="overview"><span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><OverviewIcon size={15} aria-hidden="true" />Overview</DropdownMenu.RadioItem> : null}
                 {navGroups.map((group) => <Fragment key={group.id}>
-                  <DropdownMenu.Label className="settings-section-menu__label"><span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span></DropdownMenu.Label>
+                  {group.startsDomain && group.domain !== group.title && <DropdownMenu.Label className="settings-domain-label">{group.domain}</DropdownMenu.Label>}
+                  <DropdownMenu.Label className="settings-section-menu__label" data-domain-group={group.domain === group.title || undefined} data-settings-domain={group.startsDomain ? group.domain : undefined}><span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span></DropdownMenu.Label>
                   {group.items.map(item => {
                     const Icon = item.icon
                     return <Fragment key={item.id}>
                       <DropdownMenu.RadioItem value={item.id} className="settings-section-menu__item" data-settings-target={item.id}>
-                        <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" />{item.title}{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
+                        <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" /><span>{(item as SettingsModule).branch && <small className="settings-branch">{(item as SettingsModule).branch}</small>}{item.title}</span>{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
                       </DropdownMenu.RadioItem>
                       {!searching ? (item as SettingsModule).subpages?.map(child => <DropdownMenu.RadioItem key={child.field} value={`${item.id}:${child.field}`} className="settings-section-menu__item settings-section-menu__child" data-settings-target={`${item.id}:${child.field}`}>
                         <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span>{child.title}
@@ -420,7 +425,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           {description ? <p className="settings-content__description">{description}</p> : null}
         </header>
         {searching && showResults ? <SettingsSearchResults results={searchResults} query={query} onChoose={chooseSearchResult} /> : null}
-        {active === 'overview' && !(searching && showResults) ? <SettingsOverviewPane config={config} groups={overviewGroups} onOpen={chooseSection} active={visible} notice={unmatchedChannel(navigationRequest)} /> : null}
+        {active === 'overview' && !(searching && showResults) ? <SettingsOverviewPane config={config} groups={navGroups} onOpen={chooseSection} active={visible} notice={unmatchedChannel(navigationRequest)} /> : null}
         <ContextHomeProvider>
           {visited.map(pane => pane !== 'goals' && pane !== 'prompts' ? renderPane(pane) : null)}
         </ContextHomeProvider>

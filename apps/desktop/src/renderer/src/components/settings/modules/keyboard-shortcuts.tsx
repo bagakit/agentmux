@@ -12,7 +12,7 @@ export const keyboardShortcutsSettingsModule = {
   title: 'Keyboard shortcuts',
   description: 'Commands, platform keys, and where they work.',
   icon: ThemeObjectKeyboardIcon,
-  keywords: 'keyboard shortcuts keys keybindings hotkeys commands bindings chord help',
+  keywords: 'keyboard shortcuts keys keybindings hotkeys commands bindings chord help 快捷键 键盘',
   savedSummary: () => `${SHORTCUT_BINDINGS.length} read-only bindings`,
   Pane: () => <KeyboardShortcutsPane />
 } as const satisfies SettingsModule

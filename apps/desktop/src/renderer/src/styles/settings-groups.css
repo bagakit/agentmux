@@ -1,3 +1,34 @@
 .settings-group-heading { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .settings-group-heading > .semantic-icon { display: block; flex: none; color: var(--text-3); opacity: .78; }
 .settings-overview__group .settings-group-heading > .semantic-icon { color: var(--text-2); opacity: .85; }
+
+/* Domain boundaries stay in the reading order, including filtered groups. */
+.settings-domain-label, .settings-nav-section[data-domain-group] .settings-nav-group,
+.settings-section-menu__label[data-domain-group] {
+  color: var(--text); font-size: var(--fs-body); line-height: 1.45; font-weight: 650;
+}
+.settings-domain-label { display: block; margin: 0; padding: var(--sp-2) var(--sp-3); }
+.settings-nav-section[data-settings-domain], .settings-section-menu__label[data-domain-group],
+.settings-section-menu .settings-domain-label {
+  border-top: 1px solid var(--line-soft); margin-top: var(--sp-3); padding-top: var(--sp-3);
+}
+.settings-branch { display: block; font-size: var(--fs-micro); color: var(--text-3); line-height: 1.45; }
+.settings-overview__directory-heading { flex-wrap: wrap; gap: var(--sp-2); }
+.settings-domain-index { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.settings-domain-index button {
+  background: transparent; border: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm);
+  font-size: var(--fs-meta); font-weight: 500; color: var(--text-2); cursor: pointer;
+}
+.settings-domain-index button:hover { background: var(--surface-2); color: var(--text); }
+.settings-domain-index button:focus-visible, .settings-overview__group:focus-visible {
+  outline: 2px solid var(--focus-line); outline-offset: -2px;
+}
+.settings-overview__group[data-settings-domain] { border-top-color: var(--line); }
+.settings-overview__group .settings-domain-label {
+  padding: 0 0 var(--sp-2); color: var(--green); font-size: var(--fs-meta); width: 100%;
+}
+/* Near the bottom two destinations may share the same scroll offset. */
+.settings-overview__group[data-settings-domain]:focus > header .settings-group-heading {
+  color: var(--green);
+  box-shadow: inset 0 -1px currentColor;
+}

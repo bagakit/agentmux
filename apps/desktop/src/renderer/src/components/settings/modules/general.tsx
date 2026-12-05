@@ -18,7 +18,7 @@ export const generalSettingsModule = {
   title: 'General',
   description: 'Project paths, local data, running versions, and diagnostics.',
   icon: ThemeObjectSettingsIcon,
-  keywords: 'copy path clipboard home directory ~ tilde abbreviate absolute full shorten core runtime terminal tmux ssh show crash log session recovery',
+  keywords: 'copy path clipboard home directory ~ tilde abbreviate absolute full shorten core runtime terminal tmux ssh show crash log session recovery 通用 路径 版本',
   searchTargets: [
     { id: 'copy-paths', title: 'Project path display and copying', keywords: 'clipboard home directory ~ absolute full path' },
     { id: 'local-data', title: 'Local data', keywords: 'configuration machine storage', kind: 'info' },

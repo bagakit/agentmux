@@ -18,7 +18,7 @@ export const notificationsSettingsModule = {
   title: 'Notifications',
   description: 'Desktop banner duration and sound. In-app issues and Focus requests stay available.',
   icon: ThemeObjectNotificationsIcon,
-  keywords: 'notification alert attention dwell duration banner needs you done error until dismiss sound audio silent mute chime',
+  keywords: 'notification alert attention dwell duration banner needs you done error until dismiss sound audio silent mute chime 通知 提醒 声音 静音',
   searchTargets: [
     { id: 'notification-dwell', title: 'Desktop banner duration', keywords: 'notification dwell banner attention duration dismiss' },
     { id: 'notification-sound', title: 'Sound', keywords: 'system notification audio silent mute' },

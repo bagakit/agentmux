@@ -18,21 +18,24 @@ export type SettingsDetailHeading = {
 
 export type SettingsDetailHeadingChange = (heading: SettingsDetailHeading | null) => void
 
+// A domain is a reading landmark. Groups own disclosure, pages own edits.
 export const SETTINGS_GROUPS = [
-  { id: 'preferences', icon: 'object.settings-preferences', title: 'Preferences', description: 'Appearance, notifications and everyday defaults.' },
-  { id: 'cluster', icon: 'object.settings-cluster', title: 'Cluster', description: 'Connect your devices, publish resources and work across machines.' },
-  { id: 'agents', icon: 'object.settings-agents', title: 'Agents', description: 'Agent CLIs, derived actions and session recovery.' },
-  { id: 'mote', icon: 'object.mote', title: 'Mote', description: 'Your collaborators, their Threads, and how they grow.' },
-  { id: 'work', icon: 'object.settings-work', title: 'Work', description: 'Organize work, focus attention and pursue goals.' },
-  { id: 'know', icon: 'object.settings-know', title: 'Know', description: 'Explore sources and keep notes.' },
-  { id: 'browser-use', icon: 'object.settings-browser-use', title: 'Browser use', description: 'Browsing and Agent interaction.' },
-  { id: 'messages', icon: 'object.settings-message-tool', title: 'Messages', description: 'Input, conversation views, Agent messages and prompts.' },
-  { id: 'automation', icon: 'object.automation', title: 'Automation', description: 'Time and event triggers, progress, recovery and follow-up.' },
-  { id: 'connectors', icon: 'object.settings-channels', title: 'Connectors', description: 'Connect your agents and your own accounts.' },
-  { id: 'human-context', icon: 'object.human-context', title: 'Human Context', description: 'Your profile, sources and sharing permissions.' },
-  { id: 'mote-context', icon: 'object.mote-main', title: 'Mote Context', description: 'What each Mote can read and has reviewed.' },
-  { id: 'toolkit', icon: 'object.settings-mods', title: 'Mods', description: 'Tools that extend your workspace.' }
-] as const satisfies readonly { id: string; icon: SemanticIconId; title: string; description: string }[]
+  { domain: 'Preferences', id: 'preferences', icon: 'object.settings-preferences', title: 'Preferences', description: 'Everyday defaults, shortcuts and local diagnostics.' },
+  { domain: 'User Interface', id: 'messages', icon: 'object.settings-message-tool', title: 'Messages', description: 'Compose, read and reuse instructions.' },
+  { domain: 'User Interface', id: 'browser-use', icon: 'object.settings-browser-use', title: 'Browser', description: 'Pages, profiles and Agent controls.' },
+  { domain: 'User Interface', id: 'capsule', icon: 'object.capsule', title: 'Capsule', description: 'Host generated pages and choose how they run.' },
+  { domain: 'User Interface', id: 'toolkit', icon: 'object.settings-mods', title: 'Extensions', description: 'Tools that extend your workspace.' },
+  { domain: 'User Interface', id: 'mobile', icon: 'object.mobile-access', title: 'Mobile', description: 'Use your workbench on your phone.' },
+  { domain: 'Agent', id: 'agents', icon: 'object.settings-agents', title: 'Agent', description: 'CLI runtime, recovery, communication and derived actions.' },
+  { domain: 'Organization', id: 'human-context', icon: 'object.human', title: 'Human', description: 'Your identity, personal sources and sharing permissions.' },
+  { domain: 'Organization', id: 'mote', icon: 'object.mote', title: 'Mote', description: 'Collaborators, their Threads and the context they receive.' },
+  { domain: 'Organization', id: 'connectors', icon: 'object.settings-channels', title: 'Connectors', description: 'Connect bots and personal accounts separately.' },
+  { domain: 'Attention Operations', id: 'work', icon: 'object.settings-work', title: 'Attention Operations', description: 'Focus attention, explore sources and pursue goals.' },
+  { domain: 'Attention Operations', id: 'know', icon: 'navigation.recall', title: 'Recall', description: 'Keep notes and revisit knowledge.' },
+  { domain: 'Infra', id: 'space', icon: 'navigation.space', title: 'Space', description: 'Work by project, worktree or topic.' },
+  { domain: 'Infra', id: 'automation', icon: 'object.automation', title: 'Automation', description: 'Schedule, trigger, continue and follow up.' },
+  { domain: 'Infra', id: 'cluster', icon: 'object.settings-cluster', title: 'Cluster', description: 'Connect machines and share resources.' }
+] as const satisfies readonly { domain: string; id: string; icon: SemanticIconId; title: string; description: string }[]
 
 export type SettingsPaneProps = {
   config: AppConfig
@@ -77,7 +80,9 @@ export type SettingsModule = SettingsPlacement & {
   description: string
   keywords: string
   searchTargets?: readonly SettingsSearchTarget[]
-  subpages?: readonly { field: string; title: string; description?: string }[]
+  /** Optional context within a group, shared by all navigation and search surfaces. */
+  branch?: string
+  subpages?: readonly { field: string; title: string; description?: string; revealField?: true }[]
   icon: ComponentType<{ size?: number | undefined; animation?: IconAnimation | undefined }>
   /** This module's authored icon supports a finite navigation-selection gesture. */
   selectionAnimation?: boolean
@@ -88,7 +93,7 @@ export type SettingsModule = SettingsPlacement & {
 }
 
 export type SettingsNavGroup<Module extends SettingsModule = SettingsModule> =
-  typeof SETTINGS_GROUPS[number] & { items: Module[] }
+  typeof SETTINGS_GROUPS[number] & { items: Module[]; startsDomain: boolean }
 
 /** All navigation surfaces derive from the same compiled contributions. */
 export function createSettingsCatalog<const Modules extends readonly SettingsModule[]>(modules: Modules) {
@@ -105,7 +110,9 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
   }
 
   function category(module: SettingsModule) {
-    return connectorLibrary(module)?.title ?? SETTINGS_GROUPS.find(group => group.id === module.group)!.title
+    const group = SETTINGS_GROUPS.find(candidate => candidate.id === module.group)!
+    const branch = connectorLibrary(module)?.title ?? module.branch
+    return [group.domain, group.title === group.domain ? null : group.title, branch].filter(Boolean).join(' / ')
   }
 
   function matchingPages(query: string): Modules[number][] {
@@ -125,7 +132,9 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
   function searchResults(query: string) {
     const normalized = query.trim().toLowerCase()
     if (!normalized) return []
-    return matchingPages(query).map(module => ({
+    return matchingPages(query).sort((left, right) =>
+      Number(right.title.toLowerCase() === normalized) - Number(left.title.toLowerCase() === normalized)
+    ).map(module => ({
       category: category(module),
       module,
       targets: ((module as SettingsModule).searchTargets ?? []).filter(target =>
@@ -135,9 +144,12 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
 
   function navGroups(query: string): SettingsNavGroup<Modules[number]>[] {
     const visible = visibleSections(query)
+    let previous: string | undefined
     return SETTINGS_GROUPS.flatMap((group) => {
       const items = visible.filter((module) => module.group === group.id)
-      return items.length === 0 ? [] : [{ ...group, items }]
+      const startsDomain = previous !== group.domain
+      if (items.length) previous = group.domain
+      return items.length === 0 ? [] : [{ ...group, items, startsDomain }]
     })
   }
 

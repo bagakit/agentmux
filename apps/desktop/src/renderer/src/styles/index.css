@@ -45,9 +45,9 @@
 @import './toolkit-tui.css';
 @import './surfaces.css';
 @import './settings-search.css';
-@import './settings-groups.css';
 @import './settings-theme.css';
 @import './settings-overview.css';
+@import './settings-groups.css';
 @import './settings-toolkit.css';
 @import './toolkit-custom.css';
 @import './mobile-connection.css';

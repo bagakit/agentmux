@@ -38,7 +38,9 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
     </button> : null}
     {groups.map(group => {
       const open = searching || expanded.has(group.id)
-      return <div key={group.id} className="settings-nav-section" data-settings-group={group.id}>
+      return <div key={group.id} className="settings-nav-section" data-settings-group={group.id}
+        data-settings-domain={group.startsDomain ? group.domain : undefined} data-domain-group={group.domain === group.title || undefined}>
+        {group.startsDomain && group.domain !== group.title && <h3 className="settings-domain-label">{group.domain}</h3>}
         {searching ? <p className="settings-nav-group"><span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span></p> : <button type="button" className="settings-nav-group" data-settings-group-toggle={group.id} aria-expanded={open} aria-controls={`settings-nav-${group.id}`} title={group.description}
           onClick={() => setExpanded(current => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next })}>
           <span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span>{group.id === 'cluster' && !open && nodeAttention ? <LocalNodeRecoveryDot /> : null}<DisclosureIcon size={12} aria-hidden="true" />
@@ -48,7 +50,7 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
             const Icon = item.icon
             return <Fragment key={item.id}>
               <button type="button" className={selected === item.id ? 'selected' : ''} aria-current={selected === item.id ? 'page' : undefined} title={`${item.title}: ${item.description}`} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
-                <Icon size={15} animation={item.selectionAnimation && selected === item.id ? 'selection' : 'none'} /><span><strong>{item.title}</strong></span>{item.id === 'network-node' && open && nodeAttention ? <LocalNodeRecoveryDot /> : null}
+                <Icon size={15} animation={item.selectionAnimation && selected === item.id ? 'selection' : 'none'} /><span>{item.branch && <small className="settings-branch">{item.branch}</small>}<strong>{item.title}</strong></span>{item.id === 'network-node' && open && nodeAttention ? <LocalNodeRecoveryDot /> : null}
               </button>
               {!searching && item.subpages ? <div className="settings-nav-children" role="group" aria-label={item.title}>
                 {item.subpages.map(child => {
