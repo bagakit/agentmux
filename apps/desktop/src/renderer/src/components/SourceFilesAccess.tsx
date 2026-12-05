@@ -109,7 +109,7 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
       <button className="small-button" disabled={busy} onClick={() => { setBusy(true); void useAppStore.getState().inspectFileCreation(key).catch(cause => setIssue(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false)) }}>Check original file</button>
     </div>)}
     {retainedFolders.map(([key, folder]) => <div key={key} className="file-operation-service__request">
-      <span>Folder registration · {folder.workspace.path}</span>
+      <span>Folder registration · {folder.packet.directory.workspacePath}</span>
       <small>{folder.packet.runtimeId}</small>
       <p>{folder.issue ?? 'The original folder registration request is retained at its original Source.'}</p>
       <button className="small-button" disabled={busy} onClick={() => { setBusy(true); void useAppStore.getState().inspectFilesFolderRequest(key).catch(cause => setIssue(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false)) }}>Check original registration</button>

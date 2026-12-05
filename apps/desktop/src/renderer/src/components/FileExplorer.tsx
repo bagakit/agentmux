@@ -27,7 +27,9 @@ import { scratchTopicIdFromDirectoryName, scratchWorkspaceFilePath } from '@agen
 import { api } from '../lib/api'
 import { getFileTypeIcon } from '../lib/file-type-icons'
 import { documentKey } from '../lib/workbench-tabs'
-import { chooseWorkspaceDirectory, fileNavigationSelection, useAppStore } from '../store'
+import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
+import { openSourceDirectoryProject } from '../lib/source-directory-project'
+import { chooseWorkspaceDirectory, fileNavigationSelection, watchFileNavigation, useAppStore } from '../store'
 import { useWorkspaceResource } from '../hooks/useWorkspaceResource'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { FileNameText } from './FileNameText'
@@ -883,6 +885,18 @@ export function FileExplorer({
     if (!workspace || !node.isDirectory) return
     try {
       tree.assertCurrent()
+      if (locator?.mount.hostId.startsWith(meshSpaceSourcePrefix) && locator.resource.hostId === 'local') {
+        fileRevealRef.current?.abort()
+        const intent = new AbortController()
+        fileRevealRef.current = intent
+        const navigation = watchFileNavigation(undefined, intent.signal)
+        try {
+          const path = await nativeDirectoryPath(node.path)
+          await openSourceDirectoryProject(workspace, locator, path, node.name, () => navigation.current() &&
+            useAppStore.getState().sourceFilesInputs.selections[workspace.id]?.locator === locator)
+        } finally { navigation.release() }
+        return
+      }
       const path = confirmedPhysicalPath(node.path)
       const requiresConnection = !!locator || fileHostId !== 'local'
       const expectedHost = requiresConnection ? useAppStore.getState().config?.hosts.find(host => host.id === fileHostId) : undefined
