@@ -85,6 +85,6 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
   }
 }], test: { include: tests, setupFiles: [resolve(root, 'vitest.setup.ts')],
   ...(mode === 'codex-authentication' ? { testNamePattern: 'reports a native authentication prerequisite and retries the original initialization without any Prompt or duplicate thread' } : {}),
-  ...(mode === 'completion' ? { testNamePattern: 'unique machine IDs|missing unique child identity|generic unknown preserves child|native main success preserves live children|original native outcome|Codex (observed completion|retained completion|Stop and SubagentStop)' } : {}),
+  ...(mode === 'completion' ? { testNamePattern: 'unique machine IDs|missing unique child identity|generic unknown preserves child|native main success preserves live children|original native outcome|Codex (observed completion|observed turn models|retained completion|Stop and SubagentStop)' } : {}),
   ...(mode === 'startup-mutation' ? { testNamePattern: 'actual Mote setup keeps first-query|post-resume login keeps' } : {}),
   passWithNoTests: false, maxWorkers: 1, fileParallelism: false, testTimeout: 30000, hookTimeout: 15000 } })

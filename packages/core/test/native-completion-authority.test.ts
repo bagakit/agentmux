@@ -40,7 +40,7 @@ type NativeFixture = boolean | 'codex-rollout' | 'codex-retained' | 'codex-retai
   | 'codex-retained-without-main' | 'codex-retained-oversized-suffix' | 'codex-retained-invalid-main'
 async function fixture(providerId: AgentProviderId, hook = native.get(providerId).hook, observeNative: NativeFixture = false) {
   const root = await mkdtemp(join(tmpdir(), 'amx-completion-'))
-  for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key)) vi.stubEnv(key, undefined)
+  for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key) && key !== 'AGENTMUX_TEST_OBJECT_CLI') vi.stubEnv(key, undefined)
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', root); vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
   const retainedChildren = typeof observeNative === 'string' && observeNative !== 'codex-rollout'
@@ -396,6 +396,51 @@ describe('native completion authority through actual Core consumers', () => {
     expect(mainActivityFact(await h.saved())).toEqual(mainActivityFact(endedMain))
     expect((await h.client.statusAgent(h.original.agentSessionId)).observation.semantic).toBe('idle')
     expect(agentTurnCompletionIdentity(await h.saved())).toBeDefined()
+  })
+
+  it('Codex observed turn models follow the original Session through inspect and Desktop without becoming settings', async () => {
+    const [{ RuntimeController }, { projectRuntimeEvent }] = await Promise.all([
+      import('../../../apps/desktop/src/main/runtime-controller.js'), import('../../../apps/desktop/src/renderer/src/lib/session-state.js')
+    ])
+    const h = await fixture('codex', generic, 'codex-rollout')
+    const appendContext = (turn: string, model: string, thread = 'original-native') =>
+      appendFile(h.transcriptPath, JSON.stringify({ type: 'turn_context', timestamp: new Date().toISOString(),
+        payload: { thread_id: thread, turn_id: turn, model } }) + '\n')
+    await appendContext('original-turn', 'first-model')
+    await appendContext('original-turn', 'foreign-model', 'other-native')
+    await h.appendNative({ type: 'task_complete', thread_id: 'original-native', turn_id: 'original-turn' })
+    await h.feed('begin', {})
+    await h.observer()
+    const first = { nativeSessionId: 'original-native', nativeTurnId: 'original-turn', id: 'first-model' }
+    await vi.waitFor(() => expect(h.client.agentSession(h.original.agentSessionId).nativeTurnModel).toEqual(first))
+    expect(await h.saved()).not.toHaveProperty('nativeTurnModel')
+    const server = new AgentMuxControlServer({ socketPath: join(h.root, 'turn.sock'), coreClients: () => [{ hostId: 'local', client: h.client }] })
+    await server.start(); cleanup.push(() => server.stop())
+    const cli = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'agent', 'inspect', '--session', h.original.agentSessionId], objectCliEnvironment(h.root))
+    expect(cli.code, cli.stderr).toBe(0)
+    const inspected = JSON.parse(cli.stdout).result.status.session
+    expect(inspected.nativeTurnModel).toEqual(first)
+    expect(inspected.nativeConfiguration).toBeUndefined()
+    const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private fixture' }], executors: {}, workspaces: [],
+      appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, more: true, saveBookmark: true } } }
+    const controller = new RuntimeController(h.store, async () => h.desktopClient)
+    controller.commit(await controller.prepare(config)); cleanup.push(async () => controller.dispose())
+    const snapshot = await controller.snapshot(config)
+    expect(snapshot.sessions[0]).toMatchObject({ nativeTurnModel: first })
+    const view = { sessions: snapshot.sessions, timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
+    await appendContext('next-turn', 'second-model')
+    const event = await vi.waitFor(() => {
+      const hit = h.events.find(e => e.type === 'agent-session' && e.session.nativeTurnModel?.id === 'second-model')
+      expect(hit).toBeDefined()
+      return hit!
+    })
+    const updated = projectRuntimeEvent(view, { type: 'core', hostId: 'local', event }).state
+    expect(updated.sessions[0]).toMatchObject({ nativeTurnModel: { ...first, nativeTurnId: 'next-turn', id: 'second-model' } })
+    await h.appendNative({ type: 'task_started', turn_id: 'unknown-turn', model: 'ignored-outside-context' })
+    await vi.waitFor(() => expect(h.client.agentSession(h.original.agentSessionId).semanticStatus?.nativeTurnId).toBe('unknown-turn'))
+    const session = h.client.agentSession(h.original.agentSessionId)
+    expect(session.nativeTurnModel).toBeUndefined()
+    expect(projectRuntimeEvent(updated, { type: 'core', hostId: 'local', event: { type: 'agent-session', session } }).state.sessions[0]).not.toHaveProperty('nativeTurnModel')
   })
 
   it('Codex observed completion reaches the original CLI and Focus child without altering the main turn', async () => {

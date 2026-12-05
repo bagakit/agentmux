@@ -315,6 +315,30 @@ it('the shared selector preserves native groups, filters the directory and never
   expect(document.querySelector('.selection-field__group')?.textContent).toBe('Second native group')
 })
 
+it('shows the recorded turn model only when current configuration is unknown and never offers it as a choice', async () => {
+  const base = composerSession()
+  const original = { ...base, nativeHandle: { kind: 'provider' as const, providerId: base.providerId, sessionId: 'native-original' },
+    nativeTurnModel: { nativeSessionId: 'native-original', nativeTurnId: 'first-turn', id: 'turn-only-model' } }
+  vi.mocked(api.sessions.inspectConfiguration).mockResolvedValue(inspection(original, null))
+  useAppStore.setState({ sessions: [original] })
+  await dom.render(<AgentSessionComposer sessionId={original.id} />)
+  const trigger = dom.container.querySelector<HTMLButtonElement>('.composer-model-picker')!
+  const visible = () => dom.container.querySelector('.composer-model-picker .selection-field__choice')!.textContent
+  expect(visible()).toBe('Last: turn-only-model')
+  expect(trigger.dataset.value).toBeUndefined()
+  expect(trigger.title).toContain('Last observed turn: turn-only-model')
+  await openModel()
+  expect(document.querySelector('.model-picker')?.textContent).toContain('The current selection is unknown.')
+  expect(document.querySelector('.model-picker [role="option"]')).toBeNull()
+  await act(async () => useAppStore.setState({ sessions: [{ ...original, nativeConfiguration: configuration }] }))
+  expect(visible()).toBe('Original Model')
+  expect(trigger.dataset.value).toBe('model-a')
+  await act(async () => useAppStore.setState({ sessions: [base] }))
+  expect(visible()).toBe('Model —')
+  expect(api.sessions.inspectInformation).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
 it('an unconfirmed native observation shows its last model and issue while keeping the directory and unrelated input usable', async () => {
   const unconfirmed: AgentConfigurationSnapshot = { ...configuration, observation: { ...configuration.observation!, state: 'unconfirmed', issue: { code: 'SOURCE_GAP', message: 'Original configuration observer has a gap' } } }
   await dom.render(<NativeConfigurationPicker {...pickerProps()} snapshot={unconfirmed} information={information} />)
