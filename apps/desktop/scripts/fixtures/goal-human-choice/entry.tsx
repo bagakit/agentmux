@@ -41,11 +41,15 @@ Object.assign(window, { referenceSurfaceFixture: {
     updateThemeSelection({ appAppearance: mode })
   },
   focus() { flushSync(() => useAppStore.setState({ mainSurface: 'agents', focusView: 'list', selectedDemandId: null })) },
+  interruptReply() {
+    useAppStore.setState({ answerGoalDecision: async () => { throw new Error('Could not reach the original Host.') } })
+  },
   localized() {
     const localized = { ...request, id: 'review-checks', question: '修复已经提交，剩下四项检查交给谁继续？',
       context: '69 张工单都已通过，还有 3 项差距和 1 项未核实。验收前还需要补齐这些证据。',
       options: [{ id: 'reviewer', label: '交给评审者', consequence: '由评审者核对这四项。修复 Agent 保留当前会话，等有新问题再接手。' },
-        { id: 'continue', label: '由修复 Agent 继续核对', consequence: '修复 Agent 先补齐证据，再请求评审。记录保存在 reports/workspace/restore-after-restart/checks-to-review.json。' }] }
+        { id: 'continue', label: '由修复 Agent 继续核对', consequence: '修复 Agent 先补齐证据，再请求评审。记录保存在 reports/workspace/restore-after-restart/checks-to-review.json。' },
+        { id: 'wait', label: '等下次更新后再复核', consequence: '先保留现有记录。下一版安装完成后，再用实机验证这四项。' }] }
     flushSync(() => useAppStore.setState({ demands: { [goal.id]: { ...goal, decisionRequests: [localized] } } }))
   },
   answered() {

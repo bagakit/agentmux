@@ -31,6 +31,27 @@ function pick() { return act(async () => container.querySelector<HTMLInputElemen
 const requests = () => bridge.invoke.mock.calls.flatMap(([channel, request]) =>
   channel === 'goals:execute' && (request as { operation?: string }).operation === 'demand.decision' ? [request] : [])
 
+it('compares the original consequences and keeps the recommendation separate from the selected row', async () => {
+  await mount()
+  const group = container.querySelector<HTMLElement>('.goal-decision [role="radiogroup"]')!
+  const rows = [...group.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+  const namedBy = (node: HTMLElement, attr: string) => document.getElementById(node.getAttribute(attr)!)?.textContent
+  expect(namedBy(group, 'aria-labelledby')).toBe(question)
+  expect(namedBy(group, 'aria-describedby')).toBe('The original repair is complete.')
+  expect(rows.map(row => namedBy(row, 'aria-describedby'))).toEqual(['The repair Agent checks.', 'The reviewer checks.'])
+  expect(rows.map(row => namedBy(row, 'aria-labelledby'))).toEqual(['Keep working', expect.stringContaining('Recommended')])
+  const marks = () => [...group.querySelectorAll('.goal-decision__index')].map(mark => mark.querySelector('svg') ? 'selected' : mark.textContent)
+  expect(marks()).toEqual(['1', '2'])
+  for (const index of [1, 0]) {
+    await act(async () => rows[index]!.closest('label')!.click())
+    expect(rows[index]!.checked).toBe(true)
+    expect(marks()).toEqual(index ? ['1', 'selected'] : ['selected', '2'])
+    expect(namedBy(rows[1]!, 'aria-labelledby')).toContain('Recommended')
+    expect(button().disabled).toBe(false)
+    expect(requests()).toEqual([])
+  }
+})
+
 it('routes an explicit choice through the original Goals UI, preload, Main and Host without lifecycle or acceptance side effects', async () => {
   const stop = vi.spyOn(api.sessions, 'stop'), accept = vi.spyOn(useAppStore.getState(), 'acceptDemandResult')
   await mount()
