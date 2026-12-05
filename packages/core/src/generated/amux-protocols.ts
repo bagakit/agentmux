@@ -471,7 +471,8 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "mote-thread": "This is scheduled Mote work in Thread {{thread}}. Use authorized work from this Mote’s workspace. Keep the scope, evidence and follow-ups attached to this Thread.",
     "mote-thread-report": "This is scheduled Mote work in Thread {{thread}}. Use authorized work from this Mote’s workspace. Keep the scope, evidence and follow-ups attached to this Thread. Publish the report through amux schedule result publish using scheduleId {{schedule}}, occurrenceAt {{occurrence}} and inputOperationId {{operation}}. Read the command's --help for result forms. A saved report records work and sources. Independent verification and adoption have their own receipts.",
     "mote-thread-predecessor": "This Thread’s earlier executor is retained as Agent Session {{session}}. Its last accepted input was {{operation}}. Read the original evidence if it is still available and within this Thread’s scope.",
-    "automation": "Original continuation: {{automation}}."
+    "automation": "Original continuation: {{automation}}.",
+    "mote-event": "A private Mote rule matched {{event}} ({{count}} messages). Calendar receipt {{receipt}}, rule {{rule}}, revision {{revision}}. Use this event only within the original delegation. No message body, sender identity, permission to forward or authority to act as the user is included."
   },
   "sharing": {
     "wire": "--- amux : {{kind}} ---\n{{body}}\n-----"
@@ -1050,6 +1051,13 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "automation": [
       "automation"
+    ],
+    "mote-event": [
+      "event",
+      "count",
+      "receipt",
+      "rule",
+      "revision"
     ]
   },
   "sharing": {

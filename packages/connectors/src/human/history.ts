@@ -1,8 +1,8 @@
 import { AgentMuxError, parseContextRange, type ContextRange, type ContextSignal, type ContextSource } from '@agentmux/core'
 
 // Keep the native whole-second window across restarts, including the exact
-// millisecond cut for an explicit backfill. An absent page means exhausted.
-type Window = { start: number; end: number; range?: ContextRange }
+// millisecond cut for a backfill or the start of a live watch. An absent page means exhausted.
+type Window = { start: number; end: number; range?: ContextRange; liveFrom?: number }
 type Cursor = Window & { page?: string | null; probe?: string; count?: number }
 const encode = ({ accountId, channelId }: ContextSource, window: Cursor) =>
   JSON.stringify({ accountId, channelId, ...window })
@@ -24,7 +24,12 @@ function restore(source: ContextSource, cursor: string | null): Cursor {
   try { saved = JSON.parse(cursor) } catch { return invalid(source) }
   if (saved?.accountId !== source.accountId || saved.channelId !== source.channelId) return invalid(source)
   const { start, end, page, probe = page, count = 1 } = saved
-  const bounds = saved.range === undefined ? { start, end } : backfill(saved.range)
+  const bounds: Window = saved.range === undefined ? { start, end } : backfill(saved.range)
+  if (saved.liveFrom !== undefined) {
+    if (saved.range !== undefined || !Number.isSafeInteger(saved.liveFrom) ||
+        Math.floor(saved.liveFrom / 1000) !== start) return invalid(source)
+    bounds.liveFrom = saved.liveFrom
+  }
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end ||
       start !== bounds.start || end !== bounds.end) return invalid(source)
   if (page === null) return bounds
@@ -34,13 +39,25 @@ function restore(source: ContextSource, cursor: string | null): Cursor {
   }
   // A backfill must never turn into a live read. For live reads revisit
   // the boundary second; the store deduplicates by source and native ID.
-  if (saved.range || now < end) return invalid(source)
+  if (saved.range) return invalid(source)
+  // A watch opened during its first second may still be within that second.
+  // Revisit it with the original millisecond cut, even on immediate retries.
+  if (bounds.liveFrom !== undefined && end === start + 1 && now >= start)
+    return { ...bounds, end: Math.max(now, end) }
+  if (now < end) return invalid(source)
   return { start: end - 1, end: now }
 }
 
+export function openLiveWindow(source: ContextSource, from: number) {
+  const now = Date.now()
+  if (!Number.isSafeInteger(from) || from < 0 || from > now) return invalid(source)
+  const start = Math.floor(from / 1000)
+  return encode(source, { start, end: Math.max(start + 1, Math.floor(now / 1000)), liveFrom: from, page: null })
+}
+
 export function openHistoryWindow(source: ContextSource, cursor: string | null, input?: ContextRange) {
-  const { start, end, range } = input === undefined ? restore(source, cursor) : backfill(input)
-  return encode(source, { start, end, ...(range && { range }), page: null })
+  const { start, end, range, liveFrom }: Window = input === undefined ? restore(source, cursor) : backfill(input)
+  return encode(source, { start, end, ...(range && { range }), ...(liveFrom !== undefined && { liveFrom }), page: null })
 }
 
 export function historyWindow(source: ContextSource, cursor: string | null, end: 'inclusive-second' | 'exclusive') {
@@ -53,7 +70,8 @@ export function historyWindow(source: ContextSource, cursor: string | null, end:
       // native window. A manual backfill trims the requested millisecond cut.
       const until = (window.end + Number(end === 'inclusive-second')) * 1000
       if (!range && items.some(({ at }) => at < window.start * 1000 || at >= until)) return invalid(source)
-      const events = range ? items.filter(({ at }) => at >= range.from && at < range.to) : items
+      const events = range ? items.filter(({ at }) => at >= range.from && at < range.to) :
+        window.liveFrom === undefined ? items : items.filter(({ at }) => at >= window.liveFrom!)
       if (next === undefined) return { events, cursor: encode(source, window), more: false }
       // One checkpoint per doubling interval detects long token cycles
       // with bounded metadata, including after reopening the Host.

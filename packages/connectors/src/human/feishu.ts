@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readPage, userToken } from './access.js'
-import { historyWindow, openHistoryWindow } from './history.js'
+import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 
@@ -50,8 +50,7 @@ async function authenticate(source: ContextSource, directory?: string, signal?: 
   return token
 }
 
-function project(item: unknown, chat: string): ContextSignal {
-  const row = record(item)
+function project(row: Record<string, unknown>, chat: string): ContextSignal {
   if (row.chat_id !== chat || typeof row.create_time !== 'string' || !/^\d+$/u.test(row.create_time) ||
       typeof row.msg_type !== 'string' || row.deleted !== undefined && typeof row.deleted !== 'boolean') return invalid()
   const sender = record(row.sender)
@@ -92,6 +91,23 @@ function project(item: unknown, chat: string): ContextSignal {
   return parseContextSignal(event)
 }
 
+// A history sender can also be an app or a system actor. Keep their messages in
+// history but never infer a human or an @ reference from the rendered body.
+function inbound(row: Record<string, unknown>, event: ContextSignal, self: string) {
+  const sender = record(row.sender)
+  return sender.sender_type === 'user' && sender.id_type === 'open_id' && !sender.open_bot_id &&
+    isOpenId(event.senderId) && event.senderId !== self && !event.deleted &&
+    (row.updated === undefined || row.updated === false) && (event.updatedAt === undefined || event.updatedAt === event.at) &&
+    (event.kind !== 'other' || ['sticker','share_chat','share_user','folder','merge_forward','location'].includes(String(row.msg_type)))
+}
+
+function mentionsSelf(row: Record<string, unknown>, self: string) {
+  return Array.isArray(row.mentions) && row.mentions.some(item => {
+    const mention = record(item)
+    return mention.id_type === 'open_id' && mention.id === self
+  })
+}
+
 function matchesText(body: unknown, expected: string) {
   try {
     const { content } = record(body)
@@ -103,12 +119,14 @@ function matchesText(body: unknown, expected: string) {
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
   return {
     adapterId: 'feishu',
-    capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send'],
+    capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
     async account(signal) {
       return (await userIdentity(directory, signal)).accountId
     },
     openWindow: openHistoryWindow,
-    async collect(input, cursor, assertCurrent, signal) {
+    openLiveWindow,
+    async collect(input, cursor, assertCurrent, signal, options) {
+      const automation = options?.automation === true
       const source = { ...input }
       const window = historyWindow(source, cursor, 'inclusive-second')
       const { start, end, page } = window
@@ -123,8 +141,25 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       const data = await request(messages + '?' + query, token, signal)
       if (!Array.isArray(data.items) || data.items.length > pageSize || typeof data.has_more !== 'boolean') return invalid()
       const next = data.has_more ? feishuIdentity(data.page_token) : undefined
-      const events = data.items.map(item => project(item, source.channelId))
-      return window.result(events, next)
+      const rows = data.items.map(record)
+      const events = rows.map(item => project(item, source.channelId))
+      const result = window.result(events, next)
+      if (!automation || window.range) return result
+      const candidates = rows.map((row, i) => events[i]!.at >= (window.liveFrom ?? 0) && inbound(row, events[i]!, source.accountId))
+      if (!candidates.some(Boolean)) return result
+      await assertCurrent()
+      signal?.throwIfAborted()
+      const chat = await request('/im/v1/chats/' + source.channelId, token, signal).catch(() => undefined)
+      signal?.throwIfAborted()
+      if (!chat || chat.chat_id !== undefined && chat.chat_id !== source.channelId ||
+          chat.chat_status !== undefined && chat.chat_status !== 'normal' ||
+          chat.chat_mode !== 'p2p' && chat.chat_mode !== 'group' && chat.chat_mode !== 'topic')
+        return { ...result, automationIssue: 'Feishu chat mode unconfirmed. Check chat access and retry the original page.' }
+      events.forEach((event, i) => {
+        if (candidates[i]) event.automationEvent = chat.chat_mode === 'p2p' ? 'direct' :
+          mentionsSelf(rows[i]!, source.accountId) ? 'mention' : 'group'
+      })
+      return result
     },
     async send(input, { operationId, text }, assertCurrent, signal) {
       const source = { ...input }

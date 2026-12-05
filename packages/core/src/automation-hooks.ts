@@ -3,16 +3,30 @@ import { rpcRecord } from './rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
 import { id, integer, parseContextSource, type ContextSource } from './context/human.js'
 
-/** Event rules refer to an existing grant. An occurrence is a calendar entry, never a new input. */
+import type { UserContextCaller } from './context/amux.js'
+
+export type AutomationHookEvent = 'group' | 'mention' | 'direct'
+export type AutomationHookRule = {
+  event: AutomationHookEvent; thread: 'shared' | 'reuse'; prompt: string
+  debounceMs: number; maxWaitMs: number; revision: number
+}
+export type AutomationHookExecution = {
+  event: AutomationHookEvent; count: number; revision: number
+  status: 'pending' | 'accepted' | 'unknown' | 'cancelled' | 'completed' | 'failed'
+  threadId?: string; agentSessionId?: string; issue?: string
+}
+/** The original enabled flag controls only calendar recording. Executions require explicit rules. */
 type Home = { target: MotePreferencesTarget }
-export type AutomationHook = { subscriptionId: string; source: ContextSource; enabled: boolean }
+export type AutomationHook = { subscriptionId: string; source: ContextSource; enabled: boolean
+  executable?: boolean; delegated?: boolean
+  rules?: (AutomationHookRule & { enabled: boolean; issue?: string })[] }
 export type AutomationHookReceipt = {
-  id: number; at: number; subscriptionId: string; scheduleId: string; submissionId: string; through: number
+  id: number; at: number; subscriptionId: string; scheduleId: string; submissionId: string; through: number; execution?: AutomationHookExecution
 }
 export type AutomationHookBucket = { from: number; count: number; firstAt: number; lastAt: number }
 export type AutomationHookParamsMap = {
   'automation.hooks': Home & { after?: string }
-  'automation.hook': Home & { subscriptionId: string; enabled: boolean }
+  'automation.hook': Home & { subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean }
   'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number }
 }
 export type AutomationHookResultMap = {
@@ -23,7 +37,7 @@ export type AutomationHookResultMap = {
 export type AutomationHookMethod = keyof AutomationHookParamsMap
 export type AutomationHookPort = {
   call<M extends AutomationHookMethod>(method: M, params: AutomationHookParamsMap[M],
-    caller: { assertCurrent(): Promise<void>; signal?: AbortSignal }): Promise<AutomationHookResultMap[M]>
+    caller: UserContextCaller): Promise<AutomationHookResultMap[M]>
 }
 export const AUTOMATION_HOOK_METHODS = {
   'automation.hooks': 'short', 'automation.hook': 'short', 'automation.history': 'short'
@@ -40,7 +54,7 @@ function invalid(code: typeof request | typeof response): never {
 export function parseAutomationHookParams<M extends AutomationHookMethod>(method: M, value: unknown): AutomationHookParamsMap[M] {
   const keys = {
     'automation.hooks': ['target', 'after'],
-    'automation.hook': ['target', 'subscriptionId', 'enabled'],
+    'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated'],
     'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit']
   }
   if (!isAutomationHookMethod(method)) invalid(request)
@@ -48,7 +62,8 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
   if (parseMotePreferencesTarget(p.target).expectedResource.hostId !== 'local') invalid(request)
   if (method === 'automation.hook') {
     id(p.subscriptionId, request)
-    if (typeof p.enabled !== 'boolean') invalid(request)
+    if (typeof p.enabled !== 'boolean' || ('delegated' in p && (typeof p.delegated !== 'boolean' || 'rule' in p))) invalid(request)
+    if ('rule' in p) checkRule(p.rule, request)
   } else if (method === 'automation.hooks') {
     if ('after' in p) id(p.after, request)
   } else {
@@ -71,10 +86,39 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
   return p as AutomationHookParamsMap[M]
 }
 
+function checkRule(value: unknown, code: typeof request | typeof response) {
+  const item = rpcRecord(value, ['event','thread','prompt','debounceMs','maxWaitMs','revision',
+    ...(code === response ? ['enabled','issue'] : [])], code)
+  if (!['group','mention','direct'].some(key => key === item.event) ||
+      item.thread !== 'reuse' && item.thread !== 'shared' || typeof item.prompt !== 'string' ||
+      !item.prompt.trim() || item.prompt.length > 8192 || item.prompt.includes('\0') ||
+      integer(item.maxWaitMs,code,1) > 3600000 || integer(item.debounceMs,code) > Number(item.maxWaitMs)) invalid(code)
+  integer(item.revision,code,code === response ? 1 : 0)
+  if (code === response && typeof item.enabled !== 'boolean') invalid(response)
+  if ('issue' in item) id(item.issue,code)
+  return item.event
+}
+
 function hook(value: unknown): AutomationHook {
-  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled'], response)
-  if (typeof item.enabled !== 'boolean') invalid(response)
-  return { subscriptionId: id(item.subscriptionId), source: parseContextSource(item.source), enabled: item.enabled }
+  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','executable','rules'], response)
+  if (typeof item.enabled !== 'boolean' || ('delegated' in item && typeof item.delegated !== 'boolean') ||
+      ('executable' in item && typeof item.executable !== 'boolean')) invalid(response)
+  if ('rules' in item && (!Array.isArray(item.rules) || item.rules.length > 3 ||
+      new Set(item.rules.map(rule => checkRule(rule,response))).size !== item.rules.length)) invalid(response)
+  id(item.subscriptionId)
+  parseContextSource(item.source)
+  return item as AutomationHook
+}
+
+function execution(value: unknown) {
+  const e = rpcRecord(value,['event','count','status','threadId','agentSessionId','revision','issue'],response)
+  if (!['group','mention','direct'].some(key => e.event === key) ||
+      !['pending','accepted','unknown','cancelled','completed','failed'].some(key => e.status === key)) invalid(response)
+  integer(e.count,response,1)
+  integer(e.revision,response,1)
+  for (const key of ['threadId','agentSessionId','issue']) if (key in e) id(e[key])
+  if (('threadId' in e) !== ('agentSessionId' in e) ||
+      (e.status === 'accepted' || e.status === 'completed') && !e.threadId) invalid(response)
 }
 
 function history(value: unknown, input: AutomationHookParamsMap['automation.history']) {
@@ -97,7 +141,8 @@ function history(value: unknown, input: AutomationHookParamsMap['automation.hist
     if (buckets.length || events.length > limit) invalid(response)
     let previous = before
     for (const value of events) {
-      const event = rpcRecord(value, ['id', 'at', 'subscriptionId', 'scheduleId', 'submissionId', 'through'], response)
+      const event = rpcRecord(value, ['id', 'at', 'subscriptionId', 'scheduleId', 'submissionId', 'through', 'execution'], response)
+      if ('execution' in event) execution(event.execution)
       id(event.subscriptionId); id(event.scheduleId); id(event.submissionId)
       integer(event.through, response, 1)
       const key = integer(event.id, response, 1), at = integer(event.at)
@@ -115,7 +160,13 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
     return history(value, input) as AutomationHookResultMap[M]
   if (method === 'automation.hook' && 'enabled' in input) {
     const result = hook(value)
-    if (result.subscriptionId !== input.subscriptionId || result.enabled !== input.enabled) invalid(response)
+    if (result.subscriptionId !== input.subscriptionId || input.delegated !== undefined && !!result.delegated !== input.delegated) invalid(response)
+    if (input.rule) {
+      const saved = result.rules?.find(rule => rule.event === input.rule!.event)
+      if (!saved || saved.enabled !== input.enabled || saved.revision !== input.rule.revision + 1 ||
+          saved.prompt !== input.rule.prompt || saved.thread !== input.rule.thread ||
+          saved.debounceMs !== input.rule.debounceMs || saved.maxWaitMs !== input.rule.maxWaitMs) invalid(response)
+    } else if (input.delegated === undefined && result.enabled !== input.enabled) invalid(response)
     return result as AutomationHookResultMap[M]
   }
   if (method !== 'automation.hooks') invalid(response)

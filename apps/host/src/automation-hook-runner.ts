@@ -1,0 +1,196 @@
+import { AgentMuxError, parseContextSignal, type AutomationHookReceipt, type UserContextCaller } from '@agentmux/core'
+import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
+import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
+import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
+import { scopeKey } from './automation-hook-journal.js'
+import type { AutomationRules } from './automation-rules.js'
+import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
+import type { ContextMux } from './context/amux/index.js'
+import type { MoteContextOptions } from './context/mote/index.js'
+import { denied, type ContextStore } from './context/store.js'
+
+type Threads = ReturnType<typeof createMoteScheduleThreads>
+export type HookDestination = {
+  threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'>
+  resource(work:MoteInternalSchedule):Promise<{path:string}>
+}
+type Check = ReturnType<AutomationRules['due']>[number]
+type Batch = ReturnType<AutomationRules['ready']>[number]
+const retryIssue = 'Live event check unavailable. Check the original account, conversation access and Mote Home.'
+const deliveryIssue = 'Input unconfirmed. Keep the original Thread and check this receipt again.'
+
+/** Independent of Main heartbeats. No network, launch or store creation while idle. */
+export class HookRunner {
+  private readonly stop = new AbortController()
+  private timer?: NodeJS.Timeout
+  private destination?: HookDestination
+  private readonly checking = new Set<string>()
+  private readonly delivering = new Set<number>()
+
+  constructor(private readonly store:ContextStore,private readonly owner:ContextMux,
+    private readonly authorize:(target:MotePreferencesTarget,caller:UserContextCaller)=>Promise<string>,
+    private readonly privateAgent:MoteContextOptions['assertPrivateAgent']) {}
+
+  start(destination:HookDestination) {
+    this.destination = destination
+    this.wake()
+  }
+
+  wake() {
+    if (this.timer || !this.destination || this.stop.signal.aborted) return
+    this.timer = setTimeout(() => {
+      delete this.timer
+      void this.poll().catch(() => {
+        this.wake()
+        if (!this.stop.signal.aborted) console.warn('Automation event check unconfirmed. Retaining saved positions.')
+      })
+    },1000)
+    this.timer.unref()
+  }
+
+  close() { this.stop.abort(); clearTimeout(this.timer) }
+
+  async poll() {
+    if (!this.destination || this.stop.signal.aborted || !this.store.exists) return
+    const rules = this.store.hooks.rules
+    if (!rules) return
+    for (const batch of rules.preparing()) {
+      if (this.delivering.has(batch.id)) continue
+      const ref = this.destination.threads.inspectOccurrence(batch.schedule,batch.at)
+      if (ref?.accepted) rules.finish(batch.id,'accepted',ref)
+      else rules.retry(batch,true)
+    }
+    if (!rules.active()) return
+    this.wake()
+    const tasks:Promise<void>[] = []
+    for (const check of rules.due(Date.now())) {
+      if (this.checking.has(check.subscription) || this.checking.size >= 4) continue
+      this.checking.add(check.subscription)
+      tasks.push(this.collect(rules,check).finally(() => this.checking.delete(check.subscription)))
+    }
+    for (const batch of rules.ready(Date.now())) {
+      if (this.delivering.has(batch.id) || this.delivering.size >= 4) continue
+      this.delivering.add(batch.id)
+      tasks.push(this.deliver(rules,batch,this.destination).finally(() => this.delivering.delete(batch.id)))
+    }
+    await Promise.all(tasks)
+  }
+
+  private async grant(id:string) {
+    const signal = this.stop.signal
+    signal.throwIfAborted()
+    const {subscription,mote} = this.store.get(id)
+    if (!subscription.active || subscription.scope?.range || !this.owner.supportsAutomation(subscription.source.adapterId)) denied()
+    const current = await this.authorize(subscription.target,{ signal,assertCurrent:async () => signal.throwIfAborted() })
+    signal.throwIfAborted()
+    if (mote !== current || !this.store.get(id).subscription.active) denied()
+    return { subscription,mote }
+  }
+
+  private async collect(rules:AutomationRules,{subscription:id,cursor,since,more}:Check) {
+    const signal = AbortSignal.any([this.stop.signal,AbortSignal.timeout(30000)])
+    const check = async () => {
+      await this.grant(id)
+      signal.throwIfAborted()
+      rules.current(id,cursor)
+    }
+    try {
+      const {subscription:sub,mote} = await this.grant(id)
+      const adapter = this.owner.automationChannel(sub.source.adapterId)
+      await check()
+      if (cursor === null && adapter.openWindow) {
+        const first = adapter.openLiveWindow?.(sub.source,since) ?? adapter.openWindow(sub.source,null)
+        rules.freeze(id,null,first)
+        cursor = first
+      }
+      const start = cursor
+      const page = await adapter.collect({...sub.source},start,check,signal,{automation:true})
+      await check()
+      if (page.automationIssue) {
+        rules.postpone(id,cursor,'Native event classification unavailable. Verify conversation type and account permissions.',Date.now()+60000)
+        return
+      }
+      if (!page.cursor || typeof page.cursor !== 'string' || typeof page.more !== 'boolean' ||
+          page.more && start === page.cursor || !Array.isArray(page.events) || page.events.length > 50) denied()
+      rules.page(sub,scopeKey(sub.target,mote),cursor,page.cursor,page.more,page.events.map(parseContextSignal))
+    } catch (error) {
+      if (this.stop.signal.aborted) return
+      if (cursor && more && error instanceof Error && !('retryAt' in error)) {
+        try {
+          const reopened = this.owner.automationChannel(this.store.get(id).subscription.source.adapterId)
+            .openWindow?.(this.store.get(id).subscription.source,cursor)
+          if (reopened) { rules.freeze(id,cursor,reopened); cursor = reopened }
+        } catch { /* Keep the original continuation if even the frozen window is unavailable. */ }
+      }
+      const retry = error instanceof Error && 'retryAt' in error ? error.retryAt : undefined
+      rules.postpone(id,cursor,retryIssue,typeof retry === 'number' && Number.isSafeInteger(retry) && retry > Date.now()
+        ? retry : Date.now()+30000)
+    }
+  }
+
+  private async deliver(rules:AutomationRules,batch:Batch,{threads,resource}:HookDestination) {
+    const {id,subscription,schedule:scheduleId,at:occurrenceAt,submission:operationId} = batch
+    const check = async () => { await this.grant(subscription); rules.verify(batch) }
+    let claimed = false
+    try {
+      const { subscription:sub } = await this.grant(subscription)
+      rules.prune(batch)
+      const rule = rules.verify(batch)
+      const work:MoteInternalSchedule = { kind:'internal',mote:sub.target,thread:rule.thread }
+      if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
+      const {path} = await resource(work)
+      await check()
+      if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
+      if (!rules.claim(batch)) return
+      claimed = true
+      const note = renderAmuxProtocol('schedule-input','mote-event',{event:rule.event,count:String(batch.size),
+        receipt:String(id),rule:scheduleId,revision:String(batch.revision)})
+      const result = await threads.dispatch(work,rule.prompt+'\n\n'+note,{scheduleId,occurrenceAt,operationId},check,false,path,
+        undefined,undefined,undefined,async agentSessionId => {
+          await this.privateAgent(sub.target,{hostId:'local',agentSessionId},check)
+          await check()
+        },ref => rules.finish(id,'unknown',ref,deliveryIssue))
+      if (!this.stop.signal.aborted && result.agentSessionId)
+        rules.finish(id,'accepted',{threadId:result.conversationId,agentSessionId:result.agentSessionId})
+    } catch (error) {
+      if (this.stop.signal.aborted) return
+      const ref = threads.inspectOccurrence(scheduleId,occurrenceAt)
+      if (error instanceof AutomaticInputNotDispatchedError) rules.finish(id,'cancelled',ref,'Core confirmed no input was delivered.')
+      else if (ref) rules.finish(id,ref.accepted?'accepted':'unknown',ref,ref.accepted?undefined:deliveryIssue)
+      else if (error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED') {
+        if (claimed || rules.claim(batch)) rules.finish(id,'cancelled',undefined,'Original permission or message is no longer current.')
+      } else rules.retry(batch,claimed)
+    }
+  }
+
+  /** Read-only with respect to Core. A lost acknowledgement never creates another input. */
+  async observe(events:AutomationHookReceipt[],caller:UserContextCaller) {
+    const threads = this.destination?.threads
+    if (!threads) return
+    for (const event of events) {
+      const {execution,scheduleId,at,id} = event
+      if (!execution || this.delivering.has(id) || !['unknown','accepted'].includes(execution.status)) continue
+      await caller.assertCurrent()
+      try {
+        const ref = await threads.reconcileOccurrence(scheduleId,at)
+        if (ref?.refused) {
+          const rules = this.store.hooks.rules!
+          rules.finish(id,'cancelled',ref,'Core confirmed no input was delivered.')
+          event.execution = rules.execution(id)!
+          continue
+        }
+        if (!ref?.accepted) continue
+        const page = await threads.readHistory({scheduleId,from:at,to:at+1,limit:1},caller.signal)
+        const entry = page.entries.find(row => row.operationId === event.submissionId && row.agentSessionId === ref.agentSessionId)
+        const state = entry?.nativeResult.state
+        const status = state === 'completed' ? 'completed' : state === 'failed' || state === 'interrupted' ? 'failed' : 'accepted'
+        await caller.assertCurrent()
+        if (this.stop.signal.aborted) return
+        const rules = this.store.hooks.rules!
+        rules.finish(id,status,ref,state === 'interrupted' ? 'Interrupted' : undefined)
+        event.execution = rules.execution(id)!
+      } catch { caller.signal?.throwIfAborted() }
+    }
+  }
+}

@@ -3,30 +3,38 @@ import { parseAutomationHookParams, type AutomationHookMethod, type AutomationHo
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { denied, type ContextStore } from './context/store.js'
 
+import type { HookRunner } from './automation-hook-runner.js'
+
 export type HookOccurrence = Pick<AutomationHookReceipt, 'scheduleId' | 'submissionId'>
 
 /** Automation owns the switch and event journal. Context owns the grant, audience and read position. */
 export class AutomationHooks implements AutomationHookPort {
-  constructor(private readonly context: Pick<ContextStore, 'exists' | 'list' | 'hooks'>,
-    private readonly authorize: (target: MotePreferencesTarget, caller: UserContextCaller) => Promise<string>) {}
+  constructor(private readonly context: Pick<ContextStore, 'exists' | 'list' | 'hooks' | 'get'>,
+    private readonly authorize: (target: MotePreferencesTarget, caller: UserContextCaller) => Promise<string>,
+    private readonly supported: (adapter:string) => boolean = () => false, private readonly runner?:HookRunner) {}
 
   async call<M extends AutomationHookMethod>(method: M, raw: AutomationHookParamsMap[M], caller: UserContextCaller): Promise<AutomationHookResultMap[M]> {
-    if (caller.agent) denied()
     const params = structuredClone(parseAutomationHookParams(method, raw))
     await caller.assertCurrent()
+    if (caller.agent && method !== 'automation.hooks' && !('rule' in params)) denied()
     // Even an empty calendar must distinguish an unverified Home from a confirmed empty window.
     const mote = await this.authorize(params.target, caller)
     await caller.assertCurrent()
     if ('enabled' in params) {
       if (!this.context.exists) denied()
-      return this.context.hooks.set(params, mote) as AutomationHookResultMap[M]
+      const { subscription } = this.context.get(params.subscriptionId)
+      const executable = !subscription.scope?.range && this.supported(subscription.source.adapterId)
+      const result = this.context.hooks.set(params, mote, executable, !!caller.agent)
+      if (params.rule && params.enabled) this.runner?.wake()
+      return result as AutomationHookResultMap[M]
     }
     if ('from' in params) {
       const page = this.context.exists ? this.context.hooks.history(params, mote) : { events: [], next: null, buckets: [] }
+      await this.runner?.observe(page.events,caller)
       return page as AutomationHookResultMap[M]
     }
     const page = this.context.exists ? this.context.list(params.target, mote, params.after) : { subscriptions: [], next: null }
-    const hooks = page.subscriptions.length ? this.context.hooks.list(page.subscriptions) : []
+    const hooks = page.subscriptions.length ? this.context.hooks.list(page.subscriptions,this.supported,!!caller.agent) : []
     return { hooks, next: page.next } as AutomationHookResultMap[M]
   }
 

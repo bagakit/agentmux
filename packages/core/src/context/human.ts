@@ -3,7 +3,7 @@ import { rpcRecord } from '../rpc-data.js'
 
 /** User-account channels have no bot binding, raw credentials or caller-selected API path. */
 export type ContextSource = { adapterId: string; accountId: string; channelId: string }
-export const contextCapabilities = ['account', 'history', 'range', 'edits', 'deletions', 'send', 'ingress', 'publish', 'rooms', 'api'] as const
+export const contextCapabilities = ['account', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'ingress', 'publish', 'rooms', 'api'] as const
 export type ContextCapability = typeof contextCapabilities[number]
 /** UTC epoch milliseconds. Includes from and excludes to. */
 export type ContextRange = { from: number; to: number }
@@ -11,6 +11,9 @@ const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'other
 export type ContextSignal = {
   id: string; kind: typeof kinds[number]; senderId: string; at: number; text: string
   updatedAt?: number; updatedAtUs?: number; deleted?: true; retained?: 'metadata'
+  /** Native inbound candidate on a live automation check. A mention is also a group message.
+   * Not a delivery receipt or proof of freshness, authorization or subscription. */
+  automationEvent?: 'group' | 'mention' | 'direct'
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
 }
 export type UserContextChannel = {
@@ -20,8 +23,13 @@ export type UserContextChannel = {
   account(signal?: AbortSignal): Promise<string>
   /** Build a durable first-page cursor, or reopen the same unfinished window without its page token. No I/O. */
   openWindow?(source: ContextSource, cursor: string | null, range?: ContextRange): string
-  /** Check the original collection authority after authentication, immediately before reading the channel. */
-  collect(source: ContextSource, cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<{ events: ContextSignal[]; cursor: string; more: boolean }>
+  /** Freeze an initial live window from this inclusive UTC millisecond. Unlike a backfill,
+   * its exhausted cursor advances into the next live window. No I/O. */
+  openLiveWindow?(source: ContextSource, from: number): string
+  /** Recheck the original authority immediately before each channel read. Only live checks may
+   * request native classification. An unconfirmed lookup leaves history usable, with a safe issue. */
+  collect(source: ContextSource, cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal,
+    options?: { automation: boolean }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean; automationIssue?: string }>
   /** Authenticate the source account first. Await assertCurrent exactly once just before the external write.
    * Rejection prohibits the write. Never retry after admission. Verify the destination, sender and receipt. */
   send?(source: ContextSource, input: { operationId: string; text: string }, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<{ messageId: string }>
@@ -50,12 +58,15 @@ export function parseContextRange(value: unknown, code: Code = protocol): Contex
 }
 export const sameSource = (a: ContextSource, b: ContextSource) => a.adapterId === b.adapterId && a.channelId === b.channelId && a.accountId === b.accountId
 export function parseContextSignal(value: unknown): ContextSignal {
-  const p = rpcRecord(value, ['id','kind','senderId','at','text','updatedAt','updatedAtUs','deleted','retained','parentId','threadId','mentions','resources'], protocol)
+  const p = rpcRecord(value, ['id','kind','senderId','at','text','updatedAt','updatedAtUs','deleted','retained','parentId','threadId','mentions','resources','automationEvent'], protocol)
   if (!kinds.includes(p.kind as ContextSignal['kind']) || typeof p.text !== 'string' || p.text.length > 65536) invalid()
   id(p.id); id(p.senderId); integer(p.at)
   if ('updatedAt' in p) integer(p.updatedAt)
   if ('updatedAtUs' in p && Math.floor(integer(p.updatedAtUs) / 1000) !== p.updatedAt) invalid()
   if ('deleted' in p && p.deleted !== true || 'retained' in p && p.retained !== 'metadata') invalid()
+  if ('automationEvent' in p && (p.deleted || p.retained || 'updatedAtUs' in p ||
+    'updatedAt' in p && p.updatedAt !== p.at ||
+    p.automationEvent !== 'group' && p.automationEvent !== 'mention' && p.automationEvent !== 'direct')) invalid()
   if ((p.deleted || p.retained) && (p.text !== '' || 'resources' in p || 'mentions' in p)) invalid()
   for (const field of ['parentId','threadId']) if (field in p) id(p[field])
   for (const list of [p.mentions,p.resources]) if (list !== undefined) {

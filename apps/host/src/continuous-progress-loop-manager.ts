@@ -125,7 +125,8 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
 
 const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
 const SCHEDULE_CATALOG_REFRESH_MS = 60_000
-type ScheduleThreads = ReturnType<typeof createMoteScheduleThreads>
+type ScheduleThreads = Pick<ReturnType<typeof createMoteScheduleThreads>,
+  'resource' | 'hasUnpreparedOccurrence' | 'dispatch' | 'reportingInput' | 'readHistory'>
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
 type PreparedAutomationTransfer = { receipt: AutomationTransfer; candidates: ContinuousProgressLoop[] }

@@ -6,7 +6,10 @@ import type { ScheduleParamsMap, ScheduleResultMap } from '../public-rpc-schedul
 
 /** An authorized assignment follows the coordinating Mote, independently of Main rotation. */
 export type MoteScheduledRecipient = { moteId: string; generation: string }
-export type MoteScheduleThreadPolicy = 'reuse' | 'per-occurrence'
+export type MoteScheduleThreadPolicy = 'reuse' | 'shared' | 'per-occurrence'
+export function isMoteScheduleThreadPolicy(value: unknown): value is MoteScheduleThreadPolicy {
+  return value === 'reuse' || value === 'shared' || value === 'per-occurrence'
+}
 export type MoteInternalSchedule = { kind: 'internal'; mote: MotePreferencesTarget; thread: MoteScheduleThreadPolicy }
 export type MoteScheduledWork = { mote: MotePreferencesTarget } & (
   MoteInternalSchedule |
@@ -42,7 +45,7 @@ export function parseMoteScheduledWork(value: unknown): MoteScheduledWork {
   const mote = parseMotePreferencesTarget(entry.mote, code)
   if (entry.kind === 'internal') {
     if (entry.peer !== undefined || entry.groupId !== undefined || entry.recipients !== undefined ||
-        (entry.thread !== 'reuse' && entry.thread !== 'per-occurrence')) return invalid()
+        !isMoteScheduleThreadPolicy(entry.thread)) return invalid()
     return { kind: 'internal', mote, thread: entry.thread }
   }
   if (entry.thread !== undefined) return invalid()

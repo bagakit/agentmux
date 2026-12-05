@@ -11,7 +11,7 @@ import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } 
 import { continuousProgressRequestDigest, isAgentSchedule, matchesAutomationTarget, sameContinuousProgressTarget, validateContinuousProgressPause, type AutomationAgentScope, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
 import { supportsScheduleOccurrenceOverrides } from './schedule-calendar.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
-import { moteScheduleInputOperationId, parseMoteScheduledWork, type MoteScheduledWork, type MoteWorkPublication } from './mote/scheduled-work.js'
+import { isMoteScheduleThreadPolicy, moteScheduleInputOperationId, parseMoteScheduledWork, type MoteScheduledWork, type MoteWorkPublication } from './mote/scheduled-work.js'
 import { parseScheduleCatalogEntry, parseScheduleDefinitionReference, parseSchedulePluginTiming, parseSavedScheduleSubscription, type RecurringScheduleTiming, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 import { parseScheduleOccurrenceReference, parseScheduleResultPublish, parseScheduleResultRecord, type ScheduleOccurrenceReference, type ScheduleResultActor, type ScheduleResultPublish, type ScheduleResultRecord } from './schedule-result.js'
 export type { ScheduleOccurrenceReference, ScheduleBusinessResult, ScheduleResultRecord } from './schedule-result.js'
@@ -317,8 +317,8 @@ function parseScheduleDestination(p: Record<string, unknown>, code: 'INVALID_CON
     invalid('Select the original Mote or a direct Agent target.', code)
   const route = rpcRecord(p.mote, ['target', 'thread'], code)
   parseMotePreferencesTarget(route.target, code)
-  if (route.thread !== undefined && route.thread !== 'reuse' && route.thread !== 'per-occurrence')
-    invalid('Choose reuse or per-occurrence Thread organization.', code)
+  if (route.thread !== undefined && !isMoteScheduleThreadPolicy(route.thread))
+    invalid('Choose reuse, shared or per-occurrence Thread organization.', code)
 }
 
 export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, value: unknown): ScheduleParamsMap[M] {

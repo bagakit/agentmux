@@ -313,7 +313,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       const resource = source.resource
       if (!resource || resource.hostId !== 'local' || !resource.zonePath)
         throw new AgentMuxError('The original Mote directory is unconfirmed. Its arrangement and history are retained.', 'MOTE_SCHEDULE_THREAD_UNCONFIRMED')
-      return { path: resource.zonePath, executors: () => moteExecutorPriority(moteQuickModeDefaults(mode)) }
+      return { path: resource.zonePath, ...(mote.topicId ? { moteId:mote.topicId } : {}), executors: () => moteExecutorPriority(moteQuickModeDefaults(mode)) }
     }
     const threads = createMoteScheduleThreads({
       path: join(dirname(options.store.path), 'mote-schedule-threads.sqlite'),
@@ -332,6 +332,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       }
     })
     automation.progress.setMoteScheduleThreads(threads)
+    userContext?.runner.start({threads,resource:resourceForSchedule})
     automation.progress.setOriginalScheduleSpaceReader(async target => {
       const source = await originalRuntime().client.inspectAgentCreation(target.agentSessionId)
       if (source.kind !== 'agent' || source.hostId !== target.hostId || source.providerId !== target.providerId ||

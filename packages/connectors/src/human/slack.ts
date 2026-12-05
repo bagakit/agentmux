@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type UserContextChannel } from '@agentmux/core'
 import { messageTs, object, slackId, SlackRateLimit, userId } from '../adapters/slack/protocol.js'
 import { readPage, userToken } from './access.js'
-import { historyWindow, openHistoryWindow } from './history.js'
+import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 
 // Unlisted apps can be limited to 15 results. Read a single native page, including short pages.
 const pageSize = 15
@@ -26,8 +26,7 @@ function timestamp(ms: number, tail: '000' | '999') {
   return Math.floor(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0') + tail
 }
 
-function project(item: unknown, channel: string) {
-  const row = object(item)
+function project(row: Record<string, unknown>, channel: string) {
   if (row.type !== 'message' || row.hidden || row.channel !== undefined && row.channel !== channel) return invalid()
   const id = messageTs(row.ts)
   const event: ContextSignal = {
@@ -56,6 +55,32 @@ function project(item: unknown, channel: string) {
   return parseContextSignal(event)
 }
 
+function inbound(row: Record<string, unknown>, self: string) {
+  return typeof row.user === 'string' && row.user !== self && row.user !== 'USLACKBOT' &&
+    !('bot_id' in row || 'bot_profile' in row || 'app_id' in row || 'edited' in row) &&
+    (row.subtype === undefined || row.subtype === 'file_share' || row.subtype === 'thread_broadcast')
+}
+
+// Only rich-text user elements in authored sections (including lists) are
+// references for automation. Quoted content, code and mrkdwn text are not.
+function mentionsSelf(blocks: unknown, self: string) {
+  const section = (part: unknown) => {
+    const item = part as { type?: unknown; elements?: unknown } | null
+    return item?.type === 'rich_text_section' && Array.isArray(item.elements) &&
+      item.elements.some(element => element?.type === 'user' && element.user_id === self)
+  }
+  return Array.isArray(blocks) && blocks.some(block => block?.type === 'rich_text' &&
+    Array.isArray(block.elements) && block.elements.some((part: { type?: unknown; elements?: unknown } | null) =>
+      section(part) || part?.type === 'rich_text_list' && Array.isArray(part.elements) && part.elements.some(section)))
+}
+
+function conversationMode(channel: Record<string, unknown>, id: string) {
+  if (channel.id !== id || channel.is_archived === true) return
+  const group = [channel.is_channel, channel.is_group, channel.is_mpim]
+  if (channel.is_im === true && group.every(flag => flag === false || flag === undefined)) return 'direct'
+  if ((channel.is_im === false || channel.is_im === undefined) && group.includes(true)) return 'group'
+}
+
 /** Read-only user history. Hidden delete events and thread replies are not a history guarantee. */
 export function createSlackContextChannel(directory?: string): UserContextChannel {
   const blocked = new Map<string, SlackRateLimit>()
@@ -65,13 +90,14 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     blocked.delete(scope)
   }
 
-  async function read(scope: string, token: string, signal?: AbortSignal, history?: URLSearchParams) {
+  async function read(scope: string, token: string, signal?: AbortSignal, query?: URLSearchParams,
+    method: 'conversations.history' | 'conversations.info' = 'conversations.history') {
     available(scope)
     const timeout = AbortSignal.timeout(20_000)
-    const endpoint = history ? 'conversations.history?' + history : 'auth.test'
+    const endpoint = query ? method + '?' + query : 'auth.test'
     try {
       const response = await fetch('https://slack.com/api/' + endpoint, {
-        method: history ? 'GET' : 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + token },
+        method: query ? 'GET' : 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + token },
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout
       })
       if (response.status === 429) {
@@ -84,7 +110,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
         try { await response.body?.cancel() } catch { /* HTTP 429 is already confirmed. */ }
         throw blocked.get(scope) ?? limit
       }
-      const reply = object(await readPage(response, history ? 4 * 1024 * 1024 : 512 * 1024))
+      const reply = object(await readPage(response, query && method === 'conversations.history' ? 4 * 1024 * 1024 : 512 * 1024))
       if (reply.ok !== true) return invalid()
       return reply
     } catch (error) {
@@ -105,26 +131,29 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     if ('bot_id' in auth)
       throw new AgentMuxError('Slack did not confirm a user identity.', 'SLACK_CONTEXT_ACCOUNT_UNCONFIRMED')
     const team = slackId(auth.team_id, /^T[A-Z0-9]+$/u)
-    return { token, accountId: team + ':' + userId(auth.user_id) }
+    const self = userId(auth.user_id)
+    return { token, team, self, accountId: team + ':' + self }
   }
 
   return {
     adapterId: 'slack',
-    capabilities: ['account', 'history', 'range', 'edits'],
+    capabilities: ['account', 'history', 'range', 'edits', 'automation'],
     async account(signal) { return (await userIdentity(signal)).accountId },
     openWindow: openHistoryWindow,
-    async collect(input, cursor, assertCurrent, signal) {
+    openLiveWindow,
+    async collect(input, cursor, assertCurrent, signal, options) {
+      const automation = options?.automation === true
       const source = { ...input }
       if (source.adapterId !== 'slack' || !/^T[A-Z0-9]+:[UW][A-Z0-9]+$/u.test(source.accountId) || !/^[CGD][A-Z0-9]+$/u.test(source.channelId))
         throw new AgentMuxError('Choose an exact Slack team:user account and conversation ID.', 'SLACK_CONTEXT_SOURCE_INVALID')
       const window = historyWindow(source, cursor, 'exclusive')
       const scope = 'conversations.history:' + source.accountId.split(':')[0]
       available(scope)
-      const { token, accountId } = await userIdentity(signal)
+      const { token, team, self, accountId } = await userIdentity(signal)
       if (source.accountId !== accountId)
         throw new AgentMuxError('Restore the original Slack workspace and user account.', 'SLACK_CONTEXT_ACCOUNT_MISMATCH')
       const query = new URLSearchParams({ channel: source.channelId, limit: String(pageSize), inclusive: 'true',
-        oldest: timestamp(window.range?.from ?? window.start * 1000, '000'),
+        oldest: timestamp(window.range?.from ?? window.liveFrom ?? window.start * 1000, '000'),
         latest: timestamp((window.range?.to ?? window.end * 1000) - 1, '999') })
       if (window.page) query.set('cursor', window.page)
       await assertCurrent()
@@ -134,7 +163,28 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
           data.channel !== undefined && data.channel !== source.channelId) return invalid()
       const next = data.response_metadata === undefined ? undefined : object(data.response_metadata).next_cursor
       if (next !== undefined && typeof next !== 'string' || data.has_more && !next) return invalid()
-      return window.result(data.messages.map(item => project(item, source.channelId)).reverse(), next || undefined)
+      const rows = data.messages.map(object).reverse()
+      const events = rows.map(item => project(item, source.channelId))
+      const result = window.result(events, next || undefined)
+      if (!automation || window.range) return result
+      const candidates = rows.map((row, i) => events[i]!.at >= (window.liveFrom ?? 0) && inbound(row, self))
+      if (!candidates.some(Boolean)) return result
+      await assertCurrent()
+      signal?.throwIfAborted()
+      const params = new URLSearchParams({ channel: source.channelId })
+      const channel = await read('conversations.info:' + team, token, signal, params, 'conversations.info')
+        .then(payload => object(payload.channel)).catch(error => error instanceof SlackRateLimit ? error : undefined)
+      signal?.throwIfAborted()
+      if (channel instanceof SlackRateLimit) return { ...result, automationIssue: channel.message }
+      const mode = channel && conversationMode(channel, source.channelId)
+      if (!mode || mode === 'direct' && rows.some((row, i) => candidates[i] && row.user !== channel?.user))
+        return { ...result, automationIssue: 'Slack conversation type or peer unconfirmed. Check conversation read access and retry the original page.' }
+      events.forEach((event, i) => {
+        const row = rows[i]!
+        if (candidates[i]) event.automationEvent = mode === 'direct' ? 'direct' :
+          mentionsSelf(row.blocks, self) ? 'mention' : 'group'
+      })
+      return result
     }
   }
 }

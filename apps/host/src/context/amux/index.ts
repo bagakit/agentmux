@@ -24,6 +24,14 @@ export class ContextMux implements UserContextPort {
     this.human = new HumanContext({ profile: options.profile, channel: this.adapters.channel }, this.store)
   }
 
+  automationChannel(adapterId:string) {
+    const channel = this.adapters.channel(adapterId)
+    if (!channel.capabilities?.includes('automation')) denied()
+    return channel
+  }
+  supportsAutomation(adapterId:string) {
+    return this.adapters.connectors().connectors.some(c => c.identity === 'human' && c.adapterId === adapterId && c.capabilities.includes('automation'))
+  }
   close() { this.store.close() }
   isRevoked(id: string) { return !this.store.get(id).subscription.active }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }

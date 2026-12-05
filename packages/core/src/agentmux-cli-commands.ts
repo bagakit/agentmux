@@ -1092,11 +1092,11 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
   }),
   ...([
     ['hooks', 'List event rules for the authorized subscriptions of a Mote.', 'Pass next as after.', 'after?'],
-    ['hook', 'Enable or disable a calendar entry for new unreviewed signals at heartbeat.', 'Recheck an uncertain save with automation hooks. Does not grant access, send or mark reviewed.', 'subscriptionId,enabled'],
+    ['hook', 'Configure event execution, delegation or calendar recording.', 'Set rule {event:group|mention|direct,thread:shared|reuse,prompt,debounceMs,maxWaitMs,revision} (0 to create). Without rule, enabled only controls calendar recording. Only the user can delegate rule management to the private Main.', 'subscriptionId,enabled,rule?,delegated?'],
     ['history', 'Read recorded event batches in a half-open interval.', 'Unix milliseconds [from,to). Pass next as before for older entries (default 20, max 50), or pass ascending bucketStarts beginning at from for counts only.', 'from,to,before?,limit?,bucketStarts?']
   ] as const).map(([action, summary, details, fields]) => command(`automation.${action}`, '--input FILE|-', summary,
     { '--input': 'data' }, async f => parseAutomationHookParams(`automation.${action}`, await readControlJsonInput(value(f, '--input', true)!, 'Automation input')),
-    `Local user only. JSON {target:${MOTE_TARGET_INPUT},${fields}}. ${details}`)),
+    `Local user or delegated private Main (list and rule edits only). JSON {target:${MOTE_TARGET_INPUT},${fields}}. ${details}`)),
   ...([
     ['connectors', 'List Agent and Human connector capabilities.', 'Local user only. JSON {}. A capability describes an adapter, not an account grant.'],
     ['sources', 'List personal sources and their collection status.', 'Local user only. JSON {after?}. Up to 50 sources. Pass next as after, preserving adapterId, accountId and channelId.'],

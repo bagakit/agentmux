@@ -55,3 +55,9 @@ This Thread’s earlier executor is retained as Agent Session {{session}}. Its l
 ~~~text
 Original continuation: {{automation}}.
 ~~~
+
+## mote-event
+
+~~~text
+A private Mote rule matched {{event}} ({{count}} messages). Calendar receipt {{receipt}}, rule {{rule}}, revision {{revision}}. Use this event only within the original delegation. No message body, sender identity, permission to forward or authority to act as the user is included.
+~~~

@@ -1,3 +1,4 @@
+import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap,
   ContextSource, ContextSubscription } from '@agentmux/core'
@@ -6,7 +7,7 @@ import { moteTargetKey } from './mote-main-observation.js'
 import type { HookOccurrence } from './automation-hooks.js'
 
 type History = AutomationHookParamsMap['automation.history']
-const scopeKey = (target: MotePreferencesTarget, mote: string) => JSON.stringify([moteTargetKey(target), mote])
+export const scopeKey = (target: MotePreferencesTarget, mote: string) => JSON.stringify([moteTargetKey(target), mote])
 
 // The row exists exactly while enabled and holds the last observed position.
 // Receipts outlive this row. Sharing the grant database keeps the read of the
@@ -18,6 +19,7 @@ const schema = `
     id INTEGER PRIMARY KEY, scope TEXT NOT NULL, at INTEGER NOT NULL, subscription TEXT NOT NULL,
     schedule TEXT NOT NULL, submission TEXT NOT NULL, through INTEGER NOT NULL,
     UNIQUE(subscription,schedule,submission));
+  CREATE INDEX IF NOT EXISTS context_rule_latest ON context_ready(subscription,schedule,id);
   CREATE INDEX IF NOT EXISTS context_ready_window ON context_ready(scope,at);`
 
 export class AutomationJournal {
@@ -30,24 +32,45 @@ export class AutomationJournal {
     return !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_hooks'").get()
   }
 
-  list(subscriptions: ContextSubscription[]) {
-    const enabled = this.installed() ? this.db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?') : null
-    return subscriptions.map(({ subscriptionId, source }) => ({ subscriptionId, source, enabled: !!enabled?.get(subscriptionId) }))
+  get rules() {
+    return this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_rules'").get()
+      ? new AutomationRules(this.db,this.transaction) : undefined
   }
 
-  /** Also called inside the original subscription revocation transaction. Keep confirmed history. */
+  list(subscriptions: ContextSubscription[], supported: (adapter:string) => boolean = () => false, agent=false) {
+    const enabled = this.installed() ? this.db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?') : null
+    const rules = this.rules
+    return subscriptions.map(({ subscriptionId, source, scope }) => {
+      const executable = !scope?.range && supported(source.adapterId)
+      const details = agent && !rules?.delegated(subscriptionId) ? {} :
+        rules?.describe(subscriptionId,executable) ?? (executable ? {executable,delegated:false,rules:[]} : {})
+      return { subscriptionId, source, enabled: !!enabled?.get(subscriptionId), ...details }
+    })
+  }
+
+  /** Only revocation withdraws both kinds of rules. Calendar recording has its own switch. */
   disable(subscriptionId: string) {
     if (this.installed()) this.db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId)
+    this.rules?.revoke(subscriptionId)
   }
 
-  set({ target, subscriptionId, enabled }: AutomationHookParamsMap['automation.hook'], mote: string) {
+  set(params: AutomationHookParamsMap['automation.hook'], mote: string, executable=false, agent=false) {
+    const { target,subscriptionId,enabled } = params
     return this.transaction(db => {
       const { source, through } = this.position(target, mote, subscriptionId)
-      if (enabled) {
-        if (!this.installed()) db.exec(schema)
-        db.prepare('INSERT INTO context_hooks VALUES (?,?) ON CONFLICT(subscription) DO NOTHING').run(subscriptionId, through)
-      } else this.disable(subscriptionId)
-      return { subscriptionId, source, enabled }
+      if (params.rule || params.delegated !== undefined) {
+        db.exec(schema + ruleSchema)
+        this.rules!.configure(params,executable,agent)
+      }
+      if (!params.rule && params.delegated === undefined) {
+        if (enabled) {
+          if (!this.installed()) db.exec(schema)
+          db.prepare('INSERT INTO context_hooks VALUES (?,?) ON CONFLICT(subscription) DO NOTHING').run(subscriptionId, through)
+        } else if (this.installed()) db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId)
+      }
+      const recording = this.installed() && !!db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?').get(subscriptionId)
+      return { subscriptionId, source, enabled: recording,
+        ...this.rules?.describe(subscriptionId,executable) ?? (executable ? {executable,delegated:false,rules:[]} : {}) }
     })
   }
 
@@ -82,8 +105,13 @@ export class AutomationJournal {
     const rows = db.prepare(`SELECT id, at, subscription AS subscriptionId, schedule AS scheduleId,
       submission AS submissionId, through FROM context_ready INDEXED BY context_ready_window
       WHERE scope=? AND at>=? AND at<? AND id<? ORDER BY id DESC LIMIT ?`)
-      .all(scope, from, to, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as AutomationHookReceipt[]
+      .all(scope, from, to, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as unknown as AutomationHookReceipt[]
     const events = rows.slice(0, limit)
+    const rules = this.rules
+    if (rules) for (const event of events) {
+      const execution = rules.execution(event.id)
+      if (execution) event.execution = execution
+    }
     return { events, next: rows.length > limit ? events.at(-1)!.id : null, buckets }
   }
 }
