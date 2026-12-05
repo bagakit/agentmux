@@ -44,7 +44,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-The development app uses a separate data directory. Open a project, choose a configured CLI in a new tab and ask it to “Read this project and tell me how to run its tests. Leave the files unchanged.” In **Focus**, select that agent to see its output. If your CLI is missing, check the host under **Settings → Agent CLIs → Providers**, then verify the installation and sign-in on that host.
+The development app uses a separate data directory. Open a project, choose a configured CLI in a new tab and ask it to “Read this project and tell me how to run its tests. Leave the files unchanged.” In **Focus**, select that agent to see its output. If your CLI is missing, check the host under **Settings → Agent → Runtime → Providers**, then verify the installation and sign-in on that host.
 
 For a signed install, an update or a rollback, see [macOS packaging](docs/guides/macos-packaging.md).
 

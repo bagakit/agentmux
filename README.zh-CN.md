@@ -44,7 +44,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-开发版使用独立的数据目录。打开一个项目，在新标签页中选择已配置的 CLI，让它「只读检查这个项目，告诉我如何运行测试」。切到 **Focus**，选中这个 Agent，查看它的输出。如果列表里找不到想用的 CLI，先在 **Settings → Agent CLIs → Providers** 核对执行主机，再检查该主机上的安装与登录。
+开发版使用独立的数据目录。打开一个项目，在新标签页中选择已配置的 CLI，让它「只读检查这个项目，告诉我如何运行测试」。切到 **Focus**，选中这个 Agent，查看它的输出。如果列表里找不到想用的 CLI，先在 **Settings → Agent → Runtime → Providers** 核对执行主机，再检查该主机上的安装与登录。
 
 要安装到本机、更新已有应用或回切版本，见 [macOS 打包与安装](docs/guides/macos-packaging.md)。
 

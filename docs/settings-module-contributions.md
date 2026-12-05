@@ -24,8 +24,10 @@ export const featureSettingsModule = {
 
 模块的元信息同时用于侧栏、窄窗菜单、搜索和 Overview；`SettingsSectionId` 从注册数组的 literal id 派生，不另维护一份类型名单。注册时守住以下约束：
 
-- `overview` 是呈现页，不能作为模块 ID；ID 在注册数组内唯一。导航标题可以与 ID 不同，例如 Club 与 Note 的标题不改变既有 `mote`／`notes` 分区 ID；Mods 组的 ID 是 `toolkit`，入口为 Toolkit Library。
-- 组使用现有目录中的组身份。组顺序由 `settings-catalog.ts` 的唯一 `SETTINGS_GROUPS` 表达，注册数组决定组内次序，所有导航投影沿同一目录。各组实际包含哪些页面见[设置目录](settings-catalog.md)，产品分组与范围见[设置行为合同](design/behavior/settings-and-observation.md#设置页的信息架构)，具体设置结构沿[设置分区合同](design/behavior/settings-and-observation.md#分区资源与配置生效)。
+- `overview` 是呈现页，不能作为模块 ID；ID 在注册数组内唯一。标题与 ID 可以不同。Runtime、About Me、Project 和 Note 沿用 `agents`、`profile`、`space` 和 `notes`。改标题时把旧名称加入搜索词，保留原深链。
+- `settings-catalog.ts` 的 `SETTINGS_GROUPS` 按 Preferences、User Interface、Agent、Organization、Attention Operations、Infra 排列各域和组。模块按职责选择 `group`，注册数组决定组内次序。例如手机工作面连接归 User Interface → Mobile，分布式设备目录归 Infra → Cluster。各组实际入口见[设置目录](settings-catalog.md)，行为沿[设置页的信息架构](design/behavior/settings-and-observation.md#设置页的信息架构)和[分区资源与配置生效](design/behavior/settings-and-observation.md#分区资源与配置生效)。
+- `branch` 标明组内语境，例如 Human Context 与 Agent Context。用 `subpages` 指向原 Pane 中可到达的子页。若需定位原字段，沿用该字段 ID 并设置 `revealField: true`，例如 [Browser Use](../apps/desktop/src/renderer/src/components/settings/modules/browser.tsx) 的 `agent-automation`。说明性内容可贡献搜索目标，例如 A2A 页的 H2A 和 Mailbox。不要为尚无设置的概念注册空页面。
+- Connectors 的 `connectorIdentity` 区分 Agent 和 Human。各身份由 `library` 提供入口，已注册的 `console` 提供平台页。同一平台的两种身份各有独立路由。
 - 分组和管理入口不建立另一套配置或授权 owner：模块保持原偏好和管理 owner，不复制共享编辑表单，不把只读参考包装成可写偏好。管理入口本身不生成 AppConfig 或新 CLI；只有新增实际偏好字段才补 Main scalar 与公开调用者。
 - 支持选中动作的图标由模块 `selectionAnimation` 显式声明，不从组名推断，以免移动模块时丢失反馈。
 
@@ -39,7 +41,7 @@ export const featureSettingsModule = {
 
 模块的 `icon` 贡献表达准确目的地；先复用共享目录中的同一产品语义，确有独立含义缺口再按[语义图标指南](guides/semantic-icons.md)扩展。已有 `semanticIconComponent` 提供稳定的语义组件，不能在业务模块复制 SVG、直接绑定库字形或再维护一张模块默认图标表。侧栏、Overview、搜索与窄窗导航消费同一贡献；外部渠道可复用本模块原 `channel.icon` 的品牌组件。辨识与用户主题边界归[模块图标身份](design/presentation/settings-and-observation.md#模块图标身份)。
 
-外部对话平台的原设置模块可通过可选 `channel` 元信息贡献准确 `adapterId`、平台域、显示名称和图标；设置目的地沿同一模块 ID 派生。公共菜单与标题栏消费原目录的唯一匹配投影，未识别的平台保原域和通用图标。该呈现不表达平台支持、权限或收发资格；实际实现能力沿原 Connection 公共记录读取，不从名称、图标或 enrollment 能力猜测。
+Agent 身份的平台设置模块通过 `channel` 元信息贡献准确 `adapterId`、平台域、显示名称和图标；设置目的地沿同一模块 ID 派生。公共菜单与标题栏消费原目录的唯一匹配投影，未识别的平台保原域和通用图标。该呈现不表达平台支持、权限或收发资格；实际实现能力沿原 Connection 公共记录读取，不从名称、图标或 enrollment 能力猜测。
 
 模块可用 `searchTargets` 贡献具体字段、动作或说明的静态 `id`、`title`、可选 `description` 与 `keywords`；原 Pane 用同一局部 ID 的 `data-settings-field` 标记准确位置。动作和说明分别声明 `kind: 'action'`／`'info'`，其余为设置字段。搜索只消费这些静态贡献，明确点选后才进入原 Pane 并定位；不扫描用户值、正文或隐藏页，不执行动作。动态资源仍经原库与准确对象导航；不要为其每个当前对象生成静态目标。行为与恢复边界见[设置页的信息架构](design/behavior/settings-and-observation.md#设置页的信息架构)。
 
