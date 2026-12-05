@@ -11,6 +11,7 @@ import { useAppStore } from '../store'
 import type { FileDocument } from '../../../shared/contracts'
 import { noteKnowledge } from '../lib/note-knowledge'
 import { sameNoteResource } from '../lib/notebook-library'
+import { repeatsRecallLine } from '../lib/recall-card-markdown'
 import { recallCardUpdate } from '../lib/recall-card-update'
 import { useSavedNote } from '../lib/saved-note-read'
 import { openRecallCardNote, type RecallDestination } from '../lib/recall-card-navigation'
@@ -99,13 +100,14 @@ export function SavedRecallCardBody({ destination, href, observation, bookmark, 
     const first = occurrence.body?.[0]
     const line = first ? noteSemanticText(noteContentSchema.nodeFromJSON(first), '\n').split('\n', 1)[0]!.trim() : ''
     const sentence = sentences.segment(line).containing(0)?.segment.trim()
+    const showTitle = occurrence.card.title !== sentence && !repeatsRecallLine(occurrence.card.title, line)
     const edit = showUpdate ? recallCardUpdate(result.knowledge.sources[0], original.legacyContainerId ?? blockId) : undefined
     return { knowledge: local?.knowledge ?? result.knowledge, revision: local?.revision ?? result.revision,
-      local: !!local, unconfirmed: candidate === 'unconfirmed', edit, title: occurrence.card.title, body: occurrence.body, line, sentence }
+      local: !!local, unconfirmed: candidate === 'unconfirmed', edit, showTitle, title: occurrence.card.title, body: occurrence.body, line, sentence }
   }, [result, destination, blockId, href, draft, showUpdate])
   const retryButton = <button type="button" className="note-text-button" onClick={retry}>重新读取正文</button>
   return <RecallKnowledgeCard title={view?.title ?? page.title}
-    showTitle={!!view && view.title !== view.line && view.title !== view.sentence}
+    showTitle={!!view?.showTitle}
     showsBookmark={!!view && !!bookmark && (bookmark === view.title || bookmark === view.line || bookmark === view.sentence)}
     reference={<div className="recall-card-reference-actions">
       <RecallCardReference label={page.title} openLabel={`打开笔记「${page.title}」`} onOpen={onOpen} />
