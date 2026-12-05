@@ -591,7 +591,7 @@ it('bridges the filtered creation path across Cards, List and Map without promot
   expect(mark()?.textContent).toBe('2 跳')
   await click('Map')
   const path = () => graph().querySelector<SVGGElement>('[role="button"][aria-label*="2 跳"]')
-  await settleCollaborationCanvas(() => expect(path()?.getAttribute('aria-label')).toContain('Relation path · 2 跳: Signal origin → Signal review'))
+  await settleCollaborationCanvas(() => expect(path()?.getAttribute('aria-label') ?? '').toContain('Relation path · 2 跳: Signal origin → Signal review'))
   await act(async () => path()!.focus())
   await settleCollaborationCanvas(() => expect(document.getElementById(path()!.getAttribute('aria-describedby')!)?.textContent).toContain('Signal origin → Middle task → Signal review'))
   await act(async () => path()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
@@ -625,7 +625,7 @@ it('filters a mixed path independently and restores the original selection witho
   await click('Map')
   const path = () => graph().querySelector<SVGGElement>('[role="button"][aria-label*="2 跳"]')
   const legend = () => reading().querySelector('[aria-label="Relation legend"]')!
-  await settleCollaborationCanvas(() => expect(path()?.getAttribute('aria-label')).toContain('Relation path · 2 跳: Signal origin → Signal review'))
+  await settleCollaborationCanvas(() => expect(path()?.getAttribute('aria-label') ?? '').toContain('Relation path · 2 跳: Signal origin → Signal review'))
   expect(legend().textContent).toContain('Relation path')
   await act(async () => path()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   const heading = reading().querySelector('h3')!
@@ -645,12 +645,12 @@ it('filters a mixed path independently and restores the original selection witho
   const spawns = vi.mocked(api.sessions.spawns).mock.calls.length
   await act(async () => document.querySelector('.focus-toolbar [aria-label="Filter map relations"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
   const toggle = (kind: string) => document.querySelector<HTMLElement>(`.collaboration-filter-menu [role="menuitemcheckbox"][data-kind="${kind}"]`)!
-  expect(toggle('path').getAttribute('aria-checked')).toBe('true')
+  expect(toggle('path')?.getAttribute('aria-checked')).toBe('true')
   await act(async () => toggle('derivation').click())
   expect(path()).not.toBeNull()
   await act(async () => toggle('path').click())
   await settleCollaborationCanvas(() => expect(path()).toBeNull())
-  expect(toggle('path').getAttribute('aria-checked')).toBe('false')
+  expect(toggle('path')?.getAttribute('aria-checked'), 'Hidden paths must be available to show again').toBe('false')
   expect(legend().textContent).toContain('Relation path')
   expect(reading().textContent).toContain('Hidden on the map by relation filters')
   await act(async () => toggle('path').click())
