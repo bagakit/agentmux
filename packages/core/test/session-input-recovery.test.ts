@@ -65,6 +65,7 @@ async function fixture() {
   const key = (id: string) => ({ kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: original.run, submissionId: id })
   const input = (id: string, authorHuman = true) => ({ agentSessionId: 'recipient', expectedRun: original.run,
     operationId: id, prompt: 'Retained input ' + id + '\n原文', admissionIntent: { kind: 'manual-actor' as const }, execution: 'immediate' as const, authorHuman })
+  const wire = (id: string) => renderHumanMessage(promptMessageId(key(id)), input(id).prompt)
   const run = (id: string) => ({ ...h.run(id), state: ended.has(id) ? { type: 'exited' as const, code: 0, signal: null } : { type: 'running' as const } })
   const writes = vi.fn(async (id: string, op: { operationId: string; expectedByte: number; data: string }) => {
     const current = (await h.store.readMetadata('recipient'))!
@@ -166,7 +167,7 @@ async function fixture() {
   await server.start(); cleanup.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   const read = async (id: string) => (await rpc.call('agent.input.inspect', { key: key(id) })).input!
-  return { ...h, get client() { return client }, original, nativeHandle, queue, key, input, save, resumeFacts, resume, reopen, wake, settled, writes, beforeWrites, rpc, read, endpoint: server.path,
+  return { ...h, get client() { return client }, original, nativeHandle, queue, key, input, wire, save, resumeFacts, resume, reopen, wake, settled, writes, beforeWrites, rpc, read, endpoint: server.path,
     loseReply: () => { loseReply = true }, connect: () => { Reflect.set(client, 'connected', true) } }
 }
 
@@ -231,7 +232,7 @@ it.each(['journal-open', 'full'] as const)('continues the first Unix input submi
   const receipt = await h.read(id)
   expect(receipt).toMatchObject({ key: h.key(id), status: 'terminal-confirmed', ref: { waitGeneration: 1 } })
   expect(h.writes.mock.calls.map(([run, request]) => [run, request.data])).toEqual([
-    [h.original.run.runId, '\u001b[200~' + input.prompt + '\u001b[201~'],
+    [h.original.run.runId, '\u001b[200~' + h.wire(id) + '\u001b[201~'],
     [h.original.run.runId, '\r']
   ])
 })
@@ -251,7 +252,7 @@ it.each(['journal-open', 'full'] as const)('continues the first Unix input acros
   await h.settled()
   expect(await h.read(id)).toMatchObject({ key: h.key(id), status: 'terminal-confirmed', ref: { waitGeneration: 1 } })
   expect(h.writes.mock.calls.map(([run, request]) => [run, request.data])).toEqual([
-    [h.original.run.runId, '\u001b[200~' + input.prompt + '\u001b[201~'], [h.original.run.runId, '\r']
+    [h.original.run.runId, '\u001b[200~' + h.wire(id) + '\u001b[201~'], [h.original.run.runId, '\r']
   ])
 })
 
@@ -422,8 +423,9 @@ it('reads the original legacy queue without changing it and lets real input inta
 it.each([
   { source: 'terminal-protocol', reply: '\x1b[1;1R', acknowledged: true },
   { source: 'user', reply: '\x1b[<0;1;1M', acknowledged: true },
-  { source: 'terminal-protocol', reply: '\x1b[1;1R', acknowledged: false }
-] as const)('continues native preclaim only after the original $source ACK (confirmed: $acknowledged)', async ({ source, reply, acknowledged }) => {
+  { source: 'terminal-protocol', reply: '\x1b[1;1R', acknowledged: false },
+  { source: 'user', reply: '\x1b[<0;1;1M', acknowledged: false }
+] as const)('keeps the original native preclaim separate from the $source reply (ACK confirmed: $acknowledged)', async ({ source, reply, acknowledged }) => {
   const h = await fixture(), id = 'native-preclaim-yield'
   h.connect()
   const status = h.inner.kernel.status.bind(h.inner.kernel)
@@ -478,7 +480,9 @@ it.each([
   await h.settled()
 
   const receipt = await h.read(id)
-  if (!acknowledged) {
+  // A user mouse report needs its exact ACK. A protocol reply has its own
+  // independent result and cannot establish or deny native admission.
+  if (!acknowledged && source === 'user') {
     expect(receipt).toMatchObject({ key: h.key(id), status: 'waiting', admission: null,
       control: { waiting: { phase: 'input-environment', failure: { code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' } } } })
     expect(send).not.toHaveBeenCalled()
@@ -487,7 +491,7 @@ it.each([
       admission: { run: h.original.run, admission: { inputKey: h.key(id), native: { outcome: 'admitted' } } } })
     expect(prepare).toHaveBeenCalledTimes(2)
     expect((await h.rpc.call('agent.input.submit', input)).input).toMatchObject({ key: h.key(id), status: 'admitted' })
-    expect(send).toHaveBeenCalledExactlyOnceWith(input.prompt, expect.objectContaining({ clientCorrelation: expect.any(String) }), undefined)
+    expect(send).toHaveBeenCalledExactlyOnceWith(h.wire(id), expect.objectContaining({ clientCorrelation: expect.any(String) }), undefined)
   }
   expect(h.rawInput).toHaveBeenCalledTimes(1)
   expect(h.writes).not.toHaveBeenCalled()
@@ -663,7 +667,7 @@ it.each(['live', 'reopened'])('continues an enabled original wait after real SQL
   expect(receipt).toMatchObject({ key: saved.intent.key, ref: saved.control.ref, status: 'terminal-confirmed' })
   expect(receipt.continuation).toBeUndefined()
   expect(h.writes.mock.calls.map(([run, request]) => [run, request.data])).toEqual([
-    [saved.intent.key.expectedRun.runId, '\u001b[200~' + h.input(id).prompt + '\u001b[201~'],
+    [saved.intent.key.expectedRun.runId, '\u001b[200~' + h.wire(id) + '\u001b[201~'],
     [saved.intent.key.expectedRun.runId, '\r']
   ])
 })
@@ -753,7 +757,7 @@ it.each(['stopped', 'exhausted'] as const)('resumes another original wait when t
     }
     await h.settled()
     expect(await h.read('next-wait')).toMatchObject({ ref: next.control.ref, status: 'terminal-confirmed' })
-    expect(h.writes.mock.calls.map(([, request]) => request.data)).toEqual(['\u001b[200~' + h.input('next-wait').prompt + '\u001b[201~', '\r'])
+    expect(h.writes.mock.calls.map(([, request]) => request.data)).toEqual(['\u001b[200~' + h.wire('next-wait') + '\u001b[201~', '\r'])
     expect(await h.read('first-wait')).toMatchObject({ ref: first.control.ref, status: release === 'stopped' ? 'stopped' : 'waiting' })
   } finally {
     vi.useRealTimers()
@@ -874,7 +878,7 @@ it('first delivers the retained input when the public resume lifecycle publishes
   expect(await h.read('lifecycle-human')).toMatchObject({ key: saved.intent.key, ref: saved.control.ref, status: 'terminal-confirmed',
     control: { deliveryKey: { ...saved.intent.key, expectedRun: resumed.run } }, admission: { run: resumed.run } })
   expect(h.writes.mock.calls.map(([id]) => id)).toEqual([resumed.run.runId, resumed.run.runId])
-  expect(h.writes.mock.calls[0]![1].data).toBe('\u001b[200~' + h.input('lifecycle-human').prompt + '\u001b[201~')
+  expect(h.writes.mock.calls[0]![1].data).toBe('\u001b[200~' + h.wire('lifecycle-human') + '\u001b[201~')
 })
 
 it.each(['agent', 'external'] as const)('does not reconstruct %s message authority when Core reopens', async author => {
