@@ -1,4 +1,5 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { ContextSharingPane } from '../context/ContextSharingPane'
 import { MoteSourcesPane } from '../context/ContextSettings'
 import { HumanConnectorIcon, HumanLarkPane, HumanSlackPane } from '../context/HumanConnectors'
 import { HumanSourcesPane } from '../context/HumanSourcesPane'
@@ -31,6 +32,15 @@ export const contextSourcesSettingsModule = {
   Pane: HumanSourcesPane
 } as const satisfies SettingsModule
 
+export const contextSharingSettingsModule = {
+  id: 'context-sharing', group: 'human-context', archetype: 'console',
+  title: 'Sharing overview', description: 'Check which Motes receive each conversation and what can wake them.',
+  icon: semanticIconComponent('object.human-context'),
+  keywords: 'human context sharing overview sources subscriptions pause receive hooks retention revoke 共享 总览 来源 订阅 暂停 唤醒 留存 撤销',
+  savedSummary: () => 'Grants, receiving, wake rules and recent runs',
+  Pane: ContextSharingPane
+} as const satisfies SettingsModule
+
 export const contextAccessSettingsModule = {
   id: 'context-access', group: 'human-context', archetype: 'console',
   title: 'Access & Permissions', description: 'Manage what a Mote may read or send on your behalf.',
@@ -42,9 +52,9 @@ export const contextAccessSettingsModule = {
 
 export const contextSubscriptionsSettingsModule = {
   id: 'context-subscriptions', group: 'mote-context', archetype: 'console',
-  title: 'Subscriptions', description: 'See what this Mote can read and where it left off.',
+  title: 'Subscriptions', description: 'Manage receiving and see where this Mote left off.',
   icon: semanticIconComponent('object.bookmark'),
-  keywords: 'mote context subscriptions reviewed unread progress 伙伴 订阅 进度 已读',
+  keywords: 'mote context subscriptions receive pause resume reviewed unread progress 伙伴 订阅 开关 接收 暂停 恢复 进度 已读',
   savedSummary: () => 'Subscribed chats and reading progress',
   Pane: props => <MoteSourcesPane {...props} view="subscriptions" />
 } as const satisfies SettingsModule

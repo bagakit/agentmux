@@ -1,33 +1,48 @@
-import { useContext, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect } from '@agentmux/client-ui/input'
 import { isMoteNewTarget, moteArchiveIssue } from '@agentmux/host/mote-model'
-import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteConnectionTarget } from '../../../lib/mote-connection-default'
 import { useMoteHomes } from '../useMoteHomes'
 import type { SettingsPaneProps } from '../settings-catalog'
-import { ContextHome } from './ContextHome'
+import { ContextHome, contextRoute } from './ContextHome'
 import './context-settings.css'
 
 export type Home = { target: MotePreferencesTarget; name: string; archived: boolean }
 
+export function useLocalMoteHomes(active: boolean) {
+  const { scopes, directory, bindings } = useMoteHomes(active)
+  const homes = useMemo(() => scopes.flatMap(scope => {
+    const target = moteConnectionTarget(scope, bindings)
+    return target?.expectedResource.hostId === 'local' ? [{ target, name: scope.topic.title, path: scope.rootPath, id: JSON.stringify(target),
+      archived: !isMoteNewTarget(scope.topic, true), issue: moteArchiveIssue(scope.topic) }] : []
+  }), [scopes, bindings])
+  return { homes, directory }
+}
+
 /** Navigation between grants, subscriptions and automation keeps the exact selected Home. */
-export function LocalMotePane({ active, onNavigate, children, intro, footer }: Pick<SettingsPaneProps, 'active' | 'onNavigate'> & {
+export function LocalMotePane({ active, onNavigate, children, intro, footer, navigationRequest }: Pick<SettingsPaneProps, 'active' | 'onNavigate' | 'navigationRequest'> & {
   children(home: Home & { id: string }): ReactNode
   intro?: ReactNode
   footer?: ReactNode
 }) {
-  const { scopes, directory, bindings } = useMoteHomes(active)
+  const { homes, directory } = useLocalMoteHomes(active)
   const [selection, select] = useContext(ContextHome)!
-  const homes = scopes.flatMap(scope => {
-    const target = moteConnectionTarget(scope, bindings)
-    return target?.expectedResource.hostId === 'local' ? [{ target, name: scope.topic.title, path: scope.rootPath, id: JSON.stringify(target),
-      archived: !isMoteNewTarget(scope.topic, true), issue: moteArchiveIssue(scope.topic) }] : []
-  })
-  const home = selection ? homes.find(item => item.id === selection) : homes.length === 1 ? homes[0] : undefined
+  const previous = useRef<SettingsPaneProps['navigationRequest']>(undefined)
+  const route = useMemo(() => contextRoute(navigationRequest?.field), [navigationRequest])
+  const requested = active && previous.current !== navigationRequest ? route : undefined
+  const destination = requested && (homes.find(item => sameMotePreferencesTarget(item.target, requested.target))?.id ?? JSON.stringify(requested.target))
+  useLayoutEffect(() => {
+    if (!active) { previous.current = undefined; return }
+    if (destination) select(destination)
+    previous.current = navigationRequest
+  }, [active, destination, navigationRequest, select])
+  const key = destination ?? selection
+  const home = key ? homes.find(item => item.id === key) : homes.length === 1 ? homes[0] : undefined
   return <div className="settings-pane-stack context-settings">
     {intro}
-    <section>
+    <section data-settings-field={route && navigationRequest?.field}>
       {homes.length ? <label>Mote
         <NativeSelect value={home?.id ?? ''} onChange={event => select(event.target.value)}>
           <option value="" disabled>Choose a Mote</option>
@@ -37,7 +52,7 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer }: P
       {home && <p className="context-home">Local home <code>{home.path}</code></p>}
       {home?.archived && <p role="status">Archived Mote. Restore it in Motes to grant new access. Existing access can still be revoked.</p>}
       {home?.issue && <p role="alert">{home.issue}</p>}
-      {selection && !home && homes.length > 0 && <p role="alert">The selected home is unavailable. Choose a Mote to continue.</p>}
+      {key && !home && homes.length > 0 && <p role="alert">The selected home is unavailable. Choose a Mote to continue.</p>}
       {directory.error && <p role="alert">{directory.error}</p>}
       {!homes.length && !directory.reading && <Button onClick={() => onNavigate('mote')}>Open Motes</Button>}
     </section>

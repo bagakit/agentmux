@@ -96,13 +96,14 @@ function TokenSetup({ adapter, source }: { adapter: Platform; source: string | u
 }
 
 type AccountEvents = {
+  initialAccount?: string | undefined
   onVerified(adapterId: string, accountId: string): void
   onReset(): void
 }
 
-function AccountCheck({ adapter, active, showSetup, onReset, onVerified }: { adapter: Platform; active: boolean; showSetup?: boolean } & Partial<AccountEvents>) {
+function AccountCheck({ adapter, active, showSetup, onReset, onVerified, initialAccount }: { adapter: Platform; active: boolean; showSetup?: boolean } & Partial<AccountEvents>) {
   const { id: adapterId, name } = adapter
-  const [account, setAccount] = useState('')
+  const [account, setAccount] = useState(initialAccount ?? '')
   const [failure, setFailure] = useState<ReturnType<typeof describeError>>()
   const [checking, setChecking] = useState(false)
   const pending = useRef(0)

@@ -25,6 +25,7 @@ import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 import { ScheduleArrangementRow, scheduleCalendarLabel, scheduleRuleLabel, scheduleStateLabel } from './ScheduleArrangementRow'
 import { ScheduleCreateForm, type CalendarCreateSelection } from './ScheduleCreateForm'
 import '../styles/mote-calendar-filter.css'
+import { MoteCalendarContext } from './MoteCalendarContext'
 import { MoteCalendarTimes } from './MoteCalendarTimes'
 import { MoteCalendarEvents } from './MoteCalendarEvents'
 import { MoteCalendarOccurrenceEditor } from './MoteCalendarOccurrenceEditor'
@@ -452,6 +453,8 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       </div>
       <SurfaceModeSwitch value={mode} active={active} ariaLabel="Calendar view" options={[{ value: 'day', label: 'Day' }, { value: 'three-days', label: '3 Days' }, { value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }, { value: 'upcoming', label: 'Upcoming' }]} onChange={changeMode} />
       <div className="mote-calendar__subscribe-tools">
+        <MoteCalendarContext key={JSON.stringify(mote.target)} active={active} target={mote.target}
+          name={mote.title} archived={scope.topic.moteArchive?.state === 'archived'} />
         <Button type="button" className="mote-calendar__saved-button" onClick={() => setSubscriptionsOpen(value => !value)} aria-expanded={subscriptionsOpen}>
           <CalendarSources size={14} aria-hidden />Sources{hiddenSources ? <small className="mote-calendar__hidden-count">{hiddenSources} hidden</small> : null}
         </Button>

@@ -25,8 +25,8 @@ const scenes = {
     art: [steward, seal]
   },
   subscriptions: {
-    title: 'Where your Mote left off',
-    description: 'Check reading limits and progress for each conversation. Opening this page leaves unread messages untouched.',
+    title: 'Control what reaches your Mote',
+    description: 'Pausing stops this Mote’s reading, subscription sync and triggers. Other grants and work already delivered are unaffected.',
     art: [companion, ledger]
   }
 }

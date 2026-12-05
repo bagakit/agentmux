@@ -10,6 +10,10 @@ const places = { ...threadLabels, mote:'Mote main conversation', thread:'Existin
 const place = (rule?: RuleInput): Place => rule?.destination?.kind ?? rule?.thread ?? 'reuse'
 const address = (target?: AutomationConversationTarget) => target?.kind === 'agent' ? target.agentId : target?.kind === 'thread' ? target.threadId : ''
 
+export function ruleDestination(rule: HookRule) {
+  return places[place(rule)]
+}
+
 function choice(where: Place, id: string): AutomationConversationChoice {
   if (where === 'mote') return { destination:{kind:'mote'} }
   if (where === 'thread') return { destination:{kind:'thread',threadId:id} }
@@ -19,18 +23,28 @@ function choice(where: Place, id: string): AutomationConversationChoice {
 
 type Draft = { revision: number; place: Place; id: string; access: RuleInput['access']; prompt: string; quiet: string; limit: string }
 
+export type HookDrafts = Map<string, Draft>
+
 const accessLabels = { hits: 'Matched messages', around: 'Matches and nearby messages' }
 
 function milliseconds(seconds: string) {
   return /^\d+(?:\.\d{1,3})?$/.test(seconds) ? Math.round(Number(seconds) * 1000) : NaN
 }
 
-export function HookRuleEditor({ event, rule, available, saving, onSave }: {
-  event: HookRule['event']; rule: HookRule | undefined; available: boolean; saving: boolean
+export function HookRuleEditor({ event, rule, available, saving, onSave, receiving, drafts, draftKey }: {
+  drafts: HookDrafts; draftKey: string
+  event: HookRule['event']; receiving: boolean | undefined; rule: HookRule | undefined; available: boolean; saving: boolean
   onSave(enabled: boolean, input: RuleInput): Promise<boolean>
 }) {
-  const [draft, setDraft] = useState<Draft>()
+  const [draft, edit] = useState(() => drafts.get(draftKey))
+  function setDraft(value: Draft | undefined) {
+    if (value) drafts.set(draftKey, value)
+    else if (drafts.get(draftKey) === draft) drafts.delete(draftKey)
+    edit(value)
+  }
   const title = hookLabels[event]
+  const state = !rule?.enabled ? 'Paused' : !available ? 'Unavailable' : receiving === false
+    ? 'Waiting for subscription' : receiving ? 'Enabled' : 'Status unknown'
   const revision = rule?.revision ?? 0
   const open = () => setDraft({
     revision, place: place(rule), id: address(rule?.destination), access: rule?.access, prompt: rule?.prompt ?? '',
@@ -52,8 +66,8 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
     <div className="context-line">
       <div>
         <strong>{title}</strong>
-        {rule && <p>{rule.enabled ? 'Enabled' : 'Paused'} · {places[place(rule)]} · v{revision} · {rule.access ? accessLabels[rule.access] : 'Count only'}</p>}
-        {rule?.destination && address(rule.destination) && <p className="context-home"><code>{address(rule.destination)}</code></p>}
+        {rule && <p>{state} · {ruleDestination(rule)} · v{revision} · {rule.access ? accessLabels[rule.access] : 'Count only'}</p>}
+        {rule?.destination && address(rule.destination) && <details className="context-home"><summary>Destination ID</summary><code>{address(rule.destination)}</code></details>}
       </div>
       <div className="context-actions">
         {rule && <Button disabled={saving || (!available && !rule.enabled)} aria-label={(rule.enabled ? 'Pause ' : 'Resume ') + title}
@@ -98,7 +112,7 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
         <label>Max wait (s)<TextInput aria-label="Max wait (s)" inputMode="decimal" value={draft.limit}
           onChange={e => setDraft({ ...draft, limit: e.target.value })} /></label>
       </div>
-      <p>Combine matches until the chat goes quiet or the first match reaches the limit.</p>
+      <p>Quiet time restarts with each match. Max wait limits the batch from its first match. Delivery may take longer.</p>
       {invalidTime && <p role="alert">Use 0–3600 seconds with up to 3 decimals. Max wait must be positive and at least as long as quiet time.</p>}
       {stale && <p role="alert">The saved rule changed. Copy any edits before reloading.</p>}
       <div className="context-actions">

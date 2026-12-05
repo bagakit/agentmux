@@ -1,0 +1,68 @@
+import { useState } from 'react'
+import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
+import type { AutomationHook } from '@agentmux/core'
+import { hookEvents, type HookRule } from '../../../lib/mote-automation'
+import { ruleDestination } from './HookRuleEditor'
+
+type Event = HookRule['event']
+type Scope = NonNullable<AutomationHook['context']>
+const examples = { group: 'Group message', mention: 'Group @me', direct: 'Direct message' } satisfies Record<Event, string>
+
+const choices = hookEvents.map(value => ({ value, label: examples[value] }))
+
+function reading(scope: Scope, rule: HookRule, event: Event) {
+  if (!rule.access || rule.thread !== 'reuse') return 'Event and count only. This rule gives no access to messages.'
+  const match = scope.read === 'metadata' ? 'Message details only. This Mote cannot read text.'
+    : scope.retention === 'metadata' ? 'Message details only. This source keeps no text for new messages.'
+    : scope.read === 'full' ? 'Full text of the matched message.'
+    : event === 'mention' ? 'Message details only. Previews hide mentions.'
+    : 'Up to 240 characters of plain text. Mentions, attachments and structured messages have no preview.'
+  if (rule.access === 'hits') return match
+  const nearby = scope.read === 'metadata' ? 'details' : 'previews'
+  return match + ' Plus ' + nearby + ' for up to 5 shared messages before and 5 after, where available.'
+}
+
+function timing(rule: HookRule) {
+  if (!rule.debounceMs) return 'Try delivery as soon as a match is detected.'
+  return 'Try delivery after ' + rule.debounceMs / 1000 + ' s without another match, or ' + rule.maxWaitMs / 1000 + ' s from the first match, whichever comes first.'
+}
+
+// A hypothetical platform event and the last saved settings only. The Host classifies and delivers real events.
+function Outcome({ hook, archived, event }: { hook: AutomationHook; archived: boolean; event: Event }) {
+  const { context, rules } = hook
+  if (archived) return <p>This Mote is archived. Restore it before expecting new activity.</p>
+  if (!context) return <p>Subscription status and reading limits are unknown. Refresh or check Subscriptions.
+    {!hook.executable && ' Event execution unavailable for this source.'}</p>
+  if (context.archive) return <p>History only. New messages cannot start a run. Share a live chat in Access &amp; Permissions.</p>
+  if (!context.receiving) return <p>Receiving is off. Rules are saved. No new runs or heartbeat records until you turn receiving on in Subscriptions. Only new messages can trigger a run after that.</p>
+  if (!hook.executable) return <p>Event execution unavailable for this source.</p>
+
+  const exact = rules?.find(item => item.event === event)
+  const rule = exact?.enabled ? exact : event === 'mention' ? rules?.find(item => item.event === 'group' && item.enabled) : undefined
+  if (!rule) return <p>No run. {exact ? 'This rule is paused.' : 'There is no rule for this event.'}
+    {event === 'mention' && ' No group rule is enabled either.'}</p>
+  return <>
+    {event === 'mention' && <p>{rule.event === 'mention'
+      ? 'A platform-confirmed @mention takes priority. It counts once.'
+      : 'No @mention rule is enabled, so the group rule handles this once.'}</p>}
+    <dl>
+      <dt>Goes to</dt><dd>{ruleDestination(rule)}</dd>
+      <dt>Can read</dt><dd>{reading(context, rule, event)}</dd>
+      <dt>When</dt><dd>{timing(rule)} Delivery can take longer if busy.</dd>
+    </dl>
+    {rule.issue && <p role="alert">Live checks are unconfirmed. See the rule below.</p>}
+    <details key={rule.event}><summary>Saved instructions</summary><p>{rule.prompt}</p></details>
+  </>
+}
+
+export function HookPreview({ hook, archived }: { hook: AutomationHook; archived: boolean }) {
+  const [event, setEvent] = useState<Event>('group')
+  return <section className="context-detail hook-preview" aria-label="Preview the next message">
+    <div>
+      <strong>What if the next message is…</strong>
+      <p>Preview saved rules only. No real messages, runs or changes.</p>
+    </div>
+    <SegmentedControl aria-label="Example message" options={choices} value={event} onValueChange={setEvent} />
+    <div role="status" aria-atomic="true"><Outcome hook={hook} archived={archived} event={event} /></div>
+  </section>
+}

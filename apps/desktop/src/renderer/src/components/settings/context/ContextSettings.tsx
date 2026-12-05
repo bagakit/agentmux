@@ -1,13 +1,16 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
-import type { ContextReadScope, ContextSource, ContextSubscription, UserContextParamsMap } from '@agentmux/core'
+import { NativeSelect, Switch, TextInput } from '@agentmux/client-ui/input'
+import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { MessageApproval, ReceiptLookup } from './ContextApproval'
 import { ConversationTitle } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
+import { selectedSubscription } from './ContextHome'
+import { ContextDeliverySwitch } from './ContextDeliverySwitch'
+import { ConversationPicker, SavedSourcePicker } from './ConversationPicker'
 import { ContextScene } from './ContextScene'
 import { AccountPicker, channelHint, ConversationIdHelp, useHumanConnectors, validChannelId } from './HumanConnectors'
 import { LocalMotePane, type Home } from './LocalMotePane'
@@ -16,77 +19,105 @@ import './ContextAccess.css'
 
 type View = 'access' | 'subscriptions'
 type ReceiptRef = UserContextParamsMap['context.inspect']
-const levels = { metadata: 'Metadata only', summary: 'Text previews', full: 'Full messages' }
+export const levels = { metadata: 'Metadata only', summary: 'Text previews', full: 'Full messages' }
 const limits = {
   metadata: 'Shares sender, time, message ID and type. No message content.',
   summary: 'Adds a short preview for plain text messages. No originals or attachments.',
   full: 'Includes saved originals, mentions and resource references when available.'
 }
 
-function GrantAccess({ home, active, onGranted }: {
-  home: Home; active: boolean; onGranted(channel: string): void
+// In-memory drafts belong to one Settings session, the exact Home and the selected input method.
+function emptyGrant() {
+  return { saved: undefined as HumanSource | undefined, receiving: false,
+    account: undefined as Omit<ContextSource, 'channelId'> | undefined, chat: '',
+    read: 'metadata' as ContextReadScope['read'], history: false, draft: { from: '', to: '' }, request: crypto.randomUUID() }
+}
+type Drafts = Map<string, ReturnType<typeof emptyGrant>>
+
+function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted }: {
+  home: Home & { id: string }; active: boolean; savedMode: boolean; toggle(): void; drafts: Drafts
+  onGranted(subscription: ContextSubscription): void
 }) {
-  const [account, setAccount] = useState<Omit<ContextSource, 'channelId'>>()
-  const [chat, setChat] = useState('')
-  const [read, setRead] = useState<ContextReadScope['read']>('metadata')
-  const [history, setHistory] = useState(false)
-  const [draft, setDraft] = useState({ from: '', to: '' })
-  const [request, setRequest] = useState(() => crypto.randomUUID())
+  const key = home.id + (savedMode ? '/saved' : '/manual')
+  const [form, setForm] = useState(() => drafts.get(key) ?? emptyGrant())
+  const { saved, receiving, account, chat, read, history, draft, request } = form
+  useLayoutEffect(() => { drafts.set(key, form) }, [drafts, key, form])
   const action = useSettingsSave()
-  const channelId = chat.trim()
-  const valid = account && validChannelId(account.adapterId, channelId)
+  const channelId = savedMode ? saved?.source.channelId ?? '' : chat.trim()
+  const source = savedMode ? saved?.source :
+    account && validChannelId(account.adapterId, channelId) ? { ...account, channelId } : undefined
   const range = history ? parseRange(draft) : undefined
 
-  function reset() {
-    setChat('')
-    setRead('metadata')
-    setHistory(false)
-    setDraft({ from: '', to: '' })
-    setRequest(crypto.randomUUID())
+  function edit(next: Partial<typeof form>) {
+    const request = crypto.randomUUID()
+    setForm(current => ({ ...current, ...next, request }))
     action.resolve()
   }
 
   return <section>
     <fieldset disabled={action.saving}>
-      <AccountPicker active={active} onReset={() => { setAccount(undefined); reset() }}
-        onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
-      {account && <fieldset onChange={() => { setRequest(crypto.randomUUID()); action.resolve() }}>
+      <div className="context-line">
+        <h3>Grant access</h3>
+        <Button onClick={toggle}>
+          {savedMode ? 'Check a new account' : 'Use a saved source'}
+        </Button>
+      </div>
+      {savedMode ? <>
+        {saved ? <div className="context-line">
+          <div><ConversationTitle source={saved.source} /><p>Account <code>{saved.source.accountId}</code></p>
+            <p>{saved.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
+              'New records may include full messages.'}</p></div>
+          <Button onClick={() => edit(emptyGrant())}>Change source</Button>
+        </div> : <SavedSourcePicker active={active} onSelect={saved => edit({ saved })} />}
+      </> : <AccountPicker active={active} initialAdapter={account?.adapterId} initialAccount={account?.accountId} onReset={() => edit(emptyGrant())}
+        onVerified={(adapterId, accountId) => edit({ account: { adapterId, accountId } })} />}
+      {(saved || account) && <fieldset>
+        {account && <>
+        {active && <ConversationPicker account={account} channelId={channelId} onSelect={chat => edit({ chat })} />}
         <label>Conversation ID
           <TextInput aria-label="Conversation ID" placeholder={channelHint(account.adapterId)} value={chat}
-            spellCheck={false} onChange={e => setChat(e.target.value)} />
+            spellCheck={false} onChange={e => edit({ chat: e.target.value })} />
         </label>
-        {channelId && !valid && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
+        {channelId && !source && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
         <ConversationIdHelp adapterId={account.adapterId} />
+        </>}
         <div className="context-policy">
           <label>Reading level
-            <NativeSelect aria-label="Reading level" value={read} onChange={e => setRead(e.target.value as ContextReadScope['read'])}>
+            <NativeSelect aria-label="Reading level" value={read} onChange={e => edit({ read: e.target.value as ContextReadScope['read'] })}>
               <option value="metadata">{levels.metadata}</option>
               <option value="summary">{levels.summary}</option>
               <option value="full">{levels.full}</option>
             </NativeSelect>
           </label>
           <label>History access
-            <NativeSelect aria-label="History access" value={history ? 'range' : 'live'} onChange={e => setHistory(e.target.value === 'range')}>
+            <NativeSelect aria-label="History access" value={history ? 'range' : 'live'} onChange={e => edit({ history: e.target.value === 'range' })}>
               <option value="live">Shared history and new messages</option>
               <option value="range">Specific dates only</option>
             </NativeSelect>
           </label>
         </div>
-        {history && <ContextRange value={draft} onChange={setDraft} />}
+        {history && <ContextRange value={draft} onChange={draft => edit({ draft })} />}
+        <div className="context-line">
+          <div><h3>Start receiving now</h3>
+            <p>{receiving ? history ? 'Allow reading during the selected dates only.' : 'Allow reading, subscription sync and enabled hooks.' :
+              'Save the grant paused. Turn it on later in Subscriptions.'}</p></div>
+          <Switch aria-label="Start receiving now" checked={receiving} onChange={() => edit({ receiving: !receiving })} />
+        </div>
         <div className="context-line">
           <div>
             <p><strong>{home.name}</strong> · {limits[read]}</p>
             <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync.'
               : 'Includes shared history. New live collections start with the last 24 hours.'}</p>
           </div>
-          <Button variant="primary" disabled={!valid || (history && !range)} onClick={() => void action.run(async () => {
+          <Button variant="primary" disabled={!source || (history && !range)} onClick={() => void action.run(async () => {
             const item = await api.userContext.call('context.subscribe', {
-              subscriptionId: request, target: home.target, userId: 'local', source: { ...account, channelId },
+              subscriptionId: request, target: home.target, userId: 'local', source: source!, receiving,
               scope: { read, ...(range && { range }) }
             })
             if (!item.active) throw new Error('This grant was revoked. Check the current access list.')
-            reset()
-            onGranted(channelId)
+            if (drafts.get(key)?.request === request) drafts.delete(key)
+            setForm({ ...emptyGrant(), account })
+            onGranted(item)
           })}>{action.saving ? 'Granting…' : 'Grant read access'}</Button>
         </div>
         {action.error && <p role="alert">{action.error}</p>}
@@ -102,17 +133,22 @@ function ReadingScope({ item }: { item: ContextSubscription }) {
     : 'Shared history and new messages'}</p>
 }
 
-function SubscriptionPage({ home, view, active, remember }: {
-  home: Home; view: View; active: boolean; remember(ref: ReceiptRef): void
+function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts }: Pick<SettingsPaneProps, 'navigationRequest'> & {
+  home: Home & { id: string }; drafts: Drafts; view: View; active: boolean; remember(ref: ReceiptRef): void
 }) {
   const access = view === 'access'
+  const [savedMode, chooseSaved] = useState(() => !!drafts.get(home.id + '/saved')?.saved && !drafts.get(home.id + '/manual')?.chat)
   const [after, move] = useState<string | null>(null)
-  const { page, error, reload } = useContextRead(active, 'context.ls', { target: home.target, ...(after && { after }) })
+  const [cleared, clear] = useState<SettingsPaneProps['navigationRequest']>()
+  const focus = cleared === navigationRequest ? undefined : selectedSubscription(navigationRequest?.field, home.target)
+  const { page, error, reload, update: patch } = useContextRead(active, 'context.ls', {
+    target: home.target, ...(focus ? { subscriptionId: focus } : after && { after })
+  })
   const discovery = useHumanConnectors(active && access && !home.archived)
   const action = useSettingsSave()
   const [selected, setSelected] = useState<{ id: string; tool: 'approve' | 'revoke' }>()
   const [subject, setSubject] = useState<ContextSubscription>()
-  const [grant, setGrant] = useState('')
+  const [grant, setGrant] = useState<ContextSubscription>()
 
   function go(cursor: string | null) {
     setSelected(undefined)
@@ -128,7 +164,7 @@ function SubscriptionPage({ home, view, active, remember }: {
       try {
         if (method === 'context.revoke') {
           await api.userContext.call(method, { subscriptionId })
-          setGrant('')
+          setGrant(undefined)
         } else {
           await api.userContext.call(method, { subscriptionId, ...(restart && { restartWindow: true as const }) })
         }
@@ -141,18 +177,21 @@ function SubscriptionPage({ home, view, active, remember }: {
   }
 
   return <>
-    {access && !home.archived && <GrantAccess home={home} active={active} onGranted={id => { setGrant(id); go(null) }} />}
+    {access && !home.archived && !focus && <GrantAccess key={String(savedMode)} home={home} active={active}
+      savedMode={savedMode} toggle={() => chooseSaved(!savedMode)} drafts={drafts} onGranted={item => { setGrant(item); clear(navigationRequest); go(null) }} />}
     <section>
       <div className="context-line">
         <h3>{access ? 'Read access' : 'Subscribed conversations'}</h3>
         <Button disabled={action.saving} onClick={() => go(after)}>Refresh</Button>
       </div>
+      {focus && <div className="context-line"><p>Showing the selected grant.</p>
+        <Button onClick={() => { clear(navigationRequest); go(null) }}>Show all</Button></div>}
       {access && <p>To change a reading limit, revoke access and grant it again.</p>}
-      {grant && <p role="status">Granted {home.name} read access to <code>{grant}</code>.</p>}
+      {grant && <p role="status">Grant saved for {home.name} · <code>{grant.source.channelId}</code> · {grant.receiving === false ? 'Paused' : 'Receiving'}</p>}
       {action.error && <p role="alert">{subject?.source.channelId} · {action.error}</p>}
       {discovery.error && <p role="alert">{discovery.error} <Button onClick={discovery.reload}>Retry connectors</Button></p>}
       {error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading conversations…</p> :
-        !page.subscriptions.length ? <p>{after ? 'No more conversations.' : 'No conversations shared with this Mote yet.'}</p> :
+        !page.subscriptions.length ? <p>{focus ? 'This grant is no longer available.' : after ? 'No more conversations.' : 'No conversations shared with this Mote yet.'}</p> :
         <ul>{page.subscriptions.map(item => {
           const { subscriptionId: id, source, pending, reviewed, issue, more, collectedAt } = item
           const tool = selected?.id === id ? selected.tool : undefined
@@ -165,19 +204,22 @@ function SubscriptionPage({ home, view, active, remember }: {
                 <ConversationTitle source={source} />
                 <p>Account <code>{source.accountId}</code></p>
                 <ReadingScope item={item} />
+                {access && <p>{item.receiving === false ? 'Paused' : 'Receiving'}</p>}
               </div>
               {access ? <div className="context-actions">
                 {canSend && <Button aria-expanded={tool === 'approve'} disabled={action.saving} onClick={() =>
                   setSelected(tool === 'approve' ? undefined : { id, tool: 'approve' })}>Message approval</Button>}
                 <Button aria-expanded={tool === 'revoke'} disabled={action.saving} onClick={() => setSelected({ id, tool: 'revoke' })}>Revoke…</Button>
-              </div> : <strong className="context-source-state" data-enabled={pending}>{pending ? 'Unread messages' : 'No unread messages'}</strong>}
+              </div> : <ContextDeliverySwitch subscription={item} disabled={action.saving || home.archived && item.receiving === false}
+                onChange={value => patch(current => ({ ...current, subscriptions: current.subscriptions.map(row =>
+                  row.subscriptionId === value.subscriptionId ? value : row) }))} />}
             </div>
             {!access && <>
-              <p>{reviewed ? 'Reviewed through #' + reviewed : 'No messages reviewed yet'}</p>
+              <p><strong className="context-source-state" data-enabled={pending}>{pending ? 'Unread messages' : 'No unread messages'}</strong> · {reviewed ? 'Reviewed through #' + reviewed : 'No messages reviewed yet'}</p>
               {live && <div className="context-line">
-                <p>{collectedAt === null ? 'No confirmed sync' : 'Last sync ' + new Date(collectedAt).toLocaleString()}
+                <p>{collectedAt === null ? 'No confirmed shared sync' : 'Shared source last synced ' + new Date(collectedAt).toLocaleString()}
                   {more && ' · More available'}</p>
-                {!home.archived && <div className="context-actions">
+                {!home.archived && item.receiving !== false && <div className="context-actions">
                   <Button disabled={action.saving} onClick={() => update(item, 'context.sync')}>
                     {syncing ? 'Syncing…' : more ? 'Sync next page' : 'Sync now'}
                   </Button>
@@ -198,20 +240,21 @@ function SubscriptionPage({ home, view, active, remember }: {
           </li>
         })}</ul>}
       <div className="context-actions">
-        {after && <Button disabled={action.saving} onClick={() => go(null)}>First page</Button>}
+        {!focus && after && <Button disabled={action.saving} onClick={() => go(null)}>First page</Button>}
         {page?.next && <Button disabled={action.saving} onClick={() => go(page.next)}>Next page</Button>}
       </div>
     </section>
   </>
 }
 
-export function MoteSourcesPane({ active, view, onNavigate }: SettingsPaneProps & { view: View }) {
-  // Keep only identifiers for this Settings session, even if the original Home or draft is gone.
+export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }: SettingsPaneProps & { view: View }) {
+  const [drafts] = useState<Drafts>(() => new Map())
+  // Keep only receipt identifiers, even if the original Home or draft is gone.
   const [receipts, setReceipts] = useState<ReceiptRef[]>([])
   function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }
-  return <LocalMotePane active={active} onNavigate={onNavigate} intro={<ContextScene scene={view} />}
+  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest} intro={<ContextScene scene={view} />}
     footer={view === 'access' ? <ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} />
       : <div><Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button></div>}>
-    {home => <SubscriptionPage key={home.id} home={home} active={active} view={view} remember={remember} />}
+    {home => <SubscriptionPage drafts={drafts} navigationRequest={navigationRequest} key={home.id} home={home} active={active} view={view} remember={remember} />}
   </LocalMotePane>
 }

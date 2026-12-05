@@ -4,14 +4,19 @@ import { Switch } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookParamsMap, AutomationHookResultMap } from '@agentmux/core'
 import { hookEvents } from '../../../lib/mote-automation'
-import { HookRuleEditor } from './HookRuleEditor'
+import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectors'
+import { selectedSubscription } from '../context/ContextHome'
+import { HookPreview } from './HookPreview'
+import { HookRuleEditor, type HookDrafts } from './HookRuleEditor'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { LocalMotePane, type Home } from '../context/LocalMotePane'
 import { useSettingsSave } from '../SettingsSaveBar'
 import './automation-hooks.css'
 
-function HookRules({ home, active }: { home: Home; active: boolean }) {
+function HookRules({ home, active, onNavigate, selected, drafts }: Pick<SettingsPaneProps, 'active' | 'onNavigate'> & {
+  home: Home; selected: string | undefined; drafts: HookDrafts
+}) {
   const [page, setPage] = useState<AutomationHookResultMap['automation.hooks']>()
   const [after, setAfter] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
@@ -22,12 +27,12 @@ function HookRules({ home, active }: { home: Home; active: boolean }) {
     if (!active) return
     let current = true
     setIssue('')
-    void api.automation.call('automation.hooks', { target: home.target, ...(after && { after }) }).then(
+    void api.automation.call('automation.hooks', { target: home.target, ...(selected ? { subscriptionId: selected } : after && { after }) }).then(
       result => { if (current) setPage(result) },
       error => { if (current) setIssue(presentError(error)) }
     )
     return () => { current = false }
-  }, [active, key, after, revision])
+  }, [active, key, selected, after, revision])
 
   function refresh(cursor: string | null) {
     save.resolve()
@@ -49,10 +54,12 @@ function HookRules({ home, active }: { home: Home; active: boolean }) {
   return <section>
     <div className="context-line">
       <h3>New chat activity</h3>
-      <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
+      <div className="context-actions">
+        {selected && <Button onClick={() => onNavigate('automation-hooks', JSON.stringify({ target: home.target }))}>Show all</Button>}
+        <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
+      </div>
     </div>
-    <p>Enabled hooks run this Mote on new incoming messages. Calendar records exclude message text. Neither action marks messages as reviewed.</p>
-    <p>This Mote’s private Main can see the subscription ID, account, chat and calendar setting. Managing hooks grants no message access.</p>
+    <p>Rules handle new incoming messages. Your own messages, edits and older history do not trigger runs.</p>
     {save.error && <p role="alert">{save.error} Refresh to check the current rule.</p>}
     {issue && <p role="alert">{issue}</p>}
     {!page ? !issue && <p role="status">Loading hooks…</p> :
@@ -60,14 +67,27 @@ function HookRules({ home, active }: { home: Home; active: boolean }) {
         const { subscriptionId, source, enabled, delegated, executable } = hook
         const chat = source.channelId + ' · ' + source.accountId
         const available = !home.archived && !!executable
+        const route = JSON.stringify({ target: home.target, subscriptionId })
+        const status = !hook.context ? 'Status unknown' : hook.context.archive ? 'History only'
+          : hook.context.receiving ? 'Receiving' : 'Receiving off'
         return <li className="hook-source" key={subscriptionId}>
           <div>
-            <strong>{source.channelId}</strong>
-            <p>{source.adapterId} · <code>{source.accountId}</code></p>
-            <p className="context-home">Subscription <code>{subscriptionId}</code></p>
+            <div className="context-line">
+              <h3><HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>
+              <strong>{status}</strong>
+            </div>
+            <details className="context-home"><summary>Account and subscription</summary>
+              <p>Account <code>{source.accountId}</code></p>
+              <p>Subscription <code>{subscriptionId}</code></p>
+            </details>
+          </div>
+          <HookPreview hook={hook} archived={home.archived} />
+          <div className="context-actions">
+            <Button onClick={() => onNavigate('context-subscriptions', route)}>Subscriptions</Button>
+            <Button onClick={() => onNavigate('context-access', route)}>Access &amp; Permissions</Button>
           </div>
           <div className="context-line">
-            <div>Record at heartbeat<p>Calendar only. No separate run.</p></div>
+            <div>Record activity in Calendar<p>At a heartbeat, record new unread activity without message text. No extra run. Neither rules nor records mark messages as reviewed.</p></div>
             <Switch aria-label={'Calendar entries for ' + chat}
               checked={enabled} disabled={save.saving || (home.archived && !enabled)} onChange={() => void change(hook, { enabled: !enabled })} />
           </div>
@@ -80,24 +100,37 @@ function HookRules({ home, active }: { home: Home; active: boolean }) {
             <Switch aria-label={'Allow Main to manage hooks for ' + chat}
               checked={!!delegated} disabled={save.saving || (!available && !delegated)} onChange={() => void change(hook, { enabled, delegated: !delegated })} />
           </div>}
-          {!executable && <p>Event execution unavailable for this source.</p>}
+          <details><summary>What can Main see?</summary>
+            <p>This Mote’s private Main can see the subscription ID, account, chat and calendar setting. Managing hooks grants no message access.</p>
+          </details>
           {hookEvents.map(event => {
             const rule = hook.rules?.find(item => item.event === event)
-            return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule} available={available} saving={save.saving}
+            return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule}
+              drafts={drafts} draftKey={JSON.stringify([key, subscriptionId, event])}
+              receiving={hook.context?.receiving} available={available} saving={save.saving}
               onSave={(enabled, input) => change(hook, { enabled, rule: input })} />
           })}
         </li>
-      })}</ul> : <p>{after ? 'No more chats.' : 'Share a chat with this Mote to choose which activity to record or run.'}</p>}
+      })}</ul> : <p>{selected ? 'This subscription is unavailable. Check access for this Mote or show all chats.'
+        : after ? 'No more chats.' : 'Share a chat with this Mote in Access & Permissions before setting up rules.'}</p>}
     <div className="context-actions">
+      {!page?.hooks.length && <>
+        <Button onClick={() => onNavigate('context-subscriptions')}>Subscriptions</Button>
+        <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
+      </>}
       {after && <Button disabled={save.saving} onClick={() => refresh(null)}>First page</Button>}
       {page?.next && <Button disabled={save.saving} onClick={() => refresh(page.next)}>Next page</Button>}
     </div>
   </section>
 }
 
-export function AutomationHooksPane({ active, onNavigate }: SettingsPaneProps) {
-  return <LocalMotePane active={active} onNavigate={onNavigate}
-    footer={<div><Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button></div>}>
-    {home => <HookRules key={home.id} home={home} active={active} />}
+export function AutomationHooksPane({ active, onNavigate, navigationRequest }: SettingsPaneProps) {
+  // Editors can remount on a targeted visit, page change or Show all. Keep only open drafts in this Settings window.
+  const [drafts] = useState<HookDrafts>(() => new Map())
+  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}>
+    {home => {
+      const selected = selectedSubscription(navigationRequest?.field, home.target)
+      return <HookRules key={JSON.stringify([home.id, selected])} home={home} active={active} selected={selected} drafts={drafts} onNavigate={onNavigate} />
+    }}
   </LocalMotePane>
 }

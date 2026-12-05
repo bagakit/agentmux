@@ -9,6 +9,7 @@ import { ContextScene } from './ContextScene'
 import { ConversationTitle } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
 import { AccountPicker, channelHint, ConversationIdHelp, humanConnectorPage, validChannelId } from './HumanConnectors'
+import { ConversationPicker } from './ConversationPicker'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 
@@ -36,34 +37,6 @@ function PolicyFields({ value, onChange }: { value: Policy; onChange(value: Poli
     <p>{value.retention === 'metadata'
       ? 'Personal history, shared chats and hooks will save only metadata for new messages.'
       : 'New records can include message text and attachment references.'} Saved history and Mote permissions stay unchanged.</p>
-  </>
-}
-
-function ConversationPicker({ account, channelId, onSelect }: {
-  account: Omit<ContextSource, 'channelId'>; channelId: string; onSelect(id: string): void
-}) {
-  const [open, setOpen] = useState(false)
-  const [after, setAfter] = useState<string>()
-  const { page, error, reload } = useContextRead(open, 'context.discover', { ...account, ...(after && { after }) })
-  if (!open) return <div><Button onClick={() => setOpen(true)}>Browse conversations</Button></div>
-  const issue = error || (page && (page.accountId !== account.accountId || page.adapterId !== account.adapterId)
-    ? 'Account changed. Check the account again.' : '')
-  return <>
-    {issue ? <div className="context-line"><p role="alert">{issue}</p><Button onClick={reload}>Retry</Button></div> :
-      !page ? <p role="status">Loading conversations…</p> :
-        !page.conversations.length ? <p>No conversations on this page.</p> :
-          <label>Conversations
-            <NativeSelect aria-label="Conversations" value={channelId} onChange={e => onSelect(e.target.value)}>
-              <option value="">Choose a conversation</option>
-              {page.conversations.map(({ channelId: id, name }) =>
-                <option key={id} value={id}>{name ? name + ' · ' + id : id}</option>)}
-            </NativeSelect>
-          </label>}
-    <div className="context-actions">
-      {after && <Button onClick={() => setAfter(undefined)}>First conversations</Button>}
-      {!issue && page?.next && <Button onClick={() => setAfter(page.next!)}>Next conversations</Button>}
-      <Button onClick={() => { setOpen(false); setAfter(undefined) }}>Close list</Button>
-    </div>
   </>
 }
 

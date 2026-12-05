@@ -4,7 +4,7 @@ import type { UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
 
 /** Retire late replies when leaving a page or choosing another source, filter or record. */
-export function useContextRead<M extends 'context.ls' | 'context.events' | 'context.connectors' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'>(
+export function useContextRead<M extends 'context.sharing' | 'context.ls' | 'context.events' | 'context.connectors' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'>(
   active: boolean, method: M, input: UserContextParamsMap[M]
 ) {
   const [revision, refresh] = useState(0)
@@ -20,5 +20,8 @@ export function useContextRead<M extends 'context.ls' | 'context.events' | 'cont
     )
     return () => { current = false }
   }, [active, key])
-  return { ...(result?.key === key ? result : undefined), reload: () => refresh(n => n + 1) }
+  function update(transform: (page: UserContextResultMap[M]) => UserContextResultMap[M]) {
+    setResult(current => current?.key === key && current.page ? { key, page: transform(current.page) } : current)
+  }
+  return { update, ...(result?.key === key ? result : undefined), reload: () => refresh(n => n + 1) }
 }

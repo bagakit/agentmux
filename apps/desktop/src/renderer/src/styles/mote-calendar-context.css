@@ -1,0 +1,43 @@
+.mote-context {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  inline-size: min(560px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-5);
+  gap: var(--sp-3);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.mote-context :is(header, footer, .mote-context__row) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  justify-content: space-between;
+}
+.mote-context :is(h2, h3, p, ul) { margin: 0; }
+.mote-context h2 { font-size: var(--fs-title); }
+.mote-context h3 { font-size: var(--fs-body); }
+.mote-context p { font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+.mote-context [role="alert"] { color: var(--red-text); }
+.mote-context__body {
+  min-height: 70px;
+  overflow: auto;
+  border-block: 1px solid var(--line-soft);
+}
+.mote-context__body > p { padding-block: var(--sp-4); }
+.mote-context ul { padding: 0; list-style: none; }
+.mote-context li { padding-block: var(--sp-4); }
+.mote-context li + li { border-block-start: 1px solid var(--line-soft); }
+.mote-context__row { margin-bottom: var(--sp-2); }
+.mote-context__row > div:first-child { min-width: 0; }
+.mote-context__row .context-delivery { flex: none; max-inline-size: 50%; }
+.mote-context__row .context-delivery strong { white-space: nowrap; }
+.mote-context footer { justify-content: flex-start; gap: var(--sp-2); }
+.mote-context footer > :last-child { margin-inline-start: auto; }
+@container mote-calendar (max-width: 520px) {
+  .mote-calendar__subscribe-tools { flex-wrap: wrap; }
+  .mote-calendar__subscribe-tools > button { padding-inline: 6px; }
+  .mote-calendar__subscribe-tools > button > svg { display: none; }
+}

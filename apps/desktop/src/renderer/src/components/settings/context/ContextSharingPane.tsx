@@ -1,0 +1,139 @@
+import { useContext, useMemo, useState } from 'react'
+import { Button } from '@agentmux/client-ui/components/Button'
+import type { ContextSource, UserContextResultMap } from '@agentmux/core'
+import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { api } from '../../../lib/api'
+import { hookLabels } from '../../../lib/mote-automation'
+import type { SettingsPaneProps } from '../settings-catalog'
+import { useSettingsSave } from '../SettingsSaveBar'
+import { ContextDeliverySwitch } from './ContextDeliverySwitch'
+import { ContextHome } from './ContextHome'
+import { RangeLabel } from './ContextRange'
+import { levels } from './ContextSettings'
+import { HumanConnectorIcon, humanConnectorName } from './HumanConnectors'
+import { useLocalMoteHomes } from './LocalMotePane'
+import { useContextRead } from './useContextRead'
+
+type Sharing = UserContextResultMap['context.sharing']['items'][number]
+const suffix = (id: string) => '…' + id.slice(-Math.min(6, Math.max(1, Math.floor(id.length / 2))))
+const time = (at: number) => new Date(at).toLocaleString()
+
+function SharingDetails({ item, archived }: { item: Sharing; archived?: boolean | undefined }) {
+  const { personal, subscription: sub, hook, latest } = item
+  const range = sub.scope?.range
+  const retention = hook.context?.retention ?? personal?.retention
+  const rules = hook.rules?.filter(rule => rule.enabled) ?? []
+  const hold = range ? 'History only' : sub.receiving === false ? 'Paused' : archived ? 'Archived' :
+    archived === undefined || !hook.context ? 'Status unknown' : !hook.executable ? 'Unavailable' : ''
+  return <dl className="context-sharing-facts">
+    <div><dt>Personal collection</dt><dd>{!personal ? 'No personal archive' : !personal.enabled ? 'Off' :
+      personal.continuous ? 'Background' : 'On demand'}
+      {personal?.issue ? ' · Check source' : personal?.more ? ' · Partial' : ''}</dd></div>
+    <div><dt>New records</dt><dd>{retention === 'metadata' ? 'Metadata only' :
+      retention === 'full' ? 'Full messages' : 'Retention unknown'}</dd></div>
+    <div><dt>Reading limit</dt><dd>{levels[sub.scope?.read ?? 'full']}
+      {range && <> · <RangeLabel range={range} /></>}</dd></div>
+    <div><dt>Shared source sync</dt><dd>{range ? 'History only' :
+      sub.issue ? 'Check subscription' : sub.collectedAt === null ? 'No confirmed sync' :
+        time(sub.collectedAt) + (sub.more ? ' · Partial' : '')}</dd></div>
+    <div><dt>Wake rules</dt><dd>{hold && hold + ' · '}
+      {rules.length ? rules.map(rule => hookLabels[rule.event]).join(', ') : 'None enabled'}
+      {hook.enabled && ' · Calendar recording enabled'}
+      {rules.some(rule => rule.issue) && ' · Check rules'}</dd></div>
+    <div><dt>Last activity</dt><dd>{latest ? <>
+      {latest.execution ? hookLabels[latest.execution.event] + ' · ' + latest.execution.status : 'Calendar record'}
+      {' · ' + time(latest.at)}</> : 'None recorded'}</dd></div>
+  </dl>
+}
+
+export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
+  const { homes, directory } = useLocalMoteHomes(active)
+  const byZone = useMemo(() => new Map(homes.map(home => [home.target.zoneId, home])), [homes])
+  const [, select] = useContext(ContextHome)!
+  const [source, filter] = useState<ContextSource>()
+  const [after, move] = useState<string>()
+  const [revoking, confirm] = useState<string>()
+  const action = useSettingsSave()
+  const { page, error, reload } = useContextRead(active, 'context.sharing', {
+    ...(source && { source }), ...(after && { after })
+  })
+
+  function show(chat?: ContextSource, cursor?: string) {
+    confirm(undefined)
+    action.resolve()
+    filter(chat)
+    move(cursor)
+    if (source === chat && after === cursor) reload()
+  }
+
+  return <div className="settings-pane-stack context-settings">
+    <section>
+      <div className="context-line">
+        <h3>{source ? humanConnectorName(source.adapterId) + ' · ' + suffix(source.channelId) : 'Conversations shared with Motes'}</h3>
+        <div className="context-actions">
+          {source && <Button onClick={() => show()}>All conversations</Button>}
+          <Button onClick={() => onNavigate('context-sources')}>Sources</Button>
+          <Button onClick={() => onNavigate('context-access')}>Grant access</Button>
+          <Button disabled={action.saving} onClick={() => show(source, after)}>Refresh</Button>
+        </div>
+      </div>
+      <p>This snapshot shows saved settings and activity at last refresh. Live connection status is unknown.</p>
+      <p>Pausing stops reading, subscription sync and new triggers for one grant. Other grants, personal collection and delivered work stay unchanged.</p>
+      <p>Retention applies to new records. Older messages may still contain text.</p>
+      {directory.error && <p role="alert">Could not verify Mote homes. Open Motes to check availability.</p>}
+      {action.error && <p role="alert">Revocation unconfirmed. Refresh to check access.</p>}
+      {error ? <p role="alert">Sharing status unknown. Refresh to retry.</p> :
+        !page ? <p role="status">Loading shared conversations…</p> :
+          !page.items.length ? <p>{after ? 'No more grants.' : source ? 'No grants for this conversation.' : 'No conversations shared yet.'}</p> :
+            <ul>{page.items.map(item => {
+              const { subscription: sub } = item
+              const { target, subscriptionId, source: chat } = sub
+              const candidate = byZone.get(target.zoneId)
+              const home = candidate && sameMotePreferencesTarget(candidate.target, target) ? candidate : undefined
+              const name = home?.name ?? (directory.reading ? 'Loading home…' : 'Home unavailable')
+              const navigate = (section: 'context-subscriptions' | 'context-access' | 'automation-hooks') => {
+                if (home) select(home.id)
+                onNavigate(section, JSON.stringify({ target, subscriptionId }))
+              }
+              return <li key={subscriptionId}>
+                <div className="context-line">
+                  <div>
+                    <h3><HumanConnectorIcon adapterId={chat.adapterId} />{humanConnectorName(chat.adapterId)} · {suffix(chat.channelId)} → {name}</h3>
+                    <p className="context-home">Account {suffix(chat.accountId)} · Grant {suffix(subscriptionId)}
+                      {home?.archived && ' · Archived'}</p>
+                  </div>
+                  <ContextDeliverySwitch subscription={sub} disabled={action.saving || (!home || home.archived) && sub.receiving === false}
+                    label={'Receive ' + suffix(chat.channelId) + ' for ' + name + ' · ' + suffix(subscriptionId)}
+                    onChange={reload} />
+                </div>
+                {(!home || home.archived) && sub.receiving === false && <p>Restore this Mote’s original home to resume.</p>}
+                <SharingDetails item={item} archived={home?.archived} />
+                <div className="context-actions">
+                  {!source && <Button onClick={() => show(chat)}>Same conversation</Button>}
+                  {home ? <>
+                    <Button onClick={() => navigate('context-subscriptions')}>Subscriptions</Button>
+                    <Button onClick={() => navigate('automation-hooks')}>Hooks</Button>
+                    <Button onClick={() => navigate('context-access')}>Permissions</Button>
+                  </> : <Button onClick={() => onNavigate('mote')}>Open Motes</Button>}
+                  <Button disabled={action.saving} aria-expanded={revoking === subscriptionId}
+                    onClick={() => confirm(subscriptionId)}>Revoke…</Button>
+                </div>
+                {revoking === subscriptionId && <div className="context-line">
+                  <p>Revoke this grant for {name}, cancel unused approvals and disclosures, and disable its hook?</p>
+                  <div className="context-actions">
+                    <Button disabled={action.saving} onClick={() => confirm(undefined)}>Cancel</Button>
+                    <Button disabled={action.saving} variant="danger" onClick={() => void action.run(async () => {
+                      await api.userContext.call('context.revoke', { subscriptionId })
+                      show(source, after)
+                    })}>Revoke access</Button>
+                  </div>
+                </div>}
+              </li>
+            })}</ul>}
+      <div className="context-actions">
+        {after && <Button onClick={() => show(source)}>First page</Button>}
+        {page?.next && <Button onClick={() => show(source, page.next!)}>Next page</Button>}
+      </div>
+    </section>
+  </div>
+}
