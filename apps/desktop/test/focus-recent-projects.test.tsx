@@ -12,6 +12,8 @@ import { useSessionTimelineObservation } from '../src/renderer/src/lib/use-sessi
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { chooseFocusFilter } from './fixtures/focus-filter-menu'
 import { historySourcesReader } from './helpers/startup-observation-api-fixture'
+import { observeFocusCardCommits } from './helpers/focus-card-commits'
+import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import * as ProjectRows from '../src/renderer/src/components/FocusProjectLanes'
 
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ sessionId }: { sessionId: string }) => createElement('output', { 'data-private-pty': sessionId }) }))
@@ -209,7 +211,9 @@ it('keeps focus and rechecks timeline identity when a duplicate appears before t
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(original.id)
 })
 
-for (const count of [8, 128]) it(`opens the last card without reading ${count} stopped peers`, async ({ task }) => {
+for (const count of [8, 128]) it(`opens and updates the last card without refreshing ${count} stopped peers`, async ({ task }) => {
+  const commits = new Map<string, number>()
+  observeFocusCardCommits(key => commits.set(key, (commits.get(key) ?? 0) + 1))
   let reads = 0
   const peers = Array.from({ length: count }, (_, index) => {
     const session = agent('stopped-' + index)
@@ -220,12 +224,30 @@ for (const count of [8, 128]) it(`opens the last card without reading ${count} s
   expect(container.querySelectorAll('button.focus-context')).toHaveLength(count + 1)
   expect(reads).toBeGreaterThanOrEqual(count)
   const card = container.querySelector<HTMLButtonElement>('button.focus-context[data-session-id="healthy"]')!
+  const target = key('healthy')
+  expect(commits.size).toBe(count + 1)
+  commits.clear()
   reads = 0
   await act(async () => card.click())
   expect(useAppStore.getState().agentFocus.execution.history[0]?.sessionId).toBe('healthy')
   expect(useAppStore.getState().agentComposerDrafts.healthy).toBe('Original unsent draft')
   expect(reads).toBe(0)
-  Object.assign(task.meta, { benchmark: { [`cards-${count}`]: { stopped: count, peerReads: reads } } })
+  const peerReads = reads
+  const peerCommits = () => [...commits].reduce((sum, [id, total]) => id === target ? sum : sum + total, 0)
+  const clickCommits = peerCommits()
+  const updateCommits: number[] = []
+  for (const detail of ['Connection interrupted', 'Waiting for connection']) {
+    commits.clear()
+    const { sessions } = useAppStore.getState()
+    const current = sessions[count]!
+    const next = { ...current, status: { ...current.status, state: 'error' as const, source: 'native-hook' as const, observedAt: NOW, detail } }
+    await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, current, next) }))
+    expect(container.querySelector('button.focus-context[data-session-id="healthy"]')?.textContent).toContain(detail)
+    expect(commits.get(target)).toBeGreaterThan(0)
+    updateCommits.push(peerCommits())
+  }
+  expect([clickCommits, ...updateCommits]).toEqual([0, 0, 0])
+  Object.assign(task.meta, { benchmark: { [`cards-${count}`]: { stopped: count, peerReads, clickCommits, changeCommits: updateCommits[0], detailCommits: updateCommits[1] } } })
 })
 
 it('honors the original activity once the clock reaches it when opening a current card', async () => {

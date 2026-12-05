@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { observeFocusCardCommits } from './helpers/focus-card-commits'
 import { act, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Root } from 'react-dom/client'
@@ -138,13 +139,14 @@ it.each([24, 240])('limits summary readers and render work to the changing scree
       signal.addEventListener('abort', () => active.delete(context.id), { once: true })
     }
   } }))
-  const gridReads = vi.spyOn(noLinks, 'get'), bodyReads = vi.spyOn(noIdentities, 'get')
+  const gridReads = vi.spyOn(noLinks, 'get'), commits = vi.fn()
+  observeFocusCardCommits(commits)
   await render()
   const nodes = slots(), owner = observers[0]!, first = button(contexts[0]!.id)
   const page = (from: number) => nodes.slice(from, from + count)
   const ids = (from: number) => contexts.slice(from, from + count).map(context => context.id)
   expect(gridReads).toHaveBeenCalledTimes(size)
-  expect(bodyReads.mock.calls.length).toBeGreaterThan(count)
+  expect(commits.mock.calls.length).toBeGreaterThanOrEqual(size)
   expect(reads).toEqual(ids(0))
   expect(observers).toHaveLength(1)
   expect(owner.targets.size).toBe(size)
@@ -153,7 +155,7 @@ it.each([24, 240])('limits summary readers and render work to the changing scree
   async function visit(from: number) {
     const leaving = page(previous), entering = page(from)
     const released = [...active.values()]
-    gridReads.mockClear(); bodyReads.mockClear()
+    gridReads.mockClear(); commits.mockClear()
     await act(async () => {
       const scroll = container.querySelector<HTMLElement>('.test-scroll')!
       scroll.scrollTop = from / count * 108
@@ -165,7 +167,9 @@ it.each([24, 240])('limits summary readers and render work to the changing scree
     expect(released.every(signal => signal.aborted)).toBe(true)
     expect([...active.keys()]).toEqual(ids(from))
     expect(gridReads).not.toHaveBeenCalled()
-    expect(bodyReads).toHaveBeenCalledTimes(2 * count)
+    expect(commits.mock.calls.map(([key]) => key).sort()).toEqual(
+      [...leaving, ...entering].map(node => node.dataset.focusCardKey).sort()
+    )
     expect([slotGeometryReads.length, groupGeometryReads.length, viewportGeometryReads.length]).toEqual(geometry)
     previous = from
   }
