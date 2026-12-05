@@ -2,6 +2,7 @@ import { knowledgeSurfacePresented } from './knowledge-surface-navigation'
 import type { MainSurface } from '../store'
 import type { WorkbenchBrowserPresentation } from '../components/BrowserPresentationStage'
 import type { SurveySelection } from './survey-page-references'
+import type { BrowserWorkbenchSurface } from './workbench-tabs'
 
 type SelectionState = {
   mainSurface: MainSurface
@@ -11,6 +12,10 @@ type SelectionState = {
 
 export function browserPresentationConsumed(visible: boolean, presentations?: readonly Pick<WorkbenchBrowserPresentation, 'visible'>[]): boolean {
   return visible || (presentations?.some(presentation => presentation.visible) ?? false)
+}
+
+export function browserPresentationDeferred(tab: BrowserWorkbenchSurface): boolean {
+  return !tab.nativeOwnerUnavailable && (tab.nativeOwnerDeferred === true || tab.nativeOwnerReleased === true)
 }
 
 /** A Tab projection displays its Browser siblings independently of the focused Region. */

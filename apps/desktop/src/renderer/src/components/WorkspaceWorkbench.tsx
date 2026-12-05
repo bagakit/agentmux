@@ -2,7 +2,7 @@ import { WorkbenchSlot, WorkbenchSlotScope } from './WorkbenchSlot'
 import type { AppWindowDescriptor } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { workbenchReturnContext } from '../lib/workbench-return-context'
-import { WorkbenchRegionOwner } from './WorkbenchRegionOwners'
+import { useRetainedRegionLookup, WorkbenchRegionOwner } from './WorkbenchRegionOwners'
 import { useWorkbenchTabsClose } from '../hooks/useWorkbenchTabsClose'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { agentWorkPlacement, workReferenceHostId } from '../lib/agent-work-mode'
@@ -48,6 +48,7 @@ import { useWorkbenchActivityPresentation, useWorkbenchRegionLabels, useWorkbenc
 import { Panel, PanelGroup, type ImperativePanelGroupHandle } from 'react-resizable-panels'
 import { WorkbenchSplitHandle } from './WorkbenchSplitHandle'
 import { BrowserRegionContent } from './BrowserRegionContent'
+import { browserPresentationDeferred } from '../lib/browser-presentation-selection'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { NewTabSurface } from './NewTabSurface'
@@ -499,15 +500,19 @@ type SurfaceContentProps = {
   onBrowserRegionClose?: ((target?: WorkbenchViewTarget) => void) | undefined
 }
 
+function useRetainedView(requested: boolean): boolean {
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    if (requested) mounted.current = true
+  }, [requested])
+  return requested || mounted.current
+}
+
 function WorkbenchLauncher({ tabId, regionId, tabGroupId, visible }: {
   tabId: string; regionId: string; tabGroupId: string; visible: boolean
 }) {
-  const presented = useRef(false)
-  useLayoutEffect(() => {
-    if (visible) presented.current = true
-  }, [visible])
   // Restored placement and saved inputs belong to the existing owners. The editor starts on first display.
-  if (!visible && !presented.current) return null
+  if (!useRetainedView(visible)) return null
   return <NewTabSurface tabId={tabId} regionId={regionId} tabGroupId={tabGroupId} visible={visible} />
 }
 
@@ -1588,9 +1593,7 @@ function splitTargetAtPoint(point: { x: number; y: number }): SplitTarget | null
 function RetainedWorkbenchNotice({ workspaceId, targetTabId, available, visible, active = true, issues = [] }: {
   workspaceId: string; targetTabId: string; available: boolean; visible: boolean; active?: boolean; issues?: readonly string[]
 }) {
-  const presented = useRef(false)
-  if (active) presented.current = true
-  if (!presented.current) return null
+  if (!useRetainedView(active)) return null
   // Keep this same disclosure after a confirmed choice, just like its original
   // workface. A later unknown address reopens it without replacing its controls.
   return <div hidden={!active}>
@@ -1675,6 +1678,7 @@ function RetainedWorkbenchTab({ workspaceId, tabs, layout, original, targetTabId
 type WorkbenchContentHostProps = {
   workspaceId: string
   tab: WorkbenchTab
+  requested: boolean
   windowTargets: readonly WorkbenchWindowTarget[]
   targets: readonly WorkbenchViewTarget[]
   homeId: string
@@ -1695,20 +1699,21 @@ type WorkbenchContentHostProps = {
 
 /** One retained Tab owns its content and context values; unrelated Tabs keep the same tree. */
 export function WorkbenchSecondaryView({ target, children }: { target: WorkbenchViewTarget; children: ReactNode }) {
-  const presented = useRef(false)
-  if (target.visible !== false) presented.current = true
   // A never-shown placeholder is not a committed reading View. Once shown,
   // keep this exact host while hidden, including inactive recovery/preview UI.
-  if (!presented.current) return null
+  if (!useRetainedView(target.visible !== false)) return null
   return <StableWorkbenchView homeId={`${target.hostId}:parked`} targetId={target.hostId}
     active={target.active} visible={target.visible !== false} surface={target.surface} moteInputIntent={target.moteInputIntent} moteContextKey={target.moteContextKey}
     retainedRegionId={target.reference!.regionId} reference={target.reference} projection={target.projection} returnSelection={target.returnSelection}>{children}</StableWorkbenchView>
 }
 
 const WorkbenchContentHost = memo(function WorkbenchContentHost({ workspaceId, tab, targets, windowTargets, homeId, targetId,
-  tabProjection, regionTarget, tabDetached, reference, retainedRegionId, groupId, tabVisible,
+  tabProjection, regionTarget, tabDetached, reference, retainedRegionId, groupId, tabVisible, requested,
   nativeSurfacesVisible, interactiveResize, showBorrowedNotice, missingPlacement, onBrowserControlConfirmation
 }: WorkbenchContentHostProps) {
+  // Keep saved locations in the layout. Creating even an empty Tab and Region portal
+  // would install separate React event roots before either has content to display.
+  if (!useRetainedView(requested)) return null
   const primaryHostId = targetId ?? homeId
   // While the whole Tab is in its window, this Region projection carries the
   // window notice. Native stage and input routing stay with the original Tab.
@@ -1826,6 +1831,7 @@ export function WorkspaceWorkbench({
   projectionHeader?: ReactNode
 }) {
   useWorkbenchWindowRevision()
+  const hasRetainedRegion = useRetainedRegionLookup()
   const windowsByTab = useMemo(() => {
     const byTab = new Map<string, WorkbenchWindowTarget[]>()
     for (const window of windowTargets) {
@@ -2311,7 +2317,12 @@ export function WorkspaceWorkbench({
         const detached = workbenchWindowPlacement(windowTarget ?? (primaryReference
           ? { kind: 'tab', displayWorkspaceId: primaryReference.displayWorkspaceId, groupId: primaryReference.groupId, tabId: tab.id } : null))
         const tabVisible = Boolean(detached) || (targetId !== null && (tabProjection?.surface ? tabProjection.visible === true : true)) || (targetId === null && visible && projectedGroup?.activeTabId === tab.id)
+        const requested = tabVisible || targets.some(target => target.visible !== false) ||
+          tabWindows.length > 0 ||
+          regions.some(region => (region.kind !== 'launcher' && (region.kind !== 'browser' || !browserPresentationDeferred(region))) ||
+            hasRetainedRegion?.(region.regionId))
         return <WorkbenchContentHost key={tab.id} workspaceId={workspaceId} tab={tab} targets={targets} windowTargets={tabWindows}
+          requested={requested}
           homeId={homeId} targetId={targetId} tabProjection={tabProjection} regionTarget={nativeRegionTarget}
           tabDetached={Boolean(detached)} reference={primaryReference ?? undefined}
           retainedRegionId={retainedHere && (targetId === null || tabProjection?.surface === 'space')

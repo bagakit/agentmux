@@ -11,6 +11,9 @@ export type WorkbenchHost = {
   place(placement: WorkbenchWindowPlacement | null): Promise<void>
 }
 const hosts = new Map<string, WorkbenchHost>()
+// Main announces the window target before its request. Only its exact host can
+// complete preparation. Registering a portal doesn't change window placement.
+const hostWaiters = new Map<string, Set<(entry: WorkbenchHost) => void>>()
 const placements = new Map<string, WorkbenchWindowPlacement>()
 const placementRequests = new Map<string, object>()
 const listeners = new Set<() => void>()
@@ -41,11 +44,12 @@ export function registerWorkbenchHost(entry: WorkbenchHost): () => void {
   const key = workbenchTargetKey(entry.target)
   const previous = hosts.get(key)
   if (previous && previous.host !== entry.host) throw new Error('Original workface host is ambiguous; no duplicate window was created.')
-  hosts.set(key, entry); changed()
+  hosts.set(key, entry)
+  for (const ready of hostWaiters.get(key) ?? []) ready(entry)
   if (entry.target.kind === 'surface') surfaceDocumentChanged(entry.target, previous?.host.ownerDocument ?? document)
   return () => {
     if (hosts.get(key) !== entry) return
-    hosts.delete(key); changed()
+    hosts.delete(key)
     surfaceDocumentChanged(entry.target, entry.host.ownerDocument)
   }
 }
@@ -159,12 +163,19 @@ export async function awaitOriginalWorkbenchHost(target: AppWindowTarget, signal
   const current = originalWorkbenchHost(target)
   if (current) return current
   return new Promise((resolve, reject) => {
-    const cleanup = () => { unsubscribe(); signal?.removeEventListener('abort', aborted) }
-    const check = () => { const host = originalWorkbenchHost(target); if (host) { cleanup(); resolve(host) } }
+    const key = workbenchTargetKey(target)
+    const waiting = hostWaiters.get(key) ?? new Set<(entry: WorkbenchHost) => void>()
+    const cleanup = () => {
+      signal?.removeEventListener('abort', aborted)
+      waiting.delete(ready)
+      if (!waiting.size) hostWaiters.delete(key)
+    }
+    const ready = (entry: WorkbenchHost) => { cleanup(); resolve(entry) }
     const aborted = () => { cleanup(); reject(new Error('Original workface observation ended; saved layout and Sessions remain.')) }
-    const unsubscribe = subscribeWorkbenchWindows(check)
+    waiting.add(ready)
+    hostWaiters.set(key, waiting)
     signal?.addEventListener('abort', aborted, { once: true })
-    if (signal?.aborted) aborted(); else check()
+    if (signal?.aborted) aborted()
   })
 }
 

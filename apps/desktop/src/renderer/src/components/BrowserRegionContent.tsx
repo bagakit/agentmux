@@ -6,7 +6,7 @@ import { StableWorkbenchView } from './StableWorkbenchView'
 import { SurveyOpeningPage } from './SurveyOpeningPage'
 import { SurfaceState } from './SurfaceState'
 import { useDeferredSurface } from '../hooks/useDeferredSurface'
-import { browserPresentationConsumed } from '../lib/browser-presentation-selection'
+import { browserPresentationConsumed, browserPresentationDeferred } from '../lib/browser-presentation-selection'
 import { desktopPresentationCommitted } from '../lib/desktop-presentation'
 
 const loadBrowserPane = () => import('./BrowserPane').then(module => module.BrowserPane)
@@ -14,8 +14,7 @@ const loadBrowserPane = () => import('./BrowserPane').then(module => module.Brow
 /** Saved placement can exist before this Region needs the interactive Browser pane. */
 export function BrowserRegionContent(props: ComponentProps<typeof BrowserPane>) {
   const consumed = browserPresentationConsumed(props.visible, props.presentations)
-  const { nativeOwnerDeferred, nativeOwnerReleased, nativeOwnerUnavailable } = props.tab
-  const cold = !nativeOwnerUnavailable && (nativeOwnerDeferred === true || nativeOwnerReleased === true)
+  const cold = browserPresentationDeferred(props.tab)
   const entry = useDeferredSurface('browser', consumed || !cold, loadBrowserPane)
   useLayoutEffect(() => {
     if (entry) desktopPresentationCommitted()

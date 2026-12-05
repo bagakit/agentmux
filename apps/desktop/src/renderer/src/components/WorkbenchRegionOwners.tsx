@@ -7,7 +7,13 @@ import { MoteDialogueViewContext } from '../lib/mote-dialogue-view'
 
 type Entry = { content: ReactNode; listeners: Set<() => void> }
 type Register = (regionId: string, entry: Entry) => () => void
-const RegionOwners = createContext<Register | null>(null)
+const RegionOwners = createContext<{ register: Register; has(regionId: string): boolean } | null>(null)
+
+/** A Region moving into an unseen Tab still owns its previously displayed content. */
+export function useRetainedRegionLookup() {
+  return useContext(RegionOwners)?.has
+}
+
 function RegionContent({ entry }: { entry: Entry }) {
   const subscribe = useCallback((listener: () => void) => { entry.listeners.add(listener); return () => { entry.listeners.delete(listener) } }, [entry])
   const snapshot = useCallback(() => entry.content, [entry])
@@ -52,14 +58,18 @@ export function WorkbenchRegionOwners({ children }: { children: ReactNode }) {
       })
     }
   }, [])
-  return <RegionOwners.Provider value={register}>{children}
+  // Consult the previous commit during a move, without subscribing every Tab to each registration.
+  const committed = useRef(entries)
+  useLayoutEffect(() => { committed.current = entries }, [entries])
+  const owners = useMemo(() => ({ register, has: (id: string) => committed.current.has(id) }), [register])
+  return <RegionOwners.Provider value={owners}>{children}
     {[...entries].map(([regionId, entry]) => <Fragment key={regionId}><RegionContent entry={entry} /></Fragment>)}
   </RegionOwners.Provider>
 }
 
 /** Carry the original presentation contexts across the window's stable Region owner. No topology or resource copy is stored. */
 export function WorkbenchRegionOwner({ regionId, children }: { regionId: string; children: ReactNode }) {
-  const register = useContext(RegionOwners), document = useContext(WorkbenchDocumentContext)
+  const register = useContext(RegionOwners)?.register, document = useContext(WorkbenchDocumentContext)
   const presentation = useContext(WorkbenchPresentationContext), targets = useContext(WorkbenchBrowserTargetsContext)
   const projection = useContext(WorkbenchProjectionContext), mote = useContext(MoteWorkfaceContext)
   const dialogue = useContext(MoteDialogueViewContext)
