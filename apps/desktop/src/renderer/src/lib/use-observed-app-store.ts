@@ -313,7 +313,7 @@ function notify(current: State, previous: State): void {
       }
     }
   }
-  const graph = currentCoreSpatialGraph(), beforeGraph = observedGoalGraph
+  const graph = listenersByScope.size ? currentCoreSpatialGraph() : null, beforeGraph = observedGoalGraph
   observedGoalGraph = graph
   // A receiving Agent changes feedback on its source card. Route the invalidation
   // by canonical Session, leaving Runtime and placement checks to the projection.
@@ -530,6 +530,9 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
     (scope.sessionIds.length || (kind !== 'speaker' && kind !== 'timelineObservation'))
   let listeners = listenersByScope.get(scope)?.listeners
   if (!listeners) {
+    // A field or caret listener can outlive every Goal reader. Capture a fresh
+    // baseline before the first scope starts receiving Store publications.
+    if (!listenersByScope.size) observedGoalGraph = currentCoreSpatialGraph()
     listeners = new Set()
     listenersByScope.set(scope, { kind, listeners })
     const presentationId = goalPresentationId(kind, scope)
@@ -558,6 +561,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
       if (scope.pane?.tabId) { removeScope(panesByTab, scope.pane.tabId, scope); routePaneZone(scope) }
       if (listenersByScope.get(scope)?.goalKey !== undefined) routeGoalReader(scope, undefined)
       listenersByScope.delete(scope)
+      if (!listenersByScope.size) observedGoalGraph = null
       if (shared) removeScope(sharedReaders, group, scope)
       if (scope.takeoverSource) removeScope(takeoverReaders, scope.takeoverSource, scope)
       if (scope.activeFile?.visible) removeScope(activeFileReaders, scope.activeFile.workspaceId, scope)
@@ -572,19 +576,18 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
   }
 }
 
-// A stable subscriber must not retain the Hook render's first selector context.
 function retainSubscription(release: () => void) {
-  if (!unsubscribe) { observedGoalGraph = currentCoreSpatialGraph(); unsubscribe = useAppStore.subscribe(notify) }
+  unsubscribe ??= useAppStore.subscribe(notify)
   return () => {
     release()
     if (!listenersByScope.size && !listenersByReceipt.size && !fieldReaders.size && !composerCaretReaders.size) {
       unsubscribe?.()
       unsubscribe = undefined
-      observedGoalGraph = null
     }
   }
 }
 
+// A stable subscriber must not retain the Hook render's first selector context.
 function createScopedSubscription(kind: ConsumerKind, scope: RetainedConsumerScope) {
   return (listener: Listener) => retainSubscription(scope.receiptScopes
     ? subscribeReceipts(scope.receiptScopes, listener) : subscribeScope(kind, scope, listener))
