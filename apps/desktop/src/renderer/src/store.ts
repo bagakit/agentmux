@@ -5799,8 +5799,18 @@ let previousCoreSpatialReady=false
 function partializeAppState(state: AppState): PersistedAppState {
   const coreSpatialReady = Boolean(coreSpatialPersistence?.ready)
   const inputs = selectPersistedInputs(workbenchSaveSources(state), coreSpatialReady)
-  if (previousPersistedInputs && previousPersistedProjection && previousCoreSpatialReady===coreSpatialReady && shallow(previousPersistedInputs, inputs)) {
-    return previousPersistedProjection
+  if (previousPersistedInputs && previousPersistedProjection && previousCoreSpatialReady === coreSpatialReady) {
+    const { agentComposerDrafts, agentComposerNotes } = inputs
+    if (previousPersistedInputs.agentComposerDrafts !== agentComposerDrafts || previousPersistedInputs.agentComposerNotes !== agentComposerNotes) {
+      // Both maps pass through unchanged. Reuse derived file and layout data only
+      // when every other input still belongs to this exact projection.
+      const drafts = { agentComposerDrafts, agentComposerNotes }
+      if (shallow({ ...previousPersistedInputs, ...drafts }, inputs)) {
+        previousPersistedInputs = inputs
+        previousPersistedProjection = { ...previousPersistedProjection, ...drafts }
+        return previousPersistedProjection
+      }
+    } else if (shallow(previousPersistedInputs, inputs)) return previousPersistedProjection
   }
   const { tabs, layouts, projectGroups, spaceZoneBindings, documents, dirtyDocuments, documentIssues, sshFileTargets, nameAuthorityRevision, nameLabels, ...presentation } = inputs
   const legacyMainNoteReferences = { ...presentation.legacyMainNoteReferences }
