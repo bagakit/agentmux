@@ -22,6 +22,8 @@ const mutationCases = { 'settings-layout': {
   'eager-browser-management': { file: 'apps/desktop/src/renderer/src/components/settings/BrowserSettingsPane.tsx',
     before: 'const observing = active && managementOpen', after: 'const observing = active' }
 }, 'workface-exit': {
+  'assume-focus-host': { file: 'apps/desktop/src/renderer/src/App.tsx',
+    before: 'const focusTargetVisible = focusVisible && focusWorkspaceMounted', after: 'const focusTargetVisible = focusVisible' },
   'block-hide-on-position': { file: 'apps/desktop/src/renderer/src/lib/browser-bounds-sync.ts',
     before: 'if (this.active && this.active.visible !== (this.pending !== null))', after: 'if (false)' },
   'omit-stage-focus-ring': { file: 'apps/desktop/src/renderer/src/components/BrowserPresentationStage.tsx',

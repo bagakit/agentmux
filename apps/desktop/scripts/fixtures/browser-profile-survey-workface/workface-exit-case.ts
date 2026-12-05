@@ -71,6 +71,60 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     assert.equal(page.getVisible(), false, 'Late acknowledgement must not put a native page over Focus')
     receipt.exit.hiddenAfterReply = !page.getVisible()
+
+    // Keep the same Tab selected. The launcher takes its place in Focus
+    // while an Agent adds a Browser split to that Tab.
+    const newAgent = '.global-focus-surface .focus-project-launcher-button'
+    const back = '[aria-label="Return to previous Focus workface"]'
+    const launcherOpen = '!!document.querySelector("[data-focus-project-launcher]")?.checkVisibility()'
+    const composer = '[data-focus-project-launcher] [contenteditable="true"][role="textbox"]'
+    const editing = 'document.activeElement === document.querySelector(' + JSON.stringify(composer) + ')'
+    await click(newAgent)
+    await until(() => evaluate(launcherOpen), 'New Agent replaces the selected Focus workface')
+    await click(composer)
+    await contents.debugger.sendCommand('Input.insertText', { text: 'Pending launcher draft' })
+    const selection = (await read()).workbenchSpaceSelection
+    assert.equal(selection.tabId, other.tabId)
+    const start = receipt.ipc.length
+    const lateUrl = pageUrl + '?workface=late'
+    const additional = await cli(['browser', 'open', '--url', lateUrl, '--right-of', other.regionId], '', 'workface')
+    assert.equal(additional.value.ok, true, JSON.stringify(additional.value.error))
+    const split = additional.value.result.region
+    assert.equal(split.tabId, selection.tabId)
+    const late = await until(() => window.contentView.children.find((view): view is WebContentsView =>
+      view instanceof WebContentsView && view.webContents.getURL() === lateUrl && !view.webContents.isLoading()),
+    'Browser opened by the focused Agent')
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    const hiddenRequests = receipt.ipc.slice(start).map(({ channel }: { channel: string }) => channel)
+      .filter((channel: string) => ['browser:registerPresentation', 'browser:activatePresentation'].includes(channel))
+    receipt.launch = { originalVisible: page.getVisible(), nativeShown: late.getVisible(), bounds: late.getBounds(),
+      launcher: await evaluate(launcherOpen), editing: await evaluate(editing), id: late.webContents.id, hiddenRequests }
+    await capture('focus-launcher')
+    assert.equal(receipt.launch.launcher, true)
+    assert.equal(late.getVisible(), false, 'A background split must not cover New Agent')
+    assert.equal(page.getVisible(), false)
+    assert.deepEqual(hiddenRequests, [], 'No native presentation work for a split without a host')
+    assert.equal(receipt.launch.editing, true)
+    assert.deepEqual((await read()).workbenchSpaceSelection, selection)
+    const resume = async () => {
+      await click(back)
+      await until(async () => {
+        const stage = await evaluate(`document.querySelector('.focused-tab-workspace [data-native-browser-stage="${split.browserId}"]')?.getBoundingClientRect().toJSON()`)
+        const actual = late.getBounds(), scale = contents.getZoomFactor()
+        receipt.launch.resumed = { stage, actual, scale }
+        return stage && late.getVisible() && (['x', 'y', 'width', 'height'] as const)
+          .every(key => actual[key] === Math.round(stage[key] * scale))
+      }, 'same split in the actual Focus stage after leaving New Agent')
+      assert.equal(late.webContents.id, receipt.launch.id)
+    }
+    await resume()
+    await capture('focus-resume')
+    await click(newAgent)
+    await until(() => evaluate(launcherOpen), 'New Agent replaces an already visible Browser')
+    await until(() => !late.getVisible(), 'existing native split hidden under New Agent')
+    assert.equal(await evaluate('document.querySelector(' + JSON.stringify(composer) + ').textContent'), 'Pending launcher draft')
+    await resume()
+
     await click('[aria-label="Space: show terminal and file workbench"]')
     await click('button.workbench-tab[data-workbench-tab-id="' + opened.region.tabId + '"]')
     await until(() => window.contentView.children.includes(page) && page.getVisible(), 'original native page returned')
@@ -78,7 +132,7 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
     assert.equal(await page.webContents.executeJavaScript(draft + '.value'), 'Original text')
     const after = await read()
     assert.equal(after.mainSurface, 'workbench')
-    assert.deepEqual(after.launcherDrafts, before.launcherDrafts)
+    for (const [key, value] of Object.entries(before.launcherDrafts)) assert.deepEqual(after.launcherDrafts[key], value)
     receipt.exit.returned = page.webContents.id
     await capture('returned')
     await writeFile(join(directory, 'first-native.png'), (await page.webContents.capturePage()).toPNG())
