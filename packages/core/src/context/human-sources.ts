@@ -17,7 +17,7 @@ export type HumanSourceParamsMap = {
   'context.account': { adapterId: string }
   'context.connectors': Record<string, never>
   'context.sources': { after?: ContextSource }
-  'context.source': Pick<HumanSource, 'source' | 'enabled' | 'retention'>
+  'context.source': Pick<HumanSource, 'source' | 'enabled' | 'retention'> & { cancelRange?: ContextRange }
   'context.collect': { source: ContextSource; range?: ContextRange; restartWindow?: true }
   'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
@@ -43,7 +43,7 @@ const fields = {
   'context.account': ['adapterId'],
   'context.connectors': [],
   'context.sources': ['after'],
-  'context.source': ['source', 'enabled', 'retention'],
+  'context.source': ['source', 'enabled', 'retention', 'cancelRange'],
   'context.collect': ['source', 'range', 'restartWindow'],
   'context.history': ['source', 'range', 'after', 'limit'],
   'context.item': ['source', 'sequence']
@@ -66,6 +66,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if (method === 'context.source' && (typeof p.enabled !== 'boolean' || p.retention !== 'full' && p.retention !== 'metadata')) invalid(code)
       if (method === 'context.item') integer(p.sequence, code, 1)
       if ('restartWindow' in p && (p.restartWindow !== true || 'range' in p)) invalid(code)
+      if ('cancelRange' in p) parseContextRange(p.cancelRange, code)
       if ('range' in p) parseContextRange(p.range, code)
       if ('after' in p) integer(p.after, code)
       if ('limit' in p && integer(p.limit, code, 1) > 20) invalid(code)
@@ -134,6 +135,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     const current = parseHumanSource(value)
     if (!('source' in input) || !sameSource(current.source, input.source)) invalid()
     if ('range' in input && input.range && (current.range?.from !== input.range.from || current.range.to !== input.range.to)) invalid()
+    if ('cancelRange' in input && (current.range || current.more || current.issue)) invalid()
     if ('enabled' in input && (current.enabled !== input.enabled || current.retention !== input.retention)) invalid()
   }
   return value as HumanSourceResultMap[M]

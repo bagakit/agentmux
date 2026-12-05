@@ -75,6 +75,8 @@ export class ContextMux implements UserContextPort {
         return { userId: 'local', profile }
       }
       case 'context.sync':
+        // An archive grant permits inspection of its local window only.
+        if (sub.scope?.range) return this.store.get(sub.subscriptionId).subscription
         await this.human.collect(sub,'restartWindow' in input,current,caller.signal)
         await current()
         return this.store.get(sub.subscriptionId).subscription
@@ -84,9 +86,10 @@ export class ContextMux implements UserContextPort {
       }
       case 'context.read': return this.store.read(sub,(input as UserContextParamsMap['context.read']).sequence)
       case 'context.review': return this.store.review(sub,(input as UserContextParamsMap['context.review']).sequence)
+      case 'context.disclose':
       case 'context.approve':
         if (!this.adapters.channel(sub.source.adapterId).send) denied()
-        return this.store.approve(sub,input as UserContextParamsMap['context.approve'])
+        return this.store.approve(sub,input as UserContextParamsMap['context.approve'],method === 'context.disclose')
       case 'context.inspect': return this.store.action(sub,(input as UserContextParamsMap['context.inspect']).operationId)
       case 'context.send': {
         const { operationId } = input as UserContextParamsMap['context.send']
@@ -99,9 +102,12 @@ export class ContextMux implements UserContextPort {
         let admitted = false
         let authorityFailure: { error: unknown } | undefined
         const beforeSend = async () => {
-          try { await current() }
-          catch (error) { authorityFailure = { error }; throw error }
-          if (!this.store.claim(sub,operationId)) denied()
+          let claimed: boolean
+          try {
+            await current()
+            claimed = this.store.claim(sub,operationId)
+          } catch (error) { authorityFailure = { error }; throw error }
+          if (!claimed) denied()
           admitted = true
         }
         try {

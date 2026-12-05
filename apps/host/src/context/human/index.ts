@@ -80,11 +80,14 @@ export class HumanContext {
       const events = result.events.map(parseContextSignal)
       if (range && events.some(event => event.at < range.from || event.at >= range.to)) sourceConflict()
       page = { cursor: result.cursor, more: result.more, events }
-    } catch {
+    } catch (error) {
       if (authorityFailure) throw authorityFailure.error
       await current()
-      if ('generation' in access) this.store.sources.commit(access.source,prior)
-      else this.store.fail(access.source,prior)
+      const retry = error instanceof Error && 'retryAt' in error ? error.retryAt : undefined
+      const issue = typeof retry === 'number' && Number.isSafeInteger(retry) && retry > Date.now() && retry <= 8640000000000000
+        ? 'Channel rate limited. Retry the same page after ' + new Date(retry).toISOString() : undefined
+      if ('generation' in access) this.store.sources.commit(access.source,prior,undefined,issue)
+      else this.store.fail(access.source,prior,issue)
       return
     }
     await current()

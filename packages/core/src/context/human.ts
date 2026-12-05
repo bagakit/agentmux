@@ -10,7 +10,7 @@ export type ContextRange = { from: number; to: number }
 const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'other'] as const
 export type ContextSignal = {
   id: string; kind: typeof kinds[number]; senderId: string; at: number; text: string
-  updatedAt?: number; deleted?: true; retained?: 'metadata'
+  updatedAt?: number; updatedAtUs?: number; deleted?: true; retained?: 'metadata'
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
 }
 export type UserContextChannel = {
@@ -50,10 +50,11 @@ export function parseContextRange(value: unknown, code: Code = protocol): Contex
 }
 export const sameSource = (a: ContextSource, b: ContextSource) => a.adapterId === b.adapterId && a.channelId === b.channelId && a.accountId === b.accountId
 export function parseContextSignal(value: unknown): ContextSignal {
-  const p = rpcRecord(value, ['id','kind','senderId','at','text','updatedAt','deleted','retained','parentId','threadId','mentions','resources'], protocol)
+  const p = rpcRecord(value, ['id','kind','senderId','at','text','updatedAt','updatedAtUs','deleted','retained','parentId','threadId','mentions','resources'], protocol)
   if (!kinds.includes(p.kind as ContextSignal['kind']) || typeof p.text !== 'string' || p.text.length > 65536) invalid()
   id(p.id); id(p.senderId); integer(p.at)
   if ('updatedAt' in p) integer(p.updatedAt)
+  if ('updatedAtUs' in p && Math.floor(integer(p.updatedAtUs) / 1000) !== p.updatedAt) invalid()
   if ('deleted' in p && p.deleted !== true || 'retained' in p && p.retained !== 'metadata') invalid()
   if ((p.deleted || p.retained) && (p.text !== '' || 'resources' in p || 'mentions' in p)) invalid()
   for (const field of ['parentId','threadId']) if (field in p) id(p[field])

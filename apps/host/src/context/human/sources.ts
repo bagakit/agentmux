@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { AgentMuxError, parseContextSource, type ContextRange, type ContextSource, type HumanSource } from '@agentmux/core'
+import { AgentMuxError, parseContextSource, type ContextRange, type ContextSource, type HumanSource, type UserContextParamsMap } from '@agentmux/core'
 
 /** Same canonical channel, different collection authority. A replay never advances the live cursor. */
 export const personalSchema = `
@@ -7,8 +7,7 @@ export const personalSchema = `
     source TEXT PRIMARY KEY REFERENCES channels(source), enabled INTEGER NOT NULL, retention TEXT NOT NULL,
     generation INTEGER NOT NULL DEFAULT 1, cursor TEXT, collected INTEGER, more INTEGER NOT NULL DEFAULT 0, issue TEXT,
     range_start INTEGER, range_end INTEGER, replay_cursor TEXT);
-  CREATE TABLE IF NOT EXISTS personal_only (seq INTEGER PRIMARY KEY REFERENCES signals(seq));
-  CREATE TABLE IF NOT EXISTS past_signals (seq INTEGER PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL);`
+`
 
 export function sourceKey(source: ContextSource) {
   return JSON.stringify(parseContextSource(source))
@@ -46,9 +45,15 @@ export class PersonalSources {
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
-  configure({ source, enabled, retention }: Pick<HumanSource, 'source'|'enabled'|'retention'>) {
+  configure({ source, enabled, retention, cancelRange }: UserContextParamsMap['context.source']) {
     const key = sourceKey(source)
     return this.transaction(db => {
+      if (cancelRange) {
+        const cancelled = db.prepare(`UPDATE personal_sources SET replay_cursor=NULL,range_start=NULL,range_end=NULL,
+          generation=generation+1,issue=NULL,more=0 WHERE source=? AND range_start=? AND range_end=? AND replay_cursor IS NOT NULL`)
+          .run(key,cancelRange.from,cancelRange.to)
+        if (!cancelled.changes) sourceConflict()
+      }
       db.prepare('INSERT OR IGNORE INTO channels(source) VALUES (?)').run(key)
       db.prepare(`INSERT INTO personal_sources(source,enabled,retention) VALUES (?,?,?)
         ON CONFLICT(source) DO UPDATE SET enabled=excluded.enabled,retention=excluded.retention,generation=generation+1
@@ -86,13 +91,13 @@ export class PersonalSources {
       WHERE source=? AND enabled=1 AND cursor IS NULL AND replay_cursor IS NULL`).run(start,key).changes) sourceConflict()
   }
 
-  commit(source: ContextSource, prior: string | null, page?: { cursor: string; more: boolean }) {
+  commit(source: ContextSource, prior: string | null, page?: { cursor: string; more: boolean }, issue?: string) {
     const key = sourceKey(source)
     const { cursor, replay } = this.checkpoint(source)
     if (cursor !== prior) sourceConflict()
     if (!page) {
       this.db.prepare(`UPDATE personal_sources SET issue=? WHERE source=?`)
-        .run('Unconfirmed page. Verify the account and channel permissions, then retry context collect.',key)
+        .run(issue ?? 'Unconfirmed page. Verify the account and channel permissions, then retry context collect.',key)
     } else {
       const columns = replay ? 'replay_cursor=?' : 'cursor=?,range_start=NULL,range_end=NULL'
       this.db.prepare(`UPDATE personal_sources SET ${columns},collected=?,more=?,issue=NULL WHERE source=?`)

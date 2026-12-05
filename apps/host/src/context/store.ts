@@ -5,9 +5,8 @@ import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type Cont
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { AutomationJournal } from '../automation-hook-journal.js'
-
 import { sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
-import { appendSignals, inRange, sharedOnly, summaries } from './human/signals.js'
+import { appendSignals, signalSchema, visibility, historyPage } from './human/signals.js'
 
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
@@ -49,10 +48,14 @@ export class ContextStore {
           data TEXT NOT NULL, UNIQUE(source,native));
         CREATE INDEX IF NOT EXISTS by_channel ON signals(source,seq);
         ${personalSchema}
+        ${signalSchema}
         CREATE TABLE IF NOT EXISTS actions (
           id TEXT PRIMARY KEY, subscription TEXT NOT NULL REFERENCES subscriptions(id), body TEXT NOT NULL,
           status TEXT NOT NULL, message TEXT);
         CREATE INDEX IF NOT EXISTS by_subscription ON actions(subscription,status);
+        CREATE TABLE IF NOT EXISTS disclosures (
+          operation TEXT PRIMARY KEY REFERENCES actions(id), origin TEXT NOT NULL REFERENCES subscriptions(id), seq INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS by_origin ON disclosures(origin);
       `)
     } catch (error) { db.close(); throw error }
     this.database = db
@@ -67,9 +70,11 @@ export class ContextStore {
   grant(input: Grant, mote: string) {
     const source = sourceKey(input.source), target = targetKey(input.target)
     this.transaction(db => {
-      const prior = db.prepare('SELECT source,target,mote FROM subscriptions WHERE id=?').get(input.subscriptionId)
+      const prior = db.prepare('SELECT source,target,mote,grant_json FROM subscriptions WHERE id=?').get(input.subscriptionId)
       if (prior) {
-        if (prior.source !== source || prior.target !== target || prior.mote !== mote) conflict()
+        const { scope } = JSON.parse(String(prior.grant_json)) as Grant
+        if (prior.source !== source || prior.target !== target || prior.mote !== mote || scope?.read !== input.scope?.read ||
+          scope?.range?.from !== input.scope?.range?.from || scope?.range?.to !== input.scope?.range?.to) conflict()
         return // Retrying a grant cannot resurrect a revoked subscription.
       }
       if (db.prepare('SELECT 1 FROM subscriptions WHERE target=? AND mote=? AND source=? AND active=1').get(target,mote,source)) conflict()
@@ -82,18 +87,23 @@ export class ContextStore {
   revoke(id: string) {
     this.transaction(db => {
       db.prepare('UPDATE subscriptions SET active=0 WHERE id=?').run(id)
-      db.prepare("UPDATE actions SET status='revoked' WHERE subscription=? AND status='approved'").run(id)
+      db.prepare(`UPDATE actions SET status='revoked' WHERE status IN ('approved','disclosed') AND
+        (subscription=? OR id IN (SELECT operation FROM disclosures WHERE origin=?))`).run(id,id)
       this.hooks.disable(id)
     })
     return this.get(id).subscription
   }
   get(id: string) {
-    const row = this.db.prepare(`SELECT s.grant_json,s.mote,s.active,s.reviewed,c.collected,c.more,c.issue,c.cursor,
-      EXISTS(SELECT 1 FROM signals AS signals WHERE source=s.source AND seq>s.reviewed AND ${sharedOnly}) AS pending
+    const row = this.db.prepare(`SELECT s.grant_json,s.source,s.mote,s.active,s.reviewed,c.collected,c.more,c.issue,c.cursor
       FROM subscriptions s JOIN channels c USING(source) WHERE s.id=?`).get(id)
     if (!row) denied()
-    const subscription: ContextSubscription = { ...JSON.parse(String(row.grant_json)), active: !!row.active, reviewed: Number(row.reviewed),
-      pending: !!row.pending, collectedAt: row.collected as number | null, more: !!row.more, issue: row.issue as string | null }
+    const grant: Grant = JSON.parse(String(row.grant_json))
+    const { table,condition,args } = visibility(grant.scope)
+    const pending = this.db.prepare(`SELECT 1 FROM ${table} AS available WHERE source=? AND seq>?${condition} LIMIT 1`)
+      .get(row.source!,row.reviewed!,...args)
+    const archive = !!grant.scope?.range
+    const subscription: ContextSubscription = { ...grant, active: !!row.active, reviewed: Number(row.reviewed), pending: !!pending,
+      collectedAt: archive ? null : row.collected as number | null, more: !archive && !!row.more, issue: archive ? null : row.issue as string | null }
     return { subscription, cursor: row.cursor as string | null, mote: String(row.mote) }
   }
   hasSubscriptions(target: MotePreferencesTarget) {
@@ -104,7 +114,9 @@ export class ContextStore {
   private position(target: MotePreferencesTarget, mote: string, id: string) {
     const { subscription, mote: original } = this.get(id)
     if (!subscription.active || mote !== original || !sameMotePreferencesTarget(subscription.target, target)) denied()
-    const row = this.db.prepare(`SELECT MAX(seq) AS last FROM signals WHERE source=? AND ${sharedOnly}`).get(sourceKey(subscription.source))
+    const { table,condition,args } = visibility(subscription.scope)
+    const row = this.db.prepare(`SELECT seq AS last FROM ${table} WHERE source=?${condition} ORDER BY seq DESC LIMIT 1`)
+      .get(sourceKey(subscription.source),...args)
     return { source: subscription.source, reviewed: subscription.reviewed, through: Number(row?.last ?? 0) }
   }
   list(target: MotePreferencesTarget, mote: string, after = '') {
@@ -118,9 +130,9 @@ export class ContextStore {
     if (!this.db.prepare('UPDATE channels SET cursor=? WHERE source=? AND cursor IS NULL')
       .run(cursor,sourceKey(source)).changes) conflict()
   }
-  fail(source: ContextSource, cursor: string | null) {
+  fail(source: ContextSource, cursor: string | null, issue?: string) {
     this.db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
-      .run('Collection unconfirmed. Check the original account and channel permissions, then retry context sync.',sourceKey(source),cursor)
+      .run(issue ?? 'Collection unconfirmed. Check the original account and channel permissions, then retry context sync.',sourceKey(source),cursor)
   }
   append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
     const key = sourceKey(access.source)
@@ -138,49 +150,81 @@ export class ContextStore {
   }
   history({ source, range, after = 0, limit = 10 }: UserContextParamsMap['context.history']) {
     this.sources.info(source)
-    const filter = inRange(range)
-    const rows = this.db.prepare(`SELECT seq,data FROM signals WHERE source=? AND seq>?${filter.condition} ORDER BY seq LIMIT ?`)
-      .all(sourceKey(source),after,...filter.args,limit+1)
-    return { source, ...summaries(rows,limit) }
+    return { source, ...historyPage(this.db,sourceKey(source),after,limit,range ? {read:'full',range} : undefined,true) }
   }
   item({ source, sequence }: UserContextParamsMap['context.item']) {
     this.sources.info(source)
-    const row = this.db.prepare('SELECT data FROM signals WHERE source=? AND seq=?').get(sourceKey(source),sequence)
+    const { table } = visibility(undefined,true)
+    const row = this.db.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?`).get(sourceKey(source),sequence)
     if (!row) throw new AgentMuxError('Read the current item from context history on this source.', 'INVALID_CONTROL_REQUEST')
     return { source, sequence, event: JSON.parse(String(row.data)) as ContextSignal }
   }
   events(subscription: ContextSubscription, after = subscription.reviewed, limit = 10) {
-    const rows = this.db.prepare(`SELECT seq,data FROM signals WHERE source=? AND seq>? AND ${sharedOnly} ORDER BY seq LIMIT ?`)
-      .all(sourceKey(subscription.source),after,limit+1)
-    return { subscription, ...summaries(rows,limit) }
+    return { subscription, ...historyPage(this.db,sourceKey(subscription.source),after,limit,subscription.scope) }
+  }
+  private entry(subscription: ContextSubscription, sequence: number) {
+    const { table,condition,args } = visibility(subscription.scope)
+    const row = this.db.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?${condition}`)
+      .get(sourceKey(subscription.source),sequence,...args)
+    if (!row) denied()
+    return JSON.parse(String(row.data)) as ContextSignal
   }
   read(subscription: ContextSubscription, sequence: number) {
-    const row = this.db.prepare(`SELECT data FROM signals WHERE source=? AND seq=? AND ${sharedOnly}`).get(sourceKey(subscription.source),sequence)
-    if (!row) denied()
-    return { subscriptionId: subscription.subscriptionId, source: subscription.source, sequence, event: JSON.parse(String(row.data)) as ContextSignal }
+    if (subscription.scope && subscription.scope.read !== 'full') denied()
+    return { subscriptionId: subscription.subscriptionId, source: subscription.source, sequence, event:this.entry(subscription,sequence) }
   }
   review(sub: ContextSubscription, sequence: number) {
-    this.read(sub,sequence)
+    this.entry(sub,sequence)
     this.db.prepare('UPDATE subscriptions SET reviewed=? WHERE id=? AND active=1 AND reviewed<?').run(sequence,sub.subscriptionId,sequence)
     return this.get(sub.subscriptionId).subscription
   }
-  approve(sub: ContextSubscription, request: Approval) {
+  /** A disclosure identifies an exact current revision and a different audience of this same Mote. */
+  private checkOrigin(destination: ContextSubscription, origin: NonNullable<Approval['origin']>) {
+    const original = this.get(origin.subscriptionId)
+    if (!original.subscription.active || !sameMotePreferencesTarget(original.subscription.target,destination.target) ||
+      original.mote !== this.get(destination.subscriptionId).mote ||
+      sourceKey(destination.source) === sourceKey(original.subscription.source)) denied()
+    const { event } = this.read(original.subscription,origin.sequence)
+    if (event.deleted || event.retained) denied()
+  }
+  approve(sub: ContextSubscription, request: Approval, disclosure: boolean) {
+    const { operationId, origin, text } = request
     if (sourceKey(request.source) !== sourceKey(sub.source)) conflict()
-    this.db.prepare("INSERT OR IGNORE INTO actions(id,subscription,body,status) VALUES (?,?,?,'approved')")
-      .run(request.operationId,sub.subscriptionId,request.text)
-    const receipt = this.action(sub,request.operationId)
-    if (receipt.text !== request.text) conflict()
-    return receipt
+    return this.transaction(db => {
+      if (!this.get(sub.subscriptionId).subscription.active) denied()
+      if (origin) this.checkOrigin(sub,origin)
+      if (!origin || disclosure) {
+        const created = db.prepare('INSERT OR IGNORE INTO actions(id,subscription,body,status) VALUES (?,?,?,?)')
+          .run(operationId,sub.subscriptionId,text,origin ? 'disclosed' : 'approved')
+        if (created.changes && origin) db.prepare('INSERT INTO disclosures(operation,origin,seq) VALUES (?,?,?)')
+          .run(operationId,origin.subscriptionId,origin.sequence)
+      }
+      const receipt = this.action(sub,operationId)
+      if (receipt.text !== text || origin?.subscriptionId !== receipt.origin?.subscriptionId || origin?.sequence !== receipt.origin?.sequence)
+        conflict()
+      if (!disclosure && receipt.status === 'disclosed') {
+        db.prepare("UPDATE actions SET status='approved' WHERE id=?").run(operationId)
+        return this.action(sub,operationId)
+      }
+      return receipt
+    })
   }
   action(sub: ContextSubscription, operationId: string): ContextActionReceipt {
-    const row = this.db.prepare('SELECT body,status,message FROM actions WHERE id=? AND subscription=?').get(operationId,sub.subscriptionId)
+    const row = this.db.prepare(`SELECT a.body,a.status,a.message,d.origin,d.seq FROM actions a
+      LEFT JOIN disclosures d ON d.operation=a.id WHERE a.id=? AND a.subscription=?`).get(operationId,sub.subscriptionId)
     if (!row) denied()
     return { subscriptionId: sub.subscriptionId, operationId, source: sub.source, text: String(row.body),
+      ...(row.origin ? { origin:{subscriptionId:String(row.origin),sequence:Number(row.seq)} } : {}),
       status: row.status as ContextActionReceipt['status'], messageId: row.message as string | null }
   }
   claim(sub: ContextSubscription, operationId: string) {
-    return this.db.prepare(`UPDATE actions SET status='unknown' WHERE id=? AND subscription=? AND status='approved'
-      AND EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND active=1)`).run(operationId,sub.subscriptionId,sub.subscriptionId).changes === 1
+    return this.transaction(db => {
+      const receipt = this.action(sub,operationId)
+      if (receipt.status !== 'approved') return false
+      if (receipt.origin) this.checkOrigin(sub,receipt.origin)
+      return db.prepare(`UPDATE actions SET status='unknown' WHERE id=? AND subscription=? AND status='approved'
+        AND EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND active=1)`).run(operationId,sub.subscriptionId,sub.subscriptionId).changes === 1
+    })
   }
   sent(sub: ContextSubscription, operationId: string, messageId: string) {
     this.db.prepare("UPDATE actions SET status='sent',message=? WHERE id=? AND subscription=? AND status='unknown'")
