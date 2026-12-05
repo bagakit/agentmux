@@ -6,6 +6,7 @@ import { RuntimeController } from '../src/main/runtime-controller'
 import { projectRuntimeEvent } from '../src/renderer/src/lib/session-state'
 import { activityCertaintyClient } from '../../../packages/core/test/fixtures/activity-certainty-client'
 import { agentContextForSession, createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { agentStatusRefreshAt } from '../src/renderer/src/lib/agent-status-decay'
 import { observeAgentSession } from '../src/renderer/src/lib/agent-observation'
 import { sessionServiceNotices } from '../src/renderer/src/lib/session-service-notices'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
@@ -22,9 +23,9 @@ const NOW = _tailRefreshFixtureEpoch(1), OLD = NOW - 25 * 60_000
 const cleanup: Array<() => Promise<void>> = []
 const initial = useAppStore.getState()
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); useAppStore.setState(initial, true); vi.restoreAllMocks() })
-async function fixture() {
+async function fixture(ambiguousMain = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.spyOn(Date, 'now').mockReturnValue(NOW)
-  const h = await activityCertaintyClient('reason-main-ui', 'grok', { semanticStatus: { state: 'working', source: 'native-hook', observedAt: OLD } })
+  const h = await activityCertaintyClient('reason-main-ui', 'grok', { ambiguousMain, semanticStatus: { state: 'working', source: 'native-hook', observedAt: OLD } })
   cleanup.push(h.close)
   const kernel = Reflect.get(h.client, 'kernel'); kernel.list = async () => [h.run]
   kernel.identity = () => ({ buildIdentity: 'private', protocolVersion: 1, daemonInstanceId: 'private' })
@@ -54,7 +55,9 @@ it('actual Main snapshot and real Focus card explain expired work while preservi
   expect(card.getAttribute('aria-label')).toContain('Last confirmed working')
   expect(card.getAttribute('aria-label')).toContain(new Date(OLD).toLocaleString())
   expect(card.getAttribute('aria-label')).toContain('Prompt readiness ready')
-  expect(card.querySelector('.focus-context__detail')?.textContent).toContain('Activity signal expired')
+  const status = card.closest('.focus-context-card')!.querySelector('.focus-context__footer-status')!
+  expect(status.textContent).toBe('Activity unknown')
+  expect(status.getAttribute('title')).toContain('Activity signal expired')
   card.focus(); expect(document.activeElement).toBe(card)
   expect(useAppStore.getState().sessions[0]!.control).toEqual(original)
   expect((await h.client.statusAgent('reason-main-ui')).observation).toEqual(observeAgentSession(session, NOW))
@@ -73,6 +76,34 @@ it('Renderer display decay keeps the last confirmed working and cache updates an
   // Same displayed status and semantic=unknown, but its explanatory native fact changed.
   const context = select({ ...input, sessions: [next] }).contexts[0]!
   expect(context.stateLabel).toBe('Activity not confirmed'); expect(context.detail).toContain('Last confirmed done')
+})
+it('a native target conflict explains unknown work once and follows target changes in the same Run', async () => {
+  const { h, config, session } = await fixture(true)
+  const observation = observeAgentSession(session, NOW)
+  expect(observation).toEqual((await h.client.statusAgent(session.id)).observation)
+  expect(observation).toMatchObject({ semantic: 'unknown', reason: 'activity-unconfirmed', readiness: 'ready' })
+  const select = createFocusProjectionSelector()
+  const focus = (s: typeof session) => select({ sessions: [s], timelines: {}, agentNames: {}, config, scratchTopicSnapshots: {} }).contexts[0]!
+  const original = focus(session)
+  expect(original).toMatchObject({ bucket: 'idle', stateLabel: 'Multiple conversations' })
+  expect(original.sourceIssueLabel).toBe(original.stateLabel)
+  expect(original.detail).toContain('Choose a conversation')
+  expect(original.detail).toContain('Last confirmed working')
+  const notices = sessionServiceNotices(session)
+  expect(notices.some(n => n.id === 'activity-observation')).toBe(false)
+  const source = notices.find(n => n.id === 'native-source')!.notice.notice
+  expect(source.step).toBe(original.stateLabel)
+  expect(source.restore).toContain('input and recovery')
+  const conflict = session.nativeSourceObservation!
+  const changed = { ...session, nativeSourceObservation: { ...conflict, state: 'changed' as const } }
+  expect(focus(changed).stateLabel).toBe('Conversation changed')
+  const chosen = { ...session, nativeBinding: { source: 'user-selected' as const, run: session.control.run, observedAt: NOW } }
+  expect(focus(chosen).stateLabel).toBe('Activity signal expired')
+  expect(sessionServiceNotices(chosen).some(n => n.id === 'native-source')).toBe(false)
+  expect(focus(session).stateLabel).toBe(original.stateLabel)
+  expect(focus({ ...session, nativeSourceObservation: { ...conflict, run: { runId: 'previous' } } }).stateLabel).toBe('Activity signal expired')
+  const recent = { ...session, semanticStatus: { state: 'working' as const, source: 'native-hook' as const, observedAt: NOW } }
+  expect(agentStatusRefreshAt(recent, NOW, observeAgentSession(recent, NOW))).toBe(Infinity)
 })
 it('native-source uncertainty is an independent notice and never overrides fresh work or waiting', async () => {
   const { session } = await fixture()
