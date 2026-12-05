@@ -7,7 +7,7 @@ const areas: CollaborationArea[] = [
   { id: 'topic', name: 'Topic', kind: 'topic', members: ['a', 'b', 'c'] },
   { id: 'project', name: 'Project', kind: 'project', members: ['d'] }
 ]
-const relation = (id: string, source: string, target: string, kind: CollaborationRelation['kind'] = 'communication'): CollaborationRelation => ({ id, source, target, kind, evidence: [] })
+const relation = (id: string, source: string, target: string, kind: CollaborationEvidence['kind'] = 'communication'): CollaborationRelation => ({ id, source, target, kind, evidence: [] })
 const records = [relation('message-ab', 'a', 'b'), relation('spawn-ab', 'a', 'b', 'creation'), relation('message-ac', 'a', 'c'), relation('message-dc', 'd', 'c')]
 it('projects each original relation once when the same Agents participate in several areas', () => {
   const result = collaborationConnections(areas, records, new Set())

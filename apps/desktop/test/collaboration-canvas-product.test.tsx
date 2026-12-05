@@ -10,7 +10,8 @@ import { installCollaborationCanvasGeometry } from './helpers/collaboration-canv
 import { installCollaborationLayoutLoopback, settleCollaborationCanvas } from './helpers/collaboration-layout-loopback'
 import { AgentCollaborationGraph, type CollaborationSelection, type GraphNode } from '../src/renderer/src/components/AgentCollaborationGraph'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
-import { collaborationAgents, collaborationSubjectKey, type CollaborationAgent, type CollaborationArea, type CollaborationRelation } from '../src/renderer/src/lib/agent-collaboration'
+import { focusAgentCreations } from '../src/renderer/src/lib/focus-agent-creations'
+import { collaborationAgents, collaborationCreationPaths, collaborationSubjectKey, type CollaborationAgent, type CollaborationArea, type CollaborationRelation } from '../src/renderer/src/lib/agent-collaboration'
 import { collaborationAgentNode } from '../src/renderer/src/lib/collaboration-presentation'
 import { CollaborationBoundsIndex, collaborationBoundsOverlap } from '../src/renderer/src/lib/collaboration-spatial-index'
 import * as engine from '../src/renderer/src/lib/collaboration-layout-engine'
@@ -2773,6 +2774,37 @@ it('projects complete region identities and original Host and avatars without re
   await dom.render(graph({ ...scene, areas: scene.areas.map(area => area.id === 'area-0' ? { ...area, name: name + ' · 远程构建' } : area) }))
   expect(label('area-0').querySelector('strong')?.textContent).toBe(name + ' · 远程构建')
   expect(captured.nodes.map(node => node.data.box)).toEqual(geometry); expect(requests).toHaveLength(operations)
+})
+
+it('separates projected paths from direct creation when folding and selecting the same visible endpoints', async () => {
+  const scene = scenario(4), source = subject('canvas-0'), direct = subject('canvas-1')
+  scene.areas = [{ id: 'origin', kind: 'project', name: 'Origin', members: [source] },
+    { id: 'targets', kind: 'project', name: 'Targets', members: [direct, subject('canvas-2'), subject('canvas-3')] }]
+  const spawn = (agentSessionId: string, parent: string) => ({ hostId: 'local', agentSessionId, state: 'active' as const,
+    history: { creation: { initialPrompt: 'not-requested' as const, createOperationId: agentSessionId,
+      createdBy: { agentSessionId: parent, owner: { kind: 'local' as const }, run: { runId: 'source-run' } } } } })
+  const creation = focusAgentCreations([spawn('middle', 'canvas-0'), spawn('canvas-2', 'middle'), spawn('canvas-3', 'middle')], scene.contexts)
+  const paths = collaborationCreationPaths(creation, new Set(scene.agents.keys()), scene.agents)
+  const original = spawn('canvas-1', 'canvas-0')
+  scene.relations = [...paths, { id: 'direct', source, target: direct, kind: 'creation', evidence: [{
+    id: 'birth', kind: 'creation', subject: { hostId: 'local', agentSessionId: 'canvas-0' },
+    record: { agentSessionId: original.agentSessionId, phase: 'active', currentRun: null, createdAt: 1, creation: original.history.creation }
+  }] }]
+  await loaded(scene); await revealWorld()
+  expect(dom.container.querySelector('[aria-label="Relation legend"]')?.textContent).toContain('Relation path')
+  const edges = () => [...dom.container.querySelectorAll<SVGGElement>('.collaboration-connections .react-flow__edge')]
+  expect(edges().filter(edge => edge.getAttribute('aria-label')?.includes('2 跳'))).toHaveLength(2)
+  await dom.click('[aria-label="Collapse Targets"]')
+  await settleCollaborationCanvas(() => expect(edges()).toHaveLength(2))
+  const grouped = edges().find(edge => edge.getAttribute('aria-label')?.includes('2 paths'))!
+  expect(grouped).toBeDefined()
+  expect(grouped.getAttribute('aria-label')).not.toContain('original record')
+  const single = edges().find(edge => edge !== grouped)!
+  expect(single.getAttribute('aria-label')).toContain('Created: Agent 0 → Targets · 1 original record')
+  await act(async () => grouped.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(select).toHaveBeenLastCalledWith({ kind: 'relation', id: paths[0]!.id, relatedIds: paths.map(path => path.id) })
+  await act(async () => single.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  expect(select).toHaveBeenLastCalledWith({ kind: 'relation', id: 'direct', relatedIds: ['direct'] })
 })
 
 it('keeps creation category, original direction and recorded phase distinct through theme, LOD and folding', async () => {
