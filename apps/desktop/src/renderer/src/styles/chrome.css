@@ -116,15 +116,6 @@
   letter-spacing: .04em; text-transform: none;
   text-overflow: ellipsis; white-space: nowrap;
 }
-/* 折叠后才出现的地址。等宽体现"这是一条路径"，且从末尾保留几段（railGroupAddress 已经砍过头部，
-   这里的 ellipsis 只是宽度不够时的第二道兜底）。 */
-.project-rail-group__address {
-  max-width: 9ch;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-3); font: 10px/1 var(--font-mono); opacity: .8;
-  text-overflow: ellipsis; white-space: nowrap;
-}
 /* 折叠后的角标与项目行的角标同形，因为它答的是同一个问题（里面有没有人在等你）。它复用
    .project-rail-row__count 的 attention 配色，见下面那组 [data-attention] 规则。 */
 .project-rail-row { --rail-depth: 0; width: 100%; min-width: 0; min-height: var(--rail-row-min, 26px); display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-2); padding-left: calc(var(--sp-2) + var(--rail-depth) * var(--rail-indent)); border: 0; border-radius: var(--radius); color: var(--text-2); background: transparent; text-align: left; cursor: pointer; transition: background .12s ease, color .12s ease; }

@@ -10,14 +10,14 @@ export const registeringSourceProject = (request: SourceFolderRequest) => regist
 
 /** A menu click recovers an unknown admission read-only. Only a separate, explicit
  * registration action can submit the same directory after a fresh witness check. */
-export async function openSourceDirectoryProject(workspace: WorkspaceRecord, target: SourceFolderRequest['target'],
+export async function openSourceDirectoryProject(workspace: WorkspaceRecord | undefined, target: SourceFolderRequest['target'],
   path: string, name: string, current: () => boolean, recovery?: { request: SourceFolderRequest; register: boolean }) {
   const { hostId } = target
   const runtimeId = 'reference' in target ? target.reference.runtimeId : target.expectedRuntimeId
   const key = sourceProjectKey(runtimeId, path)
   const held = () => useAppStore.getState().sourceFilesInputs.folderRequests[key]
   const prior = held()
-  if ((recovery && recovery.request !== prior) || (prior && (!sourceFilesWorkspaceMatches(prior.workspace, workspace) ||
+  if ((recovery && recovery.request !== prior) || (prior && (workspace && !sourceFilesWorkspaceMatches(prior.workspace, workspace) ||
       prior.packet.runtimeId !== runtimeId || prior.target.hostId !== hostId || prior.packet.directory.workspacePath !== path)))
     throw Error('The saved project belongs to another folder or device. Return to the original folder to check it.')
   if (prior && registering.has(prior)) throw Error('This project is still being registered. Its folder will stay open.')
@@ -55,7 +55,10 @@ export async function openSourceDirectoryProject(workspace: WorkspaceRecord, tar
   const packet = prior?.packet ?? result.registration
   if (packet.runtimeId !== runtimeId || packet.directory.hostId !== 'local' || packet.directory.workspacePath !== path)
     throw Error('This directory changed. Refresh the original device folder before opening it.')
-  const pending: SourceFolderRequest = { workspace: { id: workspace.id, hostId: workspace.hostId, path: workspace.path }, target, packet }
+  // A device entry has no enclosing Files workspace. Scope its pending
+  // presentation to this exact request, never invent a registered Workspace.
+  const origin = prior?.workspace ?? workspace ?? { id: key, hostId, path }
+  const pending: SourceFolderRequest = { workspace: { id: origin.id, hostId: origin.hostId, path: origin.path }, target, packet }
   registering.add(pending)
   useAppStore.setState(({ sourceFilesInputs: inputs }) => ({ sourceFilesInputs: {
     ...inputs, folderRequests: { ...inputs.folderRequests, [key]: pending }

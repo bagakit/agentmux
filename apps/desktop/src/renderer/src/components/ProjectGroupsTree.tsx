@@ -1,3 +1,4 @@
+import { ProjectPathButton } from './ProjectRailRow'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { HostBadge } from './HostBadge'
 import { hostIdentityProjection } from '../lib/region-execution-host'
@@ -81,16 +82,16 @@ export function ProjectGroupsTree({ projects, onOpen, query, activeProjectId, on
           const target = member.hostId ? folderSpaceIconTarget({ hostId: member.hostId, repoPath: member.path, name: member.name }) : null
           const manualIcon = target ? icons[target.key] ?? null : null
           return <MemberPresence key={member.id} project={member.project} visible={visible}>{(sessions, lastActivityAt) => <div className="project-group__member-shell">
-          <button type="button" key={member.id} className={`project-rail-row project-group__member${selected ? ' project-rail-row--active' : ''}`}
+          <ProjectPathButton name={member.name} type="button" key={member.id} className={`project-rail-row project-group__member${selected ? ' project-rail-row--active' : ''}`}
             style={{ '--rail-depth': 2 } as CSSProperties} data-space-nav={`${key}:member:${member.id}`} data-space-parent={key}
             data-project-group-member={member.id} aria-label={label} aria-current={selected ? 'page' : undefined}
-            title={`${member.name}\n${hostLabel}\n${displayPath(member.path, member.hostId ?? undefined)}${member.project ? '' : '\nRestore the original device or registration; this member is retained.'}`}
+            detail={`${hostLabel}\n${displayPath(member.path, member.hostId ?? undefined)}${member.project ? '' : '\nRestore the original device or registration; this member is retained.'}`}
             aria-disabled={!member.project} onClick={() => { if (member.project) void onOpen(member.project) }}>
             {member.project || manualIcon ? <SpaceObjectIcon kind="folder" name={member.name} manualIcon={manualIcon}
               {...(member.project ? { workspaceId: member.project.original ? null : member.project.preferredWorkspaceId } : {})} folderIdentityKey={target?.key}
               lastActivityAt={lastActivityAt} visible={visible} /> : <span className="project-rail-row__icon" aria-hidden="true" title="Project registration unavailable"><ThemeObjectFolderIcon size={14} /></span>}
             <span className="project-rail-row__identity"><strong>{member.name}</strong><small><HostBadge context="Host" host={hostIdentity} />{member.project ? '' : ' · Unavailable'}</small></span>
-          </button>
+          </ProjectPathButton>
           {sessions.some(session => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={sessions} /> : null}
           </div>}</MemberPresence>
         })}

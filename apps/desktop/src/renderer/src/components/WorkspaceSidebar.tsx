@@ -3,8 +3,6 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SourceFolderNavigation, useSourceFolderNavigation, sourceFolderMatchesWorkspace } from './SourceFolderNavigation'
 import { TextInput } from '@agentmux/client-ui/input'
 import { HostBadge, HostIcon } from './HostBadge'
-import { deviceHomeFailureDetail } from '../lib/device-home-feedback'
-import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { useHostConnectionHint } from './HostConnectionTooltip'
 import { hostIdentityProjection } from '../lib/region-execution-host'
 import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
@@ -34,7 +32,7 @@ import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { originalSpaceWorkspace } from '../lib/original-space-navigation'
 import { SpaceTopicsTree } from './SpaceTopicsTree'
 import { SpaceCreateMenu } from './SpaceCreateMenu'
-import { SpaceSectionHeader } from './SpaceSectionHeader'
+import { DeviceSectionHeader } from './DeviceSectionHeader'
 import { SpaceDeviceSection, DeviceDirectoryHeader, useSpaceMesh } from './MeshSpaceNavigation'
 import { spaceDeviceDirectory } from './space-device-directory'
 import { ProjectRailRow } from './ProjectRailRow'
@@ -51,7 +49,6 @@ const ThemeActionClearIcon = semanticIconComponent('action.clear')
 const ThemeLayoutRows2Icon = semanticIconComponent('layout.rows-2')
 const ThemeLayoutRows3Icon = semanticIconComponent('layout.rows-3')
 const ThemeLayoutRows4Icon = semanticIconComponent('layout.rows-4')
-const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 
 
 function folderSectionKey(hostId: string): string { return hostId === 'local' ? 'space:folders' : `space:folders:${hostId}` }
@@ -64,16 +61,6 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const mainSurface = useAppStore((state) => state.mainSurface)
   const selectWorkspace = useAppStore((state) => state.selectWorkspace)
   const openHostHome = useAppStore(state => state.openHostHome)
-  const [homeReads, setHomeReads] = useState<Record<string, { busy: boolean; error?: unknown }>>({})
-  const pendingHomes = useRef(new Set<string>())
-  async function openDeviceHome(hostId: string): Promise<void> {
-    if (pendingHomes.current.has(hostId)) return
-    pendingHomes.current.add(hostId)
-    setHomeReads(current => ({ ...current, [hostId]: { busy: true } }))
-    try { await openHostHome(hostId); setHomeReads(current => ({ ...current, [hostId]: { busy: false } })) }
-    catch (error) { setHomeReads(current => ({ ...current, [hostId]: { busy: false, error } })) }
-    finally { pendingHomes.current.delete(hostId) }
-  }
   const setMainSurface = useAppStore((state) => state.setMainSurface)
   const collapsedProjectGroups = useAppStore((state) => state.collapsedProjectGroups)
   const toggleProjectGroup = useAppStore((state) => state.toggleProjectGroup)
@@ -277,7 +264,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     })
   }
 
-  function projectRow({ project, depth }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined, descendants: WorkspaceRecord[]) {
+  function projectRow({ project, depth }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined, descendants: WorkspaceRecord[], deviceLabel: string, pathHint: string | undefined) {
     const collapsed = disclosure?.expanded === false
     const workspaces = collapsed ? descendants : project.workspaces
     return <ProjectPresence key={project.id} workspaces={workspaces} recencyWorkspaces={project.workspaces} visible={visible}>{(projectSessions, lastActivityAt) => {
@@ -310,14 +297,14 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       return (
         <div key={project.id} data-space-folder={project.id}
           className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
-          <ProjectRailRow folder={project} path={path} branch={branch} icons={icons}
+          <ProjectRailRow folder={project} path={path} deviceLabel={deviceLabel} pathHint={pathHint} branch={branch} icons={icons}
             workspaceId={preferred ?? project.preferredWorkspaceId} registeredWorkspaceId={project.preferredWorkspaceId}
             lastActivityAt={lastActivityAt} visible={visible} disclosure={disclosure}
             depth={depth} active={active} navigationId={project.id} parentId={parentKey}
             onRemove={() => setRemoveRequest(project)} onChangeIcon={changeIcon}
             onGroupProjects={() => setGroupDialog({ seed: project.id })}
             data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
-            title={`${memberships.length ? `In ${groupNames}\n` : ''}${path} · ${countTitle}`}
+            detail={(memberships.length ? 'In ' + groupNames + '\n' : '') + countTitle}
             aria-label={[project.name, memberships.length ? `In ${groupNames}` : null, rowStateLabel].filter(Boolean).join(' · ')}
             data-workspace-id={preferred ?? undefined}
             data-original-source-space={originalSource?.spaceId}
@@ -369,19 +356,17 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const renderHost: ComponentProps<typeof SpaceDeviceSection>['renderHost'] = (hostId, paths, meshAction, linked) => {
     const section = folderSections.get(hostId)!
     const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
-    const sourceProjectCount = [hostId, ...linked?.opened ?? []].reduce((count, route) => count + sourceFolders.forHost(route, section.context).length, 0)
+    const sourceProjectCount = [hostId, ...linked?.opened ?? []].reduce((count, route) => count + (sourceFolders.byHost.get(route)?.size ?? 0), 0)
     return <nav className="project-list host-folders" aria-label={`${section.label} Folders · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
-      <DeviceSectionHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
+      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount + (linked?.catalog?.entries.length ?? 0)} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
         expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
-        onOpen={() => void openDeviceHome(section.hostId)} openLabel={`Open ${section.label} home`} opening={homeReads[section.hostId]?.busy === true}
-        labelSuffix={<><span className="space-device-home-mark" aria-hidden="true">~</span>{homeReads[section.hostId]?.busy ? <span className="space-device-home-progress" role="status" aria-label={`Opening ${section.label} home`}><ThemeStatusLoadingIcon size={10} animation="spin" /></span> : null}</>}
+        openHome={() => openHostHome(section.hostId)}
         createLabel={section.hostId === 'local' ? 'Open Folder' : `Open Folder on ${section.label}`} onCreate={async () => { if (section.hostId === 'local') await chooseFolder(); else setFolderHost({ hostId: section.hostId, label: section.label }) }}
         activity={foldersCollapsed ? <DirectoryActivity workspaces={section.workspaces} visible={visible} /> : undefined} />
-      {homeReads[section.hostId]?.error ? <DeviceHomeFailure label={section.label} error={homeReads[section.hostId]!.error} onRetry={() => void openDeviceHome(section.hostId)} /> : null}
       {paths}
       {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon}
         hostId={section.hostId} parentId={section.key} context={section.context} configured={section.projects}
-        configuredRow={projectRow} visible={visible} meshRoutes={linked?.opened} runtimeId={linked?.runtimeId}
+        deviceLabel={section.label} catalog={linked?.catalog} configuredRow={projectRow} visible={visible} meshRoutes={linked?.opened} runtimeId={linked?.runtimeId}
         {...(linked ? { onOpen: linked.open } : {})} /> : null}
       {section.hostId === 'local' && section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
         <div className="workspace-list__empty"><span>Open a folder to get started.</span></div>
@@ -493,16 +478,7 @@ function DirectoryActivity({ workspaces, visible }: { workspaces: readonly Works
   return sessions.some(session => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={sessions} /> : null
 }
 
-function DeviceHomeFailure({ label, error, onRetry }: { label: string; error: unknown; onRetry(): void }) {
-  const hint = useWorkbenchNameTooltip(`Home on ${label}`, deviceHomeFailureDetail(error), false, { pointerPassThrough: true })
-  return <div className="space-device-home-status" role="status">
-    <button type="button" className="space-device-home-reason" aria-label={`Home unavailable on ${label}: details`} {...hint.props}>Home unavailable</button>
-    <button type="button" className="space-device-home-retry" aria-label={`Retry opening ${label} home`} onClick={onRetry}>Retry</button>
-    {hint.content}
-  </div>
-}
-
-function DeviceSectionHeader({ hostId, ...props }: ComponentProps<typeof SpaceSectionHeader> & { hostId: string }) {
+function ConfiguredDeviceHeader({ hostId, ...props }: ComponentProps<typeof DeviceSectionHeader> & { hostId: string }) {
   const hint = useHostConnectionHint(hostId, props.label, true)
-  return <SpaceSectionHeader {...props} labelHint={hint} />
+  return <DeviceSectionHeader {...props} labelHint={hint} />
 }

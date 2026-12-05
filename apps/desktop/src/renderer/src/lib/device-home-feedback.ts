@@ -22,3 +22,13 @@ export function deviceHomeFailureDetail(error: unknown): string {
           : code === 'CONTROL_UNAVAILABLE' || code === 'RUNTIME_UNAVAILABLE' ? 'The original Core connection could not confirm this read.' : ''
   return [stage, reason, 'Retry opens home on this device. Existing work and Agents are retained.'].filter(Boolean).join('\n')
 }
+
+/** Only the selected owner can expand the home marker. An absolute input
+ * must remain usable even when home observation is unavailable. */
+export async function deviceFolderPath(input: string, home: () => Promise<string>) {
+  if (!/^~(?:$|[\\/])/.test(input)) return input
+  const directory = await home()
+  if (!directory) throw new DeviceHomeError('read', { code: 'CONTROL_PROTOCOL_ERROR' })
+  if (input === '~' || input === '~/' || input === '~\\') return directory
+  return directory.replace(/[\\/]$/, '') + input.slice(1)
+}

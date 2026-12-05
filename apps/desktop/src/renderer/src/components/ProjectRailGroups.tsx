@@ -1,6 +1,7 @@
+import { ProjectPathButton } from './ProjectRailRow'
 import { Fragment, useMemo, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { projectGroupKey, projectRailNodes, PROJECT_RAIL_MAX_DEPTH, railGroupAddress,
+import { projectGroupKey, projectRailNodes, PROJECT_RAIL_MAX_DEPTH,
   type ProjectRailGroup, type ProjectRailNode, type RailProject } from '@agentmux/client-ui/project-rail-tree'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { usePathDisplay } from '../hooks/usePathDisplay'
@@ -89,7 +90,7 @@ function GroupHeader<T extends Project>({
   const memberLabel = `${topLevel} ${topLevel === 1 ? 'project' : 'projects'}`
   return (
     <div className="project-rail-entry" data-space-entry>
-      <button
+      <ProjectPathButton name={group.label ?? 'Folders'}
         type="button"
         className="project-rail-group__header"
         style={{ '--rail-depth': depth } as CSSProperties}
@@ -99,7 +100,7 @@ function GroupHeader<T extends Project>({
         data-space-parent={parentKey}
         data-space-expanded={!filtering ? !collapsed : undefined}
         data-space-disclosure
-        title={[group.groupPath ? displayPath(group.groupPath, group.hostId) : null, memberLabel, workingLabel, idleLabel, unknownLabel]
+        detail={[group.groupPath ? displayPath(group.groupPath, group.hostId) : null, memberLabel, workingLabel, idleLabel, unknownLabel]
           .filter(Boolean)
           .join(' · ')}
         onClick={onToggle}
@@ -107,11 +108,8 @@ function GroupHeader<T extends Project>({
         <span className="project-rail-group__identity">
           <span className="space-disclosure__type project-rail-row__icon"><ThemeObjectFoldersIcon size={13} aria-label="Automatic path group" /></span>
           <span className="project-rail-group__label">{group.label}</span>
-          {collapsed && group.groupPath ? (
-            <span className="project-rail-group__address">{railGroupAddress(displayPath(group.groupPath, group.hostId))}</span>
-          ) : null}
         </span>
-      </button>
+      </ProjectPathButton>
       {collapsed && groupSessions.some((session) => session.kind === 'agent') ? (
         <ProjectActivity
           compact

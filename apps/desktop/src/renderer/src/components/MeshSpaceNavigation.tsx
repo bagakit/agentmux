@@ -1,26 +1,25 @@
 import { currentFolder, folderGroups, folderKey, readFolderDirectory } from '../lib/use-original-folder-labels'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { originalPathHost, usePathDisplay } from '../hooks/usePathDisplay'
 import { useSpaceDevicePaths } from '../hooks/useSpaceDevicePaths'
-import { matchesSpaceQuery } from '../lib/space-tree-navigation'
+import { matchesProjectQuery } from '../lib/space-tree-navigation'
 import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import type { SpaceDevice } from './space-device-directory'
 import { useSettingsObservationActive } from './settings/SettingsObservation'
 import { acceptsMountedSnapshot, hiddenFromProjectRail } from '../lib/space-mount-view'
 import { spaceMountKey } from '../../../shared/space-mount'
-import { originalFolderSpaces, type OriginalFolderSpace, type OriginalFolderIndexEntry } from '../../../shared/space-mount'
+import { originalFolderSpaces, type OriginalFolderSpace } from '../../../shared/space-mount'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
-import { SpaceDisclosure } from './SpaceSectionHeader'
+import { OriginalDeviceHeader } from './OriginalDeviceHeader'
+import { originalGroupId } from '../lib/cross-device-project-groups'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
-import { SourceFolderNavigation, type useSourceFolderNavigation } from './SourceFolderNavigation'
+import { SourceFolderNavigation, isBound, type DirectoryEntry as FolderEntry, type DirectoryCatalog, type useSourceFolderNavigation } from './SourceFolderNavigation'
 import { observeMeshDomains, retainDomainObservations, type MeshDomainDirectory } from './settings/mesh-domain-observation'
 import { directoryDevices, type MeshSpaceDevice } from './mesh-space-directory'
 
 const MeshIcon = semanticIconComponent('object.network')
-const FolderIcon = semanticIconComponent('object.folder')
-const DeviceIcon = semanticIconComponent('object.display')
 const SelectedIcon = semanticIconComponent('status.selected')
 
 function describeError(cause: unknown): string {
@@ -82,9 +81,7 @@ export function useSpaceMesh(visible: boolean) {
 }
 
 type Observation = ReturnType<typeof useSpaceMesh>
-type FolderRequest = { entry: FolderEntry; retained?: boolean; exact?: boolean }
-type FolderEntry = OriginalFolderSpace | OriginalFolderIndexEntry
-const isBound = (entry: FolderEntry): entry is OriginalFolderSpace => 'zoneId' in entry.target
+type FolderRequest = { entry: FolderEntry; retained?: boolean; exact?: boolean; group?: boolean }
 type ReadFailure = { message: string; code?: string }
 type Retained = ReturnType<typeof useSourceFolderNavigation>
 
@@ -107,14 +104,16 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   onChangeIcon(target: SpaceIconTarget): void
   device: SpaceDevice; observation: Observation; retained: Retained; query: string; matches: boolean
   renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode,
-    linked?: { opened: string[]; runtimeId?: string | undefined; open(folder: OriginalFolderSpace): void }): ReactNode
+    linked?: { catalog: DirectoryCatalog | undefined; opened: string[]; runtimeId?: string | undefined; open(folder: OriginalFolderSpace): void }): ReactNode
 }) {
   const { active, refresh, stale, reading } = observation
   const { mesh, hostIds, opened, label, context } = device
   const [chosen, setChosen] = useState<string>()
   const paths = mesh?.paths ?? []
-  const selected = paths.find(path => path.id === chosen) ?? paths[0]
-  const expanded = Boolean(selected && selected.id === chosen)
+  const chosenPath = paths.find(path => path.id === chosen)
+  const selected = chosenPath ?? paths[0]
+  const [browsing, setBrowsing] = useState(false)
+  const expanded = Boolean(selected && selected.id === chosen && browsing)
   const navId = JSON.stringify(['space:device', device.key])
   const hostId = active && expanded && selected?.route ? selected.id : undefined
   const [attempt, setAttempt] = useState(0)
@@ -147,14 +146,27 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
 
   const current = hostId && read?.hostId === hostId ? read : undefined
   const displayPath = usePathDisplay()
-  useSpaceDevicePaths(device, active, configured, current?.folders?.length ? hostId : undefined, observation.revision)
+  const retryPaths = useSpaceDevicePaths(device, active, configured, current?.folders?.length ? hostId : undefined, observation.revision)
   const pathFor = ({ target, resource }: FolderEntry) => displayPath(resource.path, originalPathHost(target.reference.runtimeId, resource.hostId))
-  const folders = current?.folders?.filter(entry => matchesSpaceQuery(query, context, entry.resource.name, entry.resource.path, pathFor(entry)))
   const [choices, setChoices] = useState<{ entry: FolderEntry; folders: OriginalFolderSpace[] }>()
-  const entries = folders?.flatMap<FolderEntry>(entry => choices?.entry === entry ? choices.folders : [entry])
+  const entries = useMemo(() => {
+    const seen = new Set<string>()
+    const rows = current?.folders?.flatMap<FolderEntry>(entry => choices?.entry === entry ? choices.folders : [entry])
+    return rows?.filter(folder => {
+      if (!isBound(folder)) return true
+      const key = folderKey(folder)
+      if (seen.has(key)) return false
+      seen.add(key)
+      const { target, resource } = folder
+      return !opened.some(route => retained.byHost.get(route)?.get(spaceMountKey(target.reference))?.folders.some(fact =>
+        fact.resource.path === resource.path && fact.resource.hostId === resource.hostId))
+    })
+  }, [current?.folders, choices, opened, retained.byHost])
+  const hasResult = !matches && entries?.some(entry => matchesProjectQuery(query, context,
+    { name: entry.resource.name, repoPath: entry.resource.path }, [entry.resource], undefined, () => pathFor(entry)))
   const { opening, selectFolder, openRetained } = observation
   const request = opening?.entry.target.reference.runtimeId === device.runtimeId ? opening : undefined
-  const [options, setOptions] = useState<{ folders: OriginalFolderSpace[]; issue?: string | undefined }>()
+  const [options, setOptions] = useState<{ folders: OriginalFolderSpace[]; group: boolean; issue?: string | undefined }>()
   const [openError, setOpenError] = useState<string>()
   useEffect(() => {
     if (!request || !active) return
@@ -195,12 +207,13 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
         ? matches.find(f => f.target.zoneId === target.zoneId && f.target.workspaceId === target.workspaceId)
         : currentFolder(matches, directory)
       if (!folder) {
-        setOptions({ folders: matches, issue: directory?.issue })
+        setOptions({ folders: matches, issue: directory?.issue, group: !!request.group })
         return
       }
       const store = useAppStore.getState()
       store.observeSpaceMount(folder.target, { snapshot, reading: false })
       store.openOriginalSpaceLocation(folder)
+      if (request.group) retained.actions?.group(originalGroupId(folder.target.reference))
     }
     void open().catch(cause => {
       if (!current()) return
@@ -211,7 +224,9 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
     }).finally(() => { if (!signal.aborted) selectFolder(value => value === request ? undefined : value) })
     return () => controller.abort()
   }, [request, active])
-  if (!matches && !folders?.length && !options && !openError) return null
+  const filtering = Boolean(query.trim())
+  const collapsed = useAppStore(state => !filtering && !!state.collapsedProjectGroups[navId])
+  if (!matches && !hasResult && !options && !openError) return null
 
   const singleHost = hostIds.length === 1
   const qualifier = device.qualifier && <small className="device-qualifier" title={device.qualifier}>{device.qualifier}</small>
@@ -219,79 +234,88 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
     if (request) selectFolder(undefined)
     setOptions(undefined)
     setOpenError(undefined)
-    setChosen(id)
+    if (id) {
+      setChosen(id)
+      if (collapsed) useAppStore.getState().toggleProjectGroup(navId)
+    }
+    setBrowsing(!!id)
   }
   const toggle = () => changePath(expanded ? undefined : selected?.id)
   const status = (path: (typeof paths)[number]) => stale || path.unconfirmed ? 'Unconfirmed' : path.route?.label ?? 'No path'
   const unconfirmed = stale || selected?.unconfirmed
   const published = selected?.name ?? mesh?.label ?? label
-  const originalFolders = !singleHost && opened.length ? <div className="mesh-opened-projects" aria-label="Opened Mesh Spaces">
-    <SourceFolderNavigation navigation={retained} onChangeIcon={onChangeIcon} hostId={opened}
-      onOpen={openRetained} parentId={navId} context={context} />
-  </div> : null
+  const catalog: DirectoryCatalog | undefined = entries && {
+    entries, selected: request?.entry, choose: (entry, group = false) => selectFolder({ entry, group })
+  }
+  const count = opened.reduce((n, route) => n + (retained.byHost.get(route)?.size ?? 0), 0) + (entries?.length ?? 0)
+  const originalFolders = !singleHost && count > 0 && !collapsed ? <SourceFolderNavigation
+    navigation={retained} onChangeIcon={onChangeIcon} hostId={opened} catalog={catalog} deviceLabel={label}
+    onOpen={openRetained} parentId={navId} context={context} /> : null
   const routeLabel = selected ? status(selected) : ''
-  const browse = selected && mesh ? <MeshBrowseButton merged={singleHost} label={label} published={published}
+  const browse = selected && mesh ? <MeshBrowseButton label={label} published={published}
     route={routeLabel} domain={selected.domain} runtime={mesh.runtimeId} peer={selected.peerId}
-    expanded={expanded} toggle={toggle} navId={navId} /> : null
-  const meshAction = singleHost && browse ? <span className="mesh-space-device mesh-inline" data-space-entry>{browse}</span> : null
-  const meshEntry = selected && mesh && (!singleHost || expanded) ? <div className={singleHost ? 'mesh-expanded' : 'mesh-space-device'}>
-    {!singleHost ? <div className="space-section-heading" data-space-entry>
-      <SpaceDisclosure expanded={expanded} onToggle={toggle} label={`${expanded ? 'Collapse' : 'Expand'} Mesh Spaces on ${label}`} icon={<MeshIcon size={14} />} />
-      {browse}
-      {qualifier}
-    </div> : null}
-    {expanded ? <div className="mesh-space-content">
-      {singleHost ? <small className="mesh-space-caption">{published !== label ? published + ' · ' : null}{routeLabel}</small> : null}
+    expanded={expanded} toggle={toggle} navId={navId + ':browse'} /> : null
+  const meshAction = browse ? <span className="mesh-space-device mesh-inline" data-space-entry>{browse}</span> : null
+  const meshEntry = selected && mesh && expanded ? <div className="mesh-space-content">
+      <small className="mesh-space-caption">{published !== label ? published + ' · ' : null}{routeLabel}</small>
       {paths.length > 1 ? <div className="mesh-space-paths" role="group" aria-label={`Mesh paths to ${label}`}>
         {paths.map(path => <button key={path.id} type="button" aria-pressed={path.id === selected.id}
           title={path.domain + ' · ' + status(path)}
           onClick={() => changePath(path.id)}>{path.id === selected.id ? <SelectedIcon size={11} aria-hidden="true" /> : null}{path.domain}</button>)}
       </div> : null}
-      {selected.route ? hostId && <MeshFolderList pathFor={pathFor} key={hostId} hostId={hostId} deviceLabel={mesh.label} domain={selected.domain} navId={navId}
-        folders={entries} selected={request?.entry} chooseFolder={entry => selectFolder({ entry })} empty={current?.folders?.length === 0} readError={current?.error}
+      {selected.route ? hostId && <MeshFolderStatus deviceLabel={mesh.label} domain={selected.domain}
+        reading={!current?.folders} empty={current?.folders?.length === 0} readError={current?.error}
         directoryIssue={current?.directoryIssue}
-        retry={() => { setRead(undefined); setAttempt(value => value + 1) }} retained={retained} />
+        retry={() => { setRead(undefined); setAttempt(value => value + 1) }} />
         : <MeshNotice summary="Details" action={reading ? 'Checking…' : 'Check again'} busy={reading} onClick={refresh}>
           {read?.hostId === selected.id && read.error ? <span>{read.error.message}</span> : null}
           <span>{unconfirmed ? 'Check the current path again.' : 'Still a member. Check AgentMux and the network on the other device.'}</span>
           {selected.lastNeighbor ? <span>Last reported neighbor · {selected.lastNeighbor}</span> : null}
           <small title={'Peer · ' + selected.peerId}>{selected.domain} · {unconfirmed ? 'Last checked' : 'Checked'} {new Date(selected.observedAt).toLocaleTimeString()}</small>
         </MeshNotice>}
-    </div> : null}
   </div> : null
 
   const sources = <>
-    {singleHost ? qualifier : null}
+    {qualifier}
+    {retryPaths ? <MeshNotice summary="Path format unavailable" action="Retry" label={'Retry path format on ' + label} onClick={retryPaths}>
+      Could not confirm the home directory on {label}. Original paths remain available.
+    </MeshNotice> : null}
     {meshEntry}
     {opened.length && !mesh ? <small className="mesh-saved-status">Saved Spaces · Path unconfirmed</small> : null}
     {openError ? <MeshNotice summary="Open failed" action="Refresh" onClick={() => { setOpenError(undefined); setAttempt(n => n + 1) }}>{openError}</MeshNotice> : null}
     {options ? <div className="original-folder-choices" aria-label="Choose workspace">
       <span>{options.issue ?? 'Choose a workspace for this folder.'}</span>
       {options.folders.map(folder => <button key={folder.target.zoneId} title={pathFor(folder) + '\n' + folder.target.zoneId}
-        onClick={() => selectFolder({ entry: folder, exact: true })}>{folder.resource.branch || folder.resource.name} · {folder.resource.id}</button>)}
-      <button onClick={() => selectFolder({ entry: options.folders[0]! })}>Check again</button>
+        onClick={() => selectFolder({ entry: folder, exact: true, group: options.group })}>{folder.resource.branch || folder.resource.name} · {folder.resource.id}</button>)}
+      <button onClick={() => selectFolder({ entry: options.folders[0]!, group: options.group })}>Check again</button>
     </div> : null}
     {originalFolders}
   </>
   return <div className="space-device host-folders" data-space-device={device.key} data-device-runtime={device.runtimeId}>
-    {singleHost ? renderHost(hostIds[0]!, sources, meshAction, { opened, runtimeId: device.runtimeId, open: openRetained }) : <>
-      {!mesh ? <div className="space-device-caption" title={device.runtimeId}><DeviceIcon size={14} /><strong>{label}</strong>{qualifier}</div> : null}
-      {sources}
+    {singleHost ? renderHost(hostIds[0]!, sources, meshAction, { opened, catalog, runtimeId: device.runtimeId, open: openRetained }) : <>
+      <nav className="project-list host-folders" aria-label={label + ' Folders'}>
+        {device.runtimeId ? <OriginalDeviceHeader label={label} runtimeId={device.runtimeId}
+          hostId={active && (!chosen || chosenPath) && selected?.route ? selected.id : undefined} navigationId={navId}
+          actions={meshAction} count={count} filtering={filtering} expanded={!collapsed}
+          hint={[routeLabel, selected?.domain, device.runtimeId].filter(Boolean).join('\n')}
+          onUnavailable={() => { if (selected) changePath(selected.id); refresh() }} /> : null}
+        {sources}
+      </nav>
       {hostIds.map(id => renderHost(id, null))}
     </>}
   </div>
 }
 
-function MeshBrowseButton({ merged, label, published, route, domain, runtime, peer, expanded, toggle, navId }: {
-  merged: boolean; label: string; published: string; route: string; domain: string; runtime: string; peer: string
+function MeshBrowseButton({ label, published, route, domain, runtime, peer, expanded, toggle, navId }: {
+  label: string; published: string; route: string; domain: string; runtime: string; peer: string
   expanded: boolean; toggle(): void; navId: string
 }) {
   const hint = useWorkbenchNameTooltip(published, [route, domain, runtime, peer].join('\n'), false, { pointerPassThrough: true })
   return <>
-    <button type="button" className={merged ? 'mesh-trigger' : 'space-section-label'} {...hint.props}
+    <button type="button" className="mesh-trigger" {...hint.props}
       aria-label={`Browse Mesh Spaces on ${label} · ${published} · ${route} · ${domain}`} onClick={toggle} aria-expanded={expanded}
-      data-space-nav={navId} data-space-expanded={expanded} data-space-disclosure={merged || undefined}>
-      {merged ? <><MeshIcon size={13} aria-hidden="true" /><span>Mesh</span></> : <><strong>{label}</strong><small>{route}</small></>}
+      data-space-nav={navId} data-space-expanded={expanded} data-space-disclosure>
+      <MeshIcon size={13} aria-hidden="true" /><span>Mesh</span>
     </button>
     {hint.content}
   </>
@@ -313,23 +337,11 @@ function MeshNotice({ summary, action, label, busy, onClick, children }: {
   </div>
 }
 
-function MeshFolderList({ pathFor, hostId, deviceLabel, domain, navId, folders, selected, chooseFolder, empty, readError, directoryIssue, retry, retained }: {
-  pathFor(entry: FolderEntry): string
-  hostId: string; deviceLabel: string; domain: string; navId: string; folders: FolderEntry[] | undefined
-  selected: FolderEntry | undefined; chooseFolder(folder: FolderEntry): void
-  empty: boolean; readError: ReadFailure | undefined; directoryIssue: string | undefined; retry(): void; retained: Retained
+function MeshFolderStatus({ deviceLabel, domain, reading, empty, readError, directoryIssue, retry }: {
+  deviceLabel: string; domain: string; reading: boolean
+  empty: boolean; readError: ReadFailure | undefined; directoryIssue: string | undefined; retry(): void
 }) {
-  const opened = retained.byHost.get(hostId)
-  const seen = new Set<string>()
-  const available = folders?.filter(folder => {
-    const { target, resource } = folder
-    if (!isBound(folder)) return true
-    const key = folderKey(folder)
-    if (seen.has(key)) return false
-    seen.add(key)
-    return !opened?.get(spaceMountKey(target.reference))?.folders.some(fact =>
-      fact.resource.path === resource.path && fact.resource.hostId === folder.resource.hostId)
-  })
+  if (!readError && !directoryIssue && !reading && !empty) return null
   return <div className="mesh-space-folders" aria-label={`Spaces on ${deviceLabel}`}>
       {readError ? <MeshNotice summary="Read failed" action="Retry"
         label={`Refresh Spaces on ${deviceLabel}`} onClick={retry}>
@@ -341,17 +353,7 @@ function MeshFolderList({ pathFor, hostId, deviceLabel, domain, navId, folders, 
         <div>{domain} · {directoryIssue}</div>
         <button type="button" onClick={retry}>Refresh directory</button>
       </details> : null}
-      {!folders && !readError ? <p className="space-tree-empty" role="status">Reading original Spaces…</p> : null}
-      {folders && !folders.length ? <p className="space-tree-empty">{empty ? 'No folder Spaces registered on this device.' : 'No matching folder Spaces.'}</p> : null}
-      {available?.map(entry => {
-        const { target, resource } = entry
-        const path = pathFor(entry)
-        const choose = !('zoneId' in target) && opened?.has(spaceMountKey(target.reference))
-        const key = JSON.stringify([target.reference.spaceId, 'zoneId' in target ? target.zoneId : null])
-        return <button key={key} type="button" data-space-entry data-space-nav={JSON.stringify([navId, key])} data-space-parent={navId}
-          className="project-rail-row" aria-busy={selected === entry || undefined} title={path} onClick={() => chooseFolder(entry)}>
-          <FolderIcon size={14} aria-hidden="true"/><span className="project-rail-row__identity"><strong>{choose ? 'Choose workspace…' : resource.name}</strong><small>{path}</small></span>
-        </button>
-      })}
+      {reading && !readError ? <p className="space-tree-empty" role="status">Reading original Spaces…</p> : null}
+      {empty ? <p className="space-tree-empty">No folder Spaces registered on this device.</p> : null}
     </div>
 }

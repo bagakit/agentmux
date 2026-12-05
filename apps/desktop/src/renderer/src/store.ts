@@ -7627,6 +7627,21 @@ function settleNativeBrowserProjectionNotice(state: AppState, browserId: string)
 // Only the latest device-home navigation may reveal its asynchronous result.
 let hostHomeNavigation: object | undefined
 
+/** All device entries compete for the same foreground navigation, including
+ * discovered devices without a configured Host. Never cancel a healthy Run. */
+export function beginDeviceNavigation(signal?: AbortSignal) {
+  const intent = {}
+  hostHomeNavigation = intent
+  const watch = watchFileNavigation(undefined, signal)
+  return {
+    current: () => hostHomeNavigation === intent && watch.current(),
+    release() {
+      watch.release()
+      if (hostHomeNavigation === intent) hostHomeNavigation = undefined
+    }
+  }
+}
+
 function originalTopicFilesAddress(workspaceId: string, directory: string) {
   const state = useAppStore.getState(), workspace = state.config?.workspaces.find(item => item.id === workspaceId)
   if (!workspace) return undefined
@@ -12721,12 +12736,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const host = get().config?.hosts.find(item => item.id === hostId)
     if (!host) throw new DeviceHomeError('read', Object.assign(new Error('Device configuration is unavailable.'), { code: 'DEVICE_HOME_TARGET_CHANGED' }))
     const route = (value: HostConfig | undefined) => { if (!value) return null; if (value.kind === 'local') return { id: value.id, kind: value.kind }; const { label: _label, ...target } = value; return target }
-    const target = structuredClone(route(host)), navigation = {}, selection = fileNavigationSelection(get())
+    const target = structuredClone(route(host))
     const sameTarget = () => configValuesEqual(route(get().config?.hosts.find(item => item.id === hostId)), target)
-    let navigationChanged = false
-    const stopWatching = useAppStore.subscribe(state => { if (fileNavigationSelection(state) !== selection) navigationChanged = true })
-    const canReveal = () => hostHomeNavigation === navigation && !navigationChanged && fileNavigationSelection(get()) === selection
-    hostHomeNavigation = navigation
+    const { current: canReveal, release } = beginDeviceNavigation()
     let step: DeviceHomeStep = 'read'
     try {
       const result = await api.hosts.home(structuredClone(host))
@@ -12749,7 +12761,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       await get().selectWorkspace(workspace.id)
     } catch (error) {
       throw new DeviceHomeError(step, error)
-    } finally { stopWatching(); if (hostHomeNavigation === navigation) hostHomeNavigation = undefined }
+    } finally { release() }
   },
   async openProjectFolder() {
     const workspace = await api.workspaces.chooseLocalFolder()

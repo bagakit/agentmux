@@ -1,4 +1,5 @@
-import type { OriginalFolderSpace } from '../../../shared/space-mount'
+import { projectPathHints, projectPathHint } from '../lib/project-path-hints'
+import type { OriginalFolderIndexEntry, OriginalFolderSpace } from '../../../shared/space-mount'
 import { useMemo, type ReactNode } from 'react'
 import { filterProjectRail, projectRailTree, projectRailNodes, type WorkspaceProject, type ProjectRailNode } from '../lib/workspace-projects'
 import { ProjectRailGroups, type ProjectDisclosure } from './ProjectRailGroups'
@@ -17,7 +18,14 @@ import { matchesProjectQuery } from '../lib/space-tree-navigation'
 type SourceFolderFact = Omit<FolderDirectoryFact, 'directory'> & { directory?: FolderDirectoryFact['directory'] | undefined; carrierHostId?: string | undefined }
 
 type SourceProject = { key: string; folders: SourceFolderFact[] }
-type DirectoryProject = WorkspaceProject & { source?: SourceProject }
+export type DirectoryEntry = OriginalFolderSpace | OriginalFolderIndexEntry
+export type DirectoryCatalog = {
+  entries: DirectoryEntry[]
+  selected: DirectoryEntry | undefined
+  choose(entry: DirectoryEntry, group?: boolean): void
+}
+export const isBound = (entry: DirectoryEntry): entry is OriginalFolderSpace => 'zoneId' in entry.target
+type DirectoryProject = WorkspaceProject & { source?: SourceProject; entry?: DirectoryEntry }
 const empty: WorkspaceProject[] = []
 
 function pathHost(fact: SourceFolderFact) {
@@ -117,9 +125,11 @@ export function useSourceFolderNavigation(query: string, actions?: {
 /** One tree for a confirmed device. The tree key is a resource Host, never the
  * connection path. Only a matching runtime can join its configured SSH host. */
 export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostId = 'local', parentId = 'space:folders', context = '',
-  configured = empty, configuredRow, visible = false, meshRoutes, runtimeId }: {
+  configured = empty, deviceLabel = context, catalog, configuredRow, visible = false, meshRoutes, runtimeId }: {
+  deviceLabel?: string
+  catalog?: DirectoryCatalog | undefined
   configured?: WorkspaceProject[]
-  configuredRow?(node: ProjectRailNode, parent: string, disclosure: ProjectDisclosure | undefined, workspaces: WorkspaceRecord[]): ReactNode
+  configuredRow?(node: ProjectRailNode, parent: string, disclosure: ProjectDisclosure | undefined, workspaces: WorkspaceRecord[], deviceLabel: string, pathHint: string | undefined): ReactNode
   visible?: boolean
   meshRoutes?: readonly string[] | undefined
   runtimeId?: string | undefined
@@ -136,7 +146,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
   const reportError = useAppStore(state => state.reportError)
-  const { tree, rollups } = useMemo(() => {
+  const { tree, rollups, hints } = useMemo(() => {
     const projects: DirectoryProject[] = [...configured]
     const routes = typeof hostId === 'string' ? [hostId, ...meshRoutes ?? []] : hostId
     const seen = new Set<string>()
@@ -154,16 +164,27 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           hostId: host, repoPath: resource.repoPath ?? resource.path, workspaces: [], preferredWorkspaceId: resource.id })
       }
     }
+    for (const entry of catalog?.entries ?? []) {
+      const { resource, target } = entry
+      const id = JSON.stringify([spaceMountKey(target.reference), 'zoneId' in target ? target.zoneId : null])
+      const host = typeof hostId === 'string' && runtimeId === target.reference.runtimeId && resource.hostId === 'local'
+        ? hostId : originalPathHost(target.reference.runtimeId, resource.hostId)
+      projects.push({ entry, id, name: resource.name, hostId: host, repoPath: resource.path, workspaces: [],
+        preferredWorkspaceId: isBound(entry) ? originalSourceWorkspaceId(entry.target) : id })
+    }
+    const hints = projectPathHints(projects.flatMap(project => project.source
+      ? project.source.folders.map(fact => ({ name: fact.resource.name, path: displayPath(fact.resource.path, pathHost(fact)) }))
+      : [{ name: project.name, path: displayPath(project.repoPath, project.hostId) }]))
     const tree = projectRailTree(projects)
     const rollups = new Map(projectRailNodes(tree).map(node => [node.project.id, [
       ...node.project.workspaces, ...projectRailNodes(node.children).flatMap(child => child.project.workspaces)
     ]]))
-    return { tree, rollups }
-  }, [navigation.byHost, configured, hostId, meshRoutes, runtimeId])
+    return { tree, rollups, hints }
+  }, [navigation.byHost, configured, hostId, meshRoutes, runtimeId, catalog?.entries, displayPath])
   const filtering = Boolean(navigation.query.trim())
   const groups = filtering ? filterProjectRail(tree, (project, group) => project.source
     ? matchesSourceProject(displayPath, navigation.query, context, project.source, group)
-    : matchesProjectQuery(navigation.query, context, project, project.workspaces, group, path => displayPath(path, project.hostId))) : tree
+    : matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId))) : tree
   function open(fact: SourceFolderFact) {
     const carrierHostId = fact.carrierHostId ?? navigation.carrier?.id
     if (!carrierHostId) return
@@ -178,7 +199,25 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
       row={(node, parent, disclosure) => {
         const { project, depth } = node
         const source = project.source
-        if (!source) return configuredRow?.(node, parent, disclosure, rollups.get(project.id) ?? project.workspaces)
+        if (!source) {
+          const display = (path: string) => displayPath(path, project.hostId)
+          const path = display(project.repoPath)
+          const hint = projectPathHint(navigation.query, context, { name: project.name, path: project.repoPath },
+            path, hints, project.workspaces, display)
+          const { entry } = project
+          if (!entry || !catalog) return configuredRow?.(node, parent, disclosure, rollups.get(project.id) ?? project.workspaces, deviceLabel, hint)
+          const { target, resource } = entry
+          const choose = !isBound(entry) && navigation.byHost.get(target.hostId)?.has(spaceMountKey(target.reference))
+          const folder = { name: choose ? 'Choose workspace…' : resource.name,
+            hostId: originalPathHost(target.reference.runtimeId, resource.hostId),
+            repoPath: isBound(entry) ? entry.resource.repoPath ?? resource.path : resource.path }
+          return <ProjectRailRow folder={folder} path={path} pathHint={hint} deviceLabel={deviceLabel}
+            icons={icons} onChangeIcon={onChangeIcon} branch={isBound(entry) ? entry.resource.branch ?? null : null}
+            navigationId={project.id} parentId={parent} depth={depth} active={false} disclosure={disclosure}
+            workspaceId={project.preferredWorkspaceId} aria-busy={catalog.selected === entry || undefined}
+            onClick={() => catalog.choose(entry)}
+            {...(navigation.actions ? { onGroupProjects: () => catalog.choose(entry, true) } : {})} />
+        }
         return <div className="source-folder-projects" aria-label="Source Folder projects">{source.folders.map((fact, index) => {
           const active = (activeWorkspaceId === fact.resource.id || activeWorkspaceId === originalSourceWorkspaceId(targetFor(fact))) &&
             selection?.spaceId === fact.spaceId && selection.zoneId === fact.zoneId && selection.sourceRuntimeId === fact.runtimeId
@@ -188,14 +227,15 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const memberships = original ? projectGroupsFor(projectGroups, original.id) : []
           const folder = original ?? { hostId: resource.hostId, name: resource.name, repoPath: resource.repoPath ?? resource.path }
           const path = displayPath(resource.path, pathHost(fact))
-          return <ProjectRailRow key={fact.zoneId} folder={folder} path={path} branch={resource.branch ?? null} icons={icons}
+          return <ProjectRailRow key={fact.zoneId} folder={folder} path={path} deviceLabel={deviceLabel}
+            pathHint={projectPathHint(navigation.query, context, resource, path, hints)} branch={resource.branch ?? null} icons={icons}
             navigationId={JSON.stringify([source.key, fact.zoneId])} parentId={parent} depth={depth}
             active={active} disabled={!(fact.carrierHostId ?? navigation.carrier?.id)}
             disclosure={index === 0 ? disclosure : undefined} workspaceId={originalSourceWorkspaceId(targetFor(fact))}
             onChangeIcon={onChangeIcon}
             data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
             {...(original && actions ? { onRemove: () => actions.remove(original), onGroupProjects: () => actions.group(original.id) } : {})}
-            title={`${memberships.length ? 'In ' + memberships.map(group => group.name).join(', ') + '\n' : ''}${path} · Source ${fact.runtimeId}`} onClick={() => open(fact)} />
+            detail={memberships.length ? 'In ' + memberships.map(group => group.name).join(', ') : ''} onClick={() => open(fact)} />
         })}</div>
       }} />
     {hostId==='local'&&!navigation.carrier&&navigation.byHost.has(hostId)?<p role="status">The original local Source carrier is unconfirmed. Its folders and existing work are retained.</p>:null}
