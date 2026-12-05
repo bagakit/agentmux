@@ -424,7 +424,7 @@ it('picks up a changed hidden visit without waking for the same Session on anoth
   expect(snapshot()?.revision).toBe(6)
 })
 
-it.each([0, 1000])('keeps the retained Focus selection idle until its workspace needs recovery (%i extra sources)', async noise => {
+it.for([0, 1000])('keeps the retained Focus selection idle until its workspace needs recovery (%i extra sources)', async (noise, { task }) => {
   seed(noise)
   const id = 'outside-board'
   useAppStore.getState().focusExecutionSession(id, undefined, { navigate: false })
@@ -449,8 +449,9 @@ it.each([0, 1000])('keeps the retained Focus selection idle until its workspace 
       state.sessions, state.sessions.find(row => row.id === id)!, { ...session, latestOutputBytes: update }) })))
   }
   expect(useAppStore.getState().sessions.find(row => row.id === id)?.latestOutputBytes).toBe(3)
-  expect({ renders: observed.counts.renders, reads: lookup.mock.calls.filter(([, key]) => key === id).length })
-    .toEqual({ renders: 0, reads: 0 })
+  const cost = { renders: observed.counts.renders, reads: lookup.mock.calls.filter(([, key]) => key === id).length }
+  Object.assign(task.meta, { benchmark: { [`sources-${noise}`]: { extraSources: noise, ...cost } } })
+  expect(cost).toEqual({ renders: 0, reads: 0 })
 
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(row => row.id === id ? { ...row, runUnobserved: true } : row) })))
   await open()

@@ -84,7 +84,7 @@ beforeEach(async () => {
 })
 
 describe('actual Focus Goal relationships', () => {
-  it.each([1, 256])('reads no unrelated Goal identities during progress with %i other Sessions', count => {
+  it.for([1, 256])('reads no unrelated Goal identities during progress with %i other Sessions', (count, { task }) => {
     let reads = 0
     const unrelated = Array.from({ length: count }, (_, index) => {
       const row = composerSession(`unrelated-${index}`)
@@ -101,6 +101,7 @@ describe('actual Focus Goal relationships', () => {
     expect(select({ sessions: progress, demands })).toBe(held)
     const next = replaceSessionPresentationAt(progress, count, { ...first, latestOutputBytes: 84, control: { ...first.control } })
     const changed = select({ sessions: next, demands: { local: { ...demands.local, title: 'Updated' } } })
+    Object.assign(task.meta, { benchmark: { [`sessions-${count}`]: { otherSessions: count, unrelatedControlReads: reads } } })
     expect(changed.get(key)?.items[0]?.title).toBe('Updated')
     expect(reads).toBe(0)
   })
