@@ -108,7 +108,7 @@ export function parseSpaceAuthorityParams<M extends keyof SpaceAuthorityParams>(
 }
 export const BUSINESS_FIELDS = {
     spaces: ['spaceId', 'kind', 'name', 'hostId', 'directoryPath', 'projectId', 'topicId', 'issue'],
-    zones: ['zoneId', 'workspaceId', 'kind', 'hostId', 'directoryPath', 'branch', 'issue'],
+    zones: ['zoneId', 'workspaceId', 'kind', 'hostId', 'directoryPath', 'branch', 'issue', 'projectTopic'],
     tabs: ['tabId', 'zoneId', 'workspaceId', 'name', 'nameRevision', 'regionIds', 'issue'],
     regions: ['regionId', 'tabId', 'kind', 'browserId', 'file', 'agentSessionId', 'creationOperationId', 'association', 'runId', 'execution'],
     bindings: ['zoneId', 'spaceId']

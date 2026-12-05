@@ -300,6 +300,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'notebook.graph': import('./notebook-observation.js').NotebookGraphParams
   'notebook.resolve': import('./note-links.js').NotebookResolveParams
   'notebook.apply': import('./notebook-catalog.js').NotebookWrite
+  'space.project-topic.create': import('./project-topic.js').CreateProjectTopic
   'space.state': Record<string, never>
   'space.agent-locations': { runtimeId: string; agentSessionIds: string[] }
   'space.commit': import('./spatial-state.js').AgentMuxSpatialCommit
@@ -454,6 +455,7 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'notebook.graph': import('./notebook-observation.js').NotebookGraph
   'notebook.resolve': import('./note-links.js').NotebookResolveResult
   'notebook.apply': { state: import('./notebook-catalog.js').NotebookState }
+  'space.project-topic.create': import('./project-topic.js').ProjectTopicReceipt
   'space.state': { state: import('./spatial-state.js').AgentMuxSpatialState | null }
   'space.agent-locations': { runtimeId: string; catalog: import('./space-control.js').AgentMuxSpaceCatalog }
   'space.commit': { state: import('./spatial-state.js').AgentMuxSpatialState }
@@ -660,6 +662,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   'settings.appearance.watch': 'long',
   'notebook.scan': 'long', 'notebook.ls': 'short', 'notebook.inspect': 'long', 'notebook.graph': 'long', 'notebook.resolve': 'long', 'notebook.apply': 'long',
   ...SPACE_LINK_METHODS, ...NAME_CONTROL_METHODS, ...SPACE_MEMBER_METHODS, ...SPACE_SESSION_METHODS, ...SPACE_FOLDER_METHODS, ...SPACE_AUTHORITY_METHODS, ...AGENT_OPEN_METHODS, ...AGENT_TAKEOVER_METHODS,
+  'space.project-topic.create': 'long',
   'space.state': 'short', 'space.agent-locations': 'short', 'space.commit': 'long', 'space.resolve': 'short', 'name.history': 'short', 'name.confirm': 'long',
   'agent.conversation.landmark.ls': 'short', 'agent.conversation.landmark.apply': 'long',
   'agent.conversation.snapshot.ls': 'long', 'agent.conversation.snapshot.release': 'short', whoami: 'short', 'skill.ls': 'long', 'skill.preview': 'long', 'agent.ls': 'short', 'agent.inspect': 'short', 'agent.creation.path': 'short', 'agent.creation.inspect': 'short', 'agent.creation.resolve': 'long', 'agent.takeover.cancel': 'long', 'agent.takeover.cancel.inspect': 'short', 'agent.creation.continue': 'short', 'agent.execution.inspect': 'short', 'agent.execution.admit': 'long', 'agent.execution.create': 'long', 'agent.execution.continue': 'long', 'agent.execution.binding': 'short', 'agent.execution.watch': 'short', 'agent.execution.rejoin': 'long', 'agent.restart': 'long', 'agent.restart.inspect': 'short', 'agent.stop.inspect': 'short', 'agent.refresh': 'short', 'agent.continuity.control': 'short', 'agent.native.confirm': 'long', 'agent.native.ls': 'long', 'agent.native.history': 'long', 'agent.native.history.resource': 'long', 'agent.context': 'long', 'agent.history': 'long', 'agent.conversation.record': 'long', 'agent.conversation.release': 'short', 'agent.conversation.inspect': 'long', 'agent.conversation.checkpoint': 'long', 'agent.conversation.changes': 'long', 'agent.conversation.watch': 'long', 'agent.history.usage': 'long', 'agent.history.record.inspect': 'long', 'agent.history.record.delete': 'long', 'agent.history.resource': 'long', 'agent.interaction.respond': 'long', 'agent.interaction.inspect': 'short', 'agent.question.reply': 'long', 'agent.reopen': 'long', 'agent.reopen.check': 'long',

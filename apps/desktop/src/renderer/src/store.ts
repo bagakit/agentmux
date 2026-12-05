@@ -1,3 +1,4 @@
+import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { resolveFocusDefaultView } from '../../shared/focus-preferences'
 import { editComposerDraft } from './lib/composer-draft-edits'
 import { AgentConfigurationRequestError } from './lib/agent-configuration-request'
@@ -1618,6 +1619,7 @@ export type AppState = GitReadingActions & {
   setSurveyPageOpening(opening: SurveyPageOpening | null): void
   setSurveyZoneSelection(selection: SurveySelection | null): void
   setSurveyToolsOpen(open: boolean): void
+  createProjectTopic(spaceId: string, source: import('@agentmux/core/control').AgentMuxZoneFact, title: string, topicId: string): Promise<string>
   createSurveyBrowser(input: Parameters<typeof createSurveyBrowser>[1]): ReturnType<typeof createSurveyBrowser>
   reorderSurveyResearchTab(before: SurveyResearchTabOrder, target: string): Promise<void>
   composeSurveyTabs(request: SurveyCompositionRequest): Promise<SurveyCompositionReport>
@@ -8375,6 +8377,31 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return true
   },
   setSurveyToolsOpen(surveyToolsOpen) { set({ surveyToolsOpen, workbenchNavigationInputPolicy: null, regionCaretFocus: null }) },
+  async createProjectTopic(spaceId, source, title, topicId) {
+    const owner = coreSpatialPersistence
+    await checkpointSpatialWorkbench()
+    const original = owner?.current
+    if (!owner || !original || owner !== coreSpatialPersistence)
+      throw new Error('Project storage changed. Refresh the original project before creating this Topic.')
+    const savedSource = original.graph.zones.find(zone => zone.zoneId === source.zoneId)
+    if (!savedSource || savedSource.workspaceId !== source.workspaceId || savedSource.hostId !== source.hostId ||
+        savedSource.directoryPath !== source.directoryPath)
+      throw new Error('The selected directory changed. Inspect its current location and choose a directory again.')
+    const zoneId = projectTopicZoneId(topicId)
+    const graph = addProjectTopic(original.graph, { spaceId, sourceZoneId: source.zoneId, title, topicId, expectedRevision: original.revision })
+    let saved = false
+    try {
+      await api.spatial.commit({ expectedRevision: original.revision, graph })
+      saved = true
+      await owner.refresh()
+      if (coreSpatialPersistence !== owner || get().spaceZoneBindings[zoneId]?.resource?.projectTopic?.topicId !== topicId)
+        throw new Error('The original project has not displayed this Topic yet.')
+      return zoneId
+    } catch (error) {
+      const status = saved ? 'saved, display unconfirmed' : 'save unconfirmed'
+      throw new Error(`Topic “${title}” (${topicId}) ${status}. Inspect its original project before creating another Topic. ${presentError(error)}`)
+    }
+  },
   createSurveyBrowser(input) {
     return createSurveyBrowser({ get,
       prepareZone(workspaceId) {

@@ -41,3 +41,14 @@
   .workspace-zone-entry[aria-pressed="true"] .selector-row__identity small { color: inherit; }
   .workspace-zone-entry:focus-visible { outline-color: ButtonText; }
 }
+
+.project-zone-views, .project-topic-create > div { flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-2); }
+.project-zone-views { padding: var(--sp-2) var(--sp-4) 0; }
+.project-zone-views button, .project-topic-create button { min-height: 24px; padding: var(--sp-1) var(--sp-3); color: var(--text-3); background: transparent; border: 0; border-radius: var(--radius-sm); font-size: var(--fs-meta); cursor: pointer; }
+.project-zone-views button:hover, .project-topic-create button:hover { color: var(--text); background: var(--surface-2); }
+.project-zone-views button[aria-pressed=true], .project-topic-create button[type=submit] { color: var(--text); background: var(--surface-3); font-weight: 600; }
+.project-zone-views button:last-child { margin-left: auto; font-size: var(--fs-body); }
+.project-topic-create { flex: 0 1 auto; display: grid; gap: var(--sp-2); overflow: auto; padding: var(--sp-3) var(--sp-4); color: var(--text-3); font-size: var(--fs-meta); line-height: 1.4; overflow-wrap: anywhere; }
+.project-topic-create input { min-width: 0; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--sp-2); }
+.project-topic-create button:disabled { opacity: 0.55; cursor: default; }
+.project-topic-create > div { justify-content: flex-end; }

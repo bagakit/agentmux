@@ -394,7 +394,16 @@ export function SurfaceToolDock({
             className="surface-tool-create icon-button"
             aria-label="New Agent"
             title="New Agent — choose an Executor"
-            onClick={() => openLauncher({ workspaceId: workspace.id, ...(activePaneId ? { tabGroupId: activePaneId } : {}), reveal: true })}
+            onClick={() => {
+              const state = useAppStore.getState()
+              const selection = state.workbenchSpaceSelection
+              const zoneId = selection?.workspaceId === workspace.id ? selection.zoneId : null
+              const binding = zoneId ? state.spaceZoneBindings[zoneId] : undefined
+              const topic = zoneId && binding?.resource?.projectTopic
+                ? { zoneId, workspaceId: binding.workspaceId, displayWorkspaceId: workspace.id }
+                : { workspaceId: workspace.id }
+              openLauncher({ ...topic, ...(activePaneId ? { tabGroupId: activePaneId } : {}), reveal: true })
+            }}
           >
             <ThemeActionCreateAgentIcon size={15} />
           </button>

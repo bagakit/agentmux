@@ -46,6 +46,7 @@ export type AgentMuxSpaceFact = {
   issue?: string
 }
 export type AgentMuxZoneFact = {
+  projectTopic?: import('./project-topic.js').ProjectTopic
   zoneId: string
   /** Resource context, independent of every display binding. */
   workspaceId: string

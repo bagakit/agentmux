@@ -111,6 +111,7 @@ import { agentInputDeliveryKey, isHumanPromptAdmission, validateAgentInputWaitRe
 import { parseFileUploadIdentity, parseFileUploadParams, parseFileUploadResult } from './public-rpc-files.js';
 
 import { isDeepStrictEqual } from 'node:util'
+import { projectTopicZoneId, isProjectTopic } from './project-topic.js'
 import { assertAgentMuxSpatialGraph } from './spatial-graph.js'
 import { normalizeAgentTimelineMutation } from './session-timeline.js'
 import { normalizeSessionHistoryPage, sessionHistoryWithoutMetrics } from './session-history.js'
@@ -1298,6 +1299,15 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
       case 'notebook.graph': { parseNotebookGraph(p, parseNotebookObservationParams(input)); break }
       case 'notebook.resolve': { parseNotebookResolveResult(p, parseNotebookResolveParams(input)); break }
 
+      case 'space.project-topic.create': {
+        const fields = ['spaceId', 'sourceZoneId', 'topicId', 'title', 'expectedRevision']
+        const target = record(input, fields)
+        record(p, [...fields, 'zoneId', 'revision', 'diskDurability'])
+        string(p.spaceId); string(p.sourceZoneId); count(p.expectedRevision)
+        if (!isProjectTopic({ topicId: p.topicId, title: p.title }) || fields.some(field => p[field] !== target[field]) ||
+          p.zoneId !== projectTopicZoneId(p.topicId as string) || p.revision !== (p.expectedRevision as number) + 1 || p.diskDurability !== 'confirmed') fail()
+        break
+      }
       case 'space.state':
       case 'name.confirm':
       case 'space.commit': {

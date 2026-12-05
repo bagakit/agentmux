@@ -22,6 +22,7 @@ import { AGENTMUX_AGENT_RECOVERY_PRESENTATIONS, AGENTMUX_AGENT_PRESENTATION_NAME
   type AgentMuxSpaceDestination, type AgentMuxSpaceMutationReport, type AgentMuxSpaceSelector, type AgentMuxSpatialSave, type AgentMuxSpaceBindingTarget, type AgentMuxSpaceBindingReport, type AgentMuxSpaceRegionFact, type AgentMuxMotePresentation, type AgentMuxMoteConversationReference, type AgentMuxSurveyOrganization
 } from './space-control.js'
 
+import { isProjectTopicZone } from './project-topic.js'
 const MAX_SPATIAL_ID_BYTES = 16 * 1024
 const MAX_ITEMS = 4096
 type Code = 'INVALID_CONTROL_REQUEST' | 'CONTROL_PROTOCOL_ERROR' | 'INVALID_CLI_ARGUMENT'
@@ -429,10 +430,11 @@ function catalog(value: unknown, code: Code): AgentMuxSpaceCatalog {
       ...(Object.hasOwn(item, 'issue') ? { issue: string(item.issue, 'Space issue', code) } : {}) }
   }, 'Spaces', code), item => item.spaceId, 'Spaces', code)
   const zones = unique(list(source.zones, value => {
-    const item = fields(value, ['zoneId', 'workspaceId', 'kind', 'hostId', 'directoryPath', 'branch', 'issue'], code)
+    const item = fields(value, ['zoneId', 'workspaceId', 'kind', 'hostId', 'directoryPath', 'branch', 'issue', 'projectTopic'], code)
     return { zoneId: spaceControlId(item.zoneId, 'Zone', code, true), workspaceId: spaceControlId(item.workspaceId, 'Workspace', code),
       kind: member(item.kind, ['directory', 'worktree', 'home', 'unknown'], 'Zone kind', code), hostId: nullableId(item.hostId, 'Host', code),
       directoryPath: nullableString(item.directoryPath, 'Directory', code), branch: nullableString(item.branch, 'Branch', code),
+      ...(Object.hasOwn(item, 'projectTopic') ? { projectTopic: isProjectTopicZone(item.projectTopic, item.zoneId, item.kind) ? item.projectTopic : fail('Invalid project Topic.', code) } : {}),
       ...(Object.hasOwn(item, 'issue') ? { issue: string(item.issue, 'Zone issue', code) } : {}) }
   }, 'Zones', code), item => item.zoneId, 'Zones', code)
   const tabs = unique(list(source.tabs, value => {
