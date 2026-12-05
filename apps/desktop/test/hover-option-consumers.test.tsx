@@ -25,7 +25,7 @@ function consumers(action: ReturnType<typeof vi.fn>) {
   return [
     { name: 'NotebookSelector', label: 'Switch notebook', item: 'Second notebook', render: () => <NotebookSelector active pending={false} notebooks={[{ notebookId: 'one', name: 'First notebook', createdAt: _historyFixtureEpoch(0, 0, 1) }, { notebookId: 'two', name: 'Second notebook', createdAt: _historyFixtureEpoch(0, 0, 2) }]} selectedId="one" onSelect={id => action(id)} onCreate={() => action('create')} /> },
     { name: 'SpaceCreateMenu', label: 'Add Space', item: 'Open Folder As a Project', render: () => <SpaceCreateMenu onOpenFolder={async () => { action('folder') }} /> },
-    { name: 'TopicCategoryActionsMenu', label: 'Actions for category Original category', item: 'Rename category…', render: () => <TopicCategoryActionsMenu target={category} onChangeIcon={() => action('icon')} onRename={() => action('category')} onCopyLink={() => action('link')} /> },
+    { name: 'TopicCategoryActionsMenu', label: 'Actions for project Original category', item: 'Rename project…', render: () => <TopicCategoryActionsMenu target={category} onChangeIcon={() => action('icon')} onRename={() => action('category')} onCopyLink={() => action('link')} /> },
     { name: 'TopicActionsMenu', label: 'Actions for Original Topic', item: 'Rename Topic', render: () => <TopicActionsMenu title="Original Topic" pinned={false} onCopyPath={() => action('path')} onCopyLink={() => action('link')} onRename={() => action('topic')} onReveal={() => action('reveal')} onTogglePin={() => action('pin')} onEditWiki={() => action('wiki')} /> }
   ]
 }

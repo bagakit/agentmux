@@ -104,9 +104,9 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     expect(vi.mocked(api.topics.call).mock.calls.some(([method]) => method === 'topic.move')).toBe(false)
     await act(async () => root!.render(createElement(Moving, { key: 'new-opening', moveTarget: target(f.first) }))); await ready()
     expect(document.querySelectorAll('.topic-move-dialog select option')).toHaveLength(1)
-    await click(button('New category…'))
+    await click(button('New project…'))
     await input(document.querySelector<HTMLInputElement>('.topic-dialog:not(.topic-move-dialog) input')!, 'New destination')
-    await click(button('Save category')); await settle(() => !document.querySelector('.topic-dialog:not(.topic-move-dialog)')); await ready()
+    await click(button('Save project')); await settle(() => !document.querySelector('.topic-dialog:not(.topic-move-dialog)')); await ready()
     const category = (await f.owner.call('topic.category.ls', {})).categories.find(category => category.title === 'New destination')!
     expect(await readFile(join(category.directoryPath, 'category.md'), 'utf8')).toBe('# New destination\n')
     expect(vi.mocked(api.topics.call).mock.calls.some(([method]) => method === 'topic.move')).toBe(false)
@@ -114,6 +114,24 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     await input(document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!, category.categoryId)
     await click(button('Move Topic')); await settle(() => !document.querySelector('.topic-move-dialog'))
     expect((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!.categorySpaceIds).toEqual([category.spaceId])
+  })
+  it('reads the move revision after the pending Space flush completes', async () => {
+    const f = await fixture()
+    const original = useAppStore.getState().refreshSpatialState
+    let release!: () => void
+    const flush = new Promise<void>(resolve => { release = resolve })
+    const refresh = vi.spyOn(useAppStore.getState(), 'refreshSpatialState').mockImplementationOnce(async () => {
+      await flush
+      return original()
+    })
+    const before = vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.inspect').length
+    await mount(createElement(Moving, { moveTarget: target(f.first) }))
+    try {
+      expect(refresh).toHaveBeenCalledOnce()
+      expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.inspect')).toHaveLength(before)
+    } finally { release() }
+    await ready()
+    expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.inspect')).toHaveLength(before + 1)
   })
   it('a real stale revision keeps its destination, blocks blind retry, and refresh permits an explicit confirmed move', async () => {
     const f = await fixture(), original = (await f.state.read())!.graph
@@ -125,7 +143,7 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     expect(button('Move Topic').disabled).toBe(true)
     expect((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!.categorySpaceIds).toEqual(f.first.categorySpaceIds)
     expect((await f.state.read())!.graph.regions).toEqual(original.regions)
-    await click(button('Refresh Topic and categories')); await ready()
+    await click(button('Refresh Topic and projects')); await ready()
     expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe(DESTINATION)
     expect(button('Move Topic').disabled).toBe(false)
     await click(button('Move Topic')); await settle(() => !document.querySelector('.topic-move-dialog'))
@@ -138,7 +156,7 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('unconfirmed')
     expect(button('Move Topic').disabled).toBe(true)
     expect(useAppStore.getState().tabs).toBe(before.tabs); expect(useAppStore.getState().workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
-    await click(button('Refresh Topic and categories')); await ready()
+    await click(button('Refresh Topic and projects')); await ready()
     await input(document.querySelector<HTMLSelectElement>('select')!, DESTINATION)
     expect(button('Move Topic').disabled).toBe(false)
     await click(button('Cancel'))
@@ -157,7 +175,7 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe(DESTINATION)
     expect(button('Move Topic').disabled).toBe(true)
     expect((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!.categorySpaceIds).toEqual([f.destination!.spaceId])
-    await click(button('Refresh Topic and categories')); await ready()
+    await click(button('Refresh Topic and projects')); await ready()
     expect(button('Move Topic').disabled).toBe(true)
     expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.move')).toHaveLength(1)
     await click(button('Cancel'))
@@ -179,7 +197,7 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     const f = await fixture(), snapshot = f.topics.find(topic => topic.id === f.first.topicId)!
     await mount(createElement(TopicKnowledgePanel, { workspace: f.workspace, topic: snapshot }))
     await settle(() => !host.textContent!.includes('Reading knowledge…'))
-    await click(button('Move to category…')); await ready()
+    await click(button('Move to project…')); await ready()
     expect(document.querySelector('.topic-move-dialog')!.textContent).toContain(f.first.title)
     expect(api.topics.call).toHaveBeenCalledWith('topic.inspect', { topicId: f.first.topicId })
     await click(button('Cancel'))
@@ -199,7 +217,7 @@ describe('Topic action menus use actual Radix items and original actions', () =>
     const a = actions(); let invoker: Element | null = null
     a.onMove.mockImplementation(() => { invoker = document.activeElement })
     await mount(createElement(TopicActionsMenu, { title: 'Original Topic', ...a })); const trigger = await openActions()
-    expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(['Move to category…', 'Change avatar…', 'Unpin Topic', 'Rename Topic', 'Copy Topic link', 'Reveal in Files', 'Copy Topic Path', 'Edit Topic Wiki', 'Disable Topic Wiki', 'Restore default Topic Wiki'])
+    expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(['Move to project…', 'Change avatar…', 'Unpin Topic', 'Rename Topic', 'Copy Topic link', 'Reveal in Files', 'Copy Topic Path', 'Edit Topic Wiki', 'Disable Topic Wiki', 'Restore default Topic Wiki'])
     await click(document.querySelector('[role="menuitem"]')!); await settle(() => a.onMove.mock.calls.length === 1)
     expect(invoker).toBe(trigger)
     expect(a.onReveal).not.toHaveBeenCalled(); expect(a.onTogglePin).not.toHaveBeenCalled()
@@ -225,7 +243,7 @@ describe('Topic action menus use actual Radix items and original actions', () =>
     await act(async () => row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })))
     await settle(() => !!document.querySelector('[role="menu"]'))
     expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(10)
-    expect(document.querySelector('[role="menuitem"]')!.textContent).toBe('Move to category…')
+    expect(document.querySelector('[role="menuitem"]')!.textContent).toBe('Move to project…')
     await click(document.querySelector('[role="menuitem"]')!); await settle(() => a.onMove.mock.calls.length === 1)
     expect(opened).not.toHaveBeenCalled(); expect(document.activeElement).toBe(row)
   })

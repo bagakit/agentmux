@@ -184,8 +184,8 @@ afterEach(async () => {
 
 it('actual Collection title opens the shared Category menu by pointer and keyboard without left-click effects, and copies its original Space', async () => {
   await render(); const before = preservation(), original = await open('alpha')
-  expect(items().map(node => node.textContent?.trim())).toEqual(['Change avatar…', 'Rename category…', 'Copy Category link', 'Collapse Collection'])
-  await click(item('Copy Category link')); await until(() => menus().length === 0)
+  expect(items().map(node => node.textContent?.trim())).toEqual(['Change avatar…', 'Rename project…', 'Copy project link', 'Collapse Collection'])
+  await click(item('Copy project link')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(formatSpaceAddress({ spaceId: research.spaceId }))
   await until(() => document.activeElement === original)
   await open('alpha', true); await escape(original)
@@ -195,10 +195,10 @@ it('actual Collection title opens the shared Category menu by pointer and keyboa
 
 it('Category rename goes from actual Focus through the original Dialog and real typed owner CAS, preserving IDs, relations and Agents', async () => {
   await render(); const before = preservation(), graph = (await spatial.read())!.graph
-  await open('alpha'); await click(item('Rename category…'))
+  await open('alpha'); await click(item('Rename project…'))
   await until(() => Boolean(document.querySelector('.topic-dialog input')))
   const editor = document.querySelector<HTMLInputElement>('.topic-dialog input')!
-  await input(editor, 'Renamed Research'); await click(button('Save category'))
+  await input(editor, 'Renamed Research'); await click(button('Save project'))
   await until(() => !document.querySelector('.topic-dialog'))
   expect(api.topics.call).toHaveBeenCalledWith('topic.category.rename', { categoryId: research.categoryId, title: 'Renamed Research', expectedRevision: research.revision })
   const saved = (await owner.call('topic.category.ls', {})).categories.find(value => value.categoryId === research.categoryId)!
@@ -211,11 +211,11 @@ it('Category rename goes from actual Focus through the original Dialog and real 
 
 it('a real Category revision conflict keeps the typed rename draft; cancel returns focus without replacing the Agent draft', async () => {
   await render(); const before = preservation(), original = await open('alpha')
-  await click(item('Rename category…')); await until(() => Boolean(document.querySelector('.topic-dialog input')))
+  await click(item('Rename project…')); await until(() => Boolean(document.querySelector('.topic-dialog input')))
   const editor = document.querySelector<HTMLInputElement>('.topic-dialog input')!
   await input(editor, 'Unsent conflicting name')
   await owner.call('topic.category.rename', { categoryId: research.categoryId, title: 'Concurrent rename', expectedRevision: research.revision! })
-  await click(button('Save category')); await until(() => Boolean(document.querySelector('.topic-dialog [role="alert"]')))
+  await click(button('Save project')); await until(() => Boolean(document.querySelector('.topic-dialog [role="alert"]')))
   expect(document.querySelector('.topic-dialog input')).toBe(editor); expect(editor.value).toBe('Unsent conflicting name')
   expect(document.querySelector('.topic-dialog [role="alert"]')!.textContent).not.toBe('')
   expect((await owner.call('topic.category.ls', {})).categories.find(value => value.categoryId === research.categoryId)!.title).toBe('Concurrent rename')
@@ -227,9 +227,9 @@ it('multi-Category menu names every original target and its submenu copies or re
   await render(); const before = preservation(), original = await open('multi', true)
   expect(items().some(node => node.textContent?.trim() === 'Research')).toBe(true)
   expect(items().some(node => node.textContent?.trim() === 'Engineering')).toBe(true)
-  await sub('Engineering'); await click(item('Copy Category link')); await until(() => menus().length === 0)
+  await sub('Engineering'); await click(item('Copy project link')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(formatSpaceAddress({ spaceId: engineering.spaceId }))
-  await open('multi'); await sub('Engineering'); await click(item('Rename category…'))
+  await open('multi'); await sub('Engineering'); await click(item('Rename project…'))
   await until(() => Boolean(document.querySelector('.topic-dialog input')))
   expect(document.querySelector<HTMLInputElement>('.topic-dialog input')!.value).toBe(engineering.title)
   await click(button('Cancel', document.querySelector('.topic-dialog')!)); await until(() => !document.querySelector('.topic-dialog'))
@@ -250,8 +250,8 @@ it('remote same-ID/same-revision Category only copies its exact Space and never 
   const original = host.querySelector<HTMLElement>('.focus-project-lanes__axis')!
   await act(async () => { original.focus(); original.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, shiftKey: true, key: 'F10' })) })
   await until(() => menus().length > 0)
-  expect(items().map(node => node.textContent?.trim())).toEqual(['Copy Category link', 'Collapse Collection'])
-  await click(item('Copy Category link')); await until(() => menus().length === 0)
+  expect(items().map(node => node.textContent?.trim())).toEqual(['Copy project link', 'Collapse Collection'])
+  await click(item('Copy project link')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(formatSpaceAddress({ spaceId: remoteCategory.spaceId }))
   expect(api.topics.call).not.toHaveBeenCalled(); expect(vi.mocked(api.objectAvatars.call).mock.calls.filter(([method]) => method === 'space.object.avatar.save')).toHaveLength(0)
   expect(document.querySelector('.topic-dialog,.space-icon-picker')).toBeNull()
@@ -271,8 +271,8 @@ it('unknown membership exposes only the original Collection fold action and neve
 it('a confirmed real default unclassified Category retains its original object menu independently from unknown membership', async () => {
   await render(); expect(lane('unclassified')).not.toBe(lane('unknown'))
   const before = preservation(), original = await open('unclassified', true)
-  expect(items().map(node => node.textContent?.trim())).toEqual(['Change avatar…', 'Rename category…', 'Copy Category link', 'Collapse Collection'])
-  await click(item('Copy Category link')); await until(() => menus().length === 0)
+  expect(items().map(node => node.textContent?.trim())).toEqual(['Change avatar…', 'Rename project…', 'Copy project link', 'Collapse Collection'])
+  await click(item('Copy project link')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(formatSpaceAddress({ spaceId: unclassified.spaceId }))
   await until(() => document.activeElement === original); preserved(before)
 })
@@ -363,7 +363,7 @@ it('a retained checkout with no exact registered Workspace keeps Copy Path and n
 
 it('regrouping every member out of the original Collection keeps the same Category rename input, draft, selection, focus and original target', async () => {
   await render(); const before = preservation(), original = await open('alpha', true)
-  await click(item('Rename category…')); await until(() => Boolean(document.querySelector('.topic-dialog input')))
+  await click(item('Rename project…')); await until(() => Boolean(document.querySelector('.topic-dialog input')))
   const editor = document.querySelector<HTMLInputElement>('.topic-dialog input')!
   await input(editor, 'Unsent original Category name')
   await act(async () => { editor.focus(); editor.setSelectionRange(7, 15) })
@@ -373,7 +373,7 @@ it('regrouping every member out of the original Collection keeps the same Catego
   expect([editor.selectionStart, editor.selectionEnd]).toEqual([7, 15]); expect(document.activeElement).toBe(editor)
   expect(heading('alpha').textContent).toContain(engineering.title)
   expect(original.isConnected).toBe(false)
-  await click(button('Save category')); await until(() => !document.querySelector('.topic-dialog'))
+  await click(button('Save project')); await until(() => !document.querySelector('.topic-dialog'))
   expect(api.topics.call).toHaveBeenCalledWith('topic.category.rename', { categoryId: research.categoryId, title: 'Unsent original Category name', expectedRevision: research.revision })
   expect((await owner.call('topic.category.ls', {})).categories.find(value => value.categoryId === engineering.categoryId)!.title).toBe(engineering.title)
   preserved(before)
@@ -410,7 +410,7 @@ it('the original heading invoker in another ownerDocument receives focus after c
   // actual second Document/focus route, not a native realm-constructor difference.
   expect(ownerDocument).not.toBe(document); expect(original.ownerDocument).toBe(ownerDocument)
   expect(original instanceof ownerDocument.defaultView!.HTMLElement).toBe(true)
-  await click(item('Rename category…')); await until(() => Boolean(ownerDocument.querySelector('.topic-dialog input')))
+  await click(item('Rename project…')); await until(() => Boolean(ownerDocument.querySelector('.topic-dialog input')))
   await click(button('Cancel', ownerDocument.querySelector('.topic-dialog')!))
   await until(() => !ownerDocument.querySelector('.topic-dialog')); await until(() => ownerDocument.activeElement === original)
   expect(api.topics.call).not.toHaveBeenCalled()

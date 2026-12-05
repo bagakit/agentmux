@@ -1011,7 +1011,7 @@ it('opened actual Category menu performs nonzero guarded lookup and the original
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
   const menu = document.querySelector<HTMLElement>('[role="menu"]'); expect(menu).toBeTruthy(); expect(observed.counts.categoryComparisons).toBeGreaterThan(0)
   console.log('FOCUS_COST ' + JSON.stringify({ phase: 'opened-menu', noise: 100, counts: observed.snapshot() }))
-  const copy = [...menu!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'Copy Category link')!
+  const copy = [...menu!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'Copy project link')!
   expect(copy).toBeTruthy(); await act(async () => copy.click())
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(formatSpaceAddress({ spaceId: categories.at(-2)!.spaceId }))
   await until(() => !document.querySelector('[role="menu"]') && document.activeElement === heading)

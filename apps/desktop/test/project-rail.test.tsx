@@ -645,7 +645,7 @@ describe('Pinned Topics / Branches as child nodes in the rail', () => {
     const markup = renderRail()
     const surface = document.createElement('aside')
     surface.innerHTML = markup
-    expect(surface.querySelector('.space-topics-section')?.textContent).toContain('Category not confirmed for 1 Topic')
+    expect(surface.querySelector('.space-topics-section')?.textContent).toContain('Project not confirmed for 1 Topic')
     expect(surface.querySelector('[aria-label="Topics overview"]')).not.toBeNull()
     expect(surface.querySelector('[aria-label="Open Pinned Topic"]')).toBeNull()
     expect(fixture.state.pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual(['view:launcher-abc'])

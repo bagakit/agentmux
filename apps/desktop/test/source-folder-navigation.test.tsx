@@ -55,7 +55,7 @@ it('a new Source Folder reaches the ordinary Sidebar without config injection, a
   const disk=await readFile(f.configurationPath,'utf8')
   await dom.render(<WorkspaceSidebar/>)
   expect(dom.container.querySelector('[data-folder-host="local"] [aria-label="Source Folder projects"]')?.textContent).toContain('selected-folder')
-  expect(dom.container.textContent).not.toContain('Open a folder to get started.')
+  expect(dom.container.textContent).not.toContain('Open a folder or create a project to get started.')
   expect(useAppStore.getState().mountedSpaceInputs).toBe(originalInput)
   expect(useAppStore.getState().config).toBe(config)
   await dom.click('[aria-label="Source Folder projects"] button')

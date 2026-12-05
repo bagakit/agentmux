@@ -1,0 +1,62 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { expect, it, vi } from 'vitest'
+import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
+import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerDOM } from './helpers/composer-dom-fixture'
+import { qualityTopics, seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from './fixtures/topics-navigation-quality'
+import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+
+const dom = composerDOM()
+
+it('shows each original project once under its device and preserves member bindings and active drafts', async () => {
+  const { selection } = seedTopicNavigation()
+  const other = { ...topicCategory, spaceId:'unreadable-project', hostId:'former-host',
+    readError:'Original metadata unavailable' }
+  const folder = { id:'code', name:topicCategory.title, hostId:'local', path:fixturePath('existing/repo'), kind:'folder' as const }
+  const bindings = Object.entries(useAppStore.getState().spaceZoneBindings)
+  const [first, binding] = bindings[0]!
+  const [second, next] = bindings[1]!
+  useAppStore.setState({ config: { ...topicConfig, workspaces: [...topicConfig.workspaces, folder] },
+    topicCategories:[topicCategory, other], spaceZoneBindings:{ ...Object.fromEntries(bindings),
+      [first]:{ ...binding,relations:{...binding.relations,[other.spaceId]:true} }, [second]:{ ...next,relations:{} } } })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(qualityTopics)
+  const mutate = vi.spyOn(api.topics,'call')
+  const before = useAppStore.getState()
+  await dom.render(<WorkspaceSidebar />)
+  const entries = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
+  expect(entries.map(node=>node.dataset.projectEntrySpace).sort()).toEqual([topicCategory.spaceId,other.spaceId].sort())
+  expect(dom.container.querySelectorAll('[data-folder-host="local"] [data-workspace-id="code"]')).toHaveLength(1)
+  const row = entries.find(node=>node.dataset.projectEntrySpace===topicCategory.spaceId)!
+  expect(row.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe('local')
+  expect(row.textContent).toContain('7 Topics')
+  const remote = entries.find(node=>node!==row)!
+  expect(remote.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe(other.hostId)
+  expect(remote.textContent).toContain('1 Topic')
+  expect(remote.dataset.spaceNav).not.toBe(row.dataset.spaceNav)
+  expect(dom.container.textContent).toContain(other.readError)
+  expect(dom.container.textContent).toContain('Project not confirmed for 1 Topic')
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selection)
+  await act(async () => row.click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, zoneId: null, topicId: null })
+  await act(async () => remote.click())
+  const state = useAppStore.getState()
+  expect(state.workbenchSpaceSelection).toMatchObject({ spaceId:other.spaceId,zoneId:null,topicId:null })
+  for (const key of ['tabs','layouts','agentComposerDrafts','sessions','spaceZoneBindings','topicCategories'] as const)
+    expect(state[key]).toBe(before[key])
+  expect(mutate).not.toHaveBeenCalled()
+})
+
+it('does not send a retained remote project ID to the local Topic writer', async () => {
+  seedTopicNavigation()
+  const remote = { ...topicCategory, hostId: 'external', spaceId: 'external-project' }
+  useAppStore.setState({ topicCategories: [topicCategory, remote] })
+  const create = vi.spyOn(useAppStore.getState(), 'createScratchTopic')
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(qualityTopics)
+  await dom.render(<WorkspaceTopicsPanel workspace={topicWorkspace} categorySpaceId={remote.spaceId} onRevealDirectory={vi.fn()} />)
+  await dom.click('[aria-label="Create new Topic"]')
+  expect(create).not.toHaveBeenCalled()
+  expect(dom.container.textContent).toContain('original device')
+})

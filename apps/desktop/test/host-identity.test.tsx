@@ -120,5 +120,5 @@ it('Folder sections identify machines once while original folder rows keep their
   expect(badges().map(b => b.dataset.hostId)).toEqual(['farm'])
   expect(container.querySelector('[data-folder-host="farm"] .host-identity')?.getAttribute('aria-label')).toContain('Build machine · farm')
   expect(container.querySelectorAll('.project-rail-row .host-identity')).toHaveLength(0)
-  expect(container.querySelector('[data-folder-host="farm"]')?.getAttribute('aria-label')).toBe('Build machine Folders · farm')
+  expect(container.querySelector('[data-folder-host="farm"]')?.getAttribute('aria-label')).toBe('Build machine Projects · farm')
 })
