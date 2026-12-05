@@ -10,21 +10,23 @@ import type { AgentMuxStoredAgentSession, AgentProviderId, NativeHookEnvelope } 
 /** Real durable/public Client boundary; the isolated Run transport never contacts a Runtime. */
 export async function activityCertaintyClient(id: string, providerId: AgentProviderId = 'codex', options: {
   ambiguousMain?: boolean
+  transcript?: boolean
   workspacePath?: string; semanticStatus?: AgentMuxStoredAgentSession['semanticStatus']
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'agentmux-activity-certainty-'))
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'agent-sessions.json'))
   const runId = `certainty-run-${id}`
-  const nativeHandle = { kind: 'provider' as const, providerId, sessionId: 'original' }
+  const nativeHandle = { kind: 'provider' as const, providerId, sessionId: 'original',
+    ...(options.transcript ? { transcriptPath: join(directory, 'history.jsonl') } : {}) }
   await store.compareAndSwap(null, { kind: 'agent', agentSessionId: id, providerId, executorId: providerId,
     hostId: 'local', workspacePath: options.workspacePath ?? directory, run: { runId }, retiredRuns: [],
     hookBindingId: `certainty-binding-${id}`, hookToken: 'isolated-proof-token', createdAt: 1,
-    updatedAt: options.semanticStatus?.observedAt ?? 1,
+    updatedAt: options.semanticStatus?.observedAt ?? (options.ambiguousMain ? 2 : 1),
     ...(options.ambiguousMain ? {
       nativeHandle,
       nativeBinding: { source: 'process-witness' as const, run: { runId }, observedAt: 1 },
       nativeSourceObservation: { state: 'ambiguous' as const, reason: 'native-main-ambiguous', run: { runId }, observedAt: 2,
-        candidates: [nativeHandle, { ...nativeHandle, sessionId: 'other' }] }
+        candidates: [nativeHandle, { kind: 'provider', providerId, sessionId: 'other' }] }
     } : {}),
     ...(options.semanticStatus ? { semanticStatus: options.semanticStatus } : {}) })
   const client = new AgentMuxClient({ store })

@@ -1,8 +1,9 @@
 import { fixtureEpoch as _tailRefreshFixtureEpoch } from "./helpers/fixture-values.js"
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { writeFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { observeAgent, currentAgentSemanticStatus } from '../src/agent-status-freshness.js'
+import type { AgentProviderSessionStatusObservationContext } from '../src/agent-provider.js'
 import type { AgentStatus } from '../src/types.js'
 import { activityCertaintyClient } from './fixtures/activity-certainty-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -40,6 +41,82 @@ it('expired child aggregate retains the current activity observation rather than
     timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: false }, NOW)).toMatchObject({
     reason: 'activity-stale', lastKnownActivity: { state: 'working', observedAt: OLD } })
 })
+it('observes original member work through the live reader and CLI without adopting a foreground or granting idle', async () => {
+  const id = 'member-work'
+  const h = await activityCertaintyClient(id, 'codex', { ambiguousMain: true, transcript: true })
+  cleanup.push(h.close)
+  const file = join(h.directory, 'history.jsonl')
+  const record = (type: string, at: number, thread = 'original') => JSON.stringify({ type: 'event_msg',
+    timestamp: new Date(at).toISOString(), payload: { type, thread_id: thread, turn_id: 'member-turn' } }) + '\n'
+  const at = Date.now()
+  await writeFile(file, JSON.stringify({ type: 'session_meta', payload: { id: 'original' } }) + '\n' + record('task_started', at))
+  const before = await h.sessions()
+  const status = () => h.client.statusAgent(id)
+  await vi.waitFor(async () => expect((await status()).observation).toMatchObject({
+    semantic: 'active', source: 'native-transcript', observedAt: at, mainSession: { semantic: 'unknown' }, readiness: 'ready'
+  }), { timeout: 5000 })
+  const server = new AgentMuxControlServer({ socketPath: join(h.directory, 'member.sock'), coreClients: () => [{ hostId: 'local', client: h.client }] })
+  await server.start(); cleanup.push(() => server.stop())
+  const result = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'agent', 'inspect', '--session', id], objectCliEnvironment(h.directory))
+  expect(result.code, result.stderr).toBe(0)
+  const value = JSON.parse(result.stdout).result
+  const inspected = value.status
+  expect(inspected.observation).toMatchObject({ semantic: 'active', source: 'native-transcript', observedAt: at,
+    mainSession: { semantic: 'unknown', source: 'run-process' } })
+  const params = { target: { kind: 'agent-session', agentSessionId: id } }
+  expect(parseRpcNativeResult('agent.inspect', value, params)).toEqual(value)
+  const wrong = structuredClone(value)
+  wrong.status.session.nativeMemberActivity.nativeSessionId = 'other'
+  expect(() => parseRpcNativeResult('agent.inspect', wrong, params)).toThrow()
+  expect(inspected.session.nativeMemberActivity).toEqual({ nativeSessionId: 'original', nativeTurnId: 'member-turn', observedAt: at })
+  expect(inspected.session.semanticStatus).toBeUndefined()
+  expect(inspected.session.currentActivity).toBeUndefined()
+  expect(inspected.session.nativeSourceObservation.state).toBe('ambiguous')
+  expect(await h.sessions()).toEqual(before)
+  await appendFile(file, record('task_complete', at + 1, 'other') + record('item_completed', at + 2))
+  await vi.waitFor(async () => expect((await status()).observation).toMatchObject({ semantic: 'active', observedAt: at + 2 }))
+  await appendFile(file, record('task_complete', at + 3))
+  await vi.waitFor(async () => expect((await status()).observation.semantic).toBe('unknown'))
+  const after = (await status()).session
+  expect(after.nativeMemberActivity).toBeUndefined()
+  expect(after.retainedTaskIdle).toBeUndefined()
+  expect(after.nativeBinding).toEqual(inspected.session.nativeBinding)
+  expect(after.nativeHandle).toEqual(inspected.session.nativeHandle)
+})
+
+it('keeps original member work on one observer and withdraws it on gaps without an idle transition', async () => {
+  const id = 'member-gap'
+  const h = await activityCertaintyClient(id, 'grok', { ambiguousMain: true })
+  cleanup.push(h.close)
+  let source!: AgentProviderSessionStatusObservationContext
+  const observeSessionStatus = vi.fn(async (context: AgentProviderSessionStatusObservationContext) => {
+    source = context
+    return { dispose() {} }
+  })
+  h.client.providers.replace({ ...h.client.providers.get('grok'), observeSessionStatus })
+  const status = () => h.client.statusAgent(id)
+  await status()
+  await vi.waitFor(() => expect(source).toBeDefined())
+  const report = (sequence: number, observedAt: number) => source.onStatus({
+    recordId: String(sequence), nativeTurnId: 'turn', state: 'working', nativeObservedAt: observedAt, sequence
+  })
+  report(1, 1)
+  expect((await status()).observation.semantic).toBe('unknown')
+  report(2, Date.now())
+  await vi.waitFor(async () => expect((await status()).observation.semantic).toBe('active'))
+  const requests = h.requests.length
+  for (let i = 0; i < 50; i++) expect(h.client.agentSession(id).nativeMemberActivity?.nativeSessionId).toBe('original')
+  expect(h.requests).toHaveLength(requests)
+  expect(observeSessionStatus).toHaveBeenCalledOnce()
+  source.onUnavailable('AGENT_NATIVE_STATUS_GAP', 'Missing observations')
+  expect((await status()).observation.semantic).toBe('unknown')
+  report(1, Date.now())
+  expect((await status()).session.nativeMemberActivity).toBeUndefined()
+  report(3, Date.now())
+  await vi.waitFor(async () => expect((await status()).observation.semantic).toBe('active'))
+  expect(observeSessionStatus).toHaveBeenCalledOnce()
+})
+
 it('a conflicting native target keeps expired work historical without blaming signal age', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
   const fact: AgentStatus = { state: 'working', source: 'native-hook', observedAt: OLD }
