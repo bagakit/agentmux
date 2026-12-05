@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -8,6 +8,7 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { ContextMux } from '../src/context/amux/index.js'
 
+const historySecond = 19_970 * 86_400
 const person = { assertCurrent: async () => {} }
 const agent = { ...person,agent:{hostId:'local',agentSessionId:'main'} }
 const target = {spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'a',workspacePath:'/a'}}
@@ -116,7 +117,7 @@ it('uses the original creation interval, bounds fields, skips platform reads and
     expect((await f.owner.call('context.sync',ref,agent)).pending).toBe(true)
     const {events}=await f.owner.call('context.events',ref,agent)
     expect(events.map(e=>e.id)).toEqual(['start'])
-    expect(events[0]!.text).toBe(read==='metadata'?'':'X'.repeat(240))
+    expect(events[0]!.text).toBe(read==='full'?'X'.repeat(240):'')
     if (read==='full') expect((await f.owner.call('context.read',{...ref,sequence:2},agent)).event.text).toHaveLength(560)
     else {
       expect(events[0]).not.toHaveProperty('resources')
@@ -252,4 +253,73 @@ it('does not disclose another Mote’s record or an item available only as a pre
   await f.owner.call('context.subscribe',{...grant,...summary,scope:{read:'summary'}},person)
   await expect(f.owner.call('context.disclose',{...proposal,origin:{...summary,sequence:1}},person)).rejects.toThrow()
   expect(f.send).not.toHaveBeenCalled()
+})
+
+it('exposes only plain text in restricted summaries from both production user adapters', async()=>{
+  const root=mkdtempSync(join(tmpdir(),'summary-'))
+  const owner=new ContextMux({path:join(root,'local.sqlite'),profile:vi.fn(),authorize:async()=>target.spaceId})
+  close.push(()=>rmSync(root,{recursive:true,force:true}),()=>owner.close(),()=>{vi.unstubAllEnvs();vi.unstubAllGlobals()})
+  for (const platform of ['feishu','slack']) {
+    vi.stubEnv('AGENTMUX_'+platform.toUpperCase()+'_USER_TOKEN_FILE',undefined)
+    writeFileSync(join(root,platform+'-user-token'),'xoxp-virtual',{mode:0o600})
+  }
+  const start=historySecond * 1000
+  const range={from:start,to:start+1000}
+  const feishu={adapterId:'feishu',accountId:'ou_user',channelId:'oc_chat'}
+  const slack={adapterId:'slack',accountId:'T12:U12',channelId:'C12'}
+  vi.stubGlobal('fetch',vi.fn(async (url:string)=>{
+    const path=new URL(url).pathname
+    if (path.endsWith('/user_info')) return Response.json({code:0,data:{open_id:feishu.accountId}})
+    if (path.endsWith('/auth.test')) return Response.json({ok:true,team_id:'T12',user_id:'U12'})
+    if (path.endsWith('/conversations.history')) return Response.json({ok:true,has_more:false,messages:[
+      {ts:`${historySecond}.300000`,user:'U1',type:'message',text:'plain'},
+      {ts:`${historySecond}.200000`,user:'U1',type:'message',text:'<@U99>'},
+      {ts:`${historySecond}.100000`,user:'U1',type:'message',text:'<@U99> attachment',files:[{id:'F99'}]}]})
+    if (!path.endsWith('/messages')) throw new Error('Unexpected route')
+    const item={chat_id:feishu.channelId,create_time:String(start),sender:{id:'ou_author'}}
+    return Response.json({code:0,data:{has_more:false,items:[
+      {...item,message_id:'image',msg_type:'image',body:{content:'{"image_key":"img_secret"}'}},
+      {...item,message_id:'post',msg_type:'post',body:{content:'{"content":[[{"tag":"at","user_id":"ou_hidden"}]]}'}},
+      {...item,message_id:'plain',msg_type:'text',body:{content:'{"text":"plain"}'}}
+    ]}})
+  }))
+  for (const source of [feishu,slack]) {
+    const ref={subscriptionId:source.adapterId}
+    await owner.call('context.source',{...settings,source},person)
+    expect((await owner.call('context.collect',{source,range},person)).issue).toBeNull()
+    await owner.call('context.subscribe',{...grant,...ref,source,scope:{read:'summary',range}},person)
+    const summary=await owner.call('context.events',ref,agent)
+    expect(summary.events.map(e=>e.text)).toEqual(['','','plain'])
+    expect(JSON.stringify(summary)).not.toMatch(/img_secret|ou_hidden|U99|F99/)
+    const original=await owner.call('context.history',{source},person)
+    expect(JSON.stringify(original)).toContain(source===feishu?'img_secret':'<@U99>')
+  }
+})
+
+it('denies reading a revoked unexecuted disclosure via either destination receipt while keeping local evidence',async()=>{
+  const f=await setupDisclosure()
+  await f.owner.call('context.disclose',proposal,person)
+  await f.owner.call('context.revoke',input,person)
+  f.restart()
+  for (const method of ['context.inspect','context.send'] as const)
+    await expect(f.owner.call(method,op,agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect(await f.owner.call('context.inspect',op,person)).toMatchObject({text:proposal.text,status:'revoked'})
+  expect(f.send).not.toHaveBeenCalled()
+})
+
+it('keeps original time for an edited or withdrawn item whose later page contradicts its creation time',async()=>{
+  const f=fixture()
+  await f.owner.call('context.source',settings,person)
+  f.collect.mockResolvedValueOnce(page('first',message('a',999)))
+    .mockResolvedValueOnce(page('edit',{...message('a',1500),updatedAt:2400}))
+    .mockResolvedValueOnce(page('withdrawn',deleted))
+  await f.owner.call('context.collect',{source},person)
+  await f.owner.call('context.subscribe',{...grant,scope:{read:'full',range}},person)
+  for (const version of [2,3]) {
+    await f.owner.call('context.collect',{source,range},person)
+    expect((await f.owner.call('context.events',input,agent)).events).toEqual([])
+    const item=await f.owner.call('context.item',{source,sequence:version},person)
+    expect(item.event.at).toBe(999)
+    if (version===3) expect(item.event).toMatchObject({deleted:true,text:''})
+  }
 })
