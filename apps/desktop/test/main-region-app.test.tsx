@@ -76,6 +76,7 @@ async function fixture() {
     useAppStore.getState().focusRegion(reference.displayWorkspaceId, reference.tabId, reference.regionId, 'pointer', reference.groupId)
     useAppStore.getState().setMainSurface('agents')
   })
+  await waitForFocus(container)
   expect(container.querySelector('.focused-tab-workspace')?.getAttribute('data-focus-tab-id')).toBe(exact.id)
   const file = { ...reference, regionId: 'exact-r1' }
   return { container, reference, file, resource, display, session, other, exact,
@@ -346,6 +347,13 @@ it.each(['multiple', 'unique'] as const)('public focus-agent preserves its %s-lo
   } finally { await f.close() }
 })
 
+async function waitForFocus(container: HTMLElement) {
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(container.querySelector('.global-focus-surface')).not.toBeNull()
+  })
+}
+
 it('actual App Attention opens Mote, selects another discussion locally, then closes without changing the main File', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); window.localStorage.clear(); requestPmoTeamsTopicFloatingClose()
   const restorePopover = installNativePopover()
@@ -364,7 +372,9 @@ it('actual App Attention opens Mote, selects another discussion locally, then cl
   try {
     await act(async () => root.render(createElement(App)))
     const before = useAppStore.getState(), execution = before.agentFocus.execution, choice = before.workbenchSpaceSelection
-    const attention = container.querySelector<HTMLButtonElement>('[data-mote-attention]'); expect(attention).not.toBeNull()
+    await waitForFocus(container)
+    const attention = document.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-launcher] [data-mote-attention]')
+    expect(attention).not.toBeNull()
     await act(async () => attention!.click())
     const panel = document.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]'); expect(panel).not.toBeNull()
     // The entire SessionPane is a local probe in this test; original secondary
