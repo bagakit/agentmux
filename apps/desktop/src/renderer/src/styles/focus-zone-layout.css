@@ -1,0 +1,55 @@
+.focus-zone-layout__trigger.icon-button {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.focus-zone-layout__unavailable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+@container focus-bar (max-width: 860px) {
+  .focus-zone-layout__unavailable > span { display: none; }
+}
+@container focus-bar (max-width: 530px) {
+  .focus-zone-layout__trigger.icon-button { display: none; }
+}
+
+.focus-zone-layout__choices {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border-block-start: 1px solid var(--line-soft);
+  font-size: var(--fs-meta);
+}
+.focus-zone-layout__choices > span { margin-inline-end: auto; color: var(--text-3); }
+.focus-zone-layout__status { display: block; padding: var(--sp-2); color: var(--text-2); font-size: var(--fs-micro); overflow-wrap: anywhere; }
+.focus-zone-layout__choices button,
+.focus-zone-layout__status button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 3px;
+  font: inherit;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.focus-zone-layout__choices button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.focus-zone-layout__status button { text-decoration: underline; }
+.focus-zone-layout__choices button:disabled { cursor: default; opacity: .6; }
+:is(.focus-zone-layout__choices, .focus-zone-layout__status) button:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--text);
+  outline: 1px solid var(--focus-line);
+  outline-offset: -1px;
+}

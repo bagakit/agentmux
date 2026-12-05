@@ -214,8 +214,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .focus-context-group__cards[data-focus-card-layout='list'] > [data-focus-card-key]:active { transition-duration: 80ms; }
   [data-task-layout='list'] .focus-project-disclosure > svg { transition: transform var(--dur-fast) var(--ease-enter); }
-  [data-task-layout='list'] .focus-zone-layout__modes button:not(:disabled) { transition: background-color var(--dur-fast) var(--ease-enter), scale var(--dur-fast) var(--ease-enter); }
-  [data-task-layout='list'] .focus-zone-layout__modes button:active:not(:disabled) { scale: .97; }
 }
 
 [data-focus-creation-tree] { --focus-creation-step: min(16px, 4cqi); }

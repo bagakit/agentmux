@@ -10,11 +10,14 @@ import { saveFocusPreferences } from '../lib/focus-preferences'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useAppStore } from '../store'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
+import { useFocusZoneLayout, type FocusZoneLayout } from './FocusZoneLayoutToggle'
 
 export type FocusDiscussionSlot = { active: boolean; container: HTMLElement | null; origin: import('./FocusAgentDerive').FocusDiscussionOrigin }
-export function FocusProjectPreferences({ projectKey, name, actions, discussion, active = true, subject = 'Project' }: {
+export function FocusProjectPreferences({ projectKey, name, actions, discussion, layout, active = true, subject = 'Project' }: {
+  layout?: FocusZoneLayout | undefined
   active?: boolean; projectKey?: string | undefined; name: string; subject?: 'Project' | 'Collection'; actions?: ReactNode; discussion?: ((state: FocusDiscussionSlot) => ReactNode) | undefined
 }) {
+  const zoneLayout = useFocusZoneLayout(layout, active)
   const projects = useAppStore(state => state.config?.focus?.projects)
   const saved = focusProjectPreference(projectKey ?? '', projects ?? [])
   const appearanceLabel = `${subject} appearance`
@@ -82,12 +85,13 @@ export function FocusProjectPreferences({ projectKey, name, actions, discussion,
     catch (cause) { if (generation.current === token) setError(presentError(cause)) }
     finally { inFlight.current = false; setPending(false) }
   }
-  return <><Popover.Root modal={false} open={effectiveOpen} onOpenChange={begin}>
+  return <>{zoneLayout?.trigger}{zoneLayout?.status}<Popover.Root modal={false} open={effectiveOpen} onOpenChange={begin}>
     <Popover.Trigger asChild><button ref={trigger} type="button" className={`icon-button focus-project-preferences__trigger${effectiveOpen ? ' is-menu-open' : ''}`} aria-label={`${subject} preferences · ${name}`} title={`${subject} preferences · ${name}`}><SemanticIcon name="action.more" size={13} /></button></Popover.Trigger>
     <DocumentOverlayPortal component={Popover.Portal}><Popover.Content ref={attachPanel} className="tab-context-menu focus-project-preferences" data-focus-project-preferences="" data-focus-has-derive={discussion ? '' : undefined} aria-describedby={undefined} style={{ position: 'fixed', visibility: 'hidden' }}
       onEscapeKeyDown={() => { escape.current = true }} onCloseAutoFocus={event => { event.preventDefault(); if (escape.current) trigger.current?.focus({ preventScroll: true }); escape.current = false }}>
       <Popover.Title className="focus-project-preferences__name">{name}</Popover.Title>
       {actions}
+      {zoneLayout?.choices}
       {discussion ? <div ref={setDiscussionHost} data-focus-group-discussion-host="" /> : null}
       {error ? <div role="status" className="focus-project-preferences__error">{error}<Button type="button" onClick={reviewCurrent} aria-label={`Review current ${subject.toLowerCase()} preferences`}>Review current settings</Button></div> : null}
       {notice ? <p role="status">{notice}</p> : null}

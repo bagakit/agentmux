@@ -6,16 +6,28 @@ import type { FocusTopicPresentation } from '../../../shared/focus-preferences'
 import type { FocusZonePresentation } from '../../../shared/focus-zone-presentation'
 import { saveFocusPreferences } from '../lib/focus-preferences'
 import { useAppStore } from '../store'
+import * as Menu from './DropdownMenu'
+import '../styles/focus-zone-layout.css'
 
-// Keep the live request owned by its toggle, with room for recovery actions below the bar.
+// Pending saves and recovery actions stay below their original group header.
 export const FocusLayoutStatusTarget = createContext<RefObject<HTMLDivElement | null> | null>(null)
 
 type LayoutIntent = { key: string; presentation: FocusTopicPresentation | null; expected: readonly FocusZonePresentation[] }
-/** The exact container authors one choice; pending and failed operations keep their original scope. */
-export function FocusZoneLayoutToggle({ containerKey, name, presentation, defaultPresentation, unavailable }: {
-  containerKey: string | null; name: string; presentation: FocusTopicPresentation; defaultPresentation: FocusTopicPresentation; unavailable?: string
-}) {
-  const preferences = useAppStore(state => state.config?.focus?.zonePresentations)
+export type FocusZoneLayout = {
+  containerKey: string | null
+  name: string
+  presentation: FocusTopicPresentation
+  defaultPresentation: FocusTopicPresentation
+  unavailable?: string | undefined
+}
+const modes = {
+  sections: { label: 'Sections', icon: 'object.list' },
+  cards: { label: 'Tags', icon: 'layout.columns-2' }
+} as const
+
+/** Keep one request and its retry intent alive across both menus and width changes. */
+export function useFocusZoneLayout(layout: FocusZoneLayout | undefined, active: boolean) {
+  const containerKey = layout?.containerKey ?? null
   const [attempt, setAttempt] = useState<{ intent: LayoutIntent; token: number; pending: boolean; error?: string } | null>(null)
   const flight = useRef<{ key: string; token: number } | null>(null), generation = useRef(0), live = useRef(true), scope = useRef(containerKey)
   if (scope.current !== containerKey) { scope.current = containerKey; ++generation.current }
@@ -39,21 +51,73 @@ export function FocusZoneLayoutToggle({ containerKey, name, presentation, defaul
     if (containerKey) void submit({ key: containerKey, presentation: value, expected: useAppStore.getState().config?.focus?.zonePresentations ?? [] })
   }
   const statusTarget = useContext(FocusLayoutStatusTarget)
-  const status = current ? <span className="focus-zone-layout__status" role="status">{current.pending ? 'Saving layout…' : <>{current.error} <span>Requested: {current.intent.presentation === null ? 'Default' : current.intent.presentation === 'sections' ? 'Sections' : 'Tags'}.</span>
+  const status = current ? <span className="focus-zone-layout__status" role="status">{current.pending ? 'Saving layout…' : <>{current.error} <span>Requested: {current.intent.presentation === null ? 'Default' : modes[current.intent.presentation].label}.</span>
         <button type="button" onClick={() => void submit(current.intent)}>Retry layout</button>
         <button type="button" onClick={() => setAttempt({ ...current, error: 'Current saved layout reviewed. Retry to apply your requested choice.', intent: { ...current.intent, expected: useAppStore.getState().config?.focus?.zonePresentations ?? [] } })}>Review current layout</button></>}</span> : null
-  const inherited = !preferences?.some(item => item.key === containerKey)
-  return <div className="focus-zone-layout" data-focus-zone-layout="" data-focus-container-key={containerKey ?? undefined} role="group" aria-label={`Zone layout · ${name}`} aria-busy={current?.pending || undefined}>
-    {containerKey ? <>
-      <div className="focus-zone-layout__modes">{(['sections', 'cards'] as const).map(mode => <button type="button" key={mode} data-focus-zone-presentation={mode}
-        aria-label={`${mode === 'sections' ? 'Sections' : 'Tags'} · ${name}`} aria-pressed={presentation === mode} disabled={current?.pending}
-        title={mode === 'sections' ? 'Sections' : 'Tags'} onClick={() => choose(mode)}>
-        <SemanticIcon name={mode === 'sections' ? 'object.list' : 'layout.columns-2'} size={13} />
-        <span>{mode === 'sections' ? 'Sections' : 'Tags'}</span>
-      </button>)}</div>
-      <button type="button" className="focus-zone-layout__default" aria-label={`Default Zone layout · ${name}`} aria-pressed={inherited}
-        title={`Use default · ${defaultPresentation === 'sections' ? 'Sections' : 'Tags'}`} disabled={current?.pending} onClick={() => choose(null)}><SemanticIcon name="action.reset-options" size={12} /></button>
-      {status && statusTarget?.current ? createPortal(status, statusTarget.current) : status}
-    </> : <span className="focus-zone-layout__unavailable" role="status" title={unavailable} aria-label={unavailable ?? 'Zone layout needs one confirmed container.'}><SemanticIcon name="status.unknown" size={13} /><span>Layout unconfirmed</span></span>}
+  if (!layout) return null
+  if (!containerKey) {
+    const reason = layout.unavailable ?? 'Zone layout needs one confirmed container.'
+    return {
+      trigger: <span className="focus-zone-layout__unavailable" role="status" title={reason} aria-label={reason}>
+        <SemanticIcon name="status.unknown" size={13} /><span>Layout unconfirmed</span>
+      </span>,
+      choices: <p className="focus-project-preferences__notice">{reason}</p>
+    }
+  }
+  const controls = { layout, pending: !!current?.pending, choose }
+  return {
+    trigger: <FocusZoneLayoutToggle key={containerKey} {...controls} active={active} />,
+    choices: <LayoutChoices {...controls} />,
+    status: status && statusTarget?.current ? createPortal(status, statusTarget.current) : status
+  }
+}
+
+type LayoutControls = { layout: FocusZoneLayout; pending: boolean; choose(value: FocusTopicPresentation | null): void }
+
+function FocusZoneLayoutToggle({ active, ...controls }: LayoutControls & { active: boolean }) {
+  const { layout, pending } = controls
+  const [open, setOpen] = useState(false)
+  useEffect(() => { if (!active) setOpen(false) }, [active])
+  const mode = modes[layout.presentation]
+  const label = `Zone layout · ${mode.label} · ${layout.name}`
+  return <Menu.Root modal={false} open={active && open} onOpenChange={setOpen}>
+    <Menu.Trigger asChild><button type="button" className={`icon-button focus-zone-layout__trigger${open ? ' is-menu-open' : ''}`}
+      data-focus-zone-layout="" data-focus-container-key={layout.containerKey} title={label} aria-label={label} aria-busy={pending || undefined}>
+      <SemanticIcon name={mode.icon} size={13} />
+    </button></Menu.Trigger>
+    <Menu.Portal><Menu.Content className="tab-context-menu" align="end" sideOffset={4} collisionPadding={8}
+      aria-label={`Zone layout · ${layout.name}`} onCloseAutoFocus={event => {
+        // Radix restores focus after unmount. A newer preferences editor may have already taken it.
+        const doc = (event.target as HTMLElement).ownerDocument
+        if (!active || doc.activeElement && doc.activeElement !== doc.body) event.preventDefault()
+      }}>
+      <LayoutChoices {...controls} menu />
+    </Menu.Content></Menu.Portal>
+  </Menu.Root>
+}
+
+function LayoutChoices({ layout, pending, choose, menu }: LayoutControls & { menu?: boolean }) {
+  const { name, containerKey, presentation, defaultPresentation } = layout
+  const inherited = useAppStore(state => !state.config?.focus?.zonePresentations?.some(item => item.key === containerKey))
+  const reset = { 'aria-label': `Default Zone layout · ${name}`, title: `Use default · ${modes[defaultPresentation].label}`, disabled: pending }
+  const resetIcon = <SemanticIcon name="action.reset-options" size={13} />
+  const options = (['sections', 'cards'] as const).map(mode => {
+    const { label, icon } = modes[mode]
+    const props = { 'data-focus-zone-presentation': mode, 'aria-label': `${label} · ${name}`, disabled: pending }
+    return menu
+      ? <Menu.RadioItem key={mode} value={mode} {...props} className="tab-context-menu__item" onSelect={() => choose(mode)}>
+          <SemanticIcon name={icon} size={13} /><span>{label}</span><Menu.ItemIndicator><SemanticIcon name="status.selected" size={12} /></Menu.ItemIndicator>
+        </Menu.RadioItem>
+      : <button type="button" key={mode} {...props} aria-pressed={presentation === mode} onClick={() => choose(mode)}>{label}</button>
+  })
+  if (menu) return <>
+    <Menu.RadioGroup value={presentation}>{options}</Menu.RadioGroup>
+    <Menu.Item className="tab-context-menu__item" {...reset} onSelect={() => choose(null)}>
+      {resetIcon}<span>Default · {modes[defaultPresentation].label}</span>
+    </Menu.Item>
+  </>
+  return <div className="focus-zone-layout__choices" role="group" aria-label={`Zone layout · ${name}`} aria-busy={pending || undefined}>
+    <span>Layout</span>{options}
+    <button type="button" {...reset} aria-pressed={inherited} onClick={() => choose(null)}>{resetIcon}</button>
   </div>
 }
