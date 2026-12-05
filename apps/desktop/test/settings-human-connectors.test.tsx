@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { UserContextResultMap } from '@agentmux/core'
+import navigatorArt from '@agentmux/client-ui/brand/illustrations/concepts/human-navigator.webp'
+import routeReader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { AccountPicker } from '../src/renderer/src/components/settings/context/HumanConnectors'
 import { api } from '../src/renderer/src/lib/api'
@@ -32,6 +34,8 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     await dom.render(<SettingsPanel initialSection={section} onClose={() => {}} />)
     const pane = dom.container.querySelector<HTMLElement>('[data-human-connector]')!
     expect(pane.dataset.humanConnector).toBe(adapterId)
+    const accountArt = pane.querySelector('.context-scene [aria-hidden=true] img[alt=""]')
+    expect(accountArt?.getAttribute('src')).toBe(navigatorArt)
     expect(pane.querySelector('input, textarea')).toBeNull()
     expect(pane.textContent).toContain(adapterId + '-user-token')
     expect(pane.textContent).toContain('AGENTMUX_' + adapterId.toUpperCase() + '_USER_TOKEN_FILE')
@@ -48,7 +52,9 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect(pane.querySelector('[role=status]')?.textContent).toContain(account.accountId)
     expect(pane.querySelector('.human-token-setup')).toBeNull()
     await click('Open Sources')
-    expect(dom.container.querySelector('[data-settings-pane="context-sources"]:not([hidden])')).not.toBeNull()
+    const sources = dom.container.querySelector('[data-settings-pane="context-sources"]:not([hidden])')!
+    const sourcesArt = sources.querySelector('.context-scene [aria-hidden=true] img[alt=""]')
+    expect(sourcesArt?.getAttribute('src')).toBe(routeReader)
     await click('Add source')
     expect(dom.container.querySelector<HTMLSelectElement>('select[aria-label="Human connector"]')?.value).toBe(adapterId)
     expect(dom.container.querySelector('[data-settings-pane="context-sources"]')?.textContent).not.toContain(account.accountId)

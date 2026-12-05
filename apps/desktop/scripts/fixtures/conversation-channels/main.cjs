@@ -80,6 +80,8 @@ app.whenReady().then(async () => {
         await navigate(page, narrow)
         assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
         const panel = '[data-settings-pane=' + page + ']'
+        if (page.startsWith('human-') || page === 'context-sources')
+          await read('document.querySelector("' + panel + ' .context-scene img").decode()')
         if (page.startsWith('human-')) {
           if (page === 'human-lark') {
             for (const location of ['default', 'custom']) {
