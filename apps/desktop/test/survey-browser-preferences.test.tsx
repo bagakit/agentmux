@@ -9,7 +9,7 @@ import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { GlobalSurveySurface } from '../src/renderer/src/components/GlobalSurveySurface'
 import { api } from '../src/renderer/src/lib/api'
 import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
-import { surveyPageKey, updateSurveyPageTimes } from '../src/renderer/src/lib/survey-page-organization'
+import { localDayStart, surveyPageKey, surveyPagesByTime, updateSurveyPageTimes } from '../src/renderer/src/lib/survey-page-organization'
 import { SURVEY_PIN_SCOPE, surveyPinKey } from '../src/renderer/src/lib/survey-pins'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { restorePersistedUiState, useAppStore } from '../src/renderer/src/store'
@@ -32,7 +32,7 @@ it('saves the real Survey Settings draft through the original configuration owne
   useAppStore.setState({ config: f.owner.current })
   const save = vi.spyOn(api.config, 'save').mockImplementation((next, expected) => f.owner.edit(expected!, next))
   const inspect = () => executeSettingsControl({ ...envelope, operation: 'settings.get', target: prefix }, f.owner)
-  const setGap = (value: number) => executeSettingsControl({ ...envelope, operation: 'settings.set', key: prefix + '.groupGapMinutes', value }, f.owner)
+  const setGap = (value: number) => executeSettingsControl({ ...envelope, operation: 'settings.set', key: prefix + '.groupGapMinutes', value: String(value) }, f.owner)
   expect(await inspect()).toMatchObject({ entries: expect.arrayContaining([
     expect.objectContaining({ key: prefix + '.reuseOpenPages', value: true, default: true }),
     expect.objectContaining({ key: prefix + '.pageGrouping', value: 'day', enum: ['day', 'none', 'site', 'time'] }),
@@ -74,7 +74,7 @@ function setupPages(sameProfile = false) {
     locations: [], bindings: [], spaces: [] } as unknown as AgentMuxSpaceCatalog
   const layouts = { workspace: createWorkspaceLayout('original-group', created.map(tab => tab.id)) }
   vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1,
-    profiles: [{ id: 'default-profile', label: 'Default', isDefault: true, createdAt: 1, source: null }], folders: [], views: [] })
+    profiles: [{ id: 'default-profile', revision: 'profile-revision', label: 'Default', isDefault: true, createdAt: 1, source: null }], folders: [], views: [] })
   const create = vi.fn()
   useAppStore.setState({ tabs, layouts, createSurveyBrowser: create, mainSurface: 'survey', surveyPageReferences: refs,
     surveyCollectedZones: {}, surveyProfileView: { kind: 'default' }, surveyProfileViewReadRecovery: null, surveyZoneSelection: null })
@@ -105,7 +105,7 @@ it('groups only the current environment’s saved webpages and restores actual a
   let times = updateSurveyPageTimes([first!], [first!, second!], {}, start)
   times = updateSurveyPageTimes([first!, second!], [first!, second!, article!], times, start + 30 * minute)
   const state = { surveyPageReferences: refs, surveyPageAddedAt: times }
-  expect(restorePersistedUiState(config, state).surveyPageAddedAt).toEqual({
+  expect(restorePersistedUiState(config, { ...state, workbenchSpaceSelection: null }).surveyPageAddedAt).toEqual({
     [surveyPageKey(second!)]: start, [surveyPageKey(article!)]: start + 30 * minute
   })
   useAppStore.setState(state)
@@ -172,4 +172,76 @@ it('reveals the selected original in the list without moving input or following 
   await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs } })))
   await new Promise(resolve => requestAnimationFrame(resolve))
   expect(list.scrollTop).toBe(0)
+})
+
+it.for([0, 4096])('groups retained references without scanning %i unrelated admission records', (unrelated, { task }) => {
+  const now = Date.now(), today = localDayStart(now)
+  const pages = Array.from({ length: 256 }, (_, id) => ({ regionId: 'region-' + id, browserId: 'browser-' + id }))
+  const times = Object.fromEntries(pages.map(page => [surveyPageKey(page), now]))
+  for (let index = 0; index < unrelated; index++) times['other-' + index] = now
+  let reads = 0, scans = 0
+  const measured = new Proxy(times, {
+    get(source, key, receiver) { reads++; return Reflect.get(source, key, receiver) },
+    ownKeys(source) { scans++; return Reflect.ownKeys(source) }
+  })
+  const sections = surveyPagesByTime(pages, measured, 60, today)
+  Object.assign(task.meta, { benchmark: { [`unrelated-${unrelated}`]: { unrelated, reads, scans } } })
+  expect(sections.current.map(group => group.pages)).toEqual([pages])
+  expect(sections.older).toEqual([])
+  expect({ reads, scans }).toEqual({ reads: pages.length, scans: 0 })
+})
+
+it.each(['day', 'time', 'site', 'none'] as const)('new arrival in %s preserves the prior manual order and original admission times', async pageGrouping => {
+  const { refs, config, catalog } = setupPages(true)
+  const [first, second, incoming, pinned] = refs
+  const ordered = [second!, first!, pinned!]
+  const before = Object.fromEntries(ordered.map(page => [surveyPageKey(page), Date.now()]))
+  useAppStore.setState({
+    config: { ...config, browser: { ...config.browser, surveyBrowsing: { pageGrouping, groupGapMinutes: 60 } } },
+    surveyPageReferences: ordered, surveyPageAddedAt: before,
+    pinnedItems: { [SURVEY_PIN_SCOPE]: [surveyPinKey({ kind: 'page', ...pinned! })] }
+  })
+  await dom.render(<GlobalSurveySurface catalog={catalog} selection={null} projection={null} />)
+  const temporal = pageGrouping === 'day' || pageGrouping === 'time'
+  const expected = temporal ? [incoming, ...ordered] : [...ordered, incoming]
+  await act(async () => {
+    const report = await useAppStore.getState().setSurveyPageCollected(incoming!, true)
+    expect(report.pageReferences).toEqual(expected)
+  })
+  const state = useAppStore.getState()
+  expect(state.surveyPageReferences).toEqual(expected)
+  expect(state.surveyPageAddedAt).toEqual({ ...before, [surveyPageKey(incoming!)]: expect.any(Number) })
+  if (temporal) {
+    const list = dom.container.querySelector('.survey-page-list')!
+    expect(savedNames(list)).toEqual(['other-profile', 'article', 'second-doc', 'first-doc'])
+    expect([...list.querySelectorAll('.survey-pinned-items, .survey-automatic-page-group, .survey-list-ungrouped')].map(savedNames))
+      .toEqual([['other-profile'], ['article', 'second-doc', 'first-doc'], []])
+  }
+  await act(async () => { await state.setSurveyPageCollected(second!, true) })
+  expect(useAppStore.getState().surveyPageReferences).toEqual(state.surveyPageReferences)
+  expect(useAppStore.getState().surveyPageAddedAt).toEqual(state.surveyPageAddedAt)
+})
+
+it('new arrival groups that span midnight stay together before research and older sessions', async () => {
+  const { refs, config, catalog } = setupPages(true)
+  const [older, beforeMidnight, afterMidnight, latest] = refs
+  const start = new Date().setHours(0, 0, 0, 0), minute = 60_000
+  const times = {
+    [surveyPageKey(older!)]: start - 3 * 60 * minute,
+    [surveyPageKey(beforeMidnight!)]: start - 10 * minute,
+    [surveyPageKey(afterMidnight!)]: start + 10 * minute,
+    [surveyPageKey(latest!)]: start + 70 * minute
+  }
+  useAppStore.setState({ surveyPageAddedAt: times, pinnedItems: {},
+    config: { ...config, browser: { ...config.browser, surveyBrowsing: { pageGrouping: 'time', groupGapMinutes: 60 } } } })
+  await dom.render(<GlobalSurveySurface catalog={catalog} selection={null} projection={null} />)
+  const sections = () => [...dom.container.querySelectorAll('.survey-automatic-page-group, .survey-list-ungrouped')].map(savedNames)
+  expect(sections()).toEqual([['other-profile'], ['second-doc', 'article'], [], ['first-doc']])
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(start).setDate(new Date(start).getDate() + 1))
+  try {
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    expect(sections()).toEqual([[], ['other-profile'], ['second-doc', 'article'], ['first-doc']])
+    expect(useAppStore.getState().surveyPageAddedAt).toBe(times)
+    expect(useAppStore.getState().surveyPageReferences).toBe(refs)
+  } finally { clock.mockRestore() }
 })
