@@ -17,7 +17,7 @@ const evidence = path.resolve(process.argv[argumentIndex + 1])
 const require = createRequire(path.join(desktop, 'package.json')), { build } = browserSourceBuild(createRequire(require.resolve('vite'))('esbuild')), electron = require('electron')
 const scrollAddendum = process.argv.includes('--scroll-addendum')
 const privateRoot = await fs.mkdtemp(_hygiene_fixturePath("tmp/amux-focus-width-")), hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const sourcePaths = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/lib/focus-timeline-name-width.ts', 'apps/desktop/src/renderer/src/hooks/useSidebarResize.ts', 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx', 'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts', 'apps/desktop/src/renderer/src/components/AgentAvatar.tsx']
+const sourcePaths = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/styles/recent-focus.css', 'apps/desktop/src/renderer/src/lib/focus-timeline-name-width.ts', 'apps/desktop/src/renderer/src/hooks/useSidebarResize.ts', 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx', 'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts', 'apps/desktop/src/renderer/src/components/AgentAvatar.tsx']
 const validationPaths = ['apps/desktop/scripts/fixtures/focus-timeline-name-width/entry.mjs', 'apps/desktop/scripts/fixtures/focus-timeline-name-width/main.cjs', 'apps/desktop/scripts/capture-focus-timeline-name-width.mjs']
 const validationBinding = async () => Object.fromEntries(await Promise.all(validationPaths.map(async file => [file, hash(await fs.readFile(path.join(validationRoot, file)))])))
 const binding = async () => Object.fromEntries(await Promise.all(sourcePaths.map(async file => [file, hash(await fs.readFile(path.join(root, file)))])))
@@ -34,7 +34,7 @@ try {
    builder.onLoad({ filter: /\.[cm]?[jt]sx?$|\.css$/ }, async args => {
    if(!args.path.startsWith(root + '/apps/desktop/src/') && !args.path.startsWith(fixture + '/'))return
    const original = await fs.readFile(args.path,'utf8'); let code = original
-   if(args.path === path.join(root,'apps/desktop/src/renderer/src/styles/focus.css')) {
+   if(args.path === path.join(root,'apps/desktop/src/renderer/src/styles/recent-focus.css')) {
     const changes = {
      'shared-column-removed': ['.recent-focus__ruler, .recent-focus__track { display: grid; grid-template-columns: var(--focus-name-width, 112px) minmax(0, 1fr);', '.recent-focus__ruler, .recent-focus__track { display: grid; grid-template-columns: 112px minmax(0, 1fr);'],
      'collapsed-left-fixed': [".recent-focus__project-tracks[data-collapsed='true'] .recent-focus__lane { position: absolute; top: 0; left: var(--focus-name-width, 112px);", ".recent-focus__project-tracks[data-collapsed='true'] .recent-focus__lane { position: absolute; top: 0; left: 112px;"]

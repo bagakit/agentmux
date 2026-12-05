@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
@@ -7,52 +7,39 @@ import { fileURLToPath } from 'node:url'
  * 样式表现在按表面分成多个文件。契约测试读的是"整张样式表"，而不是某一个文件——
  * 如果它们各自硬编码一条路径，下一次按表面再拆一刀，它们会扫到空内容却全绿。
  *
- * 顺序与 index.css 的 @import 一致：层叠顺序即文件顺序，因此拼接结果与浏览器看到的一致，
- * 依赖先后的断言（比如"某条覆写排在被覆写者之后"）在这里仍然成立。
+ * 这里只提供静态扫描范围。每个 CSS 入口按 @import 展开，跨组件的实际顺序由 Vite 构建验证。
  *
- * 路径用 `fileURLToPath` + `join` 拼，**不写** `new URL('…', import.meta.url)`。后者是 Vite 认的
- * 静态资源形状：它把这个字面量整体改写成打包后的资源 URL，happy-dom 环境下解析出来的是
- * `http://localhost:3000/…`，node:fs 当场抛「The URL must be of scheme file」。判别器是把 `URL`
- * 换个名字（`const U = URL; new U(…)`）就恢复成 file: ——证明坏的是那个字面量形状被改写，
- * 不是运行时的 URL 实现。今天 27 个消费者全跑在默认 node 环境（不走这条改写），所以这个洞一直
- * 不可观测，直到第一个 happy-dom 测试要读样式表（记忆 property-unobservable-in-default-env）。
+ * 使用 fileURLToPath + join，避免 Vite 把 happy-dom 测试里的静态资源 URL 改写为 http:。
  */
 const STYLES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'renderer', 'src', 'styles')
 const require = createRequire(import.meta.url)
 
+const sourceRoot = dirname(STYLES_DIR)
+const index = join(STYLES_DIR, 'index.css')
+const cssImport = /@import\s+(['"])([^'"]+\.css)\1\s*;/g
+
 function componentStyleImports(): string[] {
-  const sourceRoot = join(STYLES_DIR, '..'), files: string[] = [], imports = new Set<string>()
-  const visit = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name)
-      if (entry.isDirectory()) { if (path !== STYLES_DIR) visit(path); continue }
-      if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue
-      files.push(path)
+  const imports = new Set<string>()
+  for (const name of readdirSync(sourceRoot, { recursive: true, encoding: 'utf8' })) {
+    if (!/\.[cm]?[jt]sx?$/.test(name)) continue
+    const path = join(sourceRoot, name)
+    for (const match of readFileSync(path, 'utf8').matchAll(/import\s+['"]([^'"]+\.css)['"]/g)) {
+      const file = stylesheetPath(match[1]!, dirname(path))
+      if (file !== index) imports.add(file)
     }
   }
-  visit(sourceRoot)
-  for (const file of files) for (const match of readFileSync(file, 'utf8').matchAll(/import\s+['"]([^'"]+\.css)['"]/g)) {
-    const specifier = match[1]!, resolved = specifier.startsWith('.') ? join(dirname(file), specifier) : specifier
-    if (resolved !== join(STYLES_DIR, 'index.css')) imports.add(resolved)
-  }
-  return [...imports].sort()
+  return [...imports]
 }
 
-function importOrder(): string[] {
-  const index = readFileSync(join(STYLES_DIR, 'index.css'), 'utf8')
-  const order = [...index.matchAll(/@import\s+'([^']+\.css)'/g)].map((match) => match[1]!)
-  if (order.length === 0) throw new Error('index.css 里没有 @import——样式入口变了，这个读取器要跟着改')
-  const present = readdirSync(STYLES_DIR).filter((name) => name.endsWith('.css') && name !== 'index.css')
-  const componentOrder = componentStyleImports(), reachable = new Set<string>(componentOrder)
-  importedStyles(join(STYLES_DIR, 'index.css'), [], file => reachable.add(file))
-  const missing = present.filter((name) => !reachable.has(join(STYLES_DIR, name)))
-  // 一个不在入口导入图中的样式文件是死文件：它的规则永远不生效，而契约测试会照常扫描它并放行。
-  if (missing.length > 0) throw new Error(`这些样式文件不在 index.css 导入图中：${missing.join(', ')}`)
-  // main.tsx first loads the component graph, then the shared entry. Match that cascade here.
-  return [...componentOrder, ...order]
+function indexImports(): string[] {
+  const source = stripCssComments(readFileSync(index, 'utf8'))
+  const imports = [...source.matchAll(cssImport)].map(match => match[2]!)
+  if (!imports.length) throw new Error('index.css 没有可读取的 @import')
+  return imports
 }
 
 function stylesheetPath(specifier: string, from = STYLES_DIR): string {
+  if (isAbsolute(specifier)) return specifier
   // A Source-qualified UI suite reads the very shared style imported by the app, without
   // requiring an unrelated package build or a stale dist copy in an isolated worktree.
   if (specifier.startsWith('@agentmux/client-ui/styles/')) return join(STYLES_DIR, '..', '..', '..', '..', '..', '..', 'packages', 'client-ui', 'src', 'styles', specifier.slice('@agentmux/client-ui/styles/'.length))
@@ -65,8 +52,13 @@ function importedStyles(file: string, ancestors: string[] = [], visit?: (file: s
   const text = readFileSync(file, 'utf8')
   if (!text.trim()) throw new Error(`Empty stylesheet: ${file}`)
   visit?.(file, text)
-  return text.replace(/@import\s+(['"])([^'"]+\.css)\1\s*;/g, (_, _quote: string, specifier: string) =>
-    importedStyles(stylesheetPath(specifier, dirname(file)), [...ancestors, file], visit))
+  // Locate imports outside comments, preserving original text and offsets for source diagnostics.
+  let result = '', offset = 0
+  for (const match of stripCssComments(text).matchAll(cssImport)) {
+    result += text.slice(offset, match.index) + importedStyles(stylesheetPath(match[2]!, dirname(file)), [...ancestors, file], visit)
+    offset = match.index + match[0].length
+  }
+  return result + text.slice(offset)
 }
 
 /**
@@ -86,10 +78,10 @@ export function stripCssComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
 }
 
-/** 全部样式文件，按层叠顺序拼成一张表。 */
+/** 静态规则扫描。跨入口覆盖关系须用构建产物或渲染结果验证。 */
 export function allStyles(): string {
-  return importOrder()
-    .map(readStyleSheet)
+  return [...componentStyleImports(), index]
+    .map(file => importedStyles(file))
     .join('\n')
 }
 
@@ -105,7 +97,7 @@ export function allStyleRules(): string {
 
 /** 每个样式文件的内容，用于逐文件的断言（比如 :root 只能出现在 tokens.css）。 */
 export function styleFiles(): Array<{ name: string; specifier: string; text: string }> {
-  return importOrder().map((name) => ({
+  return [...componentStyleImports(), ...indexImports()].map((name) => ({
     name: basename(stylesheetPath(name)),
     specifier: name,
     text: readFileSync(stylesheetPath(name), 'utf8')
@@ -115,6 +107,8 @@ export function styleFiles(): Array<{ name: string; specifier: string; text: str
 /** Every reachable stylesheet, including a shared entry's own surface imports, once. */
 export function allStyleFiles(): Array<{ name: string; text: string }> {
   const files = new Map<string, string>()
-  importedStyles(join(STYLES_DIR, 'index.css'), [], (file, text) => files.set(file, text))
+  for (const root of [...componentStyleImports(), index]) {
+    importedStyles(root, [], (file, text) => files.set(file, text))
+  }
   return [...files].map(([file, text]) => ({ name: file, text }))
 }

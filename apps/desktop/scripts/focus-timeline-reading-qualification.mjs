@@ -47,7 +47,7 @@ export function qualifyFocusReading(kind) {
   const output = resolve(root, (".tmp/focus-timeline-" + (kind) + "-qualification-" + (globalThis.crypto.randomUUID()) + ""))
   mkdirSync(output, { recursive: true })
   const hash = value => createHash('sha256').update(value).digest('hex')
-  const product = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts', 'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx']
+  const product = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts', 'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/styles/recent-focus.css', 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx']
   const config = `apps/desktop/scripts/fixtures/focus-project-history/vitest.${kind}.config.mts`
   const paths = [...product, `apps/desktop/test/focus-timeline-${kind}.test.tsx`, 'apps/desktop/test/fixtures/focus-history-public.tsx', config]
   const binding = () => Object.fromEntries(paths.map(file => [file, hash(readFileSync(resolve(root, file)))]))

@@ -55,7 +55,7 @@ try {
       sheet.walkRules(rule => {
         if (rule.selector !== '.confirmation-dialog.recent-focus__observation > p') return
         const input = rule.source?.input
-        assert.ok(input?.file?.endsWith('/styles/focus.css'), 'The compiled rule must retain its actual production stylesheet source')
+        assert.ok(input?.file?.endsWith('/styles/recent-focus.css'), 'The compiled rule must retain its actual production stylesheet source')
         const declarations = []; rule.walkDecls('white-space', declaration => declarations.push(declaration))
         assert.equal(declarations.length, 1, 'The actually consumed wrapping declaration must be nonempty and unique')
         assert.equal(declarations[0].value, 'normal')

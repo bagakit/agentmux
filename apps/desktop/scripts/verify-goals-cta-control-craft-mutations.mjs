@@ -10,15 +10,15 @@ import { listProbeProcesses, runProbeProcess, stopProbeProcesses } from './probe
 const desktop = resolve(import.meta.dirname, '..'), repository = resolve(desktop, '../..'), require = createRequire(import.meta.url)
 const copy = await realpath(await mkdtemp(_hygiene_fixturePath("tmp/amx-goals-craft-mutation-"))), copiedDesktop = join(copy, 'apps/desktop')
 const evidence = join(repository, '.tmp/goals-cta-control-craft-mutations', ("attempt-" + (globalThis.crypto.randomUUID()) + ""))
-const board = 'src/renderer/src/components/GlobalBoardSurface.tsx', css = 'src/renderer/src/styles/goals.css'
-const inputs = [board, css, 'scripts/fixtures/goals-surface/entry.tsx', 'scripts/fixtures/goals-surface/controls.cjs']
+const board = 'src/renderer/src/components/GlobalBoardSurface.tsx', css = 'src/renderer/src/styles/goals-index.css'
+const inputs = [board, css, 'src/renderer/src/styles/goals.css', 'scripts/fixtures/goals-surface/entry.tsx', 'scripts/fixtures/goals-surface/controls.cjs']
 const original = new Map(await Promise.all(inputs.map(async file => [file, await readFile(join(desktop, file))])))
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const hashes = values => Object.fromEntries([...values].map(([file, bytes]) => [file, digest(bytes)]))
 const receipt = { schema: 'agentmux.goals-cta-control-craft-mutations.v1', passed: false, sharedTreeMutations: 0, userRunTouched: false, sourceBefore: hashes(original), cases: [] }
 const mutations = [
   { label: 'complete-request-unreadable', file: css, before: 'font: var(--fs-prose)/1.5 var(--font-sans);', after: 'font: 8px/1.5 var(--font-sans);', assertion: 'Complete request understand keeps readable prose size' },
-  { label: 'acting-project-metadata-hidden', file: css, before: '.goals-entry__actions small { display: block;', after: '.goals-entry__actions small { display: none;', assertion: 'Exact acting Project metadata is actually visible' }
+  { label: 'acting-project-metadata-hidden', file: css, before: '.goals-common__facts small { display: block;', after: '.goals-common__facts small { display: none;', assertion: 'Exact acting Project metadata is actually visible' }
 ]
 async function run(label) {
   const output = join(copy, label), runEvidence = join(evidence, label), fixture = join(copiedDesktop, 'scripts/fixtures/goals-surface')

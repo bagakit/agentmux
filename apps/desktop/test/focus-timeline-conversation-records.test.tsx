@@ -7,8 +7,9 @@ import { act, type ComponentProps, type ReactNode } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { appendFile, writeFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { readStyleSheet } from './helpers/styles.js'
 import { DatabaseSync } from 'node:sqlite'
 import type { AgentSessionHistoryPage, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
@@ -353,7 +354,7 @@ it('input and reply shapes stay distinct while a same-time mixed group is neutra
     captured('group-unknown', 'user_message', { createdAt: NOW - HOUR / 4 }),
     captured('group-reply', 'assistant_message', { authorAgentSessionId: ID, createdAt: NOW - HOUR / 4 })
   ])
-  const styles = await readFile(resolve(import.meta.dirname, '../src/renderer/src/styles/focus.css'), 'utf8')
+  const styles = readStyleSheet('./focus.css')
   await render(); await wait(() => expect(recordCount()).toBe(6))
   const shapeScene = process.env.AGENTMUX_INCOMING_SHAPE_SCENE
   if (shapeScene) {

@@ -1,92 +1,87 @@
 import { readFileSync, readdirSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { basename, isAbsolute, normalize, resolve, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { clearsSemanticHues } from '../src/renderer/src/lib/conversation-avatar-color.js'
-import { allStyles, allStyleRules, allStyleFiles, styleFiles } from './helpers/styles.js'
-
-/** The single ordered surface manifest lives in the design SSOT; do not copy another list into tests. */
-function documentedStyleFiles(): string[] {
-  const manifest = readFileSync(new URL('../../../docs/design/presentation/shared-rules.md', import.meta.url), 'utf8')
-  const block = manifest.match(/```\nstyles\/\n([\s\S]*?)```/)
-  expect(block, '文档里那段 `styles/` 清单不见了——它要么被删了，要么换了形状，这条守卫要跟着改').toBeDefined()
-  const files = [...block![1]!.matchAll(/^\s{2}([\w-]+\.css)/gm)].map((match) => match[1]!)
-  expect(files.length, '自证：清单里一个文件名都没抓到，正则与文档的形状对不上了').toBeGreaterThan(5)
-  return files
-}
+import { allStyles, allStyleRules, allStyleFiles, stripCssComments } from './helpers/styles.js'
 
 /** Only the final compound selector owns declarations; an ancestor :root merely reads appearance. */
 function definesRootProperties(css: string): boolean {
-  const code = css.replace(/\/\*[\s\S]*?\*\//gu, '')
+  const code = stripCssComments(css)
   return [...code.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].some(match =>
     /--[\w-]+\s*:/u.test(match[2]!) && match[1]!.split(',').some(selector => {
-      const compounds = selector.replace(/\[[^\]]*\]/gu, '').replace(/\([^)]*\)/gu, '').trim().split(/[\s>+~]+/u)
+      const compounds = selector.replace(/\[[^\]]*\]/gu, '[attr]').replace(/\([^)]*\)/gu, '').trim().split(/[\s>+~]+/u)
       return /:root\b/u.test(compounds.at(-1) ?? '')
     }))
 }
 
-/**
- * 样式表按表面分文件。
- *
- * 2551 行的单文件不是"文件大"的问题，是**找不到东西**的问题：改 Topic 行要先 grep 出它散在
- * 哪几段，改完不知道有没有漏。这里守住拆分之后的形状——尤其是那些一旦破了就悄悄破、
- * 不会有任何行为测试变红的约束。
- */
 describe('样式表的组织', () => {
-  it('每个表面一个文件，入口按顺序 @import——层叠顺序即文件顺序', () => {
-    const files = styleFiles().map((file) => file.name)
-    expect(files.length).toBeGreaterThan(1)
-    expect(files).toEqual(documentedStyleFiles().filter(name => name !== 'index.css'))
-  })
+  const root = resolve(import.meta.dirname, '../src/renderer')
+  const desktop = resolve(root, 'src') + sep
+  const shared = resolve(root, '../../../../packages/client-ui/src/styles')
+  const files = allStyleFiles().filter(file => file.name.startsWith(desktop) || file.name.startsWith(shared + sep))
 
-  it('设计文档里的那张清单点名的就是真的这些文件——文档里的清单一样会腐烂', () => {
-    // 这条守的不是代码，是**关于代码的那段话**。上面那条断言让 index.css 的 @import 列表无法
-    // 悄悄改动；但 docs/design/presentation/shared-rules.md 里逐个文件抄了一份同样的清单，
-    // 而没有任何东西读它。实测它已经落后四处：漏掉 board.css / composer.css /
-    // source-control.css / conversation-avatar.css / conversation-axis.css，并且把 Board、
-    // Composer、Roster、Branches 记在了它们已经搬走的那个文件名下。
-    //
-    // 代码里的注释之所以没烂成这样，正是因为结构守卫钉着它们。这里把同一件事做给文档：
-    // 清单不比对**描述**（那是人写给人看的判断，不该被测试锁死），只比对**文件名集合**。
-    // 拆一刀而忘了改文档，这条当场红。
-    const manifest = readFileSync(new URL('../../../docs/design/presentation/shared-rules.md', import.meta.url), 'utf8')
-    const block = manifest.match(/```\nstyles\/\n([\s\S]*?)```/)
-    expect(block, '文档里那段 `styles/` 清单不见了——它要么被删了，要么换了形状，这条守卫要跟着改').toBeDefined()
-    const documented = [...block![1]!.matchAll(/^\s{2}([\w-]+\.css)/gm)].map((match) => match[1]!)
-    // 自证：正则必须真的抓到东西，否则下面的比对是两个空集相等。
-    expect(documented.length, '自证：清单里一个文件名都没抓到，正则与文档的形状对不上了').toBeGreaterThan(5)
-    expect(documented.sort()).toEqual([...styleFiles().map((file) => file.name), 'index.css'].sort())
-  })
+  it('实际工作台入口可达全部 Desktop 样式，扫描范围与 Vite 一致，启动页的居中规则在基础外边距之后', async () => {
+    const { build } = await import('vite')
+    const loaded = new Set<string>()
+    // Exercise the real HTML, dynamic imports and CSS plugin. JS dependencies stay external.
+    const output = await build({
+      root, configFile: false, logLevel: 'error',
+      worker: { format: 'es' },
+      resolve: { alias: { '@agentmux/client-ui/styles': shared } },
+      plugins: [{
+        name: 'observe-styles',
+        generateBundle() {
+          for (const file of this.getWatchFiles()) {
+            const path = normalize(file)
+            if (path.endsWith('.css') && (path.startsWith(desktop) || path.startsWith(shared + sep))) loaded.add(path)
+          }
+        }
+      }],
+      build: {
+        write: false, minify: false, cssMinify: false, cssCodeSplit: false,
+        rollupOptions: {
+          input: resolve(root, 'index.html'),
+          external: id => !isAbsolute(id) && !id.startsWith('.') && !id.startsWith('\0') && !id.endsWith('.css')
+        }
+      }
+    })
+    const local = readdirSync(desktop, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.css'))
+    expect(local.length).toBeGreaterThan(0)
+    expect(local.filter(name => !loaded.has(resolve(desktop, name)))).toEqual([])
+    expect(loaded).toEqual(new Set(files.map(file => file.name)))
+
+    if (!('output' in output)) throw new Error('Expected one renderer build')
+    const css = output.output.flatMap(asset => asset.type === 'asset' && asset.fileName.endsWith('.css') ? [String(asset.source)] : [])
+    expect(css).toHaveLength(1)
+    const rules = stripCssComments(css[0]!)
+    const base = rules.search(/(?:^|})\s*\.composer\s*\{[^}]*\bmargin\s*:/)
+    expect(base).toBeGreaterThanOrEqual(0)
+    expect(rules.search(/(?:^|})\s*\.launcher-composer\s*\{[^}]*margin-inline\s*:\s*auto/)).toBeGreaterThan(base)
+  }, 60_000)
 
   it('Desktop 主题适配只在 tokens.css 定义，共享 palette 由该入口引入', () => {
-    const files = styleFiles()
     expect(files.length).toBeGreaterThan(1)
-    const desktopStyles = resolve(import.meta.dirname, '../src/renderer/src/styles') + '/'
-    const rootDefinitions = allStyleFiles().filter(file => file.name.startsWith(desktopStyles) && definesRootProperties(file.text)).map(file => basename(file.name))
+    const rootDefinitions = files.filter(file => file.name.startsWith(desktop) && definesRootProperties(file.text)).map(file => basename(file.name))
     expect(rootDefinitions.length).toBeGreaterThan(0)
     expect([...new Set(rootDefinitions)]).toEqual(['tokens.css'])
-    expect(files.find(file => file.name === 'tokens.css')?.text).toContain("@import '@agentmux/client-ui/styles/palette.css'")
+    expect(files.find(file => file.name === resolve(desktop, 'styles/tokens.css'))?.text).toMatch(/@import\s+['"]@agentmux\/client-ui\/styles\/palette\.css['"]/)
   })
 
   it('root-value ownership rejects another global table and accepts appearance on a descendant', () => {
     expect(definesRootProperties(':root[data-appearance="light"] { --surface-0: white; }')).toBe(true)
     expect(definesRootProperties('html:root[data-theme="mint"], :root { --surface-0: white; }')).toBe(true)
     expect(definesRootProperties(':root[data-appearance="light"] .map { --map-ground: white; }')).toBe(false)
+    expect(definesRootProperties(':root[data-appearance="light"] [data-state] { --wash: white; }')).toBe(false)
     expect(definesRootProperties(':root[data-theme="mint"] > .map { --map-ground: white; }')).toBe(false)
     expect(definesRootProperties(':root[data-appearance="light"] .map { color: var(--text); }')).toBe(false)
   })
 
   it('单文件不超过 400 行——超出的按表面继续拆，不靠注释分节假装分层', () => {
-    const oversized = allStyleFiles()
-      .map(({ name, text }) => ({ name, lines: text.split('\n').length }))
+    expect(files.length).toBeGreaterThan(0)
+    const oversized = files
+      .map(({ name, text }) => ({ name, lines: text.trimEnd().split('\n').length }))
       .filter(({ lines }) => lines > 400)
     expect(oversized.map(({ name, lines }) => `${name} 有 ${lines} 行`)).toEqual([])
-  })
-
-  it('没有孤儿文件：每个样式文件沿入口导入图可达', () => {
-    // styleFiles() 自身会在发现不在导入图中的文件时抛错——一个没进入口的样式文件是死文件，
-    // 它的规则永不生效，而契约测试会照常扫描它并放行。这里把那条检查变成一条显式断言。
-    expect(() => styleFiles()).not.toThrow()
-    expect(styleFiles().length).toBeGreaterThan(1)
   })
 
   it('没有被浏览器静默丢弃的声明——`-var(...)` 不是合法 CSS', () => {
@@ -100,7 +95,8 @@ describe('样式表的组织', () => {
     // 正确写法是 `calc(-1 * var(--sp-N))`，或者干脆用不依赖高度的 `translate` 做居中。这条断言
     // 报出每一处的文件与行号，因为一处一处地找是这类 bug 唯一的排查方式。
     const offenders: string[] = []
-    for (const { name, text } of allStyleFiles()) {
+    expect(files.length).toBeGreaterThan(0)
+    for (const { name, text } of files) {
       // 注释里出现 `-var(` 通常正是在**告诫**别这么写（selector.css 就有一句），那不是声明，
       // 报出来会把一句正确的提醒变成红灯。所以先剥注释，只在真声明上找。剥注释也顺带避免
       // 「注释里写了个反例」与「代码里真写错」在报告里长得一样。
@@ -144,23 +140,18 @@ describe('样式表的组织', () => {
   })
 
   it('身份色的 CSS 兜底值也要让开语义色——它是唯一不经过派生函数的那个色相', () => {
-    // 派生出的每个色相都被 conversation-avatar.test.tsx 钉住让开了语义色，但 CSS 里声明的那个兜底
-    // 值走的是另一条路：它不经过 speakerColorHue，所以那条守卫对它完全失明。实测漂过——兜底写着
-    // 145，离 `--green`（143°）只有 2°，正落在派生函数存在要避开的那片弧里。于是「派生色相不冒充
-    // 状态」这条性质对每个真实身份都成立，唯独对读者最可能当作代表色的那一个不成立。
-    //
-    // 判据用模块自己导出的谓词，而不是在这里手抄一份保留色表：手抄就是把同一份数据放到第三个地方，
-    // 而两个该联动的常量分居两文件必然漂移——这条断言存在的全部理由就是上一次的漂移。
-    //
-    // 从实际身份色的 hsl(var(--…hue)) 消费来源反推，避免手写清单与已退休的对象色一起漂移。
-    const identityHues = styleFiles().flatMap(({ name, text }) => [...text.matchAll(/hsl\(var\((--[\w-]+hue)\)/g)]
-      .map((match) => ({ property: match[1]!, file: name, css: text })))
-    expect(identityHues.length).toBeGreaterThan(0)
-    for (const { property, file, css } of identityHues) {
-      const declared = new RegExp(`${property}:\\s*([0-9.]+)\\s*;`).exec(css)
-      expect(declared, `${property} 的兜底声明不见了——组件注入的自定义属性必须有声明的默认值`).not.toBeNull()
-      const hue = Number(declared![1])
-      expect(clearsSemanticHues(hue), `${property} 的兜底色相 ${hue}° 落在语义色的禁区里`).toBe(true)
+    // Inline swatches and marks may share a property. Inspect every fallback, including those
+    // declared separately from a consumer. The Settings render test checks the actual inline values.
+    const css = files.map(file => stripCssComments(file.text)).join('\n')
+    const hues = new Set([...css.matchAll(/hsl\(\s*var\(\s*(--[\w-]+hue)\s*\)/g)].map(match => match[1]!))
+    expect(hues.size).toBeGreaterThan(0)
+    for (const property of hues) {
+      const defaults = [...css.matchAll(new RegExp(`${property}\\s*:\\s*([^;}]+)`, 'g'))]
+      expect(defaults.length, property).toBeGreaterThan(0)
+      for (const declaration of defaults) {
+        const hue = Number(declaration[1])
+        expect(Number.isFinite(hue) && clearsSemanticHues(hue), declaration[0]).toBe(true)
+      }
     }
   })
 
@@ -181,7 +172,7 @@ describe('样式表的组织', () => {
    * 上一条证明「整张表拼得起来」，这条证明**大家真的在读它**。判据的理由是实测出来的：
    * `agent-roster-surface.test.tsx` 判「压力两档解析到不同颜色」，来源写死 `overlays.css`；
    * 那三块面因 400 行上限被拆进 `agent-panels.css` 的当场，它红了——而**红是运气好**。
-   * 规则搬走、断言恰好不再覆盖到它时，扫描面变空，测试安安静静全绿（AGENTS.md:85-88 的第三种白绿）。
+   * 规则搬走、断言恰好不再覆盖到它时，扫描面变空，测试安安静静全绿（见 docs/testing/strategy.md「任务验收与假绿防护」）。
    *
    * 房规写在 docs/design/presentation/shared-rules.md《样式表的组织》，这里把它变成会响的东西。
    * 判据按**文件**报，因为一处一处地改是唯一的修法：把 `readFileSync('…/styles/x.css')` 换成

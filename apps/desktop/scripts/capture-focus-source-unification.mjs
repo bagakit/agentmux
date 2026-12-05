@@ -365,14 +365,14 @@ try{
   });builder.onLoad({filter:/\.css$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8'); inputs.set(path,hash(source))
-    if (cardRelations && cardRelationMutation === 'card-heading-flush' && path.endsWith('/styles/focus-context.css')) {
+    if (cardRelations && cardRelationMutation === 'card-heading-flush' && path.endsWith('/styles/focus-project-lanes.css')) {
       const original = '--focus-card-heading-gap: var(--sp-2);'
       assert.equal(source.split(original).length, 2, 'One Cards heading gap')
       const code = source.replace(original, '--focus-card-heading-gap: 0px;')
       transformations.push({path:relative(root,path),mutation:cardRelationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return { contents: code, loader: 'css' }
     }
-    if (path.endsWith('/styles/focus-context.css') && (cardRelations && cardRelationMutation === 'dense-gutters' || agentPins && pinMutation === 'dense-pin-gutters')) {
+    if (path.endsWith('/styles/focus-project-lanes.css') && (cardRelations && cardRelationMutation === 'dense-gutters' || agentPins && pinMutation === 'dense-pin-gutters')) {
       const selector = '.focus-agent-pins > .focus-context-group__cards'
       const original = selector + ' {\n  gap: var(--focus-card-gap, var(--sp-3));'
       assert.equal(source.split(original).length, 2, 'One original Cards and Pinned routing gap')
@@ -396,7 +396,7 @@ try{
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'css' }
     }
-    if(creationRelations && creationMutation==='detach-creation-scroll' && path.endsWith('/styles/focus-context.css')){
+    if(creationRelations && creationMutation==='detach-creation-scroll' && path.endsWith('/styles/focus-project-lanes.css')){
       const target=/(\.focus-project-lanes__rows\s*\{[^}]*?\bposition:\s*)relative;/gu
       assert.equal([...source.matchAll(target)].length,1,'One creation scroll coordinate owner')
       const code=source.replace(target,'$1static;')
@@ -418,7 +418,7 @@ try{
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return{contents:code,loader:'css'}
     }
-    if(taskLayout && layoutMutation==='omit-detail-motion' && path.endsWith('/styles/focus.css')){
+    if(taskLayout && layoutMutation==='omit-detail-motion' && path.endsWith('/styles/focus-toolbar.css')){
       const target='transition: opacity 180ms var(--ease-enter), transform 180ms var(--ease-enter);'
       assert.equal(source.split(target).length,2,'One actual Focus History disclosure transition')
       const code=source.replace(target,'transition: none;')

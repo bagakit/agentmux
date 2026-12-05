@@ -11,8 +11,8 @@ const desktop = resolve(import.meta.dirname, '..'), repository = resolve(desktop
 const copy = await realpath(await mkdtemp(_hygiene_fixturePath("tmp/amx-goals-common-mutation-"))), copiedDesktop = join(copy, 'apps/desktop')
 const evidence = join(repository, '.tmp/goals-common-actions-mutations', ("attempt-" + (globalThis.crypto.randomUUID()) + ""))
 const resolver = 'src/renderer/src/lib/goals-common-actions.ts', config = 'src/renderer/src/lib/goals-common-actions-config.ts'
-const component = 'src/renderer/src/components/GoalsCommonActions.tsx', css = 'src/renderer/src/styles/goals.css'
-const inputs = [resolver, config, component, css, 'test/goals-common-actions.test.tsx', 'scripts/fixtures/goals-surface/entry.tsx', 'scripts/fixtures/goals-surface/common-actions.cjs']
+const component = 'src/renderer/src/components/GoalsCommonActions.tsx', css = 'src/renderer/src/styles/goals-index.css'
+const inputs = [resolver, config, component, css, 'src/renderer/src/styles/goals.css', 'test/goals-common-actions.test.tsx', 'scripts/fixtures/goals-surface/entry.tsx', 'scripts/fixtures/goals-surface/common-actions.cjs']
 const original = new Map(await Promise.all(inputs.map(async file => [file, await readFile(join(desktop, file))])))
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const hashes = values => Object.fromEntries([...values].map(([file, bytes]) => [file, digest(bytes)]))
@@ -25,10 +25,10 @@ const unitCases = [
   { label: 'management-starts-agent', file: component, before: 'function select(ref: GoalsCommonActionRef) { setSelected(ref);', after: "function select(ref: GoalsCommonActionRef) { void startGoalExploration('management started an Agent'); setSelected(ref);", test: 'creates one authored body', assertion: 'Management and save never start an Agent' }
 ]
 const renderCases = focusOnly ? [
-  { label: 'common-focus-clipped', file: css, before: '.goals-surface .goals-common :is(button,textarea):focus', after: '.goals-entry__actions > button:focus-visible', assertion: 'Common control focus remains inside its scroll-clipped bounds' }
+  { label: 'common-focus-clipped', file: css, before: '.goals-surface .goals-common button:focus', after: '.goals-entry__actions > button:focus-visible', assertion: 'Common control focus remains inside its scroll-clipped bounds' }
 ] : [
   { label: 'complete-body-unreadable', file: css, before: 'font: var(--fs-prose)/1.5 var(--font-sans);', after: 'font: 8px/1.5 var(--font-sans);', assertion: 'Complete common action body keeps readable prose size' },
-  { label: 'unbounded-common-reading', file: css, before: 'max-height: min(240px, 28vh);', after: 'max-height: none;', assertion: 'Initial and expanded actions share a bounded reading budget' }
+  { label: 'unbounded-common-reading', file: css, before: 'max-height: 220px;', after: 'max-height: none;', assertion: 'Initial and expanded actions share a bounded reading budget' }
 ]
 async function unit(label, test) {
   const runEvidence = join(evidence, label); await mkdir(runEvidence, { recursive: true })

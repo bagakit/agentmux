@@ -75,7 +75,7 @@ async function renderer({ label = 'full', density = false, mutate = false, inter
       dispose(){this.probeIdentity.disposed=true;return super.dispose()} }
   `)
   const loaded = {}, styles = {}, applied = []
-  const owner = 'packages/client-ui/src/styles/composer.css'
+  const owner = empty ? 'packages/client-ui/src/styles/composer-mailbox.css' : 'packages/client-ui/src/styles/composer-editor.css'
   const selector = empty ? '.composer-mailbox__empty' : '.composer-mailbox__folders > button'
   const property = empty ? 'padding' : 'min-height', mutatedValue = empty ? '32px 6px' : '48px'
   const mutatedDeclarations = new WeakSet()

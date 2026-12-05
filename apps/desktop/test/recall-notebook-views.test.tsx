@@ -6,10 +6,10 @@ import { reconcileNotesStorageResources } from '../src/renderer/src/lib/notes-st
 import { emptyNotebookState, applyNotebookChange } from '@agentmux/core/notebook-catalog'
 import { changeNotebook, useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { readStyleSheet } from './helpers/styles.js'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
 import { AgentMuxNotebookStore } from '../../../packages/core/src/notebook-store'
 import { NoteTitleFileWriter } from '@agentmux/host/note-title-file-writer'
@@ -142,7 +142,7 @@ beforeEach(() => {
   vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined)
   css = document.createElement('style')
-  css.textContent = readFileSync(resolve('apps/desktop/src/renderer/src/styles/survey.css'), 'utf8')
+  css.textContent = readStyleSheet('./survey.css')
   document.head.append(css)
 })
 afterEach(async () => {

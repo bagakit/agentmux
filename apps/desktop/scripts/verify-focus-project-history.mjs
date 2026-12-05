@@ -18,7 +18,7 @@ const sourcePaths = [
   'apps/desktop/src/renderer/src/lib/focus-history-identity.ts',
   'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts',
   'apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx',
-  'apps/desktop/src/renderer/src/styles/focus.css',
+  'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/styles/recent-focus.css',
   'apps/desktop/src/renderer/src/store.ts'
 ]
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -117,7 +117,7 @@ async function verifyCompleteHistory() {
     'apps/desktop/src/renderer/src/store.ts',
     'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/main/ipc.ts',
     'apps/desktop/src/preload/index.ts', 'apps/desktop/src/shared/contracts.ts',
-    'apps/desktop/src/renderer/src/styles/focus.css',
+    'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/styles/recent-focus.css',
     'apps/desktop/test/focus-closed-session-history.test.tsx',
     'apps/desktop/scripts/fixtures/focus-project-history/vitest.closed-session.config.mts',
     'apps/desktop/scripts/fixtures/focus-project-history/tsconfig.closed-session.json',
@@ -202,7 +202,7 @@ async function verifyCompleteHistory() {
       if (gui.value.healthyRuns.length !== 3 || gui.value.healthyRuns.some(run => !run.sameId || !run.samePid || !run.ack)) throw new Error('Three actual healthy original Run/PID/ACK receipts required')
       if (gui.value.historyControlDelta.create || gui.value.historyControlDelta.resume || gui.value.historyControlDelta.stop) throw new Error('Readonly history must not control archived Runs')
       if (!gui.value.defaultCloseRetired || !gui.value.keepSessionPreserved || !gui.value.neverFocusedArchivedSource || !gui.value.restoredBodyAndLayout) throw new Error('Actual ordinary close, native/captured and restore facts required')
-      for (const path of paths.slice(0, 13)) if (gui.value.source[path] !== receipt.before[path]) throw new Error(`GUI/Source mismatch: ${path}`)
+      for (const path of paths.slice(0, 14)) if (gui.value.source[path] !== receipt.before[path]) throw new Error(`GUI/Source mismatch: ${path}`)
       command('gui-main-ancestry', ['git', 'merge-base', '--is-ancestor', gui.value.candidate, 'HEAD'])
       if (!gui.value.cleanup?.privateRootRemoved || gui.value.cleanup.errors?.length || gui.value.cleanup.remainingOwnedProcesses?.length) throw new Error('Ordinary private GUI cleanup must complete without remaining processes')
       if (!gui.value.compile?.candidate || gui.value.compile.candidate !== gui.value.candidate) throw new Error('Ordinary GUI must consume its exact complete-Main build candidate')

@@ -26,7 +26,7 @@ try {
   await build({ configFile: false, root: fixture, base: './', logLevel: 'error', esbuild: { jsx: 'automatic' },
     resolve: { alias: [...Object.entries(radixOverlayAliases).map(([find, replacement]) => ({ find, replacement })), ...aliases] }, define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
     plugins: [observe], worker: { format: 'es', plugins: () => [observe] }, build: { target: 'esnext', outDir: compiled, emptyOutDir: true } })
-  for (const file of ['AgentInformationReader.tsx', 'AgentTakeoverRelations.tsx', 'WorkspaceAgentRow.tsx', 'AgentInformationDetails.tsx', 'focus-context.css', 'store.ts'])
+  for (const file of ['AgentInformationReader.tsx', 'AgentTakeoverRelations.tsx', 'WorkspaceAgentRow.tsx', 'AgentInformationDetails.tsx', 'focus-context.css', 'agent-information-reader.css', 'store.ts'])
     assert.ok(Object.keys(inputs).some(path => path.endsWith('/' + file)), 'The actual Source consumer is compiled: ' + file)
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(compiled, 'index.html'), temporary, evidence],

@@ -94,7 +94,7 @@ try {
       const source = await readFile(path, 'utf8'); inputs.set(path, hash(source))
       let contents = source
       const mutant = process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT
-      if (mutant === 'split-identity' && path.endsWith('/styles/focus-context.css')) {
+      if (mutant === 'split-identity' && path.endsWith('/styles/focus-context-card.css')) {
         const before = ':is(.focus-context__avatar--compact-content, .focus-context__position) { visibility: hidden; }'
         assert.equal(source.split(before).length, 2, 'One identity replacement shared by the card and list')
         contents = source.replace(before, '.focus-context__avatar--compact-content { visibility: hidden; }')
@@ -104,7 +104,7 @@ try {
         contents += '\n.focus-context-menu:has(> .agent-menu-derive) { inline-size: 30rem; }'
         transformations.push({ path: relative(root, path), mutant, before: hash(source), compiledSource: hash(contents) })
       }
-      if (mutant === 'selected-frame' && path.endsWith('/styles/focus-context.css')) {
+      if (mutant === 'selected-frame' && path.endsWith('/styles/focus-context-card.css')) {
         const anchor = '.focus-context.is-selected { background: var(--focus-selected-surface); color: var(--text); }'
         const previous = '.focus-context.is-selected { background: var(--surface-3); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 72%, transparent), inset 3px 0 0 var(--green); }'
         assert.equal(source.split(anchor).length, 2, 'One original selected style owner')

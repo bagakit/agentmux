@@ -17,7 +17,8 @@ const evidenceRoot=process.env.AGENTMUX_GOALS_MUTATION_EVIDENCE_ROOT||join(repos
 const evidence = join(evidenceRoot, ("attempt-" + (globalThis.crypto.randomUUID()) + ""))
 const densityBaseline=process.env.AGENTMUX_GOALS_DENSITY_BASELINE||join(process.env.AGENTMUX_GOALS_EVIDENCE_ROOT||join(repository,'.tmp/goals-surface'),'density-baseline.json')
 const component = 'src/renderer/src/components/GlobalBoardSurface.tsx', alignment = 'src/renderer/src/components/GoalAlignment.tsx', css = 'src/renderer/src/styles/goals.css'
-const inputs = [component, 'src/renderer/src/components/GoalsCollection.tsx', alignment, css, 'src/renderer/src/components/GoalDetail.tsx', 'src/renderer/src/components/GoalsCommonActions.tsx', 'src/renderer/src/components/GoalProperties.tsx', 'src/renderer/src/lib/goal-presentation.ts', 'src/renderer/src/lib/workspace-projects.ts', ...(!densityOnly?['test/goals-page-maturity.test.tsx']:[]), 'scripts/fixtures/goals-surface/entry.tsx', 'scripts/fixtures/goals-surface/maturity.cjs']
+const indexCss = 'src/renderer/src/styles/goals-index.css'
+const inputs = [indexCss, component, 'src/renderer/src/components/GoalsCollection.tsx', alignment, css, 'src/renderer/src/components/GoalDetail.tsx', 'src/renderer/src/components/GoalsCommonActions.tsx', 'src/renderer/src/components/GoalProperties.tsx', 'src/renderer/src/lib/goal-presentation.ts', 'src/renderer/src/lib/workspace-projects.ts', ...(!densityOnly?['test/goals-page-maturity.test.tsx']:[]), 'scripts/fixtures/goals-surface/entry.tsx', 'scripts/fixtures/goals-surface/maturity.cjs']
 const original = new Map(await Promise.all(inputs.map(async file => [file, await readFile(join(desktop, file))])))
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const hashes = values => Object.fromEntries([...values].map(([file, bytes]) => [file, digest(bytes)]))
@@ -36,11 +37,11 @@ const unitCases = cohesionOnly ? [
 const returnOnly = process.argv.includes('--return-only')
 const renderCases = [
   { label: 'returned-focus-under-scrollbar', file: css, before: '.goals-common--managing .goals-common__manager { min-height: 0; overflow: auto; padding-inline-end: var(--sp-5); }', after: '.goals-common--managing .goals-common__manager { min-height: 0; overflow: auto; padding-inline-end: 0; }', test: 'return-only', assertion: 'Returned focus stays clear of the manager scrollbar' },
-  { label: 'narrow-detail-container-query-self-targeted', file: css, before: '.goals-surface--detail-open .goals-layout { flex-direction: column; }', after: '.goals-surface--detail-open { flex-direction: column; }', test: 'narrow-layout-only', assertion: 'Selected Goal detail occupies a real readable viewport' },
+  { label: 'narrow-detail-container-query-self-targeted', file: indexCss, before: '.goals-surface--detail-open .goals-layout { flex-direction: column; }', after: '.goals-surface--detail-open { flex-direction: column; }', test: 'narrow-layout-only', assertion: 'Selected Goal detail occupies a real readable viewport' },
   { label: 'reading-heading-hierarchy-flattened', file: css, before: '.goals-document h2 { display: flex; gap: var(--sp-4); margin: 0 0 var(--sp-4); color: var(--text); font-size: var(--fs-title);', after: '.goals-document h2 { display: flex; gap: var(--sp-4); margin: 0 0 var(--sp-4); color: var(--text); font-size: var(--fs-body);', assertion: 'Reading responsibilities have stronger heading hierarchy than prose' }
 ]
 const densityCases=[
-  {label:'top-actions-restacked',file:css,before:'.goals-entry__actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));',after:'.goals-entry__actions { display: grid; grid-template-columns: minmax(0, 1fr);',test:'density-start-only',assertion:'Wide full original requests are arranged in parallel'},
+  {label:'top-actions-restacked',file:indexCss,before:'.goals-entry__actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));',after:'.goals-entry__actions { display: grid; grid-template-columns: minmax(0, 1fr);',test:'density-start-only',assertion:'Wide full original requests are arranged in parallel'},
   {label:'detail-document-centered-away-from-boundary',file:css,before:'.goals-document { box-sizing: border-box; width: 100%; max-width: 960px; margin: 0;',after:'.goals-document { box-sizing: border-box; width: 100%; max-width: 960px; margin: 0 auto;',test:'density-detail-only',assertion:'Goal document starts 16–24px from the detail boundary'}
 ]
 async function unit(label, test) {

@@ -34,12 +34,12 @@ const chatMutant = process.env.AMUX_MOTE_CHAT_REFINEMENT_MUTANT
 const chatMutations = {
   'reading-column': ['apps/desktop/src/renderer/src/styles/mote-workface.css', '.activity-feed[data-mote-conversation="true"] .mote-conversation > .conversation-native-thread', '.activity-feed[data-mote-conversation="true"] > .conversation-native-thread'],
   'quiet-navigation': ['apps/desktop/src/renderer/src/styles/mote-page-navigation.css', 'border-bottom: 0; background: transparent;', 'border-bottom: 1px solid var(--line); background: var(--surface-2);'],
-  'agent-list-style': ['packages/client-ui/src/styles/composer-editor.css', '.composer-completion-popover .composer__suggestion-group[data-completion-layout="list"] { grid-template-columns: minmax(0, 1fr); }', '.composer-completion-popover .composer__suggestion-group[data-completion-layout="list"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }'],
+  'agent-list-style': ['packages/client-ui/src/styles/composer-editor-field.css', '.composer-completion-popover .composer__suggestion-group[data-completion-layout="list"] { grid-template-columns: minmax(0, 1fr); }', '.composer-completion-popover .composer__suggestion-group[data-completion-layout="list"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }'],
   'agent-list-hook': ['apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx', "group: 'Agents', layout: 'list',", "group: 'Agents',"]
 }
 assert.ok(!chatMutant || chatRefinement && chatMutations[chatMutant], 'Only a declared chat refinement probe supports this mutant')
 const chatMutation = { name: 'mote-chat-refinement-product-mutation', setup(plugin) {
-  plugin.onLoad({ filter: /\/(?:mote-workface\.css|mote-page-navigation\.css|composer-editor\.css|use-composer-candidates\.tsx)$/ }, async args => {
+  plugin.onLoad({ filter: /\/(?:mote-workface\.css|mote-page-navigation\.css|composer-editor-field\.css|use-composer-candidates\.tsx)$/ }, async args => {
     if (!chatMutant) return
     const [file, before, after] = chatMutations[chatMutant]
     if (path.relative(root, args.path) !== file) return

@@ -21,7 +21,7 @@ const typedPaths = [
   'apps/desktop/src/renderer/src/components/SessionMailbox.tsx', 'apps/desktop/src/renderer/src/components/ComposerOutbox.tsx',
   'apps/desktop/src/renderer/src/components/MailboxLocationContext.tsx'
 ]
-const stylePaths = ['packages/client-ui/src/styles/composer.css']
+const stylePaths = ['packages/client-ui/src/styles/composer-mailbox.css', 'packages/client-ui/src/styles/composer.css']
 const productPaths = [...typedPaths, ...stylePaths]
 const originals = Object.fromEntries(await Promise.all(productPaths.map(async path => [path, await readFile(join(root, path), 'utf8')])))
 const result = { schema: 'agentmux.mailbox-location-context-proof.v1', mode, passed: false, worktreeBase: base,

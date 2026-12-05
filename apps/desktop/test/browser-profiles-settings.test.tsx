@@ -185,7 +185,7 @@ describe('Settings › Browser Profiles', () => {
     expect(PROFILE_HUES.every(clearsSemanticHues)).toBe(true)
     await act(async () => $<HTMLButtonElement>('.browser-profile-editor__mark')!.click())
     const swatches = [...container.querySelectorAll<HTMLButtonElement>('.browser-profile-editor__hues > button[style]')]
-    expect(swatches).toHaveLength(PROFILE_HUES.length)
+    expect(swatches.map(button => button.style.getPropertyValue('--profile-hue'))).toEqual(PROFILE_HUES.map(String))
     await act(async () => swatches[1]!.click())
     expect(port.updateProfile).toHaveBeenLastCalledWith('p-personal', { hue: PROFILE_HUES[1] }, 'personal-token')
     await act(async () => $<HTMLButtonElement>('.browser-profile-editor__mark')!.click())

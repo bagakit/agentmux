@@ -7,7 +7,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const output = resolve(root, process.env.AGENTMUX_FOCUS_NAME_WIDTH_OUTPUT ?? (".tmp/focus-timeline-name-width-qualification-" + (globalThis.crypto.randomUUID()) + ""))
 mkdirSync(output, { recursive: true })
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const productPaths = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/lib/focus-timeline-name-width.ts', 'apps/desktop/src/renderer/src/hooks/useSidebarResize.ts', 'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx']
+const productPaths = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/styles/recent-focus.css', 'apps/desktop/src/renderer/src/lib/focus-timeline-name-width.ts', 'apps/desktop/src/renderer/src/hooks/useSidebarResize.ts', 'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx']
 const config = 'apps/desktop/scripts/fixtures/focus-timeline-name-width/vitest.owning.config.mts'
 const sourcePaths = [...productPaths, 'apps/desktop/test/focus-timeline-name-width.test.tsx', config, 'apps/desktop/scripts/fixtures/focus-timeline-name-width/tsconfig.owning.json', 'apps/desktop/scripts/verify-focus-timeline-name-width.mjs']
 const binding = () => Object.fromEntries(sourcePaths.map(file => [file, hash(readFileSync(resolve(root, file)))]))

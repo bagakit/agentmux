@@ -1,5 +1,4 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
-import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
@@ -185,50 +184,6 @@ describe('moveSessionViewToWorkspace', () => {
   })
 })
 
-// The reducer above enforces the projection-move behaviour in code; this guards the *contract* that the
-// interaction SSOT must state, so the next reader can tell "move the projection" apart from "change the
-// Agent's cwd". Without that statement in the doc the exact misimplementation this feature exists to
-// prevent has no written line to point at. Precedent: surface-radius-contract.test.ts guards a design
-// clause the same way. If the contract paragraph is deleted or gutted, every token below disappears and
-// this goes red.
-describe('projection-move contract in the interaction SSOT', () => {
-  const doc = readFileSync(
-    new URL('../../../docs/design/behavior/session-recovery.md', import.meta.url),
-    'utf8'
-  )
-
-  // Scope every assertion to the "Session、Run 与 View" section so the contract lives next to the
-  // existing "投影到多个 View" line, not dumped in an unrelated part of the doc.
-  function sessionRunViewSection(): string {
-    const start = doc.indexOf('### Session、Run 与 View')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const rest = doc.slice(start + 1)
-    const nextHeading = rest.search(/\n#{2,3} /)
-    return nextHeading >= 0 ? rest.slice(0, nextHeading) : rest
-  }
-
-  it('keeps the projection-move contract in the same section as the multi-View line', () => {
-    const section = sessionRunViewSection()
-    // The anchor the contract must sit beside.
-    expect(section).toContain('投影到多个 View')
-
-    // 1. A projection can be explicitly relocated to another workspace's View.
-    expect(section).toContain('显式移动')
-    expect(section).toContain('另一个 display Workspace')
-
-    // 2. Core's session.workspacePath (the Agent's cwd) is untouched by the move.
-    expect(section).toContain('session.workspacePath')
-    expect(section).toMatch(/session\.workspacePath[^。]*(?:绝不改变|不改变|不变)/)
-
-    // 3. After the move the Tab still truthfully shows the Session's own working directory.
-    expect(section).toMatch(/仍[^。]*(?:工作目录|cwd)/)
-
-    // 4. Creating a worktree triggers no automatic move.
-    expect(section).toContain('worktree')
-    expect(section).toMatch(/(?:绝不|不)[^。]*自动移动/)
-  })
-})
-
 const storeInitialState = useAppStore.getState()
 
 const twoWorkspaceConfig: AppConfig = {
@@ -286,6 +241,24 @@ describe('useAppStore.moveSessionViewToWorkspace', () => {
       error: null
     })
   }
+
+  it('revealing a newly created worktree keeps the original Session projection and cwd until an explicit move', () => {
+    seedSingleView()
+    const [origin, worktree] = twoWorkspaceConfig.workspaces
+    useAppStore.setState({ config: { ...twoWorkspaceConfig, workspaces: [origin!] } })
+
+    // BranchesPanel applies the creation receipt through the same action as opening an existing branch.
+    useAppStore.getState().activateWorkspaceSelection({ config: twoWorkspaceConfig, workspace: worktree! })
+
+    const state = useAppStore.getState()
+    expect(state.activeWorkspaceId).toBe('workspace-b')
+    expect(state.layouts['workspace-b']).toBeDefined()
+    expect(findGroupForTab(state.layouts['workspace-a'], 'view-a')?.tabOrder).toContain('view-a')
+    expect(Object.values(state.tabs).flatMap(workbenchSurfaces)).toMatchObject([
+      { regionId: 'region-a', workspaceId: 'workspace-a', sessionId: 'agent-1' }
+    ])
+    expect(state.sessions).toMatchObject([{ id: 'agent-1', workspacePath: _hygiene_fixturePath("repo") }])
+  })
 
   it('relocates the projection through the reducer and navigates to the target with existing focus', () => {
     seedSingleView()

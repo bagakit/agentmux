@@ -6,7 +6,8 @@ import { changeNotebook, useNotebookLibrary } from '../src/renderer/src/lib/note
 import { readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { readStyleSheet } from './helpers/styles.js'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { act } from 'react'
@@ -141,7 +142,7 @@ beforeEach(() => {
   vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined)
   css = document.createElement('style')
-  css.textContent = readFileSync(resolve('apps/desktop/src/renderer/src/styles/survey.css'), 'utf8')
+  css.textContent = readStyleSheet('./survey.css')
   document.head.append(css)
 })
 afterEach(async () => {
