@@ -121,15 +121,16 @@ function sameWorkingSource(before: AgentStatus['source'] | undefined, after: Age
     before === 'native-transcript' && after === 'native-hook'))
 }
 
-// The short status event omits turn identity and ordering counters. Only the
-// full Session can establish the retained turn, never its diagnostic detail.
+// A diagnostic string never establishes turn identity. Short events can
+// omit that identity even when only the display text changed.
 function workingDisplayFacts({ observedAt, evidenceRevision, currentActivityRevision, stateEnteredAt, detail, nativeTurnId, source, ...facts }: AgentStatus,
   retainedTurn: string | undefined) {
-  return { ...facts, nativeTurnId: nativeTurnId ?? retainedTurn, detail: retainedTurn ? undefined : detail }
+  return { ...facts, nativeTurnId: nativeTurnId ?? retainedTurn }
 }
 
-function sameWorkingDisplay(before: AgentStatus, after: AgentStatus, retainedTurn: string | undefined): boolean {
+function sameWorkingDisplay(before: AgentStatus, after: AgentStatus, retainedTurn: string | undefined, running: boolean): boolean {
   return before.state === 'working' && after.state === 'working' && !before.failure && !after.failure &&
+    (before.detail === after.detail || running && !before.continuity && !after.continuity) &&
     sameWorkingSource(before.source, after.source, retainedTurn) &&
     shallow(workingDisplayFacts(before, retainedTurn), workingDisplayFacts(after, retainedTurn))
 }
@@ -152,20 +153,21 @@ function mainObservation(session: AgentSessionSnapshot, now: number) {
   return observeAgent(main, now)
 }
 
-/** Hidden workfaces defer clocks, usage and same-turn diagnostics until reveal. */
+/** Hidden workfaces defer clocks, usage and ordinary working diagnostics until reveal. */
 export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, next: SessionSnapshot | undefined): boolean {
   if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.control !== next.control) return false
   const before = previous.semanticStatus, after = next.semanticStatus
+  const running = next.processState === 'running'
   const retainedTurn = before?.state === 'working' && !before.failure && before.nativeTurnId === after?.nativeTurnId &&
-    next.processState === 'running' && next.status.state === 'working' && !next.status.failure &&
+    running && next.status.state === 'working' && !next.status.failure &&
     sameWorkingSource(before.source, next.status.source, before.nativeTurnId)
     ? before.nativeTurnId : undefined
   if (previous.status !== next.status) {
-    if (!sameWorkingDisplay(previous.status, next.status, retainedTurn)) return false
+    if (!sameWorkingDisplay(previous.status, next.status, retainedTurn, running)) return false
   }
   if (before !== after) {
     if (next.status.state !== 'working' || !before || !after || before.stateEnteredAt !== after.stateEnteredAt ||
-      !sameWorkingDisplay(before, after, retainedTurn)) return false
+      !sameWorkingDisplay(before, after, retainedTurn, running)) return false
   }
   // Reconfirming the same binding advances its observation time. Handle,
   // confirmation, source observations and every other field still compare below.

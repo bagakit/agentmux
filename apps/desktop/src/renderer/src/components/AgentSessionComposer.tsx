@@ -139,10 +139,7 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
     nativeBinding, nativeConfirmation, nativeSourceObservation, mainSessionActivity } = session
   return { ...common, kind: session.kind, control, providerId, executorId, label, capabilities,
     statusSource: status.source, settledAt: status.state === 'done' ? status.observedAt : undefined,
-    // A working diagnostic is only displayed by the identity disclosure. Reveal
-    // reads the latest row even when no native turn ID was reported.
-    detail: !visible && processState === 'running' && status.state === 'working' && !status.failure && !status.continuity
-      ? undefined : status.detail,
+    detail: status.detail,
     continuity: status.continuity, continuityReason: status.continuityReason,
     ...(includeRecoveryFacts && session.continuityOperations ? { continuityOperations: session.continuityOperations } : {}),
     ...(inputEpoch === undefined ? {} : { inputEpoch }), ...(structuredPromptInput ? { structuredPromptInput } : {}),
