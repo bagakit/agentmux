@@ -60,6 +60,57 @@ async function fixture() {
   return { ...h, queue, rpc, participant, cli, cliRaw, append, revoke }
 }
 
+it('explains a direct input addressed to an exited Run without replay or false delivery', async () => {
+  const f = await fixture()
+  f.inner.kernel.status = vi.fn(async (id: string) => id === 'run-recipient'
+    ? { ...f.run(id), state: { type: 'exited', exitCode: 0, exitSignal: null } } : f.run(id))
+  const cut = (await f.queue.messageChanges()).cut
+  const messageId = 'original-direct'
+  const sent = await f.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' },
+    text: 'Original body', execution: 'immediate', operationId: 'direct-op', messageId })
+  const key = sent.inputReceipt!.key
+  await vi.waitFor(async () => {
+    const { input } = await f.rpc.call('agent.input.inspect', { key })
+    expect(input).toMatchObject({ status: 'waiting', admission: null, control: { state: 'enabled',
+      waiting: { wake: 'explicit-rejoin' } } })
+  }, { timeout: 5000 })
+  const recipient = await f.participant('recipient')
+  const read = await recipient.call('message.read', { messageId })
+  expect(read.message?.envelope).toMatchObject({ body: 'Original body', recipientRunId: 'run-recipient' })
+  expect(read.message?.delivery).toMatchObject({ state: 'queued', reason: expect.stringContaining('original Run') })
+  const issues = (await f.queue.messageChanges(cut)).changes.filter(change => change.recordKind === 'delivery-issue')
+  expect(issues.map(change => change.messageId)).toEqual([messageId])
+  expect((await f.rpc.call('message.ls', { direction: 'outgoing' })).messages[0]?.delivery).toEqual(read.message!.delivery)
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('explains an older direct queue after exact Run retirement on both original participants', async () => {
+  const f = await fixture()
+  const original = (await f.store.readMetadata('recipient'))!
+  await f.append('ordinary')
+  const ref = (await f.queue.readByMessageId('ordinary'))!
+  const messageId = 'previous-direct'
+  const { schema: _schema, ...base } = ref.envelope
+  await f.queue.append({ ...base, messageId, operationId: 'direct-op', execution: 'immediate', sourceChannel: 'cli' })
+  const recipient = await f.participant('recipient')
+  expect((await recipient.call('message.read', { messageId })).message?.delivery.reason).toBeUndefined()
+  await f.store.compareAndSwap(original, { ...original, run: { runId: 'restored-run' }, retiredRuns: [original.run] })
+  await f.inner.registry.load('local')
+  const before = await f.queue.readJournal()
+  const read = (await f.cli(['message', 'read', '--message-id', messageId])).message
+  expect(read.delivery).toMatchObject({ state: 'queued', reason: expect.stringContaining('original Run') })
+  const incoming = await recipient.call('message.ls', { direction: 'incoming' })
+  expect(incoming.messages.find(row => row.envelope.messageId === messageId)?.delivery).toEqual(read.delivery)
+  expect(incoming.messages.find(row => row.envelope.messageId === 'ordinary')?.delivery).toEqual(ref.delivery)
+  expect((await f.rpc.call('message.ls', { direction: 'outgoing' })).messages[0]?.delivery).toEqual(read.delivery)
+  expect(await f.queue.readJournal()).toEqual(before)
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  await f.queue.recordDeliveryIssue(messageId, 'Original transport observation')
+  expect((await f.client.readMessage({ messageId }))?.delivery.reason).toBe('Original transport observation')
+  await f.queue.recordDelivery(messageId, 'delivered')
+  expect((await recipient.call('message.read', { messageId })).message?.delivery).toEqual({ state: 'delivered', at: expect.any(Number) })
+})
+
 it('source CLI preserves ordinary Inbox references and sends an explicit immediate original through the existing message Input owner', async () => {
   const f = await fixture(), body = 'Original managed body\n<amux>authored example</amux>  '
   await f.cli(['agent', 'send', '--to-session', 'recipient', '--text', body, '--operation-id', 'ordinary-op', '--message-id', 'ordinary-mid'])
