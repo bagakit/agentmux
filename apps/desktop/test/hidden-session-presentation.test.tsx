@@ -270,10 +270,10 @@ it.for(['agent-status', 'agent-session'] as const)('defers %s working details wi
   const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
   await act(async () => { editor.editor.commands.setTextSelection({ from: 3, to: 6 }) })
   await show(false)
-  const before = rendererPerformance.snapshot().consumers.composer.hidden
+  const before = rendererPerformance.snapshot().consumers
   const updates = 10
   for (let sequence = 1; sequence <= updates; sequence++) await act(async () => publish(sequence))
-  const after = rendererPerformance.snapshot().consumers.composer.hidden
+  const after = rendererPerformance.snapshot().consumers
   const latest = `Working observation ${updates}`
   expect(useAppStore.getState().sessions[0]?.status.detail).toBe(latest)
   expect(dom.container.querySelector('[aria-label="Interrupt the current turn"]')).toBeTruthy()
@@ -283,8 +283,14 @@ it.for(['agent-status', 'agent-session'] as const)('defers %s working details wi
   expect(dom.draft()).toBe('Keep my draft')
   await dom.click('.composer-agent-identity button')
   expect(document.querySelector('.agent-state-face__facts')?.textContent).toContain(latest)
-  const delta = { changes: after.changes - before.changes, commits: after.commits - before.commits }
-  expect(delta).toEqual({ changes: 0, commits: 0 })
+  const delta = {
+    checks: after.composer.hidden.checks - before.composer.hidden.checks,
+    changes: after.composer.hidden.changes - before.composer.hidden.changes,
+    commits: after.composer.hidden.commits - before.composer.hidden.commits,
+    paneChecks: after.sessionPane.hidden.checks - before.sessionPane.hidden.checks,
+    paneCommits: after.sessionPane.hidden.commits - before.sessionPane.hidden.commits
+  }
+  expect(delta).toEqual({ checks: 0, changes: 0, commits: 0, paneChecks: 0, paneCommits: 0 })
   Object.assign(task.meta, { benchmark: { [type]: { updates, ...delta } } })
 })
 
