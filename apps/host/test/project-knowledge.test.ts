@@ -1,3 +1,4 @@
+import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { AgentMuxControlServer } from '@agentmux/core'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -133,3 +134,32 @@ it('bounds body reads across sources and keeps filename discovery usable after t
   expect(names.documents).toHaveLength(36)
   expect(read).not.toHaveBeenCalled()
 },30000)
+
+it('shares a source across sibling Topics without changing its original Zone or reading overlapping Markdown twice',async()=>{
+  const {spaceId,source,change,open,ordinary,spatial}=await fixture()
+  const {revision,graph}=(await spatial.read())!
+  const topicId='23456789ABCD'
+  const withTopic=addProjectTopic(graph,{spaceId,sourceZoneId:'first',topicId,title:'Research',expectedRevision:revision})
+  await spatial.commit({expectedRevision:revision,graph:withTopic})
+  const original=source('first')
+  const resource={...original.resource,zoneId:projectTopicZoneId(topicId)}
+  await change(original,0)
+  await expect(change({...original,resource},1)).rejects.toThrow(/already included/i)
+  const owner=open()
+  expect(await owner.call('topic.knowledge.project',{spaceId})).toMatchObject({revision:1,sources:[original]})
+  const file={...source('first',true),resource}
+  await change(file,1)
+  await change(source('second'),2)
+  const read=vi.spyOn(ordinary,'read')
+  const results=await owner.call('topic.knowledge.project',{spaceId,query:'evidence'})
+  expect(results.unavailable).toEqual([])
+  expect(results.documents).toEqual([
+    {path:'docs/search.md',sourceIndex:0,snippet:'# Evidence first'},
+    {path:'docs/search.md',sourceIndex:2,snippet:'# Evidence second'}
+  ])
+  expect(read).toHaveBeenCalledTimes(2)
+  await change(original,3,'remove')
+  const remaining=await owner.call('topic.knowledge.project',{spaceId,query:''})
+  expect(remaining.sources).toEqual([file,source('second')])
+  expect(remaining.documents).toHaveLength(2)
+})

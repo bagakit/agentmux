@@ -77,13 +77,18 @@ it('opens the default Zone Markdown within a Topic backed by that same working d
   const read=vi.spyOn(api.files,'readPublic').mockResolvedValue({resource:{...resource,path:'docs/search.md'},
     result:{status:'read',document:{path:'docs/search.md',content:'Original',revision:'rev'}}})
   const props={workspace,spaceId,resource:{...resource,zoneId},candidate:null,onClear:vi.fn(),onClose:vi.fn()}
-  await dom.render(<ProjectKnowledgePanel {...props}/>)
+  await dom.render(<ProjectKnowledgePanel {...props} candidate={{...source,resource:props.resource}}/>)
+  const add=dom.container.querySelector<HTMLButtonElement>('button.topic-knowledge-row')!
+  expect(add.textContent).toContain('Already included')
+  expect(add.disabled).toBe(true)
   await dom.click('.project-knowledge__body > .project-knowledge__line:last-child button')
   expect(read).toHaveBeenCalledWith(expect.objectContaining({zoneId:resource.zoneId,path:'docs/search.md'}))
   expect(open).toHaveBeenCalledWith(workspace,'docs/search.md')
   expect(execute).not.toHaveBeenCalled()
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selection)
-  await dom.render(<ProjectKnowledgePanel {...props} resource={{...resource,zoneId,zonePath:fixturePath('other')}}/>)
+  const other={...resource,zoneId,zonePath:fixturePath('other')}
+  await dom.render(<ProjectKnowledgePanel {...props} resource={other} candidate={{...source,resource:other}}/>)
+  expect(dom.container.querySelector<HTMLButtonElement>('button.topic-knowledge-row')!.disabled).toBe(false)
   expect(dom.container.textContent).toContain('Locate original directory')
   expect(execute).not.toHaveBeenCalled()
   await dom.click('.project-knowledge__body > .project-knowledge__line:last-child button')
