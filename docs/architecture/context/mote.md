@@ -16,6 +16,12 @@ Mote Context 的主体是原 Mote。其[主对话和工作](../../../apps/host/s
 
 私聊、群聊或对外共享的 Agent 不能借 Main 的订阅向其受众透露人的资料。关于哪些事件可以带入其他会话、何时需要询问创建者，见[主动感知与外部沟通](../../design/behavior/motes-and-coordination.md#主动感知与外部沟通)。
 
+## 暂停与恢复接收
+
+[授权库](../../../apps/host/src/context/store.ts)把接收状态与版本按订阅单独保存。没有更改记录的既有授权沿用开启状态和版本零。切换须核对原目标和当前版本，恢复时还须确认当前 Home 仍是原 Mote。原 Home 暂不可用时本机用户仍能停止这条授权的接收。相同版本的重试只确认紧邻的同一结果，其他冲突须重读。
+
+[心跳](../../../apps/host/src/context/mote/index.ts)和[事件采集](../../../apps/host/src/automation-hook-runner.ts)分别检查这次接收的版本。暂停后即便马上恢复，旧请求也不能提交迟到的一页。开关与[规则](../../../apps/host/src/automation-rules.ts)在同一事务内生效，取消未提交的批次，保留已交付和投递不明的回执。启用中的规则更新版本，旧执行者的读取资格随之终止。重新接收时只观察新事件，心跳记录从当前已存位置开始。原已阅位置独立保存。
+
 ## 自动化 Thread 的身份和投递
 
 [Automation 会话目标](../../design/behavior/conversation-input.md#automation-目标与单次投递)由原关系提供身份。时间和事件通过同一入口把 Thread 策略解析为地址，既有持久键保持不变。按规则读取发生项和回执，按会话排队。指定主对话时用原 Home 的角色读取器，指定 Agent 时用 Core 的持久归属。两者只接续当前确认的私有 Session，不在自动化 Thread 表中另建接任关系。选择已有 Thread 要核实原表中的 Home、Mote 和可复用范围，不能用外部会话、未确认归属或已授权查阅命中的专属 Thread。

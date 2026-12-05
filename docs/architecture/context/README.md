@@ -27,6 +27,8 @@
 
 Desktop 在 [Human Connectors](../../../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx) 查看用户适配器能力和核验结果。[Sources](../../../apps/desktop/src/renderer/src/components/settings/context/HumanSourcesPane.tsx) 按账号与会话管理本机个人来源，全程无需 Mote Home。[Access & Permissions 和 Subscriptions](../../../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx) 才按原 Home 查询授权和进度。三者沿用本机用户的 Core RPC。单次批准沿用原回执，桌面设置不接入发送方法。打开各页不产生发送批准，也不推进已阅位置。
 
+[Sharing overview](../../../apps/desktop/src/renderer/src/components/settings/context/ContextSharingPane.tsx) 从人的授权出发，按原会话查看所有接收方。[Mote 日历的 Context](../../../apps/desktop/src/renderer/src/components/MoteCalendarContext.tsx) 从一个接收方出发。两侧都通过同一个 `context.delivery` 修改一条订阅。授权决定接收方、来源和上限，接收开关决定当前能否使用这份授权，自动化规则决定哪些新事件能发起工作。
+
 ## AMUX 如何连接两侧
 
 [Host 装配入口](../../../apps/host/src/context/index.ts)把两侧接入同一份 [Core 协议](../../../packages/core/src/context/amux.ts)。命令行和内部调用经同一份订阅与操作记录。协议名 `UserContext`、CLI `amux context` 和原库名保留，指向 AMUX 提供的人侧访问能力。这里的 AMUX 指 AgentMux 在两类上下文之间做的授权和路由。

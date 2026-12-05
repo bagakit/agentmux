@@ -123,6 +123,20 @@ create a new ID to change the scope.
 Private backfills do not extend them. Revoking the last subscription ends shared
 collection. Personal collection remains available only if the user enabled it.
 
+## Manage subscriptions independently
+
+<!-- amux:generated command:context.sharing -->
+<!-- amux:generated command:context.delivery -->
+
+As the local user, call sharing with {} for a page across all Motes, even without a personal
+archive. Check the exact target and conversation. Inspect receiving separately from the grant.
+Use the current deliveryRevision as expectedRevision. After an uncertain change read back the
+original subscription before retrying. A new grant with receiving false starts paused.
+Pausing keeps the grant and reviewed position. When resumed, shared history may include
+arrivals during the pause. Live rules only trigger on new arrivals after resumption.
+Previously delivered work and other subscriptions remain independent. Revoke to end the grant
+and withdraw unused approvals. Treat the latest saved event as a receipt, not a live health check.
+
 ## Read on a Mote heartbeat
 
 <!-- amux:generated command:context.ls -->

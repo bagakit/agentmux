@@ -32,6 +32,12 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - 携带来源的跨会话披露先由本机用户调用 `context.disclose`，提供另一会话的订阅、来源、确定正文与操作 ID，并以 `origin` 指定原订阅与原件序号。两个授权须属于同一 Mote。只允许披露可读的当前全文版本。此时状态为 `disclosed`，执行发送还需要单独对完全相同的参数批准。写入前重新验证原件和双方授权。任一授权撤销使未使用的许可失效。Agent 读取未执行的披露回执也须复核原件。用户本人仍可核对原回执。
 - 只有本机用户能通过 `context.approve` 确认原订阅、来源、正文和操作 ID。批准不发送。`context.send` 只消费原批准。适配器先核对原账号，在外部写入前必须调用并等待一次 `assertCurrent`。Host 复核原权限并将该操作持久占用为未知，只有核实平台发送回执才能改为已发送。未到这一边界的认证失败保留原批准。未知时沿 `context.inspect` 和原平台核实，不自动重发。`context.revoke` 撤销有效授权及尚未使用的批准，不撤回在途操作。
 
+### 按授权管理接收
+
+- 仅本机用户可以用 `context.sharing`（`amux context sharing`）查所有未撤销授权。可用 `source` 过滤一个精确来源，按 `next` 传入 `after`，每页最多 50 项。每项返回 `subscription` 和 `hook`，有个人来源时带 `personal`，有记录时带最近一条 `latest`。这是本地配置和回执快照。
+- `context.subscribe` 可给出 `receiving: false` 仅授予范围。直接调用省略时即开始接收。已有订阅用 `context.delivery`（`amux context delivery`），仅本机用户可提交原 `target`、`subscriptionId`、布尔值 `receiving` 和从 `deliveryRevision` 读到的 `expectedRevision`。以返回的订阅为准，版本冲突后先重读。暂停保留授权、规则、历史和已阅进度。撤销后原编号不能重开。
+- `context.ls` 与 `automation.hooks` 可以在原目标下按 `subscriptionId` 精确查询，和翻页参数 `after` 互斥。本机用户可查看暂停项，Main 只列出开启项。本机用户得到的 Hook 可带 `context`，列出接收状态、消息保留方式、读取级别和是否仅历史。该信息不授予执行者读取权。
+
 ## 调用者与授权
 
 所有方法都要求已认证的调用者：经可信传输认证的人（`user`）或设备（`device`），或经 Session capability 认证的托管 Agent。JSON 参数中的身份、作者或 `authorizedBy` 不授予任何权限；写操作的操作者由服务从传输上下文填入。
