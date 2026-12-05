@@ -5,20 +5,28 @@ import { resolve, relative } from 'node:path'
 import base from './vitest.focus-project-appearance.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
-  'switch-existing-agent': ['renderer/src/lib/mote-task-handoff.ts', 'session.control.agentSessionId !== reference.sessionId', 'false'],
-  'native-answer': ['renderer/src/store.ts', 'if (options?.focusTask && !options.moteMain)', 'if (false)'],
-  'scan-closed-picker': ['renderer/src/components/FocusTaskAgentField.tsx', 'open ? state.sessions : null', 'state.sessions'],
-  'no-task': ['renderer/src/lib/focus-group-task.ts', "if (kind !== 'learn') return getAmuxProtocolTemplate('focus-task', kind)", "if (kind !== 'learn') return 'Read the original Focus selection.'"],
-  'wrong-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId)', 'openFocusGroupAgentLauncher(useAppStore.getState().config!.workspaces.find(p => p.id === useAppStore.getState().activeWorkspaceId)!, prompt, current, focusTask, executorId)'],
+  'duplicate-single-custom': ['renderer/src/components/FocusGroupDiscussion.tsx', 'single ? [] : deriveTaskActions(', 'false ? [] : deriveTaskActions('],
+  'drop-single-custom': ['renderer/src/components/FocusAgentDerive.tsx', 'onDerived={derive.onDerived} ', ''],
+  'drop-group-custom': ['renderer/src/components/FocusGroupDiscussion.tsx', 'single ? [] : deriveTaskActions(', 'sourceCount === 1 ? [] : deriveTaskActions('],
+  'choose-first-source': ['renderer/src/components/FocusGroupDiscussion.tsx', 'reference.selection.references.length === 1', 'reference.selection.references.length >= 1'],
+  'forget-source-region': ['renderer/src/components/FocusAgentDerive.tsx', 'setReference(focusAgentMenuLocation(useAppStore.getState(), session).reference)', 'setReference(undefined)'],
+  'reuse-source-run': ['renderer/src/components/FocusAgentDerive.tsx', '!sameAgentControl(current.control, context.control)', 'false'],
+  'lose-source-review': ['renderer/src/components/FocusAgentDerive.tsx', 'active ? derive.review : null', 'active && container ? derive.review : null'],
+  'keep-origin-open': ['renderer/src/components/FocusAgentDerive.tsx', 'invoked.current = true; origin.dismiss()', 'invoked.current = true'],
+  'ignore-fork-source': ['renderer/src/components/FocusAgentDerive.tsx', '!currentForkSourceMatches(action, current)', 'false'],
+  'switch-existing-agent': ['renderer/src/lib/session-presentation.ts', 'session.control.agentSessionId === target.sessionId', 'true'],
+  'native-answer': ['renderer/src/store.ts', 'if (options?.taskDelivery)', 'if (false)'],
+  'no-task': ['renderer/src/lib/agent-task-presets.ts', "if (kind !== 'learn') return getAmuxProtocolTemplate('focus-task', kind)", "if (kind !== 'learn') return 'Read the original Focus selection.'"],
+  'wrong-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId, allowedExecutorIds)', 'openFocusGroupAgentLauncher(useAppStore.getState().config!.workspaces.find(p => p.id === useAppStore.getState().activeWorkspaceId)!, prompt, current, focusTask, executorId, allowedExecutorIds)'],
   'include-unselected': ['renderer/src/components/FocusGroupDiscussion.tsx', 'selection?.size ? lane.contextRefs.filter(reference => selection.has(focusContextIdentityKey(reference.hostId, reference.id))) : lane.contextRefs', 'lane.contextRefs'],
   'live-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'const { scopeKey, project: exactProject } = source', 'const { scopeKey } = source; const exactProject = lane.collection ? undefined : projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId)'],
   'read-closed-directory': ['renderer/src/components/FocusGroupDiscussion.tsx', 'if (!active) source.active = false', 'if (!active) { source.active = false; contexts.flatMap(context => context.workspace ? [context.workspace] : []) }'],
   'fixed-project-select': ['renderer/src/components/FocusGroupDiscussion.tsx', 'className="focus-group-discussion__project">{exactProject ?', 'className="focus-group-discussion__project">{false ?'],
   'stale-launcher-reference': ['renderer/src/store.ts', 'if (clearFocusReference) delete notes[owner]', 'if (false) delete notes[owner]'],
-  'latest-launcher-receipt': ['renderer/src/components/MoteTaskAction.tsx', 'open(capturedRecipient, original); return', 'open(capturedRecipient, Object.values(ownedResults ?? {}).at(-1)); return'],
-  'hide-admitted-receipts': ['renderer/src/components/MoteTaskAction.tsx', 'Object.entries(ownedResults ?? {}).map', 'Object.entries(actions.length ? ownedResults ?? {} : {}).map'],
-  'lose-refused-retry': ['renderer/src/components/MoteTaskAction.tsx', "{ state: 'not-queued', ...task, detail: preparation.detail }", "{ state: 'unconfirmed', ...task, detail: preparation.detail }"],
-  'scan-unchanged-members': ['renderer/src/components/FocusGroupDiscussion.tsx', '[active, source, lane.contextRefs])', '[active, source, lane.contextRefs, hosts])']
+  'latest-launcher-receipt': ['renderer/src/components/AgentTaskAction.tsx', 'open(capturedRecipient, original); return', 'open(capturedRecipient, Object.values(ownedResults ?? {}).at(-1)); return'],
+  'hide-admitted-receipts': ['renderer/src/components/AgentTaskAction.tsx', 'Object.entries(ownedResults ?? {}).map', 'Object.entries(actions.length ? ownedResults ?? {} : {}).map'],
+  'lose-refused-retry': ['renderer/src/components/AgentTaskAction.tsx', "{ state: 'not-queued', ...task, detail: preparation.detail }", "{ state: 'unconfirmed', ...task, detail: preparation.detail }"],
+  'scan-unchanged-members': ['renderer/src/components/FocusGroupDiscussion.tsx', '[active, source, laneMembers])', '[active, source, laneMembers, hosts])']
 } as const
 const selected = process.env.AGENTMUX_FOCUS_GROUP_MUTANT as keyof typeof mutations | undefined
 if (selected && !mutations[selected]) throw Error('Unknown Focus group source inverse')

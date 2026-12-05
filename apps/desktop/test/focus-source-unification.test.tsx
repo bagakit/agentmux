@@ -37,7 +37,7 @@ import { originalSourceGroupProjectionId, originalSourceInputOwnerKey, originalS
 import { mountedRegionKey, mountedSpaceInput } from '../src/renderer/src/lib/space-mount-view'
 import * as mountedSessions from '../src/renderer/src/lib/space-mount-sessions'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
-import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from '../src/renderer/src/lib/focus-agent-directory'
+import { createAgentDirectorySelector, filterAgentDirectory } from '../src/renderer/src/lib/agent-directory'
 import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -572,8 +572,8 @@ it('different original Runtimes with the same raw SID remain separate ordinary c
   expect(remote).not.toBe(local)
   expect(remote.dataset.sessionId).not.toBe(SID)
   await vi.waitFor(async () => { await act(async () => {}); expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap) })
-  const select = createFocusAgentDirectorySelector()
-  const mention = filterFocusAgentDirectory(select(useAppStore.getState()), '真正远端的独立任务')
+  const select = createAgentDirectorySelector()
+  const mention = filterAgentDirectory(select(useAppStore.getState()), '真正远端的独立任务')
   expect(mention).toHaveLength(1)
   expect(mention[0]).toMatchObject({ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, recap: foreignRecap, reference: null })
   expect(remote.textContent).not.toContain(localRecap)
@@ -2668,12 +2668,12 @@ it.each([4, 40])('updates one visible recap without deriving %i other Source car
   await mountIndependentFocusSources(f, count)
   const current = () => sourceProjectionObservation.value!
   expect(cards()).toHaveLength(1)
-  const select = createFocusAgentDirectorySelector()
+  const select = createAgentDirectorySelector()
   const directory = () => select(useAppStore.getState())
   const independent = () => directory().filter(entry => entry.runtimeId === f.b.owner.runtimeId)
   const initialOrder = independent().map(entry => entry.agentSessionId)
   expect(initialOrder).toHaveLength(count)
-  expect(filterFocusAgentDirectory(directory(), label)).toMatchObject([{ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, recap: foreignRecap }])
+  expect(filterAgentDirectory(directory(), label)).toMatchObject([{ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, recap: foreignRecap }])
   const card = cardWith(label), before = current()
   const [ref, notify] = watches.mock.calls[0]!, handle = await watches.mock.results[0]!.value
   expect(handle.closed.aborted).toBe(false)
@@ -2695,7 +2695,7 @@ it.each([4, 40])('updates one visible recap without deriving %i other Source car
       await act(async () => {})
       expect(cardWith(label).textContent).toContain(latest)
     })
-    expect(filterFocusAgentDirectory(directory(), label)).toMatchObject([{ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, recap: latest }])
+    expect(filterAgentDirectory(directory(), label)).toMatchObject([{ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, recap: latest }])
     peerWrites = writes.mock.calls.filter(([key]) => peers.has(key)).length
     peerReads = reads.mock.calls.filter(([key]) => peers.has(key)).length
     expect(reads.mock.calls.some(([key]) => key === subject)).toBe(true)

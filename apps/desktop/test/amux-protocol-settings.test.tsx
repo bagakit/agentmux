@@ -12,7 +12,7 @@ vi.mock('@agentmux/core/amux-protocol', async importOriginal => {
 import { AGENTMUX_PROTOCOL_CATALOG } from '@agentmux/core/amux-protocol'
 import { AGENTMUX_PROTOCOL_CATALOG as generatedGuideCatalog } from '../../../packages/core/src/amux-protocol.js'
 import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills'
-import { focusGroupTaskPrompt } from '../src/renderer/src/lib/focus-group-task'
+import { agentTaskPresetPrompt } from '../src/renderer/src/lib/agent-task-presets'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { settingsCatalog, settingsModules, settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
 import { WindowUtilityBar } from '../src/renderer/src/components/WindowUtilityBar'
@@ -53,7 +53,7 @@ it('shows the exact Focus prompt used by the real task producer and opens its ed
   await search('Focus group tasks')
   const row = await toggle('focus-task', true)
   expect(row.querySelector('[data-protocol-example] pre')?.textContent)
-    .toBe(focusGroupTaskPrompt('organize', 'new-agent'))
+    .toBe(agentTaskPresetPrompt('organize', 'new-agent'))
   expect(row.querySelector('.amux-protocols__templates pre')).toBeNull()
   const templates = row.querySelector<HTMLDetailsElement>('.amux-protocols__templates')!
   await act(async () => { templates.open = true; templates.dispatchEvent(new Event('toggle')) })

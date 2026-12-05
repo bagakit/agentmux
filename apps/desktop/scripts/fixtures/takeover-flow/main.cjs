@@ -24,6 +24,55 @@ app.whenReady().then(async()=>{try{
  const frame=async(file,label,delay=300)=>{await paint();await new Promise(done=>setTimeout(done,delay));const geometry=await read(`(()=>{const e=document.querySelector('.session-takeover'),r=e?.getBoundingClientRect();return{width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,stage:r?{x:r.x,y:r.y,right:r.right,bottom:r.bottom}:null,facts:takeoverFlowProbe.facts()}})()`);assert.ok(geometry.documentWidth<=geometry.width+1,'No document overflow');if(geometry.stage){assert.ok(geometry.stage.x>=-1&&geometry.stage.right<=geometry.width+1);assert.ok(geometry.stage.y>=-1&&geometry.stage.bottom<=geometry.height+1)}if(await read('Boolean(document.querySelector(".session-takeover__promotion-art"))'))assert.equal(await read(`(()=>{const img=document.querySelector('.session-takeover__promotion-art'), bounds=img.getBoundingClientRect(), hero=img.parentElement.getBoundingClientRect();return getComputedStyle(img).objectFit==='contain'&&bounds.height>0&&bounds.top>=hero.top-1&&bounds.bottom<=hero.bottom+1&&bounds.right<=hero.right+1})()`),true,'The complete artwork fits inside its banner');assert.deepEqual(geometry.facts.forbidden,[]);await fs.writeFile(path.join(evidence,file),(await win.webContents.capturePage()).toPNG());report.frames.push({file,label,geometry})}
  await win.loadFile(html);win.showInactive();win.webContents.debugger.attach('1.3')
  await wait('Boolean(window.takeoverFlowProbe?.ready&&document.querySelector(".agent-region-header__more"))')
+ if(subset==='existing-handoff'){
+   const before=await read('takeoverFlowProbe.facts()')
+   if(mode==='first'){
+     await click(`document.querySelector('.agent-region-header__more')`)
+     await wait('Boolean(document.querySelector("[data-agent-promotion]"))')
+     await text('Take over')
+     await wait('Boolean(document.querySelector(".session-takeover"))')
+     await frame('01-new.png','Default new Agent destination and shared recipient switch')
+     await text('Existing Agent')
+     await click(`document.querySelector('.existing-agent-field .selection-field')`)
+     await wait('Boolean(document.querySelector(".selection-field__menu [role=option]"))')
+     await frame('02-directory.png','Shared directory excludes the original Agent and labels the existing recipient')
+     await click(`document.querySelector('.selection-field__menu [role=option]')`)
+     await size(540,760);await read('takeoverFlowProbe.theme(true)')
+     await click(`document.querySelector('[data-handoff-choice="transfer-automation"] input')`)
+     await wait('document.querySelector(".derive-recipient__existing").textContent.includes("same directory")')
+     await frame('03-existing.png','Narrow existing conversation and exact handoff choices')
+     assert.deepEqual((await read('takeoverFlowProbe.facts()')).calls,[])
+     await text('Hand over')
+     await wait('Boolean(document.querySelector(".derive-recipient__existing [role=status]:is(p)"))')
+     await frame('04-check.png','The lost reply permits inspection of this exact operation')
+     report.finalFacts=await read('takeoverFlowProbe.facts()')
+     assert.deepEqual(report.finalFacts.calls.map(call=>call.method),['agent.takeover.deliver'])
+     const [op]=Object.values(report.finalFacts.operations)
+     assert.equal(op.takeoverSource.existingDelivery.recipient.agentSessionId,'review-agent')
+     assert.ok(op.takeoverSource.existingDelivery.source.automationOperationId)
+     for(const key of ['sessions','source','layouts','draft'])assert.deepEqual(report.finalFacts[key],before[key])
+     await read('takeoverFlowProbe.checkpoint().then(()=>true)')
+   }else{
+     const previous=JSON.parse(await fs.readFile(path.join(evidence,'first-actual.json'),'utf8'))
+     assert.equal(before.noWorkfaceReseed,true)
+     for(const key of ['sessions','source','layouts','draft'])assert.deepEqual(before[key],previous.finalFacts[key])
+     assert.deepEqual(before.calls,[])
+     const [op]=Object.values(before.operations)
+     assert.deepEqual(op.takeoverSource.existingDelivery,previous.finalFacts.calls[0].input)
+     await wait('Boolean(document.querySelector("[data-kind=takeover] [data-operation-action=details]"))')
+     if (!await read('Boolean(document.querySelector("[data-operation-action=check]"))')) {
+       await click(`document.querySelector('[data-kind=takeover] [data-operation-action=details]')`)
+       await wait('Boolean(document.querySelector("[data-operation-action=check]"))')
+     }
+     await click(`document.querySelector('[data-operation-action="check"]')`)
+     await wait('takeoverFlowProbe.facts().calls.length > 0')
+     const after=await read('takeoverFlowProbe.facts()')
+     assert.deepEqual(after.calls,[{method:'agent.takeover.deliver.inspect',input:previous.finalFacts.calls[0].input}])
+     report.restart={noReplay:true,noWorkfaceReseed:true}
+   }
+   report.passed=true
+   return
+ }
  if(subset==='first-run-exit'){
    const restored=await read('takeoverFlowProbe.facts()')
    const previous=mode==='second' ? JSON.parse(await fs.readFile(path.join(evidence,'first-actual.json'),'utf8')) : null

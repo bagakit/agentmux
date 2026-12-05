@@ -133,7 +133,20 @@ api.motePreferences.read = async input => {
     defaults: {}, choices: null, main: false, issue: null }
 }
 api.agentPromotions.call = async () => ({ promotion: null }) as never
-api.sessions.snapshot = async () => ({ sessions: [original], timelines: { [original.id]: { agentSessionId: original.id, revision: 0, items: [] } }, recoveryCandidates: [] })
+const recipient = { ...original, id: 'review-agent', label: 'Implementation review', control: { ...original.control,
+  agentSessionId: 'review-agent', run: { runId: 'review-run' } } }
+if (boot.subset === 'existing-handoff') {
+  api.sessions.takeoverDeliver = async input => {
+    calls.push({ method: 'agent.takeover.deliver', input })
+    throw new Error('The reply was lost. Check the original handoff.')
+  }
+  api.sessions.takeoverDeliverInspect = async input => {
+    calls.push({ method: 'agent.takeover.deliver.inspect', input })
+    return { ...input, handoff: 'confirmed', issues: [], inputKey: { kind: 'prompt',
+      agentSessionId: recipient.id, expectedRun: recipient.control.run, submissionId: input.operationId } }
+  }
+}
+api.sessions.snapshot = async () => ({ sessions: boot.subset === 'existing-handoff' ? [original, recipient] : [original], timelines: { [original.id]: { agentSessionId: original.id, revision: 0, items: [] } }, recoveryCandidates: [] })
 function controlledOriginal(control: Parameters<typeof api.sessions.refresh>[0], operation: string) {
   if (control.kind !== 'agent' || control.hostId !== original.hostId || control.agentSessionId !== original.control.agentSessionId || control.run.runId !== original.control.run.runId)
     throw Error('The controlled Native snapshot does not own this exact source Host, Session and Run.')

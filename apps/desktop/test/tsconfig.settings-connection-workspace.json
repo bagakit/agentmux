@@ -20,7 +20,7 @@
     "../src/renderer/src/components/settings/TailcatKeyPreparation.tsx",
     "../src/renderer/src/components/settings/TailcatSetupHelp.tsx",
     "../src/renderer/src/components/settings/use-tailcat-connection-drafts.tsx",
-    "../src/renderer/src/components/MoteTaskAction.tsx",
+    "../src/renderer/src/components/AgentTaskAction.tsx",
     "../src/renderer/src/components/MoteActionChooser.tsx",
     "../src/renderer/src/components/SpaceObjectIcon.tsx",
     "../src/renderer/src/hooks/useScratchTopics.ts",

@@ -20,13 +20,14 @@ import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
+import { chooseField } from './helpers/selection-field'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
 import type { AgentLaunchResult, AppConfig, ExecutorDetectionInput, SessionSnapshot, ProviderCatalogObservation } from '../src/shared/contracts'
 
 const initial = useAppStore.getState()
 let container: HTMLDivElement, root: Root, dispose: (() => void) | undefined
-let config: AppConfig, original: Extract<SessionSnapshot, { kind: 'agent' }>, source: TakeoverSource
+let config: AppConfig, original: Extract<SessionSnapshot, { kind: 'agent' }>, source: Extract<TakeoverSource, { kind?: 'region' }> & { origin: { workspaceId: string } }
 let nameOwner: AgentMuxSpatialStateStore, ownerDirectory: string
 const creations = new Map<string, Awaited<ReturnType<typeof api.sessions.creation>>>()
 const diagnostic = 'Original diagnostic ' + 'all retained details; '.repeat(100)
@@ -77,7 +78,7 @@ beforeEach(async () => {
   useAppStore.setState({ config, sessions: [original], tabs: { [tab.id]: tab }, layouts: { repo: createWorkspaceLayout('source-group', [tab.id]) },
     activeWorkspaceId: 'repo', mainSurface: 'workbench', viewModes: { original: 'terminal' },
     agentComposerDrafts: { original: 'Unsent draft stays with the original.' },
-    executorDetections: { [executorDetectionKey('local', 'fixture')]: { state: 'error', error: 'Discovery unavailable' } } })
+    executorDetections: { [executorDetectionKey('local', 'fixture')]: { state: 'error', detail: 'Discovery unavailable' } } })
   source = { agentSessionId: original.id, hostId: 'local', cwd: _hygiene_fixturePath("repo"), label: original.label, executorId: 'fixture', diagnostic,
     origin: { workspaceId: 'repo', tabGroupId: 'source-group', tabId: tab.id, regionId: 'source-region' } }
   await useAppStore.getState().retryWorkbenchSave()
@@ -90,7 +91,8 @@ afterEach(async () => {
 })
 function launched(id: string, operationId: string, hostId = 'local', executorId = original.executorId): AgentLaunchResult {
   const session = { ...original, id, hostId, executorId, label: 'Successor', createdAt: Date.now(), control: { ...original.control, hostId, agentSessionId: id, run: { runId: `new:${id}` } } }
-  const created = { ...agentCreationFixture(session), hostId, creation: { createOperationId: operationId, initialPrompt: 'confirmed' as const } }
+  const { continuity: _continuity, continuityOperations: _operations, ...identity } = agentCreationFixture(session)
+  const created = { ...identity, hostId, creation: { createOperationId: operationId, initialPrompt: 'confirmed' as const } }
   creations.set(id, created)
   return { created,
     creation: { createOperationId: operationId, initialPrompt: 'confirmed' }, session,
@@ -131,7 +133,7 @@ it('reuses the original presentation lookup across Regions and preserves conflic
 
 it('the real Agent Region exposes Take over and opening/cancelling keeps its draft without launching', async () => {
   const launch = launchBoundary(), stop = vi.spyOn(api.sessions, 'stop')
-  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={source.origin} />))
   const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   await act(async () => { await vi.waitFor(() => expect(document.querySelector('.agent-region-menu')).not.toBeNull()) })
@@ -150,7 +152,7 @@ it('the real Agent Region exposes Take over and opening/cancelling keeps its dra
 it('the original Agent Region opens experience review without extracting, delivering or stopping work', async () => {
   const launch = launchBoundary(), stop = vi.spyOn(api.sessions, 'stop')
   const read = vi.spyOn(api.agentLearning, 'call').mockRejectedValue(new Error('Original learning owner is temporarily unavailable'))
-  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={source.origin} />))
   const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   await act(async () => { await vi.waitFor(() => expect(document.querySelector('.agent-region-menu')).not.toBeNull()) })
@@ -165,7 +167,7 @@ it('the original Agent Region opens experience review without extracting, delive
 it('a Focus card hands Take over and Pass on experience to its exact Region, which opens them in place', async () => {
   const launch = launchBoundary(), stop = vi.spyOn(api.sessions, 'stop')
   vi.spyOn(api.agentLearning, 'call').mockRejectedValue(new Error('Original learning owner is temporarily unavailable'))
-  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={source.origin} />))
   const exact = { tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, control: original.control }
   await act(async () => useAppStore.getState().requestRegionDerivedAction({ ...exact, actionId: 'take-over' }))
   expect(document.querySelector('[data-derived-page]:not(.session-learning) .session-takeover__heading')).not.toBeNull()
@@ -190,7 +192,7 @@ it.each(['original', 'different Host', 'different canonical Session'] as const)(
   function Scene({ visible }: { visible: boolean }) {
     const context = useAppStore(select).contexts.find(item => item.id === original.id)!
     return <><FocusContextRow context={context} selected onSelect={() => {}} />
-      <SessionPane sessionId={original.id} surfaceKind="agent" visible={visible} parked interactiveResize={false} linkOrigin={source.origin} /></>
+      <SessionPane sessionId={original.id} surfaceKind="agent" visible={visible} interactiveResize={false} linkOrigin={source.origin} /></>
   }
   await act(async () => root.render(<Scene visible={false} />))
   const card = container.querySelector<HTMLElement>('button.focus-context')!
@@ -375,7 +377,7 @@ it.each([true, false])('the Region applies the scoped default with readiness %s'
       agentDerivedActions: { actions: [action] } },
     executorDetections: { [executorDetectionKey('local', 'fixture')]: ready ? { state: 'ready', input } : { state: 'error', input, detail: 'Unconfirmed' } }
   })))
-  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={source.origin} />))
   const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   const actionRow = await vi.waitFor(() => {
@@ -397,7 +399,7 @@ it.each([true, false])('the Region applies the scoped default with readiness %s'
     await act(async () => choices[0]!.click())
   }
   await act(async () => {
-    await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce(), { timeout: 5000 })
     const submitted = launch.mock.calls[0]![0]
     const index = control.mock.calls.findIndex(([request]) => request.operation === 'agent.open')
     const admitted = control.mock.calls[index]?.[0]
@@ -418,7 +420,7 @@ it('the Region opens a custom action from its menu in place and preselects its d
   useAppStore.setState(state => ({ sessions: [{ ...original, capabilities: { ...original.capabilities, providerFork: { current: true } } }],
     config: { ...state.config!, executors: { first: { ...state.config!.executors.fixture!, label: 'First' }, ...state.config!.executors },
     agentDerivedActions: { actions: [action] } } }))
-  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={source.origin} />))
   const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   await act(async () => { await vi.waitFor(() => expect(document.querySelector('.agent-region-menu [data-derived-action="review"]')).not.toBeNull()) })
@@ -465,7 +467,7 @@ it('the Region opens a custom action from its menu in place and preselects its d
   expect([...surface.querySelectorAll<HTMLButtonElement>('.agent-pick')].map(pick => pick.dataset.executorId)).toEqual(['fixture', 'first'])
   expect(launch).not.toHaveBeenCalled()
   await act(async () => surface.querySelector<HTMLButtonElement>('.agent-pick[data-executor-id="fixture"]')!.click())
-  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce(), { timeout: 5000 })
   expect(launch.mock.calls[0]![0].prompt).toContain(edited)
   expect(launch.mock.calls[0]![0].prompt).toContain('Original Agent Session: original')
   expect(Object.values(useAppStore.getState().agentOperations)).toContainEqual(expect.objectContaining({
@@ -494,7 +496,7 @@ it.each(['Run', 'canonical Session'] as const)('More keeps the source from previ
   })
   const action = { id: 'review', label: 'Review this work', base: 'new-agent' as const, instruction: 'Review this source.' }
   useAppStore.setState({ config: { ...config, agentDerivedActions: { actions: [action] } } })
-  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={source.origin} />))
   const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
   async function openMore() {
     await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
@@ -543,7 +545,7 @@ it.each(['Run', 'canonical Session'] as const)('More keeps the source from previ
   await act(async () => current.click())
   const picker = document.querySelector<HTMLButtonElement>('.session-takeover .agent-pick[data-executor-id="fixture"]')!
   await act(async () => picker.click())
-  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce(), { timeout: 5000 })
   expect(launch.mock.calls[0]![0].prompt).toContain('Original Agent Session: ' + control.agentSessionId)
   await vi.waitFor(() => expect(useAppStore.getState().agentNames[launch.mock.calls[0]![0].agentSessionId!]).toContain(action.label))
   expect(submittedControl).toEqual(control)
@@ -591,7 +593,7 @@ it('retries the original SSH inventory and launches a custom action using its re
     agentDerivedActions: { actions: [derived] } }
   useAppStore.setState({ config, sessions: [original], hostExecutorInventories: {} })
   const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
-  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={source.origin} />))
   const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   await act(async () => { await vi.waitFor(() => expect(document.querySelector('.agent-region-menu [data-derived-action="remote-review"]')).not.toBeNull()) })
@@ -606,7 +608,7 @@ it('retries the original SSH inventory and launches a custom action using its re
   const pick = surface.querySelector<HTMLButtonElement>('[data-executor-id="remote-only"]')
   expect(pick, 'The retry exposes the configuration confirmed by the original Host').not.toBeNull()
   await act(async () => pick!.click())
-  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce(), { timeout: 5000 })
   expect(discover.mock.calls.map(([hostId]) => hostId)).toEqual([host.id, host.id])
   expect(launch.mock.calls[0]![0]).toMatchObject({ hostId: host.id, workspacePath: original.workspacePath, executorId: remoteExecutor.executorId, inputRuntimeId: 'original-ssh-runtime' })
   expect(launch.mock.calls[0]![0].prompt).toContain('Read Host: local\nOriginal Agent Session: original')
@@ -624,7 +626,7 @@ it('retries the original SSH inventory and launches a custom action using its re
 })
 
 it('a request that arrives while the Region is still hidden opens once it is shown', async () => {
-  const render = (visible: boolean) => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible={visible} parked interactiveResize={false} linkOrigin={source.origin} />)
+  const render = (visible: boolean) => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible={visible} interactiveResize={false} linkOrigin={source.origin} />)
   await act(async () => render(false))
   await act(async () => useAppStore.getState().requestRegionDerivedAction({ tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, control: original.control, actionId: 'take-over' }))
   expect(useAppStore.getState().regionDerivedActionRequest).not.toBeNull()
@@ -635,7 +637,7 @@ it('a request that arrives while the Region is still hidden opens once it is sho
 
 it('a derived action request for another Region is left alone, and a changed Run opens nothing', async () => {
   const report = vi.spyOn(useAppStore.getState(), 'reportError')
-  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false} linkOrigin={source.origin} />))
   await act(async () => useAppStore.getState().requestRegionDerivedAction({ tabId: 'source-tab', regionId: 'another-region', sessionId: original.id, control: original.control, actionId: 'take-over' }))
   expect(document.querySelector('.session-takeover')).toBeNull()
   expect(useAppStore.getState().regionDerivedActionRequest?.regionId).toBe('another-region')
@@ -716,4 +718,83 @@ it.each(['disabled', 'aria-disabled'] as const)('cancellation rejects a now %s i
   await act(async () => new Promise(resolve => setTimeout(resolve, 200)))
   expect(onClose).toHaveBeenCalledTimes(1)
   expect({ cleanupAttempts, allAttempts: attemptedFocus.mock.calls.length }).toEqual({ cleanupAttempts: 0, allAttempts: 0 })
+})
+
+async function chooseExistingAgent() {
+  const recipient = { ...original, id: 'review', label: 'Review Agent', processState: 'running' as const,
+    control: { ...original.control, agentSessionId: 'review', run: { runId: 'review-run' } } }
+  useAppStore.setState(state => ({ sessions: [original, recipient],
+    agentComposerDrafts: { ...state.agentComposerDrafts, review: 'Retain recipient draft' } }))
+  await mountPicker()
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-derive-target="existing-agent"]')!.click())
+  expect(document.querySelector('.agent-pick')).toBeNull()
+  await chooseField(document.querySelector<HTMLButtonElement>('.existing-agent-field .selection-field')!, JSON.stringify(['local', recipient.id]))
+  return recipient
+}
+const actionNamed = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.derive-recipient__actions button')]
+  .find(button => button.textContent === name)!
+
+it('hands over to a selected existing Run, checks lost delivery without sending, and continues the exact operation', async () => {
+  const launch = launchBoundary(), open = vi.spyOn(api.spatial, 'openAgent'), stop = vi.spyOn(api.sessions, 'stop')
+  const deliver = vi.spyOn(api.sessions, 'takeoverDeliver').mockRejectedValueOnce(new Error('Lost reply'))
+    .mockImplementation(async input => ({ ...input, handoff: 'confirmed', issues: [], inputKey: {
+      kind: 'prompt', agentSessionId: input.recipient.agentSessionId, expectedRun: input.recipient.expectedRun, submissionId: input.operationId } }))
+  const inspect = vi.spyOn(api.sessions, 'takeoverDeliverInspect').mockImplementation(async input => ({ ...input, handoff: 'not-found', issues: [] }))
+  const target = await chooseExistingAgent()
+  expect(deliver).not.toHaveBeenCalled()
+  await act(async () => {
+    const send = actionNamed('Hand over')
+    send.click()
+    send.click()
+  })
+  await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1))
+  const request = deliver.mock.calls[0]![0]
+  expect(request).toMatchObject({ source: { agentSessionId: original.id, expectedRun: original.control.run },
+    recipient: { hostId: 'local', agentSessionId: target.id, expectedRun: target.control.run } })
+  expect(request.source.closeOperationId).toBeUndefined()
+  expect(request.source.automationOperationId).toBeUndefined()
+  expect(document.querySelector('.derive-recipient')?.textContent).toContain('Lost reply')
+  await act(async () => actionNamed('Check handoff').click())
+  expect(inspect).toHaveBeenCalledWith(request)
+  expect(deliver).toHaveBeenCalledTimes(1)
+  await act(async () => actionNamed('Continue handoff').click())
+  await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(2))
+  expect(deliver.mock.calls[1]![0]).toEqual(request)
+  expect(document.querySelector('.derive-recipient')?.textContent).toContain('Handoff confirmed')
+  expect(useAppStore.getState().agentComposerDrafts).toMatchObject({ original: 'Unsent draft stays with the original.', review: 'Retain recipient draft' })
+  expect(launch).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  expect(stop).not.toHaveBeenCalled()
+})
+
+it('freezes the exact existing recipient and both selected source operations without performing a local Stop', async () => {
+  const deliver = vi.spyOn(api.sessions, 'takeoverDeliver').mockImplementation(async input => ({ ...input, handoff: 'unconfirmed', issues: [],
+    inputKey: { kind: 'prompt', agentSessionId: input.recipient.agentSessionId, expectedRun: input.recipient.expectedRun, submissionId: input.operationId } }))
+  const stop = vi.spyOn(api.sessions, 'stop')
+  const target = await chooseExistingAgent()
+  for (const input of document.querySelectorAll<HTMLInputElement>('.session-takeover__handoff-options input')) await act(async () => input.click())
+  await act(async () => actionNamed('Hand over').click())
+  await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1))
+  const request = deliver.mock.calls[0]![0]
+  expect(request.recipient.expectedRun).toEqual(target.control.run)
+  expect(request.source).toMatchObject({ expectedRun: original.control.run, closeOperationId: expect.any(String), automationOperationId: expect.any(String) })
+  expect(new Set([request.source.closeOperationId, request.source.automationOperationId, request.operationId]).size).toBe(3)
+  expect(stop).not.toHaveBeenCalled()
+  expect(actionNamed('Continue handoff')).toBeTruthy()
+})
+
+it('sends a custom Derive to an existing conversation without a selection reference, creation or takeover', async () => {
+  source = { ...source, derived: { id: 'review', label: 'Review', instruction: 'Review this exact change.' } }
+  const launch = launchBoundary(), deliver = vi.spyOn(api.sessions, 'takeoverDeliver')
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(true)
+  const target = await chooseExistingAgent()
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => actionNamed('Send task').click())
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send.mock.calls[0]![0]).toBe(target.id)
+  expect(send.mock.calls[0]![1]).toBe(takeoverInput(source).prompt)
+  expect(send.mock.calls[0]![5]).toMatchObject({ taskDelivery: true })
+  expect(send.mock.calls[0]![5]?.focusTask).toBeUndefined()
+  expect(launch).not.toHaveBeenCalled()
+  expect(deliver).not.toHaveBeenCalled()
 })

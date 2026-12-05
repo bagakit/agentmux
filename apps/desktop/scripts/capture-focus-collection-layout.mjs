@@ -26,7 +26,7 @@ const owners=[...['GlobalFocusSurface','FocusProjectLanes','FocusScanLaneContent
  ...['focus-collection-lanes','use-focus-collection-lanes','use-focus-project-order','focus-project-lanes','focus-context','focus-lane-origin','focus-lane-layout','focus-preferences'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
  ...['focus','settings-focus','settings-workview-layout'].map(name=>`apps/desktop/src/renderer/src/styles/${name}.css`),
  'apps/desktop/src/shared/focus-preferences.ts','apps/desktop/src/shared/config-edit.ts','apps/desktop/src/renderer/src/store.ts',
- ...(selectionMode?['FocusSelectionMenu','FocusGroupDiscussion','MoteTaskAction'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`):[])]
+ ...(selectionMode?['FocusSelectionMenu','FocusGroupDiscussion','AgentTaskAction'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`):[])]
 const ownerHashes=()=>Promise.all(owners.map(async name=>[name,hash(await readFile(join(root,name)))])).then(Object.fromEntries)
 if(process.env[reuseVariable]){
  const path=resolve(process.env[reuseVariable]),saved=JSON.parse(await readFile(path,'utf8'))

@@ -75,19 +75,27 @@ app.whenReady().then(async () => {
     win.setContentSize(1250, 900); await wait(300)
     await evaluate('derivedVisual.appearance("dark")')
     await click('.derived-actions__scope-choice:has(input[value="multiple"])')
+    await ready(`document.querySelector('fieldset.derived-actions__agent').textContent.includes('confirm new Agents in the Launcher')`)
     await capture('settings-multiple-dark', 1250, 900)
     await click('.derived-actions__scope-choice:has(input[value="both"])')
     await evaluate('derivedVisual.appearance("light")')
     await capture('settings-both-light', 1250, 900)
-    const preview = '[aria-label="Focus selection menu preview"]'
+    const preview = '[aria-label="Multiple Agent menu preview"]'
     await ready(`document.querySelector(${JSON.stringify(preview)})?.querySelectorAll('.derive-panel__actions [data-derive-trigger]').length >= 4`)
     await evaluate(`document.querySelector(${JSON.stringify(preview)}).scrollIntoView({block:'center'})`)
+    const previewPositions = () => evaluate(`[...document.querySelectorAll('.derived-actions__preview-grid > div')].map(el => { const { x, y, width } = el.getBoundingClientRect(); return { x, y, width } })`)
     await capture('settings-shared-preview-light', 1250, 900)
+    receipt.widePreviews = await previewPositions()
+    const [left, right] = receipt.widePreviews
+    assert.ok(left.x + left.width <= right.x && left.y === right.y, 'Both preview menus share one row in a wide editor')
     await click(`${preview} .derive-panel__actions [data-derive-trigger]`)
     await ready(`document.querySelector(${JSON.stringify(preview + ' .derive-panel__title')}).textContent === '找出可合并或收尾的任务'`)
     await capture('settings-both-narrow-light', 560, 860)
     await evaluate(`document.querySelector(${JSON.stringify(preview + ' .derive-panel__title')}).scrollIntoView({block:'center'})`)
     await capture('settings-shared-preview-narrow-light', 560, 860)
+    receipt.narrowPreviews = await previewPositions()
+    const [top, bottom] = receipt.narrowPreviews
+    assert.ok(top.x === bottom.x && top.y < bottom.y, 'Both preview menus stack in a narrow editor')
     await win.setContentSize(1250, 900)
     await wait(300)
     await click('[data-derived-action-id="pass-on-experience"]')

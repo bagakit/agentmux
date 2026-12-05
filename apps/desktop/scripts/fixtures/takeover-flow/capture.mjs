@@ -15,6 +15,7 @@ const coreRequire = createRequire(join(root, 'packages/core/package.json'))
 export async function runTakeoverFlow(requestedEvidence, handoffOnly = false) {
 const evidence = requestedEvidence ? resolve(root, requestedEvidence) : join(root, '.tmp/takeover-flow', 'visual-' + randomUUID())
 const temporary = await mkdtemp(join(tmpdir(), 'amux-takeover-flow-')), compiled = join(temporary, 'renderer')
+const existing = process.argv.includes('--existing-handoff')
 const mutation = process.env.AMUX_PROMOTION_STAGE_MUTANT
 const firstRunExit = process.env.AMUX_TAKEOVER_FIRST_RUN_EXIT === '1'
 assert.ok(!mutation || mutation === 'viewport')
@@ -66,14 +67,20 @@ try {
     assert.ok(Object.keys(inputs).some(path => path.endsWith('/' + file)), 'The actual flow consumer is compiled: ' + file)
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   for (const mode of handoffOnly ? ['first'] : ['first', 'second']) {
-    const outcome = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(compiled, 'index.html'), temporary, evidence, mode, spatialModule, ...(firstRunExit ? ['first-run-exit'] : handoffOnly ? ['handoff-only'] : [])],
+    const outcome = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(compiled, 'index.html'), temporary, evidence, mode, spatialModule, ...(existing ? ['existing-handoff'] : firstRunExit ? ['first-run-exit'] : handoffOnly ? ['handoff-only'] : [])],
       { temporaryRoot: temporary, cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(mode + ': ' + line) })
     const actual = JSON.parse(await readFile(join(evidence, mode + '-actual.json'), 'utf8'))
     receipt.processes.push({ mode, outcome, actual })
     assert.equal(outcome.exitCode, 0, JSON.stringify(actual.error)); assert.equal(actual.passed, true)
     receipt.frames.push(...await Promise.all(actual.frames.map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence, frame.file))) }))))
   }
-  if (firstRunExit) {
+  if (existing) {
+    receipt.qualification = 'existing-takeover-restart-v1'
+    receipt.boundary = 'Two real Renderer processes share the original private profile and spatial owner. A controlled delivery loses its reply and an explicit inspection returns its receipt. No real Agent receives an input.'
+    assert.notEqual(receipt.processes[0].actual.processId,receipt.processes[1].actual.processId)
+    assert.equal(receipt.processes[1].actual.restart.noReplay,true)
+    assert.equal(receipt.frames.length,4)
+  } else if (firstRunExit) {
     receipt.qualification = 'takeover-first-run-exit-renderer-restart-v1'
     receipt.boundary = 'Two real Electron processes share the actual spatial store and private Chromium profile. The exact recipient exit is supplied by a controlled public receipt. Core admission and exit evidence have a separate product-path test.'
     assert.notEqual(receipt.processes[0].actual.processId, receipt.processes[1].actual.processId)
@@ -96,7 +103,7 @@ try {
   // The compiled private candidate remains fixed while peers work. Only changes
   // to the exercised UI/selection and spatial-file owner invalidate this proof;
   // retain other source drift rather than rerunning for unrelated services.
-  const critical = ['SessionTakeoverSurface.tsx', 'SessionPane.tsx', 'AgentRegionHeader.tsx', 'FocusContextMenu.tsx', 'AgentSessionComposer.tsx', 'SessionMailbox.tsx', 'AgentOperationFeedback.tsx', 'MoteTaskAction.tsx', 'mote-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'MotePicker.tsx', 'SelectionField.tsx', 'selection-field.css', 'WindowOverlayHost.tsx',
+  const critical = ['AgentDeriveDestination.tsx', 'ExistingAgentField.tsx', 'existing-agent-field.css', 'agent-directory.ts', 'agent-directory-inputs.ts', 'SelectionField.tsx', 'existing-takeover.ts', 'SessionTakeoverSurface.tsx', 'SessionPane.tsx', 'AgentRegionHeader.tsx', 'FocusContextMenu.tsx', 'AgentSessionComposer.tsx', 'SessionMailbox.tsx', 'AgentOperationFeedback.tsx', 'AgentTaskAction.tsx', 'agent-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'MotePicker.tsx', 'SelectionField.tsx', 'selection-field.css', 'WindowOverlayHost.tsx',
     'agent-new-tab-destination.ts', 'session-takeover.ts', 'session-takeover.css', 'agent-promotion-jade.jpg', 'use-agent-promotion.tsx',
     'overlays.css', 'native-overlay-regions.ts', 'browser-stage-geometry.ts', 'spatial-state.ts', 'spatial-graph.ts', 'spatial-store-codec.ts']
   receipt.stableSourceScope = critical

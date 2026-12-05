@@ -412,7 +412,7 @@ it('Launcher input does not hold the workbench and is confirmed by its own launc
     expect(f.store.getState().activeWorkspaceId).toBe('original-workspace')
     expect(f.store.getState().sessions.find(item => item.id === 'original-agent')?.control.run.runId).toBe('original-run')
     const { NewTabSurface } = await import('../src/renderer/src/components/NewTabSurface')
-    const { MoteTaskAction } = await import('../src/renderer/src/components/MoteTaskAction')
+    const { AgentTaskAction } = await import('../src/renderer/src/components/AgentTaskAction')
     const { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs')
     const { composerConfig } = await import('./helpers/composer-dom-fixture')
     const group = 'original-launcher-group', tab = 'original-launcher-tab', region = 'original-launcher-region'
@@ -426,7 +426,7 @@ it('Launcher input does not hold the workbench and is confirmed by its own launc
       detectExecutors: vi.fn().mockResolvedValue(undefined), prewarmTerminal: prewarm, launchAgent: launch })
     const surface = await render(h(NewTabSurface, { tabGroupId: group, tabId: tab, regionId: region }))
     const createTask = vi.fn(async () => 'Treat the actual saved Mote as the recipient')
-    const help = await render(h(MoteTaskAction, { scopeKey: 'original-tool', preview: 'Original task', createTask }))
+    const help = await render(h(AgentTaskAction, { scopeKey: 'original-tool', preview: 'Original task', createTask }))
     const launchButton = () => surface.querySelector<HTMLButtonElement>('.launcher-launch-button')!
     const helpButton = () => help.querySelector<HTMLButtonElement>('.launcher-mote__create')!
     expect(launchButton().disabled, 'launch must wait for the original Launcher input').toBe(true)

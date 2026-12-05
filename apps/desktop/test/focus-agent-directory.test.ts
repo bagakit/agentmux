@@ -16,7 +16,7 @@ import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import * as sessionNames from '../src/renderer/src/lib/session-name-metadata'
 import * as metadata from '../src/renderer/src/lib/conversation-sender-details'
 import * as agentTime from '@agentmux/core/agent-time'
-import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from '../src/renderer/src/lib/focus-agent-directory'
+import { createAgentDirectorySelector, filterAgentDirectory } from '../src/renderer/src/lib/agent-directory'
 import { focusSourceMembers, focusSourceReadingKey, mergeFocusSourceReadings } from '../src/renderer/src/lib/focus-source-model'
 import { spaceMountKey } from '../src/shared/space-mount'
 import { installFocusDirectorySource } from './helpers/focus-agent-directory-source'
@@ -90,10 +90,10 @@ it('preserves both Host owners of the same SID and scopes recap and recency to t
       agentSessionId: 'same', id: 'private', title: 'Reply', kind: 'assistant_message', status: 'complete',
       source: 'native-hook', content: 'Other Host reply', createdAt: at, updatedAt: at }] } },
     pinnedItems: { 'focus:agents': [JSON.stringify(['host', 'remote', 'same'])] } })
-  const select = createFocusAgentDirectorySelector(), state = useAppStore.getState(), items = select(state)
+  const select = createAgentDirectorySelector(), state = useAppStore.getState(), items = select(state)
   expect(items.map(item => [item.hostId, item.pinned, item.reference, item.recap, item.lastActivityAt])).toEqual([
     ['remote', true, null, null, null], ['local', false, null, null, null] ])
-  expect(filterFocusAgentDirectory(items, 'remote').map(item => item.hostId)).toEqual(['remote'])
+  expect(filterAgentDirectory(items, 'remote').map(item => item.hostId)).toEqual(['remote'])
   expect(select({ ...state, agentComposerDrafts: {} })).toBe(items)
   const runtimeId = 'remote-runtime', offer = { v: 2 as const, serverId: 'receiver',
     daemonPublicKeyB64: Buffer.alloc(32, 1).toString('base64'), relay: { endpoint: 'localhost:4123', useTls: false } }
@@ -114,7 +114,7 @@ it('preserves both Host owners of the same SID and scopes recap and recency to t
 
 it('reuses unaffected entries, their activity reads and the original identity directory across streaming updates', () => {
   roster()
-  const state = useAppStore.getState(), select = createFocusAgentDirectorySelector()
+  const state = useAppStore.getState(), select = createAgentDirectorySelector()
   const names = vi.spyOn(metadata, 'createConversationSpeakerMetadataReader')
   const activity = vi.spyOn(agentTime, 'projectAgentTimelineTimes')
   const original = select(state), initialTimes = activity.mock.calls.length
@@ -173,8 +173,8 @@ it('keeps exact readings across independent Focus surfaces and releases departed
   }
   const combined = mergeFocusSourceReadings(mergeFocusSourceReadings(new Map(), state.mountedSpaceObservations, batch(0)), state.mountedSpaceObservations, batch(1))
   useAppStore.setState({ focusSourceDirectoryReadings: combined, mainSurface: 'workbench' })
-  const select = createFocusAgentDirectorySelector()
-  expect(filterFocusAgentDirectory(select(useAppStore.getState()), 'Observed')).toHaveLength(2)
+  const select = createAgentDirectorySelector()
+  expect(filterAgentDirectory(select(useAppStore.getState()), 'Observed')).toHaveLength(2)
   expect(mergeFocusSourceReadings(combined, state.mountedSpaceObservations, new Map())).toBe(combined)
   const target = { hostId: 'local', reference: snapshot.reference, zoneId: 'zone', workspaceId: 'original-project' }
   state.observeSpaceMount(target, { snapshot: { ...snapshot, revision: 2, scope: { ...snapshot.scope, space: null } }, reading: false })
@@ -209,7 +209,7 @@ it.each([4, 40])('updates one observed Agent without reading %i unrelated local 
   const base = { ...state, mountedSpaceObservations: observations, focusSourceDirectoryReadings: readings,
     sessions: [...state.sessions, ...peers.map(i => composerSession('local-peer-' + i))] }
   const keys = vi.spyOn(sourceModel, 'focusSourceReadingKey'), names = vi.spyOn(sessionNames, 'originalSessionNameMetadata')
-  const select = createFocusAgentDirectorySelector(), initial = select(base)
+  const select = createAgentDirectorySelector(), initial = select(base)
   expect(initial.filter(entry => entry.agentSessionId.includes('-peer-'))).toHaveLength(3 * count)
   expect(keys.mock.calls.length).toBeGreaterThanOrEqual(2 * count)
   expect(names.mock.calls.length).toBeGreaterThanOrEqual(count)
@@ -223,8 +223,8 @@ it.each([4, 40])('updates one observed Agent without reading %i unrelated local 
   expect(latest[1]).toMatchObject({ runtimeId: 'worker-runtime', agentSessionId: 'same', name: 'Review', recap: 'Updated reply', lastActivityAt: at })
   expect(latest.filter(row => !initial.includes(row))).toEqual([latest[1]])
   const renamed = update('zzz', 'New reply', null)
-  expect(filterFocusAgentDirectory(renamed, 'review')).toHaveLength(0)
-  expect(filterFocusAgentDirectory(renamed, 'zzz')).toEqual([renamed.at(-1)])
+  expect(filterAgentDirectory(renamed, 'review')).toHaveLength(0)
+  expect(filterAgentDirectory(renamed, 'zzz')).toEqual([renamed.at(-1)])
   expect(renamed.at(-1)).toMatchObject({ runtimeId: 'worker-runtime', name: 'zzz', reference: latest[1]!.reference })
   expect(renamed.find(row => row.agentSessionId === 'same' && row.hostId === 'local')).toMatchObject({ name: 'Local task', reference: null })
   const shared = mergeFocusSourceReadings(readings, observations, new Map([

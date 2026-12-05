@@ -6,11 +6,11 @@ import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { focusTaskHandoffNote } from '@agentmux/core/focus-task-guidance'
 import { MOTE_INPUT_GUIDANCE } from '@agentmux/core/mote-input-source'
 import type { MoteDialoguePage, MoteDialogueRead } from '@agentmux/core/mote-dialogue'
-import { MoteTaskAction } from '../src/renderer/src/components/MoteTaskAction'
+import { AgentTaskAction } from '../src/renderer/src/components/AgentTaskAction'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState, checkpointLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { moteEntryDraftKey } from '../src/renderer/src/lib/mote-entry-hold'
-import { prepareMoteTask } from '../src/renderer/src/lib/mote-task-packet'
+import { prepareAgentTask } from '../src/renderer/src/lib/agent-task-packet'
 import { api } from '../src/renderer/src/lib/api'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
@@ -50,7 +50,7 @@ async function chooseNewAgent() {
 
 it('the shared action queues human intent separately from its frozen exact Focus platform guidance', async () => {
   const original = structuredClone(focusTask)
-  await dom.render(<MoteTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Review original work; ask before changing it.', focusTask: original }) }]} />)
+  await dom.render(<AgentTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Review original work; ask before changing it.', focusTask: original }) }]} />)
   await click('Inspect')
   const entry = useAppStore.getState().agentSteerQueues['main-ui']![0]!
   expect(entry.text).toBe('Review original work; ask before changing it.')
@@ -60,31 +60,31 @@ it('the shared action queues human intent separately from its frozen exact Focus
   expect(entry.origin).toBe('manual'); expect(entry.goalDispatch).toBeUndefined()
   original.selection.references[0]!.contextId = 'later-context'
   expect(entry.focusTask).toEqual(focusTask)
-  expect(document.querySelector('[data-focus-task-read-commands]')).toBeNull()
+  expect(document.querySelector('[data-task-read-commands]')).toBeNull()
   const details = document.querySelector<HTMLDetailsElement>('.mote-task-action__result details')!
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
-  expect(document.querySelector('[data-focus-task-read-commands]')!.textContent).toContain('original-context')
-  expect(document.querySelector('[data-focus-task-read-commands]')!.textContent).not.toContain('later-context')
+  expect(document.querySelector('[data-task-read-commands]')!.textContent).toContain('original-context')
+  expect(document.querySelector('[data-task-read-commands]')!.textContent).not.toContain('later-context')
 })
 
 it('an occupied unconfirmed-Main draft keeps its own text and exposes exact task recovery only on demand', async () => {
   vi.mocked(api.moteDialogue.read).mockImplementation(async input => page(input, false))
   const key = moteEntryDraftKey(scope)
   useLauncherState.getState().setDraft(key, 'prompt', 'Keep the occupied original draft')
-  await dom.render(<MoteTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Original consultation', focusTask }) }]} />)
+  await dom.render(<AgentTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Original consultation', focusTask }) }]} />)
   await click('Inspect')
   expect(useLauncherState.getState().drafts[key]!.prompt).toBe('Keep the occupied original draft')
-  expect(document.querySelector('[data-focus-task-read-commands]')).toBeNull()
+  expect(document.querySelector('[data-task-read-commands]')).toBeNull()
   const details = document.querySelector<HTMLDetailsElement>('.mote-task-action__result details')!
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
   expect(details.textContent).toContain('Original consultation')
-  expect(details.querySelector('[data-focus-task-read-commands]')!.textContent).toContain('original-context')
-  expect(details.querySelector('[data-focus-task-read-commands]')!.textContent).toContain('focus read --ref -')
+  expect(details.querySelector('[data-task-read-commands]')!.textContent).toContain('original-context')
+  expect(details.querySelector('[data-task-read-commands]')!.textContent).toContain('focus read --ref -')
   expect(useAppStore.getState().agentSteerQueues['main-ui']).toBeUndefined()
 })
 
 it('the original default string task still queues only its ordinary human prompt and Mote guidance', async () => {
-  await dom.render(<MoteTaskAction scopeKey="legacy-main" preview="Original preview" createTask={async () => 'Original string consultation'} />)
+  await dom.render(<AgentTaskAction scopeKey="legacy-main" preview="Original preview" createTask={async () => 'Original string consultation'} />)
   await click('Ask Mote to handle setup')
   const entry = useAppStore.getState().agentSteerQueues['main-ui']![0]!
   expect(entry.text).toBe('Original string consultation')
@@ -93,7 +93,7 @@ it('the original default string task still queues only its ordinary human prompt
 
 it('the unconfirmed-Main original draft retains its typed reference through real storage rehydration, hold and withdrawal', async () => {
   vi.mocked(api.moteDialogue.read).mockImplementation(async input => page(input, false))
-  await dom.render(<MoteTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Original consultation', focusTask }) }]} />)
+  await dom.render(<AgentTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Original consultation', focusTask }) }]} />)
   await click('Inspect')
   const key = moteEntryDraftKey(scope)
   expect(useLauncherState.getState().drafts[key]).toMatchObject({ prompt: 'Original consultation', focusTask })
@@ -115,23 +115,23 @@ it('the unconfirmed-Main original draft retains its typed reference through real
 
 it('New Agent receives the complete packet and opens its returned receipt', async () => {
   const open = vi.fn(), onTask = vi.fn(() => ({ kind: 'prepared' as const, open }))
-  await dom.render(<MoteTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Same consultation', focusTask }) }]}
+  await dom.render(<AgentTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Same consultation', focusTask }) }]}
     newAgent={{ key: 'project', onTask }} />)
   await chooseNewAgent(); await click('Inspect')
-  expect(onTask).toHaveBeenCalledWith('Same consultation', expect.any(Function), focusTask, undefined)
+  expect(onTask).toHaveBeenCalledWith({ prompt: 'Same consultation', focusTask }, expect.any(Function), undefined, undefined)
   await click('Inspect')
   expect(open).toHaveBeenCalledExactlyOnceWith()
   expect(onTask).toHaveBeenCalledOnce()
-  await dom.render(<MoteTaskAction scopeKey="legacy" orientation="vertical" actions={[{ id: 'legacy', label: 'Legacy', createTask: async () => 'Legacy consultation' }]}
+  await dom.render(<AgentTaskAction scopeKey="legacy" orientation="vertical" actions={[{ id: 'legacy', label: 'Legacy', createTask: async () => 'Legacy consultation' }]}
     newAgent={{ key: 'legacy-project', onTask }} />)
   await chooseNewAgent(); await click('Legacy')
-  expect(onTask).toHaveBeenLastCalledWith('Legacy consultation', expect.any(Function), undefined, undefined)
+  expect(onTask).toHaveBeenLastCalledWith({ prompt: 'Legacy consultation' }, expect.any(Function), undefined, undefined)
 })
 
 it('a logical task freezes every qualified member beyond one read batch', () => {
   const original = { prompt: 'Same consultation', focusTask: { ...focusTask, selection: { kind: 'members' as const,
     references: Array.from({ length: 300 }, (_, index) => ({ hostId: 'original-host', contextId: 'original-context-' + index })) } } }
-  const task = prepareMoteTask(original)
+  const task = prepareAgentTask(original)
   expect(task.focusTask!.selection.kind).toBe('members')
   if (task.focusTask!.selection.kind !== 'members') throw Error('Expected exact member selection')
   expect(task.focusTask!.selection.references).toHaveLength(300)

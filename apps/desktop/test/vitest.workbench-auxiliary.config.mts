@@ -29,7 +29,7 @@ const mutations = {
   'focus-restored-mote-over-input': ['apps/desktop/src/renderer/src/lib/pmo-teams-topic-floating.ts', 'if (requestedFocus !== undefined && active !== requestedFocus) return', 'if (false) return'],
   'launch-with-unread-input': ['apps/desktop/src/renderer/src/components/NewTabSurface.tsx', 'busy: !launchInputReady || busyKind', 'busy: busyKind'],
   'wait-for-independent-executor': ['apps/desktop/src/renderer/src/components/NewTabSurface.tsx', 'const launchInputReady = originalInputReady || Boolean(', 'const launchInputReady = originalInputReady || false && Boolean('],
-  'submit-to-unread-mote': ['apps/desktop/src/renderer/src/components/MoteTaskAction.tsx', "recipient.kind === 'new-agent' || inputReady", 'true'],
+  'submit-to-unread-mote': ['apps/desktop/src/renderer/src/components/AgentTaskAction.tsx', "recipient.kind === 'new-agent' || inputReady", 'true'],
   'prewarm-with-unread-section': ['apps/desktop/src/renderer/src/components/NewTabSurface.tsx', 'const autoWarmTerminal = originalInputReady &&', 'const autoWarmTerminal ='],
   'replace-unread-bookmark': ['apps/desktop/src/renderer/src/lib/agent-bookmarks.ts', '(edit.remove ? undefined : byKey.get(key)) ?? edit.pin',
     'edit.pin ?? (edit.remove ? undefined : byKey.get(key))'],

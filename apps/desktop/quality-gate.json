@@ -280,7 +280,10 @@
     "source-files-work-context": "apps/desktop/test/source-files-work-context.test.tsx",
     "workspace-row-menu": "apps/desktop/test/workspace-row-context-menu.test.tsx",
     "project-folder-icons": "apps/desktop/test/space-folder-icon-recency.test.tsx",
-    "source-project-groups": "apps/desktop/test/cross-device-project-groups.test.tsx"
+    "source-project-groups": "apps/desktop/test/cross-device-project-groups.test.tsx",
+    "shared-agent-directory": "apps/desktop/test/focus-agent-directory.test.ts",
+    "existing-agent-picker": "apps/desktop/test/existing-agent-field.test.tsx",
+    "derive-existing-recipient": "apps/desktop/test/session-takeover.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -428,7 +431,9 @@
       "launcher-project-terminal",
       "source-launcher-tabs",
       "source-project-menu",
-      "session-header-connections"
+      "session-header-connections",
+      "shared-agent-directory",
+      "existing-agent-picker"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -638,7 +643,9 @@
       "source-files-work-context",
       "workspace-row-menu",
       "project-folder-icons",
-      "source-project-groups"
+      "source-project-groups",
+      "existing-agent-picker",
+      "derive-existing-recipient"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -679,8 +686,9 @@
       "launcher-project-terminal",
       "project-terminal-recovery",
       "workbench-chrome-cost",
-      "terminal-viewport-cost"
+      "terminal-viewport-cost",
+      "shared-agent-directory"
     ]
   },
-  "revision": "e2e9315a257d5d484561728c7999dd9f09a6b00835a13e2c5f3f33ec3e1735c2"
+  "revision": "09a9098a996d0d3a959f685aac8b2f8509d553ffe53bd4ac9df3a47e61c0089e"
 }

@@ -131,3 +131,21 @@ it('a nested menu uses the original modal slot and one Escape preserves its pare
   expect(document.querySelector('.selection-field__menu')).toBeNull(); expect(document.querySelector('[role="dialog"]')).not.toBeNull()
   expect(dismissed).not.toHaveBeenCalled(); expect(document.activeElement).toBe(trigger)
 })
+it('uses caller-ranked options only for a non-empty search and keeps their original values', async () => {
+  const changed = vi.fn(), filter = vi.fn(() => [choices[2]!, choices[0]!])
+  await act(async () => root.render(<SelectionField label="Ranked" value="b" options={choices} searchable
+    filterOptions={filter} onValueChange={changed} />))
+  await key(container.querySelector('button')!, 'ArrowDown')
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Find ranked"]')!
+  const rows = () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+  expect(filter).not.toHaveBeenCalled()
+  expect(rows().map(row => row.dataset.value)).toEqual(['a', 'b', 'c', 'd'])
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Alias')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(filter).toHaveBeenCalledWith('Alias')
+  expect(rows().map(row => row.dataset.value)).toEqual(['c', 'a'])
+  await act(async () => rows()[0]!.click())
+  expect(changed).toHaveBeenCalledExactlyOnceWith('c')
+})

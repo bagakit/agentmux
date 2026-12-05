@@ -68,7 +68,7 @@ try {
     builder.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async ({ path }) => {
       if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return
       const source = await readFile(path, 'utf8'); inputs.set(path, hash(source)); const component = path.slice(path.lastIndexOf('/') + 1)
-      if (component === 'MoteTaskAction.tsx' && process.env.AGENTMUX_FOCUS_PROMPT_MUTATION === 'leave-preview') {
+      if (component === 'AgentTaskAction.tsx' && process.env.AGENTMUX_FOCUS_PROMPT_MUTATION === 'leave-preview') {
         const anchor = '    setEditing(key)'
         assert.equal(source.split(anchor).length, 2, 'Unique original entry to the prompt editor')
         const contents = source.replace(anchor, '    void key')

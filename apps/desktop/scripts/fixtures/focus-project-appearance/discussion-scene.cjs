@@ -36,9 +36,10 @@ module.exports = async function captureDiscussion({ win, read, click, frame, unt
   win.setContentSize(1440, 900); await read("window.appearanceProof.theme('dark')"); await settle(); await open()
   if (process.env.AGENTMUX_FOCUS_FIXED_TARGET_ONLY === '1') {
     await click('[aria-label^="Choose recipient:"]')
+    await new Promise(resolve => setTimeout(resolve, 300))
     await frame('dark-recipients-1440.png', 'Choose a Mote, existing Agent or Launcher', 'recipient', true)
     await choice('.composer-menu [role="menuitem"]', '已有 Agent')
-    const field = '.focus-task-agent button.selection-field'
+    const field = '.existing-agent-field button.selection-field'
     await click(field)
     await until('search input focus', () => read("document.activeElement.matches('.selection-field__menu input')"))
     await frame('dark-existing-search-1440.png', 'Search the original sessions', 'focused', true)
@@ -66,6 +67,21 @@ module.exports = async function captureDiscussion({ win, read, click, frame, unt
     assert.equal(await read(`(()=>{const e=document.querySelector(${JSON.stringify(fixed)});return e.scrollWidth>e.clientWidth})()`), false)
     await frame('light-fixed-launcher-target-420.png', 'Fixed destination remains readable in the narrow menu', 'menu')
     await check('Reading the fixed destination preserves the original work')
+    await close()
+    win.setContentSize(1440, 900); await read("window.appearanceProof.theme('dark')"); await settle()
+    const one = '[data-focus-presentation-session="alpha-working"] > .focus-derive-selection input'
+    const point = await read(`(()=>{const e=document.querySelector('${one}');e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await settle()
+    await click(one)
+    await until('one original Agent as source', () => read(`document.querySelector('${one}').checked`))
+    await open()
+    await click('[data-focus-source-actions]')
+    await until('shared single-source menu', () => read(`document.querySelector('[data-focus-source-menu]')?.textContent.includes('Take over')`))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await frame('dark-single-source-1440.png', 'One selected source uses the shared Agent actions', 'menu', true)
+    await check('Shared single-source review is side-effect free')
+    await key('Escape')
     await close()
     return
   }

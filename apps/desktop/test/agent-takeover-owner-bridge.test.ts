@@ -17,8 +17,8 @@ import '../src/preload/index'
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks() })
 
-async function fixture() {
-  const owner = await createTakeoverOwnerFixture(cleanup)
+async function fixture(postLaunch = false) {
+  const owner = await createTakeoverOwnerFixture(cleanup, {postLaunch})
   const calls: Array<{ method: AgentMuxRpcMethod; params: unknown; fence?: AgentMuxRuntimeFence }> = []
   let afterRead: (() => Promise<void>) | undefined
   const carrier = { async forwardRpc<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>, context: AgentMuxRpcCallContext = {}, fence?: AgentMuxRuntimeFence): Promise<AgentMuxRpcResult<M>> {
@@ -84,4 +84,28 @@ it('an owner ACK from a replaced carrier remains unconfirmed and can be reread w
   expect(await f.sessions.owner('original-host', f.owner.runtimeId)).toEqual({ owner: f.owner })
   expect(await f.spatial.read()).toEqual(before)
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
+
+it('delivers through trusted preload and can inspect the same existing recipient without opening an Agent', async () => {
+  const f = await fixture(true)
+  const recipient = (await f.client.readAgentSession('neighbor'))!
+  const common = { hostId: 'local', expectedRuntimeId: f.owner.runtimeId }
+  const input = {
+    operationId: 'exact-existing',
+    source: { ...common, agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, organization: null },
+    recipient: { ...common, agentSessionId: recipient.agentSessionId, expectedRun: recipient.run }
+  }
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+  expect(await f.sessions.takeoverDeliverInspect(input)).toMatchObject({ handoff: 'not-found' })
+  const first = await f.sessions.takeoverDeliver(input)
+  await vi.waitFor(
+    async () => {
+      expect(await f.sessions.takeoverDeliverInspect(input)).toMatchObject({ handoff: 'confirmed', inputKey: first.inputKey })
+    },
+    { timeout: 8000, interval: 60 }
+  )
+  f.untrust()
+  await expect(f.sessions.takeoverDeliver({ ...input, operationId: 'untrusted' })).rejects.toThrow()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(f.started).toEqual([])
 })

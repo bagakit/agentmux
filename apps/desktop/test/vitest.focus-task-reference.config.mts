@@ -4,8 +4,8 @@ import base from './vitest.focus-read-projection.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutants = {
   'ignore-canonical-project': ['lib/focus-group-reference.ts', "if (lane.projectSpaceId) return { kind: 'project', hostId: lane.hostId, projectSpaceId: lane.projectSpaceId }", ''],
-  'drop-main-reference': ['lib/mote-task-handoff.ts', '...(task.focusTask ? { focusTask: task.focusTask } : {})', ''],
-  'drop-launcher-reference': ['components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId)', 'openFocusGroupAgentLauncher(project, prompt, current, undefined, executorId)'],
+  'drop-main-reference': ['lib/agent-task-handoff.ts', '...material, onAdmitted:', 'onAdmitted:'],
+  'drop-launcher-reference': ['components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId, allowedExecutorIds)', 'openFocusGroupAgentLauncher(project, prompt, current, undefined, executorId, allowedExecutorIds)'],
   'single-card-menu': ['components/FocusContextMenu.tsx', 'return selection ? <FocusSelectionMenu', 'return false && selection ? <FocusSelectionMenu'],
   'drop-cross-group-member': ['components/FocusSelectionMenu.tsx', '[...selection.keys()].sort().map', '[...selection.keys()].sort().slice(0, 1).map']
 } as const

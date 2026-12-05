@@ -8,7 +8,7 @@ const inverses = {
   'collection-identity': ['apps/desktop/src/shared/focus-project-preferences.ts', "JSON.stringify(['collection', hostId, [...new Set(categorySpaceIds)].sort()])", "JSON.stringify(['collection', hostId, [categorySpaceIds[0]]])"],
   'skip-pin-order': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'preferences.filter(item => item.pinned)', 'preferences.filter(() => false)'],
   'drop-pin-draft': ['apps/desktop/src/renderer/src/components/FocusProjectPreferences.tsx', 'if (generation.current === token) setError(presentError(cause))', 'if (generation.current === token) { setDraft(saved); setError(presentError(cause)) }'],
-  'omit-task-icons': ['apps/desktop/src/renderer/src/components/MoteTaskAction.tsx', "orientation === 'vertical' && action.icon ?", 'false && action.icon ?'],
+  'omit-task-icons': ['apps/desktop/src/renderer/src/components/AgentTaskAction.tsx', "orientation === 'vertical' && action.icon ?", 'false && action.icon ?'],
   'freeze-hidden-route': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'const pins = new Map(', 'if (!visible) { route.current.projects = [...projectRanks.keys()]; route.current.lanes = [...laneRanks.keys()]; route.current.visible = true }\n  const pins = new Map('],
   'suppress-reentry': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'const entering = visible && !route.current.visible', 'const entering = visible && !route.current.visible && route.current.projects.length === 0'],
   'first-topic-activity': ['apps/desktop/src/renderer/src/lib/focus-project-lanes.ts',

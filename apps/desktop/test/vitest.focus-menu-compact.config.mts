@@ -7,7 +7,7 @@ const root=resolve(import.meta.dirname,'../../..')
 const mutations={
  'expanded-default':['renderer/src/components/FocusProjectPreferences.tsx','setAppearanceOpen(false); baseline.current','setAppearanceOpen(true); baseline.current'],
  'lost-collapsed-draft':['renderer/src/components/FocusProjectPreferences.tsx','onClick={() => setAppearanceOpen(value => !value)}','onClick={() => { setDraft(saved); setAppearanceOpen(value => !value) }}'],
- 'verbose-actions':['renderer/src/components/MoteTaskAction.tsx',"orientation !== 'vertical' && action.description ?",'action.description ?']
+ 'verbose-actions':['renderer/src/components/AgentTaskAction.tsx',"orientation !== 'vertical' && action.description ?",'action.description ?']
 } as const
 const selected=process.env.AGENTMUX_COMPACT_MENU_MUTANT as keyof typeof mutations|undefined
 if(selected&&!mutations[selected])throw Error('Unknown compact menu inverse')

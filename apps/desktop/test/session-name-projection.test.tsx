@@ -5,7 +5,7 @@ import { projectConversationRecords } from '@agentmux/core/conversation'
 import type { AgentTimelineItem } from '@agentmux/core'
 import type { AgentSessionNameMetadata } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
-import { createFocusAgentDirectorySelector } from '../src/renderer/src/lib/focus-agent-directory'
+import { createAgentDirectorySelector } from '../src/renderer/src/lib/agent-directory'
 import { agentContextForRecordFacts, createFocusProjectionSelector, focusRecordFacts } from '../src/renderer/src/lib/focus-context'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
 import { workbenchTabDisplayName } from '../src/renderer/src/lib/workbench-tab-presentation'
@@ -44,7 +44,7 @@ it('keeps the original directory title when Tab, Region and Focus receive a late
   const tabName = () => container.querySelector('[data-tab-name]')!.textContent
   const regionName = () => container.querySelector('[data-region-name]')!.textContent
   const focusName = () => container.querySelector(`[data-preview-session="${original.id}"] strong`)!.textContent
-  const directory = createFocusAgentDirectorySelector()
+  const directory = createAgentDirectorySelector()
   const directoryRow = (hostId = original.hostId) => directory(useAppStore.getState()).find(row => row.hostId === hostId)!
   const names = () => [tabName(), regionName(), focusName(), directoryRow().name]
   try {
@@ -101,7 +101,7 @@ it.each(['private', 'unconfirmed'] as const)('keeps the explicitly %s first inpu
     expect(native.map(record => record.content)).toEqual([body])
     await act(async () => root.render(<FocusNavigationPreview />))
     expect(container.querySelector(`[data-preview-session="${original.id}"] strong`)?.textContent).toBe(original.label)
-    expect(createFocusAgentDirectorySelector()(useAppStore.getState())).toMatchObject([{ name: original.label }])
+    expect(createAgentDirectorySelector()(useAppStore.getState())).toMatchObject([{ name: original.label }])
     expect(agentContextForRecordFacts(original, focusRecordFacts(captured), undefined, undefined, null).name).toBe(original.label)
     expect(agentContextForRecordFacts(original, focusRecordFacts(native), undefined, undefined, null).name).toBe(original.label)
   } finally {

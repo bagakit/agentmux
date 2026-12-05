@@ -5,7 +5,7 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-re
 import type { MoteDialoguePage, MoteDialogueRead } from '@agentmux/core/mote-dialogue'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import type { ScratchTopicSnapshot } from '../src/shared/contracts'
-import { MoteTaskAction, type MoteTaskActionItem, type MoteTaskRecipient } from '../src/renderer/src/components/MoteTaskAction'
+import { AgentTaskAction, type AgentTaskActionItem, type AgentTaskRecipient } from '../src/renderer/src/components/AgentTaskAction'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
@@ -31,8 +31,8 @@ function page(input: MoteDialogueRead, current = true): MoteDialoguePage {
   return { main: { target: input.target, identity: null, status: 'ready', resource: null, documentRevision: 'doc-v1', roleRevision: 'role-v1', current: current ? reference : null, issue: null },
     links: [], incarnation: null, throughSequence: 0, next: null, coverage: 'linked-sources-only', sourceStatus: 'read', sourceIssue: null }
 }
-const actions = (): readonly MoteTaskActionItem[] => ['Organize', 'Analyze', 'Learn'].map(id => ({ id, label: id,
-  description: `${id} this original group`, createTask: vi.fn(async (recipient: MoteTaskRecipient) => `${id}: ${JSON.stringify(recipient)}. Ask the user before changing original work.`) }))
+const actions = (): readonly AgentTaskActionItem[] => ['Organize', 'Analyze', 'Learn'].map(id => ({ id, label: id,
+  description: `${id} this original group`, createTask: vi.fn(async (recipient: AgentTaskRecipient) => `${id}: ${JSON.stringify(recipient)}. Ask the user before changing original work.`) }))
 beforeEach(() => {
   installNoteCanvasGeometry()
   const main = composerSession('main-ui'); main.control.agentSessionId = reference.sessionId
@@ -66,7 +66,7 @@ const queue = () => useAppStore.getState().agentSteerQueues['main-ui'] ?? []
 
 it('three vertical actions share one directory consumer and queue distinct payloads to the exact Main with its role revision', async () => {
   const items = actions()
-  await dom.render(<MoteTaskAction scopeKey="original-group" orientation="vertical" actions={items} />)
+  await dom.render(<AgentTaskAction scopeKey="original-group" orientation="vertical" actions={items} />)
   expect(dom.container.querySelectorAll('.launcher-mote__target')).toHaveLength(1)
   expect(useAppStore.getState().refreshScratchTopics).toHaveBeenCalledOnce()
   for (const item of items) await click(item.label)
@@ -81,13 +81,13 @@ it('three vertical actions share one directory consumer and queue distinct paylo
 
 it('an explicit New Agent target changes only the menu choice and delegates its prompt without Main reads or implicit launch', async () => {
   const onTask = vi.fn(), launch = vi.spyOn(useAppStore.getState(), 'launchAgent'), items = actions()
-  await dom.render(<MoteTaskAction scopeKey="group" orientation="vertical" actions={items} newAgent={{ key: 'exact-project', onTask }} />)
+  await dom.render(<AgentTaskAction scopeKey="group" orientation="vertical" actions={items} newAgent={{ key: 'exact-project', onTask }} />)
   await choose('New Agent')
   expect(useLauncherState.getState().moteTopicId).toBeNull()
   expect(onTask).not.toHaveBeenCalled(); expect(api.moteDialogue.read).not.toHaveBeenCalled()
   await click('Analyze')
   expect(items[1]!.createTask).toHaveBeenCalledExactlyOnceWith({ kind: 'new-agent', targetKey: 'exact-project' })
-  expect(onTask).toHaveBeenCalledOnce(); expect(onTask.mock.calls[0]![0]).toContain('Analyze:')
+  expect(onTask).toHaveBeenCalledOnce(); expect(onTask.mock.calls[0]![0].prompt).toContain('Analyze:')
   expect(onTask.mock.calls[0]![1]()).toBe(true)
   expect(launch).not.toHaveBeenCalled(); expect(queue()).toEqual([]); expect(api.moteDialogue.read).not.toHaveBeenCalled()
   expect(useLauncherState.getState().drafts).toEqual({})
@@ -97,7 +97,7 @@ it('changing the exact New Agent project retains its kind selection and supersed
   let finish!: (prompt: string) => void
   const items = [{ id: 'analyze', label: 'Analyze', createTask: vi.fn(() => new Promise<string>(resolve => { finish = resolve })) }]
   const onTask = vi.fn()
-  const show = (key: string) => dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key, onTask, details: <span>Exact project {key}</span> }} />)
+  const show = (key: string) => dom.render(<AgentTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key, onTask, details: <span>Exact project {key}</span> }} />)
   await show('first'); await choose('New Agent'); await click('Analyze')
   await show('second')
   expect(document.querySelector('[aria-label="Choose recipient: New Agent"]')).not.toBeNull()
@@ -108,7 +108,7 @@ it('changing the exact New Agent project retains its kind selection and supersed
 
 it('the original chooser can return from New Agent to another real Mote without confusing its ID with a project key', async () => {
   const items = actions(), onTask = vi.fn()
-  await dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: other.id, onTask }} />)
+  await dom.render(<AgentTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: other.id, onTask }} />)
   await choose('New Agent'); await choose(other.title)
   expect(useLauncherState.getState().moteTopicId).toBe(other.id)
   await click('Learn')
@@ -122,7 +122,7 @@ it('a detached portal stops a pending Main admission and returning to the same s
   let finish!: (value: MoteDialoguePage) => void
   vi.mocked(api.moteDialogue.read).mockImplementationOnce(input => new Promise(resolve => { finish = value => resolve(value); void input }))
   const items = actions(), host = document.createElement('div'); document.body.append(host)
-  const show = (visible: boolean) => dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" active={visible} portalContainer={visible ? host : null} />)
+  const show = (visible: boolean) => dom.render(<AgentTaskAction scopeKey="group" actions={items} orientation="vertical" active={visible} portalContainer={visible ? host : null} />)
   try {
     await show(true); await click('Organize'); await show(false); await show(true)
     await act(async () => finish(page(vi.mocked(api.moteDialogue.read).mock.calls[0]![0])))
@@ -134,7 +134,7 @@ it('a detached portal stops a pending New Agent callback and shares one in-fligh
   let finish!: (value: string) => void
   const items = actions(), onTask = vi.fn(), host = document.createElement('div'); document.body.append(host)
   items[0]!.createTask = vi.fn(() => new Promise<string>(resolve => { finish = resolve }))
-  const show = (visible: boolean) => dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" active={visible} portalContainer={visible ? host : null} newAgent={{ key: 'project', onTask }} />)
+  const show = (visible: boolean) => dom.render(<AgentTaskAction scopeKey="group" actions={items} orientation="vertical" active={visible} portalContainer={visible ? host : null} newAgent={{ key: 'project', onTask }} />)
   try {
     await show(true)
     await act(async () => host.querySelector('[aria-label^="Choose recipient:"]')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
@@ -153,7 +153,7 @@ it('queued and unknown receipts survive a portal closing, including a later queu
   let reject!: (cause: unknown) => void
   const send = vi.spyOn(useAppStore.getState(), 'send').mockImplementation((_id, _prompt, rejected) => { reject = rejected!; return true })
   const items = actions(), host = document.createElement('div'); document.body.append(host)
-  const show = (visible: boolean) => dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" active={visible} portalContainer={visible ? host : null} />)
+  const show = (visible: boolean) => dom.render(<AgentTaskAction scopeKey="group" actions={items} orientation="vertical" active={visible} portalContainer={visible ? host : null} />)
   try {
     await show(true); await click('Organize'); await show(false)
     await act(async () => reject(new Error('Original input unconfirmed')))
@@ -173,7 +173,7 @@ it('a fresh Focus handoff to an ended Main uses the original thread with its sel
   await initializeSpatialControlFixture([leader, other])
   const thread = vi.spyOn(api.moteDialogue, 'submitInput').mockResolvedValue({ input: null, route: null, record: null })
   const recover = vi.spyOn(api.sessions, 'recover')
-  await dom.render(<MoteTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
+  await dom.render(<AgentTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
   await click('Organize')
   await vi.waitFor(() => expect(thread).toHaveBeenCalledExactlyOnceWith({ target: moteConnectionTarget(scope, {}),
     thread: { operationId: queue()[0]!.operationId, prompt: 'Review this task.', focusTask } }))
@@ -212,7 +212,7 @@ it('a missing native resume target reports the exact retained Focus task and ope
         delivery: 'launch', lifecycleOperationId: operationId, state: 'prepared' } },
       inputFailure: { name: 'AgentMuxError', code: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED', message: reason } } as const
   })
-  await dom.render(<MoteTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
+  await dom.render(<AgentTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
   await click('Organize')
   await act(async () => { await vi.waitFor(() => expect(queue()[0]?.errorCode).toBe('AGENT_NATIVE_IDENTITY_UNCONFIRMED')) })
   expect(dom.container.textContent).toContain('Task kept in the original conversation. It was not sent.')
@@ -225,7 +225,7 @@ it('a missing native resume target reports the exact retained Focus task and ope
   expect(recover).toHaveBeenCalledOnce()
   expect(queue()).toHaveLength(1)
   await dom.render(null)
-  await dom.render(<MoteTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
+  await dom.render(<AgentTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
   await click('Organize')
   expect(dom.container.textContent).toContain(reason)
   expect(recover).toHaveBeenCalledOnce()
@@ -235,7 +235,7 @@ it('a missing native resume target reports the exact retained Focus task and ope
 it('a missing Main keeps the exact Mote draft and does not replay it when the Main later appears', async () => {
   vi.mocked(api.moteDialogue.read).mockImplementation(async input => page(input, false))
   const items = actions(), launch = vi.spyOn(useAppStore.getState(), 'launchAgent')
-  await dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" />)
+  await dom.render(<AgentTaskAction scopeKey="group" actions={items} orientation="vertical" />)
   await click('Learn')
   expect(useLauncherState.getState().drafts[moteEntryDraftKey(scope)]?.prompt).toContain('Learn:')
   vi.mocked(api.moteDialogue.read).mockImplementation(async input => page(input))
@@ -245,21 +245,30 @@ it('a missing Main keeps the exact Mote draft and does not replay it when the Ma
 
 it('prepared New Agent tasks reopen the original caller receipt and do not prepare a second Launcher', async () => {
   const items = actions(), onOpen = vi.fn()
-  const onTask = vi.fn((prompt: string) => ({ kind: 'prepared' as const, open: () => onOpen(prompt) }))
-  await dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: 'project', onTask }} />)
+  const onTask = vi.fn(({ prompt }: { prompt: string }) => ({ kind: 'prepared' as const, open: () => onOpen(prompt) }))
+  await dom.render(<AgentTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: 'project', onTask }} />)
   await choose('New Agent'); await click('Organize'); await click('Analyze'); await click('Organize')
-  expect(onTask).toHaveBeenCalledTimes(2); expect(onOpen).toHaveBeenCalledExactlyOnceWith(onTask.mock.calls[0]![0])
-  expect(onOpen.mock.calls[0]![0]).not.toBe(onTask.mock.calls[1]![0])
+  expect(onTask).toHaveBeenCalledTimes(2); expect(onOpen).toHaveBeenCalledExactlyOnceWith(onTask.mock.calls[0]![0].prompt)
+  expect(onOpen.mock.calls[0]![0]).not.toBe(onTask.mock.calls[1]![0].prompt)
   expect(dom.container.textContent).toContain('Task prepared in the original Launcher')
 })
 
 it('an unknown New Agent preparation keeps its prompt without inventing an open receipt or repeating preparation', async () => {
   const items = actions(), onTask = vi.fn(() => { throw new Error('Original Launcher preparation unconfirmed') })
-  await dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: 'project', onTask }} />)
+  await dom.render(<AgentTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: 'project', onTask }} />)
   await choose('New Agent'); await click('Learn'); await click('Learn')
   expect(onTask).toHaveBeenCalledOnce()
   expect(dom.container.querySelector<HTMLButtonElement>('[data-mote-task-action-id="Learn"]')!.disabled).toBe(true)
   expect(dom.container.textContent).toContain('Original Launcher preparation unconfirmed')
   expect(dom.container.textContent).toContain('Learn:')
   expect(api.moteDialogue.read).not.toHaveBeenCalled(); expect(queue()).toEqual([])
+})
+
+it('checks the custom action Executor against the selected Mote Main before queuing', async () => {
+  const action = { ...actions()[0]!, allowedExecutorIds: ['unrelated-executor'] }
+  await dom.render(<AgentTaskAction scopeKey="restricted-task" orientation="vertical" actions={[action]} />)
+  await click(action.label)
+  expect(queue()).toHaveLength(0)
+  expect(dom.container.textContent).toContain('Choose another recipient')
+  expect(useAppStore.getState().agentComposerDrafts['main-ui']).toBe('Keep Main draft')
 })

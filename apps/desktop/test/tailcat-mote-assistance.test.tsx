@@ -9,7 +9,7 @@ import type { AppConfig, HostConfig, ScratchTopicSnapshot } from '../src/shared/
 import { ClusterNodeSettingsPane } from '../src/renderer/src/components/settings/ClusterNodeSettingsPane'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
 import { MeshNetworkSettings as MeshEditor } from '../src/renderer/src/components/settings/MeshNetworkSettings'
-import { MoteTaskAction } from '../src/renderer/src/components/MoteTaskAction'
+import { AgentTaskAction } from '../src/renderer/src/components/AgentTaskAction'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { moteEntryDraftKey } from '../src/renderer/src/lib/mote-entry-hold'
@@ -221,9 +221,9 @@ it('a later source change while the Main is read cannot send the earlier task', 
   let finish!: (value: MoteDialoguePage) => void
   vi.mocked(api.moteDialogue.read).mockImplementationOnce(() => new Promise(done => { finish = done }))
   const createTask = vi.fn().mockResolvedValue('Original task')
-  await dom.render(<MoteTaskAction scopeKey="original" preview="Original task" createTask={createTask} />)
+  await dom.render(<AgentTaskAction scopeKey="original" preview="Original task" createTask={createTask} />)
   await button('Ask Mote to handle setup')
-  await dom.render(<MoteTaskAction scopeKey="later" preview="Later task" createTask={createTask} />)
+  await dom.render(<AgentTaskAction scopeKey="later" preview="Later task" createTask={createTask} />)
   await act(async () => finish(page(vi.mocked(api.moteDialogue.read).mock.calls[0]![0])))
   expect(useAppStore.getState().agentSteerQueues).toEqual({})
 })
