@@ -10,6 +10,19 @@
 
 [飞书用户适配器](../../../../packages/connectors/src/human/feishu.ts)在一次操作内固定同一用户令牌，核对平台返回的用户 ID，再读指定会话或发送经批准的原文。只按平台给出的变更时间和撤回标记确认变化。身份改变、权限不足或凭据过期都不能借用应用身份继续。配置与权限边界见 [amux context](../../../../packages/core/guides/modules/context.md)。
 
+### 首次核验个人账号
+
+在本机 Host 的默认数据目录放置纯文本文件。首次检查可直接使用该目录，无需先创建数据库。令牌文件由运行 Host 的用户持有，权限建议设为 `600`。文件内容只有令牌本身。过期时用新令牌更新同一文件，再核验账号。
+
+| 个人账号 | 默认文件 | 可选的 Host 路径变量 |
+| --- | --- | --- |
+| [飞书用户凭据](https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token) | `feishu-user-token` | `AGENTMUX_FEISHU_USER_TOKEN_FILE` |
+| [Slack 用户凭据](https://docs.slack.dev/authentication/tokens/) | `slack-user-token` | `AGENTMUX_SLACK_USER_TOKEN_FILE` |
+
+飞书适配器只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取指定的绝对文件路径。错误的自定义设置不会改读默认文件。文件核验失败时，`context.account` 沿用原错误码，消息说明失败原因，`detail` 只标明所用默认文件名或变量名，不带目录、变量值或令牌。此时未向平台核验。平台拒绝或网络故障发生在下一步，不能据此判定本机文件缺失。
+
+核验通过后选择[飞书会话 ID](https://open.feishu.cn/document/server-docs/group/chat/intro)或 [Slack 会话 ID](https://docs.slack.dev/reference/methods/conversations.list/)。已核验账号仍可能无权读取某个会话。
+
 以本人名义发送时，AMUX 在平台写入前占用原批准。账号、会话、发送者或回执正文与批准矛盾时，保留未知结果，只能核实原操作。对平台消息的解析可以复用[中立协议](../../../../packages/connectors/src/adapters/feishu/protocol.ts)，用户令牌只能在用户身份实现内使用。
 
 ## 实时事件分类
