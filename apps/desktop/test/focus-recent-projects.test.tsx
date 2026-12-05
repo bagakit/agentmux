@@ -92,14 +92,16 @@ it('keeps recent unknown during catalogue wait and missing/error facts, and a la
 })
 
 it('uses held real task timestamps as well as visits, without promoting future visits or same-state lifecycle observation times', async () => {
-  const task = (id: string, stateOnly: boolean): AgentTimelineSnapshot => ({ agentSessionId: id, revision: 1, items: [{ id: `${id}-event`, agentSessionId: id,
-    kind: stateOnly ? 'lifecycle' : 'tool_call', title: 'Held task event', status: 'complete', source: 'native-hook', createdAt: NOW - 49 * HOUR, updatedAt: stateOnly ? NOW : NOW - 36 * HOUR,
+  const task = (id: string, hours: number, stateOnly = false): AgentTimelineSnapshot => ({ agentSessionId: id, revision: 1, items: [{ id: `${id}-event`, agentSessionId: id,
+    kind: stateOnly ? 'lifecycle' : 'tool_call', title: 'Held task event', status: 'complete', source: 'native-hook', createdAt: NOW - hours * HOUR, updatedAt: NOW,
     ...(stateOnly ? { activityState: { run: { runId: `old-${id}` }, state: 'done', stateEnteredAt: NOW - 49 * HOUR } } : {}) }] })
-  await mount([visit('task', 'task', 168), visit('heartbeat', 'heartbeat', 168), visit('future', 'future', -1)], { timelines: { task: task('task', false), heartbeat: task('heartbeat', true) } })
+  await mount([visit('task', 'task', 168), visit('edited', 'edited', 168), visit('heartbeat', 'heartbeat', 168), visit('future', 'future', -1)], {
+    timelines: { task: task('task', 36), edited: task('edited', 49), heartbeat: task('heartbeat', 1, true) }
+  })
   expect(recent().map(row => row.dataset.recentProject)).toEqual([key('task')])
   expect(recent()[0]!.textContent).toContain('Last active')
   expect(recent()[0]!.querySelector('time')?.dateTime).toBe(new Date(NOW - 36 * HOUR).toISOString())
-  expect(past().map(row => row.dataset.retainedProject).sort()).toEqual([key('future'), key('heartbeat')])
+  expect(past().map(row => row.dataset.retainedProject).sort()).toEqual([key('edited'), key('future'), key('heartbeat')])
 })
 
 it('requires every recorded Host/SID source to be retired, isolates equal project IDs across Hosts, and filters the same lightweight board rows', async () => {
