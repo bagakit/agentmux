@@ -127,6 +127,11 @@ function verify(data, frames, workers) {
   assert.equal(off.motion, 'off'); assert.equal(off.packets, 0); assert.equal(off.pulses, 0)
   verifyTooltip(data.pointerTooltip, scope, 'Creation unconfirmed')
   verifyTooltip(data.keyboardTooltip, scope, 'Creation records · includes unconfirmed')
+  for (const sample of data.samples.filter(item => item.label.endsWith('-tooltip'))) {
+    const tooltip = sample.label.includes('keyboard') ? data.keyboardTooltip : data.pointerTooltip
+    const caption = sample.captions.find(item => item.id === tooltip.id)
+    assert.ok(tooltip.bounds.y > caption.bounds.y + caption.bounds.height, 'The reader clears the creation phase and leaves the region heading above it visible')
+  }
   assert.equal(data.keyboardTooltip.focused, true)
   assert.deepEqual(data.selections?.map(selection => selection.phase), ['retired', 'mixed'])
   assert.ok(data.selections[0].evidence.includes(scope.retired) && data.selections[0].evidence.includes('Recorded retired'))

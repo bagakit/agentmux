@@ -385,6 +385,12 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   assert.equal(await read(`document.querySelector('${slot('audit')} [data-focus-creation-port="incoming"] svg')?.dataset.semanticIcon`), 'object.link')
   await read("document.querySelector('.focus-creation-hops').parentElement.focus()")
   await until('Cards expose the original path', () => read(`document.querySelector('[role="tooltip"]')?.textContent.includes('补齐周报的渠道覆盖率')`))
+  const clearance = await read(`(() => {
+    const rows = document.querySelector('.focus-project-lanes__rows')
+    const cards = [...rows.querySelectorAll('.focus-context-group__cards > .focus-context-card')].filter(card => card.offsetWidth)
+    return rows.getBoundingClientRect().right - Math.max(...cards.map(card => card.getBoundingClientRect().right))
+  })()`)
+  assert.ok(Number.isFinite(clearance) && clearance >= 8, 'The last card clears the overlay scrollbar')
   await capture('filtered-path-cards.png', 'The Cards path connects only visible endpoints and discloses its two original edges')
   await key('Escape', 27)
   await controls.choose('map')
@@ -401,6 +407,9 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   const steps = () => read(`[...document.querySelectorAll('ol[aria-label="Path steps"] li')].map(item => item.textContent)`)
   await until('Map discloses the two original edges', async () => (await steps()).length === 2)
   assert.deepEqual(await steps(), ['核对发布版本与业务数据 → 补齐周报的渠道覆盖率 · Creation', '补齐周报的渠道覆盖率 → 整理退款原因和核验材料 · Creation'])
+  assert.ok(await read(`[...document.querySelectorAll('ol[aria-label="Path steps"] .focus-relation-key')].every(key =>
+    key.getBoundingClientRect().left > document.querySelector('.collaboration-creation-path').getBoundingClientRect().left + 16)`),
+    'Each original step starts inside the disclosure, away from the window edge')
   const inks = await read(`Object.fromEntries([...document.querySelectorAll('[aria-label="Relation legend"] [data-kind]')].map(item =>
     [item.dataset.kind, getComputedStyle(item.querySelector('path')).stroke]))`)
   assert.deepEqual(Object.keys(inks).sort(), ['communication', 'creation', 'derivation', 'path', 'supervision'])
