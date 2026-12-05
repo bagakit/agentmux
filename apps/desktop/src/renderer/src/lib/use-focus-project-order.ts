@@ -22,7 +22,7 @@ function groupAt(root: HTMLElement, target: EventTarget | null) {
 }
 
 /** Keep only occupied slots fixed. Other groups can surface new work immediately. */
-export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[], visible: boolean, rows: RefObject<HTMLElement | null>,
+export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[], visible: boolean, layout: RefObject<HTMLElement | null>,
   interaction: RefObject<boolean>, preferences: readonly FocusProjectPreference[] = EMPTY_FOCUS_PROJECTS,
   order: FocusProjectOrder = 'activity', revision = 0): T[] {
   const committed = useRef<Position | null>(null)
@@ -48,7 +48,7 @@ export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[
       : compareFocusProjects(order, first, second)
     return delta || (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size)
   })
-  const root = rows.current
+  const root = layout.current
   const held = new Map<number, string>()
   if (root && stable && desired.some((key, index) => key !== prior.keys[index])) {
     const hold = (key?: string) => {
@@ -73,8 +73,8 @@ export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[
   const pending = keys.some((key, index) => key !== desired[index])
   useLayoutEffect(() => { committed.current = visible ? { order, revision, keys, pinned } : null })
   useEffect(() => {
-    if (!visible || !rows.current) return
-    const root = rows.current, doc = root.ownerDocument
+    if (!visible || !layout.current) return
+    const root = layout.current, doc = root.ownerDocument
     const over = (event: PointerEvent) => { pointer.current.over = groupAt(root, event.target) }
     const out = (event: PointerEvent) => {
       const next = groupAt(root, event.relatedTarget)
@@ -83,8 +83,8 @@ export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[
       if (pending && changed) release()
     }
     const down = (event: PointerEvent) => {
-      interaction.current = event.target instanceof Node && root.contains(event.target)
       pointer.current.down = groupAt(root, event.target)
+      interaction.current = pointer.current.down !== undefined
     }
     const up = () => {
       interaction.current = false
@@ -108,15 +108,16 @@ export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[
       doc.removeEventListener('dragend', up, true)
       doc.defaultView?.removeEventListener('blur', blur)
     }
-  }, [visible, rows, interaction, pending])
+  }, [visible, layout, interaction, pending])
   useLayoutEffect(() => {
     if (!visible) { pointer.current = {}; interaction.current = false }
   }, [visible, interaction])
   useEffect(() => {
-    if (!pending || !rows.current) return
-    const root = rows.current, doc = root.ownerDocument
+    if (!pending || !layout.current) return
+    const root = layout.current, doc = root.ownerDocument
     const observer = new MutationObserver(() => release())
-    observer.observe(root, { subtree: true, attributeFilter: ['aria-expanded', 'class'] })
+    const rows = root.querySelector('.focus-project-lanes__rows')
+    if (rows) observer.observe(rows, { subtree: true, attributeFilter: ['aria-expanded', 'class'] })
     doc.addEventListener('focusout', release)
     doc.addEventListener('selectionchange', release)
     return () => {
@@ -124,6 +125,6 @@ export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[
       doc.removeEventListener('focusout', release)
       doc.removeEventListener('selectionchange', release)
     }
-  }, [pending, rows])
+  }, [pending, layout])
   return [...pinned, ...keys].flatMap(key => groups.get(key)!)
 }

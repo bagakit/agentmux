@@ -690,7 +690,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     previousPinGroups.current = next
     return next
   }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
-  const orderedLanes = useFocusProjectOrder(collectedLanes, taskScanVisible, boardRowsRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
+  const orderedLanes = useFocusProjectOrder(collectedLanes, taskScanVisible, focusLayoutRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
   const boardLanes = filterFocusScanLanes(orderedLanes,
     lane => filters.projects.length === 0 || focusMatchesProject(focusLaneProjectKey(lane), filters.projects), filteredIds)
   const scansByContext = new Map<string, { scanId: string; originalId: string }[]>()
