@@ -52,13 +52,53 @@ test('the full preload entry releases only its original source reader and keeps 
   const f = await fixture(), b = f.cores[1]!, registered = await b.rpc.call('space.folder.register', { runtimeId: b.identity.runtimeId, workspaceId: b.workspace.id,
     expectedResource: { hostId: b.workspace.hostId, workspacePath: b.workspace.path, projectRootPath: b.workspace.path } })
   const target = { hostId: b.id, reference: registered.reference }, abort = new AbortController()
-  const first = await f.original.watch(target, () => {}, abort.signal), second = await f.original.watch(target, () => {})
+  const original = vi.fn(), remaining = vi.fn()
+  exposed.invoke.mockClear()
+  const first = await f.original.watch(target, original, abort.signal), second = await f.original.watch(target, remaining)
   cleanup.push(() => first.dispose(), () => second.dispose())
-  expect(f.renderer.listenerCount('spaceMounts:event')).toBe(2)
+  expect(f.renderer.listenerCount('spaceMounts:event')).toBe(1)
+  const firstToken = exposed.invoke.mock.calls.find(([channel]) => channel === 'spaceMounts:watch')![1]
   const before = await b.store.read(); abort.abort()
-  await vi.waitFor(() => expect(f.renderer.listenerCount('spaceMounts:event')).toBe(1))
+  await vi.waitFor(() => expect(exposed.invoke).toHaveBeenCalledWith('spaceMounts:cancel', firstToken))
+  expect(f.renderer.listenerCount('spaceMounts:event')).toBe(1)
   expect(await b.store.read()).toEqual(before)
   expect(second.initial.reference).toEqual(registered.reference)
+  original.mockClear(); remaining.mockClear()
+  const zone = second.initial.scope.zones[0]!
+  await f.original.call('apply', { ...target, edit: { reference: registered.reference, expectedRevision: second.initial.revision,
+    changes: { zones: [{ ...zone, branch: 'observed-update' }] } } })
+  await vi.waitFor(() => expect(remaining).toHaveBeenCalledWith(expect.objectContaining({ type: 'snapshot' })))
+  expect(original).not.toHaveBeenCalled()
+  second.dispose()
+  await vi.waitFor(() => expect(f.renderer.listenerCount('spaceMounts:event')).toBe(0))
+})
+
+test('one original event reads its routing token once regardless of unrelated Focus members', async () => {
+  const f = await fixture(), ipc = f.renderer, tokens: string[] = []
+  exposed.invoke.mockImplementation(async (channel: string, token: string) => {
+    if (channel === 'spaceMounts:member') {
+      tokens.push(token)
+      return { ok: true, value: { id: token, hostId: 'source' } }
+    }
+  })
+  const listeners = Array.from({ length: 32 }, () => vi.fn())
+  const readers = await Promise.all(listeners.map((listener, index) => f.original.member({
+    hostId: 'source', target: { reference: { runtimeId: 'owner', spaceId: 'original' }, regionId: 'region-' + index,
+      runtimeId: 'owner', agentSessionId: 'member-' + index, expectedRun: { runId: 'run-' + index } }
+  }, listener)))
+  for (const reader of readers) cleanup.push(() => reader.dispose())
+  const chosen = 9, observation = { type: 'error', error: { code: 'UNAVAILABLE', message: 'Original read failed' } }
+  let lookups = 0
+  const event = { get token() { ++lookups; return tokens[chosen] }, observation }
+  ipc.emit('spaceMounts:memberEvent', {}, event)
+  expect(lookups).toBe(1)
+  expect(listeners[chosen]).toHaveBeenCalledExactlyOnceWith(observation)
+  ipc.emit('spaceMounts:memberEvent', {}, event)
+  expect(listeners.filter(listener => listener.mock.calls.length)).toEqual([listeners[chosen]])
+  expect(listeners[chosen]).toHaveBeenCalledTimes(1)
+  expect(ipc.listenerCount('spaceMounts:memberEvent')).toBe(1)
+  for (const reader of readers) reader.dispose()
+  expect(ipc.listenerCount('spaceMounts:memberEvent')).toBe(0)
 })
 
 test('a cancellable original member read crosses the public preload and actual Core without replacing its Session or source graph', async () => {
