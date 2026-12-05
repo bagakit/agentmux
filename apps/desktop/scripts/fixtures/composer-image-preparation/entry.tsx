@@ -62,14 +62,21 @@ api.ui.retainInputImage = async ({ session, mimeType, bytes }) => ({
 })
 api.ui.readPastedImage = async path => previews.has(path) ? { dataUrl: previews.get(path)! } : null
 Object.assign(window, { imagePreparationScene: {
-  paste(images: string[]) {
+  reset() {
+    saves.clear()
+    const store = useAppStore.getState()
+    store.recordAgentComposerHistory(session.id, 'Previous question about the design')
+    store.setAgentComposerDraft(session.id, 'Compare these references.')
+  },
+  paste(images: string[], selection?: number | { from: number; to: number }) {
     const data = new DataTransfer()
     for (const [i, base64] of images.entries()) {
       const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
       data.items.add(new File([bytes, Uint8Array.of(i)], ['Focus.webp', 'Survey.webp', 'Recall.webp'][i]!, { type: 'image/webp' }))
     }
     const editor = document.querySelector<HTMLElement & { editor: import('@tiptap/core').Editor }>('.tiptap')!
-    editor.editor.commands.focus('end')
+    editor.editor.view.focus()
+    editor.editor.commands.setTextSelection(selection ?? editor.editor.state.doc.content.size - 1)
     editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
   },
   finish(index: number) { const resolve = saves.get(index); if (!resolve) throw Error('Original save is not waiting'); resolve() },

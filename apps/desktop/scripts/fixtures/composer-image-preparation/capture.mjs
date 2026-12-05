@@ -27,7 +27,7 @@ const base = { configFile: false, root: import.meta.dirname, base: './', logLeve
   esbuild: { jsx: 'automatic' }, resolve: { alias: aliases, dedupe: ['react', 'react-dom'] },
   define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
   plugins: [{ name: 'identify-composer-source', enforce: 'pre', transform(code, id) {
-    if (/\/(?:use-composer-attachments\.ts|composer-image-preparation\.ts|composer-insertion\.ts|InlineComposer\.tsx|AgentSessionComposer\.tsx|composer-editor\.css)$/u.test(id)) {
+    if (/\/(?:use-composer-attachments\.ts|composer-image-preparation\.ts|composer-pending-insertion\.ts|composer-insertion\.ts|InlineComposer\.tsx|AgentSessionComposer\.tsx|composer-editor\.css)$/u.test(id)) {
       hashes[id.slice(root.length + 1)] = createHash('sha256').update(code).digest('hex')
     }
   } }],
@@ -118,12 +118,44 @@ try {
     assert.equal(lines[1].prefix, 'Compare: ')
     assert.equal(lines[1].images, 2)
     await snap('newline')
+    const pasteAt = async selection => {
+      await page.evaluate(() => window.imagePreparationScene.reset())
+      await page.waitForFunction(() => document.querySelector('.tiptap').textContent === 'Compare these references.')
+      await page.evaluate((image, selection) => window.imagePreparationScene.paste([image], selection), inputs[0], selection)
+      await page.waitForFunction(() => window.imagePreparationScene.facts().saves.length === 1 && document.querySelector('.composer-image-preparation[data-preview]'))
+    }
+    await pasteAt({ from: 9, to: 15 })
+    await page.keyboard.down('Shift')
+    await page.keyboard.press('Enter')
+    await page.keyboard.up('Shift')
+    await page.keyboard.type('both ')
+    await snap('selection')
+    await page.evaluate(() => window.imagePreparationScene.finish(0))
+    await page.waitForFunction(() => !document.querySelector('.composer-image-preparation') && document.querySelector('.tiptap .composer-image img')?.naturalWidth)
+    await page.keyboard.type('new ')
+    assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll('.tiptap p'), line =>
+      [line.querySelectorAll('.composer-image').length, line.textContent.trim()])), [[1, 'Compare'], [0, 'both new references.']])
+    await snap('selection-saved')
+    await pasteAt(1)
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(() => window.imagePreparationScene.facts().draft !== 'Compare these references.')
+    const preview = await page.evaluate(() => window.imagePreparationScene.facts().draft)
+    await page.evaluate(() => window.imagePreparationScene.finish(0))
+    await page.waitForFunction(() => !document.querySelector('.composer-paste-progress')?.textContent)
+    assert.equal(await page.evaluate(() => window.imagePreparationScene.facts().draft), preview)
+    await snap('history')
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(() => document.querySelector('.tiptap .composer-image img')?.naturalWidth)
+    assert.equal(await page.evaluate(() => document.querySelector('.tiptap').textContent.trim()), 'Compare these references.')
+    await snap('restored')
+    await page.evaluate(() => document.querySelector('.tiptap').editor.commands.undo())
+    assert.equal(await page.evaluate(() => window.imagePreparationScene.facts().draft), 'Compare these references.')
     await page.close()
   }
   // Vite folds this imported stylesheet into its parent before the source transform hook.
   const css = 'packages/client-ui/src/styles/composer-editor.css'
   hashes[css] = createHash('sha256').update(await readFile(join(root, css))).digest('hex')
-  assert.equal(Object.keys(hashes).length, 6)
+  assert.equal(Object.keys(hashes).length, 7)
   await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2))
 } finally {
   await browser?.close()

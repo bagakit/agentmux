@@ -153,3 +153,97 @@ it('keeps successive pending pastes in gesture order before later typing', async
   expect(expandComposerInput(dom.draft()!).text.replace(/ +/gu, ' ')).toBe(`Alpha @${path('a.png')} @${path('b.png')} newomega`)
   expect(editor.state.selection.$head.parent.textContent.slice(-8)).toBe('newomega')
 })
+
+async function pendingPaste(launcher: boolean, selection: number | { from: number; to: number }) {
+  const scope = await mount(launcher, 1400)
+  const saving = Promise.withResolvers<string>()
+  vi.spyOn(api.ui, 'savePastedImage').mockReturnValue(saving.promise)
+  const { editor } = area()
+  await act(async () => editor.commands.setTextSelection(selection))
+  await gesture('paste', ['first.png'])
+  await vi.waitFor(() => expect(api.ui.savePastedImage).toHaveBeenCalledOnce())
+  return { scope, editor, saving, text: () => expandComposerInput(dom.draft(scope) ?? '').text,
+    finish: () => act(async () => saving.resolve(path('first.png'))) }
+}
+
+it.each([false, true])('protects typing within a pending selection and keeps one undo per receipt, launcher=$0', async launcher => {
+  const { editor, finish, text } = await pendingPaste(launcher, { from: 7, to: 9 })
+  await dom.press('Enter', { shiftKey: true })
+  await act(async () => editor.commands.insertContent('NEXT'))
+  expect(text()).toBe('Alpha \nNEXTega')
+  await finish()
+  expect(text()).toBe(`Alpha @${path('first.png')} \nNEXTega`)
+  expect(editor.state.selection.$head.parentOffset).toBe(4)
+  await act(async () => editor.commands.undo())
+  expect(text()).toBe('Alpha \nNEXTega')
+})
+
+it('keeps an intervening edit inside the original replacement range', async () => {
+  const { editor, finish, text } = await pendingPaste(false, { from: 7, to: 10 })
+  await act(async () => { editor.commands.setTextSelection(8); editor.commands.insertContent('NEW') })
+  await finish()
+  expect(text()).toBe(`Alpha @${path('first.png')} oNEWmega`)
+})
+
+it.each(['cancel', 'save'])('keeps an adjacent preview and its cancellation after backspace, then %s', async action => {
+  const { editor, finish, text } = await pendingPaste(false, 7)
+  const tile = tiles()[0]!
+  await act(async () => editor.commands.deleteRange({ from: 6, to: 7 }))
+  expect(tiles()[0]).toBe(tile)
+  await dom.press('Enter', { shiftKey: true })
+  await act(async () => editor.commands.insertContent('NEXT'))
+  if (action === 'cancel') await dom.click('[aria-label="Cancel first.png"]')
+  await finish()
+  expect(text()).toBe(action === 'cancel' ? 'Alpha\nNEXTomega' : `Alpha @${path('first.png')} \nNEXTomega`)
+  expect(tiles()).toHaveLength(0)
+})
+
+it.each(['saved', 'failed', 'restored', 'adopted', 'same text'])('keeps a pending paste on the original draft across history: %s', async action => {
+  const { editor, finish, text, saving, scope } = await pendingPaste(false, 1)
+  const preview = action === 'same text' ? 'Alpha omega' : 'history body'
+  await act(async () => useAppStore.getState().recordAgentComposerHistory(scope, preview))
+  await dom.press('ArrowUp')
+  expect(text()).toBe(preview)
+  expect(tiles()).toHaveLength(0)
+  if (action === 'adopted') {
+    await act(async () => editor.commands.insertContent(' edited'))
+    await finish()
+    expect(text()).toBe('history body edited')
+    expect(useAppStore.getState().agentComposerHistoryNavigation[scope]).toBeUndefined()
+    return
+  }
+  if (action === 'restored') {
+    await dom.press('ArrowDown')
+    expect(tiles().map(tile => tile.title)).toEqual(['first.png'])
+    await finish()
+  } else {
+    if (action === 'failed') await act(async () => saving.reject(new Error('save failed')))
+    else await finish()
+    expect(text()).toBe(preview)
+    expect(tiles()).toHaveLength(0)
+    await dom.press('ArrowDown')
+  }
+  const original = 'Alpha omega'
+  expect(text()).toBe(action === 'failed' ? original : `@${path('first.png')} ${original}`)
+  expect(tiles()).toHaveLength(0)
+  await act(async () => editor.commands.undo())
+  expect(text()).toBe(original)
+  expect(useAppStore.getState().agentComposerDrafts['other-1399']).toBe('preserved draft 1399')
+})
+
+it.each(['commit', 'cancel'])('waits for a composition that began during saving before image %s', async action => {
+  const { editor, finish, text } = await pendingPaste(false, 7)
+  const input = area()
+  await act(async () => { input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+  expect(editor.view.composing).toBe(true)
+  await finish()
+  expect(text()).toBe('Alpha omega')
+  expect(tiles()).toHaveLength(1)
+  if (action === 'cancel') await dom.click('[aria-label="Cancel first.png"]')
+  await act(async () => {
+    editor.commands.insertContent('拼音')
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '拼音' }))
+  })
+  expect(tiles()).toHaveLength(0)
+  expect(text()).toBe(action === 'commit' ? `Alpha @${path('first.png')} 拼音omega` : 'Alpha 拼音omega')
+})

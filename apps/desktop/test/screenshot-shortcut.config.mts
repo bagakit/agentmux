@@ -16,7 +16,7 @@ const clientAliases = Object.entries(clientExports).sort(([left], [right]) => ri
   const pattern = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace('\\*', '(.+)')
   return [{ find: new RegExp(`^${pattern}$`), replacement: resolve(client, target).replace('*', '$1') }]
 })
-const maintained = new Set(['packages/client-ui/src/components/InlineComposer.tsx', 'packages/client-ui/src/lib/composer-insertion.ts'])
+const maintained = new Set(['packages/client-ui/src/components/InlineComposer.tsx', 'packages/client-ui/src/lib/composer-insertion.ts', 'packages/client-ui/src/lib/composer-pending-insertion.ts'])
 export default defineConfig({
   cacheDir: resolve(root, '.tmp/screenshot-shortcut-cache'),
   define: { __AGENTMUX_WEB_PREVIEW__: 'true' },

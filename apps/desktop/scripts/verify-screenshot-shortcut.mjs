@@ -90,8 +90,8 @@ const mutations = [
   { id: 'original-document-generation', file: source + 'renderer/src/lib/use-composer-attachments.ts',
     from: 'documentKey !== undefined && shortcut.current.key !== documentKey', to: 'false',
     test: 'screenshot-shortcut-composer.test.tsx', expected: 'same editor in a new document generation never receives the old screenshot' },
-  { id: 'maintained-editor-bookmark', file: 'packages/client-ui/src/lib/composer-insertion.ts',
-    from: 'bookmark = bookmark.map(transaction.mapping)', to: 'void transaction.mapping',
+  { id: 'maintained-editor-bookmark', file: 'packages/client-ui/src/lib/composer-pending-insertion.ts',
+    from: 'step.map(from, -1)', to: 'from',
     test: 'screenshot-shortcut-composer.test.tsx', expected: 'real false focused message input pins its bookmark' }
 ]
 const inputs = new Set([...baseline, config, 'apps/desktop/scripts/verify-screenshot-shortcut.mjs', ...mutations.map(item => item.file),
@@ -100,7 +100,7 @@ const inputs = new Set([...baseline, config, 'apps/desktop/scripts/verify-screen
   source + 'renderer/src/main.tsx', source + 'renderer/src/lib/screenshot-attachment.ts', source + 'shared/screenshot-attachment.ts', source + 'renderer/src/lib/api.ts', source + 'renderer/src/lib/workbench-windows.tsx', source + 'renderer/src/lib/shortcut-registry.ts',
   source + 'renderer/src/lib/shortcut-cheat-sheet.ts', source + 'renderer/src/components/AgentComposerTools.tsx',
   source + 'renderer/src/components/settings/KeyboardShortcutsPane.tsx', tests + 'helpers/composer-dom-fixture.tsx', tests + 'helpers/client-ui-render.tsx',
-  'packages/client-ui/package.json', 'packages/client-ui/src/components/InlineComposer.tsx', 'packages/client-ui/scripts/radix-overlay-aliases.ts'])
+  'packages/client-ui/package.json', 'packages/client-ui/src/lib/composer-insertion.ts', 'packages/client-ui/src/components/InlineComposer.tsx', 'packages/client-ui/scripts/radix-overlay-aliases.ts'])
 const originals = new Map(await Promise.all([...inputs].map(async file => [file, await readFile(join(root, file))])))
 const receipt = { schema: 'agentmux.screenshot-shortcut-proof.v1', passed: false,
   candidate: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
@@ -137,7 +137,7 @@ function inspectLoaded(bytes, mutation) {
     assert.ok(edits.length > 0, 'Mutation was not consumed by the actual product: ' + mutation.id)
     assert.ok(edits.every(item => item.sourceSha256 === receipt.inputs[mutation.file] && item.loadedSha256 === expected), 'Wrong loaded production mutation: ' + mutation.id)
   } else {
-    for (const file of ['packages/client-ui/src/components/InlineComposer.tsx', 'packages/client-ui/src/lib/composer-insertion.ts']) {
+    for (const file of ['packages/client-ui/src/components/InlineComposer.tsx', 'packages/client-ui/src/lib/composer-insertion.ts', 'packages/client-ui/src/lib/composer-pending-insertion.ts']) {
       const rows = loaded.filter(item => item.file === file)
       assert.ok(rows.length > 0, 'The real maintained editor source was not consumed: ' + file)
       assert.ok(rows.every(item => item.mutation === null && item.sourceSha256 === receipt.inputs[file] && item.loadedSha256 === receipt.inputs[file]))
