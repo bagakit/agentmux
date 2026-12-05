@@ -84,9 +84,16 @@ async function bundle(options, variant) {
         if (!args.path.endsWith('/' + (variant.file ?? 'prompt-submission.ts'))) return null
         const source = await readFile(args.path, 'utf8')
         assert.equal(source.split(variant.from).length, 2, 'Unique owning mutation anchor: ' + variant.name)
+        let contents = source.replace(variant.from, variant.to)
+        if (variant.frontendArgs) {
+          assert.equal(contents.split(variant.frontendArgs).length, 2)
+          // Reproduce the old first launch without an explicit remote directory.
+          // Recovery must execute the unmodified current frontend invocation.
+          contents = contents.replace(variant.frontendArgs, "...(initialFrontendPending ? [] : ['--cd', workspacePath]), ")
+        }
         transformed = true
-        receipt.transforms ??= []; receipt.transforms.push({ name: variant.name, path: relative(root, args.path), original: sha(source), loaded: sha(source.replace(variant.from, variant.to)) })
-        return { contents: source.replace(variant.from, variant.to), loader: 'ts', resolveDir: dirname(args.path) }
+        receipt.transforms ??= []; receipt.transforms.push({ name: variant.name, path: relative(root, args.path), original: sha(source), loaded: sha(contents) })
+        return { contents, loader: 'ts', resolveDir: dirname(args.path) }
       })
     } }] })
   if (variant?.from) assert.ok(transformed, 'Mutation did not load: ' + variant.name)
@@ -106,6 +113,7 @@ try {
   await copyFile(headless, join(dist, 'xterm-headless.cjs'))
   receipt.nativeProcessHelper = sha(await readFile(join(dist, 'native-socket-peer-darwin')))
   const historicalWrapper = { name: 'historical-old-first-dispatch', file: 'codex-managed-run.ts',
+    frontendArgs: "'--cd', workspacePath, ",
     from: 'await joinCodexNativeFrontend({ request: (method, params) => connection.request(method, params, { retainPending: true }) }, target, assertCurrent)',
     to: '/* Historical wrapper dispatched its first TUI before same-object join. */' }
   for (const name of ['codex-managed-run', 'control-endpoint-listener-worker']) await bundle({

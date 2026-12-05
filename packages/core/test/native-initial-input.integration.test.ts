@@ -1,10 +1,11 @@
 import { agentInputIdentity } from '../src/agent-input-identity.js'
-import { access, appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
+import { privateCodexConfigArgs } from './helpers/private-codex-config.js'
 import { offlineEndpoint } from './helpers/codex-offline-endpoint.js'
 import { nativeProcessTcpListeners } from '../src/agent-native-process.js'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
@@ -24,7 +25,7 @@ const exists = (path: string) => access(path).then(() => true, () => false)
 it.runIf(process.platform === 'darwin').each(['plain', 'git'] as const)(
   'real Core owner resumes the original prepared input once through real Native and remote TUI in %s cwd', async mode => {
     const scope = await headlessFixture(); close.push(scope.cleanup)
-    const workspace = join(scope.root, mode), home = join(scope.root, 'codex-home')
+    const root = await realpath(scope.root), workspace = join(root, mode), home = join(root, 'codex-home')
     await mkdir(workspace); await mkdir(home)
     let sha: string | undefined
     if (mode === 'git') {
@@ -35,6 +36,10 @@ it.runIf(process.platform === 'darwin').each(['plain', 'git'] as const)(
       sha = (await exec('git', ['-C', workspace, 'rev-parse', 'HEAD'])).stdout.trim()
     }
     const inputs: string[] = [], offline = await offlineEndpoint(home, inputs, workspace)
+    const config = join(home, 'config.toml')
+    // Isolate the native transport and TUI from independent hook approval.
+    const settings = [...privateCodexConfigArgs.filter(value => value !== '--config'), 'features.hooks=false'].join('\n')
+    await writeFile(config, settings + '\n' + await readFile(config, 'utf8') + '\n[tui]\nresume_cwd = "current"\n')
     close.push(async () => { for (const socket of offline.sockets) socket.destroy(); await new Promise<void>(yes => offline.endpoint.close(() => yes())) })
     const sdk = await scope.client(), store = new core.AgentMuxFileAgentSessionStore(scope.env.AGENTMUX_AGENT_SESSION_STORE!)
     const prompt = 'PRIVATE_QUEUE_ORIGINAL_CORE_INPUT_' + mode, context = 'PRIVATE_QUEUE_ORIGINAL_PLATFORM_CONTEXT_' + mode
