@@ -50,7 +50,7 @@ export function agentMuxModuleSkill(root: string): string | null {
 }
 
 export function agentMuxPlaybook(id: NonNullable<AgentMuxCliCommand['playbook']>) {
-  const document = guideText({ id, text: GUIDE_DOCUMENTS[id] }, guideFact)
+  const document = guideText(GUIDE_DOCUMENTS[id], guideFact)
   return { readOnly: true, format: 'markdown', document } as const
 }
 

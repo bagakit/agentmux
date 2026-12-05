@@ -6,7 +6,7 @@ import { renderAgentMuxMessageEnvelope, channelQuoteWireMatchesEnvelope, parseAg
 import { composeOutboundMessage } from './agent-outbound-message.js'
 import { DOMParser, onWarningStopParsing } from '@xmldom/xmldom'
 import { channelTranscriptQuoteJson } from './channel-quote.js'
-import { AGENTMUX_CHANNEL_INSTANT_REPLY } from './agent-messaging-guidance.js'
+import { AGENTMUX_CHANNEL_INSTANT_REPLY } from './agent-messaging-entries.js'
 import type { ConnectionIngressMessage } from './ingress-contract.js'
 
 /** A presentation choice for one original input, not another delivery or message. */

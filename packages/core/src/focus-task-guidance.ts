@@ -6,7 +6,7 @@ import { FOCUS_READ_MAX_REFERENCES, parseFocusParams, parseFocusTaskReference,
 import { guideSharedFocusTaskHandoff } from './generated/agentmux-guides.js'
 import { guideText } from './guide-text.js'
 
-const LEGACY_HANDOFF_PREFIX = /* @__PURE__ */ guideText(guideSharedFocusTaskHandoff) + '\n\nExact Focus reads ('
+const legacyHandoffPrefix = () => guideText(guideSharedFocusTaskHandoff) + '\n\nExact Focus reads ('
 
 /** Keep the complete logical cohort; the public per-read budget is not a task limit. */
 export function focusTaskReadInputs(reference: AgentMuxFocusTaskReference): AgentMuxFocusReadParams[] {
@@ -98,14 +98,14 @@ export function focusReferenceReadCommand(task: AgentMuxFocusTaskReference): str
 /** A cleared draft can also own a saved note from the previous Focus handoff format. */
 export function isFocusTaskHandoffNote(note: string): boolean {
   const reference = readAmuxSourceReference(note)
-  return (reference?.kind === 'focus-selection' && reference.tail === '') || note.startsWith(LEGACY_HANDOFF_PREFIX)
+  return (reference?.kind === 'focus-selection' && reference.tail === '') || note.startsWith(legacyHandoffPrefix())
 }
 
 /** Check the exact selection encoded by the former producer before reusing its saved note. */
 export function matchesLegacyFocusTaskNote(task: AgentMuxFocusTaskReference, note: string, withMoteGuidance = false): boolean {
-  const start = note.lastIndexOf(LEGACY_HANDOFF_PREFIX)
+  const start = note.lastIndexOf(legacyHandoffPrefix())
   if (start !== 0 && (!withMoteGuidance || start < 2 || note.slice(start - 2, start) !== '\n\n')) return false
   const inputs = focusTaskReadInputs(task)
   const batches = inputs.length === 1 ? 'batch' : 'batches'
-  return note.slice(start) === `${LEGACY_HANDOFF_PREFIX}${inputs.length} ${batches}; read every batch and its remaining pages):\n${inputs.map(focusReadCommand).join('\n')}`
+  return note.slice(start) === `${legacyHandoffPrefix()}${inputs.length} ${batches}; read every batch and its remaining pages):\n${inputs.map(focusReadCommand).join('\n')}`
 }

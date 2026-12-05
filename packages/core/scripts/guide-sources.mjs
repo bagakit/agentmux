@@ -55,14 +55,19 @@ for (const { method, guide } of AGENTMUX_CLI_PLAYBOOKS) {
 
 const reference = /\[[^\]\n]+\]\(([^\s)]+) "amux:ref( args)?( code)?"\)/gu
 export function resolveGuideReferences(body, source, id) {
-  const output = body.replace(reference, (_, href, args, code) => {
+  return body.replace(reference, (_, href, args, code) => {
     const command = reads.get(resolve(dirname(source), href))
     if (!command || !/^(?:\.\.?\/)*(?:[a-z0-9-]+\/)*[a-z0-9-]+\.md$/u.test(href))
       throw new Error('Unknown local guide reference in ' + id + ': ' + href)
     const text = args ? command.slice('amux '.length) : command
     return code ? '`' + text + '`' : text
   })
-  if (output.includes('"amux:ref')) throw new Error('Unresolved guide reference in ' + id)
-  return output
 }
 for (const [id, document] of documents) document.body = resolveGuideReferences(document.body, document.file, id)
+
+// Both compilers accept only the canonical double-quoted title. Catch other
+// Markdown title delimiters too, without treating amux:// addresses as directives.
+export function assertResolvedDirectives(text, id) {
+  const match = /["'(]amux:([a-z-]+)/iu.exec(text)
+  if (match) throw new Error('Unresolved amux:' + match[1] + ' in ' + id)
+}

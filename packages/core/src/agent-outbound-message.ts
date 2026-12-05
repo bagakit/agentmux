@@ -4,7 +4,7 @@ import { AGENTMUX_GOAL_SKILL_ENTRY } from './goal-role-guidance.js'
 import { AMUX_REFERENCE_TAG, readAmuxSourceReference, readAmuxTriggerNote } from './amux-protocol-definition.js'
 import { encodeAmuxText, getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
 import { AGENTMUX_SELF_CONTEXT_VERB } from './agent-self-context.js'
-import { AGENTMUX_AGENT_MESSAGING_ENTRY, AGENTMUX_SESSION_NAMING_ENTRY } from './agent-messaging-guidance.js'
+import { AGENTMUX_AGENT_MESSAGING_ENTRY, AGENTMUX_SESSION_NAMING_ENTRY } from './agent-messaging-entries.js'
 import { browserInputContextJson, type BrowserInputContext } from './browser-input-context.js'
 import { parseGoalConfirmation } from './goal-confirmation.js'
 import { agentLaunchContextExceedsBudget } from './agent-prompt-budget.js'
@@ -40,7 +40,7 @@ export type AgentMuxOptionalContext = { text: string; omittedText: string }
 
 // Bootstrap teaches discovery, not every future operation. Domain owners retain the
 // detailed contracts; reading a guide grants no permission and is not an input gate.
-const AGENTMUX_RUNTIME_GUIDE = /* @__PURE__ */ renderAmuxProtocol('agent-runtime', 'bootstrap', {
+const runtimeGuide = () => renderAmuxProtocol('agent-runtime', 'bootstrap', {
   self: AGENTMUX_SELF_CONTEXT_VERB,
   space: guideText(guideSharedSpatialTerms),
   naming: AGENTMUX_SESSION_NAMING_ENTRY,
@@ -145,7 +145,7 @@ export function composeAgentLaunchPrompt(
   const source = note ? splitSourceReference(note) : undefined
   const guidance = source?.guidance ?? note
   const amuxParts: string[] = []
-  if (injectAgentMuxGuide) amuxParts.push(AGENTMUX_RUNTIME_GUIDE)
+  if (injectAgentMuxGuide) amuxParts.push(runtimeGuide())
   if (task) amuxParts.push(task)
   if (guidance) amuxParts.push(guidance)
   // All omission notes participate from the start. Prefer complete earlier sources,

@@ -1,14 +1,18 @@
-import { guideActionsCapsuleOpen, guideActionsGoalStart, guideActionsSystemEndpoint, guideSharedBrowserTargetChoice, guideSharedCommandSafety, guideSharedGoalExecutor, guideSharedGoalPlan, guideSharedGoalRelations } from './generated/agentmux-guides.js'
+import {
+  guideActionsAgentNative, guideActionsAgentOpen, guideActionsBrowserTargets,
+  guideActionsBrowserTask, guideActionsCapsuleOpen, guideActionsDevice,
+  guideActionsGit, guideActionsGoalCreate, guideActionsGoalStart,
+  guideActionsNotebook, guideActionsRemoteExecution, guideActionsSettings,
+  guideActionsSystemEndpoint, guideSharedBrowserTargetChoice, guideSharedCommandSafety,
+  guideSharedGoalActivity, guideSharedGoalExecutor, guideSharedGoalPatrol,
+  guideSharedGoalPlan, guideSharedGoalRelations
+} from './generated/agentmux-guides.js'
+import { browserProgramGuide } from './agentmux-cli-browser-guide.js'
+import { toolkitGuide } from './agentmux-cli-resource-guide.js'
 import { goalRoleGuidanceContract } from './goal-role-guidance.js'
-import { GLOBAL_GOAL_PATROL_GUIDANCE } from './goal-patrol.js'
 import { guideText } from './guide-text.js'
-import { AGENTMUX_NOTE_GUIDE } from './agentmux-cli-note-guide.js'
 import { CLI_GROUP_SUMMARIES } from './agentmux-cli-group-summaries.js'
 import { AGENTMUX_CLI_COMMANDS, type AgentMuxCliCommand } from './agentmux-cli-commands.js'
-import { AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE } from './agentmux-cli-browser-guide.js'
-import { AGENTMUX_SETTINGS_RESOURCE_GUIDE, toolkitGuide, AGENTMUX_GOAL_CREATE_GUIDE } from './agentmux-cli-resource-guide.js'
-import { AGENT_OPEN_WORKFLOW, NATIVE_RESUME_GUIDE, GIT_GUIDE, DEVICE_GUIDE, GOAL_ACTIVITY_GUIDE } from './agentmux-cli-shared-guides.js'
-import { AGENT_EXECUTION_GUIDE } from './agent-execution-guide.js'
 import { agentMuxBaseSkill, agentMuxCliModuleCatalog, agentMuxModuleSkillEntry } from './agentmux-cli-module-skills.js'
 
 export { AGENTMUX_SELF_CONTEXT_VERB } from './agent-self-context.js'
@@ -89,11 +93,8 @@ function list(entry: AgentMuxCliHelpEntry, mode: HelpMode) {
   }).join('\n')
 }
 
-const CAPSULE_OPEN_GUIDE = /* @__PURE__ */ guideText(guideActionsCapsuleOpen)
-
-const COMMON = /* @__PURE__ */ guideText(guideSharedCommandSafety)
-
-export const AGENTMUX_CLI_HELP = `amux — object-first Agent and Desktop control
+export function agentMuxBaseHelp(): string {
+  return `amux — object-first Agent and Desktop control
 
 Usage: amux [--endpoint <descriptor> | --source-host <ID>] <object> <action> [arguments]
        amux whoami
@@ -108,37 +109,38 @@ Modules (read amux MODULE --help for operations, MODULE --skill for guidance):
 ${agentMuxCliModuleCatalog().map(module => `  amux ${module.root}\n    ${module.summary}`).join('\n')}
 
 Where supported, --operation-id identifies the original business action.
-${COMMON}`
+${guideText(guideSharedCommandSafety)}`
+}
 
 // The short view changes disclosure only. Both views use the same registered
 // command, and full references are read locally, before any endpoint resolution.
 export const CLI_MANUALS: Readonly<Record<string, () => string>> = {
-  'agent.open': () => AGENT_OPEN_WORKFLOW,
-  'agent.execution': () => AGENT_EXECUTION_GUIDE,
-  'browser.run': () => AGENTMUX_BROWSER_PROGRAM_GUIDE,
-  'browser.targets': () => AGENTMUX_BROWSER_TARGET_GUIDE,
-  'browser.task': () => AGENTMUX_BROWSER_TASK_GUIDE,
+  'agent.open': () => guideText(guideActionsAgentOpen),
+  'agent.execution': () => guideText(guideActionsRemoteExecution),
+  'browser.run': browserProgramGuide,
+  'browser.targets': () => guideText(guideActionsBrowserTargets),
+  'browser.task': () => guideText(guideActionsBrowserTask),
   'goal.plan': () => guideText(guideSharedGoalPlan),
   'goal.report': () => guideText(guideSharedGoalExecutor),
   'system.endpoint': () => guideText(guideActionsSystemEndpoint),
   'goal.delegations': goalRoleGuidanceContract,
-  notebook: () => AGENTMUX_NOTE_GUIDE,
-  settings: () => AGENTMUX_SETTINGS_RESOURCE_GUIDE
+  notebook: () => guideText(guideActionsNotebook),
+  settings: () => guideText(guideActionsSettings)
 }
 
 function guideFor(path: string, mode: HelpMode) {
   if (mode === 'full' && CLI_MANUALS[path]) return ''
   const isToolkit = path === 'toolkit' || path.startsWith('toolkit.')
   return path === 'system.endpoint' ? 'Without flags, report the endpoint without connecting. --inspect reads its owner publication. A reply confirms only this response. --stdio relays RPC to the original Unix service. Only --inspect accepts --source-host. Keep the same service, Host and operation IDs after an unknown reply. Never share tokens or private addresses.'
-    : path === 'capsule.open' ? CAPSULE_OPEN_GUIDE
+    : path === 'capsule.open' ? guideText(guideActionsCapsuleOpen)
     : path === 'notebook' ? 'Read the original Note with notebook inspect --note NOTE_ID --content. Preserve its identity, revision and block anchors. Use file write for the body and notebook apply for catalog changes.'
     : path.startsWith('notebook.') ? 'Read amux --help --full notebook for original Note content, links and editing conditions.'
-    : path === 'device' ? DEVICE_GUIDE
+    : path === 'device' ? guideText(guideActionsDevice)
     : path === 'device.link' ? 'Authenticated Agents can read the link on their exact execution Host. The result contains url (complete public offer), pageUrl, relay, mobileAccess and candidates: this Mac’s local-network IPv4 addresses with interface name and OS port label, one marked preferred (the default-route adapter when the OS reports it and it has a local-network address and is not a VPN tunnel, otherwise the first wired or wireless adapter). Without --address the link uses the preferred address; --address IPV4 uses that candidate and fails with INVALID_CONTROL_REQUEST when it is not one, never falling back to another address. A candidate describes the local adapter only, not whether the phone can reach it. A known address remains readable while disconnected. Reading does not enroll or revoke a device.'
     : path.startsWith('device.') ? 'Read amux device --help for trusted local administration and device identity.'
-    : path === 'git' ? GIT_GUIDE
+    : path === 'git' ? guideText(guideActionsGit)
     : path.startsWith('git.') ? 'Read amux git --help for original repository identity, working changes and worktree closeout.'
-    : path === 'agent.native' ? NATIVE_RESUME_GUIDE
+    : path === 'agent.native' ? guideText(guideActionsAgentNative)
     : path.startsWith('agent.native.') ? 'Before native discovery or recovery, read amux agent native --help for original source and recovery conditions.'
     : path === 'agent.execution' ? 'Keep the original execution binding and both Host identities. Inspect the original operation before continuing a request or rejoining its readers.'
     : path === 'agent.open' ? 'Before choosing a destination read amux space --skill. Native resume/fork also requires amux agent native --help. After a lost creation reply, read space inspect --operation-id ID.'
@@ -146,12 +148,12 @@ function guideFor(path: string, mode: HelpMode) {
     : isToolkit ? toolkitGuide(path)
     : path === 'settings' ? 'Configuration uses the current Unix user’s authority. Agent identity does not establish human approval. Settings inspect is partial. Check the original revision before saving. CONTROL_UNAVAILABLE means the owner could not be reached. Keep existing settings and healthy Runs.'
     : path.startsWith('settings.') ? 'Read amux settings --help for related commands and amux --help --full settings for ownership and compare-and-save conditions.'
-    : path === 'goal.create' ? AGENTMUX_GOAL_CREATE_GUIDE
+    : path === 'goal.create' ? guideText(guideActionsGoalCreate)
     : path === 'goal.start' ? guideText(guideActionsGoalStart)
     : path === 'goal.update' || path === 'goal.assign' || path === 'goal.handoff' ? guideText(guideSharedGoalRelations)
     : path === 'goal.report' ? 'Check the original delegation and its frozen criteria before reporting. Retain the original Run and operation IDs through review and verified handoff.'
-    : path === 'goal.activity' ? GOAL_ACTIVITY_GUIDE
-    : path === 'goal.patrol.all' ? GLOBAL_GOAL_PATROL_GUIDANCE
+    : path === 'goal.activity' ? guideText(guideSharedGoalActivity)
+    : path === 'goal.patrol.all' ? guideText(guideSharedGoalPatrol)
     : path === 'browser.run' ? 'Select the exact Browser with amux browser targets. Respect human control. If runRequiresHandoff is true, wait for the person to hand back control in the Browser toolbar. After an unknown effect, inspect the page and use amux browser inspect --operation-id ID before another action.\nRead a program from stdin\n  echo \'return await snapshot()\' | amux browser run --browser ID'
     : path === 'browser.task' ? 'Publishing a draft does not run it. Use the exact saved version and keep the original run ID and cursor. Only the person can approve a human checkpoint.'
     : path.startsWith('browser.task.') ? 'Read amux --help --full browser task for task parameters, run/cursor and human-checkpoint boundaries.'
@@ -193,9 +195,9 @@ export function agentMuxCommandHelp(path: string, mode: HelpMode = 'brief'): str
       `For offline help use amux --help ${path.replaceAll('.', ' ')} ACTION. A trailing --help or -h can be a literal ID.`,
     children && 'Subcommands:\n' + children,
     moduleEntry && `Module guide (local, read-only): ${moduleEntry}`,
-    full && !isToolkit && COMMON,
+    full && !isToolkit && guideText(guideSharedCommandSafety),
     full && CLI_MANUALS[path]?.()
   ].filter(Boolean).join('\n\n')
 }
 
-export const AGENTMUX_CLI_SKILL = agentMuxBaseSkill()
+export { agentMuxBaseSkill }

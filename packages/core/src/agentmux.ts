@@ -35,7 +35,7 @@ import {
   agentMuxCliArguments, agentMuxCliMatch,
   agentMuxCliRequestsHelp, parseAgentMuxCliInvocation
 } from './agentmux-cli-commands.js'
-import { AGENTMUX_CLI_HELP, AGENTMUX_CLI_SKILL, agentMuxCliGroupHelp, agentMuxCommandHelp } from './agentmux-cli-help.js'
+import { agentMuxBaseHelp, agentMuxBaseSkill, agentMuxCliGroupHelp, agentMuxCommandHelp } from './agentmux-cli-help.js'
 import { agentMuxModuleSkill, agentMuxPlaybook } from './agentmux-cli-module-skills.js'
 import { isConnectionCredentialMethod } from './connection-credential-codec.js'
 import { prepareConnectionCredentialCli } from './connection-credential-cli.js'
@@ -257,11 +257,11 @@ async function main(): Promise<number> {
   if (!args.length || args[0] === '--help' || args[0] === '-h') {
     const full = args[1] === '--full'
     const path = args.slice(full ? 2 : 1).join('.')
-    const help = args.length <= 1 ? AGENTMUX_CLI_HELP : agentMuxCommandHelp(path, full ? 'full' : 'brief')
+    const help = args.length <= 1 ? agentMuxBaseHelp() : agentMuxCommandHelp(path, full ? 'full' : 'brief')
     if (!help) throw new AgentMuxError('Unknown command. Run amux --help.', 'INVALID_CLI_ARGUMENT')
     process.stdout.write(help + '\n'); return 0
   }
-  if (args.length === 1 && args[0] === '--skill') { process.stdout.write(AGENTMUX_CLI_SKILL + '\n'); return 0 }
+  if (args.length === 1 && args[0] === '--skill') { process.stdout.write(agentMuxBaseSkill() + '\n'); return 0 }
   if (args.length === 2 && args[1] === '--skill') {
     const skill = agentMuxModuleSkill(args[0]!)
     if (!skill) throw new AgentMuxError('Unknown module. Run amux --skill for the local module directory.', 'INVALID_CLI_ARGUMENT')

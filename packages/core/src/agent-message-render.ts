@@ -8,7 +8,7 @@ import { parseChannelActorProfileObservation, type ChannelActorProfile } from '.
 import { parseConnectionActor } from './room-binding-codec.js'
 import type { ConnectionActor } from './connections-contract.js'
 import { composeOutboundMessage } from './agent-outbound-message.js'
-import { AGENTMUX_A2A_REMINDER } from './agent-messaging-guidance.js'
+import { AGENTMUX_A2A_REMINDER } from './agent-messaging-entries.js'
 import { browserInputContextJson, parseBrowserInputContext, type BrowserInputContext } from './browser-input-context.js'
 import { AMUX_PROTOCOL_DEFINITIONS, AMUX_CONTINUE_MARKER, formatAmuxTriggerNote, readAmuxSourceReference, readAmuxTriggerNote, type AmuxTriggerKind, formatAmuxReactionMarker, isAmuxReactionCode, type AmuxProtocolDeclaration } from './amux-protocol-definition.js'
 import { parseCapsuleAnswer } from './capsule-answer.js'

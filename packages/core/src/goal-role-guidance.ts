@@ -24,12 +24,6 @@ export interface GoalRoleGuidanceContext {
   source?: string | GoalRoleGuidanceSource
 }
 
-const shared = /* @__PURE__ */ guideText(guideSharedGoalCommon)
-
-const executor = /* @__PURE__ */ guideText(guideSharedGoalExecutor)
-
-const manager = /* @__PURE__ */ guideText(guideSharedGoalManager)
-
 export function goalRoleGuidanceContract(): string {
   return guideText(guideSharedGoalContract)
 }
@@ -40,7 +34,7 @@ export function goalRoleGuidance(context: GoalRoleGuidanceContext): string {
   return renderAmuxProtocol('goal-task', 'role', {
     role,
     identity: JSON.stringify(identity),
-    task: [role === 'manager' ? manager : executor, shared].join('\n\n'),
+    task: [guideText(role === 'manager' ? guideSharedGoalManager : guideSharedGoalExecutor), guideText(guideSharedGoalCommon)].join('\n\n'),
     entry: AGENTMUX_GOAL_SKILL_ENTRY
   })
 }

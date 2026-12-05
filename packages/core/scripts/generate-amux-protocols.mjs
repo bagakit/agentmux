@@ -1,7 +1,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { parseDocument } from 'yaml'
-import { resolveGuideReferences } from './guide-sources.mjs'
+import { assertResolvedDirectives, resolveGuideReferences } from './guide-sources.mjs'
 
 const directory = new URL('../protocols/', import.meta.url)
 const destination = new URL('../src/generated/amux-protocols.ts', import.meta.url)
@@ -56,7 +56,7 @@ function expand(source, variant, stack = []) {
     if (!target || parameters[target.id][name]?.length !== 0) throw new Error('Invalid AMUX include in ' + key + ': ' + path + '#' + name)
     return expand(target, name, [...stack, key])
   })
-  if (text.includes('"amux:include')) throw new Error('Unresolved AMUX include in ' + key)
+  assertResolvedDirectives(text, key)
   return text
 }
 

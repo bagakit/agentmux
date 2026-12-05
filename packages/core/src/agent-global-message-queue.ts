@@ -51,7 +51,7 @@ import { agentInputJournalKey, agentInputDeliveryKey, validateAgentInputRetry, v
 import { validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-prompt-condition.js'
 import { parseAgentInputMailboxRead, type AgentInputMailboxRead } from './agent-input-mailbox.js'
 import { parseAgentMuxMessagePrefix, renderAgentMuxMessageReferences } from './agent-message-render.js'
-import { AGENTMUX_A2A_REFERENCE_REMINDER } from './agent-messaging-guidance.js'
+import { AGENTMUX_A2A_REFERENCE_REMINDER } from './agent-messaging-entries.js'
 import { MAX_A2A_NOTIFICATION_BYTES, validateMessageNotification, type AgentMuxMessageNotification, type AgentMuxMessageNotificationStatus } from './agent-message-notification.js'
 import { messageNotificationJournalSchema, initializeMessageNotificationReferenceIndex } from './agent-message-journal.js'
 import { parseMoteInputObservation, moteInputNeedsObservation, moteInputMember, moteInputNoticeId, moteInputNoticeWire, moteInputNoticeWireMatches, type MoteInputObservation, type MoteInputNoticePhase } from './mote/input.js'

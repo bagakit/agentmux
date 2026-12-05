@@ -1,5 +1,5 @@
 import { protocolSources } from './generate-amux-protocols.mjs'
-import { documents, modules } from './guide-sources.mjs'
+import { assertResolvedDirectives, documents, modules } from './guide-sources.mjs'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,7 +37,7 @@ function expand(id, stack = []) {
   })
 }
 const texts = Object.fromEntries([...documents.keys()].sort().map(id => [id, expand(id)]))
-for (const [id, text] of Object.entries(texts)) if (text.includes('"amux:')) throw new Error('Unresolved guide directive: ' + id)
+for (const [id, text] of Object.entries(texts)) assertResolvedDirectives(text, id)
 const slots = Object.fromEntries(Object.entries(texts).map(([id, text]) => [id,
   [...new Set([...text.matchAll(/<!-- amux:generated ([a-z][a-z0-9:.-]*) -->/gu)].map(match => match[1]))].sort()]))
 const exportName = id => 'guide' + id.split(/[/-]/u).map(part => part[0].toUpperCase() + part.slice(1)).join('')
@@ -51,9 +51,9 @@ const documentsOutput = banner +
   'export type GuideSlots = {\n' + Object.entries(slots).map(([id, names]) =>
     '  ' + JSON.stringify(id) + ': ' + (names.map(name => JSON.stringify(name)).join(' | ') || 'never')).join('\n') + '\n}\n'
 const indexOutput = banner +
-  "import { " + names.join(', ') + ", type GuideId } from './agentmux-guides.js'\n\n" +
-  'export const GUIDE_DOCUMENTS: Readonly<Record<GuideId, string>> = {\n' +
-  Object.keys(texts).map(id => '  ' + JSON.stringify(id) + ': ' + exportName(id) + '.text').join(',\n') + '\n}\n\n' +
+  "import { " + names.join(', ') + ", type GuideDocument, type GuideId } from './agentmux-guides.js'\n\n" +
+  'export const GUIDE_DOCUMENTS: { readonly [Id in GuideId]: GuideDocument<Id> } = {\n' +
+  Object.keys(texts).map(id => '  ' + JSON.stringify(id) + ': ' + exportName(id)).join(',\n') + '\n}\n\n' +
   'export const MODULE_GUIDES = {\n' + Object.entries(modules).map(([root, { guide, ...metadata }]) =>
     '  ' + JSON.stringify(root) + ': { ...' + JSON.stringify(metadata) + ', guide: ' + exportName(guide) + ' }').join(',\n') + '\n} as const\n'
 for (const [file, output] of [['agentmux-guides.ts', documentsOutput], ['agentmux-guides-index.ts', indexOutput]]) {
