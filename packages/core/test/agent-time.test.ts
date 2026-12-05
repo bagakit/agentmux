@@ -44,19 +44,20 @@ describe('Agent time evidence', () => {
 
   it('reports only eligible future task evidence to cached readers', () => {
     const times: number[] = []
+    const activity = { state: 'working', source: 'native-hook', aggregateActivityAt: now + 3 } as const
     const items = [
       item('event', { createdAt: now + 2 }),
       item('state', { kind: 'lifecycle', activityState: {
-        run: { runId: 'original' }, state: 'working', stateEnteredAt: now + 1, aggregateActivityAt: now + 3
+        run: { runId: 'original' }, state: 'working', stateEnteredAt: now + 1
       } }),
       item('other', { agentSessionId: 'foreign', createdAt: now + 4 }),
       item('output', { source: 'terminal-output', createdAt: now + 5 }),
       item('invalid', { createdAt: Infinity }),
       item('edit', { updatedAt: now + 6 })
     ]
-    expect(projectAgentTimelineTimes(target, { ...target, items }, undefined, now, at => times.push(at)).lastActivityAt).toBe(100)
+    expect(projectAgentTimelineTimes(target, { ...target, items }, activity, now, at => times.push(at)).lastActivityAt).toBe(100)
     expect(times.sort((a, b) => a - b)).toEqual([now + 1, now + 2, now + 3])
-    for (const at of times) expect(projectAgentTimelineTimes(target, { ...target, items }, undefined, at).lastActivityAt).toBe(at)
+    for (const at of times) expect(projectAgentTimelineTimes(target, { ...target, items }, activity, at).lastActivityAt).toBe(at)
   })
 
   it('rejects other subjects and invalid times while retaining confirmed state evidence', () => {
