@@ -95,6 +95,56 @@
           "relatedServiceReads"
         ]
       }
+    },
+    "focus-projection-cost": {
+      "config": "apps/desktop/test/vitest.focus-composable-filters.config.mts",
+      "scenario": "Change one Agent status after projecting all retained identities.",
+      "invariant": "Read no interrupted peers and show the new attention state in its original row.",
+      "adversary": "Replace the last Agent and repeat the same status with a different snapshot.",
+      "samples": {
+        "stopped-16": [
+          "interrupted",
+          "peerReads"
+        ],
+        "stopped-1024": [
+          "interrupted",
+          "peerReads"
+        ]
+      }
+    },
+    "focus-current-card": {
+      "config": "apps/desktop/test/vitest.focus-consumer-cost.config.mts",
+      "scenario": "Open a live Focus card beside saved project timelines.",
+      "invariant": "Revisit no unchanged saved timeline and keep the original draft.",
+      "adversary": "Replace a prior visit without changing its Session and check the new activity group.",
+      "samples": {
+        "saved-8": [
+          "retained",
+          "revisited"
+        ],
+        "saved-512": [
+          "retained",
+          "revisited"
+        ]
+      }
+    },
+    "composer-draft-cost": {
+      "config": "apps/desktop/test/vitest.persistence-inputs.config.mts",
+      "scenario": "Edit a draft twice and retain a note alongside open documents.",
+      "invariant": "Skip unrelated documents and preserve the final draft through rehydration.",
+      "adversary": "Combine a draft edit and a dirty document in one publication.",
+      "samples": {
+        "draft-1": [
+          "documents",
+          "draftReads",
+          "relatedReads"
+        ],
+        "draft-100": [
+          "documents",
+          "draftReads",
+          "relatedReads"
+        ]
+      }
     }
   },
   "checks": {
@@ -409,7 +459,7 @@
     "focus-history-storage": "apps/desktop/test/focus-history-storage.test.ts",
     "focus-document-consumer": "apps/desktop/test/workbench-user-state-consumer.test.ts",
     "focus-session-retention": "apps/desktop/test/focus-session-cache-retention.test.tsx",
-    "focus-rename-cost": "apps/desktop/test/focus-context-cost.test.ts",
+    "focus-projection-cost": "apps/desktop/test/focus-context-cost.test.ts",
     "focus-live-order": "apps/desktop/test/focus-stable-routes.test.tsx",
     "focus-reading-withdrawal": "apps/desktop/test/focus-timeline-conversation-records.test.tsx",
     "focus-source-isolation": "apps/desktop/test/focus-timeline-original-source.test.tsx",
@@ -428,7 +478,10 @@
     "hidden-terminal-updates": "apps/desktop/test/terminal-native-history-retention.test.tsx",
     "recall-card-library-move": "apps/desktop/test/recall-card-intent-move.test.ts",
     "workbench-write-hydration": "apps/desktop/test/first-execution-ipc.test.ts",
-    "space-retained-creation": "apps/desktop/test/space-agent-relations.test.tsx"
+    "space-retained-creation": "apps/desktop/test/space-agent-relations.test.tsx",
+    "focus-current-card": "apps/desktop/test/focus-recent-projects.test.tsx",
+    "composer-draft-cost": "apps/desktop/test/workbench-persistence-relevance.test.ts",
+    "focus-overlay-style": "apps/desktop/scripts/fixtures/focus-summary/working-icon-style.cjs"
   },
   "coverage": {
     "performance": [
@@ -596,7 +649,7 @@
       "focus-source-catalog",
       "focus-history-storage",
       "focus-document-consumer",
-      "focus-rename-cost",
+      "focus-projection-cost",
       "member-event-dispatch",
       "focus-source-isolation",
       "automation-calendar-cost",
@@ -605,7 +658,9 @@
       "recall-reading-points",
       "idle-run-residency",
       "hidden-terminal-updates",
-      "recall-card-library-move"
+      "recall-card-library-move",
+      "focus-current-card",
+      "composer-draft-cost"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -852,7 +907,11 @@
       "focus-document-consumer",
       "hidden-terminal-updates",
       "workbench-write-hydration",
-      "space-retained-creation"
+      "space-retained-creation",
+      "focus-projection-cost",
+      "focus-current-card",
+      "composer-draft-cost",
+      "focus-overlay-style"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -908,5 +967,5 @@
       "idle-run-residency"
     ]
   },
-  "revision": "af700649129bb94101cd9c3e7eec5f209114a0fcc3af29c4bb1d317e3839d298"
+  "revision": "9bdd8459322f53e8b8e80738afbdde612cf575cb99f19c3deda61752ea6166e9"
 }
