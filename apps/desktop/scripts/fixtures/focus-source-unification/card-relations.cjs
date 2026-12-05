@@ -96,6 +96,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
       `Status headers leave a 4px strip within their 24px budget: ${JSON.stringify(headings)}`)
   }
   const expectDirectionalInk = edge => {
+    assert.ok(edge.approach.every(({open, sameInk}) => !open && sameInk), 'The solid message heads match the painted shaft')
     assert.ok(edge.continuous, 'Paint a solid terminal over the dashed relationship')
     assert.deepEqual(edge.sameDirection, edge.reverse ? [true, true] : [true], 'The painted terminals share both the tip and direction of their original arrow')
     assert.ok(edge.markerWidth >= 7 && edge.markerWidth <= 10, 'Arrow uses a readable but compact native size')

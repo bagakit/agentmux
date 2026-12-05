@@ -1,6 +1,9 @@
 // Runs in the renderer. Measure the painted SVG against its actual marker, not the router's samples.
 module.exports = function arrowApproach(path, reverse) {
   const marker = document.getElementById(path.getAttribute(reverse ? 'marker-start' : 'marker-end').slice(5, -1))
+  const head = getComputedStyle(marker.querySelector('path')), stroke = getComputedStyle(path).stroke
+  const open = head.fill === 'none'
+  const sameInk = (open ? head.stroke : head.fill) === stroke
   const width = marker.markerWidth.baseVal.value, half = marker.markerHeight.baseVal.value / 2
   const length = path.getTotalLength(), origin = path.ownerSVGElement.getBoundingClientRect()
   const point = offset => path.getPointAtLength(reverse ? offset : length - offset)
@@ -21,5 +24,5 @@ module.exports = function arrowApproach(path, reverse) {
   const key = reverse ? path.dataset.focusMessageFrom : path.dataset.focusMessageTo
   const state = key && board.querySelector('[data-focus-card-key="' + CSS.escape(key) + '"] .focus-state-mark svg')
   const clearsMarks = [...board.querySelectorAll('.focus-creation-mark')].every(mark => clear(mark.getBoundingClientRect()))
-  return { width, offset, fits, clearsMarks, clearsState: Boolean(state && clear(state.getBoundingClientRect())) }
+  return { width, open, sameInk, offset, fits, clearsMarks, clearsState: Boolean(state && clear(state.getBoundingClientRect())) }
 }

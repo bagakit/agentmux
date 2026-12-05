@@ -126,7 +126,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
     result.creationApproaches.push(approaches.routes.map(({ arrow }) => arrow.offset))
     assert.ok(approaches.allRingsConnected && approaches.routes.length > 0 &&
       approaches.routes.every(({ curved, arrow, toRing, fromRing, clearsScrollbar }) =>
-        curved && arrow.width >= 7 && arrow.width <= 10 && arrow.offset < .2 && arrow.fits && arrow.clearsMarks &&
+        curved && arrow.open && arrow.sameInk && arrow.width >= 7 && arrow.width <= 10 && arrow.offset < .2 && arrow.fits && arrow.clearsMarks &&
         toRing && fromRing && clearsScrollbar),
       'Each curve joins the two unique dashed rings centered on the real icons: ' + JSON.stringify(approaches))
     assert.deepEqual(await routeCollisions(), [], 'These routes have space to leave card text and headings clear')
