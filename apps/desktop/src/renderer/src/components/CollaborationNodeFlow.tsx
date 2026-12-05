@@ -1,4 +1,4 @@
-import { useCallback, useContext, useMemo } from 'react'
+import { useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react'
 import { ReactFlow, useStore, type ReactFlowProps } from '@xyflow/react'
 import { CollaborationBoundsIndex, collaborationBoundsOverlap } from '../lib/collaboration-spatial-index'
 import { collaborationAgentGlyph, collaborationNodeSize } from '../lib/collaboration-map-presentation'
@@ -8,6 +8,21 @@ import type { GraphNode } from './AgentCollaborationGraph'
 
 const card = collaborationNodeSize('active')
 const sameNodes = (a: GraphNode[], b: GraphNode[]) => a.length === b.length && a.every((node, i) => node === b[i])
+
+// xyflow publishes its dimensions inside ResizeObserver. Removing observed
+// nodes in that same delivery leaves their detach notifications undelivered.
+// Admit new pixels immediately and retire the old extent on the next frame.
+// Camera transforms still use the live viewport, including during a resize.
+function useNodeClipSize() {
+  const size = useStore(({ width, height }) => ({ width, height }), (a, b) => a.width === b.width && a.height === b.height)
+  const [committed, setCommitted] = useState(size)
+  useLayoutEffect(() => {
+    if (size === committed) return
+    const frame = requestAnimationFrame(() => setCommitted(size))
+    return () => cancelAnimationFrame(frame)
+  }, [size, committed])
+  return { width: Math.max(size.width, committed.width), height: Math.max(size.height, committed.height) }
+}
 
 /** xyflow owns the only camera. Limit its per-transform work to the current
  * window, keeping original occurrence order and parent-relative placement. */
@@ -30,7 +45,8 @@ export function CollaborationNodeFlow({ nodes, ...props }: ReactFlowProps<GraphN
     }
     return { index, areas, hasReader, extremes }
   }, [nodes])
-  const visible = useStore(useCallback(({ transform: [x, y, zoom], width, height }: { transform: [number, number, number]; width: number; height: number }) => {
+  const { width, height } = useNodeClipSize()
+  const visible = useStore(useCallback(({ transform: [x, y, zoom] }: { transform: [number, number, number] }) => {
     const view = { x: -x / zoom, y: -y / zoom, width: width / zoom, height: height / zoom }
     const { index, areas, hasReader, extremes } = world, extent = index.extent
     if (!extent || view.x <= extent.x && view.y <= extent.y && view.x + view.width >= extent.x + extent.width && view.y + view.height >= extent.y + extent.height) return nodes
@@ -55,6 +71,6 @@ export function CollaborationNodeFlow({ nodes, ...props }: ReactFlowProps<GraphN
       mounted.set(order, node)
     }
     return [...mounted].sort(([a], [b]) => a - b).map(([, node]) => node)
-  }, [world, nodes, preferences]), sameNodes)
+  }, [world, nodes, preferences, width, height]), sameNodes)
   return <ReactFlow<GraphNode> {...props} nodes={visible} />
 }
