@@ -1,0 +1,80 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { beforeEach, expect, it, vi } from 'vitest'
+vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
+import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+
+const dom = composerDOM()
+beforeEach(() => useAppStore.setState({ config: composerConfig, loading: false }))
+
+async function search(value: string) {
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search settings"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+it('finds UI preferences and libraries through the rendered search without opening editors', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  for (const [query, id] of [
+    ['发送快捷键', 'message-tool:message-shortcuts'], ['发送回执', 'inapp-conversation:send-receipts'],
+    ['提示词库', 'prompts'], ['浏览器配置文件', 'browser-profiles:browser-profiles'],
+    ['接管反馈', 'browser-agent-control'], ['状态栏', 'toolkit'], ['手机连接', 'mobile'],
+    ['Page Hosting', 'capsule:capsule-service'], ['Runtime & Isolation', 'capsule:capsule-runtime'],
+    ['页面库', 'capsule:capsule-pages']
+  ] as const) {
+    await search(query)
+    const kind = id.includes(':') ? 'result' : 'section'
+    expect(dom.container.querySelector(`[data-settings-search-${kind}="${id}"]`), query).not.toBeNull()
+  }
+  expect(dom.container.querySelector('[data-settings-pane]')).toBeNull()
+})
+
+it('Browser Use finds the existing access toggle and keeps its draft separate from takeover feedback', async () => {
+  const save = vi.spyOn(api.config, 'save').mockResolvedValue(undefined)
+  const operate = vi.spyOn(api.browser, 'runScript')
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  const result = '[data-settings-search-result="browser:agent-automation"]'
+  const toggle = '[data-settings-pane="browser"] [data-settings-field="agent-automation"] input'
+  await search('浏览器操作权限')
+  expect(dom.container.querySelector(result + ' strong')?.textContent).toBe('Browser Use')
+  await dom.click(result)
+  const original = dom.container.querySelector<HTMLInputElement>(toggle)!
+  expect(document.activeElement?.closest('[data-settings-field]')).toBe(original.closest('[data-settings-field]'))
+  const before = original.checked
+  await dom.click(toggle)
+  await dom.click('[aria-label="Clear settings search"]')
+  await dom.click('nav [data-settings-target="browser-agent-control"]')
+  expect(dom.container.querySelector('[data-settings-pane="browser-agent-control"]:not([hidden])')).not.toBeNull()
+  await dom.click('nav [data-settings-target="browser:agent-automation"]')
+  expect(dom.container.querySelector(toggle)).toBe(original)
+  expect(document.activeElement?.closest('[data-settings-field]')).toBe(original.closest('[data-settings-field]'))
+  expect(original.checked).toBe(!before)
+  expect(save).not.toHaveBeenCalled()
+  expect(operate).not.toHaveBeenCalled()
+})
+
+it('Capsule navigation reaches the same service, unavailable defaults and library without starting the service', async () => {
+  const runtime = vi.spyOn(api.capsuleRuntime, 'call').mockResolvedValue({
+    revision: 1, desired: 'stopped', phase: 'stopped', stateDirectory: 'state', socketPath: 'capsule.sock',
+    run: null, runtime: null, operation: null, issue: null
+  })
+  const pages = vi.spyOn(api.capsules, 'call')
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  for (const [field, title] of [
+    ['capsule-service', 'Page Hosting'], ['capsule-runtime', 'Runtime & Isolation'], ['capsule-pages', 'Page Library']
+  ]) {
+    const nav = `nav [data-settings-target="capsule:${field}"]`
+    await dom.click(nav)
+    expect(dom.container.querySelector(nav)?.getAttribute('aria-current')).toBe('page')
+    expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe(title)
+    expect(document.activeElement?.getAttribute('data-settings-field')).toBe(field)
+  }
+  expect(dom.container.querySelector('[data-settings-field="capsule-runtime"]')?.textContent).toContain('Start the service')
+  expect(runtime.mock.calls.map(([method]) => method)).toEqual(['capsule.runtime.inspect'])
+  expect(pages).not.toHaveBeenCalled()
+})

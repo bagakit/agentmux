@@ -50,13 +50,14 @@ async function settled() {
   throw new Error('Private Browser appearance save did not settle')
 }
 
-it('mounts the Browser use contribution and previews an unsaved draft through the shared effects without a Browser operation', async () => {
+it('mounts the Agent Takeover Feedback contribution and previews an unsaved draft through the shared effects without a Browser operation', async () => {
   const group = settingsNavGroups('').find(group => group.id === 'browser-use')!
-  expect(group.title).toBe('Browser use')
-  expect(group.items.map(item => item.id)).toEqual(['browser', 'browser-profiles', 'capsule', 'browser-agent-control'])
+  expect(group.title).toBe('Browser')
+  expect(group.items.map(item => item.id)).toEqual(['browser', 'browser-profiles', 'browser-agent-control'])
   const operate = vi.spyOn(api.browser, 'runScript')
   await dom.render(<SettingsPanel onClose={() => {}} />)
   await dom.click('[data-settings-overview] [data-settings-section="browser-agent-control"]')
+  expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Agent Takeover Feedback')
   expect(dom.container.querySelector(`${scope}`)).not.toBeNull()
   expect(input('showCursor').checked).toBe(true)
   expect(input('showDiscussion').checked).toBe(false)
