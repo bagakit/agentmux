@@ -28,7 +28,7 @@ it('Promotion presents Mote as the destination and uses the original directory e
   await act(async () => button('Open Motes').click())
   expect(close).toHaveBeenCalledOnce(); expect(open).toHaveBeenCalledOnce()
   expect(motePromotionSettingsModule.searchTargets.find(target => target.id === 'agent-promotion')?.title).toBe('Agent → Mote')
-  expect(motePromotionSettingsModule.searchTargets.map(target => target.id)).toEqual(['promotion.enabled', 'agent-promotion', 'mote-configuration'])
+  expect(motePromotionSettingsModule.searchTargets.map(target => target.id)).toEqual(['promotion.enabled', 'topic-directory', 'agent-promotion', 'mote-configuration'])
   expect(`${motePromotionSettingsModule.description} ${motePromotionSettingsModule.keywords}`).not.toMatch(/handson|transfer|转岗/i)
 })
 

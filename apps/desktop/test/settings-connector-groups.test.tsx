@@ -222,3 +222,57 @@ it('retains saved rows and platform discovery when a Host refresh fails', async 
   expect(dom.container.querySelector('[data-connector-instance="first"]')).not.toBeNull()
   expect(dom.container.querySelector('[data-connector-type="discord"]')).not.toBeNull()
 })
+
+it('locates directory controls, the profile workface and both promotion paths without launching an action', async () => {
+  const save = vi.spyOn(api.config, 'save')
+  const close = vi.fn()
+  await dom.render(<SettingsPanel onClose={close} />)
+  for (const [query, page, field, control] of [
+    ['目录视图', 'mote', 'mote-directory-view', 'input[name=mote-directory-view]'],
+    ['伙伴头像尺寸', 'mote', 'mote-avatar-size', 'input[type=range]'],
+    ['SOUL', 'mote', 'mote-profiles', 'button'],
+    ['主题晋升', 'mote-promotion', 'topic-directory', '.promotion-path'],
+    ['Agent → Mote', 'mote-promotion', 'agent-promotion', '.promotion-path']
+  ] as const) {
+    await searchFor('Search settings', query)
+    await dom.click(`[data-settings-search-result="${page}:${field}"]`)
+    const target = dom.container.querySelector(`[data-settings-pane="${page}"]:not([hidden]) [data-settings-field="${field}"]`)
+    expect(target?.querySelector(control)).toBeTruthy()
+    expect(document.activeElement).toBe(target)
+    await dom.click('[aria-label="Clear settings search"]')
+  }
+  expect(close).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('locates personal title previews under Lark without starting bot setup or reading a personal account', async () => {
+  const accounts = vi.spyOn(api.userContext, 'call')
+  const connections = vi.spyOn(api.connections, 'call')
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  await searchFor('Search settings', '文档标题预览')
+  await dom.click('[data-settings-search-result="lark:document-title-previews"]')
+  const pane = dom.container.querySelector('[data-settings-pane="lark"]:not([hidden])')!
+  const preview = pane.querySelector('[data-settings-field="document-title-previews"]')
+  expect(document.activeElement).toBe(preview)
+  expect(preview?.textContent).toContain('personal account')
+  expect(preview?.closest('.channel-settings')).toBeNull()
+  expect(pane.querySelector('[data-connection-hosting]')).not.toBeNull()
+  expect(dom.container.querySelector('.settings-content__back')?.textContent).toBe('Agent Connectors')
+  expect(accounts).not.toHaveBeenCalled()
+  for (const [method, input] of connections.mock.calls) {
+    if (method === 'connection.link-preview') expect(input).toMatchObject({ action: 'status' })
+  }
+})
+
+it('separates collection from grant review without starting collection or granting access', async () => {
+  const calls = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce({ sources: [], next: null })
+    .mockResolvedValueOnce({ items: [], next: null })
+  await dom.render(<SettingsPanel initialSection="context-sources" onClose={() => {}} />)
+  const pane = dom.container.querySelector('[data-settings-pane="context-sources"]')!
+  const review = [...pane.querySelectorAll('button')].find(button => button.textContent === 'Sharing Overview')
+  expect(review).toBeDefined()
+  await act(async () => review!.click())
+  expect(dom.container.querySelector('[data-settings-pane="context-sharing"]:not([hidden])')).not.toBeNull()
+  expect(calls.mock.calls.map(([method]) => method)).toEqual(['context.sources', 'context.sharing'])
+})

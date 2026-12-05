@@ -23,7 +23,7 @@ it('opens the four Threads paths from the actual Mote settings navigation and li
   const save = vi.spyOn(api.config, 'save')
   const close = vi.fn()
   await dom.render(<SettingsPanel onClose={close} />)
-  expect(settingsNavGroups('').find(group => group.id === 'mote')?.items.map(item => item.title)).toEqual(['Motes', 'Threads', 'Promotion'])
+  expect(settingsNavGroups('').find(group => group.id === 'mote')?.items.map(item => item.title)).toEqual(['Motes', 'Threads', 'Promotion', 'Subscriptions'])
   const navigation = dom.container.querySelector<HTMLButtonElement>('nav[aria-label="Settings sections"] [data-settings-target="mote-threads"]')
   expect(navigation).not.toBeNull()
   await act(async () => navigation!.click())
