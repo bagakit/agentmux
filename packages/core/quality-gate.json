@@ -1,4 +1,45 @@
 {
+  "benchmarks": {
+    "backup-integrity-and-incremental-cost": {
+      "config": "packages/core/test/storage-recovery-capture.config.mts",
+      "scenario": "Capture large native history while unrelated drafts change and a source watch fails.",
+      "invariant": "Keep original recovery coverage, charge completed work once and recheck missed writes on reconnect.",
+      "adversary": "Mix partial reads, repeated subscription failures and an independent member error with the same code.",
+      "samples": {
+        "complete": [
+          "historyBytes",
+          "initialWorkerBytes",
+          "interimWorkerBytes",
+          "refreshWorkerBytes",
+          "siblingWorkerBytes"
+        ],
+        "partial": [
+          "historyBytes",
+          "initialWorkerBytes",
+          "interimWorkerBytes",
+          "refreshWorkerBytes",
+          "siblingWorkerBytes"
+        ],
+        "subscription": [
+          "unrelatedCuts",
+          "watchAttempts",
+          "sourceCapturesBeforeRecovery",
+          "sourceCapturesAfterRecovery",
+          "initialGapBytes",
+          "maxGapBytes",
+          "remainingGaps"
+        ],
+        "asyncSubscription": [
+          "unrelatedCuts",
+          "failedWatchAttempts",
+          "capturesDuringFailure",
+          "pendingAfterFailure",
+          "activeWatcherStarts",
+          "capturesAfterRecovery"
+        ]
+      }
+    }
+  },
   "checks": {
     "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
     "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
@@ -260,5 +301,5 @@
       "context-api"
     ]
   },
-  "revision": "c61181f94032d57008d9f3e4e089a510ab48e2a4b03c988464f66719fccd3324"
+  "revision": "169ff1aabcfdd53e426622115343a415ebf2a56b2e9245f8483c391b6eb57abc"
 }
