@@ -160,6 +160,74 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
   }
 })
 
+it.each(['live', 'reopened'] as const)('recovers a Thread wait on the unchanged Run with the %s scheduler', async mode => {
+  const executor = { providerId: 'grok', executorId: 'grok' }
+  const f = await rpcOwnerFixture(['worker'], undefined, () => executor)
+  const plan = vi.spyOn(f.client.providers.get('grok'), 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
+  vi.spyOn(f.client, 'listHostExecutors').mockResolvedValue({ runtimeId: 'fixture-runtime', executors: [{ ...executor,
+    label: 'Grok', command: 'grok', source: 'provider-default', configRevision: 'default', availability: 'available' }] })
+  const launch = vi.fn(async () => 'worker')
+  const open = () => {
+    const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')), async () => {
+      throw Error('A Thread occurrence requires its saved input')
+    }, () => 0)
+    manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
+      resource: async () => ({ path: f.root, executors: () => [executor.executorId] }), launch }))
+    return manager
+  }
+  let manager = open()
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const submit = f.client.submitAgentPrompt.bind(f.client)
+  const submitted = vi.spyOn(f.client, 'submitAgentPrompt').mockImplementationOnce((input, context) => {
+    vi.mocked(f.inner.kernel.status as (id: string) => Promise<unknown>).mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+      vi.spyOn(f.store, 'readMetadata').mockRejectedValueOnce(Error('Target read unavailable'))
+      throw Error('Run read unavailable')
+    })
+    return submit(input, context)
+  })
+  const wake = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  try {
+    await manager.start()
+    const { schedule } = await manager.call('schedule.create', { operationId: 'retained-thread', everyMs: 60_000, prompt: 'Retained work',
+      mote: { target: { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } } } },
+      { principal: { kind: 'user', id: 'person' } })
+    const { loopId, nextCheckAt: due } = schedule
+    const key = { kind: 'prompt' as const, agentSessionId: 'worker', expectedRun: { runId: 'run-worker' },
+      submissionId: moteScheduleInputOperationId(loopId, due) }
+    await manager.check(due, loopId)
+    await entered.promise
+    const original = await f.client.inspectAgentInput({ key })
+    expect(original).toMatchObject({ status: 'waiting', observation: 'owned' })
+    if (mode === 'reopened') await manager.stop()
+    release.resolve()
+    const read = () => f.client.inspectAgentInput({ key })
+    await vi.waitFor(async () => expect((await read())?.control.waiting?.reason).toBe('observation-failed'))
+    if (mode === 'reopened') {
+      await vi.waitFor(async () => expect(await read()).toMatchObject({ ref: original!.ref, observation: 'rejoin-needed',
+        control: { waiting: { reason: 'author-authorization-needed' } } }), { timeout: 4_000 })
+      expect(f.inner.kernel.input).not.toHaveBeenCalled()
+      manager = open()
+      await manager.start()
+      await manager.check(due, loopId)
+      expect(wake).toHaveBeenCalledWith({ ref: original!.ref, scope: 'wake-only' }, expect.anything())
+    }
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ ref: original!.ref, status: 'terminal-confirmed' }), { timeout: 4_000 })
+    await manager.check(due + 5_000, loopId)
+    expect(manager.inspectLoop(loopId)).toMatchObject({ lastOccurrenceAt: due, lastOutcome: 'sent', nextCheckAt: due + 60_000 })
+    expect(launch).toHaveBeenCalledOnce()
+    expect(submitted).toHaveBeenCalledOnce()
+    expect(wake).toHaveBeenCalledTimes(mode === 'reopened' ? 1 : 0)
+    expect(f.inner.kernel.input).toHaveBeenCalledExactlyOnceWith(key.expectedRun.runId, expect.objectContaining({ data: expect.stringContaining('Retained work') }))
+  } finally {
+    release.resolve()
+    await manager.stop()
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
 it('dispatches an Agent arrangement to its acknowledged successor Session', async () => {
   const executor = { providerId: 'grok', executorId: 'grok' }
   const f = await rpcOwnerFixture(['worker', 'successor', 'stranger'], undefined, () => executor)
