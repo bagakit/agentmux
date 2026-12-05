@@ -12,6 +12,7 @@ import { useZoneWorktrees } from '../hooks/useZoneWorktrees'
 import { directoryStatus, folderInventoryWorkspace, unrepresentedWorktrees, worktreeKind } from '../lib/zone-worktree-observation'
 
 const FolderIcon = semanticIconComponent('object.folder')
+const TopicIcon = semanticIconComponent('object.topic')
 const WorktreeIcon = semanticIconComponent('object.repository')
 const BranchIcon = semanticIconComponent('object.branch')
 const UnknownIcon = semanticIconComponent('status.unknown')
@@ -156,7 +157,7 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
       <div><button type="button" disabled={pending} onClick={() => { setEditing(null); setTitleDraft('') }}>{editing.submitted ? 'Close' : 'Cancel'}</button>
         <button type="submit" disabled={pending || editing.submitted || !titleDraft.trim()}>{pending ? 'Saving…' : 'Create'}</button></div>
     </form>}
-    <SelectorListHeader title={showingTopics ? 'Project topics' : 'Working directories'} count={rows.length} actions={<button type="button" className="icon-button" aria-label="Refresh Zone Git metadata" title="Refresh directories and worktrees" aria-busy={git.loading} onClick={() => { void git.refresh() }}><RefreshIcon size={12} /></button>} />
+    <SelectorListHeader title={showingTopics ? 'Project topics' : topicZones.length ? 'Saved views' : 'Working directories'} count={rows.length} actions={<button type="button" className="icon-button" aria-label="Refresh Zone Git metadata" title="Refresh directories and worktrees" aria-busy={git.loading} onClick={() => { void git.refresh() }}><RefreshIcon size={12} /></button>} />
     {!topics && <div className="workspace-zones-scope"><span>Saved in this Space</span><button type="button" className="workspace-zones-manage" aria-label="Manage worktrees"
       title="View all Git worktrees; viewing does not add working directories to this Space" onClick={() => onManageWorktrees()}>All worktrees{ready ? ` ${ready.worktrees.length}` : ''}<NextIcon size={12} aria-hidden="true" /></button>
       {ready && !git.stale && notHere !== null ? <span>{notHere} not in this Space</span> : null}
@@ -182,7 +183,8 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
         const title = zone.projectTopic?.title ?? resource?.name ?? zone.directoryPath?.split(/[\\/]/).filter(Boolean).at(-1) ?? zone.workspaceId
         const path = zone.directoryPath && zone.hostId ? displayPath(zone.directoryPath, zone.hostId) : null
         const related = resource && resource.hostId === workspace.hostId && workspaceProjectId(resource) === workspaceProjectId(workspace)
-        const pathLabel = path && related ? summarizeRelatedPath(zone.directoryPath!, workspace.repoPath ?? workspace.path, path) : path
+        const relative = path && related ? summarizeRelatedPath(zone.directoryPath!, workspace.repoPath ?? workspace.path, path) : path
+        const pathLabel = zone.projectTopic && relative === '.' && resource ? resource.name : relative
         const selected = zone.zoneId === context.selectedZoneId
         const detail = path ? `${path} · ${zone.hostId}` : `Resource unknown · ${zone.workspaceId}`
         const observed = zone.kind !== 'unknown' && zone.hostId === git.snapshot?.hostId && zone.directoryPath ? worktrees.get(zone.directoryPath) : undefined
@@ -193,11 +195,11 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
         const branch = observed ? observed.detached ? 'Detached HEAD' : observed.branch : null
         const gitState = observed || nonGit ? git.stale ? 'stale' : 'current' : 'unknown'
         const pathIssue = directoryStatus(directory)
-        const kindLabel = kind === 'home' ? 'Home' : observed ? worktreeKind(observed) : zone.kind === 'directory' && selected && context.files?.rootPath && context.files.directoryPath === zone.directoryPath ? 'Subdirectory' : kind === 'worktree' ? 'Saved worktree' : KIND_LABELS[kind]
+        const kindLabel = zone.projectTopic ? 'Topic' : kind === 'home' ? 'Home' : observed ? worktreeKind(observed) : zone.kind === 'directory' && selected && context.files?.rootPath && context.files.directoryPath === zone.directoryPath ? 'Subdirectory' : kind === 'worktree' ? 'Saved worktree' : KIND_LABELS[kind]
         const observation = gitState === 'stale' ? 'Last observed' : null
         const relationship = !observed && !nonGit && kind !== 'home' && kind !== 'unknown' && !pathIssue ? presentUnlisted ? 'Not listed as a worktree here' : 'Git relationship unconfirmed' : null
         const rowIssue = pathIssue ?? relationship ?? (zone.kind === 'unknown' ? 'Resource unconfirmed' : null)
-        const KindIcon = kind === 'worktree' ? WorktreeIcon : kind === 'unknown' ? UnknownIcon : FolderIcon
+        const KindIcon = kind === 'unknown' ? UnknownIcon : zone.projectTopic ? TopicIcon : kind === 'worktree' ? WorktreeIcon : FolderIcon
         return <div className="workspace-zone-item" key={zone.zoneId} ref={selected ? selectedItem : undefined}><button type="button" className="workspace-zone-entry" data-zone-id={zone.zoneId} data-zone-kind={kind} data-zone-git-state={gitState}
           aria-pressed={selected} title={[title, branch, detail, zone.zoneId, zone.issue, observation,
             observed || nonGit ? `Git observed: ${new Date(git.snapshot!.checkedAt).toLocaleString()}` : 'Current Git relationship is unconfirmed.',
