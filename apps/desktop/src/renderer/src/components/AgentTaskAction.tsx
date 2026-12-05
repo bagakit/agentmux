@@ -19,7 +19,7 @@ import { MoteActionChooser } from './MoteActionChooser'
 import { DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel } from './DerivePanel'
 import { prepareAgentTask, taskMaterialCommand, taskPacket, type AgentTaskPacket, type PreparedAgentTask } from '../lib/agent-task-packet'
 
-export type AgentTaskRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
+export type AgentTaskRecipient = { kind: 'mote'; topicId: string; hostId?: string } | { kind: 'new-agent'; targetKey: string }
   | { kind: 'existing-agent'; target: ExistingAgentTarget | null }
 /** Adapt the selected material only after the user chooses a task and a recipient. */
 export function deriveTaskActions(actions: readonly AgentDerivedAction[], count: number,
@@ -147,8 +147,8 @@ export function AgentTaskAction({ scopeKey, active = true, orientation = 'horizo
     const remember = (value: TaskResult) => {
       if (live.current) setResults(previous => ({ ...previous, [ownerKey]: { ...previous[ownerKey], [action.id]: { ...value, actionLabel: action.label } } }))
     }
-    const create = async () => {
-      task = prepareAgentTask(await action.createTask(capturedRecipient))
+    const create = async (target = capturedRecipient) => {
+      task = prepareAgentTask(await action.createTask(target))
       if (editedPrompt !== undefined) task = { ...task, prompt: editedPrompt }
       return taskPacket(task)
     }
@@ -183,7 +183,8 @@ export function AgentTaskAction({ scopeKey, active = true, orientation = 'horizo
         if (mayNavigate()) open(capturedRecipient)
         return
       }
-      const reply = await handoffMoteTask({ workspace, topic, rootPath }, create, current, rejected, action.allowedExecutorIds)
+      const reply = await handoffMoteTask({ workspace, topic, rootPath }, hostId => create({ ...capturedRecipient, hostId }),
+        current, rejected, existingAgentSources ?? [], action.allowedExecutorIds)
       if (!live.current || reply.state === 'superseded') return
       remember(deliveryIssue && reply.state === 'queued' ? { ...task, ...deliveryIssue } : { ...reply, state: reply.state })
       if (mayNavigate() && reply.state !== 'retained' && reply.state !== 'unconfirmed') open(capturedRecipient)

@@ -46,9 +46,9 @@ export function AgentDeriveDestination({ source, routes, active, disabled, conta
     try { setSelection({ target, recipient: existingTakeoverRecipient(target) }) }
     catch (cause) { setSelection(undefined); setIssue(presentError(cause)) }
   }
-  function task() {
+  function task(recipientHostId: string) {
     if (!ownsTakeoverSource(source)) throw new Error('The original Agent changed. Reopen the action to review the source.')
-    return takeoverInput(source).prompt
+    return takeoverInput(source, recipientHostId).prompt
   }
   async function submit(mode: 'deliver' | 'inspect') {
     if (!selection || sending.current || disabled || !active || receipt?.complete) return
@@ -59,7 +59,7 @@ export function AgentDeriveDestination({ source, routes, active, disabled, conta
     try {
       if (!formal && source.derived) {
         let rejected = false
-        const reply = handoffAgentTask(selection.target, { prompt: task() }, failure => {
+        const reply = handoffAgentTask(selection.target, { prompt: task(selection.target.hostId) }, failure => {
           rejected = true
           setReceipt({ complete: false, message: failure.detail + ' ' + failure.reason })
         }, sources, source.derived.allowedExecutorIds)
@@ -84,9 +84,13 @@ export function AgentDeriveDestination({ source, routes, active, disabled, conta
       {targets.map(value => <button type="button" key={value} data-derive-target={value} disabled={locked}
         aria-pressed={kind === value} onClick={() => { setKind(value); setIssue(undefined) }}>{labels[value]}</button>)}
     </div>
-    {kind === 'new-agent' ? children : kind === 'mote' ? <AgentTaskAction
-      active={active} scopeKey={JSON.stringify([subject, source.derived])} actions={[{
-        id: source.derived!.id, label: 'Send task', routes: [route], allowedExecutorIds: source.derived!.allowedExecutorIds, createTask: async () => task()
+    {kind === 'new-agent' ? children : kind === 'mote' && source.derived ? <AgentTaskAction
+      active={active} existingAgentSources={sources} scopeKey={JSON.stringify([subject, source.derived])} actions={[{
+        id: source.derived.id, label: 'Send task', routes: [route], allowedExecutorIds: source.derived.allowedExecutorIds,
+        createTask: async recipient => {
+          if (recipient.kind !== 'mote' || !recipient.hostId) throw new Error('Choose a Mote with a confirmed Host to send this task.')
+          return task(recipient.hostId)
+        }
       }]} /> : <div className="derive-recipient__existing">
       <ExistingAgentField sources={sources} target={selection?.target ?? null} busy={locked}
         allowedExecutorIds={source.derived?.allowedExecutorIds} container={container} onSelect={select} />

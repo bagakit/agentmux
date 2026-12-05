@@ -213,7 +213,7 @@ import { observeAgentInputOccupation } from './lib/continuous-progress-input'
 import type { DesktopWorkbenchObservation } from '../../shared/client-observation'
 import type { MoteContextOperations } from '../../shared/mote-context-observation'
 import { observeMoteContextOperation } from './lib/mote-context-observation'
-import { sessionPresentationById, uniqueSessionPresentation, agentSessionPresentationIndex, replaceSessionPresentation, sessionPresentationReplacementPosition } from './lib/session-presentation'
+import { sessionPresentationById, uniqueSessionPresentation, selectedAgentSession, agentSessionPresentationIndex, replaceSessionPresentation, sessionPresentationReplacementPosition } from './lib/session-presentation'
 import { SessionTimelineGaps } from './lib/session-timeline-gaps'
 import { observeFocusHistoryIdentity } from './lib/focus-history-identity'
 import { clampFocusTimelineHeight, FOCUS_TIMELINE_HEIGHT_DEFAULT } from './lib/focus-timeline-height'
@@ -1168,9 +1168,13 @@ function directSteerInputKey(sessionId: string, entry: AgentSteerQueueEntry) {
   const binding = entry.directInputBinding
   if (!binding) return
   const member = entry.originalMember?.target, control = entry.directInputControl
-  if (member ? member.expectedRun.runId !== binding.expectedRun.runId
-    : !control || control.agentSessionId !== sessionId || control.run.runId !== binding.expectedRun.runId) return
-  return { kind: 'prompt' as const, agentSessionId: member?.agentSessionId ?? sessionId,
+  const agentSessionId = member ? member.agentSessionId : control?.agentSessionId
+  if (!agentSessionId || (member ? member.expectedRun : control?.run)?.runId !== binding.expectedRun.runId) return
+  // A restored queue can retain its original presentation key. Only the exact
+  // Host and Session may resolve that alias. Never replace the frozen Run.
+  if (!member && agentSessionId !== sessionId && (!control || !selectedAgentSession(useAppStore.getState().sessions,
+    { presentationSessionId: sessionId, hostId: control.hostId, sessionId: agentSessionId }))) return
+  return { kind: 'prompt' as const, agentSessionId,
     expectedRun: binding.expectedRun, submissionId: entry.operationId }
 }
 
@@ -1247,12 +1251,13 @@ function reconcileResumeInputReceipts(queues: AppState['agentSteerQueues'], sess
 }
 
 function projectInputReceipt(state: AppState, sessionId: string, receipt: AgentInputSubmissionReceipt): Partial<AppState> {
-  const queue = state.agentSteerQueues[sessionId], ownerSessionId = queue?.find(entry => entry.originalMember)?.originalMember?.target.agentSessionId ?? sessionId
-  if (!queue || receipt.key.kind !== 'prompt' || receipt.key.agentSessionId !== ownerSessionId) return state
+  const queue = state.agentSteerQueues[sessionId]
+  if (!queue || receipt.key.kind !== 'prompt') return state
   const key = receipt.key
   let next: AgentSteerQueueEntry[] | undefined
   for (const [index, entry] of queue.entries()) {
     if (entry.operationId !== key.submissionId || entry.directInputBinding?.expectedRun.runId !== key.expectedRun.runId ||
+        (entry.originalMember?.target.agentSessionId ?? entry.directInputControl?.agentSessionId) !== key.agentSessionId ||
         entry.inputReceipt && entry.inputReceipt.ref.waitGeneration > receipt.ref.waitGeneration) continue
     const projected = retainInputReceipt(entry.inputReceipt, receipt)
     // The active caller can outlive this row. Retain its verified result in the same drain
@@ -15280,12 +15285,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const cancelOnly = archive === 'cancel'
     const original = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
     if (archived && !cancelOnly && original?.directInputBinding && original.inputIntakeStarted) {
-      const control = original.directInputControl, originalSessionId = original.originalMember?.target.agentSessionId ?? sessionId
-      if (original.originalMember ? original.originalMember.target.expectedRun.runId !== original.directInputBinding.expectedRun.runId
-        : !control || control.agentSessionId !== originalSessionId || control.run.runId !== original.directInputBinding.expectedRun.runId) throw controlFailure(
+      const inputKey = directSteerInputKey(sessionId, original)
+      if (!inputKey) throw controlFailure(
         'STALE_AGENT_SESSION', 'The original Core waiting endpoint is unconfirmed; its input and archive intent are retained.')
-      const receipt = await api.sessions.inspectInput(originalInputRoute(original), { kind: 'prompt', agentSessionId: originalSessionId,
-        expectedRun: original.directInputBinding.expectedRun, submissionId: operationId })
+      const receipt = await api.sessions.inspectInput(originalInputRoute(original), inputKey)
       if (receipt) {
         consumeInputReceipt(sessionId, receipt)
         await get().cancelAgentSteerPreparation(sessionId, operationId)
@@ -17005,14 +17008,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return
     }
     if (core.type === 'agent-input') {
-      if (core.receipt.key.kind === 'prompt' && originalInputDeliveryConfirmed(core.receipt)) {
-        for (const location of pendingThreadOperations.get(core.receipt.key.submissionId) ?? [])
+      const key = core.receipt.key
+      if (key.kind !== 'prompt') return
+      if (originalInputDeliveryConfirmed(core.receipt)) {
+        for (const location of pendingThreadOperations.get(key.submissionId) ?? [])
           reconcileThreadDelivery(location, true)
       }
-      const sid = core.receipt.key.agentSessionId, pending = get().agentSteerQueues[sid]?.find(entry => entry.directInputControl?.hostId === event.hostId &&
-        entry.directInputControl.agentSessionId === sid && entry.directInputControl.run.runId === core.receipt.key.expectedRun.runId &&
-        core.receipt.key.kind === 'prompt' && entry.operationId === core.receipt.key.submissionId)
-      if (pending) consumeInputReceipt(sid, core.receipt)
+      const state = get(), sid = key.agentSessionId
+      const pending = (id: string) => state.agentSteerQueues[id]?.some(entry => entry.operationId === key.submissionId &&
+        entry.directInputControl?.hostId === event.hostId && entry.directInputControl.agentSessionId === sid &&
+        entry.directInputControl.run.runId === key.expectedRun.runId)
+      if (pending(sid)) consumeInputReceipt(sid, core.receipt)
+      else for (const session of agentSessionPresentationIndex(state.sessions).forAgent(event.hostId, sid)) {
+        if (session.id !== sid && pending(session.id)) consumeInputReceipt(session.id, core.receipt)
+      }
       return
     }
     const endpointObservation = event.endpointObservation

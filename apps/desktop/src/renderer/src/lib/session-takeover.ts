@@ -41,9 +41,9 @@ type TakeoverSourceDetails = {
   /** The existing Mote preparation owner retains these exact identities before content writes. */
   clubPreparation?: { operationId: string; expectedResource: import('@agentmux/core/mote-preferences').MotePreferencesTarget['expectedResource']; topicId: string; tabId: string;
     launch?: Pick<AgentNewTabDestination, 'displayWorkspaceId' | 'groupId'> & { executorId: string } }
-  /** The full original Core request is retained only for this client intent and its recovery. */
   /** Exact request to an existing conversation. Never a creation or a new parent. */
   existingDelivery?: import('@agentmux/core/agent-takeover').AgentTakeoverDelivery
+  /** The full original Core request is retained only for this client intent and its recovery. */
   coreRequest?: AgentMuxRpcParams<'agent.open'> & { operationId: string }
   /** A user's custom derived action retains its own instruction and creation contract. */
   derived?: Pick<AgentDerivedAction, 'id' | 'label' | 'instruction' | 'executorId' | 'allowedExecutorIds' | 'skipDerivePage' | 'sourceCount'>
@@ -212,9 +212,9 @@ async function exactTakeoverSource(source: TakeoverSource): Promise<TakeoverSour
     diagnostic: spatialRead.status === 'rejected' ? `${source.diagnostic}\n\nOriginal spatial observation unavailable: ${spatialRead.reason instanceof Error ? spatialRead.reason.message : String(spatialRead.reason)}. The unique durable Session source is retained.` : source.diagnostic }
 }
 
-export function takeoverInput(source: TakeoverSource) {
-  const origin = { ...source, agentSessionId: takeoverOperationSubject(source).agentSessionId }
-  return source.derived ? { prompt: composeAgentDerivedAction(source.derived, origin) } : agentTakeoverInput(origin)
+export function takeoverInput(source: TakeoverSource, recipientHostId?: string) {
+  const origin = { ...source, ...takeoverOperationSubject(source) }
+  return source.derived ? { prompt: composeAgentDerivedAction(source.derived, origin, recipientHostId) } : agentTakeoverInput(origin)
 }
 
 /** Display naming follows the confirmed creation; inspection never overwrites a later edit. */

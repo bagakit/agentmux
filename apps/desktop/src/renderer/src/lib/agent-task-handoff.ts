@@ -3,7 +3,7 @@ import { moteConnectionTarget } from './mote-connection-default'
 import { moteEntryDraftKey } from './mote-entry-hold'
 import type { MoteWorkfaceScope } from './mote-workface'
 import { useLauncherState } from './launcher-state'
-import { selectedAgentSession, type ExistingAgentTarget } from './session-presentation'
+import { agentSessionPresentationIndex, selectedAgentSession, type ExistingAgentTarget } from './session-presentation'
 import { originalMoteRecoveryNotSent, useAppStore, type MoteMainInputSelection } from '../store'
 import { describeError } from '@agentmux/client-ui/error-presentation'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
@@ -27,22 +27,28 @@ function deliveryIssue(sessionId: string, cause: unknown, delivery?: AgentTaskDe
     ...(code ? { code } : {}), ...(delivery ? { delivery } : {}) }
 }
 
+function isTaskSource(sources: readonly AgentDeriveSource[], reference: { hostId: string; sessionId: string }) {
+  return sources.some(source => source.hostId === reference.hostId && source.agentSessionId === reference.sessionId)
+}
+
 /** This is ordinary Main input; Core's role revision and the existing durable queue own delivery. */
-export async function handoffMoteTask(scope: MoteWorkfaceScope, createTask: () => Promise<AgentTaskPacket>,
-  current: () => boolean, onRejected: (issue: AgentTaskDeliveryIssue) => void, allowedExecutorIds?: string[]): Promise<AgentTaskHandoff> {
+export async function handoffMoteTask(scope: MoteWorkfaceScope, createTask: (hostId: string) => Promise<AgentTaskPacket>,
+  current: () => boolean, onRejected: (issue: AgentTaskDeliveryIssue) => void, sources: readonly AgentDeriveSource[], allowedExecutorIds?: string[]): Promise<AgentTaskHandoff> {
   const target = moteConnectionTarget(scope, useAppStore.getState().spaceZoneBindings)
   if (!target) throw new Error('Could not confirm the selected Mote. This task was not sent; open that Mote to check its setup.')
-  const [value, page] = await Promise.all([createTask(), api.moteDialogue.read({ target, kind: 'main' })])
-  const task = prepareAgentTask(value)
+  const page = await api.moteDialogue.read({ target, kind: 'main' })
+  const reference = page.main.status === 'ready' ? page.main.current : null
+  const task = prepareAgentTask(await createTask(reference?.hostId ?? target.expectedResource.hostId))
   if (!current()) return { state: 'superseded', ...task }
   const state = useAppStore.getState(), workspace = state.config?.workspaces.find(item => item.id === scope.workspace.id)
   if (!workspace || workspace.hostId !== scope.workspace.hostId || workspace.path !== scope.workspace.path ||
     JSON.stringify(moteConnectionTarget(scope, state.spaceZoneBindings)) !== JSON.stringify(target)) {
     throw new Error('The selected Mote changed while preparing this task. Nothing was sent; your drafts are kept. Open that Mote to check it.')
   }
-  const reference = page.main.status === 'ready' ? page.main.current : null
-  const sessions = reference ? state.sessions.filter(item => item.kind === 'agent' &&
-    item.control.hostId === reference.hostId && item.control.agentSessionId === reference.sessionId) : []
+  if (reference && isTaskSource(sources, reference)) {
+    return { ...task, state: 'not-queued', detail: 'This Mote’s Main is a source Agent. Choose another recipient.' }
+  }
+  const sessions = reference ? agentSessionPresentationIndex(state.sessions).forAgent(reference.hostId, reference.sessionId) : []
   if (!reference || !page.main.roleRevision || sessions.length !== 1) {
     const key = moteEntryDraftKey(scope), drafts = useLauncherState.getState(), draft = drafts.drafts[key]
     const occupied = Boolean(draft?.prompt?.trim() || draft?.heldPrompt)
@@ -54,7 +60,7 @@ export async function handoffMoteTask(scope: MoteWorkfaceScope, createTask: () =
         : 'Task not sent. Its draft save is unconfirmed. Keep the task below and open Mote to continue.' }
   }
   const main = sessions[0]!
-  if (allowedExecutorIds && (main.kind !== 'agent' || !allowsAgentDerivedExecutor({ allowedExecutorIds }, main.executorId))) {
+  if (allowedExecutorIds && !allowsAgentDerivedExecutor({ allowedExecutorIds }, main.executorId)) {
     return { state: 'not-queued', ...task, detail: 'This action does not allow the selected Mote’s Executor. Choose another recipient.' }
   }
   const sessionId = main.id
@@ -66,7 +72,7 @@ export function handoffAgentTask(reference: ExistingAgentTarget, task: PreparedA
   onRejected: (issue: AgentTaskDeliveryIssue) => void, sources: readonly AgentDeriveSource[], allowedExecutorIds?: string[]): AgentTaskHandoff {
   const session = selectedAgentSession(useAppStore.getState().sessions, reference)
   if (!session ||
-    sources.some(source => source.hostId === reference.hostId && source.agentSessionId === reference.sessionId) ||
+    isTaskSource(sources, reference) ||
     allowedExecutorIds && !allowsAgentDerivedExecutor({ allowedExecutorIds }, session.executorId)) {
     return { ...task, state: 'not-queued', detail: '无法确认原 Agent，任务未发送。请重新选择会话。' }
   }
