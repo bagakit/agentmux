@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 import { fileURLToPath } from 'node:url'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -6,11 +7,12 @@ import { defineRun } from '@ctxmux/sdk'
 import { AgentMuxClient } from '../src/client.js'
 import { promptMessageId } from '../src/agent-message-identity.js'
 import { renderHumanMessage } from '../src/agent-message-render.js'
-import { AgentProviderRegistry } from '../src/agent-provider.js'
+import { AgentProviderRegistry, type AgentProvider } from '../src/agent-provider.js'
 import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { parseAgentInputSubmissionReceipt } from '../src/agent-input-receipt-codec.js'
+import { continuityExecutorEntries } from '../src/agent-session-recovery/executor.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
 import type { AgentInputJournalEntry, AgentInputSubmissionReceipt } from '../src/agent-input-wait.js'
 import type { AgentMuxAgentSession, AgentMuxStoredAgentSession } from '../src/types.js'
@@ -126,7 +128,7 @@ async function fixture() {
     const next: AgentMuxStoredAgentSession = { ...previous, run: operation.newRun!, retiredRuns: [...previous.retiredRuns, previous.run],
       nativeBinding: { source: 'semantic-resume-target', run: operation.newRun!, observedAt: 1 },
       continuity: operation, continuityOperations: { ...previous.continuityOperations, [operation.operationId]: operation },
-      continuityExecutors: { ...previous.continuityExecutors, [operation.operationId]: { providerId: previous.providerId, executorId: previous.executorId, source: 'provider' } } }
+      continuityExecutors: { ...continuityExecutorEntries(previous.continuityExecutors), [operation.operationId]: { providerId: previous.providerId, executorId: previous.executorId, source: 'provider' } } }
     delete next.promptCompletionAdmission
     delete next.terminalPromptSubmission
     delete next.terminalPromptDelivery
@@ -177,10 +179,10 @@ it.each(['same Run', 'semantic resume', 'semantic conversation', 'unverified tar
     new Error('Original journal write failed'), { code: 'MESSAGE_QUEUE_UNAVAILABLE' }))
   const nativeSend = target === 'semantic conversation' ? vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'original-native-turn' })) : undefined
   if (nativeSend) {
-    const status = h.inner.kernel.status.bind(h.inner.kernel)
-    h.inner.kernel.status = async runId => ({ ...await status(runId), pid: 1234 })
+    const status = (h.inner.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>).bind(h.inner.kernel)
+    h.inner.kernel.status = async (runId: string) => ({ ...await status(runId), pid: 1234 })
     const provider = (Reflect.get(h.client, 'providers') as AgentProviderRegistry).get('codex')
-    vi.spyOn(provider, 'prepareNativeInput').mockImplementation(async (_context, source) => ({
+    vi.spyOn(provider as Required<Pick<AgentProvider, 'prepareNativeInput'>>, 'prepareNativeInput').mockImplementation(async (_context, source) => ({
       plan: { kind: 'native-rpc', protocolId: 'private-native-port', actorId: 'original-actor',
         sourceId: JSON.stringify([source.providerId, source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' },
       assertCurrent: async () => {}, dispose: () => {}, send: nativeSend
@@ -192,7 +194,7 @@ it.each(['same Run', 'semantic resume', 'semantic conversation', 'unverified tar
   await expect(submit()).rejects.toMatchObject({ code: 'MESSAGE_QUEUE_UNAVAILABLE' })
   expect(await h.read(id)).toBeUndefined()
   if (target === 'unverified target') {
-    const resumed = await h.resumeFacts(next => ({ ...next, nativeBinding: undefined }))
+    const resumed = await h.resumeFacts(({ nativeBinding: _, ...next }) => next)
     await expect(submit()).rejects.toMatchObject({
       code: 'STALE_AGENT_SESSION', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 },
       detail: JSON.stringify({ stage: 'before-save', expectedRunId: h.original.run.runId, currentRunId: resumed.run.runId })
@@ -378,7 +380,7 @@ it('freezes the original SDK native target before a storage retry', async () => 
     source.nativeSessionId = 'different-native-session'
     throw Object.assign(new Error('Readonly-volume pressure before first save'), { code: 'ENOSPC' })
   })
-  await h.client.submitAgentPrompt({ ...h.input(id), admissionIntent: { kind: 'native-conversation', source } })
+  await h.client.submitAgentPrompt({ ...h.input(id), admissionIntent: { kind: 'native-conversation' as const, source } })
   expect((await h.queue.inspectInput({ key: h.key(id) }))?.intent.admissionIntent).toMatchObject({
     kind: 'native-conversation', source: { nativeSessionId: h.nativeHandle.sessionId }
   })
@@ -428,8 +430,8 @@ it.each([
 ] as const)('keeps the original native preclaim separate from the $source reply (ACK confirmed: $acknowledged)', async ({ source, reply, acknowledged }) => {
   const h = await fixture(), id = 'native-preclaim-yield'
   h.connect()
-  const status = h.inner.kernel.status.bind(h.inner.kernel)
-  h.inner.kernel.status = async runId => ({ ...await status(runId), pid: 1234 })
+  const status = (h.inner.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>).bind(h.inner.kernel)
+  h.inner.kernel.status = async (runId: string) => ({ ...await status(runId), pid: 1234 })
   const openInput = h.inner.kernel.openInput as (runId: string) => Promise<CtxmuxAdapterInputChannel>
   h.inner.kernel.openInput = async (runId: string) => {
     const channel = await openInput(runId)
@@ -452,7 +454,7 @@ it.each([
   assertCurrent.mockImplementationOnce(async () => { entered(); await finishVerification })
   const send = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'original-native-turn' }))
   const provider = (Reflect.get(h.client, 'providers') as AgentProviderRegistry).get('codex')
-  const prepare = vi.spyOn(provider, 'prepareNativeInput').mockImplementation(async (_context, target) => ({
+  const prepare = vi.spyOn(provider as Required<Pick<AgentProvider, 'prepareNativeInput'>>, 'prepareNativeInput').mockImplementation(async (_context, target) => ({
     plan: { kind: 'native-rpc', protocolId: 'private-native-port', actorId: 'original-actor',
       sourceId: JSON.stringify([target.providerId, target.nativeSessionId]), threadId: target.nativeSessionId, operation: 'start-or-steer' },
     assertCurrent, dispose: async () => {}, send
