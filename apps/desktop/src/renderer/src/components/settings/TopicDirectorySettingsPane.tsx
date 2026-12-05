@@ -42,8 +42,9 @@ export function TopicDirectorySettingsPane({ config, onClose }: Pick<SettingsPan
     </section>
     <TopicInitialViewSettings config={config} />
     <section className="settings-group" data-settings-field="topic-directory">
-      <p className="settings-workflows__note">Open the directory to manage categories, continue a discussion or browse related files.</p>
-      <TopicDirectoryAction config={config} onClose={onClose} />
+      <div className="settings-workflows__destinations">
+        <TopicDirectoryAction config={config} onClose={onClose} destination />
+      </div>
     </section>
   </div>
 }

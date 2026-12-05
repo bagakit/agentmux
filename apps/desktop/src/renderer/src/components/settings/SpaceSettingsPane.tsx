@@ -8,6 +8,7 @@ import { SpaceIntroduction } from './SettingsConceptIntro'
 import { TopicDirectoryAction } from './TopicDirectoryAction'
 import type { SettingsPaneProps } from './settings-catalog'
 import '../../styles/settings-workflows.css'
+import './settings-space.css'
 
 const ThemeObjectFolderOpenIcon = semanticIconComponent('object.folder-open')
 
@@ -48,7 +49,16 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
         <Switch aria-label="Show commit time" checked={draft.value.gitHistoryShowTime} onChange={event => draft.setField('gitHistoryShowTime', event.target.checked)} />
         <span><strong>Show commit time</strong><small>Show recorded author time beside each commit in the history tree.</small></span>
       </label>
-      <div className="settings-space__commit" aria-label="Git History display preview"><span>Example commit</span><div><code>a1b2c3d</code><strong>Refine project navigation</strong>{draft.value.gitHistoryShowTime && <time>{[10, 42].map(value => String(value).padStart(2, '0')).join(':')}</time>}</div></div>
+      <div className="settings-space__commit" aria-label="Git History display preview">
+        <span>Example history</span>
+        {[
+          { hash: 'a1b2c3d', message: 'Refine project navigation', time: [10, 42] },
+          { hash: 'f6e5d4c', message: 'Update sidebar spacing', time: [9, 58] }
+        ].map(({ hash, message, time }) => <div key={hash}>
+          <code>{hash}</code><strong>{message}</strong>
+          {draft.value.gitHistoryShowTime && <time>{time.map(value => String(value).padStart(2, '0')).join(':')}</time>}
+        </div>)}
+      </div>
     </section>
     <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} label="Save project display" onSave={() => void save()} />
     <SettingsDisclosure title="Project guide" description="Worktrees, branches and project knowledge">

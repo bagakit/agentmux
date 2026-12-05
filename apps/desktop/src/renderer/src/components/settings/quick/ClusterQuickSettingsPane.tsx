@@ -18,6 +18,7 @@ const tasks = [
   { id: 'open-device', title: 'Open a device', description: 'Go to Devices to open a saved workspace or add an access link.', Icon: semanticIconComponent('object.host') },
   { id: 'prepare', title: 'Start cross-device work', description: 'Choose where your project lives and where the Agent runs.', Icon: semanticIconComponent('object.agent') },
   { id: 'bindings', title: 'Continue existing work', description: 'Return to an original Session on a connected machine.', Icon: semanticIconComponent('object.folder') },
+  { id: 'routes', title: 'Work routes', description: 'Manage direct and delegated access between known devices.', Icon: semanticIconComponent('object.relationships') },
 ] as const
 
 const workFields = new Set(['prepare', 'bindings', 'guide', 'routes'])
@@ -40,7 +41,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
   const content = useRef<HTMLDivElement>(null)
   const journey = useRef<HTMLElement>(null)
   const [workRequest, setWorkRequest] = useState(navigationRequest)
-  const taskTitle = task?.title ?? (field === 'routes' ? 'Work routes' : 'Prepare remote work')
+  const taskTitle = task?.title ?? 'Prepare remote work'
   const displayedTask = useSettingsDetailHeading(active && !home ? {
     title: taskTitle, backLabel: 'All Quick tasks', onBack: () => go(), focusTitle: true
   } : null)
@@ -71,7 +72,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     <div hidden={!home} inert={!home} className="cluster-panel" ref={content}>
       <header className="cluster-landing">
         <img src={meshArt} width="1100" height="619" alt="" draggable={false} />
-        <div><p>Have a gateway code? Connect this Mac to the Relay Gateway.</p>
+        <div><strong>Join a network</strong><p>Use a gateway code from the network operator to connect this Mac.</p>
           <Button type="button" variant="primary" data-quick-task="mesh-join" onClick={() => go('mesh-join')}>Connect to a Relay Gateway</Button></div>
       </header>
       <div className="cluster-task-grid" aria-label="Quick tasks">
@@ -80,7 +81,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
           <span><strong>{title}</strong><small>{description}</small></span><span className="cluster-task-arrow" aria-hidden="true">↗</span>
         </button>)}
       </div>
-      <div className="cluster-quick-links"><Button type="button" data-quick-task="routes" onClick={() => go('routes')}>Work routes</Button>
+      <div className="cluster-quick-links">
         <Button type="button" onClick={() => onNavigate('hosts')}>View network</Button></div>
     </div>
     {!home && !displayedTask ? <header className="cluster-journey-nav" ref={journey} tabIndex={-1}>
@@ -121,7 +122,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
       {work ? <header className="cluster-landing cluster-landing--compact">
         <img src={workArt} width="1100" height="619" alt="" draggable={false} />
         <div>{displayedTask ? null : <h3>{taskTitle}</h3>}
-          <p>{task?.description ?? (field === 'routes' ? 'Manage direct and delegated access between known devices.' : 'Choose the project and the Agent device before opening Launcher.')}</p></div>
+          <p>{task?.description ?? 'Choose the project and the Agent device before opening Launcher.'}</p></div>
       </header> : null}
       {work || workRequest && workFields.has(workRequest.field ?? '') ? <RemoteExecutionSettingsPane {...props}
         active={active && work} navigationRequest={work ? navigationRequest : workRequest} /> : null}

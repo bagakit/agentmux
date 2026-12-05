@@ -3,6 +3,8 @@
 .network-node-intro h3,.network-node-section h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .network-node-intro p,.network-node-section header p { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.6; }
 .network-node-section { display: grid; gap: 18px; padding: 22px 0; border-top: 1px solid var(--line-soft); min-width: 0; }
+.network-node-identity { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); padding-block: var(--sp-5); }
+.network-node-identity > p { flex: 1 1 28rem; margin: 0; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
 .network-node-section > header { display: flex; justify-content: space-between; align-items: start; gap: 18px; }
 .network-node-section > header > div { display: grid; gap: 6px; }
 .network-node-section header button { flex-shrink: 0; }

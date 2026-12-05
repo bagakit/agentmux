@@ -77,7 +77,7 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest, onN
       if (value === separateChoice) onNavigate('network-node', separateNodePublicationPrefix + separateRuntimeId)
       else onNavigate('network-node', 'publishing', value)
     }} />{showIdentityHint ? <small id={hintId}>{host ? 'Identity not confirmed' : 'Select an original Node.'}</small> : null}</label>
-    {host && target ? <NodePublicationEditor key={route + target.expectedRuntimeId} host={host} target={target} active={active} onMeshName={setMeshName} /> : recovery.issue ? null : <section className="network-node-section"><p role="status">{identity?.route === route && identity.error ? identity.error : host ? 'Reading the selected Node identity…' : 'The requested saved Host is unavailable. Original drafts are retained.'}</p><button type="button" className="small-button" onClick={() => setRefresh(value => value + 1)}>Refresh Node identity</button></section>}
+    {host && target ? <NodePublicationEditor key={route + target.expectedRuntimeId} host={host} target={target} active={active} onMeshName={setMeshName} /> : recovery.issue ? null : <section className="network-node-section network-node-identity"><p role="status">{identity?.route === route && identity.error ? identity.error : host ? 'Reading the selected Node identity…' : 'The requested saved Host is unavailable. Original drafts are retained.'}</p><button type="button" className="small-button" onClick={() => setRefresh(value => value + 1)}>Refresh Node identity</button></section>}
   </div>
 }
 

@@ -1,0 +1,25 @@
+.settings-space .settings-workflows__density label[data-selected='true'] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 65%, var(--line));
+  background: color-mix(in srgb, var(--green) 9%, var(--surface-1));
+}
+.settings-space__commit > div { position: relative; padding-inline-start: var(--sp-6); }
+.settings-space__commit > div::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: .35em;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--text-3);
+  border-radius: 50%;
+}
+.settings-space__commit > div:first-of-type::before { background: var(--green); border-color: var(--green); }
+.settings-space__commit > div:first-of-type::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: calc(.35em + 8px);
+  height: calc(100% + var(--sp-2) - 8px);
+  width: 1px;
+  background: var(--text-3);
+}

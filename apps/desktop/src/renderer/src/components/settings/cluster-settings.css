@@ -76,6 +76,7 @@
   color: var(--text-2);
   border-radius: 7px;
   padding: 7px 10px;
+  font-size: var(--fs-body);
   cursor: pointer;
   transition: background-color 200ms var(--cluster-ease), color 200ms var(--cluster-ease), border-color 200ms var(--cluster-ease);
 }
@@ -146,7 +147,11 @@
 .cluster-task-arrow { color: var(--text-3); transition: translate 220ms var(--cluster-ease); }
 .cluster-task-grid > button:hover .cluster-task-arrow { translate: 2px -2px; }
 .cluster-quick-links { margin-top: 13px; justify-content: flex-start; gap: 8px; }
-.cluster-quick-links button[data-quick-task="routes"] { margin-right: auto; }
+.cluster-quick .cluster-landing > div > strong { font-size: clamp(18px, 2.3cqi, 26px); line-height: 1.2; text-wrap: balance; }
+@container (min-width: 601px) {
+  .cluster-quick .cluster-landing { min-height: 172px; align-content: center; }
+  .cluster-quick .cluster-landing > div { padding-block: 24px; }
+}
 .cluster-journey-nav { justify-content: flex-start; }
 .cluster-journey-nav:focus { outline: none; }
 .cluster-task-content { display: grid; gap: 14px; }

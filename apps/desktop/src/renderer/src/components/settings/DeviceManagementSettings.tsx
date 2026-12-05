@@ -113,7 +113,7 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
         <div className="phone-connect-hero__side">
           {linkIssue ? <p className="device-management__feedback phone-connect-hero__ready" role="status">{linkIssue}
             {displayed && <> Last checked at {new Date(displayed.observedAt).toLocaleTimeString()}.</>}</p>
-            : !devices.length ? <PhoneConnectionSteps /> : <p className="phone-connect-hero__ready">Scan with any phone to add it. {devices.filter(device => device.online === true).length} of {devices.length} online now.</p>}
+            : !devices.length ? <PhoneConnectionSteps /> : <p className="phone-connect-hero__ready">Scan the code or open the link on another phone to pair it with this Mac.</p>}
           <NetworkChoice candidates={candidates} value={linkIssue ? null : shown} disabled={busy} onChoose={address => { void link('scan', address) }} />
           {candidates.length > 1 ? <p className="phone-connect-hero__hint">Pick the network your phone is on.</p> : null}
           <div className="settings-pane-toolbar device-management__actions">
@@ -128,7 +128,7 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
       </div>
     </div>
     <div className="device-management__devices">
-      <div className="settings-pane-toolbar"><div><h3>Paired devices</h3><p className="device-management__count">{list ? <>{readIssue ? 'Last observed · ' : ''}<strong className="phone-device-count"><DevicePresence online={devices.some(device => device.online === true) || undefined} />{devices.filter(device => device.online === true).length} online</strong><span> · {devices.length} authorized</span></> : 'Device status not yet confirmed'}</p></div><button className="small-button" disabled={refreshing} onClick={() => { void read() }}>{refreshing ? <ThemeStatusLoadingIcon size={16} animation="spin" /> : <ThemeActionRefreshIcon size={16} />}{refreshing ? 'Checking…' : 'Refresh'}</button></div>
+      <div className="settings-pane-toolbar"><div><h3>Paired devices</h3>{(list || !readIssue) && <p className="device-management__count">{list ? <>{readIssue ? 'Last observed · ' : ''}<strong className="phone-device-count"><DevicePresence online={devices.some(device => device.online === true) || undefined} />{devices.filter(device => device.online === true).length} online</strong><span> · {devices.length} authorized</span></> : 'Device status not yet confirmed'}</p>}</div><button className="small-button" disabled={refreshing} onClick={() => { void read() }}>{refreshing ? <ThemeStatusLoadingIcon size={16} animation="spin" /> : <ThemeActionRefreshIcon size={16} />}{refreshing ? 'Checking…' : 'Refresh'}</button></div>
       {observedAt && <p className="device-management__updated">Last checked {new Date(observedAt).toLocaleTimeString()}</p>}
       {list && <div className="device-management__service">
         <span>Connection service{readIssue ? ' · last observed' : ''}</span><strong>{list.mobileAccess.state === 'connected' ? 'Ready to connect' : list.mobileAccess.state === 'starting' ? 'Starting' : 'Unavailable'}</strong>

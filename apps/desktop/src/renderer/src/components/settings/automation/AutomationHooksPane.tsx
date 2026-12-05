@@ -6,6 +6,7 @@ import type { AutomationHook, AutomationHookParamsMap, AutomationHookResultMap }
 import { hookEvents } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
 import { selectedSubscription } from '../context/ContextHome'
+import { AutomationFlow } from './AutomationFlow'
 import { HookPreview } from './HookPreview'
 import { HookRuleEditor, type HookDrafts } from './HookRuleEditor'
 import { api } from '../../../lib/api'
@@ -148,7 +149,11 @@ export function AutomationHooksPane({ active, onNavigate, navigationRequest }: S
   // Editors can remount on a targeted visit, page change or Show all. Keep only open drafts in this Settings window.
   const [drafts] = useState<HookDrafts>(() => new Map())
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
-    intro={<p className="settings-group-note">Choose a Mote to set how new messages in its subscribed chats trigger a run or a Calendar entry.</p>}>
+    intro={<AutomationFlow label="How chat hooks work" steps={[
+      ['Subscribed chat', 'New messages'],
+      ['Mote rule', 'Match an event'],
+      ['Action', 'Run or record in Calendar']
+    ]} />}>
     {home => {
       const selected = selectedSubscription(navigationRequest?.field, home.target)
       return <HookRules key={JSON.stringify([home.id, selected])} home={home} active={active} selected={selected} drafts={drafts} onNavigate={onNavigate} />
