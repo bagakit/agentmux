@@ -1,7 +1,7 @@
-import { parseContinuousProgressDefinition, parseContinuousProgressGuidanceAdoptions } from './continuous-progress-definition.js'
+import { parsePromptSelection, type SchedulePromptSelection, parseContinuousProgressDefinition, parseContinuousProgressGuidanceAdoptions } from './continuous-progress-definition.js'
 import { parseContinuousProgressOutcome, parseContinuousProgressDelivery, parseContinuousProgressInputReference, parseContinuousProgressInputReading, type ContinuousProgressInputFacts, type ContinuousProgressInputReading } from './continuous-progress-input.js'
 export * from './continuous-progress-input.js'
-export { scheduleDefinitionPrompt } from './continuous-progress-definition.js'
+export { scheduleDefinitionPrompt, scheduleIntentPrompt, scheduleOccurrenceIntent, type SchedulePromptSelection } from './continuous-progress-definition.js'
 import { parseAutomaticInputSource, sameAutomaticInputSource, type AutomaticInputSource } from './automatic-input-source.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
@@ -31,7 +31,7 @@ export type ScheduleThreadMigration = {
   actor: { kind: 'user' | 'device' | 'agent'; id: string }
   prompt?: string
 }
-export type ScheduleThreadPromptRevision = Pick<ScheduleThreadMigration, 'operationId' | 'expectedRevision' | 'requestDigest' | 'recordedAt' | 'actor'> & { prompt: string }
+export type ScheduleThreadPromptRevision = Pick<ScheduleThreadMigration, 'operationId' | 'expectedRevision' | 'requestDigest' | 'recordedAt' | 'actor'> & { prompt: string; selection?: SchedulePromptSelection }
 type ScheduleMigrationDestination = { mote: MotePreferencesTarget; space?: never } | { mote?: never; space: MotePreferencesTarget }
 export type ScheduleOccurrenceChange =
   | { kind: 'move'; at: number }
@@ -100,6 +100,8 @@ export type ScheduleHistoryEntry = Pick<ContinuousProgressInputFacts, 'delivery'
   runId: string
   agentSessionId?: string
   threadId?: string
+  /** Only a confirmed original outcome is terminal. Delivery alone cannot prove turn completion. */
+  execution?: 'executed' | 'failed'
   recap: Readonly<{ text: string; truncated: boolean }> | null
 }
 export type ScheduleHistoryGroup = {
@@ -180,7 +182,7 @@ export type ScheduleParamsMap = {
   'schedule.create': ScheduleCreate
   'schedule.occurrence.edit': ScheduleOccurrenceEdit
   'schedule.migrate': ScheduleMutation & ScheduleMigrationDestination & { prompt?: string }
-  'schedule.update': ScheduleMutation & ({ everyMs: number; prompt?: never } | { prompt: string; everyMs?: never })
+  'schedule.update': ScheduleMutation & ({ everyMs: number; prompt?: never; scope: 'future' | 'all'; originalAt?: never } | { prompt: string; everyMs?: never; scope?: 'single' | 'future' | 'all'; originalAt?: number })
   'schedule.pause': ScheduleMutation
   'schedule.resume': ScheduleMutation
   'schedule.cancel': ScheduleMutation
@@ -338,7 +340,7 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
   }
   const p = rpcRecord(value, method === 'schedule.list' ? ['target','scope','mote','self','limit','cursor'] : method === 'schedule.inspect' ? ['scheduleId','operationId'] :
     method === 'schedule.create' ? ['inputEpoch','target','mote','calendar','afterMs','everyMs','prompt','operationId','checkIn','managedSource'] : method === 'schedule.migrate' ? ['scheduleId','expectedRevision','operationId','mote','space','prompt']
-      : method === 'schedule.update' ? ['scheduleId','expectedRevision','operationId','everyMs','prompt'] : ['scheduleId','expectedRevision','operationId'], code)
+      : method === 'schedule.update' ? ['scheduleId','expectedRevision','operationId','everyMs','prompt','scope','originalAt'] : ['scheduleId','expectedRevision','operationId'], code)
   if (method === 'schedule.list') {
     if ([p.target, p.scope, p.mote, p.self].filter(value => value !== undefined).length > 1)
       invalid('Choose self, one exact Agent, one execution directory, or one original Mote.', code)
@@ -369,6 +371,14 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
       if (p.prompt !== undefined) string(p.prompt, code, 64 * 1024)
     }
     if (method === 'schedule.update') {
+      if (p.scope !== undefined && p.scope !== 'single' && p.scope !== 'future' && p.scope !== 'all')
+        invalid('Use schedule scope single, future or all.', code)
+      if (p.originalAt !== undefined) {
+        occurrenceTime(p.originalAt, code)
+        if (p.scope === 'all' || p.everyMs !== undefined) invalid('An original occurrence cannot select the entire rule.', code)
+      }
+      if (p.everyMs !== undefined && p.scope !== 'future' && p.scope !== 'all')
+        invalid('Interval edits require explicit scope future or all. Use schedule occurrence edit to move one time.', code)
       if ((p.everyMs === undefined) === (p.prompt === undefined)) invalid('Update exactly one schedule field: interval or prompt.', code)
       if (p.prompt !== undefined) {
         string(p.prompt, code, 64 * 1024)
@@ -377,6 +387,9 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
     }
     string(p.scheduleId, code); string(p.operationId, code); integer(p.expectedRevision, code, 1)
   }
+  // Send the safe default on the wire so an older Host cannot interpret it as a series edit.
+  if (method === 'schedule.update' && p.prompt !== undefined && p.scope === undefined)
+    return { ...p, scope: 'single' } as unknown as ScheduleParamsMap[M]
   return p as ScheduleParamsMap[M]
 }
 function occurrenceTime(value: unknown, code: string): asserts value is number {
@@ -432,7 +445,8 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
     const operations = new Set<string>()
     let previousRevision = 0
     for (const value of p.threadPromptRevisions) {
-      const r = rpcRecord(value, ['operationId','expectedRevision','requestDigest','recordedAt','actor','prompt'], code)
+      const r = rpcRecord(value, ['operationId','expectedRevision','requestDigest','recordedAt','actor','prompt','selection'], code)
+      if (r.selection !== undefined) parsePromptSelection(r.selection, code)
       const actor = rpcRecord(r.actor, ['kind','id'], code)
       string(actor.id, code); string(r.operationId, code); string(r.prompt, code, 64 * 1024)
       integer(r.expectedRevision, code, 1); integer(r.recordedAt, code)
@@ -673,13 +687,15 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
           const saved = thread ?? schedule.guidanceAdoptions?.find(receipt => receipt.operationId === update.operationId && receipt.state === 'adopted')
           if (schedule.loopId !== update.scheduleId || (schedule.revision ?? 0) <= update.expectedRevision ||
               saved?.prompt !== update.prompt || saved.expectedRevision !== update.expectedRevision ||
-              saved.requestDigest !== continuousProgressRequestDigest(update))
+              saved.requestDigest !== continuousProgressRequestDigest(parseScheduleRpcParams('schedule.update', update)) ||
+              saved.selection?.scope !== (update.scope ?? 'single') ||
+              saved.selection.scope === 'single' && update.originalAt !== undefined && saved.selection.originalAt !== update.originalAt)
             invalid('Schedule prompt receipt differs from its original update.', code)
           continue
         }
         const request = params as ScheduleMutation
         if (schedule.loopId !== request.scheduleId || schedule.revision !== request.expectedRevision + 1 || schedule.lastMutation?.operationId !== request.operationId || schedule.lastMutation.action !== method.slice('schedule.'.length)) invalid('Schedule mutation receipt does not match its original request.', code)
-        if (method === 'schedule.update') { if (schedule.everyMs !== (request as ScheduleParamsMap['schedule.update']).everyMs) invalid('Schedule interval receipt differs from its original update.', code); continue }
+        if (method === 'schedule.update') { if (schedule.lastMutation.action !== 'update' || schedule.lastMutation.requestDigest !== continuousProgressRequestDigest(request) || schedule.everyMs !== (request as ScheduleParamsMap['schedule.update']).everyMs) invalid('Schedule interval receipt differs from its original update.', code); continue }
         if ('phase' in schedule.lastMutation && schedule.lastMutation.phase === 'prepared') invalid('Schedule mutation is still preparing.', code)
         const expectedStatus = method === 'schedule.resume' ? 'active' : method === 'schedule.pause' ? 'paused' : 'stopped'
         if (schedule.status !== expectedStatus) invalid('Schedule mutation did not establish its requested state.', code)
@@ -740,7 +756,7 @@ function parseScheduleHistoryPage(value: unknown, request?: ScheduleHistoryQuery
   }
   let before = window.to
   const entries = (p.entries as unknown[]).map(entry => {
-    const original = rpcRecord(entry, ['operationId', 'occurrenceAt', 'runId', 'recap', 'delivery', 'nativeResult', 'agentSessionId', 'threadId'], code)
+    const original = rpcRecord(entry, ['operationId', 'occurrenceAt', 'runId', 'recap', 'delivery', 'nativeResult', 'agentSessionId', 'threadId', 'execution'], code)
     string(original.operationId, code)
     integer(original.occurrenceAt, code)
     if (original.occurrenceAt < window.from || original.occurrenceAt >= window.to || original.occurrenceAt > before)
@@ -759,9 +775,15 @@ function parseScheduleHistoryPage(value: unknown, request?: ScheduleHistoryQuery
         invalid('The original schedule event recap is invalid.', code)
       recap = { text, truncated }
     }
+    const facts = parseContinuousProgressDelivery(original.delivery, original.nativeResult)
+    const state = facts.nativeResult.state
+    const execution: ScheduleHistoryEntry['execution'] = state === 'completed' ? 'executed'
+      : state === 'failed' || state === 'interrupted' || facts.delivery === 'not-applied' ? 'failed' : undefined
+    if (original.execution !== undefined && original.execution !== execution)
+      invalid('The execution result conflicts with the original receipt.', code)
     return { operationId: original.operationId, occurrenceAt: original.occurrenceAt, runId, recap,
       ...(original.agentSessionId === undefined ? {} : { agentSessionId: original.agentSessionId as string, threadId: original.threadId as string }),
-      ...parseContinuousProgressDelivery(original.delivery, original.nativeResult) }
+      ...facts, ...(execution ? { execution } : {}) }
   })
   const buckets = grouped ? parseHistoryBuckets(p.buckets, window, request) : undefined
   return { ...window, executionScope: 'connected-host', coverage: p.coverage, entries, nextCursor: p.nextCursor,

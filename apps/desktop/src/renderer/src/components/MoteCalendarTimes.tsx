@@ -49,7 +49,7 @@ export function MoteCalendarTimes({ heartbeatSourceId, items, schedules, timezon
         const state = calendarPlanStatus(item, status, item.kind === 'next-due' ? 'Next planned' : 'Planned')
         return <li key={JSON.stringify([item.scheduleId, item.at])} data-occurrence-kind={item.kind}>
           <time dateTime={new Date(item.at).toISOString()}>{local.toFormat(repeatedHour ? 'HH:mm ZZ' : 'HH:mm')}</time>
-          <button type="button" title={scheduleDisplayTitle(saved.record)} onClick={click => editedAt === undefined ? onOpen(item.scheduleId, item.kind === 'last-accepted') : onEditOccurrence(item.scheduleId, editedAt, click.currentTarget)}>{scheduleCalendarLabel(saved.record, isMoteHeartbeatSchedule(saved.record, heartbeatSourceId))}</button>
+          <button type="button" title={scheduleDisplayTitle(saved.record, item.at)} onClick={click => editedAt === undefined ? onOpen(item.scheduleId, item.kind === 'last-accepted') : onEditOccurrence(item.scheduleId, editedAt, click.currentTarget)}>{scheduleCalendarLabel(saved.record, isMoteHeartbeatSchedule(saved.record, heartbeatSourceId), item.at)}</button>
           <small>{state}</small>
         </li>
       })}</ol>

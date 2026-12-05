@@ -23,7 +23,7 @@ import type { AgentInputContextCaptureReference } from '@agentmux/core/agent-inp
 import type { DemandDispatch } from '@agentmux/demand'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { CheckInObservation } from './agent-schedule-check-in.js'
-import { scheduleDefinitionPrompt } from '@agentmux/core/schedule-rpc'
+import { scheduleIntentPrompt } from '@agentmux/core/schedule-rpc'
 import { readOriginalScheduledHistory, readOriginalScheduledInput } from './scheduled-input-source.js'
 
 /** One explicit Goal operation borrows this exact original input carrier. */
@@ -335,7 +335,7 @@ export function createGoalRuntime(options: {
         throw new AgentMuxError('The original future-message target or intent is unconfirmed. Manual input remains available.', 'STALE_AGENT_SESSION')
       const original = await client.readAgentFuturePromptIntent(loop.agentSessionId, loop.futureIntentId)
       const operationId = loop.currentDefinition?.operationId ?? loop.creationOperationId
-      const prompt = scheduleDefinitionPrompt(loop)
+      const prompt = scheduleIntentPrompt(loop)
       if (loop.currentDefinition && loop.currentDefinition.intentId !== loop.futureIntentId || original && (original.operationId !== operationId || original.message.userContent !== prompt)) throw new AgentMuxError('The original future-message content changed. Inspect that saved arrangement.', 'AGENT_FUTURE_INTENT_CHANGED')
       await context?.assertCurrent?.()
       const reporting = loop.subscription ? '\n\n' + renderAmuxProtocol('schedule-input', 'report-result', { schedule: loop.loopId }) : ''
@@ -355,7 +355,7 @@ export function createGoalRuntime(options: {
       const client = exact(loop.hostId), session = client.agentSession(loop.agentSessionId)
       const original = loop.futureIntentId ? await client.readAgentFuturePromptIntent(loop.agentSessionId, loop.futureIntentId) : null
       const operationId = loop.currentDefinition?.operationId ?? loop.creationOperationId
-      const prompt = scheduleDefinitionPrompt(loop)
+      const prompt = scheduleIntentPrompt(loop)
       if (session.kind !== 'agent' || session.providerId !== loop.providerId || session.workspacePath !== loop.workspacePath || !original || original.operationId !== operationId || original.message.userContent !== prompt || !sameAutomaticInputSource(original.continuitySource, loop.managedSource))
         throw new AgentMuxError('The original future definition cannot be confirmed. Keep this operation for inspection.', 'AGENT_FUTURE_INTENT_CHANGED')
       if (loop.currentDefinition) {

@@ -77,7 +77,7 @@ function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: numb
       ? formatCount.format(planned.repeat.count) + ' planned' : 'Planned') : 'Planned'
   const heartbeat = isMoteHeartbeatSchedule(record, heartbeatSourceId)
   const title = !heartbeat && receipt && !receipt.recap ? 'Scheduled input'
-    : scheduleCalendarLabel(receipt?.recap ? { ...record, prompt: receipt.recap.text } : record, heartbeat)
+    : scheduleCalendarLabel(record, heartbeat, at, receipt?.recap?.text)
   const label = heartbeat || record.subscription ? title : eventHeadline(title)
   return { at, record, receipt, planned, result, nativeStatus, status, heartbeat, label, publication,
     key: JSON.stringify([record.loopId, at, publication?.operationId ?? (receipt ? receiptKey(receipt) : 'plan')]),

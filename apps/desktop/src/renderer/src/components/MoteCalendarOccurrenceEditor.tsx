@@ -82,7 +82,7 @@ export function MoteCalendarOccurrenceEditor({ record, originalAt, timezone, now
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close() } }}>
     <header>
       <CalendarTime size={16} aria-hidden />
-      <div><h5 id={label}>This occurrence</h5><p>{scheduleCalendarLabel(record)}</p></div>
+      <div><h5 id={label}>This occurrence</h5><p>{scheduleCalendarLabel(record, false, currentAt)}</p></div>
       <button type="button" className="mote-calendar__period-close" aria-label="Close occurrence editor" onClick={close}>
         <Close size={15} aria-hidden />
       </button>

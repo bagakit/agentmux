@@ -1,3 +1,5 @@
+import type { SchedulePromptSelection } from './continuous-progress-definition.js'
+import { AgentMuxError } from './errors.js'
 import { DateTime } from 'luxon'
 import { nextIntervalOccurrence } from '@agentmux/cadence'
 import { isAgentSchedule, type ContinuousProgressLoop } from './continuous-progress-scheduler.js'
@@ -86,6 +88,28 @@ export function nextRegularScheduleOccurrence(record: Readonly<ContinuousProgres
 
 export function isRegularScheduleOccurrence(record: Readonly<ContinuousProgressLoop>, at: number): boolean {
   return regularScheduleAt(record, at, 1) === at
+}
+
+/** Resolve the edit once at the original scheduler, before publishing any new body. */
+export function schedulePromptSelection(record: ContinuousProgressLoop,
+  request: { scope?: 'single' | 'future' | 'all'; originalAt?: number }, now: number): SchedulePromptSelection {
+  const { scope = 'single' } = request
+  const cutoff = Math.max(now, record.lastOccurrenceAt ?? -1)
+  const edits = record.occurrenceOverrides?.entries
+  const originalAt = request.originalAt ?? edits?.find(edit => edit.at === record.nextCheckAt)?.originalAt ?? record.nextCheckAt
+  const moved = edits?.find(edit => edit.originalAt === originalAt)
+  const effective = moved ? moved.at : originalAt
+  const repeating = supportsScheduleOccurrenceOverrides(record)
+  const needsSlot = scope === 'single' || request.originalAt !== undefined || !repeating
+  if (needsSlot && (effective === null || effective <= cutoff || effective < record.nextCheckAt ||
+      record.pendingCompletion && effective === record.nextCheckAt ||
+      !moved && (repeating ? !isRegularScheduleOccurrence(record, originalAt) ||
+        scheduleOccurrenceTimeReserved(record, originalAt, originalAt) : originalAt !== record.nextCheckAt)))
+    throw new AgentMuxError('Choose an unclaimed future occurrence by its original time. Due occurrences are read-only.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
+  if (scope === 'single') return { scope, originalAt }
+  if (scope === 'all') return { scope }
+  const day = DateTime.fromMillis(request.originalAt === undefined ? now : effective!, { zone: record.calendar?.timezone ?? 'UTC' })
+  return { scope, from: Math.max(0, day.startOf('day').toMillis()) }
 }
 
 /** A changed occurrence keeps both its identity and any new effective time. */

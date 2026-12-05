@@ -31,12 +31,12 @@ export function scheduleStateLabel(schedule: ContinuousProgressLoop, now: number
   return schedule.lastOutcome === 'unknown' ? 'Delivery unconfirmed' : schedule.status === 'stopped' ? 'Ended'
     : schedule.status === 'paused' ? 'Paused' : schedule.nextCheckAt <= now ? 'Due' : 'Active'
 }
-export function scheduleDisplayTitle(schedule: ContinuousProgressLoop): string {
-  return schedule.subscription?.definition.title ?? scheduleDefinitionPrompt(schedule).trim().split('\n')[0]!
+export function scheduleDisplayTitle(schedule: ContinuousProgressLoop, at = schedule.nextCheckAt, original?: string): string {
+  return schedule.subscription?.definition.title ?? (original ?? scheduleDefinitionPrompt(schedule, at)).trim().split('\n')[0]!
 }
-export function scheduleCalendarLabel(schedule: ContinuousProgressLoop, heartbeat = false): string {
+export function scheduleCalendarLabel(schedule: ContinuousProgressLoop, heartbeat = false, at = schedule.nextCheckAt, original?: string): string {
   if (heartbeat) return 'Mote heartbeat'
-  const headline = scheduleDisplayTitle(schedule)
+  const headline = scheduleDisplayTitle(schedule, at, original)
   return headline.match(/^(.{2,16}?)(?:：|:\s)/u)?.[1]?.trim() || headline
 }
 export function MotePublishedAssignment({ schedule, publication = schedule.lastMotePublication }: {

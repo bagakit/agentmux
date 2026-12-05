@@ -11,7 +11,7 @@ import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideFutureProgress, matchesAutomationTarget, mintObjectId, isOriginalProgressCreation, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
 import type { createAutomationAgentOwner } from './automation-owner.js'
 import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
-import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, nextRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
+import { schedulePromptSelection, nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, nextRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
 import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE, parseAgentScheduleTiming, type AgentScheduleTiming } from '@agentmux/core/schedule'
@@ -21,7 +21,7 @@ import { agentPromptInputId, projectContinuousProgressInput, type ContinuousProg
 import { readMigratedScheduleHistory } from './schedule-migration-history.js'
 import { scheduledDefinitionOperation } from './scheduled-input-source.js'
 import { motePresenceSourceId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, scheduleDefinitionPrompt, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
+import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, scheduleDefinitionPrompt, scheduleOccurrenceIntent, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
 import type { createMoteScheduleThreads, InternalScheduleThread, WorkspaceScheduleThread } from './mote-schedule-threads.js'
 import type { createHostMoteMainReader } from './mote-dialogue.js'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
@@ -70,7 +70,7 @@ type DefinitionChange = {
   loopId: string; expectedRevision: number; expectedDefinition: ContinuousProgressDefinitionReference
   operationId: string; requestDigest: string; actor: ContinuousProgressGuidanceAdoption['actor']
   guidanceRevision: string; publishedOnly?: true
-} & ({ guidance: string; prompt?: never } | { prompt: string; guidance?: never })
+} & ({ guidance: string; prompt?: never } | { prompt: string; guidance?: never; request: Extract<ScheduleParamsMap['schedule.update'], { prompt: string }> })
 type LoopMutationFence = { prepare(): Promise<void>; assertCurrent(): void }
 
 // These are original execution/scheduler facts. Human-facing explanations and
@@ -118,6 +118,35 @@ export type MaintenanceSourceOwner = { maintain(now: number, signal: AbortSignal
 function workspaceScheduleThread(loop: ContinuousProgressLoop): WorkspaceScheduleThread | undefined {
   const space = loop.threadSpace
   return space && { kind: 'workspace', space, thread: 'reuse' }
+}
+
+// A paused arrangement may have received a one-time edit. Resume both that
+// definition and the underlying series, without activating superseded edits.
+function* liveScheduleIntents(loop: ContinuousProgressLoop) {
+  if (!loop.currentDefinition || loop.managedSource) { yield loop; return }
+  const moves = new Map(loop.occurrenceOverrides?.entries.map(edit => [edit.originalAt, edit.at]))
+  const singles = new Set<number>()
+  let from = Infinity
+  const changes = loop.guidanceAdoptions ?? []
+  for (let index = changes.length - 1; index >= 0; index--) {
+    const edit = changes[index]!
+    if (edit.publishedAt === undefined || edit.prompt === undefined) continue
+    const selection = edit.selection
+    if (selection?.scope === 'single') {
+      const slot = selection.originalAt
+      if (singles.has(slot) || (moves.get(slot) ?? slot) < loop.nextCheckAt) continue
+      singles.add(slot)
+    } else {
+      const start = Math.max(edit.publishedAt + 1, selection?.scope === 'future' ? selection.from : 0, loop.nextCheckAt)
+      if (start >= from) continue
+      from = start
+    }
+    yield { ...loop, futureIntentId: edit.newDefinition.intentId, currentDefinition: edit.newDefinition }
+  }
+  if (from > loop.nextCheckAt) {
+    const { currentDefinition, ...base } = loop
+    yield { ...base, futureIntentId: currentDefinition.baseIntentId }
+  }
 }
 
 function endedScheduleRun(observed: ContinuousProgressObservation): string {
@@ -447,10 +476,11 @@ export class ContinuousProgressLoopManager {
       await qualify(loop)
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
       loop = this.require(input.loopId)
-      if ((input.prompt === undefined ? !loop.managedSource : Boolean(loop.managedSource || loop.subscription || loop.moteWork)) || !loop.futureIntentId || !loop.creationOperationId || !loop.everyMs || loop.status === 'stopped' || loop.revision !== input.expectedRevision || !isDeepStrictEqual(definition(loop), input.expectedDefinition))
+      if ((input.prompt === undefined ? !loop.managedSource : Boolean(loop.managedSource || loop.subscription || loop.moteWork)) || !loop.futureIntentId || !loop.creationOperationId || input.prompt === undefined && !loop.everyMs || loop.status === 'stopped' || loop.revision !== input.expectedRevision || !isDeepStrictEqual(definition(loop), input.expectedDefinition))
         throw new AgentMuxError('The original future definition or revision changed. Inspect this arrangement before updating it.', 'SCHEDULE_REVISION_CONFLICT')
       if (loop.creationOperationId === input.operationId || loop.lastMutation?.operationId === input.operationId || loop.pendingCompletion?.operationId === input.operationId || loop.lastTickId === input.operationId)
         throw new AgentMuxError('This operation already belongs to another original schedule action or input.', 'SCHEDULE_OPERATION_CONFLICT')
+      if (input.prompt !== undefined) schedulePromptSelection(loop, input.request, this.now())
       for (const previous of loop.guidanceAdoptions?.filter(value => value.state !== 'adopted' && value.state !== 'refused') ?? []) {
         if (previous.publishedAt !== undefined || !this.futureInputs)
           throw new AgentMuxError('Inspect the original published guidance operation before starting another.', 'SCHEDULE_OPERATION_CONFLICT')
@@ -468,12 +498,14 @@ export class ContinuousProgressLoopManager {
         await this.persist(loop.loopId)
         loop = this.require(loop.loopId)
       }
+      const preparedAt = this.now()
+      const selection = input.prompt === undefined ? undefined : schedulePromptSelection(loop, input.request, preparedAt)
       const intentId = mintObjectId()
       try {
         await save({ operationId: input.operationId, requestDigest: input.requestDigest, actor: input.actor,
           expectedRevision: input.expectedRevision, oldDefinition: definition(loop),
           newDefinition: { intentId, operationId: intentId + '-definition', baseIntentId: loop.currentDefinition?.baseIntentId ?? loop.futureIntentId!, guidanceRevision: input.guidanceRevision },
-          ...(input.prompt === undefined ? { guidance: input.guidance } : { prompt: input.prompt }), preparedAt: this.now(), state: 'prepared', issue: null })
+          ...(input.prompt === undefined ? { guidance: input.guidance } : { prompt: input.prompt, ...(selection ? { selection } : {}) }), preparedAt, state: 'prepared', issue: null })
       } catch (error) {
         // The Host write itself may have committed before losing its receipt.
         // Keep these exact IDs for inspection; do not proceed to Core yet.
@@ -514,6 +546,8 @@ export class ContinuousProgressLoopManager {
         const publishedAt = this.now(), nextCheckAt = input.prompt !== undefined || loop.nextCheckAt > publishedAt
           ? loop.nextCheckAt : nextIntervalOccurrence(loop.nextCheckAt, publishedAt, loop.everyMs!)
         if (nextCheckAt === null || input.prompt === undefined && nextCheckAt <= publishedAt) throw new AgentMuxError('A strictly future occurrence is unconfirmed.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
+        // The preparation may have crossed the selected deadline. Never retarget a retry.
+        if (adoption!.prompt !== undefined && adoption!.selection?.scope === 'single') schedulePromptSelection(loop, adoption!.selection, publishedAt)
         adoption = { ...adoption!, state: 'unconfirmed', publishedAt, issue: 'The future definition is published; Core activation is not yet confirmed.' }
         this.patch(loop.loopId, { futureIntentId: adoption.newDefinition.intentId, currentDefinition: adoption.newDefinition,
           revision: input.expectedRevision + 1, nextCheckAt,
@@ -1250,20 +1284,25 @@ export class ContinuousProgressLoopManager {
         const actor = context?.principal
         if (context?.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device')
           throw new AgentMuxError('Editing the original schedule prompt requires an authenticated user or device at its Host.', 'CONTROL_PERMISSION_DENIED')
+        // Pin the implicit target before awaiting a concurrent check. The digest
+        // still identifies the caller's original request on a later retry.
+        const target = (p.scope ?? 'single') === 'single' && p.originalAt === undefined
+          ? { ...p, originalAt: loop.occurrenceOverrides?.entries.find(entry => entry.at === loop.nextCheckAt)?.originalAt ?? loop.nextCheckAt }
+          : p
         if (loop.threadSpace || loop.moteWork?.kind === 'internal') {
-          const schedule = await this.updateThreadPrompt(p, { kind: actor.kind, id: actor.id }, context)
+          const schedule = await this.updateThreadPrompt(target, digest, { kind: actor.kind, id: actor.id }, context)
           return { ...scope, schedule, diskDurability: 'confirmed' } as ScheduleResultMap[M]
         }
         const qualify = async (current: ContinuousProgressLoop) => {
           if (current.managedSource || current.subscription || current.moteWork || current.threadSpace || !current.futureIntentId || !current.creationOperationId ||
-              current.everyMs === undefined || current.status === 'stopped')
-            throw new AgentMuxError('Prompt updates require an existing plain direct interval arrangement.', 'SCHEDULE_PROMPT_UPDATE_UNAVAILABLE')
+              current.checkIn || !isAgentSchedule(current) || current.status === 'stopped')
+            throw new AgentMuxError('Prompt updates require an existing plain direct arrangement.', 'SCHEDULE_PROMPT_UPDATE_UNAVAILABLE')
         }
         await qualify(loop)
         const saved = await this.adoptDefinition({ loopId: loop.loopId, expectedRevision: p.expectedRevision,
           expectedDefinition: { intentId: loop.futureIntentId!, operationId: loop.currentDefinition?.operationId ?? loop.creationOperationId! },
           operationId: p.operationId, requestDigest: digest, actor: { kind: actor.kind, id: actor.id },
-          guidanceRevision: digest, prompt: p.prompt }, qualify, context)
+          guidanceRevision: digest, prompt: p.prompt, request: target }, qualify, context)
         if (saved.state !== 'adopted')
           throw new AgentMuxError(saved.issue ?? 'The original prompt update is still preparing. Inspect the same operation.', 'SCHEDULE_PROMPT_UPDATE_UNCONFIRMED')
         return { ...scope, schedule: this.require(loop.loopId), diskDurability: 'confirmed' } as ScheduleResultMap[M]
@@ -1280,9 +1319,35 @@ export class ContinuousProgressLoopManager {
       } else {
         if (loop.revision !== p.expectedRevision) throw new AgentMuxError('The original schedule revision changed.', 'SCHEDULE_REVISION_CONFLICT')
         const overrides = loop.occurrenceOverrides
-        const anchorAt = overrides ? nextRegularScheduleOccurrence(loop, loop.nextCheckAt) ?? overrides.anchorAt : undefined
+        let anchorAt = overrides ? nextRegularScheduleOccurrence(loop, loop.nextCheckAt) ?? overrides.anchorAt : loop.nextCheckAt
+        const entries = [...(overrides?.entries ?? [])]
+        const reserved = new Set(entries.map(edit => edit.originalAt))
+        const cutoff = Math.max(this.now(), loop.lastOccurrenceAt ?? -1)
+        // A shorter interval must not create a newer "missed" occurrence in the past.
+        // Keep the old eligible slot and start the new grid strictly after the edit.
+        if (supportsScheduleOccurrenceOverrides(loop) && anchorAt <= cutoff && p.everyMs !== loop.everyMs) {
+          const latest = overrides ? editedScheduleOccurrence(loop, cutoff, -1)
+            : latestIntervalOccurrence(loop.nextCheckAt, cutoff, loop.everyMs)
+          const next = nextIntervalOccurrence(anchorAt, cutoff, p.everyMs)
+          if (next === null) throw new AgentMuxError('The new interval has no representable future time.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
+          anchorAt = next
+          for (const at of [loop.nextCheckAt, latest]) {
+            if (at === null || at < loop.nextCheckAt || reserved.has(at) || entries.some(entry => entry.at === at)) continue
+            entries.push({ originalAt: at, at })
+            reserved.add(at)
+          }
+        }
+        // An explicit single body also reserves its slot when the new cadence would omit it.
+        for (const edit of [...(loop.guidanceAdoptions ?? []), ...(loop.threadPromptRevisions ?? [])]) {
+          if (edit.prompt === undefined || edit.selection?.scope !== 'single' ||
+              'newDefinition' in edit && edit.publishedAt === undefined) continue
+          const at = edit.selection.originalAt
+          if (at <= cutoff || reserved.has(at) || (at - anchorAt) % p.everyMs === 0) continue
+          entries.push({ originalAt: at, at })
+          reserved.add(at)
+        }
         this.patch(loop.loopId, { everyMs: p.everyMs, revision: p.expectedRevision + 1,
-          ...(overrides && anchorAt !== undefined ? { occurrenceOverrides: { ...overrides, anchorAt } } : {}),
+          ...(overrides || entries.length ? { occurrenceOverrides: { entries, anchorAt } } : {}),
           lastMutation: { operationId: p.operationId, action: 'update', expectedRevision: p.expectedRevision, requestDigest: digest } })
       }
       const schedule = await this.confirmScheduleSnapshot(loop.loopId)
@@ -1329,10 +1394,9 @@ export class ContinuousProgressLoopManager {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
-  private async updateThreadPrompt(request: Extract<ScheduleParamsMap['schedule.update'], { prompt: string }>,
+  private async updateThreadPrompt(request: Extract<ScheduleParamsMap['schedule.update'], { prompt: string }>, requestDigest: string,
     actor: { kind: 'user' | 'device'; id: string }, context?: ScheduleOwnerContext): Promise<ContinuousProgressLoop> {
     const { scheduleId, expectedRevision, operationId, prompt } = request
-    const requestDigest = continuousProgressRequestDigest(request)
     this.adoptingDefinitions.add(scheduleId)
     try {
       await this.checks.get(scheduleId)
@@ -1354,8 +1418,10 @@ export class ContinuousProgressLoopManager {
       if ([loop.creationOperationId, loop.threadMigration?.operationId, loop.lastMutation?.operationId, loop.pendingCompletion?.operationId].includes(operationId))
         throw new AgentMuxError('The operation is already recorded for this schedule.', 'SCHEDULE_OPERATION_CONFLICT')
       const pending = loop.pendingCompletion
+      const recordedAt = this.now()
+      const selection = schedulePromptSelection(loop, request, recordedAt)
       return await this.commitThreadChange({ ...loop, revision: expectedRevision + 1,
-        threadPromptRevisions: [...revisions, { operationId, expectedRevision, requestDigest, actor, prompt, recordedAt: this.now() }],
+        threadPromptRevisions: [...revisions, { operationId, expectedRevision, requestDigest, actor, prompt, selection, recordedAt }],
         ...(pending && pending.prompt === undefined ? { pendingCompletion: { ...pending, prompt: scheduleDefinitionPrompt(loop) } } : {}) }, operationId)
     } finally { this.adoptingDefinitions.delete(scheduleId) }
   }
@@ -1627,12 +1693,16 @@ export class ContinuousProgressLoopManager {
   private async saveFutureIntent(loop: ContinuousProgressLoop, active: boolean, context?: AgentMuxRpcCallContext): Promise<void> {
     if (loop.moteWork || loop.threadSpace) return
     const current = this.require(loop.loopId), activating = active && current.status !== 'stopped'
-    try { await this.futureInputs?.saveFutureIntent(current, activating, context) }
-    finally {
+    try {
+      for (const intent of liveScheduleIntents(current)) {
+        if (activating && this.require(loop.loopId).status === 'stopped') break
+        await this.futureInputs?.saveFutureIntent(intent, activating, context)
+      }
+    } finally {
       const latest = this.require(loop.loopId)
       // Terminal cancellation can supersede an activation while its Core save is still running.
       if (activating && latest.status === 'stopped')
-        await this.futureInputs?.saveFutureIntent(latest, false, context)
+        for (const intent of liveScheduleIntents(latest)) await this.futureInputs?.saveFutureIntent(intent, false, context)
     }
   }
   async callProgress<M extends import('@agentmux/core').AgentProgressMethod>(method: M, input: import('@agentmux/core').AgentProgressParams[M], context: AgentMuxRpcCallContext): Promise<import('@agentmux/core').AgentProgressResults[M]> {
@@ -2162,8 +2232,9 @@ export class ContinuousProgressLoopManager {
       const candidate = this.require(loop.loopId)
       let reason: string | undefined
       try {
-        const observed = await awaitUntilCancelled(() => this.observe(candidate, mintObjectId(), now ?? Date.now(), controller.signal), controller.signal)
-        const occurrence = { intentId: loop.futureIntentId, occurrenceAt: candidate.nextCheckAt }
+        const due = scheduleOccurrenceIntent(candidate)
+        const observed = await awaitUntilCancelled(() => this.observe(due, mintObjectId(), now ?? Date.now(), controller.signal), controller.signal)
+        const occurrence = { intentId: due.futureIntentId!, occurrenceAt: candidate.nextCheckAt }
         const decision = decideFutureProgress(observed, occurrence)
         if (observed.observation.process !== 'running') {
           reason = endedScheduleRun(observed)
@@ -2261,7 +2332,8 @@ export class ContinuousProgressLoopManager {
           this.patch(claim.loop.loopId, { lastDecision: source.reason, ...(source.action === 'stop' ? { status: 'stopped' as const, lastOutcome: 'skipped' as const } : source.action === 'pause' ? { status: 'paused' as const, lastOutcome: 'skipped' as const } : {}) })
           if (source.action !== 'continue') { await this.persist(claim.loop.loopId); break delivery }
         }
-        const observation = await awaitUntilCancelled(() => this.observe(claim.loop, claim.tickId, now ?? Date.now(), controller.signal), controller.signal)
+        const due = scheduleOccurrenceIntent(claim.loop)
+        const observation = await awaitUntilCancelled(() => this.observe(due, claim.tickId, now ?? Date.now(), controller.signal), controller.signal)
         if (!isCurrent()) break delivery
         if(claim.loop.inputEpoch!==observation.session.inputEpoch){outcome='unknown';this.pauseWithReason(claim.loop.loopId,'preparation');this.patch(claim.loop.loopId,{lastOutcome:'unknown',lastDecision:'This original arrangement belongs to an earlier or unconfirmed input storage cut. Its definition and unknown inputs are retained; create a new explicit arrangement for new work.'});await this.persist(claim.loop.loopId);break delivery}
         if (claim.loop.taskSource?.kind === 'goal') {
@@ -2271,7 +2343,7 @@ export class ContinuousProgressLoopManager {
             break delivery
           }
         }
-        const futureIntent = isAgentSchedule(claim.loop) && claim.loop.futureIntentId ? { intentId: claim.loop.futureIntentId, occurrenceAt: claim.loop.nextCheckAt } : undefined
+        const futureIntent = isAgentSchedule(due) && due.futureIntentId ? { intentId: due.futureIntentId, occurrenceAt: claim.loop.nextCheckAt } : undefined
         const decision = decideAutomationProgress(claim.loop, observation, futureIntent)
         if (decision.kind === 'skip') this.patch(claim.loop.loopId, { lastDecision: futureIntent && observation.observation.process !== 'running'
           ? endedScheduleRun(observation)
@@ -2306,7 +2378,7 @@ export class ContinuousProgressLoopManager {
             if (!futureIntent) agentMuxNote = formatAmuxTriggerNote('automation', renderAmuxProtocol('schedule-input', 'automation', { automation: claim.loop.loopId }) + (claim.loop.checkIn ? '\n\n' + AGENT_SCHEDULE_CHECK_IN_GUIDANCE : '') + (claim.loop.taskSource?.kind === 'goal' ? '\n\n' + goalRoleGuidance({ role: 'manager', goalId: claim.loop.taskSource.goalId, agentSessionId: claim.loop.agentSessionId, runId: observation.session.run.runId, source: { kind: 'goal-native-continuation', operationId: claim.tickId } }) : ''))
             else {
               const original = observation.session.futurePromptIntents?.[futureIntent.intentId]
-              if (!original || original.operationId !== (claim.loop.currentDefinition?.operationId ?? claim.loop.creationOperationId) || original.message?.userContent !== prompt) {
+              if (!original || original.operationId !== (due.currentDefinition?.operationId ?? due.creationOperationId) || original.message?.userContent !== prompt) {
                 throw new AgentMuxError('The original future-message operation or content is unconfirmed. Inspect the saved arrangement before retrying; manual input remains available.', 'AGENT_FUTURE_INTENT_CHANGED')
               }
               // Each occurrence belongs to the saved message, not the current producer's rules.
@@ -2354,7 +2426,7 @@ export class ContinuousProgressLoopManager {
               if (!isCurrent()) break delivery
               this.deferredChecks.delete(loopId)
               dispatched = true
-              outcome = await this.onTick(this.require(loopId), pending.operationId, isCurrent, controller.signal, () => {
+              outcome = await this.onTick(scheduleOccurrenceIntent(this.require(loopId)), pending.operationId, isCurrent, controller.signal, () => {
                 markDispatched()
                 if (discardPreparation) controller.signal.removeEventListener('abort', discardPreparation)
               }, goalAuthority ?? subscriptionAuthority)
@@ -2583,7 +2655,7 @@ export class ContinuousProgressLoopManager {
       if (!reading || !isDeepStrictEqual(reading.reference, reference) ||
           reading.status === 'confirmed' && reading.delivery === 'unconfirmed') { defer(); return }
       if (loop.managedSource && (!owner || (await awaitUntilCancelled(() => owner.qualify(loop), signal)).action !== 'continue' || owner !== this.maintenanceOwner)) { defer(); return }
-      const definition = await awaitUntilCancelled(() => inputs.inspectFutureIntent!(loop), signal)
+      const definition = await awaitUntilCancelled(() => inputs.inspectFutureIntent!(scheduleOccurrenceIntent(loop)), signal)
       if (!definition.active) { defer(); return }
       if (reading.status === 'unconfirmed') {
         if (!current() || !inputs.supersededInputWasUnclaimed) { defer(); return }

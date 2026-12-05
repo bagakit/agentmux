@@ -268,8 +268,8 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   function lineTitle(line: CalendarPreviewLine) {
     if (!line.record) return 'Hook'
     const heartbeat = isMoteHeartbeatSchedule(line.record, heartbeatSourceId)
-    if (!line.recorded || heartbeat || line.record.moteWork && line.record.moteWork.kind !== 'internal') return scheduleCalendarLabel(line.record, heartbeat)
-    return line.originalLabel ? scheduleCalendarLabel({ ...line.record, prompt: line.originalLabel }) : 'Scheduled input'
+    if (!line.recorded || heartbeat || line.record.moteWork && line.record.moteWork.kind !== 'internal') return scheduleCalendarLabel(line.record, heartbeat, line.at)
+    return line.originalLabel ? scheduleCalendarLabel(line.record, false, line.at, line.originalLabel) : 'Scheduled input'
   }
   const localTime = useMemo(() => new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit' }), [timezone])
   function lineText(line: CalendarPreviewLine) {

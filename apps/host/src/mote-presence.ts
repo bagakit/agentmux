@@ -238,7 +238,7 @@ export function createHostMotePresence(options: {
         // Reuse its complete immutable request; the original scheduler converges the same Future Intent.
         loop = (await options.schedules.call('schedule.create', { ...optionalInputEpoch(loop.inputEpoch),target: { hostId: loop.hostId, agentSessionId: loop.agentSessionId, providerId: loop.providerId, workspacePath: loop.workspacePath }, everyMs: loop.everyMs!, prompt: loop.prompt, managedSource: loop.managedSource!, operationId: loop.creationOperationId! })).schedule
       }
-      if (loop.status !== 'stopped' && loop.everyMs !== preference.intervalMs) loop = (await options.schedules.call('schedule.update', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'mote-interval-' + digest([loop.loopId, loop.revision, preference.intervalMs]), everyMs: preference.intervalMs })).schedule
+      if (loop.status !== 'stopped' && loop.everyMs !== preference.intervalMs) loop = (await options.schedules.call('schedule.update', { scope: 'future', scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'mote-interval-' + digest([loop.loopId, loop.revision, preference.intervalMs]), everyMs: preference.intervalMs })).schedule
       readings.set(id, { status: loop.status === 'active' ? 'active' : 'paused', schedule: loop, issue: loop.status === 'active' ? null : loop.status === 'stopped'
         ? 'The original automatic arrangement was stopped. Inspect its retained record and explicitly configure any future automatic work.'
         : pausedIssue(loop) })
