@@ -4,6 +4,7 @@ import { access, mkdtemp, rm, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
@@ -78,6 +79,32 @@ async function fixture(initial = 'Original unsent draft', unreadable = false, qu
 const questionInput = { source: { providerId: 'codex', nativeSessionId: 'original-native' }, turnId: 'original-turn', recordId: 'original-question',
   operationId: 'original-question-op', expectedRun: { runId: 'original-run' }, afterSubmissionId: null, answers: [{ questionId: 'original-q', answer: 'Original frozen answer 中文' }] }
 const unknownQuestion: DesktopQuestionReplyAttempt = { hostId: 'local', phase: 'unknown', input: questionInput, diagnostic: { code: 'ORIGINAL_UNKNOWN', message: 'Original uncertainty' } }
+
+it('checkpoints the same Recall intent through a busy native writer and clears only that intent', async () => {
+  const { user } = await fixture()
+  const { persistRecallCardIntent } = await import('../src/renderer/src/store')
+  const card = { id: 'reading-point', title: 'Original thought', routeHostId: 'local',
+    reference: { hostId: 'local', agentSessionId: 'original-agent', source: { kind: 'native' as const,
+      providerId: 'provider', nativeSessionId: 'original-thread', recordId: 'original-source' } } }
+  const intent = { operationId: 'original-capture', card, phase: 'checking' as const, writeAttempt: 'original-write',
+    location: { zoneId: 'original-zone', noteId: 'original-note',
+      resource: { hostId: 'local', workspaceId: 'original-workspace', workspacePath: root, path: 'journal.recall.md' } } }
+  const writer = new DatabaseSync(user.databasePath)
+  writer.exec('BEGIN IMMEDIATE')
+  const release = setTimeout(() => { writer.exec('ROLLBACK'); writer.close() }, 800)
+  try {
+    await persistRecallCardIntent(intent)
+    const reopen = async () => JSON.parse((await new WorkbenchUserStateStore(user.path).read())!).state
+    expect(Object.values((await reopen()).recallCardIntents)).toEqual([intent])
+    await persistRecallCardIntent(intent, true)
+    const settled = await reopen()
+    expect(settled.recallCardIntents).toEqual({})
+    expect(settled.agentComposerDrafts['original-region']).toBe('Original unsent draft')
+  } finally {
+    clearTimeout(release)
+    if (writer.isOpen) writer.close()
+  }
+})
 
 it('question owner settles actual Store ingress with no Pane and persists the original refusal', async () => {
   const f = await fixture('Original unsent draft', false, { attempt: unknownQuestion })

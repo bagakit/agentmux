@@ -42,21 +42,45 @@ async function fixture() {
 
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 10 }))) })
 
-it('confirms the original admitted document after a SQLite reader briefly blocks commit', async () => {
+it('confirms the original document without rebuilding rows while a SQLite reader blocks commit', async () => {
   const { path } = await fixture()
   const owner = new WorkbenchUserStateStore(path)
   await owner.write(value('Original draft'))
   const reader = new DatabaseSync(owner.databasePath, { readOnly: true })
   reader.exec('BEGIN')
   reader.prepare('SELECT body FROM document_rows').get()
-  const release = setTimeout(() => { reader.exec('COMMIT'); reader.close() }, 100)
+  const exec = DatabaseSync.prototype.exec
+  let blockedCommits = 0
+  vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+    if (sql === 'COMMIT' && this !== reader && reader.isOpen) blockedCommits++
+    return exec.call(this, sql)
+  })
+  const release = setTimeout(() => { reader.exec('COMMIT'); reader.close() }, 800)
   try {
     await expect(owner.write(value('Updated draft'))).resolves.toMatchObject({ diskDurability: 'confirmed' })
+    expect(blockedCommits).toBe(1)
     expect(await readDocument(owner)).toEqual(decoded(value('Updated draft')))
   } finally {
     clearTimeout(release)
     if (reader.isOpen) reader.close()
   }
+})
+
+it('preserves the original revision across a busy timeout and a competing SQLite commit', async () => {
+  const { path } = await fixture()
+  const owner = new WorkbenchUserStateStore(path)
+  await owner.write(value('Original draft'))
+  const writer = new DatabaseSync(owner.databasePath)
+  try {
+    writer.exec('BEGIN IMMEDIATE')
+    await expect(owner.write(value('Pending draft'))).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_BUSY' })
+    expect(await readDocument(owner)).toEqual(decoded(value('Original draft')))
+    const change = writer.prepare("UPDATE document_rows SET body = ? WHERE scope = 'agentComposerDrafts' AND name = 'original-region'")
+    expect(change.run(JSON.stringify('Competing draft')).changes).toBe(1)
+    writer.exec('COMMIT')
+    await expect(owner.write(value('Pending draft'))).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect((await readDocument(new WorkbenchUserStateStore(path))).state.agentComposerDrafts['original-region']).toBe('Competing draft')
+  } finally { writer.close() }
 })
 
 function child(args: string[], loadLog?: string): Promise<any> {
