@@ -3067,6 +3067,11 @@ export async function registerIpc(args: {
       throw new AgentMuxError('Choose a supported Automation event action.', 'INVALID_CONTROL_REQUEST')
     return args.runtime.callOriginalCore('local', method, parseAutomationHookParams(method, params), { transport: 'unix' })
   }))
+  // Desktop owns this folder. Never accept a renderer path or open a token file.
+  handle('userContext:openDefaultFolder', () => ipcResult(async () => {
+    const error = await shell.openPath(dirname(desktopAgentSessionStorePath()))
+    if (error) throw new Error('Could not open the default folder. Check your file manager or use a custom token path.')
+  }))
   handle('userContext:call', (method: DesktopContextMethod, params: unknown) => ipcResult(async () => {
     if (!DESKTOP_CONTEXT_METHODS.includes(method))
       throw new AgentMuxError('Choose a supported User Context settings action.', 'INVALID_CONTROL_REQUEST')

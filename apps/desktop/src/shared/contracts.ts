@@ -2051,7 +2051,10 @@ export type AgentMuxDesktopApi = {
     call<M extends import('@agentmux/core').MoteConnectionMethod>(method: M, params: import('@agentmux/core').MoteConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<import('@agentmux/core').MoteConnectionResultMap[M]>
   }
   automation: { call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<AutomationHookResultMap[M]> }
-  userContext: { call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]> }
+  userContext: {
+    openDefaultFolder(): Promise<void>
+    call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]>
+  }
   moteGroup: { call<M extends MoteGroupClientMethod>(method: M, input: AgentMuxRpcParams<M>): Promise<AgentMuxRpcResult<M>> }
   moteDialogue: {
     submitInput(params: import('@agentmux/core/mote-dialogue').MoteThreadInputSubmit): Promise<import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection>
@@ -2642,7 +2645,10 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions'
   spatial: Omit<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>>
   topics: { call<M extends import('@agentmux/core').TopicMethod>(method: M, params: import('@agentmux/core').TopicParams<M>): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').TopicResult<M>>> }
   automation: { call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<import('./ipc-result').IpcResult<AutomationHookResultMap[M]>> }
-  userContext: { call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<import('./ipc-result').IpcResult<UserContextResultMap[M]>> }
+  userContext: {
+    openDefaultFolder(): Promise<import('./ipc-result').IpcResult<void>>
+    call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<import('./ipc-result').IpcResult<UserContextResultMap[M]>>
+  }
   moteGroup: { call<M extends MoteGroupClientMethod>(method: M, input: AgentMuxRpcParams<M>): Promise<import('./ipc-result').IpcResult<AgentMuxRpcResult<M>>> }
   workbenchClose: { call<M extends import('@agentmux/core').SpaceCloseMethod>(method: M, input: import('@agentmux/core').SpaceCloseParams[M]): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').SpaceCloseResults[M]>> }
   hostRoutes: import('./host-routes.js').PreloadHostRoutes

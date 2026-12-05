@@ -4,7 +4,7 @@ import { ProfileSettingsPane } from '../ProfileSettingsPane'
 import type { SettingsModule } from '../settings-catalog'
 import { saveConfigSlice } from '../save-config-slice'
 
-const ThemeObjectUserIcon = semanticIconComponent('object.user')
+const HumanIcon = semanticIconComponent('object.human')
 
 
 async function saveProfile(profile: UserProfile, expected: UserProfile): Promise<void> {
@@ -13,7 +13,7 @@ async function saveProfile(profile: UserProfile, expected: UserProfile): Promise
 
 export const profileSettingsModule = {
   id: 'profile', archetype: 'preference', group: 'human-context', title: 'My Profile',
-  description: 'Your photo, background, and how you work with agents.', icon: ThemeObjectUserIcon,
+  description: 'Your photo, background, and how you work with agents.', icon: HumanIcon,
   keywords: 'user human person avatar photo name about background collaboration identity profile context mote soul',
   searchTargets: [
     { id: 'display-name', title: 'Display name', keywords: 'name identity nickname' },

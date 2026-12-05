@@ -29,7 +29,7 @@ export const SETTINGS_GROUPS = [
   { id: 'messages', icon: 'object.settings-message-tool', title: 'Messages', description: 'Input, conversation views, Agent messages and prompts.' },
   { id: 'automation', icon: 'object.automation', title: 'Automation', description: 'Time and event triggers, progress, recovery and follow-up.' },
   { id: 'connectors', icon: 'object.settings-channels', title: 'Connectors', description: 'Connect your agents and your own accounts.' },
-  { id: 'human-context', icon: 'object.profile', title: 'Human Context', description: 'Your profile, sources and sharing permissions.' },
+  { id: 'human-context', icon: 'object.human-context', title: 'Human Context', description: 'Your profile, sources and sharing permissions.' },
   { id: 'mote-context', icon: 'object.mote-main', title: 'Mote Context', description: 'What each Mote can read and has reviewed.' },
   { id: 'toolkit', icon: 'object.settings-mods', title: 'Mods', description: 'Tools that extend your workspace.' }
 ] as const satisfies readonly { id: string; icon: SemanticIconId; title: string; description: string }[]
@@ -88,20 +88,23 @@ export type SettingsModule = SettingsPlacement & {
 export type SettingsNavGroup<Module extends SettingsModule = SettingsModule> =
   typeof SETTINGS_GROUPS[number] & { items: Module[] }
 
-const CONNECTOR_TITLES = { agent: 'Agent Connectors', human: 'Human Connectors' }
+const CONNECTOR_GROUPS = {
+  agent: { title: 'Agent Connectors', icon: 'object.agent' },
+  human: { title: 'Human Connectors', icon: 'object.human' }
+} as const
 
 /** The first visible platform for each identity introduces its section, also during search. */
 export function connectorHeading(item: SettingsModule, previous?: SettingsModule) {
   return item.connectorIdentity && item.connectorIdentity !== previous?.connectorIdentity
-    ? CONNECTOR_TITLES[item.connectorIdentity] : undefined
+    ? CONNECTOR_GROUPS[item.connectorIdentity] : undefined
 }
 
 export function connectorLabel(item: SettingsModule) {
-  return item.connectorIdentity ? `${item.title} · ${CONNECTOR_TITLES[item.connectorIdentity]}` : undefined
+  return item.connectorIdentity ? `${item.title} · ${CONNECTOR_GROUPS[item.connectorIdentity].title}` : undefined
 }
 
 export function settingsCategory(item: SettingsModule) {
-  return connectorHeading(item) ?? SETTINGS_GROUPS.find(group => group.id === item.group)!.title
+  return connectorHeading(item)?.title ?? SETTINGS_GROUPS.find(group => group.id === item.group)!.title
 }
 
 /** All navigation surfaces derive from the same compiled contributions. */

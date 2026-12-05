@@ -27,7 +27,13 @@
 .context-scene__art img { position: absolute; object-fit: contain; }
 .context-scene__art img:first-child { width: 66%; height: 100%; left: 0; bottom: 0; }
 .context-scene__art img:last-child { width: 47%; height: 72%; right: 0; bottom: 0; }
-.context-scene[data-scene=account] img:last-child { height: 85%; }
+/* Personal identity and history have their own marks, separate from Mote scenes. */
+.context-scene[data-relief] {
+  grid-template-columns: minmax(0, 1fr) clamp(76px, 18%, 128px);
+  background: radial-gradient(ellipse at 91% 62%, color-mix(in srgb, #af9363 12%, transparent), transparent 50%), var(--surface-1);
+}
+.context-scene[data-relief] .context-scene__art { aspect-ratio: 1.16; }
+.context-scene[data-relief] img:only-child { inset: 0; width: 100%; height: 100%; }
 .context-scene[data-scene=access] img:last-child { bottom: 22%; width: 48%; height: 51%; transform: rotate(-18deg); }
 .context-scene[data-scene=subscriptions] img:first-child { left: 16%; }
 .context-scene[data-scene=subscriptions] img:last-child { width: 60%; height: 51%; right: 19%; bottom: -4%; }

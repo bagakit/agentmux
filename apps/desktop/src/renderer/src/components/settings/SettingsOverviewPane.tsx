@@ -59,7 +59,7 @@ export function SettingsOverviewPane<Module extends SettingsModule>({ config, gr
                 const heading = connectorHeading(item, group.items[index - 1])
                 const Icon = item.icon
                 return <Fragment key={item.id}>
-                  {heading && <h4 className="settings-connector-heading">{heading}</h4>}
+                  {heading && <h4 className="settings-connector-heading"><SemanticIcon name={heading.icon} size={13} aria-hidden="true" />{heading.title}</h4>}
                   <button type="button" aria-label={connectorLabel(item)} className="settings-overview__entry" title={item.description} data-settings-section={item.id} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
                     <Icon size={16} aria-hidden="true" />
                     <span className="settings-overview__entry-label"><strong>{item.title}</strong></span>

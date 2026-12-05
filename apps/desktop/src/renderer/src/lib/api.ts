@@ -466,7 +466,10 @@ const mockApi: AgentMuxDesktopApi = {
   moteChat: { call: async () => { throw new Error('Open Desktop to configure this Mote’s private chat or inspect its original history.') } },
   moteConnections: { call: async () => { throw new Error('Open Desktop to read or continue the original Mote bot setup. Your request and current bot are retained.') } },
   automation: { call: async () => { throw new Error('请在 Desktop 中管理自动化事件。') } },
-  userContext: { call: async () => { throw new Error('请在 Desktop 中管理用户上下文。') } },
+  userContext: {
+    openDefaultFolder: async () => { throw new Error('Open Desktop to view this Host’s default folder.') },
+    call: async () => { throw new Error('请在 Desktop 中管理用户上下文。') }
+  },
   moteGroup: { call: async () => { throw new Error('请在 Desktop 中连接原群聊来源。') } },
   moteDialogue: { inspectSetup: async () => { throw new Error('Open Desktop to inspect the original Main setup.') }, advanceSetup: async () => { throw new Error('Open Desktop to continue the original Main setup.') }, read: async () => { throw new Error('Mote conversation sources are not connected in this preview. Original conversations and input remain available.') },
     submitInput: async () => { throw new Error('请打开 Desktop 发送主对话消息。') },
@@ -1878,7 +1881,10 @@ function requireDesktopApi(): AgentMuxDesktopApi {
     topics: { call: (method, params) => preload.topics.call(method, params).then(unwrapIpcResult) },
     spatial: createRendererSpatialApi(preload.spatial),
     automation: { call: (method, input) => preload.automation.call(method, input).then(unwrapIpcResult) },
-    userContext: { call: (method, input) => preload.userContext.call(method, input).then(unwrapIpcResult) },
+    userContext: {
+      openDefaultFolder: () => preload.userContext.openDefaultFolder().then(unwrapIpcResult),
+      call: (method, input) => preload.userContext.call(method, input).then(unwrapIpcResult)
+    },
     moteGroup: { call: (method, input) => preload.moteGroup.call(method, input).then(unwrapIpcResult) },
     toolkit: createToolkitConfigurationApi(preload.toolkit),
     applications: { call: async (method, params) => unwrapSessionInputOperationResult(await preload.applications.call(method, params)) },

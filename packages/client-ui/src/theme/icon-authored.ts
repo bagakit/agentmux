@@ -585,6 +585,24 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "loop", animation: "orbit", description: "只使短弧绕原静态圆轨走一圈，弧长不变化，不声称进度", trigger: "原 Workflow 状态为 running 且非 recorded 时显式选择；不以弧长表示完成比例。" }
     }
   },
+  "human-profile": {
+    shapes: [
+      ["path", { d: "M7.2 13.4C5.8 11.8 5.2 10.1 5.2 8c0-3.6 2.7-6.2 6.3-6.2 3.4 0 5.8 2.2 6.1 5.5l2 3.2c.2.4.1.7-.4.8l-1.7.5-.3 1.8c-.2 1.3-1 1.9-2.3 2l-1.6.1.1 1.3-6.2-3.6Z M6.3 15.3c-2.1 1-3.6 2.9-4.2 5.8h17.8c-.8-1.9-2.2-3-4.1-3.6l-3.1 1.2Z", fill: "currentColor", stroke: "none", "fill-rule": "evenodd" }]
+    ],
+    design: {
+      rest: "A right-facing human profile and a separate shoulder are divided by the collar.",
+      motion: { kind: "still", animation: "none", description: "The silhouette stays still.", trigger: "The Human object is shown." }
+    }
+  },
+  "human-folio": {
+    shapes: [
+      ["path", { d: "M2.2 5.7 17.1 2.4v2.4L4.5 7.6v11.1l-2.3-.5Z M6.5 8.7 20 5.6c.9-.2 1.5.2 1.5 1.1v13.5c0 .7-.4 1.2-1.2 1.2H6.5Z M7.88 19.73C8.17 17.72 9.59 16.54 11.53 15.95V14.77C10.41 13.94 9.82 12.82 9.82 11.47C9.82 9.58 11.3 8.16 13.3 8.16C15.25 8.16 16.61 9.46 16.78 11.29L18.02 13.24C18.14 13.41 18.08 13.65 17.79 13.71L16.78 14L16.61 15.07C16.49 15.83 16.02 16.19 15.25 16.25L14.19 16.3V17.42L16.43 18.25C17.14 18.55 17.67 19.02 18.14 19.73H7.88Z", fill: "currentColor", stroke: "none", "fill-rule": "evenodd" }]
+    ],
+    design: {
+      rest: "A personal folio has a portrait cut into its cover and another leaf behind it.",
+      motion: { kind: "still", animation: "none", description: "The silhouette stays still.", trigger: "The Human Context object is shown." }
+    }
+  },
   "mote-companion": {
     shapes: [["path",{"d":MOTE_COMPANION_PARTS.body + MOTE_COMPANION_PARTS.leftEye + MOTE_COMPANION_PARTS.rightEye,"fill":"currentColor","stroke":"none","fill-rule":"evenodd"}]],
     design: {

@@ -121,9 +121,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
 
   async function userIdentity(signal?: AbortSignal) {
     signal?.throwIfAborted()
-    const token = await userToken('slack', directory)
-    if (!/^xoxp-[\w-]+$/u.test(token))
-      throw new AgentMuxError('Use a Slack user token on this Host.', 'SLACK_CONTEXT_CREDENTIAL_UNAVAILABLE')
+    const token = await userToken('slack', directory, /^xoxp-[\w-]+$/u)
     // Before auth.test succeeds there is no confirmed workspace. Never let
     // an unverified source set a cooldown for another workspace or credential.
     const scope = 'auth.test:' + createHash('sha256').update(token).digest('hex')

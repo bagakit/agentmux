@@ -322,6 +322,8 @@ export const SEMANTIC_ICON_CATALOG = {
   'object.criteria': { label: 'Criteria', glyph: 'list-checks' },
   'object.board': { label: 'Board', glyph: 'layout-dashboard' },
   'action.create-space': { label: 'Create Space', glyph: 'plus' },
+  'object.human': { label: 'Human', glyph: 'human-profile' },
+  'object.human-context': { label: 'Human Context', glyph: 'human-folio' },
   'object.profile': { label: 'Profile', glyph: 'smile' },
   'object.shapes': { label: 'Shapes', glyph: 'shapes' },
   'action.add-image': { label: 'Add Image', glyph: 'image-plus' },

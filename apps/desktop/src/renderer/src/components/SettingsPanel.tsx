@@ -385,7 +385,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
                     const heading = connectorHeading(item, group.items[index - 1])
                     const Icon = item.icon
                     return <Fragment key={item.id}>
-                      {heading && <DropdownMenu.Label className="settings-connector-heading">{heading}</DropdownMenu.Label>}
+                      {heading && <DropdownMenu.Label className="settings-connector-heading"><SemanticIcon name={heading.icon} size={13} aria-hidden="true" />{heading.title}</DropdownMenu.Label>}
                       <DropdownMenu.RadioItem value={item.id} aria-label={connectorLabel(item)} className="settings-section-menu__item" data-settings-target={item.id}>
                         <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" />{item.title}{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
                       </DropdownMenu.RadioItem>

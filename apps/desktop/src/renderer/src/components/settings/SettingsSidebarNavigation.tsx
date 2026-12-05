@@ -48,7 +48,7 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
             const heading = connectorHeading(item, group.items[index - 1])
             const Icon = item.icon
             return <Fragment key={item.id}>
-              {heading && <h4 className="settings-connector-heading">{heading}</h4>}
+              {heading && <h4 className="settings-connector-heading"><SemanticIcon name={heading.icon} size={13} aria-hidden="true" />{heading.title}</h4>}
               <button type="button" aria-label={connectorLabel(item)} className={selected === item.id ? 'selected' : ''} aria-current={selected === item.id ? 'page' : undefined} title={`${item.title}: ${item.description}`} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
                 <Icon size={15} animation={item.selectionAnimation && selected === item.id ? 'selection' : 'none'} /><span><strong>{item.title}</strong></span>{item.id === 'network-node' && open && nodeAttention ? <LocalNodeRecoveryDot /> : null}
               </button>

@@ -8,7 +8,7 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
 import { ConversationTitle } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
-import { AccountPicker, channelHint, validChannelId } from './HumanConnectors'
+import { AccountPicker, channelHint, ConversationIdHelp, humanConnectorPage, validChannelId } from './HumanConnectors'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 
@@ -60,6 +60,7 @@ function AddSource({ active, initialAdapter, onSaved, cancel }: {
           onChange={e => { setChat(e.target.value); action.resolve() }} />
       </label>
       {channelId && !valid && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
+      <ConversationIdHelp adapterId={account.adapterId} />
       <PolicyFields value={policy} onChange={value => { setPolicy(value); action.resolve() }} />
       <div className="context-line">
         <p>Saving replaces the settings for this conversation. Collect messages separately.</p>
@@ -72,7 +73,7 @@ function AddSource({ active, initialAdapter, onSaved, cancel }: {
   </fieldset>
 }
 
-function SourceRow({ initial }: { initial: HumanSource }) {
+function SourceRow({ initial, onNavigate }: { initial: HumanSource; onNavigate: SettingsPaneProps['onNavigate'] }) {
   const [item, update] = useState(initial)
   const { source, enabled, issue, more, range, retention } = item
   const [tool, setTool] = useState<'policy' | 'history' | 'range' | 'cancel'>()
@@ -99,6 +100,7 @@ function SourceRow({ initial }: { initial: HumanSource }) {
       setTool(undefined)
     })
   }
+  const accountPage = humanConnectorPage(source.adapterId)
   const pendingRange = range && item.coverage === 'partial'
   return <li data-personal-source={source.channelId}>
     <div className="context-line">
@@ -115,6 +117,7 @@ function SourceRow({ initial }: { initial: HumanSource }) {
         {enabled && <Button variant="primary" onClick={() => collect()}>
           {issue ? 'Retry page' : more ? 'Collect next page' : pendingRange ? 'Resume backfill' : 'Collect now'}
         </Button>}
+        {issue && accountPage && <Button onClick={() => onNavigate(accountPage)}>Review account</Button>}
         {enabled && issue && more && <Button onClick={() => collect({ restartWindow: true })}>Restart this window</Button>}
         {pendingRange ? <Button aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</Button> :
           enabled && item.coverage !== 'partial' && <Button aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</Button>}
@@ -171,8 +174,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         onSaved={value => { setSaved(value); add(false); reload() }} />}
       {saved && <p role="status">Saved <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>.</p>}
       {!active ? null : error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
-        !page.sources.length ? <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p> :
-          <ul>{page.sources.map(item => <SourceRow key={JSON.stringify(item.source)} initial={item} />)}</ul>}
+        !page.sources.length ? !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p> :
+          <ul>{page.sources.map(item => <SourceRow key={JSON.stringify(item.source)} initial={item} onNavigate={onNavigate} />)}</ul>}
       <div className="context-actions">
         {after && <Button onClick={() => move(undefined)}>First page</Button>}
         {page?.next && <Button onClick={() => move(page.next!)}>Next page</Button>}

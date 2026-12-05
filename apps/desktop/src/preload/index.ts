@@ -421,7 +421,10 @@ const api: AgentMuxPreloadApi = {
   moteChat: { call: async (method, params, target) => unwrapSessionInputOperationResult(await ipcRenderer.invoke('moteChat:call', method, params, ...(target === undefined ? [] : [target]))) },
   moteConnections: { call: (method, params, target) => ipcRenderer.invoke('moteConnections:call', method, params, ...(target === undefined ? [] : [target])) },
   automation: { call: (method, input) => ipcRenderer.invoke('automation:call', method, input) },
-  userContext: { call: (method, input) => ipcRenderer.invoke('userContext:call', method, input) },
+  userContext: {
+    openDefaultFolder: () => ipcRenderer.invoke('userContext:openDefaultFolder'),
+    call: (method, input) => ipcRenderer.invoke('userContext:call', method, input)
+  },
   moteGroup: { call: (method, input) => ipcRenderer.invoke('moteGroup:call', method, input) },
   moteDialogue: { inspectSetup: params => ipcRenderer.invoke('moteDialogue:setup:inspect', params), advanceSetup: params => ipcRenderer.invoke('moteDialogue:setup:advance', params), read: params => ipcRenderer.invoke('moteDialogue:read', params), link: params => ipcRenderer.invoke('moteDialogue:link', params),
     submitInput: params => ipcRenderer.invoke('moteDialogue:input:submit', params),

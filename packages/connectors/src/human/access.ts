@@ -4,25 +4,39 @@ import { isAbsolute, join } from 'node:path'
 import { AgentMuxError } from '@agentmux/core'
 
 /** Resolve once per operation. Rotation applies to the next operation, never between identity and I/O. */
-export async function userToken(platform: 'feishu' | 'slack', directory?: string): Promise<string> {
+export async function userToken(platform: 'feishu' | 'slack', directory?: string, format?: RegExp): Promise<string> {
   const fileName = platform + '-user-token'
   const variable = 'AGENTMUX_' + platform.toUpperCase() + '_USER_TOKEN_FILE'
-  const path = process.env[variable] ?? (directory && join(directory, fileName))
-  if (path && isAbsolute(path)) {
+  const override = process.env[variable]
+  const path = override ?? (directory && join(directory, fileName))
+  // The public detail names the selected setting. It never contains the Host path or file contents.
+  const issue = (message: string) => new AgentMuxError(message, platform.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE',
+    override === undefined ? fileName : variable)
+  if (!path || !isAbsolute(path)) throw issue('The personal token file needs an absolute path on this Host.')
+  try {
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
-      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-      try {
-        const stat = await file.stat()
-        if (stat.isFile() && (stat.mode & 0o077) === 0 && (!process.getuid || stat.uid === process.getuid()) && stat.size <= 16384) {
-          const { buffer, bytesRead } = await file.read(Buffer.alloc(stat.size + 1))
-          const token = bytesRead === stat.size ? buffer.toString('utf8', 0, bytesRead).trim() : ''
-          if (token && !/\s/u.test(token)) return token
-        }
-      } finally { await file.close() }
-    } catch { /* Do not expose the Host path or credentials in public errors. */ }
+      const stat = await file.stat()
+      if (!stat.isFile()) throw issue('Choose a regular file for your personal token.')
+      if (process.getuid && stat.uid !== process.getuid()) throw issue('The token file belongs to another user. Use a file owned by the Host user.')
+      if (stat.mode & 0o077) throw issue('The token file allows group or other access. Restrict its permissions to 600.')
+      if (!stat.size || stat.size > 16384) throw issue('The token file must contain only one personal token, up to 16 KB.')
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(stat.size + 1))
+      if (bytesRead !== stat.size) throw issue('The token file changed while being read. Check it again.')
+      const token = buffer.toString('utf8', 0, bytesRead).trim()
+      if (!token || /\s/u.test(token) || (format && !format.test(token)))
+        throw issue('Save only the personal token as plain text, without a Bearer header or application secret.')
+      return token
+    } finally { await file.close() }
+  } catch (cause) {
+    if (cause instanceof AgentMuxError) throw cause
+    const code = (cause as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') throw issue(override === undefined
+      ? 'No personal token file was found in the default folder.'
+      : 'The configured personal token file was not found.')
+    if (code === 'ELOOP') throw issue('Use a regular token file instead of a symbolic link.')
+    throw issue('This Host could not read the personal token file. Check its location and access permissions.')
   }
-  throw new AgentMuxError('Check the Host’s private ' + fileName + ' file or ' + variable + ' path.',
-    platform.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE')
 }
 
 /** Decode a bounded page. Platform adapters own the URL, headers and error mapping. */

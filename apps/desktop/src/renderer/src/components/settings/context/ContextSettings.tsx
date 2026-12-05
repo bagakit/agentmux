@@ -9,7 +9,7 @@ import { MessageApproval, ReceiptLookup } from './ContextApproval'
 import { ConversationTitle } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
 import { ContextScene } from './ContextScene'
-import { AccountPicker, channelHint, useHumanConnectors, validChannelId } from './HumanConnectors'
+import { AccountPicker, channelHint, ConversationIdHelp, useHumanConnectors, validChannelId } from './HumanConnectors'
 import { LocalMotePane, type Home } from './LocalMotePane'
 import { useContextRead } from './useContextRead'
 import './ContextAccess.css'
@@ -56,6 +56,7 @@ function GrantAccess({ home, active, onGranted }: {
             spellCheck={false} onChange={e => setChat(e.target.value)} />
         </label>
         {channelId && !valid && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
+        <ConversationIdHelp adapterId={account.adapterId} />
         <div className="context-policy">
           <label>Reading level
             <NativeSelect aria-label="Reading level" value={read} onChange={e => setRead(e.target.value as ContextReadScope['read'])}>

@@ -8,3 +8,12 @@
   font-size: var(--fs-meta);
   color: var(--text);
 }
+
+.human-token-setup h4 { margin: 0; font-size: var(--fs-body); color: var(--text); }
+.human-setup-help { margin-top: var(--sp-3); }
+.human-setup-help summary { width: fit-content; cursor: pointer; font-size: var(--fs-meta); color: var(--text-2); }
+.human-setup-help summary:hover { color: var(--text); }
+.human-token-setup { border-top: 1px solid var(--line-soft); padding-top: var(--sp-3); margin-top: var(--sp-3); }
+.human-guide-link { color: var(--text); padding: 0; background: none; border: 0; font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+.human-setup-help[open] { overflow-wrap: anywhere; }
+.context-settings fieldset > .human-setup-help { margin-top: 0; }
