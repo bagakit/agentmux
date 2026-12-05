@@ -12,7 +12,7 @@ vi.mock('../src/renderer/src/lib/api', () => ({ api: { ui: { inspectDefaultBrows
 vi.mock('../src/renderer/src/store', async importOriginal => {
   const state = { config: null, surveySidebarWidth: 240 }
   return { ...await importOriginal<typeof import('../src/renderer/src/store')>(),
-    useAppStore: Object.assign((select: (value: typeof state) => unknown) => select(state), { getState: () => state }) }
+    useAppStore: Object.assign((select: (value: typeof state) => unknown) => select(state), { getState: () => state, subscribe: () => () => {} }) }
 })
 const current = (matched = false): BrowserDefaultInspection => ({ platform: 'darwin', outcome: matched ? 'default' : 'not-default', protocols: { http: { state: 'known', isCurrentApplication: matched, application: { name: matched ? 'AgentMux' : 'Another browser', path: 'application-bundle' } }, https: { state: 'known', isCurrentApplication: matched, application: { name: matched ? 'AgentMux' : 'Another browser', path: 'application-bundle' } } } })
 const config = { browser: { startPage: { title: 'Original title', subtitle: 'Original subtitle', icon: '', backgroundImage: '', showHistory: true } } } as AppConfig

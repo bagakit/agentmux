@@ -2,8 +2,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { bindDesktopComposerFocus } from '../src/renderer/src/components/DesktopClientUiProvider'
 import { createWorkbenchHostPlacement } from '../src/renderer/src/lib/workbench-host-placement'
-import { useAppStore } from '../src/renderer/src/store'
+import { observeTerminalAssociation } from '../src/renderer/src/lib/use-observed-app-store'
+import * as store from '../src/renderer/src/store'
 
+const { useAppStore } = store
 const initial = useAppStore.getState()
 const disposals: Array<() => void> = []
 afterEach(() => {
@@ -87,6 +89,25 @@ it('honors a pending intent when its retained host first receives a Region and l
   await Promise.resolve()
   expect(focus).toHaveBeenCalledTimes(2)
   expect(useAppStore.getState().regionCaretFocus).toBeNull()
+})
+
+it('reads the current Goal graph only during each association lifetime while an editor stays mounted', async () => {
+  const graph = vi.spyOn(store, 'currentCoreSpatialGraph')
+  const { input } = editor('retained')
+  disposals.push(bindDesktopComposerFocus(input, () => false))
+  await Promise.resolve()
+  for (const nonce of [84, 85]) {
+    useAppStore.setState({ regionCaretFocus: { regionId: 'outside', nonce } })
+    expect(graph).not.toHaveBeenCalled()
+    const release = observeTerminalAssociation('linked-session', () => {})
+    try {
+      expect(graph).toHaveBeenCalledTimes(1)
+      graph.mockClear()
+      useAppStore.setState({ regionCaretFocus: null })
+      expect(graph).toHaveBeenCalledTimes(1)
+      graph.mockClear()
+    } finally { release() }
+  }
 })
 
 it.each([1, 8])('keeps focus on the current Region after a move past %i unrelated hidden editors', async count => {
