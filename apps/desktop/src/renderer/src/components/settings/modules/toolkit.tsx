@@ -24,8 +24,8 @@ async function saveAgentObservation(enabled: boolean, expected: boolean): Promis
 export const toolkitSettingsModule = {
   id: 'toolkit', archetype: 'library', group: 'toolkit', title: 'Toolkit Library', icon: ThemeObjectToolsIcon,
   wideContent: true,
-  description: 'Local tools and results, right where you work.',
-  keywords: 'mods performance cpu memory rss process resource toolkit tool built in tui terminal shell script javascript directory arguments status bar icon label phone mobile connection device 手机 连接 设备 状态 auth account usage quota reset 账号 账户 鉴权 用量 额度 重置',
+  description: 'Manage status bar tools, local scripts and extension packages.',
+  keywords: 'mods extensions packages 工具库 状态栏 扩展包 自定义工具 脚本 性能 performance cpu memory rss process resource toolkit tool built in tui terminal shell script javascript directory arguments status bar icon label phone mobile connection device 手机 连接 设备 状态 auth account usage quota reset 账号 账户 鉴权 用量 额度 重置',
   savedSummary(config) {
     const preferences = resolvePerformancePreferences(config)
     const mobile = resolveMobileConnectionPreferences(config)

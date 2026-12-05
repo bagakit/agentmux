@@ -9,15 +9,15 @@ async function saveAgentControl(value: BrowserAgentControlPreferences, expected:
 }
 
 export const browserAgentControlSettingsModule = {
-  id: 'browser-agent-control', archetype: 'preference', group: 'browser-use', title: 'Agent takeover',
-  description: 'Cursor, discussion and page-edge feedback, with a live simulation.',
+  id: 'browser-agent-control', archetype: 'preference', group: 'browser-use', title: 'Agent Takeover Feedback',
+  description: 'Preview cursor, discussion and page-edge effects during browser takeover.',
   icon: semanticIconComponent('object.agent-controlled-browser'),
-  keywords: 'browser agent takeover control cursor mouse avatar title discussion tween click ripple glow color blend animation width preview simulation 鼠标 接管 内发光 讨论框',
+  keywords: 'browser agent takeover control cursor mouse avatar title discussion tween click ripple glow color blend animation width preview simulation 浏览器接管 接管反馈 接管显示 鼠标 接管 内发光 讨论框',
   searchTargets: [
-    { id: 'showCursor', title: 'Agent cursor', keywords: 'mouse show hide 鼠标' },
-    { id: 'showDiscussion', title: 'Discussion box', keywords: 'message floating 讨论框' },
-    { id: 'pointerTween', title: 'Cursor movement', keywords: 'tween animation' },
-    { id: 'clickRipple', title: 'Click ripple', keywords: 'click feedback 波纹' },
+    { id: 'showCursor', title: 'Agent cursor', keywords: 'mouse show hide 鼠标 光标显示' },
+    { id: 'showDiscussion', title: 'Discussion box', keywords: 'message floating 讨论框 讨论浮窗' },
+    { id: 'pointerTween', title: 'Cursor movement', keywords: 'tween animation 光标动画' },
+    { id: 'clickRipple', title: 'Click ripple', keywords: 'click feedback 点击波纹' },
     { id: 'glowColor', title: 'Inner glow', keywords: 'color blend width intensity softness animation 内发光' }
   ],
   savedSummary(config) {

@@ -24,9 +24,9 @@ export const conversationSettingsModule = {
   icon: semanticIconComponent('object.conversations'),
   keywords: 'inapp in-app conversation activity terminal view reading input messages 对话 应用内 阅读 消息',
   searchTargets: [
-    { id: 'reading-detail', title: 'Conversation detail', keywords: 'detail simple snapshot subagent system usage 简洁 快照 协作 系统 用量' },
-    { id: 'send-receipts', title: 'Send receipts', keywords: 'sending confirmed received compact keep hide 发消息 接收 核实 弱化 隐藏' },
-    { id: 'conversation-view', title: 'Conversation view', keywords: 'activity terminal switch mode', kind: 'info' },
+    { id: 'reading-detail', title: 'Conversation detail', keywords: 'detail simple snapshot subagent system usage 对话详情 简洁 快照 协作 系统 用量' },
+    { id: 'send-receipts', title: 'Send receipts', keywords: 'sending confirmed received compact keep hide 发送回执 消息回执 发消息 接收 核实 弱化 隐藏' },
+    { id: 'conversation-view', title: 'Conversation view', keywords: 'activity terminal switch mode 对话视图 终端视图', kind: 'info' },
     { id: 'input-preferences', title: 'User Input', keywords: 'layout shortcut input prefixes', kind: 'action' },
     { id: 'appearance-preferences', title: 'Appearance', keywords: 'theme application typography', kind: 'action' },
     { id: 'references', title: 'Keyboard shortcuts and amux Protocols', keywords: 'read-only reference message format', kind: 'action' },

@@ -197,8 +197,10 @@ export function CapsuleSettingsPane({ active = true }: { active?: boolean }) {
   return <div className="settings-pane-stack capsule-settings">
     <CapsuleIntroduction />
     <CapsuleRuntimeSettings active={active} observed={setRuntime} />
-    {configIssue ? <p role="alert" className="capsule-settings__issue">Defaults could not be confirmed: {configIssue} <Button type="button" onClick={() => void loadConfig()}>Read defaults</Button></p> : null}
-    {config ? <CapsuleDefaults config={config} onConfirmed={confirmedConfig} refresh={() => void loadConfig()} /> : !configIssue ? <p role="status">{runtime?.phase === 'running' ? 'Reading Capsule defaults…' : runtime?.desired === 'stopped' || runtime?.desired === 'unconfigured' ? 'Start the service to read page defaults and content.' : 'Page defaults remain with the original service. Read service status to reconnect.'}</p> : null}
+    <div data-settings-field="capsule-runtime">
+      {configIssue ? <p role="alert" className="capsule-settings__issue">Defaults could not be confirmed: {configIssue} <Button type="button" onClick={() => void loadConfig()}>Read defaults</Button></p> : null}
+      {config ? <CapsuleDefaults config={config} onConfirmed={confirmedConfig} refresh={() => void loadConfig()} /> : !configIssue ? <p role="status">{runtime?.phase === 'running' ? 'Reading Capsule defaults…' : runtime?.desired === 'stopped' || runtime?.desired === 'unconfigured' ? 'Start the service to read page defaults and content.' : 'Page defaults remain with the original service. Read service status to reconnect.'}</p> : null}
+    </div>
     <section className="settings-group" data-settings-field="capsule-pages" aria-label="Capsule pages"><header><span>Pages</span><Button type="button" onClick={() => void loadPages()}>Refresh pages</Button></header>
       {config ? <CapsuleImport config={config} created={value => { confirmedPage(value); select(value.record.capsuleId) }} /> : null}
       {pagesIssue ? <p role="alert" className="capsule-settings__issue">Page directory is incomplete: {pagesIssue}</p> : null}

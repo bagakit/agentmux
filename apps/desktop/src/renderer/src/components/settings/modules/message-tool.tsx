@@ -22,12 +22,12 @@ export const messageToolSettingsModule = {
   icon: semanticIconComponent('object.user-input'),
   keywords: 'message tool composer user input initial layout one line two lines send immediately steer queue keyboard shortcuts enter draft skills commands files agents trigger prefix dollar slash at 技能 指令 文件 引用 快捷输入 用户输入 一行 两行 初始 发送 立即发送 快捷键',
   searchTargets: [
-    { id: 'initial-layout', title: 'Initial layout', keywords: 'one line two lines input composer' },
-    { id: 'completion-command', title: 'Commands prefix', keywords: 'shortcut input trigger symbol slash prompts' },
-    { id: 'completion-skill', title: 'Skills prefix', keywords: 'shortcut input trigger symbol dollar' },
-    { id: 'completion-reference', title: 'Agents & files prefix', keywords: 'shortcut input trigger symbol at references' },
-    { id: 'completion-keywords', title: 'Suggest saved prompts by keyword', keywords: 'shortcut input suggestions bare keyword' },
-    { id: 'message-shortcuts', title: 'Keyboard shortcuts', keywords: 'sending enter steer queue draft', kind: 'info' },
+    { id: 'initial-layout', title: 'Initial layout', keywords: 'one line two lines input composer 输入布局 单行 双行' },
+    { id: 'completion-command', title: 'Commands prefix', keywords: 'shortcut input trigger symbol slash prompts 命令前缀 指令前缀' },
+    { id: 'completion-skill', title: 'Skills prefix', keywords: 'shortcut input trigger symbol dollar 技能前缀' },
+    { id: 'completion-reference', title: 'Agents & files prefix', keywords: 'shortcut input trigger symbol at references 引用前缀 文件前缀' },
+    { id: 'completion-keywords', title: 'Suggest saved prompts by keyword', keywords: 'shortcut input suggestions bare keyword 关键词建议 提示词建议' },
+    { id: 'message-shortcuts', title: 'Keyboard shortcuts', keywords: 'sending enter steer queue draft 发送快捷键 立即发送 换行', kind: 'info' },
   ],
   savedSummary: config => `${(config.messageToolInitialLayout ?? MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT) === 'one-line' ? 'One-line' : 'Two-line'} input · Shortcut prefixes`,
   Pane({ config }) {

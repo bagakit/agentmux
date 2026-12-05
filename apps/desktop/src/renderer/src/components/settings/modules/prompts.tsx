@@ -14,7 +14,7 @@ export const promptsSettingsModule = {
   overviewShortcut: 3,
   description: 'Keep your everyday instructions close at hand.',
   icon: ThemeObjectPromptIcon,
-  keywords: 'message tool composer prompt preset shortcut keyword slash command snippet template library review changes summarize progress eli5 custom',
+  keywords: 'message tool composer prompt preset shortcut keyword slash command snippet template library review changes summarize progress eli5 custom quick replies 提示词库 常用指令 斜杠命令 快捷回复 提示词模板',
   savedSummary(config) {
     const count = resolveComposerShortcuts(config).length
     return `${count} ${count === 1 ? 'prompt' : 'prompts'}`

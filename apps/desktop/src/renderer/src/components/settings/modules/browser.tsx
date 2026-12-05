@@ -19,21 +19,24 @@ async function saveBrowser(value: BrowserPreferences, expected: BrowserPreferenc
   await saveConfigSlice((current, preferences: BrowserPreferences) => ({ ...current, browser: withPreferences(current.browser, preferences) }), value, expected)
 }
 
+const browserUse = { field: 'agent-automation', title: 'Browser Use', revealField: true } as const
+
 export const browserSettingsModule = {
   id: 'browser', archetype: 'preference',
   group: 'browser-use',
   title: 'Browser',
   description: 'Choose where new pages open and manage memory and agent access.',
   icon: ThemeObjectBrowserIcon,
-  keywords: 'browser resources memory release restore process idle agent automation drive page permission website new page window tab region space focus survey popup',
+  subpages: [browserUse],
+  keywords: 'browser & profiles 浏览器与配置文件 浏览器设置 browser resources memory release restore process idle agent automation drive page permission website new page window tab region space focus survey popup',
   searchTargets: [
     { id: 'new-page-space', title: 'New webpages in Space', keywords: 'website new page window tab region destination' },
     { id: 'new-page-focus', title: 'New webpages in Focus', keywords: 'website new page window tab region destination' },
     { id: 'new-page-survey', title: 'New webpages in Survey', keywords: 'website new page window tab region destination' },
-    { id: 'agent-automation', title: 'Agent automation', keywords: 'browser script page permission enable disable' },
-    { id: 'automatic-memory-release', title: 'Automatically release safe idle pages', keywords: 'browser resources memory release restore idle pages' },
-    { id: 'browser-resources', title: 'Browser resources', keywords: 'memory process release restore idle pages' },
-    { id: 'exit-check', title: 'Exit check', keywords: 'proxy exit ip address route network check' },
+    { id: browserUse.field, title: browserUse.title, description: 'Allow agents to interact with browser pages.', keywords: 'agent automation browser automation browser script page permission enable disable 浏览器使用 浏览器自动化 浏览器操作权限 网页操作权限' },
+    { id: 'automatic-memory-release', title: 'Automatically release safe idle pages', keywords: 'browser resources memory release restore idle pages 内存回收 自动释放闲置页面' },
+    { id: 'browser-resources', title: 'Browser resources', keywords: 'memory process release restore idle pages 浏览器资源 页面资源' },
+    { id: 'exit-check', title: 'Exit check', keywords: 'proxy exit ip address route network check 网络检查 出口检测' },
   ],
   savedSummary: (config) => config.browser.agentAutomation === true ? 'Automation on' : 'Automation off',
   Pane({ config, active }) {
