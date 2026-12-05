@@ -352,10 +352,18 @@ export class HookRunner {
           if (execution.status==='accepted') execution.issue = 'Original receipt unavailable. Refresh to check again.'
           continue
         }
+        // Do not make a confirmed acceptance depend on the separate result read.
+        if (execution.status==='unknown') {
+          await caller.assertCurrent()
+          if (this.stop.signal.aborted) return
+          const rules = this.store.hooks.rules!
+          rules.finish(id,'accepted',ref)
+          event.execution = rules.execution(id)!
+        }
         const page = await threads.readHistory({scheduleId,from:at,to:at+1,limit:1},caller.signal)
         const entry = page.entries.find(row => row.operationId === event.submissionId && row.agentSessionId === ref.agentSessionId)
         if (!entry || page.coverage==='unconfirmed') {
-          execution.issue = 'Original result unconfirmed. Refresh to check again.'
+          event.execution!.issue = 'Original result unconfirmed. Refresh to check again.'
           continue
         }
         const state = entry.nativeResult.state
@@ -367,7 +375,7 @@ export class HookRunner {
         event.execution = rules.execution(id)!
       } catch {
         caller.signal?.throwIfAborted()
-        execution.issue = 'Original receipt unavailable. Refresh to check again.'
+        event.execution!.issue = 'Original receipt unavailable. Refresh to check again.'
       }
     }
   }
