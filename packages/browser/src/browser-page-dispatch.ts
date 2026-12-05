@@ -312,9 +312,8 @@ export function createBrowserPageDispatch(
         const exact = options.exact === true
         const role = typeof options.role === 'string' ? options.role : undefined
         // A substring match takes "Save" for "Save draft"; exact and role say which one is meant.
-        await waitForBrowserCondition(context, `${role ? `a ${role}` : 'an element'} named ${exact ? 'exactly ' : ''}${JSON.stringify(wanted)}`, timeoutMs,
-          () => observation.hasElement(wanted, exact, role))
-        return await observation.publish()
+        return await waitForBrowserCondition(context, `${role ? `a ${role}` : 'an element'} named ${exact ? 'exactly ' : ''}${JSON.stringify(wanted)}`, timeoutMs,
+          observation.elementProbe(wanted, exact, role))
       }
       case 'waitForLoad':
         return await waitForBrowserLoad(context, args[0])

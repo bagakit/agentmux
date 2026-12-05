@@ -271,6 +271,36 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     }
   }
 
+  async function publishCapture(
+    { graph, scopeFacts, identity }: Awaited<ReturnType<typeof capture>>,
+    query: NormalizedBrowserSnapshotQuery,
+    start: number,
+    asText: boolean,
+    requiredIndex?: number
+  ) {
+    context.signal?.throwIfAborted()
+    checkNavigation(graph.navigationId)
+    const projected = projectBrowserSnapshot(graph, scopeFacts, query, requiredIndex)
+    const next = browserSnapshotBaseline(projected, identity, query)
+    const result = query.changes === true ? projectBrowserChanges(baseline, next) : projected
+    const output = asText ? renderBrowserSnapshotText(result, result.observation) : structuredClone(result)
+    const issued = new Set(result.nodes.flatMap(node => node.ref ? [node.ref] : []))
+    if (prior !== undefined) {
+      const ledger = ledgerFromSnapshot(graph, issued)
+      try { await context.writeLedger(ledger) } catch (error) {
+        localOnly(error)
+        // The store can discover an unreadable file after an earlier confirmed absence.
+        if (prior === null) prior = undefined
+      }
+    }
+    context.signal?.throwIfAborted()
+    checkNavigation(graph.navigationId)
+    published = { graph, issued, start }
+    recoveryGraph = null
+    baseline = next
+    return output
+  }
+
   function publish(options?: unknown, asText = false) {
     const query = parseBrowserSnapshotQuery(options)
     // A call queued behind an in-flight publication may not guess its future ref.
@@ -283,32 +313,29 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
       if (!ref || current) await preparePublication()
       const within = ref ? await (current ? handleIn(current.graph, ref) : recover(ref, work)) : undefined
       const start = counter + 1
-      const { graph, scopeFacts, identity } = within ? await captureWithin(query, within, work) : await capture(query, undefined, work)
-      checkNavigation(graph.navigationId)
-      const projected = projectBrowserSnapshot(graph, scopeFacts, query)
-      const next = browserSnapshotBaseline(projected, identity, query)
-      const result = query.changes === true ? projectBrowserChanges(baseline, next) : projected
-      const output = asText ? renderBrowserSnapshotText(result, result.observation) : structuredClone(result)
-      const issued = new Set(result.nodes.flatMap(node => node.ref ? [node.ref] : []))
-      if (prior !== undefined) {
-        const ledger = ledgerFromSnapshot(graph, issued)
-        try { await context.writeLedger(ledger) } catch (error) {
-          localOnly(error)
-          // The store can discover an unreadable file after an earlier confirmed absence.
-          if (prior === null) prior = undefined
-        }
-      }
-      checkNavigation(graph.navigationId)
-      published = { graph, issued, start }
-      recoveryGraph = null
-      baseline = next
-      return output
+      const observed = within ? await captureWithin(query, within, work) : await capture(query, undefined, work)
+      return await publishCapture(observed, query, start, asText)
     })
   }
 
-  function hasElement(name: string, exact: boolean, role?: string) {
-    return ordered(async () => (await capture()).graph.nodes.some(node =>
-      node.ref !== '' && (exact ? node.name === name : node.name.includes(name)) && (role === undefined || node.role === role)))
+  function elementProbe(name: string, exact: boolean, role?: string) {
+    const work = { axTrees: 0, axNodes: 0, layoutTrees: 0, cdpCommands: 0 }
+    const query = parseBrowserSnapshotQuery(undefined)
+    // Queue one poll at a time. A miss consumes no issued numbers, history or
+    // comparison state. Promote the private graph only after it actually matches.
+    return () => ordered(async () => {
+      context.signal?.throwIfAborted()
+      const observed = await capture(undefined, undefined, work)
+      context.signal?.throwIfAborted()
+      const { nodes } = observed.graph
+      const hit = nodes.findIndex(node => node.ref !== '' && (exact ? node.name === name : node.name.includes(name)) &&
+        (role === undefined || node.role === role))
+      if (hit < 0) return false
+      await preparePublication()
+      const start = counter + 1
+      for (const node of nodes) if (node.ref) node.ref = nextRef()
+      return await publishCapture(observed, query, start, false, hit)
+    })
   }
 
   function navigated() {
@@ -317,5 +344,5 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     // Keep the bounded prior observation only to explain the navigation fallback.
   }
 
-  return { publish, hasElement, resolve, resolveLatest, navigated }
+  return { publish, elementProbe, resolve, resolveLatest, navigated }
 }

@@ -1,6 +1,6 @@
 import type { BrowserPageContext } from './browser-page-context.js'
 
-type WaitContext = Pick<BrowserPageContext, 'pageInfo' | 'session' | 'remainingMillis'>
+type WaitContext = Pick<BrowserPageContext, 'pageInfo' | 'session' | 'remainingMillis' | 'signal'>
 
 /** 默认的等待上限。脚本整体还有自己的超时兜底，这里只防"一个 wait 把整轮吃光"。 */
 export const DEFAULT_WAIT_MS = 10_000
@@ -21,26 +21,38 @@ function urlCondition(wanted: unknown): (url: string) => boolean {
 }
 
 /** 等一个条件成立，超时就说清等的是什么、等了多久——"timeout" 三个字帮不了任何人。 */
-export async function waitForBrowserCondition(
-  context: Pick<WaitContext, 'remainingMillis'>,
+export async function waitForBrowserCondition<T>(
+  context: Pick<WaitContext, 'remainingMillis' | 'signal'>,
   what: string,
   timeoutMs: number,
-  probe: () => Promise<boolean>
-): Promise<void> {
+  probe: () => Promise<T | false>
+): Promise<T> {
   // Keep a margin so the reason below reaches the program before the program's own budget ends.
   const left = context.remainingMillis ? context.remainingMillis() - WAIT_RETURN_MARGIN_MS : Infinity
   const budget = Math.max(0, Math.min(timeoutMs, left))
   const capped = budget < timeoutMs
   const deadline = Date.now() + budget
-  for (;;) {
-    if (await probe()) return
-    if (Date.now() >= deadline) {
-      throw new Error(capped
-        ? `Stopped waiting for ${what} after ${budget}ms because this program's time is almost up. Earlier steps stand; take a snapshot to see the page, then continue in a new program.`
-        : `Timed out after ${timeoutMs}ms waiting for ${what}.`)
+  const { signal } = context
+  async function poll() {
+    for (;;) {
+      signal?.throwIfAborted()
+      const result = await probe()
+      if (result !== false) return result
+      if (Date.now() >= deadline) {
+        throw new Error(capped
+          ? `Stopped waiting for ${what} after ${budget}ms because this program's time is almost up. Earlier steps stand; take a snapshot to see the page, then continue in a new program.`
+          : `Timed out after ${timeoutMs}ms waiting for ${what}.`)
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))))
     }
-    await new Promise((resolve) => setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))))
   }
+  if (!signal) return await poll()
+  // The queue or CDP may be busy. Let cancellation reach the caller immediately.
+  return await new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    void poll().then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
 }
 
 export async function waitForBrowserLoad(context: WaitContext, timeout: unknown) {
@@ -48,8 +60,7 @@ export async function waitForBrowserLoad(context: WaitContext, timeout: unknown)
   const timeoutMs = typeof timeout === 'number' ? timeout : DEFAULT_WAIT_MS
   // "Loaded" belongs to one document. A readyState read is only kept when the page Main reports
   // is the same before and after it, so a navigation during the read cannot pass for the new page.
-  let loaded: { url: string; navigationId: string } | null = null
-  await waitForBrowserCondition(context, 'the page to finish loading', timeoutMs, async () => {
+  return await waitForBrowserCondition(context, 'the page to finish loading', timeoutMs, async () => {
     const before = context.pageInfo()
     const state = (await session.sendCommand('Runtime.evaluate', {
       expression: 'document.readyState',
@@ -57,11 +68,8 @@ export async function waitForBrowserLoad(context: WaitContext, timeout: unknown)
     })) as { result?: { value?: unknown } }
     const after = context.pageInfo()
     if (state.result?.value !== 'complete' || after.navigationId !== before.navigationId) return false
-    loaded = { url: after.url, navigationId: after.navigationId }
-    return true
+    return { url: after.url, navigationId: after.navigationId }
   })
-  // The page that finished, so a program can tell which document it now acts on.
-  return loaded
 }
 
 export async function waitForBrowserUrl(context: WaitContext, wanted: unknown, timeout: unknown) {
@@ -69,15 +77,11 @@ export async function waitForBrowserUrl(context: WaitContext, wanted: unknown, t
   // not a navigation it can act on. A string matches the whole URL; {contains} matches part of it.
   const timeoutMs = typeof timeout === 'number' ? timeout : DEFAULT_WAIT_MS
   const test = urlCondition(wanted)
-  let reached: { url: string; navigationId: string } | null = null
-  await waitForBrowserCondition(context, `the page to reach ${JSON.stringify(wanted)}`, timeoutMs, async () => {
+  return await waitForBrowserCondition(context, `the page to reach ${JSON.stringify(wanted)}`, timeoutMs, async () => {
     const page = context.pageInfo()
     if (!test(page.url)) return false
-    reached = { url: page.url, navigationId: page.navigationId }
-    return true
+    return { url: page.url, navigationId: page.navigationId }
   })
-  // A new document voids every ref; the program takes a fresh snapshot of the page it reached.
-  return reached
 }
 
 export async function waitForBrowserNetworkIdle(context: WaitContext, timeout: unknown) {

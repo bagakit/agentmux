@@ -53,11 +53,17 @@ export function parseBrowserSnapshotQuery(value: unknown): NormalizedBrowserSnap
 export function projectBrowserSnapshot(
   snapshot: BrowserPageSnapshot,
   facts: BrowserSnapshotScopeFacts,
-  query: NormalizedBrowserSnapshotQuery
+  query: NormalizedBrowserSnapshotQuery,
+  requiredIndex?: number
 ): BrowserScopedSnapshot {
   const scoped = facts.backendNodes === null ? snapshot.nodes : snapshot.nodes.filter((node) => facts.backendNodes!.has(browserSnapshotNodeIdentity(node)))
   const matched = query.interactiveOnly ? scoped.filter((node) => node.ref !== '') : scoped
   const nodes = matched.slice(0, query.maxNodes)
+  // A wait must return its hit even beyond the ordinary page prefix. Keep
+  // page order, the original budget, full graph ordinals and truncation facts.
+  if (requiredIndex !== undefined && requiredIndex >= query.maxNodes && matched[requiredIndex]) {
+    nodes[query.maxNodes - 1] = matched[requiredIndex]
+  }
   const subtree = query.within !== undefined || query.withinRef !== undefined
   return {
     url: snapshot.url,
