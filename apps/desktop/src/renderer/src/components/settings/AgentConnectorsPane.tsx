@@ -70,6 +70,7 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
     </section>
     <section className="settings-group" aria-label="Platforms">
       <header><h3>Platforms</h3></header>
+      <p className="settings-group-note">Choose a platform, then check Bot hosting before setting up a connection.</p>
       <ConnectorTypeGrid items={types} />
     </section>
   </div>

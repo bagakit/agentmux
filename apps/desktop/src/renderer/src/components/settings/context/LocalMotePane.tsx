@@ -54,7 +54,7 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
       {home?.issue && <p role="alert">{home.issue}</p>}
       {key && !home && homes.length > 0 && <p role="alert">The selected home is unavailable. Choose a Mote to continue.</p>}
       {directory.error && <p role="alert">{directory.error}</p>}
-      {!homes.length && !directory.reading && <Button onClick={() => onNavigate('mote')}>Open Motes</Button>}
+      {!homes.length && !directory.reading && <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
     </section>
     {home && children(home)}
     {footer}

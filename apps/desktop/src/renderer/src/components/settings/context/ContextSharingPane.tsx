@@ -78,9 +78,9 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
         </div>
       </div>
       <p>This snapshot shows saved settings and activity at last refresh. Live connection status is unknown.</p>
-      <p>Pausing stops reading, subscription sync and new triggers for one grant. Other grants, personal collection and delivered work stay unchanged.</p>
+      <p>Pausing keeps the grant but stops reading, sync and new triggers. Other grants, personal collection and delivered work stay unchanged.</p>
       <p>Retention applies to new records. Older messages may still contain text.</p>
-      {directory.error && <p role="alert">Could not verify Mote homes. Open Motes to check availability.</p>}
+      {directory.error && <p role="alert">Could not verify Mote homes. Check Mote availability in the directory.</p>}
       {action.error && <p role="alert">Revocation unconfirmed. Refresh to check access.</p>}
       {error ? <p role="alert">Sharing status unknown. Refresh to retry.</p> :
         !page ? <p role="status">Loading shared conversations…</p> :
@@ -114,7 +114,7 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                     <Button onClick={() => navigate('context-subscriptions')}>Subscriptions</Button>
                     <Button onClick={() => navigate('automation-hooks')}>Hooks</Button>
                     <Button onClick={() => navigate('context-access')}>Permissions</Button>
-                  </> : <Button onClick={() => onNavigate('mote')}>Open Motes</Button>}
+                  </> : <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
                   <Button disabled={action.saving} aria-expanded={revoking === subscriptionId}
                     onClick={() => confirm(subscriptionId)}>Revoke…</Button>
                 </div>

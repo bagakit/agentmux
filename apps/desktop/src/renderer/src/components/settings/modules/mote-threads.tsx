@@ -46,8 +46,8 @@ function MoteThreadsSettingsPane({ onClose }: Pick<SettingsPaneProps, 'onClose'>
       </section>)}
     </div>
     <section className="settings-group mote-thread-settings__destination" data-settings-field="mote-thread-workface">
-      <div><h3>Threads and settings per Mote</h3>
-        <p>Choose a Mote to find its Main settings, connected conversations and active work.</p></div>
+      <div><h3>All Motes</h3>
+        <p>Choose a Mote first to see all its Threads together.</p></div>
       <Button type="button" onClick={() => { onClose(); requestPmoTeamsTopicFloatingOpen() }}>Open Motes</Button>
     </section>
   </div>
@@ -55,7 +55,7 @@ function MoteThreadsSettingsPane({ onClose }: Pick<SettingsPaneProps, 'onClose'>
 
 export const moteThreadsSettingsModule = {
   id: 'mote-threads', archetype: 'reference', group: 'mote', title: 'Threads', icon: ThreadsIcon,
-  description: 'Where a Mote’s Agents work, and where to return to their conversations.',
+  description: 'Open Main settings or return to a Mote’s Club, External or Handson Threads.',
   keywords: 'mote thread agent session type 伙伴会话 对话线程 线程 会话 创建 接续',
   searchTargets: [
     ...threadKinds.map(({ id, title, keywords }) => ({ id, title: `${title} Thread`, keywords, kind: 'info' as const })),

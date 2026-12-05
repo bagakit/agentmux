@@ -21,13 +21,14 @@ export const topicSettingsModule = {
 
 export const motePromotionSettingsModule = {
   id: 'mote-promotion', archetype: 'preference', group: 'mote', title: 'Promotion', icon: PromotionIcon,
-  description: 'Turn a Topic into a Mote or continue an Agent’s work in a Mote.',
+  description: 'Allow or prevent new promotions from Topics and Agents.',
   keywords: 'mote thread promotion promote agent topic allow enable growth 晋升 允许 开关 伙伴 成长',
   searchTargets: [
     { id: 'promotion.enabled', title: 'Allow promotion', keywords: 'allow enable disable agent topic 允许 晋升 开关' },
+    { id: 'topic-directory', title: 'Topic → Mote', keywords: 'topic mote promote 主题晋升 话题晋升', kind: 'info' },
     { id: 'agent-promotion', title: 'Agent → Mote', keywords: 'agent mote thread 对话 伙伴 空间', kind: 'info' },
     { id: 'mote-configuration', title: 'Mote Profile and Quick mode', keywords: 'mote personality appearance main agent executor recovery connection 配置 人格 外观 连接', kind: 'action' }
   ],
-  savedSummary: config => config.promotion?.enabled === false ? 'Promotion is off' : 'Topic and Agent → Mote',
+  savedSummary: config => config.promotion?.enabled === false ? 'New promotions off' : 'New promotions allowed',
   Pane: PromotionSettingsPane
 } as const satisfies SettingsModule

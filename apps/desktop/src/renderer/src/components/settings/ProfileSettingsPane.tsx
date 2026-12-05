@@ -62,7 +62,7 @@ export function ProfileSettingsPane({ profile, onSave }: {
   }
 
   return <div className="settings-pane-stack settings-profile" aria-label="About Me">
-    <section className="settings-profile__identity" aria-label="Your identity">
+    <section className="settings-profile__identity" aria-labelledby="profile-identity-title">
       <div className="settings-profile__photo" data-settings-field="profile-photo">
       <div className="settings-profile__portrait" role="img" aria-label={value.displayName || 'Your avatar'}>
         {value.avatar ? <img src={value.avatar} alt="" /> : <><ThemeObjectUserIcon size={34} strokeWidth={1.5} aria-hidden="true" /><span className="settings-profile__portrait-label" aria-hidden="true">You</span></>}
@@ -73,7 +73,7 @@ export function ProfileSettingsPane({ profile, onSave }: {
       </div>
       </div>
       <div className="settings-profile__identity-text">
-        <div className="settings-profile__identity-heading"><h3>Your identity</h3><small>On this Mac</small></div>
+        <div className="settings-profile__identity-heading"><h3 id="profile-identity-title">Your identity</h3><small>On this Mac</small></div>
         <label htmlFor="profile-display-name" data-settings-field="display-name">Display name</label>
         <TextInput id="profile-display-name" aria-label="Display name" aria-describedby="profile-display-name-hint" value={value.displayName} maxLength={USER_PROFILE_NAME_LIMIT}
           placeholder="Your name" autoComplete="nickname" onChange={event => draft.setField('displayName', event.currentTarget.value)} />
@@ -99,9 +99,9 @@ export function ProfileSettingsPane({ profile, onSave }: {
     <section className="settings-profile__distribution">
       <label className="settings-profile__sharing" data-settings-field="profile-sharing">
         <Switch aria-label="Share with new agents" aria-describedby="profile-sharing-hint" checked={value.shareWithAgents} onChange={event => draft.setField('shareWithAgents', event.currentTarget.checked)} />
-        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">Your saved name and About are included when a new agent starts on this Mac. Existing conversations keep their context.</small></span>
+        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">Include your saved name and About when a new Agent starts on this Mac. Existing conversations keep their context.</small></span>
       </label>
-      <p className="settings-profile__note">Saved on this Mac. Your photo stays in conversations; only text is shared. Authorized agents can also read your saved profile through the settings CLI.</p>
+      <p className="settings-profile__note">Your photo stays in conversations. Sharing this introduction grants no access to your chats. Authorized Agents can also read your saved profile through the settings CLI.</p>
     </section>
     </div>
     <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} onSave={() => void save()} />

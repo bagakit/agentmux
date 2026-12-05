@@ -19,11 +19,11 @@ export const profileSettingsModule = {
     { id: 'display-name', title: 'Display name', keywords: 'name identity nickname 显示名称 昵称' },
     { id: 'profile-photo', title: 'Profile photo', keywords: 'avatar change photo image 个人头像' },
     { id: 'profile-about', title: 'About you and how you work', keywords: 'background collaboration context' },
-    { id: 'profile-sharing', title: 'Share with new agents', keywords: 'profile sharing context' },
+    { id: 'profile-sharing', title: 'Share with new agents', keywords: 'profile sharing name about introduction context 分享个人介绍 新智能体' },
   ],
   savedSummary(config) {
     const profile = resolveUserProfile(config.profile)
-    return profile.displayName || 'Make it yours'
+    return profile.displayName || 'Name, photo and introduction'
   },
   Pane({ config }) { return <ProfileSettingsPane profile={config.profile} onSave={saveProfile} /> }
 } as const satisfies SettingsModule

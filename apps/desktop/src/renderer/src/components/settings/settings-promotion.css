@@ -19,7 +19,6 @@
 .settings-promotion-policy__toggle > span { flex: 1; min-width: 0; display: grid; gap: var(--sp-2); }
 .settings-promotion-policy__toggle strong { color: var(--text); font-size: var(--fs-body); font-weight: 550; }
 .settings-promotion-policy__toggle small { color: var(--text-2); font-size: var(--fs-meta); line-height: 1.6; }
-.promotion-settings__routes h3 { margin: 0 0 8px; font-size: var(--fs-title); font-weight: 620; }
 .promotion-settings__routes dl { margin: 0; }
 .promotion-path { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; padding: 13px 0; border-block-start: 1px solid var(--line-soft); }
 .promotion-path dt { display: grid; align-content: start; gap: 4px; min-width: 0; }

@@ -27,9 +27,9 @@ export function LarkDocumentTitleSettings({ active }: { active: boolean }) {
 
   const original = apps?.find(app => app.config.connectionId === appId)
   const issueText = issue || (status.state === 'off' && status.issue ? linkPreviewIssue(status.issue) : '')
-  return <section className="connector-service-control" aria-label="Document title previews">
+  return <section className="connector-service-control" aria-label="Document title previews" data-settings-field="document-title-previews">
     <div className="connector-service-control__heading">
-      <div><h3>Document title previews</h3><p className="settings-group-note">Read titles on request using your account and a saved app on this device.</p></div>
+      <div><h3>Document title previews</h3><p className="settings-group-note">Read titles on request with your personal account and a saved app on this device. Preview authorization is separate from bot access.</p></div>
       <div className="connector-service-control__setting"><span role="status">{status.state === 'enabled' ? 'On' : status.state === 'off' ? 'Off' : 'Authorizing'}</span></div>
     </div>
     {status.state === 'off' && !apps ? <div className="connector-editor-actions">

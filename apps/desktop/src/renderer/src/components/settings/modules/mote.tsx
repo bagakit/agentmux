@@ -10,9 +10,14 @@ const MoteIcon = semanticIconComponent('object.mote')
 
 export const moteSettingsModule = {
   id: 'mote', archetype: 'preference', group: 'mote', title: 'Motes', icon: MoteIcon,
-  description: 'Directory view and your collaborators’ profiles.',
+  description: 'Choose how the Mote directory looks or open a Mote’s profile.',
   keywords: 'mote collaborator collaborators profile roles soul avatar directory list view size 伙伴名册 伙伴档案 伙伴头像',
-  savedSummary: config => `${moteDirectoryViewLabel(config.moteDirectoryView)} · ${config.moteDirectoryAvatarSize ?? MOTE_DIRECTORY_AVATAR_SIZE_DEFAULT}px · Profiles and SOUL`,
+  searchTargets: [
+    { id: 'mote-directory-view', title: 'Directory view', keywords: 'list collaborators 伙伴名册 目录视图 列表' },
+    { id: 'mote-avatar-size', title: 'Avatar size', keywords: 'mote size 伙伴头像尺寸 头像大小' },
+    { id: 'mote-profiles', title: 'Open Motes to edit profiles and SOUL', keywords: 'avatar behavior 伙伴档案 人格 角色', kind: 'action' }
+  ],
+  savedSummary: config => `${moteDirectoryViewLabel(config.moteDirectoryView)} · ${config.moteDirectoryAvatarSize ?? MOTE_DIRECTORY_AVATAR_SIZE_DEFAULT} px`,
   Pane({ config, onClose }) {
     async function saveView(value: MoteDirectoryDisplay, expected: MoteDirectoryDisplay): Promise<void> {
       await saveConfigSlice((current, display: MoteDirectoryDisplay) => ({ ...current, moteDirectoryView: display.view, moteDirectoryAvatarSize: display.avatarSize }), value, expected)

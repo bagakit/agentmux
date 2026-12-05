@@ -41,17 +41,16 @@ function PromotionPath({ from, to, action, result }: { from: string; to: string;
 
 export function PromotionSettingsPane({ config, onClose }: Pick<SettingsPaneProps, 'config' | 'onClose'>) {
   return <div className="settings-pane-stack promotion-settings">
+    <PromotionSettings config={config} />
     <section className="settings-concept-intro promotion-settings__intro" aria-label="Promotion">
       <div className="settings-concept-intro__copy">
         <PromotionMark className="promotion-settings__mark" size={19} aria-hidden="true" />
-        <h3 className="settings-concept-intro__title">Give ongoing work a home.</h3>
-        <p className="settings-concept-intro__description">Make a Topic a lasting collaborator, or carry an Agent’s work into a Mote.</p>
+        <h3 className="settings-concept-intro__title" id="promotion-routes-title">Paths into a Mote</h3>
+        <p className="settings-concept-intro__description">A Topic gains its own identity. An Agent’s work continues in a new or existing Mote.</p>
       </div>
       <div className="settings-concept-intro__art" aria-hidden="true"><img src={promotionArt} alt="" loading="lazy" decoding="async" draggable={false} /></div>
     </section>
-    <PromotionSettings config={config} />
     <section className="settings-group promotion-settings__routes" aria-labelledby="promotion-routes-title">
-      <h3 id="promotion-routes-title">Paths into a Mote</h3>
       <section data-settings-field="topic-directory" aria-label="Topic → Mote">
         <dl>
           <PromotionPath from="Topic" to="Mote" action="Promote the Topic"

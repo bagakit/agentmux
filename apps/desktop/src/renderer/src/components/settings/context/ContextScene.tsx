@@ -15,18 +15,18 @@ const scenes = {
     art: [navigatorArt]
   },
   sources: {
-    title: 'Choose what to keep',
-    description: 'Collect on demand or in the background, starting with the last 24 hours. You decide what to share with a Mote.',
+    title: 'Personal collection',
+    description: 'Collect on demand or in the background, starting with the last 24 hours. Saving a source grants no Mote access.',
     art: [routeReader]
   },
   access: {
-    title: 'Share on your terms',
+    title: 'Read access and one-time approvals',
     description: 'Choose a Mote and its reading limits. Sending as you always needs approval for the exact message and destination.',
     art: [steward, seal]
   },
   subscriptions: {
-    title: 'Control what reaches your Mote',
-    description: 'Pausing stops this Mote’s reading, subscription sync and triggers. Other grants and work already delivered are unaffected.',
+    title: 'Delivery to one Mote',
+    description: 'Pausing keeps the grant but stops reading, sync and triggers for that conversation. Other grants and work already delivered are unaffected.',
     art: [companion, ledger]
   }
 }

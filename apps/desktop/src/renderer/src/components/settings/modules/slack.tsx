@@ -7,9 +7,9 @@ const artwork = new URL('../../../assets/connector-icons/slack.png', import.meta
 function ChannelIcon({ size = 14 }: { size?: number | undefined }) { return <img src={artwork} width={size} height={size} alt="" /> }
 export const slackSettingsModule = {
   id: 'slack', archetype: 'console', group: 'connectors', connectorIdentity: 'agent', title: platform.title,
-  description: 'Connect a Slack bot to share Agent conversations in your workspace.',
+  description: 'Connect a Slack bot with bot and app tokens from the same Socket Mode app.',
   channel: { adapterId: platform.adapterId, domains: [{ domain: platform.domain, title: platform.title }], icon: ChannelIcon },
-  icon: ChannelIcon, keywords: 'slack channel bot token socket mode app mention slack bot slack 机器人 频道 群 机器人 工作区',
+  icon: ChannelIcon, keywords: 'slack channel bot token app token socket mode app mention slack bot slack 机器人 频道 群 机器人 工作区',
   savedSummary: () => 'Workspace, bot tokens and channel setup',
   Pane({ active, onClose, navigationRequest }) { return <ConnectionHostingSettings platform={platform} platformIcon={ChannelIcon} active={active} channel="slack" onClose={onClose} navigationRequest={navigationRequest} /> }
 } as const satisfies SettingsModule

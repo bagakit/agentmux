@@ -192,8 +192,11 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       </div>
     </section>
     <section className="context-line">
-      <div><h3>Share a conversation</h3><p>Manage what each Mote can read, independently of personal collection.</p></div>
-      <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
+      <div><h3>Sharing with Motes</h3><p>Review existing grants by conversation or set reading limits for a Mote.</p></div>
+      <div className="context-actions">
+        <Button onClick={() => onNavigate('context-sharing')}>Sharing Overview</Button>
+        <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
+      </div>
     </section>
   </div>
 }

@@ -55,15 +55,16 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
   const loading = Object.keys(results).length < platforms.length
   return <div className="context-account-picker">
     <div className="context-line">
-      <h3>Your accounts</h3>
+      <h3>Personal accounts on this Host</h3>
       <Button onClick={() => refresh(n => n + 1)}>Refresh accounts</Button>
     </div>
     <ConnectorInstanceList items={rows} />
     {loading && <p role="status">Loading accounts…</p>}
     {platforms.map(({ id, name }) => typeof results[id] === 'string' && <p key={id} role="alert">{name} · {results[id]}</p>)}
     {!rows.length && !loading && Object.values(results).every(item => typeof item !== 'string') &&
-      <p>Connect your first account below. No messages will be read.</p>}
+      <p>No saved accounts or token files on this Host.</p>}
     <h3>Connect an account</h3>
+    <p>Verification checks your identity without reading messages or granting access to a Mote.</p>
     <ConnectorTypeGrid items={platforms.map(adapter => {
       const result = results[adapter.id]
       const custom = typeof result !== 'string' && result?.custom
@@ -202,7 +203,6 @@ export function AccountPicker({ initialAdapter, initialAccountId, ...props }: Ac
 
 export function HumanConnectorsPane({ active, onNavigate }: SettingsPaneProps) {
   return <div className="settings-pane-stack context-settings">
-    <ContextScene scene="account" />
     <section><HumanDirectory active={active} open={({ adapter, accountId, file }) =>
       onNavigate({ section: adapter.page, field: file ? 'file' : undefined, humanAccountId: accountId })} /></section>
   </div>
