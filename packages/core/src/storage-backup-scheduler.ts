@@ -104,14 +104,14 @@ export class BackupScheduler {
     }
     for (const id of selected ?? this.sources.keys()) {
       const { elapsedMs = 0, hashedBytes = 0 } = costs.get(id) ?? {}
+      const digestDelay = id === providerSource ? Math.min(hashedBytes * 1000 / nativeBytesPerSecond, maximumRetryDelay) : 0
+      const cost = Math.max(elapsedMs, digestDelay)
       if (resourceGaps.has(id)) {
-        this.sourceSchedule.set(id, deferCaptureRetry(this.sourceSchedule.get(id), resourceGaps.get(id), elapsedMs))
+        this.sourceSchedule.set(id, deferCaptureRetry(this.sourceSchedule.get(id), resourceGaps.get(id), cost))
         this.dirtySources.add(id)
       } else {
         // Allow an expensive owner to rest for up to one retry window.
         // Never schedule work solely because a cooldown has elapsed.
-        const digestDelay = id === providerSource ? hashedBytes * 1000 / nativeBytesPerSecond : 0
-        const cost = Math.max(elapsedMs, digestDelay)
         if (cost > captureDelay) this.sourceSchedule.set(id, { delay: 0, due: performance.now() + Math.min(cost, maximumRetryDelay) })
         else this.sourceSchedule.delete(id)
       }
