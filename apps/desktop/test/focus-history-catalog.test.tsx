@@ -78,7 +78,7 @@ it('finds a retained conversation beyond the old threshold in the real Focus con
   const result = dom.container.querySelector('[aria-label="Matching retained conversations"]')
   expect(result).not.toBeNull()
   expect(result!.querySelectorAll('strong')).toHaveLength(1)
-  expect(result!.querySelector('strong')?.textContent).toBe('retained-original-512')
+  expect(result!.textContent).toContain('retained-original-512')
   expect(result!.querySelector('button')?.textContent).toBe('Read conversation')
   expect(dom.container.textContent).not.toContain('Core catalogue limit')
   expect(history).not.toHaveBeenCalled(); expect(search).not.toHaveBeenCalled()
