@@ -1035,8 +1035,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     }
     const alignCards = entries.some(entry => entry.mode === 'pinned-only')
     const pinCardWidth = alignCards && laneMetrics.width > 0 ? focusCardColumnWidth(laneMetrics) : undefined
-    return <FocusScanLaneContent list={list} icons={lane.collection ? spaceObjectIcons : undefined} alignCards={alignCards} lane={lane} compact={compact}
-    contexts={contexts} ordinary={ordinary} compareCards={compareSearchCards} observedGroupChange={observedGroupChange}
+    return <FocusScanLaneContent list={list} icons={lane.collection ? spaceObjectIcons : undefined} alignCards={alignCards} lane={lane}
+    contexts={contexts} ordinary={ordinary} compareCards={compareSearchCards} observedGroupChange={observedGroupChange} unreadGroupChange={unreadGroupChange}
     heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
     pins={pinGroup && entries.length ? topics => <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name}
       entries={entries} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} cardWidth={pinCardWidth} /> : undefined}

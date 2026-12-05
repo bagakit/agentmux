@@ -137,22 +137,6 @@
 .focus-project-lanes__row[data-focus-source='mote'] { background: color-mix(in srgb, var(--purple) 5%, transparent); }
 .focus-project-lanes__row[data-focus-source='survey'] { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
 .focus-project-lanes__source { flex: none; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); color: var(--text-3); }
-.focus-project-lanes__title {
-  container: focus-bar / inline-size;
-  display: flex; align-items: center; min-width: 0;
-  background: color-mix(in srgb, var(--text) 11%, transparent);
-  border-bottom: 1px solid var(--line);
-  --text-3: var(--text-2);
-}
-.focus-project-lanes__title .focus-project-lanes__label strong { color: var(--text); font-weight: 600; }
-.focus-project-lanes__title > .focus-project-lanes__heading { flex: 1; }
-.focus-project-lanes__status-rail { display: flex; align-items: center; flex: none; margin: 0 8px 0 auto; }
-.focus-project-lanes__status-rail > .focus-context-group__header { justify-content: center; width: 24px; padding: 0; color: var(--text-3); }
-.focus-project-lanes__status-rail > [data-visible-state='true'] { width: auto; padding: 0 var(--sp-2); }
-.focus-project-lanes__heading {
-  container: focus-heading / inline-size;
-  display: flex; align-items: center; min-height: 26px; min-width: 0; gap: var(--sp-2); padding: 2px var(--sp-2);
-}
 .focus-project-lanes__row[data-focus-current='true'] .focus-project-lanes__title { box-shadow: inset 3px 0 var(--text-2); }
 .focus-project-lanes__row[data-focus-current='true'] .focus-project-lanes__title .focus-project-lanes__label strong { font-weight: 700; }
 .focus-project-lanes__axis { display: inline-flex; align-items: center; flex: 0 1 auto; max-width: 100%; gap: 4px; min-width: 0; padding: 2px 0; border: 0; background: transparent; color: var(--text-2); text-align: left; cursor: pointer; }
@@ -192,6 +176,6 @@
 .focus-context-group__header span { font-variant-numeric: tabular-nums; }
 .focus-context-group__bucket { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .focus-context-group__count { position: relative; top: -3px; display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: color-mix(in srgb, currentColor 10%, transparent); font-size: 10px; line-height: 14px; font-weight: 500; }
-.focus-context-group[data-bucket='attention'] > .focus-context-group__header, .focus-project-lanes__status-rail > [data-visible-state='true'][data-bucket='attention'] { color: var(--amber); background: color-mix(in srgb, var(--amber) 5%, transparent); }
-.focus-context-group[data-bucket='working'] > .focus-context-group__header, .focus-project-lanes__status-rail > [data-visible-state='true'][data-bucket='working'] { color: var(--green); background: color-mix(in srgb, var(--green) 5%, transparent); }
-.focus-context-group[data-bucket='results'] > .focus-context-group__header, .focus-project-lanes__status-rail > [data-visible-state='true'][data-bucket='results'] { color: var(--blue); background: color-mix(in srgb, var(--blue) 5%, transparent); }
+.focus-context-group[data-bucket='attention'] > .focus-context-group__header { color: var(--amber); background: color-mix(in srgb, var(--amber) 5%, transparent); }
+.focus-context-group[data-bucket='working'] > .focus-context-group__header { color: var(--green); background: color-mix(in srgb, var(--green) 5%, transparent); }
+.focus-context-group[data-bucket='results'] > .focus-context-group__header { color: var(--blue); background: color-mix(in srgb, var(--blue) 5%, transparent); }
