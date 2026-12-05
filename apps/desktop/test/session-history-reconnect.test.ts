@@ -14,8 +14,9 @@ const config = { ...composerConfig, hosts: [...composerConfig.hosts,
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 function agent(id: string, hostId = 'local', sourceId = id) {
@@ -462,7 +463,7 @@ it.each(['history', 'source failure', 'transport failure'] as const)(
   'keeps the new Run’s notice and input when a reader takes over an in-flight batch with %s', async outcome => {
     const original = agent('handoff'), peer = agent('unchanged')
     const { histories } = harness([original, peer])
-    const pending = Promise.withResolvers<SessionTimelineObservation[]>()
+    const pending = deferred<SessionTimelineObservation[]>()
     histories.mockReturnValueOnce(pending.promise)
     const release = observe(original, true)
     observe(peer, true)
@@ -474,7 +475,7 @@ it.each(['history', 'source failure', 'transport failure'] as const)(
     const next = { ...original, control: { ...original.control, run }, timelineObservation: notice }
     // An unsent input cannot keep the body alive. Only the new reader can.
     const queue = [{ operationId: 'captured', text: 'New input', status: 'queued' as const,
-      runId: run.runId, awaitingExplicitSend: true, promptCondition: null }]
+      runId: run.runId, awaitingExplicitSend: true as const, promptCondition: null }]
     useAppStore.setState({ sessions: [next, peer], agentSteerQueues: { [next.id]: queue } })
     observe(next)
     release()
