@@ -158,11 +158,11 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
     const icon = mark.querySelector('svg'), art = icon.querySelector('use').getBBox()
     return { id: icon.dataset.semanticIcon, title: mark.title, ink: art.width > 0 && art.height > 0, top: mark.getBoundingClientRect().top }
   })`)
-  const incomingIcon = 'object.agent-created-by', outgoingIcon = 'object.agent-created-others'
+  const incomingIcon = 'object.agent-creation', outgoingIcon = 'object.agent-created-others'
   const scenarios = [['working', [outgoingIcon]], ['coverage', [outgoingIcon, incomingIcon]], ['audit', [incomingIcon]], ['reading', []]]
   for (const [id, expected] of scenarios) {
     const actual = await marks(id)
-    assert.deepEqual(actual.map(mark => mark.id), expected, 'Cards use different creation direction glyphs for ' + id)
+    assert.deepEqual(actual.map(mark => mark.id), expected, 'Cards identify the source port and the creation category at its target for ' + id)
     assert.ok(actual.every(mark => mark.ink), 'Each displayed direction resolves to rendered artwork')
   }
   const both = await marks('coverage')
@@ -382,6 +382,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   await click(button('working'))
   await reveal('audit')
   await until('two-hop creation caption', () => read(`document.querySelector('.focus-creation-hops')?.textContent === '2 跳'`))
+  assert.equal(await read(`document.querySelector('${slot('audit')} [data-focus-creation-port="incoming"] svg')?.dataset.semanticIcon`), 'object.link')
   await read("document.querySelector('.focus-creation-hops').parentElement.focus()")
   await until('Cards expose the original path', () => read(`document.querySelector('[role="tooltip"]')?.textContent.includes('补齐周报的渠道覆盖率')`))
   await capture('filtered-path-cards.png', 'The Cards path connects only visible endpoints and discloses its two original edges')

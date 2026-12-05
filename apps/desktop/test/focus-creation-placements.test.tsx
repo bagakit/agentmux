@@ -3,13 +3,14 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FocusCardConnections, FocusCreationMarks, rememberFocusCardPlacement } from '../src/renderer/src/components/FocusCardConnections'
+import { FocusCreationBranch } from '../src/renderer/src/components/FocusCreationBranch'
 import { FocusPlacementCard } from '../src/renderer/src/components/FocusPlacementCard'
-import { focusAgentCreations, focusSelectedCreations } from '../src/renderer/src/lib/focus-agent-creations'
+import { focusAgentCreations, focusCreationTree, focusSelectedCreations, type FocusCreationEdge } from '../src/renderer/src/lib/focus-agent-creations'
 import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { unobservedFocusContext } from '../src/renderer/src/lib/focus-source-model'
 import { FocusPlacementScope } from '../src/renderer/src/lib/use-focus-context-placements'
 
-const edges = [{ from: 'creator', to: 'child', creator: 'Creator', child: 'Child' }]
+const edges: FocusCreationEdge[] = [{ kind: 'creation', from: 'creator', to: 'child', creator: 'Creator', child: 'Child' }]
 let host: HTMLDivElement, root: Root
 let geometryReads: number
 let observed: Set<Element>
@@ -252,7 +253,7 @@ it.each([4, 40])('indexes only the creation endpoints when one recap changes amo
     return act(async () => root.render(<Board relations={relations.map(edge => ({ ...edge, from: 'creator', to: 'child' }))} />))
   }
   const initial = focusSelectedCreations(project(), from).edges
-  expect(initial).toEqual([{ from, to, creator: 'Original', child: 'Result' }])
+  expect(initial).toEqual([{ kind: 'creation', from, to, creator: 'Original', child: 'Result' }])
   await renderEdge(initial)
   await selectCard(210)
   await ring(210)
@@ -324,4 +325,57 @@ it('links each first visible descendant across an unmounted Agent and stops at c
   expect(query).toHaveBeenCalledOnce()
   expect(focusSelectedCreations(read(middle, { ...middle, id: 'duplicate' }), from, visible).edges).toEqual([])
   expect(focusSelectedCreations(read(middle), from).edges.map(edge => [edge.child, edge.via])).toEqual([['Middle', undefined]])
+})
+
+function forkedChild() {
+  const middle = sourceContext('child-runtime', 'child', 'Middle')
+  const leaf = sourceContext('child-runtime', 'result', 'Review')
+  const parent = sourceContext('parent-runtime', 'creator', 'Original')
+  const creation = focusAgentCreations([...creationSources, {
+    hostId: 'child-host', agentSessionId: 'result', state: 'active', history: {
+      creation: { createOperationId: 'fork-review', initialPrompt: 'not-requested' },
+      forkedFrom: { agentSessionId: 'child', expectedRun: { runId: 'selected-run' },
+        expectedNativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'thread' } }
+    }
+  }], [parent, middle, leaf], [], routes)
+  const key = (item: typeof leaf) => focusContextIdentityKey(item.hostId, item.id)
+  return { creation, parent, middle, leaf, key }
+}
+
+it('retains the direct derivation across an incoming card arrow and a cross-group list reference', async () => {
+  const { creation, parent, middle, leaf, key } = forkedChild()
+  const all = new Set([parent, middle, leaf].map(key))
+  const incoming = focusSelectedCreations(creation, key(leaf), all).edges
+  expect(incoming).toMatchObject([{ kind: 'derivation', from: key(middle), to: key(leaf) }])
+  await act(async () => root.render(<Board relations={incoming.map(edge => ({ ...edge, from: 'creator', to: 'child' }))} />))
+  await selectCard(210)
+  await ring(210)
+  const arrow = host.querySelector('.focus-creation-edge')!
+  expect(arrow.getAttribute('aria-label')).toBe('Review derived from Middle')
+  const marker = arrow.querySelector('.focus-creation-line')!.getAttribute('marker-end')!.slice(5, -1)
+  expect(document.getElementById(marker)?.querySelector('path')?.getAttribute('fill')).toBe('none')
+
+  const groups = { working: [middle], idle: [], attention: [], results: [] }
+  const row = focusCreationTree(groups, creation, all, new Set()).rows.get(key(middle))!
+  const open = vi.fn()
+  await act(async () => root.render(<FocusCreationBranch branch={row} guides name={middle.name} onOpenRelated={open} />))
+  const reference = host.querySelector<HTMLButtonElement>('.focus-creation-references button')!
+  expect(reference.getAttribute('aria-label')).toContain('Direct derivation')
+  expect(reference.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('object.branch')
+  await act(async () => reference.click())
+  expect(open).toHaveBeenCalledWith(leaf, reference)
+})
+
+it('explains a mixed hidden chain lazily and keeps the original parent distinct from the visible ancestor', () => {
+  const { creation, parent, leaf, key } = forkedChild()
+  const visible = new Set([key(parent), key(leaf)])
+  const selected = focusSelectedCreations(creation, key(parent), visible)
+  expect(selected.edges).toMatchObject([{ kind: 'path', from: key(parent), to: key(leaf), via: { hops: 2 } }])
+  const path = selected.edges[0]!.via!
+  expect(path.labels()).toBe('Original → Middle → Review')
+  expect(path.steps()).toEqual([
+    { from: 'Original', to: 'Middle', kind: 'creation', source: 'spawn' },
+    { from: 'Middle', to: 'Review', kind: 'derivation', source: 'fork' }
+  ])
+  expect(path.steps()).toBe(path.steps())
 })
