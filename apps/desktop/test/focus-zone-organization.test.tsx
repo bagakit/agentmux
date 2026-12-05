@@ -68,7 +68,7 @@ async function collection(confirmed=true,multiple=false,global?:'cards'|'section
  const viewport=createFocusCardViewport()
  const contexts=topics.map(t=>agentContextForSession({...composerSession('task-'+t.topicId),label:'Task '+t.topicId,workspacePath:t.path,status:{state:'working',source:'native-hook',observedAt:Date.now()}},undefined,undefined,undefined,t.topicId))
  useAppStore.setState({config:{...composerConfig,focus:{recentActivityHours:48,...(global?{topicPresentation:global}:{})}}})
- await dom.render(<FocusProjectLanes resourceMenus lanes={[lane]} selectedProjectKey="" onSelect={()=>{}} renderLane={(scan,heading,compact)=><FocusScanLaneContent lane={scan} contexts={contexts} compact={compact} heading={heading} metrics={{width:600,padding:4,gap:2,cardGap:2}} renderCards={(rows,_columns,tags,sections)=><FocusContextCards contexts={rows} viewport={viewport} topics={tags} sections={sections} visible scrollRef={{current:null}} selectedId={null} onSelect={()=>{}} goalLinks={new Map()} identities={new Map()}/>}/>}/> )
+ await dom.render(<FocusProjectLanes resourceMenus lanes={[lane]} selectedProjectKey="" onSelect={()=>{}} renderLane={(scan,heading,compact)=><FocusScanLaneContent lane={scan} contexts={contexts} compact={compact} heading={heading} metrics={{width:600,padding:4,gap:2,cardGap:2}} renderCards={(rows,_columns,_changes,tags,sections)=><FocusContextCards contexts={rows} viewport={viewport} topics={tags} sections={sections} visible scrollRef={{current:null}} selectedId={null} onSelect={()=>{}} goalLinks={new Map()} identities={new Map()}/>}/>}/> )
  return dom.container.querySelector<HTMLElement>('[data-focus-zone-presentation]')!
 }
 it('an unconfigured Collection uses sections and its original preferences present the same default',async()=>{
@@ -122,6 +122,8 @@ it('a conflicting header save keeps its intent for explicit review and retry ins
  })
  await mode('sections')
  const status=dom.container.querySelector('.focus-zone-layout__status')!
+ expect(status.closest('.focus-project-lanes__title')).toBeNull()
+ expect(status.closest('.focus-project-lanes__track')?.querySelector('[data-focus-zone-layout]')?.getAttribute('data-focus-container-key')).toBe(zoneKey)
  expect(status.textContent).toContain('changed since'); expect(status.textContent).toContain('Requested: Sections')
  expect(useAppStore.getState().config?.focus?.zonePresentations).toEqual([{key:zoneKey,presentation:'cards'}])
  await click('Review current layout'); await click('Retry layout')
@@ -133,7 +135,7 @@ it('one original Context in two worktree Zones keeps both exact actionable label
  const lane=(id:string,hostId='local'):FocusScanLane=>({...topic(id),hostId,projectId:'root',workspaceId:id,projectWorkspaceId:'root',topicId:null,objectKind:undefined,labels:['Original project',id],contextRefs:[{hostId,id:'shared'}],activeAgentRefs:[{hostId,id:'shared'}]})
  useAppStore.setState({config:{...composerConfig,focus:{recentActivityHours:48,zonePresentations:[{key:zoneKey,presentation:'sections'}]}}})
  await dom.render(<FocusProjectLanes resourceMenus lanes={[lane('first'),lane('second'),lane('third','remote')]} selectedProjectKey={projectKey} currentLaneId="second" onSelect={()=>{}} renderLane={(scan,heading)=><FocusScanLaneContent lane={scan} contexts={scan.hostId==='local'?contexts:[]} heading={heading} metrics={{width:600,padding:4,gap:2,cardGap:2}}
- renderCards={(rows,_columns,tags,sections)=><FocusContextCards contexts={rows} viewport={viewport} topics={tags} sections={sections} visible scrollRef={{current:null}} selectedId={null} onSelect={()=>{}} goalLinks={new Map()} identities={new Map()}/>}/>}/> )
+ renderCards={(rows,_columns,_changes,tags,sections)=><FocusContextCards contexts={rows} viewport={viewport} topics={tags} sections={sections} visible scrollRef={{current:null}} selectedId={null} onSelect={()=>{}} goalLinks={new Map()} identities={new Map()}/>}/>}/> )
  const frames=[...dom.container.querySelectorAll<HTMLElement>('[data-project-group-key]')]
  expect(frames.map(f=>f.dataset.focusZonePresentation)).toEqual(['sections','cards'])
  expect(frames[0]!.querySelectorAll('button.focus-context')).toHaveLength(1)

@@ -60,19 +60,17 @@ it('aggregates activity across every checkout of the original Host/Project befor
   expect(lanes.map(lane => lane.projectId)).toEqual(['older', 'older', 'newer', 'unknown'])
 })
 
-it('shows current activity immediately but coalesces changing project order in a bounded window', async () => {
+it('moves unoccupied projects with each new activity without remounting their cards', async () => {
   await act(async () => root.render(createElement(GlobalFocusSurface)))
   expect(order()).toEqual(['newer', 'older', 'unknown'])
   const original = container.querySelector('[data-session-id="older"]'), controls = useAppStore.getState().sessions.map(session => session.control)
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const page = vi.spyOn(api.sessions, 'historyPage')
   await task('older', now)
-  expect(order()).toEqual(['newer', 'older', 'unknown'])
+  expect(order()).toEqual(['older', 'newer', 'unknown'])
   expect(container.querySelector('[data-project-id="older"] time')?.getAttribute('dateTime')).toBe(new Date(now).toISOString())
-  await act(async () => vi.advanceTimersByTime(2000))
   await task('newer', now + 1)
+  expect(order()).toEqual(['newer', 'older', 'unknown'])
   await task('older', now + 2)
-  await act(async () => vi.advanceTimersByTime(1000))
   expect(order()).toEqual(['older', 'newer', 'unknown'])
   expect(container.querySelector('[data-session-id="older"]')).toBe(original)
   expect(useAppStore.getState().sessions.map(session => session.control)).toEqual(controls)
@@ -80,7 +78,7 @@ it('shows current activity immediately but coalesces changing project order in a
   expect(page).not.toHaveBeenCalled()
 })
 
-it('does not turn bytes, heartbeat, focus visits or hidden updates into task activity', async () => {
+it('ignores bytes, heartbeat and visits but shows real activity on returning to Focus', async () => {
   await act(async () => root.render(createElement(GlobalFocusSurface)))
   const before = container.querySelector('[data-project-id="older"] time')?.getAttribute('dateTime')
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => ({ ...session, updatedAt: now, latestOutputBytes: 1000, status: { ...session.status, observedAt: now } })),
@@ -89,10 +87,10 @@ it('does not turn bytes, heartbeat, focus visits or hidden updates into task act
   expect(container.querySelector('[data-project-id="older"] time')?.getAttribute('dateTime')).toBe(before)
   expect(container.querySelector('[data-project-id="unknown"] .focus-project-lanes__activity')?.textContent).toBe('Activity unknown')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  await task('older', now)
   await act(async () => useAppStore.setState({ mainSurface: 'workbench' }))
   await act(async () => vi.advanceTimersByTime(4000))
   expect(order()).toEqual(['newer', 'older', 'unknown'])
+  await task('older', now)
   await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
   expect(order()).toEqual(['older', 'newer', 'unknown'])
 })
