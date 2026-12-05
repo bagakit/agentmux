@@ -1,3 +1,4 @@
+import { projectLinks } from './project-links.js'
 import { applyProjectTemplate } from './project-template.js'
 import { projectKnowledge, changeProjectSource } from './project-knowledge.js'
 import { parseTopicParams, type TopicMethod, type TopicParams, type TopicResult, type AgentMuxRpcCallContext } from '@agentmux/core'
@@ -203,6 +204,10 @@ export function createHostContent(options: {
     moteGroupFiles: createHostMoteGroupFiles({ spatial: options.spatial, workspace, topics: scratch, files: ordinary }), notebookStore, notebookObservation, agentPromotions, topics: {
     call: async <M extends TopicMethod>(method: M, params: TopicParams<M>, context?: AgentMuxRpcCallContext): Promise<TopicResult<M>> => {
       const content = await owners()
+      if (method === 'topic.project.links' || method === 'topic.project.link') {
+        const input = method === 'topic.project.link' ? parseTopicParams('topic.project.link', params) : parseTopicParams('topic.project.links', params)
+        return await projectLinks(input, content, options.spatial, context) as TopicResult<M>
+      }
       if (method === 'topic.knowledge.project') return await projectKnowledge(parseTopicParams('topic.knowledge.project', params), content.files, options.spatial, context) as TopicResult<M>
       if (method === 'topic.knowledge.source') return await changeProjectSource(parseTopicParams('topic.knowledge.source', params), content.files, options.spatial, context) as TopicResult<M>
       if (method === 'topic.knowledge.template') return await applyProjectTemplate(parseTopicParams('topic.knowledge.template', params), content.files, options.spatial, context) as TopicResult<M>

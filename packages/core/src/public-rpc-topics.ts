@@ -1,3 +1,6 @@
+import { parseProjectLinkParams, parseProjectLinks, type ProjectLinksQuery, type ProjectLinkChange, type ProjectLinks, type ProjectLinkReceipt } from './public-rpc-project-links.js'
+export * from './public-rpc-project-links.js'
+export * from './project-markdown-sections.js'
 import { parseProjectKnowledgeParams, parseProjectKnowledgeResult, type ProjectKnowledgeQuery, type ProjectKnowledgeChange, type ProjectKnowledgeListing, type ProjectKnowledgeReceipt } from './public-rpc-project-knowledge.js'
 import { parseProjectTemplateParams, parseProjectTemplateResult, type ProjectTemplateParams, type ProjectTemplateResult } from './public-rpc-project-template.js'
 export * from './public-rpc-project-knowledge.js'
@@ -83,6 +86,8 @@ export type TopicSearchObservation = { record: TopicSearchRecord; history: 'save
 export type TopicSearchHistory = { records: TopicSearchRecord[]; hasMore: boolean;
   retention: { maxRecords: number; maxBytes: number; prunedRecords: number }; unavailable: TopicUnavailable[] }
 export type TopicParameterMap = {
+  'topic.project.links': ProjectLinksQuery
+  'topic.project.link': ProjectLinkChange
   'topic.knowledge.project': ProjectKnowledgeQuery
   'topic.knowledge.source': ProjectKnowledgeChange
   'topic.knowledge.template': ProjectTemplateParams
@@ -104,6 +109,8 @@ export type TopicParameterMap = {
   'topic.knowledge.write': TopicKnowledgeWrite
 }
 export type TopicResultMap = {
+  'topic.project.links': ProjectLinks
+  'topic.project.link': ProjectLinkReceipt
   'topic.knowledge.project': ProjectKnowledgeListing
   'topic.knowledge.source': ProjectKnowledgeReceipt
   'topic.knowledge.template': ProjectTemplateResult
@@ -131,6 +138,8 @@ export interface AgentMuxRpcTopicsOwner {
   call<M extends TopicMethod>(method: M, params: TopicParams<M>, context?: AgentMuxRpcCallContext): Promise<TopicResult<M>>
 }
 export const AGENTMUX_RPC_TOPIC_METHODS = {
+  'topic.project.links': 'short',
+  'topic.project.link': 'long',
   'topic.knowledge.project': 'long',
   'topic.knowledge.source': 'long',
   'topic.knowledge.template': 'long',
@@ -285,6 +294,8 @@ export function parseTopicKnowledgeResource(value: unknown, code = 'INVALID_CONT
   return resource as TopicKnowledgeResource
 }
 const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
+  'topic.project.links': [],
+  'topic.project.link': [],
   'topic.knowledge.project': [],
   'topic.knowledge.source': [],
   'topic.knowledge.template': [],
@@ -298,6 +309,7 @@ const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.knowledge.read': ['topicId','entryId','expectedResource'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource']
 }
 export function parseTopicParams<M extends TopicMethod>(method: M, value: unknown): TopicParams<M> {
+  if (method === 'topic.project.links' || method === 'topic.project.link') return parseProjectLinkParams(value, method === 'topic.project.link') as TopicParams<M>
   if (method === 'topic.knowledge.template') return parseProjectTemplateParams(value) as TopicParams<M>
   if (method === 'topic.knowledge.project' || method === 'topic.knowledge.source')
     return parseProjectKnowledgeParams(value, method === 'topic.knowledge.source') as TopicParams<M>
@@ -324,6 +336,7 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
 }
 export function parseTopicResult<M extends TopicMethod>(method: M, value: unknown, params: TopicParams<M>): TopicResult<M> {
   const code = 'CONTROL_PROTOCOL_ERROR', input = params as Record<string, unknown>
+  if (method === 'topic.project.links' || method === 'topic.project.link') return parseProjectLinks(value, params as ProjectLinksQuery | ProjectLinkChange) as TopicResult<M>
   if (method === 'topic.knowledge.template') return parseProjectTemplateResult(value, params as ProjectTemplateParams) as TopicResult<M>
   if (method === 'topic.knowledge.project' || method === 'topic.knowledge.source')
     return parseProjectKnowledgeResult(value, params as ProjectKnowledgeQuery | ProjectKnowledgeChange) as TopicResult<M>
