@@ -21,9 +21,7 @@ import type { WorkspaceFiles } from './content-types.js'
 import type { FileReadOwner } from './file-read-owner.js'
 import { TopicSearchHistoryOwner, searchHistoryUnavailable, TOPIC_SEARCH_HISTORY_MAX_BYTES, TOPIC_SEARCH_HISTORY_MAX_RECORDS } from './topic-search-history.js'
 
-const DOCUMENT_MAX_BYTES = 128 * 1024
-const SEARCH_MAX_BYTES = 4 * 1024 * 1024
-const SEARCH_MAX_CANDIDATES = 512
+import { DOCUMENT_MAX_BYTES, SEARCH_MAX_BYTES, SEARCH_MAX_CANDIDATES } from './knowledge-budget.js'
 const DOCUMENT_FORMATS = new Set(['md', 'markdown', 'txt', 'rst', 'adoc', 'org', 'json', 'csv', 'yaml', 'yml', 'html'])
 const DOCUMENT_ARTIFACTS = new Set(['node_modules', 'dist', 'build', 'coverage', 'target'])
 type KnowledgeReadBudget = { chargedBytes: number; readBytes: number; unconfirmedReads: number; candidates: number;

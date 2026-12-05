@@ -189,6 +189,7 @@ function FileTreeRow({
   onToggle,
   onOpenTerminal,
   onOpenAsProject,
+  onAddKnowledge,
   onRename,
   onDelete,
   onReveal,
@@ -229,6 +230,7 @@ function FileTreeRow({
   onToggle: () => void
   onOpenTerminal: () => void
   onOpenAsProject: () => void
+  onAddKnowledge?: (() => void) | undefined
   onRename: () => void
   onDelete: () => void
   onReveal: () => void
@@ -282,6 +284,7 @@ function FileTreeRow({
       onCopyPaths={onCopyPaths}
       onOpenTerminal={onOpenTerminal}
       onOpenAsProject={onOpenAsProject}
+      onAddKnowledge={onAddKnowledge}
       onMove={onMove}
       onViewFile={onViewFile}
       onCollapse={onCollapse}
@@ -402,7 +405,7 @@ function FileExplorerRootDropTarget({ disabled, rootPath, rootLabel }: { disable
 }
 
 export function FileExplorer({
-  revealRequest, createRequest, onCreateRequestHandled, toolbarTarget, workspaceId: requestedWorkspaceId, objectDirectory, rootPath = '', rootLabel = 'Workspace Root', onOpenPath, onOpenTerminal, active = true
+  revealRequest, createRequest, onCreateRequestHandled, toolbarTarget, workspaceId: requestedWorkspaceId, objectDirectory, rootPath = '', rootLabel = 'Workspace Root', onOpenPath, onOpenTerminal, onAddKnowledge, active = true
 }: {
   active?: boolean
   onCreateRequestHandled?: (() => void) | undefined
@@ -411,6 +414,7 @@ export function FileExplorer({
   rootPath?: string | undefined
   objectDirectory?: string | null | undefined
   rootLabel?: string | undefined
+  onAddKnowledge?: ((path: string, directory: boolean) => void) | undefined
   onOpenPath?: ((path: string) => Promise<unknown>) | undefined
   onOpenTerminal?: ((path: string) => Promise<unknown>) | undefined
   revealRequest?: FileExplorerRevealRequest | undefined
@@ -1216,6 +1220,7 @@ export function FileExplorer({
             onCopyPaths={(kind) => void copyContextPaths(node, kind).catch(reportError)}
             onOpenTerminal={() => void openDirectoryInTerminal(node).catch(reportError)}
             onOpenAsProject={() => void openDirectoryAsProject(node)}
+            onAddKnowledge={onAddKnowledge && (node.isDirectory || /\.(md|markdown)$/iu.test(node.name)) ? () => onAddKnowledge(node.path,node.isDirectory) : undefined}
             onViewFile={() => {
               if (!node.isDirectory && !node.linkIssue) void openFile(node.path)
             }}

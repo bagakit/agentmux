@@ -1,3 +1,6 @@
+import { applyProjectTemplate } from './project-template.js'
+import { projectKnowledge, changeProjectSource } from './project-knowledge.js'
+import { parseTopicParams, type TopicMethod, type TopicParams, type TopicResult, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { HostAgentPromotions } from './agent-promotion.js'
 import { assertPromotionEnabled } from './promotion-policy.js'
 import { FileMutationObservations } from './file-mutation-observations.js'
@@ -198,8 +201,11 @@ export function createHostContent(options: {
     topicForDirectory: (owner, directory) => scratch.readForDirectory(owner, directory) })
   return { files: publicFiles, moteTargets,
     moteGroupFiles: createHostMoteGroupFiles({ spatial: options.spatial, workspace, topics: scratch, files: ordinary }), notebookStore, notebookObservation, agentPromotions, topics: {
-    call: async (method, params, context) => {
+    call: async <M extends TopicMethod>(method: M, params: TopicParams<M>, context?: AgentMuxRpcCallContext): Promise<TopicResult<M>> => {
       const content = await owners()
+      if (method === 'topic.knowledge.project') return await projectKnowledge(parseTopicParams('topic.knowledge.project', params), content.files, options.spatial, context) as TopicResult<M>
+      if (method === 'topic.knowledge.source') return await changeProjectSource(parseTopicParams('topic.knowledge.source', params), content.files, options.spatial, context) as TopicResult<M>
+      if (method === 'topic.knowledge.template') return await applyProjectTemplate(parseTopicParams('topic.knowledge.template', params), content.files, options.spatial, context) as TopicResult<M>
       const workspace = () => {
         const original = content.workspace(SCRATCH_WORKSPACE_ID)
         if (!original) throw new AgentMuxError('The original Topics Workspace is unconfirmed. Content, spatial references and Agents are retained.', 'TOPIC_WORKSPACE_UNAVAILABLE')

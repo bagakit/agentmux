@@ -1,0 +1,8 @@
+.project-knowledge__body { min-height: 0; overflow: auto; padding: 0 var(--sp-4) var(--sp-4); overflow-wrap: anywhere; font-size: var(--fs-meta); color: var(--text-2); }
+.project-knowledge__body summary { padding: var(--sp-3) 0; cursor: pointer; }
+.project-knowledge__line { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.project-knowledge__line > span { padding: var(--sp-2); min-width: 0; flex: 1; }
+.project-knowledge__line > .topic-knowledge-row { flex: 1; padding: var(--sp-3) var(--sp-2); }
+.project-knowledge__line > .topic-knowledge-row:disabled { color: var(--text-3); cursor: default; }
+.project-knowledge__line > .topic-knowledge-row small { max-width: 100%; }
+.project-knowledge__line > .icon-button { flex: none; }

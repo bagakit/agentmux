@@ -1,3 +1,7 @@
+import { parseProjectKnowledgeParams, parseProjectKnowledgeResult, type ProjectKnowledgeQuery, type ProjectKnowledgeChange, type ProjectKnowledgeListing, type ProjectKnowledgeReceipt } from './public-rpc-project-knowledge.js'
+import { parseProjectTemplateParams, parseProjectTemplateResult, type ProjectTemplateParams, type ProjectTemplateResult } from './public-rpc-project-template.js'
+export * from './public-rpc-project-knowledge.js'
+export * from './public-rpc-project-template.js'
 import { isObjectId } from './object-id.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
@@ -79,6 +83,9 @@ export type TopicSearchObservation = { record: TopicSearchRecord; history: 'save
 export type TopicSearchHistory = { records: TopicSearchRecord[]; hasMore: boolean;
   retention: { maxRecords: number; maxBytes: number; prunedRecords: number }; unavailable: TopicUnavailable[] }
 export type TopicParameterMap = {
+  'topic.knowledge.project': ProjectKnowledgeQuery
+  'topic.knowledge.source': ProjectKnowledgeChange
+  'topic.knowledge.template': ProjectTemplateParams
   'topic.category.ls': Record<string, never>
   'topic.category.create': { categoryId: string; title: string }
   'topic.category.rename': { categoryId: string; title: string; expectedRevision: string }
@@ -97,6 +104,9 @@ export type TopicParameterMap = {
   'topic.knowledge.write': TopicKnowledgeWrite
 }
 export type TopicResultMap = {
+  'topic.knowledge.project': ProjectKnowledgeListing
+  'topic.knowledge.source': ProjectKnowledgeReceipt
+  'topic.knowledge.template': ProjectTemplateResult
   'topic.category.ls': { categories: TopicCategory[]; unavailable: TopicUnavailable[] }
   'topic.category.create': { category: TopicCategory; diskDurability: 'confirmed' }
   'topic.category.rename': { category: TopicCategory; diskDurability: 'confirmed' }
@@ -121,6 +131,9 @@ export interface AgentMuxRpcTopicsOwner {
   call<M extends TopicMethod>(method: M, params: TopicParams<M>, context?: AgentMuxRpcCallContext): Promise<TopicResult<M>>
 }
 export const AGENTMUX_RPC_TOPIC_METHODS = {
+  'topic.knowledge.project': 'long',
+  'topic.knowledge.source': 'long',
+  'topic.knowledge.template': 'long',
   'topic.category.ls': 'short', 'topic.category.create': 'long', 'topic.category.rename': 'long',
   'topic.ls': 'long', 'topic.inspect': 'short', 'topic.create': 'long', 'topic.move': 'long',
   'topic.promote.apply': 'long', 'topic.promote.inspect': 'short',
@@ -272,6 +285,9 @@ export function parseTopicKnowledgeResource(value: unknown, code = 'INVALID_CONT
   return resource as TopicKnowledgeResource
 }
 const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
+  'topic.knowledge.project': [],
+  'topic.knowledge.source': [],
+  'topic.knowledge.template': [],
   'topic.category.ls': [], 'topic.category.create': ['categoryId','title'],
   'topic.category.rename': ['categoryId','title','expectedRevision'], 'topic.ls': ['categoryId','topicId','motes'],
   'topic.inspect': ['topicId'], 'topic.create': ['topicId','title','categoryId'],
@@ -282,6 +298,9 @@ const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.knowledge.read': ['topicId','entryId','expectedResource'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource']
 }
 export function parseTopicParams<M extends TopicMethod>(method: M, value: unknown): TopicParams<M> {
+  if (method === 'topic.knowledge.template') return parseProjectTemplateParams(value) as TopicParams<M>
+  if (method === 'topic.knowledge.project' || method === 'topic.knowledge.source')
+    return parseProjectKnowledgeParams(value, method === 'topic.knowledge.source') as TopicParams<M>
   const p = rpcRecord(value, PARAM_FIELDS[method]), code = 'INVALID_CONTROL_REQUEST'
   if (method !== 'topic.ls' && method !== 'topic.knowledge.search' && method !== 'topic.knowledge.history' && PARAM_FIELDS[method].includes('topicId')) topicId(p.topicId, code)
   if ((method === 'topic.ls' || method === 'topic.knowledge.search' || method === 'topic.knowledge.history') && p.topicId !== undefined) topicId(p.topicId, code)
@@ -305,6 +324,9 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
 }
 export function parseTopicResult<M extends TopicMethod>(method: M, value: unknown, params: TopicParams<M>): TopicResult<M> {
   const code = 'CONTROL_PROTOCOL_ERROR', input = params as Record<string, unknown>
+  if (method === 'topic.knowledge.template') return parseProjectTemplateResult(value, params as ProjectTemplateParams) as TopicResult<M>
+  if (method === 'topic.knowledge.project' || method === 'topic.knowledge.source')
+    return parseProjectKnowledgeResult(value, params as ProjectKnowledgeQuery | ProjectKnowledgeChange) as TopicResult<M>
   const fields = method === 'topic.category.ls' ? ['categories','unavailable']
     : method === 'topic.category.create' || method === 'topic.category.rename' ? ['category','diskDurability']
     : method === 'topic.ls' ? ['topics','unavailable'] : method === 'topic.inspect' ? ['topic','unavailable']

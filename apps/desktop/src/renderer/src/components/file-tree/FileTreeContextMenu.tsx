@@ -48,6 +48,7 @@ export function FileTreeContextMenu({
   onOpenChange,
   onOpenTerminal,
   onOpenAsProject,
+  onAddKnowledge,
   onMove,
   onRename,
   onReveal,
@@ -68,6 +69,7 @@ export function FileTreeContextMenu({
   onOpenChange: (open: boolean) => void
   onOpenTerminal: () => void
   onOpenAsProject: () => void
+  onAddKnowledge?: (() => void) | undefined
   onMove: (directoryPath: string) => void
   onRename: () => void
   onReveal: () => void
@@ -114,6 +116,9 @@ export function FileTreeContextMenu({
               <ThemeActionOpenProjectIcon size={14} /><span>Open as Project</span>
             </ContextMenu.Item>
           ) : null}
+          {onAddKnowledge && selectionSize <= 1 ? <ContextMenu.Item className="tab-context-menu__item" onSelect={onAddKnowledge}>
+            <ThemeObjectFileIcon size={14} /><span>Add to Project Knowledge…</span>
+          </ContextMenu.Item> : null}
           {isDirectory && isExpanded ? (
             <ContextMenu.Item className="tab-context-menu__item" onSelect={onCollapse}>
               <ThemeActionCollapseIcon size={14} /><span>Collapse Folder</span>

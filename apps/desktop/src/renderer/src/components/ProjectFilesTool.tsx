@@ -1,6 +1,10 @@
 import { originalPathHost, PathResource, usePathDisplay } from '../hooks/usePathDisplay'
 import { currentFolder, listedFolder, folderGroups, useOriginalFolderLabels } from '../lib/use-original-folder-labels'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { IconButton } from '@agentmux/client-ui/components/IconButton'
+import type { ProjectKnowledgeSource } from '@agentmux/core/control'
+import { fileExplorerContains } from '../lib/file-explorer-scope'
+import { ProjectKnowledgePanel } from './ProjectKnowledgePanel'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { originalFolderSpaces } from '../../../shared/space-mount'
 import { isOriginalSourceWorkspaceProjection, originalSourceEntryForSelection, originalSourceWorkspaceId } from '../lib/original-space-navigation'
@@ -22,6 +26,7 @@ export function ProjectFilesTool(props: ProjectFilesProps) {
   return isOriginalSourceWorkspaceProjection(props.workspace.id) ? <SourceProjectFiles {...props} /> : <WorkspaceProjectFiles {...props} />
 }
 
+const KnowledgeIcon = semanticIconComponent('object.bookmark')
 const FolderIcon = semanticIconComponent('object.folder')
 const RefreshIcon = semanticIconComponent('action.refresh')
 const SelectedIcon = semanticIconComponent('status.selected')
@@ -116,23 +121,39 @@ function SourceProjectFiles({ workspace, visible, actions }: ProjectFilesProps) 
 
 function WorkspaceProjectFiles({ workspace, visible, onOpenPath, onOpenTerminal, actions }: ProjectFilesProps) {
   const context = useWorkspaceZoneContext(workspace)
+  const [knowledge,setKnowledge] = useState<{ spaceId: string; candidate: ProjectKnowledgeSource | null } | null>(null)
   const openGit = (view: 'changes' | 'branches') => {
     useAppStore.getState().setWorkspaceGitView(view)
     useAppStore.getState().setWorkspaceTool('git')
   }
-  const zones = <WorkspaceZonesPanel workspace={workspace} visible={visible} onManageWorktrees={() => openGit('branches')}
-    footer={context.resource ? <WorkspaceChangesSummary workspace={context.resource} active={visible} onOpen={() => openGit('changes')} /> : null} />
+  const knowledgeVisible = knowledge?.spaceId === context.spaceId && !!context.files && !!context.selectedZoneId
+  const zones = <WorkspaceZonesPanel workspace={workspace} visible={visible && !knowledgeVisible} onManageWorktrees={() => openGit('branches')}
+    footer={context.resource ? <WorkspaceChangesSummary workspace={context.resource} active={visible && !knowledgeVisible} onOpen={() => openGit('changes')} /> : null} />
   if (!context.files) return <div className="workspace-tool-explorer workspace-tool-explorer--zones-only">
     {zones}
   </div>
   const files = context.files
+  const {selectedZoneId,spaceId} = context
+  const resource = selectedZoneId ? { zoneId:selectedZoneId, hostId:files.workspace.hostId, workspaceId:files.workspace.id,
+    workspacePath:files.workspace.path, zonePath:files.directoryPath } : null
+  const show = knowledge?.spaceId === spaceId && resource
+  const toggle = resource ? <IconButton type="button" aria-label="Project knowledge" title="Project knowledge"
+    aria-pressed={!!show} onClick={()=>setKnowledge(show ? null : {spaceId,candidate:null})}><KnowledgeIcon size={13}/></IconButton> : null
   return <WorkspaceFilesFrame workspace={files.workspace} visible={visible} presentation={FOLDER_PRESENTATION}
-    title={files.workspace.name} subtitle={files.workspace.branch} contextPath={files.directoryPath} actions={actions}
+    title={files.workspace.name} subtitle={files.workspace.branch} contextPath={files.directoryPath} actions={<>{toggle}{actions}</>}
     explorer={{ rootPath: files.rootPath, rootLabel: files.workspace.name,
+      onAddKnowledge: resource ? (path,directory) => {
+        if (!fileExplorerContains(files.rootPath,path,files.workspace.path)) {
+          useAppStore.getState().reportError(new Error('Select a file inside the original working directory.'))
+          return
+        }
+        const relative = files.rootPath ? path.slice(files.rootPath.length + 1) : path
+        setKnowledge({spaceId,candidate:{ resource, path:relative || '.', kind:directory ? 'directory':'markdown' }})
+      } : undefined,
       onOpenPath: onOpenPath ?? (path => openWorkspaceZoneFile(workspace, path)),
       onOpenTerminal: onOpenTerminal ?? (path => openWorkspaceZoneTerminal(workspace, path)) }}>
-    <div className="workspace-zone-content">
-      {zones}
-    </div>
+    <div className="workspace-zone-content" style={show ? {display:'none'} : undefined}>{zones}</div>
+    {show ? <ProjectKnowledgePanel key={spaceId} workspace={workspace} resource={show} spaceId={spaceId} candidate={knowledge?.candidate ?? null}
+      onClear={()=>setKnowledge(previous=>previous === knowledge ? {spaceId,candidate:null} : previous)} onClose={()=>setKnowledge(null)}/> : null}
   </WorkspaceFilesFrame>
 }
