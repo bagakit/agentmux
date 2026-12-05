@@ -366,7 +366,8 @@ export class AgentMuxStorageRecovery {
     const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
     await mkdir(output, { recursive: true, mode: 0o700 })
     const manifest: RecoveryManifest = { schema: 'agentmux.recovery-generation.v1', generationId, namespace: this.namespace, createdAt: Date.now(), sources: [], gaps: [] }
-    for (const [sourceId, code] of this.scheduler?.failedSubscriptions ?? []) manifest.gaps.push({ sourceId, code })
+    const failedSubscriptions = new Map(this.scheduler?.failedSubscriptions)
+    for (const [sourceId, code] of failedSubscriptions) manifest.gaps.push({ sourceId, code })
     const targets = new Set<string>()
     const acknowledged = new Map<string, RecoveryObjectCheck>()
     const objectDirectory = join(this.directory, 'objects')
@@ -390,7 +391,11 @@ export class AgentMuxStorageRecovery {
               manifest.sources.push(retainedSource)
               for (const member of retainedSource.members) targets.add(member.target)
             }
-            manifest.gaps.push(...previous.gaps.filter(gap => gap.sourceId === source.id))
+            // The current subscription fault is already recorded. A member
+            // can independently have the same error and still needs coverage.
+            const watchIssue = failedSubscriptions.get(source.id)
+            manifest.gaps.push(...previous.gaps.filter(gap => gap.sourceId === source.id &&
+              (gap.memberId !== undefined || gap.code !== watchIssue)))
             continue
           } catch (error) { this.maintenanceIssue = issueCode(error) }
         }

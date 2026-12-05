@@ -80,7 +80,11 @@ export class BackupScheduler {
   begin(changedOnly: boolean, automatic: boolean): Set<string> | undefined {
     this.running = true
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined }
-    for (const id of [...this.failedSubscriptions.keys()]) this.attachSource(this.sources.get(id)!)
+    for (const [id, issue] of [...this.failedSubscriptions]) {
+      this.attachSource(this.sources.get(id)!)
+      // A restored watch cannot report writes missed during the outage.
+      if (this.failedSubscriptions.get(id) !== issue) this.dirtySources.add(id)
+    }
     const now = performance.now()
     const selected = changedOnly
       ? new Set([...this.dirtySources].filter(id => !automatic || (this.sourceSchedule.get(id)?.due ?? now) <= now))
