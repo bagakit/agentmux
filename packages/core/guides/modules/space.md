@@ -7,100 +7,104 @@ when: "Inspect a visible layout or move an exact presentation"
 # space
 
 <!-- amux:content -->
-## Public Mote addresses
+## Locate your workface
 
-A copied `amux://mote/LINK_ID?runtime=RUNTIME` names an opaque durable address at
-its original spatial Core. It contains neither a directory nor an original event key.
-Read it without registration or navigation:
+If `amux whoami` returned `view.region`, run `amux space inspect --region REGION`
+with that ID to find its Zone, Tab and display Workspace/Group occurrences.
+For the whole layout or nearby content, run `amux space inspect --tab TAB`.
+If detached, look up your Session at its original Source with
+`amux space agent-locations --runtime RUNTIME --session SID`. A bound Space can lack
+a display occurrence. Preserve all candidates and inspect the chosen address.
+A missing position says nothing about whether a Run has ended.
 
-```sh
-amux space link resolve --url 'amux://mote/LINK_ID?runtime=RUNTIME'
-```
-
-Use the already authorized original endpoint. The Runtime pin must match; another local
-Mote with the same name or ID is not a substitute. A missing or unavailable relation keeps
-the exact URI for repair. A link grants no permission, trust or connection. Its linkId is
-not a spaceId; search and ordinary Space selectors cannot reinterpret it.
-
-Explicit publication uses `space link ensure --runtime RUNTIME --space SPACE
---operation-id OP [--thread EVENT]`. Keep this exact target and operation after an unknown
-write. Only a confirmed durable publication supplies a copyable URL. Concurrent publication
-of the same complete target converges its original address; it does not rename, relocate or
-replace the Space, event, layout, draft or Session. Opening and resolve never publish.
-SDK callers use the same typed `space.link.ensure` and `space.link.resolve` methods.
-
-`app focus --mote 'amux://mote/LINK_ID?runtime=RUNTIME'` resolves at that original
-Core before navigating, preserving input by default. Query-free saved Mote/thread URIs
-remain literal original Space/event inputs; they are not rewritten or guessed as tokens.
+Core owns Space, Zone, Tab and Region identities, topology and bindings. The client
+owns presentation, navigation and input focus. A Project is a repository or directory
+resource. A Zone may hold a worktree, plain directory or Topic/Mote workface. Names,
+cwd and human focus cannot identify a display position.
 
 ## Read-only presentation cost
 
-`space ls` / `space inspect` omit presentation by default and retain original topology.
-Use `space ls --directory` to list the original Spaces, Zones and bindings before choosing a workface. This read omits Tabs, Regions and their display locations.
-`--presentation-status` maps to JSON `presentation: "status"`: original names, object
-appearance and current status, without timeline, history, recap or conversation-derived
-result classification. Use it for ordinary directories and needs-you observations.
-`--presentation` still maps to `presentation: true` for full original recap and Focus
-ordering. These flags are mutually exclusive. JSON `false` also omits enrichment;
-unknown selector strings are rejected. Reading or cancelling either form changes no
-Session, Run, input authority, saved reference or draft. Cancellation ends this reader;
-a lower-level read already running without cancellation support may finish independently.
+By default `space ls` and `space inspect` return topology without enrichment.
+`space ls --directory` lists only Spaces, Zones and bindings, omitting Tabs, Regions
+and display locations. Choose one enrichment when needed.
 
-`space agent-locations --runtime RUNTIME --session SID` reads the original Core’s
-bindings and display occurrences for an already existing Session. Select its original
-Source endpoint. A bound Space may have no current display occurrence. Retain all exact
-positions and use `space inspect` with the chosen original address before opening it.
+- `--presentation-status` (`presentation: "status"`) adds names, appearance and current
+  status for ordinary directories and needs-you checks. It skips timeline, history,
+  recap and conversation-derived result classification.
+- `--presentation` (`presentation: true`) requests the full recap and Focus ordering.
 
-## Saved Survey pages and research
+JSON `false` omits enrichment. Unknown selectors are rejected. Cancellation ends
+only this reader. An underlying read without cancellation support may finish.
+Neither changes the Session, Run, input authority, saved references or drafts.
 
-Survey references are client preferences over the original Browser/Region or Zone, not
-another kind of entity. `space survey-list` reads the exact saved members and organization;
-`space ls --presentation` supplies current original locations. Use leaf help before changing
-the complete member arrays and their paired expected values.
+[spatial](../shared/spatial.md "amux:include")
 
-Open beside an exact Region and explicitly save only the new page:
+## Change or close a presentation
 
-```sh
-amux browser open --url URL --right-of REGION --survey --operation-id OPEN_ID
-```
+`space unbind` removes a display reference. Even the last unbind leaves the entity
+intact. `space swap` exchanges two Regions of the same Tab across all its presentations
+and keeps Session, Run, cwd, documents, drafts, split ratios and the logical active Region.
+Cross-Tab, closing or ambiguous targets are refused before any change. Swapping a Region
+with itself returns unchanged. Check `navigation.expectedAgentSessionId` and
+`navigation.expectedAgentHostId` for the exact conditions supplied to `space focus`.
+Presentation operations preserve input by default. Losing input eligibility yields a
+partial receipt with the input issue and applied result. Only
+`save.diskDurability: confirmed` confirms a durable save.
 
-Without `--profile`, Main keeps the persistent default environment. `--private` retains its
-own temporary website session. The returned `region` confirms Browser/Tab/Region; `survey`
-separately reports registration and saving. This neither collects the project nor creates
-a research, and does not change current selection. After partial/unknown registration,
-inspect `space survey-list` and repair only that reference; never reopen the Browser.
+Close uses the connected Desktop's original Main owner, independently of raw spatial graph
+editing. First read exact display Workspace, Group, Tab and Region IDs from space ls.
+`space close prepare --input FILE|-` accepts an exact target and caller-owned operation ID:
+`{"operationId":"original-close","target":{"kind":"tab-occurrence","displayWorkspaceId":"WORKSPACE","groupId":"GROUP","tabId":"TAB"},"keepAgentSessions":false}`.
+For one Region, use `kind:"region"` plus its `regionId`; it never expands to a whole Tab.
+To close a saved local Tab with no placement, inspect its original Tab and Workspace, then
+use `{"kind":"unplaced-tab","workspaceId":"WORKSPACE","tabId":"TAB"}` as the target.
+The owner checks that the Tab has no real placement when preparing and applying this plan.
+Preparation durably freezes references, draft witnesses and the exact proposed resources,
+without stopping anything or copying document bodies. `keepAgentSessions:true` sends no
+new Agent Stop; it does not cancel or refute an earlier Stop. Raw terminals and Browser
+resources retain their own original close semantics. Managed Agents may prepare and read
+their own Host-scoped plans but cannot approve discard, Stop or Browser close.
 
-Select an already-saved page or research through the original App navigator:
+`space close inspect --operation-id ID` returns the original plan, preparedBy and separately
+approvedBy, every real child result and independent client-projection/spatial save facts.
+Apply with `space close apply --input FILE|-` using the original `operationId`,
+`expectedPlanDigest` and complete `decisions`. Each original dirty document needs its exact
+`{"action":"discard","document":...,"expectedDraft":...}`; each Stop needs
+`{"action":"stop","control":...}`; a Browser needs `{"action":"close-browser","browserId":...}`.
+An explicitly unconfirmed Agent binding can instead close only its exact View with
+`{"action":"close-view-only","regionId":...,"expectedWitness":...}`. Copy these complete
+objects from the frozen plan; the SDK `spaceCloseDecisions(plan)` returns this finite set.
+Only a transport-approved person/device may apply it. Agent text is not an approval.
+Every child rechecks its original Run and last View before effect; dirty witnesses are
+checked again in the final client state transaction after external waits. New input,
+pending save/composition, changed bindings and unknown Stop results retain the affected
+Regions. Independent confirmed content can close, yielding a partial result.
 
-```sh
-amux app focus --surface survey --browser BROWSER --region REGION
-amux app focus --surface survey --zone ZONE
-```
+Keep the original operation after partial/unknown, including a disk-confirmation failure.
+Inspect never reapplies children or guesses a historical ACK from current Run status.
+`space close ls [--input FILE|-]` discovers original IDs after reopening: `{}` reads a
+bounded page; optionally supply `limit` (1–100) and the exact returned `nextCursor`.
+This is an explicit cold live-page read of thin original journal members, not a snapshot;
+new members behind the cursor require a new scan. Its cursor fixes the original owner
+and authenticated actor scope. Empty actor-filtered pages can still have a next cursor;
+source failures are partial/unconfirmed, never a confirmed empty namespace. These reads
+do not query Native, start recovery or replay any operation. A readable cold record
+preserves obtained child ACKs but does not certify its previous writer's disk-sync ACK.
 
-For an exact occurrence, additionally supply the complete `--display-workspace`, `--group`,
-`--tab`, `--region` tuple from discovery. Selection never collects an unsaved item, changes
-its environment or grants input. Actual Survey choice, presentation and saving are separate
-facts; an unavailable retained item may remain selected with pending/partial presentation.
-An accurate selected member or a research's single confirmed Profile selects its existing
-Survey environment view so the saved row remains visible; this never rebinds a page.
-Mixed or unknown Profile facts do not manufacture a default environment.
-`space focus` navigates Space; switching back to Survey does not select that item there.
+## Agent list order
 
-Read `browser capture --help` and the capture section of `amux --help --full browser run` for clean PNG
-export from this same Browser. `app capture --help` instead captures a presented App Region
-with its original workface chrome. These are different pixel scopes.
+Read the client-owned Agent list order with amux space agent-order --display-workspace WORKSPACE.
+With --input FILE|- provide {order:[{hostId,agentSessionId}],expectedOrder?:[...]} to change that
+exact Workspace preference. Confirmed derivation trees stay adjacent, parent before descendants;
+moving any member orders its whole tree. An empty order restores automatic order: startup order
+with observed A2A peers nearby. Saved manual groups retain precedence; new groups follow them.
+effectiveOrder includes confirmed retained members; the GUI's + Closed checkbox only filters
+presentation. Relationship observation gaps remain issues, never permission to stop an Agent.
+This changes no placement, focus or Run. Applied order and confirmed storage durability are
+separate receipts. After a partial/unknown save, read that exact scope before another write.
 
-SDK: `connectBrowserSdk().call('browser.open', {...,survey:true})` uses the same creation.
-Use `connectAgentMuxRpc().call('app.focus', {target:{kind:'survey',selection:
-{kind:'page',regionId,browserId}},inputPolicy:'preserve'})` for selection; whole research uses
-`selection:{kind:'zone',zoneId}`. Optional `target.reference` is the complete four-tuple.
-Discover `system.endpoint` methods first: Desktop does not expose standalone
-`browser.create`/`browser.close`. Capture the returned Browser ID, never one inferred from a URL.
+## Inspect an Agent opening
 
-Core owns durable Space/Zone/Tab/Region identities, topology and bindings; the client
-owns presentation, navigation and input focus. Inspect exact locations and display
-Workspace/Group occurrences before changing a layout. A presentation move leaves execution
-Host, cwd, Session and Run intact. Keep original operation receipts and all location candidates.
 space inspect --operation-id reads the original creation even after its Agent is closed: retired
 reports its original Session/Run and retirement fact, not a missing creation or a live Agent.
 Inspection never creates or reopens. A newly authorized takeover after retirement needs a new
@@ -125,14 +129,7 @@ Runtime. For one tool operation, an approved user or device can use
 at this same Source, the original Resource Runtime, with the exact verified operation key.
 Full binding and raw terminal reads use their original user/device boundary.
 
-A Project is a repository or directory resource, not a Space. A Zone may hold a Git worktree,
-a plain directory or a Topic/Mote workface. One Session may have several display positions;
-use IDs verbatim and never infer identity from a name, cwd or the first display position.
-
-For an Agent created from an existing Browser, browser agent-workspace prepare supplies
-the execution Workspace through the original Browser/Host owners. Read [browser](browser.md "amux:ref args")
-for its preparation and ready receipt; it creates no Zone, Agent or Run. Choose a display
-destination here separately, without replacing that execution resource with a view location.
+## Register a Folder on its own Space authority
 
 For a shared business Space, keep its original {runtimeId,spaceId} and select an
 already authorized RPC endpoint to that authority. Host labels, a current local route,
@@ -161,7 +158,7 @@ The same spatial owner retains Core-only resource facts; Host snapshot, Files an
 ordinary Folder sidebar read those facts without writing Desktop configuration.
 Directory admission changes neither Node sharing nor another Core's execution rights.
 
-The configured registration path above remains unchanged. Both forms return the original
+Both forms return the original
 reference, Zone, resource and durability. If a reply is unknown, keep the complete original
 request. For directory admission inspect the same Source path with the frozen
 expectedResource; for a configured resource read space ls and match its exact original
@@ -169,7 +166,27 @@ Folder, Zone and binding. A current match is an object observation, not the lost
 Never automatically repeat registration, mint a replacement identity or substitute current
 configuration. Existing conflicting entities, names, layout, drafts and Runs remain intact.
 
-New work in that Space returns to the original authority. Without an explicit Agent
+A Host's home workface opens from its exact homeDirectory, read with settings hosts home
+--host HOST; [settings](settings.md "amux:ref") owns that read. Retain the returned Host/path and never
+expand a remote ~ with local environment facts. Opening an existing home reuses its durable
+Folder/Zone/Tab work and does not change any Session cwd or create an Agent.
+
+## Choose the Agent and project independently
+
+For an Agent created from an existing Browser, browser agent-workspace prepare supplies
+the execution Workspace through the original Browser/Host owners. Read [browser](browser.md "amux:ref args")
+for its preparation and ready receipt; it creates no Zone, Agent or Run. Choose a display
+destination here separately, without replacing that execution resource with a view location.
+
+For a new Agent, `amux agent open --executor ID --execution-workspace AGENT_WORKSPACE
+--tool-workspace RESOURCE_WORKSPACE --zone ZONE --new-tab` keeps the Agent Run location
+separate from the project/tool resource and display destination. Both Workspace references must
+be explicit; this mode requires a transport-authenticated user/device without a managed Agent
+caller. It cannot be combined with native resume, fork or new Zone resources. Spatial receipts
+retain the original Session toolExecution binding alongside its Agent Host/cwd; moving its
+presentation or inspecting it never changes either execution identity.
+
+New work in a shared Space returns to its original authority. Without an explicit Agent
 target, that authority uses its own Agent. For a directly configured Agent Core, read
 settings executors discover --host HOST on the Space authority and retain its Runtime
 identity. agent open --executor EXECUTOR --agent-host HOST --agent-runtime RUNTIME
@@ -262,6 +279,8 @@ same-C continuation may obtain it after the target is updated. An existing origi
 Session or confirmed receipt does not lose qualification when that metadata field
 later disappears. It is not Provider/Native qualification or a grant of input.
 
+## Observe and edit a shared Space
+
 <!-- amux:generated command:space.snapshot -->
 <!-- amux:generated command:space.watch -->
 <!-- amux:generated command:space.apply -->
@@ -318,183 +337,39 @@ edits on conflict, and after an unknown write read the same source without autom
 repeating it. Unavailable observations retain the last confirmed Space and original
 identities; cancelling a reader does not stop a Session, Run or execution helper.
 
-space mv refuses a Region whose Tab has several display occurrences
-(SPACE_MOVE_MULTIPLE_OCCURRENCES_UNSUPPORTED) and keeps every reference and the healthy Agent;
-remove a display binding separately. space unbind of the last display reference never closes
-or deletes the entity; an explicit Close is separate. space swap exchanges two Regions of the
-same Tab across all its presentations and keeps Session, Run, cwd, documents, drafts, split
-ratios and the logical active Region. Cross-Tab, closing or ambiguous targets are refused
-before anything changes, and swapping a Region with itself returns unchanged. space focus
---expect-session keeps that condition in the receipt as navigation.expectedAgentSessionId.
-Add --expect-host HOST with --expect-session to check the original Agent Host as well; the
-receipt preserves navigation.expectedAgentHostId. These conditions grant no Agent access.
-Presentation operations do not take input by default; if the original input loses
-eligibility, the receipt is partial with that input issue and keeps the applied result.
-Only save.diskDurability: confirmed is a durable save.
-
-Close uses the connected Desktop's original Main owner, independently of raw spatial graph
-editing. First read exact display Workspace, Group, Tab and Region IDs from space ls.
-`space close prepare --input FILE|-` accepts an exact target and caller-owned operation ID:
-`{"operationId":"original-close","target":{"kind":"tab-occurrence","displayWorkspaceId":"WORKSPACE","groupId":"GROUP","tabId":"TAB"},"keepAgentSessions":false}`.
-For one Region, use `kind:"region"` plus its `regionId`; it never expands to a whole Tab.
-To close a saved local Tab with no placement, inspect its original Tab and Workspace, then
-use `{"kind":"unplaced-tab","workspaceId":"WORKSPACE","tabId":"TAB"}` as the target.
-The owner checks that the Tab has no real placement when preparing and applying this plan.
-Preparation durably freezes references, draft witnesses and the exact proposed resources,
-without stopping anything or copying document bodies. `keepAgentSessions:true` sends no
-new Agent Stop; it does not cancel or refute an earlier Stop. Raw terminals and Browser
-resources retain their own original close semantics. Managed Agents may prepare and read
-their own Host-scoped plans but cannot approve discard, Stop or Browser close.
-
-`space close inspect --operation-id ID` returns the original plan, preparedBy and separately
-approvedBy, every real child result and independent client-projection/spatial save facts.
-Apply with `space close apply --input FILE|-` using the original `operationId`,
-`expectedPlanDigest` and complete `decisions`. Each original dirty document needs its exact
-`{"action":"discard","document":...,"expectedDraft":...}`; each Stop needs
-`{"action":"stop","control":...}`; a Browser needs `{"action":"close-browser","browserId":...}`.
-An explicitly unconfirmed Agent binding can instead close only its exact View with
-`{"action":"close-view-only","regionId":...,"expectedWitness":...}`. Copy these complete
-objects from the frozen plan; the SDK `spaceCloseDecisions(plan)` returns this finite set.
-Only a transport-approved person/device may apply it. Agent text is not an approval.
-Every child rechecks its original Run and last View before effect; dirty witnesses are
-checked again in the final client state transaction after external waits. New input,
-pending save/composition, changed bindings and unknown Stop results retain the affected
-Regions. Independent confirmed content can close, yielding a partial result.
-
-Keep the original operation after partial/unknown, including a disk-confirmation failure.
-Inspect never reapplies children or guesses a historical ACK from current Run status.
-`space close ls [--input FILE|-]` discovers original IDs after reopening: `{}` reads a
-bounded page; optionally supply `limit` (1–100) and the exact returned `nextCursor`.
-This is an explicit cold live-page read of thin original journal members, not a snapshot;
-new members behind the cursor require a new scan. Its cursor fixes the original owner
-and authenticated actor scope. Empty actor-filtered pages can still have a next cursor;
-source failures are partial/unconfirmed, never a confirmed empty namespace. These reads
-do not query Native, start recovery or replay any operation. A readable cold record
-preserves obtained child ACKs but does not certify its previous writer's disk-sync ACK.
-
-For a new Agent, `amux agent open --executor ID --execution-workspace AGENT_WORKSPACE
---tool-workspace RESOURCE_WORKSPACE --zone ZONE --new-tab` keeps the Agent Run location
-separate from the project/tool resource and display destination. Both Workspace references must
-be explicit; this mode requires a transport-authenticated user/device without a managed Agent
-caller. It cannot be combined with native resume, fork or new Zone resources. Spatial receipts
-retain the original Session toolExecution binding alongside its Agent Host/cwd; moving its
-presentation or inspecting it never changes either execution identity.
-
-Read the client-owned Agent list order with amux space agent-order --display-workspace WORKSPACE.
-With --input FILE|- provide {order:[{hostId,agentSessionId}],expectedOrder?:[...]} to change that
-exact Workspace preference. Confirmed derivation trees stay adjacent, parent before descendants;
-moving any member orders its whole tree. An empty order restores automatic order: startup order
-with observed A2A peers nearby. Saved manual groups retain precedence; new groups follow them.
-effectiveOrder includes confirmed retained members; the GUI's + Closed checkbox only filters
-presentation. Relationship observation gaps remain issues, never permission to stop an Agent.
-This changes no placement, focus or Run. Applied order and confirmed storage durability are
-separate receipts. After a partial/unknown save, read that exact scope before another write.
-
-Survey is Know's browsing and research entry. It retains whole research Zone references
-and exact page references {regionId,browserId} through one client preference owner.
-Read the connected client's Survey list with amux space survey-list. Global
-space ls --presentation includes the same organization, whole Zone items and exact
-pages, even inside collapsed groups. Manual groups organize Zone references only; they are not
-spatial Tab Groups. With --input FILE|- provide {organization:{ungrouped:[ZONE],
-groups:[{groupId,name,collapsed,zoneIds:[ZONE]}]},expected:originalStoredOrganization}.
-Use exact saved Zone and list-group IDs, each item once. Create, rename, collapse,
-dissolve and reorder by replacing that organization at its exact expected value.
-Organization writes preserve membership; omitted members return to ungrouped.
-Manual pins are a separate presentation preference in the same owner. Read
-pinnedReferences, then use --input with {pin:{reference:{kind:"zone",zoneId:ZONE},
-pinned:true,expectedPinned:false}}, or {kind:"page",regionId:REGION,browserId:BROWSER}
-for an exact page. Unpin with pinned:false and its current expectedPinned. Ordinary
-system links never imply a pin. Pinning keeps membership, original organization,
-resources and inputs; unpinning returns to that original organization. Known saved
-items can be unpinned even while their source is unavailable. Partial reads retain
-unread neighboring preference records; inspect the original list and repair only
-the exact preference after an unknown save, without reopening or moving content.
-Read collectedZoneIds from the same list. Explicit collection/restoration uses
-{collection:{zoneIds:[ZONE],expectedZoneIds:originalCollectedZoneIds}}. These IDs
-are a set; organization still owns order. New members require a confirmed exact
-Zone; an unavailable saved member can remain. Both changes can share one atomic
-input. Never infer original membership from all Browser/Tab topology. Content,
-selection, layout, cwd and Runs stay unchanged. Applied preferences and disk confirmation
-are separate. After a partial or unknown save, read this same list before changing it.
-A missing client owner is unavailable, never an empty confirmed list.
-
-Survey presentation also reports profileView as {kind:"default"},
-{kind:"profile",profileId}, or null when the original view is unconfirmed.
-An unconfirmed view does not assert a default login environment. This is the connected client's browsing view and next
-page choice, not the Profile bound to every visible Browser or a grant of input
-permission. Read each actual page's Main-confirmed Profile. Changing the view does
-not rebind, reload or copy live pages; mixed whole research keeps its original scope.
-
-Read pageReferences from that same list in their saved order. To change only precise page membership or order use
-{collection:{pageReferences:[{regionId,browserId}],expectedPageReferences:originalPageReferences}}.
-Page arrays are ordered: reordering the same members is a change, and expectedPageReferences must
-match the complete original order. A stale order is refused without replacing later preferences.
-Zone membership uses its matching expected set; omitted scopes stay unchanged.
-Pages and Zone membership can share one input. New page references must match the original
-Region's actual Browser; unavailable saved references may remain. Current Tab/Zone and
-placement come from Core, not saved display coordinates. A replacement Browser in the
-same Region does not inherit the original reference, and missing placement never expands
-its scope to the entire Zone. Closing a Survey reference leaves the page and task intact.
-Opening a page with an explicit Profile admits only that confirmed page; default/private/Capsule task
-pages, discovery and cold restoration do not auto-admit pages. Survey's explicitly created
-default pages still belong through their own creation intent. Read and repair the original
-reference after an unknown save; do not reopen the Browser or overwrite unobserved members.
-
-A Host's home workface opens from its exact homeDirectory, read with settings hosts home
---host HOST; [settings](settings.md "amux:ref") owns that read. Retain the returned Host/path and never
-expand a remote ~ with local environment facts. Opening an existing home reuses its durable
-Folder/Zone/Tab work and does not change any Session cwd or create an Agent.
-
-[spatial](../shared/spatial.md "amux:include")
-
-## Save a Category or ordinary Topic avatar
-
-`space object avatar read --input FILE|-` reads an exact original target and its current
-appearance revision. Category targets are `{kind:"category",categoryId,objectKey}`;
-ordinary Topic targets are `{kind:"topic",workspaceId,topicId,objectKey}`. Use the IDs and
-content key from the original Topic/Category owner. `topic category ls` returns
-`categoryId` and `spaceId`: use `spaceId` as the Category `objectKey`. For an ordinary
-Topic, run `topic inspect --topic ID`; require its actual `contentKind:"topic"`,
-`workspaceId` and `contentIdentity`, then construct:
-`{kind:"topic",workspaceId:topic.workspaceId,topicId:topic.topicId,objectKey:topic.contentIdentity}`.
-The optional identity fields can be unavailable; keep the target unknown in that case.
-Do not decode `zoneId` or derive a key from `directoryPath`, a title or the caller's cwd.
-For example, feed `{target:{kind:"topic",workspaceId:"RETURNED_WORKSPACE_ID",topicId:"RETURNED_TOPIC_ID",objectKey:"RETURNED_CONTENT_IDENTITY"}}`
-to `space object avatar read --input -`, replacing all values from that same inspection.
-Reading never uploads, publishes or repairs a missing directory.
-
-For a semantic icon or reset, use `space object avatar save --input FILE|-` with
-`{target,beforeRevision,choice:"book"}` or `choice:null`. These are ordinary configuration
-CAS edits, including for an authenticated Agent. They have no asset operation or historical
-ACK. Inspect the same current value after an unknown save; do not infer that the old write
-was acknowledged. Confirmed remote object identities can use icon/reset even where this
-Desktop cannot write their image files.
-
-A PNG crop is one complete publication: `{target,operationId,beforeRevision,
-choice:{kind:"png",dataUrl:"data:image/png;base64,..."}}`. It uses the existing local object
-image directory and the original configuration owner. Supply the exact bounded static
-256×256 PNG; the service validates its bytes, and does not render an image on your behalf.
-The trusted transport fixes the original actor; actor/principal fields are not input.
-Keep the complete original request. Read `{target,operationId}` to inspect that publication.
-`readerIdentity` identifies this trusted query; `operation.actor` identifies the original
-publisher. A saved asset ACK must bind that reader to the original actor and the hash of
-the complete original request, including its target, baseline, operation and PNG. Another actor’s matching payload or operation is historical evidence, not this
-caller’s submission confirmation. A direct internal Mote history read without trusted
-context has no reader identity; old actorless history never acquires the present reader.
-`publication-unknown` and unconfirmed durability remain unknown even when current values
-look equal. Do not repeat it with a new operation ID. A later separately chosen appearance
-needs an explicit fresh intent and the currently inspected baseline; retain the old request.
-Old Mote publication records without an actor remain readable with unavailable attribution;
-reading cannot attribute or resume them as the present caller. These avatar operations do
-not create, replace, stop or change the execution directory of any Agent.
-
 ## Interact with one mounted member
 
-Use `connectSpaceMember(rpc, target)` from `@agentmux/core/space-member-client` for an original Hosted full Session and its existing terminal/input machinery. The target contains the original Space reference, Region, execution Runtime, Session and expected Run. Add `expectedAdmission:{kind:'creation',operationId:C}` or `{kind:'association',operationId:L}` when the operation must retain its original admission. The Source validates that locator before either local or foreign control; another C with the same Region/SID/Run is not interchangeable. Omitted pins keep the existing caller contract. A matching external L still returns `SPACE_MEMBER_EXTERNAL_COORDINATOR`; use the separately authenticated original Coordinator rather than a reverse Source transport. Its membership and frozen route remain at the source Core; the execution Core separately authorizes the current viewer. The client never imports that Session into another Core’s local namespace.
+Use `connectSpaceMember(rpc, target)` from `@agentmux/core/space-member-client` for an
+existing Hosted full Session. Select its Space reference, Region, execution Runtime,
+Session and expected Run. When a particular admission matters, pin
+`expectedAdmission:{kind:"creation",operationId:C}` or
+`{kind:"association",operationId:L}`. The Source checks it before local or remote
+control. Matching the Region, SID and Run cannot substitute a different creation.
+The Source retains membership and the frozen route. The execution Core authorizes
+the viewer separately, without importing the Session into another Core. Even an
+exact external association returns `SPACE_MEMBER_EXTERNAL_COORDINATOR`. Use the
+independently authenticated Coordinator for that Agent.
 
-`space member call --input FILE|-` and `space member watch --input FILE|-` expose the same finite protocol. The JSON envelope is `{target, call:{method,params}}`; inner parameters retain the existing Hosted owner fence, consumer, exact Session/Run and original input operation. Calls allow exact metadata, terminal attachment/replay/resize, raw Agent input, prompt submission, original input/interaction inspection, and explicit `rejoinAgentInputWaiting({ref})`. Rejoin accepts exactly one original prompt waiting reference: `ref.key` must match the selected SID and expected Run, and `waitGeneration` is validated by the existing input owner. Do not supply a caller, scope, extra authority or a second argument; do not reconstruct a waiting generation or mint another input OP. Rejoin acknowledgement is not input completion; inspect the original canonical receipt. This does not add automatic retries or Session recovery. Watch allows only the selected Session events or terminal/replay stream. No inventory, new Agent, stop/recovery, history, A2A or native human approval is included. Use the original execution device’s human entry for a pending native permission or question; an intermediate transport account cannot answer as that person.
+`space member call --input FILE|-` and `space member watch --input FILE|-` accept
+`{target,call:{method,params}}`. Keep the Hosted owner, consumer, Session/Run and
+input operation. Supply no extra caller, scope or authority.
 
-A failed observer keeps the original Space, Agent and pending input. A changed member or Run refuses only that exact action. Composer submissions retain their original submission ID and exact input key for receipt inspection. Raw write/paste has a Native acknowledgement but no caller-owned business operation ID; an unknown raw acknowledgement is not automatically resent or presented as an inspectable operation. The client does not change either input’s target. Closing a mounted reader releases its observation, never its Run.
+- Call supports metadata, terminal attachment/replay/resize, raw input, prompt
+  submission, input/interaction inspection and explicit `rejoinAgentInputWaiting({ref})`.
+  Rejoin takes just the original waiting reference. The input owner verifies
+  `waitGeneration` and the selected SID and expected Run in `ref.key`. Never guess
+  a generation or mint another operation. Inspect the original input receipt for
+  completion. Rejoin adds no automatic retry or Session recovery.
+- Watch streams only selected Session events or terminal/replay data. Neither entry
+  supports inventory, Agent creation, stop/recovery, history, A2A or native approval.
+  Answer native requests at the original execution device’s human entry. An
+  intermediate transport account cannot act as that person.
+
+A failed observation preserves the Space, Agent and pending input. A changed member
+or Run blocks only that action. Keep the Composer submission ID and exact input key
+to inspect its receipt. Raw write/paste has a Native acknowledgement without a
+caller-owned operation ID. Never resend it automatically or claim it can be inspected.
+Both inputs retain their targets. Closing a reader leaves its Run intact.
 
 ## Names at their original Source and execution owners
 
@@ -536,3 +411,153 @@ never creates a reverse transport or borrows a same-SID local Agent. Old receivi
 client agent.rename overrides stay in their original files and are not migrated
 or presented as execution-owner confirmation. These saves concern AgentMux display
 names; Provider native-name synchronization is separate and is not claimed here.
+
+## Publish a Mote address
+
+Use `space link ensure --runtime RUNTIME --space SPACE --operation-id OP [--thread EVENT]`
+only to publish. A confirmed durable write supplies a copyable address for that target.
+Concurrent requests for the same complete target converge on one address without changing
+the Space, event, layout, drafts or Session. Keep the same target and operation after an
+unknown reply. Resolve existing links at the pinned Runtime with `space link resolve --url URI`.
+SDK callers use `space.link.ensure` and `space.link.resolve`.
+
+## Saved Survey pages and research
+
+Survey retains client preferences for whole research Zones and exact pages
+`{regionId,browserId}`. Read current members and organization with `amux space survey-list`.
+Use `space ls --presentation` for current locations, including items in collapsed groups.
+Consult `amux --help space survey-list` before changing any of the saved values.
+
+Open beside an exact Region and explicitly save only the new page:
+
+```sh
+amux browser open --url URL --right-of REGION --survey --operation-id OPEN_ID
+```
+
+Without `--profile`, Main keeps the persistent default environment. `--private` retains its
+own temporary website session. The returned `region` confirms Browser/Tab/Region; `survey`
+separately reports registration and saving. This neither collects the project nor creates
+a research, and does not change current selection. After partial/unknown registration,
+inspect `space survey-list` and repair only that reference; never reopen the Browser.
+
+Select an already-saved page or research through the original App navigator:
+
+```sh
+amux app focus --surface survey --browser BROWSER --region REGION
+amux app focus --surface survey --zone ZONE
+```
+
+For an exact occurrence, additionally supply the complete `--display-workspace`, `--group`,
+`--tab`, `--region` tuple from discovery. Selection never collects an unsaved item, changes
+its environment or grants input. Actual Survey choice, presentation and saving are separate
+facts; an unavailable retained item may remain selected with pending/partial presentation.
+An accurate selected member or a research's single confirmed Profile selects its existing
+Survey environment view so the saved row remains visible; this never rebinds a page.
+Mixed or unknown Profile facts do not manufacture a default environment.
+`space focus` navigates Space; switching back to Survey does not select that item there.
+
+Read `browser capture --help` and the capture section of `amux --help --full browser run` for clean PNG
+export from this same Browser. `app capture --help` instead captures a presented App Region
+with its original workface chrome. These are different pixel scopes.
+
+SDK: `connectBrowserSdk().call('browser.open', {...,survey:true})` uses the same creation.
+Use `connectAgentMuxRpc().call('app.focus', {target:{kind:'survey',selection:
+{kind:'page',regionId,browserId}},inputPolicy:'preserve'})` for selection; whole research uses
+`selection:{kind:'zone',zoneId}`. Optional `target.reference` is the complete four-tuple.
+Discover `system.endpoint` methods first: Desktop does not expose standalone
+`browser.create`/`browser.close`. Capture the returned Browser ID, never one inferred from a URL.
+
+### Change Survey organization and pins
+
+Manual groups organize Zone references independently of spatial Tab Groups.
+
+With --input FILE|- provide {organization:{ungrouped:[ZONE],
+groups:[{groupId,name,collapsed,zoneIds:[ZONE]}]},expected:originalStoredOrganization}.
+Use exact saved Zone and list-group IDs, each item once. Create, rename, collapse,
+dissolve and reorder by replacing that organization at its exact expected value.
+Organization writes preserve membership; omitted members return to ungrouped.
+Manual pins are a separate presentation preference in the same owner. Read
+pinnedReferences, then use --input with {pin:{reference:{kind:"zone",zoneId:ZONE},
+pinned:true,expectedPinned:false}}, or {kind:"page",regionId:REGION,browserId:BROWSER}
+for an exact page. Unpin with pinned:false and its current expectedPinned. Ordinary
+system links never imply a pin. Pinning keeps membership, original organization,
+resources and inputs; unpinning returns to that original organization. Known saved
+items can be unpinned even while their source is unavailable. Partial reads retain
+unread neighboring preference records; inspect the original list and repair only
+the exact preference after an unknown save, without reopening or moving content.
+
+### Change Survey membership
+
+Read collectedZoneIds from the same list. Explicit collection/restoration uses
+{collection:{zoneIds:[ZONE],expectedZoneIds:originalCollectedZoneIds}}. These IDs
+are a set; organization still owns order. New members require a confirmed exact
+Zone; an unavailable saved member can remain. Both changes can share one atomic
+input. Never infer original membership from all Browser/Tab topology. Content,
+selection, layout, cwd and Runs stay unchanged. Applied preferences and disk confirmation
+are separate. After a partial or unknown save, read this same list before changing it.
+A missing client owner is unavailable, never an empty confirmed list.
+
+Read pageReferences from that same list in their saved order. To change only precise page membership or order use
+{collection:{pageReferences:[{regionId,browserId}],expectedPageReferences:originalPageReferences}}.
+Page arrays are ordered: reordering the same members is a change, and expectedPageReferences must
+match the complete original order. A stale order is refused without replacing later preferences.
+Zone membership uses its matching expected set; omitted scopes stay unchanged.
+Pages and Zone membership can share one input. New page references must match the original
+Region's actual Browser; unavailable saved references may remain. Current Tab/Zone and
+placement come from Core, not saved display coordinates. A replacement Browser in the
+same Region does not inherit the original reference, and missing placement never expands
+its scope to the entire Zone. Closing a Survey reference leaves the page and task intact.
+Opening a page with an explicit Profile admits only that confirmed page; default/private/Capsule task
+pages, discovery and cold restoration do not auto-admit pages. Survey's explicitly created
+default pages still belong through their own creation intent. Read and repair the original
+reference after an unknown save; do not reopen the Browser or overwrite unobserved members.
+
+### Check the Survey Profile
+
+Survey presentation also reports profileView as {kind:"default"},
+{kind:"profile",profileId}, or null when the original view is unconfirmed.
+An unconfirmed view does not assert a default login environment. This is the connected client's browsing view and next
+page choice, not the Profile bound to every visible Browser or a grant of input
+permission. Read each actual page's Main-confirmed Profile. Changing the view does
+not rebind, reload or copy live pages; mixed whole research keeps its original scope.
+
+## Save a Category or ordinary Topic avatar
+
+`space object avatar read --input FILE|-` reads an exact original target and its current
+appearance revision. Category targets are `{kind:"category",categoryId,objectKey}`;
+ordinary Topic targets are `{kind:"topic",workspaceId,topicId,objectKey}`. Use the IDs and
+content key from the original Topic/Category owner. `topic category ls` returns
+`categoryId` and `spaceId`: use `spaceId` as the Category `objectKey`. For an ordinary
+Topic, run `topic inspect --topic ID`; require its actual `contentKind:"topic"`,
+`workspaceId` and `contentIdentity`, then construct:
+`{kind:"topic",workspaceId:topic.workspaceId,topicId:topic.topicId,objectKey:topic.contentIdentity}`.
+The optional identity fields can be unavailable; keep the target unknown in that case.
+Do not decode `zoneId` or derive a key from `directoryPath`, a title or the caller's cwd.
+For example, feed `{target:{kind:"topic",workspaceId:"RETURNED_WORKSPACE_ID",topicId:"RETURNED_TOPIC_ID",objectKey:"RETURNED_CONTENT_IDENTITY"}}`
+to `space object avatar read --input -`, replacing all values from that same inspection.
+Reading never uploads, publishes or repairs a missing directory.
+
+For a semantic icon or reset, use `space object avatar save --input FILE|-` with
+`{target,beforeRevision,choice:"book"}` or `choice:null`. These are ordinary configuration
+CAS edits, including for an authenticated Agent. They have no asset operation or historical
+ACK. Inspect the same current value after an unknown save; do not infer that the old write
+was acknowledged. Confirmed remote object identities can use icon/reset even where this
+Desktop cannot write their image files.
+
+A PNG crop is one complete publication: `{target,operationId,beforeRevision,
+choice:{kind:"png",dataUrl:"data:image/png;base64,..."}}`. It uses the existing local object
+image directory and the original configuration owner. Supply the exact bounded static
+256×256 PNG; the service validates its bytes, and does not render an image on your behalf.
+The trusted transport fixes the original actor; actor/principal fields are not input.
+Keep the complete original request. Read `{target,operationId}` to inspect that publication.
+`readerIdentity` identifies this trusted query; `operation.actor` identifies the original
+publisher. A saved asset ACK must bind that reader to the original actor and the hash of
+the complete original request, including its target, baseline, operation and PNG. Another actor’s matching payload or operation is historical evidence, not this
+caller’s submission confirmation. A direct internal Mote history read without trusted
+context has no reader identity; old actorless history never acquires the present reader.
+`publication-unknown` and unconfirmed durability remain unknown even when current values
+look equal. Do not repeat it with a new operation ID. A later separately chosen appearance
+needs an explicit fresh intent and the currently inspected baseline; retain the old request.
+Old Mote publication records without an actor remain readable with unavailable attribution;
+reading cannot attribute or resume them as the present caller. These avatar operations do
+not create, replace, stop or change the execution directory of any Agent.

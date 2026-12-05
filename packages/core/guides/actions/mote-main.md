@@ -1,147 +1,143 @@
 # Mote main
 
 <!-- amux:content -->
-## Connect the main conversation to original work
+## Find the original conversation
 
-Read the original Mote dialogue association before linking work. The stable dialogue key
-is the original Mote ID; its current main binding and role revision do not rename or merge
-Agent Sessions. Main source segments, work events and event-history entries are references
-to original records, not another chat log or task-status store.
+The Mote ID identifies the logical conversation. A new Main role changes who
+carries it. Each Session retains its own history. Use [Presence](mote-presence.md "amux:ref code") if you
+need to discover the Mote target.
 
 <!-- amux:generated command:space.mote.dialogue.read -->
 <!-- amux:generated command:space.mote.dialogue.link -->
 
-### Main setup
+Read `main.target`, `main.current` and `main.roleRevision`. Links point to original
+records. Read messages and conversation bodies from their original Host and
+Session, preserving source, author and order. Missing links leave the old
+workface accessible. Keep missing provenance unknown. Never infer it from a
+title, cwd, summary or adjacent time. Keep private audiences and conversation
+generations separate. A link grants no permission to forward content.
 
-Setup inspect/advance, Discussion recovery ensure/inspect and main-conversation input
-submit/inspect are person/device actions, including their inspect reads; a managed Agent caller
-is refused. A managed Agent reads these rules only to understand the receipts it meets, uses
-dialogue read/link and agent send itself, and never performs these actions on the person's behalf.
+To associate assigned work, follow [Team](mote-team.md "amux:ref code") for the current Main's
+original Dispatch, event and operation. A link creates no Agent, role or input.
+Inspect an unknown result by the same operation ID without substituting a later Main.
 
-<!-- amux:generated command:space.mote.dialogue.setup.inspect -->
-<!-- amux:generated command:space.mote.dialogue.setup.advance -->
+### Read a Main period or current activity
 
-Main setup follows one original `agent.open` admission. Freeze its complete Mote `target`
-and `creation:{hostId,operationId}`; that Host is the original spatial admission owner,
-independent from the MOTE resource Host and the created Agent execution Host. Inspect is
-read-only. Explicit human/device advance claims only unstarted original source and CAS
-follow-ups. It never creates, restores or stops an Agent, and accepts no client File receipt.
-An original admission may retain `deferredInput:{operationId,prompt,sourceChannel?,inputImages?}`
-and `handover:true`; creation still sends no user Query or takeover task. After confirmed
-binding, advance submits those frozen intents through the same original logical Main input
-owner, with distinct `handoverInput` and `deferredInput` inspections. Prompt operation IDs
-use the original letters/digits/underscore/dash contract. Keep unknown input keys and inspect
-them; never mint another input merely because the page or Host restarted. The canonical
-original-record outcome `admitted` or `terminal-confirmed` proves sending; a route alone does not.
-For handover, the admission service reads the exact previous Host/Session with the
-existing agent.context owner and its normal pagination budget. One typed historical page
-preserves sourceHostId, unavailable sources and nextCursor; it is not complete history.
-The new Agent gets a local live-read command only when its original Core owner is proven
-to be the same instance. A route alias from another endpoint is not a local source identity.
-Otherwise keep the original-owner page and its continuation boundary without inventing a
-live route. A failed source read retains its exact reference and issue; the separately
-frozen Query keeps its original input path. Inspecting or revisiting an existing handover
-input never fetches another page or resends that input.
+A `period` identifies the Mote and role revision. Multiple links can share
+one period. Returning to the same Session creates a new role. Use the writer's
+start, end and transition cause separately from link time.
 
-Creation, old-source association and binding have separate results; native File receipts
-and observed original writer roles are separate evidence. Preference observations carry
-only the actual read summary; source observations carry only their original bind key,
-role, complete reference and file revision, without inventing a preferences snapshot. An ordinary
-preferences save can settle only the matching original bind operation, target, baseline, role and occurrence.
-After a cross-owner save, explicitly advance that original setup to reconcile its writer
-role or exact source journal; inspecting alone does not mutate the admission. Read the
-original `space.state` graph to discover a pending initial creation across clients.
+For a bounded period use `agent conversation changes --input` with
+`checkpoint:period.range.after` and, when closed, `through:period.range.through`.
+Keep the exact range for frame continuations. After a complete frame, follow
+`more` forward from the returned checkpoint. Preserve gaps and versioned
+anchors for details. Keep whole-session legacy sources and uncertain
+attribution explicit. Never cut a reused Session by timestamps.
 
-### Main source periods and current activity
+For supplementary native activity on the original Session and Run, request
+`activity:true` with `agent input inspect --input` or use `readAgentInputActivity(key)`.
+Ordinary inspection skips this Provider read. Activity alone neither grants nor
+expires input permission. Keep the original input and healthy Main on a read failure.
 
-Main source links may include `period`: its identity is the Mote plus exact role revision,
-not Host/Session. Repeated sources for one period can share that period ID; returning to the
-same Session creates a distinct role. Writer-declared start/end times and transition causes
-are independent from source association time. A bounded period reads the original
-`agent conversation changes --input` with `checkpoint:period.range.after` and the fixed
-`through:period.range.through` when closed. Preserve the exact range on frame continuations;
-after a complete frame, `more` continues from its returned checkpoint. This is forward source
-reading, not an older-history cursor. Retain coverage gaps and exact versioned anchors for
-process details. Whole-session legacy sources and uncertain reused-Session attribution stay
-explicit original Session entries; do not infer a role cut or crop messages by timestamps.
+## Person or device only
 
-The original input's public `agent input inspect --input` can include `activity:true`
-for a supplementary current native-activity read; SDK `readAgentInputActivity(key)` uses
-the same exact Session/Run. This is read-only and supplies no input permission or expiry
-by itself. Ordinary inspection performs no additional Provider activity read. An unknown
-source keeps the original input and healthy Main available.
+Setup, Discussion recovery and logical Main input below require a person or
+device, including all three inspection methods. Managed Agents can interpret
+supplied receipts and use authorized `dialogue read`, `dialogue link` and
+`agent send`. Never act as the human author.
 
-### Rollover and Discussion recovery
-
-Quick preferences govern idle rotation. Only `{kind:'idle',idleMs:...}` enables it.
-The Host checks the exact current Main and an explicit new Query. A Main that
-can be restored keeps its original Session. When Core confirms the exact Run
-ended and it has no native recovery source, the next unclaimed Query can
-continue independently of idle rotation. A due result carries
-`disposition:'rollover-required'` and the original decision. Keep that Query
-and reuse the exact creation operation in the existing Main setup. A read,
-heartbeat, offline Host or unknown Start never authorizes a replacement.
-Existing pending inputs keep their original routes.
-
-Changing the saved default Executor ID also rotates on the next new logical Main Query,
-including another Executor of the same Provider. It is independent of idle keep-current;
-saving alone never launches or stops an Agent. The Core decision has
-`policy.kind:'executor-change'` and the original `queryInputKey`, not invented idle evidence.
-Creation rechecks that exact Query's producer and original Run before using the frozen
-decision. Already admitted or pending inputs keep their original route. If the Executor
-comparison is unconfirmed, keep that new Query and inspect its original Session; this does
-not disable direct input to a healthy Agent or change old input routes.
-
-<!-- amux:generated command:space.mote.dialogue.recovery.ensure -->
-<!-- amux:generated command:space.mote.dialogue.recovery.inspect -->
-
-An explicit human/device open of Discussion may restore its exact current Main without
-an input. Freeze `target`, `expectedRoleRevision`, the complete `reference`, `expectedRun`
-and `operationId`. A new explicit open uses a new operation ID; the same open and its
-remount retain that ID. First inspect it; only a confirmed absent receipt may be ensured.
-Inspection may discover an original unresolved operation only for the same Session, Run,
-Mote target and complete reference. Retain its returned operation ID and frozen source,
-including an earlier role generation, instead of starting another operation. An unresolved
-operation from another Mote or producer returns a conflict; keep both original identities,
-and never retarget this view or admit a replacement Start. A historical completed attachment does
-not establish that its Run is still alive. The original MOTE owner qualifies the role on the
-resource Host; the reference Host executes original Session continuity. A later role switch cannot redirect
-an admitted operation. Paused, stopped, cancelled, retired and unknown operations remain
-protected. Reading history, hover, hidden mounting, refresh and Threads grant no entry
-intent. Existing conversation records and drafts remain usable while the CLI is offline.
-
-### Person/device prompts to the main conversation
+### Submit or inspect a question
 
 <!-- amux:generated command:space.mote.dialogue.input.submit -->
 <!-- amux:generated command:space.mote.dialogue.input.inspect -->
 
-For an authorized human/device prompt addressed to this logical main conversation, freeze
-its exact target, expectedRoleRevision and original input operation before submission.
-The Host qualifies that original current role and records its exact Host/Session/Run/key;
-a fresh UI read alone cannot authorize an unfenced main prompt. Inspect an unknown result
-with the same target and operationId. Keep its original route and input owner even when
-another Agent later carries the conversation; never resend it to a replacement main.
-For a Thread question, inspect with the original target, operationId and thread:true.
-If that read returns retryRecovery:true, the person can explicitly continue the unchanged
-Thread submission with retryRecovery:true beside target and thread. A launch-carried
-receipt confirms the original text went into startup. It does not prove Agent acceptance.
-Never resend because the waiting-input receipt is missing.
-These human/device intake methods do not let an Agent impersonate a human author:
-managed Agents continue through their original agent.send owner and permission boundary.
+- **New question to the logical Main.** Submit `{target,thread:{operationId,prompt}}`.
+  The Host selects, resumes or binds the recipient before admitting that question.
+  Inspect with `{target,operationId,thread:true}`. Only if inspection returns
+  `retryRecovery:true` may the person explicitly continue the unchanged submission
+  with `retryRecovery:true` beside `target` and `thread`. Never retry automatically.
+- **Exact Session input.** Freeze `{target,expectedRoleRevision,input}` using the
+  original role and input operation. The Host verifies that role and records its
+  exact Host, Session, Run and key. A UI observation alone cannot qualify the prompt.
+  Inspect with `{target,operationId}`, omitting `thread`.
 
-### Link work and read threads
+Keep the original route and key across Main changes. A launch-carried receipt
+shows the text went into startup. Agent acceptance needs its own evidence.
+A missing waiting-input receipt never warrants resending.
 
-After authorized work is actually assigned through the original agent.open or agent.send
-and its Dispatch is opened, use its exact original message Host and messageId
-for an explicit work-source link, with the read current role revision and one operationId.
-For additional members of the same work, use that already discovered eventId rather than
-inventing an independent event per member. A link does not create an Agent, assign a main
-role, resend a task or grant permission. If its result is unknown, read the same operationId
-before deciding; do not substitute a later main binding or repeat the work.
+### Decide whether a new Query can change Main
 
-Read thread bodies and results through the original Host/Session message and Conversation
-owners. Preserve their exact source, author and order. Missing message or event provenance
-leaves the old workface independently accessible; a title, cwd, adjacent time or summary
-cannot supply the missing association. Keep external private audiences and generations
-separate even when they share this Mote. Association metadata is not permission to forward
-their content into another conversation.
+For new Main creation, Quick preferences order `executorId` first, then
+`fallbackExecutorIds`. Only confirmed unavailability before creation permits
+the next choice. Keep uncertain checks, launches and inputs on the original operation.
+
+For an explicit new Query follow the Core decision. Saving settings, reading
+history, a heartbeat, an offline Host or unknown Start cannot replace Main.
+
+- Only `{kind:"idle",idleMs:...}` enables idle rotation.
+- Changing the saved default Executor can rotate Main on the next new Query
+  even within one Provider and with idle rotation disabled. Core returns
+  `policy.kind:"executor-change"` with the original `queryInputKey`. Creation
+  rechecks its producer and Run. An unknown comparison holds that Query for
+  original Session inspection while direct healthy input remains available.
+- Preserve a recoverable Session. Independent of idle rotation, Core can
+  continue an unclaimed Query after confirming the exact Run ended with no
+  available native recovery source. This cannot establish what history was saved.
+
+For `disposition:"rollover-required"` retain the decision, Query and returned
+`creationOperationId` for the no-input Main creation and setup. Never redirect
+an admitted or pending input.
+
+### Recover Discussion without sending input
+
+<!-- amux:generated command:space.mote.dialogue.recovery.inspect -->
+<!-- amux:generated command:space.mote.dialogue.recovery.ensure -->
+
+Only an explicit open of Discussion supplies entry intent. History reads,
+hover, hidden mounting, refresh and Threads do not. Keep conversations and
+drafts available offline.
+
+1. Freeze `target`, `expectedRoleRevision`, the complete `reference`, `expectedRun`
+   and `operationId`. A new explicit open gets a new ID. A remount keeps it.
+2. Inspect first. An unresolved operation for the same Session, Run, target and
+   complete reference retains its returned ID and frozen source even across role
+   generations. A different Mote or producer may conflict. Keep both identities
+   without retargeting the view or admitting a replacement Start.
+3. Ensure only after confirmed absence. The resource Host qualifies the role and
+   the reference Host recovers the Session. A later role switch cannot redirect
+   admitted recovery. Preserve pauses, stops, cancellations, retirements and
+   unknown operations. An old attachment cannot establish current liveness.
+
+### Finish an existing Main setup
+
+<!-- amux:generated command:space.mote.dialogue.setup.inspect -->
+<!-- amux:generated command:space.mote.dialogue.setup.advance -->
+
+Use `space state` to discover pending creation across clients. Freeze the complete
+Mote `target` and `creation:{hostId,operationId}` from the original `agent.open`.
+That Host owns spatial admission independently of the MOTE resource and Agent
+execution Hosts. Inspection is read-only. Explicit advance claims unstarted
+source and binding follow-ups. It cannot create, restore or stop an Agent or
+accept client File receipts.
+
+Check creation, old-source links, binding and File receipts separately.
+A preferences observation carries its read summary. A source observation
+identifies the bind key, role, complete reference and file revision. An ordinary
+preferences save settles only its matching bind operation, target, baseline,
+role and occurrence. After a cross-owner save advance that setup explicitly
+to reconcile its writer role or source journal.
+
+Creation sends no Query or takeover task. It can retain `handover:true` and
+`deferredInput:{operationId,prompt,sourceChannel?,inputImages?}`. Use letters,
+digits, underscore or dash in prompt operation IDs. After confirmed binding,
+advance submits these frozen intents through the original logical input owner.
+Inspect `handoverInput` and `deferredInput` separately. Only an original record
+outcome of `admitted` or `terminal-confirmed` proves sending. Keep unknown
+keys through restarts and inspect without replay.
+
+Handover uses one bounded `agent.context` page from the previous Host and Session.
+Preserve `sourceHostId`, unavailable sources and `nextCursor`. Use a local live
+read only when the original Core instance is confirmed. A route alias alone
+cannot establish that. On failure keep the reference, issue and continuation
+boundary. The separate Query retains its input path. Revisiting handover
+neither fetches another page nor resends that input.

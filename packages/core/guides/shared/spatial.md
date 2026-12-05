@@ -74,13 +74,13 @@ The original owner verifies the binding. Use `goal focus --link URL` only to sho
 that target in Desktop. Read [goal](../modules/goal.md "amux:ref args code") for editing and plan work.
 For amux://agent/<SID>, use agent inspect --session SID or agent send --to-session SID --text TEXT.
 For spatial kinds, use space inspect with --region, --tab, --space or --zone and the decoded ID.
-For a copied amux://mote/LINK_ID?runtime=RUNTIME, keep the entire URI and use
-app focus --mote URI at its already authorized original Core. space link resolve --url URI
-reads the exact original {runtimeId,spaceId,eventId?} without registering or opening it.
-The opaque linkId is not a spaceId and grants no permission, connection or trust.
-Query-free saved amux://mote/<SPACE> and amux://mote/<SPACE>/thread/<EVENT> remain
-literal original Space/event inputs to app focus --mote SPACE [--thread EVENT]; preserve
-those original inputs and entities. Do not guess a target from a token, title, path or member.
+For a copied `amux://mote/LINK_ID?runtime=RUNTIME`, keep the entire URI. At the authorized
+original Core, `space link resolve --url URI` reads the exact `{runtimeId,spaceId,eventId?}`
+without publishing or opening it. Use `app focus --mote URI` for navigation. Keep the URI
+if the relation is unavailable. The opaque link ID cannot select a Space, even on a
+same-named local Mote. Query-free saved `amux://mote/<SPACE>` and
+`amux://mote/<SPACE>/thread/<EVENT>` remain literal inputs to
+`app focus --mote SPACE [--thread EVENT]`. Never guess from a title, path or member.
 For amux://capsule/<ID>, read [capsule](../modules/capsule.md "amux:ref args") and use capsule inspect with JSON {capsuleId:ID}.
 Request display through capsule open with the same ID and an original operationId; its page
 owner resolves the service before Browser presentation. A Capsule is not a spatial selector.
@@ -95,9 +95,7 @@ an explicit location. Default input is preserve. Missing positions do not prove 
 Inspect unknown results before another action; do not start a replacement Agent to open a link.
 
 ## Choose a split from the visible layout
-Read the exact presentation with amux space inspect --region REGION before choosing
-where to open. Decide from the visible view so both the old and new content stay readable
-with the least disturbance. Use the registered --region and --split destination options:
+Use `--region` and `--split` with the inspected anchor and a readable direction.
 
 amux agent open --executor EXECUTOR --region REGION --split right --prompt TASK --operation-id OPERATION
 
@@ -114,11 +112,9 @@ Opening a split and navigating to an existing Tab are separate operations.
 ## Open a file beside an exact Region
 amux file open --path PATH --zone ZONE --tab TAB --region REGION --split right --display-workspace WORKSPACE --group GROUP --operation-id OPERATION
 
-The Tab, anchor Region, direction (left/right/up/down), Display Workspace and Group
-are one exact destination. Omitting the Tab/Region/split tuple selects the new-Tab
-destination path, which may reuse an existing matching File presentation.
-The reply names the actual File Region; the anchor is not the new Region's identity.
-File opening stays in the background unless --focus is explicit.
+The Tab, anchor Region, split direction, Display Workspace and Group select one destination.
+Read the returned File Region separately from the anchor. Opening stays in the background
+unless `--focus` is explicit.
 
 ## Choose a new Tab for a complete workface
 amux agent open --executor EXECUTOR --zone ZONE --new-tab --display-workspace WORKSPACE --group GROUP --prompt TASK --operation-id OPERATION
@@ -135,8 +131,13 @@ amux space mv --from-region REGION --expect-session SID --zone ZONE --new-tab --
 
 promote and mv move an existing presentation; they do not duplicate it or change the
 execution cwd, Host, Session or Run. A move never starts, stops, or restarts a Run.
-For mv, use --from-display-workspace and --from-group if the source Region has several
-display placements. Name the exact source; do not choose the first location from a SID.
+For `space mv`, inspect the source Region and verify its Session. For a single display
+placement, you can pin its Workspace and Group together with `--from-display-workspace` and
+`--from-group`. Add `--from-space` when the Zone has multiple Space bindings.
+If that same Region appears in several display Groups or Workspaces, Desktop refuses
+the move (`SPACE_MOVE_MULTIPLE_OCCURRENCES_UNSUPPORTED`) even with exact selectors.
+Keep all references and the healthy Agent. Removing a display binding requires a
+separate intent. Never choose the first location from a SID.
 
 ## Read what is in a direction
 Read the Region's actual neighbors with amux space inspect --region REGION.

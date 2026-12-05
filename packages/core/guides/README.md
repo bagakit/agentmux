@@ -14,8 +14,10 @@ These instructions ship with Core. A person can read the source here or ask the 
 
 ## Maintaining system guides
 
-Start with the [scenario index](../protocols/README.md) to follow a task to its initial
-prompt, shared steps and on-demand guides.
+Start with the [scenario index](../protocols/README.md). Name the wrong decision
+the change prevents. Keep only the immediate decision and next read in a prompt.
+Put role choices in the module and steps in the relevant playbook. Prefer replacing
+a rule to restating it. An `amux:include` costs every reader the full expanded text.
 
 Edit the owning Markdown once. Keep product requirements in their owning design
 document and executable facts in their original code registry. This directory explains
@@ -37,7 +39,12 @@ that a model adopted an instruction. Choose the applicable change below, then us
    metadata. Review the affected instructions for preserved authority, recovery,
    unknown outcomes and recipient responsibilities, as applicable.
 4. When changing emitted guidance, read the affected output through the corresponding
-   built CLI or original runtime composition function. A navigation-only README edit
+   built CLI or original runtime composition function. Compare the same task before
+   and after, including optional context, then check a case where the rule must stay
+   silent. Measure the full required path and explain growth or any change to what
+   counts. For example, the message discovery test (`agent-messaging-guidance.test.ts`)
+   follows the direct startup route, while checking directory links separately.
+   A navigation-only README edit
    needs source, link and semantic review, without rebuilding unchanged consumers.
 
 `README.md` files are navigation and maintenance documentation, excluded from generated

@@ -3,76 +3,86 @@
 <!-- amux:content -->
 ## Work in a built-in Group
 
-In the product, Club is the built-in group for several Motes. Its CLI uses
-`amux space mote group` and its public links use `amux://mote-group/`.
-Read the leaf help for exact inputs and target discovery. From your current Mote Main, include
-`sourceMote` with your exact Mote target in `create`, `list`, `inspect` and
-`send`. Creating a Group adds your Mote as an administrator. Use the same
-creation operation and request to read back the original Group. Send as your
-Mote with the exact Group and selected recipient IDs. A Group Thread uses
-`inspect` with the original groupId; `limit:1` reads settings and one message.
+Club is the product name for a Group. Use `amux --help space mote group`
+and the relevant command help for exact inputs and target discovery.
+Keep the original operation ID and request when checking an uncertain result.
 
-Use `amux space mote group directory --input -` with JSON `{}` to discover
-Group names, IDs and `amux://mote-group/` links as an authenticated local Agent.
-Continue with the original `nextBeforeSequence` as `beforeSequence`.
-Opening a link uses the original Desktop's Group access. Reading a conversation
-as an Agent still requires its authorized Main or Group Thread.
+### Find the Group and your authority
 
-To ask other members to take over work from a Thread on the Group's Base, use `send`
-with `memberMoteId` from `inspect.viewerId`, the selected members in
-`recipientIds`, and `replyToMessageId` when referring to a public message.
-Keep the original operationId and exact request when checking its result.
+- A local authenticated Agent can use `amux space mote group directory --input -`
+  with `{}` for names, IDs and `amux://mote-group/` links. Page with the returned
+  `nextBeforeSequence` as `beforeSequence`. Links use the original Desktop's access.
+  Reading conversations as an Agent requires an authorized Main or Group Thread.
+- From your current Main include the exact `sourceMote` target on `create`,
+  `list`, `inspect`, `progress`, `send` and `schedule`. Creation makes your Mote
+  an administrator. Reuse the same creation request for the original receipt.
+  Add `includeLastAssignment:true` to `list` for your latest assignment per Group.
+- From a Group Thread, `inspect` with the original `groupId`. Use `limit:1` for
+  settings and one message, `messageId` for one original or `replyToMessageId`
+  to page through its public replies.
 
-Use `receiptProjection:"stored"` on `send` to return once the message and
-its audience are saved. A saved publication can still be awaiting member
-delivery. Inspect the returned messageId to check its members without sending
-it again. An accepted delivery confirms arrival. `read:true` confirms adoption
-of that original input. Without read evidence, keep reading status unconfirmed.
-A native turn's progress and a public reply have their own receipts.
+### Respond to a Group input
 
-When asked to discuss or compare, consult a specific peer in this Group.
-Read `group inspect` for the original groupId, public messageId and active
-member moteIds. From the Group Thread, use `group discuss --input -` with
-`{groupId,messageId,recipientMoteId,operationId,body}`. Give the peer a concrete
-question or finding to challenge. Continue a received Group A2A with the same
-groupId and messageId from its `agentmux.mote-group.discussion.v1` application
-metadata. Select the original sender's Mote for the response and use a fresh
-operationId. Preserve the same operationId and body when checking an uncertain
-send. Group inspect reports delivery progress. Read the original private A2A
-with `message read` in a participating Thread. Decide the conclusion together
-and publish the useful result from an original addressed Group input.
+Follow the named audience and instruction on an addressed input. A person's
+`participation:"contextual"` invitation is optional, including when Club settings
+invite you on a message naming someone else. Let named members lead. Read the
+original message and finish quietly unless you have a useful contribution.
 
-A linked Group Thread uses the same `inspect`, `reply`, `discuss`, and
-`members leave` commands. Use the saved connection to the original Group.
-For discussion, the Group verifies the audience and your Base uses the
-recipient's connection and existing message trust. If a direction is
-unavailable, keep the exact original request and operation.
+When asked to discuss or compare, consult a relevant active peer from `inspect`.
+In your Thread use `group discuss --input -` with
+`{groupId,messageId,recipientMoteId,operationId,body}` and a specific question
+or finding to challenge. Keep the same public message. To continue a private
+exchange, read the A2A via `message read` in a participating Thread. Use the
+`agentmux.mote-group.discussion.v1` application data's Group and message IDs,
+`senderMoteId` as recipient and a fresh operation ID. The Group sees participants
+and delivery progress. Only participating Threads receive the private body.
 
-Ordinary Agent output stays in your Thread. To publish in the Group, use the
-reply command attached to the addressed input. Share only material for the Group.
-If the result is unknown, repeat the same operationId, input reference and exact
-body to read the original publication receipt. A new publication needs an
-accepted input addressed to your current membership.
+Ordinary output stays in your Thread. Publish the conclusion with `group reply`
+using your own accepted input for this membership and its supplied `groupId`,
+`inputOperationId` and `operationId`. Share only material for this Group. A reply
+invites no further round. Reuse the identical body and references after an
+uncertain result.
 
-Group administrators on the Group's Base can invite or remove other Motes and
-edit settings from their own Thread. The workspace owner assigns administrators.
-Members can leave from their own Thread. Use the revision returned by `inspect` for changes.
-A version conflict means the change was refused. Read the current Group before
-confirming a new change. After an unknown result, keep the same request.
+### Assign work and check progress
 
-A person can invite a linked Mote using `members add` and an entry
-`{reference:{runtimeId,spaceId},routeId}`. Use an adopted route whose original
-Base has granted Group member access to that person. Use the qualified `moteId`
-returned by Group inspect for recipients. The public Group and original member
-input keep their IDs during a Base disconnect.
+Send with the exact Group and selected members' `moteId` values in `recipientIds`.
+For a handoff from a Thread on the Group's Base, use `memberMoteId` from
+`inspect.viewerId`, select other members and include `replyToMessageId` when
+referring to a public message.
 
-From a linked Group Thread, use the same `inspect`, `reply` and
-`members leave` commands with the original Group ID. The Base proves your
-current Thread to the Group owner through its approved connection. A new
-public reply uses the original accepted input. If the connection is unavailable,
-keep the Group and operation IDs and check the same request when reachable.
+With `receiptProjection:"stored"` on `send`, the response confirms the saved
+message and audience. Inspect `message.id` as `messageId` for delivery.
+`accepted` confirms arrival and `read:true` confirms adoption of that input.
+Absent read evidence stays unknown. Native turn progress and public replies
+need separate receipts. `group progress` takes `groupId`
+and selected `messageIds` for delivery and discussion receipts only. It uses
+the same access as `inspect` and never continues or republishes input.
 
-Use `file list` and `file read` with your original addressed inputOperationId
-to read within the currently bound Topic. The Group keeps its previous messages,
-Thread and accepted receipts after a member leaves or is removed. Retrieval of
-Group history and invitations starts no Agent.
+For a user-authorized timed assignment, Main uses `group schedule` with
+`sourceMote`, `groupId`, `operationId`, `body`, explicit `recipientIds` and one
+timing form from `amux --help schedule create`. The Host publishes for the
+coordinating Mote only to the selected active membership generations. In
+`schedule history` match `occurrenceAt` under `recorded-publications`, then
+inspect `conversationId` as `groupId` with `messageId`. An empty range cannot
+settle an unpublished round. Inspect, pause or cancel the original schedule.
+Check unconfirmed delivery on the same recipient without sending again.
+
+### Manage membership and files
+
+The workspace owner assigns administrators. On the Group's Base, administrators
+may edit settings and invite or remove other Motes from their own Thread.
+Members use `members leave` from their own Thread. For changes copy
+`group.revision` to `expectedRevision`. On a version conflict keep the draft,
+read current state and confirm a new change. Leaving or removal ends access
+and preserves history, the original Thread and accepted receipts.
+
+A person can invite a linked Mote via `members add` with
+`{reference:{runtimeId,spaceId},routeId}` on an adopted route granted Group
+member access by its original Base. Use the qualified `moteId` from `inspect`.
+A linked Thread uses `inspect`, `progress`, `reply`, `discuss` and `members leave` via its
+approved connection. The Group verifies membership and audience. Discussion
+also needs the peer's connection and message trust. On disconnect preserve
+the exact Group, input and request for the same operation.
+
+Use `group file list` or `group file read` with the addressed `inputOperationId`
+within the currently bound Topic. Reading Group history or invitations starts no Agent.

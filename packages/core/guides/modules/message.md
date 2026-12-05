@@ -9,94 +9,84 @@ when: "Browse original A2A messages, inspect delivery, manage pending input or r
 <!-- amux:content -->
 ## Read original messages and receipts
 
-- **Get an original body.** From a reference notification, run `amux message read --message-id MID`.
-  In a batch, select the MIDs needed for your task and read them one at a time. Reuse a body you
-  already read for the same MID. Read `result.message.envelope.body`. Managed Agents can read
-  messages they sent or received at their original Host. Trusted users and devices select the
-  exact Host. Use `--operation-id OP` to look up the original intake by operation.
-- **Finish a batch while you are working.** After acting on ordinary Inbox references, promptly
-  confirm just the MIDs you no longer need a reminder for. Do this before yielding the turn.
-  If you handled A and C but still need B, make one call:
-  `amux message inbox handled --message-id A --message-id C`.
-  This leaves B and later arrivals pending. The CLI supplies your current Run and operation ID.
-  Skip MIDs with `notification.handledAt` or a submitted automatic notice (`mode: idle`).
+- **Read** `amux message read --message-id MID` → `result.message.envelope.body`.
+  For batches, select the MIDs needed for your task and read them one at a time. Reuse a body you
+  already read for the same MID. Agents read their own sent/received messages at the
+  original Host. Trusted users and devices select that Host. To find intake by
+  operation use `--operation-id OP`.
+- **Finish ordinary reminders** before yielding the turn. If you handled A and C,
+  run `amux message inbox handled --message-id A --message-id C` once.
+  This leaves B and later arrivals pending. The CLI adds Run and operation ID.
+  Skip `notification.handledAt` and submitted automatic notices (`mode: idle`).
   A submitted manual notice (`mode: steer`) can overlap a pending automatic reminder.
-  Include that MID in your batch if you have handled it.
-  Leave previews, partial reads and unresolved items alone. Never clear the Inbox by default.
-- **Check the receipt.** Inspect `result.items`. An `in-flight` or `submitted` notice may still arrive.
-  Reuse what you already processed. Reading, replying and `message inbox ack` leave reminder eligibility
-  unchanged. After a lost response, use `amux message inbox handled inspect --operation-id OP` with the
-  original operation ID. Select up to 100 MIDs per call. Use `message inbox handled --help` for JSON input.
-- **Check whether a recipient fetched it.** `MESSAGE_PARTICIPANT_MISMATCH` means the original
-  message reader refused this caller. If you already have access to the recipient's conversation,
-  search that exact Host and Session for the MID:
-  `amux agent history --host HOST --session SID --source native --kind text --query MID`.
-  Pass `nextCursor` as `--cursor` on the same query as needed. A successful body read result for
-  that MID in the recipient's history shows retrieval. A reference, Inbox entry or attempted read
-  alone is insufficient. Without a matching result, report retrieval as unknown. Task acceptance
-  and completion have separate evidence.
-- **Find a message or reply.** `message ls --direction incoming|outgoing` gives bounded previews.
-  Find direct replies to an outgoing MID with `message ls --direction incoming --reply-to MID`.
-  Keep the same Host, participant, direction and reply selector with `nextBeforeSequence`.
-  Read a reply's full body by its own MID.
+  Include its MID if handled. Leave previews, partial reads and unresolved items alone.
+- **Verify** `result.items` (up to 100 MIDs per call, see `message inbox handled --help`).
+  Already submitted or in-flight notices may arrive. Reading, replying and Inbox
+  ack leave reminders unchanged. Lost reply? Inspect the original operation with
+  `amux message inbox handled inspect --operation-id OP`.
+- **Verify retrieval.** `MESSAGE_PARTICIPANT_MISMATCH` refuses this reader.
+  With existing access to the recipient's conversation, search there via
+  `amux agent history --host HOST --session SID --source native --kind text --query MID --case-sensitive`.
+  Continue with `--cursor` and the same query. Require a successful body read for
+  that MID. A reference or attempt leaves retrieval unknown. Acceptance and completion
+  need separate evidence.
+- **Find replies.** `message ls --direction incoming|outgoing` previews messages.
+  For direct replies use `message ls --direction incoming --reply-to MID`. Keep Host,
+  participant, direction and selector with `nextBeforeSequence`. Read each reply by MID.
 
-For Channel context, read the exact MID and field from the reminder. Use `message read --help`
-for bounded field reads and keep the original continuation. The original author may be external.
-Use [connection](connection.md "amux:ref args code") to find the bound identity for any authorized reaction. A connector's
-waiting or delivered marker describes transport. Report your result through the original channel.
+For Channel context read the reminder's exact MID and field. Keep the continuation
+(`message read --help`). Authors may be external. Check [connection](connection.md "amux:ref args code")
+for the bound identity before authorized reactions. Connector markers track transport.
+Report through the original channel.
 
 [A2A communication contract](../shared/messaging/contract.md "amux:include")
 
 ## Inspect delivery and notification
 
-Use `message events --message-id MID --latest` for a bounded window of original changes from
-either participant. For a broadcast, select its original operation. Keep the original scope,
-incarnation and `throughSequence` while paging. Use `message events --help` for the cursor direction.
-
-On `message read`, `--notification-id ID` selects that exact notification for the MID and recipient.
-An unassociated ID leaves the original body readable. `preparedAt` and `resultRecordedAt` are
-journal times, with null for missing history. `submitted` confirms notification submission.
-`delivery.at` on a queued message is the queue time. Original execution and notice mode are separate.
-
-An authorized participant at the original Host or a trusted user/device may notify existing MIDs
-for one recipient Session. The new notice freezes its current Run once. After an unknown reply,
-read `message notify inspect --host HOST --operation-id OP` for the original notice and input
-receipt. A missing notice leaves the outcome unknown. Retain the request and operation ID.
-Use `message delivery inspect` for a recorded diagnostic attempt with its original log ID.
-
-`inputOrigin` on a message read describes recorded direct input membership on the original Run.
-On a notification inspection it describes that notice's prompt-key membership. Null means
-membership could not be confirmed. Input membership, dispatch, model adoption and task acceptance
-are separate facts. Use `message inbox check` for explicit batch consumption and acknowledge the
-exact generation and reader Run after processing. Read the original message or Dispatch before
-replying. A Dispatch report uses the actual source, reply and kind. `worker_done` awaits collection.
+- Page `message events --message-id MID --latest` for either participant's recent
+  changes. Select broadcasts by original operation. Keep scope, incarnation and
+  `throughSequence`. See `message events --help` for direction.
+- `message read --notification-id ID` selects a notice for the MID and recipient.
+  A mismatch leaves the body readable. Journal times `preparedAt` and
+  `resultRecordedAt` may be null. `submitted` confirms notice submission only.
+  Queued `delivery.at` records queue time. Notice mode is separate from execution.
+- Authenticated Agent participants on the original Host and trusted users or devices
+  can notify one recipient about saved MIDs. The notice pins its current Run.
+  On uncertainty keep the request and read `message notify inspect --host HOST
+  --operation-id OP` for notice and input receipt. Absence leaves delivery unknown.
+  Use `message delivery inspect` with the log ID for one diagnostic attempt.
+- `inputOrigin` tracks membership of direct input on a message's original Run or
+  prompt-key membership on a notice. Null is unknown. Membership proves neither
+  dispatch, adoption nor acceptance. After processing a `message inbox check` batch,
+  acknowledge its exact generation and reader Run. Read the original before replying.
+  Report actual Dispatch source, reply and kind. `worker_done` awaits collection.
 
 ## Preserve the original input cut
 
-For each new action, freeze the target's `inputEpoch` on `agent send` (`--input-epoch`, or
-`recipientInputEpoch` in JSON) or `message notify` (`--input-epoch`, or `inputEpoch` in JSON).
-Broadcast JSON uses `recipientInputEpochs` by exact recipient SID. A never-restored target has
-no epoch. After storage recovery, an absent or older epoch keeps the original message in Inbox
-without automatic notification. After an unknown reply, reconcile the original MID or receipt
-with the frozen epoch, IDs and content. A fresh epoch belongs to a new authorized action.
+Freeze the target's `inputEpoch` per new action. Use `--input-epoch` on send or notify,
+JSON `recipientInputEpoch` for send, `inputEpoch` for notify and `recipientInputEpochs`
+by SID for broadcast. Never-restored targets have no epoch. After recovery an old
+or missing epoch retains Inbox storage without automatic notification. Reconcile
+uncertain receipts with the frozen epoch, IDs and body. Only new authorized actions
+take a fresh epoch.
 
-`agent send --to-tab` resolves multiple Regions of one Session to that recipient. Different
-Sessions produce `MESSAGE_TARGET_NOT_UNIQUE` and the candidates. `agent broadcast` freezes a
-deduplicated set of exact SIDs, with a stable MID, operation and outcome per recipient. After an
-unknown broadcast, use `agent broadcast inspect` with its original operation.
+`agent send --to-tab` accepts multiple Regions of one Session. Several Sessions
+return `MESSAGE_TARGET_NOT_UNIQUE` and candidates. Broadcast freezes unique SIDs,
+MIDs, operations and outcomes per recipient. Reconcile via `agent broadcast inspect`
+with the original operation.
 
 ## Manage pending input
 
-Pending edit, send, stop, archive and restore require a trusted user or device. `message pending
-stop` ends the item's active wait. Read `storageWait` for first-save backoff, `preparationWait.state`
-for preparation, or the original `inputWait` stop receipt after Core accepts input. Repeating the
-same Stop returns `changed:false` while its stopped facts remain. A missing item, absent backoff
-or active submission refuses the stop. Written input and the active Run remain in place.
+Only trusted users or devices edit, send, stop, archive or restore pending items.
+`message pending stop` ends an active wait and preserves written input and the Run.
+Check first-save `storageWait`, `preparationWait.state` or the accepted `inputWait`
+stop receipt. Repeat Stop returns `changed:false` while retained. Missing item,
+absent backoff or active submission refuses Stop.
 
-If a native question or permission is pending, an undelivered item with `disposition: unconfirmed`
-and `message.delivery: not-submitted` stays queued until the request ends. Answer the request on its
-original card or terminal. `message.delivery: unconfirmed` means the outcome is unknown.
-On `AGENT_PROMPT_CONDITION_CHANGED` this attempt wrote nothing. Check `message pending ls` and the
-original conversation for prior delivery. `message pending archive --expected-text` keeps the
-original record and its delivery facts. Desktop Move to draft adds the text to that Session's draft.
-If replacing an archived item, send the edited message as a new action with new identities.
+During a native question or permission request, `disposition: unconfirmed` with
+`message.delivery: not-submitted` stays queued. Answer on the original card or
+terminal. `message.delivery: unconfirmed` leaves outcome unknown.
+`AGENT_PROMPT_CONDITION_CHANGED` means this attempt wrote nothing. Check
+`message pending ls` and the original conversation for earlier delivery.
+`message pending archive --expected-text` preserves the record and delivery facts.
+Desktop Move to draft adds text to the Session draft. Send replacements as new actions.

@@ -2,6 +2,12 @@
 
 任务模板从这里开始。文件名去掉 `.amux.prompt.md` 后缀是协议 ID，二级标题是变体名。打开变体后，沿 `amux:include` 读初始正文，沿 `amux:ref` 找 Agent 需要时才打开的手册。命令由目标文件的读取入口决定，链接文字只给维护者看。
 
+## 按输入找职责
+
+- Agent 先区分[等待、用户请求与显式任务](agent-runtime.amux.prompt.md#await)。跨 Session 协作沿[消息入口](peer-messaging.amux.prompt.md#entry)读[消息模块](../guides/modules/message.md)。
+- Mote [普通输入](mote-task.amux.prompt.md#ordinary)按当前角色回答。[心跳](mote-task.amux.prompt.md#heartbeat-source)另带原资源与[监督入口](mote-task.amux.prompt.md#supervision)，具体检查归[团队手册](../guides/actions/mote-team.md)。
+- [群聊点名](mote-group.amux.prompt.md#addressed)与[邀请旁听](mote-group.amux.prompt.md#contextual)的回应条件不同。群内结论走[群聊手册](../guides/actions/mote-group.md)，[私信](mote-task.amux.prompt.md#private-input)沿原线程按[私信手册](../guides/actions/mote-direct.md)回复。
+
 ## Mote 知识沉淀
 
 - 日常启动从 [mote-role](topic-context.amux.prompt.md#mote-role) 开始。已有会话的普通输入从 [ordinary](mote-task.amux.prompt.md#ordinary) 开始。

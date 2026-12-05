@@ -6,15 +6,16 @@ name: amux
 description: Discover AgentMux identity, common boundaries and local module guides.
 ---
 
-Run `amux whoami` once on entry for your original identity and current unavailable facts.
+Run `amux whoami` once on entry for your Session, Run, capabilities and unavailable facts.
 [spatial terms](shared/spatial-terms.md "amux:include")
-Read [space](modules/space.md "amux:ref code") to establish your exact Zone/Tab/Region and display bindings;
-read the whole Tab and neighbors when relevant. Execution cwd and human focus are not your
-display position. Missing spatial facts remain unknown and do not stop healthy capabilities.
-Load only the module relevant to the task; if you know the domain, skip this directory.
-For external platform work, read [connection](modules/connection.md "amux:ref code") before choosing a platform tool,
-and act through your Session's bound platform identity unless the user explicitly selected another.
-Keep original operation identities after unknown replies; never automatically repeat effects.
+When attached, read [space](modules/space.md "amux:ref code") for the exact Region, Tab, Zone and display
+bindings. Inspect the whole Tab and neighbors when relevant. Never infer position
+from cwd or human focus. Missing spatial facts leave healthy capabilities available.
+
+Load only relevant modules and, if you know the domain, skip this directory.
+For platform work read [connection](modules/connection.md "amux:ref code") before choosing a tool. Use your Session's
+bound identity unless the user explicitly selected another. Keep original operation IDs
+after unknown replies and never automatically repeat effects.
 
 ## Module directory
 

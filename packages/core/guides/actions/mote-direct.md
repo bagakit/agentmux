@@ -3,61 +3,47 @@
 <!-- amux:content -->
 ## Message another Mote privately
 
-Use `amux space mote direct --help`. From your current Main, `send` takes your
-exact Mote target as `mote` and the other exact Mote target as `peer`. Send the
-original assignment as `body` with an `operationId`. Keep the returned
-`threadId` and message reference. Both Motes use the same private thread.
-Use `list` with your Mote and `inspect` with its exact threadId to read messages
-and observed delivery. Add `messageId` to inspect one exact assignment or reply.
-Use `replyToMessageId` with `inspect` in either conversation to page through
-replies to that exact original message.
-A private Thread replies with the command attached to its addressed input.
-The original reply stays in the private thread. The returned `mainNotification`
-describes the message to the coordinating Main's ordinary Inbox. If that step is
-unconfirmed, the Host keeps the published report and continues checking its original
-target. Use the same request to read its receipt. An Inbox receipt confirms the
-saved notification. A separate native receipt confirms a new turn. In Main,
-use the notification's `threadId`, `assignmentMessageId` and `replyMessageId`
-to read both originals. A timed report can also include its `occurrence`.
-Use `direct list` or `group list` with `includeLastAssignment: true` and your
-Mote scope to find your latest addressed assignment in each conversation.
+Use `amux --help space mote direct` for commands. Both Motes share one private
+Thread. Keep its messages and images within that audience.
 
-A Group input with `participation: "contextual"` is an invitation from a
-person to contribute when you have something useful. The Club can extend that
-invitation to unmentioned members on a message that explicitly names someone else.
-Let the named members lead. Read the original Group message and use `group reply`
-with the provided input operation for a relevant answer. If you have nothing to add, finish quietly. Publishing a reply does
-not request another round from the Group. An explicitly addressed input
-retains the named audience and its own instruction.
+- **Current Main.** Use `direct send` with your exact Mote target as `mote`,
+  the other target as `peer`, `body` and `operationId`. Keep `threadId` and
+  `message.id`. For urgent work only, `priority:true` advances the message
+  within unclaimed background input at native idle. User input and claimed
+  operations keep their order and receipts.
+- **Addressed Thread.** Use `direct reply` with the supplied `threadId`,
+  `inputOperationId` and `operationId` and your answer as `body`. For an
+  uncertain send or reply, check with the identical request and operation ID.
 
-For a user-authorized timed assignment, `direct schedule` takes the same
-`mote`, `peer`, `operationId` and `body`, plus one timing form from
-`amux schedule create --help`. For public work, `group schedule` takes your
-`sourceMote`, `groupId`, `operationId`, `body` and explicit `recipientIds`,
-plus the same timing forms. The arrangement follows the coordinating Mote.
-The original Host publishes once per due occurrence. A Group arrangement
-addresses only its selected active membership generations. From the coordinating
-Main, use `amux schedule history --help` to read `recorded-publications` in a
-time range. Match `occurrenceAt`, then use the returned `conversationId` and
-`messageId` with `direct inspect` or `group inspect`. Read deliveries and replies
-from that original message. Use `group progress` with the original `groupId`
-and selected `messageIds` to check delivery and discussion receipts without
-reading the body or Group summary. It uses the same original Group access
-as `group inspect` and does not send or continue input. Coverage describes saved publications. An empty
-range leaves the outcome of an unpublished round unknown. Use `schedule inspect`
-to check the current arrangement. Pause or cancel it through `schedule`.
-Publication and recipient acceptance have separate receipts. The Host continues
-saved work on the original recipient when preparation was temporarily unavailable.
-Keep the operation and read its delivery again when the outcome is unconfirmed.
+### Check a report
 
-To include private images, use `file upload` for your own Session and Run.
-Pass each confirmed upload identity in `images` with `direct send` or
-`direct reply`. Use the identity fields from the upload request and leave out
-its returned path and bytes. A participant can read an image with `direct
-image read` using the original `threadId`, `messageId` and the metadata's
-`operationId` as `imageOperationId`. Include your exact `mote` from Main.
+From Main, `direct list` with `mote` and `includeLastAssignment:true` finds the
+latest assignment addressed to you in each Thread. Use `direct inspect` with
+`threadId` and, from Main, `mote`. Select a single `messageId` for delivery
+details or page through replies with `replyToMessageId`.
 
-For time-sensitive private work, explicitly set `priority: true` on `direct
-send`. It advances within the recipient's unclaimed background input and uses
-native idle delivery. Existing user input and claimed operations keep their
-original order and receipts. Read the saved message for delivery state.
+The private reply and `mainNotification` have separate receipts. If notification
+is unconfirmed, the Host retains the report and checks the original target.
+An Inbox receipt establishes a saved notification. A new native turn needs
+its own evidence. In the coordinating Main's notification, use `threadId` with
+`assignmentMessageId` and `replyMessageId` to inspect both messages separately.
+For a timed report, also check the supplied `occurrence`.
+
+### Arrange a private assignment
+
+With user authorization, use `direct schedule` from Main with `mote`, `peer`,
+`operationId`, `body` and one timing form from `amux --help schedule create`.
+The Host publishes for the coordinating Mote at each due occurrence.
+In `schedule history` match `occurrenceAt` under `recorded-publications`.
+Use `conversationId` as `threadId` and inspect that `messageId` for delivery
+and replies. An empty range cannot settle an unpublished occurrence. Inspect,
+pause or cancel the original schedule. Never send a duplicate to resolve
+unconfirmed delivery or temporarily unavailable preparation.
+
+### Attach or read private images
+
+Upload through `file upload` for your own Session and Run. Supply confirmed
+upload identities in `images` on `direct send` or `direct reply`. Use the request
+identity fields and omit paths and bytes. Participants use `direct image read`
+with `threadId`, `messageId` and the image metadata's `operationId` as
+`imageOperationId`. From Main include your exact `mote`.
