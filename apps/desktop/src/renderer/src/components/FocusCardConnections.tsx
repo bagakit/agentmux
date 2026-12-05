@@ -439,16 +439,19 @@ export function FocusCardConnections({ edges, requirePinnedEndpoint = false }: {
   return <svg ref={svg} className="focus-creation-connections" data-preview={Boolean(active) || undefined}
     aria-label="Agent relationships" aria-hidden={paths.length ? undefined : true}>
     <defs>
-      {(['open', 'filled'] as const).map(head => <marker key={head} id={`${markerId}-${head}`} viewBox="0 0 8 6" refX="8" refY="3"
-        markerWidth={FOCUS_RELATION_ARROW_LENGTH} markerHeight={FOCUS_RELATION_ARROW_HEIGHT} orient="auto-start-reverse" markerUnits="userSpaceOnUse">
-        <FocusDirectionHead head={head} ink="context-stroke" />
-      </marker>)}
+      {(['creation', 'derivation', 'path', 'communication'] as const).map(kind => {
+        const { head, color } = focusRelationStyle(kind)
+        return <marker key={kind} id={`${markerId}-${kind}`} viewBox="0 0 8 6" refX="8" refY="3"
+          markerWidth={FOCUS_RELATION_ARROW_LENGTH} markerHeight={FOCUS_RELATION_ARROW_HEIGHT} orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+          <FocusDirectionHead head={head} ink={color} />
+        </marker>
+      })}
     </defs>
     {paths.map(edge => <path key={relationKey(edge)} className="focus-creation-underlay" d={edge.path} aria-hidden="true" />)}
     {paths.map(edge => {
       const { from, to, path } = edge
       const message = edge.kind === 'communication'
-      const arrow = `${markerId}-${focusRelationStyle(edge.kind).head}`
+      const arrow = `${markerId}-${edge.kind}`
       const usableLength = edge.length - (hasReturnArrow(edge) ? FOCUS_RELATION_ARROW_LENGTH + 2 : 0)
       const { stroke, strokeDasharray } = focusRelationStroke(edge.kind, usableLength)
       return <g key={relationKey(edge)} className="focus-creation-edge" role="img" tabIndex={0}
