@@ -18,7 +18,7 @@ function live(accountId=source.accountId) {
     await verify!('worker')
     return {conversationId:'thread',agentSessionId:'worker',messageId:tick.operationId}
   })
-  const threads = {dispatch,isDispatching:vi.fn(()=>false),inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
+  const threads = {dispatch,validateDestination:vi.fn(async()=>{}),isDispatching:vi.fn(()=>false),inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
   const start = () => f.host.runner.start({threads,resource:async()=>({path:'/homes'})})
   const edit = (rule:AutomationHookRule=group,enabled=true) =>
     f.host.automationHooks.call('automation.hook',{...ref,target,enabled,rule},person)
@@ -143,7 +143,10 @@ it('retains unconfirmed claims across reopening, reads only exact receipts and p
   page([message('first')])
   await poll()
   const ref = {agentSessionId:'worker',threadId:'original',accepted:false}
-  threads.dispatch.mockRejectedValueOnce(new Error('ack lost'))
+  threads.dispatch.mockImplementationOnce(async (...args) => {
+    args[10]!(ref)
+    throw new Error('ack lost')
+  })
   threads.inspectOccurrence.mockReturnValue(ref)
   await poll()
   f.reopen(); start()
@@ -215,4 +218,73 @@ it('does not retry after binding the exact destination even if the Thread journa
   await poll(20000)
   expect(threads.dispatch).toHaveBeenCalledTimes(1)
   expect((await f.history()).events[0]?.execution).toMatchObject({status:'unknown',threadId:'retained',agentSessionId:'exact'})
+})
+
+
+it('retains the saved destination across edits and reopen without activating it in a legacy reader',async()=>{
+  const {f,threads,start,edit,advance,poll,page,message} = live()
+  await f.grant()
+  await f.set(true)
+  const {thread:_,...fields} = group
+  const direct = {...fields,destination:{kind:'agent' as const,agentId:'member-x'},debounceMs:0}
+  const input = {...ref,target,enabled:true}
+  await f.host.automationHooks.call('automation.hook',{...input,delegated:true},person)
+  await expect(f.host.automationHooks.call('automation.hook',{...input,rule:direct},
+    {...person,agent:{hostId:'local',agentSessionId:'private'}})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect(threads.validateDestination).not.toHaveBeenCalled()
+  await edit(direct)
+  expect(threads.validateDestination).toHaveBeenCalledTimes(1)
+  await edit({...group,event:'direct',thread:'per-occurrence'})
+  await edit({...group,event:'mention'})
+  const db = new DatabaseSync(f.path,{readOnly:true})
+  try {
+    const legacy = db.prepare('SELECT body FROM hook_rules').all().map(r=>JSON.parse(String(r.body)))
+    expect(legacy.filter(r=>r.enabled).map(r=>r.event)).toEqual(['mention'])
+  } finally {db.close()}
+  advance(100)
+  page([message('first')])
+  await poll()
+  await poll()
+  expect(threads.dispatch.mock.calls[0]?.[0]).toEqual({kind:'internal',mote:target,destination:direct.destination})
+  await edit({...group,revision:1})
+  f.reopen();start()
+  expect((await f.history()).events[0]?.execution).toEqual({event:'group',revision:1,count:1,status:'accepted',
+    agentSessionId:'worker',destination:direct.destination})
+  await poll()
+  expect(threads.dispatch).toHaveBeenCalledTimes(1)
+})
+
+
+it('recovers a frozen preparation after a transient failure without merging later matches or reopening a marked input', async()=>{
+  const {f,threads,edit,advance,message,page,poll,start}=live()
+  await f.grant()
+  const {thread:_,...base}=group
+  await edit({...base,destination:{kind:'mote'},debounceMs:0})
+  advance(10)
+  page([message('one')],true)
+  await poll()
+  const first = (await f.history()).events[0]!
+  threads.inspectOccurrence.mockImplementation((_,at)=>at===first.at ? {agentSessionId:'worker',accepted:false} : undefined)
+  threads.dispatch.mockRejectedValueOnce(new Error('Temporary preparation error'))
+  await poll()
+  f.reopen();start()
+  advance(10)
+  page([message('two')])
+  await poll()
+  const retried = vi.fn()
+  threads.dispatch.mockImplementation(async (...args)=>{
+    const tick=args[2]
+    if (tick.occurrenceAt===first.at) {
+      retried(tick.operationId,args[1])
+      args[10]!({agentSessionId:'worker'})
+      throw Error('No acknowledgement')
+    }
+    return {conversationId:'other',agentSessionId:'worker',messageId:tick.operationId}
+  })
+  await poll(15000)
+  f.reopen();start()
+  await poll(30000)
+  expect(retried).toHaveBeenCalledTimes(1)
+  expect(retried).toHaveBeenCalledWith(first.submissionId,threads.dispatch.mock.calls[0]![1])
+  expect((await f.history()).events.map(row=>[row.execution?.status,row.execution?.count])).toEqual([['accepted',1],['unknown',1]])
 })

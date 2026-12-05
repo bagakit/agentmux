@@ -11,6 +11,8 @@ import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
+import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
+import { createAutomationAgentOwner } from '../src/automation-owner.js'
 import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
 
 const current = async () => {}
@@ -32,7 +34,8 @@ async function fixture() {
     return id
   })
   const path = join(f.root, 'threads.sqlite')
-  const open = (moteId = 'stable') => createMoteScheduleThreads({ path, client: () => f.client,
+  const open = (moteId = 'stable',main?:MoteMainReader) => createMoteScheduleThreads({ path, client: () => f.client,
+    ...(main ? { owners:{ main,agents:createAutomationAgentOwner(()=>f.client) } } : {}),
     resource: async () => ({ path: f.root, moteId, executors: () => [executor.executorId] }), launch })
   const shared: MoteInternalSchedule = { kind: 'internal', thread: 'shared',
     mote: { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } } }
@@ -399,4 +402,101 @@ it('reads exact matches through the admitted private Thread input and the compil
       await expect(rpc.call('automation.hit',next)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
     } finally {rpc.dispose()}
   } finally {manager.stop();context.close();await server.stop();await f.close()}
+},30000)
+
+it.each(['mote','agent'] as const)('follows a private %s across Sessions without relaunching or reassigning a receipt',async kind=>{
+  const f = await fixture()
+  let sessionId:string | undefined = 'original'
+  const main:MoteMainReader = {
+    readCurrentMoteMain: async target => ({target,identity:{hostId:'local',moteId:'stable'},status:'ready',
+      resource:null,documentRevision:null,roleRevision:'role-'+sessionId,issue:null,current:sessionId ?
+        {hostId:'local',sessionId,displayWorkspaceId:'work',groupId:'g',tabId:'t',regionId:'r'} : null}),
+    assertCurrent:async saved=>{if (saved.current?.sessionId !== sessionId) throw Error('Role changed')}
+  }
+  const open = () => f.open('stable',main)
+  try {
+    const {agentId} = await f.client.retainAgentIdentity('original')
+    const destination = kind === 'agent' ? {kind,agentId} : {kind}
+    const work = {kind:'internal' as const,mote:f.shared.mote,destination}
+    const verify = vi.fn(async (_session:string)=>{})
+    await open().validateDestination(work,verify)
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+    const send = (at:number) => delivered(open(),work,'Check changes',occurrence('hook-'+kind,at),current,false,f.root,
+      undefined,undefined,undefined,verify)
+    const marker = vi.fn().mockImplementationOnce(()=>{ throw Error('Before submit') })
+    const interrupted = occurrence('hook-'+kind,10)
+    await expect(open().dispatch(work,'Check changes',interrupted,current,false,f.root,undefined,undefined,undefined,
+      verify,marker)).rejects.toThrow('Before submit')
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+    expect(open().inspectOccurrence(interrupted.scheduleId,10)).toEqual({agentSessionId:'original',accepted:false})
+    const first = await delivered(open(),work,'Check changes',interrupted,current,false,f.root,undefined,undefined,undefined,verify,marker)
+    expect(marker).toHaveBeenCalledTimes(2)
+    expect(marker).toHaveBeenLastCalledWith({agentSessionId:'original'})
+    expect(first.agentSessionId).toBe('original')
+    const successor = (await f.store.readMetadata('successor'))!
+    const creationOperationId = 'continue-work'
+    await f.store.compareAndSwap(successor,{...successor,creation:{createOperationId:creationOperationId,initialPrompt:'not-requested'}})
+    if (kind === 'agent') {
+      await f.client.adoptAgentIdentitySession({agentId,previousSessionId:'original',successorSessionId:'successor',creationOperationId})
+      await f.inner.registry.load('local')
+    } else {
+      sessionId = undefined
+      await expect(send(11)).rejects.toMatchObject({code:'AUTOMATION_RECIPIENT_UNCONFIRMED'})
+      expect(open().inspectOccurrence('hook-mote',11)).toBeUndefined()
+      sessionId = 'successor'
+    }
+    const second = await send(11)
+    expect(second).toMatchObject({agentSessionId:'successor',conversationId:first.conversationId})
+    expect(await send(10)).toEqual(first)
+    expect(verify).toHaveBeenCalledWith('successor')
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
+    expect(f.launch).not.toHaveBeenCalled()
+  } finally {await f.close()}
+},30000)
+
+it('joins an existing clock Thread by exact local receipt through the Hook CLI and keeps private matches separate',async()=>{
+  const {createHostContext} = await import('../src/context/index.js')
+  const f = await fixture(), target = f.shared.mote
+  const owner = f.open()
+  const person = {assertCurrent:current}
+  const ref = {subscriptionId:'chat',target}
+  const context = createHostContext({path:join(f.root,'join.sqlite'),configurationPath:join(f.root,'settings.json'),
+    agentAudience:async()=>({assertOwnAgent:vi.fn()}),main:{
+      readCurrentMoteMain:async()=>({target,identity:{hostId:'local',moteId:'stable'},current:null,status:'ready',
+        roleRevision:null,resource:null,documentRevision:null,issue:null}),assertCurrent:current
+    },channels:[{adapterId:'test',capabilities:['automation'],account:async()=>'me',collect:async()=>({
+      events:[{id:'native',kind:'text',text:'hidden',senderId:'another',automationEvent:'group',at:Date.now()}],
+      cursor:'new',more:false})}]})
+  const server = new AgentMuxControlServer({socketPath:join(f.root,'target.sock'),automationHooks:context.automationHooks})
+  try {
+    await server.start()
+    const work = {...f.shared,thread:'reuse' as const}
+    const first = await delivered(owner,work,'Clock',occurrence('clock-join',10),current,false,f.root)
+    const threadId = first.conversationId
+    const destination = {kind:'thread' as const,threadId}
+    const linked = {kind:'internal' as const,mote:target,destination}
+    await expect(f.open('another').validateDestination(linked,current)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+    await expect(owner.validateDestination({...linked,mote:{...target,spaceId:'changed'}},current)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+    const privateInput = await delivered(owner,{...work,readsMessages:true},'Private',occurrence('private',30),current,false,f.root)
+    await expect(owner.validateDestination({...linked,destination:{...destination,threadId:privateInput.conversationId}},current))
+      .rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+    await context.owner.call('context.subscribe',{...ref,userId:'local',source:{adapterId:'test',channelId:'group',accountId:'me'}},person)
+    context.runner.start({threads:f.open(),resource:async()=>({path:f.root})})
+    const input = {...ref,enabled:true,rule:{destination,event:'group',prompt:'Check only the count',debounceMs:0,maxWaitMs:10000,revision:0}}
+    const saved = await runSourceObjectCli(['--endpoint','unix:'+server.path,'automation','hook','--input','-'],
+      objectCliEnvironment(f.root),JSON.stringify(input))
+    expect(saved.code,saved.stderr).toBe(0)
+    expect(JSON.parse(saved.stdout).result.rules[0].destination).toEqual(destination)
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
+    await context.runner.poll()
+    await context.runner.poll()
+    await vi.waitFor(async()=>{
+      const page = await context.automationHooks.call('automation.history',{target,from:0,to:Number.MAX_SAFE_INTEGER},person)
+      expect(page.events[0]?.execution).toMatchObject({destination,threadId,agentSessionId:first.agentSessionId,status:'accepted'})
+      expect(owner.hasUnpreparedOccurrence(work,'clock-join',page.events[0]!.at)).toBe(true)
+      expect(owner.hasUnpreparedOccurrence(work,'clock-join',10)).toBe(false)
+    },{timeout:5000})
+    expect(f.launch).toHaveBeenCalledTimes(2)
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(3)
+  } finally {context.close(); await server.stop(); await f.close()}
 },30000)

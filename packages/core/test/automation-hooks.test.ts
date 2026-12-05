@@ -80,3 +80,22 @@ it('binds a private rule to the exact revision and receipt without changing cale
   Object.assign(execution,{threadId:'t',agentSessionId:'s'})
   expect(receipt('automation.history',page,interval)).toEqual(page)
 })
+
+it('distinguishes the saved conversation from Thread creation policy and execution credentials',()=>{
+  const settings = {event:'mention' as const,prompt:'Review',revision:0,debounceMs:0,maxWaitMs:1000}
+  const choices = [{kind:'mote' as const},{kind:'agent' as const,agentId:'user-agent'},{kind:'thread' as const,threadId:'original'}]
+  for (const destination of choices) {
+    const input = {...rule,rule:{...settings,destination}}
+    const saved = {...input.rule,enabled:true,revision:1}
+    const result = {...applied,executable:true,rules:[saved]}
+    expect(request('automation.hook',input)).toEqual(input)
+    expect(receipt('automation.hook',structuredClone(result),input)).toEqual(result)
+    const wrong = destination.kind==='mote'?choices[1]:{...destination, ...(destination.kind==='agent'?{agentId:'other'}:{threadId:'other'})}
+    expect(()=>receipt('automation.hook',{...result,rules:[{...saved,destination:wrong}]},input)).toThrow()
+    for (const extra of [{thread:'shared'},{access:'hits'},{destination:{...destination,agentSessionId:'concrete'}}])
+      expect(()=>request('automation.hook',{...rule,rule:{...input.rule,...extra}})).toThrow()
+  }
+  for (const destination of [{kind:'agent'},{kind:'session'},{kind:'thread',threadId:''},{kind:'mote',agentId:'other'}])
+    expect(()=>request('automation.hook',{...rule,rule:{...settings,destination}})).toThrow()
+  expect(request('automation.hook',{...rule,rule:{...settings,thread:'per-occurrence'}}).rule?.thread).toBe('per-occurrence')
+})

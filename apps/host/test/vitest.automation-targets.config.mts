@@ -13,7 +13,7 @@ const mutations: Record<string, { file: string; anchor: string; replacement: str
   'skip-thread-resume-proof': { file: 'packages/core/src/client.ts',
     anchor: 'return eligible && sameSelectedSource && expected.providerId', replacement: 'return scheduledThreadContinuation || eligible && sameSelectedSource && expected.providerId' },
   'shared-mote-target': { file: 'apps/host/src/continuous-progress-loop-manager.ts',
-    anchor: "return ['mote-schedule-thread', loop.hostId, loop.loopId]", replacement: "return ['mote-schedule-thread', loop.hostId]" },
+    anchor: "return ['mote-schedule-thread', loop.hostId, conversationKey(work,loop.loopId,loop.nextCheckAt)]", replacement: "return ['mote-schedule-thread', loop.hostId]" },
   'fixed-supervisor-run': { file: 'apps/host/src/goal-loop-execution.ts',
     anchor: 'session.run.runId !== initialRunId &&\n      !sessionSemanticResumeSourceRuns(session).includes(initialRunId)', replacement: 'session.run.runId !== initialRunId' },
   'ignore-source-paused-goal': { file: 'apps/host/src/continuous-progress-loop-manager.ts',

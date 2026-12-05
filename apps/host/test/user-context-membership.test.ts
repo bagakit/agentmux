@@ -103,10 +103,15 @@ it('keeps delegation for the successor but discards a queued edit across two Mai
   expect(noRuntime).not.toHaveBeenCalled()
 },30000)
 
-it.each(['member','stranger'])('checks the exact Hook destination %s with real connector membership',async session=>{
+it.each([['member','shared'],['stranger','shared'],['member','mote'],['stranger','mote']] as const)(
+  'checks the exact Hook destination %s with real connector membership (%s)',async (session,policy)=>{
   const f = await memberFixture()
   const {context,target,noRuntime,check} = f
-  await context.automationHooks.call('automation.hook',{...ref,target,rule,enabled:true},person)
+  const {thread:_,...base}=rule
+  const selected = policy==='shared' ? rule : {...base,destination:{kind:policy}}
+  if (policy==='mote') context.runner.start({threads:{validateDestination:async()=>{},dispatch:vi.fn(),isDispatching:()=>false,
+    inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()},resource:async()=>({path:target.expectedResource.workspacePath})})
+  await context.automationHooks.call('automation.hook',{...ref,target,rule:selected,enabled:true},person)
   const {accepted,status} = await pendingDelivery(f,session)
   await context.runner.poll()
   expect(check).toHaveBeenCalledWith(target,expect.objectContaining({agentHostId:'local',actor:{kind:'agent',id:session}}))
