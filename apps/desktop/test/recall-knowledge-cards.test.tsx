@@ -157,7 +157,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
-it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected original message to today’s Daily from %s', async surface => {
+it.each(['Conversation', 'Message menu', 'Message menu retry', 'Input history'])('saves one selected original message to today’s Daily from %s', async surface => {
   const originalText = '**An idea** to keep.\n\nThese supporting details belong to the same record.'
   const conversation = originalConversation([{ kind: 'text', text: originalText }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
@@ -202,14 +202,25 @@ it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected o
   expect(api.landmarks.list).not.toHaveBeenCalled()
   const daily = recallDailyAddress(new Date())
   const more = bookmark.closest('.log-turn')?.querySelector<HTMLButtonElement>('.conversation-actions-trigger')
-  if (surface === 'Message menu') {
+  const retry = surface === 'Message menu retry'
+  if (retry) vi.mocked(workbench.persistRecallCardIntent).mockRejectedValueOnce(new Error('Desktop storage is busy'))
+  if (surface === 'Message menu' || retry) {
     await act(async () => more!.click())
     const save = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === '收藏今日日记')!
     expect(save).toBeDefined()
     await act(async () => save.click())
+    if (retry) {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"][data-capture-result]')!
+      expect(dialog.textContent).toContain('阅读点已保留，笔记尚未写入，请稍后重试')
+      expect(api.files.createPublic).not.toHaveBeenCalled()
+      expect(api.files.writePublic).not.toHaveBeenCalled()
+      const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === '重试收藏')!
+      await act(async () => { button.focus(); button.click() })
+      expect(document.activeElement).toBe(dialog.querySelector('[aria-label="关闭收藏到今日日记"]'))
+    }
   } else await act(async () => bookmark.click())
   for (let attempt = 0; attempt < 30 && !bookmark.dataset.saved; attempt++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
-  if (surface === 'Message menu') {
+  if (surface === 'Message menu' || retry) {
     const receipt = document.querySelector<HTMLElement>('[role="dialog"][data-capture-result]')!
     expect(receipt).not.toBeNull()
     const destination = Object.values(catalog.pages).find(page => page.journalDay === daily.day)
@@ -228,7 +239,7 @@ it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected o
   expect(files.get(daily.path)).toContain('These supporting details belong to the same record.')
   expect(recallCardBlocks(note.note.content)[0]?.body?.[0]?.content?.[0]).toMatchObject({ text: 'An idea', marks: [{ type: 'bold' }] })
   expect(files.get(daily.path)).not.toContain('Unselected neighbour.')
-  expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(1)
+  expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(retry ? 2 : 1)
   await act(async () => bookmark.click())
   for (let attempt = 0; attempt < 30 && bookmark.getAttribute('aria-busy'); attempt++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
   expect(bookmark.dataset.saved).toBe('true')
@@ -944,6 +955,19 @@ it('keeps the exact pending destination after a lost write reply and checks the 
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
   expect(api.files.createPublic).not.toHaveBeenCalled()
   expect(workbench.useAppStore.getState().recallCardIntents).toEqual({})
+})
+
+it('keeps the Note untouched on an unconfirmed Recall request and saves one card on retry', async () => {
+  const page = catalog.pages['selected-note']!
+  vi.mocked(workbench.persistRecallCardIntent).mockRejectedValueOnce(new Error('Desktop storage is busy'))
+  await expect(saveRecallCard(card, page, date, null)).rejects.toThrow('阅读点已保留，笔记尚未写入，请稍后重试')
+  expect(api.files.createPublic).not.toHaveBeenCalled()
+  expect(api.files.writePublic).not.toHaveBeenCalled()
+  expect(workbench.useAppStore.getState().recallCardIntents).toEqual({})
+  const saved = await saveRecallCard(card, page, date, null)
+  const graph = parseNotebookGraph(await originalObservation.graph(catalog, {}), {})
+  expect(graph.recallCards).toEqual([{ source: { noteId: page.noteId, blockId: saved.blockId }, card }])
+  expect(api.files.writePublic).toHaveBeenCalledTimes(1)
 })
 
 it('returns the confirmed card receipt even if clearing the local intent cannot be acknowledged', async () => {
