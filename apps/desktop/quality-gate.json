@@ -479,6 +479,8 @@
     "focus-reading-withdrawal": "apps/desktop/test/focus-timeline-conversation-records.test.tsx",
     "focus-source-isolation": "apps/desktop/test/focus-timeline-original-source.test.tsx",
     "focus-source-device": "apps/desktop/test/focus-source-projection.test.tsx",
+    "focus-group-counts": "apps/desktop/test/focus-lane-status-density.test.tsx",
+    "focus-group-changes": "apps/desktop/test/focus-group-changes.test.tsx",
     "focus-project-bar-contrast": "apps/desktop/scripts/capture-focus-collection-layout.mjs",
     "automation-hooks-settings": "apps/desktop/test/settings-automation-hooks.test.tsx",
     "automation-navigation": "apps/desktop/test/settings-message-tool.test.tsx",
@@ -924,6 +926,8 @@
       "focus-live-order",
       "focus-reading-withdrawal",
       "focus-source-device",
+      "focus-group-counts",
+      "focus-group-changes",
       "focus-project-bar-contrast",
       "automation-hooks-settings",
       "automation-navigation",
@@ -1003,5 +1007,5 @@
       "idle-run-residency"
     ]
   },
-  "revision": "a8aea699adf87c0821d9b2aa74ee9417667bedc9e1308281bc705e9cb689f32d"
+  "revision": "a74e2e39fe1a4f83b8dafc1a471f299e42cf26476273fbff474805f9d8537ea2"
 }
