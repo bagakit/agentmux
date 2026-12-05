@@ -8,7 +8,7 @@ const mutations = {
   'top-placement': ['renderer/src/components/FocusContextRow.tsx', [
     ['    {main}\n    {!list ?', '    {!list ?'],
     [' /> : null}\n    {activity ?', ' /> : null}\n    {main}\n    {activity ?']]],
-  'topic-body': ['renderer/src/components/FocusContextCards.tsx', [['pinGroup={pinGroup} topic={topic}', 'pinGroup={pinGroup} topic={undefined}']]],
+  'topic-body': ['renderer/src/components/FocusContextCards.tsx', [['FocusContextCardBody {...body}', 'FocusContextCardBody {...body} topic={undefined}']]],
   'multiple-zones': ['renderer/src/lib/focus-collection-lanes.ts', [['if (!held.some(item => item.id === heading.id)) held.push(heading)', 'held.splice(0, held.length, heading)']]],
   'drop-notice': ['renderer/src/lib/focus-collection-lanes.ts', [['notice: held.map(item => item.notice)', 'notice: undefined']]],
   'example-top': ['renderer/src/components/settings/FocusSettingsPreview.tsx', [
