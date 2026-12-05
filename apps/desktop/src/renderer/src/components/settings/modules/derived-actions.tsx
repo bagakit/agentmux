@@ -19,7 +19,7 @@ export const derivedActionsSettingsModule = {
   wideContent: true,
   group: 'agents',
   title: 'Derived actions',
-  description: 'Manage actions for handing off work, forking conversations and passing on experience.',
+  description: 'Choose which actions appear in the Agent menu and how each action hands off work.',
   icon: DerivedActionsIcon,
   keywords: 'derive support matrix 支持矩阵 派生动作 工作交接 接手工作 接管工作 分叉对话 传递经验 自定义动作 derived action take over takeover fork current conversation pass on experience learning review second agent menu custom instruction handover handoff',
   savedSummary(config) {

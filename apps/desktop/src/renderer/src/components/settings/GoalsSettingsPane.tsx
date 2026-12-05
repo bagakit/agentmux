@@ -86,15 +86,6 @@ export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness
   }
   return <div className="settings-pane-stack settings-goals">
     <GoalsIntroduction />
-    <GoalsCommonActionsSettings config={config} prompts={Object.values(owner.resource.value)} directory={owner.common} saving={owner.saveState.saving || owner.resource.saving} disclosureRef={disclosure}
-      onItemsChange={owner.changeItems} onCollapsedChange={value => owner.directory.setField('collapsed', value === (owner.directory.expected.collapsed ?? false) ? owner.directory.expected.collapsed : value)}
-      onAdd={() => { owner.addCommon(); onOpenPrompts() }} onEdit={id => { owner.requestEdit(id); onOpenPrompts() }} />
-    <div className="settings-goals-actions__save">
-      <p>Saves these shortcuts and their edited instructions. Other prompt drafts and all library deletions stay in Prompts.</p>
-      {owner.commonProblems.length ? <p className="settings-inline-error">{owner.commonProblems.map(problem => problem.message).join(' ')}</p> : null}
-      <SettingsSaveBar save={owner.saveState} dirty={owner.commonDirty} resolution={owner.commonResolution} label="Save common actions"
-        blocked={owner.commonProblems.length ? 'Referenced prompts need attention. Open their instruction to edit.' : undefined} onSave={() => void owner.saveCommon()} />
-    </div>
     <section className="settings-group" data-settings-field="starting-view">
       <header><span>Starting view</span><small>Saved: {savedView.defaultView === 'board' ? 'Board' : 'List'}</small></header>
       <p className="settings-workflows__note">Used when you open a new Goals view. You can still switch views while working.</p>
@@ -121,6 +112,15 @@ export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness
       <p className="settings-workflows__note">Existing goals and your manual choices stay as saved. Without a confirmed source, choose a Supervisor in the goal.</p>
     </section>
     <SettingsSaveBar scopeLabel="Goals preferences" label="Save Goals preferences" save={saveState} dirty={view.dirty || finished.dirty || supervisor.dirty} resolution={{ useSaved: () => { for (const field of [view, finished, supervisor]) field.useSaved() }, keepMine: () => { for (const field of [view, finished, supervisor]) field.keepMine() } }} onSave={() => void save()} />
+    <GoalsCommonActionsSettings config={config} prompts={Object.values(owner.resource.value)} directory={owner.common} saving={owner.saveState.saving || owner.resource.saving} disclosureRef={disclosure}
+      onItemsChange={owner.changeItems} onCollapsedChange={value => owner.directory.setField('collapsed', value === (owner.directory.expected.collapsed ?? false) ? owner.directory.expected.collapsed : value)}
+      onAdd={() => { owner.addCommon(); onOpenPrompts() }} onEdit={id => { owner.requestEdit(id); onOpenPrompts() }} />
+    <div className="settings-goals-actions__save">
+      <p>Saves these shortcuts and their edited instructions. Other prompt drafts and all library deletions stay in Prompts.</p>
+      {owner.commonProblems.length ? <p className="settings-inline-error">{owner.commonProblems.map(problem => problem.message).join(' ')}</p> : null}
+      <SettingsSaveBar save={owner.saveState} dirty={owner.commonDirty} resolution={owner.commonResolution} label="Save common actions"
+        blocked={owner.commonProblems.length ? 'Referenced prompts need attention. Open their instruction to edit.' : undefined} onSave={() => void owner.saveCommon()} />
+    </div>
     <FreshnessSettings preferences={preferences?.freshness} onSave={onSaveFreshness} />
     <LoopDefaultsSettings preferences={preferences?.loop} onSave={onSaveLoopDefaults} />
   </div>

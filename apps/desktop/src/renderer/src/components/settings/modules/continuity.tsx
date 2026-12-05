@@ -33,7 +33,7 @@ function ContinuityPane({ config, active, onClose, navigationRequest }: Settings
 const SessionRecoveryIcon = semanticIconComponent('object.session-recovery')
 export const continuitySettingsModule = {
   id: 'continuity', archetype: 'preference', group: 'agents', title: 'Session recovery', icon: SessionRecoveryIcon,
-  description: 'Reconnect sessions and restore conversations with native recovery.',
+  description: 'Review recovery attempts by Host or set the policy for restoring a Session.',
   keywords: 'execution session continuity recovery resume restart idle wait recheck 会话恢复 恢复会话 执行 连续性 恢复 重启 retry backoff budget 重试 退避',
   searchTargets: [
     { id: 'recoveryActivity', title: 'Recovery activity', keywords: 'queue progress dependency wait start receipt 观测 恢复进度 恢复活动', kind: 'info' },

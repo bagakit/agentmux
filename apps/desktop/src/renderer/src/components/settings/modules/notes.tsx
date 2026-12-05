@@ -18,7 +18,7 @@ export const notesSettingsModule = {
   selectionAnimation: true,
   description: 'Read in Recall, find moved notes and manage notebook storage.',
   keywords: 'recall directory folder storage path work notes note notebook notebooks pages quick notes 随手记 笔记本 knowledge reading font size width wide',
-  subpages: recallGuides.map(({ id, title }) => ({ field: id, title, revealField: true as const })),
+  subpages: recallGuides.map(({ id, title }) => ({ field: id, title, description: 'Recall guide · Open Recall to work with your notes.', revealField: true as const })),
   searchTargets: [
     ...recallGuides.map(({ id, title, keywords }) => ({ id, title, keywords, kind: 'info' as const })),
     { id: 'notes-open', kind: 'action', title: 'Open Recall', keywords: '打开笔记 返回笔记 继续阅读' },

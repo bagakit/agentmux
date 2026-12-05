@@ -18,11 +18,10 @@ export type SettingsDetailHeading = {
 
 export type SettingsDetailHeadingChange = (heading: SettingsDetailHeading | null) => void
 
-// A domain is a reading landmark. Groups own disclosure, pages own edits.
+// Domains order groups. Disclosure is local to navigation, edits stay with the page.
 export const SETTINGS_GROUPS = [
   { domain: 'Preferences', id: 'preferences', icon: 'object.settings-preferences', title: 'Preferences', description: 'Everyday defaults, shortcuts and local diagnostics.' },
   { domain: 'User Interface', id: 'messages', icon: 'object.settings-message-tool', title: 'Messages', description: 'Compose, read and reuse instructions.' },
-  { domain: 'User Interface', id: 'browser-use', icon: 'object.settings-browser-use', title: 'Browser', description: 'Pages, profiles and Agent controls.' },
   { domain: 'User Interface', id: 'capsule', icon: 'object.capsule', title: 'Capsule', description: 'Host generated pages and choose how they run.' },
   { domain: 'User Interface', id: 'toolkit', icon: 'object.settings-mods', title: 'Extensions', description: 'Tools that extend your workspace.' },
   { domain: 'User Interface', id: 'mobile', icon: 'object.mobile-access', title: 'Mobile', description: 'Use your workbench on your phone.' },
@@ -33,6 +32,7 @@ export const SETTINGS_GROUPS = [
   { domain: 'Attention Operations', id: 'work', icon: 'object.settings-work', title: 'Attention Operations', description: 'Focus attention, explore sources and pursue goals.' },
   { domain: 'Attention Operations', id: 'know', icon: 'navigation.recall', title: 'Recall', description: 'Keep notes and revisit knowledge.' },
   { domain: 'Infra', id: 'space', icon: 'navigation.space', title: 'Space', description: 'Work by project, worktree or topic.' },
+  { domain: 'Infra', id: 'browser-use', icon: 'object.settings-browser-use', title: 'Browser', description: 'Pages, profiles and Agent controls.' },
   { domain: 'Infra', id: 'automation', icon: 'object.automation', title: 'Automation', description: 'Schedule, trigger, continue and follow up.' },
   { domain: 'Infra', id: 'cluster', icon: 'object.settings-cluster', title: 'Cluster', description: 'Connect machines and share resources.' }
 ] as const satisfies readonly { domain: string; id: string; icon: SemanticIconId; title: string; description: string }[]
@@ -95,6 +95,17 @@ export type SettingsModule = SettingsPlacement & {
 export type SettingsNavGroup<Module extends SettingsModule = SettingsModule> =
   typeof SETTINGS_GROUPS[number] & { items: Module[]; startsDomain: boolean }
 
+/** Keep a domain's heading, disclosure and divider scoped to the same visible children. */
+export function settingsDomains<M extends SettingsModule>(groups: readonly SettingsNavGroup<M>[]) {
+  const domains = new Map<string, SettingsNavGroup<M>[]>()
+  for (const group of groups) {
+    const children = domains.get(group.domain)
+    if (children) children.push(group)
+    else domains.set(group.domain, [group])
+  }
+  return Array.from(domains, ([name, children]) => ({ name, children }))
+}
+
 /** All navigation surfaces derive from the same compiled contributions. */
 export function createSettingsCatalog<const Modules extends readonly SettingsModule[]>(modules: Modules) {
   const orderedModules: Modules[number][] = SETTINGS_GROUPS.flatMap((group) =>
@@ -112,7 +123,7 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
   function category(module: SettingsModule) {
     const group = SETTINGS_GROUPS.find(candidate => candidate.id === module.group)!
     const branch = connectorLibrary(module)?.title ?? module.branch
-    return [group.domain, group.title === group.domain ? null : group.title, branch].filter(Boolean).join(' / ')
+    return [group.domain, group.title === group.domain || group.title === module.title ? null : group.title, branch].filter(Boolean).join(' / ')
   }
 
   function matchingPages(query: string): Modules[number][] {

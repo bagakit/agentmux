@@ -3,15 +3,16 @@
 .settings-overview__group .settings-group-heading > .semantic-icon { color: var(--text-2); opacity: .85; }
 
 /* Domain boundaries stay in the reading order, including filtered groups. */
-.settings-domain-label, .settings-nav-section[data-domain-group] .settings-nav-group,
-.settings-section-menu__label[data-domain-group] {
+.settings-domain-label {
+  margin: 0; padding: var(--sp-2) var(--sp-3);
   color: var(--text); font-size: var(--fs-body); line-height: 1.45; font-weight: 650;
 }
-.settings-domain-label { display: block; margin: 0; padding: var(--sp-2) var(--sp-3); }
-.settings-nav-section[data-settings-domain], .settings-section-menu__label[data-domain-group],
-.settings-section-menu .settings-domain-label {
+.settings-nav-domain + .settings-nav-domain, .settings-menu-domain + .settings-menu-domain {
   border-top: 1px solid var(--line-soft); margin-top: var(--sp-3); padding-top: var(--sp-3);
 }
+.settings-nav-domain .settings-nav-section:first-child { margin-top: 0; }
+.settings-nav-split { display: grid; grid-template-columns: 1fr 28px; align-items: center; }
+.settings-nav-split .settings-nav-group { justify-content: center; padding: 0; }
 .settings-branch { display: block; font-size: var(--fs-micro); color: var(--text-3); line-height: 1.45; }
 .settings-overview__directory-heading { flex-wrap: wrap; gap: var(--sp-2); }
 .settings-domain-index { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
@@ -25,7 +26,7 @@
 }
 .settings-overview__group[data-settings-domain] { border-top-color: var(--line); }
 .settings-overview__group .settings-domain-label {
-  padding: 0 0 var(--sp-2); color: var(--green); font-size: var(--fs-meta); width: 100%;
+  display: block; padding: 0 0 var(--sp-2); color: var(--green); font-size: var(--fs-meta); width: 100%;
 }
 /* Near the bottom two destinations may share the same scroll offset. */
 .settings-overview__group[data-settings-domain]:focus > header .settings-group-heading {

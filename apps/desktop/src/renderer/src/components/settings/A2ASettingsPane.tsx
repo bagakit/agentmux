@@ -30,7 +30,7 @@ export function A2ASettingsPane({ notifications, globalNotifications, onSave, on
   }
   return <div className="settings-pane-stack" data-a2a-settings>
     <SettingsConceptSummary icon="object.agent-messaging" title="A handoff with the original message"
-      description="Agents exchange messages through their mailboxes. Choose how background arrivals notify you."
+      description="Agents exchange messages through their mailboxes. Banner preferences affect what you see."
       steps={[{ label: 'Send', detail: 'Keep the original message and its ID.' }, { label: 'Read', detail: 'The receiving Agent opens the original.' }, { label: 'Respond', detail: 'A reply or acceptance is a separate action.' }]} />
     <section className="settings-group" data-settings-field="a2a-notifications">
       <header><span>Incoming message notifications</span><small>Saved: {choices[notifications][0]}</small></header>
@@ -56,7 +56,7 @@ export function A2ASettingsPane({ notifications, globalNotifications, onSave, on
       {onOpenNotifications && <div className="a2a-settings__global"><span>Review global banner duration and sound.</span><Button type="button" onClick={onOpenNotifications}>Open Notifications</Button></div>}
     </section>
     <p className="a2a-settings__scope">Agents still receive message references when their Provider offers an automatic opportunity, or when you notify them from the Inbox, and read original messages by ID. A banner does not mark a message read or accepted.</p>
-    <SettingsDisclosure title="H2A and Mailbox" description="Where to check delivery for a specific Agent.">
+    <SettingsDisclosure title="H2A and Mailbox" description="Guide to message delivery and receipts for one Agent.">
       <p className="settings-group-note" data-settings-field="h2a"><strong>H2A · Human to Agent</strong> — Send instructions from the Agent’s input. Open its mailbox and choose Inputs to check queued messages and delivery receipts.</p>
       <p className="settings-group-note" data-settings-field="mailbox"><strong>Mailbox</strong> — Open the mailbox in the Agent’s input toolbar. Choose Agent messages for incoming mail, sent messages and collaboration records, or Notices for service issues.</p>
     </SettingsDisclosure>

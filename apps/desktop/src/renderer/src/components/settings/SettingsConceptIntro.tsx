@@ -24,8 +24,8 @@ export function SpaceIntroduction() {
   const titleId = useId()
   return <section className="settings-concept-intro settings-concept-intro--workview" data-concept="space" aria-labelledby={titleId}>
     <div className="settings-concept-intro__copy">
-      <h3 className="settings-concept-intro__title" id={titleId}>Give your work a place.</h3>
-      <p className="settings-concept-intro__description">Keep Agents, files and pages together. Arrange them side by side as you work.</p>
+      <h3 className="settings-concept-intro__title" id={titleId}>Keep project work together.</h3>
+      <p className="settings-concept-intro__description">Open a project folder to work with its files, branches and Agents.</p>
     </div>
     <div className="settings-concept-intro__art" aria-hidden="true">
       <img src={spaceArt} alt="" width="1536" height="1024" loading="lazy" decoding="async" draggable={false} />

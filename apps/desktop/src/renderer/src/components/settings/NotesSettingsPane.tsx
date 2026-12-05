@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from './SettingsDisclosure'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { TextInput } from '@agentmux/client-ui/input'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -84,12 +85,6 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
   }
   return <div className="settings-pane-stack settings-recall">
     <RecallIntroduction />
-    <details className="settings-group">
-      <summary>Daily, ThoughtCard &amp; BiLink</summary>
-      {recallGuides.map(guide => <p key={guide.id} className="settings-workflows__note" data-settings-field={guide.id}>
-        <strong>{guide.title}</strong> · {guide.text}
-      </p>)}
-    </details>
     <div className="settings-workflows__inline-action">
       <p className="settings-workflows__note">Continue where you left off.</p>
       <Button type="button" data-settings-field="notes-open" onClick={onOpenNotes}>Open Recall</Button>
@@ -152,8 +147,9 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
         })}
       </fieldset>
     </section>
+    <SettingsSaveBar label="Save reading and recovery" scopeLabel="Reading and recovery" save={saveState} dirty={draft.dirty} resolution={draft} onSave={() => void save()} />
     <section className="settings-group" data-settings-field="notes-storage">
-      <header><span>Notebook storage</span><small>Default · notes in the AgentMux home folder</small></header>
+      <header><span>Notebook storage</span><small>Move notes applies immediately</small></header>
       <div className="settings-recall__location">
         <strong>Current folder</strong>
         <span role="status">{storage?.directory ?? (directoryIssue ? 'Directory unavailable' : 'Reading the saved directory…')}</span>
@@ -169,6 +165,10 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
         <Button type="button" disabled={moving} onClick={() => void changeStorage(storage.operation ?? { operationId: mintObjectId(), expectedDirectory: storage.directory, directory: storage.directory })}>Retry original Note conversion</Button>
       </div>}
     </section>
-    <SettingsSaveBar label="Save preferences" scopeLabel="Reading and recovery" save={saveState} dirty={draft.dirty} resolution={draft} onSave={() => void save()} />
+    <SettingsDisclosure title="Recall guide" description="Daily, ThoughtCard &amp; BiLink">
+      {recallGuides.map(guide => <p key={guide.id} className="settings-workflows__note" data-settings-field={guide.id}>
+        <strong>{guide.title}</strong> · {guide.text}
+      </p>)}
+    </SettingsDisclosure>
   </div>
 }

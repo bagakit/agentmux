@@ -38,9 +38,10 @@ export function separateNodeRuntime(field?: string) {
   }
 }
 
-/** Stable Cluster addresses follow the owner and preserve the exact requested Host. */
+/** Stable addresses follow the current editor and preserve the exact requested Host. */
 export function normalizeSettingsNavigationRequest(request: SettingsNavigationRequest, hosts: readonly Pick<HostConfig, 'id' | 'kind'>[]): SettingsNavigationRequest {
   const { section, field, hostId } = request
+  if (section === 'survey' && field === 'default-browser') return { ...request, section: 'browser' }
   if (section !== 'hosts' && section !== 'network-node') return request
   if (field === 'incoming') {
     const locals = hosts.filter(host => host.kind === 'local')

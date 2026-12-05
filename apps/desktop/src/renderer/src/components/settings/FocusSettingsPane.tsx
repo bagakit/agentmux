@@ -72,6 +72,9 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
             options={FOCUS_AGENT_PIN_MODES.map(value => ({ value, label: <><FocusAgentPinMark mode={value} />{focusAgentPinLabels[value]}</> }))}
             onChange={value => draft.setField('defaultAgentPinMode', value)} />
           <p className="focus-settings-description">Applies only to newly pinned Agents.</p>
+          {previewButton('project-scanning', 'Project scanning', 'board')}
+        </section>
+        <section className="settings-group" data-settings-preview-group="cards"><header><span>Agent cards</span></header>
           <Choices id="topic-presentation" legend="Topics in Collections" value={draft.value.topicPresentation} options={[{ value: 'cards', label: 'On Agent cards', hint: 'Keep the Topic beside each task' }, { value: 'sections', label: 'Topic sections', hint: 'Use light headings within each Collection' }]} onChange={value => change('topicPresentation', value, 'board')} />
           <Choices id="reply-lines" legend="Reply excerpt" value={draft.value.replyLines} options={FOCUS_REPLY_LINES.map(value => ({ value, label: `${value} ${value === 1 ? 'line' : 'lines'}`, hint: value === 1 ? 'Scan faster' : value === 2 ? 'Balanced' : 'More context' }))} onChange={value => change('replyLines', value, 'board')} />
           <fieldset className="focus-settings-selection"><legend>Selected cards</legend>
@@ -79,8 +82,7 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
             <Emphasis field="selection-border" label="Fine-edge emphasis" value={draft.value.selectionBorderPercent} range={FOCUS_SELECTION_BORDER_PERCENT} onChange={value => change('selectionBorderPercent', value, 'board')} />
             <Choices id="selection-accent" legend="Selection color" value={draft.value.selectionAccent} options={FOCUS_SELECTION_ACCENTS.map(value => ({ value, label: { neutral: 'Neutral', accent: 'Theme accent', blue: 'Blue', purple: 'Violet' }[value] }))} onChange={value => change('selectionAccent', value, 'board')} />
           </fieldset>
-          <p className="focus-settings-description">Choose how selected cards stand out in the Focus list.</p>
-          {previewButton('project-scanning', 'Project scanning', 'board')}
+          {previewButton('cards', 'Agent cards', 'board')}
         </section>
         <section className="settings-group" data-settings-preview-group="agent-reading"><header><span>Agent reading</span></header>
           <Choices id="preview-trigger" legend="Automatic preview" value={draft.value.previewTrigger} options={[{ value: 'quick', label: 'Quick', hint: 'A short pause' }, { value: 'deliberate', label: 'Deliberate', hint: 'A longer pause' }, { value: 'keyboard', label: 'Keyboard only', hint: 'Use the reading key' }]} onChange={value => change('previewTrigger', value, 'reading')} />
@@ -91,7 +93,7 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
         </section>
         <section className="settings-group" data-settings-preview-group="opening-resources"><header><span>Opening resources</span></header>
           <Choices id="link-destination" legend="Message and terminal links" value={draft.value.linkDestination} options={[{ value: 'region', label: 'Beside the Agent', hint: 'Keep both in view' }, { value: 'tab', label: 'New Tab in Space', hint: 'Give the resource room' }]} onChange={value => change('linkDestination', value, 'links')} />
-          <p className="focus-settings-description">Alt-click chooses a position for that link.</p>
+          <p className="focus-settings-description">Alt-click chooses a position for one link. For new pages opened by a website, use Browser → Pages &amp; Resources.</p>
           {previewButton('opening-resources', 'Opening resources', 'links')}
         </section>
         <section className="settings-group" data-settings-field="map" data-settings-preview-group="map" onFocusCapture={() => setScene('map')}><header><span>Map</span><Button type="button" onClick={() => change('map', DEFAULT_FOCUS_MAP_PREFERENCES, 'map')}>Restore Map defaults</Button></header>

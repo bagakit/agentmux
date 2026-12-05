@@ -20,7 +20,7 @@ import { SettingsObservationFrame, useSettingsObservationActive } from './settin
 import { SettingsDetailHeadingContext } from './settings/use-settings-detail-heading'
 import { SettingsSearchResults } from './settings/SettingsSearchResults'
 import { SettingsSidebarNavigation } from './settings/SettingsSidebarNavigation'
-import type { SettingsDetailHeading, SettingsModule } from './settings/settings-catalog'
+import { settingsDomains, type SettingsDetailHeading, type SettingsModule } from './settings/settings-catalog'
 import { settingsCatalog, settingsModules, settingsNavGroups, type SettingsPageId, type SettingsSectionId } from './settings/settings-modules'
 
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
@@ -386,21 +386,24 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
                 if (id) openNavigation(id, field)
               }}>
                 {!query.trim() ? <DropdownMenu.RadioItem value="overview" className="settings-section-menu__item" data-settings-target="overview"><span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><OverviewIcon size={15} aria-hidden="true" />Overview</DropdownMenu.RadioItem> : null}
-                {navGroups.map((group) => <Fragment key={group.id}>
-                  {group.startsDomain && group.domain !== group.title && <DropdownMenu.Label className="settings-domain-label">{group.domain}</DropdownMenu.Label>}
-                  <DropdownMenu.Label className="settings-section-menu__label" data-domain-group={group.domain === group.title || undefined} data-settings-domain={group.startsDomain ? group.domain : undefined}><span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span></DropdownMenu.Label>
-                  {group.items.map(item => {
-                    const Icon = item.icon
-                    return <Fragment key={item.id}>
-                      <DropdownMenu.RadioItem value={item.id} className="settings-section-menu__item" data-settings-target={item.id}>
-                        <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" /><span>{(item as SettingsModule).branch && <small className="settings-branch">{(item as SettingsModule).branch}</small>}{item.title}</span>{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
-                      </DropdownMenu.RadioItem>
-                      {!searching ? (item as SettingsModule).subpages?.map(child => <DropdownMenu.RadioItem key={child.field} value={`${item.id}:${child.field}`} className="settings-section-menu__item settings-section-menu__child" data-settings-target={`${item.id}:${child.field}`}>
-                        <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span>{child.title}
-                      </DropdownMenu.RadioItem>) : null}
-                    </Fragment>
-                  })}
-                </Fragment>)}
+                {settingsDomains(navGroups).map(({ name, children }) => <DropdownMenu.Group key={name} className="settings-menu-domain" aria-label={name}>
+                  <DropdownMenu.Label className="settings-domain-label" data-settings-domain={name}>{name}</DropdownMenu.Label>
+                  {children.map(group => <Fragment key={group.id}>
+                    {group.title !== name && group.title !== group.items[0]?.title &&
+                      <DropdownMenu.Label className="settings-section-menu__label"><span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span></DropdownMenu.Label>}
+                    {group.items.map(item => {
+                      const Icon = item.icon
+                      return <Fragment key={item.id}>
+                        <DropdownMenu.RadioItem value={item.id} className="settings-section-menu__item" data-settings-target={item.id}>
+                          <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" /><span>{(item as SettingsModule).branch && <small className="settings-branch">{(item as SettingsModule).branch}</small>}{item.title}</span>{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
+                        </DropdownMenu.RadioItem>
+                        {!searching ? (item as SettingsModule).subpages?.map(child => <DropdownMenu.RadioItem key={child.field} value={`${item.id}:${child.field}`} className="settings-section-menu__item settings-section-menu__child" data-settings-target={`${item.id}:${child.field}`}>
+                          <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span>{child.title}
+                        </DropdownMenu.RadioItem>) : null}
+                      </Fragment>
+                    })}
+                  </Fragment>)}
+                </DropdownMenu.Group>)}
               </DropdownMenu.RadioGroup>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>

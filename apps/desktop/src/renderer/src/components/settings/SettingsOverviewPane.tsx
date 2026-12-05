@@ -75,8 +75,10 @@ export function SettingsOverviewPane<Module extends SettingsModule>({ config, gr
                 const Icon = item.icon
                 return <button key={item.id} type="button" className="settings-overview__entry" title={item.description} data-settings-section={item.id} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
                   <Icon size={16} aria-hidden="true" />
+                  {item.title === group.title ? <span className="settings-overview__entry-label"><strong>{item.savedSummary(config)}</strong></span> : <>
                   <span className="settings-overview__entry-label">{item.branch && <small className="settings-branch">{item.branch}</small>}<strong>{item.title}</strong></span>
                   <span className="settings-overview__summary">{item.savedSummary(config)}</span>
+                  </>}
                   <ThemeNavigationDisclosureIcon size={14} aria-hidden="true" />
                 </button>
               })}

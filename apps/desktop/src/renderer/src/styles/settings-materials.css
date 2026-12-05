@@ -9,7 +9,7 @@
 }
 .settings-sidebar { border-color: var(--material-control-line); }
 .settings-sidebar nav { position: relative; isolation: isolate; }
-.settings-sidebar nav button[data-settings-target], .settings-sidebar nav > .settings-nav-section { position: relative; z-index: 1; }
+.settings-sidebar nav button[data-settings-target], .settings-sidebar nav > .settings-nav-domain { position: relative; z-index: 1; }
 
 .settings-sidebar nav button[data-settings-target] {
   transition: background-color var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast);

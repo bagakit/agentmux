@@ -23,7 +23,7 @@ export const agentsSettingsModule = {
   title: 'Runtime',
   overviewShortcut: 2,
   description: 'Check Agent CLI capabilities on a Host and configure how new sessions launch.',
-  subpages: [{ field: 'providers', title: 'Providers' }, { field: 'executors', title: 'Executors' }],
+  subpages: [{ field: 'providers', title: 'Providers', description: 'Compare CLI capabilities and inspect Provider hooks on a Host.' }, { field: 'executors', title: 'Executors', description: 'Choose a global template or a Host executor to configure how new Sessions launch.' }],
   searchTargets: [
     { id: 'providers', title: 'Provider capabilities and Hooks', keywords: 'compare history streaming follow-up suggestions permissions resume adapter check update hook configuration workspace scope 供应商能力 模型提供商 钩子配置', kind: 'info' },
     { id: 'host-executors', title: 'Host Executors', keywords: 'register command configuration availability 主机执行器 命令可用性', kind: 'info' }
