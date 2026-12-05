@@ -6,6 +6,7 @@ import { api } from '../src/renderer/src/lib/api'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { act, createElement } from 'react'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { promptCarrierUnknown } from './helpers/prompt-carrier-receipt'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 
 // The composer's Send while a question or permission is pending. The store must hold the message
@@ -198,10 +199,7 @@ it('the mounted native queue composer keeps its empty input prompt consistent wi
 it('fresh Send uses the exact native queue without settling the request; unknown input releases the next Send', async () => {
   useAppStore.setState({ sessions: [queuedNative()] })
   vi.mocked(api.sessions.submitPrompt).mockImplementation(async (_control, _text, submissionId, binding) => {
-    const key = { kind: 'prompt' as const, agentSessionId: sid, expectedRun: binding!.expectedRun, submissionId: submissionId! }
-    const ref = { key, waitGeneration: 1 }
-    return { key, ref, persistence: 'confirmed', status: 'unknown', observation: 'unknown', admission: null,
-      control: { ref, state: 'disabled', at: 3 } } as never
+    return promptCarrierUnknown(sid, binding.expectedRun.runId, submissionId)
   })
   useAppStore.getState().send(sid, 'first native message', undefined, 'manual')
   await useAppStore.getState().flushAgentSteerQueue(sid)

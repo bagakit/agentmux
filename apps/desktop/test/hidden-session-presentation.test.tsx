@@ -16,6 +16,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { questionRefusalEvent } from './helpers/question-refusal-fixture'
+import { promptCarrierUnknown } from './helpers/prompt-carrier-receipt'
 import { installNativePopover } from './fixtures/mote-workface'
 
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
@@ -316,10 +317,7 @@ it('sends through the real Store with the mounted Composer’s original pending 
   const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_control, _text, operationId, binding) => {
     if (!operationId || !binding) throw new Error('Original input binding is missing')
-    const key = { kind: 'prompt' as const, agentSessionId: original.id, expectedRun: binding.expectedRun, submissionId: operationId }
-    const ref = { key, waitGeneration: 1 }
-    return { key, ref, persistence: 'confirmed', status: 'unknown', observation: 'unknown', admission: null,
-      control: { ref, state: 'disabled', at: 2 } }
+    return promptCarrierUnknown(original.id, binding.expectedRun.runId, operationId)
   })
   await show(true)
   await dom.click('[aria-label="Send to the Agent’s message queue"]')
