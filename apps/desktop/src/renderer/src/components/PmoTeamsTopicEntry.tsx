@@ -5,6 +5,8 @@ import { requestPmoTeamsTopicFloatingOpen, requestPmoTeamsTopicFloatingClose,
   requestPmoTeamsTopicFloatingPreview, leavePmoTeamsTopicFloatingPreview,
   moteFloatingPreferencesReady, usePmoTeamsTopicFloatingState } from '../lib/pmo-teams-topic-floating'
 import { usePmoTeamsTopicTarget } from '../lib/pmo-teams-topic-target'
+import { createMoteAttentionSelector } from '../lib/focus-context'
+import { openMoteSession } from '../lib/open-mote-session'
 import { StatusDot } from './StatusDot'
 import { useAppStore } from '../store'
 import { topicSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
@@ -63,6 +65,7 @@ export function PmoTeamsTopicEntry({ style, placement = 'compact' }: {
       <span hidden id="mote-shortcut-status">{identityConfirmed ? <>{target.label} · {target.statusText} · {care.label}</> :
         floating.preferenceIssue ?? (preferencesReady ? 'Saved Mote location is unconfirmed.' : 'Reading saved Mote preferences…')}</span>
     </button>
+    <MoteAttention />
   </div>
   const closeForEditor = () => {
     requestPmoTeamsTopicFloatingClose()
@@ -74,6 +77,23 @@ export function PmoTeamsTopicEntry({ style, placement = 'compact' }: {
     {iconTarget ? <SpaceObjectContextMenu target={iconTarget} onMenuOpen={closeForEditor} onChangeIcon={setEditing}>{launcher}</SpaceObjectContextMenu> : launcher}
     <SpaceIconPicker target={editing} onClose={() => setEditing(null)} returnFocus={() => button.current} />
   </>
+}
+
+function MoteAttention() {
+  const select = useMemo(createMoteAttentionSelector, [])
+  const requests = useAppStore(select)
+  const first = requests[0]
+  if (!first) return null
+  const label = first.name + ' · ' + requests.length + ' to review'
+  return <button type="button" data-mote-attention="" className="pmo-teams-topic-compact-launcher__attention"
+    title={label} aria-label={label} onClick={() => {
+      const state = useAppStore.getState()
+      if (!select(state).some(item => item.id === first.id && item.hostId === first.hostId && item.topicId === first.topicId)) {
+        state.reportError(new Error('This Mote request is no longer confirmed. Check the current request in Mote.'), { kind: 'indeterminate' })
+        return
+      }
+      openMoteSession(first.id, { request: first })
+    }}>{requests.length}</button>
 }
 
 function MoteCareRim({ cue }: { cue: string | null }) {

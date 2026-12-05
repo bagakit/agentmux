@@ -68,10 +68,9 @@ import { FocusSourceStatus } from './FocusSourceStatus'
 import { projectRailNavigation } from '../lib/workspace-projects'
 import { RecentFocusTimeline } from './RecentFocusTimeline'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
-import { requestPmoTeamsTopicFloatingOpen, readPmoTeamsTopicFloatingState } from '../lib/pmo-teams-topic-floating'
+import { openMoteSession } from '../lib/open-mote-session'
 import { executionFocusSessionId, focusLaneForSession } from '../lib/agent-focus'
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
-import { sameWorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { agentSessionPresentationIndex, sessionPresentationById, uniqueSessionPresentation } from '../lib/session-presentation'
 import { sourceRegionProjectionReference, workspaceForSession, workspaceTopicForSession } from '../lib/workbench-tabs'
 import { useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
@@ -193,7 +192,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }
   const filtering = Boolean(trimmedQuery || filters.projects.length || filters.states.length || filters.types.length || filters.interactionMinutes !== undefined)
   const contextSelector = useMemo(createFocusProjectionSelector, [])
-  const {contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts, pmoAttention} = useAppStore(state => contextSelector(state, addressingVisible, trimmedQuery ? 'full' : 'metadata', filtering || inspectingFilters))
+  const {contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts} = useAppStore(state => contextSelector(state, addressingVisible, trimmedQuery ? 'full' : 'metadata', filtering || inspectingFilters))
   const [sourceChoices, setSourceChoices] = useState<{ locations: FocusContextAccess['locations']; choose(location: FocusContextAccess['locations'][number]): void } | null>(null)
   const chooseSourceLocation = useCallback((request: NonNullable<typeof sourceChoices>) => {
     dismissProjectLauncher(); setSourceChoices(request)
@@ -252,21 +251,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const topicPresentation = resolveFocusTopicPresentation(config?.focus?.topicPresentation)
   const topicSnapshots = useAppStore(state => state.scratchTopicSnapshots)
   const spaceObjectIcons = useAppStore(state => state.spaceObjectIcons)
-  const reminderId = taskScanVisible && !filtering ? pmoAttention[0] : undefined
-  const reminderLocation = useAppStore(useShallow(state => {
-    // Resolve the same presentation as openMoteContext, including repeated IDs.
-    const session = reminderId === undefined ? undefined : sessionPresentationById(state.sessions).get(reminderId)
-    return session ? { hostId: session.hostId, workspacePath: session.workspacePath } : null
-  }))
-  const moteIdentity = useMemo(() => {
-    const { workspace, topicId } = reminderLocation
-      ? workspaceTopicForSession(config, reminderLocation, scratchTopicsForConfig(config, topicSnapshots))
-      : { workspace: undefined, topicId: null }
-    const topic = topicId && scratchTopicsForWorkspace(topicSnapshots, workspace)?.find(item => item.id === topicId)
-    const target = workspace && topic && !topic.readError ? topicSpaceIconTarget(workspace, topic) : null
-    const key = target?.key
-    return { name: topic && !topic.readError ? topic.title || 'Mote' : 'Mote', icon: key ? spaceObjectIcons[key] ?? null : null, avatarWorkspaceId: target?.avatarTarget?.workspaceId, avatarTopicId: target?.avatarTarget?.topicId, avatarObjectKey: key }
-  }, [reminderLocation, config, topicSnapshots, spaceObjectIcons])
   const layouts = useAppStore(state => state.layouts)
   const selectedId = useAppStore((state) => executionFocusSessionId(state.agentFocus))
   const selectedMoteId = useAppStore(state => state.agentFocus.pmo.sessionId)
@@ -832,36 +816,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   useEffect(() => { setMoteChoices(null) }, [query, filters, visible])
   const openMoteContext = (id: string, exactReference?: WorkbenchProjectionSelection) => {
     dismissProjectLauncher()
-    const current = useAppStore.getState()
-    const session = sessionPresentationById(current.sessions).get(id)
-    const topicSnapshots = scratchTopicsForConfig(current.config, current.scratchTopicSnapshots)
-    const { workspace, topicId } = session ? workspaceTopicForSession(current.config, session, topicSnapshots) : { workspace: undefined, topicId: null }
-    if (!topicId || focusLaneForSession(topicId, scratchTopicsForWorkspace(current.scratchTopicSnapshots, workspace)) !== 'pmo') {
-      current.reportError(new Error('This context is no longer confirmed as Mote. The original work and locations remain available.'))
-      return
-    }
-    const locations = [...new Map(workbenchSelectionCatalog(current).locations.filter(location => {
-      const tab = current.tabs[location.tabId], surface = tab?.regions[location.regionId]
-      return tab?.topicId === topicId && surface?.kind === 'agent' && surface.sessionId === id
-    }).map(location => [JSON.stringify([location.displayWorkspaceId, location.groupId, location.tabId, location.regionId]), location])).values()]
-    const held = readPmoTeamsTopicFloatingState()?.reference
-    if (exactReference && !locations.some(location => sameWorkbenchProjectionSelection(location, exactReference))) {
-      current.reportError(new Error('The selected original Mote location is no longer confirmed. The original work is kept.'), { kind: 'indeterminate' })
-      return
-    }
-    const reference = exactReference ?? (held && locations.some(location => sameWorkbenchProjectionSelection(location, held))
-      ? held : locations.length === 1 ? locations[0] : undefined)
-    if (!reference) {
-      choiceFocusOrigin.current = document.activeElement
-      setMoteChoices({ id, references: locations })
-      return
-    }
-    const tab = current.tabs[reference.tabId]!
-    setMoteChoices(null)
-    focusPmoSession(id)
-    requestPmoTeamsTopicFloatingOpen({ targetTopicId: topicId, ...(tab ? { targetTabId: tab.id } : {}), ...(reference ? { reference } : {}), onReturnFocus: () => {
+    const choices = openMoteSession(id, { ...(exactReference ? { exactReference } : {}), onReturnFocus: () => {
       if (useAppStore.getState().mainSurface === 'agents') searchRef.current?.focus({ preventScroll: true })
     } })
+    if (choices) choiceFocusOrigin.current = document.activeElement
+    setMoteChoices(choices ?? null)
   }
   const compareSearchCards = useCallback((a: FocusContext, b: FocusContext, changes?: FocusGroupChanges) => {
     if (searchResult) {
@@ -1223,7 +1182,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'}
           onSelect={selectSearchLocation} /> : <p className="focus-project-lanes__empty"><span>No recorded conversation names match “{trimmedQuery}”. Search history to scan full conversation text.</span></p>}
       </div> : null}
-      {!mapMode && !workfaceScan && !filtering && pmoAttention.length ? <button type="button" className="focus-pmo-attention" onClick={() => openMoteContext(pmoAttention[0]!)}><span className="focus-pmo-attention__identity"><SpaceObjectIcon kind="mote" name={moteIdentity.name} manualIcon={moteIdentity.icon} avatarWorkspaceId={moteIdentity.avatarWorkspaceId} avatarTopicId={moteIdentity.avatarTopicId} avatarObjectKey={moteIdentity.avatarObjectKey} /><span>Mote</span><strong>{moteIdentity.name}</strong><span>· {pmoAttention.length} to review</span></span><span>Open context</span></button> : null}
       {mapTarget ? <div className="focus-addressing-map" hidden={!mapMode || !showingContexts}>
         <AgentCollaborationMap request={mapTarget} active={addressingVisible && mapMode && showingContexts}
           addressing={{ history: catalogue, scope: mapScope, creation, tools: mapTools, reading: mapReading, selected: mapContext ? {

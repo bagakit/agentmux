@@ -163,3 +163,10 @@
 .mote-inbox-organizer { width: min(360px, calc(100vw - 32px)); }
 .mote-inbox-organizer__editor { display: grid; gap: var(--sp-2); }
 .mote-inbox-organizer footer { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-3); }
+
+.pmo-teams-topic-compact-launcher__attention {
+  position: absolute; top: -4px; right: -5px; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 10px; border: 1px solid var(--surface-0); background: var(--amber-bg); color: var(--amber-text);
+  font-size: var(--fs-micro); font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.pmo-teams-topic-compact-launcher__attention:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }

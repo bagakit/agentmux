@@ -1,3 +1,4 @@
+import { sessionPresentationReplacementPosition } from './session-presentation'
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { shallow } from 'zustand/shallow'
 import { type AgentConversationRecord, projectConversationSummary } from '@agentmux/core/conversation'
@@ -106,6 +107,42 @@ function createFocusScopeReader({ config, scratchTopicSnapshots }: Pick<Inputs, 
     return scope
   }
 }
+type MoteRequest = { id: string; hostId: string; topicId: string; name: string }
+type RequestInputs = Pick<Inputs, 'sessions' | 'config' | 'scratchTopicSnapshots'>
+
+/** Only the permanent Mote shortcut observes pending coordination. Keep no raw Session in its index. */
+export function createMoteAttentionSelector() {
+  let previous: { sessions: WeakRef<RequestInputs['sessions']>; config: Inputs['config']; topics: Inputs['scratchTopicSnapshots'] } | undefined
+  const pending = new Map<number, MoteRequest>()
+  let result: MoteRequest[] = []
+  return (input: RequestInputs) => {
+    const { sessions, config, scratchTopicSnapshots: topics } = input
+    const before = previous && previous.config === config && previous.topics === topics ? previous.sessions.deref() : undefined
+    if (before === sessions) return result
+    const position = before && sessionPresentationReplacementPosition(before, sessions)
+    previous = { sessions: new WeakRef(sessions), config, topics }
+    const scopeFor = createFocusScopeReader(input)
+    const check = (session: SessionSnapshot, index: number) => {
+      if (session.kind !== 'agent' || focusBucketForSession(session, false) !== 'attention') return
+      const { lane, topicId, workspace, archived } = scopeFor(session)
+      if (lane !== 'pmo' || archived || !topicId) return
+      const topic = scratchTopicsForWorkspace(topics, workspace)?.find(item => item.id === topicId)
+      pending.set(index, { id: session.id, hostId: session.hostId, topicId, name: topic && !topic.readError && topic.title || 'Mote' })
+    }
+    if (position === undefined) {
+      pending.clear()
+      sessions.forEach(check)
+    } else {
+      const wasPending = pending.delete(position)
+      check(sessions[position]!, position)
+      if (!wasPending && !pending.has(position)) return result
+    }
+    const next = [...pending.keys()].sort((a, b) => a - b).map(index => pending.get(index)!)
+    if (next.length !== result.length || next.some((entry, index) => !shallow(entry, result[index]))) result = next
+    return result
+  }
+}
+
 export function focusNavigationSummary(input: Pick<Inputs, 'sessions' | 'config' | 'scratchTopicSnapshots'>, now = Date.now()) {
   let working = 0, requests = 0, errors = 0
   const scopeFor = createFocusScopeReader(input)
@@ -395,7 +432,7 @@ export function createWorkspaceAgentContextsSelector() {
     return result
   }
 }
-export type FocusProjection = { contexts: FocusContext[]; laneContexts: FocusContext[]; pmoAttention: string[]; coordinationContexts: FocusContext[] }
+export type FocusProjection = { contexts: FocusContext[]; laneContexts: FocusContext[]; coordinationContexts: FocusContext[] }
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean { return a.length === b.length && a.every((item, index) => item === b[index]) }
 export function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
   // Source workspaces can be fresh projections of the same original resource.
@@ -404,14 +441,14 @@ export function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
     && a.hostId === b.hostId && a.workspacePath === b.workspacePath && a.topicId === b.topicId
     && a.workspaceId === b.workspaceId && a.workspaceName === b.workspaceName && a.liveAgent === b.liveAgent && a.bucket === b.bucket && a.lastActivityAt === b.lastActivityAt
 }
-/** One per-surface cache owns execution, the compact PMO reminder and explicitly
+/** One per-surface cache owns execution and explicitly
  * requested coordination metadata. Coordination never enters execution history. */
 function createFocusProjectionCache() {
-  const cache = new Map<string, { session: SessionSnapshot | undefined; activitySemantic: AgentObservation['semantic']; timeline: AgentTimelineSnapshot | undefined; stamp: FocusTimelineStamp | undefined; deferred: boolean; conversation: FocusConversationFacts | undefined; name: string | undefined; durableLabel: AgentDisplayLabelProvenance | null; promptTitle: string | undefined; config: AppConfig | null; workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; archived: boolean; model: FocusContext | null; laneModel: FocusContext | null; coordinationModel: FocusContext | null }>()
+  const cache = new Map<string, { session: SessionSnapshot | undefined; activitySemantic: AgentObservation['semantic']; timeline: AgentTimelineSnapshot | undefined; stamp: FocusTimelineStamp | undefined; deferred: boolean; conversation: FocusConversationFacts | undefined; name: string | undefined; durableLabel: AgentDisplayLabelProvenance | null; promptTitle: string | undefined; config: AppConfig | null; workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; model: FocusContext | null; laneModel: FocusContext | null; coordinationModel: FocusContext | null }>()
   let previous: Inputs | undefined
   let previousMode: 'full' | 'metadata' | undefined
   let previousCoordination = false
-  let result: FocusProjection = {contexts: [], laneContexts: [], pmoAttention: [], coordinationContexts: []}
+  let result: FocusProjection = {contexts: [], laneContexts: [], coordinationContexts: []}
   const select = (input: Inputs, active = true, mode?: 'full' | 'metadata', coordination = false): FocusProjection => {
     if (!active) {
       if (previous) {
@@ -456,7 +493,6 @@ function createFocusProjectionCache() {
     }
     const rows: FocusContext[] = []
     const laneRows: FocusContext[] = []
-    const pmoAttention: string[] = []
     const coordinationRows: FocusContext[] = []
     const retained = new Set<string>()
     const now = Date.now()
@@ -480,18 +516,16 @@ function createFocusProjectionCache() {
         if (old.model) { rows.push(old.model); laneRows.push(old.laneModel!) }
         else if (old.lane === 'pmo') {
           if (coordination) coordinationRows.push(old.coordinationModel!)
-          if (!old.archived && focusBucketForSession(session, false) === 'attention') pmoAttention.push(session.id)
         }
         continue
       }
       const sameOwner = old?.session && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots && old.config === input.config && old.session.hostId === session.hostId && old.session.workspacePath === session.workspacePath
-      const { workspace, topicId, lane, archived } = sameOwner ? old : scopeFor(session)
+      const { workspace, topicId, lane } = sameOwner ? old : scopeFor(session)
       let model: FocusContext | null = null
       let laneModel: FocusContext | null = null
       let coordinationModel: FocusContext | null = null
       let conversation: FocusConversationFacts | undefined
       if (lane === 'pmo') {
-        if (!archived && focusBucketForSession(session, false) === 'attention') pmoAttention.push(session.id)
         if (coordination) {
           // Metadata only: no first prompt, retained body or new conversation
           // projection. Explicit null also prevents an unsolicited card recap read.
@@ -516,15 +550,14 @@ function createFocusProjectionCache() {
         laneModel = old?.laneModel && sameLaneFacts(old.laneModel, model) ? old.laneModel : model
         laneRows.push(laneModel)
       }
-      cache.set(session.id, { session, activitySemantic, timeline, stamp: conversation ?? (mode !== undefined ? focusTimelineStamp(timeline) : undefined), deferred, conversation, name, durableLabel, promptTitle, config: input.config, workspace, topicId, lane, archived, model, laneModel, coordinationModel })
+      cache.set(session.id, { session, activitySemantic, timeline, stamp: conversation ?? (mode !== undefined ? focusTimelineStamp(timeline) : undefined), deferred, conversation, name, durableLabel, promptTitle, config: input.config, workspace, topicId, lane, model, laneModel, coordinationModel })
     }
     for (const id of cache.keys()) if (!retained.has(id)) cache.delete(id)
     const contexts = sameItems(result.contexts, rows) ? result.contexts : rows
     const laneContexts = sameItems(result.laneContexts, laneRows) ? result.laneContexts : laneRows
-    const attention = sameItems(result.pmoAttention, pmoAttention) ? result.pmoAttention : pmoAttention
     const coordinationContexts = sameItems(result.coordinationContexts, coordinationRows) ? result.coordinationContexts : coordinationRows
-    if (contexts !== result.contexts || laneContexts !== result.laneContexts || attention !== result.pmoAttention || coordinationContexts !== result.coordinationContexts) {
-      result = { contexts, laneContexts, pmoAttention: attention, coordinationContexts }
+    if (contexts !== result.contexts || laneContexts !== result.laneContexts || coordinationContexts !== result.coordinationContexts) {
+      result = { contexts, laneContexts, coordinationContexts }
     }
     previous = focusInputs(input)
     previousMode = mode
