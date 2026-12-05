@@ -40,6 +40,26 @@ it('expired child aggregate retains the current activity observation rather than
     timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: false }, NOW)).toMatchObject({
     reason: 'activity-stale', lastKnownActivity: { state: 'working', observedAt: OLD } })
 })
+it('a conflicting native target keeps expired work historical without blaming signal age', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  const fact: AgentStatus = { state: 'working', source: 'native-hook', observedAt: OLD }
+  const h = await activityCertaintyClient('reason-conflict', 'codex', { semanticStatus: fact, ambiguousMain: true })
+  cleanup.push(h.close)
+  const before = await h.sessions()
+  const status = await h.client.statusAgent('reason-conflict')
+  expect(status.observation).toMatchObject({ process: 'running', semantic: 'unknown', readiness: 'ready',
+    reason: 'activity-unconfirmed', lastKnownActivity: fact })
+  expect(status.session.nativeSourceObservation?.state).toBe('ambiguous')
+  expect(status.session.nativeHandle?.sessionId).toBe('original')
+  const server = new AgentMuxControlServer({ socketPath: join(h.directory, 'target.sock'), coreClients: () => [{ hostId: 'local', client: h.client }] })
+  await server.start(); cleanup.push(() => server.stop())
+  const result = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'agent', 'inspect', '--session', 'reason-conflict'], objectCliEnvironment(h.directory))
+  expect(result.code, result.stderr).toBe(0)
+  const inspected = JSON.parse(result.stdout).result.status
+  expect(inspected.observation).toEqual(status.observation)
+  expect(inspected.session.nativeSourceObservation).toEqual(status.session.nativeSourceObservation)
+  expect(await h.sessions()).toEqual(before)
+})
 it('actual FileStore/Core/service and compiled inspect preserve explanations and reject malformed public facts', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
   const h = await activityCertaintyClient('reason-public', 'grok', { semanticStatus: { state: 'working', source: 'native-hook', observedAt: OLD } })
