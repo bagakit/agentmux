@@ -60,8 +60,10 @@
 .collaboration-agent .focus-context__detail, .focus-map-preview__detail .focus-context__detail { font-size: max(var(--fs-micro), var(--collaboration-summary-size)); }
 .collaboration-agent .focus-context__state small, .focus-map-preview__detail .focus-context__state small { font-size: max(var(--fs-micro), var(--collaboration-state-size)); }
 .collaboration-agent .focus-context.is-selected { border-color: var(--selected-border); background: var(--focus-selected-surface); }
+/* Both base and focused React Flow rules consume the colour of the relation group. */
+.collaboration-connections { --xy-edge-stroke: currentColor; --xy-edge-stroke-selected: currentColor; }
 /* Resting weight follows the saturated message strength the layout uses (0 one message, 1 at 16+). */
-.collaboration-edge { stroke: currentColor; stroke-width: calc(1px + 1.25px * var(--edge-weight, 0)); opacity: calc(var(--edge-rest, .4) + .3 * var(--edge-weight, 0)); fill: none; }
+.collaboration-connections .collaboration-edge { stroke-width: calc(1px + 1.25px * var(--edge-weight, 0)); opacity: calc(var(--edge-rest, .4) + .3 * var(--edge-weight, 0)); fill: none; }
 :root[data-appearance="light"] .collaboration-canvas { --edge-rest: .55; }
 .collaboration-edge.is-selected { opacity: 1; stroke-width: 2.75; }
 .collaboration-edge__count { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--line); color: var(--text-2); border-radius: 8px; padding: 0 5px; font-size: 10px; line-height: 16px; font-variant-numeric: tabular-nums; }
