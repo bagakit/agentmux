@@ -192,8 +192,9 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
         const compact = frame.lanes.every(lane => compactLanes.get(lane.id))
         const revealed = frame.lanes.some(lane => revealedLaneIds?.has(lane.id))
         const currentProject = frame.lanes.some(lane => lane.id === currentLaneId)
+        const origin = frame.lanes.length === 1 ? origins?.get(first.id) : undefined
         const activityAt = Math.max(0, ...frame.lanes.map(lane => lane.lastActivityAt ?? 0)) || null
-        const title = <button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-current={currentProject ? 'location' : undefined} aria-pressed={selectedProjectKey === key} title={[resource ? displayPath(resource.path, resource.hostId) : name, ...(frame.lanes.length === 1 ? [first.summary, origins?.get(first.id)?.label, ...(origins?.get(first.id)?.locations ?? []), ...(origins?.get(first.id)?.addresses ?? [])] : [])].filter(Boolean).join('\n')} onClick={() => onSelect(key)}>
+        const title = <button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-current={currentProject ? 'location' : undefined} aria-pressed={selectedProjectKey === key} title={[resource ? displayPath(resource.path, resource.hostId) : name, ...(frame.lanes.length === 1 ? [first.summary, origin?.label, ...(origin?.locations ?? []), ...(origin?.addresses ?? [])] : [])].filter(Boolean).join('\n')} onClick={() => onSelect(key)}>
           {resource && resourceMenus ? <ProjectIcon workspaceId={resource.id} name={name} visible={visible} backdrop /> : <CollectionIcon size={15} />}
           <span className="focus-project-lanes__label"><strong>{name}</strong></span>
           <HostBadge context="Group Host" host={groupHost(first)} />
@@ -238,7 +239,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             {resourceMenus && preference.pinned ? pinHandle(key, name, 'project') : null}
             {resource && resourceMenus ? <WorkspaceRowContextMenu workspaceId={resource.id} path={displayPath(resource.path, resource.hostId)} branch={resource.branch ?? null} isLocal={Boolean(hosts?.some(host => host.id === resource.hostId && host.kind === 'local'))} onChangeIcon={() => changeIcon(folderSpaceIconTarget({ hostId: resource.hostId, repoPath: resource.repoPath ?? resource.path, name: resource.name }))}>{title}</WorkspaceRowContextMenu> : title}
             {personalNote}
-            {frame.lanes.length === 1 ? <>{origins?.get(first.id)?.kind === 'unknown' ? <FocusProjectOrigin origin={origins?.get(first.id)} /> : null}
+            {frame.lanes.length === 1 ? <>{origin?.kind === 'unknown' ? <FocusProjectOrigin origin={origin} /> : null}
               {first.summary ? <span className="focus-project-lanes__summary" title={first.summary}>{first.summary}</span> : null}
               {first.recovery ? <span className="focus-project-lanes__recovery">{first.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}</> : null}
             <FocusProjectActivity at={activityAt} active={visible} interactionAt={interactionTimes ? interactionAt(frame.lanes) : undefined} />
@@ -259,7 +260,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
         const key = focusLaneProjectKey(lane)
         const current = frame.project ? currentProject : currentLaneId === lane.id || Boolean(lane.collection?.topics.some(topic => topic.id === currentLaneId))
         const compact = frame.project ? frame.lanes.every(zone => compactLanes.get(zone.id)) : compactLanes.get(lane.id)!
-        return <FocusLaneArticle name={lane.name} summary={lane.summary} visible={visible} className={`focus-project-lanes__row${!lane.collection && selectedProjectKey === key ? ' is-selected' : ''}`} data-focus-source={lane.collection ? 'collection' : origins?.get(lane.id)?.kind} data-focus-collection={lane.collection ? lane.id : undefined} data-collapsed={compact || undefined} data-focus-current={current || undefined} data-project-id={lane.collection ? undefined : lane.projectId} data-project-key={lane.collection ? undefined : key} data-lane-id={lane.id} data-recovery={lane.recovery ?? undefined} key={lane.id}
+        return <FocusLaneArticle name={lane.name} summary={lane.summary} visible={visible} className={`focus-project-lanes__row${!lane.collection && selectedProjectKey === key ? ' is-selected' : ''}`} data-focus-source={lane.collection ? 'collection' : origin?.kind} data-focus-collection={lane.collection ? lane.id : undefined} data-collapsed={compact || undefined} data-focus-current={current || undefined} data-project-id={lane.collection ? undefined : lane.projectId} data-project-key={lane.collection ? undefined : key} data-lane-id={lane.id} data-recovery={lane.recovery ?? undefined} key={lane.id}
           data-pinned={preference.pinned || undefined} data-focus-project-color={preference.color} data-project-drop-target={dropTarget?.key === key ? dropTarget.after ? 'after' : 'before' : undefined}
           >
         <div className="focus-project-lanes__track">{renderLane(lane,
@@ -270,7 +271,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             <FocusLaneHeadingMenu enabled={resourceMenus} lane={lane} collapsed={compact} onToggleCollection={() => toggleCollection(lane.id, compact)} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis focus-project-lanes__collection" aria-expanded={!compact}
               aria-current={lane.collection.topics.some(topic => topic.id === currentLaneId) ? 'location' : undefined}
               aria-label={`${lane.name} · ${collectionCountLabel(lane)}`}
-              title={lane.name} onClick={() => toggleCollection(lane.id, compact)}>
+              title={`${lane.name} · ${collectionCountLabel(lane)}`} onClick={() => toggleCollection(lane.id, compact)}>
               <ThemeNavigationDisclosureIcon size={11} aria-hidden="true" /><FocusCollectionHeadingIcon lane={lane} icons={icons} resourceMenus={resourceMenus} />
               <span className="focus-project-lanes__label"><strong>{lane.name}</strong></span>
               <HostBadge context="Group Host" host={groupHost(lane)} />
@@ -280,7 +281,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             {lane.collection.pending ? <span className="focus-project-lanes__recovery focus-project-lanes__collection-notice" role="status" title="Collection membership changed. Finish editing or leave the current card to update its grouping.">Update pending</span> : null}
             <span className="focus-project-lanes__collection-count">{collectionCountLabel(lane)}</span>
             {onLaunch ? <FocusProjectLauncherButton project={{ key: lane.id, name: lane.name, collection: lane.collection }} onOpen={onLaunch} /> : null}
-          </> : <><FocusProjectOrigin origin={origins?.get(lane.id)} />
+          </> : <><FocusProjectOrigin origin={origin} />
           {!frame.project || lane.labels.length > 1 ? <FocusLaneHeadingMenu enabled={resourceMenus} lane={lane} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-describedby={lane.summary ? descriptionId + lane.id : undefined} aria-current={currentLaneId === lane.id ? 'location' : undefined} aria-pressed={selectedProjectKey === focusLaneProjectKey(lane)} title={[`${lane.name} · ${lane.activeAgentRefs.length} live`, groupHost(lane).label, displayPath(lane.path, lane.hostId)].filter(Boolean).join('\n')} onClick={() => onSelect(focusLaneProjectKey(lane))}>
             {lane.objectKind === 'topic' || lane.objectKind === 'mote'
               ? <><SpaceObjectIcon kind={lane.objectKind} name={lane.labels.at(-1)!} topicGlyph manualIcon={lane.objectIconKey ? icons[lane.objectIconKey] ?? null : null} avatarWorkspaceId={lane.workspaceId} avatarTopicId={lane.topicId ?? undefined} avatarObjectKey={lane.objectIconKey} /><span className="focus-project-lanes__label"><strong>{lane.labels.at(-1)}</strong></span></>
