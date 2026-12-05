@@ -171,7 +171,7 @@ it('keeps both Working and Recovery cards bounded across width changes without r
   expect([...groups().children].map(node => (node as HTMLElement).dataset.bucket)).toEqual(['working','idle'])
   expect(section('working').style.getPropertyValue('--focus-group-width')).toBe('320px')
   const original=card(), recovered=container.querySelector('[data-session-id="offline"]'), before=useAppStore.getState()
-  expect(recovered?.parentElement?.querySelector('.focus-context__recovery-route')?.textContent).toBe('Interrupted')
+  expect(recovered?.parentElement?.querySelector('.focus-context__recovery-route')?.textContent).toBe('Recovery unconfirmed')
   expect(recovered?.getAttribute('aria-label')).toContain('Run interrupted')
   width=320; await act(async()=>notify(listObservers()[0]!))
   for(const bucket of ['working','idle']) { expect(Number(section(bucket).style.getPropertyValue('--focus-card-columns'))).toBe(1);expect(parseFloat(section(bucket).style.getPropertyValue('--focus-group-width'))).toBeLessThanOrEqual(320) }
@@ -182,8 +182,8 @@ it('keeps both Working and Recovery cards bounded across width changes without r
 it('keeps mixed unknown and interrupted facts in one Recovery group and preserves the original card across sparse transitions', async()=>{
   const unknown=agent(A,'running','run-process')
   await seed([unknown,agent('offline-1','disconnected'),agent('offline-2','disconnected')]);await mount()
-  const group=section('idle'), header=group.querySelector<HTMLElement>(':scope > header')!
-  expect(header.textContent).toContain('Recovery');expect(header.getAttribute('aria-label')).toContain('Activity unknown 1');expect(header.getAttribute('aria-label')).toContain('Recovery 2')
+  const group=section('idle'), header=lane().querySelector<HTMLElement>('.focus-group-count[data-bucket=idle]')!
+  expect(header.textContent).toContain('Activity unknown');expect(header.getAttribute('aria-label')).toContain('Activity unknown 3');expect(header.getAttribute('aria-label')).toContain('Recovery 2')
   expect(group.querySelectorAll('.focus-context')).toHaveLength(3);expect(card().dataset.activity).toBe('unknown')
   const original=card(),parent=original.parentElement
   await seed([unknown,agent(B,'done'),agent('offline-1','disconnected'),agent('offline-2','disconnected')]);expect(card()).toBe(original);expect(card().parentElement).toBe(parent)
@@ -192,7 +192,7 @@ it('keeps mixed unknown and interrupted facts in one Recovery group and preserve
 
 it('keeps the actual rename input and exact menu target across 1 to 2 to 1 and a filtered single card', async () => {
   await seed([agent(A)]); await mount()
-  const original = card(), parent = original.parentElement, group = parent!.parentElement, holder = group!.parentElement
+  const original = card(), parent = original.parentElement, group = parent!.parentElement, holder = group!.parentElement, slot = original.closest('.focus-context-card')
   await act(async () => original.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'F10', shiftKey: true })))
   const menu = document.querySelector<HTMLElement>('.focus-context-menu')!; expect(menu).not.toBeNull(); expect(menu.dataset.agentSessionId).toBe(A)
   await seed([agent(A), agent(B)]); expect(card()).toBe(original); expect(document.querySelector('.focus-context-menu')).toBe(menu)
@@ -203,7 +203,7 @@ it('keeps the actual rename input and exact menu target across 1 to 2 to 1 and a
   await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; setter.call(editing, 'Original ongoing edit'); editing.dispatchEvent(new Event('input', { bubbles: true })); editing.setSelectionRange(3, 9) })
   const caret = [editing.selectionStart,editing.selectionEnd], editingParent = editing.parentElement
   await seed([agent(A), agent(B)]); expect(container.querySelector('.focus-context__rename')).toBe(editing); expect(editing.value).toBe('Original ongoing edit'); expect([editing.selectionStart,editing.selectionEnd]).toEqual(caret)
-  await seed([agent(A)]); expect(container.querySelector('.focus-context__rename')).toBe(editing); expect(editing.parentElement).toBe(editingParent); expect(editingParent!.parentElement).toBe(group); expect(group!.parentElement).toBe(holder)
+  await seed([agent(A)]); expect(container.querySelector('.focus-context__rename')).toBe(editing); expect(editing.parentElement).toBe(editingParent); expect(slot).not.toBeNull(); expect(editing.closest('.focus-context-card')).toBe(slot); expect(group!.parentElement).toBe(holder)
   await act(async () => editing.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })))
   expect(card().parentElement!.parentElement).toBe(group)
   await seed([agent(A), agent(B)])

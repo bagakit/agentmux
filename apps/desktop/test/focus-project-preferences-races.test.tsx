@@ -100,7 +100,8 @@ it('the actual Focus List drops a pinned project below the last pinned row and p
   }))
   useAppStore.setState({ config: { ...composerConfig, workspaces, focus: { recentActivityHours: 48, projects: [preference('one'), preference('two')] } },
     mainSurface: 'agents', sessions, tabs, layouts: Object.fromEntries(workspaces.map(workspace => [workspace.id, createWorkspaceLayout('g-' + workspace.id, ['tab-' + workspace.id])])),
-    timelines: {}, agentNames: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } } })
+    timelines: Object.fromEntries(sessions.map(({ id }) => [id, { agentSessionId: id, revision: 1, items: [] }])),
+    agentNames: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } } })
   vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) })
   await initializeSpatialControlFixture()
   vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) => applyConfigEdit(useAppStore.getState().config!, expected!, next))
@@ -146,7 +147,8 @@ it('retrying a failed visibility change retains its exact collapse intent and co
   }))
   useAppStore.setState({ config: { ...composerConfig, workspaces, focus: { recentActivityHours: 48, projects: [preference('one'), preference('two')] } },
     mainSurface: 'agents', sessions, tabs, layouts: Object.fromEntries(workspaces.map(workspace => [workspace.id, createWorkspaceLayout('g-' + workspace.id, ['tab-' + workspace.id])])),
-    timelines: {}, agentNames: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } } })
+    timelines: Object.fromEntries(sessions.map(({ id }) => [id, { agentSessionId: id, revision: 1, items: [] }])),
+    agentNames: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } } })
   vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) })
   await initializeSpatialControlFixture()
   const request = deferred<AppConfig>()
