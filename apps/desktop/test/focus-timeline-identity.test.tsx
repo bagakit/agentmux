@@ -1,11 +1,15 @@
-import { fixtureIso as _hygiene_fixtureIso, fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
+import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
-import type { AgentMuxNameContext, AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
+import { acknowledgedNameProjection } from '../src/renderer/src/lib/name-authority'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
+import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
+import { waitForConversation } from './helpers/wait-for-conversation'
 import * as UserMessages from '@agentmux/core/session-user-messages'
 import * as SenderMetadata from '../src/renderer/src/lib/conversation-sender-details'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
@@ -23,67 +27,65 @@ import { ConversationSpeakerAvatar } from '../src/renderer/src/components/Conver
 import { renderToStaticMarkup } from 'react-dom/server'
 import { DEFAULT_MOTE_FACE, type MoteAvatarImage } from '../src/shared/mote-avatars'
 
-vi.mock('@agentmux/client-ui/use-conversation-view', async importOriginal => {
-  const actual = await importOriginal<typeof import('@agentmux/client-ui/use-conversation-view')>()
-  const { projectConversationReading } = await import('@agentmux/client-ui/conversation-records')
-  const { useAppStore } = await import('../src/renderer/src/store')
-  const { useMemo } = await import('react')
-  const noop = () => {}, asyncNoop = async () => null
-  return { ...actual, useConversationView: (...args: Parameters<typeof actual.useConversationView>) => {
-    if (process.env.AGENTMUX_FOCUS_IDENTITY_SLICE !== 'mote-avatar') return actual.useConversationView(...args)
-    const [_client, reference] = args
-    const timeline = reference ? useAppStore.getState().timelines[reference.agentSessionId] : undefined
-    const reading = useMemo(() => timeline && reference ? projectConversationReading({ agentSessionId: reference.agentSessionId, timeline }) : null, [timeline, reference?.agentSessionId])
-    return { snapshot: null, reading, loading: false, hasMore: false, hasNewer: false, readProcessDetail: asyncNoop,
-      earlier: asyncNoop, newer: asyncNoop, refresh: asyncNoop, resume: asyncNoop, settle: asyncNoop, changes: asyncNoop, retry: asyncNoop,
-      inspect: () => ({ snapshot: null, loading: false, operation: null, sourceRead: null, error: null, errorOperation: null,
-        sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false, pending: null,
-        dirty: null, inFlight: false, watch: { binding: false, bound: false, closed: null, windowId: null, invalidations: 0, unavailable: 0 } }),
-      acceptHeld: noop, selectSource: asyncNoop, selectRecord: asyncNoop, reveal: asyncNoop, noteDiagnostic: noop,
-      error: null, errorOperation: null, sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false, sourceRead: null }
-  } }
-})
-
 const moteIdentity = (target: SpaceIconTarget, icon: SpaceIconChoice): MoteConversationIdentity => ({ workspaceId: target.avatarTarget!.workspaceId, topicId: target.avatarTarget!.topicId, objectKey: target.key, name: 'Mote', icon })
 
-const dom = composerDOM(), NOW = Date.parse(_hygiene_fixtureIso(23958000000, "second"))
+afterEach(() => vi.unstubAllGlobals())
+const dom = composerDOM(), NOW = Date.now()
+// Reader cleanup continues asynchronously after React unmounts. Let its
+// owner acknowledge the releases before tearing down the private transport.
+afterEach(async () => {
+  if (vi.isMockFunction(api.conversation.releaseConversationView)) {
+    await dom.render(null)
+    await Promise.all(api.conversation.releaseConversationView.mock.results.map(result => result.value))
+  }
+})
 const observed: AgentFocusHistoryEntry = { sessionId: 'agent-1', focusedAt: NOW - 60_000,
   identity: { name: 'Observed worker', kind: 'agent', providerId: 'codex', hostId: 'local',
     workspacePath: _hygiene_fixturePath("old-project"), project: { id: 'old-project', name: 'Observed project' }, branch: 'observed-branch' } }
-const nameDirectory = await mkdtemp('/tmp/focus-avatar-names-'), nameOwner = new AgentMuxSpatialStateStore(join(nameDirectory, 'spatial.json'))
-const nameGraph: AgentMuxSpatialGraph = { spaces: [], zones: [], bindings: [], layouts: {},
-  tabs: [{ tabId: 'default-tab', workspaceId: scratchWorkspace.id, zoneId: null, name: null, regionIds: ['default-region'] }],
-  regions: [{ regionId: 'default-region', tabId: 'default-tab', kind: 'agent', agentSessionId: defaultAgent.id,
-    runId: defaultAgent.control.run.runId, execution: { hostId: 'local', cwd: defaultAgent.workspacePath } }],
-  tabLayouts: { 'default-tab': { root: { type: 'leaf', regionId: 'default-region' }, activeRegionId: 'default-region' } }, resources: {} }
-const nameContext: AgentMuxNameContext = { actor: { kind: 'device', id: 'private-device', verified: true }, source: 'desktop-ui', entryPoint: 'spatial:renameLabel', transport: 'electron-ipc', location: { windowId: 'private-window' } }
-let disposeStore: (() => void) | undefined
-beforeAll(async () => {
-  if (process.env.AGENTMUX_FOCUS_IDENTITY_SLICE !== 'mote-avatar') return
-  await nameOwner.commit({ expectedRevision: 0, graph: nameGraph })
-  vi.spyOn(api.spatial, 'read').mockImplementation(() => nameOwner.readForLayout())
-  vi.spyOn(api.spatial, 'commit').mockImplementation(value => nameOwner.commit(value))
-  vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => nameOwner.retainDisplayLabels(values))
-  vi.spyOn(api.spatial, 'confirmNameCommit').mockImplementation(operationId => nameOwner.confirmNameCommit(operationId))
-  vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => nameOwner.subscribe(listener))
-  vi.spyOn(api.spatial, 'renameLabel').mockImplementation(input => nameOwner.mutateDisplayLabel(input, nameContext))
-  disposeStore = await useAppStore.getState().initialize()
-})
-afterAll(async () => { disposeStore?.(); await rm(nameDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
+async function installNames() {
+  const root = await mkdtemp(join(tmpdir(), 'focus-timeline-names-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
+  const owner = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  await owner.commit({ expectedRevision: 0, graph: { spaces: [], zones: [], bindings: [], layouts: {}, tabs: [], regions: [], tabLayouts: {}, resources: {} } })
+  vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.readForLayout())
+  vi.spyOn(api.spatial, 'commit').mockImplementation(value => owner.commit(value))
+  vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => owner.retainDisplayLabels(values))
+  vi.spyOn(api.spatial, 'confirmNameCommit').mockImplementation(operationId => owner.confirmNameCommit(operationId))
+  vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => owner.subscribe(listener))
+  vi.spyOn(api.spatial, 'renameLabel').mockImplementation(input => owner.mutateDisplayLabel(input, {
+    actor: { kind: 'device', id: 'private-device', verified: true }, source: 'desktop-ui', entryPoint: 'spatial:renameLabel',
+    transport: 'electron-ipc', location: { windowId: 'private-window' }
+  }))
+  const names = useAppStore.getState().agentNames
+  await owner.retainDisplayLabels(Object.entries({ unrelated: 'Separate name', 'agent-1': 'Initial name', ...names })
+    .map(([id, value]) => ({ target: { kind: 'agent-session' as const, id }, value })))
+  await initializeSpatialControlFixture()
+  useAppStore.setState(acknowledgedNameProjection((await owner.readForLayout())!, 0)!)
+  if (!names['agent-1']) await rename('agent-1', null)
+}
+
+async function installReader() {
+  const source = (agentSessionId: string) => ({ providerId: 'codex', nativeSessionId: 'native-' + agentSessionId })
+  vi.spyOn(api.sessions, 'historyPage').mockImplementation(async ({ agentSessionId }) => ({
+    agentSessionId, source: source(agentSessionId), items: [], nextCursor: null
+  }))
+  await agentCardConversationFixture(control => source(control.agentSessionId))
+}
+
 beforeEach(() => {
-  if (process.env.AGENTMUX_FOCUS_IDENTITY_SLICE === 'mote-avatar') vi.spyOn(api.spatial, 'renameLabel').mockImplementation(input => nameOwner.mutateDisplayLabel(input, nameContext))
-  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] }); vi.setSystemTime(NOW)
   vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
   vi.spyOn(api.sessions, 'timeline').mockResolvedValue({ agentSessionId: 'agent-1', revision: 1, items: [] })
   useAppStore.setState({ sessions: [composerSession(), composerSession('same-name')], timelines: {},
     agentNames: {}, tabs: {}, layouts: {}, scratchTopicSnapshots: {},
     agentFocus: { execution: { sessionId: null, history: [observed] }, pmo: { sessionId: null } } })
 })
-afterEach(() => vi.useRealTimers())
 const row = (id = 'agent-1') => dom.container.querySelector<HTMLElement>(`[data-focus-timeline-id="${id}"]`)!
 const label = (id = 'agent-1') => row(id).querySelector('.recent-focus__gutter > span')!.textContent
 const click = async (node: HTMLElement) => act(async () => node.click())
-const rename = async (id: string, name: string | null) => act(async () => useAppStore.getState().renameAgent(id, name))
+const rename = async (id: string, name: string | null) => act(async () => {
+  const applied = await useAppStore.getState().renameAgent(id, name)
+  expect(applied, useAppStore.getState().nameEditFailure?.message).toBe(true)
+})
 
 const slice = process.env.AGENTMUX_FOCUS_IDENTITY_SLICE
 if (!slice || slice === 'current-name') describe('current-name', () => {
@@ -92,15 +94,16 @@ if (!slice || slice === 'current-name') describe('current-name', () => {
       kind: 'user_message' as const, source: 'user' as const, status: 'complete' as const,
       createdAt: NOW - 90_000, updatedAt: NOW - 90_000, title: 'Original prompt', content: 'Implement the current timeline' }] }
     useAppStore.setState({ timelines: { 'agent-1': timeline }, agentNames: { 'same-name': 'Later name' } })
+    await installNames()
     const entries = useAppStore.getState().agentFocus.execution.history
     await dom.render(<RecentFocusTimeline entries={entries} currentSessionId={null} contexts={[]} onSelect={vi.fn()} />)
     expect(label()).toBe('Implement the current timelineObserved as Observed worker')
     const before = row(), segment = before.querySelector<HTMLButtonElement>('.recent-focus__segment')!
-    const originalTitle = segment.title
+    const originalLabel = segment.getAttribute('aria-label')
     await rename('agent-1', 'Later name')
     expect(row()).toBe(before); expect(label()).toBe('Later nameObserved as Observed worker')
-    expect(segment.title).toBe(originalTitle)
-    expect(segment.title).toContain('Observed worker · Observed project')
+    expect(segment.getAttribute('aria-label')).toBe(originalLabel)
+    expect(originalLabel).toContain('Inspect focus in Observed worker')
     expect(useAppStore.getState().agentFocus.execution.history).toBe(entries)
     expect(entries[0]).toBe(observed); expect(entries[0]!.identity?.name).toBe('Observed worker')
     await click(segment)
@@ -111,11 +114,15 @@ if (!slice || slice === 'current-name') describe('current-name', () => {
     await click([...observation.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Close')!)
     await rename('agent-1', null)
     expect(label()).toBe('Implement the current timelineObserved as Observed worker')
-    // A retained alias is still current display information when its Session is unavailable.
+    // A saved alias remains on its owner. Only a matching Host can project it onto a retained visit.
     await act(async () => useAppStore.setState({ sessions: [] }))
     await rename('agent-1', 'Archived alias')
+    expect(useAppStore.getState().agentNames['agent-1']).toBe('Archived alias')
+    expect(label()).toBe('Observed workerobserved-branch')
+    await act(async () => useAppStore.setState({ sessions: [composerSession()] }))
     expect(label()).toBe('Archived aliasObserved as Observed worker')
     await rename('agent-1', null)
+    await act(async () => useAppStore.setState({ sessions: [] }))
     expect(label()).toBe('Observed workerobserved-branch')
   })
 
@@ -124,17 +131,22 @@ if (!slice || slice === 'current-name') describe('current-name', () => {
       kind: 'user_message' as const, source: 'user' as const, status: 'complete' as const, authorHuman: true,
       createdAt: NOW - 30_000, updatedAt: NOW - 30_000, title: 'Prompt', content: 'Keep this pinned reading' }] }
     useAppStore.setState({ timelines: { 'agent-1': timeline }, agentNames: { 'agent-1': 'Same name', 'same-name': 'Same name' } })
+    await installNames()
+    await installReader()
     const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
     const projector = vi.spyOn(UserMessages, 'projectSessionUserMessages')
-    await dom.render(<RecentFocusTimeline entries={[observed]} currentSessionId={null} contexts={contexts} onSelect={vi.fn()} />)
+    await dom.render(<RecentFocusTimeline entries={[]} currentSessionId="agent-1" contexts={contexts} onSelect={vi.fn()} />)
     const current = [...dom.container.querySelectorAll<HTMLElement>('[data-focus-timeline-id="agent-1"]')].find(node => !node.dataset.historyOnly)!
     const other = row('same-name'), otherLabel = label('same-name')
+    await waitForConversation(() => expect(current.querySelector('.recent-focus__message')).not.toBeNull())
     await click(current.querySelector<HTMLElement>('.recent-focus__message')!)
     const body = document.querySelector<HTMLElement>('.recent-focus__message-body')!
     const text = body.querySelector('.log-turn__text')!.firstChild!
     const selection = document.getSelection()!, range = document.createRange(); range.selectNodeContents(text)
     selection.removeAllRanges(); selection.addRange(range)
-    const reads = [api.sessions.historySources, api.sessions.historyPage, api.sessions.timeline].map(fn => vi.isMockFunction(fn) ? fn.mock.calls.length : 0)
+    expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([ref]) => ref)).toContainEqual(expect.objectContaining({ hostId: 'local', agentSessionId: 'agent-1' }))
+    const readCounts = () => [api.sessions.historySources, api.sessions.historyPage, api.sessions.timeline, api.conversation.readAgentConversation].map(fn => vi.mocked(fn).mock.calls.length)
+    const reads = readCounts()
     const projects = projector.mock.calls.length
     await rename('agent-1', 'Current alias')
     expect(current.querySelector('.recent-focus__gutter > span')!.textContent).toBe('Current alias')
@@ -146,7 +158,7 @@ if (!slice || slice === 'current-name') describe('current-name', () => {
     expect(document.querySelector('.recent-focus__message-body')).toBe(body)
     expect(selection.toString()).toBe('Keep this pinned reading')
     expect(projector.mock.calls.length).toBe(projects)
-    expect([api.sessions.historySources, api.sessions.historyPage, api.sessions.timeline].map(fn => vi.isMockFunction(fn) ? fn.mock.calls.length : 0)).toEqual(reads)
+    expect(readCounts()).toEqual(reads)
     await rename('agent-1', null)
     expect(current.querySelector('.recent-focus__gutter > span')!.textContent).toBe('Keep this pinned reading')
   })
@@ -164,15 +176,17 @@ if (!slice || slice === 'mote-avatar') describe('mote-avatar', () => {
     items: [item('primary1', defaultAgent.id), item('primary2', defaultAgent.id), item('custom3', customAgent.id),
       item('ordinary4', ordinaryAgent.id), item('human5', undefined, true), item('unknown6')] }
   const marker = (id: string) => dom.container.querySelector<HTMLElement>(`[data-message-raw-id="${id}"]`)!
-  const mount = async () => {
+  const mount = async (initialize = true) => {
     useAppStore.setState({ config: moteConfig, sessions: [defaultAgent, customAgent, ordinaryAgent, executionAgent],
       timelines: { [executionAgent.id]: timeline }, agentNames: { [defaultAgent.id]: 'Mote sender', [ordinaryAgent.id]: 'Mote sender' },
       scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: moteTopics, reading: false, error: null } },
       spaceObjectIcons: { [primary.key]: primaryRef, [custom.key]: customRef },
       agentComposerDrafts: { [executionAgent.id]: 'Keep the original draft' },
       agentFocus: { execution: { sessionId: executionAgent.id, history: [] }, pmo: { sessionId: null } } })
+    if (initialize) { await installNames(); await installReader() }
     const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
     await dom.render(<RecentFocusTimeline entries={[]} currentSessionId={executionAgent.id} contexts={contexts} onSelect={vi.fn()} />)
+    await waitForConversation(() => expect(marker('primary1')).not.toBeNull())
   }
   it('uses distinct original Mote assets across markers, preview and pinned body with one mounted read per object/content', async () => {
     const read = vi.spyOn(api.scratch, 'readMoteAvatar').mockImplementation(async (_workspace, topic) => ({ width: 256, height: 256, dataUrl: 'data:image/png;base64,' + topic }))
@@ -186,7 +200,7 @@ if (!slice || slice === 'mote-avatar') describe('mote-avatar', () => {
     expect(marker('human5').querySelector('[data-speaker-avatar="mote"]')).toBeNull()
     expect(marker('primary1').dataset.messageAt).toBe(String(timeline.items[0]!.createdAt))
     await act(async () => marker('primary1').focus())
-    expect(document.querySelector('.recent-focus__message-preview header [data-speaker-avatar="mote"]')).not.toBeNull()
+    await waitForConversation(() => expect(document.querySelector('.recent-focus__message-preview header [data-speaker-avatar="mote"]')).not.toBeNull())
     await click(marker('primary1'))
     const body = document.querySelector<HTMLElement>('.recent-focus__message-body')!
     expect(body.querySelector('[data-speaker-id="default-agent"][data-speaker-avatar="mote"] img')?.getAttribute('src')).toBe(marker('primary1').querySelector('img')?.getAttribute('src'))
@@ -210,7 +224,7 @@ if (!slice || slice === 'mote-avatar') describe('mote-avatar', () => {
     expect(document.querySelector('.recent-focus__input-list [data-speaker-id="default-agent"][data-speaker-avatar="mote"]')).not.toBeNull()
     expect(read).toHaveBeenCalledTimes(2)
     // Mounted promises are released rather than retained as a second image cache.
-    await dom.render(<div />); await mount(); expect(read).toHaveBeenCalledTimes(4)
+    await dom.render(<div />); await mount(false); expect(read).toHaveBeenCalledTimes(4)
   })
   it('does not borrow identity across a stale Scratch scope, missing sender or late asset response', async () => {
     let resolvePrimary!: (value: MoteAvatarImage) => void
