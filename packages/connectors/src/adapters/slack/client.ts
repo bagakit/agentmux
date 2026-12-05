@@ -1,38 +1,17 @@
 import { readConnectionApiResponse } from '../../connection-api-response.js'
 import { AgentMuxError } from '@agentmux/core'
 import type { ConnectionConfig } from '@agentmux/core/connections'
+import { object, slackFailure, slackId, SlackRateLimit, userId } from './protocol.js'
 
 export type SlackIdentity = { team: string; app: string; bot: string; user: string; name: string | null }
 type Scope = Pick<ConnectionConfig, 'connectionId' | 'application'>
 type Method = 'auth.test' | 'bots.info' | 'conversations.info' | 'conversations.members' | 'users.conversations' |
   'apps.connections.open' | 'chat.postMessage' | 'chat.update' | 'chat.delete'
-type Fields = Record<string, unknown>
 
-export class SlackRateLimit extends AgentMuxError {
-  readonly retrySeconds: number | undefined
-  constructor(header: string | null) {
-    super('Slack is rate-limiting this request. Retry the original operation after the platform delay.', 'SLACK_RATE_LIMITED')
-    const seconds = header && /^\d+$/u.test(header) ? Number(header) : NaN
-    this.retrySeconds = Number.isSafeInteger(Date.now() + seconds * 1000) ? seconds : undefined
-  }
-}
 const credentialErrors = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive'])
 export const credentialRejected = (error: unknown) => error instanceof AgentMuxError &&
   (error.code === 'CONNECTION_CREDENTIAL_REJECTED' || error.code === 'SLACK_APPLICATION_MISMATCH')
 
-export function slackFailure(code = 'SLACK_RESPONSE_UNCONFIRMED'): never {
-  throw new AgentMuxError('Slack could not confirm the original request. Check the workspace, application and token permissions. Existing conversations are retained.', code)
-}
-export function object(value: unknown): Fields {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return slackFailure()
-  return value as Fields
-}
-export function slackId(value: unknown, kind: RegExp): string {
-  return typeof value === 'string' && kind.test(value) ? value : slackFailure('SLACK_IDENTITY_INVALID')
-}
-export const channelId = (value: unknown) => slackId(value, /^[CG][A-Z0-9]+$/u)
-export const userId = (value: unknown) => slackId(value, /^[UW][A-Z0-9]+$/u)
-export const messageTs = (value: unknown) => slackId(value, /^[0-9]+\.[0-9]+$/u)
 export const application = (identity: SlackIdentity) => ({ domain: 'slack.com', appId: [identity.team, identity.app, identity.bot].join(':') })
 
 /** The two credentials never enter a URL, a receipt, or the stored application identity. */

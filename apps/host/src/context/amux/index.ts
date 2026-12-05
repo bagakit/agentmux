@@ -1,11 +1,12 @@
-import { AgentMuxError, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
+import { AgentMuxError, isHumanSourceMethod, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { HumanContext, type HumanContextOptions } from '../human/index.js'
-import { userChannelLookup } from '../connectors/human.js'
+import { humanChannels } from '../connectors/human.js'
 import { denied, ContextStore } from '../store.js'
 
+type SharedMethod = Exclude<UserContextMethod,HumanSourceMethod>
 type Options = {
   channels?: readonly UserContextChannel[]
   profile: HumanContextOptions['profile']
@@ -16,31 +17,44 @@ type Options = {
 /** AMUX owns cross-identity grants, review positions and single-use action claims. */
 export class ContextMux implements UserContextPort {
   private readonly human: HumanContext
-  private readonly channel: HumanContextOptions['channel']
+  private readonly adapters: ReturnType<typeof humanChannels>
 
   constructor(private readonly options: Options, private readonly store = new ContextStore(options.path)) {
-    this.channel = userChannelLookup(options.path, options.channels)
-    this.human = new HumanContext({ profile: options.profile, channel: this.channel }, this.store)
+    this.adapters = humanChannels(options.path, options.channels)
+    this.human = new HumanContext({ profile: options.profile, channel: this.adapters.channel }, this.store)
   }
 
   close() { this.store.close() }
   isRevoked(id: string) { return !this.store.get(id).subscription.active }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
 
-  private async execute(method: UserContextMethod, input: UserContextParamsMap[UserContextMethod], caller: UserContextCaller) {
-    await caller.assertCurrent()
-    if (caller.agent && requiresLocalContextUser(method)) denied()
-    if ('adapterId' in input) {
-      const channel = this.channel(input.adapterId)
-      const accountId = await channel.account(caller.signal)
-      await caller.assertCurrent()
-      return { adapterId: channel.adapterId, accountId }
+  private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
+    switch (method) {
+      case 'context.connectors': return this.adapters.connectors()
+      case 'context.account': {
+        const channel = this.adapters.channel((input as UserContextParamsMap['context.account']).adapterId)
+        const accountId = await channel.account(caller.signal)
+        await caller.assertCurrent()
+        return { adapterId: channel.adapterId, accountId }
+      }
+      case 'context.sources': return this.store.sources.list((input as UserContextParamsMap['context.sources']).after)
+      case 'context.source': {
+        const settings = input as UserContextParamsMap['context.source']
+        if (settings.enabled) this.adapters.channel(settings.source.adapterId)
+        return this.store.sources.configure(settings)
+      }
+      case 'context.collect': return this.human.personal(input as UserContextParamsMap['context.collect'],caller)
+      case 'context.history': return this.store.history(input as UserContextParamsMap['context.history'])
+      case 'context.item': return this.store.item(input as UserContextParamsMap['context.item'])
     }
+  }
+
+  private async execute(method: SharedMethod, input: UserContextParamsMap[SharedMethod], caller: UserContextCaller) {
     if ('target' in input) {
       const mote = await this.options.authorize(input.target,caller)
       await caller.assertCurrent()
       if ('source' in input) {
-        this.channel(input.source.adapterId)
+        this.adapters.channel(input.source.adapterId)
         return this.store.grant(input,mote)
       }
       return this.store.list(input.target,mote,input.after)
@@ -70,13 +84,16 @@ export class ContextMux implements UserContextPort {
       }
       case 'context.read': return this.store.read(sub,(input as UserContextParamsMap['context.read']).sequence)
       case 'context.review': return this.store.review(sub,(input as UserContextParamsMap['context.review']).sequence)
-      case 'context.approve': return this.store.approve(sub,input as UserContextParamsMap['context.approve'])
+      case 'context.approve':
+        if (!this.adapters.channel(sub.source.adapterId).send) denied()
+        return this.store.approve(sub,input as UserContextParamsMap['context.approve'])
       case 'context.inspect': return this.store.action(sub,(input as UserContextParamsMap['context.inspect']).operationId)
       case 'context.send': {
         const { operationId } = input as UserContextParamsMap['context.send']
         const receipt = this.store.action(sub,operationId)
         if (receipt.status !== 'approved') return receipt
-        const channel = this.channel(sub.source.adapterId)
+        const channel = this.adapters.channel(sub.source.adapterId)
+        if (!channel.send) denied()
         // The adapter authenticates its account first, then calls this exactly once at
         // the external write boundary. The durable claim prevents concurrent replays.
         let admitted = false
@@ -105,7 +122,11 @@ export class ContextMux implements UserContextPort {
   }
   async call<M extends UserContextMethod>(method: M, raw: UserContextParamsMap[M], caller: UserContextCaller): Promise<UserContextResultMap[M]> {
     const input = parseUserContextParams(method,raw)
-    const result = await this.execute(method,input,caller)
+    await caller.assertCurrent()
+    if (caller.agent && requiresLocalContextUser(method)) denied()
+    const result = isHumanSourceMethod(method)
+      ? await this.personal(method,input as UserContextParamsMap[HumanSourceMethod],caller)
+      : await this.execute(method,input as UserContextParamsMap[SharedMethod],caller)
     return parseUserContextResult(method,result,input)
   }
 }

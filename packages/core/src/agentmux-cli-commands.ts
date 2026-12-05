@@ -1098,6 +1098,12 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
     { '--input': 'data' }, async f => parseAutomationHookParams(`automation.${action}`, await readControlJsonInput(value(f, '--input', true)!, 'Automation input')),
     `Local user only. JSON {target:${MOTE_TARGET_INPUT},${fields}}. ${details}`)),
   ...([
+    ['connectors', 'List Agent and Human connector capabilities.', 'Local user only. JSON {}. A capability describes an adapter, not an account grant.'],
+    ['sources', 'List personal sources and their collection status.', 'Local user only. JSON {after?}. Up to 50 sources. Pass next as after, preserving adapterId, accountId and channelId.'],
+    ['source', 'Set collection and retention for one personal source.', 'Local user only. JSON {source:{adapterId,accountId,channelId},enabled,retention:"full"|"metadata"}. Disabling collection preserves stored history. This grants no Mote access.'],
+    ['collect', 'Collect one page from a personal source.', 'Local user only. JSON {source:{adapterId,accountId,channelId},range?:{from,to},restartWindow?:true}. Use Unix milliseconds [from,to). Omit range to continue. Use restartWindow alone to reopen an unfinished window. Check issue, more and coverage.'],
+    ['history', 'Preview stored signals from a personal source.', 'Local user only. JSON {source:{adapterId,accountId,channelId},after?,limit?,range?:{from,to}}. Defaults to 10, maximum 20. Pass next as after. Range uses Unix milliseconds [from,to).'],
+    ['item', 'Read one stored signal by source and sequence.', 'Local user only. JSON {source:{adapterId,accountId,channelId},sequence}. Deleted and metadata-only records have no message body or attachments.'],
     ['account', 'Verify a user connector account on the original Host.', 'Local user only. JSON {adapterId}. Returns {adapterId,accountId} without reading chats, granting access or sending a message.'],
     ['subscribe', 'Grant a Mote access to one user channel.', `Local user only. JSON {subscriptionId,userId:"local",target:${MOTE_TARGET_INPUT},source:{adapterId,accountId,channelId}}. Use a fresh ID. Grants access to retained and future events of that channel. No sending authority.`],
     ['revoke', 'End a subscription and revoke unused approvals.', 'Local user only. JSON {subscriptionId}. Repeating subscribe with this ID cannot restore access.'],

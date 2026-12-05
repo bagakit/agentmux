@@ -3,22 +3,28 @@ import { rpcRecord } from '../rpc-data.js'
 
 /** User-account channels have no bot binding, raw credentials or caller-selected API path. */
 export type ContextSource = { adapterId: string; accountId: string; channelId: string }
+export const contextCapabilities = ['account', 'history', 'range', 'edits', 'deletions', 'send', 'ingress', 'publish', 'rooms', 'api'] as const
+export type ContextCapability = typeof contextCapabilities[number]
+/** UTC epoch milliseconds. Includes from and excludes to. */
+export type ContextRange = { from: number; to: number }
 const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'other'] as const
 export type ContextSignal = {
   id: string; kind: typeof kinds[number]; senderId: string; at: number; text: string
+  updatedAt?: number; deleted?: true; retained?: 'metadata'
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
 }
 export type UserContextChannel = {
   adapterId: string
+  readonly capabilities?: readonly ContextCapability[]
   /** Verify the original user credential without accessing a conversation. Return only the platform account ID. */
   account(signal?: AbortSignal): Promise<string>
   /** Build a durable first-page cursor, or reopen the same unfinished window without its page token. No I/O. */
-  openWindow?(source: ContextSource, cursor: string | null): string
-  /** Check the subscription after authentication, immediately before reading the channel. */
+  openWindow?(source: ContextSource, cursor: string | null, range?: ContextRange): string
+  /** Check the original collection authority after authentication, immediately before reading the channel. */
   collect(source: ContextSource, cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<{ events: ContextSignal[]; cursor: string; more: boolean }>
   /** Authenticate the source account first. Await assertCurrent exactly once just before the external write.
    * Rejection prohibits the write. Never retry after admission. Verify the destination, sender and receipt. */
-  send(source: ContextSource, input: { operationId: string; text: string }, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<{ messageId: string }>
+  send?(source: ContextSource, input: { operationId: string; text: string }, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<{ messageId: string }>
 }
 
 export type Code = 'CONTROL_PROTOCOL_ERROR' | 'INVALID_CONTROL_REQUEST'
@@ -36,11 +42,20 @@ export function parseContextSource(value: unknown, code: Code = protocol): Conte
   const p = rpcRecord(value, ['adapterId','accountId','channelId'], code)
   return { adapterId: id(p.adapterId, code), accountId: id(p.accountId, code), channelId: id(p.channelId, code) }
 }
+export function parseContextRange(value: unknown, code: Code = protocol): ContextRange {
+  const p = rpcRecord(value, ['from', 'to'], code)
+  const from = integer(p.from, code), to = integer(p.to, code)
+  if (to <= from) invalid(code)
+  return { from, to }
+}
 export const sameSource = (a: ContextSource, b: ContextSource) => a.adapterId === b.adapterId && a.channelId === b.channelId && a.accountId === b.accountId
 export function parseContextSignal(value: unknown): ContextSignal {
-  const p = rpcRecord(value, ['id','kind','senderId','at','text','parentId','threadId','mentions','resources'], protocol)
+  const p = rpcRecord(value, ['id','kind','senderId','at','text','updatedAt','deleted','retained','parentId','threadId','mentions','resources'], protocol)
   if (!kinds.includes(p.kind as ContextSignal['kind']) || typeof p.text !== 'string' || p.text.length > 65536) invalid()
   id(p.id); id(p.senderId); integer(p.at)
+  if ('updatedAt' in p) integer(p.updatedAt)
+  if ('deleted' in p && p.deleted !== true || 'retained' in p && p.retained !== 'metadata') invalid()
+  if ((p.deleted || p.retained) && (p.text !== '' || 'resources' in p || 'mentions' in p)) invalid()
   for (const field of ['parentId','threadId']) if (field in p) id(p[field])
   for (const list of [p.mentions,p.resources]) if (list !== undefined) {
     if (!Array.isArray(list) || list.length > 256) invalid()
@@ -48,4 +63,20 @@ export function parseContextSignal(value: unknown): ContextSignal {
   }
   if (JSON.stringify(p).length > 131072) invalid()
   return p as ContextSignal
+}
+
+/** Both personal and subscribed previews use the same bounded, strictly advancing cursor. */
+export function checkContextPreviews(events: unknown, next: unknown, after: number, limit = 10, range?: ContextRange): void {
+  if (!Array.isArray(events) || events.length > limit) invalid()
+  let last = after
+  for (const row of events) {
+    const { sequence, truncated, ...event } = rpcRecord(row, undefined, protocol)
+    const signal = parseContextSignal(event)
+    const position = integer(sequence)
+    if (typeof truncated !== 'boolean' || position <= last || signal.text.length > 240) invalid()
+    if (range && (signal.at < range.from || signal.at >= range.to)) invalid()
+    if ((signal.deleted || signal.retained) && truncated) invalid()
+    last = position
+  }
+  if (next !== null && (!events.length || next !== last)) invalid()
 }

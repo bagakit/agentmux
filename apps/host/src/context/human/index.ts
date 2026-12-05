@@ -1,47 +1,71 @@
-import { AgentMuxError, parseContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
-import { sourceKey, type ContextStore } from '../store.js'
+import { AgentMuxError, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
+  type UserContextCaller, type UserContextParamsMap } from '@agentmux/core'
+import type { ContextStore } from '../store.js'
+import { sourceConflict, sourceKey, type Collection } from './sources.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
 
-type SourceAccess = { source: ContextSource; subscriptionId: string }
 export type HumanContextOptions = {
   channel(adapterId: string): UserContextChannel
   profile(): Promise<Partial<UserProfile> | undefined>
 }
 
-/** Shared per human source. The caller supplies access checks, never a Mote identity or a bot token. */
+/** Concurrent readers share a page only when both the source and the collection authority match. */
 export class HumanContext {
   private readonly collecting = new Map<string, Promise<void>>()
 
-  constructor(private readonly options: HumanContextOptions,
-    private readonly store: Pick<ContextStore, 'get' | 'begin' | 'fail' | 'append'>) {}
+  constructor(private readonly options: HumanContextOptions, private readonly store: ContextStore) {}
 
   async profile(sharedOnly: boolean) {
     const { displayName, about, shareWithAgents } = resolveUserProfile(await this.options.profile())
     return sharedOnly && shareWithAgents !== true ? null : { displayName, about }
   }
 
-  async collect(sub: SourceAccess, restart: boolean, current: () => Promise<void>, signal?: AbortSignal) {
-    const key = sourceKey(sub.source)
-    // Share a confirmed page or source failure, never another caller's cancellation or loss of authority.
+  async personal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller) {
+    const access = this.store.sources.access(input.source)
+    const current = async () => {
+      await caller.assertCurrent()
+      this.store.sources.access(input.source,access.generation)
+    }
+    await this.collect(access, !!input.restartWindow, current, caller.signal, input.range)
+    await current()
+    return this.store.sources.info(input.source)
+  }
+
+  async collect(access: Collection, restart: boolean, current: () => Promise<void>, signal?: AbortSignal, range?: ContextRange) {
+    const { source } = access
+    const personal = 'generation' in access
+    const key = (personal ? access.generation : 'shared') + sourceKey(source)
     while (this.collecting.has(key)) {
       const shared = await this.collecting.get(key)!.then(() => true, () => false)
       await current()
-      if (shared && !restart) return
+      if (shared && !restart && !range) return
     }
-    const channel = this.options.channel(sub.source.adapterId)
-    const { subscription, cursor } = this.store.get(sub.subscriptionId)
-    if (restart && (!channel.openWindow || !subscription.more || !subscription.issue))
-      throw new AgentMuxError('Only a failed continuation on a windowed channel may be reopened. Inspect the original subscription.', 'INVALID_CONTROL_REQUEST')
-    const start = channel.openWindow && (cursor === null || restart) ? channel.openWindow(sub.source,cursor) : cursor
-    if (cursor === null && start !== null) this.store.begin(sub.source,start)
-    const prior = cursor ?? start
-    const next = this.fetchPage(channel, sub, start, prior, current, signal)
+    const channel = this.options.channel(source.adapterId)
+    const state = personal ? this.store.sources.checkpoint(source) : this.sharedCheckpoint(access.subscriptionId)
+    const { cursor, more, issue } = state
+    if (restart && (!channel.openWindow || !more || !issue))
+      throw new AgentMuxError('Only a failed continuation on a windowed channel may be reopened. Inspect the original source.', 'INVALID_CONTROL_REQUEST')
+    if (range && (!channel.openWindow || !channel.capabilities?.includes('range') || more || issue)) sourceConflict()
+    const start = channel.openWindow && (cursor === null || restart || range)
+      ? channel.openWindow(source,range ? null : cursor,range) : cursor
+    if ((cursor === null || range) && start !== null) {
+      if (personal) this.store.sources.begin(source,start,range)
+      else this.store.begin(source,start)
+    }
+    const prior = range ? start : cursor ?? start
+    const window = range ?? (state.replay ? state.range : null)
+    const next = this.fetchPage(channel,access,start,prior,window,current,signal)
     this.collecting.set(key,next)
     try { await next } finally { this.collecting.delete(key) }
   }
 
-  private async fetchPage(channel: UserContextChannel, sub: SourceAccess, start: string | null, prior: string | null,
-    current: () => Promise<void>, signal?: AbortSignal) {
+  private sharedCheckpoint(id: ContextSubscription['subscriptionId']) {
+    const { cursor, subscription: { more, issue } } = this.store.get(id)
+    return { cursor, more, issue, replay: false, range: null }
+  }
+
+  private async fetchPage(channel: UserContextChannel, access: Collection, start: string | null, prior: string | null,
+    range: ContextRange | null, current: () => Promise<void>, signal?: AbortSignal) {
     let authorityFailure: { error: unknown } | undefined
     const beforeRead = async () => {
       try { await current() }
@@ -49,19 +73,21 @@ export class HumanContext {
     }
     let page: Awaited<ReturnType<UserContextChannel['collect']>>
     try {
-      const result = await channel.collect({ ...sub.source }, start, beforeRead, signal)
+      const result = await channel.collect({ ...access.source }, start, beforeRead, signal)
       if (!result.cursor || typeof result.cursor !== 'string' || typeof result.more !== 'boolean' ||
           (result.more && result.cursor === start) || !Array.isArray(result.events) || result.events.length > 50)
         throw new AgentMuxError('Invalid channel page. The previous cursor is retained.', 'CONTROL_PROTOCOL_ERROR')
-      page = { cursor: result.cursor, more: result.more, events: result.events.map(parseContextSignal) }
+      const events = result.events.map(parseContextSignal)
+      if (range && events.some(event => event.at < range.from || event.at >= range.to)) sourceConflict()
+      page = { cursor: result.cursor, more: result.more, events }
     } catch {
-      // Keep private authority failures out of shared diagnostics. Never return raw platform errors.
       if (authorityFailure) throw authorityFailure.error
       await current()
-      this.store.fail(sub.source,prior)
+      if ('generation' in access) this.store.sources.commit(access.source,prior)
+      else this.store.fail(access.source,prior)
       return
     }
     await current()
-    this.store.append(sub,prior,page)
+    this.store.append(access,prior,page)
   }
 }

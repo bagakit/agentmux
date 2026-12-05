@@ -1,4 +1,5 @@
-export { parseContextSource, parseContextSignal, type ContextSource, type ContextSignal, type UserContextChannel } from './context/human.js'
+export { type HumanSource, type HumanSourceMethod, isHumanSourceMethod } from './context/human-sources.js'
+export { parseContextRange, type ContextRange, type ContextCapability, parseContextSource, parseContextSignal, type ContextSource, type ContextSignal, type UserContextChannel } from './context/human.js'
 export * from './automation-hooks.js'
 export * from './context/amux.js'
 export type { AgentSessionDirectoryEntry } from './session-directory.js'

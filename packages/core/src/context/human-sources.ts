@@ -1,0 +1,140 @@
+import { rpcRecord } from '../rpc-data.js'
+import { contextCapabilities, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
+  parseContextRange, protocol, sameSource, type ContextCapability, type ContextRange, type ContextSignal, type ContextSource } from './human.js'
+
+/** Local personal archive. Its collection and retention do not confer a Mote grant. */
+export type HumanSource = {
+  source: ContextSource
+  enabled: boolean
+  retention: 'full' | 'metadata'
+  collectedAt: number | null
+  more: boolean
+  issue: string | null
+  coverage: 'unknown' | 'partial'
+  range: ContextRange | null
+}
+export type HumanSourceParamsMap = {
+  'context.account': { adapterId: string }
+  'context.connectors': Record<string, never>
+  'context.sources': { after?: ContextSource }
+  'context.source': Pick<HumanSource, 'source' | 'enabled' | 'retention'>
+  'context.collect': { source: ContextSource; range?: ContextRange; restartWindow?: true }
+  'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
+  'context.item': { source: ContextSource; sequence: number }
+}
+export type HumanSourceResultMap = {
+  'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
+  'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
+  'context.sources': { sources: HumanSource[]; next: ContextSource | null }
+  'context.source': HumanSource
+  'context.collect': HumanSource
+  'context.history': { source: ContextSource; events: (ContextSignal & { sequence: number; truncated: boolean })[]; next: number | null }
+  'context.item': { source: ContextSource; sequence: number; event: ContextSignal }
+}
+export type HumanSourceMethod = keyof HumanSourceParamsMap
+export const HUMAN_SOURCE_METHODS = {
+  'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
+  'context.collect': 'long', 'context.history': 'short', 'context.item': 'short'
+} as const satisfies Record<HumanSourceMethod, 'short' | 'long'>
+export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod =>
+  typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
+
+const fields = {
+  'context.account': ['adapterId'],
+  'context.connectors': [],
+  'context.sources': ['after'],
+  'context.source': ['source', 'enabled', 'retention'],
+  'context.collect': ['source', 'range', 'restartWindow'],
+  'context.history': ['source', 'range', 'after', 'limit'],
+  'context.item': ['source', 'sequence']
+} as const satisfies Record<HumanSourceMethod, readonly string[]>
+
+export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, value: unknown): HumanSourceParamsMap[M] {
+  const code = 'INVALID_CONTROL_REQUEST'
+  const p = rpcRecord(value, fields[method], code)
+  switch (method) {
+    case 'context.account':
+      id(p.adapterId, code)
+      break
+    case 'context.sources':
+      if ('after' in p) parseContextSource(p.after, code)
+      break
+    case 'context.connectors':
+      break
+    default:
+      parseContextSource(p.source, code)
+      if (method === 'context.source' && (typeof p.enabled !== 'boolean' || p.retention !== 'full' && p.retention !== 'metadata')) invalid(code)
+      if (method === 'context.item') integer(p.sequence, code, 1)
+      if ('restartWindow' in p && (p.restartWindow !== true || 'range' in p)) invalid(code)
+      if ('range' in p) parseContextRange(p.range, code)
+      if ('after' in p) integer(p.after, code)
+      if ('limit' in p && integer(p.limit, code, 1) > 20) invalid(code)
+  }
+  return structuredClone(p) as HumanSourceParamsMap[M]
+}
+
+function parseHumanSource(value: unknown): HumanSource {
+  const p = rpcRecord(value, ['source', 'enabled', 'retention', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
+  const source = parseContextSource(p.source)
+  if (typeof p.enabled !== 'boolean' || typeof p.more !== 'boolean' ||
+    p.retention !== 'full' && p.retention !== 'metadata' || p.coverage !== 'unknown' && p.coverage !== 'partial') invalid()
+  if (p.collectedAt !== null) integer(p.collectedAt)
+  if (p.issue !== null) id(p.issue)
+  if (p.range !== null) parseContextRange(p.range)
+  return { ...p, source } as HumanSource
+}
+
+function connectors(value: unknown) {
+  const p = rpcRecord(value, ['connectors'], protocol)
+  if (!Array.isArray(p.connectors)) invalid()
+  const names = new Set<string>()
+  for (const connector of p.connectors) {
+    const { identity, adapterId, capabilities } = rpcRecord(connector, ['adapterId', 'identity', 'capabilities'], protocol)
+    if (identity !== 'agent' && identity !== 'human') invalid()
+    const name = identity + ':' + id(adapterId)
+    if (names.has(name) || !Array.isArray(capabilities) || new Set(capabilities).size !== capabilities.length) invalid()
+    names.add(name)
+    for (const capability of capabilities) if (!contextCapabilities.includes(capability)) invalid()
+  }
+}
+
+export function parseHumanSourceResult<M extends HumanSourceMethod>(
+  method: M, value: unknown, input: HumanSourceParamsMap[M]
+): HumanSourceResultMap[M] {
+  if (method === 'context.account') {
+    const p = rpcRecord(value, ['adapterId', 'accountId'], protocol)
+    if (!('adapterId' in input) || id(p.adapterId) !== input.adapterId) invalid()
+    id(p.accountId)
+  } else if (method === 'context.connectors') {
+    connectors(value)
+  } else if (method === 'context.sources') {
+    const p = rpcRecord(value, ['sources', 'next'], protocol)
+    if (!Array.isArray(p.sources) || p.sources.length > 50) invalid()
+    const { after } = input as HumanSourceParamsMap['context.sources']
+    const seen = new Set<string>()
+    let last: ContextSource | undefined
+    for (const row of p.sources) {
+      last = parseHumanSource(row).source
+      const key = JSON.stringify(last)
+      if (seen.has(key) || after && sameSource(after, last)) invalid()
+      seen.add(key)
+    }
+    if (p.next !== null && (!last || !sameSource(parseContextSource(p.next), last))) invalid()
+  } else if (method === 'context.history') {
+    const p = rpcRecord(value, ['source', 'events', 'next'], protocol)
+    const request = input as HumanSourceParamsMap['context.history']
+    if (!sameSource(parseContextSource(p.source), request.source)) invalid()
+    checkContextPreviews(p.events, p.next, request.after ?? 0, request.limit, request.range)
+  } else if (method === 'context.item') {
+    const p = rpcRecord(value, ['source', 'sequence', 'event'], protocol)
+    const request = input as HumanSourceParamsMap['context.item']
+    if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence) invalid()
+    parseContextSignal(p.event)
+  } else {
+    const current = parseHumanSource(value)
+    if (!('source' in input) || !sameSource(current.source, input.source)) invalid()
+    if ('range' in input && input.range && (current.range?.from !== input.range.from || current.range.to !== input.range.to)) invalid()
+    if ('enabled' in input && (current.enabled !== input.enabled || current.retention !== input.retention)) invalid()
+  }
+  return value as HumanSourceResultMap[M]
+}

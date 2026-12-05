@@ -1,5 +1,5 @@
 import { SLACK_PUBLICATION, prepareSlackPublication, slackRateLimitScopes } from '../adapters/slack/publication.js'
-import { AgentMuxError } from '@agentmux/core'
+import { AgentMuxError, type ContextCapability } from '@agentmux/core'
 import type { ConnectionAdapter } from '../connection-host.js'
 import { DISCORD_PUBLICATION, prepareDiscordPublication } from '../adapters/discord/render.js'
 import { createDiscordMetadataCache, readDiscordActor } from '../adapters/discord/metadata-cache.js'
@@ -103,4 +103,16 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('../ada
     }
   }
   return [createFeishuConnectionAdapter(), discordAdapter, telegramAdapter, slackAdapter]
+}
+
+/** Inspect the same lazy descriptors as the connection owner. No enrollment or transport is started. */
+export function agentContextCapabilities() {
+  return createBuiltinConnectionAdapters().map(adapter => {
+    const capabilities: ContextCapability[] = []
+    if (adapter.ingress && adapter.transport) capabilities.push('ingress')
+    if (adapter.publication) capabilities.push('publish')
+    if (adapter.roomDiscovery) capabilities.push('rooms')
+    if (adapter.api) capabilities.push('api')
+    return { adapterId: adapter.adapterId, identity: 'agent' as const, capabilities }
+  })
 }

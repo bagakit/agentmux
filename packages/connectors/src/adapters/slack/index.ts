@@ -2,7 +2,8 @@ import type { ConnectionConfig, ConnectionObservation } from '@agentmux/core/con
 import type { ConnectionAdapter } from '../../connection-host.js'
 import type { ConnectionIngressTransport, ConnectionReceiverEnd } from '../../connection-receivers.js'
 import type { IngressAuthenticator, VerifiedIngressMessage } from '../../durable-ingress.js'
-import { application, credentialRejected, SlackRateLimit, channelId, messageTs, object, slackFailure, slackId, SlackClient, userId, type SlackIdentity } from './client.js'
+import { application, credentialRejected, SlackClient, type SlackIdentity } from './client.js'
+import { channelId, messageTs, object, slackFailure, slackId, SlackRateLimit, userId } from './protocol.js'
 import { slackPublication } from './publication.js'
 import { slackRooms } from './rooms.js'
 

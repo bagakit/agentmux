@@ -1,14 +1,17 @@
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, statSync } from 'node:fs'
-import { AgentMuxError, parseContextSource, type ContextActionReceipt, type ContextSignal, type ContextSource,
+import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type ContextSource,
   type ContextSubscription, type UserContextParamsMap } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { AutomationJournal } from '../automation-hook-journal.js'
 
+import { sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
+import { appendSignals, inRange, sharedOnly, summaries } from './human/signals.js'
+
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
-export const sourceKey = (s: ContextSource) => JSON.stringify(parseContextSource(s))
+
 const conflict = () => { throw new AgentMuxError('Keep the original subscription, user channel and operation. Inspect its original receipt.', 'INVALID_CONTROL_REQUEST') }
 export function denied(): never {
   throw new AgentMuxError('Use an active subscription for this exact Mote. Grants and action approvals require the local user.', 'CONTROL_PERMISSION_DENIED')
@@ -18,6 +21,8 @@ export function denied(): never {
 export class ContextStore {
   private database?: DatabaseSync
   private closed = false
+  private personal?: PersonalSources
+  get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this)) }
   private journal?: AutomationJournal
   get hooks() {
     return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this))
@@ -43,6 +48,7 @@ export class ContextStore {
           seq INTEGER PRIMARY KEY, source TEXT NOT NULL REFERENCES channels(source), native TEXT NOT NULL,
           data TEXT NOT NULL, UNIQUE(source,native));
         CREATE INDEX IF NOT EXISTS by_channel ON signals(source,seq);
+        ${personalSchema}
         CREATE TABLE IF NOT EXISTS actions (
           id TEXT PRIMARY KEY, subscription TEXT NOT NULL REFERENCES subscriptions(id), body TEXT NOT NULL,
           status TEXT NOT NULL, message TEXT);
@@ -83,7 +89,7 @@ export class ContextStore {
   }
   get(id: string) {
     const row = this.db.prepare(`SELECT s.grant_json,s.mote,s.active,s.reviewed,c.collected,c.more,c.issue,c.cursor,
-      EXISTS(SELECT 1 FROM signals e WHERE e.source=s.source AND e.seq>s.reviewed) AS pending
+      EXISTS(SELECT 1 FROM signals AS signals WHERE source=s.source AND seq>s.reviewed AND ${sharedOnly}) AS pending
       FROM subscriptions s JOIN channels c USING(source) WHERE s.id=?`).get(id)
     if (!row) denied()
     const subscription: ContextSubscription = { ...JSON.parse(String(row.grant_json)), active: !!row.active, reviewed: Number(row.reviewed),
@@ -98,7 +104,7 @@ export class ContextStore {
   private position(target: MotePreferencesTarget, mote: string, id: string) {
     const { subscription, mote: original } = this.get(id)
     if (!subscription.active || mote !== original || !sameMotePreferencesTarget(subscription.target, target)) denied()
-    const row = this.db.prepare('SELECT MAX(seq) AS last FROM signals WHERE source=?').get(sourceKey(subscription.source))
+    const row = this.db.prepare(`SELECT MAX(seq) AS last FROM signals WHERE source=? AND ${sharedOnly}`).get(sourceKey(subscription.source))
     return { source: subscription.source, reviewed: subscription.reviewed, through: Number(row?.last ?? 0) }
   }
   list(target: MotePreferencesTarget, mote: string, after = '') {
@@ -116,27 +122,40 @@ export class ContextStore {
     this.db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
       .run('Collection unconfirmed. Check the original account and channel permissions, then retry context sync.',sourceKey(source),cursor)
   }
-  append(sub: Pick<ContextSubscription, 'source' | 'subscriptionId'>, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
-    const key = sourceKey(sub.source)
+  append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
+    const key = sourceKey(access.source)
     this.transaction(db => {
-      if (!this.get(sub.subscriptionId).subscription.active) denied()
-      if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
-        .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
-      const insert = db.prepare('INSERT INTO signals(source,native,data) VALUES (?,?,?) ON CONFLICT(source,native) DO NOTHING')
-      for (const event of page.events) insert.run(key,event.id,JSON.stringify(event))
+      if ('generation' in access) {
+        this.sources.access(access.source, access.generation)
+        this.sources.commit(access.source,prior,page)
+      } else {
+        if (!this.get(access.subscriptionId).subscription.active) denied()
+        if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
+          .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
+      }
+      appendSignals(db,key,access,page.events)
     })
+  }
+  history({ source, range, after = 0, limit = 10 }: UserContextParamsMap['context.history']) {
+    this.sources.info(source)
+    const filter = inRange(range)
+    const rows = this.db.prepare(`SELECT seq,data FROM signals WHERE source=? AND seq>?${filter.condition} ORDER BY seq LIMIT ?`)
+      .all(sourceKey(source),after,...filter.args,limit+1)
+    return { source, ...summaries(rows,limit) }
+  }
+  item({ source, sequence }: UserContextParamsMap['context.item']) {
+    this.sources.info(source)
+    const row = this.db.prepare('SELECT data FROM signals WHERE source=? AND seq=?').get(sourceKey(source),sequence)
+    if (!row) throw new AgentMuxError('Read the current item from context history on this source.', 'INVALID_CONTROL_REQUEST')
+    return { source, sequence, event: JSON.parse(String(row.data)) as ContextSignal }
   }
   events(subscription: ContextSubscription, after = subscription.reviewed, limit = 10) {
-    const rows = this.db.prepare('SELECT seq,data FROM signals WHERE source=? AND seq>? ORDER BY seq LIMIT ?')
+    const rows = this.db.prepare(`SELECT seq,data FROM signals WHERE source=? AND seq>? AND ${sharedOnly} ORDER BY seq LIMIT ?`)
       .all(sourceKey(subscription.source),after,limit+1)
-    const events = rows.slice(0,limit).map(row => {
-      const event = JSON.parse(String(row.data)) as ContextSignal
-      return { ...event, text: event.text.slice(0,240), truncated: event.text.length > 240, sequence: Number(row.seq) }
-    })
-    return { subscription, events, next: rows.length > limit ? events.at(-1)!.sequence : null }
+    return { subscription, ...summaries(rows,limit) }
   }
   read(subscription: ContextSubscription, sequence: number) {
-    const row = this.db.prepare('SELECT data FROM signals WHERE source=? AND seq=?').get(sourceKey(subscription.source),sequence)
+    const row = this.db.prepare(`SELECT data FROM signals WHERE source=? AND seq=? AND ${sharedOnly}`).get(sourceKey(subscription.source),sequence)
     if (!row) denied()
     return { subscriptionId: subscription.subscriptionId, source: subscription.source, sequence, event: JSON.parse(String(row.data)) as ContextSignal }
   }

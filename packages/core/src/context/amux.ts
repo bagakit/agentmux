@@ -1,6 +1,8 @@
+import { HUMAN_SOURCE_METHODS, isHumanSourceMethod, parseHumanSourceParams, parseHumanSourceResult,
+  type HumanSourceMethod, type HumanSourceParamsMap, type HumanSourceResultMap } from './human-sources.js'
 import { rpcRecord } from '../rpc-data.js'
 import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from '../mote/preferences.js'
-import { id, integer, invalid, parseContextSource, parseContextSignal, protocol, sameSource,
+import { checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal, protocol, sameSource,
   type Code, type ContextSignal, type ContextSource } from './human.js'
 
 /** Only this contract joins a human source to a specific Mote and its independent review position. */
@@ -9,8 +11,7 @@ type Action = Ref & { operationId: string }
 type Grant = Ref & { userId: 'local'; source: ContextSource; target: MotePreferencesTarget }
 export type ContextSubscription = Grant & { active: boolean; reviewed: number; pending: boolean; collectedAt: number | null; more: boolean; issue: string | null }
 export type ContextActionReceipt = Action & { source: ContextSource; text: string; status: 'approved' | 'unknown' | 'sent' | 'revoked'; messageId: string | null }
-export type UserContextParamsMap = {
-  'context.account': { adapterId: string }
+export type UserContextParamsMap = HumanSourceParamsMap & {
   'context.subscribe': Grant
   'context.revoke': Ref
   'context.ls': { target: MotePreferencesTarget; after?: string }
@@ -23,8 +24,7 @@ export type UserContextParamsMap = {
   'context.send': Action
   'context.inspect': Action
 }
-export type UserContextResultMap = {
-  'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
+export type UserContextResultMap = HumanSourceResultMap & {
   'context.subscribe': ContextSubscription
   'context.revoke': ContextSubscription
   'context.ls': { subscriptions: ContextSubscription[]; next: string | null }
@@ -43,7 +43,7 @@ export type UserContextPort = {
   call<M extends UserContextMethod>(method: M, input: UserContextParamsMap[M], caller: UserContextCaller): Promise<UserContextResultMap[M]>
 }
 export const USER_CONTEXT_METHODS = {
-  'context.account': 'long',
+  ...HUMAN_SOURCE_METHODS,
   'context.subscribe': 'short', 'context.revoke': 'short', 'context.ls': 'short', 'context.profile': 'short',
   'context.sync': 'long', 'context.events': 'short', 'context.read': 'short', 'context.review': 'short',
   'context.approve': 'short', 'context.send': 'long', 'context.inspect': 'short'
@@ -52,7 +52,7 @@ export const isUserContextMethod = (value: unknown): value is UserContextMethod 
   typeof value === 'string' && Object.hasOwn(USER_CONTEXT_METHODS, value)
 
 export const requiresLocalContextUser = (method: UserContextMethod) =>
-  method === 'context.account' || method === 'context.subscribe' || method === 'context.revoke' || method === 'context.approve'
+  isHumanSourceMethod(method) || method === 'context.subscribe' || method === 'context.revoke' || method === 'context.approve'
 
 function body(v: unknown, code: Code): string {
   if (typeof v !== 'string' || !v.trim() || v.length > 4096 || v.includes('\0')) invalid(code)
@@ -61,16 +61,16 @@ function body(v: unknown, code: Code): string {
 export function parseUserContextParams<M extends UserContextMethod>(method: M, value: unknown): UserContextParamsMap[M] {
   const code = 'INVALID_CONTROL_REQUEST'
   const keys = {
-    'context.account': ['adapterId'],
     'context.subscribe': ['userId','source','target'], 'context.revoke': [], 'context.ls': ['target','after'],
     'context.profile': [], 'context.sync': ['restartWindow'], 'context.events': ['after','limit'], 'context.read': ['sequence'],
     'context.review': ['sequence'], 'context.approve': ['operationId','source','text'], 'context.send': ['operationId'], 'context.inspect': ['operationId']
-  } as const
+  } as const satisfies Record<Exclude<UserContextMethod, HumanSourceMethod>, readonly string[]>
   if (!isUserContextMethod(method)) invalid(code)
-  const needsSubscription = method !== 'context.ls' && method !== 'context.account'
-  const p = rpcRecord(value, needsSubscription ? ['subscriptionId', ...keys[method]] : keys[method], code)
+  if (isHumanSourceMethod(method)) return parseHumanSourceParams(method, value) as UserContextParamsMap[M]
+  const needsSubscription = method !== 'context.ls'
+  const fields = keys[method as keyof typeof keys]
+  const p = rpcRecord(value, needsSubscription ? ['subscriptionId', ...fields] : fields, code)
   if (needsSubscription) id(p.subscriptionId, code)
-  if (method === 'context.account') id(p.adapterId, code)
   if (method === 'context.ls' || method === 'context.subscribe') parseMotePreferencesTarget(p.target)
   if (method === 'context.subscribe' && p.userId !== 'local') invalid(code)
   if (method === 'context.subscribe' || method === 'context.approve') parseContextSource(p.source, code)
@@ -97,11 +97,8 @@ function subscription(value: unknown, input: UserContextParamsMap[UserContextMet
 }
 export function parseUserContextResult<M extends UserContextMethod>(method: M, value: unknown, input: UserContextParamsMap[M]): UserContextResultMap[M] {
   const ref = input as Ref
-  if (method === 'context.account') {
-    const p = rpcRecord(value, ['adapterId','accountId'], protocol)
-    if (!('adapterId' in input) || id(p.adapterId) !== input.adapterId) invalid()
-    id(p.accountId)
-  } else if (method === 'context.ls') {
+  if (isHumanSourceMethod(method)) return parseHumanSourceResult(method, value, input as HumanSourceParamsMap[typeof method]) as UserContextResultMap[M]
+  if (method === 'context.ls') {
     const p = rpcRecord(value, ['subscriptions','next'], protocol)
     if (!Array.isArray(p.subscriptions) || p.subscriptions.length > 50) invalid()
     for (const row of p.subscriptions) subscription(row, input)
@@ -120,14 +117,7 @@ export function parseUserContextResult<M extends UserContextMethod>(method: M, v
   } else if (method === 'context.events') {
     const p = rpcRecord(value, ['subscription','events','next'], protocol)
     const sub = subscription(p.subscription, input), request = input as UserContextParamsMap['context.events']
-    if (!Array.isArray(p.events) || p.events.length > (request.limit ?? 10)) invalid()
-    let last = request.after ?? sub.reviewed
-    for (const row of p.events) {
-      const { sequence, truncated, ...event } = rpcRecord(row, undefined, protocol)
-      if (typeof truncated !== 'boolean' || integer(sequence) <= last || parseContextSignal(event).text.length > 240) invalid()
-      last = sequence as number
-    }
-    if (p.next !== null && (!p.events.length || p.next !== last)) invalid()
+    checkContextPreviews(p.events, p.next, request.after ?? sub.reviewed, request.limit)
   } else if (method === 'context.approve' || method === 'context.send' || method === 'context.inspect') {
     const p = rpcRecord(value, ['subscriptionId','operationId','source','text','status','messageId'], protocol)
     if (p.subscriptionId !== ref.subscriptionId || p.operationId !== (input as Action).operationId ||

@@ -1,5 +1,6 @@
 import type { RoomDiscoveryAdapter } from '../../room-discovery-adapter.js'
-import { channelId, object, slackFailure, userId, type SlackClient } from './client.js'
+import { type SlackClient } from './client.js'
+import { channelId, object, slackFailure, userId } from './protocol.js'
 
 const ready = { state: 'ready' } as const
 function next(data: Record<string, unknown>): string | null {

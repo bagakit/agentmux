@@ -4,7 +4,8 @@ import type { PublicationAdapter } from '../../publication-adapter.js'
 import type { PublicationMapping, PublicationOperation, PublicationReceipt } from '../../publication-store.js'
 import { parsePreparedPublication, type PreparedPublication, type PublicationEffectContext } from '../../publication-wire.js'
 import { publicationPlainText } from '../../publication-plain-text.js'
-import { channelId, credentialRejected, messageTs, slackFailure, SlackRateLimit, type SlackClient } from './client.js'
+import { credentialRejected, type SlackClient } from './client.js'
+import { channelId, messageTs, slackFailure, SlackRateLimit } from './protocol.js'
 
 export const SLACK_PUBLICATION = { adapterId: 'slack', renderVersion: 'slack-text-v1', fragmentBytes: 2800, replyMetadata: true } as const
 export function slackRateLimitScopes(prepared: Readonly<PreparedPublication>, target: Readonly<PublicationOperation['target']>) {
