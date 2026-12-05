@@ -14,6 +14,9 @@ const packageDirectory = resolve(process.env.AGENTMUX_TERMINAL_RENDER_TEST_PACKA
 const scratch = await mkdtemp(join(tmpdir(), 'amux-terminal-render-'))
 
 async function exercise() {
+  const palettes = await exercisePalettes()
+  const synchronizedTheme = await exerciseTheme('synchronized')
+  const reentrantTheme = await exerciseTheme('reentrant')
   const focusFrames = await exerciseFocusFrames()
   const wideLink = await exerciseWideLink()
   const links = [await exerciseLink('resize'), await exerciseLink('mouseleave')]
@@ -101,10 +104,165 @@ async function exercise() {
     terminal.options.scrollbar = { showScrollbar: true, width: 28 }
     await settle()
     const widths = [slider.parentElement.offsetWidth, slider.offsetWidth]
-    return { focusFrames, wideLink, links, resized, wheels, gestures, samples, hidden, revealed, hiddenAgain, finalRows, replies, queued, afterQueue, pending, released, previous, widths }
+    return { palettes, synchronizedTheme, reentrantTheme, focusFrames, wideLink, links, resized, wheels, gestures, samples, hidden, revealed, hiddenAgain, finalRows, replies, queued, afterQueue, pending, released, previous, widths }
   } finally {
     terminal.dispose()
   }
+}
+
+async function exerciseTheme(mode) {
+  const terminal = new Terminal({ cols: 20, rows: 3, renderRowsEnabled: false, theme: { foreground: '#ffffff', background: '#000000' } })
+  const light = { foreground: '#000000', background: '#ffffff' }
+  const write = bytes => new Promise(done => terminal.write(bytes, done))
+  const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  terminal.open(document.body)
+  const rows = terminal.element.querySelector('.xterm-rows')
+  const viewport = terminal.element.querySelector('.xterm-scrollable-element')
+  const frame = () => ({
+    text: rows.firstElementChild.textContent.trim(),
+    foreground: getComputedStyle(rows.querySelector('span')).color,
+    background: getComputedStyle(viewport).backgroundColor,
+    outer: getComputedStyle(terminal.element).backgroundColor
+  })
+  try {
+    await write('before')
+    const paints = []
+    if (mode === 'reentrant') {
+      // This subscriber is the only producer of the second frame. Extra writes
+      // or a manual refresh would conceal a lost viewport change.
+      const frames = []
+      await new Promise(done => {
+        terminal.onRender(() => {
+          paints.push(frame())
+          if (paints.length === 1) {
+            terminal.options.theme = light
+            frames.push(frame())
+            done()
+          }
+        })
+        terminal.options.renderRowsEnabled = true
+      })
+      for (let i = 0; i < 4; i++) {
+        await new Promise(done => requestAnimationFrame(done))
+        frames.push(frame())
+      }
+      return { paints, frames }
+    }
+    terminal.options.renderRowsEnabled = true
+    await settle()
+    const before = frame()
+    terminal.onRender(() => paints.push(frame()))
+    terminal.options.renderRowsEnabled = false
+    terminal.options.theme = light
+    await write('\x1b[?2026h\rafter ')
+    terminal.options.renderRowsEnabled = true
+    const immediate = frame()
+    await settle()
+    const held = frame()
+    const pendingPaints = paints.length
+    await write('\x1b[?2026l')
+    await settle()
+    return { before, immediate, held, pendingPaints, first: paints[0], settled: frame() }
+  } finally {
+    terminal.dispose()
+  }
+}
+
+// Count stylesheet writes and attached CSS rules, including work that bypasses onRender.
+// Keep the same reader and change its palette through both the host and the PTY.
+async function exercisePalettes() {
+  const host = document.body.appendChild(document.createElement('div'))
+  const terminals = []
+  const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const write = (terminal, bytes) => new Promise(done => terminal.write(bytes, done))
+  const rules = () => [...host.querySelectorAll('style')].reduce((sum, node) => sum + node.sheet.cssRules.length, 0)
+  let writes = 0, codeUnits = 0
+  const observe = records => {
+    for (const record of records) {
+      if (record.target.nodeName !== 'STYLE') continue
+      for (const node of record.addedNodes) {
+        writes++
+        codeUnits += node.textContent.length
+      }
+    }
+  }
+  const observer = new MutationObserver(observe)
+  observer.observe(host, { subtree: true, childList: true })
+  const cost = () => {
+    observe(observer.takeRecords())
+    const result = { writes, codeUnits, rules: rules() }
+    writes = codeUnits = 0
+    return result
+  }
+  try {
+    for (let i = 0; i < 29; i++) {
+      const terminal = new Terminal({ cols: 20, rows: 3, renderRowsEnabled: false })
+      terminals.push(terminal)
+      terminal.open(host)
+    }
+    const opened = cost()
+    const batch = bytes => Promise.all(terminals.map(t => write(t, bytes)))
+    await batch('text')
+    const plain = cost()
+    const current = terminals[0]
+    const replies = []
+    current.onData(data => replies.push(data))
+    await batch('\x1b[20h\n\x1b[20l\x1b[6n')
+    const modes = cost()
+    await batch('\x1b]4;1;#ff785a\x07\x1b[31mfirst')
+    const palette = cost()
+    const frames = []
+    current.onRender(() => {
+      const spans = current.element.querySelectorAll('.xterm-rows span')
+      const cell = [...spans].find(span => /first|next/.test(span.textContent))
+      if (cell) frames.push({ text: cell.textContent.trim(), color: getComputedStyle(cell).color, size: getComputedStyle(cell).fontSize })
+    })
+    current.options.renderRowsEnabled = true
+    await settle()
+    const revealed = cost()
+    const first = frames[0]
+    frames.length = 0
+    current.options.renderRowsEnabled = false
+    current.options.theme = { red: '#ff0000', scrollbarSliderBackground: '#123456' }
+    current.options.fontSize = 18
+    await write(current, '\x1b]4;1;#55cc99\x07\x1b]4;1;?\x07\rnext \x1b[6n')
+    await settle()
+    const hidden = { ...cost(), frames: frames.length }
+    current.options.renderRowsEnabled = true
+    await settle()
+    const returned = cost()
+    const next = frames[0]
+    // A different terminal must never recolor the original viewport's scrollbar.
+    const peer = terminals[1]
+    peer.options.theme = { scrollbarSliderBackground: '#446688' }
+    peer.options.renderRowsEnabled = true
+    await settle()
+    const sliders = [current, peer].map(t => getComputedStyle(t.element.querySelector('.xterm-vertical .xterm-slider')).backgroundColor)
+    const display = getComputedStyle(current.element.querySelector('.xterm-rows span')).display
+    for (const terminal of terminals) terminal.dispose()
+    return { count: terminals.length, opened, plain, modes, palette, revealed, first, hidden, returned, next, replies, sliders, display, remaining: rules() }
+  } finally {
+    observer.disconnect()
+    host.remove()
+  }
+}
+
+function checkPalettes(sample) {
+  assert.equal(sample.count, 29)
+  for (const phase of ['opened', 'plain', 'modes', 'palette']) {
+    assert.deepEqual(sample[phase], { writes: 0, codeUnits: 0, rules: 0 }, phase + ' must not build hidden stylesheets')
+  }
+  assert.ok(sample.revealed.rules > 0 && sample.revealed.codeUnits > 0)
+  assert.equal(sample.revealed.writes, 1, 'only the visible terminal needs a palette')
+  assert.deepEqual(sample.first, { text: 'first', color: 'rgb(255, 120, 90)', size: '15px' })
+  assert.deepEqual(sample.hidden, { writes: 0, codeUnits: 0, rules: sample.revealed.rules, frames: 0 })
+  assert.equal(sample.returned.writes, 1, 'coalesce changes before the first visible frame')
+  assert.equal(sample.returned.rules, sample.revealed.rules)
+  assert.deepEqual(sample.next, { text: 'next', color: 'rgb(85, 204, 153)', size: '18px' })
+  assert.deepEqual(sample.replies, ['\x1b[2;1R', '\x1b]4;1;rgb:5555/cccc/9999\x1b\\', '\x1b[2;6R'])
+  assert.deepEqual(sample.sliders, ['rgb(18, 52, 86)', 'rgb(68, 102, 136)'])
+  assert.equal(sample.display, 'inline-block')
+  assert.equal(sample.remaining, 0)
 }
 
 async function exerciseWideLink() {
@@ -537,15 +695,16 @@ try {
     }).catch(error => { console.error(error); app.exit(1) })
   `)
   await writeFile(join(scratch, 'fixture.html'), '<!doctype html><link rel="stylesheet" href="bundle.css"><script defer src="bundle.js"></script>')
-  for (const entry of ['xterm.mjs', 'xterm.js']) {
+  for (const entry of ['xterm.mjs', 'xterm.js', 'source']) {
     const contents = [
-      'import { Terminal } from ' + JSON.stringify(join(packageDirectory, 'lib', entry)),
+      'import { Terminal } from ' + JSON.stringify(join(packageDirectory, entry === 'source' ? 'src/browser/public/Terminal.ts' : 'lib/' + entry)),
       'import ' + JSON.stringify(join(packageDirectory, 'css', 'xterm.css')),
-      exerciseFocusFrames.toString(), exerciseWideLink.toString(), exerciseLink.toString(), exerciseReturn.toString(), exerciseScrollbar.toString(),
+      exercisePalettes.toString(), exerciseTheme.toString(), exerciseFocusFrames.toString(), exerciseWideLink.toString(), exerciseLink.toString(), exerciseReturn.toString(), exerciseScrollbar.toString(),
       'window.exercise = ' + exercise.toString()
     ].join('\n')
     await build({
       stdin: { contents, resolveDir: packageDirectory },
+      tsconfigRaw: { compilerOptions: { experimentalDecorators: true, useDefineForClassFields: false } },
       outfile: join(scratch, 'bundle.js'), platform: 'browser', bundle: true, logLevel: 'silent'
     })
     const env = Object.fromEntries(Object.entries(process.env)
@@ -555,6 +714,17 @@ try {
       cwd: scratch, env, encoding: 'utf8', timeout: 45_000
     }))
     console.log(JSON.stringify({ entry, ...result }))
+    checkPalettes(result.palettes)
+    const black = 'rgb(0, 0, 0)', white = 'rgb(255, 255, 255)'
+    const dark = { text: 'before', foreground: white, background: black, outer: black }
+    const light = { text: 'after', foreground: black, background: white, outer: white }
+    assert.deepEqual(result.synchronizedTheme, {
+      before: dark, immediate: dark, held: dark, pendingPaints: 0, first: light, settled: light
+    }, 'the text and both colors must switch together at the first released frame')
+    const recolored = { ...light, text: 'before' }
+    assert.deepEqual(result.reentrantTheme, {
+      paints: [dark, recolored], frames: [dark, recolored, recolored, recolored, recolored]
+    }, 'a theme change in onRender must publish its own complete frame without further input')
     checkScrollbars(result.samples)
     const { before, hovered, clipped, left, changed } = result.wideLink
     assert.deepEqual(before, { top: 0, selection: '界', color: 'rgb(255, 120, 90)', underlined: '' })
