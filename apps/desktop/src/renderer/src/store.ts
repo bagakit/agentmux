@@ -2190,16 +2190,17 @@ function focusSessionContext(
   reference?: WorkbenchProjectionSelection
 ): AgentFocusContext {
   if (sessionId === null) return focusExecution(state.agentFocus, null)
-  const session = observedSession ?? state.sessions.find((candidate) => candidate.id === sessionId)
+  const session = observedSession ?? uniqueSessionPresentation(state.sessions, sessionId)
   if (!session) return state.agentFocus
-  const lane = session ? focusLaneForSession(topicIdForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)),
-    scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspaceForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)))) : 'execution'
+  const topics = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)
+  const lane = focusLaneForSession(topicIdForSession(state.config, session, topics),
+    scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspaceForSession(state.config, session, topics)))
   if (lane === null) return state.agentFocus
   return lane === 'pmo'
     ? focusPmo(state.agentFocus, sessionId)
-    : focusExecution(state.agentFocus, sessionId, Date.now(), session
-      ? observeFocusHistoryIdentity(session, state.config, state.agentNames[session.id], state.timelines[session.id], scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
-      : undefined, reference && confirmedFocusReference(state, sessionId, reference) ? reference : undefined)
+    : focusExecution(state.agentFocus, sessionId, Date.now(),
+      observeFocusHistoryIdentity(session, state.config, state.agentNames[session.id], state.timelines[session.id], topics),
+      reference && confirmedFocusReference(state, sessionId, reference) ? reference : undefined)
 }
 
 function confirmedFocusReference(state: Pick<AppState, 'tabs' | 'layouts'>, sessionId: string,
@@ -10824,7 +10825,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (references.length !== 1) {
         if (!options?.reference && references.length > 1) {
           set({ sessionLocationRequest: { requestId: mintObjectId(), sessionId: id,
-            label: current.sessions.find(session => session.id === id)?.label ?? id,
+            label: uniqueSessionPresentation(current.sessions, id)?.label ?? id,
             ...(preferredTabGroupId ? { groupId: preferredTabGroupId } : {}),
             ...(options?.keepSurface !== undefined ? { keepSurface: options.keepSurface } : {}) } })
           return false
@@ -10851,7 +10852,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return true
     }
     if (options?.reference) return fail('This location no longer contains the original Session. Its existing work is kept; no new view was created.')
-    const session = get().sessions.find((candidate) => candidate.id === id)
+    const session = uniqueSessionPresentation(get().sessions, id)
     const workspace = session ? workspaceForSession(get().config, session, scratchTopicsForConfig(get().config, get().scratchTopicSnapshots)) : null
     if (!session || !workspace) {
       get().reportError(new Error(!session
@@ -11732,11 +11733,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   focusExecutionSession(id, reference, options) {
     const state = get()
     if (id && reference && !confirmedFocusReference(state, id, reference)) return false
-    const agentFocus = id !== null && !state.sessions.some(session => session.id === id)
-      ? focusExecution(state.agentFocus, id, Date.now(), options?.identity) : focusSessionContext(state, id, undefined, reference)
+    const original = id === null ? undefined : uniqueSessionPresentation(state.sessions, id)
+    if (original === null) {
+      state.reportError(new Error('More than one Session matches this card. Your current view is unchanged. Refresh the Session list and try again.'), { kind: 'indeterminate' })
+      return false
+    }
+    const agentFocus = id !== null && original === undefined
+      ? focusExecution(state.agentFocus, id, Date.now(), options?.identity) : focusSessionContext(state, id, original, reference)
     if (agentFocus !== state.agentFocus) set({ agentFocus })
     if (!id || options?.navigate === false) return true
-    const original = uniqueSessionPresentation(state.sessions, id)
     let catalog: ReturnType<typeof spatialCatalog>
     try {
       const topics = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)
