@@ -14,7 +14,7 @@ import { FocusScanActions } from './FocusScanActions'
 import { CollaborationMapSearchInput, type MapSearchOption } from './CollaborationMapSearchInput'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { agentRegionExecution, agentRegionLocationsKnown, currentCoreSpatialGraph, useAppStore, type AppState } from '../store'
 import { useShallow } from 'zustand/react/shallow'
 import { changedTimelineIds } from '../lib/session-timeline-patch'
@@ -100,6 +100,7 @@ const ExpandMapIcon = semanticIconComponent('layout.close-right')
 const RestoreWorkspaceIcon = semanticIconComponent('layout.open-right')
 const TaskScanIcon = semanticIconComponent('object.clipboard')
 const NO_WORKFACE_WORKSPACES = [] as const
+const inactive = () => () => {}
 const MOTE_COORDINATION_DEFAULT_LIMIT = 6
 const COORDINATION_BUCKET_RANK: Record<FocusContext['bucket'], number> = { attention: 0, working: 1, results: 2, idle: 3 }
 type FocusSearchSegment = 'contexts' | 'locations' | 'history'
@@ -291,9 +292,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const showWorkspace = Boolean(projectLauncher || sourceChoices) || (workspaceOpen ?? Boolean(sourceSelection || projection || presentation?.unselected || presentation?.issue || selectedId))
   // Closing the workspace retains execution focus. Only recovery without a location
   // and the unprojected observation view consume that Session here.
-  const showSessionDetails = workspaceVisible && showWorkspace && !projectLauncher && !sourceChoices && !projection && !directoryIssue
+  const showSessionDetails = showWorkspace && !projectLauncher && !sourceChoices && !projection && !directoryIssue
     && (presentation?.issue ? !presentation.references.length : !presentation?.unselected)
-  const selectedSession = useAppStore(state => showSessionDetails && selectedId ? uniqueSessionPresentation(state.sessions, selectedId) : null)
+  // Hiding keeps the original disclosure and any pending refresh mounted. Resume
+  // observation with the current Store snapshot when the workspace returns.
+  const detailId = showSessionDetails ? selectedId : null
+  const readSession = () => detailId ? uniqueSessionPresentation(useAppStore.getState().sessions, detailId) : null
+  const selectedSession = useSyncExternalStore(workspaceVisible && detailId ? useAppStore.subscribe : inactive, readSession, readSession)
   const selectedSessionIds = useMemo(() => selectedId ? [selectedId] : [], [selectedId])
   // A Session Core still lists, with no Region occurrence at all: the reachable recovery is to give it one.
   // Placing it starts, stops, resumes and sends nothing; its own Region then owns any recovery.
