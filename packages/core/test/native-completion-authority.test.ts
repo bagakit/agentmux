@@ -398,10 +398,77 @@ describe('native completion authority through actual Core consumers', () => {
     expect(agentTurnCompletionIdentity(await h.saved())).toBeDefined()
   })
 
-  it('Codex observed turn models follow the original Session through inspect and Desktop without becoming settings', async () => {
+  async function modelSnapshot(h: Awaited<ReturnType<typeof fixture>>) {
     const [{ RuntimeController }, { projectRuntimeEvent }] = await Promise.all([
       import('../../../apps/desktop/src/main/runtime-controller.js'), import('../../../apps/desktop/src/renderer/src/lib/session-state.js')
     ])
+    const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private fixture' }], executors: {}, workspaces: [],
+      appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, more: true, saveBookmark: true } } }
+    const controller = new RuntimeController(h.store, async () => h.desktopClient)
+    controller.commit(await controller.prepare(config)); cleanup.push(async () => controller.dispose())
+    const snapshot = await controller.snapshot(config)
+    return { snapshot, projectRuntimeEvent }
+  }
+
+  it.each([0, 2048])('Codex observed turn models – truncation withdraws the observed turn model with %i unrelated records', async count => {
+    const h = await fixture('codex', generic, 'codex-rollout')
+    if (count) await h.appendNative(...Array.from({ length: count }, () => ({ type: 'custom_note', text: 'x'.repeat(256) })))
+    await appendFile(h.transcriptPath, JSON.stringify({ type: 'turn_context', timestamp: new Date().toISOString(),
+      payload: { thread_id: 'original-native', turn_id: 'original-turn', model: 'original-model' } }) + '\n')
+    await h.feed('begin')
+    const reader = await h.observer()
+    await vi.waitFor(() => expect(h.client.agentSession(h.original.agentSessionId).nativeTurnModel?.id).toBe('original-model'))
+    const { snapshot, projectRuntimeEvent } = await modelSnapshot(h)
+    expect(snapshot.sessions[0]).toMatchObject({ nativeTurnModel: { id: 'original-model' } })
+    const view = { sessions: snapshot.sessions, timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
+    const load = vi.spyOn(h.store, 'load'), write = vi.spyOn(h.store, 'compareAndSwap')
+    const start = h.events.length
+    await writeFile(h.transcriptPath, '')
+    await vi.waitFor(() => expect(reader.signal.aborted).toBe(true))
+    const events = h.events.slice(start)
+    expect(['AGENT_SESSION_HISTORY_SOURCE_CHANGED', 'AGENT_NATIVE_STATUS_SOURCE_CHANGED']).toContain(events.find(event => event.type === 'agent-error')?.code)
+    const updates = events.filter(event => event.type === 'agent-session')
+    expect(updates).toHaveLength(1)
+    expect(h.client.agentSession(h.original.agentSessionId).nativeTurnModel).toBeUndefined()
+    expect(updates[0]!.session.nativeTurnModel).toBeUndefined()
+    expect(projectRuntimeEvent(view, { type: 'core', hostId: 'local', event: updates[0]! }).state.sessions[0]).not.toHaveProperty('nativeTurnModel')
+    expect(load).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+    expect((await h.rawInput()).appliedByteRange).not.toBeNull()
+  })
+
+  it('withdraws the observed turn model when the reader is retired, preserving a live reader across a gap', async () => {
+    const h = await fixture('synthetic-model', generic, true)
+    await h.feed('begin')
+    const reader = await h.observer()
+    const status = { recordId: 'original', nativeTurnId: 'turn', turnModelId: 'original-model', state: 'working' as const }
+    reader.onStatus(status)
+    const read = () => h.client.agentSession(h.original.agentSessionId).nativeTurnModel
+    await vi.waitFor(() => expect(read()?.id).toBe('original-model'))
+    const start = h.events.length
+    reader.onUnavailable('AGENT_NATIVE_STATUS_GAP', 'Temporary gap')
+    expect(reader.signal.aborted).toBe(false)
+    expect(read()?.id).toBe('original-model')
+    reader.onStatus({ ...status, recordId: 'pending', turnModelId: 'pending-model' })
+    reader.onUnavailable('AGENT_NATIVE_STATUS_SOURCE_CHANGED', 'Original reader retired')
+    expect(reader.signal.aborted).toBe(true)
+    reader.onStatus({ ...status, recordId: 'late', turnModelId: 'late-model' })
+    reader.onUnavailable('AGENT_NATIVE_STATUS_SOURCE_CHANGED', 'Duplicate notification')
+    expect((await h.rawInput()).appliedByteRange).not.toBeNull()
+    expect(read()).toBeUndefined()
+    const updates = h.events.slice(start).filter(event => event.type === 'agent-session')
+    expect(updates.map(event => event.session.nativeTurnModel?.id)).toEqual(['original-model', undefined])
+
+    await h.client.refreshAgentSession(h.original.agentSessionId, h.original.run)
+    const refreshed = await h.observer()
+    expect(refreshed).not.toBe(reader)
+    refreshed.onStatus({ ...status, recordId: 'confirmed', turnModelId: 'confirmed-model' })
+    await vi.waitFor(() => expect(read()?.id).toBe('confirmed-model'))
+    reader.onUnavailable('AGENT_NATIVE_STATUS_SOURCE_CHANGED', 'Retired reader')
+    expect(read()?.id).toBe('confirmed-model')
+  })
+
+  it('Codex observed turn models follow the original Session through inspect and Desktop without becoming settings', async () => {
     const h = await fixture('codex', generic, 'codex-rollout')
     const appendContext = (turn: string, model: string, thread = 'original-native') =>
       appendFile(h.transcriptPath, JSON.stringify({ type: 'turn_context', timestamp: new Date().toISOString(),
@@ -421,11 +488,7 @@ describe('native completion authority through actual Core consumers', () => {
     const inspected = JSON.parse(cli.stdout).result.status.session
     expect(inspected.nativeTurnModel).toEqual(first)
     expect(inspected.nativeConfiguration).toBeUndefined()
-    const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private fixture' }], executors: {}, workspaces: [],
-      appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, more: true, saveBookmark: true } } }
-    const controller = new RuntimeController(h.store, async () => h.desktopClient)
-    controller.commit(await controller.prepare(config)); cleanup.push(async () => controller.dispose())
-    const snapshot = await controller.snapshot(config)
+    const { snapshot, projectRuntimeEvent } = await modelSnapshot(h)
     expect(snapshot.sessions[0]).toMatchObject({ nativeTurnModel: first })
     const view = { sessions: snapshot.sessions, timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
     await appendContext('next-turn', 'second-model')
