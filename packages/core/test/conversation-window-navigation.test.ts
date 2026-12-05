@@ -611,9 +611,9 @@ it.runIf(process.env.AGENTMUX_UNIFIED_COMPILED === '1')('the compiled public SDK
   const currentPath = join(f.root, 'current.jsonl'), nativeHandle = { kind: 'provider' as const, providerId: 'claude', sessionId: 'native-current', transcriptPath: currentPath }
   await writeFile(currentPath, jsonl([{ type: 'user', uuid: 'other-original', sessionId: 'native-current', message: { role: 'user', content: 'Separate native source' } }]))
   await f.store.compareAndSwap(f.session, { ...f.session, updatedAt: _historyFixtureEpoch(0, 0, 3), nativeHandle, nativeConfirmation: { operationId: 'exact-previous-source', run: f.session.run, previousNativeHandle: f.session.nativeHandle!, nativeHandle, observedAt: _historyFixtureEpoch(0, 0, 3), candidateObservedAt: _historyFixtureEpoch(0, 0, 2) } })
-  const previous = await cliRead({ ...ref, nativeSource: { providerId: 'claude', nativeSessionId: 'native-main' }, limit: 1 })
+  const previous = await complete(cliRead, { ...ref, nativeSource: { providerId: 'claude', nativeSessionId: 'native-main' }, limit: 1 })
   expect(previous.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: 'native-main' })
-  expect(previous.items[0]!.kind === 'item' && previous.items[0]!.item.records[0]!.original.item.id).toBe('original-1299')
+  expect(previous.units[0]!.records[0]!.original.item.id).toBe('original-1299')
   const released = await runCompiledObjectCli(['agent', 'conversation', 'release', '--host', 'local', '--session', ref.agentSessionId, '--view', snapshot.window.view!], env)
   expect(released.code, released.stderr).toBe(0); expect(JSON.parse(released.stdout).result).toMatchObject({ released: true, viewId: snapshot.window.id })
   expect(controls.every(control => control.mock.calls.length === 0)).toBe(true)
