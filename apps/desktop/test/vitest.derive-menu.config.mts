@@ -4,7 +4,8 @@ import base from './vitest.mote-context.config.mts'
 const mutations = {
   'existing-creates': ["if (mode === 'inspect') return", "if (mode === 'deliver') return"],
   'inspect-resends': ["submit('inspect')", "submit('deliver')"],
-  'lose-existing-context': ['{ prompt: task() }', "{ prompt: 'Context lost' }"],
+  'assume-local-context': ['task(selection.target.hostId)', 'task(subject.hostId)'],
+  'lose-existing-context': ['{ prompt: task(selection.target.hostId) }', "{ prompt: 'Context lost' }"],
   'preview-by-default': ["entries.find(entry => entry.id === sampleId) ?? entries[0] : undefined)", "entries.find(entry => entry.id === sampleId) ?? entries[0] : entries[0])"],
   'preview-stays-after-hover': ["if (event.pointerType === 'mouse') leave('pointer')", "void event"],
   'preview-never-flips-left': ["if (rect.left >= PREVIEW_EDGE + PREVIEW_MIN_WIDTH) return 'left'", "void rect.left"],
@@ -25,7 +26,7 @@ export default defineConfig({
     name: 'derive-menu-source-mutation',
     enforce: 'pre',
     transform(code, id) {
-      const component = mutation && ['existing-creates', 'inspect-resends', 'lose-existing-context'].includes(mutation) ? 'AgentDeriveDestination' :
+      const component = mutation && ['existing-creates', 'inspect-resends', 'lose-existing-context', 'assume-local-context'].includes(mutation) ? 'AgentDeriveDestination' :
         mutation === 'ignore-direct-launch' ? 'SessionTakeoverSurface' :
         mutation === 'show-unsupported-derivation' ? 'AgentMenuContent' : 'DerivePanel'
       if (!mutation || !id.endsWith(`/src/renderer/src/components/${component}.tsx`)) return

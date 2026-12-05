@@ -532,10 +532,11 @@ it('a visited Derive menu skips the board directory when closed, and reads it on
 })
 
 const existingField = () => document.querySelector<HTMLButtonElement>('.existing-agent-field button[aria-label="Existing Agent"]')!
-it('sends a Focus task to the exact existing Agent through the conversation input owner, once', async () => {
-  const before = useAppStore.getState(), target = { ...composerSession('recipient'), label: 'Review', workspacePath: other.path }
+it.each(['recipient', 'core-recipient'])('sends a Focus task to the exact existing Agent %s through the conversation input owner, once', async agentSessionId => {
+  const before = useAppStore.getState(), recipient = composerSession('recipient')
+  const target = { ...recipient, control: { ...recipient.control, agentSessionId }, label: 'Review', workspacePath: other.path }
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_control, _prompt, submissionId) => {
-    const key = { kind: 'prompt' as const, agentSessionId: target.id, expectedRun: target.control.run, submissionId }
+    const key = { kind: 'prompt' as const, agentSessionId, expectedRun: target.control.run, submissionId }
     const ref = { key, waitGeneration: 1 }
     return { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'rejoin-needed', admission: null,
       control: { ref, state: 'enabled', at: 1, waiting: { phase: 'session', reason: 'native-session-starting', wake: 'session-restored' } } } as const
@@ -573,6 +574,60 @@ it('sends a Focus task to the exact existing Agent through the conversation inpu
   await click('[data-mote-task-action-id="learn"]')
   expect(submit).toHaveBeenCalledOnce()
   expect(useAppStore.getState().agentSteerQueues.recipient).toHaveLength(1)
+  const original = useAppStore.getState().agentSteerQueues.recipient![0]!.inputReceipt!
+  const ref = { ...original.ref, waitGeneration: 2 }
+  const receipt = { ...original, ref, control: { ...original.control, ref } }
+  const publish = (hostId: string) => act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId, event: { type: 'agent-input', receipt } }))
+  await publish('other-host')
+  expect(useAppStore.getState().agentSteerQueues.recipient![0]!.inputReceipt).toEqual(original)
+  await publish(target.control.hostId)
+  expect(useAppStore.getState().agentSteerQueues.recipient![0]!.inputReceipt).toEqual(receipt)
+  expect(Object.keys(useAppStore.getState().agentSteerQueues)).toEqual(['recipient'])
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockRejectedValueOnce(new Error('Receipt unavailable'))
+  await expect(state.archiveAgentSteer(target.id, entry.operationId, entry.text, true)).rejects.toThrow('Receipt unavailable')
+  expect(inspect).toHaveBeenCalledWith(target.control, receipt.key)
+  expect(useAppStore.getState().agentSteerQueues.recipient![0]!.inputReceipt).toEqual(receipt)
+})
+
+it.each([0, 512])('routes later task receipts without revisiting %i unrelated presentations', count => {
+  const state = useAppStore.getState()
+  expect(state.send('other', 'Review this', undefined, 'manual', undefined, { taskDelivery: true })).toBe(true)
+  const entry = useAppStore.getState().agentSteerQueues.other![0]!
+  const control = entry.directInputControl!
+  let reads = 0
+  const neighbors = Array.from({ length: count }, (_, index) => {
+    const neighbor = composerSession('unrelated-' + index)
+    return { ...neighbor, get control() { reads++; return neighbor.control } }
+  })
+  useAppStore.setState({ sessions: [...state.sessions, ...neighbors] })
+  const publish = (generation: number) => {
+    const key = { kind: 'prompt' as const, agentSessionId: control.agentSessionId, expectedRun: control.run, submissionId: entry.operationId }
+    const ref = { key, waitGeneration: generation }
+    state.applyEvent({ type: 'core', hostId: control.hostId, event: { type: 'agent-input', receipt: {
+      key, ref, persistence: 'confirmed', status: 'waiting', observation: 'rejoin-needed', admission: null,
+      control: { ref, state: 'enabled', at: generation, waiting: { phase: 'session', reason: 'native-session-starting', wake: 'session-restored' } }
+    } } })
+  }
+  publish(1)
+  expect(useAppStore.getState().agentSteerQueues.other![0]!.inputReceipt?.ref.waitGeneration).toBe(1)
+  reads = 0
+  publish(2)
+  expect(useAppStore.getState().agentSteerQueues.other![0]!.inputReceipt?.ref.waitGeneration).toBe(2)
+  expect(reads).toBe(0)
+})
+
+it('retains the original task when another Host takes its presentation before explicit send', async () => {
+  const state = useAppStore.getState()
+  expect(state.send('other', 'Keep this task', undefined, 'manual', undefined, { taskDelivery: true })).toBe(true)
+  const entry = useAppStore.getState().agentSteerQueues.other![0]!
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('Wrong recipient'))
+  useAppStore.setState({ sessions: state.sessions.map(session => session.id === 'other' && session.kind === 'agent'
+    ? { ...session, hostId: 'changed', control: { ...session.control, hostId: 'changed' } } : session) })
+  await expect(sendQueuedAgentSteer('other', entry.operationId)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(submit).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentSteerQueues.other![0]).toMatchObject({
+    text: entry.text, operationId: entry.operationId, directInputControl: entry.directInputControl
+  })
 })
 
 it('keeps the task and refuses a same-name replacement in the selected presentation', async () => {

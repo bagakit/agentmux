@@ -112,7 +112,7 @@ it('the original chooser can return from New Agent to another real Mote without 
   await choose('New Agent'); await choose(other.title)
   expect(useLauncherState.getState().moteTopicId).toBe(other.id)
   await click('Learn')
-  expect(items[2]!.createTask).toHaveBeenCalledExactlyOnceWith({ kind: 'mote', topicId: other.id })
+  expect(items[2]!.createTask).toHaveBeenCalledExactlyOnceWith({ kind: 'mote', topicId: other.id, hostId: reference.hostId })
   expect(onTask).not.toHaveBeenCalled()
   expect(api.moteDialogue.read).toHaveBeenCalledExactlyOnceWith({ target: moteConnectionTarget({ workspace: scratch, topic: other, rootPath: scratchTopicLogicalPath(scratch, other)! }, {}), kind: 'main' })
   expect(queue()).toHaveLength(1)
@@ -315,4 +315,18 @@ it('omits the chooser when no recipient can perform the declared operation', asy
   expect(dom.container.querySelector('[data-mote-task-action-id]')).toBeNull()
   expect(dom.container.textContent).toContain('No supported recipient')
   expect(useAppStore.getState().refreshScratchTopics).not.toHaveBeenCalled()
+})
+
+it.each(['local', 'remote'])('checks the original Host and Session behind the Mote Main against a %s source', async hostId => {
+  const [action] = actions()
+  await dom.render(<AgentTaskAction scopeKey="exact-mote" orientation="vertical" sourceCount={1}
+    actions={[{ ...action!, routes: [{ target: 'mote', trigger: 'send-task' }] }]}
+    existingAgentSources={[{ hostId, agentSessionId: reference.sessionId }]} />)
+  await click('Organize')
+  expect(action!.createTask).toHaveBeenCalledWith({ kind: 'mote', topicId: leader.id, hostId: reference.hostId })
+  if (hostId === reference.hostId) {
+    expect(queue()).toHaveLength(0)
+    expect(dom.container.textContent).toContain('Main is a source Agent')
+    expect(useLauncherState.getState().drafts).toEqual({})
+  } else expect(queue()).toHaveLength(1)
 })

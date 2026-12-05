@@ -720,15 +720,15 @@ it.each(['disabled', 'aria-disabled'] as const)('cancellation rejects a now %s i
   expect({ cleanupAttempts, allAttempts: attemptedFocus.mock.calls.length }).toEqual({ cleanupAttempts: 0, allAttempts: 0 })
 })
 
-async function chooseExistingAgent() {
-  const recipient = { ...original, id: 'review', label: 'Review Agent', processState: 'running' as const,
-    control: { ...original.control, agentSessionId: 'review', run: { runId: 'review-run' } } }
+async function chooseExistingAgent(hostId = 'local') {
+  const recipient = { ...original, id: 'review', hostId, label: 'Review Agent', processState: 'running' as const,
+    control: { ...original.control, hostId, agentSessionId: 'review', run: { runId: 'review-run' } } }
   useAppStore.setState(state => ({ sessions: [original, recipient],
     agentComposerDrafts: { ...state.agentComposerDrafts, review: 'Retain recipient draft' } }))
   await mountPicker()
   await act(async () => document.querySelector<HTMLButtonElement>('[data-derive-target="existing-agent"]')!.click())
   expect(document.querySelector('.agent-pick')).toBeNull()
-  await chooseField(document.querySelector<HTMLButtonElement>('.existing-agent-field .selection-field')!, JSON.stringify(['local', recipient.id]))
+  await chooseField(document.querySelector<HTMLButtonElement>('.existing-agent-field .selection-field')!, JSON.stringify([hostId, recipient.id]))
   return recipient
 }
 const actionNamed = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.derive-recipient__actions button')]
@@ -797,4 +797,17 @@ it('sends a custom Derive to an existing conversation without a selection refere
   expect(send.mock.calls[0]![5]?.focusTask).toBeUndefined()
   expect(launch).not.toHaveBeenCalled()
   expect(deliver).not.toHaveBeenCalled()
+})
+
+it('retains the original source when the recipient cannot use the source Host namespace', async () => {
+  source = { ...source, derived: { id: 'review', label: 'Review', instruction: 'Review this exact change.' } }
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(true)
+  const target = await chooseExistingAgent('other-host')
+  await act(async () => actionNamed('Send task').click())
+  expect(send).toHaveBeenCalledOnce()
+  const [id, prompt] = send.mock.calls[0]!
+  expect(id).toBe(target.id)
+  expect(prompt).toContain('Original Host: local. Original source: original.')
+  expect(prompt).not.toContain('Read Host: local')
+  expect(prompt).toContain('Review this exact change.')
 })

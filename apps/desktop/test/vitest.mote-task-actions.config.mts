@@ -7,7 +7,8 @@ const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
   'ignore-task-routes': ['components/AgentTaskAction.tsx', 'action.routes ?? defaultRoutes', 'defaultRoutes'],
   'shared-action-receipt': ['components/AgentTaskAction.tsx', 'JSON.stringify([ownerKey, action.id])', 'JSON.stringify([ownerKey])'],
-  'late-mote-admission': ['components/AgentTaskAction.tsx', 'rootPath }, create, current, rejected', 'rootPath }, create, () => true, rejected'],
+  'send-to-source-main': ['lib/agent-task-handoff.ts', 'reference && isTaskSource(sources, reference)', 'false'],
+  'late-mote-admission': ['components/AgentTaskAction.tsx', 'current, rejected, existingAgentSources', '() => true, rejected, existingAgentSources'],
   'drop-recovery-reason': ['lib/agent-task-handoff.ts', 'reason: suffix && message.endsWith(suffix) ? message.slice(0, -suffix.length) : message', "reason: ''"],
   'late-new-agent': ['components/AgentTaskAction.tsx', 'if (!current()) return', 'if (false) return'],
   'detached-chooser': ['components/AgentTaskAction.tsx', '{...(portalContainer ? { menuContainer: portalContainer } : {})}', ''],
