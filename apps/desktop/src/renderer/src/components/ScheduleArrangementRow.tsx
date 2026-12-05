@@ -137,7 +137,8 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
         </> : null}
       </div>
       {inspection ? <p role="status">{inspection}</p> : null}
-      <dl className="schedule-arrangement__identity"><dt>Arrangement</dt><dd>{schedule.loopId}</dd>{work?.kind === 'internal' ? <><dt>Thread</dt><dd>{thread?.conversationId ?? 'Created on first run'}</dd></> : <><dt>Original Agent</dt><dd>{schedule.agentSessionId}</dd></>}</dl>
+      <dl className="schedule-arrangement__identity"><dt>Arrangement</dt><dd>{schedule.loopId}</dd>{work?.kind === 'internal' ? <><dt>Thread</dt><dd>{thread?.conversationId ?? 'Created on first run'}</dd></> : <><dt>Original Session</dt><dd>{schedule.agentSessionId}</dd>
+        {schedule.targetAgentId && <><dt>Persistent Agent ID</dt><dd>{schedule.targetAgentId}</dd></>}</>}</dl>
     </details>
     <ScheduleOccurrenceRecovery record={schedule} timezone={timezone} accept={onReceipt} />
     <ScheduleOperationNotice operation={operation} />

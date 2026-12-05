@@ -1,11 +1,23 @@
 import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
-import type { AutomationHookParamsMap } from '@agentmux/core'
+import type { AutomationHookParamsMap, AutomationConversationChoice, AutomationConversationTarget } from '@agentmux/core'
 import { hookLabels, threadLabels, type HookRule } from '../../../lib/mote-automation'
 
 type RuleInput = NonNullable<AutomationHookParamsMap['automation.hook']['rule']>
-type Draft = { revision: number; thread: RuleInput['thread']; access: RuleInput['access']; prompt: string; quiet: string; limit: string }
+type Place = NonNullable<RuleInput['thread']> | AutomationConversationTarget['kind']
+const places = { ...threadLabels, mote:'Mote main conversation', thread:'Existing internal Thread', agent:'Private member Agent' } satisfies Record<Place,string>
+const place = (rule?: RuleInput): Place => rule?.destination?.kind ?? rule?.thread ?? 'reuse'
+const address = (target?: AutomationConversationTarget) => target?.kind === 'agent' ? target.agentId : target?.kind === 'thread' ? target.threadId : ''
+
+function choice(where: Place, id: string): AutomationConversationChoice {
+  if (where === 'mote') return { destination:{kind:'mote'} }
+  if (where === 'thread') return { destination:{kind:'thread',threadId:id} }
+  if (where === 'agent') return { destination:{kind:'agent',agentId:id} }
+  return { thread:where }
+}
+
+type Draft = { revision: number; place: Place; id: string; access: RuleInput['access']; prompt: string; quiet: string; limit: string }
 
 const accessLabels = { hits: 'Matched messages', around: 'Matches and nearby messages' }
 
@@ -21,7 +33,7 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
   const title = hookLabels[event]
   const revision = rule?.revision ?? 0
   const open = () => setDraft({
-    revision, thread: rule?.thread ?? 'reuse', access: rule?.access, prompt: rule?.prompt ?? '',
+    revision, place: place(rule), id: address(rule?.destination), access: rule?.access, prompt: rule?.prompt ?? '',
     quiet: String(rule ? rule.debounceMs / 1000 : event === 'group' ? 30 : 1),
     limit: String(rule ? rule.maxWaitMs / 1000 : event === 'group' ? 120 : 10)
   })
@@ -29,22 +41,23 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
   const maxWaitMs = milliseconds(draft?.limit ?? '')
   const stale = draft && draft.revision !== revision
   const invalidTime = !(debounceMs >= 0 && maxWaitMs > 0 && maxWaitMs >= debounceMs && maxWaitMs <= 3600000)
-  const unchanged = rule && draft && draft.prompt === rule.prompt && draft.thread === rule.thread && draft.access === rule.access &&
+  const unchanged = rule && draft && draft.prompt === rule.prompt && draft.place === place(rule) && draft.id === address(rule.destination) && draft.access === rule.access &&
     debounceMs === rule.debounceMs && maxWaitMs === rule.maxWaitMs
   const submit = async () => {
     if (draft && await onSave(rule?.enabled ?? true, {
-      event, thread: draft.thread, ...(draft.access && { access: draft.access }), prompt: draft.prompt, debounceMs, maxWaitMs, revision: draft.revision
+      event, ...choice(draft.place,draft.id), ...(draft.access && { access: draft.access }), prompt: draft.prompt, debounceMs, maxWaitMs, revision: draft.revision
     })) setDraft(undefined)
   }
   return <section className="hook-rule" aria-label={title}>
     <div className="context-line">
       <div>
         <strong>{title}</strong>
-        {rule && <p>{rule.enabled ? 'Enabled' : 'Paused'} · {threadLabels[rule.thread]} · v{revision} · {rule.access ? accessLabels[rule.access] : 'Count only'}</p>}
+        {rule && <p>{rule.enabled ? 'Enabled' : 'Paused'} · {places[place(rule)]} · v{revision} · {rule.access ? accessLabels[rule.access] : 'Count only'}</p>}
+        {rule?.destination && address(rule.destination) && <p className="context-home"><code>{address(rule.destination)}</code></p>}
       </div>
       <div className="context-actions">
         {rule && <Button disabled={saving || (!available && !rule.enabled)} aria-label={(rule.enabled ? 'Pause ' : 'Resume ') + title}
-          onClick={() => void onSave(!rule.enabled, { event, revision, thread: rule.thread, ...(rule.access && { access: rule.access }), prompt: rule.prompt,
+          onClick={() => void onSave(!rule.enabled, { event, revision, ...choice(place(rule),address(rule.destination)), ...(rule.access && { access: rule.access }), prompt: rule.prompt,
             debounceMs: rule.debounceMs, maxWaitMs: rule.maxWaitMs })}>{rule.enabled ? 'Pause' : 'Resume'}</Button>}
         {!draft && <Button disabled={saving} aria-label={(rule ? 'Edit ' : 'Set up ') + title} onClick={open}>{rule ? 'Edit' : 'Set up'}</Button>}
       </div>
@@ -53,12 +66,21 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
     {draft && <fieldset disabled={saving}>
       <label>Prompt<Textarea rows={3} aria-label="Hook prompt" maxLength={8192} placeholder="What should this Mote do when messages arrive?"
         value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} /></label>
-      <label>Thread<NativeSelect aria-label="Hook Thread" value={draft.thread}
-        onChange={e => setDraft({ ...draft, thread: e.target.value as Draft['thread'], access: undefined })}>
-        <option value="reuse">{threadLabels.reuse}</option>
-        <option value="shared">{threadLabels.shared}</option>
+      <label>Run in<NativeSelect aria-label="Hook Thread" value={draft.place}
+        onChange={e => setDraft({ ...draft, place: e.target.value as Place, id: '', access: undefined })}>
+        {(['reuse','shared','thread','mote','agent','per-occurrence'] as const).map(value =>
+          <option key={value} value={value}>{places[value]}</option>)}
       </NativeSelect></label>
-      {draft.thread === 'shared' ? <p>Shared Threads receive only the match count. Other schedules and hooks can use this Thread.</p> : <>
+      {(draft.place === 'thread' || draft.place === 'agent') && <label>
+        {draft.place === 'agent' ? 'Persistent Agent ID' : 'Thread ID'}
+        <Textarea rows={3} spellCheck={false} aria-label="Hook destination ID" value={draft.id} onChange={e => setDraft({...draft,id:e.target.value.trim()})}/>
+      </label>}
+      {draft.place === 'mote' && <p>New events go to this Mote’s current private Main, even after a handoff. Count only.</p>}
+      {draft.place === 'thread' && <p>Use threadId from amux schedule history or amux automation history in this Mote. Only reusable internal Threads without message access can be joined. Count only.</p>}
+      {draft.place === 'agent' && <p>Use a private member’s targetAgentId from amux schedule inspect. Events follow the Agent across Sessions. Count only.</p>}
+      {draft.place === 'per-occurrence' && <p>Each batch starts a separate Thread with the match count.</p>}
+      {draft.place === 'shared' && <p>Shared Threads receive only the match count. Other schedules and hooks can use this Thread.</p>}
+      {draft.place === 'reuse' && <>
         <label>What this dedicated Thread can read
           <NativeSelect aria-label="Hook message access" value={draft.access ?? ''}
             onChange={e => setDraft({ ...draft, access: (e.target.value || undefined) as Draft['access'] })}>
@@ -81,7 +103,8 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
       {stale && <p role="alert">The saved rule changed. Copy any edits before reloading.</p>}
       <div className="context-actions">
         {stale ? <Button onClick={open}>Reload rule</Button> :
-          <Button variant="primary" disabled={!available || !draft.prompt.trim() || invalidTime || !!unchanged} onClick={() => void submit()}>
+          <Button variant="primary" disabled={!available || !draft.prompt.trim() ||
+            ((draft.place === 'agent' || draft.place === 'thread') && !draft.id) || invalidTime || !!unchanged} onClick={() => void submit()}>
             {rule ? rule.enabled ? 'Save changes' : 'Save paused rule' : 'Enable hook'}
           </Button>}
         <Button onClick={() => setDraft(undefined)}>Cancel</Button>

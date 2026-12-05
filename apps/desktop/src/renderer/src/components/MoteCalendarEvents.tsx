@@ -302,6 +302,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh,
     if (event.hook) {
       const { execution, subscriptionId, scheduleId, submissionId } = event.hook
       const session = execution?.agentSessionId
+      const destination = execution?.destination
       return <div className="mote-calendar__recap mote-calendar__reveal" hidden={!disclosure.open} inert={!disclosure.open}>
         {execution && <div className="mote-calendar__recap-heading">
           <strong>{event.status}</strong>
@@ -310,13 +311,15 @@ export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh,
         </div>}
         {active && disclosure.open && execution && hookTarget &&
           <HookMatches key={JSON.stringify([hookTarget, event.hook.id, hookRefresh])} target={hookTarget} receiptId={event.hook.id} />}
-        {session && execution.threadId && <button type="button" className="mote-calendar__reader-action" onClick={() => onOpenHookThread(session)}>
-          Open original Thread<Forward size={12} aria-hidden />
+        {session && <button type="button" className="mote-calendar__reader-action" onClick={() => onOpenHookThread(session)}>
+          {execution.threadId ? 'Open original Thread' : 'Open original discussion'}<Forward size={12} aria-hidden />
         </button>}
         <p className="mote-calendar__original-input"><strong>Subscription</strong> {subscriptionId}<br />
           <strong>{execution ? 'Rule' : 'Schedule'}</strong> {scheduleId}<br />
           <strong>Submission</strong> {submissionId}
-          {execution?.threadId && <><br /><strong>Thread</strong> {execution.threadId}</>}
+          {destination?.kind === 'mote' && <><br /><strong>Destination</strong> Mote main conversation</>}
+          {destination?.kind === 'agent' && <><br /><strong>Agent</strong> {destination.agentId}</>}
+          {(execution?.threadId || destination?.kind === 'thread') && <><br /><strong>Thread</strong> {destination?.kind === 'thread' ? destination.threadId : execution?.threadId}</>}
           {session && <><br /><strong>Session</strong> {session}</>}</p>
       </div>
     }
