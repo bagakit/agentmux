@@ -1,4 +1,4 @@
-import type { ChangeEvent, KeyboardEvent } from 'react'
+import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react'
 import { NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type NodeViewProps } from '@tiptap/react'
 import { NoteRawBlockNode } from '../note/note-content-schema.js'
 import { NoteStaticMarkup } from './NoteStaticMarkup.js'
@@ -21,11 +21,19 @@ function RawBlock({ node, editor, updateAttributes }: NodeViewProps) {
       }
     },
   }
-  return <NodeViewWrapper className="note-raw-block" contentEditable={false} data-block-id={node.attrs.blockId} data-raw-format={node.attrs.format}>
+  return <NoteRawPresentation node={node} inEditor>
+    {editable && <textarea {...input} rows={Math.max(3, Math.min(10, source.split('\n').length))} />}
+  </NoteRawPresentation>
+}
+
+export function NoteRawPresentation({ node, children, inEditor = false }: Pick<NodeViewProps, 'node'> & { children?: ReactNode; inEditor?: boolean }) {
+  const Wrapper = inEditor ? NodeViewWrapper : 'div'
+  const source = String(node.attrs.source ?? ''), html = node.attrs.format === 'html'
+  return <Wrapper className="note-raw-block" contentEditable={false} data-block-id={node.attrs.blockId} data-raw-format={node.attrs.format}>
     <div className="note-raw-block__label">{html ? 'Original HTML' : 'Original Markdown'}</div>
     {html && <NoteStaticMarkup content={source} kind="html" />}
-    {editable ? <textarea {...input} rows={Math.max(3, Math.min(10, source.split('\n').length))} /> : <pre className="note-raw-block__source">{source}</pre>}
-  </NodeViewWrapper>
+    {children || <pre className="note-raw-block__source">{source}</pre>}
+  </Wrapper>
 }
 
 export const NoteRawBlock = NoteRawBlockNode.extend({

@@ -3,6 +3,11 @@ import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tip
 import { NoteMathInlineNode, NoteMathBlockNode } from '../note/note-content-schema.js'
 import { MarkdownMath } from './MarkdownMath.js'
 
+export function NoteFormulaPreview({ node }: Pick<NodeViewProps, 'node'>) {
+  const display = node.type.name === 'noteMathBlock', latex = String(node.attrs.latex ?? '')
+  return <MarkdownMath expression={latex} display={display} source={display ? `$$\n${latex}\n$$` : `$${latex}$`} />
+}
+
 /** The formula source stays in the original node; preview never writes rendered HTML. */
 function Formula({ node, editor, updateAttributes, selected }: NodeViewProps) {
   const display = node.type.name === 'noteMathBlock', latex = String(node.attrs.latex ?? '')
@@ -10,7 +15,6 @@ function Formula({ node, editor, updateAttributes, selected }: NodeViewProps) {
   const field = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null)
   useEffect(() => { if (selected && !latex && editor.isEditable && editor.view.hasFocus()) setEditing(true) }, [selected, latex, editor])
   useEffect(() => { if (editing && editor.isEditable) field.current?.focus() }, [editing, editor])
-  const source = display ? `$$\n${latex}\n$$` : `$${latex}$`
   const input = {
     'aria-label': display ? 'Block formula source' : 'Inline formula source',
     value: latex,
@@ -32,13 +36,13 @@ function Formula({ node, editor, updateAttributes, selected }: NodeViewProps) {
   return <NodeViewWrapper as={display ? 'div' : 'span'} className={`note-formula${display ? ' note-formula--block' : ''}`} contentEditable={false} data-block-id={node.attrs.blockId}>
     {editor.isEditable ? <>
       {!editing && <button type="button" className="note-formula__preview" aria-label={display ? 'Edit block formula' : 'Edit inline formula'} onClick={() => setEditing(true)}>
-        <MarkdownMath expression={latex} source={source} display={display} />
+        <NoteFormulaPreview node={node} />
       </button>}
       {editing && <span className="note-formula__edit">
         {display ? <textarea {...input} rows={Math.max(2, Math.min(6, latex.split('\n').length))} spellCheck={false} /> : <input {...input} spellCheck={false} />}
         <button type="button" className="note-formula__done" onClick={() => { setEditing(false); editor.commands.focus() }}>Done</button>
       </span>}
-    </> : <MarkdownMath expression={latex} source={source} display={display} />}
+    </> : <NoteFormulaPreview node={node} />}
   </NodeViewWrapper>
 }
 // KaTeX renders nested spans inside the button. Those events belong to the
