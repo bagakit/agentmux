@@ -6,6 +6,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { agentInputIdentity } from '../src/agent-input-identity.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentProviderRegistry, type AgentProvider } from '../src/agent-provider.js'
 import { AgentTerminalScreen } from '../src/agent-terminal-screen.js'
@@ -19,7 +20,7 @@ import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { runSourceObjectCli } from './helpers/source-object-cli.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
-import type { AgentMuxNativeSessionConfirmationInput, AgentMuxStoredAgentSession, NativeHookEnvelope } from '../src/types.js'
+import type { AgentMuxNativeSessionConfirmationInput, AgentMuxRunInputData, AgentMuxStoredAgentSession, NativeHookEnvelope } from '../src/types.js'
 
 // Run the unchanged listener worker from source when this suite loads Core source.
 vi.mock('node:child_process', async original => {
@@ -93,16 +94,22 @@ async function fixture(providerId: 'codex' | 'claude' = 'codex', mode: 'main' | 
     return screen.throughByte
   })
   const status = vi.spyOn(kernel, 'status').mockResolvedValue(run as Awaited<ReturnType<CtxmuxRunAdapter['status']>>)
-  const input = vi.spyOn(kernel, 'input').mockImplementation(async (_run, data) => {
-    const payload = typeof data === 'string' ? data : data.data
-    const bytes = typeof payload === 'string' ? Buffer.from(payload) : Buffer.from(payload)
-    if (typeof data !== 'string') expect(data.expectedByte).toBe(run.acceptedInputBytes)
+  const input = vi.fn(async (payload: AgentMuxRunInputData) => {
+    const bytes = Buffer.from(payload)
     const startByte = run.acceptedInputBytes, echo = once(holder.stdout!, 'data'); holder.stdin!.write(bytes)
     const [received] = await echo
     expect(String(received)).toContain('raw:' + bytes.toString('utf8'))
     run.acceptedInputBytes += bytes.length
     return { run: { ...run }, appliedByteRange: { startByte, endByte: run.acceptedInputBytes } } as Awaited<ReturnType<CtxmuxRunAdapter['input']>>
   })
+  vi.spyOn(kernel, 'input').mockImplementation(async (runId, operation) => {
+    expect(runId).toBe(RUN)
+    expect(operation.expectedByte).toBe(run.acceptedInputBytes)
+    return input(operation.data)
+  })
+  vi.spyOn(kernel, 'openInput').mockImplementation(async runId => ({
+    run: await kernel.status(runId), waitWritable: async () => { expect(runId).toBe(RUN) }, input,
+  }))
   const controls = (['start', 'stop', 'resize', 'attach'] as const).map(name => vi.spyOn(kernel, name).mockImplementation(() => { throw new Error('Unexpected Runtime control ' + name) }))
   const events: unknown[] = []; client.onEvent(event => events.push(event))
   const hook = async (id = NEW, eventName = providerId === 'claude' ? 'SessionStart' : 'PermissionRequest', extra: Record<string, unknown> = {}) => {
@@ -164,10 +171,10 @@ it.each(['codex', 'claude'] as const)('publishes witnessed %s source change, pre
   expect(confirmed.workspacePath).toBe(f.root); expect(confirmed.run).toEqual(f.original.run)
   expect(confirmed.pendingInteraction).toBeUndefined(); expect(confirmed.terminalPromptReadiness).toBeUndefined()
   expect(confirmed.promptCompletionAdmission).toEqual(f.original.promptCompletionAdmission)
-  await expect(Reflect.get(f.client, 'promptSubmission').submitOwnedInputPlan(confirmed, f.run, 'previous-prompt', 'original input', { kind: 'single-phase', data: 'original input\r' }, { kind: 'prompt', agentSessionId: SID, expectedRun: { runId: RUN }, submissionId: 'previous-prompt' }))
+  await expect(Reflect.get(f.client, 'promptSubmission').submitOwnedInputPlan(confirmed, f.run, 'previous-prompt', 'original input', { kind: 'single-phase', data: 'original input\r' }, agentInputIdentity({ kind: 'prompt', agentSessionId: SID, expectedRun: { runId: RUN }, submissionId: 'previous-prompt' })))
     .rejects.toMatchObject({ code: 'AGENT_PROMPT_SOURCE_CHANGED' })
   await expect(Reflect.get(f.client, 'promptSubmission').submitOwnedInputPlan({ ...confirmed,
-    promptCompletionAdmission: { ...confirmed.promptCompletionAdmission!, acknowledged: true } }, f.run, 'previous-prompt', 'original input', { kind: 'single-phase', data: 'original input\r' }, { kind: 'prompt', agentSessionId: SID, expectedRun: { runId: RUN }, submissionId: 'previous-prompt' })).resolves.toBeUndefined()
+    promptCompletionAdmission: { ...confirmed.promptCompletionAdmission!, acknowledged: true } }, f.run, 'previous-prompt', 'original input', { kind: 'single-phase', data: 'original input\r' }, agentInputIdentity({ kind: 'prompt', agentSessionId: SID, expectedRun: { runId: RUN }, submissionId: 'previous-prompt' }))).resolves.toBeUndefined()
   expect(f.input).toHaveBeenCalledOnce()
   expect((await loadAgentSessions(f.store))[0]!.nativeConfirmation).toEqual(confirmed.nativeConfirmation)
   const modulePath = new URL('../src/agent-session-store.ts', import.meta.url).href
@@ -195,7 +202,11 @@ it.each(['codex', 'claude'] as const)('publishes witnessed %s source change, pre
   Reflect.set(f.client, 'connected', true); f.status.mockResolvedValue(f.run as Awaited<ReturnType<CtxmuxRunAdapter['status']>>)
   await f.hook(OLD, 'PermissionRequest')
   expect(f.client.agentSession(SID).pendingInteraction).toBeUndefined()
-  await f.hook(NEW, 'PermissionRequest')
+  if (provider === 'codex') {
+    const invocation = { turn_id: 'current-turn', tool_name: 'Bash', tool_input: { command: 'pwd' } }
+    await f.hook(NEW, 'PreToolUse', invocation)
+    await f.hook(NEW, 'PermissionRequest', { ...invocation, tool_use_id: undefined })
+  } else await f.hook(NEW, 'PermissionRequest')
   expect(f.client.agentSession(SID).pendingInteraction?.request.id).toBeTruthy()
   expect(f.client.agentSession(SID).pendingInteraction?.request.nativeToolCallId).toBe(`tool-${NEW}`)
   expect(f.client.agentSession(SID).nativeHandle?.sessionId).toBe(NEW)
@@ -421,7 +432,7 @@ it('never replays an older-source submission after an intervening prompt and a s
   await f.client.writeAgent({ agentSessionId: SID, expectedRun: { runId: RUN }, source: 'user', data: 'x' })
   await f.client.confirmAgentNativeSession(f.confirmation('first-source'))
   const first = f.client.agentSession(SID), coordinator = Reflect.get(f.client, 'promptSubmission')
-  await coordinator.submitOwnedInputPlan(first, f.run, 'middle-prompt', 'middle body', { kind: 'single-phase', data: 'middle body\r' }, { kind: 'prompt', agentSessionId: SID, expectedRun: { runId: RUN }, submissionId: 'middle-prompt' }, undefined, undefined, true)
+  await coordinator.submitOwnedInputPlan(first, f.run, 'middle-prompt', 'middle body', { kind: 'single-phase', data: 'middle body\r' }, agentInputIdentity({ kind: 'prompt', agentSessionId: SID, expectedRun: { runId: RUN }, submissionId: 'middle-prompt' }), undefined, undefined, true)
   expect(f.client.agentSession(SID).promptCompletionAdmission?.submissionId).toBe('middle-prompt')
   expect(f.input).toHaveBeenCalledTimes(2)
   await f.switchToOld(); await f.hook(OLD)
@@ -429,7 +440,7 @@ it('never replays an older-source submission after an intervening prompt and a s
   const current = f.client.agentSession(SID)
   expect(current.nativeConfirmation?.previousPromptSubmissionId).toBe('middle-prompt')
   expect(current.nativeConfirmationHistory?.[0]?.previousPromptSubmissionId).toBe('previous-prompt')
-  await expect(coordinator.submitOwnedInputPlan(current, f.run, 'previous-prompt', 'original body', { kind: 'single-phase', data: 'original body\r' }, { kind: 'prompt', agentSessionId: SID, expectedRun: { runId: RUN }, submissionId: 'previous-prompt' }))
+  await expect(coordinator.submitOwnedInputPlan(current, f.run, 'previous-prompt', 'original body', { kind: 'single-phase', data: 'original body\r' }, agentInputIdentity({ kind: 'prompt', agentSessionId: SID, expectedRun: { runId: RUN }, submissionId: 'previous-prompt' })))
     .rejects.toMatchObject({ code: 'AGENT_PROMPT_SOURCE_CHANGED' })
   expect(f.input).toHaveBeenCalledTimes(2)
   await f.client.writeAgent({ agentSessionId: SID, expectedRun: current.run, source: 'user', data: 'x' })
