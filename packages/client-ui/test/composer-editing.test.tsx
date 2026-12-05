@@ -1,0 +1,240 @@
+import { act, createRef, useState } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { Editor } from '@tiptap/core'
+import { Node } from '@tiptap/pm/model'
+import { afterEach, expect, it, vi } from 'vitest'
+import { draftDocument, documentDraft, projectComposerDocument } from '../src/lib/composer-document.js'
+import { ComposerCompletionEditor } from '../src/components/ComposerCompletionEditor.js'
+import { InlineComposer } from '../src/components/InlineComposer.js'
+import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
+import * as semantic from '../src/lib/composer-semantic-reference.js'
+import * as keywords from '../src/lib/composer-keywords.js'
+import type { ComposerInsertionHandle } from '../src/lib/composer-insertion.js'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+const platform = { bindComposerFocus: () => () => {}, overlayContainer: () => document.body } as ClientUiPlatform
+let root: Root
+let host: HTMLDivElement
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  host?.remove()
+  vi.restoreAllMocks()
+})
+
+const prompt = semantic.encodeSemanticReference({ kind: 'subcommand', token: '/help', label: 'Help', reference: 'explain this' })
+async function mount(original: string, disabled = false) {
+  const changed = vi.fn(), keyDown = vi.fn(), activity = vi.fn()
+  const handle = createRef<ComposerInsertionHandle>()
+  function Scene() {
+    const [value, setValue] = useState(original)
+    return <ClientUiProvider platform={platform}>
+      <InlineComposer aria-label="Draft" placeholder="Message" disabled={disabled} value={value}
+        onValueChange={text => { changed(text); setValue(text) }} keywords={['review', 'verify']}
+        onCompositionActivity={activity} onKeyDown={keyDown} insertionRef={handle} />
+    </ClientUiProvider>
+  }
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => root.render(<Scene />))
+  const field = host.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!
+  return { field, editor: field.editor, changed, keyDown, handle, activity }
+}
+
+it('reads the exact caret on a long mixed draft and edits one leaf without re-decoding the controlled echo', async ({ task }) => {
+  const lines = 256, keys = 64
+  const original = ('review 文本😀 ' + 'sample '.repeat(16) + '\n').repeat(lines) + prompt + '\n\n结尾'
+  const { field, editor, keyDown, changed } = await mount(original)
+  const json = vi.spyOn(Node.prototype, 'toJSON'), cuts = vi.spyOn(Node.prototype, 'cut')
+  const parse = vi.spyOn(semantic, 'parseComposerDraft'), match = vi.spyOn(keywords, 'composerKeywordMatches')
+  const start = performance.now()
+  for (let i = 0; i < keys; i++) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+  const selection = { keys, lines, ms: performance.now() - start, serialized: json.mock.calls.length, cuts: cuts.mock.calls.length }
+  expect(keyDown).toHaveBeenCalledTimes(keys)
+  expect(keyDown).toHaveBeenLastCalledWith(expect.anything(), original.length, true)
+  json.mockClear()
+  const editStart = performance.now()
+  await act(async () => { editor.commands.insertContent(' verify') })
+  const editing = { ms: performance.now() - editStart, decoded: parse.mock.calls.length, serialized: json.mock.calls.length }
+  const decorations = { scanned: match.mock.calls.length, hits: field.querySelectorAll('.composer-keyword-hit').length }
+  Object.assign(task.meta, { benchmark: { selection, editing, decorations } })
+  expect(changed).toHaveBeenLastCalledWith(original + ' verify')
+  expect.soft(selection).toMatchObject({ serialized: 0, cuts: 0 })
+  expect.soft(editing).toMatchObject({ decoded: 0, serialized: 0 })
+  expect(decorations).toEqual({ scanned: 1, hits: lines + 1 })
+})
+
+it('maps every valid caret across atoms, blank paragraphs, hard breaks and emoji, reusing one immutable document', async ({ task }) => {
+  const { editor } = await mount('')
+  const value = '\n😀' + prompt + prompt + '字\n\nabc\n'
+  const parsed = draftDocument(value)
+  expect(documentDraft(parsed)).toBe(value)
+  parsed.content![3]!.content!.splice(0, 0, { type: 'hardBreak' })
+  const doc = editor.schema.nodeFromJSON(parsed)
+  const visit = vi.spyOn(Node.prototype, 'forEach')
+  const start = performance.now()
+  const projection = projectComposerDocument(doc)
+  const visits = visit.mock.calls.length
+  const reads = 4096
+  let checksum = 0
+  for (let i = 0; i < reads; i++) checksum += projectComposerDocument(doc).offsetAt(i % (doc.content.size + 1))
+  const ms = performance.now() - start
+  expect(visit).toHaveBeenCalledTimes(visits)
+  expect(checksum).toBeGreaterThan(0)
+  visit.mockRestore()
+  expect(projection.text).toBe(documentDraft(parsed))
+  for (let pos = 0; pos <= doc.content.size; pos++) {
+    if (doc.resolve(pos).parent.inlineContent) expect(projection.offsetAt(pos)).toBe(documentDraft(doc.cut(0, pos).toJSON()).length)
+  }
+  expect(projection.offsetAt(0)).toBe(0)
+  expect(projection.offsetAt(doc.content.size)).toBe(projection.text.length)
+  Object.assign(task.meta, { benchmark: { document: { reads, visits, ms } } })
+})
+
+it('protects composition confirmation and preserves the preedit range when interrupted', async ({ task }) => {
+  const value = prompt + '前😀后\n尾'
+  const { field, editor, changed, keyDown, activity } = await mount(value)
+  await act(async () => { editor.commands.setTextSelection({ from: 3, to: 5 }) })
+  const cuts = vi.spyOn(Node.prototype, 'cut'), json = vi.spyOn(Node.prototype, 'toJSON')
+  const start = performance.now()
+  const updates = 32
+  await act(async () => {
+    field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    for (let i = 0; i < updates; i++) {
+      const update = new CompositionEvent('compositionupdate', { bubbles: true })
+      Object.defineProperty(update, 'data', { value: '组字' })
+      field.dispatchEvent(update)
+    }
+    for (const shiftKey of [true, false]) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, shiftKey, bubbles: true }))
+  })
+  const composition = { updates, cuts: cuts.mock.calls.length, serialized: json.mock.calls.length, ms: performance.now() - start }
+  expect(composition).toMatchObject({ cuts: 0, serialized: 0 })
+  expect(changed).not.toHaveBeenCalled()
+  expect(keyDown).not.toHaveBeenCalled()
+  await act(async () => root.render(null))
+  expect(activity).toHaveBeenLastCalledWith(false, { base: value, draft: prompt + '前组字后\n尾' })
+  Object.assign(task.meta, { benchmark: { composition } })
+})
+
+it.each(['skill', 'component', 'subcommand', 'file'] as const)('lets the focused %s button own Enter', async kind => {
+  const token = semantic.encodeSemanticReference({ kind, token: '', label: 'Action', reference: 'test' })
+  const { field, keyDown } = await mount(token)
+  const button = field.querySelector('button')!
+  const event = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true })
+  await act(async () => { button.focus(); button.dispatchEvent(event) })
+  expect(document.activeElement).toBe(button)
+  expect(keyDown).not.toHaveBeenCalled()
+  expect(event.defaultPrevented).toBe(false)
+})
+
+it('expands only the selected prompt, leaving sibling references mounted and undoable', async ({ task }) => {
+  const count = 32, original = '前' + prompt.repeat(count) + '后'
+  const { field, editor, changed } = await mount(original)
+  const buttons = () => [...field.querySelectorAll('button')]
+  const before = buttons()
+  expect(before).toHaveLength(count)
+  const start = performance.now()
+  await act(async () => before[0]!.click())
+  const after = buttons()
+  const references = { count, reused: after.filter((node, i) => node === before[i + 1]).length, ms: performance.now() - start }
+  expect(references.reused).toBe(count - 1)
+  expect(changed).toHaveBeenLastCalledWith('前explain this' + prompt.repeat(count - 1) + '后')
+  expect(editor.state.selection.from).toBe('前explain this'.length + 1)
+  await act(async () => { editor.commands.undo() })
+  expect(changed).toHaveBeenLastCalledWith(original)
+  Object.assign(task.meta, { benchmark: { references } })
+})
+
+it('keeps a disabled draft intact when its prompt is clicked', async () => {
+  const { field, changed } = await mount(prompt, true)
+  await act(async () => field.querySelector('button')!.click())
+  expect(changed).not.toHaveBeenCalled()
+})
+
+it('keeps a cross-platform paste in its own undo group between two typed edits', async ({ task }) => {
+  const { field, editor, changed } = await mount('前')
+  await act(async () => { editor.commands.insertContent('刚输入') })
+  const text = '甲\r\n乙\r丙'
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { files: [], items: [], types: ['text/plain'], getData: (type: string) => type === 'text/plain' ? text : '' } })
+  const start = performance.now()
+  await act(async () => { field.dispatchEvent(event) })
+  const paste = { ms: performance.now() - start, writes: changed.mock.calls.length - 1 }
+  expect(paste.writes).toBe(1)
+  expect(changed).toHaveBeenLastCalledWith('前刚输入甲\n乙\n丙')
+  await act(async () => { editor.commands.insertContent('新') })
+  for (const expected of ['前刚输入甲\n乙\n丙', '前刚输入', '前']) {
+    await act(async () => { editor.commands.undo() })
+    expect(changed).toHaveBeenLastCalledWith(expected)
+  }
+  Object.assign(task.meta, { benchmark: { paste } })
+})
+
+it('maps delayed insertion over later typing and preserves the newer caret with a single write', async ({ task }) => {
+  const { handle, editor, changed } = await mount('前后')
+  const saving = Promise.withResolvers<string>()
+  let pending!: Promise<void>
+  const reads = vi.fn(() => saving.promise)
+  await act(async () => {
+    editor.commands.setTextSelection(2)
+    pending = handle.current!.insert(reads, { focus: false })
+    editor.commands.setTextSelection(3)
+    for (let i = 0; i < 32; i++) editor.commands.insertContent('字')
+  })
+  const writes = changed.mock.calls.length
+  const start = performance.now()
+  await act(async () => { saving.resolve(prompt); await pending })
+  const insertion = { edits: writes, writes: changed.mock.calls.length - writes, resolutions: reads.mock.calls.length, ms: performance.now() - start }
+  expect(insertion).toMatchObject({ edits: 32, writes: 1, resolutions: 1 })
+  expect(changed).toHaveBeenLastCalledWith('前' + prompt + '后' + '字'.repeat(32))
+  expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1)
+  Object.assign(task.meta, { benchmark: { insertion } })
+})
+
+it('skips candidate scans on a stable query, inactive editor and dismissed panel', async ({ task }) => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  let reads = 0
+  const commands = Array.from({ length: 2048 }, (_, index) => ({
+    text: '/option' + index, description: '', get searchText() { reads++; return index === 1 ? 'target' : '' }
+  }))
+  const render = (active: boolean) => act(async () => root.render(<ClientUiProvider platform={platform}>
+    <ComposerCompletionEditor active={active} value="/target" commands={commands} onValueChange={vi.fn()} disabled={false}
+      aria-label="Draft" placeholder="Message" onKeyDown={vi.fn()} />
+  </ClientUiProvider>))
+  await render(true)
+  expect(document.querySelector('[role="option"]')?.textContent).toBe('/option1')
+  expect(reads).toBe(commands.length)
+  reads = 0
+  const start = performance.now()
+  await render(true)
+  const field = host.querySelector<HTMLElement>('[role="textbox"]')!
+  await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  expect(document.querySelector('[role="option"]')).toBeNull()
+  await render(false)
+  await render(true)
+  const completion = { candidates: commands.length, extraReads: reads, ms: performance.now() - start }
+  expect(reads).toBe(0)
+  Object.assign(task.meta, { benchmark: { completion } })
+})
+
+it('retains unmatched opening brackets typed before a file in the saved draft, reloaded editor and outgoing text', async ({ task }) => {
+  const file = semantic.encodeSemanticReference({ kind: 'file', token: '', label: 'index', reference: 'index.ts' })
+  const { editor, changed } = await mount('甲' + file + '乙')
+  await act(async () => { editor.commands.setTextSelection(2); editor.commands.insertContent('[备注') })
+  const saved = changed.mock.lastCall![0]
+  expect(saved).toBe('甲[备注' + file + '乙')
+  expect(semantic.expandComposerInput(saved).text).toBe('甲[备注index.ts乙')
+  const reloaded = editor.schema.nodeFromJSON(draftDocument(saved))
+  expect(reloaded.firstChild!.firstChild!.text).toBe('甲[备注')
+  expect(reloaded.firstChild!.child(1).attrs.label).toBe('index')
+  expect(projectComposerDocument(reloaded).text).toBe(saved)
+  const prefix = '['.repeat(16384)
+  const start = performance.now()
+  const parts = semantic.parseComposerDraft(prefix + file)
+  const codec = { characters: prefix.length, parts: parts.length, ms: performance.now() - start }
+  expect(parts).toHaveLength(2)
+  expect(parts[0]).toEqual({ text: prefix })
+  Object.assign(task.meta, { benchmark: { codec } })
+})

@@ -62,7 +62,9 @@
     "recall-recovery-art": "apps/desktop/test/recall-open-recovery.test.tsx",
     "historical-input-receipts": "packages/client-ui/test/conversation-event-reading.test.tsx",
     "recall-message-markdown": "packages/client-ui/test/note-message-markdown.test.ts",
-    "composer-line-selection": "apps/desktop/test/composer-paste-selection.test.tsx"
+    "composer-line-selection": "apps/desktop/test/composer-paste-selection.test.tsx",
+    "composer-editing": "packages/client-ui/test/composer-editing.test.tsx",
+    "composer-editing-frames": "apps/desktop/scripts/fixtures/composer-editing/benchmark.mjs"
   },
   "coverage": {
     "performance": [
@@ -100,7 +102,9 @@
       "conversation-page-retry",
       "conversation-view-admission",
       "note-author-visibility",
-      "agent-selector-lazy-search"
+      "agent-selector-lazy-search",
+      "composer-editing",
+      "composer-editing-frames"
     ],
     "fluency": [
       "focus-dense-map",
@@ -150,7 +154,9 @@
       "recall-recovery-art",
       "historical-input-receipts",
       "recall-message-markdown",
-      "composer-line-selection"
+      "composer-line-selection",
+      "composer-editing",
+      "composer-editing-frames"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -159,5 +165,67 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "158e4ce58d86b291c27e64541d64d583edd2ec31d71d693457eded8794ad9638"
+  "revision": "a50404a3a295b90a42cf6c2459b0b26b28e886b6b8d42583838471cc9cc1875f",
+  "benchmarks": {
+    "composer-editing": {
+      "config": "packages/client-ui/test/composer-editing.config.mts",
+      "scenario": "Edit controlled mixed drafts using the shared composer, including prompt buttons, paste, delayed insertion, composition and completion.",
+      "invariant": "Reuse unchanged document data, keep the original insertion and caret, and emit one write for each accepted replacement.",
+      "adversary": "Grow paragraphs, inline atoms and inactive suggestions while keeping the edited range fixed. Interrupt composition or interleave typing with a delayed receipt.",
+      "samples": {
+        "codec": [
+          "characters",
+          "parts",
+          "ms"
+        ],
+        "document": [
+          "reads",
+          "visits",
+          "ms"
+        ],
+        "selection": [
+          "lines",
+          "keys",
+          "ms",
+          "serialized",
+          "cuts"
+        ],
+        "editing": [
+          "ms",
+          "decoded",
+          "serialized"
+        ],
+        "decorations": [
+          "scanned",
+          "hits"
+        ],
+        "composition": [
+          "updates",
+          "ms",
+          "cuts",
+          "serialized"
+        ],
+        "references": [
+          "count",
+          "reused",
+          "ms"
+        ],
+        "paste": [
+          "ms",
+          "writes"
+        ],
+        "insertion": [
+          "edits",
+          "writes",
+          "resolutions",
+          "ms"
+        ],
+        "completion": [
+          "candidates",
+          "extraReads",
+          "ms"
+        ]
+      }
+    }
+  }
 }

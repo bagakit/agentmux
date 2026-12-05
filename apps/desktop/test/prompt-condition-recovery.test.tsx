@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import type { Editor } from '@tiptap/core'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -87,6 +88,36 @@ it('actual Composer pending action moves to its same live editor and removes obs
   expect(document.querySelector('.composer-pending__card')).toBeNull()
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
 })
+it('preserves a concurrent queue move, IME commit and original caret through Undo', async () => {
+  const initial = '草稿'
+  useAppStore.getState().setAgentComposerDraft(sid, initial)
+  await dom.render(<AgentSessionComposer sessionId={sid} />)
+  const field = dom.container.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!
+  const { editor } = field
+  await act(async () => {
+    field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    editor.commands.insertContent('zhong')
+  })
+  expect(dom.draft()).toBe(initial + 'zhong')
+  await act(async () => move())
+  const suffix = '\n\n' + original().text
+  expect(dom.draft()).toBe(initial + 'zhong' + suffix)
+  expect(field.textContent).toBe(initial + 'zhong')
+  await act(async () => {
+    editor.commands.insertContentAt({ from: initial.length + 1, to: editor.state.selection.from }, '中文')
+    field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  })
+  const live = () => [...field.querySelectorAll('p')].map(p => p.textContent).join('\n')
+  expect(live()).toBe(initial + '中文' + suffix)
+  expect(dom.draft()).toBe(live())
+  await act(async () => { editor.commands.undo() })
+  expect(live()).toBe(initial + suffix)
+  expect(dom.draft()).toBe(live())
+  expect(editor.state.selection.from).toBe(initial.length + 1)
+  expect(entry()).toMatchObject({ archived: true, movedToDraft: true })
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
 it('keeps the known refusal through real Renderer control, RPC and compiled CLI; archive is exact and never recalls input', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amx-condition-pending-'))
   let receive!: (request: AgentMuxControlRequest) => void

@@ -1,35 +1,36 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
 import { build, preview } from 'vite'
+import { menuRendererSources } from '../../lib/menu-renderer-sources.mjs'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 const output = resolve(process.argv[2] ?? join(root, '.tmp/composer-image-preparation'))
 const privateRoot = await mkdtemp(join(tmpdir(), 'composer-images-'))
 const puppeteer = createRequire(join(root, 'packages/browser/package.json'))('puppeteer-core').default
-const aliases = []
-for (const name of ['core', 'host', 'identity']) {
-  const directory = join(root, name === 'host' ? 'apps' : 'packages', name)
-  const { exports } = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
-  for (const [key, spec] of Object.entries(exports)) {
-    const source = spec.browser ?? spec.import
-    if (typeof source !== 'string' || key.includes('*') || name === 'identity' && key !== '.') continue
-    const target = source.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/\.js$/u, '.ts')
-    const find = '@agentmux/' + name + (key === '.' ? '' : key.slice(1))
-    aliases.push({ find: new RegExp('^' + find + '$'), replacement: resolve(directory, target) })
-  }
-}
+const aliases = [
+  ...await menuRendererSources(root),
+  { find: /^@agentmux\/identity$/u, replacement: join(root, 'packages/identity/src/index.ts') }
+]
+const sources = [
+  'apps/desktop/src/renderer/src/store.ts',
+  'apps/desktop/src/renderer/src/lib/use-composer-attachments.ts',
+  'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
+  ...['AgentComposer', 'InlineComposer', 'ComposerReferenceNodes', 'ComposerCompletionEditor']
+    .map(name => 'packages/client-ui/src/components/' + name + '.tsx'),
+  ...['composer-image-preparation', 'composer-pending-insertion', 'composer-insertion', 'composer-document', 'composer-decorations', 'composer-preedit', 'composer-semantic-reference']
+    .map(name => 'packages/client-ui/src/lib/' + name + '.ts')
+]
 const hashes = {}
 const base = { configFile: false, root: import.meta.dirname, base: './', logLevel: 'error', worker: { format: 'es' },
   esbuild: { jsx: 'automatic' }, resolve: { alias: aliases, dedupe: ['react', 'react-dom'] },
   define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
   plugins: [{ name: 'identify-composer-source', enforce: 'pre', transform(code, id) {
-    if (/\/(?:use-composer-attachments\.ts|composer-image-preparation\.ts|composer-pending-insertion\.ts|composer-insertion\.ts|InlineComposer\.tsx|AgentComposer\.tsx|AgentSessionComposer\.tsx|apps\/desktop\/src\/renderer\/src\/store\.ts|composer-editor\.css)$/u.test(id)) {
-      hashes[id.slice(root.length + 1)] = createHash('sha256').update(code).digest('hex')
-    }
+    const source = relative(root, id)
+    if (sources.includes(source)) hashes[source] = createHash('sha256').update(code).digest('hex')
   } }],
   build: { target: 'esnext', outDir: join(privateRoot, 'site'), emptyOutDir: true, minify: false } }
 let browser, server
@@ -166,7 +167,9 @@ try {
   // Vite folds this imported stylesheet into its parent before the source transform hook.
   const css = 'packages/client-ui/src/styles/composer-editor.css'
   hashes[css] = createHash('sha256').update(await readFile(join(root, css))).digest('hex')
-  assert.equal(Object.keys(hashes).length, 9)
+  for (const source of sources) {
+    assert.equal(hashes[source], createHash('sha256').update(await readFile(join(root, source))).digest('hex'), source)
+  }
   await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2))
 } finally {
   await browser?.close()

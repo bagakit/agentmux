@@ -1,0 +1,8 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+main { max-width: 768px; margin: 48px auto; padding: 0 24px; }
+h1, h2 { margin: 0 0 18px; font-size: 20px; font-weight: 600; }
+h1 { display: flex; align-items: baseline; justify-content: space-between; }
+small, h2 { font-size: 14px; color: var(--text-2); }
+section { margin-top: 24px; padding: 20px; background: var(--surface-0); border-radius: 12px; }
+textarea { width: 100%; padding: 8px; font: inherit; }

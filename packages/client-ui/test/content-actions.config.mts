@@ -5,12 +5,12 @@ import assert from 'node:assert/strict'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.CONTENT_ACTION_MUTATION
 const changes = {
-  'restore-empty-composer-opening': ['packages/client-ui/src/components/InlineComposer.tsx', 'editor.setOptions({ content: draftContent })', "editor.setOptions({ content: draftDocument('') })"],
+  'restore-empty-composer-opening': ['packages/client-ui/src/components/InlineComposer.tsx', 'editor.setOptions({ content: draftDocument(props.value) })', "editor.setOptions({ content: draftDocument('') })"],
   'parse-prose-draft': ['packages/client-ui/src/lib/markdown-source-highlight.ts', '  if (!highlightMarker.test(source)) return false\n', ''],
-  remove: ['packages/client-ui/src/components/InlineComposer.tsx', '.deleteRange({ from: position, to: position + node.nodeSize })', '.deleteRange({ from: position, to: position })'],
-  duplicate: ['packages/client-ui/src/components/InlineComposer.tsx', 'const position = getPos()', 'const position = 8'],
-  focus: ['packages/client-ui/src/components/InlineComposer.tsx', 'editor.view.focus()\n  }\n  return <>', 'void editor\n  }\n  return <>'],
-  editable: ['packages/client-ui/src/components/InlineComposer.tsx', '!current.current.editable || !editor.isEditable || ', ''],
+  remove: ['packages/client-ui/src/components/ComposerReferenceNodes.tsx', '.deleteRange({ from: position, to: position + node.nodeSize })', '.deleteRange({ from: position, to: position })'],
+  duplicate: ['packages/client-ui/src/components/ComposerReferenceNodes.tsx', 'const position = getPos()', 'const position = 8'],
+  focus: ['packages/client-ui/src/components/ComposerReferenceNodes.tsx', 'editor.view.focus()\n  }\n  return { editable, remove }', 'void editor\n  }\n  return { editable, remove }'],
+  editable: ['packages/client-ui/src/components/ComposerReferenceNodes.tsx', '!current.current.editable || !editor.isEditable || ', ''],
   'detail-bytes': ['packages/client-ui/src/components/ContentCopyButton.tsx', 'await copyText(text,', 'await copyText(text.trim(),'],
   'detail-source': ['packages/client-ui/src/components/ContentCopyButton.tsx', '[text, identity, copyText]', '[text, copyText]'],
   'detail-action': ['packages/client-ui/src/components/ContentCopyButton.tsx', 'actionRef.current === action', 'true'],

@@ -10,7 +10,7 @@ const changes = {
   wheel: ['packages/client-ui/src/components/ConversationImageViewport.tsx', "host.addEventListener('wheel', wheel, { passive: false })", 'void wheel'],
   drag: ['packages/client-ui/src/components/ConversationImageViewport.tsx', 'const zoom = (factor: number) => { endDrag();', 'const zoom = (factor: number) => {'],
   selected: ['packages/client-ui/src/components/ConversationImageGallery.tsx', 'initial.reader(reference.path).then', 'initial.reader(initial.path).then'],
-  source: ['packages/client-ui/src/components/InlineComposer.tsx', 'readImage={sourceReader ?? readImage}', 'readImage={readImage}'],
+  source: ['packages/client-ui/src/components/ComposerReferenceNodes.tsx', 'readImage={sourceReader ?? readImage}', 'readImage={readImage}'],
   streaming: ['packages/client-ui/src/components/ConversationImageCollection.tsx', '[referenceKey, readImage]', '[references, readImage]'],
   fallback: ['packages/client-ui/src/lib/conversation-image-references.ts', "node.kind === 'link' && plainLink(node)", "node.kind === 'link' && false"],
 } as const
