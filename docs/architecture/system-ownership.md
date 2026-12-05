@@ -76,7 +76,17 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 
 ## Automation
 
-AgentMux 的 Automation 依赖 [`@agentmux/cadence`](../../packages/cadence/README.md)。包的[需求](../../packages/cadence/docs/requirements.md)和[技术设计](../../packages/cadence/docs/technical-design.md)定义通用合同。本节记录 AgentMux 的接入。
+**Automation 持有时间规则和事件规则，各自只存自己的执行事实。** [设置目录](../settings-catalog.md#automation)和 [Mote 日历](../design/behavior/motes-and-coordination.md#mote-安排日历)是控制与阅读入口。Messages 管理收发与对话偏好。需要提交输入的时间安排从 Host 进入 Core 的输入事务，界面是否打开不参与准入。
+
+| 事实 | 唯一写入方 | 读取路径 |
+| --- | --- | --- |
+| 时间安排、预计发生项和原输入回执 | [Host Automation](../../apps/host/src/automation-owner.ts) 编排定时工作，Core 确认输入 | `schedule` 的列表、规则与历史，日历按可见窗口读取 |
+| 事件开关、观察位置和实际发生批次 | [AutomationHooks](../../apps/host/src/automation-hooks.ts) 与[事件记录](../../apps/host/src/automation-hook-journal.ts) | [Core 公共协议](../../packages/core/src/automation-hooks.ts) 的 `automation.hooks`、`automation.hook`、`automation.history`，设置、日历与 CLI 共用 |
+| 人的来源、授权与各订阅的已阅位置 | [Human Context、AMUX 和 Mote Context](context/README.md) | 原 `context` 服务。Hook 只引用授权和已提交的位置 |
+
+[Host 装配](../../apps/host/src/context/index.ts)为首个事件规则接入现有 Mote 心跳。时间侧确认原输入，事件侧按原 Home、Mote、订阅和输入键记录新内容可查。规则和回执使用原本机 Context 数据库里的独立表，从而可以在同一事务核对最新授权与已阅位置、写入回执、推进规则的观察位置。原文只存于来源。每个订阅对同一次日程输入至多写入一条记录。失败保留原位置供后续检查。日历按[可见窗口](../../apps/desktop/src/renderer/src/lib/mote-calendar-hooks.ts)读汇总，打开时段才分页取明细，按时间与日程回执合看。Provider 原生 Hook 仍归[Agent Hooks](../design/behavior/agent-hooks.md)。
+
+Automation 的时间规则依赖 [`@agentmux/cadence`](../../packages/cadence/README.md)。包的[需求](../../packages/cadence/docs/requirements.md)和[技术设计](../../packages/cadence/docs/technical-design.md)定义通用合同。本节记录 AgentMux 的接入。
 
 - **Core** 的 `ContinuousProgressScheduler` 调用 Cadence 评估安排时序。`schedule-calendar` 使用 Cadence 的固定间隔计算，并持有 AgentMux 的日历和时区规则。单次输入的准确 Run、续接证据和回执归 Core。 [调度适配](../../packages/core/src/continuous-progress-scheduler.ts) · [日历适配](../../packages/core/src/schedule-calendar.ts) · [输入事务](../../packages/core/src/prompt-submission.ts)
 - **Host** 的 `createHostAutomation` 装配原持久安排与 Core 输入端口。`ContinuousProgressLoopManager` 从 AgentMux 目标映射 Cadence 的争用范围。Goal 核对原 Supervisor 和授权，Mote 分别接入 Thread 调度与驻留心跳。 [Host 装配](../../apps/host/src/automation-owner.ts) · [安排管理](../../apps/host/src/continuous-progress-loop-manager.ts) · [Goal 接入](../../apps/host/src/goal-loop-execution.ts) · [Mote Thread](../../apps/host/src/mote-schedule-threads.ts) · [Mote 驻留](../../apps/host/src/mote-presence.ts)
