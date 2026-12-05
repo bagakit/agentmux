@@ -1,3 +1,4 @@
+import { agentStatusRefreshAt } from './agent-status-decay'
 import { sessionPresentationReplacementPosition } from './session-presentation'
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { shallow } from 'zustand/shallow'
@@ -444,10 +445,12 @@ export function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
 /** One per-surface cache owns execution and explicitly
  * requested coordination metadata. Coordination never enters execution history. */
 function createFocusProjectionCache() {
-  const cache = new Map<string, { session: SessionSnapshot | undefined; activitySemantic: AgentObservation['semantic']; timeline: AgentTimelineSnapshot | undefined; stamp: FocusTimelineStamp | undefined; deferred: boolean; conversation: FocusConversationFacts | undefined; name: string | undefined; durableLabel: AgentDisplayLabelProvenance | null; promptTitle: string | undefined; config: AppConfig | null; workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; model: FocusContext | null; laneModel: FocusContext | null; coordinationModel: FocusContext | null }>()
+  const cache = new Map<string, { row: number; session: SessionSnapshot | undefined; activitySemantic: AgentObservation['semantic']; timeline: AgentTimelineSnapshot | undefined; stamp: FocusTimelineStamp | undefined; deferred: boolean; conversation: FocusConversationFacts | undefined; name: string | undefined; durableLabel: AgentDisplayLabelProvenance | null; promptTitle: string | undefined; config: AppConfig | null; workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; model: FocusContext | null; laneModel: FocusContext | null; coordinationModel: FocusContext | null }>()
   let previous: Inputs | undefined
   let previousMode: 'full' | 'metadata' | undefined
   let previousCoordination = false
+  let projectedAt = 0, refreshAt = Infinity
+  let duplicateIds = false
   let result: FocusProjection = {contexts: [], laneContexts: [], coordinationContexts: []}
   const select = (input: Inputs, active = true, mode?: 'full' | 'metadata', coordination = false): FocusProjection => {
     if (!active) {
@@ -491,18 +494,45 @@ function createFocusProjectionCache() {
         return result
       }
     }
+    const now = Date.now()
+    // The Store proves one replaced slot only against its immediate predecessor.
+    // The cached row belongs to the filtered execution or coordination array.
+    const position = previous && !duplicateIds && projectedAt <= now && now < refreshAt &&
+      previous.config === input.config && previous.scratchTopicSnapshots === input.scratchTopicSnapshots &&
+      previousMode === mode && previousCoordination === coordination && previous.timelines === input.timelines &&
+      previous.agentNames === input.agentNames && previous.nameLabels === input.nameLabels &&
+      previous.sessionNameMetadata === input.sessionNameMetadata
+      ? sessionPresentationReplacementPosition(previous.sessions, input.sessions) : undefined
+    let row: number | undefined
+    let subjects = input.sessions
+    if (position !== undefined) {
+      const changed = input.sessions[position]!
+      const held = changed.kind === 'agent' ? cache.get(changed.id) : undefined
+      if (held?.session && held.session === previous?.sessions[position] &&
+          held.session.hostId === changed.hostId && held.session.workspacePath === changed.workspacePath) {
+        row = held.row
+        subjects = [changed]
+      }
+    }
+    if (row === undefined) {
+      duplicateIds = false
+      refreshAt = Infinity
+    }
+    projectedAt = now
     const rows: FocusContext[] = []
     const laneRows: FocusContext[] = []
     const coordinationRows: FocusContext[] = []
     const retained = new Set<string>()
-    const now = Date.now()
     const scopeFor = createFocusScopeReader(input)
     const sameTimelines = previous?.timelines === input.timelines
-    for (const session of input.sessions) {
+    for (const session of subjects) {
       // Focus scans Agent work; plain Terminals keep their original workbench and history.
       if (session.kind !== 'agent') continue
+      if (retained.has(session.id)) duplicateIds = true
       retained.add(session.id)
-      const activitySemantic = observeAgentSession(session, now).semantic
+      const observation = observeAgentSession(session, now)
+      const activitySemantic = observation.semantic
+      refreshAt = Math.min(refreshAt, agentStatusRefreshAt(session, now, observation))
       const old = cache.get(session.id), name = input.agentNames[session.id]
       const timeline = sameTimelines && old?.session?.kind === 'agent' && old.session.control.agentSessionId === session.control.agentSessionId
         ? old.timeline : focusTimelineForSession(input.timelines[session.id], session.control.agentSessionId)
@@ -513,6 +543,7 @@ function createFocusProjectionCache() {
         && (!timeline?.items.length || session.semanticStatus?.state === 'working' || Boolean(session.currentActivity)) && !needsYou(session) && session.status.state !== 'error'
       if (old?.session && now < (old.model?.nativeSubagents?.refreshAt ?? old.coordinationModel?.nativeSubagents?.refreshAt ?? Infinity) && (!coordination || old.lane !== 'pmo' || old.coordinationModel) && old.deferred === deferred && old.activitySemantic === activitySemantic && sameSessionPresentation(old.session, session, now) && old.timeline === timeline && (mode !== undefined ? sameTimelineStamp(old.stamp, timeline) : !old.conversation || sameConversationFacts(old.conversation, timeline)) && old.name === name && old.durableLabel === durableLabel && old.promptTitle === promptTitle && old.config === input.config && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots) {
         old.session = session
+        old.row = row ?? (old.lane === 'pmo' ? coordinationRows.length : rows.length)
         if (old.model) { rows.push(old.model); laneRows.push(old.laneModel!) }
         else if (old.lane === 'pmo') {
           if (coordination) coordinationRows.push(old.coordinationModel!)
@@ -521,6 +552,7 @@ function createFocusProjectionCache() {
       }
       const sameOwner = old?.session && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots && old.config === input.config && old.session.hostId === session.hostId && old.session.workspacePath === session.workspacePath
       const { workspace, topicId, lane } = sameOwner ? old : scopeFor(session)
+      const index = row ?? (lane === 'pmo' ? coordinationRows.length : rows.length)
       let model: FocusContext | null = null
       let laneModel: FocusContext | null = null
       let coordinationModel: FocusContext | null = null
@@ -550,12 +582,20 @@ function createFocusProjectionCache() {
         laneModel = old?.laneModel && sameLaneFacts(old.laneModel, model) ? old.laneModel : model
         laneRows.push(laneModel)
       }
-      cache.set(session.id, { session, activitySemantic, timeline, stamp: conversation ?? (mode !== undefined ? focusTimelineStamp(timeline) : undefined), deferred, conversation, name, durableLabel, promptTitle, config: input.config, workspace, topicId, lane, model, laneModel, coordinationModel })
+      cache.set(session.id, { row: index, session, activitySemantic, timeline, stamp: conversation ?? (mode !== undefined ? focusTimelineStamp(timeline) : undefined), deferred, conversation, name, durableLabel, promptTitle, config: input.config, workspace, topicId, lane, model, laneModel, coordinationModel })
     }
-    for (const id of cache.keys()) if (!retained.has(id)) cache.delete(id)
-    const contexts = sameItems(result.contexts, rows) ? result.contexts : rows
-    const laneContexts = sameItems(result.laneContexts, laneRows) ? result.laneContexts : laneRows
-    const coordinationContexts = sameItems(result.coordinationContexts, coordinationRows) ? result.coordinationContexts : coordinationRows
+    if (row === undefined) for (const id of cache.keys()) if (!retained.has(id)) cache.delete(id)
+    const publish = (before: FocusContext[], updates: FocusContext[]) => {
+      if (row === undefined) return sameItems(before, updates) ? before : updates
+      const update = updates[0]
+      if (!update || update === before[row]) return before
+      const next = before.slice()
+      next[row] = update
+      return next
+    }
+    const contexts = publish(result.contexts, rows)
+    const laneContexts = publish(result.laneContexts, laneRows)
+    const coordinationContexts = publish(result.coordinationContexts, coordinationRows)
     if (contexts !== result.contexts || laneContexts !== result.laneContexts || coordinationContexts !== result.coordinationContexts) {
       result = { contexts, laneContexts, coordinationContexts }
     }
