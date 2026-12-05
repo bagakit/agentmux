@@ -1,7 +1,7 @@
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from './agent-focus'
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceBranchesSnapshot } from '../../../shared/contracts'
 import type { FocusContext } from './focus-context'
-import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
+import { isKnownAgentTime, projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import type { AgentSessionHistoryDescriptor, AgentTimelineSnapshot } from '@agentmux/core'
 import { scratchTopicKind, scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { topicSpaceIconTarget } from './space-object-appearance'
@@ -204,21 +204,19 @@ export function focusProjectMembers(lanes: readonly FocusProjectLane[]) {
 
 /** A current Context replaces only its own saved card. An earlier project
  * or a different Host can still need the same Session's Timeline. */
-export function retainedFocusProjectVisits(entries: readonly AgentFocusHistoryEntry[], current: ReadonlyMap<string, true>, now = Date.now()) {
+export function retainedFocusProjectVisits(entries: readonly AgentFocusHistoryEntry[], current: ReadonlyMap<string, true>) {
   const visits: { entry: AgentFocusHistoryEntry; identity: AgentFocusHistoryIdentity; project: NonNullable<AgentFocusHistoryIdentity['project']> }[] = []
   const hosts = new Map<string, Set<string>>()
-  let futureFocusTimes: number[] | undefined
   for (const entry of entries) {
     const identity = entry.identity
     if (identity?.kind !== 'agent' || !identity.hostId || !identity.project?.id || !identity.project.name) continue
     if (current.has(projectMemberKey(identity.hostId, identity.project.id, entry.sessionId))) continue
     visits.push({ entry, identity, project: identity.project })
-    if (entry.focusedAt > now && Number.isSafeInteger(entry.focusedAt)) (futureFocusTimes ??= []).push(entry.focusedAt)
     const sessionHosts = hosts.get(entry.sessionId) ?? new Set<string>()
     sessionHosts.add(identity.hostId)
     hosts.set(entry.sessionId, sessionHosts)
   }
-  return { visits, hosts, futureFocusTimes: futureFocusTimes?.sort((a, b) => b - a) }
+  return { visits, hosts }
 }
 
 /** Only retained observations contribute historical projects. Never fabricate
@@ -226,6 +224,7 @@ export function retainedFocusProjectVisits(entries: readonly AgentFocusHistoryEn
 export function deriveRetainedFocusProjects(retained: ReturnType<typeof retainedFocusProjectVisits>, options: {
   now?: number; sources?: readonly AgentSessionHistoryDescriptor[]; sourcesAvailable?: boolean
   timelines?: Readonly<Record<string, AgentTimelineSnapshot>>
+  onFuture?: (at: number) => void
 } = {}): FocusRetainedProject[] {
   const now = options.now ?? Date.now()
   const projects = new Map<string, FocusRetainedProject>()
@@ -235,10 +234,10 @@ export function deriveRetainedFocusProjects(retained: ReturnType<typeof retained
   const observations = new Map<string, Map<string, AgentFocusHistoryEntry>>()
   for (const { entry, identity, project } of retained.visits) {
     const key = focusProjectKey(identity.hostId, project.id)
-    const lastFocusedAt = Number.isSafeInteger(entry.focusedAt) && entry.focusedAt > 0 && entry.focusedAt <= now ? entry.focusedAt : null
+    const lastFocusedAt = isKnownAgentTime(entry.focusedAt, now, options.onFuture) ? entry.focusedAt : null
     const visits = observations.get(key) ?? new Map<string, AgentFocusHistoryEntry>()
     const visit = visits.get(entry.sessionId)
-    const previousAt = visit && Number.isSafeInteger(visit.focusedAt) && visit.focusedAt > 0 && visit.focusedAt <= now ? visit.focusedAt : null
+    const previousAt = visit && isKnownAgentTime(visit.focusedAt, now) ? visit.focusedAt : null
     if (!visit || lastFocusedAt !== null && (previousAt === null || lastFocusedAt > previousAt)) visits.set(entry.sessionId, entry)
     observations.set(key, visits)
     const sessionKey = JSON.stringify([identity.hostId, entry.sessionId])
@@ -248,7 +247,7 @@ export function deriveRetainedFocusProjects(retained: ReturnType<typeof retained
     let lastActivityAt = activityBySession.get(sessionKey)
     if (lastActivityAt === undefined) {
       const timeline = options.timelines?.[entry.sessionId]
-      lastActivityAt = projectAgentTimelineTimes({ hostId: identity.hostId, agentSessionId: entry.sessionId }, timeline, undefined, now).lastActivityAt
+      lastActivityAt = projectAgentTimelineTimes({ hostId: identity.hostId, agentSessionId: entry.sessionId }, timeline, undefined, now, options.onFuture).lastActivityAt
       activityBySession.set(sessionKey, lastActivityAt)
     }
     const previous = projects.get(key)
@@ -261,7 +260,7 @@ export function deriveRetainedFocusProjects(retained: ReturnType<typeof retained
   }
   for (const project of projects.values()) {
     project.observations = [...observations.get(project.key)!.values()].sort((a, b) => {
-      const time = (entry: AgentFocusHistoryEntry) => Number.isSafeInteger(entry.focusedAt) && entry.focusedAt > 0 && entry.focusedAt <= now ? entry.focusedAt : -Infinity
+      const time = (entry: AgentFocusHistoryEntry) => isKnownAgentTime(entry.focusedAt, now) ? entry.focusedAt : -Infinity
       return time(b) - time(a) || a.sessionId.localeCompare(b.sessionId)
     })
     const recorded = [...members.get(project.key)!.values()]

@@ -493,13 +493,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const now = Date.now()
   const previousVisits = useRef<ReturnType<typeof retainedFocusProjectVisits> | null>(null)
   const retained = useMemo(() => {
-    const next = retainedFocusProjectVisits(executionHistory, membership, now)
+    const next = retainedFocusProjectVisits(executionHistory, membership)
     const previous = previousVisits.current
     // Opening a current card adds a visit excluded from saved projects. Keep their
-    // Timeline reader only while the same ordered observations and clock boundaries survive.
+    // Timeline reader while the same ordered observations survive.
     if (previous && previous.visits.length === next.visits.length &&
-      next.visits.every(({ entry }, index) => entry === previous.visits[index]!.entry) &&
-      shallow(previous.futureFocusTimes, next.futureFocusTimes)) return previous
+      next.visits.every(({ entry }, index) => entry === previous.visits[index]!.entry)) return previous
     previousVisits.current = next
     return next
   }, [executionHistory, membership])
@@ -530,11 +529,23 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     }
   }, [retained])
   const timelines = useAppStore(useShallow(state => selectVisitTimelines(state, addressingVisible)))
-  // After a clock rollback, only reaching another recorded visit changes the saved projection.
-  const reachedVisit = retained.futureFocusTimes?.find(at => at <= now)
-  const retainedProjects = useMemo(() => deriveRetainedFocusProjects(retained, {
-    now, timelines, sources: catalogue.sources, sourcesAvailable: catalogue.available
-  }), [retained, timelines, catalogue.sources, catalogue.available, reachedVisit])
+  // Visits and native task events can both be ahead of the local clock.
+  const readProjects = useMemo(() => {
+    let projects: ReturnType<typeof deriveRetainedFocusProjects>
+    let from = Infinity, until = -Infinity
+    return (at: number) => {
+      if (from <= at && at < until) return projects
+      let next = Infinity
+      projects = deriveRetainedFocusProjects(retained, {
+        now: at, timelines, sources: catalogue.sources, sourcesAvailable: catalogue.available,
+        onFuture: time => { next = Math.min(next, time) }
+      })
+      from = at
+      until = next
+      return projects
+    }
+  }, [retained, timelines, catalogue.sources, catalogue.available])
+  const retainedProjects = readProjects(now)
   const searchingMetadata = taskSearchVisible && Boolean(trimmedQuery)
   const searchCatalog = useMemo(() => searchingMetadata ? focusSearchCatalog(navigationCatalog, agentRegionExecution) : null,
     [searchingMetadata, navigationCatalog, executionRows])

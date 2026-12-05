@@ -12,14 +12,19 @@ type Target = { hostId: string; agentSessionId: string }
 
 const taskStates: ReadonlySet<AgentDisplayState> = new Set(['working', 'waiting', 'blocked', 'done', 'error'])
 
-export function isKnownAgentTime(at: number | null | undefined, now: number): at is number {
-  return at != null && Number.isSafeInteger(at) && at > 0 && at <= now
+type FutureTime = (at: number) => void
+
+/** A cached reader can expire when an otherwise valid observation becomes current. */
+export function isKnownAgentTime(at: number | null | undefined, now: number, onFuture?: FutureTime): at is number {
+  if (at == null || !Number.isSafeInteger(at) || at <= 0) return false
+  if (at > now) onFuture?.(at)
+  return at <= now
 }
 
-export function agentTaskStateTime(activity: TaskState | undefined, now = Date.now()): number | undefined {
+export function agentTaskStateTime(activity: TaskState | undefined, now = Date.now(), onFuture?: FutureTime): number | undefined {
   if (!activity || !isAgentActivityStatusSource(activity.source)) return undefined
-  const entry = taskStates.has(activity.state) && isKnownAgentTime(activity.stateEnteredAt, now) ? activity.stateEnteredAt : 0
-  const aggregate = isKnownAgentTime(activity.aggregateActivityAt, now) ? activity.aggregateActivityAt : 0
+  const entry = taskStates.has(activity.state) && isKnownAgentTime(activity.stateEnteredAt, now, onFuture) ? activity.stateEnteredAt : 0
+  const aggregate = isKnownAgentTime(activity.aggregateActivityAt, now, onFuture) ? activity.aggregateActivityAt : 0
   return Math.max(entry, aggregate) || undefined
 }
 
@@ -32,12 +37,12 @@ const taskTimelineEvidence = {
   system_message: 'none'
 } satisfies Record<AgentTimelineItem['kind'], 'event' | 'state' | 'none'>
 
-function nativeTaskTime(item: AgentTimelineItem, now: number): number | undefined {
+function nativeTaskTime(item: AgentTimelineItem, now: number, onFuture?: FutureTime): number | undefined {
   if (!isAgentActivityStatusSource(item.source)) return undefined
   const evidence = taskTimelineEvidence[item.kind]
   if (evidence === 'event') return item.createdAt
   if (evidence === 'state' && item.activityState && 'state' in item.activityState) {
-    return agentTaskStateTime({ source: item.source, ...item.activityState }, now)
+    return agentTaskStateTime({ source: item.source, ...item.activityState }, now, onFuture)
   }
   return undefined
 }
@@ -52,14 +57,14 @@ function confirmedHumanInput(item: AgentTimelineItem): boolean {
 }
 
 /** One bounded projection from the original owner's accepted records. Policy never uses updatedAt or observedAt. */
-export function projectAgentTimelineTimes(target: Target, timeline: Timeline | undefined, activity?: TaskState, now = Date.now()) {
-  let lastActivityAt = agentTaskStateTime(activity, now) ?? 0
+export function projectAgentTimelineTimes(target: Target, timeline: Timeline | undefined, activity?: TaskState, now = Date.now(), onFutureActivity?: FutureTime) {
+  let lastActivityAt = agentTaskStateTime(activity, now, onFutureActivity) ?? 0
   let lastHumanInputAt = 0
   if (timeline?.agentSessionId === target.agentSessionId && (timeline.sourceHostId === undefined || timeline.sourceHostId === target.hostId)) {
     for (const item of timeline.items) {
       if (item.agentSessionId !== target.agentSessionId) continue
-      const taskAt = nativeTaskTime(item, now)
-      if (isKnownAgentTime(taskAt, now)) lastActivityAt = Math.max(lastActivityAt, taskAt)
+      const taskAt = nativeTaskTime(item, now, onFutureActivity)
+      if (isKnownAgentTime(taskAt, now, onFutureActivity)) lastActivityAt = Math.max(lastActivityAt, taskAt)
       if (isKnownAgentTime(item.createdAt, now) && confirmedHumanInput(item)) lastHumanInputAt = Math.max(lastHumanInputAt, item.createdAt)
     }
   }
