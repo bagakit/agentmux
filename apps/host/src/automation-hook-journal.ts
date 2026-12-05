@@ -94,8 +94,8 @@ export class AutomationJournal {
     return subscriptions.map(subscription => {
       const { subscriptionId, source, scope } = subscription
       const executable = !scope?.range && supported(source.adapterId)
-      const details = agent && (!subscription.receiving || !rules?.delegated(subscriptionId)) ? {} :
-        rules?.describe(subscriptionId,executable) ?? (executable ? {executable,delegated:false,rules:[]} : {})
+      const details = agent && !subscription.receiving ? {} :
+        rules?.describe(subscriptionId,executable,agent) ?? (!agent && executable ? {executable,delegated:false,rules:[]} : {})
       return { subscriptionId, source, enabled: !!enabled?.get(subscriptionId), ...details, ...(!agent && {context:this.limits(subscription)}) }
     })
   }

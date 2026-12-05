@@ -11,6 +11,7 @@ const examples = { group: 'Group message', mention: 'Group @me', direct: 'Direct
 const choices = hookEvents.map(value => ({ value, label: examples[value] }))
 
 function reading(scope: Scope, rule: HookRule, event: Event) {
+  if (rule.destination?.kind === 'mote') return 'Event and count only. Main can check messages separately within its subscription.'
   if (!rule.access || rule.thread !== 'reuse') return 'Event and count only. This rule gives no access to messages.'
   const match = scope.read === 'metadata' ? 'Message details only. This Mote cannot read text.'
     : scope.retention === 'metadata' ? 'Message details only. This source keeps no text for new messages.'

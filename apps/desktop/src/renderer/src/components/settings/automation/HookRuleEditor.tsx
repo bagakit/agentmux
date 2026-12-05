@@ -67,6 +67,7 @@ export function HookRuleEditor({ event, rule, available, saving, onSave, receivi
       <div>
         <strong>{title}</strong>
         {rule && <p>{state} · {ruleDestination(rule)} · v{revision} · {rule.access ? accessLabels[rule.access] : 'Count only'}</p>}
+        {rule?.managedByMain && <p>Managed by Main. Saving or pausing this rule takes it out of Main’s control.</p>}
         {rule?.destination && address(rule.destination) && <details className="context-home"><summary>Destination ID</summary><code>{address(rule.destination)}</code></details>}
       </div>
       <div className="context-actions">

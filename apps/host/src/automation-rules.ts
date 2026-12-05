@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { AgentMuxError, parseAutomationConversationTarget, type AutomationHook, type AutomationHookExecution, type AutomationHookParamsMap,
-  type AutomationHookRule, type ContextSignal, type ContextSubscription } from '@agentmux/core'
+  type AutomationHookRule, type ContextSignal, type ContextSubscription, type DelegatedHookObservation } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { appendSignals } from './context/human/signals.js'
 import { sourceKey } from './context/human/sources.js'
@@ -18,15 +18,26 @@ function decodeRule(body: string): Rule {
   const { conversationEnabled, ...rule } = JSON.parse(body)
   return conversationEnabled === undefined ? rule : { ...rule, enabled:conversationEnabled }
 }
-type Row = { id:string; subscription:string; event:Rule['event']; body:string; start:number }
+type Row = { id:string; subscription:string; event:Rule['event']; body:string; start:number; managed:number }
 type Batch = { id:number; at:number; schedule:string; submission:string; subscription:string; revision:number; event:Rule['event']; status:AutomationHookExecution['status']; size:number }
 const denied = (): never => { throw new AgentMuxError('Check the original live grant, delegation and adapter.', 'CONTROL_PERMISSION_DENIED') }
 const conflict = (): never => { throw new AgentMuxError('Read the current event rules before editing this revision.', 'INVALID_CONTROL_REQUEST') }
+
+// Every delegation permits count-only Threads. Sending to the private Main and
+// reading matches in a dedicated Thread are separate choices, never additive.
+function permits(rule:AutomationHookRule, scope:DelegatedHookObservation | null | undefined) {
+  if (rule.destination) return rule.destination.kind === 'mote' && scope === 'main'
+  if (!rule.access) return true
+  return rule.thread === 'reuse' && (scope === 'around' || scope === 'hits' && rule.access === 'hits')
+}
 
 // Only executable rules create watches. A separate live cursor prevents browsing,
 // review, heartbeat sync or personal range imports from consuming a trigger.
 export const ruleSchema = `
   CREATE TABLE IF NOT EXISTS hook_delegates (subscription TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS hook_observation (
+    subscription TEXT PRIMARY KEY REFERENCES hook_delegates(subscription) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK(scope IN ('main','hits','around')));
   CREATE TABLE IF NOT EXISTS hook_rules (id TEXT PRIMARY KEY, subscription TEXT NOT NULL, event TEXT NOT NULL,
     body TEXT NOT NULL, start INTEGER NOT NULL, managed INTEGER NOT NULL, UNIQUE(subscription,event));
   CREATE TABLE IF NOT EXISTS hook_watches (subscription TEXT PRIMARY KEY, since INTEGER NOT NULL, cursor TEXT, more INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL, issue TEXT);
@@ -45,26 +56,40 @@ export class AutomationRules {
   constructor(private readonly db: DatabaseSync,
     private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T) {}
 
-  delegated(subscription: string) {
-    return !!this.db.prepare('SELECT 1 FROM hook_delegates WHERE subscription=?').get(subscription)
+  // A page can include grants from before observation existed. Inspecting them
+  // must neither migrate the database nor infer a scope from saved rules.
+  private grantQuery?: StatementSync
+  private grant(subscription:string) {
+    if (!this.grantQuery) {
+      const scoped = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_observation'").get()
+      this.grantQuery = this.db.prepare(scoped
+        ? 'SELECT scope FROM hook_delegates LEFT JOIN hook_observation USING(subscription) WHERE subscription=?'
+        : 'SELECT NULL AS scope FROM hook_delegates WHERE subscription=?')
+    }
+    return this.grantQuery.get(subscription) as { scope:DelegatedHookObservation | null } | undefined
   }
 
   private rows(subscription: string) {
     return this.db.prepare('SELECT * FROM hook_rules WHERE subscription=?').all(subscription) as Row[]
   }
 
-  describe(subscription:string, executable:boolean): Partial<AutomationHook> {
-    const delegated = this.delegated(subscription)
+  describe(subscription:string, executable:boolean, agent=false): Partial<AutomationHook> {
+    const grant = this.grant(subscription)
+    if (agent && !grant) return {}
     const issue = this.db.prepare('SELECT issue FROM hook_watches WHERE subscription=?').get(subscription)?.issue
     const rules = this.rows(subscription).map(row => {
       const rule = decodeRule(row.body)
-      return rule.enabled && issue ? { ...rule, issue:String(issue) } : rule
+      return { ...rule, ...(row.managed && (rule.access || rule.destination) && { managedByMain:true as const }),
+        ...(rule.enabled && issue && { issue:String(issue) }) }
     })
-    return executable || delegated || rules.length ? { executable, delegated, rules } : {}
+    return executable || grant || rules.length ? { executable, delegated:!!grant, rules,
+      ...(grant?.scope && {delegatedObservation:grant.scope}) } : {}
   }
 
   private cancel(id:string) {
-    this.db.prepare("UPDATE hook_batches SET status='cancelled' WHERE rule=? AND (status='pending' OR (status='unknown' AND due<0))").run(id)
+    // Prefer hook_preparing by rule over walking the scheduler's global due range.
+    this.db.prepare(`UPDATE hook_batches SET status='cancelled'
+      WHERE rule=? AND (status='pending' OR (status='unknown' AND likely(due<0)))`).run(id)
   }
 
   /** Keep prompts and original receipts. Never replay a pending batch from a prior delivery period. */
@@ -91,23 +116,31 @@ export class AutomationRules {
     this.db.prepare('DELETE FROM hook_rules WHERE subscription=?').run(subscription)
   }
 
-  configure({subscriptionId: sub,rule,enabled,delegated}:Settings, executable:boolean, agent:boolean, receiving=true) {
+  configure({subscriptionId: sub,rule,enabled,delegated,delegatedObservation}:Settings, executable:boolean, agent:boolean, receiving=true) {
     const db = this.db, now = Date.now()
-    if (agent && (!rule || rule.destination || rule.access || !this.delegated(sub))) denied()
+    if (agent) {
+      const grant = this.grant(sub)
+      if (delegated !== undefined || !rule || !grant || !permits(rule,grant.scope)) denied()
+    }
     // Older databases remain read-only on inspection. Add the optional snapshot
     // at the first explicit destination write, in the same settings transaction.
     if (rule?.destination && !db.prepare("SELECT 1 FROM pragma_table_info('hook_batches') WHERE name='destination'").get())
       db.exec('ALTER TABLE hook_batches ADD COLUMN destination TEXT')
-    if (delegated === true) {
-      if (!executable) denied()
-      db.prepare('INSERT OR IGNORE INTO hook_delegates VALUES (?)').run(sub)
-    } else if (delegated === false) {
+    if (delegated !== undefined) {
+      if (delegated && !executable) denied()
+      // Replace the whole grant. Its optional scope cascades on revoke, even
+      // when a previous Host removes the original count-only delegation.
       db.prepare('DELETE FROM hook_delegates WHERE subscription=?').run(sub)
-      for (const row of db.prepare('SELECT id,body FROM hook_rules WHERE subscription=? AND managed=1').all(sub)) {
-        const saved = decodeRule(String(row.body))
-        if (!saved.enabled) continue
-        this.cancel(String(row.id))
-        db.prepare('UPDATE hook_rules SET body=? WHERE id=?').run(encodeRule({...saved,enabled:false,revision:saved.revision+1}),row.id!)
+      if (delegated) {
+        db.prepare('INSERT INTO hook_delegates VALUES (?)').run(sub)
+        if (delegatedObservation) db.prepare('INSERT INTO hook_observation VALUES (?,?)').run(sub,delegatedObservation)
+      }
+      for (const row of this.rows(sub)) {
+        if (!row.managed) continue
+        const saved = decodeRule(row.body)
+        if (!saved.enabled || delegated && permits(saved,delegatedObservation)) continue
+        this.cancel(row.id)
+        db.prepare('UPDATE hook_rules SET body=? WHERE id=?').run(encodeRule({...saved,enabled:false,revision:saved.revision+1}),row.id)
       }
     }
     if (rule) {
@@ -117,7 +150,7 @@ export class AutomationRules {
       const revision = saved?.revision ?? 0
       if (revision !== rule.revision || (!previous && !enabled)) conflict()
       // A full replacement also changes any omitted user-only settings.
-      if (agent && (saved?.access || saved?.destination)) denied()
+      if (agent && !previous?.managed && (saved?.access || saved?.destination)) denied()
       // A change of disclosure scope must not expose old dedicated history to a new prompt owner.
       const separate = saved && saved.access !== rule.access
       if (previous) {

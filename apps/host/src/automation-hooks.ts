@@ -48,8 +48,10 @@ export class AutomationHooks implements AutomationHookPort {
       return page as AutomationHookResultMap[M]
     }
     if ('enabled' in params && params.rule?.destination) {
-      if (caller.agent || !this.runner) denied()
-      if (params.enabled) await this.runner.validateDestination(params.target,params.rule,caller)
+      // The original Mote is qualified by withHookRole. A delegated caller
+      // cannot use target validation to inspect other Agents or Threads.
+      if (!this.runner || caller.agent && params.rule.destination.kind !== 'mote') denied()
+      if (!caller.agent && params.enabled) await this.runner.validateDestination(params.target,params.rule,caller)
     }
     return this.role.withHookRole(params.target, caller, mote => {
       if ('enabled' in params) {

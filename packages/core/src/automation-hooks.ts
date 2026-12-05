@@ -8,6 +8,10 @@ import { id, integer, parseContextSignal, type ContextSignal, parseContextSource
 import type { UserContextCaller } from './context/amux.js'
 
 export type AutomationHookEvent = 'group' | 'mention' | 'direct'
+/** Additional execution choice granted by the person for one live subscription.
+ * Omission retains the original count-only Thread delegation. */
+export type DelegatedHookObservation = 'main' | 'hits' | 'around'
+
 export type AutomationHookRule = AutomationConversationChoice & {
   access?: 'hits' | 'around'
   event: AutomationHookEvent; prompt: string
@@ -25,8 +29,8 @@ export type AutomationHook = {
   /** The local user's current limits on future arrivals. Saved rules alone do not start delivery. */
   context?: { receiving: boolean; read: 'full' | 'summary' | 'metadata'; retention: 'full' | 'metadata'; archive: boolean }
   subscriptionId: string; source: ContextSource; enabled: boolean
-  executable?: boolean; delegated?: boolean
-  rules?: (AutomationHookRule & { enabled: boolean; issue?: string })[] }
+  executable?: boolean; delegated?: boolean; delegatedObservation?: DelegatedHookObservation
+  rules?: (AutomationHookRule & { enabled: boolean; issue?: string; managedByMain?: true })[] }
 export type AutomationHookReceipt = {
   id: number; at: number; subscriptionId: string; scheduleId: string; submissionId: string; through: number; execution?: AutomationHookExecution
 }
@@ -37,7 +41,7 @@ export type AutomationHookParamsMap = {
   'automation.hits': HitAddress & { after?:number; limit?:number }
   'automation.hit': HitAddress & { sequence:number; before?:number; after?:number }
   'automation.hooks': Home & { after?: string; subscriptionId?: string }
-  'automation.hook': Home & { subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean }
+  'automation.hook': Home & { subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean; delegatedObservation?: DelegatedHookObservation }
   'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number }
 }
 export type AutomationHookResultMap = {
@@ -64,12 +68,18 @@ function invalid(code: typeof request | typeof response): never {
   throw new AgentMuxError('Expected an exact local Automation hook, history window and matching receipt.', code)
 }
 
+function checkDelegation(item: Record<string, unknown>, code: typeof request | typeof response) {
+  if ('delegated' in item && typeof item.delegated !== 'boolean') invalid(code)
+  if ('delegatedObservation' in item && (item.delegated !== true ||
+      !['main', 'hits', 'around'].includes(id(item.delegatedObservation, code)))) invalid(code)
+}
+
 export function parseAutomationHookParams<M extends AutomationHookMethod>(method: M, value: unknown): AutomationHookParamsMap[M] {
   const keys = {
     'automation.hits':['target','receiptId','after','limit'],
     'automation.hit':['target','receiptId','sequence','before','after'],
     'automation.hooks': ['target', 'after', 'subscriptionId'],
-    'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated'],
+    'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated', 'delegatedObservation'],
     'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit']
   }
   if (!isAutomationHookMethod(method)) invalid(request)
@@ -86,7 +96,8 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
     }
   } else if (method === 'automation.hook') {
     id(p.subscriptionId, request)
-    if (typeof p.enabled !== 'boolean' || ('delegated' in p && (typeof p.delegated !== 'boolean' || 'rule' in p))) invalid(request)
+    checkDelegation(p, request)
+    if (typeof p.enabled !== 'boolean' || 'delegated' in p && 'rule' in p) invalid(request)
     if ('rule' in p) checkRule(p.rule, request)
   } else if (method === 'automation.hooks') {
     if ('subscriptionId' in p) {
@@ -116,10 +127,11 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
 
 function checkRule(value: unknown, code: typeof request | typeof response) {
   const item = rpcRecord(value, ['event','access','thread','destination','prompt','debounceMs','maxWaitMs','revision',
-    ...(code === response ? ['enabled','issue'] : [])], code)
+    ...(code === response ? ['enabled','issue','managedByMain'] : [])], code)
+  let destination: AutomationConversationTarget | undefined
   if ('destination' in item) {
     if ('thread' in item) invalid(code)
-    parseAutomationConversationTarget(item.destination, code)
+    destination = parseAutomationConversationTarget(item.destination, code)
   } else if (!isMoteScheduleThreadPolicy(item.thread)) invalid(code)
   if ('access' in item && (item.thread !== 'reuse' || item.access !== 'hits' && item.access !== 'around')) invalid(code)
   if (!['group','mention','direct'].some(key => key === item.event) ||
@@ -128,19 +140,22 @@ function checkRule(value: unknown, code: typeof request | typeof response) {
       integer(item.maxWaitMs,code,1) > 3600000 || integer(item.debounceMs,code) > Number(item.maxWaitMs)) invalid(code)
   integer(item.revision,code,code === response ? 1 : 0)
   if (code === response && typeof item.enabled !== 'boolean') invalid(response)
+  if ('managedByMain' in item && (item.managedByMain !== true ||
+      !item.access && destination?.kind !== 'mote')) invalid(code)
   if ('issue' in item) id(item.issue,code)
   return item.event
 }
 
 function hook(value: unknown): AutomationHook {
-  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','executable','rules','context'], response)
+  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','delegatedObservation','executable','rules','context'], response)
   if ('context' in item) {
     const view = rpcRecord(item.context, ['receiving','read','retention','archive'], response)
     if (typeof view.receiving !== 'boolean' || typeof view.archive !== 'boolean' ||
       !['metadata','summary','full'].includes(id(view.read)) ||
       view.retention !== 'full' && view.retention !== 'metadata') invalid(response)
   }
-  if (typeof item.enabled !== 'boolean' || ('delegated' in item && typeof item.delegated !== 'boolean') ||
+  checkDelegation(item, response)
+  if (typeof item.enabled !== 'boolean' ||
       ('executable' in item && typeof item.executable !== 'boolean')) invalid(response)
   if ('rules' in item && (!Array.isArray(item.rules) || item.rules.length > 3 ||
       new Set(item.rules.map(rule => checkRule(rule,response))).size !== item.rules.length)) invalid(response)
@@ -247,7 +262,8 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
     return history(value, input) as AutomationHookResultMap[M]
   if (method === 'automation.hook' && 'enabled' in input) {
     const result = hook(value)
-    if (result.subscriptionId !== input.subscriptionId || input.delegated !== undefined && !!result.delegated !== input.delegated) invalid(response)
+    if (result.subscriptionId !== input.subscriptionId || input.delegated !== undefined &&
+        (!!result.delegated !== input.delegated || result.delegatedObservation !== input.delegatedObservation)) invalid(response)
     if (input.rule) {
       const saved = result.rules?.find(rule => rule.event === input.rule!.event)
       if (!saved || saved.enabled !== input.enabled || saved.revision !== input.rule.revision + 1 ||

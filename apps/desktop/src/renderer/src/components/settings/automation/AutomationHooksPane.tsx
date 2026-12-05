@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { Switch } from '@agentmux/client-ui/input'
+import { NativeSelect, Switch } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookParamsMap, AutomationHookResultMap } from '@agentmux/core'
 import { hookEvents } from '../../../lib/mote-automation'
@@ -13,6 +13,13 @@ import type { SettingsPaneProps } from '../settings-catalog'
 import { LocalMotePane, type Home } from '../context/LocalMotePane'
 import { useSettingsSave } from '../SettingsSaveBar'
 import './automation-hooks.css'
+
+const observationOptions = {
+  '': ['Counts only', 'Threads receive the event and count. Managing hooks grants no message access.'],
+  main: ['Wake private Main', 'Main can send events to its own conversation and check messages using its existing subscription.'],
+  hits: ['Thread · Matches', 'Main can let a dedicated Thread read the messages that triggered its run.'],
+  around: ['Thread · Matches and context', 'Main can let a dedicated Thread read matches and up to five shared messages on each side.']
+} satisfies Record<NonNullable<AutomationHook['delegatedObservation']> | '', [string, string]>
 
 function HookRules({ home, active, onNavigate, selected, drafts }: Pick<SettingsPaneProps, 'active' | 'onNavigate'> & {
   home: Home; selected: string | undefined; drafts: HookDrafts
@@ -66,6 +73,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
       page.hooks.length ? <ul>{page.hooks.map(hook => {
         const { subscriptionId, source, enabled, delegated, executable } = hook
         const chat = source.channelId + ' · ' + source.accountId
+        const observation = hook.delegatedObservation ?? ''
         const available = !home.archived && !!executable
         const route = JSON.stringify({ target: home.target, subscriptionId })
         const status = !hook.context ? 'Status unknown' : hook.context.archive ? 'History only'
@@ -100,8 +108,20 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             <Switch aria-label={'Allow Main to manage hooks for ' + chat}
               checked={!!delegated} disabled={save.saving || (!available && !delegated)} onChange={() => void change(hook, { enabled, delegated: !delegated })} />
           </div>}
+          {delegated && <div>
+            <label>What Main can set up
+              <NativeSelect aria-label={'Observation permission for ' + chat} disabled={save.saving || !available}
+                value={observation} onChange={e => {
+                  const scope = e.target.value as keyof typeof observationOptions
+                  void change(hook, { enabled, delegated: true, ...(scope && { delegatedObservation: scope }) })
+                }}>
+                {Object.entries(observationOptions).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
+              </NativeSelect>
+            </label>
+            <p>{observationOptions[observation][1]} Reading limits still apply. Changing this pauses Main’s rules outside the new scope.</p>
+          </div>}
           <details><summary>What can Main see?</summary>
-            <p>This Mote’s private Main can see the subscription ID, account, chat and calendar setting. Managing hooks grants no message access.</p>
+            <p>This Mote’s private Main can see the subscription ID, account, chat and calendar setting. Managing hooks grants no message access to Main. Check Access &amp; Permissions for its separate reading limits.</p>
           </details>
           {hookEvents.map(event => {
             const rule = hook.rules?.find(item => item.event === event)
