@@ -196,10 +196,11 @@ async function managedFixture(initialSaveBusy=false, retainedPrompt?: string, re
   let manager=make()
   await manager.start()
   if(retainedPrompt) await manager.call('schedule.create',{target:{hostId:'local',agentSessionId:'main',providerId:f.client.agentSession('main').providerId,workspacePath:f.root},everyMs:60000,prompt:retainedPrompt,managedSource:{sourceId:motePresenceSourceId(snapshot.identity),revision:snapshot.roleRevision},operationId:'retained-original-maintenance'})
-  let presence=createHostMotePresence({configurationPath,spatial,files,main,schedules:manager,clients:f.coreClients})
+  const contextHeartbeat = vi.fn(async (_target: typeof target, _loop: core.ContinuousProgressLoop) => {})
+  let presence=createHostMotePresence({configurationPath,spatial,files,main,schedules:manager,clients:f.coreClients,contextHeartbeat})
   cleanup.push(async()=>{presence.dispose();await manager.stop()})
   await manager.check(clock);await manager.check(clock)
-  return {f,snapshot,files,store,sent,target,main,saveBusy:(value:boolean)=>initialSaveBusy=value,get presence(){return presence},get manager(){return manager},loop:()=>manager.list()[0]!,advance:()=>clock+=60000,at:(value:number)=>clock=value,filesAvailable:(value:boolean,notify=true)=>{available=value;if(notify)presence.invalidate(target)},enabled:(value:boolean)=>{enabled=value;presence.invalidate(target)},busy:(value:boolean)=>busy=value,outcome:(value:typeof outcome)=>outcome=value,async restart(){presence.dispose();await manager.stop();manager=make();presence=createHostMotePresence({configurationPath,spatial,files,main,schedules:manager,clients:f.coreClients});await manager.start();await manager.check(clock)}}
+  return {f,snapshot,files,store,sent,target,main,contextHeartbeat,saveBusy:(value:boolean)=>initialSaveBusy=value,get presence(){return presence},get manager(){return manager},loop:()=>manager.list()[0]!,advance:()=>clock+=60000,at:(value:number)=>clock=value,filesAvailable:(value:boolean,notify=true)=>{available=value;if(notify)presence.invalidate(target)},enabled:(value:boolean)=>{enabled=value;presence.invalidate(target)},busy:(value:boolean)=>busy=value,outcome:(value:typeof outcome)=>outcome=value,async restart(){presence.dispose();await manager.stop();manager=make();presence=createHostMotePresence({configurationPath,spatial,files,main,schedules:manager,clients:f.coreClients});await manager.start();await manager.check(clock)}}
 }
 it('a supervision heartbeat freezes the exact original Mote input and shares the Main duties at the actual future-intent owner',async()=>{
   const f=await managedFixture(), loop=f.loop()
@@ -216,12 +217,17 @@ it('a supervision heartbeat freezes the exact original Mote input and shares the
   await f.manager.check(f.advance())
   expect(f.sent).toHaveLength(1)
   expect(f.sent[0].loop).toMatchObject({agentSessionId:'main',prompt:loop.prompt,managedSource:loop.managedSource})
+  expect(loop.managedScheduleNote).toContain('amux context --skill')
+  expect(f.contextHeartbeat).toHaveBeenCalledWith(f.target,expect.objectContaining({
+    managedSource:loop.managedSource,lastOutcome:'sent',lastInputRef:expect.objectContaining({managedSource:loop.managedSource})
+  }))
 })
 it('a retained supervision heartbeat body and an unknown claim survive owner restart without adopting new guidance',async()=>{
   const retained='Original previously arranged maintenance body.', retainedNote='Original previously arranged platform context.', f=await managedFixture(false,retained,retainedNote)
   f.outcome('unknown');await f.manager.check(f.advance())
   const frozen=structuredClone(f.loop()), intent=await f.f.client.readAgentFuturePromptIntent('main',frozen.futureIntentId!)
   expect(frozen).toMatchObject({prompt:retained,status:'paused',lastOutcome:'unknown'})
+  expect(f.contextHeartbeat).not.toHaveBeenCalled()
   expect(frozen.pendingCompletion?.operationId).toBe(f.sent[0].operationId)
   expect(intent?.message.systemContext).toContain(retainedNote);expect(intent?.message.systemContext).not.toContain(MOTE_SUPERVISION_GUIDANCE)
   expect(frozen.pendingCompletion?.agentMuxNote).toBe(intent!.message.systemContext)

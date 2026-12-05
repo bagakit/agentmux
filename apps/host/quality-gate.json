@@ -18,7 +18,9 @@
     "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
     "host-listener-lifetime": "apps/host/test/mesh-network-host-lifetime.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
-    "token-enrollment-restart": "apps/host/test/host-index-consumer.test.ts"
+    "token-enrollment-restart": "apps/host/test/host-index-consumer.test.ts",
+    "user-context-channel-cost": "apps/host/test/user-context-store.test.ts",
+    "user-context-membership": "apps/host/test/user-context-membership.test.ts"
   },
   "coverage": {
     "performance": [
@@ -30,7 +32,9 @@
       "ticket-discovery",
       "ticket-placement",
       "host-listener-lifetime",
-      "knowledge-consolidation"
+      "knowledge-consolidation",
+      "user-context-channel-cost",
+      "user-context-membership"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -42,5 +46,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "0eccb84ba33c5b0fd468776af28c4d30c7d087caa70c5301c187270dcca4af51"
+  "revision": "9c2f83540bbfcc149e71fb6c1e7a2ea4e1d5754c66700151042a3dbfe6e69274"
 }

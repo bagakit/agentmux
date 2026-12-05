@@ -1,5 +1,6 @@
 {
   "checks": {
+    "user-context-channel": "packages/connectors/test/user-context-channel.test.ts",
     "delivery-budget": "packages/connectors/test/publication-rate-limit-contract.test.ts",
     "delivery-scope-seek": "packages/connectors/test/publication-rate-limit-seek.test.ts",
     "telegram-publication": "packages/connectors/test/telegram-channel.test.ts",
@@ -11,6 +12,7 @@
   },
   "coverage": {
     "performance": [
+      "user-context-channel",
       "delivery-scope-seek",
       "telegram-publication",
       "ingress-custody"
@@ -25,5 +27,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ee2884de4ffd2549e4cf268bfb33e1e91b6530b1fb41ef71c3b7bd69d102e02e"
+  "revision": "7ec891b5f1e1459c2a141784e93647efa323982889f6baf3a241628ae53af5ad"
 }
