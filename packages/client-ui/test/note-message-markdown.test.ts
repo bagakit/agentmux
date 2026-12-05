@@ -66,3 +66,11 @@ it('preserves supported equations and tables without interpreting escapes as emp
   expect(body[1]?.type).toBe('table')
   expect(noteBlocksFromMessageMarkdown('\\*\\*字面\\*\\*')).toBeNull()
 })
+
+it.each(['- # Heading', '- > Quoted item', '>', '**Use `npm` first**', '[run `test`](https://example.org)'])('keeps a non-editable message block %s literal between supported blocks', source => {
+  const { body } = save(['**Before**', source, '## After'].join('\n\n'))
+  expect(body[0]?.content?.[0]?.marks).toEqual([{ type: 'bold' }])
+  expect(body[1]).toMatchObject({ type: 'noteRawBlock', attrs: { format: 'markdown', source } })
+  expect(noteBlocksFromMessageMarkdown(source)).toBeNull()
+  expect(body[2]?.type).toBe('heading')
+})
