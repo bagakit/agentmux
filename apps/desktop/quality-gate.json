@@ -411,6 +411,8 @@
     "mote-native-restart": "apps/desktop/test/mote-recovery-native.test.ts",
     "browser-toolbar-native-recovery": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/toolbar-preview-case.ts",
     "browser-workface-exit": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/workface-exit-case.ts",
+    "browser-host-placement": "apps/desktop/test/browser-presentation-placement.test.tsx",
+    "browser-recovery-placement": "apps/desktop/test/browser-recovery-first-presentation.test.tsx",
     "recall-rosters": "apps/desktop/test/note-participants.test.tsx",
     "note-editor-continuity": "apps/desktop/test/note-graph-entry.test.tsx",
     "conversation-snapshot-location": "apps/desktop/test/conversation-source-roles.test.tsx",
@@ -606,6 +608,7 @@
       "visible-conversation-latest",
       "local-render-work",
       "browser-window-return",
+      "browser-host-placement",
       "window-presentation-demand",
       "browser-sharing",
       "browser-overlay-recovery",
@@ -910,6 +913,8 @@
       "mote-native-restart",
       "browser-toolbar-native-recovery",
       "browser-workface-exit",
+      "browser-host-placement",
+      "browser-recovery-placement",
       "browser-mote-overlap",
       "recall-rosters",
       "note-editor-continuity",
@@ -1063,6 +1068,7 @@
       "terminal-history-batches",
       "original-source-reopen",
       "browser-window-return",
+      "browser-host-placement",
       "window-presentation-demand",
       "window-ipc-lifetime",
       "file-thumbnail-lifetime",
@@ -1103,5 +1109,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "2f1bb2304654f51094ceec70f18e42ccc30598d89915fa4c6e7b1542c15d7f39"
+  "revision": "ba53573620a411506f12760a3c973f2c4a1906a96964de1c884f822d77d61fad"
 }
