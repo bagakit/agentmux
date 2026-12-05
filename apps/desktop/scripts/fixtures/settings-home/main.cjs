@@ -996,6 +996,27 @@ app.whenReady().then(async () => {
     assert.deepEqual(await read('Array.from(document.querySelectorAll("[data-settings-directory] [data-settings-section]")).map(n=>n.dataset.settingsSection)'),catalog.filter(item=>!item.library).map(item=>item.id))
     if (mode === 'domains') {
       await theme('dark')
+      const singleRows = () => read(`['capsule','toolkit','mobile'].map(id => {
+        const entry = document.querySelector('[data-settings-directory] [data-settings-section="' + id + '"]')
+        const group = entry.closest('[data-settings-group]')
+        const rect = group.getBoundingClientRect()
+        const arrow = entry.querySelector('svg:last-child').getBoundingClientRect()
+        return {top: rect.top, left: rect.left, height: rect.height, arrow: arrow.top + arrow.height / 2}
+      })`)
+      const desktop = await singleRows()
+      assert.ok(desktop.every(row => row.top === desktop[0].top) && desktop[0].left < desktop[1].left && desktop[1].left < desktop[2].left,
+        'Adjacent single-entry groups in User Interface share one row in catalog order')
+      assert.ok(desktop.every(row => Math.abs(row.arrow - desktop[0].arrow) <= 1), 'Single entry arrows share a baseline')
+      const checkCompact = async () => {
+        const rows = await singleRows()
+        assert.ok(rows.every((row,i) => row.height >= 44 && (!i || row.top >= rows[i-1].top + rows[i-1].height)), 'Single entries stack without overlapping')
+        const mode = await read(`(() => {
+          const fact = document.querySelector('[data-settings-shortcut="appearance"] .settings-overview__fact')
+          const compact = fact.querySelector('[aria-hidden]')
+          return {visible:compact.checkVisibility(), text:compact.textContent, full:fact.title, fits:fact.parentElement.scrollHeight <= fact.parentElement.clientHeight + 1}
+        })()`)
+        assert.ok(mode.visible && mode.fits && mode.full.includes(mode.text) && mode.full !== mode.text, 'The compact saved mode fits without losing the full summary')
+      }
       await capture('home', 'overview', 'dark')
       const names = ['Preferences', 'User Interface', 'Agent', 'Organization', 'Attention Operations', 'Infra']
       assert.deepEqual(await read('Array.from(document.querySelectorAll(".settings-domain-index button"), n=>n.textContent.trim())'), names)
@@ -1027,6 +1048,7 @@ app.whenReady().then(async () => {
       await theme('light')
       await resize(500,840)
       await nav('overview')
+      await checkCompact()
       await capture('compact', 'overview','light')
       await click(node('.settings-section-picker'))
       await until('!!document.querySelector("[role=menuitemradio]")')
@@ -1037,7 +1059,14 @@ app.whenReady().then(async () => {
       await capture('recovery','continuity','light')
       await resize(320,700)
       await nav('overview')
+      await checkCompact()
       await capture('narrow','overview','light')
+      await click(`document.querySelectorAll('.settings-domain-index button')[1]`)
+      await capture('narrow-interface','overview','light','User Interface')
+      const heading = await hit(node('#settings-overview-mobile'))
+      assert.equal(await read(`document.elementFromPoint(${heading.x}, ${heading.y}).closest('button')?.dataset.settingsSection`), 'mobile', 'The whole row including the heading opens Mobile')
+      await click(node('[data-settings-section="mobile"]'))
+      await until(`!!document.querySelector('[data-settings-pane="mobile"]:not([hidden])')`)
       assert.equal(await read('window.settingsHomeProbe.saves.length'), 0)
       result.passed = true
       return

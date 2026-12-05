@@ -229,3 +229,17 @@ it('routes the original Survey system setting to the single Browser action', asy
   expect(dom.container.querySelector('[data-settings-pane="survey"]')).toBeNull()
   expect(node('nav [data-settings-target="browser"]').getAttribute('aria-current')).toBe('page')
 })
+
+it('keeps the compact overview bound to the saved mode and the full original destinations', async () => {
+  useAppStore.setState({ config: { ...composerConfig, appearance: { ...composerConfig.appearance, appAppearance: 'dark', terminalFontSize: 16 } } })
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  const shortcut = node('[data-settings-shortcut="appearance"] .settings-overview__fact')
+  expect(shortcut.querySelector('[aria-hidden]')?.textContent, 'compact saved mode').toBe('Dark')
+  expect(shortcut.title).toContain('Terminal 16px')
+  expect(node('[data-settings-section="appearance"] .settings-overview__fact').title).toBe(shortcut.title)
+  const ui = node('[data-settings-directory] [data-settings-domain="User Interface"]').parentElement!
+  expect([...ui.querySelectorAll<HTMLElement>('[data-single]')].map(group => group.dataset.settingsGroup)).toEqual(['capsule', 'toolkit', 'mobile'])
+  expect(ui.querySelector('[data-settings-section="notes"]')).toBeNull()
+  await dom.click('[data-settings-section="toolkit"]')
+  expect(node('.settings-content__title').textContent).toBe('Toolkit Library')
+})
