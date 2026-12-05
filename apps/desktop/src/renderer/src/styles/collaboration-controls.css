@@ -46,6 +46,7 @@
 .collaboration-inspector__actions button { display: inline-flex; align-items: center; gap: 5px; }
 .collaboration-identity { margin-top: 14px; font-size: var(--fs-micro); color: var(--text-2); }
 .collaboration-identity summary { cursor: pointer; }
+.collaboration-creation-path + .collaboration-evidence { padding-inline-start: var(--sp-7); }
 .collaboration-inspector [aria-label='Area affiliation'] dl { display: grid; gap: 10px; margin: 14px 0 0; }
 .collaboration-inspector [aria-label='Area affiliation'] dt { margin-bottom: 3px; color: var(--text-2); font-size: var(--fs-micro); }
 .collaboration-inspector [aria-label='Area affiliation'] dd { margin: 0; color: var(--text); font-size: var(--fs-meta); line-height: 1.5; overflow-wrap: anywhere; }
