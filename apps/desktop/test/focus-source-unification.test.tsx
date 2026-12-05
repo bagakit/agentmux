@@ -1070,8 +1070,12 @@ it('an original missing Session opens the common parked stage and rechecks the s
   expect(useAppStore.getState().mainSurface).toBe('agents')
   const region = () => dom.container.querySelector<HTMLElement>(`.global-session-workspace [data-source-region]`)!
   const stage = () => region().querySelector<HTMLElement>('.full-page-loading')!
-  await vi.waitFor(() => { expect(stage()).not.toBeNull(); expect(stage().dataset.loadingPhase).toBe('parked') })
-  expect(stage().textContent).toContain('Original session unavailable')
+  // The newly opened Region is also parked while its own source read is unconfirmed.
+  await vi.waitFor(() => {
+    expect(stage()).not.toBeNull()
+    expect(stage().dataset.loadingPhase).toBe('parked')
+    expect(stage().textContent).toContain('Original session unavailable')
+  })
   expect(stage().getAttribute('aria-busy')).toBe('false')
   expect(region().textContent).not.toMatch(/Restoring your session|Waiting for this session to reconnect/)
   const composerSelector = '[data-agent-composer="true"] [aria-label="Message Agent"]'
