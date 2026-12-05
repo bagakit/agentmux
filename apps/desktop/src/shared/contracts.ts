@@ -1189,7 +1189,7 @@ export type SessionSnapshot = SessionSnapshotBase & (
       /** Desktop display-read failure on this exact Session/Run; never a Runtime availability fact. */
       timelineObservation?: { run: AgentMuxRunRef; code: string; message: string }
       creation?: NonNullable<AgentMuxAgentSession['creation']>
-      forkedFrom?: AgentMuxAgentSession['forkedFrom']
+      forkedFrom?: NonNullable<AgentMuxAgentSession['forkedFrom']>
       /** Core-owned admission identity. null is confirmed empty; undefined is unknown. */
       promptSubmissionPredecessor?: string | null | undefined
       inputEpoch?: string
