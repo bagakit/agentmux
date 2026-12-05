@@ -32,7 +32,13 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
   await click('button.workbench-tab[data-workbench-tab-id="' + prepared.workbenchSpaceSelection.tabId + '"]')
   const url = pageUrl + '?workface=original'
   const held = holdSurveyReply('browser:updatePresentation')
-  const capture = async (name: string) => writeFile(join(directory, 'first-' + name + '.png'), (await window.capturePage()).toPNG())
+  // The renderer image excludes native child views. Keep their actual pixels separately.
+  const capture = async (name: string, view?: WebContentsView) => {
+    if (view) assert.ok(view.getVisible() && window.contentView.children.includes(view))
+    const image = await (view?.webContents ?? window).capturePage()
+    assert.ok(!image.isEmpty())
+    await writeFile(join(directory, 'first-' + name + '.png'), image.toPNG())
+  }
   try {
     const opening = await cli(['browser', 'open', '--url', url, '--right-of', launcher.regionId], '', 'workface')
     assert.equal(opening.value.ok, true, JSON.stringify(opening.value.error))
@@ -122,10 +128,12 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
     }
     await resume()
     await capture('focus-resume')
+    await capture('focus-resume-native', late)
     await click(newAgent)
     await until(() => evaluate(launcherOpen), 'New Agent replaces an already visible Browser')
     await until(() => !late.getVisible(), 'existing native split hidden under New Agent')
     assert.equal(await evaluate('document.querySelector(' + JSON.stringify(composer) + ').textContent'), 'Pending launcher draft')
+    await capture('focus-launcher-return')
     await resume()
 
     // Splitting a leaf replaces the Region slot but preserves its address.
@@ -160,6 +168,8 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
     assert.deepEqual((await read()).workbenchSpaceSelection, selection)
     assert.equal(late.webContents.id, receipt.launch.id)
     await capture('focus-split')
+    await capture('focus-split-upper-native', late)
+    await capture('focus-split-lower-native', lower)
 
     await click('[aria-label="Space: show terminal and file workbench"]')
     await click('button.workbench-tab[data-workbench-tab-id="' + opened.region.tabId + '"]')
@@ -172,7 +182,7 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
     for (const [key, value] of Object.entries(before.launcherDrafts)) assert.deepEqual(after.launcherDrafts[key], value)
     receipt.exit.returned = page.webContents.id
     await capture('returned')
-    await writeFile(join(directory, 'first-native.png'), (await page.webContents.capturePage()).toPNG())
+    await capture('native', page)
     // Compare the actual WorkspaceWorkbench focus ring with the native child.
     // A Stage-only test cannot catch a missing focus prop at the parent.
     const measure = async (focused: boolean) => {
