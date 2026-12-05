@@ -261,6 +261,8 @@ export function observeAgent(
     status: Pick<AgentStatus, 'state' | 'source' | 'observedAt' | 'nativeTurnId' | 'evidenceRevision'>
     /** Original native fact, retained when a client has decayed its display status. */
     retainedStatus?: AgentStatus | undefined
+    /** Old work cannot explain a gap in attribution to the current native target. */
+    nativeSourceConflict?: boolean
     currentActivity?: AgentCurrentActivity | undefined
     mainSessionActivity?: AgentCurrentActivity | undefined
     subagentSessions?: import('./agent-subagent-state.js').AgentNativeSubagents
@@ -329,7 +331,7 @@ export function observeAgent(
   const current = currentAgentSemanticStatus(input.retainedStatus) ?? input.status
   const retained = current.state === 'working' ? current : input.retainedStatus ?? input.status
   const reason = running && semantic === 'unknown'
-    ? currentActivity?.state !== 'unknown' && (expiredChild || isAgentActivityStatusSource(current.source) && semanticStatusStale(current, now))
+    ? !input.nativeSourceConflict && currentActivity?.state !== 'unknown' && (expiredChild || isAgentActivityStatusSource(current.source) && semanticStatusStale(current, now))
       ? 'activity-stale' as const : 'activity-unconfirmed' as const
     : undefined
   const lastKnownActivity = reason === 'activity-stale' && expiredChild

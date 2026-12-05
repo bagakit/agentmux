@@ -5800,13 +5800,15 @@ export class AgentMuxClient {
       source: 'run-process' as const,
       observedAt: projectedRun.observedAt
     }
+    const nativeSourceConflict = nativeActivitySourceConflicted(session)
     const observation = observeAgent({
       process: projectedRun.state,
+      nativeSourceConflict,
       status,
       retainedStatus: session.semanticStatus,
       currentActivity: session.currentActivity,
       mainSessionActivity: session.mainSessionActivity,
-      ...(!nativeActivitySourceConflicted(session) && subagentScopeMatches(session.nativeSubagents, session) ? { subagentSessions: session.nativeSubagents } : {}),
+      ...(!nativeSourceConflict && subagentScopeMatches(session.nativeSubagents, session) ? { subagentSessions: session.nativeSubagents } : {}),
       timelineCapability: capabilities.timeline,
       awaitingRequest: agentInteractionActiveRequest(session.pendingInteraction) !== undefined,
       terminalCapabilityUnverified: session.terminalCapability !== undefined || session.terminalFrontend !== undefined && session.terminalFrontend.state !== 'attached'
