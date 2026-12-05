@@ -74,12 +74,23 @@ dismissed, and the outcome is indeterminate, so look at the page first.
 `within` (a unique CSS region in the main document), `withinRef` (an issued ref's actual document),
 `interactiveOnly`, and `maxNodes` (default 200, maximum 1000). Use either within or withinRef.
 Observation counts distinguish the full captured graph, scoped/matched nodes and returned nodes.
-Omitted documents are excluded by scope; missingFrames are failed reads. A small response does
-not mean fewer AX trees were captured. Each call replaces the prior snapshot, including snapshotText;
-use its newest refs. Superseded refs in the same run are refused rather than retargeted.
+Omitted documents fall outside the scope. `missingFrames` records failed reads. Inspect `node.state`
+for reported checked, pressed, selected, disabled, expanded and required flags. Missing flags are
+unknown. Checked and pressed can also be `"mixed"`.
 
-A ref outlives the run that issued it: refs from an earlier `browser run`, even from before
-AgentMux restarted, are matched back onto the page by what they pointed at (role, name, and
+Use `changes:true` to compare with the preceding snapshot or snapshotText in this program. A
+`changes.kind` of `"delta"` returns only new and updated nodes with added, updated and removed
+counts. A `"full"` result explains why comparison was unavailable. Both forms capture the page
+again and replace **all** previous refs, even for an empty delta. Call `snapshot()` for fresh refs.
+
+`return snapshot.after(click(ref))` awaits the action and then calls `snapshot({changes:true})`.
+Pass the same explicit options as your baseline to repeat a scoped read, including `changes:true`.
+An action error propagates. Success returns `{result, observation}` with `null` for a void result.
+If the read fails, check `observationError` and retry only the observation. A single read cannot
+establish readiness or confirm a submission.
+
+Refs retained from the last published observation of an earlier `browser run`, even from before
+AgentMux restarted, can be matched back onto the page by what they pointed at (role, name, and
 which one of the same-named). That match is by appearance, not identity — it can land on a
 different element that looks the same — so a run that used one is reported `indeterminate`
 with the details, not `completed`.
