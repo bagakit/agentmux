@@ -56,7 +56,7 @@ AppConfig 偏好的 GUI 与 CLI 写入都经过唯一 [Main ConfigOwner](../apps
 
 | 页面 | 可修改的内容或其他能力 | CLI 范围 | 字段与编辑入口 |
 | --- | --- | --- | --- |
-| Browser | 网页自身的新页可按 Space／Focus／Survey 独立选择 Window、Tab 或 Region，默认 Region／Region／Tab；普通同页导航及消息／终端链接选择保持原样。 Browser Use 定位 Agent 页面自动化总开关、安全自动释放后台页面；查看并忘记应用链接选择。「Network check」配置 Profile 出口检查地址，使用不含账号密码的 HTTPS，空地址关闭检查。「Browser management」按需查看网页资源、外部连接和所选文件。 | `amux settings inspect browser.newPagePlacement` and `amux settings set browser.newPagePlacement.survey tab`; `amux settings inspect browser`；`amux settings browser-links ls`、`amux settings browser-links forget` 只查看或忘记应用链接选择，没有 allow/deny setter。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/browser.tsx)、[scalar](../apps/desktop/src/main/settings/modules/browser.ts)、[链接 owner](../apps/desktop/src/main/settings-browser-control.ts) |
+| Browser | 网页自身的新页可按 Space／Focus／Survey 独立选择 Window、Tab 或 Region，默认 Region／Region／Tab；普通同页导航及消息／终端链接选择保持原样。Browser Use 定位 Agent 页面自动化总开关。同页还能设置安全自动释放后台页面、查看并忘记应用链接选择。「Network check」配置 Profile 出口检查地址，使用不含账号密码的 HTTPS，空地址关闭检查。「Browser management」按需查看网页资源、外部连接和所选文件。 | `amux settings inspect browser.newPagePlacement` and `amux settings set browser.newPagePlacement.survey tab`; `amux settings inspect browser`；`amux settings browser-links ls`、`amux settings browser-links forget` 只查看或忘记应用链接选择，没有 allow/deny setter。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/browser.tsx)、[scalar](../apps/desktop/src/main/settings/modules/browser.ts)、[链接 owner](../apps/desktop/src/main/settings-browser-control.ts) |
 | Browser Profiles | 就地编辑名称、身份色相和备注。网站数据与登录态按 Profile 隔离。Environment 可设 UA、Client Hints、语言、时区、定位、屏幕、CPU 线程与指定网页接口的指纹种子，见 [Profile 环境行为](design/behavior/browser-workface.md#profile-管理环境与指纹编辑)。 | `amux browser profile ls`、`amux browser profile inspect`、`amux browser profile update`（带已读 revision）。`amux browser open --profile ID` 使用指定 Profile。 | [UI](../apps/desktop/src/renderer/src/components/settings/BrowserProfilesSettingsPane.tsx)、[列表投影](../apps/desktop/src/renderer/src/lib/browser-profiles.ts) |
 | Profile 创建与删除 | 新建、从本机浏览器导入、设为默认，查看已打开与已保存的使用者。只允许可信的人或设备删除确认未被使用的非默认 Profile。用量未知也拒绝删除。 | `amux browser profile create`、`amux browser profile set-default`、`amux browser profile delete`。 | [Main owner](../apps/desktop/src/main/browser-profile-manager.ts)、[删除用量](../apps/desktop/src/main/browser-profile-usage.ts) |
 | Profile 代理登录 | 仅可信的人或设备可改登录。凭据写入和连接的 `reconnected` 回执分开，密码不回读。网络检查失败保持未知。 | `amux browser profile proxy-sign-in set` 从文件或 stdin 设置，`amux browser profile proxy-sign-in clear` 清除，`amux browser profile network check` 沿原 session 观察已配置的检测地址。参数、路由和错误码见 `amux browser profile --help`。 | [公共控制分派](../apps/desktop/src/main/browser-profile-control.ts) |
@@ -153,7 +153,7 @@ Runtime 中的 Providers 展示能力与可用性，Executors 管理执行配置
 
 #### Human Connectors
 
-在个人账号列表核验与更新已保存账号，或从平台网格连接新账号。也可以在 Human Context 的 Sources 或 Access & Permissions 中就地完成同样的操作。个人令牌只经本机桌面受信入口提交，见[用户身份连接器](architecture/context/connectors/human.md)。
+在个人账号列表核验与更新已保存账号，或从平台网格连接新账号。也可以在 Human 下的 Human Context → Sources 或 Access & Permissions 中就地完成同样的操作。个人令牌只经本机桌面受信入口提交，见[用户身份连接器](architecture/context/connectors/human.md)。
 
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
@@ -168,10 +168,10 @@ Runtime 中的 Providers 展示能力与可用性，Executors 管理执行配置
 | Survey 浏览 | 首屏设置已保存网页的复用与分组，浏览、探索和来源仍由原工作面管理。 | `amux settings inspect browser.surveyBrowsing`。用 `amux settings set browser.surveyBrowsing.reuseOpenPages true\|false`、`browser.surveyBrowsing.pageGrouping none\|site\|time`、`browser.surveyBrowsing.groupGapMinutes N` 设置。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/survey.tsx)、[Browser 工作面](design/behavior/browser-workface.md) |
 | Survey 缩略图 | 展开调整研究缩略图高度、每行上限并预览草稿。 | `amux settings inspect browser.surveyThumbnails`、`amux settings set browser.surveyThumbnails.height N`、`amux settings set browser.surveyThumbnails.maxColumns N`。 | [默认与范围](../apps/desktop/src/shared/survey-thumbnail-layout.ts)、[原配置合并](../apps/desktop/src/shared/config-edit.ts) |
 | Survey 起始页 | 标题、副标题、图标、本地／URL 背景图、交互背景、历史显隐与首屏卡片数量。数量只影响首屏，可继续展开原记录。 | `amux settings inspect browser.startPage`。 | [字段](../apps/desktop/src/main/settings/modules/browser.ts) |
-| 系统默认浏览器 | 查看当前 HTTP(S) 处理应用，明确请求系统设置后由用户选择 AgentMux。 | `amux settings browser-default inspect`、`amux settings browser-default open-settings`。不提供自动切换默认应用的 setter。 | [系统事实与动作](../apps/desktop/src/main/browser-default.ts) |
+| Survey 系统默认浏览器 | 查看当前 HTTP(S) 处理应用，明确请求系统设置后由用户选择 AgentMux。 | `amux settings browser-default inspect`、`amux settings browser-default open-settings`。不提供自动切换默认应用的 setter。 | [系统事实与动作](../apps/desktop/src/main/browser-default.ts) |
 | Goals | 新打开工作面的默认列表/看板、已完成目标显隐；常用操作默认折叠；新需求首次让准确提需 Agent 担任 Supervisor（默认开启，保存不开始 Loop）。已打开工作面仍保留自己的临时视图选择。 | `amux settings inspect goals`、`amux settings inspect goalsCommonActions.collapsed`；Goal 内容与执行另走 `goal` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/goals.tsx)、[字段](../apps/host/src/goals-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/goals.ts)、[Goals 合同](design/behavior/goals.md) |
 
-Goals 的常用操作引用、顺序与显隐在原 Goals 面管理，正文复用 Prompts 库，不另建指令副本。它们由 `goalsCommonActions.items` 持有，当前没有 scalar 或独立 CLI 目录 setter；[原配置写入](../apps/desktop/src/renderer/src/lib/goals-common-actions-config.ts) 与[常用操作界面](../apps/desktop/src/renderer/src/components/GoalsCommonActions.tsx)是入口。
+Goals → Workflows 设置计划模板、评审者和派发限制。Goals 的常用操作引用、顺序与显隐在原 Goals 面管理，正文复用 Prompts 库，不另建指令副本。它们由 `goalsCommonActions.items` 持有，当前没有 scalar 或独立 CLI 目录 setter；[原配置写入](../apps/desktop/src/renderer/src/lib/goals-common-actions-config.ts) 与[常用操作界面](../apps/desktop/src/renderer/src/components/GoalsCommonActions.tsx)是入口。
 
 ### Recall
 
@@ -186,7 +186,7 @@ Goals 的常用操作引用、顺序与显隐在原 Goals 面管理，正文复�
 
 | 页面 | 可修改的偏好与管理入口 | CLI 范围 | 字段与原 owner |
 | --- | --- | --- | --- |
-| Project | 项目栏密度、Git History 提交行时间（默认显示）；Open Topic directory 进入原目录。目录未确认时，Open Space 返回原工作面。管理已登记目录时进入 Infra → Cluster → Node → Connections → 选择 Host → Projects，见[对象页签](#在-connections-中管理一个-host)。Topic/Project 内容仍就地管理。 | `amux settings inspect projectRailDensity`、`amux settings inspect gitHistoryShowTime`；Topic 管理另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/space.tsx)、[Main](../apps/desktop/src/main/settings/modules/general.ts)、[空间合同](design/behavior/spaces-and-layout.md) |
+| Project | 项目栏密度、Git History 提交行时间（默认显示）；Open Topic directory 进入原目录。目录未确认时，Open Space 返回原工作面。Find projects by Host 打开 Infra → Cluster → Node → Connections，选择 Host 后进入 [Projects](#在-connections-中管理一个-host) 管理已登记目录与工作树。View Mesh 查看网络路径与设备。Topic/Project 内容仍就地管理。 | `amux settings inspect projectRailDensity`、`amux settings inspect gitHistoryShowTime`；Topic 管理另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/space.tsx)、[Main](../apps/desktop/src/main/settings/modules/general.ts)、[空间合同](design/behavior/spaces-and-layout.md) |
 | Topic | 新目录面板初次显示 Topics 或 Knowledge，默认 Topics；保存不切换已打开面板、分类或 Topic。分类、Wiki、知识和讨论继续在原对象中管理。 | `amux settings inspect topicDirectoryInitialView`、`amux settings set topicDirectoryInitialView`；Topic 内容另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/topic.ts)、[真实目录消费者](../apps/desktop/src/renderer/src/components/TopicNavigationPanel.tsx) |
 
 ### Automation
