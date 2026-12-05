@@ -31,10 +31,10 @@
 | 设计对象 | 呈现专题 |
 | --- | --- |
 | 身份、消息正文、资源、过程与请求卡 | [对话模式](presentation/conversation-mode.md) |
-| 输入工具、待发队列、邮箱与持续推进 | [Composer 与 Message Tools](presentation/conversation-input.md) |
+| 输入工具、待发队列、邮箱与持续推进 | [Composer 与 Message Tools](presentation/conversation-input.md) · [审批卡动作层级](presentation/conversation-input.md#审批卡的动作层级) |
 | Derive 菜单、目标选择与接手回执 | [共享菜单](presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级) · [接手的中央 Agent 选择](presentation/session-recovery.md#接手的中央-agent-选择) |
 | Agent 身份、能力、状态、注入上下文与 A2A 消息队列 | [Agent 身份与消息](presentation/agent-capabilities-and-messaging.md) |
-| 外部渠道、机器人与接入状态 | [Connectors](presentation/settings-and-observation.md#connectors-与机器人接入工作面) |
+| 外部渠道、机器人与接入状态 | [Connectors](presentation/settings-and-observation.md#connectors-与机器人接入工作面) · [群状态与查询反馈](presentation/conversation-mode.md#群状态与查询反馈) |
 
 ### 工具与知识
 
@@ -75,7 +75,7 @@
 | 显示原操作的结果与未知状态 | [输入与回执的调用链](../architecture/conversation.md#输入与-mailbox) | [输入回执投影](../../packages/core/src/input-receipt-projection.ts)、[交互请求卡](../../packages/client-ui/src/components/AgentInteractionCard.tsx) | [Desktop Mote 输入回执](../../apps/desktop/src/renderer/src/components/MoteInputReceipt.tsx)、[Mobile 输入控制](../../apps/mobile/src/conversation/use-mobile-prompt-controller.ts)、[Mobile 邮箱](../../apps/mobile/src/conversation/MobileMailbox.tsx) |
 | 排版、主题或图标 | [排版角色](presentation/shared-rules.md#排版角色与来源) · [主题与样式](presentation/shared-rules.md#主题与样式-ssot-规范) | [主题目录与解析](../../packages/client-ui/src/theme/catalog.ts)、[语义 CSS 投影](../../packages/client-ui/src/theme/css-variables.ts)、[Desktop 尺度](../../apps/desktop/src/renderer/src/styles/tokens.css) | [AppearanceSettingsPane](../../apps/desktop/src/renderer/src/components/settings/AppearanceSettingsPane.tsx) · [手机尺度与 token](presentation/mobile-client.md#尺度与-token) |
 
-追查字段值、校验、动作资格、保存与恢复时，沿[控件逐态职责](presentation/shared-rules.md#控件逐态职责)找到业务调用方。改动尺度时查[主题与样式](presentation/shared-rules.md#主题与样式-ssot-规范)。源码示例只用于定位，验收须核对[真实行为](../testing/strategy.md#界面规则与真实行为)并[独立看图](../guides/agent-visual-e2e-review.md)。
+追查字段值、校验、动作资格、保存与恢复时，沿[控件逐态职责](presentation/shared-rules.md#控件逐态职责)找到业务调用方。改动尺度时查[主题与样式](presentation/shared-rules.md#主题与样式-ssot-规范)，拆分 CSS 查[样式表的组织](presentation/shared-rules.md#样式表的组织)。源码示例只用于定位，验收须核对[真实行为](../testing/strategy.md#界面规则与真实行为)并[独立看图](../guides/agent-visual-e2e-review.md)。
 
 ## 更新与保全
 

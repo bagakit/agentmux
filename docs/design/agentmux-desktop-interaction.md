@@ -14,9 +14,10 @@
 | --- | --- |
 | 在 Mote、Work、Know 之间导航，定位对象或调整分屏 | [空间模型](behavior/spaces-and-layout.md#空间模型) · [概念与寻址](behavior/spaces-and-layout.md#统一概念与空间寻址) · [Tab Group 与分屏](behavior/spaces-and-layout.md#tab-group-与分屏布局) |
 | 选择启动环境与工具，保留草稿、委托创建 Mote 或继续会话 | [Launcher 工作起点](behavior/workface-launcher.md) |
+| 只关视图、重试停止或把展示移到其他工作区 | [最后一个 View](behavior/session-recovery.md#关闭最后一个-view) · [Stop 未确认](behavior/session-recovery.md#stop-未确认与重试) · [移动投影](behavior/session-recovery.md#移动投影) |
 | 区分 Session、Run 与 View，判断健康状态，重启或恢复原工作面 | [启动与恢复](behavior/session-recovery.md) · [Durable Runtime 健康](behavior/session-recovery.md#durable-runtime-健康) · [冷启动按需恢复](behavior/session-recovery.md#冷启动按需恢复p0-末位) |
 | 确认数据由谁保存、何时写入、如何跨进程恢复 | [用户数据与本地持久化](behavior/persistence.md) |
-| 配置资源、通知与 Toolkit，查看运行状态 | [设置与观测](behavior/settings-and-observation.md) |
+| 配置资源、通知与 Toolkit，查看运行状态 | [设置与观测](behavior/settings-and-observation.md) · [资源归属与按需采样](behavior/settings-and-observation.md#资源归属与按需采样) |
 | 追踪不同模块间的证据、采样范围与错误码 | [诊断证据](diagnostic-evidence.md) |
 
 ### 协作与目标
@@ -36,21 +37,21 @@
 | 要做什么 | 行为专题 |
 | --- | --- |
 | 阅读当前消息、历史、过程与资源，回复或验收对话 | [对话视图](behavior/conversation-mode.md) |
-| 编辑草稿，管理待发队列、邮箱与持续推进 | [Composer 与 Message Tools](behavior/conversation-input.md) |
+| 编辑草稿，管理待发队列、邮箱与持续推进 | [Composer 与 Message Tools](behavior/conversation-input.md) · [审批与问题由谁回答](behavior/terminal-reading.md#审批与问题由谁回答) |
 | 核对 Provider 能力、语义身份、注入上下文与命名，判断能否输入 | [Agent 能力](behavior/agent-capabilities-and-messaging.md) · [输入环境](behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界) |
 | 用一个或多个 Agent 的上下文派生任务，选择新建或已有的接手者 | [Derive](behavior/agent-capabilities-and-messaging.md#agent-派生动作) · [Agent 目录](behavior/agent-capabilities-and-messaging.md#agent-目录与操作资格) · [Take over](behavior/session-recovery.md#接手原会话的工作) |
 | 隔离 Hook 配置，管理运行器生命周期 | [Agent Hook 与各 Provider 的取舍](behavior/agent-hooks.md) |
 | 发现 Agent、启动协作 Agent、广播消息、核对双向事件与投递 | [A2A 协作与可观测性](behavior/a2a-collaboration.md) |
 | 核对内置 Prompt 的来源、发送端与设置中的协议参考 | [AMUX 协议与内置 Prompt](behavior/amux-protocols.md) |
 | 查阅信封、业务标记、内容分享与对象链接的格式 | [amux 格式协议](../specs/amux-protocol.md) |
-| 接入外部聊天，管理身份、群成员、托管 Host、凭据与双向交付 | [共同对话语义](behavior/conversation-mode.md#共同对话协议与外部交流入口) · [外部渠道与群聊](behavior/conversation-channels.md) |
+| 接入外部聊天，管理身份、群成员、托管 Host、凭据与双向交付 | [共同对话语义](behavior/conversation-mode.md#共同对话协议与外部交流入口) · [外部渠道与群聊](behavior/conversation-channels.md) · [群状态与恢复](behavior/conversation-channels.md#群状态诊断与恢复) |
 
 ### 工具与知识
 
 | 要做什么 | 行为专题 |
 | --- | --- |
 | 连续回读终端历史，核对有序字节、尺寸与成本 | [Terminal 阅读](behavior/terminal-reading.md) |
-| 浏览页面、执行自动化、交接控制权与批准操作 | [Browser 工作面](behavior/browser-workface.md) |
+| 浏览页面、执行自动化、交接控制权与批准操作 | [Browser 工作面](behavior/browser-workface.md) · [人工接管与回放](behavior/browser-workface.md#操作记录人工接管与回放) |
 | 持久托管交互页面，选择路径、隔离或注入模式，等待人工响应 | [Capsule 与 HITL](behavior/local-page-hosting.md) |
 | 编辑与保存文件，管理格式、worktree 和 Git 操作 | [文件与 Git](behavior/files-and-git.md) |
 | 标注系统或 Browser 截图，保存原稿、导出 PNG、贴图或录制系统选区 GIF | [截图、长截图与录制](behavior/capture-and-recording.md) |
