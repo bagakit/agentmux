@@ -198,8 +198,9 @@ it('keeps every original source and body across a large retirement set and bound
 it.each([2, 24])('reads one catalogue row per page with %i unrelated sources and no full Store scan', async count => {
   const f = await fixture('claude')
   await retire(f.store, f.session)
+  const { nativeHandle: _retiredHandle, ...unbound } = f.session
   for (let index = 0; index < count; index++) {
-    const session = { ...f.session, agentSessionId: 'active-' + index, nativeHandle: undefined, run: { runId: 'running-' + index },
+    const session = { ...unbound, agentSessionId: 'active-' + index, run: { runId: 'running-' + index },
       hookBindingId: 'binding-' + index, hookToken: 'token-' + index }
     await f.store.compareAndSwap(null, session)
   }

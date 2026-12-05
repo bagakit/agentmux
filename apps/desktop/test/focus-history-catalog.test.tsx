@@ -127,7 +127,7 @@ it('resolves a saved action beyond the first page by exact identity without drai
     next: [{ hostId: first!.hostId, agentSessionId: first!.agentSessionId }] })
   const lookup = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => ({ reference, source, issue: null }))
   const entry = { sessionId: source.agentSessionId, focusedAt: 1, identity: { name: 'Original task', kind: 'agent' as const,
-    hostId: source.hostId, project: { id: 'project', name: 'Saved project' } } }
+    hostId: source.hostId, providerId: 'generic', workspacePath: 'project', project: { id: 'project', name: 'Saved project' } } }
   useAppStore.setState({ agentFocus: { execution: { sessionId: null, history: [entry] }, pmo: { sessionId: null } } })
   await dom.render(<GlobalFocusSurface workspaceOpen={false} />)
   const toggle = dom.container.querySelector<HTMLButtonElement>('[aria-label="Retained projects"]')

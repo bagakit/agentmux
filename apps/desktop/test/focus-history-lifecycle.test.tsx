@@ -3,6 +3,7 @@ import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryDescriptor } from '@agentmux/core'
 import type { RuntimeEvent } from '../src/shared/contracts'
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import { api } from '../src/renderer/src/lib/api'
 import { useFocusHistorySources, type FocusHistoryCatalogue } from '../src/renderer/src/lib/focus-history-sources'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -12,7 +13,7 @@ const dom = composerDOM()
 let catalogue: FocusHistoryCatalogue, listeners: Set<(event: RuntimeEvent) => void>, visible: DocumentVisibilityState
 const source = (hostId = 'local', agentSessionId = 'same-session', state: AgentSessionHistoryDescriptor['state'] = 'active'): AgentSessionHistoryDescriptor => ({ hostId, agentSessionId, state })
 const active = (hostId = 'local', id = 'same-session'): RuntimeEvent => ({ type: 'core', hostId,
-  event: { type: 'agent-session', session: { ...agentCreationFixture(composerSession(id)), hostId } } })
+  event: projectDesktopRuntimeEvent({ type: 'agent-session', session: { ...agentCreationFixture(composerSession(id)), hostId } }) })
 const removed = (hostId = 'local', id = 'same-session'): RuntimeEvent => ({ type: 'core', hostId,
   event: { type: 'run-removed', agentSessionId: id, run: { runId: 'original-run' }, evidence: { source: 'run-process', observedAt: 1 } } })
 function Catalogue({ enabled = true }: { enabled?: boolean }) {
