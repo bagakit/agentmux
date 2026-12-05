@@ -1,4 +1,4 @@
-import type { BrowserPageContext } from './browser-page-dispatch.js'
+import type { BrowserPageContext } from './browser-page-context.js'
 
 type WaitContext = Pick<BrowserPageContext, 'pageInfo' | 'session' | 'remainingMillis'>
 

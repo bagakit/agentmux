@@ -2,7 +2,7 @@
 export { browserCdpScopeRefusal, isBrowserCdpNativeInput } from './browser-cdp-scope.js'
 export { discoverBrowserFrameDocuments, MAX_BROWSER_FRAME_DOCUMENTS } from './browser-frame-documents.js'
 export { createBrowserPageDispatch, renderBrowserSnapshotText } from './browser-page-dispatch.js'
-export type { BrowserPageContext } from './browser-page-dispatch.js'
+export type { BrowserPageContext } from './browser-page-context.js'
 export {
   PREPARE_POINTER_WITNESS_DECLARATION,
   PREPARE_TOUCH_WITNESS_DECLARATION,
