@@ -27,7 +27,7 @@ async function number(label: string, value: string) {
 }
 
 it('treats equivalent authored Map defaults as unchanged and actually previews compact status information', async () => {
-  await dom.render(<FocusSettingsPane preferences={{ map: structuredClone(DEFAULT_FOCUS_MAP_PREFERENCES) }} onSave={async () => {}} />)
+  await dom.render(<FocusSettingsPane preferences={{ ...resolveFocusPreferences(undefined), map: structuredClone(DEFAULT_FOCUS_MAP_PREFERENCES) }} onSave={async () => {}} />)
   await dom.click('[data-settings-field="map"] > header button')
   expect((dom.container.querySelector('[data-settings-save-bar] button') as HTMLButtonElement).disabled).toBe(true)
   await select('LOD levels', '4')

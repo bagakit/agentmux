@@ -647,7 +647,7 @@ it('keeps unrelated whole node references and camera through selection and metad
   await dom.render(graph(scene, { kind: 'agent', id: subject('canvas-0') }))
   expect(captured.nodes.filter(node => node !== before.get(node.id)).map(node => node.id)).toEqual([collaborationAgentNode('area-0', subject('canvas-0'))])
   const selected = new Map(captured.nodes.map(node => [node.id, node])), bodies = captured.cardRenders.length
-  await dom.render(graph(scene, { kind: 'agent', id: subject('canvas-0') }, scene.relations.map(relation => ({ ...relation, evidence: [...relation.evidence] }))))
+  await dom.render(graph(scene, { kind: 'agent', id: subject('canvas-0') }, scene.relations.map(relation => relation.kind === 'path' ? relation : { ...relation, evidence: [...relation.evidence] })))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)) })
   expect(captured.nodes.every(node => node === selected.get(node.id))).toBe(true); expect(captured.cardRenders).toHaveLength(bodies)
   expect(requests).toHaveLength(operations); expect(captured.store!.getState().transform).toBe(camera)
