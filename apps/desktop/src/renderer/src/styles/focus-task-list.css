@@ -127,7 +127,7 @@
 .focus-task-list__state { font-weight: 600; }
 .focus-context--list[data-bucket='attention'] .focus-task-list__state { color: var(--amber); }
 .focus-context--list[data-state='error'] .focus-task-list__state { color: var(--red); }
-.focus-task-list__trailing { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.focus-task-list__metadata, .focus-task-list__trailing { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .focus-task-list__subagents {
   display: inline-flex;
   align-items: center;
@@ -170,6 +170,15 @@
   .focus-task-list__clock { flex: none; inline-size: auto; }
 }
 @container focus-task-rows (max-width: 559px) {
+  .focus-task-list__metadata { display: contents; }
+  .focus-task-list__metadata > .focus-recovery-mark {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    margin-inline-start: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .focus-task-list__detail { padding-inline-start: 22px; }
   .focus-context-card:has(> .agent-operation-feedback:is([data-kind='restart'], [data-kind='stop'])) .focus-task-list__clock { display: none; }
   .focus-task-list__copy:has(.focus-execution-device) {
     display: grid;

@@ -55,9 +55,10 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
   const activity = context.lastActivityAt
   const subagents = context.nativeSubagents
   const mark = <span title={inlineStatus ? context.detail : context.stateLabel}><FocusContextStateMark context={context} /></span>
+  const recoveryNotice = context.recovery && context.recovery !== 'pending' ? <FocusRecoveryMark context={context} /> : null
   const metadata = <>
     {!explanation && !detailAction ? state : null}
-    <FocusRecoveryMark context={context} />
+    {context.recovery === 'pending' ? <FocusRecoveryMark context={context} /> : null}
     <FocusCreationMarks createdBy={creationLabel} createdAgents={createdAgents} />
     {subagents ? <span className="focus-task-list__subagents" title={`Subagents · ${subagents.summary}`} aria-hidden="true">
       <TeamIcon size={13} /><span className="focus-task-list__subagent-count">{subagents.rows.length || '?'}{subagents.rows.length && subagents.coverageUnknown ? '+' : ''}</span>
@@ -70,7 +71,8 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
   const excerpt = recap ? <MarkdownExcerpt content={launcherRecapExcerpt(recap)} /> : summary
   return <>
     <FocusListLine identity={identity ?? <AgentContextAvatar context={context} placeholder={placeholder} />} mark={mark}
-      title={title ?? context.name} agentTitleSource={title == null && context.kind === 'agent' ? context.nameSource ?? '' : undefined} trailing={metadata}
+      title={title ?? context.name} agentTitleSource={title == null && context.kind === 'agent' ? context.nameSource ?? '' : undefined}
+      notice={recoveryNotice} trailing={metadata}
       supporting={<>
         {device}
         {inlineStatus ? <span className="focus-task-list__summary" title={context.detail}>{context.stateLabel}</span>
