@@ -90,7 +90,10 @@ async function fixture() {
   expect(failure).toBeInstanceOf(BrowserLocalRecoveryFailure)
   expect(actions.map(action => action.objectId)).toEqual(['object-11'])
   let saved: BrowserOperationJournalDocument | null = null
-  const journal = new BrowserOperationJournal({ load: async () => null, save: async document => { saved = applyJournalChanges(saved, document) } })
+  const journal = new BrowserOperationJournal({
+    load: async () => saved ?? { version: 1, operations: [], events: [] },
+    save: async document => { saved = applyJournalChanges(saved, document) }
+  })
   await journal.start({ id: identity.operationId, browserId: identity.browserId, operator: { id: 'agent-a', name: 'Agent' }, summary: 'Original task', url })
   const evaluation: BrowserOutcomeEvaluation = { context: { workspaceId: 'workspace-a', browserId: identity.browserId,
     operationId: identity.operationId, navigationId }, assetRun: { runId: identity.runId, assetId: identity.assetId, version: identity.version },

@@ -9,6 +9,7 @@ import { gzipSync } from 'node:zlib'
 const root = resolve(import.meta.dirname, '../../..')
 const owner = 'apps/desktop/src/main/browser-local-recovery.ts'
 const dispatch = 'packages/browser/src/browser-page-dispatch.ts'
+const observation = 'packages/browser/src/browser-page-observation.ts'
 const manager = 'apps/desktop/src/main/browser-view-manager.ts'
 const assets = 'apps/desktop/src/main/browser-task-assets.ts'
 const tests = ['apps/desktop/test/browser-local-recovery.test.tsx', 'apps/desktop/test/browser-page-dispatch.test.ts',
@@ -56,11 +57,11 @@ const mutations = [
     before: 'outcome.context.operationId !== identity.operationId', after: 'false' },
   { label: 'unavailable-outcome-claimed-complete', file: owner,
     before: "return outcome.status === 'unavailable' ? undefined : outcome", after: 'return outcome' },
-  { label: 'real-pre-action-classification-removed', file: dispatch,
+  { label: 'real-pre-action-classification-removed', file: observation,
     before: "return new BrowserLocalRecoveryFailure(`Element ${reason.ref} is gone from the page (${reason.reason}). Take a new snapshot().`,\n    'locator-changed', 'not-dispatched')",
     after: 'return new Error(`Element ${reason.ref} is gone from the page.`)' },
   { label: 'real-before-send-control-guard-removed', file: dispatch,
-    before: 'context.beforeAction?.()', after: '// control guard removed' },
+    before: 'beforeAction?.()', after: '// control guard removed' },
   { label: 'main-recovery-caller-removed', file: manager,
     before: 'if (!taskPage?.step || !operation.outcome || !signal) throw error', after: 'if (true) throw error' },
   { label: 'undeclared-operation-recovery-action-sent', file: manager,
@@ -100,6 +101,9 @@ const list = async directory => {
   return paths
 }
 const inputs = [...new Set(['package.json', 'packages/core/package.json', ...await list('packages/core/src'),
+  ...await list('packages/browser/src'), 'apps/desktop/test/browser-native-input-double.ts',
+  'apps/desktop/test/browser-operation-memory-store.ts', 'apps/desktop/test/helpers/import-task-recording.ts',
+  'apps/desktop/scripts/lib/fixture-values.mjs', 'apps/desktop/browser-extension/protocol.js', 'test/fixture-values.mjs',
   ...await list('apps/desktop/src/main'), ...await list('apps/desktop/src/shared'), ...tests,
   'apps/desktop/scripts/verify-browser-local-recovery-mutations.mjs'])]
 assert.ok(inputs.length > 0 && mutations.length > 0)
@@ -113,7 +117,7 @@ const receipt = { schema: 'agentmux.browser-local-recovery-source-mutations.v1',
   sourceBefore: hashes(original), selectedMutations: selectedMutations.map(item => item.label), sharedTreeMutations: 0, cases: [] }
 const run = async label => {
   const result = await new Promise((yes, no) => {
-    const child = spawn('pnpm', ['exec', 'vitest', 'run', '--config', join(copy, 'vitest.local.config.mts'), '--maxWorkers=1'],
+    const child = spawn(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', join(copy, 'vitest.local.config.mts'), '--configLoader', 'runner', '--maxWorkers=1'],
       { cwd: copy, env: { ...process.env, pnpm_config_verify_deps_before_run: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     let output = '', timedOut = false, force
     const timeout = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, 'SIGTERM') } catch {}
@@ -132,7 +136,7 @@ try {
     await symlink(join(root, directory, 'node_modules'), join(copy, directory, 'node_modules'))
   }
   for (const [path, bytes] of original) { await mkdir(dirname(join(copy, path)), { recursive: true }); await writeFile(join(copy, path), bytes) }
-  await writeFile(join(copy, 'vitest.local.config.mts'), `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ resolve: { alias: { '@agentmux/browser': decodeURIComponent(new URL('./packages/browser/src', import.meta.url).pathname), '@agentmux/core': ${JSON.stringify(join(copy, 'packages/core/src/index.ts'))} } }, test: { include: ${JSON.stringify(tests)}, environment: 'node', globalSetup: [], setupFiles: [] } })\n`)
+  await writeFile(join(copy, 'vitest.local.config.mts'), `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ cacheDir: './.cache', resolve: { alias: [ { find: '@agentmux/browser', replacement: decodeURIComponent(new URL('./packages/browser/src', import.meta.url).pathname) }, { find: /^@agentmux[/]core$/, replacement: ${JSON.stringify(join(copy, 'packages/core/src/index.ts'))} } ] }, test: { server: { deps: { external: [/packages[/]core[/]dist[/]/] } }, include: ${JSON.stringify(tests)}, environment: 'node', globalSetup: [], setupFiles: [] } })\n`)
   const baseline = await run('baseline-green')
   assert.equal(baseline.code, 0, baseline.output)
   receipt.baseline = { exit: baseline.code, log: baseline.log }
@@ -160,10 +164,10 @@ try {
   // Concurrent unrelated owners can advance. Subjects/tests used by this proof must be stable.
   receipt.sourceAfter = sourceAfter
   receipt.concurrentPaths = inputs.filter(path => sourceAfter[path] !== receipt.sourceBefore[path])
-  for (const path of [owner, dispatch, manager, assets, ...tests]) assert.equal(sourceAfter[path], receipt.sourceBefore[path], `proof source moved: ${path}`)
+  for (const path of [owner, dispatch, observation, manager, assets, ...tests]) assert.equal(sourceAfter[path], receipt.sourceBefore[path], `proof source moved: ${path}`)
   receipt.passed = true
   await writeFile(join(evidence, 'source-packet.json.gz'), gzipSync(JSON.stringify(Object.fromEntries([...original].map(([path, bytes]) => [path, bytes.toString('base64')])))))
-  for (const path of [owner, dispatch, manager, assets, ...tests]) await writeFile(join(evidence, path.split('/').at(-1) + '.txt'), original.get(path))
+  for (const path of [owner, dispatch, observation, manager, assets, ...tests]) await writeFile(join(evidence, path.split('/').at(-1) + '.txt'), original.get(path))
 } finally {
   await writeFile(join(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
   await rm(copy, { recursive: true, force: true })
