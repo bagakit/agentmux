@@ -188,3 +188,49 @@ it('the original card consumer defers hidden source reads and pauses summary dem
   expect(laterRead).toHaveBeenCalledOnce()
   expect(dom.container.querySelector('[data-session-id="external"]')).toBe(body)
 })
+
+it.each(['list', 'cards'] as const)('orders %s by current group activity without moving the group under interaction', async focusView => {
+  const { before } = await scene()
+  const now = Date.now()
+  const publish = async (times: number[]) => {
+    await act(async () => useAppStore.setState({
+      focusView, config: { ...before.config!, focus: { projects: [] } },
+      sessions: before.sessions.map((session, index) => {
+        const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: now }
+        return { ...session, status, semanticStatus: { ...status, stateEnteredAt: now - times[index]! } }
+      })
+    }))
+  }
+  const order = () => rows().map(row => row.dataset.projectId)
+  await publish([300, 200, 100])
+  expect(order()).toEqual(['three', 'two', 'one'])
+  const original = rows()[1]!
+  const target = original.querySelector<HTMLButtonElement>('[data-focus-project-scope-control]')!
+  await act(async () => target.focus())
+  await publish([30, 200, 100])
+  expect(order()).toEqual(['one', 'two', 'three'])
+  expect(rows()[1]).toBe(original)
+  expect(document.activeElement).toBe(target)
+  await act(async () => target.blur())
+  expect(order()).toEqual(['one', 'three', 'two'])
+  await act(async () => original.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+  await publish([30, 10, 100])
+  expect(order()).toEqual(['one', 'three', 'two'])
+  await act(async () => original.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })))
+  expect(order()).toEqual(['two', 'one', 'three'])
+  expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
+})
+
+it('shows device type and remote label directly on otherwise similar project headings', async () => {
+  const { before } = await scene()
+  const remote = { ...before.config!.hosts[0]!, id: 'remote', kind: 'ssh' as const, label: 'Build node', host: 'build' }
+  await act(async () => useAppStore.setState({
+    config: { ...before.config!, hosts: [...before.config!.hosts, remote],
+      workspaces: before.config!.workspaces.map(workspace => workspace.id === 'three' ? { ...workspace, hostId: remote.id } : workspace) },
+    sessions: before.sessions.map(session => session.id === 'three' ? { ...session, hostId: remote.id, control: { ...session.control, hostId: remote.id } } : session)
+  }))
+  const label = (kind: string) => dom.container.querySelector('.focus-project-lanes__axis [data-host-kind="' + kind + '"]')?.textContent
+  expect(label('local')).toBe('Local')
+  expect(label('ssh')).toContain('Remote')
+  expect(label('ssh')).toContain('Build node')
+})
