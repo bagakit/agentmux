@@ -46,7 +46,7 @@ export async function installMoteNative(options: Options) {
     userRunTouched: false, userAppInput: false,
     boundary: 'Production BrowserViewManager, NativeOverlaySurfaces, BrowserProfileManager and ledger in one exact private BrowserWindow. Trusted DevTools input addresses an original native WebContents only after its actual topmost owner is observed; the UI bridge must be delivered by the real WebContents input-event, never manually called. OS captures come from the exact private PID/window; individual WebContents images never claim OS composition. Physical hardware, OS focus and Core/ctxmux Run survival are not tested.',
     fixturePage: { path: fixturePage, sha256: digest(fixtureHtml) },
-    profiles: [], bindings: [], bounds: [], presentationOperations: [], overlayUpdates: [], warnings: [], browserInputs: [], nativeInputEvents: [], chromeInputEvents: [], keyboardEvents: [], inputs: [], nativeFrames: [], osFrames: [], failures: [], disposed: false
+    profiles: [], bindings: [], presentationOperations: [], overlayUpdates: [], warnings: [], browserInputs: [], nativeInputEvents: [], chromeInputEvents: [], keyboardEvents: [], inputs: [], nativeFrames: [], osFrames: [], failures: [], disposed: false
   }
   const profiles = new BrowserProfileManager(new BrowserProfileStore(join(privateRoot, 'user-data', 'browser-profiles.json')))
   await profiles.initialize()
@@ -178,15 +178,6 @@ export async function installMoteNative(options: Options) {
   handle('browser:reload', (id: string) => browsers.reload(id))
   handle('browser:listProfiles', () => ipcResult(() => profiles.listProfiles()))
   handle('browser:setViewport', (id: string, viewport: BrowserViewport) => browsers.setViewport(id, viewport))
-  handle('browser:setBounds', (id: string, bounds: BrowserBounds | null) => {
-    receipt.bounds.push({ at: Date.now(), browserId: id, bounds: clone(bounds) })
-    browsers.setBounds(id, bounds)
-    // This is the ordinary ipc.ts bridge: Browser geometry returns immediately and requests
-    // the current overlay owner to refresh; the private harness does not serialize or repair it.
-    void nativeChrome.refresh().then(value => {
-      receipt.overlayUpdates.push({ at: Date.now(), operation: 'geometry-refresh', receipt: clone(value) })
-    }).catch(() => warn('Native floating content could not follow the Browser frame. The Browser remains available; close and reopen the floating panel.'))
-  })
   handle('browser:release', (id: string) => browsers.release(id))
   handle('browser:restore', (id: string, input: Parameters<BrowserViewManager['restore']>[1]) => bind(id, 'restore', () => browsers.restore(id, input)))
   handle('browser:close', (id: string) => browsers.close(id))

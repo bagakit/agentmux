@@ -15,7 +15,7 @@ const bridge = vi.hoisted(() => ({ executeControl: vi.fn(async () => ({ operatio
   runTask: vi.fn(), stopTask: vi.fn(), saveDraft: vi.fn(), returnControl: vi.fn(), reportError: vi.fn() }))
 vi.mock('../src/renderer/src/lib/api', () => ({ api: { browser: {
   getDemonstration: async () => ({ draft: null }), getTaskAssets: async () => ({ assets: [], runs: [] }),
-  cancelElementSelection: async () => {}, setAnnotationMarkers: async () => {}, setBounds: async () => {},
+  cancelElementSelection: async () => {}, setAnnotationMarkers: async () => {},
   onPresentationEvent: () => () => {},
   runTaskAsset: bridge.runTask, stopTaskAsset: bridge.stopTask, saveTaskAssetDraft: bridge.saveDraft,
   returnControl: bridge.returnControl

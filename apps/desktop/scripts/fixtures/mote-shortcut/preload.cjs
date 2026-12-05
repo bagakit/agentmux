@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('moteNative', {
     create: invoke('browser:create'), navigate: invoke('browser:navigate'),
     back: invoke('browser:back'), forward: invoke('browser:forward'), reload: invoke('browser:reload'),
     listProfiles: invoke('browser:listProfiles'), setViewport: invoke('browser:setViewport'),
-    setBounds: invoke('browser:setBounds'), release: invoke('browser:release'), restore: invoke('browser:restore'),
+    release: invoke('browser:release'), restore: invoke('browser:restore'),
     close: invoke('browser:close'), cancelElementSelection: invoke('browser:cancelElementSelection'),
     setAnnotationMarkers: invoke('browser:setAnnotationMarkers'),
     registerPresentation: invoke('browser:registerPresentation'), updatePresentation: invoke('browser:updatePresentation'),

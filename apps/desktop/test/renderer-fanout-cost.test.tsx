@@ -927,7 +927,6 @@ function resourceContextApi() {
   vi.spyOn(api.browser, 'registerPresentation').mockImplementation(async input => ({ leaseId: `original-${input.occurrence.presentationId}` }))
   vi.spyOn(api.browser, 'updatePresentation').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'removePresentation').mockResolvedValue(undefined)
-  vi.spyOn(api.browser, 'setBounds').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
   const release = vi.spyOn(api.browser, 'release').mockImplementation(async (browserId, navigationId) => ({ browserId, navigationId, status: 'released', reasons: [] }))
   const restore = vi.spyOn(api.browser, 'restore').mockImplementation(async () => resourceBrowserSnapshot(currentResourceBrowser()))

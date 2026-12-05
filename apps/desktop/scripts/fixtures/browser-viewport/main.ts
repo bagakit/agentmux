@@ -561,7 +561,6 @@ async function run() {
   handle('browser:readProfiles', () => ipcResult(() => ({ revision: 1, sequence: 1, folders: [], views: [],
     profiles: [{ id: baseline.profileId, label: 'Fixture profile', isDefault: true, agentAccess: true }] })))
   handle('browser:setViewport', (id, mode) => manager.setViewport(id, mode))
-  handle('browser:setBounds', (id, bounds) => manager.setBounds(id, bounds))
   handle('browser:cancelElementSelection', id => manager.cancelElementSelection(id))
   handle('browser:setAnnotationMarkers', (id, navigationId, marks) => manager.setAnnotationMarkers(id, navigationId, marks))
   handle('browser:listInputHistory', () => ({ entries: [] }))

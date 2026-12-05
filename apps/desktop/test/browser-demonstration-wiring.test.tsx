@@ -13,7 +13,7 @@ vi.mock('../src/renderer/src/lib/api', () => ({ api: {
   browser: { startDemonstration: host.start, stopDemonstration: host.stop, getDemonstration: host.get, getTaskAssets: async () => ({ assets: [], runs: [] }), importTaskAsset: host.importTask,
     saveTaskAssetDraft: host.saveDraft, saveTaskAssetVersion: host.saveVersion, runTaskAsset: host.runTask,
     stopTaskAsset: host.stopTask, locateTaskAssetStep: host.locateTask, returnControl: host.returnControl,
-    cancelElementSelection: async () => {}, setAnnotationMarkers: async () => {}, setBounds: async () => {} },
+    cancelElementSelection: async () => {}, setAnnotationMarkers: async () => {} },
   ui: { getZoomFactor: () => 1 }
 } }))
 vi.mock('../src/renderer/src/store', () => ({ useAppStore: (selector: (state: unknown) => unknown) => selector({

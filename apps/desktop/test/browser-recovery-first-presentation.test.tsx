@@ -48,7 +48,6 @@ beforeEach(async () => {
   firstCommitFacts = []
   vi.spyOn(api.browser, 'setAnnotationMarkers').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
-  vi.spyOn(api.browser, 'setBounds').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'release').mockImplementation(async (browserId, navigationId) => ({
     browserId, navigationId, status: 'released', reasons: []
   }))
@@ -67,16 +66,17 @@ afterEach(async () => {
   document.getElementById('agentmux-window-overlay-host')?.remove()
 })
 
-it('delays unseen recovery DOM while the actual Browser owner releases and Content still hides native geometry', async () => {
+it('releases an unseen Browser without mounting recovery chrome or creating a presentation', async () => {
   await render(false)
   expect(api.browser.release).toHaveBeenCalledExactlyOnceWith(page.id, page.navigationId)
   expect(api.browser.restore).not.toHaveBeenCalled()
   expect(container.querySelector('.browser-surface')).not.toBeNull()
   expect(container.querySelector('.browser-stage')).not.toBeNull()
   expect(address().value).toBe(page.url)
-  await vi.waitFor(() => expect(api.browser.setBounds).toHaveBeenCalledWith(page.id, null))
+  expect(api.browser.registerPresentation).not.toHaveBeenCalled()
+  expect(api.browser.updatePresentation).not.toHaveBeenCalled()
   const initialRecoveryDOM = container.querySelectorAll('.browser-recovery').length
-  record({ case: 'unseen-recovery', initialRecoveryDOM, originalRelease: true, originalAddressAndStage: true, nativeHideConsumed: true })
+  record({ case: 'unseen-recovery', initialRecoveryDOM, originalRelease: true, originalAddressAndStage: true, noUnownedGeometry: true })
   expect(initialRecoveryDOM, 'Only unseen recovery chrome waits; its Browser resource consumers must still execute').toBe(0)
 })
 
