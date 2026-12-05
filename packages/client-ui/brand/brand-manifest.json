@@ -215,6 +215,15 @@
       "followsAppIcon": false
     },
     {
+      "id": "illustration.concept.recall-return",
+      "kind": "illustration",
+      "file": "illustrations/concepts/recall-return.avif",
+      "title": "Recall：回到原页",
+      "realm": "commons",
+      "origin": "generated",
+      "followsAppIcon": false
+    },
+    {
       "id": "illustration.concept.space-workchamber",
       "kind": "illustration",
       "file": "illustrations/concepts/space-workchamber.png",
