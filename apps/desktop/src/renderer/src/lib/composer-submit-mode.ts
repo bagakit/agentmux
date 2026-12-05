@@ -8,7 +8,7 @@ export type ComposerSubmitMode = {
   placeholder: string
 }
 
-type ComposerSubmitTarget = { kind: 'terminal' } | Pick<Extract<SessionSnapshot, { kind: 'agent' }>, 'kind' | 'processState' | 'pendingInteraction'> & {
+type ComposerSubmitTarget = { kind: 'terminal' } | Pick<Extract<SessionSnapshot, { kind: 'agent' }>, 'kind' | 'processState' | 'pendingInteraction' | 'interactionResponseUnavailableReason'> & {
   status: Pick<SessionSnapshot['status'], 'state' | 'continuity' | 'continuityReason'>
 }
 
@@ -64,6 +64,8 @@ export function composerSubmitMode(
   // AGENT_INTERACTION_PENDING refusal stays the protocol boundary (RED-LINES question 2: a disabled
   // button here guarded nothing — bare Enter already queued the same message).
   if (session.pendingInteraction) {
+    if (session.interactionResponseUnavailableReason) return { canType: true, canSubmit: true, workingTurn,
+      placeholder: 'Check the original terminal. Messages here wait until the request ends…' }
     return { canType: true, canSubmit: true, workingTurn, placeholder: 'Answer the Agent request in its card; messages here send after it ends…' }
   }
   return { canType: true, canSubmit: true, workingTurn, placeholder: 'Ask, steer, or paste a command…' }
