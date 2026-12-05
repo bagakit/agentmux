@@ -6,8 +6,8 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 
 type Scope = string | undefined
 type Observation = { pending: boolean; more?: boolean; loaded: boolean; warnings: readonly RuntimeEndpointWarning[]; error: string | null }
-type Change = { reference: SessionHistoryReference; active: boolean }
-type Failure = { change: Change; warning: RuntimeEndpointWarning }
+type Change = { reference: SessionHistoryReference; reason: 'tick' | 'removal' | 'lookup' }
+type Failure = { reference: SessionHistoryReference; warning: RuntimeEndpointWarning }
 type Request = { discovery?: 'first' | 'next'; changes: Map<string, Change>; current?: Change }
 const originalKey = ({ hostId, agentSessionId }: SessionHistoryReference) => JSON.stringify([hostId, agentSessionId])
 const emptyObservation: Observation = { pending: false, loaded: false, warnings: [], error: null }
@@ -126,7 +126,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     if (!visibleScopes.current.has(scope)) {
       if (change && change !== 'next') {
         const key = originalKey(change.reference), state = retained.current.get(key)?.state
-        if (state && state !== 'deleted' && (!change.active || state !== 'active' || deferred.current.has(key))) deferred.current.set(key, change)
+        if (state && state !== 'deleted' && (change.reason !== 'tick' || state !== 'active' || deferred.current.has(key))) deferred.current.set(key, change)
       }
       return
     }
@@ -137,7 +137,8 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
       const pending = request.changes.get(key) ?? (request.current && originalKey(request.current.reference) === key ? request.current : undefined)
       const state = retained.current.get(key)?.state
       if (state === 'deleted') return
-      if (change.active && (pending ? pending.active : state === 'active')) return
+      if (change.reason === 'tick' && (pending ? pending.reason === 'tick' : state === 'active')) return
+      if (change.reason === 'lookup' && pending) return
       request.changes.set(key, change)
     } else if (change === 'next') {
       if (previous || !pages.current.get(scope)?.next.length) return
@@ -159,7 +160,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
             delete request.current
             if (!current() || retained.current.get(key)?.state === 'deleted') continue
             if (result.source) merge([result.source])
-            else setFailures(previous => new Map(previous).set(key, { change: next, warning: result.warning }))
+            else setFailures(previous => new Map(previous).set(key, { reference: next.reference, warning: result.warning }))
           } else {
             const discovery = request.discovery === 'next' ? pages.current.get(scope)! : beginDiscovery(scope, retained.current)
             pages.current.set(scope, discovery)
@@ -199,17 +200,17 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
 
   const lookup = useCallback((reference: SessionHistoryReference) => {
     if (!retained.current.has(originalKey(reference))) {
-      observe(visibleScopes.current.has(undefined) ? undefined : reference.hostId, { reference, active: false })
+      observe(visibleScopes.current.has(undefined) ? undefined : reference.hostId, { reference, reason: 'lookup' })
     }
   }, [observe])
 
   const refresh = useCallback(() => {
     for (const scope of visibleScopes.current) {
       const observation = observations.get(scope)
-      const retry = [...failures.values()].filter(({ change }) => scope === undefined || change.reference.hostId === scope)
+      const retry = [...failures.values()].filter(({ reference }) => scope === undefined || reference.hostId === scope)
       if (observation?.error && observation.more) observe(scope, 'next')
       else if (!retry.length || !observation?.loaded || observation.error || observation.warnings.length) observe(scope)
-      for (const { change } of retry) observe(scope, change)
+      for (const { reference } of retry) observe(scope, { reference, reason: 'lookup' })
     }
   }, [observe, observations, failures])
 
@@ -229,7 +230,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
       const id = core.type === 'agent-session' ? core.session.agentSessionId : core.agentSessionId
       if (!id) return
       const reference = { hostId: event.hostId, agentSessionId: id }
-      observe(visibleScopes.current.has(undefined) ? undefined : event.hostId, { reference, active: core.type === 'agent-session' })
+      observe(visibleScopes.current.has(undefined) ? undefined : event.hostId, { reference, reason: core.type === 'agent-session' ? 'tick' : 'removal' })
     })
   }, [subscribed, scopes, observe, acceptDeletion])
   useEffect(() => {
