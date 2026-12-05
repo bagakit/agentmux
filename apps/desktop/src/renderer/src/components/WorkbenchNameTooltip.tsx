@@ -35,7 +35,7 @@ export function useWorkbenchTooltipFocus(element: RefObject<HTMLElement | null>,
 
 /** Full names and descriptions stay outside their original surface’s overflow. */
 export function useWorkbenchNameTooltip(name: string, detail: ReactNode, suppressed: boolean,
-  { placement = 'bottom-start', pointerPassThrough = false, className }: { placement?: Placement; pointerPassThrough?: boolean; className?: string } = {}) {
+  { placement = 'bottom-start', gap = 8, pointerPassThrough = false, className }: { placement?: Placement; gap?: number; pointerPassThrough?: boolean; className?: string } = {}) {
   const [anchor, setAnchor] = useState<Element | null>(null)
   const [overflowing, setOverflowing] = useState(false)
   const surface = useRef<HTMLDivElement>(null), id = useId()
@@ -74,7 +74,7 @@ export function useWorkbenchNameTooltip(name: string, detail: ReactNode, suppres
     const panel = surface.current, document = anchor.ownerDocument, window = document.defaultView!
     const update = async () => {
       const position = await computePosition(anchor, panel, { strategy: 'fixed', placement,
-        middleware: [offset(8), flip(), shift({ padding: 8 }), size({ padding: 8,
+        middleware: [offset(gap), flip(), shift({ padding: 8 }), size({ padding: 8,
           apply: ({ availableWidth, availableHeight }) => {
             if (!disposed) {
               panel.style.setProperty('--tooltip-available-width', `${Math.max(0, availableWidth)}px`)
@@ -103,7 +103,7 @@ export function useWorkbenchNameTooltip(name: string, detail: ReactNode, suppres
     document.addEventListener('keydown', key, true)
     return () => { disposed = true; if (startFrame !== undefined) window.cancelAnimationFrame(startFrame); stop?.(); window.removeEventListener('blur', hide)
       document.removeEventListener('visibilitychange', hide); document.removeEventListener('keydown', key, true) }
-  }, [visible, anchor, name, detail, placement, pointerPassThrough, close])
+  }, [visible, anchor, name, detail, placement, gap, pointerPassThrough, close])
   const show = (event: MouseEvent<Element>) => {
     cancelHover(); keepOpen()
     if (event.buttons !== 0) return

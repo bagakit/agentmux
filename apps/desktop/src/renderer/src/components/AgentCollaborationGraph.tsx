@@ -596,7 +596,11 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
   const kind = record.relations[0]!.kind, { labelX, labelY } = record.route, motion = useContext(MapMotionContext), gate = useContext(PointerRestGateContext)
   const via = record.relations.length === 1 ? record.relations[0]?.path : undefined
   const detail = via ? <RelationChain labels={via.labels} /> : record.detail
-  const tooltip = useWorkbenchNameTooltip(record.title, detail, !active, { placement: 'top', pointerPassThrough: true })
+  // Leave the creation phase (5px inset and one 18px line) readable
+  // between the route and its reader, including on adjacent creation edges.
+  const tooltip = useWorkbenchNameTooltip(record.title, detail, !active, {
+    placement: 'bottom', gap: kind === 'creation' ? 5 + 18 + 8 : 8, pointerPassThrough: true,
+  })
   const show = (event: { currentTarget: SVGGElement }) => {
     const anchor = event.currentTarget.querySelector<SVGPathElement>('.react-flow__edge-path')
     if (anchor) tooltip.showFor(anchor)
