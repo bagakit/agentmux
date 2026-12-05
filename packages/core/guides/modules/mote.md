@@ -201,3 +201,5 @@ Members keep their assigned execution responsibilities. Follow authorized work t
 without supplying human goal confirmation or result acceptance. These local guides launch nothing,
 send nothing, register no role and edit no user files. Missing resources or a busy manager retain
 original drafts, request identities, healthy Agents and recovery actions.
+
+For an optional private mention review in a dedicated event Thread, see [automation](automation.md "amux:ref code").

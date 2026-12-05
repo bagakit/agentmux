@@ -17,6 +17,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 用户身份连接器向 Human Context 提供渠道接口。订阅和代办由 AMUX 授权。行为见[用户上下文与渠道订阅](../design/behavior/motes-and-coordination.md#用户上下文与渠道订阅)，公共类型及校验见 [UserContextPort](../../packages/core/src/context/amux.ts) 和 [UserContextChannel](../../packages/core/src/context/human.ts)，命令与配置见 [amux context --skill](../../packages/core/guides/modules/context.md)。宿主经 `AgentMuxRpcServiceOptions.userContext` 注入原 owner。没有该端口时仅此组操作不可用，不向其他 Host 转发。
 
 - [个人来源](../architecture/context/human.md#从个人来源开始)仅由原本机用户经 Unix 调用。`context.connectors` 列出两种身份适配器各自支持的操作。`context.sources` 列出个人来源，`context.source` 保存个人采集开关和保留方式。仅需核对原开关和保留方式时可传 `expectedPolicy`。`context.collect` 每次请求一页，显式传入毫秒半开区间可补查，省略区间按原窗续页。每次写入同时确认当前权限版本和原进度。
+- `context.discover` 用 `adapterId, accountId` 按需列出当前账号可发现的会话，每页至多 50 个。用同账号的 `next` 作为 `after` 续查。平台覆盖有限，仍可手填确切会话。`context.source` 可显式传 `continuous` 控制后台检查。停用会关闭后台检查。元数据策略适用于同源所有后续采集，保留历史。
+- [跨来源查询](../../packages/core/src/context/query.ts)使用 `context.query`，指定 1 至 8 个 `sources` 和可选的 `range, mention, parentId, threadId, read, after, limit`。默认摘要。最多检查 100 个候选，返回至多 20 项。按 `more` 判断是否续查，把 `through` 原样传给 `after`。`context.around` 使用返回的 `ref`（来源和序号），按入库顺序向前后各展开默认 2 条、最多 5 条。两者只读本机，覆盖情况按来源分别判断。
 - 来源列表、保存和采集回执中的 `revision` 标识单一来源的策略和进度。`context.source` 和 `context.collect` 可传 `expectedRevision` 锁定所见版本，省略则按当前进度执行。Host 在变更事务中或读取渠道前核对请求指定的条件。来源已停用时，采集请求先按当前权限返回 `CONTROL_PERMISSION_DENIED`。版本或策略不符时本次请求不采集、不写入，返回 `INVALID_CONTROL_REQUEST`，请刷新来源再决定是否重试。可对 `context.source` 传入准确的 `cancelRange` 结束未完成的补查，保留已有资料和日常游标。仍在补查、存在续页或错误时覆盖为 `partial`，缺少完整证明时为 `unknown`。`context.history` 按本机变化序号列出当前版本摘要，按原时间过滤。`context.item` 在相同来源点读当前版本。详见[参数与回执](../../packages/core/src/context/human-sources.ts)。
 - 本机用户可在原 Host 主动调用 `context.account`，只指定用户身份连接器。Host 以当前个人凭据向平台核验账号，仅返回连接器与用户账号 ID。该操作无需 Mote 或订阅，不读会话、不授予权限。Agent 无权调用。后续采集和代操作仍须核对所选来源的原账号。
 - 本机用户通过 `context.subscribe` 把明确的用户渠道授给一个 Mote。默认只读订阅采集到的消息，个人补查不扩大原授权。`scope.read` 选择 `metadata`、`summary` 或 `full`，按级别提供标识和时间、最多 240 字符的纯文本预览或原件。受限摘要不显示结构化消息、带附件引用或原生提及的正文。普通文字仍可能含有个人信息。指定 `scope.range` 的授权只看原时间落在该半开区间内的本机存档，包含个人采集，`sync` 只返回当前视图，不拉取外部历史。订阅 ID 不可复用到其他范围或目标，撤销后重试原订阅也不能恢复。当前只支持本机用户 `local`。Agent 需要原 Session 凭据、当前 Main 身份、原资源和内部成员事实，并通过原连接器的外部受众检查。原 Bot 绑定和 Profile 分享均不能代替授权。
@@ -47,13 +49,17 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ## Human Context 事件规则
 
-[Automation 公共协议](../../packages/core/src/automation-hooks.ts)复用本机授权的准确 Mote Home 和订阅。CLI 使用 `amux automation hooks|hook|history --input FILE`，也可用 `-` 从标准输入读取同一 JSON。只支持本机原始用户和获准的当前私有 Main，远端路由不能代管。
+[Automation 公共协议](../../packages/core/src/automation-hooks.ts)复用本机授权的准确 Mote Home 和订阅。CLI 使用 `amux automation hooks|hook|history|hits|hit --input FILE`，也可用 `-` 从标准输入读取同一 JSON。本机原始用户可管理和查阅。当前私有 Main 按委托管理。专属执行者仅按本次输入读取获准的命中。远端路由不能代管。
 
 | 方法 | 请求与回执 |
 | --- | --- |
 | `automation.hooks` | `target` 和可选 `after`，每页至多 50 个原订阅。用户可见可执行性、管理委托和各规则。Main 只可见受委托规则的内容。 |
 | `automation.hook` | `target, subscriptionId, enabled` 单独使用时只设心跳记录。用户另传 `delegated` 只改管理委托。传入 `rule` 时只保存该事件的启用状态与规则，不能同时传委托。回执保留原记录开关并返回最新规则。 |
 | `automation.history` | 用户按 `target, from, to` 查询半开毫秒区间。按 `bucketStarts` 统计或按 `before, limit` 翻页。仅记录项没有 `execution`。执行项返回事件、修订、合并数、状态和已确认的 Thread、Session 引用。 |
+| `automation.hits` | `target, receiptId` 与可选的 `after, limit`。按原批次列出当前可见状态和预览，默认 10 条，最多 20 条。用 `next` 继续。 |
+| `automation.hit` | 同一目标和回执加命中的 `sequence`。按权限点读仍存在的原件。可选的 `before, after` 各至多 5 条共享预览。 |
+
+本机用户可对 `reuse` 规则指定 `access`。省略时只给数量，`hits` 允许读原批次，`around` 另允许前后文。两者均须核对[当前输入和授权](../architecture/context/mote.md#事件命中与执行授权)。
 
 `rule` 包含 `event`（群消息 `group`、原生提及本人 `mention`、收到私聊 `direct`）、`thread`（本 Mote 共用 `shared` 或规则专属 `reuse`）、`prompt`、`debounceMs`、`maxWaitMs` 和 `revision`。创建用 0，修改、暂停和继续使用原修订。先读后改，结果未知先查原规则。合并间隔可为 0，最长等待为 1 到 3600000 毫秒且不得小于间隔。只有支持原生分类的实时来源可以启用，归档授权与代操作批准不会转换为执行资格。
 

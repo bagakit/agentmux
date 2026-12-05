@@ -53,7 +53,7 @@ Prompts 保持原库身份、编辑器实例、保存与公共资源接口。Goa
 
 ### 自动化规则与执行位置
 
-同一 Mote 的时间与事件入口并列。执行规则可选择共用或专属工作位置，配置指令和事件条件，确认后可查看、暂停、恢复和停用。用户独立决定是否委托 Main 配置。仅查看、编辑或保存不启动 Agent。参见[时间与事件共用执行 Thread](motes-and-coordination.md#时间与事件共用执行-thread)。
+同一 Mote 的时间与事件入口并列。执行规则可选择共用或专属工作位置，配置指令和事件条件，确认后可查看、暂停、恢复和停用。用户独立决定是否委托 Main 配置。只有用户可为专属规则另授命中或前后文读取。日历可按批次查命中和可见预览。仅查看、编辑或保存不启动 Agent。参见[时间与事件共用执行 Thread](motes-and-coordination.md#时间与事件共用执行-thread)。
 
 ### Automation 设置分组
 
@@ -462,7 +462,7 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 | Messages | [输入、对话、来信与指令](#messages-设置分组)。 |
 | Automation | [时间与事件触发、持续推进、恢复后续行与跟进](#automation-设置分组)。 |
 | Connectors | Agent Connectors 下的 Lark、Discord、Telegram 和 Slack 沿用各自的应用与机器人接入。Human Connectors 下的 Lark 和 Slack 分别核验本机用户账号。 |
-| Human Context | My Profile 沿用原资料和共享开关。Sources 由本人管理来源、采集、保留和本地历史。Access & Permissions 按准确的 Mote Home 管理阅读范围、披露和单次代发批准。 |
+| Human Context | My Profile 沿用原资料和共享开关。Sources 可在核验账号后按需浏览会话或手填标识。本人可选择按需、后台或停用采集。仅保留元数据限制同源的个人、共享和事件新写入，既有历史仍保留。Access & Permissions 按准确的 Mote Home 管理阅读范围、披露和单次代发批准。 |
 | Mote Context | Subscriptions 按 Mote Home 查看该伙伴获准阅读的来源和各自进度。 |
 | Mods | 提供 Toolkit Library。 |
 

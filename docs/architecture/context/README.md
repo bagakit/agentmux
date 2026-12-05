@@ -19,7 +19,7 @@
 
 ## 本机用户独立使用
 
-从[命令行](../../../packages/core/guides/modules/context.md)查看身份能力并核验用户账号后，人可以[管理来源、采集与查阅](human.md#从个人来源开始)。这条路径在 Human Context 内完成。只有人决定向某个 Mote 共享时，才需要其 Home 和授权。
+从[命令行](../../../packages/core/guides/modules/context.md)查看身份能力并核验用户账号后，人可以[管理来源、采集与查阅](human.md#从个人来源开始)。这条路径在 Human Context 内完成。只有人决定向某个 Mote 共享时，才需要其 Home 和授权。专属事件执行者还需[本次输入的授权](mote.md#事件命中与执行授权)。
 
 ## 从设置找到对应主体
 
