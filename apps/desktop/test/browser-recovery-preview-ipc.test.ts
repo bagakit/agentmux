@@ -116,7 +116,7 @@ async function fixture(preparedRoot?: string) {
     window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow,
     runtime, applicationAccess: {} as never,
     configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never,
-    progressLoops: { subscribe: () => () => {} } as never, scratchTopics: new ScratchTopics(),
+    scratchTopics: new ScratchTopics(),
     workbenchWindows: { setNativeOwner: () => () => {} } as unknown as Parameters<typeof registerIpc>[0]['workbenchWindows'],
     workspaceFiles: { listFiles: async () => [], readDirectory: vi.fn(), dispose: async () => {} } as never })
   // Startup Notes reconciliation reads the spatial document in the background; let it settle before a test counts reads.
