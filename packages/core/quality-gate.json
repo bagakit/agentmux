@@ -168,7 +168,8 @@
     "context-delivery": "apps/host/test/context-delivery.test.ts",
     "retained-creation-branches": "packages/core/test/agent-creation-index.test.ts",
     "creation-path-restart": "packages/core/test/agent-creation-path.test.ts",
-    "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts"
+    "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts",
+    "project-topic-commit": "packages/core/test/project-topic.test.ts"
   },
   "coverage": {
     "performance": [
@@ -316,7 +317,8 @@
       "retained-session-pages",
       "focus-source-discovery",
       "creation-path-restart",
-      "original-takeover-endpoints"
+      "original-takeover-endpoints",
+      "project-topic-commit"
     ],
     "memory": [
       "local-guide-isolation",
@@ -340,5 +342,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "666c0c04b73d765945a81b1add96d0cb5929b08ea9d03e8f0207b253e7cca31e"
+  "revision": "4b5159772704508fde48457400f8b22d8a54f6bcca2ea5f852c4e4adcd924eaa"
 }
