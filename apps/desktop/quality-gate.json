@@ -283,7 +283,9 @@
     "source-project-groups": "apps/desktop/test/cross-device-project-groups.test.tsx",
     "shared-agent-directory": "apps/desktop/test/focus-agent-directory.test.ts",
     "existing-agent-picker": "apps/desktop/test/existing-agent-field.test.tsx",
-    "derive-existing-recipient": "apps/desktop/test/session-takeover.test.tsx"
+    "derive-existing-recipient": "apps/desktop/test/session-takeover.test.tsx",
+    "recall-open-recovery": "apps/desktop/test/recall-open-recovery.test.tsx",
+    "editor-reveal": "apps/desktop/test/editor-pane-reveal.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -433,7 +435,8 @@
       "source-project-menu",
       "session-header-connections",
       "shared-agent-directory",
-      "existing-agent-picker"
+      "existing-agent-picker",
+      "recall-open-recovery"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -645,7 +648,9 @@
       "project-folder-icons",
       "source-project-groups",
       "existing-agent-picker",
-      "derive-existing-recipient"
+      "derive-existing-recipient",
+      "recall-open-recovery",
+      "editor-reveal"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -690,5 +695,5 @@
       "shared-agent-directory"
     ]
   },
-  "revision": "09a9098a996d0d3a959f685aac8b2f8509d553ffe53bd4ac9df3a47e61c0089e"
+  "revision": "64471609b5264effe00f338903941bfae30627d943bc32d0381afcb911a6805e"
 }
