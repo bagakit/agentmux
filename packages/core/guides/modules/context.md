@@ -41,11 +41,15 @@ Choose full to keep content or metadata to omit bodies and attachments. Setting
 enabled to false stops personal collection and keeps saved history. Managing
 a source does not authorize a Mote to read it or act on your behalf.
 
-To edit a source or stop a backfill without overwriting another change, include
-`expectedPolicy` with the last observed `enabled` and `retention` values. If the
-source is missing or either value has changed, the Host leaves it untouched.
-Refresh sources before retrying. Omit this field to apply the desired policy
-unconditionally, including when creating a source.
+To act on a source as you last saw it, pass its opaque `revision` as
+`expectedRevision` to collect or source. This also protects a stop request
+when the same dates have been reopened. If the policy or page changed,
+refresh sources and review the change before retrying. Reuse the new revision
+from each successful response. Omit this field to use the current page.
+
+For a policy edit that should allow page progress, pass only `expectedPolicy`
+with the last observed `enabled` and `retention` values. Both checks require an
+existing source. Omit both when creating a source.
 
 Pass the same nested source to collect for one page. To request a time window,
 add `range` with integer Unix milliseconds `from` (inclusive) and `to` (exclusive).
