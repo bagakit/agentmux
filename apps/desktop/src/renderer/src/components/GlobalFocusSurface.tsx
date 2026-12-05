@@ -650,14 +650,14 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     hostId: context.control?.hostId ?? context.hostId, agentSessionId: context.control?.agentSessionId ?? context.id
   }) === mapAddress) : undefined
   const mapContext = revealedContext?.context ?? addressedContext ?? selected
+  const filteredIds = useShallow((rows: readonly FocusContext[]) => new Set(rows.map(row => focusTopicContextKey(row.hostId, row.id))))(filtered)
   const selectedCreationKey = mapContext ? focusTopicContextKey(mapContext.hostId, mapContext.id) : undefined
   const showCardRelations = !list || Object.values(groupPinPreferences).some(pins => pins.length > 0)
-  const cardRelations = useMemo(() => showCardRelations && selectedCreationKey ? focusSelectedCreations(creation, selectedCreationKey) : undefined,
-    [showCardRelations, creation, selectedCreationKey])
+  const cardRelations = useMemo(() => showCardRelations && selectedCreationKey ? focusSelectedCreations(creation, selectedCreationKey, filteredIds) : undefined,
+    [showCardRelations, creation, selectedCreationKey, filteredIds])
   const selectedContextKey = agentReveal && revealedContext ? focusContextIdentityKey(revealedContext.context.hostId, revealedContext.context.id)
     : addressedContext ? focusContextIdentityKey(addressedContext.hostId, addressedContext.id)
     : sourceSelection ? focusContextIdentityKey(sourceSelection.context.hostId, sourceSelection.context.id) : undefined
-  const filteredIds = new Set(filtered.map(row => focusTopicContextKey(row.hostId, row.id)))
   const { scope: mapScope, choices: mapChoices } = useMemo(() => {
     const choices: MapSearchOption[] = []
     if (!mapMode || !filtering) return { scope: undefined, choices }

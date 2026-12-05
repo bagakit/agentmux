@@ -439,12 +439,15 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       const sourceGlyph = collaborationAgentGlyph(fromAgent, steps.get(first.source) ?? 'older'), targetGlyph = collaborationAgentGlyph(toAgent, steps.get(first.target) ?? 'older')
       const sourceRadius = sourceGlyph.overviewRadius, targetRadius = targetGlyph.overviewRadius
       const sourcePointRadius = sourceGlyph.pointRadius, targetPointRadius = targetGlyph.pointRadius
-      const count = connection.relations.reduce((count, relation) => count + relation.evidence.length, 0)
+      const records = connection.relations.reduce((count, relation) => count + relation.evidence.length, 0)
+      const hasPaths = connection.relations.some(relation => relation.path)
+      const count = hasPaths ? connection.relations.length : records
       // The same saturated strength the layout uses: one message reads 0, sixteen or more read 1.
       const weight = Math.min(1, Math.log2(connection.strength) / 4)
-      const { title, unconfirmed } = old && sameItems(old.relations, connection.relations) ? old
+      const via = connection.relations.length === 1 ? first.path : undefined
+      const { title, unconfirmed } = via ? { title: `Creation path · ${via.hops} 跳`, unconfirmed: false } : old && sameItems(old.relations, connection.relations) ? old
         : collaborationRelationSummary(first.kind, first.kind === 'creation' ? connection.relations.flatMap(relation => relation.evidence) : [])
-      const detail = `${from} → ${to} · ${count} original ${count === 1 ? 'record' : 'records'}`
+      const detail = hasPaths ? `${from} → ${to} · ${count} connections` : `${from} → ${to} · ${count} original ${count === 1 ? 'record' : 'records'}`
       const label = `${title}: ${detail}`
       const path: RelationPath = old?.route === route && old.sourceBox === sourceBox && old.targetBox === targetBox && old.label === label && old.sourceRadius === sourceRadius && old.targetRadius === targetRadius && old.sourcePointRadius === sourcePointRadius && old.targetPointRadius === targetPointRadius && old.sourceDistant === sourceGlyph.distant && old.targetDistant === targetGlyph.distant && old.active === (pulse?.id ?? 0) && old.weight === weight && old.selected === selected && old.emphasis === emphasis && sameItems(old.relations, connection.relations) ? old : {
         id: connection.id, label, title, detail, unconfirmed, route, sourceBox, targetBox, sourceRadius, targetRadius, sourcePointRadius, targetPointRadius, sourceDistant: sourceGlyph.distant, targetDistant: targetGlyph.distant, relations: connection.relations, active: pulse?.id ?? 0, startedAt: pulse?.startedAt ?? 0, selected, emphasis,
@@ -567,7 +570,9 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
   /** 0 own head; -1 head drawn by the lead route into the same face; n > 0 lead with n more. */
   merged?: number }) {
   const kind = record.relations[0]!.kind, { labelX, labelY } = record.route, motion = useContext(MapMotionContext), gate = useContext(PointerRestGateContext)
-  const tooltip = useWorkbenchNameTooltip(record.title, record.detail, !active, { placement: 'bottom', pointerPassThrough: true })
+  const via = record.relations.length === 1 ? record.relations[0]?.path : undefined
+  const detail = via?.labels() ?? record.detail
+  const tooltip = useWorkbenchNameTooltip(record.title, detail, !active, { placement: 'bottom', pointerPassThrough: true })
   const show = (event: { currentTarget: SVGGElement }) => {
     const anchor = event.currentTarget.querySelector<SVGPathElement>('.react-flow__edge-path')
     if (anchor) tooltip.showFor(anchor)
@@ -591,7 +596,8 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
   const dx = end && before ? end.x - before.x : 0, dy = end && before ? end.y - before.y : 0, length = Math.hypot(dx, dy)
   const horizontal = Math.abs(dx) >= Math.abs(dy)
   const routeLength = useMemo(() => points.reduce((total, point, index) => index ? total + Math.hypot(point.x - points[index - 1]!.x, point.y - points[index - 1]!.y) : 0, 0), [points])
-  const caption = end && length > 0 && (record.unconfirmed || record.selected || Boolean(record.active) ||
+  const indirect = Boolean(via)
+  const caption = end && length > 0 && (indirect || record.unconfirmed || record.selected || Boolean(record.active) ||
     !dense && record.emphasis === 'related' && zoom >= COLLABORATION_OVERVIEW_ZOOM && routeLength * zoom > 48)
   const detachedCaption = routeLength * zoom < 160
   const anchor = caption && (detachedCaption || record.unconfirmed)
@@ -609,7 +615,7 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
       captionAlignY = '-50%'
     }
   }
-  return <><g className={`react-flow__edge selectable collaboration-edge-group--${kind}`} data-id={record.id} data-emphasis={record.emphasis} data-recent={record.active ? true : undefined} tabIndex={0} role="button" aria-label={record.label} aria-pressed={record.selected} {...tooltip.props}
+  return <><g className={`react-flow__edge selectable collaboration-edge-group--${kind}`} data-id={record.id} data-emphasis={record.emphasis} data-recent={record.active ? true : undefined} tabIndex={0} role="button" aria-label={via ? `${record.title}: ${detail}` : record.label} aria-pressed={record.selected} {...tooltip.props}
     style={{ pointerEvents: 'stroke', '--edge-weight': record.weight } as CSSProperties} onMouseEnter={event => { const group = event.currentTarget; gate.enter(group, () => latestShow.current({ currentTarget: group })) }} onMouseLeave={event => { gate.leave(event.currentTarget); if (!event.currentTarget.contains(event.currentTarget.ownerDocument.activeElement)) tooltip.hide() }} onFocus={show} onClick={event => { event.stopPropagation(); onSelect(record) }} onKeyDown={event => {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSelect(record) }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClear(); tooltip.hide() }
@@ -618,7 +624,7 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
     {record.active && motion && (kind === 'communication' || kind === 'supervision') ? <CollaborationDispatchSignal key={record.active} pulseId={record.active} startedAt={record.startedAt} path={path} length={routeLength} zoom={zoom} kind={kind} /> : null}
     {caption ? <EdgeLabelRenderer><span className="collaboration-edge__caption" data-creation-unconfirmed={record.unconfirmed} data-relation-id={record.id} data-detached={detachedCaption || undefined} aria-hidden="true"
       style={{ transform: `translate(${captionX}px, ${captionY}px) scale(${1 / zoom}) translate(${captionAlignX}, ${captionAlignY})` }}>{record.title}</span></EdgeLabelRenderer> : null}
-    {record.emphasis === 'related' && record.count > 1 && !record.selected && !tooltip.props['aria-describedby'] ? <EdgeLabelRenderer><span className="collaboration-edge__count" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>{record.count}</span></EdgeLabelRenderer> : null}
+    {!indirect && record.emphasis === 'related' && record.count > 1 && !record.selected && !tooltip.props['aria-describedby'] ? <EdgeLabelRenderer><span className="collaboration-edge__count" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>{record.count}</span></EdgeLabelRenderer> : null}
     {merged > 0 && end ? <EdgeLabelRenderer><span className="collaboration-edge__merged" data-kind={kind} aria-hidden="true" style={{ transform: `translate(${end.x - (length ? dx / length : 0) * 26 / zoom}px, ${end.y - (length ? dy / length : 0) * 26 / zoom}px) scale(${1 / zoom}) translate(-50%, -50%)` }}>+{merged}</span></EdgeLabelRenderer> : null}
   </g>{tooltip.content}</>
 })

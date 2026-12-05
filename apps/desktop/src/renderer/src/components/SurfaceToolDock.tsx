@@ -11,7 +11,7 @@ import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { useShallow } from 'zustand/react/shallow'
 import { createWorkspaceAgentContextsSelector, retainedFocusContext, FOCUS_BUCKETS, focusNeutralGroupSummary, type FocusBucket } from '../lib/focus-context'
 import { useFocusHistorySources, type FocusHistoryCatalogue } from '../lib/focus-history-sources'
-import { retainedWorkspaceAgentEntry, workspaceAgentGroups, workspaceAgentRetiredSources } from '../lib/workspace-agent-arrangement'
+import { retainedWorkspaceAgentEntry, workspaceAgentCreations, workspaceAgentGroups, workspaceAgentRetiredSources, workspaceAgentVisibleRows } from '../lib/workspace-agent-arrangement'
 import { useWorkspaceAgentLinks } from '../lib/workspace-agent-relations'
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable'
@@ -122,7 +122,8 @@ const WorkspaceAgentListView = memo(function WorkspaceAgentListView({ workspace,
   const setOrder = useAppStore(state => state.setWorkspaceAgentOrder)
   const active = useWorkbenchPresentationActive()
   const relations = useWorkspaceAgentLinks(entries, active)
-  const groups = useMemo(() => workspaceAgentGroups(entries, manualOrder, relations.links), [entries, manualOrder, relations.links])
+  const creation = useMemo(() => workspaceAgentCreations(entries), [entries])
+  const groups = useMemo(() => workspaceAgentGroups(entries, manualOrder, relations.links, creation), [entries, manualOrder, relations.links, creation])
   const contextSelector = useMemo(createWorkspaceAgentContextsSelector, [])
   const projected = useMemo(() => contextSelector(scoped, timelines, names, workspace, topics), [contextSelector, scoped, timelines, names, workspace, topics])
   const contexts = useMemo(() => {
@@ -160,10 +161,11 @@ const WorkspaceAgentListView = memo(function WorkspaceAgentListView({ workspace,
     setSelected(previous => new Set([...previous].filter(key => !completed.has(key))))
   }, [close.results])
   const openContexts = contexts.filter(context => !closedSources.has(workspaceAgentOrderKey(context)))
-  const visible = contexts.filter(context => closedSources.has(workspaceAgentOrderKey(context)) ? includeClosed : filter === 'all' || context.bucket === filter)
-  const visibleKeys = new Set(visible.map(workspaceAgentOrderKey))
-  const visibleGroups = groups.filter(group => group.members.some(({ session }) => visibleKeys.has(workspaceAgentOrderKey(session))))
-  const contextByKey = new Map(contexts.map(context => [workspaceAgentOrderKey(context), context]))
+  const visible = useMemo(() => contexts.filter(context => closedSources.has(workspaceAgentOrderKey(context))
+    ? includeClosed : filter === 'all' || context.bucket === filter), [contexts, closedSources, includeClosed, filter])
+  const visibleKeys = useMemo(() => new Set(visible.map(workspaceAgentOrderKey)), [visible])
+  const visibleGroups = useMemo(() => workspaceAgentVisibleRows(groups, creation, visibleKeys), [groups, creation, visibleKeys])
+  const contextByKey = useMemo(() => new Map(contexts.map(context => [workspaceAgentOrderKey(context), context])), [contexts])
   const chosen = contexts.filter(context => selected.has(workspaceAgentOrderKey(context)))
   const unavailableSelected = selected.size - chosen.length
   const hiddenSelected = chosen.filter(context => !visibleKeys.has(workspaceAgentOrderKey(context))).length
@@ -267,9 +269,10 @@ const WorkspaceAgentListView = memo(function WorkspaceAgentListView({ workspace,
         ) : <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={event => { void reorder(event) }}>
           <SortableContext items={visibleGroups.map(group => group.key)} strategy={verticalListSortingStrategy}>
             <div className="workspace-agent-list" aria-label="Space Agents">
-              {visibleGroups.map(group => <WorkspaceAgentGroup key={group.key} groupKey={group.key} disabled={saving}>{move => group.members.filter(({ session }) => visibleKeys.has(workspaceAgentOrderKey(session))).map(({ session, depth }, index) => {
+              {visibleGroups.map(group => <WorkspaceAgentGroup key={group.key} groupKey={group.key} disabled={saving}>{move => group.members.map(({ session, depth, path }, index) => {
                 const key = workspaceAgentOrderKey(session), context = contextByKey.get(key)!, closed = closedSources.has(key)
-                return <WorkspaceAgentRow key={key} context={context} depth={depth} move={index === 0 ? move : undefined}
+                return <WorkspaceAgentRow key={key} context={context} depth={depth}
+                  path={path} pathContexts={path ? contextByKey : undefined} move={index === 0 ? move : undefined}
                   onOpen={closed ? () => { void resume(key) } : onOpen} onResume={closed ? () => { void resume(key) } : undefined} resuming={resuming.has(key)}
                   selected={selected.has(key)} selecting={selecting} disabled={saving} onToggle={toggle}
                   goalLinks={goalLinks.get(focusGoalCardKey(context.hostId, context.id))} identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} />

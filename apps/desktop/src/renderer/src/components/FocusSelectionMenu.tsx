@@ -46,5 +46,5 @@ export function FocusSelectionMenu({ selection, open, onOpenChange, onRestoreFoc
       </ContextMenu.Content>
     </DocumentOverlayPortal> : null}
   </ContextMenu.Root>{references ? <FocusGroupDiscussion references={references} active={open}
-    container={open ? container : null} /> : null}</>
+    origin={{ trigger: origin.current, dismiss: () => onOpenChange(false) }} container={open ? container : null} /> : null}</>
 }

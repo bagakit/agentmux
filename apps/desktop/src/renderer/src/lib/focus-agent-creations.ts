@@ -1,6 +1,5 @@
-import type { AgentSessionHistoryDescriptor, AgentSessionHistoryMetadata } from '@agentmux/core'
-import { agentCreationParent, type AgentMuxAgentParent } from '@agentmux/core/agent-derived-actions'
-import { agentCreationParentAtSource, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
+import { agentCreationIndex, agentRelationKey, type AgentCreationPath, type AgentCreationSource, type AgentMuxAgentParent } from '@agentmux/core/agent-derived-actions'
+import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { HostConfig } from '../../../shared/contracts'
 import { FOCUS_BUCKETS, type FocusContext } from './focus-context'
 import { focusContextIdentityKey } from './focus-context-identity'
@@ -13,130 +12,117 @@ type Creation = {
   creatorName: string
   kind: AgentMuxAgentParent['kind']
   parent: AgentMuxAgentParent
-  originalCreator: string
   child: FocusContext
 }
+
+export type FocusCreationPath = { hops: number; labels: () => string }
+type Connection = { child: FocusContext; creator: FocusContext; path: FocusCreationPath }
+type Projection = { parents: Map<string, Connection>; children: Map<string, Connection[]> }
 export type FocusAgentCreations = {
   parents: ReadonlyMap<string, Creation>
-  children: ReadonlyMap<string, readonly Creation[]>
+  children: ReadonlyMap<string, readonly AgentMuxAgentParent[]>
+  project(visible?: ReadonlySet<string>): Projection
+  index: ReturnType<typeof agentCreationIndex>
+  originalKey(subject: { hostId: string; agentSessionId: string }): string
+  endpoint(key: string): FocusContext | null | undefined
+  ambiguous: ReadonlySet<string>
+  describe(edge: AgentCreationPath): FocusCreationPath
 }
 
-export type FocusCreationEdge = { from: string; to: string; creator: string; child: string }
+export type FocusCreationEdge = { from: string; to: string; creator: string; child: string; via?: FocusCreationPath }
 
-export function focusSelectedCreations(creation: FocusAgentCreations, selected: string) {
-  const parent = creation.parents.get(selected)
-  const edges: FocusCreationEdge[] = [
-    ...(parent?.creator ? [{ from: parent.creator, to: selected, creator: parent.creatorName, child: parent.child.name }] : []),
-    ...(creation.children.get(selected) ?? []).map(({ child, creatorName }) => ({
-      from: selected, to: contextKey(child), creator: creatorName, child: child.name
-    }))
-  ]
+export function focusSelectedCreations(creation: FocusAgentCreations, selected: string, visible?: ReadonlySet<string>) {
+  const { parents, children } = creation.project(visible)
+  const parent = parents.get(selected)
+  const edges: FocusCreationEdge[] = [...(parent ? [parent] : []), ...(children.get(selected) ?? [])].map(({ child, creator, path }) => ({
+    from: contextKey(creator), to: contextKey(child), creator: creator.name, child: child.name,
+    ...(path.hops > 1 ? { via: path } : {})
+  }))
   const relatedKeys = new Set(edges.map(edge => edge.from === selected ? edge.to : edge.from))
   return { edges, relatedKeys }
 }
 
-/** Only endpoints in the original evidence get a slot. An unmatched slot
- * remains undefined; conflicting presentations are explicitly ambiguous. */
-function creationEndpoints() {
-  const owners = new Map<string, Map<string, FocusContext | null | undefined>>()
-  return {
-    request(owner: string, sid: string) {
-      let sessions = owners.get(owner)
-      if (!sessions) owners.set(owner, sessions = new Map())
-      sessions.set(sid, undefined)
-    },
-    observe(owner: string, sid: string, context: FocusContext) {
-      const sessions = owners.get(owner)
-      if (sessions?.has(sid)) {
-        const previous = sessions.get(sid)
-        sessions.set(sid, previous === undefined || previous === context ? context : null)
-      }
-    },
-    get: (owner: string, sid: string) => owners.get(owner)?.get(sid)
-  }
-}
-
-type CreationSource = Pick<AgentSessionHistoryDescriptor, 'hostId' | 'agentSessionId' | 'state'> & {
-  history?: Pick<AgentSessionHistoryMetadata, 'creation' | 'executorId' | 'workspacePath' | 'toolExecution'> & {
-    forkedFrom?: AgentSessionHistoryMetadata['forkedFrom'] | undefined
-  }
-}
-
 /** A projection of the same durable metadata used by the collaboration map. */
-export function focusAgentCreations(sources: readonly CreationSource[], contexts: readonly FocusContext[],
+export function focusAgentCreations(sources: readonly AgentCreationSource[], contexts: readonly FocusContext[],
   hosts: readonly HostConfig[] = [], originalRuntimes?: ReadonlyMap<string, string>, sourceGraph?: AgentMuxSpatialGraph | null): FocusAgentCreations {
   const runtimeByHost = new Map(hosts.flatMap(host => host.kind === 'ssh' && host.runtimeId ? [[host.id, host.runtimeId] as const] : []))
   const runtimeFor = (host: string) => originalRuntimes?.get(host) ?? runtimeByHost.get(host)
-  const related = sources.flatMap(source => {
-    if (source.state === 'deleted' || !source.history) return []
-    const { forkedFrom, ...facts } = source.history
-    const child = { ...facts, ...(forkedFrom ? { forkedFrom } : {}), agentSessionId: source.agentSessionId }
-    const runtime = runtimeFor(source.hostId)
-    let parent = agentCreationParent(child, runtime)
-    if (sourceGraph && runtime && !child.creation?.takeover && (!parent || parent.kind === 'spawn')) {
-      try { parent = agentCreationParentAtSource(sourceGraph, runtime, child) ?? parent }
-      catch { /* An unreadable association cannot override the child's confirmed facts. */ }
-    }
-    return parent ? [{ source, parent }] : []
-  })
-  if (!related.length) return { parents: new Map(), children: new Map() }
-  const routes = creationEndpoints(), runtimes = creationEndpoints()
-  function requestRoute(hostId: string, sid: string) {
-    routes.request(hostId, sid)
-    const runtime = runtimeFor(hostId)
-    if (runtime) runtimes.request(runtime, sid)
-  }
-  for (const { source, parent } of related) {
-    requestRoute(source.hostId, source.agentSessionId)
-    if (parent.owner.kind === 'local') requestRoute(source.hostId, parent.agentSessionId)
-    else runtimes.request(parent.owner.runtimeId, parent.agentSessionId)
-  }
-  for (const context of contexts) {
-    if (context.kind !== 'agent') continue
+  const index = agentCreationIndex(sources, { runtimeFor, sourceGraph: sourceGraph ?? null })
+  const direct = new Map<string, FocusContext | null>(), aliases = new Map<string, FocusContext | null>()
+  const endpoints = new Set<string>()
+  for (const edge of index.direct.values()) { endpoints.add(edge.child); endpoints.add(edge.parent) }
+
+  const originalKey = (subject: { hostId: string; agentSessionId: string }) => agentRelationKey(subject, runtimeFor(subject.hostId))
+  function identity(context: FocusContext) {
     if (context.access) {
       const original = context.access.identity
-      if (original.runtimeId) runtimes.observe(original.runtimeId, original.agentSessionId, context)
-    } else {
-      const hostId = context.control?.hostId ?? context.hostId
-      const sessionId = context.control?.agentSessionId ?? context.id
-      routes.observe(hostId, sessionId, context)
-      const runtimeId = runtimeFor(hostId)
-      if (runtimeId) runtimes.observe(runtimeId, sessionId, context)
+      return original.runtimeId ? agentRelationKey({ hostId: context.hostId, agentSessionId: original.agentSessionId }, original.runtimeId) : undefined
+    }
+    const hostId = context.control?.hostId ?? context.hostId
+    return originalKey({ hostId, agentSessionId: context.control?.agentSessionId ?? context.id })
+  }
+
+  // Prefer the actual recorded Host over a display alias. Keep ambiguity as a
+  // boundary in the projected graph, never as a hidden intermediate vertex.
+  if (endpoints.size) for (const context of contexts) {
+    if (context.kind !== 'agent') continue
+    const key = identity(context)
+    if (!key || !endpoints.has(key)) continue
+    const owner = !context.access && index.subject(key)?.hostId === (context.control?.hostId ?? context.hostId) ? direct : aliases
+    const prior = owner.get(key)
+    owner.set(key, prior === undefined || prior === context ? context : null)
+  }
+  const endpoint = (key: string) => direct.has(key) ? direct.get(key) : aliases.get(key)
+  const label = (key: string) => {
+    const subject = index.subject(key)!
+    return endpoint(key)?.name ?? [subject.agentSessionId, subject.hostId ?? subject.runtimeId].filter(Boolean).join(' · ')
+  }
+
+  const ambiguous = new Set<string>()
+  for (const key of endpoints) if (endpoint(key) === null) ambiguous.add(key)
+  function describe(edge: AgentCreationPath) {
+    let names: string | undefined
+    return { hops: edge.hops, labels: () => names ??= edge.path().map(label).join(' → ') }
+  }
+
+  const parents = new Map<string, Creation>(), children = new Map<string, AgentMuxAgentParent[]>()
+  for (const edge of index.direct.values()) {
+    const child = endpoint(edge.child), creatorContext = endpoint(edge.parent) ?? null
+    const creator = creatorContext && contextKey(creatorContext)
+    if (child === null || child && contextKey(child) === creator) continue
+    if (child) parents.set(contextKey(child), { creator, creatorContext, creatorName: label(edge.parent),
+      child, kind: edge.relation.kind, parent: edge.relation })
+    if (creator) {
+      const entries = children.get(creator) ?? []
+      entries.push(edge.relation)
+      children.set(creator, entries)
     }
   }
-  const exact = (hostId: string, sessionId: string) => {
-    const route = routes.get(hostId, sessionId)
-    const runtimeId = runtimeFor(hostId)
-    return route === undefined && runtimeId ? runtimes.get(runtimeId, sessionId) : route
-  }
-  const tracked = new Map<string, Creation | null>()
-  for (const { source, parent: creator } of related) {
-    const child = exact(source.hostId, source.agentSessionId)
-    if (!child) continue
-    const parent = creator.owner.kind === 'local'
-      ? exact(source.hostId, creator.agentSessionId)
-      : runtimes.get(creator.owner.runtimeId, creator.agentSessionId)
-    const key = contextKey(child), creatorKey = parent ? contextKey(parent) : null
-    if (key === creatorKey) continue
-    const previous = tracked.get(key)
-    const originalCreator = JSON.stringify([creator.owner.kind === 'local' ? ['host', source.hostId] : ['runtime', creator.owner.runtimeId],
-      creator.agentSessionId, creator.run?.runId ?? null])
-    const owner = creator.owner.kind === 'local' ? source.hostId : creator.owner.runtimeId
-    const evidence = { kind: creator.kind, parent: creator, creator: creatorKey, creatorContext: parent ?? null,
-      creatorName: parent?.name ?? `${creator.agentSessionId} · ${owner}`, originalCreator, child }
-    tracked.set(key, previous === undefined ? evidence : previous && previous.creator === creatorKey &&
-      previous.originalCreator === originalCreator ? previous : null)
-  }
-  const parents = new Map<string, Creation>(), children = new Map<string, Creation[]>()
-  for (const [key, creation] of tracked) if (creation) {
-    parents.set(key, creation)
-    if (creation.creator) {
-      const entries = children.get(creation.creator) ?? []
-      entries.push(creation)
-      children.set(creation.creator, entries)
+
+  // One filtered collection is shared by every lane. Mounting, scrolling and
+  // collapsing a branch do not change which Agents are in that collection.
+  let last: { visible: ReadonlySet<string> | undefined; result: Projection } | undefined
+  function project(visible?: ReadonlySet<string>) {
+    if (last && last.visible === visible) return last.result
+    const keys = new Set<string>()
+    for (const key of endpoints) {
+      const context = endpoint(key)
+      if (context === null || context && (!visible || visible.has(contextKey(context)))) keys.add(key)
     }
+    const result: Projection = { parents: new Map(), children: new Map() }
+    for (const edge of index.project(keys).values()) {
+      const child = endpoint(edge.child), creator = endpoint(edge.parent)
+      if (!child || !creator) continue
+      const connection = { child, creator, path: describe(edge) }
+      result.parents.set(contextKey(child), connection)
+      const key = contextKey(creator), list = result.children.get(key) ?? []
+      list.push(connection)
+      result.children.set(key, list)
+    }
+    last = { visible, result }
+    return result
   }
-  return { parents, children }
+  return { parents, children, project, index, originalKey, endpoint, ambiguous, describe }
 }
 
 type Bucket = FocusContext['bucket']
@@ -148,7 +134,8 @@ export type FocusCreationRow = {
   guides: readonly number[]
   depth: number
   childCount: number
-  references: readonly { context: FocusContext; label: string | undefined }[]
+  path?: FocusCreationPath | undefined
+  references: readonly { context: FocusContext; label: string | undefined; path: FocusCreationPath }[]
   expanded: boolean
 }
 export type FocusCreationTree = {
@@ -160,33 +147,15 @@ export type FocusCreationTree = {
 /** Keep the pre-existing scan order for roots and siblings. Each accepted child has one tree home. */
 export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentCreations, visible: ReadonlySet<string>,
   collapsed: ReadonlySet<string>, section?: ReadonlyMap<string, { id: string; name: string }>, revealKey?: string): FocusCreationTree {
+  const projected = creation.project(visible)
   const ordered = FOCUS_BUCKETS.flatMap(bucket => groups[bucket].map(context => ({ context, bucket })))
   const local = new Map(ordered.map(({ context }) => [contextKey(context), context.bucket]))
   const needsReference = (parent: string, child: string) => !local.has(child) || !local.has(parent) ||
     section?.get(parent)?.id !== section?.get(child)?.id || local.get(child) === 'attention'
   const parents = new Map<string, string>()
   for (const { context } of ordered) {
-    const child = contextKey(context), parent = creation.parents.get(child)?.creator
+    const child = contextKey(context), creator = projected.parents.get(child)?.creator, parent = creator && contextKey(creator)
     if (parent && !needsReference(parent, child)) parents.set(child, parent)
-  }
-  const checked = new Set<string>()
-  for (const { context } of ordered) {
-    const path = new Set<string>()
-    let key: string | undefined = contextKey(context)
-    while (key !== undefined && !checked.has(key)) {
-      if (path.has(key)) {
-        let cycle = key
-        do {
-          const next = parents.get(cycle)!
-          parents.delete(cycle)
-          cycle = next
-        } while (cycle !== key)
-        break
-      }
-      path.add(key)
-      key = parents.get(key)
-    }
-    for (const item of path) checked.add(item)
   }
   const revealAncestors = new Set<string>()
   for (let key = revealKey && parents.get(revealKey); key; key = parents.get(key)) revealAncestors.add(key)
@@ -209,13 +178,13 @@ export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentC
       const { context, depth, guides } = stack.pop()!
       const key = contextKey(context)
       const descendants = children.get(key) ?? []
-      const references = (creation.children.get(key) ?? []).flatMap(({ child }) => {
+      const references = (projected.children.get(key) ?? []).flatMap(({ child, path }) => {
         const childKey = contextKey(child)
         return needsReference(key, childKey) && visible.has(childKey)
-          ? [{ context: child, label: local.has(childKey) ? section?.get(childKey)?.name : child.workspaceName }] : []
+          ? [{ context: child, path, label: local.has(childKey) ? section?.get(childKey)?.name : child.workspaceName }] : []
       })
       const expanded = !collapsed.has(key) || revealAncestors.has(key)
-      rows.set(key, { depth, guides, childCount: descendants.length + references.length, references: expanded ? references : [], expanded })
+      rows.set(key, { depth, guides, path: depth ? projected.parents.get(key)?.path : undefined, childCount: descendants.length + references.length, references: expanded ? references : [], expanded })
       displayed[bucket].push(context)
       if (expanded && descendants.length) {
         const through = depth < focusCreationIndentLimit && descendants.length > 1 ? [...guides, depth] : guides

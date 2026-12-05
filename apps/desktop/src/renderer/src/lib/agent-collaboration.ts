@@ -4,7 +4,7 @@ import type { FocusContext } from './focus-context'
 import type { WorkspaceAgentMember } from './workspace-agent-scope'
 import type { SpaceIconTarget } from './space-object-appearance'
 import type { AgentMuxAgentParent } from '@agentmux/core/agent-derived-actions'
-import type { FocusAgentCreations } from './focus-agent-creations'
+import type { FocusAgentCreations, FocusCreationPath } from './focus-agent-creations'
 
 export type CollaborationSubject = SessionHistoryReference
 export const collaborationSubjectKey = (subject: CollaborationSubject) => JSON.stringify([subject.hostId, subject.agentSessionId])
@@ -28,20 +28,54 @@ export type CollaborationEvidence =
   | { kind: 'derivation'; id: string; subject: CollaborationSubject; parent: AgentMuxAgentParent }
   | { kind: 'supervision'; id: string; subject: CollaborationSubject; incarnation: string | null; events: readonly AgentMuxMessageEvent[] }
 export type CollaborationRelation = {
-  id: string; source: string; target: string; kind: CollaborationEvidence['kind']; evidence: CollaborationEvidence[]
+  id: string; source: string; target: string; kind: CollaborationEvidence['kind']; evidence: CollaborationEvidence[]; path?: FocusCreationPath
 }
 export type CollaborationAgent = { id: string; subject: CollaborationSubject | null; reference?: SessionHistorySourceReference; sessionId: string; context?: FocusContext; providerId?: string; executorId?: string; provenance?: string; name?: string; tier?: 'active' | 'idle' | 'closed' | 'unknown'; lastActivityAt?: number | null; retiredAt?: number }
+
+/** Areas choose membership before folding or viewport culling. A projected
+ * path is a reading aid, never another spawn or a second direct derivation. */
+export function collaborationCreationPaths(creation: FocusAgentCreations | undefined, members: ReadonlySet<string>,
+  agents: ReadonlyMap<string, CollaborationAgent>): CollaborationRelation[] {
+  if (!creation?.index.direct.size) return []
+  const endpoints = new Map<string, string | null>()
+  for (const key of creation.ambiguous) endpoints.set(key, null)
+  for (const id of members) {
+    const subject = agents.get(id)?.subject
+    if (!subject) continue
+    const key = creation.originalKey(subject)
+    if (creation.index.subject(key)) endpoints.set(key, endpoints.has(key) ? null : id)
+  }
+  const result: CollaborationRelation[] = []
+  for (const edge of creation.index.project(new Set(endpoints.keys())).values()) {
+    if (edge.hops === 1) continue
+    const source = endpoints.get(edge.parent), target = endpoints.get(edge.child)
+    if (!source || !target) continue
+    const kind = creation.index.direct.get(edge.child)?.relation.kind === 'spawn' ? 'creation' : 'derivation'
+    result.push({ source, target, id: JSON.stringify(['creation-path', source, target]), kind, evidence: [],
+      path: creation.describe(edge) })
+  }
+  return result
+}
 
 /** Draw the direct derivations already qualified for Focus without rewriting the authenticated spawn records. */
 export function collaborationDerivations(creation?: FocusAgentCreations) {
   const agents = new Map<string, CollaborationAgent>(), relations: CollaborationRelation[] = []
-  const original = (context: FocusContext) => ({ hostId: context.control?.hostId ?? context.hostId,
-    agentSessionId: context.control?.agentSessionId ?? context.id })
-  for (const { parent, child, creatorContext } of creation?.parents.values() ?? []) {
+  if (!creation) return { agents, relations }
+  // A retained Map member need not have a mounted Focus presentation.
+  const original = (key: string) => {
+    const context = creation.endpoint(key)
+    if (context === null) return null
+    const subject = creation.index.subject(key)
+    if (subject?.hostId) return { hostId: subject.hostId, agentSessionId: subject.agentSessionId }
+    return context ? { hostId: context.control?.hostId ?? context.hostId, agentSessionId: context.control?.agentSessionId ?? context.id } : null
+  }
+  for (const edge of creation.index.direct.values()) {
+    const parent = edge.relation
     if (parent.kind === 'spawn') continue
-    const subject = original(child), target = collaborationSubjectKey(subject)
-    const creator = creatorContext ? original(creatorContext) : parent.owner.kind === 'local'
-      ? { hostId: subject.hostId, agentSessionId: parent.agentSessionId } : null
+    const subject = original(edge.child)
+    if (!subject) continue
+    const target = collaborationSubjectKey(subject)
+    const creator = original(edge.parent)
     const source = creator ? collaborationSubjectKey(creator)
       : JSON.stringify(['runtime-reference', parent.owner.kind === 'runtime' ? parent.owner.runtimeId : '', parent.agentSessionId])
     if (source === target) continue

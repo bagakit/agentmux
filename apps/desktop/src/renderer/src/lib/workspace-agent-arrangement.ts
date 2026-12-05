@@ -1,5 +1,5 @@
 import type { AgentMuxMessageEvent, AgentSessionHistoryDescriptor } from '@agentmux/core'
-import { agentCreationParent } from '@agentmux/core/agent-derived-actions'
+import { agentCreationIndex, type AgentCreationIndex, type AgentCreationPath } from '@agentmux/core/agent-derived-actions'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { workspaceAgentOrderKey } from './workspace-agent-key'
 
@@ -51,34 +51,47 @@ export function workspaceAgentMessageLinks(readings: readonly { hostId: string; 
   return [...links.values()]
 }
 
+/** The order key and a Host-scoped relation key both address the original Session, not its view. */
+export function workspaceAgentCreations(entries: readonly WorkspaceAgentEntry[]) {
+  return agentCreationIndex(entries.map(entry => {
+    const control = entry.control?.kind === 'agent' ? entry.control : undefined
+    return {
+      hostId: control?.hostId ?? entry.hostId, agentSessionId: control?.agentSessionId ?? entry.id,
+      state: control ? 'active' as const : 'retired' as const,
+      history: { ...(entry.creation && { creation: entry.creation }), ...(entry.forkedFrom && { forkedFrom: entry.forkedFrom }) }
+    }
+  }))
+}
+
+/** Filtering affects indentation only. Dragging still uses the complete, originally ordered group. */
+export function workspaceAgentVisibleRows<T extends WorkspaceAgentEntry>(groups: readonly WorkspaceAgentGroup<T>[],
+  creation: AgentCreationIndex, visible: ReadonlySet<string>) {
+  const paths = creation.project(visible)
+  const depths = new Map<string, number>()
+  return groups.flatMap(group => {
+    const members: { session: T; depth: number; path?: AgentCreationPath }[] = []
+    for (const { session, depth } of group.members) {
+      const key = workspaceAgentOrderKey(session)
+      if (!visible.has(key)) continue
+      const path = paths.get(key)
+      const parentDepth = path && depths.get(path.parent)
+      const indent = parentDepth === undefined ? depth : parentDepth + 1
+      depths.set(key, indent)
+      members.push({ session, depth: indent, ...(path && path.hops > 1 && { path }) })
+    }
+    return members.length ? [{ key: group.key, members }] : []
+  })
+}
+
 /** Exact derivation trees are indivisible; manual group order wins over communication. */
-export function workspaceAgentGroups<T extends WorkspaceAgentEntry>(sessions: readonly T[], order: readonly string[] = [], links: readonly WorkspaceAgentLink[] = []): WorkspaceAgentGroup<T>[] {
+export function workspaceAgentGroups<T extends WorkspaceAgentEntry>(sessions: readonly T[], order: readonly string[] = [], links: readonly WorkspaceAgentLink[] = [],
+  creation = workspaceAgentCreations(sessions)): WorkspaceAgentGroup<T>[] {
   const entries = new Map<string, T>()
   for (const session of sessions) if (!entries.has(workspaceAgentOrderKey(session))) entries.set(workspaceAgentOrderKey(session), session)
   const keys = [...entries.keys()].sort((a, b) => entries.get(a)!.createdAt - entries.get(b)!.createdAt || a.localeCompare(b))
-  const parents = new Map<string, string>()
-  for (const key of keys) {
-    const session = entries.get(key)!
-    const original = agentCreationParent({ agentSessionId: session.control?.kind === 'agent' ? session.control.agentSessionId : session.id,
-      ...(session.creation ? { creation: session.creation } : {}), ...(session.forkedFrom ? { forkedFrom: session.forkedFrom } : {}) })
-    const parentId = original?.owner.kind === 'local' ? original.agentSessionId : undefined
-    const parent = parentId ? JSON.stringify([session.hostId, parentId]) : undefined
-    if (parent && parent !== key && entries.has(parent)) parents.set(key, parent)
-  }
-  // A malformed cycle cannot become invented ancestry or remove any original member.
-  const settled = new Set<string>()
-  for (const start of keys) {
-    const path: string[] = [], visited = new Map<string, number>()
-    let key: string | undefined = start
-    while (key && !settled.has(key)) {
-      const cycle = visited.get(key)
-      if (cycle !== undefined) { for (const member of path.slice(cycle)) parents.delete(member); break }
-      visited.set(key, path.length); path.push(key); key = parents.get(key)
-    }
-    for (const member of path) settled.add(member)
-  }
+  const parents = creation.project(new Set(keys))
   const children = new Map<string, string[]>()
-  for (const key of keys) { const parent = parents.get(key); if (parent) { const members = children.get(parent) ?? []; members.push(key); children.set(parent, members) } }
+  for (const key of keys) { const parent = parents.get(key)?.parent; if (parent) { const members = children.get(parent) ?? []; members.push(key); children.set(parent, members) } }
   const groups: WorkspaceAgentGroup<T>[] = [], owner = new Map<string, string>()
   for (const key of keys) if (!parents.has(key)) {
     const group: WorkspaceAgentGroup<T> = { key, members: [] }, stack = [{ key, depth: 0 }]

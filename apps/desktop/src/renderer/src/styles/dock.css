@@ -213,8 +213,12 @@
 .workspace-agent-list-item__drag:active { cursor: grabbing; }
 .workspace-agent-list-item:hover .workspace-agent-list-item__drag, .workspace-agent-list-item__drag:focus-visible { opacity: 1; }
 .workspace-agent-list-item__drag:focus-visible { outline: 1px solid var(--focus-line); }
+.workspace-agent-path { display: block; position: relative; margin: 2px 0 0 6px; }
+.workspace-agent-path > button { display: block; background: transparent; border: 0; color: var(--text-2); font: inherit; font-size: var(--fs-micro); padding: 2px; cursor: pointer; }
+.workspace-agent-path > button::before { content: "↳"; padding-inline-end: 5px; }
+.workspace-agent-path > button:is(:hover,:focus-visible) { color: var(--green); }
+.workspace-agent-path > [role="tooltip"] { position: absolute; z-index: 2; max-width: calc(100% - 6px); max-height: 10em; overflow: auto; overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: 1.45; padding: 6px 9px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--surface-2); color: var(--text); }
 .workspace-agent-row { flex: 1; min-width: 0; }
-.workspace-agent-row .focus-context-card, .workspace-agent-row .focus-context { height: 100%; }
 .workspace-agent-row .focus-context { padding: var(--sp-2); }
 .workspace-agents-tool__close-targets { max-height: 200px; overflow: auto; padding-left: 18px; color: var(--text-2); }
 .workspace-agents-tool__close-targets li { margin-bottom: var(--sp-2); }

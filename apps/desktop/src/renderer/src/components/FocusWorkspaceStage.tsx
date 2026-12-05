@@ -10,7 +10,7 @@ import { isolateDerivedBackground } from './DerivedActionPage'
 const stages = new WeakMap<HTMLElement, { dismiss(): void; restoreBackground(): void }>()
 
 export function FocusWorkspaceStage({ children, trigger, sessionId, onNavigateAway }: {
-  children: ReactNode; trigger: HTMLElement | null; sessionId: string; onNavigateAway(): void
+  children: ReactNode; trigger: HTMLElement | null; sessionId?: string; onNavigateAway(): void
 }) {
   const doc = useWorkbenchDocument()
   const [host, setHost] = useState<HTMLElement | null>(null)
@@ -28,7 +28,7 @@ export function FocusWorkspaceStage({ children, trigger, sessionId, onNavigateAw
     const restoreBackground = previous?.restoreBackground ?? (host.classList.contains('global-session-workspace') ? isolateDerivedBackground(stage.current) : () => {})
     const owner = { dismiss: () => dismiss.current(), restoreBackground }
     stages.set(host, owner)
-    useAppStore.getState().focusExecutionSession(sessionId, undefined, { navigate: false })
+    if (sessionId) useAppStore.getState().focusExecutionSession(sessionId, undefined, { navigate: false })
     const resumePreview = agentInformationPreview.suspendTransient(host.ownerDocument)
     const unsubscribe = useAppStore.subscribe((next, before) => {
       if (next.mainSurface !== before.mainSurface || next.focusView !== before.focusView ||

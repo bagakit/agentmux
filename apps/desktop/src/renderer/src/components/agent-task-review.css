@@ -1,0 +1,25 @@
+.agent-task-review .session-takeover__heading h2 { overflow-wrap: anywhere; }
+.agent-task-review .session-takeover__heading h2:focus { outline: none; }
+.agent-task-review .session-takeover__heading p { overflow-wrap: anywhere; }
+.agent-task-review__body { display: grid; gap: var(--sp-4); min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.agent-task-review__instruction { display: grid; gap: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
+.agent-task-review__instruction textarea { width: 100%; min-height: 108px; height: clamp(108px, 24vh, 240px); resize: vertical; line-height: 1.55; }
+.agent-task-review .focus-group-discussion__project { display: grid; gap: var(--sp-2); }
+.agent-task-review .focus-group-discussion__project small { color: var(--text-3); overflow-wrap: anywhere; }
+.agent-task-review .mote-task-action__result { overflow-wrap: anywhere; }
+.agent-task-source-count { padding-inline: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
+.agent-task-review .derive-recipient__actions { margin-block-start: 0; }
+@media (max-width: 680px) {
+  .agent-task-review__instruction textarea { height: clamp(108px, 15vh, 150px); }
+}
+/* Keep the editor reachable when the timeline and toolbars consume the short workface. */
+@media (max-height: 520px) {
+  .session-takeover.agent-task-review[data-derived-page] {
+    position: fixed;
+    inset: 0 0 var(--window-status-bar-height);
+  }
+  .agent-task-review .derive-recipient__actions {
+    justify-content: flex-end;
+    padding-block-end: var(--sp-4);
+  }
+}

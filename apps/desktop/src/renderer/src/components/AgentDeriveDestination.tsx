@@ -11,7 +11,8 @@ import type { ExistingAgentTarget } from '../lib/session-presentation'
 import { ExistingAgentField } from './ExistingAgentField'
 import { AgentTaskAction } from './AgentTaskAction'
 
-const labels = { 'new-agent': 'New Agent', 'existing-agent': 'Existing Agent', mote: 'Mote' }
+import { DeriveRecipientModes } from './DeriveRecipientModes'
+
 type Selection = { target: ExistingAgentTarget; recipient: AgentTakeoverDelivery['recipient'] }
 type Receipt = { operation?: Awaited<ReturnType<typeof prepareExistingTakeover>>; complete: boolean; message: string }
 
@@ -80,10 +81,8 @@ export function AgentDeriveDestination({ source, routes, active, disabled, conta
     } finally { sending.current = false; setBusy(false) }
   }
   return <div ref={root} className="derive-recipient">
-    <div className="derive-recipient__modes" role="group" aria-label="Recipient">
-      {targets.map(value => <button type="button" key={value} data-derive-target={value} disabled={locked}
-        aria-pressed={kind === value} onClick={() => { setKind(value); setIssue(undefined) }}>{labels[value]}</button>)}
-    </div>
+    <DeriveRecipientModes targets={targets} selected={kind} disabled={locked}
+      onChange={target => { setKind(target); setIssue(undefined) }} />
     {kind === 'new-agent' ? children : kind === 'mote' && source.derived ? <AgentTaskAction
       active={active} existingAgentSources={sources} scopeKey={JSON.stringify([subject, source.derived])} actions={[{
         id: source.derived.id, label: 'Send task', routes: [route], allowedExecutorIds: source.derived.allowedExecutorIds,

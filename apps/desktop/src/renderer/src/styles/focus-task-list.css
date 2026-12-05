@@ -246,7 +246,7 @@
 .focus-context-group__cards[data-focus-creation-tree] > [data-focus-card-key] {
   --focus-creation-axis: calc(9px + var(--focus-creation-depth) * var(--focus-creation-step));
   margin-inline-start: 0;
-  padding-inline-start: calc(var(--focus-creation-axis) + 9px);
+  padding-inline-start: calc(var(--focus-creation-axis) + 9px + var(--focus-path-width, 0px));
 }
 .focus-creation-guide,
 [data-focus-creation-tree] > :has(> [data-local-children])::after {
@@ -338,3 +338,25 @@
 .focus-creation-references :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .focus-creation-references strong { font-weight: 500; }
 .focus-creation-references small { color: var(--text-3); }
+
+[data-focus-creation-tree] > [data-focus-path-hops] { --focus-path-width: 16px; }
+[data-focus-creation-tree] > [data-focus-path-hops]:not([data-focus-path-hops="1"]) { --focus-path-width: 36px; }
+.focus-creation-path {
+  position: absolute;
+  inset-inline-start: calc(var(--focus-creation-axis) + 9px);
+  inset-block-start: 8px;
+  display: grid;
+  place-items: center;
+  width: var(--focus-path-width);
+  height: 18px;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  cursor: help;
+}
+[data-focus-path-hops]:not([data-focus-path-hops="1"]) > .focus-creation-path,
+.focus-creation-path:is(:hover,:focus-visible) {
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 9%, var(--surface-1));
+}
