@@ -16,6 +16,7 @@ import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSu
 import { RegionCurrentDemand } from '../src/renderer/src/components/RegionCurrentDemand'
 import { currentDemandIndex, currentDemandKey } from '../src/renderer/src/lib/goal-current-work'
 import * as linksOwner from '../src/renderer/src/lib/focus-goal-links'
+import { replaceSessionPresentationAt } from '../src/renderer/src/lib/session-presentation'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 
@@ -83,6 +84,62 @@ beforeEach(async () => {
 })
 
 describe('actual Focus Goal relationships', () => {
+  it.each([1, 256])('reads no unrelated Goal identities during progress with %i other Sessions', count => {
+    let reads = 0
+    const unrelated = Array.from({ length: count }, (_, index) => {
+      const row = composerSession(`unrelated-${index}`)
+      return { ...row, get control() { reads++; return row.control } }
+    })
+    const select = linksOwner.createFocusGoalLinksSelector(), sessions = [...unrelated, first]
+    const demands = { local: goal('local', { participations: [participation('original')] }) }
+    const key = linksOwner.focusGoalCardKey(first.hostId, first.id)
+    const held = select({ sessions, demands })
+    expect(held.get(key)?.confirmedCount).toBe(1)
+    expect(reads).toBeGreaterThanOrEqual(count)
+    reads = 0
+    const progress = replaceSessionPresentationAt(sessions, count, { ...first, latestOutputBytes: 42 })
+    expect(select({ sessions: progress, demands })).toBe(held)
+    const next = replaceSessionPresentationAt(progress, count, { ...first, latestOutputBytes: 84, control: { ...first.control } })
+    const changed = select({ sessions: next, demands: { local: { ...demands.local, title: 'Updated' } } })
+    expect(changed.get(key)?.items[0]?.title).toBe('Updated')
+    expect(reads).toBe(0)
+  })
+
+  it('retains the same Goal links when only a terminal is added or removed', () => {
+    const select = linksOwner.createFocusGoalLinksSelector(), sessions = [first]
+    const demands = { local: goal('local', { participations: [participation('original')] }) }
+    const terminal = { ...first, id: 'shell', kind: 'terminal', providerId: null,
+      control: { kind: 'terminal', hostId: first.hostId, runId: 'shell-run', run: { runId: 'shell-run' } } } as const
+    const held = select({ sessions, demands })
+    expect(held.size).toBe(1)
+    expect(select({ sessions: [terminal, first], demands })).toBe(held)
+    expect(select({ sessions, demands })).toBe(held)
+  })
+
+  it('rebinds Goal aliases after control and presentation changes, skipped updates and hidden work', () => {
+    const select = linksOwner.createFocusGoalLinksSelector()
+    const demands = { local: goal('local', { participations: [participation('original')] }),
+      remote: goal('remote', { participations: [participation('remote-record', other.hostId)] }) }
+    const alias = { ...first, id: 'alias' }, key = linksOwner.focusGoalCardKey(first.hostId, alias.id)
+    const sessions = [alias, first]
+    expect(select({ sessions, demands }).get(key)?.items[0]?.goalId).toBe('local')
+    const rebound = replaceSessionPresentationAt(sessions, 0, { ...alias, control: other.control })
+    expect(select({ sessions: rebound, demands }).get(key)?.items[0]?.goalId).toBe('remote')
+    const moved = replaceSessionPresentationAt(rebound, 0, { ...other, id: alias.id })
+    const remoteKey = linksOwner.focusGoalCardKey(other.hostId, alias.id)
+    const visible = select({ sessions: moved, demands })
+    expect(visible.has(key)).toBe(false)
+    expect(visible.get(remoteKey)?.items[0]?.goalId).toBe('remote')
+    const detached = replaceSessionPresentationAt(moved, 0, { ...other, id: alias.id, control: { ...other.control, agentSessionId: 'unrelated' } })
+    expect(select({ sessions: detached, demands }).has(remoteKey)).toBe(false)
+    const skipped = replaceSessionPresentationAt(detached, 0, alias)
+    const current = replaceSessionPresentationAt(skipped, 1, { ...first, latestOutputBytes: 42 })
+    const resumed = select({ sessions: current, demands })
+    expect(resumed.get(key)?.items[0]?.goalId).toBe('local')
+    expect(select({ sessions: rebound, demands }, false)).toBe(resumed)
+    expect(select({ sessions: rebound, demands }).get(key)?.items[0]?.goalId).toBe('remote')
+  })
+
   it('keeps actual card Goal authority separate when two Hosts share the presentation SID', async () => {
     const remote = { ...other, id: first.id }
     useAppStore.setState({ sessions: [first, remote], demands: { remote: goal('remote', { participations: [participation('remote-record', 'other-host')] }) } })
@@ -93,7 +150,10 @@ describe('actual Focus Goal relationships', () => {
     expect(localCard).toBeDefined(); expect(remoteCard).toBeDefined()
     expect(localCard.parentElement?.querySelector('.focus-goal__trigger')).toBeNull()
     expect(remoteCard.parentElement?.querySelector('.focus-goal__trigger')).not.toBeNull()
-    await act(async () => useAppStore.setState({ demands: { local: goal('local', { participations: [participation('local-record')] }) } }))
+    await act(async () => useAppStore.setState(state => ({
+      sessions: replaceSessionPresentationAt(state.sessions, 0, { ...first, latestOutputBytes: 42 }),
+      demands: { local: goal('local', { participations: [participation('local-record')] }) }
+    })))
     expect([...dom.container.querySelectorAll('.focus-context')].find(card => card.getAttribute('aria-label')?.startsWith('Original Agent ·'))).toBe(localCard)
     expect(localCard.parentElement?.querySelector('.focus-goal__trigger')).not.toBeNull()
     expect(remoteCard.parentElement?.querySelector('.focus-goal__trigger')).toBeNull()
