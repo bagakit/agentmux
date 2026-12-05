@@ -3,14 +3,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Editor } from '@tiptap/core'
 import { EditorContent } from '@tiptap/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { NoteRawBlock } from '../src/components/NoteRawBlock.js'
-import { noteContentExtensions } from '../src/note/note-content-schema.js'
+import { noteRichContentExtensions } from '../src/components/NoteRichContent.js'
 
 let root: Root, container: HTMLDivElement, editor: Editor
 const provenance = { created: { actor: { kind: 'agent', id: 'original' }, at: 1 }, lastEdited: null }
 async function flush() { await act(async () => { await vi.dynamicImportSettled(); await new Promise(resolve => setTimeout(resolve, 5)) }) }
 async function mount(source: string, format = 'html', editable = true) {
-  editor = new Editor({ extensions: noteContentExtensions().map(extension => extension.name === 'noteRawBlock' ? NoteRawBlock : extension), editable, content: { type: 'doc', content: [
+  editor = new Editor({ extensions: noteRichContentExtensions(), editable, content: { type: 'doc', content: [
     { type: 'noteRawBlock', attrs: { source, format, blockId: 'original-raw', provenance } },
     { type: 'paragraph', attrs: { blockId: 'original-adjacent' }, content: [{ type: 'text', text: 'Editable neighbor' }] },
   ] } })
