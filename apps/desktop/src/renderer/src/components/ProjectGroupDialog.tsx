@@ -10,9 +10,8 @@ import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
 import type { GitProjectIdentityResult } from '../../../shared/git-contracts'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useAppStore } from '../store'
-import { projectGroupsFor, projectGroupMember } from '../lib/cross-device-project-groups'
+import { projectGroupsFor, projectGroupMember, openGroupProject, type GroupProject } from '../lib/cross-device-project-groups'
 import { usePathDisplay } from '../hooks/usePathDisplay'
-import type { WorkspaceProject } from '../lib/workspace-projects'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
@@ -20,7 +19,7 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
 export function ProjectGroupDialog({ projects, seed, editing, related, observations, onClose }: {
-  projects: readonly WorkspaceProject[]
+  projects: readonly GroupProject[]
   seed?: string | undefined
   editing?: AgentMuxProjectGroupFact | undefined
   related: ReadonlyMap<string, string[]>
@@ -30,7 +29,6 @@ export function ProjectGroupDialog({ projects, seed, editing, related, observati
   const groups = useAppStore(state => state.projectGroups)
   const hosts = useAppStore(state => state.config?.hosts)
   const save = useAppStore(state => state.saveProjectGroup)
-  const selectWorkspace = useAppStore(state => state.selectWorkspace)
   const displayPath = usePathDisplay()
   const [groupId] = useState(() => editing?.groupId ?? mintObjectId())
   const [name, setName] = useState(editing?.name ?? projects.find(project => project.id === seed)?.name ?? '')
@@ -54,7 +52,7 @@ export function ProjectGroupDialog({ projects, seed, editing, related, observati
       setUnconfirmed(null)
       if (!editing) {
         const member = projects.find(project => selected.includes(project.id))
-        if (member) await selectWorkspace(member.preferredWorkspaceId)
+        if (member) await openGroupProject(member, useAppStore.getState())
       }
       onClose()
     } catch (error) { setFailure(presentError(error)) }
@@ -76,7 +74,7 @@ export function ProjectGroupDialog({ projects, seed, editing, related, observati
           <div className="project-group-dialog__members" aria-label="Choose group members">
             {members.map(member => {
               const memberships = projectGroupsFor(groups, member.id).filter(group => group.groupId !== groupId)
-              const hostLabel = hosts?.find(host => host.id === member.hostId)?.label ?? member.hostId ?? 'Device unconfirmed'
+              const hostLabel = member.project?.deviceLabel ?? hosts?.find(host => host.id === member.hostId)?.label ?? member.hostId ?? 'Device unconfirmed'
               const observation = observations.get(member.id)
               const note = memberships.length ? `Also in ${memberships.map(group => group.name).join(', ')}` : !member.project ? 'Registration unavailable · original member retained' : suggested.has(member.id) ? 'Related Git project' : observation?.kind === 'unavailable' ? 'Git association unconfirmed' : undefined
               return <label key={member.id} className="project-group-dialog__member" title={`${member.name}\n${hostLabel}\n${member.path}`}>

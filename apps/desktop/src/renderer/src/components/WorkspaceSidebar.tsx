@@ -8,7 +8,8 @@ import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { useHostConnectionHint } from './HostConnectionTooltip'
 import { hostIdentityProjection } from '../lib/region-execution-host'
 import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
-import { projectGroupsFor } from '../lib/cross-device-project-groups'
+import { spaceMountKey } from '../../../shared/space-mount'
+import { projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
 import { useGitProjectAssociations } from '../hooks/useGitProjectAssociations'
 import { ProjectGroupDialog } from './ProjectGroupDialog'
 import { ProjectGroupsTree } from './ProjectGroupsTree'
@@ -90,7 +91,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const [dissolving, setDissolving] = useState(false)
   const [dissolveIssue, setDissolveIssue] = useState<string | null>(null)
   const reportError = useAppStore((state) => state.reportError)
-  const [removeRequest, setRemoveRequest] = useState<ReturnType<typeof projectRailNavigation>['projects'][number] | null>(null)
+  const [removeRequest, setRemoveRequest] = useState<GroupProject | null>(null)
   const [removing, setRemoving] = useState(false)
   const [query, setQuery] = useState('')
   const [iconTarget, setIconTarget] = useState<SpaceIconTarget | null>(null)
@@ -99,7 +100,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     iconInvoker.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setIconTarget(target)
   }
-  const sourceFolders = useSourceFolderNavigation(query)
+  const sourceFolders = useSourceFolderNavigation(query, { remove: setRemoveRequest, group: seed => setGroupDialog({ seed }) })
   const filtering = Boolean(query.trim())
   const treeRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -131,6 +132,13 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const devices = useMemo(() => spaceDeviceDirectory(config?.hosts ?? [],
     [...new Set(['local', ...projects.map(project => project.hostId)])], mesh.devices ?? [], sourceFolders.byHost),
     [config?.hosts, projects, mesh.devices, sourceFolders.byHost])
+  const groupProjects = useMemo(() => {
+    const labels = new Map(devices.map(device => [device.runtimeId, device.label]))
+    return [...projects, ...Array.from(sourceFolders.originals.values(), project => {
+      const runtime = project.original!.target.reference.runtimeId
+      return { ...project, deviceLabel: labels.get(runtime) ?? 'Device · ' + runtime.slice(0, 8) }
+    })]
+  }, [devices, projects, sourceFolders.originals])
   const folderSections = useMemo(() => {
     const contexts = new Map(devices.flatMap(device => device.hostIds.map(id => [id, device.context] as const)))
     const shownGroups = !filtering ? groups : filterProjectRail(groups, (project, group) =>
@@ -181,12 +189,20 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     ? workspaceProjectId(activeWorkspace)
     : null
 
+  const selectedProjectId = workbenchSpaceSelection?.sourceRuntimeId && workbenchSpaceSelection.spaceId
+    ? sourceFolders.originals.get(spaceMountKey({ runtimeId: workbenchSpaceSelection.sourceRuntimeId, spaceId: workbenchSpaceSelection.spaceId }))?.id ?? activeProjectId
+    : activeProjectId
   const chooseFolder = useAppStore((state) => state.openProjectFolder)
 
   async function confirmRemoveProject(): Promise<void> {
     if (!removeRequest || !config || removing) return
     setRemoving(true)
     try {
+      if (removeRequest.original) {
+        await useAppStore.getState().hideOriginalProject(removeRequest.original)
+        setRemoveRequest(null)
+        return
+      }
       const saved = await api.config.save({
         ...config,
         workspaces: removeProjectWorkspaces(config.workspaces, removeRequest)
@@ -405,7 +421,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       </div>
       <div className="space-tree" ref={treeRef} onKeyDown={navigateSpaceTree}>
         {scratch ? <SpaceTopicsTree workspace={scratch} query={query} icons={icons} onChangeIcon={changeIcon} visible={visible} /> : null}
-        <ProjectGroupsTree projects={projects} query={query} activeProjectId={activeProjectId}
+        <ProjectGroupsTree projects={groupProjects} query={query} activeProjectId={selectedProjectId}
           visible={visible}
           onCreate={() => setGroupDialog({})} onEdit={editing => setGroupDialog({ editing })} onDissolve={group => { setDissolveIssue(null); setDissolveRequest(group) }} />
         {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
@@ -419,7 +435,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Folders</p> : null}
       </div>
       {folderHost ? <HostFolderDialog {...folderHost} onClose={() => setFolderHost(null)} /> : null}
-      {groupDialog ? <ProjectGroupDialog projects={projects} {...groupDialog} related={associations.related}
+      {groupDialog ? <ProjectGroupDialog projects={groupProjects} {...groupDialog} related={associations.related}
         observations={associations.observations} onClose={() => setGroupDialog(null)} /> : null}
       <ConfirmationDialog open={dissolveRequest !== null} title="Dissolve project group?" intent="neutral"
         description={dissolveIssue ?? 'Only this group is dissolved. Folders remain in their other groups and original directory entries. Files and sessions stay on their devices.'}
@@ -438,7 +454,9 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         title="Remove project view?"
         intent="neutral"
         description={
-          removeRequest
+          removeRequest?.original
+            ? `Hide ${removeRequest.name} from this device’s sidebar. The original folder, files, project groups, drafts and running sessions stay in place. Open the folder again to show it here.`
+            : removeRequest
             ? `This removes ${removeRequest.name} from the Project Rail only. Its files, layouts, Sessions and running Agents stay untouched.`
             : ''
         }

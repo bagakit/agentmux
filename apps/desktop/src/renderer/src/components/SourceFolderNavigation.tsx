@@ -10,6 +10,7 @@ import { spaceMountKey } from '../../../shared/space-mount'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { mountedSpaceInput, mountedSpaceInputs, mountedSpaceTarget } from '../lib/space-mount-view'
 import { originalSourceWorkspaceId } from '../lib/original-space-navigation'
+import { originalGroupId, projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
 import { matchesProjectQuery } from '../lib/space-tree-navigation'
 
 type SourceFolderFact = Omit<FolderDirectoryFact, 'directory'> & { directory?: FolderDirectoryFact['directory'] | undefined; carrierHostId?: string | undefined }
@@ -30,22 +31,31 @@ export function sourceFolderMatchesWorkspace(fact: SourceFolderFact, workspace: 
     (fact.carrierHostId ?? fact.resource.hostId) === workspace.hostId
 }
 /** Original Core Folder facts are the only ownership source; mounts and paths never create a second project catalogue. */
-export function useSourceFolderNavigation(query: string) {
+export function useSourceFolderNavigation(query: string, actions?: {
+  remove(project: GroupProject): void
+  group(id: string): void
+}) {
   useAppStore(state => state.spaceZoneBindings)
   const config=useAppStore(state=>state.config),inputs=useAppStore(state=>state.mountedSpaceInputs),graph=currentCoreSpatialGraph()
   const owned=useMemo(()=>graph?folderDirectoryFacts(graph):{folders:[],issues:[]},[graph])
   const sourceFacts=useMemo(()=>{
+    const originals = new Map<string, GroupProject>()
     const folders: SourceFolderFact[]=[...owned.folders],known=new Set(folders.map(fact=>JSON.stringify([fact.runtimeId,fact.spaceId,fact.zoneId,fact.resource.id])))
     try { for(const key of Object.keys(mountedSpaceInputs(inputs))) {
       try {
-        const target=mountedSpaceTarget(inputs,key),resource=target&&mountedSpaceInput(inputs,key)?.resource
+        const target = mountedSpaceTarget(inputs, key), input = target && mountedSpaceInput(inputs, key), resource = input?.resource
         if(!target||!resource||target.workspaceId!==resource.id)continue
         const identity=JSON.stringify([target.reference.runtimeId,target.reference.spaceId,target.zoneId,resource.id])
         if(known.has(identity))continue
+        const hostId = target.hostId === 'local' ? resource.hostId : JSON.stringify([target.reference.runtimeId, resource.hostId])
+        originals.set(key, { id: originalGroupId(target.reference), name: resource.name, hostId,
+          repoPath: resource.repoPath ?? resource.path, original: { target, resource },
+          preferredWorkspaceId: originalSourceWorkspaceId(target), workspaces: [] })
+        if (input.hiddenFromProjectRail) continue
         known.add(identity);folders.push({runtimeId:target.reference.runtimeId,spaceId:target.reference.spaceId,zoneId:target.zoneId,resource,carrierHostId:target.hostId})
       } catch { /* This opaque entry stays untouched; other original Folder facts remain navigable. */ }
     } } catch { /* Unreadable private fragments stay opaque and never become project ownership guesses. */ }
-    return {folders,issues:owned.issues}
+    return {folders,issues:owned.issues,originals}
   },[owned,inputs])
   const locals=config?.hosts.filter(host=>host.kind==='local')??[],carrier=locals.length===1?locals[0]:undefined
   const byWorkspace=useMemo(()=>{
@@ -74,7 +84,7 @@ export function useSourceFolderNavigation(query: string) {
     if (!query.trim()) return projects
     return projects.filter(project => matchesSourceProject(query, context, project))
   }
-  return { byHost, forHost, byWorkspace, issues: sourceFacts.issues, carrier, query }
+  return { byHost, forHost, byWorkspace, actions, originals: sourceFacts.originals, issues: sourceFacts.issues, carrier, query }
 }
 /** Unconfigured Core-owned Folders join the same ordinary project partition and WorkspaceWorkbench. */
 export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostId = 'local', parentId = 'space:folders', context = '' }: {
@@ -85,6 +95,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   parentId?: string
   context?: string
 }) {
+  const projectGroups = useAppStore(state => state.projectGroups)
   const icons = useAppStore(state => state.spaceObjectIcons)
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
@@ -118,18 +129,18 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const active = (activeWorkspaceId === fact.resource.id || activeWorkspaceId === originalSourceWorkspaceId(targetFor(fact))) &&
             selection?.spaceId === fact.spaceId && selection.zoneId === fact.zoneId && selection.sourceRuntimeId === fact.runtimeId
           const { resource } = fact
-          // A mounted device's own "local" host is distinct from this Mac.
-          // The tree already scopes it by Runtime and Host across transport routes.
-          const folder = {
-            hostId: fact.carrierHostId && fact.carrierHostId !== 'local' ? project.hostId : resource.hostId,
-            repoPath: resource.repoPath ?? resource.path, name: resource.name
-          }
+          const original = navigation.originals.get(project.key)
+          const actions = navigation.actions
+          const memberships = original ? projectGroupsFor(projectGroups, original.id) : []
+          const folder = original ?? { hostId: resource.hostId, name: resource.name, repoPath: resource.repoPath ?? resource.path }
           return <ProjectRailRow key={fact.zoneId} folder={folder} path={resource.path} branch={resource.branch ?? null} icons={icons}
             navigationId={JSON.stringify([project.key, fact.zoneId])} parentId={parent} depth={depth}
             active={active} disabled={!(fact.carrierHostId ?? navigation.carrier?.id)}
             disclosure={index === 0 ? disclosure : undefined} workspaceId={originalSourceWorkspaceId(targetFor(fact))}
             onChangeIcon={onChangeIcon}
-            title={`${resource.path} · Source ${fact.runtimeId}`} onClick={() => open(fact)} />
+            data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
+            {...(original && actions ? { onRemove: () => actions.remove(original), onGroupProjects: () => actions.group(original.id) } : {})}
+            title={`${memberships.length ? 'In ' + memberships.map(group => group.name).join(', ') + '\n' : ''}${resource.path} · Source ${fact.runtimeId}`} onClick={() => open(fact)} />
         })
       }} />
     {hostId==='local'&&!navigation.carrier&&navigation.byHost.has(hostId)?<p role="status">The original local Source carrier is unconfirmed. Its folders and existing work are retained.</p>:null}

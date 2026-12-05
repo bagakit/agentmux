@@ -33,7 +33,7 @@ import { editMountedAgentOpen, type MountedAgentOpenInput } from './lib/space-mo
 import { editSourceCoordinatorInput, sourceCoordinatorInputKey, type SourceCoordinatorInput } from './lib/source-coordinator-input'
 import { associateCreatedSourceCoordinator } from './lib/source-coordinator-request'
 import { launcherSourceMatches, type SourceCoordinatorStart } from './lib/launcher-source'
-import { editMountedSpaceInput, editMountedRegistration, mountedSpaceInput, mountedSpaceInputs as mountedSpaceInputEntries, mountedSpaceTarget, acceptsMountedSnapshot, type MountedSpaceObservation, type MountedSpaceRegistrationInput } from './lib/space-mount-view'
+import { hideSourceFolderInput, editMountedSpaceInput, editMountedRegistration, mountedSpaceInput, mountedSpaceInputs as mountedSpaceInputEntries, mountedSpaceTarget, acceptsMountedSnapshot, type MountedSpaceObservation, type MountedSpaceRegistrationInput } from './lib/space-mount-view'
 import { ordinarySpaceMember, type OrdinaryMemberReference } from './lib/ordinary-space-member'
 import { originalSourceMember, originalSourceProjectionAt, originalSpaceResource, originalSpaceWorkspace, originalFilesSibling, originalSourceFileSurface, ensureOriginalSourceFilesInput, originalSourceActionUnavailable, isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, reconcileOriginalSourceProjection, originalSourceScopeFromGraph, preserveOriginalSourceProjection, originalSourceEntryForSelection, originalRawSourceOccurrenceConfirmed, originalSourceWorkspaceId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceInputOwnerKey, type OriginalSpaceLocation } from './lib/original-space-navigation'
 import { observeMountedSessions, type MountedSessionObservation, type MountedSessionUpdate } from './lib/space-mount-sessions'
@@ -1407,6 +1407,7 @@ export type AppState = GitReadingActions & {
   mountedSpaceSessions: Record<string, MountedSessionObservation>
   observeSpaceMountSessions(target: SpaceMountRecord, update: MountedSessionUpdate): void
   mountSpace(target: SpaceMountRecord, reveal?: boolean): void
+  hideOriginalProject(folder: import('../../shared/space-mount').OriginalFolderSpace): Promise<void>
   openOriginalSpaceLocation(input: OriginalSpaceLocation, reveal?: boolean): void
   openOriginalSpaceLauncher(workspaceId: string, tabGroupId: string): { tabId: string; regionId: string } | null
   openSourceFolder(target: SpaceMountRecord): void
@@ -7879,13 +7880,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   mountSpace(target, reveal = true) {
     if (reveal) { get().openOriginalSpaceLocation({ target }); return }
-    set(state => ({ mountedSpaceInputs: openSourceFolderInput(state.mountedSpaceInputs, target) }))
+    set(state => ({ mountedSpaceInputs: openSourceFolderInput(state.mountedSpaceInputs, target, undefined, false) }))
+  },
+  async hideOriginalProject(folder) {
+    setAuthoredWorkbench(state => ({ mountedSpaceInputs: hideSourceFolderInput(state.mountedSpaceInputs, folder) }))
+    const result = await saveWorkbenchSelection(true, false)
+    if (!result.storageFlushRequested) get().reportError(new Error(result.reason ?? 'Saving this sidebar change is unconfirmed. Retry saving the workbench.'))
   },
   openOriginalSpaceLocation(input, reveal = true) {
     const target = input.target, key = spaceMountKey(target.reference)
     let before = get()
     let mountedSpaceInputs: unknown
-    try { mountedSpaceInputs = openSourceFolderInput(before.mountedSpaceInputs, target, input.resource) }
+    try { mountedSpaceInputs = openSourceFolderInput(before.mountedSpaceInputs, target, input.resource, reveal) }
     catch (cause) {
       // A damaged private view is not a damaged Source or locator. Keep its exact bytes and continue ordinary navigation.
       if (mountedSpaceTarget(before.mountedSpaceInputs, key)) mountedSpaceInputs = before.mountedSpaceInputs
@@ -9069,7 +9075,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
   },
   async saveProjectGroup(input) {
-    const group = validateProjectGroup(input, get().projectGroups, get().config?.workspaces ?? [])
+    const group = validateProjectGroup(input, get().projectGroups, get().config?.workspaces ?? [], get().mountedSpaceInputs)
     set(state => ({ projectGroups: [...state.projectGroups.filter(value => value.groupId !== group.groupId), group] }))
     return saveWorkbenchSelection(true)
   },

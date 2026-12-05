@@ -4,8 +4,7 @@ import { hostIdentityProjection } from '../lib/region-execution-host'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
-import type { WorkspaceProject } from '../lib/workspace-projects'
-import { projectGroupMember } from '../lib/cross-device-project-groups'
+import { projectGroupMember, openGroupProject, type GroupProject } from '../lib/cross-device-project-groups'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import { useAppStore } from '../store'
 import { usePathDisplay } from '../hooks/usePathDisplay'
@@ -25,7 +24,7 @@ const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 
 export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, onEdit, onDissolve, visible }: {
   visible: boolean
-  projects: readonly WorkspaceProject[]
+  projects: readonly GroupProject[]
   query: string
   activeProjectId: string | null
   onCreate(): void
@@ -36,12 +35,9 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
   const groups = useAppStore(state => state.projectGroups)
   const collapsed = useAppStore(state => state.collapsedProjectGroups)
   const toggle = useAppStore(state => state.toggleProjectGroup)
-  const select = useAppStore(state => state.selectWorkspace)
   const hosts = useAppStore(state => state.config?.hosts)
   const mainSurface = useAppStore(state => state.mainSurface)
-  const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
-  const memberWorkspace = (project: WorkspaceProject) => project.workspaces.some(workspace => workspace.id === activeWorkspaceId)
-    ? activeWorkspaceId! : project.preferredWorkspaceId
+  const select = (project: GroupProject) => openGroupProject(project, useAppStore.getState())
   const displayPath = usePathDisplay()
   const filtering = Boolean(query.trim()), sectionCollapsed = !filtering && collapsed['space:project-groups'] === true
   if (!groups.length) return null
@@ -52,7 +48,7 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
     {sectionCollapsed ? null : groups.map(group => {
       const members = group.projectIds.map(id => ({ id, ...projectGroupMember(id, projects) }))
       const shown = filtering ? members.filter(member => matchesSpaceQuery(query, group.name, member.name, member.path,
-        hosts?.find(host => host.id === member.hostId)?.label, member.hostId ?? undefined)) : members
+        member.project?.deviceLabel ?? hosts?.find(host => host.id === member.hostId)?.label, member.hostId ?? undefined)) : members
       if (!shown.length) return null
       const key = `project-group:${group.groupId}`, folded = !filtering && collapsed[key] === true
       const active = group.projectIds.includes(activeProjectId ?? '') && mainSurface === 'workbench'
@@ -66,7 +62,7 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
             data-space-nav={key} data-space-parent="space:project groups" data-space-expanded={!folded}
             onClick={() => {
               const preferred = members.find(member => member.id === activeProjectId && member.project) ?? members.find(member => member.project)
-              if (preferred?.project) void select(memberWorkspace(preferred.project))
+              if (preferred?.project) void select(preferred.project)
               else if (folded) toggle(key)
             }}>
             <span className="project-rail-row__identity"><strong>{group.name}</strong></span><small className="project-group__count">{members.length}</small>
@@ -76,10 +72,12 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
             <IconButton type="button" aria-label={`Dissolve ${group.name}`} title="Dissolve project group" onClick={() => onDissolve(group)}><ThemeActionUnlinkIcon size={12} /></IconButton></span>
         </div>
         {folded ? null : shown.map(member => {
-          const hostIdentity = hostIdentityProjection(member.hostId, hosts?.find(host => host.id === member.hostId))
+          const hostIdentity = member.project?.deviceLabel
+            ? { ...hostIdentityProjection(member.project.original?.target.hostId), label: member.project.deviceLabel }
+            : hostIdentityProjection(member.hostId, hosts?.find(host => host.id === member.hostId))
           const hostLabel = hostIdentity.label
           const selected = active && member.id === activeProjectId
-          const label = `${member.name} · ${hostLabel} · ${hostIdentity.id ?? 'Unknown Host'}${member.project ? '' : ' · Registration unavailable'}`
+          const label = `${member.name} · ${hostLabel}${member.project?.original ? '' : ' · ' + (hostIdentity.id ?? 'Unknown Host')}${member.project ? '' : ' · Registration unavailable'}`
           const target = member.hostId ? folderSpaceIconTarget({ hostId: member.hostId, repoPath: member.path, name: member.name }) : null
           const manualIcon = target ? icons[target.key] ?? null : null
           return <MemberPresence key={member.id} project={member.project} visible={visible}>{(sessions, lastActivityAt) => <div className="project-group__member-shell">
@@ -87,9 +85,9 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
             style={{ '--rail-depth': 2 } as CSSProperties} data-space-nav={`${key}:member:${member.id}`} data-space-parent={key}
             data-project-group-member={member.id} aria-label={label} aria-current={selected ? 'page' : undefined}
             title={`${member.name}\n${hostLabel}\n${displayPath(member.path, member.hostId ?? undefined)}${member.project ? '' : '\nRestore the original device or registration; this member is retained.'}`}
-            aria-disabled={!member.project} onClick={() => { if (member.project) void select(memberWorkspace(member.project)) }}>
+            aria-disabled={!member.project} onClick={() => { if (member.project) void select(member.project) }}>
             {member.project || manualIcon ? <SpaceObjectIcon kind="folder" name={member.name} manualIcon={manualIcon}
-              {...(member.project ? { workspaceId: member.project.preferredWorkspaceId } : {})} folderIdentityKey={target?.key}
+              {...(member.project ? { workspaceId: member.project.original ? null : member.project.preferredWorkspaceId } : {})} folderIdentityKey={target?.key}
               lastActivityAt={lastActivityAt} visible={visible} /> : <span className="project-rail-row__icon" aria-hidden="true" title="Project registration unavailable"><ThemeObjectFolderIcon size={14} /></span>}
             <span className="project-rail-row__identity"><strong>{member.name}</strong><small><HostBadge context="Host" host={hostIdentity} />{member.project ? '' : ' · Unavailable'}</small></span>
           </button>
@@ -103,7 +101,7 @@ export function ProjectGroupsTree({ projects, query, activeProjectId, onCreate, 
 
 const NO_WORKSPACES: readonly WorkspaceRecord[] = []
 function MemberPresence({ project, visible, children }: {
-  project: WorkspaceProject | undefined
+  project: GroupProject | undefined
   visible: boolean
   children(sessions: SessionSnapshot[], lastActivityAt: number | null): ReactNode
 }) {
@@ -113,7 +111,7 @@ function MemberPresence({ project, visible, children }: {
   return children(sessions, lastActivityAt)
 }
 
-function GroupActivity({ projects, projectIds, visible }: { projects: readonly WorkspaceProject[]; projectIds: readonly string[]; visible: boolean }) {
+function GroupActivity({ projects, projectIds, visible }: { projects: readonly GroupProject[]; projectIds: readonly string[]; visible: boolean }) {
   const workspaces = useMemo(() => projectIds.flatMap(id => projects.find(project => project.id === id)?.workspaces ?? []), [projects, projectIds])
   const sessions = useDirectorySessions(workspaces, visible)
   return sessions.some(session => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={sessions} /> : null

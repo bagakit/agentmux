@@ -1,11 +1,11 @@
 import type { SpaceSnapshot } from '@agentmux/core'
-import type { SpaceMountRecord, SpaceMountView } from '../../../shared/space-mount'
+import type { OriginalFolderSpace, SpaceMountRecord, SpaceMountView } from '../../../shared/space-mount'
 import type { FolderSpaceRegistration, FolderSpaceResource } from '@agentmux/core/space-folder'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { createWorkspaceLayout, createWorkbenchViewLayout, splitWorkbenchRegion, balanceWorkbenchRegionLayout, addTabOccurrence, groupIds, regionIds, type SplitTreeNode } from '@agentmux/layout'
 
 /** Only this client's reference, composition and unsent input; the source owns membership. */
-export type MountedSpaceInput = { kind?: 'space-member-input'; target: SpaceMountRecord; resource?: FolderSpaceResource | undefined; view?: SpaceMountView; drafts: Record<string, string>; launchers?: unknown; memberInputs?: unknown }
+export type MountedSpaceInput = { kind?: 'space-member-input'; hiddenFromProjectRail?: true; target: SpaceMountRecord; resource?: FolderSpaceResource | undefined; view?: SpaceMountView; drafts: Record<string, string>; launchers?: unknown; memberInputs?: unknown }
 export type MountedSpaceObservation = { snapshot?: SpaceSnapshot; lastPresentSnapshot?: SpaceSnapshot; error?: string | undefined; reading: boolean }
 export type MountedSpaceRegistrationInput = { kind: 'folder-registration'; hostId: string; registration: FolderSpaceRegistration; submitted: boolean; confirmed?: boolean; issue?: string }
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -62,13 +62,28 @@ export function ensureMemberSpaceInput(value: unknown, key: string, target: Spac
   return entries
 }
 /** Retain only original-workface locator/resource data; it never selects a second navigation destination. */
-export function openSourceFolderInput(value: unknown, target: SpaceMountRecord, resource?: FolderSpaceResource): Record<string, unknown> {
+export function openSourceFolderInput(value: unknown, target: SpaceMountRecord, resource?: FolderSpaceResource, reveal = true): Record<string, unknown> {
   const key = spaceMountKey(target.reference)
   return editMountedSpaceInput(value,key,current => {
     const retained = { ...current } as MountedSpaceInput & { navigation?: unknown }
     delete retained.kind
     delete retained.navigation
+    if (reveal) delete retained.hiddenFromProjectRail
     return { ...retained, target: { ...current?.target,...target }, resource: resource ?? current?.resource, drafts: current?.drafts ?? {} }
+  })
+}
+/** A local display preference. Keep the locator usable by the original workface,
+ * saved group references, drafts and observations, including after restart. */
+export function hideSourceFolderInput(value: unknown, folder: OriginalFolderSpace) {
+  const { target, resource } = folder
+  const key = spaceMountKey(target.reference)
+  return editMountedSpaceInput(value, key, current => {
+    if (!current || current.kind || current.target.zoneId !== target.zoneId || current.target.workspaceId !== target.workspaceId ||
+      current.resource?.id !== resource.id || current.resource.hostId !== resource.hostId || current.resource.path !== resource.path ||
+      current.resource.repoPath !== resource.repoPath) {
+      throw new Error('The original directory changed. Review its current entry and choose Remove again. Your work is retained.')
+    }
+    return current.hiddenFromProjectRail ? current : { ...current, hiddenFromProjectRail: true }
   })
 }
 /** Malformed or other-source entries remain opaque; an edit replaces only its exact readable entry. */
