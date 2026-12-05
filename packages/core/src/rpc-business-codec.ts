@@ -55,6 +55,9 @@ export function rpcControlRequest(method: keyof typeof AGENTMUX_RPC_CONTROL_METH
   if (method === 'goal.patrol.all' && typeof source.operationId !== 'string') {
     throw new AgentMuxError('Global inspection requires its original explicit operationId.', 'INVALID_CONTROL_REQUEST')
   }
+  if (method === 'goal.decision' && typeof source.operationId !== 'string') {
+    throw new AgentMuxError('Goal decision requires the original explicit operationId.', 'INVALID_CONTROL_REQUEST')
+  }
   if ((method === 'goal.activity.append' || method === 'goal.activity.inspect') && typeof source.operationId !== 'string') {
     throw new AgentMuxError('Goal activity append/check requires the original explicit operationId.', 'INVALID_CONTROL_REQUEST')
   }
@@ -147,6 +150,15 @@ export function rpcControlResult(method: AgentMuxRpcMethod, result: AgentMuxCont
   return operationKeys(canonical, false)
 }
 
+function readGoalResult(method: AgentMuxRpcMethod, body: Record<string, unknown>): Record<string, unknown> {
+  if (method === 'goal.decision') {
+    // Reject internal aliases before the public keys are mapped to the owner DTO.
+    rpcRecord(body, ['goal', 'receipt'], 'CONTROL_PROTOCOL_ERROR')
+    rpcRecord(body.receipt, ['goalId', 'operationId', 'decisionId'], 'CONTROL_PROTOCOL_ERROR')
+  }
+  return operationKeys(goalKeys(body, true), true)
+}
+
 /** Client adaptation for the existing Goal contract; domain writes stay in its original Host. */
 export async function callPublicGoalControl(request: AgentMuxControlRequest,
   call: (method: AgentMuxRpcMethod, params: unknown) => Promise<unknown>): Promise<AgentMuxControlResult> {
@@ -160,7 +172,7 @@ export async function callPublicGoalControl(request: AgentMuxControlRequest,
     const { recordedAt: _at, sourceSessionId: _source, ...decision } = params.decision as Record<string, unknown>
     params.decision = decision
   }
-  const result = goalKeys(operationKeys(rpcRecord(await call(method, params)), true), true)
+  const result = readGoalResult(method, rpcRecord(await call(method, params)))
   const receipt = parseAgentMuxControlReceipt({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true,
     operation: request.operation, result })
   if (!receipt.ok) throw new AgentMuxError('The original Goal result was not confirmed.', 'CONTROL_PROTOCOL_ERROR')
@@ -227,6 +239,24 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
       const goal = actual.demand as AgentMuxDemand
       if ((actual.receipt as Record<string, unknown>).demandId !== goal.id ||
           request.requestId && goal.creationOrigin?.operationId !== request.requestId) fail()
+      break
+    }
+    case 'demand.decision': {
+      if (result.operation !== 'demand.decision') return fail()
+      const { demand, receipt } = result
+      const { action } = request
+      const decisionId = action.kind === 'ask' ? request.requestId : action.decisionId
+      const saved = demand.decisionRequests?.find(item => item.id === decisionId)
+      if (!saved || demand.id !== request.demandId || receipt.demandId !== demand.id ||
+          receipt.requestId !== request.requestId || receipt.decisionId !== decisionId) return fail()
+      if (action.kind === 'ask') {
+        if (saved.basis !== action.basis || saved.question !== action.question || saved.context !== action.context ||
+            saved.recommendedId !== action.recommendedId || !isDeepStrictEqual(saved.options, action.options)) fail()
+      } else {
+        const answer = saved.resolution
+        if (answer?.kind !== action.kind || answer.operationId !== request.requestId ||
+            action.kind === 'answer' && (answer.kind !== 'answer' || answer.optionId !== action.optionId)) fail()
+      }
       break
     }
     case 'demand.activity.append': {
@@ -561,7 +591,7 @@ export function parseRpcControlResult(method: keyof typeof AGENTMUX_RPC_CONTROL_
   }
   // Business receipts already own operationId; it is not a Control requestId.
   const legacy = method === 'agent.stop' || isBrowserProfileStorageOperation(method) || (isBrowserProfileExtensionOperation(method) || (isBrowserProfileBookmarkOperation(method) || isBrowserProfileCookieFileOperation(method))) || method === 'browser.create' || method === 'browser.close' || method === 'settings.hosts.install' || method === 'settings.hosts.install-inspect' || method === 'settings.hosts.upgrade' || method === 'settings.hosts.upgrade-inspect' || method === 'settings.hosts.upgrade-reconnect' ? body
-    : operationKeys(method.startsWith('goal.') && method !== 'goal.focus' ? goalKeys(body, true) : body, true)
+    : method.startsWith('goal.') && method !== 'goal.focus' ? readGoalResult(method, body) : operationKeys(body, true)
   const operation = AGENTMUX_RPC_CONTROL_METHODS[method]
   // The spatial owner validates this envelope against the same durable business
   // ID. JSON-RPC's correlation ID is deliberately absent from this DTO.

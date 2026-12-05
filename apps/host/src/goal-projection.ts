@@ -2,6 +2,7 @@ import { formatGoalAddress, type AmuxGoalAddress } from '@agentmux/core/sharing'
 import { goalScopeReview, currentGoalGrounding, goalClosureBasis } from '@agentmux/demand/goal-grounding'
 import { currentGoalWorkStatus } from '@agentmux/demand/responsibility'
 import { goalPlanState, projectGoalPlan, type GoalPlanOwner } from '@agentmux/demand/goal-plan'
+import { latestGoalDecisionFacts } from '@agentmux/demand/goals'
 import type { Demand } from '@agentmux/demand/types'
 import type { AgentMuxDemand } from '@agentmux/core/control'
 import { goalCloseoutHandoff } from '@agentmux/demand/discussion'
@@ -30,6 +31,7 @@ export function hostGoalResult(goal: Demand, owner?: Pick<AmuxGoalAddress, 'runt
 /** Project the original durable record; no Renderer selection or cached board facts. */
 export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, includeResultHistory = false, activity?: 'latest'): AgentMuxDemand {
   const result = hostGoalResult(goal, address)
+  const { decisionRequests, patrols } = activity === 'latest' ? latestGoalDecisionFacts(goal) : goal
   const history = includeResultHistory ? (goal.acceptedResults ?? []).filter(item => item.submissionId !== result.grounding?.submissionId) : []
   const stored = goal.grounding
   const closeoutHandoff = goalCloseoutHandoff(goal)
@@ -41,10 +43,11 @@ export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, include
     ...(goal.creationOrigin ? { creationOrigin: goal.creationOrigin } : {}),
     ...(goal.discussionOperationId ? { discussionOperationId: goal.discussionOperationId } : {}), tags: [...goal.tags],
     plannedStartAt: goal.plannedStartAt, targetAt: goal.targetAt, parentDemandId: goal.parentDemandId, phaseIndex: goal.phaseIndex ?? null,
+    ...(decisionRequests ? { decisionRequests } : {}),
     ...(activity === 'latest' ? { activityScope: activity, decisions: goal.decisions.slice(-1), activities: goal.activities.slice(-1) } :
       { decisions: goal.decisions, activityLog: goal.activities.map(item => `${item.kind}: ${item.message}`), activities: goal.activities }),
     ...(goal.delegations ? { delegations: goal.delegations } : {}), ...(goal.dispatches ? { dispatches: goal.dispatches } : {}),
-    ...(goal.progressUpdates ? { progressUpdates: goal.progressUpdates } : {}), ...(goal.patrols ? { patrols: goal.patrols } : {}), ...result,
+    ...(goal.progressUpdates ? { progressUpdates: goal.progressUpdates } : {}), ...(patrols ? { patrols } : {}), ...result,
     ...(history.length ? { acceptedResults: history } : {}),
     ...(goal.closures ? { closures: goal.closures } : {}), workRound: goal.workRound ?? 0, closureBasis: goalClosureBasis(goal, result.grounding ?? null),
     ...(closeoutHandoff ? { closeoutHandoff } : {}),

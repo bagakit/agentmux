@@ -62,7 +62,8 @@ export interface GoalRuntimePort {
   locateGoalAgentHost(agentSessionId: string, expectedHostId?: string, verifiedHostIds?: readonly string[]): string
   resolveGoalAgent(agentSessionId: string, expectedHostId?: string): Promise<{ hostId: string; status: AgentMuxAgentRuntimeStatus }>
   observeOriginalRun(hostId: string, runId: string): Promise<Pick<AgentMuxRun, 'runId' | 'state'>>
-  observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void, selectedHost?: string): () => void
+  observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void,
+    selectedHost?: string, attached?: (hostId: string) => void): () => void
   readMessageReminderCoverage(hostId: string, target: import('@agentmux/core').AgentMuxMessageReminderTarget): Promise<import('@agentmux/core').AgentMuxMessageReminderCoverage>
   submitFutureMessageReminder(hostId: string, input: import('@agentmux/core').AgentMuxFutureMessageReminder,
     signal: AbortSignal, assertCurrent?: () => Promise<void>): Promise<'covered' | 'attempted' | 'independent'>
@@ -138,7 +139,7 @@ export function createGoalRuntime(options: {
   const assertRuntime = async (client: GoalExecutionClient, hostId: string, expectedRuntimeId: string) => {
     const identity = await runtimeIdentity(client)
     if (identity?.runtimeId !== expectedRuntimeId || exact(hostId) !== client)
-      throw new AgentMuxError('This workflow review belongs to its original reviewer Runtime. Reconnect the original Host.', 'STALE_AGENT_SESSION')
+      throw new AgentMuxError('This Goal input belongs to its original Runtime. Reconnect the original Host.', 'STALE_AGENT_SESSION')
   }
   const inspect = async (input: Attention) => {
     const client = exact(input.hostId)
@@ -190,9 +191,9 @@ export function createGoalRuntime(options: {
       return { hostId, status: await status(hostId, sessionId) }
     },
     observeOriginalRun: async (hostId, runId) => { const value = await exact(hostId).runtimeSubject({ kind: 'terminal-run', runId }); return { runId: value.run.runId, state: value.run.state } },
-    observeCoreEvents: (types, listener, selectedHost) => {
+    observeCoreEvents: (types, listener, selectedHost, attached) => {
       const selected = new Set(types), observed = new Map<string, { client: GoalExecutionClient; dispose(): void }>()
-      const reconcile = () => {
+      const reconcile = (notify: boolean) => {
         const entries = options.clients().filter(entry => selectedHost === undefined || entry.hostId === selectedHost)
         const unique = entries.filter(entry => entries.filter(value => value.hostId === entry.hostId).length === 1)
         const desired = new Map(unique.map(entry => [entry.hostId, entry.client]))
@@ -208,10 +209,12 @@ export function createGoalRuntime(options: {
             listener(hostId, event)
           }, { observeMessages: selected.has('agent-message-changed') })
           observed.set(hostId, { client, dispose })
+          // A newly attached Core may already be connected and have no state change left to publish.
+          if (notify) attached?.(hostId)
         }
       }
-      const release = options.subscribeClients?.(reconcile)
-      reconcile()
+      const release = options.subscribeClients?.(() => reconcile(true))
+      reconcile(false)
       return () => { release?.(); for (const entry of observed.values()) entry.dispose(); observed.clear() }
     },
     readMessageReminderCoverage: (hostId, target) => exact(hostId).readMessageReminderCoverage(target),
@@ -304,7 +307,9 @@ export function createGoalRuntime(options: {
         operationId: input.operationId, ...optionalInputEpoch(input.inputEpoch), prompt: '', agentMuxNote: input.agentMuxNote, active: true, expectedRun: { runId: input.supervisorRunId } })
     },
     disableGoalAttention: async input => {
-      const client = exact(input.hostId), original = await client.readAgentFuturePromptIntent(input.supervisorAgentSessionId, input.intentId)
+      const client = exact(input.hostId)
+      if (input.expectedRuntimeId) await assertRuntime(client, input.hostId, input.expectedRuntimeId)
+      const original = await client.readAgentFuturePromptIntent(input.supervisorAgentSessionId, input.intentId)
       if (original && (original.operationId !== input.operationId || original.message.systemContext !== input.agentMuxNote)) throw new AgentMuxError('The original Goal reminder intent differs from this request.', 'CONTROL_REQUEST_CONFLICT')
       if (original) await client.saveAgentFuturePromptIntent({ agentSessionId: input.supervisorAgentSessionId, intentId: input.intentId,
         operationId: input.operationId, prompt: '', agentMuxNote: input.agentMuxNote, active: false })

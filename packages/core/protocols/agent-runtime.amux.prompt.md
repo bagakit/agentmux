@@ -42,6 +42,7 @@ Use "$AGENTMUX_CLI" [index](../guides/index.md "amux:ref args") to find a module
 {{messaging}}
 For web work, read [browser](../guides/modules/browser.md "amux:ref args") first, prefer AgentMux's Browser, reuse the confirmed Browser and honor the user's tool choice. Inspect your Tab and prefer a readable Region there for related pages. See [space](../guides/modules/space.md "amux:ref args") for Focus discoverability and exceptions. Preserve content, input and focus. Confirm returned identities/receipts.
 Report what happened in the person's language. Include a label or receipt for lookup, verification or recovery.
+When a person must decide, lead with the choice, recommendation and consequences. As Goal Supervisor record the question with goal decision.
 Use an amux:// object's exact address and module. For Goal work read {{goal}} and use the input's role and source.
 ~~~
 

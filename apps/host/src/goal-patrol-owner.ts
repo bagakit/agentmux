@@ -1,4 +1,4 @@
-import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
+import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { formatGoalConfirmation } from '@agentmux/core/agent-message-render'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { createHash } from 'node:crypto'
@@ -14,10 +14,22 @@ import { GoalAdvanceObserver, type GoalAdvancePort, type GoalAdvanceQualificatio
 import type { GoalRuntimePort } from './goal-runtime.js'
 
 type Runtime = Pick<GoalRuntimePort, 'resolveGoalAgent' | 'observeCoreEvents' | 'observeInputOccupation' | 'saveGoalAttention' |
-  'disableGoalAttention' | 'inspectGoalAttention' | 'observeContinuousProgress' | 'submitPrompt' | 'observeGoalAgent'>
+  'disableGoalAttention' | 'inspectGoalAttention' | 'observeContinuousProgress' | 'submitPrompt' | 'observeGoalAgent'> & Partial<Pick<GoalRuntimePort, 'goalHostRuntimeId'>>
 const key = (a: string, b: string) => JSON.stringify([a, b])
 const describe = (e: unknown) => e instanceof Error ? e.message : String(e)
 type PatrolRequestOptions = Pick<GoalDelegationParamsMap['goal.patrol'], 'expectedSupervisor' | 'assignAtUpdatedAt'> & { purpose?: 'plan' }
+const isSupervisorNotice = (patrol: DemandPatrol) => patrol.purpose === 'confirmation' || patrol.purpose === 'decision'
+
+function decisionRecipient(goal: Demand, patrol: DemandPatrol) {
+  if (patrol.purpose !== 'decision') return
+  const question = goal.decisionRequests?.at(-1), answer = question?.resolution, target = patrol.attempts.at(-1)?.target
+  if (!question || answer?.kind !== 'answer' || answer.supersededAt !== undefined || answer.operationId !== patrol.operationId ||
+      question.askedBy.agentSessionId !== goal.supervisorSessionId || question.askedBy.agentSessionId !== patrol.supervisorAgentSessionId ||
+      question.askedBy.hostId !== patrol.recipientHostId || target && target.runtimeId !== question.askedBy.runtimeId)
+    throw new AgentMuxError('The decision or its original Supervisor changed. Read the retained answer in the original Goal.', 'CONTROL_REQUEST_CONFLICT')
+  return question.askedBy
+}
+
 const input = (attempt: DemandPatrolAttempt) => ({ hostId: attempt.target.hostId, supervisorAgentSessionId: attempt.target.agentSessionId,
   supervisorRunId: attempt.target.runId, intentId: attempt.intentId, operationId: attempt.operationId, agentMuxNote: attempt.agentMuxNote,
   ...(attempt.target.runtimeId === undefined ? {} : { expectedRuntimeId: attempt.target.runtimeId }),
@@ -31,7 +43,7 @@ export class GoalPatrolOwner {
   private readonly runs = new Map<string, Set<string>>()
   private readonly sessions = new Map<string, Set<string>>()
   private readonly hosts = new Map<string, Set<string>>()
-  private readonly confirmationInputs = new Map<string, string>()
+  private readonly noticeInputs = new Map<string, string>()
   private readonly goals = new Map<string, string>()
   private readonly issues = new Map<string, string>()
   private releases: Array<() => void> = []
@@ -49,7 +61,8 @@ export class GoalPatrolOwner {
   }
   async start(): Promise<void> {
     this.releases.push(this.demands.subscribe((snapshot, _ids, changes) => this.index(snapshot, changes)))
-    this.releases.push(this.runtime.observeCoreEvents(['agent-session', 'agent-status', 'process-state', 'agent-input', 'connection-state'], (host, event) => this.event(host, event)))
+    this.releases.push(this.runtime.observeCoreEvents(['agent-session', 'agent-status', 'process-state', 'agent-input', 'connection-state'],
+      (host, event) => this.event(host, event), undefined, host => this.event(host)))
     this.releases.push(this.runtime.observeInputOccupation(control => {
       const target = key(control.hostId, control.agentSessionId)
       for (const id of this.sessions.get(target) ?? [])
@@ -87,33 +100,38 @@ export class GoalPatrolOwner {
           goal.supervisorSessionId !== session || demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) {
           this.scopes.get(id)?.abort(new Error('The frozen inspection scope changed; the request is retained.')); continue
         }
-        active.add(id); add(this.sessions, key(host, session), id); add(this.hosts, host, id)
-        if (attempt) {
-          add(this.runs, key(host, attempt.target.runId), id)
-          if (patrol.purpose === 'confirmation') {
-            const original = key(host, attempt.operationId)
-            this.confirmationInputs.set(original, goalId); removals.push(() => { this.confirmationInputs.delete(original) })
-          }
+        active.add(id); add(this.sessions, key(host, session), id)
+        if (attempt && isSupervisorNotice(patrol)) {
+          const original = key(host, attempt.operationId)
+          this.noticeInputs.set(original, goalId); removals.push(() => { this.noticeInputs.delete(original) })
+          // The original receipt may still arrive. No later status event can grant another send.
+          if (attempt.attemptedAt) { this.goals.delete(id); continue }
         }
+        add(this.hosts, host, id)
+        if (attempt) add(this.runs, key(host, attempt.target.runId), id)
         const epoch = JSON.stringify([patrol.expectedScope, attempt])
         if (this.goals.get(id) !== epoch) { this.goals.set(id, epoch); queueMicrotask(() => { void this.check(goal.id, patrol.operationId) }) }
       }
       for (const id of previous?.operations ?? []) if (!active.has(id)) {
         this.scopes.get(id)?.abort(new Error('The frozen inspection scope changed; the request is retained.'))
-        this.goals.delete(id)
+        this.goals.delete(id); this.issues.delete(id)
       }
       if (goal) this.indexed.set(goalId, { operations: [...active], remove: () => { for (const remove of removals) remove() } })
     }
   }
-  private event(host: string, event: AgentMuxClientEvent): void {
-    if (event.type === 'agent-input' && event.receipt.ref.key.kind === 'prompt') {
-      const goalId = this.confirmationInputs.get(key(host, event.receipt.ref.key.submissionId))
+  private event(host: string, event?: AgentMuxClientEvent): void {
+    if (event?.type === 'agent-input' && event.receipt.ref.key.kind === 'prompt') {
+      const goalId = this.noticeInputs.get(key(host, event.receipt.ref.key.submissionId))
       if (goalId) this.changed([goalId])
     }
-    const sid = event.type === 'agent-session' ? event.session.agentSessionId : event.type === 'agent-input' ? event.receipt.ref.key.agentSessionId : 'agentSessionId' in event ? event.agentSessionId : null
-    this.advancement?.observe(host, sid ?? null, event.type === 'connection-state')
-    const refs = sid ? this.sessions.get(key(host, sid)) : event.type === 'process-state' ? this.runs.get(key(host, event.run.runId)) : event.type === 'connection-state' ? this.hosts.get(host) : undefined
-    for (const ref of refs ?? []) { const [goalId, patrolId] = JSON.parse(ref) as [string, string]; void this.check(goalId, patrolId) }
+    const sid = !event ? null : event.type === 'agent-session' ? event.session.agentSessionId : event.type === 'agent-input' ? event.receipt.ref.key.agentSessionId : 'agentSessionId' in event ? event.agentSessionId : null
+    const hostChanged = !event || event.type === 'connection-state'
+    this.advancement?.observe(host, sid ?? null, hostChanged)
+    const refs = sid ? this.sessions.get(key(host, sid)) : event?.type === 'process-state' ? this.runs.get(key(host, event.run.runId)) : hostChanged ? this.hosts.get(host) : undefined
+    for (const ref of refs ?? []) if (this.goals.has(ref)) {
+      const [goalId, patrolId] = JSON.parse(ref) as [string, string]
+      void this.check(goalId, patrolId)
+    }
   }
 
   private async exact(goalId: string, operationId: string) {
@@ -123,6 +141,12 @@ export class GoalPatrolOwner {
   }
   private attempt(goalId: string, patrolId: string, target: DemandPatrolTarget, context: string, suffix: string, purpose?: DemandPatrol['purpose']): Omit<DemandPatrolAttempt, 'preparedAt'> {
     const operationId = 'goal-patrol-' + createHash('sha256').update(JSON.stringify([goalId, patrolId, suffix])).digest('hex')
+    if (purpose === 'decision') {
+      const { decisionId } = JSON.parse(context)
+      return { operationId, actionOperationId: suffix, intentId: operationId, target,
+        agentMuxNote: renderAmuxProtocol('goal-task', 'decision', { goalId: JSON.stringify(goalId),
+          decisionId: JSON.stringify(decisionId), operationId: JSON.stringify(patrolId) }) }
+    }
     if (purpose === 'confirmation') {
       const { goalUrl, alignmentRevision } = JSON.parse(context)
       return { operationId, actionOperationId: suffix, intentId: operationId, target,
@@ -230,19 +254,27 @@ export class GoalPatrolOwner {
         if (this.dirty.delete(id) && !this.lifetime.signal.aborted) queueMicrotask(() => { void this.check(goalId, patrolId) }) })
     this.flights.set(id, flight); return flight
   }
+  private async resolveTarget(agentSessionId: string, hostId?: string, runtimeId?: string): Promise<DemandPatrolTarget> {
+    const resolved = await this.runtime.resolveGoalAgent(agentSessionId, hostId), session = resolved.status.session
+    if (session.agentSessionId !== agentSessionId || hostId !== undefined && resolved.hostId !== hostId ||
+        runtimeId !== undefined && await this.runtime.goalHostRuntimeId?.(resolved.hostId) !== runtimeId)
+      throw new AgentMuxError('Reconnect the original Supervisor Session and Runtime. The saved request is retained.', 'STALE_AGENT_SESSION')
+    return { hostId: resolved.hostId, agentSessionId, runId: session.run.runId, providerId: session.providerId,
+      workspacePath: session.workspacePath, ...(runtimeId === undefined ? {} : { runtimeId }) }
+  }
   private async admit(goalId: string, patrolId: string, signal: AbortSignal, idleKey?: string, reportAttempt?: string): Promise<void> {
     signal.throwIfAborted()
     const { goal, patrol } = await this.exact(goalId, patrolId), attempt = patrol.attempts.at(-1)
     if (attempt?.attemptedAt || attempt?.supersededAt || patrol.report || completedGoalPlanRequest(goal, patrol)) return
     if (patrol.purpose === 'advance' ? !attempt || !goalAdvanceIsCurrent(goalAdvancement(goal), patrol, attempt.target)
       : demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) return
-    if (patrol.purpose === 'confirmation') {
+    if (isSupervisorNotice(patrol)) {
       if (goal.status === 'done' || goal.status === 'cancelled') return
-      const host = await goalSupervisorHost(goal, this.runtime)
-      if (host !== patrol.recipientHostId) throw new AgentMuxError('The saved confirmation names a different Supervisor Host. The confirmation is retained.', 'STALE_AGENT_SESSION')
+      const recipient = decisionRecipient(goal, patrol)
+      const host = recipient?.hostId ?? await goalSupervisorHost(goal, this.runtime)
+      if (host !== patrol.recipientHostId) throw new AgentMuxError('The saved notice names a different Supervisor Host. The notice is retained.', 'STALE_AGENT_SESSION')
       if (!attempt && patrol.supervisorAgentSessionId) {
-        const { status: { session } } = await this.runtime.resolveGoalAgent(patrol.supervisorAgentSessionId, host)
-        const target = { hostId: host, agentSessionId: session.agentSessionId, runId: session.run.runId, providerId: session.providerId, workspacePath: session.workspacePath }
+        const target = await this.resolveTarget(patrol.supervisorAgentSessionId, host, recipient?.runtimeId)
         signal.throwIfAborted()
         await this.demands.continuePatrol(goalId, patrolId, null, this.attempt(goalId, patrolId, target, patrol.context, patrolId, patrol.purpose))
         return // The stored attempt's exact Run is indexed by the existing Goal subscription.
@@ -304,7 +336,9 @@ export class GoalPatrolOwner {
   async continue(goalId: string, patrolId: string, operationId: string, expectedRunId: string, context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority): Promise<void> {
     const { goal, patrol } = await this.exact(goalId, patrolId)
     if (patrol.purpose === 'advance') throw new AgentMuxError('Read this original advancement reminder. Continue work through its exact Ticket.', 'CONTROL_REQUEST_CONFLICT')
-    if (!patrol.supervisorAgentSessionId || authority.actor.kind === 'agent' && authority.actor.id !== patrol.supervisorAgentSessionId)
+    const recipient = decisionRecipient(goal, patrol)
+    if (!patrol.supervisorAgentSessionId || authority.actor.kind === 'agent' && (authority.actor.id !== patrol.supervisorAgentSessionId ||
+        recipient && (authority.hostId !== recipient.hostId || authority.runtimeId !== recipient.runtimeId)))
       throw new AgentMuxError('Continue requires this original PMO or an admitted person/device.', 'CONTROL_PERMISSION_DENIED')
     const originalAction = patrol.attempts.find(item => item.actionOperationId === operationId)
     if (originalAction) {
@@ -319,21 +353,21 @@ export class GoalPatrolOwner {
     const refreshed = await this.exact(goalId, patrolId), previous = refreshed.patrol.attempts.at(-1)
     if (refreshed.patrol.attempts.some(item => item.attemptedAt)) throw new AgentMuxError('The original input may have been attempted. Inspect it or report the real inspection; no input was resent.', 'CONTROL_REQUEST_CONFLICT')
     const originalHost = previous?.target.hostId ?? patrol.recipientHostId ?? (patrol.purpose === 'plan' ? await goalSupervisorHost(goal, this.runtime) : undefined)
-    const resolved = await this.runtime.resolveGoalAgent(patrol.supervisorAgentSessionId, originalHost), session = resolved.status.session
-    if (session.run.runId !== expectedRunId || previous && (expectedRunId === previous.target.runId || resolved.hostId !== previous.target.hostId))
+    const target = await this.resolveTarget(patrol.supervisorAgentSessionId, originalHost, recipient?.runtimeId)
+    await context.assertCurrent?.()
+    if (target.runId !== expectedRunId || previous && expectedRunId === previous.target.runId)
       throw new AgentMuxError('Continue requires the explicitly recovered same Session at its exact new Run, or the first confirmed route of its retained request.', 'STALE_AGENT_SESSION')
     if (previous) {
       if (await this.runtime.inspectGoalAttention(input(previous))) throw new AgentMuxError('The old input claim exists. Inspect its original receipt; no new attempt is allowed.', 'CONTROL_REQUEST_CONFLICT')
       await this.runtime.disableGoalAttention(input(previous))
     }
-    const target = { agentSessionId: session.agentSessionId, hostId: resolved.hostId, runId: expectedRunId, providerId: session.providerId, workspacePath: session.workspacePath }
     await this.demands.continuePatrol(goalId, patrolId, previous?.operationId ?? null, this.attempt(goalId, patrolId, target, patrol.context, operationId, patrol.purpose))
     await this.check(goalId, patrolId)
   }
   async report(goalId: string, patrolId: string, report: DemandPatrolReportInput, authority: GoalDelegationAuthority): Promise<void> {
     const { patrol } = await this.exact(goalId, patrolId)
     if (patrol.purpose === 'plan') throw new AgentMuxError('A planning request is completed by saving the plan, not an inspection report. Read goal plan, then use goal plan append or goal plan revise.', 'CONTROL_REQUEST_CONFLICT')
-    if (patrol.purpose === 'confirmation') throw new AgentMuxError('Continue the original Goal and report through its normal work path.', 'CONTROL_REQUEST_CONFLICT')
+    if (isSupervisorNotice(patrol)) throw new AgentMuxError('Continue the original Goal and report through its normal work path.', 'CONTROL_REQUEST_CONFLICT')
     if (authority.actor.kind !== 'agent' || !authority.runId || authority.actor.id !== patrol.supervisorAgentSessionId)
       throw new AgentMuxError('Only the authenticated original PMO can report an actual inspection, including from its recovered Run.', 'CONTROL_PERMISSION_DENIED')
     const resolved = await this.runtime.resolveGoalAgent(authority.actor.id)
@@ -366,7 +400,7 @@ export class GoalPatrolOwner {
       const planRevision = completedGoalPlanRequest(goal, patrol)
       if (planRevision !== null) return { operationId: patrol.operationId, state: 'planned' as const, planRevision, reason: `Plan revision ${planRevision} is saved in this original Goal.` }
       if (patrol.report) return { operationId: patrol.operationId, state: patrol.report.applied ? 'reported' as const : 'stale' as const, reason: patrol.report.reason }
-      if (patrol.purpose === 'confirmation' && !attempt?.attemptedAt && (goal.status === 'done' || goal.status === 'cancelled' ||
+      if (isSupervisorNotice(patrol) && !attempt?.attemptedAt && (goal.status === 'done' || goal.status === 'cancelled' ||
         demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope))
         return { operationId: patrol.operationId, state: 'stale' as const, reason: 'The original Goal or Supervisor changed before notification.' }
       if (patrol.purpose === 'advance' && attempt && !attempt.attemptedAt && !goalAdvanceIsCurrent(advanceScope, patrol, attempt.target))
@@ -374,8 +408,10 @@ export class GoalPatrolOwner {
       if (patrol.purpose === 'advance' && attempt && !attempt.attemptedAt &&
           goalAdvanceReminderAttempted(attemptedReminders, patrol.expectedScope, patrol.context, attempt.target))
         return { operationId: patrol.operationId, state: 'stale' as const, reason: 'The original reminder for this work has already been attempted.' }
-      if (patrol.purpose !== 'confirmation' && patrol.purpose !== 'advance' && demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) return { operationId: patrol.operationId, state: 'stale' as const, reason: patrol.purpose === 'plan' ? 'The original Supervisor or proposal changed. Keep this request; explicitly ask the current Supervisor with a new operation.' : 'Original inspection scope changed. Read the current Goal and request a new inspection explicitly.' }
-      if (patrol.purpose === 'confirmation' && !attempt) return { operationId: patrol.operationId, state: 'prepared' as const, reason: reason ?? 'Saved notice is waiting for the original Supervisor.' }
+      if (!isSupervisorNotice(patrol) && patrol.purpose !== 'advance' && demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) return { operationId: patrol.operationId, state: 'stale' as const, reason: patrol.purpose === 'plan' ? 'The original Supervisor or proposal changed. Keep this request; explicitly ask the current Supervisor with a new operation.' : 'Original inspection scope changed. Read the current Goal and request a new inspection explicitly.' }
+      if (patrol.purpose === 'decision' && !attempt && typeof goal.supervisorSessionId !== 'string')
+        return { operationId: patrol.operationId, state: 'missing' as const, reason: 'The answer is saved. This Source-qualified Supervisor has no automatic input route. Read the original Goal in that Session.' }
+      if (isSupervisorNotice(patrol) && !attempt) return { operationId: patrol.operationId, state: 'prepared' as const, reason: reason ?? 'Saved notice is waiting for the original Supervisor.' }
       if (!attempt) return { operationId: patrol.operationId, state: 'missing' as const, reason: reason ?? (patrol.purpose === 'plan' ? 'The original Supervisor route is unavailable. Reconnect its Host, then explicitly continue this saved planning request. No replacement Agent was created.' : 'Choose the original Goal Supervisor, then request inspection. No replacement Agent was created.') }
       if (!attempt.attemptedAt) {
         try { const current = await this.runtime.observeGoalAgent(attempt.target.hostId, attempt.target.agentSessionId)
@@ -389,7 +425,8 @@ export class GoalPatrolOwner {
       try { const confirmed = await this.confirmedInput(attempt)
         return { operationId: patrol.operationId, state: confirmed ? 'delivered' as const : 'unknown' as const,
           reason: confirmed ? patrol.purpose === 'plan' ? 'Planning input is confirmed. The Supervisor has not yet saved a newer plan.' : patrol.purpose === 'confirmation'
-            ? 'The Supervisor received the request to continue.' : patrol.purpose === 'advance'
+            ? 'The Supervisor received the request to continue.' : patrol.purpose === 'decision'
+            ? 'The Supervisor received the decision notice. Execution and acceptance require their own receipts.' : patrol.purpose === 'advance'
               ? 'Original Supervisor reminder input is confirmed. Ticket progress is still determined by its business receipts.'
               : patrol.executions.length ? 'Original PMO input is confirmed. Inspection and Goal writeback are still pending.'
                 : 'The Supervisor received the request. Ticket progress follows the original plan and its receipts.'
@@ -401,6 +438,7 @@ export class GoalPatrolOwner {
     const receipt = await this.runtime.inspectGoalAttention(input(attempt)), admission = receipt?.admission
     return receipt?.agentSessionId === attempt.target.agentSessionId && receipt.run.runId === attempt.target.runId &&
       admission?.submissionId === attempt.operationId && admission.acknowledged === true && admission.intent?.message?.systemContext === attempt.agentMuxNote &&
-      admission.inputKey?.kind === 'prompt' && admission.inputKey.submissionId === attempt.operationId && admission.inputKey.expectedRun.runId === attempt.target.runId
+      admission.inputKey?.kind === 'prompt' && admission.inputKey.agentSessionId === attempt.target.agentSessionId &&
+      admission.inputKey.submissionId === attempt.operationId && admission.inputKey.expectedRun.runId === attempt.target.runId
   }
 }

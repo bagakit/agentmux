@@ -1693,6 +1693,12 @@ The receipt identifies route=supervisor for new planning requests and route=disc
         acceptGaps: f.booleans.has('--accept-gaps'), ...(finish ? { finish: true } : {}),
         ...(f.values.has('--close-with-unknown') ? { unknownResults: jsonValue(value(f, '--close-with-unknown', true)!, '--close-with-unknown') } : {}) }
     }, true),
+  command('goal.decision', '--goal ID --operation-id OP --input FILE|-',
+    'Ask, answer or withdraw one explicit human choice on the original Goal.',
+    { '--goal': 'data', '--input': 'data', ...OP },
+    async f => ({ goalId: id(f, '--goal', true), operationId: id(f, '--operation-id', true),
+      action: await readControlJsonInput(value(f, '--input', true)!, 'Goal decision') }),
+    'Supply one JSON action. The current Supervisor can ask with {kind:"ask",basis,question,context,options:[{id,label,consequence},…],recommendedId}. Use closureBasis from goal inspect and at least two distinct choices. The ask operation ID becomes decisionId. The Supervisor can withdraw with {kind:"withdraw",decisionId}. Only an authenticated person or device can answer with {kind:"answer",decisionId,optionId}. Use a separate operation ID for each action. For an unknown response inspect decisionRequests and retry only the same action and ID. The receipt confirms recording only. Check the original Goal for actual progress.'),
   goal('close', '--goal ID --basis TOKEN --reason TEXT --operation-id OP [--activity ID]',
     'Close the exact Goal as an authenticated person or device while preserving its report and acceptance state. Inspect the original Goal to recover the closure receipt.',
     { '--basis': 'data', '--reason': 'data', '--activity': 'data' }, f => {

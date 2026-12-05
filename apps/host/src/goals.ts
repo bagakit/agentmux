@@ -251,6 +251,12 @@ export function createHostGoals(options: HostAutomationOptions & {
     return await demands.update(goal.id, { ...patch, ...(originalProject === undefined ? {} : { projectName: originalProject?.name ?? null }) },
       { ...(name ? { context: name } : {}), operationId, ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }), ...(participation ? { participation } : {}) })
   }
+  const matchesSupervisor = async (goal: Demand, author: Extract<DemandAlignmentConfirmer, { kind: 'agent' }>) => {
+    const supervisor = goal.supervisorSessionId
+    return typeof supervisor === 'object' && supervisor !== null
+      ? supervisor.execution.runtimeId === author.runtimeId && supervisor.execution.agentSessionId === author.id
+      : await isGoalSupervisor(goal, { actor: { kind: 'agent', id: author.id }, hostId: author.hostId, runtimeId: author.runtimeId }, runtime)
+  }
   const saveDecision = async (id: string, decision: import('@agentmux/core/control').AgentMuxDemandDecision, operationId: string, context: AgentMuxRpcCallContext) => {
     await current(context)
     await demands.addDecision(id, { id: 'routing:' + operationId, question: decision.input, decision: decision.selectedProjectId ?? '(unassigned)',
@@ -345,6 +351,31 @@ export function createHostGoals(options: HostAutomationOptions & {
       const saved = await get(goal.id)
       return { operation: req.operation, demand: await projectGoal(saved), receipt: { demandId: goal.id, updatedAt: saved.updatedAt } }
     }
+    if (req.operation === 'demand.decision') {
+      const action = req.action
+      const decisionId = action.kind === 'ask' ? req.requestId : action.decisionId
+      let author: DemandAlignmentConfirmer
+      if (action.kind === 'answer') {
+        const actor = context.principal
+        if (context.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device' || !actor.id.trim())
+          throw new AgentMuxError('Only an authenticated person or device can answer this Goal question.', 'CONTROL_PERMISSION_DENIED')
+        author = { kind: actor.kind, id: actor.id }
+      } else {
+        const actor = name?.actor, hostId = name?.location.hostId, runtimeId = name?.location.callerRuntimeId
+        if (!context.caller || !actor?.verified || actor.kind !== 'agent' || !actor.id || context.caller.agentSessionId !== actor.id || !hostId || !runtimeId)
+          throw new AgentMuxError('Use the authenticated Supervisor to ask or withdraw a Goal question.', 'CONTROL_PERMISSION_DENIED')
+        author = { kind: 'agent', id: actor.id, hostId, runtimeId }
+        // The store checks the original action and author before replay. A handover cannot revoke that receipt.
+        const replay = goal.decisionRequests?.some(item => item.id === decisionId &&
+          item.askedBy.agentSessionId === actor.id && item.askedBy.hostId === hostId && item.askedBy.runtimeId === runtimeId &&
+          (action.kind === 'ask' || item.resolution?.kind === 'withdraw' && item.resolution.operationId === req.requestId))
+        if (!replay && !await matchesSupervisor(goal, author))
+          throw new AgentMuxError('Only the current Supervisor can ask or withdraw a Goal question.', 'CONTROL_PERMISSION_DENIED')
+      }
+      await current(context)
+      const saved = await demands.decideGoal(goal.id, req.requestId, action, author, goal.updatedAt)
+      return { operation: req.operation, demand: await projectGoal(saved.demand), receipt: { demandId: goal.id, requestId: req.requestId, decisionId } }
+    }
     if (req.operation === 'demand.confirm') {
       let author: DemandAlignmentConfirmer
       let expectedUpdatedAt: number | undefined
@@ -354,11 +385,7 @@ export function createHostGoals(options: HostAutomationOptions & {
         if (!actor?.verified || actor.kind !== 'agent' || !actor.id || !hostId || !runtimeId || req.continueWith)
           throw new AgentMuxError('Use the authenticated Supervisor to confirm a proposal without a continuation notification.', 'CONTROL_PERMISSION_DENIED')
         author = { kind: 'agent', id: actor.id, hostId, runtimeId }
-        const supervisor = goal.supervisorSessionId
-        const matches = typeof supervisor === 'object' && supervisor !== null
-          ? supervisor.execution.runtimeId === runtimeId && supervisor.execution.agentSessionId === actor.id
-          : await isGoalSupervisor(goal, { actor: { kind: 'agent', id: actor.id }, hostId, runtimeId }, runtime)
-        if (!matches) throw new AgentMuxError('Only the current authenticated Supervisor can confirm this Goal as an Agent.', 'CONTROL_PERMISSION_DENIED')
+        if (!await matchesSupervisor(goal, author)) throw new AgentMuxError('Only the current authenticated Supervisor can confirm this Goal as an Agent.', 'CONTROL_PERMISSION_DENIED')
         expectedUpdatedAt = goal.updatedAt
       } else {
         const actor = context.principal

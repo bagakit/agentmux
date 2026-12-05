@@ -1,7 +1,7 @@
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { Demand } from '@agentmux/demand/types'
 import { currentGoalGrounding, goalScopeReview, goalPlanNeedsResult } from '@agentmux/demand/goal-grounding'
-import { goalPlanReviewState, goalWorkEnded, isDemandEvidenceReference } from '@agentmux/demand/goals'
+import { goalPlanReviewState, goalWorkEnded, isDemandEvidenceReference, pendingGoalDecision } from '@agentmux/demand/goals'
 import { createHash } from 'node:crypto'
 import { goalTicketStep, type GoalTicketStep } from '@agentmux/demand/goal-patrol'
 import type { GoalResponsibilityObservation } from '@agentmux/core/goal-responsibility'
@@ -58,7 +58,7 @@ export async function readContinuousProgressTaskSource(source: ContinuousProgres
 }
 
 export type GoalProgressRecord = Pick<Demand, 'id' | 'title' | 'description' | 'status' | 'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId' |
-  'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'grounding' | 'acceptedGroundingSource'>
+  'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'decisionRequests' | 'grounding' | 'acceptedGroundingSource'>
 export type GoalProgressReader = (goalId: string) => Promise<GoalProgressRecord | null>
 export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; goalResultCheck?: string; goalRecoveryCheck?: string; pauseReason?: 'goal-wait' }
 
@@ -75,15 +75,17 @@ export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskS
   if (goalWorkEnded(goal.status) || (goal.workRound ?? 0) !== (source.workRound ?? 0)) return { action: 'stop', reason: prefix + 'the original work round ended; the Agent Run is kept.' }
   if (goal.status === 'blocked') return { action: 'pause', reason: prefix + 'blocked; review the original Goal.' }
   if (goal.alignment?.revision !== source.alignmentRevision || goal.alignment.confirmedAt === null) return { action: 'pause', reason: prefix + 'the original confirmed scope changed. Stop this loop before explicitly starting the new scope.' }
+  const pendingId = pendingGoalDecision(goal)?.id
   if (goal.plan) {
     const projection = projectGoalPlan(goal.plan, goal.delegations ?? [], goal.alignment.criteria, undefined, goal.alignment.revision)
     const progress = prefix + `plan r${projection.revision} ${projection.done}/${projection.total} done; `
-    if (!goalPlanNeedsResult(goal, projection))
-      return decideGoalPlanProgress(progress, goal, projection, source, supervisorHostId, observation, lastRecovery)
+    if (pendingId || !goalPlanNeedsResult(goal, projection))
+      return decideGoalPlanProgress(progress, goal, projection, source, supervisorHostId, observation, lastRecovery, pendingId)
     if (currentGoalWorkStatus(goal, projection) === 'in_progress')
       return { action: 'continue', reason: progress + 'independent execution still needs attention. Inspect its original responsibility.' }
     return goalResultProgress(progress, goal, source, lastGoalResultCheck, projection)
   }
+  if (pendingId) return waitForAnswer(prefix, pendingId)
   if (goal.status === 'in_review' && !hasUnresolvedIndependentGoalWork(goal)) {
     return goalResultProgress(prefix, goal, source, lastGoalResultCheck)
   }
@@ -92,6 +94,10 @@ export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskS
       schema: 'agentmux.goal-exploration.v1', goalId: goal.id, alignmentRevision: source.alignmentRevision, boundaries: goal.alignment.boundaries
     }) }) }
   return { action: 'continue', reason: prefix + `confirmed scope r${source.alignmentRevision}; source checked.` }
+}
+
+function waitForAnswer(prefix: string, decisionId: string): GoalProgressDecision {
+  return { action: 'pause', pauseReason: 'goal-wait', reason: prefix + 'Waiting for a person to answer question ' + decisionId + ' in the original Goal.' }
 }
 
 type GoalSource = Extract<ContinuousProgressTaskSource, { kind: 'goal' }>
@@ -157,7 +163,7 @@ const priority: Record<GoalTicketStep['kind'] | Intervention['kind'], number> = 
 
 /** Freeze only references from the qualifying snapshot. Keep plan order and identify one first action. */
 function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projection: GoalPlanProjection, source: GoalSource, supervisorHostId?: string,
-  observation?: GoalResponsibilityObservation, lastRecovery?: string): GoalProgressDecision {
+  observation?: GoalResponsibilityObservation, lastRecovery?: string, pendingId?: string): GoalProgressDecision {
   const scope = goalScopeReview(goal, projection)
   const feedback = executionFeedback(observation, goal)
   const latest = latestDemandProgress(goal)
@@ -169,6 +175,8 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
       const observed = feedback.get(JSON.stringify([attempt.operationId, delegationWorkerHostId(attempt), attempt.workerAgentSessionId, attempt.workerRunId]))
       if (observed && (next.kind === 'observe' || observed.phase === 'ended' || observed.kind === 'inspect-report')) next = observed
     }
+    // A pending choice leaves independent reports actionable. It cannot authorize another assignment.
+    if (pendingId && next.kind !== 'collect' && next.kind !== 'review' && next.kind !== 'inspect-review' && next.kind !== 'inspect-report') return []
     if (next.kind === 'dispatch' || next.kind === 'rework') {
       const worker = item.node.executor ?? (attempt && { hostId: delegationWorkerHostId(attempt), agentSessionId: attempt.workerAgentSessionId })
       if (!worker || typeof goal.supervisorSessionId !== 'string' || !supervisorHostId ||
@@ -180,16 +188,18 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
         threadId: attempt.threadId, workerHostId: delegationWorkerHostId(attempt), workerAgentSessionId: attempt.workerAgentSessionId } : null }]
   })
   if (!nodes.length) {
+    if (pendingId) return waitForAnswer(prefix, pendingId)
     const waiting = projection.nodes.filter(item => item.state === 'waiting').map(item => item.node.id)
     return { action: 'pause', pauseReason: 'goal-wait', reason: prefix + (waiting.length
       ? `remaining nodes wait on cancelled dependencies (${waiting.join(', ')}). Revise the plan to move them.`
       : 'No active Tickets. Review the original plan.') }
   }
   // One confirmed request for a given failure or scope must leave room for independent work.
-  const recoveries = nodes.filter(item => item.next.kind === 'recover' || item.next.kind === 'review-scope')
+  const recoveries = pendingId ? nodes : nodes.filter(item => item.next.kind === 'recover' || item.next.kind === 'review-scope')
   const goalRecoveryCheck = recoveries.length ? createHash('sha256').update(JSON.stringify([source.goalId, source.workRound ?? 0,
-    source.alignmentRevision, recoveries.map(item => JSON.stringify([item.id, item.next])).sort()
+    source.alignmentRevision, ...(pendingId ? [pendingId] : []), recoveries.map(item => JSON.stringify([item.id, item.next])).sort()
   ])).digest('hex') : undefined
+  if (pendingId && goalRecoveryCheck === lastRecovery) return waitForAnswer(prefix, pendingId)
   const available = goalRecoveryCheck && goalRecoveryCheck === lastRecovery
     ? nodes.filter(item => item.next.kind !== 'recover' && item.next.kind !== 'review-scope' && item.next.kind !== 'wait') : nodes
   if (!available.length && recoveries[0]?.next.kind === 'review-scope')
@@ -210,6 +220,6 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
     continuation: renderAmuxProtocol('goal-task', 'continuation', {
       goal: source.goalId, revision: String(source.alignmentRevision),
       original: JSON.stringify({ schema: 'agentmux.goal-plan-continuation.v1', goalId: source.goalId,
-        alignmentRevision: source.alignmentRevision, planRevision: projection.revision, boundaries: goal.alignment?.boundaries, first: { id: first.id, kind: first.next.kind }, nodes })
+        alignmentRevision: source.alignmentRevision, planRevision: projection.revision, pendingDecisionId: pendingId, boundaries: goal.alignment?.boundaries, first: { id: first.id, kind: first.next.kind }, nodes })
     }) }
 }

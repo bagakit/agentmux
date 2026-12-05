@@ -3158,10 +3158,16 @@ export class AgentMuxRpcService {
         throw new AgentMuxError('Editing or submitting a human pending draft requires a transport-approved user or device. A managed Agent can use agent.send with its authenticated message envelope; the original draft and Agent remain available.', 'AGENT_CAPABILITY_INVALID')
       }
     }
-    if (method === 'goal.accept' && rpcRecord(params).handoffOperationId === undefined || method === 'goal.close' ||
+    const originalGoalDecision = method === 'goal.decision' ? rpcControlRequest('goal.decision', params) : undefined
+    const decisionAnswer = originalGoalDecision?.operation === 'demand.decision' && originalGoalDecision.action.kind === 'answer'
+    if (originalGoalDecision && !decisionAnswer && !context.caller) {
+      throw new AgentMuxError('An authenticated Supervisor is required to ask or withdraw a Goal decision.', 'CONTROL_PERMISSION_DENIED')
+    }
+    if (decisionAnswer || method === 'goal.accept' && rpcRecord(params).handoffOperationId === undefined || method === 'goal.close' ||
         method === 'goal.discuss' && rpcRecord(params).mode === 'closeout' || method === 'goal.confirm' && context.caller === undefined) {
       if (context.caller !== undefined || !context.principal || !['user', 'device'].includes(context.principal.kind) || typeof context.principal.id !== 'string' || !context.principal.id.trim() || context.principal.id.includes('\0')) {
-        throw new AgentMuxError('Use a transport-approved person or device. An authenticated Supervisor can also confirm its original Goal.', 'CONTROL_PERMISSION_DENIED')
+        throw new AgentMuxError(decisionAnswer ? 'Only a transport-approved person or device can answer a Goal question.'
+          : 'Use a transport-approved person or device. An authenticated Supervisor can also confirm its original Goal.', 'CONTROL_PERMISSION_DENIED')
       }
     }
     if (method === 'goal.plan.discover' || method === 'goal.plan.peer' || method === 'goal.plan.review-request' ||
@@ -3971,6 +3977,7 @@ export class AgentMuxRpcService {
         const recallFocus = method === 'app.focus' && rpcRecord(p.target).kind === 'recall'
         if (recallFocus) rpcControlRequest('app.focus', p)
         const forwarded = await this.ports.forwardControl(method, params, context)
+        if (originalGoalDecision) return parseRpcControlResult('goal.decision', forwarded, p) as AgentMuxRpcResult<M>
         return recallFocus ? parseRpcControlResult('app.focus', forwarded, p) as AgentMuxRpcResult<M> : forwarded
       }
       let body = p
@@ -4031,7 +4038,7 @@ export class AgentMuxRpcService {
             expectedLatestExecutionId: snapshot?.admission?.executionId ?? snapshot?.releasedLaunch?.executionId ?? snapshot?.latestConfirmed?.executionId ?? null }
           : { executionId: snapshot?.admission?.executionId ?? null } }
       }
-      const request = originalResumeRequest ?? rpcControlRequest(method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS, body, internalCaller)
+      const request = originalResumeRequest ?? originalGoalDecision ?? rpcControlRequest(method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS, body, internalCaller)
       const nameContext: AgentMuxNameContext = {
         actor: caller ? { kind: 'agent', id: caller.agentSessionId, verified: true }
           : context.principal ? { kind: context.transport === 'unix' && context.principal.kind === 'user' ? 'device' : context.principal.kind,
@@ -4041,7 +4048,7 @@ export class AgentMuxRpcService {
         location: caller ? { workspacePath: caller.session.workspacePath, hostId: caller.hostId,
           callerSessionId: caller.agentSessionId, callerRunId: caller.session.run.runId, callerCwd: caller.session.workspacePath } : {}
       }
-      if ((method === 'goal.confirm' || method === 'goal.accept') && caller) {
+      if ((method === 'goal.confirm' || method === 'goal.accept' || method === 'goal.decision') && caller) {
         nameContext.location.callerRuntimeId = await this.agentOwnerRuntimeId(caller.client) ?? null
       }
       if (request.operation === 'demand.activity.append' && !nameContext.actor.verified) {

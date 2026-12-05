@@ -10,7 +10,7 @@ import { validateAgentPromptInputKey } from './agent-prompt-condition.js'
 import { parseDemandDispatch, parseDemandDispatches, runBoundDemandDispatch, type DemandDispatch, type GoalStartObservation } from '@agentmux/demand/dispatch'
 import { parseFileReadParams, type FileReadParams } from './public-rpc-files.js'
 import { parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseGoalCloseoutContext, parseGoalPlanPredecessors, sameGoalPlanPredecessors, validateDemandDelegationReport } from '@agentmux/demand/delegations'
-import { parseAlignment, parseGrounding } from '@agentmux/demand/goals'
+import { parseAlignment, parseGoalDecisionRequests, parseGrounding, type GoalDecisionRequest } from '@agentmux/demand/goals'
 import { GOAL_PLAN_UNKNOWN_REASONS, matchesGoalPlanReviewInput, parseGoalPlanAssignment, type GoalPlanAssignment, parseGoalPlan, parseGoalPlanReviewInput, parseGoalPlanRevisionInput, type GoalPlan, type GoalPlanReviewInput, type GoalPlanRevisionInput, type GoalPlanState } from '@agentmux/demand/goal-plan'
 import { parseOwnerGoalPlanState } from './goal-plan-state.js'
 import type { DemandDelegation, DemandDelegationIntent, DemandDelegationReportInput, DemandDelegationCollectionInput, GoalCloseoutContext } from '@agentmux/demand/delegations'
@@ -112,8 +112,15 @@ export function goalDispatchSource(input: GoalDelegationParamsMap['goal.plan.dis
 
 type GoalReviewInputObservation = { state: 'prepared' | 'confirmed' | 'unknown'; reason: string }
 export type GoalDelegationObservation = { operationId: string; communication?: DispatchObservation & { hostId: string }; workerRun?: Pick<AgentMuxRun, 'runId' | 'state'>; unknown?: string; recoverableReport?: DemandDelegationReportInput; attention?: GoalReviewInputObservation; workflowReview?: GoalReviewInputObservation }
+type GoalDelegationState = {
+  status: import('@agentmux/demand').DemandStatus
+  supervisorSessionId: import('@agentmux/demand/relations').DemandAgentReference | null
+  alignment?: import('@agentmux/demand').DemandAlignment
+  /** The latest question only. An empty array explicitly clears a previous observation. */
+  decisionRequests?: GoalDecisionRequest[]
+}
 /** `planState` is the Goal owner's derivation of `plan`; a reader keeps the owner's rules and checks only that it describes this plan and these delegations. */
-export type GoalDelegationResult = { goalId: string; goalUpdatedAt: number; delegations: DemandDelegation[]; address?: AmuxGoalAddress; ticketLinks?: string[]; plan?: GoalPlan; planState?: GoalPlanState; planStateIssue?: string; passRecorded?: true; grounding?: DemandGrounding; diskDurability: 'confirmed'; observations?: GoalDelegationObservation[]; dispatches?: DemandDispatch[]; startObservations?: GoalStartObservation[]; progressUpdates?: DemandProgress[]; responsibility?: GoalResponsibilityObservation; patrols?: DemandPatrol[]; patrolObservations?: GoalPatrolObservation[]; goalState?: { status: import('@agentmux/demand').DemandStatus; supervisorSessionId: import('@agentmux/demand/relations').DemandAgentReference | null; alignment?: import('@agentmux/demand').DemandAlignment }; notificationSettlement?: { messageId: string; operationId: string } & ({ state: 'confirmed' } | { state: 'unconfirmed'; issue: string }) }
+export type GoalDelegationResult = { goalId: string; goalUpdatedAt: number; delegations: DemandDelegation[]; address?: AmuxGoalAddress; ticketLinks?: string[]; plan?: GoalPlan; planState?: GoalPlanState; planStateIssue?: string; passRecorded?: true; grounding?: DemandGrounding; diskDurability: 'confirmed'; observations?: GoalDelegationObservation[]; dispatches?: DemandDispatch[]; startObservations?: GoalStartObservation[]; progressUpdates?: DemandProgress[]; responsibility?: GoalResponsibilityObservation; patrols?: DemandPatrol[]; patrolObservations?: GoalPatrolObservation[]; goalState?: GoalDelegationState; notificationSettlement?: { messageId: string; operationId: string } & ({ state: 'confirmed' } | { state: 'unconfirmed'; issue: string }) }
 /** The worker submits a message at its own Core; it does not attest an update to the owner Goal. */
 export type GoalReportSubmissionResult = { kind: 'report-submission'; goalId: string; delegationOperationId: string;
   sourceMessageId: string; submission: AgentMuxRpcResult<'agent.send'> }
@@ -363,7 +370,7 @@ function parseGoalActivePlanResult(value: unknown, input: GoalActivePlanQuery): 
         done < 0 || done > total || !Array.isArray(summary.nodes) || summary.nodes.length > total - done ||
         (resultState === undefined ? !summary.nodes.length : input.view !== 'manage' || done !== total)) return invalid()
     if (resultState !== undefined &&
-          (resultState !== 'awaiting-acceptance' && resultState !== 'awaiting-report' && resultState !== 'awaiting-evidence' &&
+          (resultState !== 'awaiting-acceptance' && resultState !== 'awaiting-report' && resultState !== 'awaiting-decision' && resultState !== 'awaiting-evidence' &&
             resultState !== 'mote-verifying' && resultState !== 'handoff-unconfirmed')) return invalid()
     const goalId = id(summary.goalId), goalUpdatedAt = summary.goalUpdatedAt
     if (goalIds.has(goalId) || input.goalId !== undefined && goalId !== input.goalId ||
@@ -402,9 +409,21 @@ export function parseGoalDelegationResult(value: unknown, input: { goalId: strin
   const p = record(value, ['goalId', 'goalUpdatedAt', 'delegations', 'address', 'ticketLinks', 'plan', 'planState', 'planStateIssue', 'passRecorded', 'grounding', 'diskDurability', 'observations', 'dispatches', 'startObservations', 'progressUpdates', 'responsibility', 'patrols', 'patrolObservations', 'goalState', 'notificationSettlement'])
   if (p.goalId !== input.goalId || p.diskDurability !== 'confirmed' || typeof p.goalUpdatedAt !== 'number' || !Number.isSafeInteger(p.goalUpdatedAt) || p.goalUpdatedAt <= 0) throw new AgentMuxError('The Goal delegation read belongs to another object or is unconfirmed.', 'CONTROL_PROTOCOL_ERROR')
   const goalState = p.goalState === undefined ? undefined : (() => {
-    const state = record(p.goalState, ['status', 'supervisorSessionId', 'alignment'])
+    const state = record(p.goalState, ['status', 'supervisorSessionId', 'alignment', 'decisionRequests'])
     if (!['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled'].includes(String(state.status))) throw new AgentMuxError('Invalid original Goal business state.', 'CONTROL_PROTOCOL_ERROR')
-    return { status: state.status as import('@agentmux/demand').DemandStatus, supervisorSessionId: state.supervisorSessionId === null ? null : parseGoalAgentReference(state.supervisorSessionId, 'CONTROL_PROTOCOL_ERROR'), ...(state.alignment === undefined ? {} : { alignment: parseAlignment(state.alignment) }) }
+    let decisionRequests: GoalDecisionRequest[] | undefined
+    if (state.decisionRequests !== undefined) {
+      if (!Array.isArray(state.decisionRequests) || state.decisionRequests.length > 1)
+        throw new AgentMuxError('The Goal summary can include only its latest question.', 'CONTROL_PROTOCOL_ERROR')
+      try { decisionRequests = parseGoalDecisionRequests(state.decisionRequests) }
+      catch (error) {
+        throw new AgentMuxError(error instanceof Error ? error.message : 'Invalid Goal decision summary.', 'CONTROL_PROTOCOL_ERROR')
+      }
+    }
+    return { status: state.status as GoalDelegationState['status'],
+      supervisorSessionId: state.supervisorSessionId === null ? null : parseGoalAgentReference(state.supervisorSessionId, 'CONTROL_PROTOCOL_ERROR'),
+      ...(state.alignment === undefined ? {} : { alignment: parseAlignment(state.alignment) }),
+      ...(decisionRequests === undefined ? {} : { decisionRequests }) }
   })()
   const patrols = p.patrols === undefined ? undefined : parseDemandPatrols(p.patrols)
   const patrolObservations = p.patrolObservations === undefined ? undefined : parseGoalPatrolObservations(p.patrolObservations, (patrols ?? []).map(p => p.operationId))

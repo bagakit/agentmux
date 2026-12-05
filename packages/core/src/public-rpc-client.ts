@@ -585,6 +585,7 @@ class RpcClient implements AgentMuxRpcClient {
     }
     const body = rpcRecord(params)
     if (isAgentMuxRpcStream(method, body)) throw new AgentMuxError('This method returns a subscription; use subscribe().', 'INVALID_CONTROL_REQUEST')
+    if (method === 'goal.decision') rpcControlRequest('goal.decision', body)
     if (method === 'app.focus' && rpcRecord(body.target).kind === 'recall') rpcControlRequest('app.focus', body)
     const exchange = await this.exchange(method, params, undefined, options.signal, options)
     try {
