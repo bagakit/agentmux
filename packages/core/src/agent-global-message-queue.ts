@@ -42,6 +42,7 @@ import { prepareMessageInputRepresentation, messageInputWireMatches } from './ag
 import { browserInputContextFields } from './browser-input-context.js'
 import { normalizeOperationDevice } from './operation-device.js'
 import { configureMessageJournal, initializeRestorationHoldIndex, initializeInputDeliveryIndex, initializeInputWaitingIndex, inputControlJournalSchema, messageRouteJournalSchema, mainInputRouteJournalSchema, messageObservationJournalSchema, messageObservationQuery, dispatchDiscoveryJournalSchema, messageReplyJournalSchema, initializeMessageEventIndex, messageBroadcastJournalSchema, openMessageJournal, openMessageJournalSnapshot, syncMessageJournal } from './agent-message-journal.js'
+import { parseAgentTakeoverRoute, type AgentTakeoverRoute } from './agent-takeover-route.js'
 import { assertAgentMessageRouteIntent, validateAgentMessageRoute, type AgentMessageRoute } from './agent-message-route.js'
 import { agentInputJournalKey, agentInputDeliveryKey, validateAgentInputRetry, validateAgentInputControlId, validateAgentInputDeliveryKey, validateAgentInputWaitRef, isRestorableLocalPromptInput,
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputWaitControl,
@@ -182,6 +183,7 @@ export type AgentMuxMessageJournalRecord =
   | { readonly kind: 'broadcast'; readonly sequence: number; readonly intent: AgentMuxMessageBroadcastIntent }
   | { readonly kind: 'broadcast-target'; readonly sequence: number; readonly operationId: string; readonly agentSessionId: string; readonly at: number }
   | { readonly kind: 'broadcast-result'; readonly sequence: number; readonly operationId: string; readonly agentSessionId: string; readonly outcome: 'saved' | 'not-applied' | 'unconfirmed'; readonly issue?: AgentMuxBroadcastIssue; readonly at: number }
+  | { readonly kind: 'takeover-delivery-route'; readonly sequence: number; readonly route: AgentTakeoverRoute }
   | { readonly kind: 'mote-main-input-route'; readonly sequence: number; readonly route: MoteDialogueInputRoute }
   | { readonly kind: 'message-route'; readonly sequence: number; readonly route: AgentMessageRoute }
   | { readonly kind: 'message-peer-inbox'; readonly sequence: number; readonly messageId: string; readonly receipt: AgentMuxRecipientInboxReceipt; readonly at: number }
@@ -1784,6 +1786,13 @@ export class DurableAgentMuxMessageQueue {
       this.db.prepare('INSERT INTO restoration_holds VALUES (?, ?, ?)').run(record.operationId,record.throughSequence,record.sequence)
       this.db.prepare('INSERT INTO records VALUES (?, ?)').run(record.sequence,JSON.stringify(record)); return
     }
+    if (record.kind === 'takeover-delivery-route') {
+      const route = parseAgentTakeoverRoute(record.route)
+      this.db.exec('CREATE TABLE IF NOT EXISTS takeover_delivery_routes (operation_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE)')
+      this.db.prepare('INSERT INTO takeover_delivery_routes VALUES (?, ?)').run(route.operationId, record.sequence)
+      this.db.prepare('INSERT INTO records VALUES (?, ?)').run(record.sequence, JSON.stringify(record))
+      return
+    }
     if (record.kind === 'mote-main-input-route') {
       const route = parseMoteDialogueInputRoute(record.route)
       this.db.exec(mainInputRouteJournalSchema)
@@ -2134,6 +2143,25 @@ export class DurableAgentMuxMessageQueue {
         original && selected && original.messageId !== selected.messageId) throw new AgentMuxError(
       'Message operation and message ID name different original routes.', 'MESSAGE_ID_CONFLICT')
     return original ?? selected
+  }
+
+  /** One indexed binding per delivery, with no new table for journals that never admit one. */
+  async takeoverDeliveryRoute(operationId: string, candidate?: AgentTakeoverRoute) {
+    return this.withLock(async () => {
+      const row = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='takeover_delivery_routes'").get() &&
+        this.db.prepare('SELECT r.sequence, r.json FROM takeover_delivery_routes t JOIN records r ON r.sequence=t.sequence WHERE t.operation_id=?').get(operationId)
+      if (row) {
+        const record = JSON.parse(String(row.json)) as JournalRecord
+        if (record.kind !== 'takeover-delivery-route' || record.sequence !== row.sequence || record.route.operationId !== operationId)
+          throw new AgentMuxError('The original delivery route is unconfirmed. Keep the request and inspect it again.', 'CONTROL_PROTOCOL_ERROR')
+        return { route: parseAgentTakeoverRoute(record.route), restored: record.sequence <= this.restoredInputFrontier() }
+      }
+      if (!candidate) return null
+      if (candidate.operationId !== operationId) throw new AgentMuxError('The original delivery operation changed.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+      const route = parseAgentTakeoverRoute(candidate)
+      await this.appendRecord({kind:'takeover-delivery-route',sequence:this.nextSequence,route})
+      return { route, restored: false }
+    }, true)
   }
 
   private mainInputRoute(identity: MoteDialogueIdentity, operationId: string): MoteDialogueInputRoute | null {

@@ -11,7 +11,7 @@ export { agentCreationParent, type AgentMuxAgentParent, type AgentMuxAgentDeriva
 export type AgentDerivedActionBase = 'new-agent' | 'fork'
 export type AgentDerivedActionSourceCount = 'single' | 'multiple' | 'both'
 export const AGENT_BUILT_IN_DERIVED_ACTIONS = [
-  { id: 'take-over', label: 'Take over', base: 'new-agent', sourceCount: 'single', description: 'A new Agent you choose reads the original work and continues it.' },
+  { id: 'take-over', label: 'Take over', base: 'takeover', sourceCount: 'single', description: 'Choose a new or existing Agent to read the original work and continue it.' },
   { id: 'fork', label: 'Fork current conversation', base: 'fork', sourceCount: 'single', description: 'The same Provider continues a copy of the current conversation.' },
   { id: 'pass-on-experience', label: 'Pass on experience', base: 'learning', sourceCount: 'single', description: 'Review what this work taught, then hand it to a Mote or Topic.' }
 ] as const
@@ -61,6 +61,20 @@ export function supportsAgentDerivedActionSources(action: Pick<AgentDerivedActio
   if (action.base === 'fork') return count === 1
   const scope = action.sourceCount ?? 'single'
   return scope === 'both' || (count === 1 ? scope === 'single' : scope === 'multiple')
+}
+
+/** A source is an execution identity. Presentation and selection belong to the caller. */
+export type AgentDeriveSource = { hostId: string; agentSessionId: string }
+export type AgentDeriveTargetKind = 'new-agent' | 'existing-agent' | 'mote'
+
+/** The saved base controls how to create a conversation, independently of the recipient.
+ * Native forks and experience review own their own selection and confirmation flows. */
+export function agentDeriveTargets(action: AgentBuiltInDerivedActionId | 'task' | Pick<AgentDerivedAction, 'base' | 'sourceCount'>,
+  sourceCount: number): readonly AgentDeriveTargetKind[] {
+  if (!Number.isSafeInteger(sourceCount) || sourceCount < 1) return []
+  if (action === 'take-over') return sourceCount === 1 ? ['new-agent', 'existing-agent'] : []
+  if (action !== 'task' && (typeof action === 'string' || action.base === 'fork' || !supportsAgentDerivedActionSources(action, sourceCount))) return []
+  return ['new-agent', 'existing-agent', 'mote']
 }
 
 export function allowsAgentDerivedExecutor(action: Pick<AgentDerivedAction, 'allowedExecutorIds'>, executorId: string): boolean {

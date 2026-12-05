@@ -3,7 +3,9 @@ export * from './agent-takeover-cancellation.js'
 import { parseAgentNativeResumeSource } from './agent-native-sessions.js'
 import type { AgentNativeResumeSource } from './types.js'
 import { AgentMuxError } from './errors.js'
-import { parseAgentStopIdentity } from './agent-stop-receipt.js'
+import { validateAgentPromptInputKey, optionalInputEpoch, type AgentPromptInputKey } from './agent-prompt-condition.js'
+import { parseAgentStopIdentity, parseAgentStopReceipt, type AgentMuxAgentStopReceipt } from './agent-stop-receipt.js'
+import { safeId } from './agent-identifiers.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { parseSpaceAuthorityRef, type SpaceAuthorityRef, type SpaceAuthoritySource } from './space-reference.js'
 import type { AgentMuxRunRef } from './types.js'
@@ -59,7 +61,7 @@ export type AgentTakeoverPage = {
   owner: SpaceAuthoritySource; direction: AgentTakeoverQuery['direction']; subject: AgentTakeoverQuery['subject']; records: AgentTakeoverRecord[]; nextCursor: string | null
   coverage: { scope: 'selected-owner'; history: 'recorded-takeovers'; audience?: 'recipient' }
 }
-export const AGENT_TAKEOVER_METHODS = { 'agent.takeover.ls': 'short' } as const
+export const AGENT_TAKEOVER_METHODS = { 'agent.takeover.ls': 'short', 'agent.takeover.deliver': 'long', 'agent.takeover.deliver.inspect': 'short' } as const
 const invalid = (message: string, code = 'INVALID_CONTROL_REQUEST'): never => { throw new AgentMuxError(message, code) }
 const run = (value: unknown): AgentMuxRunRef => { const p = rpcRecord(value, ['runId']); return { runId: rpcString(p.runId, 'Original Takeover Run') } }
 export function parseAgentTakeoverSource(value: unknown): AgentTakeoverSource {
@@ -172,4 +174,107 @@ export function takeoverDestinationOrganization(graph: Pick<import('./spatial-gr
 }
 export function takeoverRequiresPromotion(graph: Pick<import('./spatial-graph.js').AgentMuxSpatialGraph, 'spaces' | 'bindings'>, address: Pick<AgentMuxSpaceAddress, 'spaceId' | 'zoneId'>, source: AgentTakeoverProvenance['source']): boolean {
   return source.organization?.kind !== 'mote' && graph.bindings.some(binding => binding.zoneId === address.zoneId && graph.spaces.some(space => space.spaceId === binding.spaceId && space.kind === 'mote'))
+}
+
+/** An existing recipient keeps its own creation, execution directory, parent and conversation. */
+export type AgentTakeoverDelivery = {
+  operationId: string
+  source: AgentTakeoverSource
+  recipient: { hostId: string; agentSessionId: string; expectedRun: AgentMuxRunRef; expectedRuntimeId?: string; inputEpoch?: string }
+}
+
+export type AgentTakeoverDeliveryResult = AgentTakeoverDelivery & {
+  handoff: 'confirmed' | 'unconfirmed' | 'not-found'
+  inputKey?: Extract<AgentPromptInputKey, { kind: 'prompt' }>
+  inputStatus?: import('./agent-input-wait.js').AgentInputSubmissionReceipt['status']
+  automationTransfer?: TakeoverAutomationReceipt
+  sourceStop?: AgentMuxAgentStopReceipt
+  issues: string[]
+}
+
+export function parseAgentTakeoverDelivery(value: unknown): AgentTakeoverDelivery {
+  const p = rpcRecord(value, ['operationId', 'source', 'recipient'])
+  const source = parseAgentTakeoverSource(p.source)
+  const target = rpcRecord(p.recipient, ['hostId', 'agentSessionId', 'expectedRun', 'expectedRuntimeId', 'inputEpoch'])
+  const operationId = safeId(rpcString(p.operationId, 'Takeover delivery operation'), 'Takeover delivery operation')
+  const recipient = {
+    hostId: rpcString(target.hostId, 'Recipient Host'),
+    agentSessionId: rpcString(target.agentSessionId, 'Recipient Session'),
+    expectedRun: run(target.expectedRun),
+    ...optionalInputEpoch(target.inputEpoch),
+    ...(target.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: rpcString(target.expectedRuntimeId, 'Recipient Runtime') })
+  }
+  validateAgentPromptInputKey({
+    kind: 'prompt',
+    agentSessionId: recipient.agentSessionId,
+    expectedRun: recipient.expectedRun,
+    submissionId: operationId
+  })
+  if (
+    (source.hostId === recipient.hostId && source.agentSessionId === recipient.agentSessionId) ||
+    operationId === source.closeOperationId ||
+    operationId === source.automationOperationId
+  )
+    invalid('Choose a different recipient and distinct delivery and source operations.')
+  return { operationId, source, recipient }
+}
+
+export function parseAgentTakeoverDeliveryResult(value: unknown, expected: AgentTakeoverDelivery): AgentTakeoverDeliveryResult {
+  const p = rpcRecord(
+    value,
+    ['operationId', 'source', 'recipient', 'handoff', 'inputKey', 'inputStatus', 'automationTransfer', 'sourceStop', 'issues'],
+    'CONTROL_PROTOCOL_ERROR'
+  )
+  const original = parseAgentTakeoverDelivery({ operationId: p.operationId, source: p.source, recipient: p.recipient })
+  const { source, recipient } = original
+  if (
+    JSON.stringify(original) !== JSON.stringify(parseAgentTakeoverDelivery(expected)) ||
+    !Array.isArray(p.issues) ||
+    (p.handoff !== 'confirmed' && p.handoff !== 'unconfirmed' && p.handoff !== 'not-found')
+  )
+    return invalid('The delivery receipt does not match the original handoff.', 'CONTROL_PROTOCOL_ERROR')
+  const status = p.inputStatus
+  if (
+    status !== undefined &&
+    (!p.inputKey ||
+      (status !== 'waiting' &&
+        status !== 'admitted' &&
+        status !== 'terminal-confirmed' &&
+        status !== 'not-applied' &&
+        status !== 'unknown' &&
+        status !== 'stopped') ||
+      (p.handoff === 'confirmed' && status !== 'admitted' && status !== 'terminal-confirmed'))
+  )
+    return invalid('This handoff has no matching original input status.', 'CONTROL_PROTOCOL_ERROR')
+  const key = p.inputKey === undefined ? undefined : validateAgentPromptInputKey(p.inputKey)
+  const transfer = p.automationTransfer === undefined ? undefined : parseTakeoverAutomationReceipt(p.automationTransfer)
+  const stop = p.sourceStop === undefined ? undefined : parseAgentStopReceipt(p.sourceStop)
+  if (
+    (p.handoff === 'not-found' && (transfer || stop)) ||
+    (p.handoff === 'not-found') !== (key === undefined) ||
+    (key &&
+      (key.kind !== 'prompt' ||
+        key.submissionId !== original.operationId ||
+        key.agentSessionId !== recipient.agentSessionId ||
+        key.expectedRun.runId !== recipient.expectedRun.runId ||
+        key.attemptId !== undefined)) ||
+    (transfer &&
+      (transfer.operationId !== source.automationOperationId ||
+        transfer.sourceSessionId !== source.agentSessionId ||
+        transfer.recipientSessionId !== recipient.agentSessionId)) ||
+    (stop &&
+      (stop.operationId !== source.closeOperationId ||
+        stop.agentSessionId !== source.agentSessionId ||
+        stop.expectedRun.runId !== source.expectedRun?.runId))
+  )
+    return invalid('A source action or recipient belongs to another Takeover.', 'CONTROL_PROTOCOL_ERROR')
+  return {
+    ...original,
+    handoff: p.handoff,
+    issues: p.issues.map(issue => rpcString(issue, 'Takeover issue')),
+    ...(key ? { inputKey: key } : {}),
+    ...(status === undefined ? {} : { inputStatus: status }),
+    ...(transfer ? { automationTransfer: transfer } : {}),
+    ...(stop ? { sourceStop: stop } : {})
+  }
 }

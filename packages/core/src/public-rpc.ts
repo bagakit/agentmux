@@ -392,6 +392,8 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'agent.broadcast.inspect': { operationId: string; hostId?: string }
   'agent.discuss': { executorId: string; providerId?: string; text: string; operationId: string }
   'agent.takeover.ls': import('./agent-takeover.js').AgentTakeoverQuery
+  'agent.takeover.deliver': import('./agent-takeover.js').AgentTakeoverDelivery
+  'agent.takeover.deliver.inspect': import('./agent-takeover.js').AgentTakeoverDelivery
   'agent.spawn.ls': import('./agent-spawn-query.js').AgentMuxSpawnQuery & { hostId: string }
   'agent.handoff': { toAgentSessionId: string; taskId: string }
   'agent.output': { agentSessionId: string; afterByte?: number; follow?: boolean }
@@ -538,6 +540,8 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'agent.broadcast.inspect': { hostId: string; broadcast: import('./agent-message-broadcast.js').AgentMuxMessageBroadcastReceipt | null }
   'agent.discuss': { threadId: string; delivery: string; targetAgentSessionId: string; creation: import('./types.js').AgentMuxAgentCreationFact }
   'agent.takeover.ls': import('./agent-takeover.js').AgentTakeoverPage
+  'agent.takeover.deliver': import('./agent-takeover.js').AgentTakeoverDeliveryResult
+  'agent.takeover.deliver.inspect': import('./agent-takeover.js').AgentTakeoverDeliveryResult
   'agent.spawn.ls': import('./agent-spawn-query.js').AgentMuxSpawnPage & { hostId: string }
   'agent.handoff': ReturnType<AgentMuxClient['handOff']>
   'agent.output': AgentMuxRpcOutputInitial & { replay: AgentMuxRpcOutputBytes[] }

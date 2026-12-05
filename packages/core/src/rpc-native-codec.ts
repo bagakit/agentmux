@@ -9,7 +9,7 @@ import { parseCreationInspectionResult } from './agent-creation-inspection.js'
 import { isStorageRecoveryMethod, parseStorageRecoveryParams, parseStorageRecoveryResult } from './storage-recovery-rpc.js'
 import { isCaptureSequenceMethod, parseCaptureSequenceParams, parseCaptureSequenceResult } from './capture-sequence.js'
 import { FOCUS_METHODS, parseFocusParams, parseFocusResult, type FocusMethod } from './focus-control.js'
-import { parseAgentTakeoverPage, type AgentTakeoverQuery } from './agent-takeover.js'
+import { parseAgentTakeoverDelivery, parseAgentTakeoverDeliveryResult, parseAgentTakeoverPage, type AgentTakeoverQuery } from './agent-takeover.js'
 import { SPACE_LINK_METHODS, parseSpaceLinkParams, parseSpaceLinkResult, type SpaceLinkMethod } from './space-link.js'
 import { isAgentPromotionMethod, parseAgentPromotionParams, parseAgentPromotionResult } from './agent-promotion.js'
 import { isMeshNetworkMethod, parseMeshNetworkParams, parseMeshNetworkResult } from './mesh-network.js'
@@ -388,6 +388,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
       return parseRpcNativeResult(input.call.method, value, input.call.params, credentials)
     }
     if (Object.hasOwn(HOST_ROUTE_METHODS, method)) return parseHostRouteResult(method as keyof typeof HOST_ROUTE_METHODS, value) as Record<string, unknown>
+    if (method === 'agent.takeover.deliver' || method === 'agent.takeover.deliver.inspect') return parseAgentTakeoverDeliveryResult(value, parseAgentTakeoverDelivery(params)) as unknown as Record<string, unknown>
     if (method === 'agent.takeover.cancel' || method === 'agent.takeover.cancel.inspect') return parseAgentTakeoverCancellationResult(value, parseAgentTakeoverCancellation(params)) as unknown as Record<string, unknown>
     if (method === 'agent.creation.inspect' || method === 'agent.creation.resolve') return parseCreationInspectionResult(value, method === 'agent.creation.resolve' ? parseCreationResolveParams(params) : parseCreationInspectParams(params)) as unknown as Record<string, unknown>
     if (method === 'agent.creation.continue') return parseCreationContinueResult(value, parseCreationContinueParams(params)) as unknown as Record<string, unknown>

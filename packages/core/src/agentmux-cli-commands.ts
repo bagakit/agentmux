@@ -10,7 +10,7 @@ import { parseBrowserProfileStoragePayload } from './browser-profile-storage.js'
 import { parseCreationInspectParams, parseCreationResolveParams } from './agent-creation-resolution.js'
 import { parseStorageRecoveryParams } from './storage-recovery-rpc.js'
 import { CAPTURE_SEQUENCE_CLI_COMMANDS } from './capture-sequence-cli.js'
-import { parseAgentTakeoverSource, parseAgentTakeoverQuery } from './agent-takeover.js'
+import { parseAgentTakeoverDelivery, parseAgentTakeoverSource, parseAgentTakeoverQuery } from './agent-takeover.js'
 import { parseFocusHandoffNote } from './focus-task-guidance.js'
 import { parseFocusParams, parseFocusScope } from './focus-control.js'
 import { hasRecallLinkLibrary, parseAmuxObjectLink, parseGoalLink, RECALL_LINK_LIBRARY_REQUIRED } from './sharing.js'
@@ -876,7 +876,7 @@ Examples with sample IDs. Use your own IDs from space ls and the chosen Executor
   amux agent open --executor exec1 --zone zone1 --new-tab --operation-id open1
   amux agent open --session session1 --region region1 --split down
 
-Takeover requires an authenticated person or device, --executor, --operation-id and an existing background destination. Omit --focus, --prompt, --new-zone and Workspace overrides. The source stays open by default.
+For a new Agent, Takeover requires an authenticated person or device, --executor, --operation-id and an existing background destination. Omit --focus, --prompt, --new-zone and Workspace overrides. The source stays open by default. To hand off to an existing conversation use agent takeover deliver --input FILE|-.
 takeover.json = {"hostId":"local","agentSessionId":"session1","organization":null}
   amux agent open --executor exec1 --takeover-source takeover.json --zone zone1 --new-tab --operation-id open2
   amux space inspect --operation-id open2
@@ -900,7 +900,7 @@ With --association use {reference:{kind:"coordinator-agent",runtimeId,binding:{b
 
 Fork and derived actions
 For a Provider supporting current-session native fork, copy {agentSessionId,expectedRun,expectedNativeHandle} from agent inspect into --fork-source. Match --fork-from to that Session. The new Session and Region get a new identity reminder and retain the source Host and cwd.
-Choose --derive from settings derived-actions ls. sourceCount must be single, both or omitted. For multiple-only actions select the source Agents in Focus. A managed Agent can derive only from itself. Core uses the saved instruction to create a new Agent (supply --executor unless a default is saved) or fork the source natively, retaining its Host and cwd. The source receives no message. Official Take over, Fork and Pass on experience use their own commands.
+Choose --derive from settings derived-actions ls. sourceCount must be single, both or omitted. Multiple-only actions require an explicit selection of several source Agents. This command accepts one source. A managed Agent can derive only from itself. Core uses the saved instruction to create a new Agent (supply --executor unless a default is saved) or fork the source natively, retaining its Host and cwd. The source receives no message. Official Take over, Fork and Pass on experience use their own commands.
 
 Mote Main
 --mote-main FILE|- requires a transport-approved user/device without a managed Agent caller. Select the exact Mote home with --space ID --zone ID --new-tab in the background. Omit --agent-host and Workspace overrides. Supply {target,baseline,expectedRoleRevision,sourceOperationId,bindOperationId,deferredInput?,handover?,rollover?}. baseline is {resource,documentRevision,defaults}. Files owns the private MOTE body. Ordinary Main creation uses the configured default Executor without initial launch input or native resume. Only the initial unbound local Main can use Takeover.
@@ -1009,6 +1009,12 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
   command('agent.broadcast.inspect', '--operation-id ID [--host ID]', 'Read one original broadcast and its per-target receipts without sending again.',
     { '--operation-id': 'data', '--host': 'data' }, f => ({ operationId: value(f, '--operation-id', true), ...fields(f, { '--host': 'hostId' }) })),
   command('agent.discuss', '--agent EXECUTOR --text TEXT [--provider ID]', 'Start the original Discussion and deliver its first message as an authorized caller.', { '--agent': 'data', '--text': 'data', '--provider': 'data', ...OP }, f => ({ ...operation(f), executorId: id(f, '--agent'), text: value(f, '--text', true), ...fields(f, { '--provider': 'providerId' }) })),
+  command('agent.takeover.deliver', '--input FILE|-', 'Hand work to an existing Agent conversation without creating or moving a Session.',
+    { '--input': 'data' }, async f => parseAgentTakeoverDelivery(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover delivery')),
+    'JSON {operationId, source, recipient}. Use the agent open --takeover-source object for source. recipient requires hostId, agentSessionId, expectedRun:{runId}, and the original inputEpoch when present. Pin expectedRuntimeId on both endpoints. Only an authenticated user or device may submit. Reuse the complete unchanged request to continue. Only confirmed delivery permits the selected Automation transfer (same local owner) then Stop of the original Run.'),
+  command('agent.takeover.deliver.inspect', '--input FILE|-', 'Inspect the exact existing-Agent handoff without sending input, moving Automation or closing the original.',
+    { '--input': 'data' }, async f => parseAgentTakeoverDelivery(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover delivery')),
+    'Pass the complete original agent takeover deliver request, including the same operationId. Check handoff, automationTransfer, sourceStop and issues separately. This input does not change creation history or appear in agent takeover ls.'),
   command('agent.takeover.cancel', '--input FILE|-', 'Cancel future execution of the exact original Takeover without stopping an existing Agent.', { '--input': 'data' }, async f => parseAgentTakeoverCancellation(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover cancellation')),
     'JSON: {expectedRuntimeId,operationId,request}. expectedRuntimeId names the original spatial admission Core. request is the complete original agent.open takeover-agent input. Use a distinct cancellation operationId. Retain all original IDs after a lost reply; read cancel inspect before an explicitly chosen continuation of the same cancellation. Created results preserve the exact new Agent; stopping it requires its existing explicit Stop operation. This never stops the source Agent or replays unknown input.'),
   command('agent.takeover.cancel.inspect', '--input FILE|-', 'Read the exact original Takeover cancellation without dispatching cancellation, creation or input.', { '--input': 'data' }, async f => parseAgentTakeoverCancellation(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover cancellation')),

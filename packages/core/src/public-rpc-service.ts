@@ -18,7 +18,8 @@ import { isStorageRecoveryMethod, parseStorageRecoveryParams, parseStorageRecove
 import { isCaptureSequenceMethod, parseCaptureSequenceParams, parseCaptureSequenceResult, type CaptureSequencePort, type CaptureSequenceMethod } from './capture-sequence.js'
 import { FOCUS_METHODS, parseFocusParams, parseFocusResult, type FocusMethod } from './focus-control.js'
 import { spatialDestination } from './spatial-destination.js'
-import { parseAgentTakeoverProvenance, parseAgentTakeoverQuery, parseAgentTakeoverPage, takeoverDestinationOrganization, qualifyTakeoverOrganization, agentTakeoverNature, takeoverRecipientExited, type AgentTakeoverPreparation, type AgentTakeoverRecord, type AgentTakeoverPage } from './agent-takeover.js'
+import { deliverAgentTakeover, readOriginalTakeoverSource } from './public-rpc-takeover-delivery.js'
+import { parseAgentTakeoverDelivery, parseAgentTakeoverDeliveryResult, parseAgentTakeoverProvenance, parseAgentTakeoverQuery, parseAgentTakeoverPage, takeoverDestinationOrganization, qualifyTakeoverOrganization, agentTakeoverNature, takeoverRecipientExited, type AgentTakeoverPreparation, type AgentTakeoverRecord, type AgentTakeoverPage } from './agent-takeover.js'
 import { SPACE_LINK_METHODS, formatSpaceLink, parseSpaceLinkParams, parseSpaceLinkResult, type SpaceLinkMethod } from './space-link.js'
 import { isAgentPromotionMethod, parseAgentPromotionParams, parseAgentPromotionResult, type AgentPromotionPort, type AgentPromotionMethod } from './agent-promotion.js'
 import { isMeshNetworkMethod, parseMeshNetworkParams, parseMeshNetworkResult, meshConfigurationNotApplied, type MeshNetworkPort, type MeshNetworkMethod } from './mesh-network.js'
@@ -621,6 +622,8 @@ const NATIVE_FIELDS = {
   'agent.broadcast': ['recipientInputEpochs','operationId', 'recipientSessionIds', 'text', 'sourceChannel'],
   'agent.broadcast.inspect': ['operationId', 'hostId'],
   'agent.discuss': ['executorId', 'providerId', 'text', 'operationId'],
+  'agent.takeover.deliver': ['operationId','source','recipient'],
+  'agent.takeover.deliver.inspect': ['operationId','source','recipient'],
   'agent.takeover.ls': ['expectedRuntimeId', 'direction', 'subject', 'cursor', 'limit'],
   'agent.spawn.ls': ['hostId', 'participantSessionId', 'direction', 'creatorRuntimeId', 'cursor', 'limit'],
   'agent.handoff': ['toAgentSessionId', 'taskId'], 'agent.output': ['agentSessionId', 'afterByte', 'follow'],
@@ -755,11 +758,7 @@ export class AgentMuxRpcService {
     if (matches.length !== 1 || this.endpointUnverified(matches[0]!.client)) throw new AgentMuxError('The exact Takeover source Host is unavailable or ambiguous.', 'CONTROL_UNAVAILABLE')
     const client = matches[0]!.client, identity = await client.agentCreationAuthority()
     if (origin.expectedRuntimeId !== undefined && origin.expectedRuntimeId !== identity.runtimeId) throw new AgentMuxError('The selected Takeover source route answers for another original Runtime. Keep the original source and request.', 'RUNTIME_OWNER_MISMATCH')
-    const session = origin.agentSessionId ? await client.readAgentSession(origin.agentSessionId) : null
-    const history = session || !origin.agentSessionId ? null : (await client.sessionHistorySources({ agentSessionId: origin.agentSessionId })).find(value => value.agentSessionId === origin.agentSessionId)
-    const metadata = session ?? history?.history ?? (origin.nativeSource ? { workspacePath: origin.nativeSource.workspacePath, executorId: origin.executorId } : null)
-    if (origin.agentSessionId && !session && !history?.history && history?.state !== 'deleted') throw new AgentMuxError('The selected original Agent is not retained on that exact source owner.', 'AGENT_TAKEOVER_SOURCE_CHANGED')
-    if (!metadata || origin.expectedRun && (!session || session.run.runId !== origin.expectedRun.runId)) throw new AgentMuxError('The original Takeover source or Run is unconfirmed or changed.', 'AGENT_TAKEOVER_SOURCE_CHANGED')
+    const { session, metadata } = await readOriginalTakeoverSource(client, origin)
     const owner = await this.hosted('runtime.owner.identity', {}, context), current = (await owner.owner.call('runtime.owner.identity', {}, context)).owner
     let organization: import('./agent-takeover.js').AgentTakeoverOrganization | null = null, organizationIssue: string | undefined
     if (origin.organization) try {
@@ -949,7 +948,7 @@ export class AgentMuxRpcService {
     const request = rpcControlRequest('agent.open', params)
     if (request.operation !== 'agent.open' || request.content.kind !== 'derived-action') return params
     const { actionId, source, executorId } = request.content
-    if (isAgentBuiltInDerivedActionId(actionId)) throw new AgentMuxError(`“${actionId}” is an official action with its own command: Take over uses agent open --executor with agent context, Fork uses agent open --fork-from, and Pass on experience uses agent learning prepare.`, 'INVALID_CONTROL_REQUEST')
+    if (isAgentBuiltInDerivedActionId(actionId)) throw new AgentMuxError(`“${actionId}” is an official action with its own command: Take over uses agent open --takeover-source for a new Agent or agent takeover deliver for an existing conversation, Fork uses agent open --fork-from, and Pass on experience uses agent learning prepare.`, 'INVALID_CONTROL_REQUEST')
     const caller = await this.authenticated(context)
     // A managed Agent may derive work only from its own Session; a person or device names any exact Session.
     if (caller && caller.agentSessionId !== source.agentSessionId) throw new AgentMuxError('A managed Agent can start a derived action only from its own Session.', 'CONTROL_PERMISSION_DENIED')
@@ -959,7 +958,7 @@ export class AgentMuxRpcService {
       : (await this.execute(rpcControlRequest('settings.derived-actions.inspect', { id: actionId }), undefined, context) as { item?: { value?: unknown } })
     if (!found?.item) throw new AgentMuxError('The saved derived action is unavailable on this endpoint. Nothing was started.', 'CONTROL_UNAVAILABLE')
     const action = parseAgentDerivedActionFields(found.item.value)
-    if (!supportsAgentDerivedActionSources(action, 1)) throw new AgentMuxError('This action requires multiple source Agents. Select them in Focus and choose one destination.', 'INVALID_DERIVED_ACTION')
+    if (!supportsAgentDerivedActionSources(action, 1)) throw new AgentMuxError('This action requires multiple source Agents. agent open --derive accepts one source.', 'INVALID_DERIVED_ACTION')
     const owner = await this.owner(source.agentSessionId, true, caller?.hostId)
     const session = owner.session
     const { content: _shorthand, ...rest } = params as Record<string, unknown>
@@ -2397,6 +2396,42 @@ export class AgentMuxRpcService {
       }) as AgentMuxRpcResult<M>
     }
     await this.assertRuntimeFence(context)
+    if (method === 'agent.takeover.deliver' || method === 'agent.takeover.deliver.inspect') {
+      const actor = delegatedHostRouteActor(context) ?? context.principal
+      if (context.caller !== undefined || !context.principal || !['user','device'].includes(context.principal.kind) ||
+          !actor || !['user','device'].includes(actor.kind))
+        throw new AgentMuxError('Takeover delivery requires an authenticated person or device.', 'CONTROL_PERMISSION_DENIED')
+      const original = parseAgentTakeoverDelivery(params)
+      context.signal?.throwIfAborted()
+      await context.assertCurrent?.()
+      if (this.ports.callOriginalCore && original.source.hostId === 'local' && original.recipient.hostId === 'local') {
+        const result = await this.ports.callOriginalCore<'agent.takeover.deliver'|'agent.takeover.deliver.inspect'>('local', method, original, context)
+        return parseAgentTakeoverDeliveryResult(result, original) as AgentMuxRpcResult<M>
+      }
+      const result = await deliverAgentTakeover(original, method === 'agent.takeover.deliver.inspect', {
+        async assertCurrent() { context.signal?.throwIfAborted(); await context.assertCurrent?.() },
+        journal: await this.messageRouteJournal(await this.clients('local')),
+        schedules: this.ports.schedules,
+        endpoint: async hostId => {
+          const matches = (await this.clients(hostId)).filter(item => item.hostId === hostId)
+          if (matches.length !== 1 || this.endpointUnverified(matches[0]!.client))
+            throw new AgentMuxError('The exact Takeover Host is unavailable or ambiguous. Inspect the original operation.', 'CONTROL_UNAVAILABLE')
+          return matches[0]!
+        },
+        readContext: async source => source.agentSessionId
+          ? await this.call('agent.context', { hostId: source.hostId, agentSessionId: source.agentSessionId }, context)
+          : await this.call('agent.native.history', { hostId: source.hostId, executorId: source.executorId!, source: source.nativeSource!, limit: 100 }, context),
+        inspect: (scope,key) => this.inspectInputAt(scope,key,context),
+        rejoin: async (scope,ref) => {
+          if (scope.client.forwardRpc) return await scope.client.forwardRpc('agent.input.rejoin',{ref},await this.inputForwardContext(context))
+          if (scope.hostId === 'local' && this.ports.callOriginalCore)
+            return await this.ports.callOriginalCore('local','agent.input.rejoin',{ref},await this.inputForwardContext(context))
+          return await scope.client.rejoinAgentInputWaiting({ref},this.inputCallContext(context))
+        },
+        submit: (scope,input) => this.submitInputAt(scope,input,context)
+      })
+      return parseAgentTakeoverDeliveryResult(result, original) as AgentMuxRpcResult<M>
+    }
     if (method === 'agent.takeover.cancel' || method === 'agent.takeover.cancel.inspect') {
       if (context.caller || !context.principal || !['user','device'].includes(context.principal.kind)) throw new AgentMuxError('Takeover cancellation requires the original person or device.', 'CONTROL_PERMISSION_DENIED')
       const input = parseAgentTakeoverCancellation(params), control = this.ports.spatialAgentControl
@@ -2935,7 +2970,7 @@ export class AgentMuxRpcService {
             const journal=await this.messageRouteJournal()
             const sources=(await this.clients()).filter(scope=>scope.hostId===intent.rollover!.reference.hostId),source=sources.length===1?sources[0]:undefined
             if(!source||this.endpointUnverified(source.client))throw new AgentMuxError('The original rollover Query owner is unavailable. Keep its original key.','CONTROL_UNAVAILABLE')
-            const original=await this.inspectMainInputAt(source,key,context)
+            const original=await this.inspectInputAt(source,key,context)
             const routed=main?.identity?await journal.readMoteMainInputRoute(main.identity,key.submissionId):null
             if(routed||original.input||original.record)throw new AgentMuxError('This Query already belongs to its original input producer. No new Main was created.','MOTE_MAIN_INPUT_PREEXISTING')
             const decision=main&&await this.evaluateMoteRollover(main,key,journal,context)
@@ -5867,7 +5902,7 @@ export class AgentMuxRpcService {
           throw new AgentMuxError('The main Agent changed before accepting this logical input. The original draft was retained; no later Agent received it.', 'MOTE_MAIN_CHANGED')
         const owners = (await this.clients()).filter(scope => scope.hostId === main.current!.hostId)
         if (owners.length !== 1 || this.endpointUnverified(owners[0]!.client)) throw new AgentMuxError('The exact current main Host is unavailable or ambiguous. Keep the original draft.', 'CONTROL_UNAVAILABLE')
-        const prior = await this.inspectMainInputAt(owners[0]!, key, context)
+        const prior = await this.inspectInputAt(owners[0]!, key, context)
         const priorRecovery = recovery && (await owners[0]!.client.readAgentSession(key.agentSessionId))?.continuityOperations?.[recovery.operationId]
         if (prior.input || prior.record || priorRecovery) {
           const concurrent = await journal.readMoteMainInputRoute(main.identity,operationId)
@@ -5911,7 +5946,7 @@ export class AgentMuxRpcService {
           const current = main.status === 'ready' && main.roleRevision === route.roleRevision &&
             isDeepStrictEqual(main.current, route.reference) && session?.run.runId === route.key.expectedRun.runId
           if (current) {
-            const prior = await this.inspectMainInputAt(scope, route.key, context)
+            const prior = await this.inspectInputAt(scope, route.key, context)
             if (!prior.input && !prior.record) {
               if (!retry) return { route, record: null, input: null, recovery: null, retryRecovery: true }
               await mainOwner.assertCurrent(main, context.signal)
@@ -5940,10 +5975,10 @@ export class AgentMuxRpcService {
       }
       const retained = (await scope.client.readAgentSession(route.key.agentSessionId))?.continuityOperations?.[recoveryId] ?? null
       const key = retained?.launchInput?.key
-      const original = key ? await this.inspectMainInputAt(scope,key,context) : {record:null,input:null}
+      const original = key ? await this.inspectInputAt(scope,key,context) : {record:null,input:null}
       return {...(route.rollover?{rollover:route.rollover}:{}),route,record:original.record,input:original.input ?? null,recovery:retained}
     }
-    const observed = await this.inspectMainInputAt(scope,route.key,context)
+    const observed = await this.inspectInputAt(scope,route.key,context)
     // Accepted, waiting and unknown original inputs are reads, never another submit or a later role.
     const notApplied = observed.input?.status === 'not-applied' || observed.record && agentPromptNotApplied({run:observed.record.run,
       ...(observed.record.admission ? {promptCompletionAdmission:observed.record.admission} : {}),
@@ -6081,7 +6116,7 @@ export class AgentMuxRpcService {
                   recoveredKey.expectedRun.runId!==recovery.newRun?.runId||recovery.newRun.runId!==source?.run.runId)return rollover
                 inputKey=recoveredKey
               }
-              const observed=await this.inspectMainInputAt(scope,inputKey,context,true),idle=observed.record?.semanticIdle
+              const observed=await this.inspectInputAt(scope,inputKey,context,true),idle=observed.record?.semanticIdle
               const session=await scope.client.readAgentSession(inputKey.agentSessionId)
               const sourceNow=observed.sourceNow
               if(idle&&session&&inputKey.expectedRun.runId===session.run.runId&&idle.run.runId===session.run.runId&&
@@ -6106,7 +6141,7 @@ export class AgentMuxRpcService {
     return rollover
   }
 
-  private async inspectMainInputAt(scope: AgentMuxRpcCoreClient, key: Extract<import('./agent-prompt-condition.js').AgentPromptInputKey,{kind:'prompt'}>, context: AgentMuxRpcCallContext, activity = false) {
+  private async inspectInputAt(scope: AgentMuxRpcCoreClient, key: Extract<import('./agent-prompt-condition.js').AgentPromptInputKey,{kind:'prompt'}>, context: AgentMuxRpcCallContext, activity = false) {
     if (scope.client.forwardRpc) return await scope.client.forwardRpc('agent.input.inspect',{key,...(activity ? {activity:true} : {})},context)
     if (scope.hostId === 'local' && this.ports.callOriginalCore) return await this.ports.callOriginalCore('local','agent.input.inspect',{key,...(activity ? {activity:true} : {})},context)
     const input = await scope.client.inspectAgentInput({key})
