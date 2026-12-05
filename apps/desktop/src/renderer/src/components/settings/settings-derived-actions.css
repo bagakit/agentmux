@@ -63,7 +63,10 @@
 
 .derived-actions__block { display: grid; gap: var(--sp-3); margin-top: var(--sp-5); }
 .derived-actions__block h4 { margin: 0; color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; }
-.derived-actions__preview-grid > div { display: grid; gap: var(--sp-2); min-inline-size: 0; }
+@container prompt-settings (width > 660px) {
+  .derived-actions__preview-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); }
+}
+.derived-actions__preview-grid > div { display: grid; align-content: start; gap: var(--sp-2); min-inline-size: 0; }
 .derived-actions__menu-preview { display: grid; gap: var(--sp-1); min-inline-size: 0; padding: var(--sp-2);
   border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); }
 .derived-actions__menu-preview .derive-panel__actions { max-block-size: 15rem; overflow-y: auto; }

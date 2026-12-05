@@ -13,7 +13,7 @@
 .focus-project-menu-action:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .focus-project-menu-action[aria-expanded] { margin-block-start: var(--sp-1); border-top: 1px solid var(--line-soft); }
 .focus-project-menu-action[aria-expanded] > span { flex: 1; min-width: 0; }
-.focus-project-menu-action[aria-expanded='true'] > svg:last-child { transform: rotate(90deg); }
+.focus-project-menu-action[aria-expanded='true']:not([aria-haspopup='menu']) > svg:last-child { transform: rotate(90deg); }
 .mote-task-prompt, .mote-task-prompt__editor { display: grid; gap: var(--sp-2); min-inline-size: 0; }
 .mote-task-prompt__caption { justify-self: start; }
 .mote-task-prompt__editor p { margin: 0; color: var(--amber); }
@@ -43,5 +43,3 @@
 .mote-task-details pre { max-block-size: min(15rem, 38dvh); margin-block: var(--sp-2); padding: var(--sp-3);
   overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
   color: var(--text); background: var(--surface-0); white-space: pre-wrap; overflow-wrap: anywhere; }
-.focus-task-agent { display: grid; gap: var(--sp-1); min-width: 0; padding: var(--sp-1) var(--sp-4); }
-.focus-task-agent small { color: var(--text-3); overflow-wrap: anywhere; }

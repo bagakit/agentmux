@@ -11,7 +11,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useAppStore } from '../store'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
-export type FocusDiscussionSlot = { active: boolean; container: HTMLElement | null }
+export type FocusDiscussionSlot = { active: boolean; container: HTMLElement | null; origin: import('./FocusAgentDerive').FocusDiscussionOrigin }
 export function FocusProjectPreferences({ projectKey, name, actions, discussion, active = true, subject = 'Project' }: {
   active?: boolean; projectKey?: string | undefined; name: string; subject?: 'Project' | 'Collection'; actions?: ReactNode; discussion?: ((state: FocusDiscussionSlot) => ReactNode) | undefined
 }) {
@@ -103,5 +103,6 @@ export function FocusProjectPreferences({ projectKey, name, actions, discussion,
       </> : <p className="focus-project-preferences__notice">Appearance needs a confirmed {subject}.</p>}
 
     </Popover.Content></DocumentOverlayPortal>
-  </Popover.Root>{discussionVisited ? discussion?.({ active: effectiveOpen, container: effectiveOpen ? discussionHost : null }) : null}</>
+  </Popover.Root>{discussionVisited ? discussion?.({ active: effectiveOpen, container: effectiveOpen ? discussionHost : null,
+    origin: { trigger: trigger.current, dismiss: () => begin(false) } }) : null}</>
 }

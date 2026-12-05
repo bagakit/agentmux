@@ -247,6 +247,11 @@ async function readAgentOperation(operation: AgentOperationFeedback) {
       return
     }
     if (operation.kind === 'takeover') {
+      if (operation.takeoverSource.existingDelivery) {
+        const { runExistingTakeover } = await import('./existing-takeover')
+        if (stillCurrent()) await runExistingTakeover(operation, 'inspect')
+        return
+      }
       if (started.kind === 'takeover' && (started.cancellation || started.takeoverSource.coreRequest)) {
         const { inspectTakeoverCancellation, recoverTakeoverCancellation } = await import('./session-takeover-cancellation')
         if (started.cancellation) {

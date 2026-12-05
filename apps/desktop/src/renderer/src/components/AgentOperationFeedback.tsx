@@ -97,6 +97,7 @@ function label(operation: Operation) {
       default: return '视图关闭待核对'
     }
   }
+  if (operation.kind === 'takeover' && operation.takeoverSource.existingDelivery && operation.phase === 'succeeded') return '已有 Agent 已接手'
   if (operation.phase === 'pending') return `${titles[operation.kind]}中`
   if (operation.phase === 'succeeded') return operation.kind === 'stop' ? '已停止' : operation.kind === 'restart' ? '已重启' : '已创建'
   if (operation.phase === 'partial') return `${titles[operation.kind]}部分完成`
@@ -163,6 +164,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
   const projectedChildId = useAppStore(state => operation.kind === 'fork' && operation.phase !== 'retired' ?
     observedForkChild(state.sessions, operation.subject, operation.operationId, state.spatialRequests?.[operation.operationId], currentCoreSpatialGraph())?.control.agentSessionId : undefined)
   const takeover = operation.kind === 'takeover' ? operation : null
+  const delivery = takeover?.takeoverSource.existingDelivery
   const request = takeover?.takeoverSource.coreRequest
   const report = takeover?.report
   const forkReport = operation.kind === 'fork' && operation.report?.requestId === operation.operationId ? operation.report : null
@@ -181,7 +183,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
   const dismissLabel = clubPreparation ? '关闭晋升提示' : '关闭接手提示'
   const canCancel = hasRequest && !['succeeded', 'retired', 'cancelled'].includes(operation.phase) &&
     (!cancellation || cancellation.dispatch === 'not-submitted')
-  const retainedOnly = Boolean(takeover && !hasRequest && !cancellation && ['unconfirmed', 'failed', 'partial'].includes(phase))
+  const retainedOnly = Boolean(takeover && !delivery && !hasRequest && !cancellation && ['unconfirmed', 'failed', 'partial'].includes(phase))
   const cancelPreparationIssue = canCancel && !cancellation ? cancelIssue : null
   const cancelPreparationReason = cancelPreparationIssue instanceof TakeoverCancellationOwnerUnconfirmed
     ? '未能确认原工作区。' : '未能准备取消请求。'
@@ -244,7 +246,10 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
   const detail = <div className="agent-operation-feedback__detail">
     {close ? <p><strong>{closeTarget?.kind === 'region' ? '原分屏' : '原标签页'}</strong> · {close.name}
       {close.sourceName && close.sourceName !== close.name ? <><br />{close.sourceName}</> : null}</p> : null}
-    {takeover ? <p className="agent-operation-feedback__summary">{phase === 'cancelled' ? '原会话与草稿已保留。'
+    {delivery ? <p className="agent-operation-feedback__summary">
+      {delivery.recipient.hostId} · {delivery.recipient.agentSessionId}<br />
+      {operation.message ?? '已有会话的交接结果待核对。'}
+    </p> : takeover ? <p className="agent-operation-feedback__summary">{phase === 'cancelled' ? '原会话与草稿已保留。'
       : created ? cancellation?.result?.initialInput === 'held' ? '新 Agent 已创建。尚未发送的接手步骤已撤销。' : '新 Agent 已保留。首条输入按原回执核对。'
       : cancellation?.pending ? '等待原工作区确认取消。'
       : cancellation ? '取消结果仍待确认。可以检查原请求。'
@@ -272,6 +277,11 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
       {operation.kind === 'source-close' && operation.canContinue ? <Button disabled={checking} onClick={() => {
         void import('../lib/source-workbench-close-background').then(({ continueSourceWorkbenchClose }) => continueSourceWorkbenchClose(operation))
       }}>继续同次关闭</Button> : null}
+      {takeover && delivery && !busy && phase !== 'succeeded' ? <Button data-operation-action="continue" onClick={() => {
+        setContinuing(true)
+        void import('../lib/existing-takeover').then(({ runExistingTakeover }) => runExistingTakeover(takeover, 'deliver'))
+          .catch(cause => useAppStore.getState().reportError(cause)).finally(() => setContinuing(false))
+      }}>继续原接手</Button> : null}
       {takeover && !cancellation && hasRequest && !takeoverRecipientExited(report?.agent?.takeoverRecipient) && ['partial', 'unconfirmed', 'failed'].includes(operation.phase) ? <Button data-operation-action="continue" className={remaining ? undefined : 'agent-operation-feedback__quiet'} disabled={checking || continuing || preparingCancel} aria-busy={continuing} onClick={() => {
         setContinuing(true)
         void import('../lib/session-takeover').then(({ continueTakeoverOperation }) => continueTakeoverOperation(takeover))

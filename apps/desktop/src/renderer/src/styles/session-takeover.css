@@ -381,3 +381,34 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.derive-recipient__modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  width: fit-content;
+  max-width: 100%;
+  margin-block-end: var(--sp-5);
+  background: var(--surface-1);
+  border-radius: var(--radius);
+}
+.derive-recipient__modes button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 6px 12px;
+  color: var(--text-2);
+  font: 500 var(--fs-meta)/1.4 var(--font-sans);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.derive-recipient__modes button:hover:not(:disabled) { color: var(--text); }
+.derive-recipient__modes button[aria-pressed='true'] { background: var(--surface-0); box-shadow: var(--hl), 0 1px 3px rgb(0 0 0 / .09); color: var(--text); }
+.derive-recipient__modes button:disabled { cursor: default; }
+.derive-recipient__modes button:focus-visible { outline: 2px solid var(--focus-line); }
+.derive-recipient__existing .existing-agent-field { padding: 0; gap: var(--sp-2); }
+.derive-recipient__existing .selection-field { min-block-size: 36px; }
+.derive-recipient__existing fieldset { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
+.derive-recipient__existing p { color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.derive-recipient__actions { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-block-start: var(--sp-5); }

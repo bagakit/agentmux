@@ -2,7 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { FOCUS_EXCERPT_MAX, FOCUS_PAGE_DEFAULT, focusContextReferenceKey, parseFocusParams, parseFocusResult, parseFocusSource,
   type AgentMuxFocusMember, type AgentMuxFocusScope, type AgentMuxFocusSource, type FocusMethod, type FocusParams, type FocusResults } from '@agentmux/core/focus-control'
-import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from './focus-agent-directory'
+import { createAgentDirectorySelector, filterAgentDirectory } from './agent-directory'
 import { focusAgentSourceRoutes } from './focus-agent-directory-sources'
 import { focusAgentPinKeys, savedFocusAgentPinKeys } from './focus-agent-pins'
 import type { AppState } from '../store'
@@ -201,11 +201,12 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
   return parseFocusResult(input.method, result, params)
 }
 
-const selectDirectory = createFocusAgentDirectorySelector()
+let selectDirectory: ReturnType<typeof createAgentDirectorySelector> | undefined
 
 export function readFocusAgents(state: AppState, input: FocusParams['focus.agents'], source: AgentMuxFocusSource): FocusResults['focus.agents'] {
   const params = parseFocusParams('focus.agents', input), origin = parseFocusSource(source)
-  const agents = selectDirectory(state), ordered = filterFocusAgentDirectory(agents, params.query ?? '')
+  selectDirectory ??= createAgentDirectorySelector()
+  const agents = selectDirectory(state), ordered = filterAgentDirectory(agents, params.query ?? '')
   const key = (item: typeof agents[number]) => JSON.stringify([item.hostId, item.agentSessionId])
   const keys = ordered.map(key), membership = hash(keys)
   const request = hash({ method: 'focus.agents', query: params.query ?? '' }), prior = cursor(params.cursor)
@@ -215,7 +216,7 @@ export function readFocusAgents(state: AppState, input: FocusParams['focus.agent
   const slice = changed ? [] : ordered.slice(offset, offset + (params.limit ?? FOCUS_PAGE_DEFAULT))
   const nextCursor = slice.length && offset + slice.length < keys.length
     ? encode({ version: 1, source: origin, request, membership, after: key(slice[slice.length - 1]!) }) : null
-  const items = slice.map(({ providerId: _provider, project: _project, mote: _mote, searchText: _search, ...agent }) => agent)
+  const items = slice.map(({ origin: _origin, providerId: _provider, project: _project, mote: _mote, searchText: _search, ...agent }) => agent)
   const status = state.loading ? 'unconfirmed' : 'observed'
   return parseFocusResult('focus.agents', { schemaVersion: 1, source: origin, readAt: Date.now(), status: changed ? 'changed' : status,
     items, nextCursor, coverage: { complete: !changed && !state.loading && nextCursor === null, total: agents.length, selected: keys.length, returned: items.length,

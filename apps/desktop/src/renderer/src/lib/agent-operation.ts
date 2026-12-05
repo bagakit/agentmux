@@ -41,7 +41,7 @@ export function takeoverCreationNotApplied(operation: AgentOperationFeedback | u
 /** Historical records have only the original read action. Active and custom actions stay in feedback. */
 export function isRetainedTakeoverRecord(operation: AgentOperationFeedback): boolean {
   return operation.kind === 'takeover' && operation.phase !== 'pending' && !operation.cancellation &&
-    !operation.takeoverSource.coreRequest && !operation.takeoverSource.clubPreparation && !operation.takeoverSource.derived
+    !operation.takeoverSource.coreRequest && !operation.takeoverSource.existingDelivery && !operation.takeoverSource.clubPreparation && !operation.takeoverSource.derived
 }
 export const agentOperationKey = (operation: Pick<AgentOperationFeedback, 'kind' | 'operationId' | 'subject'>) =>
   JSON.stringify([operation.subject.hostId, operation.subject.agentSessionId ?? operation.subject.regionId, operation.kind, operation.operationId])

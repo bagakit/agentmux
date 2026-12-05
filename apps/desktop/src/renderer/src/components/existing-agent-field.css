@@ -1,0 +1,2 @@
+.existing-agent-field { display: grid; gap: var(--sp-1); min-width: 0; padding: var(--sp-1) var(--sp-4); }
+.existing-agent-field small { color: var(--text-3); overflow-wrap: anywhere; }

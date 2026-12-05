@@ -42,6 +42,8 @@ type TakeoverSourceDetails = {
   clubPreparation?: { operationId: string; expectedResource: import('@agentmux/core/mote-preferences').MotePreferencesTarget['expectedResource']; topicId: string; tabId: string;
     launch?: Pick<AgentNewTabDestination, 'displayWorkspaceId' | 'groupId'> & { executorId: string } }
   /** The full original Core request is retained only for this client intent and its recovery. */
+  /** Exact request to an existing conversation. Never a creation or a new parent. */
+  existingDelivery?: import('@agentmux/core/agent-takeover').AgentTakeoverDelivery
   coreRequest?: AgentMuxRpcParams<'agent.open'> & { operationId: string }
   /** A user's custom derived action retains its own instruction and creation contract. */
   derived?: Pick<AgentDerivedAction, 'id' | 'label' | 'instruction' | 'executorId' | 'allowedExecutorIds' | 'skipDerivePage'>
@@ -459,7 +461,7 @@ export function observedTakeoverNature(graph: AgentMuxSpatialGraph | null, owner
   }
 }
 
-async function originalTakeoverSource(source: TakeoverSource): Promise<AgentTakeoverSource> {
+export async function originalTakeoverSource(source: TakeoverSource): Promise<AgentTakeoverSource> {
   if (!source.hostId) throw new Error('The original Takeover Host is not confirmed. Its work remains available.')
   const state = useAppStore.getState()
   // A saved history row has no current Run claim. Core checks its exact Host and Session.

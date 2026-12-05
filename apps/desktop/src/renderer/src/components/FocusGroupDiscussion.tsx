@@ -1,20 +1,22 @@
 import { useMemo, useRef, useState } from 'react'
-import { supportsAgentDerivedActionSources } from '@agentmux/core/agent-derived-actions'
+import { uniqueSessionPresentation } from '../lib/session-presentation'
 import { parseFocusTaskReference, type AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusScanLane } from '../lib/focus-collection-lanes'
-import { FOCUS_GROUP_TASKS, focusGroupProjectKey, focusGroupTaskPrompt, focusGroupTaskScopeKey } from '../lib/focus-group-task'
+import { focusGroupProjectKey, focusGroupTaskScopeKey } from '../lib/focus-group-task'
+import { AGENT_TASK_PRESETS, agentTaskPresetPrompt } from '../lib/agent-task-presets'
 import { FocusGroupLauncherRefused, openFocusGroupAgentLauncher } from '../lib/focus-group-launcher'
 import { useAppStore } from '../store'
-import { MoteTaskAction, type MoteTaskRecipient } from './MoteTaskAction'
+import { AgentTaskAction, deriveTaskActions, type AgentTaskRecipient } from './AgentTaskAction'
+import { FocusSourceActions, type FocusDiscussionOrigin } from './FocusAgentDerive'
 import { SelectionField } from './SelectionField'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { focusGroupTaskReference } from '../lib/focus-group-reference'
 
 /** The menu owns one retained discussion. It consumes loaded members, not a second directory. */
-export function FocusGroupDiscussion({ active, container, ...input }: {
-  active: boolean; container: HTMLElement | null
+export function FocusGroupDiscussion({ active, container, origin, ...input }: {
+  active: boolean; container: HTMLElement | null; origin?: FocusDiscussionOrigin
 } & ({ lane: FocusScanLane; contexts: readonly FocusContext[]; selection?: Pick<ReadonlySet<string>, 'size' | 'has'> }
   | { references: readonly AgentMuxFocusContextReference[] })) {
   const lane = 'lane' in input ? input.lane : undefined
@@ -54,10 +56,25 @@ export function FocusGroupDiscussion({ active, container, ...input }: {
     const members = new Set(laneMembers.map(reference => focusContextIdentityKey(reference.hostId, reference.id)))
     return source.members.some(reference => !members.has(focusContextIdentityKey(reference.hostId, reference.id)))
   }, [active, source, laneMembers])
+  const originals = useMemo(() => {
+    const reference = source?.reference
+    if (!reference || reference instanceof Error || reference.selection.kind !== 'members') return undefined
+    const { sessions, agentNames } = useAppStore.getState()
+    const sources = reference.selection.references.map(({ hostId, contextId }) => {
+      const member = uniqueSessionPresentation(sessions, contextId)
+      return { hostId, agentSessionId: member?.kind === 'agent' && member.control.hostId === hostId ? member.control.agentSessionId : contextId }
+    })
+    const only = reference.selection.references.length === 1 ? reference.selection.references[0] : undefined
+    const member = only && uniqueSessionPresentation(sessions, only.contextId)
+    const single = member?.kind === 'agent' && member.hostId === only?.hostId && member.control.hostId === only.hostId
+      ? { session: member, name: agentNames[member.id] ?? member.label } : undefined
+    return { sources, single }
+  }, [source])
   if (!source) return null
   if (!active) source.active = false
   const { scopeKey, project: exactProject } = source
   const { sourceCount } = source
+  const single = origin && originals?.single && { ...originals.single, origin }
   const selectedKey = exactProject ? focusGroupProjectKey(exactProject) : choice?.scopeKey === scopeKey ? choice.projectKey : ''
   const project = exactProject ?? projects.find(project => focusGroupProjectKey(project) === selectedKey)
   const projectLocation = ({ hostId, path }: typeof projects[number]) => `${hosts?.find(host => host.id === hostId)?.label ?? hostId} · ${path}`
@@ -65,16 +82,12 @@ export function FocusGroupDiscussion({ active, container, ...input }: {
     if (source.reference instanceof Error) throw source.reference
     return { prompt, focusTask: source.reference }
   }
-  return <MoteTaskAction scopeKey={scopeKey} orientation="vertical" active={active && !sourceChanged} portalContainer={container} sourceCount={sourceCount} sourceChanged={sourceChanged}
-    existingAgentSources={!(source.reference instanceof Error) && source.reference.selection.kind === 'members' ? source.reference.selection.references : undefined}
-    actions={!active || sourceCount === 0 || sourceChanged ? [] : [...FOCUS_GROUP_TASKS.map(action => ({ ...action,
-      previewPrompt: (recipient: MoteTaskRecipient) => focusGroupTaskPrompt(action.id, recipient.kind),
-      createTask: async (recipient: MoteTaskRecipient) => packet(focusGroupTaskPrompt(action.id, recipient.kind)) })),
-      ...(source.actions ?? []).filter(action => action.base === 'new-agent' && supportsAgentDerivedActionSources(action, sourceCount)).map(action => ({
-        id: `custom:${action.id}`, label: action.label, icon: 'action.derived-action' as const, executorId: action.executorId, allowedExecutorIds: action.allowedExecutorIds,
-        previewPrompt: () => action.instruction,
-        createTask: async () => packet(action.instruction)
-      }))]}
+  return <><AgentTaskAction scopeKey={scopeKey} orientation="vertical" active={active && !sourceChanged} portalContainer={container} sourceCount={sourceCount} sourceChanged={sourceChanged}
+    existingAgentSources={originals?.sources}
+    actions={!active || sourceCount === 0 || sourceChanged ? [] : [...AGENT_TASK_PRESETS.map(action => ({ ...action,
+      previewPrompt: (recipient: AgentTaskRecipient) => agentTaskPresetPrompt(action.id, recipient.kind),
+      createTask: async (recipient: AgentTaskRecipient) => packet(agentTaskPresetPrompt(action.id, recipient.kind)) })),
+      ...(single ? [] : deriveTaskActions(source.actions ?? [], sourceCount, packet))]}
     newAgent={{ key: selectedKey || JSON.stringify(['unselected-project', scopeKey]), label: '新 Agent',
       details: <div className="focus-group-discussion__project">{exactProject ? <div className="focus-group-discussion__destination" role="group" aria-label="Launcher destination">
         <strong>{exactProject.name}</strong><small>{projectLocation(exactProject)}</small>
@@ -83,7 +96,7 @@ export function FocusGroupDiscussion({ active, container, ...input }: {
         missingOptionLabel="Choose a project" missingOptionDescription="Choose the exact project and Host for this new Agent."
         onValueChange={projectKey => setChoice({ scopeKey, projectKey })} />}
         <small>The task opens in this project’s Launcher. Choose an Executor there to start.</small></div>,
-      onTask(prompt, current, focusTask, executorId, allowedExecutorIds) {
+      onTask({ prompt, focusTask }, current, executorId, allowedExecutorIds) {
         if (!project) return { kind: 'refused', detail: 'Choose the exact project for this new Agent. Nothing was started; the group and its task are kept.' }
         try {
           const target = openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId, allowedExecutorIds)
@@ -107,6 +120,8 @@ export function FocusGroupDiscussion({ active, container, ...input }: {
         }
       }
     }} />
+    {single ? <FocusSourceActions {...single}
+      container={active && !sourceChanged ? container : null} /> : null}</>
 }
 
 function readReference(read: () => ReturnType<typeof focusGroupTaskReference>) {

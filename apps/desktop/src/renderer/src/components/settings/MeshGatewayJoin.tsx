@@ -12,7 +12,7 @@ import { meshForm, meshPeerFormPatch, type MeshForm, type MeshSettingsDraft } fr
 import type { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
 import { setAuthoredWorkbench, useAppStore } from '../../store'
 import { ConfirmationDialog } from '../ConfirmationDialog'
-import { MoteTaskAction } from '../MoteTaskAction'
+import { AgentTaskAction } from '../AgentTaskAction'
 
 type Props = {
   active: boolean
@@ -246,7 +246,7 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
         </details> : null}
       </div> : null}
       {configured && settings && gateway && peerCode ? <div hidden={!canHandOff}>
-        <MoteTaskAction active={active && canHandOff} scopeKey={JSON.stringify([settings.owner, settings.revision, gateway.peerId])}
+        <AgentTaskAction active={active && canHandOff} scopeKey={JSON.stringify([settings.owner, settings.revision, gateway.peerId])}
           actions={[{ id: 'mesh-gateway-diagnosis', label: 'Send to Mote', createTask: async () => renderAmuxProtocol('mesh-gateway-help', 'diagnose', {
             context: JSON.stringify({
               dialer: { runtimeId: settings.owner.runtimeId, peerId: settings.identity?.peerId ?? null, connectionCode: peerCode },

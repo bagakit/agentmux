@@ -104,6 +104,16 @@ export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], 
   return index.positions.duplicates.has(id) ? null : index.get(id)
 }
 
+export type ExistingAgentTarget = { hostId: string; sessionId: string; presentationSessionId: string }
+
+/** A recipient is selected by its original control identity inside one exact presentation.
+ * Input admission and any Run-specific requirements remain with the operation owner. */
+export function selectedAgentSession(sessions: readonly SessionSnapshot[], target: ExistingAgentTarget) {
+  const session = uniqueSessionPresentation(sessions, target.presentationSessionId)
+  if (session?.kind === 'agent' && session.hostId === target.hostId &&
+      session.control.hostId === target.hostId && session.control.agentSessionId === target.sessionId) return session
+}
+
 // A native Hook and its transcript can report the same turn in either order.
 // Only the hidden display can defer their attribution. The Store keeps both sources.
 function sameWorkingSource(before: AgentStatus['source'] | undefined, after: AgentStatus['source'] | undefined, turn: string | undefined) {

@@ -48,7 +48,7 @@ type DeriveControls = {
   onCustomize?: (() => void) | undefined
 }
 
-function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDerived, onCustomize, controls, forkAction }: DeriveControls & {
+export function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDerived, onCustomize, controls, forkAction }: DeriveControls & {
   canControl: boolean; controls: AgentMenuExtensions['controls']; forkAction: AgentMenuExtensions['forkAction']
 }) {
   const Menu = useContext(WorkbenchMenuScope)

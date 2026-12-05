@@ -1,0 +1,79 @@
+import { useMemo, useState } from 'react'
+import { allowsAgentDerivedExecutor, type AgentDeriveSource } from '@agentmux/core/agent-derived-actions'
+import { useAppStore, type AppState } from '../store'
+import { createAgentDirectorySelector, filterAgentDirectory } from '../lib/agent-directory'
+import { createConversationSpeakerMetadataReader } from '../lib/conversation-sender-details'
+import { originalSessionNameMetadata } from '../lib/session-name-metadata'
+import { selectedAgentSession, type ExistingAgentTarget } from '../lib/session-presentation'
+import { SelectionField } from './SelectionField'
+import './existing-agent-field.css'
+
+const key = (hostId: string, sid: string) => JSON.stringify([hostId, sid])
+
+// A closed picker follows only its own presentation. Never resolve a replacement by name or SID.
+function currentLabel(target: ExistingAgentTarget) {
+  let previous: unknown[] = [], label: string | undefined
+  return (state: AppState) => {
+    const agent = selectedAgentSession(state.sessions, target)
+    if (!agent) return
+    const timeline = state.timelines[agent.id]
+    const prompt = originalSessionNameMetadata(state.sessionNameMetadata, agent.control)?.promptTitle
+    const deps = [agent, prompt, state.agentNames[agent.id], timeline, state.config?.workspaces,
+      state.spaceZoneBindings, state.scratchTopicSnapshots, state.spaceObjectIcons]
+    if (!previous.length || !deps.every((v, index) => previous[index] === v)) {
+      const timelines = timeline?.agentSessionId === target.sessionId && (!timeline.sourceHostId || timeline.sourceHostId === target.hostId)
+        ? { [agent.id]: timeline } : {}
+      const identity = createConversationSpeakerMetadataReader({ ...state, timelines, workspaces: state.config?.workspaces ?? [] })(agent.id, prompt)
+      label = identity?.mote?.name ?? identity?.label ?? prompt ?? agent.label
+      previous = deps
+    }
+    return label
+  }
+}
+
+export function ExistingAgentField({ sources, target, onSelect, container, busy, allowedExecutorIds }: {
+  sources: readonly AgentDeriveSource[]; target: ExistingAgentTarget | null; allowedExecutorIds?: readonly string[] | undefined
+  onSelect(target: ExistingAgentTarget): void; container: HTMLElement | null | undefined; busy: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const select = useMemo(() => open ? createAgentDirectorySelector() : null, [open])
+  const entries = useAppStore(state => select?.(state))
+  const sessions = useAppStore(state => open ? state.sessions : null)
+  const readLabel = useMemo(() => !open && target ? currentLabel(target) : null, [open, target])
+  const label = useAppStore(state => readLabel?.(state))
+  const excluded = useMemo(() => new Set(sources.map(source => key(source.hostId, source.agentSessionId))), [sources])
+  const options = useMemo(() => {
+    if (!sessions || !entries) return []
+    const action = { allowedExecutorIds: allowedExecutorIds && [...allowedExecutorIds] }
+    return entries.flatMap(entry => {
+      const { hostId, agentSessionId, presentationSessionId, name, searchText, hostLabel, workspacePath } = entry
+      const value = key(hostId, agentSessionId)
+      if (excluded.has(value)) return []
+      const target = { hostId, sessionId: agentSessionId, presentationSessionId }
+      const agent = selectedAgentSession(sessions, target)
+      // A published reference grants no input capability. Sending still requires the owner's validation.
+      const reason = entry.origin === 'source' ? '仅有来源记录，无法投递' : !agent ? '无法确认原会话身份'
+        : !allowsAgentDerivedExecutor(action, agent.executorId) ? '此动作不支持 ' + agent.executorId : undefined
+      const host = entry.origin === 'source' ? entry.runtimeId : hostId
+      const description = [reason, hostLabel !== host && hostLabel, host, agentSessionId, workspacePath].filter(Boolean).join(' · ')
+      return [{ value, target, label: name, description, disabled: !!reason, reason, name, agentSessionId, searchText }]
+    })
+  }, [entries, sessions, excluded, allowedExecutorIds])
+  const value = target && key(target.hostId, target.sessionId)
+  const selected = options.find(option => option.value === value && option.target.presentationSessionId === target?.presentationSessionId)
+  const closed = label && value && !excluded.has(value) ? [{ value, label }] : []
+  const warning = selected?.reason ?? (selected || closed.length ? null : '暂时无法确认原目标，请重新选择')
+  return <div className="existing-agent-field">
+    <SelectionField label="Existing Agent" searchable disabled={busy} menuContainer={container ?? null} open={open} onOpenChange={setOpen}
+      value={selected?.value ?? closed[0]?.value ?? null} options={open ? options : closed}
+      filterOptions={query => filterAgentDirectory(options, query)}
+      placeholder="选择已有 Agent" searchPlaceholder="搜索名称、Host、会话 ID 或路径"
+      emptyMessage={options.length ? '没有匹配的 Agent' : '当前没有其他 Agent'}
+      onValueChange={value => {
+        const option = options.find(option => option.value === value)
+        if (option && !option.disabled) onSelect(option.target)
+      }} />
+    {target ? <small role="status">{[warning, target.hostId, target.sessionId].filter(Boolean).join(' · ')}</small>
+      : open && !options.length ? <small role="status">当前没有其他 Agent</small> : null}
+  </div>
+}

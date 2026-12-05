@@ -9,7 +9,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import type { AppConfig } from '../../../../shared/contracts'
 import { configValuesEqual } from '../../../../shared/config-edit'
 import { configuredExecutors, executorsForHost, type ExecutorChoice } from '../../lib/executors'
-import { FOCUS_GROUP_TASKS, focusGroupTaskPrompt } from '../../lib/focus-group-task'
+import { AGENT_TASK_PRESETS, agentTaskPresetPrompt } from '../../lib/agent-task-presets'
 import { AgentExecutorPicker, ExecutorScopePicker } from '../AgentExecutorPicker'
 import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel } from '../DerivePanel'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
@@ -35,7 +35,7 @@ const SelectedIcon = semanticIconComponent('status.selected')
 const OFFICIAL_ICONS = { 'take-over': TakeOverIcon, fork: ForkIcon, 'pass-on-experience': PassOnIcon } as const
 /** What starting each official action asks for. Behavior stays with each action's own owner. */
 const OFFICIAL_FACTS: Record<AgentBuiltInDerivedActionId, readonly [string, string][]> = {
-  'take-over': [['You choose', 'Which Agent continues; where it opens only when the original has no single location'], ['It reads', 'The original conversation, records and diagnostics'], ['Also offered', 'After a Session cannot resume, even when hidden here']],
+  'take-over': [['You choose', 'A new Agent or an existing conversation to continue the work'], ['It reads', 'The original conversation, records and diagnostics'], ['Also offered', 'After a Session cannot resume, even when hidden here']],
   fork: [['You choose', 'A new Tab or a split beside the original'], ['Needs', 'A Provider that can fork its current conversation'], ['Keeps', 'The same Provider, folder and full conversation']],
   'pass-on-experience': [['You choose', 'The Agent that drafts it and the Mote or Topic that learns'], ['You review', 'The draft before anything is learned'], ['Keeps', 'The original Session and its work unchanged']]
 }
@@ -91,8 +91,10 @@ function DerivedExecutorSettings({ action, config, update }: {
     </div>
     {defaultEligible || action.skipDerivePage ? <label className="derived-actions__toggle"><Switch checked={action.skipDerivePage ?? false}
       onChange={event => update({ skipDerivePage: event.target.checked || undefined })} />
-      <span><strong>Skip Derive page</strong><small>{defaultEligible
-        ? 'Start with the saved default when the original source, destination and Executor are confirmed.'
+      <span><strong>Skip Derive page</strong><small>{action.sourceCount === 'multiple'
+        ? 'This setting applies only to a single source. With multiple sources, choose a recipient and confirm new Agents in the Launcher.'
+        : defaultEligible
+        ? 'For a single source, start with the saved default once the destination and Executor are confirmed.'
         : 'The saved default is unavailable. Open Derive to review the current choices.'}</small></span>
     </label> : null}
   </fieldset>
@@ -101,8 +103,8 @@ function DerivedExecutorSettings({ action, config, update }: {
 type PreviewEntry = { id: string; label: string; menuLabel?: string; body: string; icon: SemanticIconId }
 
 function SettingsDeriveMenuPreview({ current, count, config }: { current: string; count: 1 | 2; config: AgentDerivedActionsConfig }) {
-  const entries: PreviewEntry[] = count === 1 ? [] : FOCUS_GROUP_TASKS.map(task => ({
-    ...task, body: focusGroupTaskPrompt(task.id, 'new-agent')
+  const entries: PreviewEntry[] = count === 1 ? [] : AGENT_TASK_PRESETS.map(task => ({
+    ...task, body: agentTaskPresetPrompt(task.id, 'new-agent')
   }))
   entries.push(...resolveAgentDerivedActions(config).flatMap((item): PreviewEntry[] => {
     if (item.kind === 'built-in') return count === 1 ? [{ id: item.id, label: item.label, menuLabel: item.id === 'fork' ? `${item.label}…` : item.label,
@@ -116,7 +118,7 @@ function SettingsDeriveMenuPreview({ current, count, config }: { current: string
   if (!entries.length) return <p className="derived-actions__preview-empty">No actions are shown in this menu.</p>
   return <div className="derived-actions__menu-preview">
     <DeriveHeading />
-    <DerivePanel label={count === 1 ? 'Single Agent menu preview' : 'Focus selection menu preview'} sampleId={current}
+    <DerivePanel label={count === 1 ? 'Single Agent menu preview' : 'Multiple Agent menu preview'} sampleId={current}
       entries={entries.map(entry => ({
         ...entry,
         control: <button type="button" className="tab-context-menu__item" {...deriveTriggerProps}>
@@ -257,7 +259,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
           {AGENT_BUILT_IN_DERIVED_ACTIONS.map(action => row(action.id, action.label, action.description, OFFICIAL_ICONS[action.id],
             hidden.value.includes(action.id) ? { hidden: true, status: 'hidden' } : {}))}
           <p className="derived-actions__section">Yours <span>{drafts.length}</span></p>
-          {drafts.map(draft => row(draft.id, nameOf(draft), draft.base === 'fork' ? 'Forks with your instruction' : 'New Agent with your instruction', DerivedIcon,
+          {drafts.map(draft => row(draft.id, nameOf(draft), draft.base === 'fork' ? 'Forks with your instruction' : 'Your instruction with the original work', DerivedIcon,
             problems.has(draft.id) ? { status: 'invalid' } : !configValuesEqual(draft, Object.hasOwn(resource.expected, draft.id) ? resource.expected[draft.id] : undefined) ? { status: 'unsaved' } : {}))}
           {!drafts.length ? <div className="derived-actions__empty"><p>Turn something you often ask a second Agent to do into one menu action.</p>
             <div>{STARTING_POINTS.map(start => <button type="button" key={start.label} className="derived-actions__start" onClick={() => add(start)}><DerivedIcon size={13} /><span>{start.label}</span></button>)}</div></div> : null}
@@ -319,7 +321,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
           {custom.base === 'new-agent' ? <DerivedExecutorSettings action={custom} config={config} update={patch => update(custom.id, patch)} /> : null}
           <section className="derived-actions__block derived-actions__preview-grid" aria-label="Menu placement">
             {supportsAgentDerivedActionSources(custom, 1) ? <div><h4>Agent menu</h4>{preview(`custom:${custom.id}`, 1)}</div> : null}
-            {supportsAgentDerivedActionSources(custom, 2) ? <div><h4>Focus with multiple Agents selected</h4>{preview(`custom:${custom.id}`, 2)}</div> : null}
+            {supportsAgentDerivedActionSources(custom, 2) ? <div><h4>Multiple Agents</h4>{preview(`custom:${custom.id}`, 2)}</div> : null}
           </section>
           <div className="prompt-editor__remove"><Button type="button" onClick={() => remove(custom.id)}>{Object.hasOwn(resource.expected, custom.id)
             ? <><RemoveIcon size={13} /> Delete action</> : <><CancelIcon size={13} /> Cancel new action</>}</Button></div>

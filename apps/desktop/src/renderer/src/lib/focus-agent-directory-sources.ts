@@ -3,9 +3,9 @@ import { spaceMountKey } from '../../../shared/space-mount'
 import type { AppState } from '../store'
 import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceMembers, focusSourceReadingKey, focusSourceWorkspace } from './focus-source-model'
 import { acceptsMountedSnapshot, memberSpaceInputTarget } from './space-mount-view'
-import type { FocusAgentDirectoryEntry } from './focus-agent-directory'
+import type { AgentDirectoryEntry } from './agent-directory'
 
-export type DirectorySource = Pick<FocusAgentDirectoryEntry, 'runtimeId' | 'hostId' | 'agentSessionId' | 'presentationSessionId' |
+export type DirectorySource = Pick<AgentDirectoryEntry, 'runtimeId' | 'hostId' | 'agentSessionId' | 'presentationSessionId' |
   'name' | 'hostLabel' | 'projectName' | 'workspacePath' | 'providerId' | 'lastActivityAt'> & {
   locations: { space: string; key: string }[]
 }

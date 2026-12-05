@@ -16,7 +16,7 @@ import { useAppStore } from '../store'
 import { api } from './api'
 import { readComposerDirectory } from './source-files-discovery'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
-import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from './focus-agent-directory'
+import { createAgentDirectorySelector, filterAgentDirectory } from './agent-directory'
 import { formatRelativeAge } from './relative-age'
 
 export type ComposerCandidateQuery = { kind: 'command' | 'skill' | 'reference' | 'keyword'; query: string }
@@ -93,11 +93,11 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
 
   // Keep the directory subscription dormant unless the editor actually requests references.
   const referenceOpen = kind === 'reference'
-  const readAgents = useMemo(() => referenceOpen ? createFocusAgentDirectorySelector() : null, [referenceOpen])
+  const readAgents = useMemo(() => referenceOpen ? createAgentDirectorySelector() : null, [referenceOpen])
   const directoryEntries = useAppStore(state => readAgents?.(state) ?? EMPTY)
   const agents = useMemo<ComposerSuggestion[]>(() => {
     const now = Date.now()
-    const matches = filterFocusAgentDirectory(directoryEntries, query?.query ?? '')
+    const matches = filterAgentDirectory(directoryEntries, query?.query ?? '')
     const names = new Set<string>(), repeatedNames = new Set<string>()
     const ids = new Set<string>(), repeatedIds = new Set<string>()
     for (const { name, agentSessionId } of matches) {

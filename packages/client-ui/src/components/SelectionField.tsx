@@ -12,6 +12,8 @@ export type SelectionFieldProps = ({ multiple?: false; value: string | null; onV
   disabled?: boolean; className?: string; menuClassName?: string
   menuBoundary?: HTMLElement | ((trigger: HTMLButtonElement) => HTMLElement | null) | null; menuContainer?: HTMLElement | null
   triggerLabel?: string | undefined; searchable?: boolean
+  /** Select and rank existing options for a non-empty search, preserving their values. */
+  filterOptions?(query: string): readonly SelectionOption[]
   open?: boolean; onOpenChange?(open: boolean): void; footer?: ReactNode
   labelledBy?: string | undefined; describedBy?: string | undefined
   appearance?: 'identity' | 'compact'; placeholder?: string; searchPlaceholder?: string; emptyMessage?: string
@@ -39,7 +41,7 @@ export function SelectionField(props: SelectionFieldProps) {
   const selectedOptions = selectedValues ? options.filter(option => selectedValues.has(option.value)) : undefined
   const selected = selectedOptions ? selectedOptions[0] : options.find(option => option.value === value)
   const extra = multiple ? Math.max(0, value.length - 1) : 0
-  const visible = canSearch && needle ? options.filter(option => [option.group?.label, option.label, option.description].join(' ').toLocaleLowerCase().includes(needle)) : options
+  const visible = canSearch && needle ? props.filterOptions?.(query) ?? options.filter(option => [option.group?.label, option.label, option.description].join(' ').toLocaleLowerCase().includes(needle)) : options
   const labelForValue = selected?.label ?? (multiple || value === null ? placeholder : undefined) ?? missingOptionLabel
   const description = selected?.description ? selected.label + ' · ' + selected.description
     : selected?.label ?? (value === null && placeholder ? placeholder : missingOptionDescription) ?? labelForValue

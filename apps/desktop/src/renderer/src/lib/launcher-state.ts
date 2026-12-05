@@ -11,7 +11,7 @@ import type { SplitDirection } from '@agentmux/layout'
 import { launcherSourceExecution } from './launcher-source'
 import { restoredMoteQuickDraft, type MoteQuickDraft } from './mote-quick-draft'
 import { moteChatDraftKey, restoredMoteChatDraft, type MoteChatDraft } from './mote-chat-draft'
-import { prepareMoteTask, type PreparedMoteTask } from './mote-task-packet'
+import { prepareAgentTask, type PreparedAgentTask } from './agent-task-packet'
 import type { MoteHandsonDraft } from './mote-handson'
 
 export type LauncherSection = 'agents' | 'terminal' | 'browser' | 'note'
@@ -34,7 +34,7 @@ export type LauncherDraft = { browser: string; note: string; noteCreation?: Note
   unconfirmedProgressUpdates?: (import('../../../shared/continuous-progress').ProgressUpdateRequest & { notDispatched?: true })[];
   /** Cross-owner custody until this exact queue archive and destination draft both have storage ACKs. */
   queuedInputMoves?: Record<string, QueuedDraftMove> | undefined
-  prompt?: string; focusTask?: PreparedMoteTask['focusTask']; names?: LauncherNames; optionsByProvider?: LauncherProviderOptions
+  prompt?: string; focusTask?: PreparedAgentTask['focusTask']; names?: LauncherNames; optionsByProvider?: LauncherProviderOptions
   /** Exact Source selection shares this original private draft; future values remain opaque. */
   sourceExecution?: unknown
   projectTerminal?: import('../../../shared/project-terminal').ProjectTerminalIntent | undefined
@@ -46,7 +46,7 @@ export type LauncherDraft = { browser: string; note: string; noteCreation?: Note
   /** Browser-owned unsent creation options share this existing utility-draft persistence owner. */
   browserAgent?: { executorId?: string; split?: SplitDirection; hostId?: string }
   /** A Mote message sent while its Main was read. It stays on this device until delivered; a reopened view returns it to the prompt. */
-  heldPrompt?: (PreparedMoteTask & { operationId: string; holder: string }) | undefined }
+  heldPrompt?: (PreparedAgentTask & { operationId: string; holder: string }) | undefined }
 export const EMPTY_LAUNCHER_DRAFT: LauncherDraft = { browser: '', note: '' }
 
 type LauncherState = {
@@ -57,7 +57,7 @@ type LauncherState = {
   moteTopicId: string | null
   setSection(workspaceId: string, section: LauncherSection, mode: LauncherSectionMode): boolean
   setDraft(launcherId: string, field: 'browser' | 'note' | 'prompt', value: string): boolean
-  setTaskDraft(launcherId: string, task: PreparedMoteTask & { focusTask: NonNullable<PreparedMoteTask['focusTask']> }, expected?: { draft: LauncherDraft | undefined }): boolean
+  setTaskDraft(launcherId: string, task: PreparedAgentTask & { focusTask: NonNullable<PreparedAgentTask['focusTask']> }, expected?: { draft: LauncherDraft | undefined }): boolean
   retainQueuedInputInDraft(launcherId: string, source: QueuedDraftMove): boolean
   clearQueuedInputMove(launcherId: string, source: QueuedDraftMove): boolean
   setBrowserAgentDraft(launcherId: string, patch: { prompt?: string; executorId?: string; split?: SplitDirection; hostId?: string }): boolean
@@ -236,7 +236,7 @@ export const useLauncherState = create<LauncherState>()(persist((save) => {
   },
   setTaskDraft(launcherId, value, expected) {
     try {
-      const task = prepareMoteTask(value)
+      const task = prepareAgentTask(value)
       let retained = false
       set(state => {
         const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT

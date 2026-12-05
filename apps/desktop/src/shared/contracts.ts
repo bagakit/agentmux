@@ -2305,6 +2305,8 @@ export type AgentMuxDesktopApi = {
     creation(hostId: string, agentSessionId: string): Promise<DesktopCreationInspection>
     owner(hostId: string, expectedRuntimeId?: string): Promise<AgentMuxRpcResult<'runtime.owner.identity'>>
     takeovers(input: import('@agentmux/core/agent-takeover').AgentTakeoverQuery): Promise<import('@agentmux/core/agent-takeover').AgentTakeoverPage>
+    takeoverDeliver(input: import('@agentmux/core/agent-takeover').AgentTakeoverDelivery): Promise<import('@agentmux/core/agent-takeover').AgentTakeoverDeliveryResult>
+    takeoverDeliverInspect(input: import('@agentmux/core/agent-takeover').AgentTakeoverDelivery): Promise<import('@agentmux/core/agent-takeover').AgentTakeoverDeliveryResult>
     takeoverCancel(input: import('@agentmux/core/agent-takeover').AgentTakeoverCancellationInput): Promise<import('@agentmux/core/agent-takeover').AgentTakeoverCancellationResult>
     takeoverCancelInspect(input: import('@agentmux/core/agent-takeover').AgentTakeoverCancellationInput): Promise<import('@agentmux/core/agent-takeover').AgentTakeoverCancellationResult>
     continueCreation(input: import('@agentmux/core').AgentMuxCreationContinueParams): Promise<import('@agentmux/core').AgentMuxCreationContinueResult>

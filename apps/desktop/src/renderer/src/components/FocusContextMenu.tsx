@@ -1,6 +1,5 @@
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { FocusSelectionMenu } from './FocusSelectionMenu'
 import { SettingsNavigation } from './SettingsNavigation'
@@ -14,12 +13,7 @@ import { existingFocusAgentPin, focusAgentPinKeys, resolveFocusAgentPins, setFoc
 import { AgentMenuIdentityActions } from './AgentMenuIdentityActions'
 import { createRegionCopyModel, regionCopyLinkActions, RegionMenuEntryView } from './RegionContextMenu'
 import { AgentSessionReadingSurface } from './AgentSessionReadingSurface'
-import { SessionLearningSurface } from './SessionLearningSurface'
 import { FocusWorkspaceStage } from './FocusWorkspaceStage'
-import { SessionTakeoverSurface } from './SessionTakeoverSurface'
-import { useAgentCurrentForkControls } from './AgentCurrentForkControls'
-import type { CurrentForkReview } from '../lib/agent-current-fork'
-import type { TakeoverSource } from '../lib/session-takeover'
 import { FOCUS_AGENT_PIN_MODES, resolveFocusAgentPinMode, type FocusAgentPinMode } from '../../../shared/focus-preferences'
 import { FocusAgentPinMark, focusAgentPinLabels } from './FocusAgentPinMark'
 import { FocusAgentWorkspaceMenu } from './FocusAgentWorkspaceMenu'
@@ -28,7 +22,8 @@ import { AgentMenuContent } from './AgentMenuContent'
 import { moveAcrossWorkbenchChoiceRow, moveAlongWorkbenchActionRow, WorkbenchActionRows } from './WorkbenchActionRows'
 import { WorkbenchMenuScope, WorkbenchMenuSubmit } from './WorkbenchMenuScope'
 import { useAgentNativeSourceControls } from './AgentNativeSourceControls'
-import { agentMenuRunMatches, agentMenuSession } from '../lib/agent-menu-target'
+import { useFocusAgentDerive } from './FocusAgentDerive'
+import { agentMenuSession } from '../lib/agent-menu-target'
 import { executionHostProjection } from '../lib/region-execution-host'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { useSessionStop } from './SessionStop'
@@ -131,48 +126,12 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
   const { session, host, executor } = facts ?? {}
   const location = useMemo(() => open && facts ? focusAgentMenuLocation(facts, context) : null, [open, facts, context])
   const promotion = useAgentPromotion(session, context.name, location?.reference)
-  const [reading, setReading] = useState<{ mode: 'history' | 'learn'; source: { hostId: string; agentSessionId: string }; label: string } | null>(null)
-  const [takeover, setTakeover] = useState<TakeoverSource | null>(null)
-  const forkOrigin = location?.reference ? { workspaceId: location.reference.displayWorkspaceId, tabGroupId: location.reference.groupId,
-    tabId: location.reference.tabId, regionId: location.reference.regionId, sessionId: context.id } : { sessionId: context.id }
-  const forkAt = useAgentCurrentForkControls({ session: session ?? null, linkOrigin: forkOrigin, readOnly: false, sessionSource: !location?.reference })
-  /** With one confirmed location the action opens in its own Region; only placeless cards ask where. */
-  function openInRegion(action: 'take-over' | 'pass-on-experience' | AgentDerivedAction | CurrentForkReview): boolean {
-    const state = useAppStore.getState(), reference = location?.reference
-    const current = agentMenuSession(state.sessions, context)
-    if (!reference || !current || !context.control) return false
-    try { requireFocusAgentMenuLocation(state, context, reference) } catch { return false }
-    actionOwnsFocus.current = true
-    if (!state.focusExecutionSession(context.id, reference)) return true
-    const target = { tabId: reference.tabId, regionId: reference.regionId, sessionId: current.id, control: current.control }
-    state.requestRegionDerivedAction(typeof action === 'string' ? { ...target, actionId: action }
-      : 'operationId' in action ? { ...target, actionId: 'fork', forkReview: action }
-      : { ...target, actionId: action.id, derived: { ...action } })
-    return true
-  }
-  function openFork(review: CurrentForkReview) {
-    actionOwnsFocus.current = true
-    return review.placement === 'region' && openInRegion(review)
-  }
-  function openTakeover(derived?: AgentDerivedAction) {
-    const current = agentMenuSession(useAppStore.getState().sessions, context)
-    if (!current || !context.control || !agentMenuRunMatches(current, context.control)) {
-      useAppStore.getState().reportError(new Error('The original Agent or Run changed. Reopen this Agent menu to review its current source.'), { kind: 'indeterminate', ...(context.control ? { subject: context.control } : {}) })
-      return
-    }
-    if (openInRegion(derived ?? 'take-over')) return
-    actionOwnsFocus.current = true
-    setTakeover({ kind: 'session', hostId: current.control.hostId, agentSessionId: current.control.agentSessionId, presentationSessionId: current.id,
-      expectedRun: { ...current.control.run }, cwd: current.workspacePath, label: context.name, executorId: current.executorId,
-      ...(context.access?.identity.runtimeId ? { expectedRuntimeId: context.access.identity.runtimeId } : {}),
-      diagnostic: current.status.detail ?? context.detail, origin: { sessionId: current.id },
-      ...(derived ? { derived: { ...derived } } : {}) })
-  }
-  function openReading(mode: 'history' | 'learn') {
+  const [reading, setReading] = useState<{ source: { hostId: string; agentSessionId: string }; label: string } | null>(null)
+  const derive = useFocusAgentDerive(context, session, location?.reference, origin.current, () => { actionOwnsFocus.current = true })
+  function openHistory() {
     if (!context.control) return
-    if (mode === 'learn' && openInRegion('pass-on-experience')) return
     actionOwnsFocus.current = true
-    setReading({ mode, source: { hostId: context.control.hostId, agentSessionId: context.control.agentSessionId }, label: context.name })
+    setReading({ source: { hostId: context.control.hostId, agentSessionId: context.control.agentSessionId }, label: context.name })
   }
   const nativeSource = useAgentNativeSourceControls({ session: session ?? null, readOnly: false })
   const [refreshing, setRefreshing] = useState(false)
@@ -229,17 +188,14 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
               executorLabel={executor?.label ?? context.providerId ?? 'Executor unknown'} Item={ContextMenu.Item} Group={ContextMenu.Group} Label={ContextMenu.Label} />}
             promotionAvailable={promotion.available}
             onPromote={promotion.open ? () => { actionOwnsFocus.current = true; promotion.open?.(origin.current ?? undefined) } : undefined}
-            onHistory={context.control ? () => openReading('history') : undefined}
-            onLearn={context.control ? () => openReading('learn') : undefined}
-            onTakeOver={session ? () => openTakeover() : undefined}
-            deriveControl={session?.control} onDerived={session ? action => openTakeover(action) : undefined}
+            onHistory={context.control ? openHistory : undefined}
+            onLearn={derive.onLearn} onTakeOver={derive.onTakeOver} deriveControl={session?.control} onDerived={derive.onDerived}
             onCustomize={settings ? () => { actionOwnsFocus.current = true; settings.open('derived-actions') } : undefined}
             nativeSourceDetails={nativeSource.details} nativeSourceCheck={nativeSource.checkAction} nativeSourceRecoveryLabel={nativeSource.recoveryLabel}
             onRefreshObservation={session ? refreshObservation : undefined} refreshing={refreshing}
             onRestart={() => { actionOwnsFocus.current = true; onRestoreFocus(); restart.requestRestart(context, context.name, origin.current) }}
             onStop={() => { actionOwnsFocus.current = true; onRestoreFocus(); stop.requestStop(context, context.name, origin.current) }}
-            extensions={{ controls: forkAt.actionAt(forkOrigin, undefined, null, openFork),
-              forkAction: action => forkAt.actionAt(forkOrigin, { id: action.id, label: action.label, instruction: action.instruction }, null, openFork),
+            extensions={{ controls: derive.controls(), forkAction: derive.forkAction,
               workface: location && (location.references.length > 0 || location.issue)
                 ? <FocusAgentWorkspaceMenu target={context} references={location.references} issue={location.issue} onClose={closeWorkface} /> : null,
               connections: connector.group ? <RegionMenuEntryView entry={{ kind: 'connector-group', group: connector.group }} index={0} nested
@@ -251,12 +207,8 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
         </WorkbenchMenuSubmit.Provider></WorkbenchMenuScope.Provider>
       </ContextMenu.Content>
     </DocumentOverlayPortal> : null}
-  </ContextMenu.Root>{promotion.feedback}{active ? <>{promotion.dialog ? <FocusWorkspaceStage sessionId={context.id} trigger={origin.current} onNavigateAway={promotion.dismiss}>{promotion.dialog}</FocusWorkspaceStage> : null}{restart.dialog}{stop.dialog}{connector.dialog}{reading?.mode === 'history' ? <AgentSessionReadingSurface source={reading.source} label={reading.label} returnTrigger={origin.current} onClose={() => setReading(null)} /> : null}
-    {reading?.mode === 'learn' ? <FocusWorkspaceStage sessionId={context.id} trigger={origin.current} onNavigateAway={() => setReading(null)}><SessionLearningSurface source={reading.source} label={reading.label} sourceExecutorId={context.executorId} sourceProviderId={context.providerId ?? undefined} active returnTrigger={origin.current} onClose={() => setReading(null)} /></FocusWorkspaceStage> : null}
-    {takeover ? <FocusWorkspaceStage sessionId={context.id} trigger={origin.current} onNavigateAway={() => setTakeover(null)}><SessionTakeoverSurface source={takeover} active returnTrigger={origin.current} onClose={() => setTakeover(null)} /></FocusWorkspaceStage> : null}
-    {forkAt.reviewOrigin ? <FocusWorkspaceStage sessionId={context.id} trigger={origin.current} onNavigateAway={forkAt.cancel}>
-      {forkAt.reviewAt(forkAt.reviewOrigin, context.name, true, null, origin.current)}
-    </FocusWorkspaceStage> : null}</> : null}</>
+  </ContextMenu.Root>{promotion.feedback}{active ? <>{promotion.dialog ? <FocusWorkspaceStage sessionId={context.id} trigger={origin.current} onNavigateAway={promotion.dismiss}>{promotion.dialog}</FocusWorkspaceStage> : null}{restart.dialog}{stop.dialog}{connector.dialog}{reading ? <AgentSessionReadingSurface source={reading.source} label={reading.label} returnTrigger={origin.current} onClose={() => setReading(null)} /> : null}
+    {derive.review}</> : null}</>
 }
 
 
