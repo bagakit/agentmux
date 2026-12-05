@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     ...base.test,
     include: [
+      'apps/desktop/test/session-history-reconnect.test.ts',
       'apps/desktop/test/workbench-persistence-relevance.test.ts',
       'apps/desktop/test/ui-persistence-writer.test.ts',
       'apps/desktop/test/workbench-storage-authority.test.ts',

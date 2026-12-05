@@ -254,7 +254,7 @@ it('updates the open Agent status details without committing the Composer', asyn
   expect(dom.container.querySelector('.tiptap')).toBe(editor)
 })
 
-it.each(['agent-status', 'agent-session'] as const)('defers %s working details without a turn ID until the original Composer is revealed', async type => {
+it.for(['agent-status', 'agent-session'] as const)('defers %s working details without a turn ID until the original Composer is revealed', async (type, { task }) => {
   const started = Date.now()
   function publish(sequence: number) {
     const observedAt = started + sequence, detail = `Working observation ${sequence}`
@@ -270,17 +270,21 @@ it.each(['agent-status', 'agent-session'] as const)('defers %s working details w
   await act(async () => { editor.editor.commands.setTextSelection({ from: 3, to: 6 }) })
   await show(false)
   const before = rendererPerformance.snapshot().consumers.composer.hidden
-  for (let sequence = 1; sequence <= 10; sequence++) await act(async () => publish(sequence))
+  const updates = 10
+  for (let sequence = 1; sequence <= updates; sequence++) await act(async () => publish(sequence))
   const after = rendererPerformance.snapshot().consumers.composer.hidden
-  expect(useAppStore.getState().sessions[0]?.status.detail).toBe('Working observation 10')
+  const latest = `Working observation ${updates}`
+  expect(useAppStore.getState().sessions[0]?.status.detail).toBe(latest)
   expect(dom.container.querySelector('[aria-label="Interrupt the current turn"]')).toBeTruthy()
   await show(true)
   expect(dom.container.querySelector('.tiptap')).toBe(editor)
   expect(editor.editor.state.selection).toMatchObject({ from: 3, to: 6 })
   expect(dom.draft()).toBe('Keep my draft')
   await dom.click('.composer-agent-identity button')
-  expect(document.querySelector('.agent-state-face__facts')?.textContent).toContain('Working observation 10')
-  expect({ changes: after.changes - before.changes, commits: after.commits - before.commits }).toEqual({ changes: 0, commits: 0 })
+  expect(document.querySelector('.agent-state-face__facts')?.textContent).toContain(latest)
+  const delta = { changes: after.changes - before.changes, commits: after.commits - before.commits }
+  expect(delta).toEqual({ changes: 0, commits: 0 })
+  Object.assign(task.meta, { benchmark: { [type]: { updates, ...delta } } })
 })
 
 it('updates the original Composer control when Agent status changes', async () => {

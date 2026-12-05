@@ -410,7 +410,7 @@ it.each(['failure', 'equal revision', 'higher revision', 'previous source'] as c
     else expect(state.timelines[sibling.id]).toEqual(late)
   })
 
-it.each([1, 32])('keeps late membership bodies only for current consumers after %i background receipts settle', async count => {
+it.for([1, 32])('keeps late membership bodies only for current consumers after %i background receipts settle', async (count, { task }) => {
   const cold = Array.from({ length: count }, (_, index) => agent(`settled-${index}`))
   const visible = agent('opened-during-read'), pending = agent('still-awaiting-receipt')
   const sessions = [...cold, visible, pending]
@@ -451,6 +451,9 @@ it.each([1, 32])('keeps late membership bodies only for current consumers after 
   observe(cold[0]!)
   await vi.waitFor(() => expect(useAppStore.getState().timelines[cold[0]!.id]?.items[0]?.content).toBe('Reopened'))
   expect(read).toHaveBeenCalledExactlyOnceWith(cold[0]!.control)
+  Object.assign(task.meta, { benchmark: { [`settled-${count}`]: {
+    settled: count, coldItemReads: materialized, batchRequests: histories.mock.calls.length, reopenRequests: read.mock.calls.length
+  } } })
 })
 
 it('reports a failed membership batch only to consumers still waiting for it', async () => {
