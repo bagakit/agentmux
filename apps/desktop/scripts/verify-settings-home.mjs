@@ -277,7 +277,7 @@ try {
     assert.equal(capture.exitCode,0,render.failure?.message)
     assert.equal(render.passed,true,render.failure?.message)
     if (domains) {
-      assert.equal(render.frames.length,13 + render.catalog.length, 'Full domain navigation review')
+      assert.equal(render.frames.length,16 + render.catalog.length, 'Full domain navigation review')
       for (const { id } of render.catalog) assert.ok(render.frames.some(frame => frame.file === `${id}.png` && frame.page === id), 'Missing original editor: ' + id)
     } else {
       assert.ok(render.catalog.length>0)

@@ -32,11 +32,10 @@ it('the catalog and Overview separate Attention Operations from Infra and Organi
   const groups = settingsNavGroups('')
   expect(groups.map(group => group.id)).toEqual([
     'preferences', 'messages', 'capsule', 'toolkit', 'mobile', 'agents',
-    'human-context', 'mote', 'connectors', 'work', 'know', 'space', 'browser-use', 'automation', 'cluster'
+    'human-context', 'mote', 'connectors', 'work', 'space', 'browser-use', 'automation', 'cluster'
   ])
   expect(groups.find(group => group.id === 'mote')?.items.map(module => module.id)).toEqual(['mote', 'mote-threads', 'mote-promotion', 'context-subscriptions'])
-  expect(groups.find(group => group.id === 'work')?.items.map(module => module.id)).toEqual(['focus', 'survey', 'goals'])
-  expect(groups.find(group => group.id === 'know')?.items.map(module => module.id)).toEqual(['notes'])
+  expect(groups.find(group => group.id === 'work')?.items.map(module => module.id)).toEqual(['focus', 'survey', 'goals', 'notes'])
   expect(groups.find(group => group.id === 'space')?.items.map(module => module.id)).toEqual(['space', 'topic'])
   for (const [query, id] of [['SOUL', 'mote'], ['research', 'survey'], ['notebook', 'notes']])
     expect(visibleSettingsSections(query!).some(module => module.id === id)).toBe(true)
@@ -45,7 +44,9 @@ it('the catalog and Overview separate Attention Operations from Infra and Organi
   expect(headings).toEqual(groups.map(group => group.title))
   expect(headings).not.toContain('Workflows')
   expect(headings).not.toContain('Saved configuration')
-  expect(dom.container.querySelector('[data-settings-section="notes"]')).not.toBeNull()
+  const recall = dom.container.querySelectorAll('[data-settings-directory] [data-settings-section="notes"]')
+  expect(recall).toHaveLength(1)
+  expect(recall[0]?.textContent).toContain('Recall')
   await section('space')
   expect([...dom.container.querySelectorAll('[data-workflows-manage]')].map(node => node.getAttribute('data-workflows-manage'))).toEqual(['topics', 'projects'])
 })
@@ -70,7 +71,14 @@ it('Survey and Mote use original surface and floating owners; navigation does no
 
 it('Recall guide links reveal the matching text while preserving the Note draft and selection', async () => {
   const close = vi.fn(), save = vi.spyOn(api.config, 'save'), write = vi.spyOn(api.notebooks, 'apply')
-  await dom.render(<SettingsPanel initialSection="notes" onClose={close} />)
+  await dom.render(<SettingsPanel onClose={close} />)
+  const entry = 'nav [data-settings-target="notes"]'
+  expect(dom.container.querySelectorAll(entry)).toHaveLength(1)
+  expect(dom.container.querySelector(entry)?.textContent).toBe('Recall')
+  expect(dom.container.querySelectorAll('nav [data-settings-target^="notes:"]').length, 'Recall guides stay out of navigation').toBe(0)
+  await section('notes')
+  expect(dom.container.querySelector(entry)?.getAttribute('aria-current')).toBe('page')
+  expect(dom.container.querySelector('[data-settings-field="daily"]')?.closest('details')?.open).toBe(false)
   const selector = 'input[aria-label="Notes body text size"]'
   const editor = dom.container.querySelector<HTMLInputElement>(selector)!
   await act(async () => {
@@ -82,11 +90,17 @@ it('Recall guide links reveal the matching text while preserving the Note draft 
   ] as const) {
     const match = settingsCatalog.searchResults(query).find(result => result.module.id === 'notes')
     expect(match?.targets).toContainEqual(expect.objectContaining({ id: field, kind: 'info', title }))
-    await section(`notes:${field}`)
+    const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search settings"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await dom.click(`[data-settings-search-result="notes:${field}"]`)
     const guide = dom.container.querySelector(`[data-settings-field="${field}"]`)
     expect(guide?.textContent).toContain(title)
     expect(guide?.closest('details')?.open).toBe(true)
-    expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe(title)
+    expect(document.activeElement).toBe(guide)
+    expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('Recall')
     expect(dom.container.querySelector(selector)).toBe(editor)
     expect(editor.value).toBe('21')
   }
@@ -94,6 +108,14 @@ it('Recall guide links reveal the matching text while preserving the Note draft 
   expect(close).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()
+})
+
+it('a direct Recall guide request still opens its paragraph in the Recall editor', async () => {
+  await dom.render(<SettingsPanel navigationRequest={{ section: 'notes', field: 'thought-card' }} onClose={() => {}} />)
+  const guide = dom.container.querySelector('[data-settings-pane="notes"] [data-settings-field="thought-card"]')
+  expect(guide?.closest('details')?.open).toBe(true)
+  expect(document.activeElement).toBe(guide)
+  expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('Recall')
 })
 
 it('Open Recall preserves the selected page and workface even while its saved notebook is unconfirmed', async () => {
@@ -145,7 +167,8 @@ it('visiting the new management modules keeps the original Space draft and cause
   for (const id of ['mote', 'survey', 'notes']) await section(id)
   const trigger = dom.container.querySelector('[aria-label="Settings section"]')!
   await act(async () => trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
-  expect(document.querySelector('[role="menu"] [data-settings-target="notes"]')?.textContent).toBe('Note')
+  expect(document.querySelector('[role="menu"] [data-settings-target="notes"]')?.textContent).toBe('Recall')
+  expect(document.querySelector('[role="menu"] [data-settings-target^="notes:"]')).toBeNull()
   expect(document.querySelector('[role="menu"] [data-settings-target="mote"]')?.textContent).toBe('Motes')
   const project = document.querySelector<HTMLElement>('[role="menuitemradio"][data-settings-target="space"]')!
   expect(project.textContent).toBe('Project')

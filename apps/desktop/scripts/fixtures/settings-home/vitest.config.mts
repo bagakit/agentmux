@@ -10,6 +10,8 @@ assert.ok(evidence, 'The isolated test has an explicit evidence directory')
 mkdirSync(evidence, { recursive: true })
 const mutant = process.env.AGENTMUX_SETTINGS_HOME_MUTANT
 const edits: Record<string, [string, string, string]> = {
+  recallGuide: ['components/settings/modules/notes.tsx', '  searchTargets: [',
+    '  subpages: recallGuides.map(({ id, title }) => ({ field: id, title, revealField: true as const })), searchTargets: ['],
   browserDomain: ['components/settings/settings-catalog.ts', "domain: 'Infra', id: 'browser-use'", "domain: 'User Interface', id: 'browser-use'"],
   domain: ['components/settings/settings-catalog.ts', "domain: 'User Interface', id: 'mobile'", "domain: 'Infra', id: 'mobile'"],
   disclosure: ['components/SettingsPanel.tsx', 'if (parent instanceof HTMLDetailsElement) parent.open = true', 'if (parent instanceof HTMLDetailsElement) void parent.open'],

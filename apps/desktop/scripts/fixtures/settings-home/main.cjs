@@ -1044,6 +1044,15 @@ app.whenReady().then(async () => {
           await until(`${node(pane + ' [data-cluster-page="' + page + '"]')}?.checkVisibility()`, page + ' editor visible')
         }
         await capture(id, id, 'dark')
+        if (id === 'notes') {
+          assert.equal(await title(), 'Recall')
+          await fill('[aria-label="Search settings"]','知识卡')
+          await click(node('[data-settings-search-result="notes:thought-card"]'))
+          await until('document.activeElement.dataset.settingsField === "thought-card" && document.activeElement.closest("details")?.open')
+          assert.equal(await title(), 'Recall')
+          await capture('recall-guide','notes','dark','ThoughtCard')
+          await click(node('[aria-label="Clear settings search"]'))
+        }
       }
       await theme('light')
       await resize(500,840)
@@ -1057,6 +1066,16 @@ app.whenReady().then(async () => {
       await click(node('[role=menuitemradio][data-settings-target="continuity"]'))
       await until(`!!document.querySelector('[data-settings-pane="continuity"]:not([hidden])')`)
       await capture('recovery','continuity','light')
+      await nav('notes')
+      await read(`${node('[data-settings-pane="notes"]')}.scrollTop = 0`)
+      await capture('recall-compact','notes','light')
+      await click(node('.settings-section-picker'))
+      await until('!!document.querySelector("[role=menuitemradio]")')
+      const recall = node('[role=menuitemradio][data-settings-target="notes"]')
+      assert.equal(await read(`${recall}.textContent`), 'Recall')
+      await read(`${recall}.scrollIntoView({block:'center'})`)
+      await capture('recall-picker','notes','light','Menu')
+      await click(recall)
       await resize(320,700)
       await nav('overview')
       await checkCompact()
