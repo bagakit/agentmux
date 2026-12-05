@@ -1,3 +1,4 @@
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import { installNativePopover, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
@@ -203,7 +204,7 @@ it('a confirmed reminder returns to the permanent Mote shortcut after a surface 
     retiredRuns: [], createdAt: h.selectedMote.createdAt, updatedAt: 4,
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: 4 }
   }
-  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: coreFact } }))
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent({ type: 'agent-session', session: coreFact }) }))
   expect(container.querySelector('[data-mote-attention]')).toBeNull()
   await act(async () => useAppStore.setState({ mainSurface: 'board' }))
   const launcherFocus = vi.spyOn(h.launcher, 'focus'), searchFocus = vi.spyOn(h.search, 'focus')

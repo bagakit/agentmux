@@ -1,3 +1,4 @@
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import { installNativePopover, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { PmoTeamsTopicEntry } from '../src/renderer/src/components/PmoTeamsTopicEntry'
@@ -117,7 +118,7 @@ async function confirmPending(h: Fixture) {
   }
   // Typed Core publication into the actual renderer reducer. This confirms the
   // UI contract without claiming a real Provider/native receipt was produced.
-  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: coreFact } }))
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent({ type: 'agent-session', session: coreFact }) }))
   const projected = useAppStore.getState().sessions.find(session => session.id === h.selectedMote.id)!
   expect(projected.kind).toBe('agent')
   if (projected.kind !== 'agent') throw new Error('Actual confirmed Agent projection missing')
