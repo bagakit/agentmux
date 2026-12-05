@@ -174,7 +174,7 @@ Agent 引用通知按原顺序列出一个或多个 `a2a` 节点，结束于 `</
 
 Focus 引用的起始行是 `<amux:ref kind="focus-selection" read-via="focus read --ref -">`。正文给出点击时固定的 Project Space 或 Collection 类别、原 Host 以及所选 Focus 成员标识。多选 Agent 菜单的引用以独立的 Focus 选区标记开头，逐项提供 Host 和原 Focus 成员标识。该引用按列出的成员读取，可跨组且没有整组读取模式。标识中的换行和分隔符在呈现时转义，引用不内联卡片事实、历史或 CLI 的 JSON 入参。收尾使用独立的 `</amux:ref>` 行。CLI 从文件或 stdin 接收独立的完整引用。先按协议边界分隔 Host、成员与类别，再解码标识。旧版 `read-via="focus read --help"` 声明维持原字节，能唯一还原范围时可直接读取。旧版单个类别值「未确认」与未确认类别桶同形，须沿原结构化范围读取。[协议模板及示例](../../packages/core/protocols/focus-reference.amux.prompt.md)
 
-Agent 来源使用 `kind="agent-context"` 和 `read-via="agent context --help"`，正文携可读取原 Session 的准确 Host 与 SID。只持有已保存的 Provider 对话时使用 `kind="native-context"` 和 `read-via="agent native history --help"`，正文携读取该对话的原 locator。跨 Core 缺少可读路由时，交接可携原 owner 的有界历史页和读取缺口。本次任务与原资料分别交付。
+Agent 来源使用 `kind="agent-context"` 和 `read-via="agent context --help"`，正文携可读取原 Session 的准确 Host 与 SID。`amux agent context --host HOST --session SID` 的 Host 是受理这次读取的 Core 所识别的路由。`local` 指该 Core 自己，仅在它持有原 Session 时使用。跨 Core 不照搬另一端的 Host 别名。缺少可读路由时保留原来源与读取缺口，交接可携原 owner 的有界历史页。只持有已保存的 Provider 对话时使用 `kind="native-context"` 和 `read-via="agent native history --help"`，正文携读取该对话的原 locator。本次任务与原资料分别交付。
 
 独立声明可跟在原平台说明后，之后以两个 LF 接原任务正文。同次附带 Browser 观察时按上文容器边界一并交付。阅读器保留原声明和任务正文，读取用法沿实际注册的 `focus read --help`。原输入冻结后的引用与重试沿[输入环境判定与复用边界](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)。Focus 组范围与咨询行为沿[项目组讨论与建议](../design/behavior/focus-context.md#项目组讨论与建议)。
 

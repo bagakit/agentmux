@@ -19,9 +19,11 @@
 
 ### Agent 与协作
 
-| 要做的事 | Core 指南 |
+| 要做的事 | Core 指南与命令范围 |
 | --- | --- |
-| 查找已有 Agent、选择接手者、核对派生和交接结果 | [Agent](../../packages/core/guides/modules/agent.md#derive-and-take-over) · [新建与分叉](../../packages/core/guides/actions/agent-open.md) · [候选查询](../../packages/core/guides/modules/focus.md) |
+| 查询派生设置，按支持单来源的已保存用户动作新建或分叉 | [`settings derived-actions` 的查询与编辑范围](../settings-catalog.md#agents) · [`agent open --derive`](../../packages/core/guides/actions/agent-open.md) |
+| 查找已有 Agent、读取原会话 | [`agent ls` 查各状态的会话](../../packages/core/guides/modules/agent.md) · [`focus agents` 查已加载的 Agent 目录](../../packages/core/guides/modules/focus.md) · [`agent context` 的来源路由](../specs/amux-protocol.md#资料引用) |
+| 选择接手者、核对接手回执 | [已有 Agent 接手](../../packages/core/guides/modules/agent.md#derive-and-take-over) · [新建接手](../../packages/core/guides/actions/agent-open.md) |
 | 打开 Agent、投递首条任务、提交 Mote 首问 | [agent-open](../../packages/core/guides/actions/agent-open.md)、[agent](../../packages/core/guides/modules/agent.md) |
 | Agent 的检查、输入、输出、对话读取与生命周期 | [agent](../../packages/core/guides/modules/agent.md) |
 | 同步问题、权限请求与原生会话 | [agent](../../packages/core/guides/modules/agent.md)、[agent-native](../../packages/core/guides/actions/agent-native.md) |

@@ -16,7 +16,7 @@ Mote 的公开定位关系由同一 [`AgentMuxSpatialStateStore`](../../packages
 
 [Core 的 Derive 目录](../../packages/core/src/agent-derived-actions.ts)按动作与来源数给出目标类型和交接选项。Settings 保存各动作的默认项，Desktop 在明确来源后读取，提交时冻结本次选择。普通任务沿原输入通路投递。[正式接手](../design/behavior/session-recovery.md#接手原会话的工作)按接收者区分两条路径。
 
-- **已有 Agent**。Desktop 的 [existing-takeover](../../apps/desktop/src/renderer/src/lib/existing-takeover.ts)保留完整原请求。[Core 交接](../../packages/core/src/public-rpc-takeover-delivery.ts)按操作 ID 在[原消息日志](../../packages/core/src/agent-global-message-queue.ts)记录双方 Runtime、原请求和交接输入的摘要。核对接收方、准确 Run、输入条件与原会话投递回执。检查只读，恢复后待核对的日志不能推进来源操作。此路径不写创建关系或新增空间位置。
+- **已有 Agent**。Desktop 的 [existing-takeover](../../apps/desktop/src/renderer/src/lib/existing-takeover.ts)保留完整原请求。[Core 交接](../../packages/core/src/public-rpc-takeover-delivery.ts)按操作 ID 在[原消息日志](../../packages/core/src/agent-global-message-queue.ts)记录双方 Runtime、原请求和交接输入的摘要。仅当跨 Runtime 交接依赖动态读取的上下文时，由原入口按操作暂存待提交内容，随路由原子写入，重试时按原目标和摘要核对。首次读取会话页时沿用已核对的来源，发现 Run 或 Runtime 不符时不得将该页作为原交接内容。交付或明确继续时，确认接收方已持久受理后释放暂存。仅观察到接收记录、受理身份仍待核实或恢复后待检查时保留原件。长期路由索引和只读检查均不携带正文。核对接收方、准确 Run、输入条件与原会话投递回执。检查只读，恢复后待核对的日志不能推进来源操作。此路径不写创建关系或新增空间位置。
 - **新建 Agent**。Desktop 将选择编入 `agent.open` 的 `takeover-agent` 请求。Core 确认接收者创建、交接输入和空间保存后继续原请求。`space.inspect` 只读原回执。已有创建记录仍可沿原字段核对。
 
 转移 Automation 与关闭原 Run 各有自己的操作 ID。Host 核对转移资格与原事务，Core Stop 核对原 Run。两项都选时，须先得到转移回执。新增交接项时由动作声明支持范围，原业务 owner 校验并提交。[接手执行与检查](../../packages/core/src/public-rpc-service.ts)
