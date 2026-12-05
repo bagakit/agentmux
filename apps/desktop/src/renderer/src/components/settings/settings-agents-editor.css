@@ -94,7 +94,7 @@
 .provider-comparison__viewport thead { position: sticky; inset-block-start: 0; z-index: 1; }
 .provider-comparison__viewport thead th:first-child { border-start-start-radius: var(--radius); }
 .provider-comparison__viewport thead th:last-child { border-start-end-radius: var(--radius); }
-.provider-comparison__viewport tbody tr:last-child > * { border-block-end: 0; }
+.provider-comparison__viewport tbody tr:last-child > :where(th, td) { border-block-end: 0; }
 .provider-comparison__viewport tbody tr:hover,
 .provider-comparison__viewport tbody tr:focus-within { background: var(--surface-1); }
 .provider-comparison__viewport tbody tr[data-selected='true'] { background: var(--surface-2); }

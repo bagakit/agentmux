@@ -45,7 +45,7 @@
 .recovery-series--checking .recovery-chart-line, .recovery-series--start-wait .recovery-chart-line { stroke-dasharray:4 4; }
 .recovery-chart-axis { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); padding-inline:5.3% 2.4%; }
 .recovery-chart-axis button { position:relative; text-align:left; min-width:0; padding:0; min-height:20px; cursor:pointer; color:var(--text-2); background:transparent; border:0; border-top:2px solid var(--line-soft); font-size:10px; font-variant-numeric:tabular-nums; }
-.recovery-chart-axis button:last-child span { position:absolute; inset-inline-end:0; top:3px; }
+.recovery-chart-axis button:last-child > .recovery-chart-tick { position:absolute; inset-inline-end:0; top:3px; }
 .recovery-chart-axis button[aria-pressed=true], .recovery-chart-axis button:hover { border-top-color:var(--green); }
 .recovery-heatmap { display:grid; gap:3px; margin-top:var(--sp-3); }
 .recovery-heatmap-row { display:grid; grid-template-columns:minmax(106px,1.9fr) repeat(12,minmax(0,1fr)); gap:3px; align-items:center; }
@@ -89,7 +89,7 @@
   .recovery-waterfall li { grid-template-columns:auto minmax(0,1fr) minmax(44px,20%); }
   .recovery-heatmap-row { grid-template-columns:minmax(70px,1.15fr) repeat(12,minmax(0,1fr)); gap:2px; }
   .recovery-chart { padding-inline:var(--sp-2); }
-  .recovery-chart-axis button:nth-child(9) span { display:none; }
+  .recovery-chart-axis button:nth-child(9) > .recovery-chart-tick { display:none; }
 }
 
 .recovery-text-action { margin-inline-start:auto; border:0; padding:0; background:transparent; color:var(--accent, var(--green)); cursor:pointer; font-size:var(--fs-meta); }

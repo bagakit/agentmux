@@ -65,7 +65,7 @@ export function RecoveryActivityCharts({ snapshot, filter, onFilter }: {
         <div className="recovery-chart-axis" aria-label="Choose a time slice">{Array.from({ length: columns }, (_, index) =>
           <button type="button" key={index} aria-label={`Time slice ${range(index)}`} title={range(index)}
             aria-pressed={selectedSlice(index) && !filter?.group}
-            onClick={() => toggle(index)}><span>{(index === 0 || index === 4 || index === 8 || index === columns - 1) && clockTime(at(index === columns - 1 ? columns : index))}</span></button>)}</div>
+            onClick={() => toggle(index)}><span className="recovery-chart-tick">{(index === 0 || index === 4 || index === 8 || index === columns - 1) && clockTime(at(index === columns - 1 ? columns : index))}</span></button>)}</div>
       </> : <p className="recovery-chart-empty">No queue transitions were observed in this window.</p>}
     </section>
     <section className="recovery-chart" aria-labelledby={`${gradient}-heat`}>
