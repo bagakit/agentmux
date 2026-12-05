@@ -1,0 +1,30 @@
+/* Only the host frame differs. Zone, Tab, Region and file controls keep their shared styles. */
+.mote-workface, .mote-workface__original, .mote-workface__body {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+}
+.mote-workface { height: 100%; flex-direction: column; container-type: inline-size; }
+.mote-workface__body { position: relative; }
+.mote-workface__original { flex-direction: column; }
+.workspace-files-scope { flex-shrink: 0; padding: 3px 6px; color: var(--text-3); background: transparent; border: 1px solid var(--line-soft); text-align: left; font-size: 11px; white-space: nowrap; border-radius: var(--radius-sm); }
+.workspace-files-scope:hover { color: var(--text); background: var(--surface-3); }
+
+.mote-space-frame { display: flex; flex-direction: column; min-width: 0; min-height: 0; container: mote-space / inline-size; }
+.mote-space-frame > .workbench-shell { flex: 1; }
+.mote-space-frame__name { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); font-weight: 600; }
+.mote-space-frame__actions { display: flex; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; gap: 6px 10px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
+.mote-space-frame__primary, .mote-new-discussion > summary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 34px; padding: 5px 10px; box-sizing: border-box; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); cursor: pointer; }
+.mote-space-frame__primary { color: var(--text); background: var(--surface-2); border-color: var(--line-soft); }
+.mote-space-frame__primary:hover, .mote-new-discussion > summary:hover { background: var(--surface-3); color: var(--text); }
+.mote-space-frame__primary:focus-visible, .mote-new-discussion > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.mote-new-discussion { min-width: 0; max-width: 100%; }
+.mote-new-discussion > summary { list-style: none; }
+.mote-new-discussion > summary::-webkit-details-marker { display: none; }
+.mote-new-discussion[open] > summary svg { transform: rotate(90deg); }
+.mote-new-discussion__body { width: 360px; max-width: 100%; padding: 8px 0 2px; }
+.mote-new-discussion__body > .mote-cooperation-entry { min-width: 0; margin: 0; }
+.mote-new-discussion__body .mote-cooperation-entry__shortcut { display: none; }
+.mote-space-frame__issue { flex-basis: 100%; max-width: 520px; margin: 0; }
+.mote-profile__start .mote-new-discussion__body { width: auto; }
