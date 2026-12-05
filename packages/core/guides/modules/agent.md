@@ -119,6 +119,23 @@ owner. Never mint a second operation for an unknown outcome. To explicitly conti
 repeat the same delivery request. The recipient keeps its own Session, parent
 and Mote roles. This operation has no creation record in `agent takeover ls`.
 
+To find a handoff without the original request, an authenticated person or
+device can run `agent takeover deliver ls --input FILE|-` at the original
+ingress Core. For example, read the handoffs sent by Session S on Runtime R.
+
+```json
+{"expectedRuntimeId":"INGRESS","direction":"outgoing","subject":{"runtimeId":"R","agentSessionId":"S"},"limit":20}
+```
+
+Use `incoming` with the receiving Session to look from the other end. Keep the
+owner, direction and subject fixed when passing `nextCursor` as `cursor`.
+Each page reads 50 records by default, up to 100. Both directions return the
+same operation and original input key. Check each `handoff` separately. A
+recorded route alone cannot prove delivery, transfer, Stop or completion.
+`coverage.unindexed` warns that some older records on this Core lack endpoint
+references. Use the full request with `deliver inspect` for those operations.
+A native-only source can have a null Session ID. This read never resends work.
+
 For a new Agent taking over at a chosen destination, read `amux --help --full agent open`
 and [space](space.md "amux:ref args"). Core qualifies the source and supplies its context.
 Keep the exact operation for inspection. `agent takeover ls` reads selected-owner
