@@ -2017,15 +2017,16 @@ function TerminalViewOwner({
         // A dropped startup resize is queued before the bytes it governed. Apply that owner
         // fact above before recovering those bytes: alternate buffers cannot reflow columns
         // discarded while parsing on the old grid.
-        let composed = composeTerminalLiveOutputWrite(taken.batch, cursor)
-        if (droppedPendingThrough > cursor || composed.gap) {
-          const beforeRecovery = cursor
+        // take() stops at the next hole. Only the prefix can be missing, so
+        // defer copying and masking the batch until the parser cursor settles.
+        const throughByte = Math.max(droppedPendingThrough, taken.batch[0]!.startByte)
+        if (throughByte > cursor) {
           // A replay can include the queued query itself. Only parse the missing prefix
           // as history so the original live bytes keep their parser side effects.
-          await backfillRetainedOutput(Math.max(droppedPendingThrough, taken.batch[0]!.startByte))
+          await backfillRetainedOutput(throughByte)
           if (disposed) return
-          if (cursor !== beforeRecovery) composed = composeTerminalLiveOutputWrite(taken.batch, cursor)
         }
+        const composed = composeTerminalLiveOutputWrite(taken.batch, cursor)
         if (composed.gap) {
           readingCutKnown = false
           if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
