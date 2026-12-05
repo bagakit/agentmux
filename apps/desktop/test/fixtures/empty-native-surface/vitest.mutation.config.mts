@@ -28,7 +28,7 @@ export const mutations: Record<string, Array<[string, string, string]>> = {
   // The new Tab is appended at the end of the Group instead of beside the original.
   'tab-not-beside': [[spatial, '    const placement = applySpatialPlacement(ports.get(), topics, target, surface, from, options?.besideTabId)', '    const placement = applySpatialPlacement(ports.get(), topics, target, surface, from)']],
   // A remount mints a fresh operation and creates a second conversation.
-  'remount-mints-fresh': [[helper, "  const requestId = await recoveryOperationId(source, 'start-new')\n  assertSource(source, current)\n  const original = await inspectRecoveryRequest(source, 'start-new')\n  if (original) return original\n",
+  'remount-mints-fresh': [[helper, "  const requestId = await recoveryOperationId(source, 'start-new')\n  assertSource(source, current)\n  const original = await inspectRecoveryRequest(source, 'start-new')\n  if (original && (original.report?.agent || !unissuedRecoveryStart(useAppStore.getState().spatialRequests[requestId]))) return original\n",
     "  const requestId = 'start-new:' + crypto.randomUUID()\n  assertSource(source, current)\n"]],
   // The surface keeps the restore button next to the new action.
   'restore-kept': [[actions, '    {startNew ? <StartNewConversation source={source} executorId={startNew.executorId} /> : hideRestore ? null : <button',

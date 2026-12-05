@@ -852,6 +852,40 @@ describe('a Session Core holds no native conversation for', () => {
     expect(state.layouts[scratch.id]!.groups[0]!.tabOrder).toEqual([tab.id, binding.tabId])
     expect(state.agentComposerDrafts.original).toBe('Original unsent draft')
   })
+  it.each(['held', 'replaced'])('continues an unissued creation only on explicit action at the original Region (%s)', async placement => {
+    const execute = useAppStore.getState().executeControl
+    const intercept = vi.spyOn(useAppStore.getState(), 'executeControl').mockImplementation((request, signal, options) =>
+      execute(request, signal, request.operation === 'agent.open' ? { ...options, authorize: launch => !launch } : options))
+    await mount(); await button('Start a new conversation here')
+    const requestId = await recoveryOperationId(source, 'start-new')
+    const original = useAppStore.getState().spatialRequests[requestId]!
+    expect(original.originalFailure).toMatchObject({ step: 'target', code: 'RECOVERY_SOURCE_CHANGED' })
+    const before = useAppStore.getState(), order = before.layouts.workspace!.groups[0]!.tabOrder
+    expect(before.layouts.workspace!.groups[0]!.activeTabId).toBe(source.tabId)
+    await button('Start a new conversation here')
+    intercept.mockRestore()
+    await inspectRecoveryRequest(source, 'start-new')
+    expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+    if (placement === 'replaced') {
+      const tab = createWorkbenchTab(original.tabId, { regionId: original.regionId, kind: 'agent', phase: 'launching',
+        workspaceId: source.workspaceId, sessionId: 'replacement' })
+      await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs, [tab.id]: tab } })))
+      await button('Start a new conversation here')
+      expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+      expect(useAppStore.getState().tabs[tab.id]).toMatchObject(tab)
+      return
+    }
+    vi.mocked(api.sessions.launchAgent).mockRejectedValue(new Error('Original receipt unknown'))
+    await button('Start a new conversation here')
+    expect(api.sessions.launchAgent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      agentSessionId: original.agentSessionId, createOperationId: requestId
+    }))
+    const after = useAppStore.getState()
+    expect(after.spatialRequests[requestId]).toMatchObject({ tabId: original.tabId, regionId: original.regionId })
+    expect(after.layouts.workspace!.groups[0]!.tabOrder).toEqual(order)
+    await dom.render(null); await mount(); await button('Start a new conversation here')
+    expect(api.sessions.launchAgent).toHaveBeenCalledTimes(1)
+  })
   it('repeated clicks and a remount reuse the one original creation', async () => {
     let release!: () => void
     vi.mocked(api.sessions.launchAgent).mockImplementation(async input => { await new Promise<void>(resolve => { release = resolve }); return launched(input) })
