@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useLayoutEffect, type ComponentProps } from 'react'
+import { act, Profiler, useLayoutEffect, type ComponentProps } from 'react'
 import { appendFileSync } from 'node:fs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -128,22 +128,46 @@ it('shows in the first visible layout commit and preserves recovery state, addre
     detailsAndCopyFeedbackWarm: true, sameAddressAndStageDOM: true, originalDraftSelection: true, exactPendingRestoreWarm: true })
 })
 
-it('uses the visible alias in the initial commit while the actual presentation Stage retains its original lease', async () => {
+it('shows recovery in the first synchronous placement commit of a cold Survey alias', async () => {
+  const commits: { phase: string; recovery: boolean }[] = []
+  // StableWorkbenchView mounts parked, then confirms its actual slot in a layout effect.
+  await act(async () => root.render(<Profiler id="cold-alias" onRender={(_, phase) => {
+    commits.push({ phase, recovery: Boolean(container.querySelector('[data-browser-presentation-id="original-occurrence"] .browser-recovery')) })
+  }}><Frame visible={false} released={false} aliasVisible /></Profiler>))
+  expect(commits.slice(0, 2)).toEqual([
+    { phase: 'mount', recovery: false },
+    { phase: 'nested-update', recovery: true }
+  ])
+  expect(api.browser.registerPresentation).not.toHaveBeenCalled()
+})
+
+it('uses the visible alias in its first visible layout and retains the same Stage and lease after recovery', async () => {
+  await render(false, false, false)
+  const stage = container.querySelector<HTMLElement>('[data-browser-presentation-id="original-occurrence"]')!
+  expect(stage).not.toBeNull()
+  expect(container.querySelector('.browser-recovery')).toBeNull()
+  const bounds = { x: 20, y: 60, width: 640, height: 320 }
+  vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect(bounds))
   await render(false, false, true)
   expect(firstCommitFacts[0], 'A visible alias must not inherit the original owner false visibility').toBe(true)
-  expect(container.querySelector('.browser-recovery')).not.toBeNull()
-  await vi.waitFor(() => expect(api.browser.registerPresentation).toHaveBeenCalledTimes(1))
-  expect(api.browser.registerPresentation).toHaveBeenCalledWith(expect.objectContaining({ browserId: page.id,
-    occurrence: { presentationId: 'original-occurrence', location: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region' } } }))
-  const stage = container.querySelector('[data-browser-presentation-id="original-occurrence"]')
-  expect(stage).not.toBeNull()
-  await render(false, false, false)
+  expect(stage.querySelector('.browser-recovery')).not.toBeNull()
+  expect(api.browser.registerPresentation).not.toHaveBeenCalled()
+
+  page = { ...page, error: null }
   await render(false, false, true)
+  expect(stage.querySelector('.browser-recovery')).toBeNull()
+  expect(api.browser.registerPresentation).toHaveBeenCalledExactlyOnceWith({ browserId: page.id,
+    occurrence: { presentationId: 'original-occurrence', surface: 'survey',
+      location: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region' } },
+    geometry: { visible: true, bounds } })
+  await render(false, false, false)
+  expect(api.browser.updatePresentation).toHaveBeenLastCalledWith('original-lease', { visible: false })
+  await render(false, false, true)
+  expect(api.browser.updatePresentation).toHaveBeenLastCalledWith('original-lease', { visible: true, bounds })
   expect(container.querySelector('[data-browser-presentation-id="original-occurrence"]')).toBe(stage)
   expect(api.browser.registerPresentation).toHaveBeenCalledTimes(1)
   expect(api.browser.removePresentation).not.toHaveBeenCalled()
   expect(api.browser.release).not.toHaveBeenCalled()
-  await vi.waitFor(() => expect(api.browser.updatePresentation).toHaveBeenCalledWith('original-lease', { visible: false }))
   record({ case: 'actual-alias-and-lease', firstAliasLayout: firstCommitFacts[0], nonemptyLeaseRegistration: true,
     originalOccurrence: true, sameStageDOM: true, noLeaseRestartOrRemoval: true, actualHiddenGeometryUpdate: true })
 })
