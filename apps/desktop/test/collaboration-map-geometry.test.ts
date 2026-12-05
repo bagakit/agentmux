@@ -161,6 +161,10 @@ it('keeps short captions near the visible cubic and long phases clear of both en
   const right = { ...left, x: 100 }
   const long = 'Creation records · includes unconfirmed'
   expect(collaborationCaptionAnchor(path, right, left, 1, long)).toMatchObject({ x: 50, y: -30 })
+  // Point names occupy the upper side. A phase below the line must clear
+  // both hulls even when the text spans the entire gap at overview scale.
+  expect(collaborationCaptionAnchor(path, right, left, .3, long, 'below')).toMatchObject({ x: 50, y: 30 })
+  expect(collaborationCaptionAnchor(path, right, left, 1, 'Created', 'below')).toMatchObject({ x: 50, y: 18 })
   expect(collaborationCaptionAnchor(path, right, left, 1, 'Created')).toEqual({ x: 50, y: 18, dx: -100, dy: 0 })
   expect(collaborationCaptionAnchor(path.reverse(), left, right, 1, 'Created')).toEqual({ x: 50, y: 18, dx: 100, dy: 0 })
 })
