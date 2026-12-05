@@ -60,6 +60,7 @@ export function agentObservationInput(session: AgentSnapshot): Parameters<typeof
     status: session.status,
     retainedStatus: session.semanticStatus,
     nativeSourceConflict: nativeActivityConflicted(session),
+    nativeMemberActivity: session.nativeMemberActivity,
     currentActivity: session.currentActivity,
     mainSessionActivity: session.mainSessionActivity,
     ...(subagents ? { subagentSessions: subagents } : {}),

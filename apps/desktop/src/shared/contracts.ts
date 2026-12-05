@@ -1200,6 +1200,7 @@ export type SessionSnapshot = SessionSnapshotBase & (
       /** Core-owned fact that this Run's live output channel could not be re-established; absent means healthy. */
       terminalOutputChannel?: AgentTerminalOutputChannelState
       structuredPromptInput?: true
+      nativeMemberActivity?: NonNullable<AgentMuxAgentSession['nativeMemberActivity']>
       nativeTurnModel?: AgentMuxAgentSession['nativeTurnModel']
       nativeConfiguration?: AgentMuxAgentSession['nativeConfiguration']
       nativeInformation?: AgentMuxAgentSession['nativeInformation']

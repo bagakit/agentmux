@@ -3,7 +3,7 @@ import { nativeActivitySourceConflicted, nativeTargetSourceUnconfirmed } from '@
 
 /** Exact Core facts. Projection never discovers or adopts a native source. */
 export type AgentNativeSourceFacts = Pick<AgentMuxAgentSession,
-  'nativeHandle' | 'nativeHandlePersistence' | 'nativeBinding' | 'observedNativeHandle' | 'nativeSourceObservation' | 'nativeConfirmation'>
+  'nativeHandle' | 'nativeHandlePersistence' | 'nativeBinding' | 'observedNativeHandle' | 'nativeSourceObservation' | 'nativeConfirmation' | 'nativeMemberActivity'>
 
 /** Select the native fields without copying. The caller owns isolation before publication. */
 export function pickNativeSourceFacts(source: AgentNativeSourceFacts): AgentNativeSourceFacts {
@@ -13,6 +13,7 @@ export function pickNativeSourceFacts(source: AgentNativeSourceFacts): AgentNati
     ...(source.nativeHandlePersistence ? { nativeHandlePersistence: source.nativeHandlePersistence } : {}),
     ...(source.observedNativeHandle ? { observedNativeHandle: source.observedNativeHandle } : {}),
     ...(source.nativeSourceObservation ? { nativeSourceObservation: source.nativeSourceObservation } : {}),
+    ...(source.nativeMemberActivity ? { nativeMemberActivity: source.nativeMemberActivity } : {}),
     ...(source.nativeConfirmation ? { nativeConfirmation: source.nativeConfirmation } : {})
   }
 }

@@ -362,6 +362,9 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
       detail = latest.detail
       detailIsMessage = true
       detailKind = 'message'
+    } else if (activitySemantic === 'active' && session.kind === 'agent' && session.nativeMemberActivity) {
+      detail = 'Original conversation working · Terminal selection unknown'
+      detailKind = 'activity'
     } else if (state === 'running') detail = session.kind === 'agent' ? 'Run is alive · No current work signal' : 'Terminal context · No task signal'
     else if (state === 'done') detail = 'Ready for another prompt · No result observed'
   }

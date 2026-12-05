@@ -1039,6 +1039,7 @@ export function projectRuntimeEvent(
       nativeBinding: _nativeBinding,
       observedNativeHandle: _observedNativeHandle,
       nativeSourceObservation: _nativeSourceObservation,
+      nativeMemberActivity: _nativeMemberActivity,
       hookIngressObservation: _hookIngressObservation,
       hookDeliveryObservation: _hookDeliveryObservation,
       nativeConfirmation: _nativeConfirmation,
