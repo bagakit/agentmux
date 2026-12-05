@@ -237,7 +237,7 @@ Survey、Recall 的左下角导航菜单与展开时的侧栏标题区均提供�
 
 行为与身份归属见交互合同[《Agent Region 关闭与身份入口》](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。关闭命中区是 Region 的固定保留区；History 入口、阅读工具条、服务窗和长文本不能进入该区，不能仅提高层级后让两个控件视觉叠在一起。正常与窄分屏都保持原关闭尺寸、焦点环和完整可访问名称，不靠 hover 才找得到。
 
-已停止或关闭流程未确认的 Tab/Region「不能撞墙」及共享语义展示面在合法 Run 变化后的关闭约束只见交互合同[《Session、Run 与 View》](../behavior/session-recovery.md#sessionrun-与-view)。复用原 X、确认中的保留 Session 选项与服务窗，局部关闭和保存未知可辨；不增加第二条关闭工具栏，不用全页错误遮住原出口。
+已停止或关闭流程未确认的 Tab/Region「不能撞墙」及共享语义展示面在合法 Run 变化后的关闭约束只见交互合同[关闭最后一个 View](../behavior/session-recovery.md#关闭最后一个-view)。复用原 X、确认中的保留 Session 选项与服务窗，局部关闭和保存未知可辨；不增加第二条关闭工具栏，不用全页错误遮住原出口。
 
 Terminal 与 Activity 的 History 进入和返回行为只见交互合同[《Agent Region 关闭与身份入口》](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)；同一阅读面及返回控件须完整位于当前 Region 内容区内，保持原身份菜单和关闭保留区，不增加另一条入口或常驻工具栏。
 

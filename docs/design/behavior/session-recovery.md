@@ -18,6 +18,11 @@
 
 ### Session、Run 与 View
 
+- Agent Session 是 Core 持有的 Provider 语义身份；Run 是 ctxmux 进程身份；Tab/Region 是 Core 持有的持久空间身份，View 是 Client 的呈现实例。本节的 View 指承载一个 Session 的一处展示位置：承载它的一个 Region，或关联该 Agent 的 Browser；这与[《Tab、Tab Group 与 Region》](spaces-and-layout.md#tabtab-group-与-region)中作为整张工作视图（一个 Tab）的 View 不同。
+- Agent Session 的新 ID 分配沿[产品实体 ID 分配](spaces-and-layout.md#产品实体-id-分配)。既有 ID、已有链接与显式提供的合法原 ID 保持，不按新格式重写或收紧；Provider 原生 ID、Run 及空间身份各保原 owner。已持久化的创建／准备操作及已入队首句的收件身份重试时先沿原操作事实取回原 Session ID，不能因生成算法更新重复创建、改绑或重投首句；未知沿同一操作核对，不猜未创建。不新增分享别名、旧算法 fallback 或另一份身份注册表，ID 不构成权限凭证。
+
+#### 准备关闭与核对原操作
+
 已保存的 Tab 在没有任何真实摆放时，仍可从展示它的工作面关闭。已确认的原 Workspace 与 Tab 构成该关闭的目标，临时分组只用于呈现。准备、执行与保存沿同一关闭协调器和资源确认。若另一端在关闭保存前添加真实摆放，空间合并保留该位置及其 Tab、Region 和原草稿，关闭回执反映实际保存结果。另有实际摆放时仍按准确 occurrence 关闭。
 
 精确 Tab／Region 的安全关闭须对 GUI 与 CLI 提供同一个准备、执行和原结果查询协调入口，复用原 close planner／reconcile 与资源 owner，不以 raw graph remove、解绑或关窗口外壳代替。准备固定 occurrence、原文档 lifetime／generation／内容摘要与保存基线、在途编辑／保存、原 Session／Run、其他 View 和资源后果；正文不进入普通计划摘要。准备不停止或丢内容，返回前保留原操作记录；原 Session 尚未确认且没有获准的 Run Stop 时，真人可明确选择准确 Region witness 的 view-only 关闭，原 Session／历史／未知操作继续保留；这不把未知 Stop 资源当成功，也不停止未知 Run；preparedBy与实际批准／执行主体分别记录，managed Agent准备不授予自己 discard／stop 权限。
@@ -30,33 +35,51 @@
 
 关闭记录由原用户状态／关闭 owner持有，复用其按操作独立成员或存储边界；仅保存计划、原 actor、child引用和已得结果，不复制布局／草稿／子业务状态，也不将全部历史回执嵌入每次普通输入／布局保存。投影、原空间贡献、资源效果与各自保存分别确认。普通进程重启后 prepared不自动apply，派发未知只查询原child；原关闭 owner 提供按 actor／Host scope 的只读薄摘要列表与原操作查询，跨重启仍可发现 prepared／unknown ID。列表采用有界 live-page 游标，声明新成员与未确认读取范围，不复制 Native／草稿状态或新建索引 Store，不在输入或 render 热路径扫描历史；原工作面、草稿、Session／Run及所有未确认责任保留，迟到回执不能二次关闭替代目标。
 
+#### 普通输入与待答请求
+
 - Composer 普通 Prompt 的排队、投递时机、草稿归属与队列容量唯一见[《Composer 消息队列与紧凑状态》](conversation-input.md#composer-消息队列与紧凑状态)。Agent 正等待 typed interaction 时，排队的普通 Prompt 不能当作权限或问题的回答。用户在原生终端明确输入的按键仍可送达健康 Run；待答观察不能禁用该入口，原生输入也不能冒充 typed 回答成功、清除请求或扩大权限。界面保留真实待答事实与原生入口；无法确认是否已处理时显示待核实。
 - 同一健康 Run 已由合法输入推进后，准确 typed 回答仍通过原 Core owner 处理；新回答的输入边界以本次同一当前 Run 的权威事实为准，不能让过时的本地记账替代它。已有回答保留原请求、内容、操作身份与冻结输入范围，按原受据结算；回执未知不重新认领、不自动重放。权威边界未取得时如实说明边界未知与本次回答是否已实际提交，保留原请求、工作面和健康原生输入，不猜零、不以重启 Agent 清除记账。
-- Agent Session 是 Core 持有的 Provider 语义身份；Run 是 ctxmux 进程身份；Tab/Region 是 Core 持有的持久空间身份，View 是 Client 的呈现实例。本节的 View 指承载一个 Session 的一处展示位置：承载它的一个 Region，或关联该 Agent 的 Browser；这与[《Tab、Tab Group 与 Region》](spaces-and-layout.md#tabtab-group-与-region)中作为整张工作视图（一个 Tab）的 View 不同。
-- Agent Session 的新 ID 分配沿[产品实体 ID 分配](spaces-and-layout.md#产品实体-id-分配)。既有 ID、已有链接与显式提供的合法原 ID 保持，不按新格式重写或收紧；Provider 原生 ID、Run 及空间身份各保原 owner。已持久化的创建／准备操作及已入队首句的收件身份重试时先沿原操作事实取回原 Session ID，不能因生成算法更新重复创建、改绑或重投首句；未知沿同一操作核对，不猜未创建。不新增分享别名、旧算法 fallback 或另一份身份注册表，ID 不构成权限凭证。
+
+#### 关闭最后一个 View
+
 - 一个 Session 可以没有 View，也可以投影到多个 View。被关闭的 Region 或 Tab 之外仍有 View 承载同一 Session 时，关闭只改变展示布局。
 - **关闭 Agent 的最后一个 View，从任何入口都先问停止还是保留。** 关闭后某个 Agent Session 不再有任何承载它的 Region，也不再有关联它的 Browser 时，无论入口是分屏中关闭单个 Region、关闭 Tab，还是关闭关联该 Agent 的 Browser Region／Tab，都默认停止并二次确认，同时明确提供保留 Session 的选项；确认写明受影响的准确 Agent。关联 Agent 的 Browser 显示该 Agent 并提供打开与停止入口（见[从 Browser 创建 Agent](browser-workface.md#从-browser-创建-agent)），因此也算作该 Agent 的一个 View。不能因入口不同而静默只收起展示、留下没有任何 Region 的后台 Agent，也不能未经确认停止它。是否为最后一个 View 沿 Core 空间 owner 的准确绑定判定；绑定未知时照样确认，不猜还有其他 View。Terminal 的最后一个 View 关闭时直接停止 Run。
 - 关闭共享或尚未附着的语义 Session 展示面，没有停止 Run 的义务；同一 Session 合法更换 Run 不得阻断这次局部关闭，另一个健康 View 与当前 Session 保留。最后一个已退出展示面及实际 Run 资源收尾仍不能借迟到结果删除后来替换的 Run/Region。
 - **明确关闭的展示不能被后台观察重新打开。** 已应用的关闭沿 Core 空间 owner 保存准确 Tab／Region 及展示绑定的结果；后续 Session inventory、状态事件、连接恢复、迟到回执与普通重启不能仅因原 Session 仍存在、可恢复或没有 View，就补建独立 Tab 或复活已关闭的展示。后续明确重新打开原 Session 的操作才按本次位置意图创建展示，原 Session／Run 事实、原生身份、历史与恢复数据继续由原 owner 保留；同一 Session 的其他合法展示也不受局部关闭影响。关闭结果或耐久保存未确认时如实表达未知与核对动作，不猜关闭成功，不以删除 Session 或伪造退休阻止展示重现；Runtime 观察缺失也不构成主动关闭仍打开工作面的依据。
 - **已报错停止的 Session 也必须关得掉，不能进入无法处理的撞墙状态。** 当前同 Session 的 typed 进程事实已经 exited 时，用户关闭精确展示面不应再依赖停止该 Run；收起投影保留原语义 Session、历史、草稿和未知输入，不冒称退休或取消。关闭收尾未能在有界时间内确认时，保原 View 并说明结果未知，释放本次 UI 租约，让原保留 Session 的局部关闭选项与重试真正可达；迟到结果不能删除后来替换的 Run/Region，也不假称原 Stop 已取消。展示保存未确认不得堵死这个局部出口，仍持续说明本次布局耐久未知；running/unknown 的明确停止确认、文件未保存确认、Browser 资源义务及 App 退出/更新保存约束保持，不从错误文案或缺快照猜 exited。
+
+#### Stop 未确认与重试
+
 - **关闭没有完成时必须有下文。** 关闭要等 Runtime 收尾，这一等有上限；等不到回音说明 AgentMux 的握手没有走通，不说明该 Agent 坏了（[健康能力与未知状态](../../../AGENTS.md#健康能力与未知状态)）。超时后不能把用户卡在原地：要么让这次关闭落地，要么在服务窗写明哪一步没走通、最后确认的状态是什么、从当前状态真能走通的那一个动作。点击关闭后什么都没发生是不可接受的结果，用户无从判断是慢、卡住还是没点中。
 - **Stop 未确认时保留原操作的可执行下文。** 每次 Stop 都有一个操作身份，从发起入口（Region、Tab、Browser、Focus、Agent 菜单或 CLI）经 Core 到 Runtime 沿用同一身份；Core 为它保留逐阶段的回执，记录每个阶段（例如作废附着、Runtime 停止、Run 终局、Session 收尾）已确认的证据与尚未确认的缺口，并提供不改变任何状态的只读核对（公开 CLI `amux agent stop inspect`）。从任一入口停止准确 Session／Run，失败或超时后持续说明失败的阶段、该原 Run 最后已确认的状态或未知范围，以及从当前状态唯一可达的动作；原 Stop 尚可继续时，这个动作就是显式继续同一原 Stop 的入口；不能只关闭确认窗留下泛错误，不能把超时说成停止未发生或 Agent 未受影响。Session 上结局再也无法确认的旧恢复操作（例如原操作无法核实的 prepared resume 预留）不能让 Stop 永久以 `AGENT_SESSION_BUSY` 拒绝：Runtime fence 确认该操作没有遗留的孤儿 Run 后，Stop 接管并收口这项预留，保留原操作记录，不重放原操作的启动或输入；fence 尚未确认时，拒绝须点名原操作，并给出从当前状态唯一可达的动作。已确认退出的 Run 与仍登记的持久 Session 分开表达，用户明确停止仍由 Core 收尾原 Session 并保留其历史与恢复资料；不能从展示文案或位置缺失代签退休。后来换 Run 时，旧确认只针对原 Run，不借继续动作停止新 Run。原 Store 提交 Stop 时，副本携带的不可变接管证据必须与原已准入记录一致；不一致只拒绝这次收尾写入，保留原 Stop、Session 与原生回执，读取原完整记录后仍可沿同一操作继续。
 - 公共 `agent.stop` 用 `agent-session`／`self` target 表达停止当前 Run，用 `agent-run` target 与 `expectedRun` 表达冻结的准确 Run；CLI 以 `--session` 与可选 `--run` 选择。冻结 tag 沿每个服务边界保留；旧 owner 不认识 tag 时须在任何 Stop 前拒绝，不将字段静默丢弃或退回 current intent。指定冻结目标时沿原 Core `stopAgent` 对该准确 Run 执行，不能刷新为后来 Run，未指定时保留明确“停止当前 Run”的意图。已确认的关闭计划必须带冻结的原 Run 与原 child operation，CLI、Desktop 和复合关闭共用同一 Stop owner、原主体及转发权限。Run 已更换只拒绝这次过时停止，保留新 Run、原 Session、草稿与工作面；检查仍读取原操作回执，不以当前 Run 状态猜旧结果。
 - **一次没关成，不能让关闭按钮从此失效。** 关闭进行中占用一把防止重入的租约，这把租约在成功、失败、超时任一结局下都必须释放；永不落地的等待会永久扣住租约，之后的每次点击都被静默吞掉，连重试的路也被堵死。
 - **提示用户再关一次，那条路就必须走得通。** 停止是终局动作，不与 resize、attach、detach 这些改变附着状态的操作共用串行队列：那条队列保护中间态不被穿插，而停止没有需要保护的中间态，同一个 Run 停两次对 Runtime 是幂等的。停止的重试必须能越过该队列，因为卡在队首的往往正是上一次没有回执的停止。Core 对准确 Session／Run 已保留但未收口的 Stop lifecycle 操作，显式重试由原 owner 沿原 operation 核对已提交事实并继续收尾；不能另建互斥 reservation 使原操作永久拒绝重试，也不能仅以 Runtime 幂等为由把未知停止当作未发生，再提交新的停止操作。原操作的一个回执 reader 仍在等待，不占据之后显式继续的永久互斥等待：各次继续沿同一原身份独立核对，已确认的退休／收尾只落实一次，迟到旧 reader 不再移除其他 Run 或覆盖后来结果。继续仅针对原 Run，后来替换的 Run、其他操作及其恢复事实保持原边界。附着在**决定停止的那一刻**作废，不等 Runtime 回话。
+
+#### 移动投影
+
 - **“把这个 Agent 挪到另一个 Tab”必须移动，不能偷偷复制一份视图。** 搬动后原分屏不再保留被搬走的 Region，其他 Region、Session/Run 身份和正在执行的工作保持不变。GUI 与 Agent 控制入口必须能明确表达同一搬移动作；打开已有 Session 的额外投影不等于移动，不得把新增投影的回执报告成“已移动”。多 View 投影能力仍按上一条保留。
 - **投影可以被显式移动到另一个 display Workspace 的 Tab**（display Workspace 是展示位置所在的 Workspace，不是 Session 执行目录所属的资源 Workspace，见[概念词典](spaces-and-layout.md#统一概念与空间寻址)），这只搬动展示身份、不动 Agent 事实。cwd 归 Core（`session.workspacePath`，一个已在运行的进程的工作目录），移动**绝不改变** `session.workspacePath`——没有任何通道能让运行中的进程改换工作目录，所以移动后这条 Session 的 Tab **仍**如实显示它自己的工作目录（cwd），不冒用目标 Workspace 的磁盘路径或名字。移动是用户按 Region 显式发起的（Tab 菜单选目标 Workspace），落点复用既有的 selectSession 导航；新建 worktree **绝不**把任何 Session 的投影**自动移动**过去，创建 worktree 与移动投影是两个独立动作。
+
+#### 持久布局与冷启动恢复
+
 - Core 持久化**空间身份与布局**，Desktop 消费原事实并负责屏幕呈现，不复制 PTY、Replay、Agent 状态或进程生命周期。**布局恢复与 Session 恢复必须分开看待**：持久布局由 Core 空间 owner 保存，Session 身份与 Provider-native resume token 由 Core 语义 owner 保存；任一恢复失败都不能把另一项静默删掉。
   - **判据是「这一面有没有可在冷启动复活的身份」，不是「它属于哪一类面」**。Agent/Terminal 面持久化 Session/Run 落在哪张 Tab 的哪个 Region；**文件面同样持久化，含它的路径原样**——一个文件面只有 `{regionId, kind, workspaceId, path}`，没有运行时内容可剥，而它的 Tab 身份按[产品实体 ID 分配](spaces-and-layout.md#产品实体-id-分配)由 Workspace 与路径确定性派生，所以「存这一面」与「存这个路径」是同一件事，分不开。剥掉文件面会让纯文件 Tab 整个消失，让 Agent 加文件的分屏塌成单面。
-  - **Browser 保留最小恢复描述与原空间位置。** 原 Browser Tab／Region、地址及 Profile 资源引用沿[Browser 工作面恢复合同](browser-workface.md#browser-工作面-1)保全；活体页面句柄、瞬态快照与 navigation／loading／driving 状态不冒持久事实。重启沿[原 Browser owner](browser-workface.md)恢复，能力未确认时保原 Region、Retry 与持续服务说明，不以缺席删除工作面。
+  - **Browser 保留最小恢复描述与原空间位置。** 原 Browser Tab／Region、地址及 Profile 资源引用沿[Browser 页面恢复](browser-workface.md#页面记忆与按需恢复)保全；活体页面句柄、瞬态快照与 navigation／loading／driving 状态不冒持久事实。重启沿[原 Browser owner](browser-workface.md)恢复，能力未确认时保原 Region、Retry 与持续服务说明，不以缺席删除工作面。
   - **持久化了一个面，就必须有人在冷启动把它的内容装上**。文件面能存下来只是一半：若启动恢复不去加载那份文档，Tab 在、编辑器却报「不可用」——这比整个 Tab 消失更难诊断，因为看起来像文件坏了。**凡是新增一类可持久化的面，都要同时指明它冷启动时的加载入口**；没有加载入口的持久化是半成品，不许上线。
-- 切换 Workspace/Project 只改变可见投影，不销毁仍在使用中的 Workbench、xterm 实例或 ctxmux attachment；切回已打开终端不重放恢复态的约束唯一见[《Agent Composer 与 Terminal》](terminal-reading.md#agent-composer-与-terminal)中"切回一个已经打开过的终端"一条。
+- 切换 Workspace/Project 只改变可见投影，不销毁仍在使用中的 Workbench、xterm 实例或 ctxmux attachment。切回时遵守[原终端阅读与重放规则](terminal-reading.md#切回终端与重放)。
 - 应用重启与机器重启先恢复布局、再恢复语义 Session，唯一见下文[《工作面持久恢复与启动边界》](#工作面持久恢复与启动边界)；resume 与重新 attach 的画面几何见[《恢复与多 View 的终端尺寸》](terminal-reading.md#恢复与多-view-的终端尺寸)。
 - 运行期的工作面、焦点、草稿和待发消息保存沿[《保存合同》](persistence.md#保存合同)：界面里读到最新值不等于下一进程能读到，平台的 void 提交请求不能表述为 fsync 成功，保存失败在服务窗说明且不阻断健康 Agent。
+
+#### 持久化根目录与 Session Store
+
 - **重启恢复必须使用同一个持久化根目录**。同一 owner 在开发启动、打包 App、DMG 安装副本间沿用已确认的持久化根目录，不得各自生成一份 store。Core 空间图沿 [Core 状态目录或宿主显式配置的路径](../../../packages/core/src/spatial-state.ts)保存；Desktop 的 Agent Session store 由 [Electron 宿主](../../../apps/desktop/src/main/agent-session-store-path.ts)沿 `app.getPath('userData')` 注入，Core 不依赖 Electron。启动恢复前若发现路径身份不一致，必须保留原布局并在服务窗说明实际路径，不能把空 store 当成“没有 Session”。
 - **Session store 的陈旧锁不能把新 Agent 永久挡在门外**。写入锁带有可验证的 owner；owner 已退出时锁可回收。若锁文件为空、截断或 owner 身份无法验证，也不得把它当成永远存活的 owner：在确认没有对应活进程后应回收并继续写入；仍能确认 owner 存活时必须保留锁。一次锁清理失败只在服务窗/诊断面说明，不能删除 Session、布局或 ctxmux 的私有状态。
 - **准确 Session 的 Timeline 修改只处理相关持久事实。** 合法累计目录增长不应使每次短事件反复读取和解析无关 Session 正文；冷读取与确证的目录变化可核验完整来源，热路径复用经原文件身份校验的事实。外部替换、退休、删除与原始 I/O 错误不能被缓存掩盖，不能另建持久 Session owner 或以累计额度限制代替成本治理。
 - **Session store 的高频读取不能反过来饿死生命周期写入**。列举/恢复等只读加载不得为了孤立 Timeline 清理而长期占用写锁；清理是可抢救的旁路，遇到短暂争用应让出。新建、恢复和停止等生命周期写入必须在同一份 store 上排队并保留可观测的有限重试；只有重试预算耗尽后才报告 `AGENT_SESSION_STORE_BUSY`，不能把正常的多 Agent 活跃状态误报成永久失败。 Desktop、Host 与其他客户端同时读取时，短暂读写争用应在原事务内有限等待并自行收敛，不重跑业务变更或已授权输入；耐久确认前不发布成功。非争用错误、取消或预算耗尽仍按真实结果说明失败，保留原 Session、operation 和错误来源，不能把未知输入自动重发。
+
+#### 启动探测失败与未知 Session
+
 - **启动探测失败不能遮住已保存的工作面**。配置、Session snapshot 或 Provider capability 的单项 Host/runtime 失败时，Renderer 仍必须先提交已恢复的布局与可见 Region，再把失败作为作用域明确的服务窗/状态行呈现；只有布局本身无法读取时才进入无布局错误态。一次暂时不可达的 Host 不得让整个窗口回到空白 loading，也不得覆盖最后一份可恢复布局。若 snapshot 未能确认 Session 身份，原 Region 先保留为“待 Runtime 校验”的投影；下一次权威 snapshot 到达后再按已知缺失或匹配结果收敛，不能用空 snapshot 静默裁剪它。
 - **配置升级不得把用户登记的 Host 静默变没**。版本升级时每个可读的 authored Host 都必须原样保留；本机 `local` 是运行时默认项，不能用它的回填掩盖 authored Host 全部不可读的情况。若所有 authored Host 记录都无法解析，必须保留原文件并给出确定性拒绝，而不是启动一个只剩 `local` 的新配置。
 - **未知 Session 的保留必须有收敛出口**。上述待校验投影只适用于 snapshot 尚未给出权威事实的窗口期；后续权威 snapshot 必须同时对齐 Agent 与 Terminal。被 Core 明确列出的 Agent/恢复候选按语义连续性保留或恢复。没有 semantic resume 的普通 Terminal 不在权威 Runtime snapshot 中时，按下文[《重启后的 Tab/Region 与 Session 恢复》](#重启后的-tabregion-与-session-恢复)由 Core 的普通 Terminal 恢复接回原 Run，或在原 Region 准备替代 Run；snapshot 缺席本身不是移除投影的理由。只有 Core 确认终局或用户明确关闭，才从 Region、Tab layout 与持久投影中移除该 Terminal；保留期间原 Region 显示待恢复、已结束或不可用的真实状态与恢复动作，不留下没有说明和入口的空壳 Tab。Runtime 仍不可达时在原 Region 显示中性的等待／不可用状态，并在重连后的第一次权威 snapshot 收敛。
@@ -64,13 +87,22 @@
 - **安装或退出不能把所有终端留在“Host 正在重新配置”的假故障里**。退出清理、真实 Host 配置变更与 Agent 故障必须分开呈现。更新因旧 App 未能退出而中止时，用户必须能知道停在哪一步、Agent 是否仍在运行以及如何恢复；不能让仍可见的窗口永久保留一个拒绝所有 attach 的中间态，也不能要求停止健康 Run 来解除 Desktop 的流程门禁。
 - **控制客户端断开不能让整个 App 退出**。客户端超时、退出或中断连接时，读取请求、等待执行及发送回执期间的连接错误只终结该连接，不得升级成主进程致命异常；已经执行的操作不得因回执无法送达而重复执行，其他客户端及已有 Agent/Terminal 必须继续可用。
 - **Runtime 兼容性与启动归属必须分开判断**：“自己”是同一用户的持久化 Runtime，不是当前 App 的 PID；重启、重装、移动安装位置不改变已有 Run。选定本地 endpoint 上的 daemon 只要公开协议、Runtime build 与所需能力兼容，就允许连接、查看和操作已有 Agent，不要求当前 App 启动它。owner receipt 只控制“能否由本进程安全清理/终止”的权限；缺失或不匹配时持续显示“归属未确认”，不能把兼容 Runtime 当成不兼容，也不能整窗退出。每次业务请求仍绑定已连接的精确 Runtime identity，端点中途被另一实例替换时拒绝串发。Artifact 的完整磁盘校验只约束已确认 endpoint 不存活后的新启动输入；已有 activation 使用自身已认证凭据，已有兼容 listener 不依赖当前磁盘 binary 可用，也不要求为新启动准备状态目录。已归属当前用户且权限为私有的 socket 目录只读核对，不重复写权限；目录所有者与当前用户不符时明确拒绝本次连接，chmod 成功不能代替所有者匹配；属于当前用户、但权限不符合原私有 namespace 条件时仍须完成必要的权限修正，不能把兼容 Hello 当成跨用户授权。新 activation 仍须完整准备目录和权限。持久 owner receipt 的匹配仍需准确来源与 Runtime 身份，不能把当前产物校验说成对已运行进程的远程代码证明。
+
+#### 启动环境与执行器解析
+
 - **启动 Agent/Terminal 时，系统本地 zshrc 等脚本里 export 的环境变量必须带进进程**，不能只带 PATH。GUI 启动须读取用户交互式登录 shell 的导出环境；Executor 显式配置优先。每个新 Run 使用当前应用环境，不能依赖常驻 daemon 的旧启动环境。非导出变量、alias 和 shell function 不属于子进程环境。交互配置读取失败时继续使用可读取的登录环境/已有环境，并持续说明 zshrc 尚未确认；不把部分读取称为完整成功。告示不得展示变量值或凭据。配置变更在重启应用后对新 Run 生效，已有进程保留启动时的环境。
 - **Host 探测必须对 GUI 启动可靠**。登录 shell 探测失败时不得把所有 Provider 静默判为 missing；应合并已有环境并使用非交互登录 shell等可靠路径重试，同时在状态面明确“探测未完成/当前按已有 PATH 运行”。环境准备未结束也不阻断窗口、原持久工作面、语义 Host 的只读入口及健康原 Run 的接回和输入；仅确需启动新执行的原操作等待完整导出环境准备，原创建回执核对与健康接回不加入这项等待。准备过程保留原操作及其取消、重查路径，完成或失败沿原服务窗发布准确范围，不把 pending 猜成 ready 或缺少 CLI。Runtime、Store、空间与权限身份沿原启动上下文保留，登录 shell 导出的同名变量不能改写这些归属；不能以缩短探测预算、提前采用缺少交互导出的环境或复制客户端检测器换取可用。 同一执行操作共享一次环境准备及其准确探测；失败或只取得登录环境不能永久缓存，后续原执行意图须能再次准备，完整交互环境成功后复用。并发调用共享在途准备，不增加轮询或要求重启 Host。
 - **登录 shell 的降级必须保留已有 PATH，并把“未读到交互配置”说清楚。** `-ilc` 与非交互 `-lc` 并行探测，共享一个足以容纳正常慢启动的总时限（当前实现为 30 秒，见 [login-shell-environment.ts](../../../packages/core/src/login-shell-environment.ts) 的 `PROFILE_SHELL_TIMEOUT_MS`）；`-lc` 的部分结果可以先备好，但交互读取在总预算内仍可能成功时，不能采用缺少导出变量的部分环境。`-ilc` 读取 `.zshrc`/等价交互配置成功时采用完整导出环境；该臂超时或失败时才采用有效的 `-lc` 结果，并把它得到的 PATH 与应用继承 PATH 去重合并。两臂都失败时保持应用原环境，不把 Executor 报成 missing；告示只说明读取范围和恢复动作，不泄露变量值。
 - **Managed Hook 不得绑死已卸载的 App 路径**。Hook 配置里的 AgentMux 命令由当前运行的 App 在启动和恢复已有 Session 时校正；旧安装留下的绝对路径失效时，Hook 只返回 Provider 所需的中性响应并把诊断作为非阻断提醒，不能因为宿主探测/回调失败而阻断 Agent 的正常 Prompt。Hook 配置仍保留用户自己的条目，AgentMux 只更新带自身 marker 的条目；这条修复不通过给 `/Applications` 重新造一个影子 App 来兜底。
 - **执行器命令按本次启动环境解析。** 创建和恢复使用原 Executor 的命令声明。裸命令的可执行文件检查与实际进程使用同一份 PATH；库存探测的绝对路径只说明当次观察。显式绝对路径和 Executor 自己设置的 PATH 继续优先。
+
+#### 恢复候选与原 Session
+
 - **恢复候选不能静默消失**。Provider 不支持 native resume、Session 从未记录过 verified handle、handle 已失效或 Core 返回冲突时，原布局位置仍保留一个可理解的失败/待处理投影，明确说明原因与下一步；不能开一个全新的 Run 冒充旧上下文，也不能因为恢复失败而把整张布局裁掉。
 - **Session 恢复是独立的一等功能**。应用启动、切换回项目和机器重启后的首次打开，都保留可恢复的身份、工作面和直接可达的恢复动作；自动续接与按需续接遵守《冷启动按需恢复》。恢复失败只能在 Core 已给出明确结果时出现，并且必须伴随保留原投影的服务窗说明；不能把“没有 verified Provider handle”当成唯一的无上下文黑箱错误。
+
+#### 前台退出与自动重连
+
 - **前台交互退出后，原页面仍有一键继续入口。** 受管前台已确认退出而后台 Run 仍存活时，原工作面须说明前台已断开及后台已确认的能力，不能仅凭 Run running 隐藏恢复入口，也不要求用户再次中断后台才能 Resume。恢复沿准确原 Session／Provider 事实执行，保留后台工作、原生身份、草稿与未知输入；后台存活不证明前台可交互或主任务仍在执行。观测未确认时说明未知并保留原对象重查，不能从终端展示文案猜退出或强杀健康后台取得恢复资格。恢复动作的呈现见[Session 重启恢复状态](../presentation/session-recovery.md#session-重启恢复状态)。
   前台控制能力必须来自该 Run 启动时冻结的 Provider 声明，不能因为当前 Provider 新增了观察或重连方法，就要求原活 Run 提供从未声明的通道。没有声明不推导前台已连接或已断开，也不补写原启动能力；已声明通道的观察失败须保留准确原因，以不遮挡现有终端的服务窗提供原对象重查。只有确认前台断开才显示相应 Resume，观察未知的重查不启动前台、不重启 Run、不重发输入。
   受管前台的自动重连由一个 Core 持久前台监督负责。前台代次指同一 Run 上每次前台连接的编号，用来区分新旧连接的握手与回执。
@@ -82,6 +114,9 @@
   - **重连的边界与停止条件。** 重连不携带旧 prompt、提醒或续行输入，不停止健康后台。尝试用尽或身份未确认时暂停，保留原失败、原工作面及直接重查／Resume 入口；不能无限显示正在恢复，也不能从错误文案判断重试资格。已经成功收口的意图不因后来出现的前台退出重新生效。
   前台失败的首次可见页面须同时给出准确失败步骤、Provider 已取得的原始原因和可执行的恢复方法，例如检查该执行器的启动环境后重试；未取得原因时明确未知并保留诊断读取入口，不能只显示退出码、通用失败或持续检查。诊断来自原前台进程及其准确观察，可有界保留并供原失败面读取；诊断正文只作解释，不授予恢复资格。
   每次应用启动须重新检查并尝试恢复原工作面和获准的原交互连接，不能只重显上次失败输出。健康 Run 直接接回；上轮前台尝试已确认失败且没有待核副作用、明确停止／取消或退休时，本次启动可建立独立恢复意图再试，保留原意图的已用预算、身份和全部回执。未知旧 Start、前台重连或输入先沿原操作对账，不因重启盲目重做；环境仍失败或身份仍未知时，原页面明确说明具体失败与下一步动作，不承诺外部服务必然成功，也不永久停在检查中。
+
+#### 恢复提示与重试
+
 - **恢复提示须区分能力缺席、身份未确认、Host 不可用与操作冲突。** Core 的 unavailable 原因（取值集合以 [continuity-contract.ts](../../../packages/core/src/agent-session-recovery/continuity-contract.ts) 的 `AgentMuxAgentContinuityUnavailableReason` 为准，当前包括 `unknown-session`、`native-handle-unavailable`、`native-conversation-absent`、`provider-resume-unsupported`、`provider-unavailable`）与 conflict 分别表达本次操作的准确边界；`native-conversation-absent` 的判定见下文《没有可续接原生上下文时如实说明并给出可走通的路》。Provider 不支持原生恢复时说明该能力缺席；当前没有已确认的原生身份，只限制这次原身份恢复，不证明原生记录永久丢失。原 Session 的只读重查必须可达并到达同一 Core owner，不能用重新挂接终端输出代替身份重查，也不隐含启动、恢复或重发输入。Host 或 Provider 回来、原 owner 的准确身份确认变更后，后续操作消费新事实；操作冲突沿准确原操作核对，未知不永久归为“只能新开”。接手与分析仍由用户明确选择，不代替原身份恢复。
 - **请已有 Mote 分析原会话。** 选定后保留原来源、历史选择、准确收件位置与同一输入意图。首次派发不依赖读取对话历史。已确认尚未派发时可以显式继续原请求，目标变化须重核，不能改投。派发后按原 Host、Session、Run 与输入身份核对 Core 回执，分别表达投递未知、终端写入和原生接收。历史条目、队列消失或回执缺失不能证明投递或未派发。重开、重启与检查都不重发，保留双方草稿与健康终端。
   - **恢复按钮写明现在能做什么，不留只写"不可用"的按钮。** 只有可重试的一类给可按的重试，其余给出各自该做的事；按下去必然失败的按钮承诺了一件做不到的事，比禁用更糟。禁用态的说明由该类别的原因文本承载，不留空。
@@ -449,7 +484,7 @@ Settings 的 Execution 入口展示恢复策略的生效默认值与已配置值
 
 断电或 Runtime 重启会使旧 CtxMux Run 失效，但不能使持久 Agent Session、Provider 原生会话句柄、Tab/Region 或焦点消失。恢复流程必须按稳定的 Agent Session 身份决定：旧 Run 存在时 reattach，旧 Run 不存在且 Provider 句柄可用时启动 Provider-native resume；任何恢复竞态都必须保留原工作面并给出可重试的服务窗提示。
 
-**被 Runtime 重启中断的 Run 已经结束，告示按结束来说。** ctxmux 确认准确原 Run 因 Runtime（daemon）重启而中断、且该 Session 未被自动恢复时（自动恢复资格只见[冷启动按需恢复](#冷启动按需恢复p0-末位)），原 Region 的告示说明这个 Run 已结束、原 Session 仍在，并提供 Resume 与 Close：Resume 在同一 Session 上沿原生会话身份恢复原对话（Level B），Close 沿[最后一个 View 的停止或保留确认](#sessionrun-与-view)。告示不能写成重新连接未完成，也不能提供重连或 Refresh 这类对已结束 Run 必然失败的动作。Provider 不支持原生恢复或原生身份未确认时，Resume 位置如实说明缺口，不降为新建空会话。这条只消费准确 Run 的权威中断事实；连接失败、观察未知与超时仍按未知表达，不借此显示已结束。
+**被 Runtime 重启中断的 Run 已经结束，告示按结束来说。** ctxmux 确认准确原 Run 因 Runtime（daemon）重启而中断、且该 Session 未被自动恢复时（自动恢复资格只见[冷启动按需恢复](#冷启动按需恢复p0-末位)），原 Region 的告示说明这个 Run 已结束、原 Session 仍在，并提供 Resume 与 Close：Resume 在同一 Session 上沿原生会话身份恢复原对话（Level B），Close 沿[最后一个 View 的停止或保留确认](#关闭最后一个-view)。告示不能写成重新连接未完成，也不能提供重连或 Refresh 这类对已结束 Run 必然失败的动作。Provider 不支持原生恢复或原生身份未确认时，Resume 位置如实说明缺口，不降为新建空会话。这条只消费准确 Run 的权威中断事实；连接失败、观察未知与超时仍按未知表达，不借此显示已结束。
 
 旧 Run 的 attach 失败属于恢复流程状态，不得直接把用户留在“Attach failed”终端错误上；恢复完成后必须重新解析当前 Session control，再附着新的 Run。Provider 探测失败只允许在权威探测确实失败时显示，不能由一次早于环境准备完成的探测把可恢复 Session 终结为不可恢复。
 
@@ -654,7 +689,7 @@ Focus 原 Agent 卡汇总当前已经观察到的接手创建记录，按原创�
 - Terminal 的 Restoring 也属于覆盖整个 Region 的恢复阶段，必须直接使用 `FullPageLoadingSurface` 的 `scope="region"` / `phase="recovering"`；恢复事实、输出重放、缺口和服务窗仍由 TerminalView 持有，组件不复制终端状态。
 - Browser 恢复和 Agent Terminal attach 同样使用这套 Region 级 loading/recovering 表面；恢复期间保留原 Tab/Region，完成后卸载加载层，失败由原有错误/服务窗承接。
 - 加载动效是非阻断的过程提示：它必须说明当前阶段和已知的下一步，不能把 Provider 探测、恢复握手或页面加载失败伪装成终局错误。底层 Agent/Session 仍健康时，加载提示停在旁边或允许进入可用工作面。
-- 动画结束后保留真实工作面状态；加载层不能清空 durable Tab、Region、焦点、草稿或 Session 引用。组件只提供 failed 阶段的告示骨架，持久失败由调用方接入既有服务窗并给出恢复动作，只有 Core 的终局事实允许移除投影。
+- 动画结束后保留真实工作面状态；加载层不能清空 durable Tab、Region、焦点、草稿或 Session 引用。组件只提供 failed 阶段的告示骨架，持久失败由调用方接入既有服务窗并给出恢复动作，只有 Core 确认终局才可自动移除投影。用户[明确关闭展示](#关闭最后一个-view)另按原关闭计划处理。
 - 动效要尊重系统减少动态效果设置；降级为静态构图时仍保留阶段、Executor/Provider 身份和可访问文本。动画不得依赖具体站点、Provider 文案或不可复用的启动路径。
 - 慢 Runtime 启动、界面就绪探测未确认和用户选择继续等待期间，持久工作面与健康 Run 的恢复不变量唯一遵循[《重启后的 Tab/Region 与 Session 恢复》](#重启后的-tabregion-与-session-恢复)；必须以不同真实进程的重启证明原工作面仍可见且会自动尝试续接，不能用 loading 或保留磁盘文件代称已恢复。
 
@@ -712,7 +747,7 @@ Agent 卡片的停止、重启、接手、Fork 与已确认位置的工作面关
 
 共享机制消费各业务 owner 的原操作及真实回执，区分请求提交、在途、成功、部分完成、失败和结果未确认。操作态与 Agent 的运行／活动态独立；Run 中断等运行态说明不构成原操作仍在途的依据。卡片保原 Session／Run 身份、历史、草稿与已有健康能力，不以停止动效宣称 Run 已结束，不以接手或 Fork 的在途状态禁用原 Agent。接手／Fork 创建的新 Agent 及实际位置沿各自回执承接；新 Agent 已可用但位置、输入或保存未确认时，保真实结果和原核对入口，不压成创建失败。原创建记录能同时确认同次 Fork 的来源和子 Agent 后续已关闭时，反馈保留创建事实并说明已关闭。原放置结果仍以空间回执为准。
 
-进行中反馈关联准确原 operation／request 与来源、目标和已知结果，不依赖名称或当前展示位置。换页、卡片移动或重启后沿原 owner 核对同一操作；观察缺口保持未确认，不自动补发停止、重启、关闭、接手或 Fork，不改停后来 Run，不新建替代 Agent。停止完成与投影退场仍沿本页[Session、Run 与 View](#sessionrun-与-view)；接手和 Fork 的完成、继续与检查仍归各自原合同，共享反馈不另定重试或生命周期规则。迟到回执只更新原操作，不抢后来焦点或覆盖新意图。
+进行中反馈关联准确原 operation／request 与来源、目标和已知结果，不依赖名称或当前展示位置。换页、卡片移动或重启后沿原 owner 核对同一操作；观察缺口保持未确认，不自动补发停止、重启、关闭、接手或 Fork，不改停后来 Run，不新建替代 Agent。停止完成与投影退场仍沿本页[Stop 未确认与重试](#stop-未确认与重试)；接手和 Fork 的完成、继续与检查仍归各自原合同，共享反馈不另定重试或生命周期规则。迟到回执只更新原操作，不抢后来焦点或覆盖新意图。
 
 卡片必须有简短、可访问的状态文字；需要继续核对的原操作须持续保有可达详情与核对动作。原取消与保存均确认后，短暂确认结束即从卡片与 Region 的操作反馈退场，重启不重放确认；原请求与回执仍可按原操作检查，已展开详情阅读完成再收起。取消核对确认接手 Agent 已创建且回执已保存时，用户可关闭原 Focus 卡片的这条提示，焦点回原卡片。关闭仅记录该操作的卡片呈现选择，保留接手 Agent、去向、原回执和 Region 的检查入口。接手的明确取消及其结果沿[接手原会话的工作](#接手原会话的工作)，不由共享反馈另建取消或停止语义。局部动效与收口的共享呈现唯一见[Agent 卡片的操作动效](../presentation/session-recovery.md#agent-卡片的操作动效)。
 

@@ -108,7 +108,7 @@ Settings 提供独立的 **Capsule** 资源管理模块，复用现有[编译期
 
 远端隔离页仍无 SDK；远端注入页的能力、主题、建立问题、读取原问题、保存草稿和查询原操作沿原生文档与原服务实例绑定，交回准确原节点，保留原接收者及 operation。页面、链接、本机代理和客户端身份都不能冒充原节点的真人输入。当前跨节点 Human 确认尚未提供，远端 Questions 面保留查看与保存草稿，并说明须在原节点可信 App 完成确认；不误投客户端本机的同 ID 页面，也不因缺少此入口撤销已有阅读、请求或草稿能力。本机原有可信确认与输入链保持。
 
-已有本机 Capsule 保留原 Browser partition 及用户数据；仅新建远端容器以原 Runtime 与 Capsule 身份隔离存储，不以别名、Host label 或裸页面 ID 合并。冷恢复同时保留原 Browser／Region、准确来源及本机载体 origin；保存端口无效、被占用或原节点暂不可观察时保原对象与数据，说明恢复动作，不随机换端口、创建空容器或重放原交互。旧 HTTP 地址与稳定对象链接分别表达，后者沿[原对象链接协议](../../specs/amux-protocol.md#对象链接)定位来源，不授予访问。原 Browser 的持久工作面、按需恢复与失败出口沿[Browser 合同](browser-workface.md#browser-工作面-1)。
+已有本机 Capsule 保留原 Browser partition 及用户数据；仅新建远端容器以原 Runtime 与 Capsule 身份隔离存储，不以别名、Host label 或裸页面 ID 合并。冷恢复同时保留原 Browser／Region、准确来源及本机载体 origin；保存端口无效、被占用或原节点暂不可观察时保原对象与数据，说明恢复动作，不随机换端口、创建空容器或重放原交互。旧 HTTP 地址与稳定对象链接分别表达，后者沿[原对象链接协议](../../specs/amux-protocol.md#对象链接)定位来源，不授予访问。原 Browser 的持久工作面、按需恢复与失败出口沿[Browser 页面恢复](browser-workface.md#页面记忆与按需恢复)。
 
 默认受管内容根是准确执行 Host 上 Capsule 领域状态目录下的 `content`；查询返回该环境的实际根及每页绝对资源地址，不复制为客户端本机路径。登记、配置、交互及原操作保存在同一领域 owner，Core 的运行管理绑定不镜像这些事实，内容根可单独选择。删除登记与删除受管内容是显式、分别报告的后果；路径模式从不删除原外部目录。没有获得明确删除授权的内容与未知操作不得因重启或资源释放清除。
 
@@ -215,7 +215,7 @@ Capsule 的日常闭环是：Agent 生成或更新页面，经 Capsule owner 取
 
 - 打开、定位和恢复沿同一 Capsule owner 与原 Browser 公共能力，保留原 Capsule 页面 ID、Browser 身份、准确 Tab／Region 与本次展示回执；当前服务端点只是派生入口。服务重启或端口变化后根据原 ID 恢复，不把旧 URL 失效解释成页面被删，也不新造空页面。
 - 从对话、终端或 Browser 的准确 Region 打开链接时，在该 Tab 中寻找页面。当前 Browser 正在显示同一 Capsule 时原样保留文档、路由和输入；否则复用原 Tab 中唯一匹配的 Browser，或在原 Region 旁放置读得清的分屏。多个位置只有在能确认当前准确 Browser 时才直接选定，否则显示可定位的位置供用户选择。其他 Tab 中的展示保留，可经显式定位返回。当前 Tab 的展示观察不会切换 Tab、工作面或接管输入。
-- 没有来源 Region 的系统链接沿全局打开合同；用户显式选择的放置仍有效。需要新展示时沿[Browser 就近放置和焦点保护](browser-workface.md#browser-工作面-1)。普通 HTTP 导航保留原 Browser；进入另一 Capsule 的 HTTP 地址不会改变该 Browser 的持久隔离归属。生成页面、读工具结果或 hover 均不自动打开、导航、聚焦或授予控制权。
+- 没有来源 Region 的系统链接沿全局打开合同；用户显式选择的放置仍有效。需要新展示时沿[Browser 放置与焦点](browser-workface.md#复用原页面与就近放置)。普通 HTTP 导航保留原 Browser；进入另一 Capsule 的 HTTP 地址不会改变该 Browser 的持久隔离归属。生成页面、读工具结果或 hover 均不自动打开、导航、聚焦或授予控制权。
 - 工作区书签沿文件动作确定放置，按原 Capsule 引用取得页面。跨 Host 书签的 Runtime 身份随引用保留，客户端仍使用原来为该页面取得的隔离容器。
 - Browser 恢复记录保留原 Capsule 引用及 Browser／Region 关系，恢复时先确认页面和本次实际模式，再取得当前服务。普通网页与现有[本地文件预览](files-and-git.md#本地链接的真实格式预览与二进制保全)继续沿各自原入口；本地 URL、相似样式或页面脚本不能自行升级为 Capsule 或获得注入通道。
 - 关闭或释放 Browser 仅改变展示／原生资源，Capsule 内容与未完成交互保留。注入通道跟随准确页面、当前文档和已确认授权，导航到其他内容不得沿用原通道；原有 in-flight／unknown 操作仍沿原身份可核对，不重放。

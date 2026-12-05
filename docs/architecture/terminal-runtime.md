@@ -175,7 +175,7 @@ ctxmux 是完整、独立的 Runtime 产品。它的 daemon、CLI、协议和 SD
 | Run lifecycle（start／stop／interrupt／resize） | ctxmux，经 adapter 暴露稳定投影 | 同一 adapter 的 `start` / `stop` / `interrupt` / `resize` |
 | Desktop 工作面控制事务 | Desktop Main 把公共业务服务的工作面请求委托给 Renderer；公共 RPC 与无 UI 的语义服务归 Core | [ipc.ts](../../apps/desktop/src/main/ipc.ts)、[系统接入边界](system-ownership.md#当前接入边界) |
 | Tab／Region 持久布局与绑定 | Core 空间 owner；Renderer reducer 消费同一张图并投影屏幕 | [空间状态机制](spatial-state.md)、[store.ts](../../apps/desktop/src/renderer/src/store.ts)、[Layout 代数入口](../../packages/layout/README.md) |
-| Tab 关闭与后台保留决策 | Desktop Renderer 决定，停止动作经 Core public API 下达；关闭规则见 [Session、Run 与 View](../design/behavior/session-recovery.md#sessionrun-与-view) | 第 2.1 节的关闭事务；[store.ts](../../apps/desktop/src/renderer/src/store.ts) |
+| Tab 关闭与后台保留决策 | Desktop Renderer 决定，停止动作经 Core public API 下达；关闭规则见 [关闭最后一个 View](../design/behavior/session-recovery.md#关闭最后一个-view) | 第 2.1 节的关闭事务；[store.ts](../../apps/desktop/src/renderer/src/store.ts) |
 | Viewport grid（何时 fit、向 PTY 提交哪个尺寸） | Desktop Renderer 决定 grid；Desktop Main 用 Region 的 Attachment capability 绑定目标 Run；ctxmux 只应用最终提交的 PTY 尺寸。UI 测得的 cols／rows 是请求，ctxmux 应用后的 `current_size` 才是已生效尺寸 | [terminal-viewport-sync.ts](../../apps/desktop/src/renderer/src/lib/terminal-viewport-sync.ts)、TerminalView、RuntimeController |
 | owner 确认的 live PTY 尺寸 | ctxmux 的 `RunInfo.current_size` 与 `RunEvent::Resized`。AgentMux 不用 `RunSpec.size` 冒充当前尺寸，未知保持 `null`：`null` 表示没有 owner 能确认，不是回退到启动尺寸；跨客户端 resize 按公开事件投影 | adapter 的 `snapshotCurrentSize` / `liveResizedSize`、[screen-evidence.ts](../../packages/core/src/screen-evidence.ts) |
 | Replay 与 terminal continuation | ctxmux 持有 raw bytes、Gap、checkpoint 与 Resize 的顺序；Core 映射公开事实，不生成第二份 Runtime 真相 | adapter 的 `attach` / `observeOutput`；[terminal-continuation.ts](../../packages/core/src/terminal-continuation.ts) 的 `terminalContinuationSteps` |
@@ -202,9 +202,9 @@ Provider-specific 的 executable probe、session id、native resume argv、seman
 - cleanup 按 owner 逐个收到回执：成功或已被权威事件移除的 owner 从 Tab 消失，失败且仍在的 owner 保持可见，下一次关闭只重试剩余的失败项。一个资源失败不回滚整个 Tab，也不以整个 Tab 相等为条件覆盖关闭期间新增的 Region 或 owner。
 - 关闭期间，针对同一 Tab 的 move、split、Region close、launch，以及针对待 Stop Session 的 attach、refresh、recover、manual stop，都经过同一个 admission；已在途的异步操作在提交时再次核对 owner 与 Run epoch。Recover 已经创建新 Run 但失去 owner 时，用 Core Stop 清理；清理失败时保留一个可发现、可再次关闭的 Tab。
 
-Renderer 不保存第二份 Run 状态，也没有 Stop ledger、重试 tail 或 fallback。`reconcileWorkbenchViewClose` 逐个比较冻结的 owner 与当前 Region（`sameSurfaceOwner`）：权威的 `run-removed` 先于 API 回执到达而已移除的 Region 不计为失败；同一 Agent Session 已换成新 Run 时，冻结的 RunRef 与当前 Run 不再相等，该 Region 保留并记为关闭期间已变化。只有 owner 仍相等且其资源回执全部成功的 Region 才被移除。行为要求见 [Session、Run 与 View](../design/behavior/session-recovery.md#sessionrun-与-view)。
+Renderer 不保存第二份 Run 状态，也没有 Stop ledger、重试 tail 或 fallback。`reconcileWorkbenchViewClose` 逐个比较冻结的 owner 与当前 Region（`sameSurfaceOwner`）：权威的 `run-removed` 先于 API 回执到达而已移除的 Region 不计为失败；同一 Agent Session 已换成新 Run 时，冻结的 RunRef 与当前 Run 不再相等，该 Region 保留并记为关闭期间已变化。只有 owner 仍相等且其资源回执全部成功的 Region 才被移除。行为要求见 [关闭最后一个 View](../design/behavior/session-recovery.md#关闭最后一个-view)。
 
-Viewport Resize 是保留的 Attachment 的能力，不是仅凭 `SessionControl` 就能调用的命令。Renderer 只在 Attach 成功后，用 Desktop 发出的 `attachmentId` 提交尺寸；Main 从 lease 解析权威的 Run，Attach、Resize 与 Detach 由同一个 per-Run Attachment 串行器协调。[`RuntimeController.stopSession`](../../apps/desktop/src/main/runtime-controller.ts) 不进入这个队列：决定停止时立即撤销 lease，再通过 Core 停止目标 Run。前一次 Stop 未回执不会挡住再次停止；迟到或排队中的 Resize 因 capability 已失效而结束，不会触达 ctxmux。Agent 的 resize 与 stop 的 Core API 同时要求 `agentSessionId` 与 `expectedRun`，旧 View 不能在 provider-native Resume 之后控制同一 Agent Session 的新 Run。关闭与重试的行为要求见 [Session、Run 与 View](../design/behavior/session-recovery.md#sessionrun-与-view)。
+Viewport Resize 是保留的 Attachment 的能力，不是仅凭 `SessionControl` 就能调用的命令。Renderer 只在 Attach 成功后，用 Desktop 发出的 `attachmentId` 提交尺寸；Main 从 lease 解析权威的 Run，Attach、Resize 与 Detach 由同一个 per-Run Attachment 串行器协调。[`RuntimeController.stopSession`](../../apps/desktop/src/main/runtime-controller.ts) 不进入这个队列：决定停止时立即撤销 lease，再通过 Core 停止目标 Run。前一次 Stop 未回执不会挡住再次停止；迟到或排队中的 Resize 因 capability 已失效而结束，不会触达 ctxmux。Agent 的 resize 与 stop 的 Core API 同时要求 `agentSessionId` 与 `expectedRun`，旧 View 不能在 provider-native Resume 之后控制同一 Agent Session 的新 Run。关闭与重试的行为要求见 [Stop 未确认与重试](../design/behavior/session-recovery.md#stop-未确认与重试)。
 
 ## 3. 本地 Shell 与 Run 环境
 
@@ -252,7 +252,7 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 | 策略 | 释放延迟 | 热保留 | 资格条件 |
 | --- | --- | --- | --- |
 | Monaco | 60 秒 | 5 分钟内最多 4 个 | 不可见、属于当前导航上下文、native owner 存在、可重建、没有未保存或待处理的原生工作 |
-| Browser | 90 秒 | 5 分钟内最多 3 个 | 不可见、native owner 存在、可重建且未受保护，覆盖全部导航位置，受 `browser.automaticMemoryRelease` 控制。见[闲置回收覆盖全部导航位置](../design/behavior/browser-workface.md#browser-工作面-1) |
+| Browser | 90 秒 | 5 分钟内最多 3 个 | 不可见、native owner 存在、可重建且未受保护，覆盖全部导航位置，受 `browser.automaticMemoryRelease` 控制。见[Browser 闲置回收](../design/behavior/browser-workface.md#闲置回收与原生资源释放) |
 
 - 隐藏时长从 Region 隐藏时起算。Monaco 回到当前导航上下文时重新计时，Browser 继续原计时。
 - 符合释放资格且超过热保留时长的资源直接进入对应类型的释放结果。只有仍在热保留期、需要竞争名额的资源按最近隐藏和最近激活排序，超出数量上限的也可释放。协调器将两类结果直接交给原工作面。

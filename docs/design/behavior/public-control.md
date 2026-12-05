@@ -101,9 +101,9 @@ Agent 能用本产品既有 CLI 打开文件／Editor、切换 Region 展示模�
 - **CLI 只做适配，不做判断。** CLI 把命令与 stdin 转成协议请求，按稳定信封打印回执。“什么算合法请求”只在协议层判断（通用规则见[公共业务协议先于 CLI](#对象优先-cli-与统一公共业务服务)）：既不在 CLI 与协议各写一遍，也不只写在 CLI，否则直连协议的客户端会得到 CLI 客户端得不到的不确定结局。
 - **面向 Agent 的能力说明从协议与运行时能力生成。** 页面能力名、签名和错误码这类机械部分只有一个来源，由它渲染 Skill 文本。手抄一份再用扫描测试对齐不算满足：扫描只对齐名字，不对齐签名与错误信息，并且会在锚点消失时静默恒真。意图说明仍由人维护，但不与机械清单争夺事实。
 - **页面能力清单作为数据跨层流动，不作为协议操作。** 协议表面保持 `browser` 命名空间下的少量操作；`snapshot`、`click`、`js`、`cdp` 这类页面能力属于库层词汇，提升为协议操作会让每次增删能力都变成一次协议版本变更。观察—行动—验证闭环写在脚本里，`js` 与 `cdp` 两个逃生口是必须项。
-- **operation 的寿命长于任何一条连接。** 一次操作从可被引用的那一刻起就有稳定身份，运行期间可被其他连接查询、订阅进度和取消。CLI 断开、daemon 重启或客户端换连接都不能让操作事实消失或变成“没有这回事”；无法继续的操作沿[Browser 工作面](browser-workface.md#browser-工作面-1)的历史合同表达为中断或不确定。operation 身份只有一个铸造点，重复提交由同一唯一日志 owner 裁决。
+- **operation 的寿命长于任何一条连接。** 一次操作从可被引用的那一刻起就有稳定身份，运行期间可被其他连接查询、订阅进度和取消。CLI 断开、daemon 重启或客户端换连接都不能让操作事实消失或变成“没有这回事”；无法继续的操作沿[Browser 操作历史](browser-workface.md#操作历史与失败恢复)的历史合同表达为中断或不确定。operation 身份只有一个铸造点，重复提交由同一唯一日志 owner 裁决。
 - **取消针对 operation，不针对请求。** 判据是那次操作是否停下，而不是某条请求是否被放弃。对已经结束的操作取消是幂等成功，并返回它的终局。
-- **人工控制期间的拒绝必须机器可判。** 人工接管与交还的行为归[Browser 工作面](browser-workface.md#browser-工作面-1)。协议层要求：人在控制中时，Agent 的驱动请求被拒绝且带类型化原因，使协议客户端能区分“人在用这一页”与故障，而不是只收到一句说明文字；Agent 不能靠重试夺回页面。
+- **人工控制期间的拒绝必须机器可判。** 人工接管与交还的行为归[Browser 控制交接](browser-workface.md#browser-通用交接闭环)。协议层要求：人在控制中时，Agent 的驱动请求被拒绝且带类型化原因，使协议客户端能区分“人在用这一页”与故障，而不是只收到一句说明文字；Agent 不能靠重试夺回页面。
 - **协议自身的流程失败不拿走 Browser 已有的能力。** 订阅建立失败、进度流中断、查不到某条 operation、版本协商不一致都属于流程状态：操作照常执行、页面照常可用，同时用服务窗说明哪一步没有走通、当前按什么状态运行、怎样恢复完整能力。只有能力本身不可用（页面已不存在、进程已退出、注入清单无法读取）才阻断。进度有缺口时说明缺口，不静默丢事件。
 - **事件游标只在一个进程生命周期内有效。** 普通响应与订阅的通用帧合同见[传输、业务回执与持续读取](#传输业务回执与持续读取)。Browser 事件落盘时不带序号，重启后用旧游标续读没有意义：客户端从头读取，或接受一个明确说明的缺口。
 - **外部客户端能接入这条协议。** 端点位置与协议版本必须可以从产品自身问出（`system endpoint`），不要求对方复算内部派生规则；目标是让另一种语言写的客户端能接入，而不是服务某个具体客户端。
@@ -125,7 +125,7 @@ CLI 的完整性以用户或 Agent 能完成的原业务为单位：从原对象
 
 复杂 JSON 载荷的 leaf help 给出完整准确字段、合法值与最小可运行形状，示例经原 domain parser 核对；不让使用者必须读源码才能构造正常调用。共享 `--flag=value` 转义在准确参数语法边界一致成立，positional IDs、路径和 JSON／stdin 正文仍是字面数据；解析失败不能被报告成 Host 或 Run 故障。
 
-相关业务约束各归原专题：Provider 声明与模式意图见[Provider 能力](agent-capabilities-and-messaging.md#provider-能力对齐与移植边界)，raw Terminal 读写与控制见[终端公开字节边界](terminal-reading.md#ordered-bytes-的公开传输边界)，工作面关闭见[Session、Run 与 View](session-recovery.md#sessionrun-与-view)，资源文件和 Git 见[Folder 与项目树](spaces-and-layout.md#folder-与项目树)，Profile 创建见[Profile 管理](browser-workface.md#profile-管理环境与指纹编辑)，Notes 原操作见[笔记目录与搬迁](knowledge-workflows.md#笔记目录设置与搬迁)。这些约束不证明某构建或安装实例已完成。
+相关业务约束各归原专题：Provider 声明与模式意图见[Provider 能力](agent-capabilities-and-messaging.md#provider-能力对齐与移植边界)，raw Terminal 读写与控制见[终端公开字节边界](terminal-reading.md#ordered-bytes-的公开传输边界)，工作面关闭见[关闭最后一个 View](session-recovery.md#关闭最后一个-view)，资源文件和 Git 见[Folder 与项目树](spaces-and-layout.md#folder-与项目树)，Profile 创建见[Profile 管理](browser-workface.md#profile-管理环境与指纹编辑)，Notes 原操作见[笔记目录与搬迁](knowledge-workflows.md#笔记目录设置与搬迁)。这些约束不证明某构建或安装实例已完成。
 
 公开 CLI 按业务对象组织，`agent open` 与 `space mv` 是创建 Agent 与移动展示位置的主入口。PMO 仍是协调工作方法／角色，不把原 PMO 查询改名为 Mote 查询；跨对象观察归 `app snapshot`，各对象的 inspect 归其对象，原 PMO activity 来自 Goal 的活动事实，归 `goal activity`。公开词汇以 Goal 取代 Demand，旧顶层动词与原 Demand 词汇不保留兼容别名。
 

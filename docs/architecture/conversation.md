@@ -20,7 +20,7 @@
 | 草稿、阅读位置、选区、展开、可见性与 caret 意图 | 客户端；不是第二份对话事实 |
 | 外部受众、内容表示、待投意图与平台回执 | 连接器的 Binding／Publication Store；不拥有原生或 captured 记录 |
 
-公共 Reader 的完整窗口经 [`projectConversationWindow`](../../packages/core/src/conversation.ts) 适配为共同消息行及可访问的 originals；适配保留已接受的事件、角色和顺序，不重新关联记录。`projectConversationReading` 与 `projectConversationRecords` 仍提供纯投影能力。共同的 `useConversationView` 为已接受窗口生成 Core reading，Desktop、Mobile 与 Focus 复用这一结果，再经 UI 的 [`describeConversationWindow`](../../packages/client-ui/src/lib/conversation-records.ts) 添加 speaker、来源标签及 coverage 的呈现，不为同一窗口再次展开记录或建立输入索引。提交前的候选窗口尚未被接受，仍由 `projectConversationWindow(snapshot)` 独立投影，不复用当前保留帧的 reading。缺少记录的 source Host 时仍保留正文，不从当前焦点补一个引用。source namespace 与 client route 的区别见[协议](../specs/conversation-protocol.md#unified-reading-and-changes)。
+公共 Reader 的完整窗口经 [`projectConversationWindow`](../../packages/core/src/conversation.ts) 适配为共同消息行及可访问的 originals；适配保留已接受的事件、角色和顺序，不重新关联记录。`projectConversationReading` 与 `projectConversationRecords` 仍提供纯投影能力。共同的 `useConversationView` 为已接受窗口生成 Core reading，Desktop、Mobile 与 Focus 复用这一结果，再经 UI 的 [`describeConversationWindow`](../../packages/client-ui/src/lib/conversation-records.ts) 添加 speaker、来源标签及 coverage 的呈现，不为同一窗口再次展开记录或建立输入索引。提交前的候选窗口尚未被接受，仍由 `projectConversationWindow(snapshot)` 独立投影，不复用当前保留帧的 reading。缺少记录的 source Host 时仍保留正文，不从当前焦点补一个引用。source namespace 与 client route 的区别见[来源与路由协议](../specs/conversation-protocol.md#source-cursors-and-client-routes)。
 
 组装器用[私有弱集合](../../packages/core/src/conversation-window-ownership.ts)标记已接受的不可变窗口。同一条完整单元沿用原对象时，适配器按路由、来源和会话复用该单元的事件行与输入，首次访问原记录时再构建对应的行。弱引用项不持有父窗。调用方持有的可写副本每次独立适配，延迟记录始终使用当前窗口切点。窗口内的顺序、成员和来源索引仍按本次窗口构建。
 
@@ -73,8 +73,8 @@ Inputs 的有界搜索与分页由 `agent.history` 与 `agent.input.ls` 提供�
 
 统一的公共读取合同由 `readAgentConversation`、`conversationCheckpoint`、`readConversationChanges` 与 `observeConversation` 持有。Reader 的临时 view 保留已接受的记录、版本、页邻接与切点；`consumeConversationWindowPage` 只校验并重组完整的替换窗口，客户端不做跨批的语义合并。
 
-- watch 核对 view 的来源范围；最后一个绑定观察结束时，Reader 释放该窗未交付的实时追赶读取。已接纳窗口及源切点继续保留，不因隐藏或其他窗口的数量被淘汰。
-- 只有显式 `releaseConversationView` 或 Core Client 的 dispose 释放临时 view。首个响应未交回就失败的候选由 Reader 清理；客户端释放失败或被取消读取时取得的 fragment replay。外部调用者负责释放自己的 view，未释放的 CLI token 会保留到 owner disposal。
+- [watch](../specs/conversation-protocol.md#watching-a-view-and-continuing-a-source-read) 核对 view 的来源范围；最后一个绑定观察结束时，Reader 释放该窗未交付的实时追赶读取。已接纳窗口及源切点继续保留，不因隐藏或其他窗口的数量被淘汰。
+- 外部调用者（含 CLI）负责[主动释放临时窗](../specs/conversation-protocol.md#releasing-a-view)。除显式 `releaseConversationView` 外，[删除 Session 记录](../../packages/core/src/client.ts)时的 `releaseSessionRecordReaders` 与 Core Client dispose 也会释放对应临时窗。首个响应未交回就失败的候选由 Reader 清理。读取失败或被取消时，客户端释放已取得的 fragment replay。
 - deferred part 仍沿资源接口读取。窗口 cursor、耐久 source frontier 与通知各由[协议](../specs/conversation-protocol.md)定义，通知只唤醒读取。
 - `sessionHistoryCheckpoint`／`readSessionHistoryChanges` 保留为原生 primitive，`agent.history` 继续提供来源读取。
 - Store 事务仍返回 stream 与 changed position，经既有事件进入 raw applier 与 Renderer；临时 view 的合同不替代这条路径。

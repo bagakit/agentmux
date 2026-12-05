@@ -6,7 +6,7 @@
 
 **本页章节**
 
-- **输入与确认**　[Composer 与终端](#agent-composer-与-terminal) · [投递确认和历史](#终端历史读取与投递确认提示) · [网格与协议回复](#当前网格与终端协议回复) · [复制范围](#终端复制范围与空结果)
+- **输入与确认**　[Composer 与终端](#agent-composer-与-terminal) · [审批与问题](#审批与问题由谁回答) · [投递确认和历史](#终端历史读取与投递确认提示) · [网格与协议回复](#当前网格与终端协议回复) · [复制范围](#终端复制范围与空结果)
 - **回看历史**　[连续向上阅读](#terminal-连续向上阅读历史) · [有序字节传输](#ordered-bytes-的公开传输边界) · [对话历史入口](#对话-history-的入口) · [跨端终端语义](#跨端终端语义)
 - **恢复画面**　[多视图尺寸](#恢复与多-view-的终端尺寸) · [Connecting 与 Redraw](#connecting-与-redraw-必须收敛) · [恢复摘要](#terminal-resume-画面中的-recap) · [信息入口和画面质量](#terminal-信息入口与恢复画面品质)
 - **显示内容**　[内容层级](#terminal-内容层级与可读性) · [颜色与环境](#agent-终端颜色与-provider-环境) · [256 色](#agent-终端-256-色显示) · [内联图形](#terminal-内联图形)
@@ -15,15 +15,19 @@
 ## Agent Composer 与 Terminal
 
 - Composer 属于 Agent Session Region，不属于 Activity。Agent 的 Terminal 与 Activity 只是同一 Session 的两种投影；切换投影时 Composer 必须保持挂载，不能清空未发送草稿。
-- Activity 区分机器事件与对话记录：连续的 native-hook 机器步骤折叠为一条“N steps”摘要；展开后仅把字节完全相同的重复步骤合为一行并标 xN，工具调用的 argv 默认折叠、按需展开。折叠按真实 kind 区分机器步骤，Agent 回复不因来自 native-hook 而被卷入机器摘要；原消息与已展开内容保持。共同消息的方向、气泡、头像和正文密度唯一见[《用户消息气泡的内文密度》](../presentation/conversation-mode.md#消息布局与身份密度)，机器行与节点尺寸见[《密度预算》](../presentation/shared-rules.md#密度预算)，身份色见[《对话身份色与语义色》](../presentation/agent-capabilities-and-messaging.md#对话身份色与语义色)。
 - Agent 启动、断连或退出时保留原 Region 的 Composer 和草稿。编辑、提交和请求恢复各按[输入、草稿与提交意图](conversation-input.md#输入草稿与提交意图)处理。Raw Terminal 直接使用终端输入。
+- Desktop 刷新或重新 Attach 时优先投影 Core 的 Agent 语义；新的 Run `running` 事实只更新进程态，不能覆盖 `working`、`waiting`、`blocked` 或 `done`。Run 退出或中断仍由进程事实结束当前可交互态。
+
+### Activity 记录与参与者轨
+
+- Activity 区分机器事件与对话记录：连续的 native-hook 机器步骤折叠为一条“N steps”摘要；展开后仅把字节完全相同的重复步骤合为一行并标 xN，工具调用的 argv 默认折叠、按需展开。折叠按真实 kind 区分机器步骤，Agent 回复不因来自 native-hook 而被卷入机器摘要；原消息与已展开内容保持。共同消息的方向、气泡、头像和正文密度唯一见[《用户消息气泡的内文密度》](../presentation/conversation-mode.md#消息布局与身份密度)，机器行与节点尺寸见[《密度预算》](../presentation/shared-rules.md#密度预算)，身份色见[《对话身份色与语义色》](../presentation/agent-capabilities-and-messaging.md#对话身份色与语义色)。
 - **对话体与顶部参与者轨共用头像和身份**。顶部同时保留说话人与本会话执行 Agent 两个身份语义，合为一排参与者头像，成员菜单分别标明本会话与发送者。执行／空闲另用状态轨表达，不让身份出现频次冒执行强度。
   - **作者是开放身份集合。** 人类、本会话 Agent 与其他 Agent 均使用已记录的作者事实；事件 `kind` 表达消息类型，不能反推作者。显示名、头像、正文方向与属性沿同一身份解析，来源未知保未知，不从消息内声明认证作者。
   - **身份与执行分别回答问题**。参与者轨回答是谁在说话，状态轨回答本 Session 已记录的执行、空闲或等待区间；二者共享真实时间基准与定位，不因视觉合排混淆作者或工作状态。
   - **对话正文的形状只有一个出处，即身份判定纯函数。** 正文的属性、头像与 caption 必须同源；正文按 `kind` 分叉（例如 `log-turn--user_message`）会让同一元素对"这段话是谁说的"给出两套答案。验收 fixture 须让两个候选判据给出相反答案（例如 `source:'user'` 配 `kind:'lifecycle'`），否则守卫在两个判据恰好一致的常规数据上永远通过。机器上报一路仍按 `kind` 画（tool_call 是锤子、permission 是盾），因为它回答的是"这是什么事件"；"身份不由 `kind` 反推"不等于"`kind` 不决定任何画法"。
   - **参与者头像沿共同消息卡配方**：当前项目图＋Agent角标、Mote对象图、人类／系统头像同源。密集簇露出最多三个唯一展示身份头像与其余身份数；只归并展示身份，完整记录按原来源＋ID保留，菜单逐条展示原文并定位，不按正文／时间去重。未知显示政策不改变 recorded author。稀疏标记保原 hover/focus 原话，打开菜单关闭旧读出。端点簇的命中框可以向轨道内侧让位，记录刻度与读数仍用原时间坐标，不将头像避让位置当成时刻。
   - **身份轨使用一个可复用组件**，按身份谓词参数化；共同头像、时间映射和既有预览锚定只有一份。活动／身份语义不新增独立缓存、Reader或正文解析器。
-  - **主视觉服务与 Agent 的快速交互。** 用户以扫视为主，要在一屏内判断：是否轮到自己、自己上一句说了什么、Agent 卡在哪里。视觉权重给这三件事：头像与轴让说话人一眼落位，正文保持既有 13px 主色，机器上报保持 24px 紧凑行；额外描边、每条消息一张卡、头像光晕等拖慢扫视的处理不采用。
+  - 扫视同一屏时，用户应能判断是否轮到自己、自己上一句说了什么、Agent 卡在哪里。
   - **点按与键盘可用**，不只依赖 hover；共享菜单承接选择、Escape与还焦，簇的参与者和余数在命中框内，窄屏不横向溢出。
   - **既有诚实标尺保留**：具体记录时间、按需偏移、无跨度序数退化与真实可见区仍成立；头像聚簇和密度显示不能制造时间或执行事实。
   - **身份、状态和主标尺共享满宽坐标框**，摘要与范围入口另在紧凑一行，不侵占映射宽度。
@@ -36,6 +40,9 @@
   - **名字是身份的主要判别信息，颜色只辅助分组。** 同一对话中的多个 Agent 必须有可区分的显示名、可访问名称与按需身份说明；同 Provider 的相同品牌图标和派生色不能代替身份。视觉取值唯一见[《对话身份色与语义色》](../presentation/agent-capabilities-and-messaging.md#对话身份色与语义色)。
   - **`providerId` 不进身份判定函数的返回值。** 它回答"这个身份怎么画"，不回答"谁说的"；需要时以 `agentSessionId` 到 store 查询。`AgentTimelineItem` 不含 `providerId`，把它塞进身份判定会迫使该纯函数以 store 为入参。
   - **观测时间轴与模型上下文分开。** 用户输入和 Agent 回复可在同一 Session 时间轴阅读；原消息保留其作者、来源和顺序。Timeline 是观察投影，不能因收录用户输入就宣称改写 Provider 的模型上下文，也不能为修视觉区分而删去用户上一句的定位锚。
+
+### Composer 输入与运行中发送
+
 - Composer 的收起、恢复与输入区形态唯一见[《可收起的 Agent 快捷输入区》](conversation-input.md#可收起的-agent-快捷输入区)。在 Terminal 投影下收起同样只是隐藏、不是卸载：Composer 挂载点（同一 Region、同一 adapter）与未发送草稿保持，收起后仍能看出有未发送草稿。
 - Composer 的 skill／slash 选择、参数和派发阅读沿[Message Tools 事实与快捷语法](conversation-input.md#message-tools-的事实来源与快捷语法)；前缀和来源由 Provider 声明，Renderer 不按厂商猜测。普通 Terminal 原生输入不经过该选择器。
 - Composer 使用独立、受控、无 Store 依赖的可复用输入组件；Session adapter 负责草稿、当前文件、Submit 与 Interrupt 绑定，为附件和其他富输入能力保留唯一扩展面。
@@ -44,6 +51,8 @@
   - 投递结果仍由 Core 按真实输入能力与回执裁决；显式 steer 不因缺少回合结束／readiness 观测而变为永久排队。正在进行的部分投递、同操作幂等、错 Run、待答交互和 Provider 确实不支持的输入边界仍保留。发送意图只在下述「Cmd+Enter 直接 steer」定义，队列归「Composer 消息队列与紧凑状态」。
   - 明确发送所需的恢复或持久化步骤失败时，保留原条目与具体原因，结束这一次尝试；同一次授权不能让失败的恢复进入无界重试。其他明确发送仍按各自意图与 Run 边界处理，用户对原条目的下一次明确重试才发起新的尝试。
 - typed 待答请求的回答只走原卡片或原生交互出口；普通 Prompt／steer 不能绕过它冒回答。Composer 继续挂载，普通草稿可编辑并按[消息队列合同](conversation-input.md#composer-消息队列与紧凑状态)入队；健康 Terminal 的键盘、鼠标、粘贴与协议回复仍保可用。回答身份与提交资格沿 Core 原 pending／Run 绑定，不在 Renderer 发明第二份状态。
+
+### 终端按键、选择与剪贴板
 
 - **终端保持终端的按键与选择行为。** Agent 运行的是它自己的 TUI，宿主不悄悄改写按键与选择语义。宿主译错一个键，用户会以为 CLI 坏了，而这类缺陷在 CLI 自己的终端里复现不出来，最难归因；照终端既有约定实现，也省去为每次偏离补解释、特例和回归。各条路径的当前机制与判别方法见[终端交互分层与机制](../../architecture/terminal-interaction-layers.md)。
   - **多行粘贴是一次编辑，不是逐行发送。** 未按 Shift 的多行粘贴不能被拆成每行一次提交。整段文本必须作为一次粘贴进入原输入框，保留换行、空白与末尾换行，不附加提交动作；原生粘贴与右键粘贴遵循同一约束。恢复后的终端模式未知不能把已声明接受粘贴协议的 Agent 降成逐行 Enter。Provider 拥有它接受的文本输入协议，Core 兑现；普通终端的粘贴仍由终端库按真实模式编码。不能按 Provider 名称在界面猜模式，不能强开终端模式，也不能改变普通 Enter 的原生语义。
@@ -55,14 +64,22 @@
   - **不写空剪贴板。** 认领复制的条件是选区文本非空，不是坐标上存在选区：在空白处横拖时坐标有区间而文本为空，此时写剪贴板会静默抹掉用户上一次复制的内容。读取哪份选区与写入剪贴板必须是同一处判定。
   - **粘贴的唯一入口是原生 Edit→Paste。** 终端键处理不再处理 Cmd/Ctrl+V，否则同一份剪贴板文本会贴两次。
   - **验收落在可观察结果上**：送出的字节、写进剪贴板的内容、菜单项能否点击、提示说的是哪个修饰键。断言 handler 已注册或源码文本 grep 不能证明这些行为。对终端键盘与鼠标处理的改动，在以下每一处都有一道"承重条件取反即失败"的守卫之前不算完成：右键 Copy 的可点与动作接线、裸 Ctrl+C 的两侧、⌘C／Ctrl+Shift+C 的注册表和弦、逃生手势与其配置的耦合，以及"文本为空却写剪贴板"这一刻。守卫写法沿[测试策略](../../testing/strategy.md#任务验收与假绿防护)。
-Desktop 刷新或重新 Attach 时优先投影这份 Agent 语义；新的 Run `running` 事实只更新进程态，不能覆盖 `working`、`waiting`、`blocked` 或 `done`。Run 退出或中断仍由进程事实结束当前可交互态。
+
+### 审批与问题由谁回答
+
 - Approval/Question 卡片只渲染 Core 的 typed request，选择后只经 typed IPC 调用 Core 的 semantic response API。Renderer 不解析 `status.detail`，不发送裸 ESC、数字选项、普通 Prompt 或 raw PTY fallback。Run interruption 使用独立 typed reason 控制恢复分支，`status.detail` 只做人类可读展示。Permission request 携带 Provider **声明**的每一个 scoped option（allow-once、可选 allow-always、deny），与 launch option 同构地在紧邻 interaction protocol 处按 Provider 声明，沿用相同的 DESCRIBE/CONTRIBUTE 拆分：兑现某一行的按键（`input`）只留在 Core，DESCRIBE 半边（id/label/kind/description/tier）跨 IPC 供 Renderer 渲染；回复时按用户实际选中的 option 解析出它声明的按键，绝不固定发 '1'。Provider 只声明原生提示中位置稳定的选项行；位置会随命令、主机或文件动态出现或重排的选项不进入 live 列表，更宽的姿态改由启动时的 launch option 提供。是否进入这条结构化回答管线由 Provider catalog 的 `permission` 声明决定：`respond` 才回答，`none`／`observe` 只观察或不参与。当前 Question 的结构化回答只展示 Core 已验证的单题单选能力；自由文本、多题、多选或不能验证的选项仍保留精确原生问题观察，显示能力缺失原因与原终端入口，不合成选项，不用普通 Prompt 冒充回答。
 - 待处理 interaction 出现时，卡片负责结构化回答；Composer 保持挂载和草稿，普通 Prompt 按 Session/Run/View 合同排队。Agent Terminal 的原生键盘、鼠标、粘贴和协议回复仍能操作健康 Run。卡片提交只有在 Provider delivery 与 Core settlement 完成后才显示成功；失败保留明确错误，不提前消失。`working` 时 Composer 的主动作是打断当前回复，它**中断当轮**并调用 Core semantic interrupt；Run 与 session 继续存活。**终止整个 Run/session 是另一个动作，位置在 Tabbar**（Run owner 的既有动作）。两者对象不同，不得合并、不得共用措辞：把打断写成 "Stop" 会被读成"我会丢掉整个 session"，从而让用户不敢按一个本该轻量的动作。打断的可访问名与 tooltip 都必须说的是"当前这一轮"。它的位置与权重不随 steer 改变，避免用户在 Agent 跑动中误按。启动姿态（sandbox/approval/permission-mode）只在 Launcher 一次性设定；Composer 上的 live permission 控制有且仅有两条诚实通路：其一是用更宽的 scope 回答挂在 agent-input-stack 上那张 pending request 卡片；其二是 Provider 声明了**可寻址**的 in-band posture 控件时（见下文 posture control），在 Composer 上直接切到某个具名 mode。两者都经 PTY-input 通道兑现运行中进程的自有 affordance——启动 argv flag 永不作为 live composer 开关出现，因为它对运行中的 PTY 进程静默 no-op。
 - 原生问题或权限已经完成且没有在途 typed 回答时，旧请求卡必须由 Core 按 Provider 确认的同一 Run、同一种请求、同一原生调用身份结算；不能继续拦住健康终端或拒收下一道问题。已有 typed 回答 claim 时，仍由原有投递回执结算，原生完成通知不得删除 claim 或替下一题确认输入。`working`、无关工具、子 Agent、缺失关联、旧 Run 或重复完成回执都不能替代精确结算；原生完成只说明该请求已结束，不代表选择了任何答案，也不代表由 AgentMux 批准权限。缺少可验证关联时如实保留请求，不猜答案或补写历史身份。用户已在原生终端输入且投递已接受或结果未知时，旧卡片显示“原生处理待核实”与真实终端入口，停止对这张旧请求再发结构化回答；这不阻断原生终端，也不停止 Run。该入口在终端已显示时仍要产生可见结果：把同一可用终端回到当前实时输出并交接键盘输入，不只是切换视图；普通导航与焦点恢复保持原阅读位置。明确 not_applied 不改变旧卡片的可回答性，自动协议回复不产生这项状态。原生输入回执只归属于调用时捕获的 Session、Run 与 requestId；等待期间请求或 Run 改变，迟到 ACK/unknown 不写入新请求。相同原生调用的真实完成或 Provider 已声明且有行为证明的 supersede 才能使旧观察收口；不同的新 requestId 本身不是旧请求完成的证据。未能确认旧请求结束时，新的原生请求仍按精确身份保存为观察，不能拒收 Hook 或阻断健康终端；多条尚未结算的观察不能伪装成当前可回答的单一请求。旧 typed claim 不被伪确认，旧回答不得重绑或清除新请求。原生输入及其待核实事实随原 Session/Run/request 持久保存，重启不自动重放输入或被原生输入取代的旧 typed claim。
 - Core 请求快照的新旧只由 Core 会话记录自身的时间判定；进程、终端和时间轴的较新活动不能让有效请求被丢弃，也不能使旧请求覆盖新请求。最近活动仍按原有事实显示和排序。
-- Composer 表面不使用描边，靠比所在 Region 高一档的 Surface 填充与顶部高光表达层级，不使用黑色填充或黑色投影；focus 由 `--focus-ring` 加一道 inset `--focus-line` 承担（详见密度合同的控件语言）。Approval/Question 卡片同样不用描边——原先的理由是"描边会与紧邻其下的 Composer 争夺同一条边界"，Composer 去掉描边后这条争夺已不存在，但卡片依旧靠实心 Surface 填充与 elevation 承载重量，并以一枚琥珀 STATUS 图标表达"需要注意"这一状态，也不用常驻的彩色边（accent 表达状态，不作装饰）。卡片内的动作是同一种等高按钮，图标与文字共享中轴；allow-once 是唯一实心品牌绿主操作（最安全的肯定动作才承载最重的分量，绝不让最宽 scope 的按钮成为主操作），scoped 升级为 secondary 并以一枚克制的 tier 圆点表达风险状态；deny/dismiss 分置一侧，Dismiss 是退出而非裁决并降为 ghost 权重。option 数≥2 个 allow 时，allow 采用 CLI 自身的竖排编号节奏，否则保持紧凑动作行。
+- 审批只把单次允许（`allow-once`）作为主操作。扩大授权范围须让人明确识别风险，不能成为主操作。拒绝与 Dismiss 分开，后者只退出，不作裁决。见[审批卡的动作层级](../presentation/conversation-input.md#审批卡的动作层级)。
+
+### 附件与当前文件引用
+
 - Composer 的附件与粘贴图片都产出**路径引用**，由 Agent 自行读取，Composer 不内联文件内容。原因是 prompt 通道是有字节上限的纯文本，没有把二进制送进模型上下文的通路。粘贴的图片由 Desktop main 落盘（渲染进程只提供字节，不指定写入位置与文件名），再以与附件相同的引用形式进入草稿。工作区内的路径写成相对路径，因为那才是 Agent 的工作目录能解析的形式。
 - 引用当前打开文件的快捷方式只在确有打开文件时出现。它是快捷方式而非第二条附件通道，没有可引用对象时隐藏，不以禁用态占位。
+
+### 切回终端与重放
+
 - Terminal 使用 xterm 的真实字符网格、DPR 和 TUI 输入。Agent Terminal 的 xterm TUI 输入与 Agent Composer 是同一 Agent 的两条明确输入路径；Raw Terminal 只保留 TUI 输入。
 - 终端视图退出时，各准确监听器、attachment、解析器及其观察 owner 独立收口。一个原生 dispose 抛错不能跳过之后的独立释放，也不能以新的清理错误覆盖原始首错。Region 真正关闭时释放视图资源，不另建绕过 Region 生命周期的实例缓存池。
 - **切回一个已经打开过的终端不重放 "Restoring terminal…"。** 切换 Tab 或 Workspace/Project 保留原 Region、Run 与输入资格。回访仍热的终端直接使用原显示与读位，无须重新 attach 或播放历史。首次 attach、断连重连及 replay gap 仍按实际情况显示恢复状态。切换本身不得制造 gap。
@@ -73,6 +90,9 @@ Desktop 刷新或重新 Attach 时优先投影这份 Agent 语义；新的 Run `
 - **RuntimeEvent 的边界不是终端的视觉帧**。TUI 输出可能被底层拆成很小的连续事件；TerminalView 必须在有界窗口内合并连续 live bytes 再交给 xterm，让一个 TUI 更新尽量一次绘制，同时在批次之间让出事件循环。不得为了追求响应而把每个字节逐事件写入、让用户看到逐字蹦出的假动画；也不得取消有界让出，令大段输出重新饿死切换、输入和关闭。
 - 客户端的按键编码使用与原 Run 画面一致的终端输入模式，随真实命令和缓冲区切换更新。模式由有序终端状态提供，无需再扫描展示文本或根据界面状态猜测。
 - **多个 Agent 的 terminal capability 探测互不阻塞**。每个 Run 的探测超时只允许把该 Session 标成 `unknown/degraded` 并继续提供 prompt；不能按 Session 串行等待十秒，导致后面的健康 Agent 一起等候或重复看到 capability failure。探测可以并发，但每个探测的 attach、超时、退出和降级事件必须绑定精确 Run，不能扩大到共享连接或其他 Session。
+
+### 终端链接与原文件定位
+
 - Terminal 链接只在手势确实是**主键点击**时才响应：指针位移超过阈值或留下选区，都判定为选择文本而非点击链接——拖选跨过链接不得触发打开；右键只属于上下文菜单，不能同时打开 URL、文件或系统产物。HTTP(S) 普通点击只准备这次准确的目的地选择；选定前不触发工作台或系统浏览器打开，关闭／取消不执行打开。明确选定后只执行对应原去向一次，依赖默认行为、事件冒泡或宿主导航不得同时执行第二条去向；目的地选择出现不等于已经授权系统浏览器打开。本地已处理的同一次链接主键手势不得又作为 TUI 鼠标输入交付，避免终端应用再执行另一条动作；仲裁必须保留从链接开始的真实拖选，以及非链接、右键、键盘与滚轮的原有输入能力。HTTP(S) 的平台 Cmd/Ctrl 点击才沿原快路系统直达一次而不另弹选择器；文件与对象链接保持各自原出口，修饰键不改变其去向。
 - Terminal 文件链接的右键菜单沿用宿主文件管理器定位（macOS 为 Reveal in Finder），不打开安装包。裸路径与 OSC 8 声明的本地文件目标均从本次指针命中的当前 buffer 单元格取得；声明目标优先于显示标签，已声明但目标缺失或属于网页时不得把标签猜作本地路径。裸文本与 OSC 8 的 `file://` 只接受本机 authority、无 query/fragment。路径段解码一次，解码后的字符是字面文件名，不解释为行列。两种形式的悬停、主键打开与右键定位使用同一文件目标，并沿下文规定解析其准确 Host 与 Workspace。远端路径不借用本机 home 或本机系统动作。命中不做磁盘、IPC 或存在性探测，也不复用旧 hover 目标。
 - Terminal 链接悬停只被动显示目标与打开方式；经过链接时不立即弹出遮住正文的浮窗。读出贴在当前 Region 的边角并在窄栏内收敛，避开被解释的链接行，不跟随指针遮住相邻正文；开始选择、滚动、离开链接或隐藏 Region 时清除，也不能在延迟结束后重新冒出。只在等待显示或正在显示预览时观察选区和滚动，清除后立即释放。提示不抢焦点、不吃指针，不改变终端网格、attachment 或健康 Run。
@@ -91,6 +111,9 @@ Desktop 刷新或重新 Attach 时优先投影这份 Agent 语义；新的 Run `
   - **要认的主要不是 Markdown link，而是行内 code 与正文里的裸路径**。Agent 写路径时几乎不写成 `[](…)`，写的是 `` `src/foo.ts` `` 或直接散在句子里；只处理 link 语法等于对真实输出基本不生效。这决定了识别落在 inline 节点上而非只看 `href`。
   - **注入而非 import**，与既有 `openExternal` 同形。`AgentMarkdown` 是无 Store 依赖的纯组件，直接 import Store 或 api 会让每个渲染回合的测试都要先记得 mock——那个坑已经付过一次调试代价。
   - 验收落在**可观察结果**上：给定一段 Markdown，分流函数对哪些 token 判为文件、判成什么归一路径。断言"某个 handler 挂上了"在 handler 写错时同样会绿（测试栈是 `renderToStaticMarkup`，本就跑不了 effect、点不动 DOM），所以载荷逻辑必须是 `lib/` 里的纯函数。
+
+### 终端尺寸、输入法与协议
+
 - Terminal 主题只属于客户端呈现层，沿[主题与样式 owner](../presentation/shared-rules.md#主题与样式-ssot-规范)消费原配置；ctxmux、RunSpec 和 Core 公共合同不出现主题字段。
 - Renderer 负责把最新 `cols × rows` 通过 Core 公共 Resize 提交给 ctxmux；resize 热路径只保留一个在途请求和一个最新 pending size。
 - 中文输入法在终端内连续输入、移动光标后再次组合和确认候选时，每次确认只交付一次本次文字，不能重发先前内容；组合期间不能被应用快捷键截走。持续输出、分屏尺寸变化与字体变化不能使终端画面损坏到必须手工缩放才能恢复。采用经验证的成熟输入处理模式，但适配本项目唯一输入出口和 ctxmux 尺寸权威，不复制另一套输入或 Runtime。
@@ -250,7 +273,7 @@ Renderer 仍可运行时，已接收的终端字节不应因后台定时器限�
 
 隐藏终端按原顺序消费字节，维护原缓冲，继续处理仍由该终端承担的协议。没有可见读者时暂停终端行绘制和后台输出触发的滚动条更新。主动定位仍按当前缓冲生效。回到同一视图时从当前缓冲和读位同步正文与滚动条，保留选区。切换可见性不得改变原 Run、附着关系和阅读位置。
 
-CPU与内存观测按Renderer、Main、GPU及ctxmux分别归因；样本绑定版本、采样窗口、活跃Session／输出负载与用户操作，避免把新启动短样本和长期运行样本混成同一结论。高频输出应先收窄真实消费者，再处理内容；一份原始输出跨边界传输不得因无关订阅者数量重复复制。缺少条件的用户样本保留为问题证据与优化优先级依据，不能补造其测量条件或把RSS增长直接称泄漏。Terminal 卡顿的公开成本摘要、观测预算与隐私边界统一见[《资源观察、诊断与释放》](settings-and-observation.md#资源观察诊断与释放)。
+CPU与内存观测按Renderer、Main、GPU及ctxmux分别归因；样本绑定版本、采样窗口、活跃Session／输出负载与用户操作，避免把新启动短样本和长期运行样本混成同一结论。高频输出应先收窄真实消费者，再处理内容；一份原始输出跨边界传输不得因无关订阅者数量重复复制。缺少条件的用户样本保留为问题证据与优化优先级依据，不能补造其测量条件或把RSS增长直接称泄漏。Terminal 卡顿的公开成本摘要、观测预算与隐私边界统一见[终端卡顿诊断](settings-and-observation.md#终端卡顿与输入延迟)。
 
 Renderer 性能单独测量和优化。单个 Session 的更新不得让窗口壳和无关工作面一起重渲染；身份、状态衰减与资源回收只消费其判定真正使用的事实。Browser／Monaco 的回收不依赖 Agent 状态，不能因 Agent 活动重建其候选或重排期限。优化验收记录实际挂载入口的更新次数和相关变化仍可达的行为，不以隐藏界面、延迟正确状态或删掉恢复事实降低负载。无关会话不放大：被当前身份、Run 或新鲜度规则拒绝的状态事件，以及没有改变任何投影事实的重复事件，必须保留原 Session 对象与集合引用，不能唤醒无关会话的界面消费者。真实的当前 Run 状态、观察时间、明细清除与其他投影事实变化仍须即时可达。
 
