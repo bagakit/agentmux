@@ -1,5 +1,6 @@
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
+import { liveScheduleIntents, scheduleIntentPrompt, scheduleDefinitionPrompt } from '../src/continuous-progress-definition.js'
 import { editedScheduleOccurrence, latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
 import type { ContinuousProgressLoop } from '../src/continuous-progress-scheduler.js'
 import type { AgentScheduleCalendar } from '../src/agent-schedule.js'
@@ -148,4 +149,27 @@ it('keeps compact regular slots around a move that a later interval change align
     [first, 1], [first + minute, 1], [moved, 1], [first + 3 * minute, 2]
   ])
   expect(editedScheduleOccurrence(loop, moved + 1, 1)).toBe(first + 3 * minute)
+})
+
+it('reads sparse direct edits once across a lifecycle change and stops at a matching single', () => {
+  const { calendar: _, ...base } = saved()
+  const entries = Array.from({ length: 512 }, (_, i) => ({
+    operationId: 'edit-' + i, actor: { kind: 'user' as const, id: 'author' }, requestDigest: 'a'.repeat(64),
+    expectedRevision: i + 1, state: 'adopted' as const, issue: null, preparedAt: i, publishedAt: i,
+    oldDefinition: { intentId: i ? 'intent-' + (i - 1) : base.futureIntentId!, operationId: 'op-' + (i - 1) },
+    newDefinition: { intentId: 'intent-' + i, operationId: 'op-' + i, baseIntentId: base.futureIntentId!, guidanceRevision: String(i) },
+    selection: { scope: 'single' as const, originalAt: base.nextCheckAt + i * 60000 }, prompt: 'work ' + i
+  }))
+  let reads = 0
+  const currentDefinition = entries.at(-1)!.newDefinition
+  const record = { ...base, everyMs: 60000, currentDefinition, futureIntentId: currentDefinition.intentId,
+    guidanceAdoptions: new Proxy(entries, { get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+      return Reflect.get(target, key, receiver)
+    } }) }
+  expect(scheduleDefinitionPrompt(record, entries.at(-1)!.selection.originalAt)).toBe('work 511')
+  expect(reads).toBe(1)
+  const bodies = Array.from(liveScheduleIntents(record, base.nextCheckAt - 1), scheduleIntentPrompt)
+  expect(bodies).toEqual([...entries.map(entry => entry.prompt).reverse(), base.prompt])
+  expect(reads).toBeLessThanOrEqual(entries.length + 1)
 })

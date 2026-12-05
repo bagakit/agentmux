@@ -252,3 +252,18 @@ it('does not invent a past occurrence when shortening an overdue interval', asyn
   await f.check(now)
   expect(await f.read()).toMatchObject({ lastOccurrenceAt: f.due, nextCheckAt: f.due + 120_000 })
 })
+
+it('restores the latest single intent even if its time was skipped during resume', async () => {
+  const f = await fixture(), scheduleId = f.scheduleId, originalAt = f.due
+  await f.rpc.call('schedule.pause', { scheduleId, expectedRevision: 1, operationId: 'pause' })
+  await f.rpc.call('schedule.update', { scheduleId, expectedRevision: 2, operationId: 'old', prompt: 'Replaced' })
+  const { schedule } = await f.rpc.call('schedule.update', { scheduleId, expectedRevision: 3, operationId: 'new', prompt: 'Restored' })
+  const [old, latest] = schedule.guidanceAdoptions!
+  await f.rpc.call('schedule.occurrence.edit', { scheduleId, originalAt, expectedRevision: 4, operationId: 'skip', change: { kind: 'skip' } })
+  await f.rpc.call('schedule.resume', { scheduleId, expectedRevision: 5, operationId: 'resume' })
+  await f.rpc.call('schedule.occurrence.edit', { scheduleId, originalAt, expectedRevision: 6, operationId: 'restore', change: { kind: 'restore' } })
+  await f.check(originalAt)
+  expect(f.intents[old!.newDefinition.intentId]?.active).toBe(false)
+  expect(f.intents[latest!.newDefinition.intentId]?.active).toBe(true)
+  expect(f.dispatch.mock.calls.map(([loop]) => loop.pendingCompletion?.prompt)).toEqual(['Restored'])
+})
