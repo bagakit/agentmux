@@ -90,7 +90,8 @@ type LoadedBatch = { rows: ConversationReadRecord[]; batch: Batch; nativePage?: 
 /** Live originals one span holds per source; bounds the forward re-read that recovers them. */
 const LIVE_SPAN_RECORDS = 100
 type OpeningPage = { source: ConversationSourceRef; position: Position; loaded: LoadedBatch }
-type PendingOpening = { original: Promise<OpeningPage>; source: ConversationSourceRef; controller: AbortController; listeners: Set<(page: OpeningPage) => void>; result?: OpeningPage }
+type OpeningResult = PromiseSettledResult<OpeningPage>
+type PendingOpening = { source: ConversationSourceRef; controller: AbortController; listeners: Set<(result: OpeningResult) => void>; result?: OpeningResult }
 type SourceCut = ConversationFrontier['cuts'][number]
 type SourceDelta = { refresh?: true; source: ConversationSourceRef; lower: SourceCut; controller: AbortController; capturedBudget?: number;
   read: Promise<LoadedBatch>; ready(): LoadedBatch | undefined }
@@ -133,7 +134,9 @@ export class ConversationReaderState {
     const view = this.get(cursor.viewId!, ref, cursor.scope)
     view.observers++
     const pending = view.pendingOpening
-    const notify = () => listener(pending?.source.kind === 'captured' ? 'captured' : 'native')
+    const notify = () => {
+      if (pending?.result?.status === 'fulfilled') listener(pending.source.kind === 'captured' ? 'captured' : 'native')
+    }
     pending?.listeners.add(notify)
     if (pending?.result) queueMicrotask(() => { if (pending.listeners.has(notify)) notify() })
     return () => {
@@ -703,34 +706,47 @@ async function independentOpening(ref: ConversationRef, port: ConversationReader
     if (results.size === 2) return { ...joinOpening(ref, [...results.values()], undefined, committed) }
     const key = first.source.kind === 'captured' ? 'native' : 'captured'
     const source: ConversationSourceRef = key === 'native' ? native : { kind: 'captured' }
-    const pending: PendingOpening = { original: reads[key], source, controller, listeners: new Set() }
-    void reads[key].then(result => {
+    const pending: PendingOpening = { source, controller, listeners: new Set() }
+    const settle = (result: OpeningResult) => {
       if (signal.aborted) return
       pending.result = result
       for (const notify of pending.listeners) notify(result)
-    }).catch(() => { /* Cancellation releases the original read. */ })
+    }
+    void reads[key].then(value => settle({ status: 'fulfilled', value }), reason => settle({ status: 'rejected', reason }))
     return { ...joinOpening(ref, [first], source, committed), pending }
   } catch (error) { controller.abort(); throw error }
   finally { port.signal?.removeEventListener('abort', cancel) }
 }
-// The view owns its original page. Only this catch-up owns the competing
-// probe. If the page wins, its first receipt requests catch-up from the old cut.
+// Only the view subscribes to the original promise. Losing a race against
+// cancellation cannot detach a .then() from a page that is still opening.
+function readOpening(pending: PendingOpening, signal: AbortSignal): Promise<OpeningPage>
+function readOpening(pending: PendingOpening, signal: AbortSignal, probe: () => Promise<LoadedBatch>): Promise<OpeningPage | LoadedBatch>
+async function readOpening(pending: PendingOpening, signal: AbortSignal, probe?: () => Promise<LoadedBatch>) {
+  let notify!: (result: OpeningResult) => void
+  const ready = new Promise<OpeningPage>((resolve, reject) => {
+    notify = result => {
+      if (result.status === 'fulfilled') resolve(result.value)
+      // A failed page belongs to its signed continuation. A healthy peer
+      // can still answer a changes request independently.
+      else if (!probe) reject(result.reason)
+    }
+  })
+  pending.listeners.add(notify)
+  try {
+    if (pending.result) notify(pending.result)
+    return await observeRead(probe ? Promise.race([ready, probe()]) : ready, signal)
+  } finally { pending.listeners.delete(notify) }
+}
+
 async function firstOpeningUpdate(pending: PendingOpening, port: ConversationReaderPort,
   probe: (reader: ConversationReaderPort) => Promise<LoadedBatch>): Promise<OpeningPage | LoadedBatch> {
   const controller = new AbortController()
   const signals = [pending.controller.signal, controller.signal]
   if (port.signal) signals.push(port.signal)
   const signal = AbortSignal.any(signals)
-  // Waiting on pending.original directly would retain every empty probe until
-  // that source opens. Detach this reader as soon as either source answers.
-  let notify!: (page: OpeningPage) => void
-  const ready = new Promise<OpeningPage>(resolve => { notify = resolve })
-  pending.listeners.add(notify)
-  try {
-    const first = await observeRead(Promise.race([ready, probe({ ...port, signal })]), signal)
-    if (first === pending.result) controller.abort()
-    return first
-  } finally { pending.listeners.delete(notify) }
+  const first = await readOpening(pending, signal, () => probe({ ...port, signal }))
+  if ('loaded' in first) controller.abort()
+  return first
 }
 
 function acceptOpeningPage(view: ReadingView, history: HistoryPosition[], page: OpeningPage, catchUp: boolean): LoadedBatch {
@@ -1693,17 +1709,11 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       return parseConversationChangesPageForWindow(receipt, { ...input, ...target, checkpoint } as ConversationChangesInput)
     }
     const pending = state.opening || mode === 'changes' && !state.changeSource && !state.through && !state.recover ? view.pendingOpening : undefined
-    let late = pending?.result
+    let late = pending?.result?.status === 'fulfilled' ? pending.result.value : undefined
     if (state.opening && !state.snapshotId && pending && !late) {
       if (state.viewRevision !== view.revision) return fail('The original pending source belongs to a different window revision.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       const signal = port.signal ? AbortSignal.any([port.signal, pending.controller.signal]) : pending.controller.signal
-      let cancel: (() => void) | undefined
-      try {
-        late = await Promise.race([pending.original, new Promise<never>((_, reject) => {
-          cancel = () => reject(signal.reason)
-          if (signal.aborted) cancel(); else signal.addEventListener('abort', cancel, { once: true })
-        })])
-      } finally { if (cancel) signal?.removeEventListener('abort', cancel) }
+      late = await readOpening(pending, signal)
     }
     // A partial empty receipt can keep the very same checkpoint. A plain
     // continuation must now follow the new sample, while a signed cursor
