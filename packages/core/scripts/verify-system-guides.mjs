@@ -163,10 +163,14 @@ async function workspacePackages() {
     if (seen.has(source)) return
     seen.add(source)
     const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'))
+    const workspaceDependencies = new Map()
     for (const [name, version] of Object.entries(manifest.dependencies ?? {})) {
-      if (version.startsWith('workspace:')) await visit(await resolveDependency(source, name))
+      if (!version.startsWith('workspace:')) continue
+      const dependency = await resolveDependency(source, name)
+      await visit(dependency)
+      workspaceDependencies.set(name, basename(dependency))
     }
-    result.push({ source, directory: basename(source), manifest })
+    result.push({ source, directory: basename(source), manifest, workspaceDependencies })
   }
   await visit(core)
   assert(result.length > 1, 'Runtime workspace closure must include actual dependencies')
@@ -229,7 +233,7 @@ async function packageProof(root, expected) {
   const packages = await workspacePackages()
   const workspaceArchives = []
   let packedCore
-  for (const { source, directory, manifest } of packages) {
+  for (const { source, directory, manifest, workspaceDependencies } of packages) {
     const destination = join(packWorkspace, 'packages', directory)
     await mkdir(destination, { recursive: true })
     assert(manifest.files?.length, `Empty package surface for ${manifest.name}`)
@@ -240,6 +244,13 @@ async function packageProof(root, expected) {
     }
     // The built bytes are the subject. Never let pack rebuild shared dist or run lifecycle scripts.
     await writeFile(join(destination, 'package.json'), JSON.stringify({ ...manifest, scripts: {} }))
+    // pnpm 11 reads workspace versions from the package's installed dependencies.
+    // Link only the staged packages. The offline consumer still gets archives alone.
+    for (const [name, dependency] of workspaceDependencies) {
+      const link = join(destination, 'node_modules', name)
+      await mkdir(dirname(link), { recursive: true })
+      await symlink(join(packWorkspace, 'packages', dependency), link, 'dir')
+    }
     const packed = JSON.parse((await exec('pnpm', ['pack', '--pack-destination', archives, '--json'], {
       cwd: destination, env: ambientFree, maxBuffer: 8 * 1024 * 1024
     })).stdout)

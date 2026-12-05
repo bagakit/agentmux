@@ -128,10 +128,24 @@ describe('named exact original conversation references', () => {
     } finally { await client.dispose() }
   })
   it('generates usable object/action help and keeps unknown target metadata separate from record availability', async () => {
-    const action = await run(cli, ['agent', 'conversation', 'landmark', 'apply', '--help']), domain = await run(cli, ['agent', 'conversation', 'landmark', '--help']), skill = await run(cli, ['agent', '--skill'])
-    expect(action.code, action.stderr).toBe(0); expect(action.stdout).toContain('agent conversation landmark apply --input FILE|-'); expect(action.stdout).toContain('expectedRevision'); expect(action.stdout).toContain('never sends input')
-    expect(domain.code, domain.stderr).toBe(0); expect(domain.stdout).toContain('landmark ls --host ID --session ID'); expect(skill.code, skill.stderr).toBe(0); expect(skill.stdout).toContain('agent conversation landmark')
-    await writeFile(join(output, 'discovery-receipt.json'), JSON.stringify({ action, domain, skill }, null, 2) + '\n')
+    const path = ['agent', 'conversation', 'landmark']
+    const skill = await run(cli, ['agent', '--skill'])
+    expect(skill.code, skill.stderr).toBe(0)
+    expect(skill.stdout).toContain('agent conversation landmark ls')
+    const domain = await run(cli, [...path, '--help'])
+    expect(domain.code, domain.stderr).toBe(0)
+    expect(domain.stdout).toContain('agent conversation landmark ls')
+    const fullArgs = ['--help', '--full', ...path]
+    expect(domain.stdout).toContain('amux ' + fullArgs.join(' '))
+    const full = await run(cli, fullArgs)
+    expect(full.code, full.stderr).toBe(0)
+    expect(full.stdout).toContain('landmark ls --host ID --session ID')
+    const action = await run(cli, [...path, 'apply', '--help'])
+    expect(action.code, action.stderr).toBe(0)
+    expect(action.stdout).toContain('agent conversation landmark apply --input FILE|-')
+    expect(action.stdout).toContain('expectedRevision')
+    expect(action.stdout).toContain('never sends input')
+    await writeFile(join(output, 'discovery-receipt.json'), JSON.stringify({ action, domain, full, skill }, null, 2) + '\n')
   })
 })
 
