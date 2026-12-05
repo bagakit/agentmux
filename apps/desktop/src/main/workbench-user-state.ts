@@ -741,7 +741,10 @@ export class WorkbenchUserStateStore {
           if (input.writer !== this.rendererWriter || !input.current()) throw new Error('The original Desktop writer changed. Its newer input is retained.')
           // Never cancel an admitted durability effect or let another write pass it.
           const receipt = await this.writeCurrent(input.request.value, input.document)
-          input.resolve({ ...receipt, writeRevision: input.request.writeRevision, ...(input.request.discoverDraftRows ? { supportsDraftDelta: true } : {}) })
+          const storedFocus = Object.hasOwn(input.document.state, 'agentFocus') || input.document.inputQueueDelta?.agentFocusBase !== undefined
+          input.resolve({ ...receipt, writeRevision: input.request.writeRevision,
+            ...(storedFocus ? { agentFocusStored: true } : {}),
+            ...(input.request.discoverDraftRows ? { supportsDraftDelta: true } : {}) })
         } catch (error) {
           if (input.writer === this.rendererWriter && input.request.writeRevision === this.rendererRevision) this.rendererFlight = null
           input.reject(error)

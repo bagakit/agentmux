@@ -1,4 +1,4 @@
-import { composerDraftFields, type ComposerDraftChanges, type WorkbenchInputQueueChange, type WorkbenchInputQueueDelta,
+import { composerDraftFields, type ComposerDraftChanges, type WorkbenchInputQueueChange, type WorkbenchUserStateDelta,
   type WorkbenchUserStateReceipt } from '../../../shared/workbench-user-state'
 import { takeComposerDraftEdits } from './composer-draft-edits'
 import { createBatchedPersistentStorage } from './persisted-ui-writer'
@@ -88,6 +88,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
   let confirmedDocument: Document | undefined
   let confirmedDigest: string | null = null
   let supportsDraftDelta = false
+  let confirmedFocusBase: string | undefined
   let sequence = 0
   let confirmedSequence = 0
   let clearSequence = 0
@@ -162,13 +163,18 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
       const capturedClear = clearSequence
       const clearing = capturedClear !== confirmedClearSequence
       const changes = inputQueueChanges(clearing ? missingQueues : confirmedQueues, queues, clearing ? new Map() : uncertainInputs)
-      const inputQueueDelta: WorkbenchInputQueueDelta = clearing ? { changes, clear: true } : { changes }
+      const inputQueueDelta: WorkbenchUserStateDelta = clearing ? { changes, clear: true } : { changes }
       const replacement = { ...submitted, state, version: submitted.version ?? 1 }
       const wireState = { ...state }
       const changedDrafts: ComposerDraftChanges = {}
       let hasDraftDelta = false
       let draftEdited = false
-      const canPatch = supportsDraftDelta && !clearing && sequence === confirmedSequence
+      const confirmed = !clearing && sequence === confirmedSequence
+      const canPatch = supportsDraftDelta && confirmed
+      if (confirmed && confirmedFocusBase && state.agentFocus === confirmedDocument?.state.agentFocus) {
+        inputQueueDelta.agentFocusBase = confirmedFocusBase
+        delete wireState.agentFocus
+      }
       for (const field of composerDraftFields) {
         const next = state[field]
         if (!object(next)) continue
@@ -208,6 +214,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
         confirmedQueues = withoutArchivedInputs(queues, evictions)
         confirmedDigest = receipt.contentDigest
         supportsDraftDelta = receipt.supportsDraftDelta === true
+        confirmedFocusBase = receipt.agentFocusStored ? receipt.contentDigest : undefined
         confirmedSequence = request
         uncertainInputs.clear()
         confirmedClearSequence = capturedClear

@@ -25,7 +25,11 @@ type WorkbenchInputArchiveReceipt = {
 export const composerDraftFields = ['agentComposerDrafts', 'agentComposerNotes'] as const
 export type ComposerDraftChanges = Partial<Record<typeof composerDraftFields[number], Record<string, string | null>>>
 
-export type WorkbenchUserStateReceipt = WorkbenchUserStateConfirmation & WorkbenchInputArchiveReceipt & { supportsDraftDelta?: true }
+export type WorkbenchUserStateReceipt = WorkbenchUserStateConfirmation & WorkbenchInputArchiveReceipt & {
+  supportsDraftDelta?: true
+  /** The acknowledged document contains a reusable Focus row. */
+  agentFocusStored?: true
+}
 
 /** Private Desktop IPC admission, scoped by Main to the original native document. */
 export type WorkbenchUserStateWrite = { value: string; writeRevision: number; discoverDraftRows?: true }
@@ -39,6 +43,13 @@ export type WorkbenchInputQueueChange = {
   remove: readonly string[]
 }
 export type WorkbenchInputQueueDelta = { changes: readonly WorkbenchInputQueueChange[]; clear?: true }
+
+/** All private row edits share the existing inputQueueDelta save envelope. */
+export type WorkbenchUserStateDelta = WorkbenchInputQueueDelta & {
+  draftRows?: ComposerDraftChanges
+  /** Preserve the Focus row from this exact confirmed document revision. */
+  agentFocusBase?: string
+}
 export type WorkbenchInputArchiveQuery = { ownerKey?: string; operationId?: string; after?: string; limit?: number }
 export type WorkbenchInputArchivePage = {
   entries: { ownerKey: string; entry: Record<string, unknown> }[]

@@ -8,13 +8,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { durableWriteFile, DurableWriteError } from '@agentmux/core/durable-write'
 import { snapshotRecoverySqlite } from '@agentmux/core/storage-recovery'
-import { composerDraftFields, parseWorkbenchInputQueueDelta, workbenchInputArchiveEligible, type ComposerDraftChanges,
+import { composerDraftFields, parseWorkbenchInputQueueDelta, workbenchInputArchiveEligible, type WorkbenchUserStateDelta,
   type WorkbenchInputArchivePage, type WorkbenchInputArchiveQuery, type WorkbenchInputQueueDelta, type WorkbenchUserStateReceipt } from '../shared/workbench-user-state.js'
 import { holdRecoveredLaunchRequests, recoveryUnavailable } from './workbench-recovery-restore.js'
 import { meshDeviceMapId, readMeshDeviceLink } from '../shared/mesh-device-link.js'
 
 type JsonObject = Record<string, unknown>
-type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchInputQueueDelta & { draftRows?: ComposerDraftChanges } }
+type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchUserStateDelta }
 type DraftScope = 'sideQuestionDraft' | 'topicKnowledgeDraft'
 type ArchiveReceipt = Pick<WorkbenchUserStateReceipt, 'inputQueueArchiveOwners' | 'inputQueueArchived'>
 type Metadata = { incarnation: string; contentDigest: string; sizeBytes: number } & ArchiveReceipt
@@ -37,6 +37,9 @@ export function decodeWorkbenchUserState(value: unknown): Document {
   if (delta !== undefined) {
     if (Object.hasOwn(parsed.state, 'agentSteerQueues')) throw invalid()
     parseWorkbenchInputQueueDelta(delta)
+    if (object(delta) && Object.hasOwn(delta, 'agentFocusBase')) {
+      if (typeof delta.agentFocusBase !== 'string' || !delta.agentFocusBase || delta.clear || Object.hasOwn(parsed.state, 'agentFocus')) throw invalid()
+    }
     if (object(delta) && Object.hasOwn(delta, 'draftRows')) {
       const patch = delta.draftRows
       if (!object(patch)) throw invalid()
@@ -138,11 +141,12 @@ function currentDocument(database: DatabaseSync): Document {
   return document as Document
 }
 
-function writeRows(database: DatabaseSync, scope: string, values: JsonObject, mode: 'replace' | 'patch' = 'replace'): void {
+function writeRows(database: DatabaseSync, scope: string, values: JsonObject, mode: 'replace' | 'patch' = 'replace', keep?: string): void {
   const remove = database.prepare('DELETE FROM document_rows WHERE scope = ? AND name = ?')
   if (mode === 'replace') {
     const prior = database.prepare('SELECT name FROM document_rows WHERE scope = ?').all(scope)
-    for (const row of prior) if (!Object.hasOwn(values, String(row.name))) remove.run(scope, row.name!)
+    if (keep && !prior.some(row => row.name === keep)) throw invalid()
+    for (const row of prior) if (row.name !== keep && !Object.hasOwn(values, String(row.name))) remove.run(scope, row.name!)
   }
   const put = database.prepare(`INSERT INTO document_rows (scope, name, body) VALUES (?, ?, ?)
     ON CONFLICT(scope,name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`)
@@ -218,8 +222,9 @@ function writeInputQueues(database: DatabaseSync, queues: JsonObject | undefined
     ...(archived.length ? { inputQueueArchived: archived } : {}) }
 }
 
-function writeDocument(database: DatabaseSync, value: string, document: Document): Metadata {
+function writeDocument(database: DatabaseSync, value: string, document: Document, previous?: Metadata): Metadata {
   const { state: original, inputQueueDelta: delta, ...top } = document
+  if (delta?.agentFocusBase !== undefined && delta.agentFocusBase !== previous?.contentDigest) throw invalid()
   const state = { ...original }
   const sections = selectedRows(database, 'sections')
   for (const field of composerDraftFields) {
@@ -252,7 +257,7 @@ function writeDocument(database: DatabaseSync, value: string, document: Document
     delete state.agentSteerQueues
   } else delete sections.agentSteerQueues
   writeRows(database, 'top', top)
-  writeRows(database, 'state', state)
+  writeRows(database, 'state', state, 'replace', delta?.agentFocusBase ? 'agentFocus' : undefined)
   writeRows(database, 'sections', sections)
   const archiveReceipt = writeInputQueues(database, object(original.agentSteerQueues) ? original.agentSteerQueues : undefined, delta)
   database.prepare('UPDATE metadata SET content_digest = ?, size_bytes = ?, archive_receipt = ? WHERE id = 1')
@@ -504,7 +509,7 @@ export class WorkbenchUserDatabase {
       // projection can never claim that separately retained archives vanished.
       if (document.inputQueueDelta === undefined && hasArchive(database)) throw issue(
         'A complete original document is required to replace existing archived records. Original data is retained.', 'WORKBENCH_INPUT_ARCHIVE_REPLACE')
-      return writeDocument(database, value, document)
+      return writeDocument(database, value, document, previous)
     }))
     // A competing connection can briefly hold a lock, including a reader
     // while COMMIT takes the exclusive lock. Retry only after SQLite rolls the
