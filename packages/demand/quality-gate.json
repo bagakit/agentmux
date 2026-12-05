@@ -6,11 +6,13 @@
     "workflow-collection-cost": "packages/demand/test/goal-plan.test.ts",
     "goal-ticket-step": "packages/demand/test/goal-ticket-step.test.ts",
     "active-index-read": "apps/host/test/goal-active-cost.test.ts",
-    "goal-feedback": "packages/demand/test/goal-feedback.test.ts"
+    "goal-feedback": "packages/demand/test/goal-feedback.test.ts",
+    "goal-decision": "packages/demand/test/goal-decision.test.ts"
   },
   "coverage": {
     "performance": [
-      "active-index-read"
+      "active-index-read",
+      "goal-decision"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -18,11 +20,12 @@
     "disk": [
       "revision-explanation-cost",
       "workflow-collection-cost",
-      "goal-feedback"
+      "goal-feedback",
+      "goal-decision"
     ],
     "memory": {
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "11578800a05e635345031066a7404eeade01592da28728d10d65f36f5a8fbdfd"
+  "revision": "a04c563e51bc4dcab9cafaf9d91b04f32fe3dd001214971d960d83f3ff6c2e74"
 }

@@ -7,7 +7,8 @@ import { openDemandStore } from '../src/demand-store.js'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { parseDemandDelegations, type DemandDelegationIntent } from '../src/delegations.js'
 import { goalPlanDelegationIssue, goalPlanState, projectGoalPlan, type GoalPlanNodeInput } from '../src/goal-plan.js'
-import { goalAdvancement } from '../src/goal-patrol.js'
+import { goalAdvanceActionContext, goalAdvancement } from '../src/goal-patrol.js'
+import { goalClosureBasis } from '../src/goal-grounding.js'
 import { demandExecutionReferences, demandResponsibilityScope } from '../src/responsibility.js'
 
 /**
@@ -440,4 +441,39 @@ describe('node delegation and review', () => {
     expect(reread.plan).toEqual((await store.get('goal'))!.plan)
     expect(reread.delegations!.map(item => item.planNodeId)).toEqual([tickets.id('a')])
   })
+})
+
+it('pauses reminders for new work during a human choice but keeps existing delivery, review and manual work', async () => {
+  await tickets.revise('goal', { operationId: 'plan-before-question', expectedRevision: 0, alignmentRevision: 1,
+    nodes: [node('a'), node('b')] }, supervisor)
+  const author = { ...supervisor, hostId: 'local', runtimeId: tickets.owner.runtimeId }
+  const { demand: confirmed } = await store.confirmAlignment('goal', 1, undefined, { author, operationId: 'confirm' })
+  const before = goalAdvancement(confirmed)!
+  expect(before.actions.map(action => action.kind)).toEqual(['assign', 'assign'])
+  const queued = (await store.preparePatrol('goal', {
+    purpose: 'advance', operationId: 'advance', expectedScope: before.scope, context: goalAdvanceActionContext(before, before.first),
+    requestedBy: supervisor, supervisorAgentSessionId: supervisor.id, recipientHostId: author.hostId, executions: [],
+    attempt: { operationId: 'old-input', actionOperationId: 'old-action', intentId: 'intent', agentMuxNote: 'Check the current work',
+      target: { agentSessionId: supervisor.id, hostId: author.hostId, runtimeId: author.runtimeId, runId: 'mote-run', providerId: 'tool', workspacePath: '/work' } }
+  })).demand
+  const ask = { kind: 'ask' as const, basis: goalClosureBasis(queued),
+    question: 'Which mode?', context: 'The two modes conflict.', options: [
+      { id: 'small', label: 'Compact', consequence: 'Show more lines.' }, { id: 'wide', label: 'Wide', consequence: 'Use larger characters.' }
+    ], recommendedId: 'small' }
+  const pending = (await store.decideGoal('goal', 'ask', ask, author, queued.updatedAt)).demand
+  expect(goalAdvancement(pending)).toBeUndefined()
+  await expect(store.markPatrolAttempt('goal', 'advance', 'old-input')).rejects.toThrow()
+  const task = delegation('a')
+  await deliver(task)
+  const submitted = (await store.get('goal'))!
+  // The new delivery changes the result. Its trade-off must be proposed on that exact new basis.
+  expect(submitted.decisionRequests?.[0]?.resolution?.kind).toBe('stale')
+  const { demand: current } = await store.decideGoal('goal', 'delivery-choice',
+    { ...ask, basis: goalClosureBasis(submitted) }, author, submitted.updatedAt)
+  expect(goalAdvancement(current)?.actions.map(action => action.kind)).toEqual(['collect'])
+  const { demand: collected } = await store.collectDelegationReport('goal', task.operationId,
+    { operationId: 'collected-a', replyMessageId: report(task).replyMessageId }, supervisor)
+  expect(goalAdvancement(collected)?.actions.map(action => action.kind)).toEqual(['review'])
+  const { demand: resumed } = await store.decideGoal('goal', 'withdraw', { kind: 'withdraw', decisionId: 'delivery-choice' }, author, collected.updatedAt)
+  expect(goalAdvancement(resumed)?.actions.map(action => action.kind)).toEqual(['review', 'assign'])
 })

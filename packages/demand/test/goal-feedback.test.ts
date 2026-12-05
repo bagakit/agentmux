@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { openDemandStore } from '../src/demand-store.js'
-import { currentGoalGrounding, goalScopeReview } from '../src/goal-grounding.js'
+import { currentGoalGrounding, goalClosureBasis, goalScopeReview } from '../src/goal-grounding.js'
 import { parseGoalPlan, projectGoalPlan, type GoalPlanNodeInput, type GoalTicketRecheck } from '../src/goal-plan.js'
 import { alignmentConfirmationIssue, groundingAcceptanceIssue, parseAlignmentProposal } from '../src/goals.js'
 import { goalTickets } from './helpers/goal-tickets.js'
@@ -223,4 +223,20 @@ it('writes one bounded scope decision and retains unrelated proofs after reopeni
   }
   expect(sizes[0]).toBeLessThan(650)
   expect(sizes[1]).toBe(sizes[0])
+})
+
+it('shows a pending human decision in the completed Ticket index and restores the original review when answered', async () => {
+  const f = await fixture([node('base')])
+  await f.pass('base')
+  const goal = await f.read()
+  const states = async () => (await openDemandStore({ root: f.root }).readActivePlans({ goalId: goal.id })).map(p => p.resultState)
+  expect(await states()).toEqual(['awaiting-acceptance'])
+  const pending = await f.store.decideGoal(goal.id, 'ask', { kind: 'ask', basis: goalClosureBasis(goal), question: 'Keep this layout?',
+    context: 'The paragraph remained visible.', recommendedId: 'keep', options: [
+      { id: 'keep', label: 'Keep', consequence: 'Use the verified layout.' },
+      { id: 'revise', label: 'Revise', consequence: 'Review the compact layout next.' }
+    ] }, { ...manager, hostId: 'local', runtimeId: 'owner-runtime' }, goal.updatedAt)
+  expect(await states()).toEqual(['awaiting-decision'])
+  await f.store.decideGoal(goal.id, 'choose', { kind: 'answer', decisionId: 'ask', optionId: 'keep' }, { kind: 'user', id: 'reader' }, pending.demand.updatedAt)
+  expect(await states()).toEqual(['awaiting-acceptance'])
 })
