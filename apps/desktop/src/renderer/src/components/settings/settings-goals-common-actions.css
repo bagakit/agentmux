@@ -1,5 +1,6 @@
 .settings-goals-actions { min-width: 0; }
-.settings-goals-actions > summary { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); cursor: pointer; }
+.settings-goals-actions > summary { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; font-size: var(--fs-body); cursor: pointer; }
+.settings-goals-actions > summary > span { margin-inline-start: auto; }
 .settings-goals-actions > summary > span, .settings-goals-actions p, .settings-goals-actions small { color: var(--text-3); font-size: var(--fs-meta); line-height: 1.6; }
 .settings-goals-actions > p { margin: var(--sp-4) 0; }
 .settings-goals-actions__visibility { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }

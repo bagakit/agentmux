@@ -279,7 +279,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
       {!titleInPageHeader ? <Button type="button" onClick={closeMatrix}><BackIcon size={13} /> Back to actions</Button> : null}
       <DerivedActionMatrix catalog={catalog} defaults={handoff.value.defaults} changed={changed} problems={problems} />
     </> : <div className="settings-pane-toolbar prompt-workbench__toolbar">
-      <span className="settings-resource-count">{catalog.filter(item => !item.hidden).length} actions shown in Derive</span>
+      <span className="settings-resource-count">{officials.length + drafts.length} editable actions</span>
       <Button ref={focusOnReturn} type="button" data-derived-matrix="" onClick={() => setMatrix(true)}><MatrixIcon size={13} /> Support matrix</Button>
       <Button type="button" onClick={() => add()} disabled={drafts.length >= AGENT_DERIVED_ACTION_LIMITS.actions}><AddIcon size={13} /> Add action</Button>
     </div>}
