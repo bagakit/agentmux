@@ -5,6 +5,7 @@ export default {
   test: {
     ...base.test,
     include: [
+      'apps/desktop/test/terminal-native-history-retention.test.tsx',
       'apps/desktop/test/terminal-passive-autofocus.test.tsx',
       'apps/desktop/test/terminal-search-visibility.test.tsx',
       'apps/desktop/test/terminal-search*.test.ts'

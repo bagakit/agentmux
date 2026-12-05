@@ -17,6 +17,8 @@ import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
+import { runServiceProjection } from '../src/renderer/src/lib/run-service-projection'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 
 type FixtureTerminal = BrowserTerminal & {
   refresh: ReturnType<typeof vi.fn>
@@ -201,6 +203,64 @@ function historyEntries() {
   return Array.from(document.querySelectorAll<HTMLElement>('.agent-region-menu [role="menuitem"]')).filter(item => item.textContent?.trim() === 'Conversation history')
 }
 
+it.for([1, 17])('keeps %i hidden terminals live without recomputing unchanged service notices on parent updates', async (count, { task }) => {
+  const peers = Array.from({ length: count - 1 }, (_, i) => {
+    const id = 'peer-' + i
+    return { ...session, id, control: { ...session.control, agentSessionId: id, run: { runId: id } } }
+  })
+  const sessions = [session, ...peers]
+  useAppStore.setState({ sessions })
+  fixture.attach.mockImplementation(async (control: typeof session.control) => ({
+    session: sessions.find(item => item.id === control.agentSessionId)!, attachmentId: control.run.runId,
+    currentSize: { cols: 80, rows: 24 }, gap: null, terminal: { type: 'unknown', reason: 'origin_unknown' },
+    resizeRevision: 0, replay: []
+  } satisfies SessionAttachResult))
+  const read = vi.spyOn(runServiceProjection, 'evidence')
+  const scene = (visible = false, readOnly = false) => act(async () => root.render(sessions.map(item =>
+    <SessionPane key={item.id} sessionId={item.id} surfaceKind="agent" visible={visible && item === session}
+      interactiveResize={false} readOnly={readOnly && item === session}
+      linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'group', tabId: item.id, regionId: item === session ? 'region' : item.id, sessionId: item.id }} />
+  )))
+  const observe = () => readTerminalViewObservation({ regionId: 'region', sessionId: session.id, runId: session.control.run.runId })
+  await scene()
+  await terminalReady()
+  const hiddenViews = rendererPerformance.snapshot().terminals.filter(view => !view.visible && view.liveReady).length
+  expect(hiddenViews).toBe(count)
+  expect(new Set(read.mock.calls.map(([item]) => item.id))).toEqual(new Set(sessions.map(item => item.id)))
+  const original = fixture.terminals[0]!
+  expect(observe()).toMatchObject({ visible: false, acceptsInput: true })
+  read.mockClear()
+  await scene()
+  await scene()
+  const serviceReads = read.mock.calls.length
+  expect(serviceReads).toBe(0)
+
+  const dataBytes = new TextEncoder().encode('live\x1b[5n')
+  await act(async () => {
+    fixture.receive!({ type: 'core', hostId: session.hostId, event: { type: 'terminal-output', run: session.control.run,
+      dataBytes, evidence: { source: 'terminal-output', observedAt: session.updatedAt, run: session.control.run,
+        outputByteRange: { startByte: 0, endByte: dataBytes.length } } } })
+    await vi.waitFor(() => expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, '\x1b[0n', 'terminal-protocol', expect.anything()))
+  })
+  read.mockClear()
+  await scene(false, true)
+  const relatedServiceReads = read.mock.calls.length
+  expect(relatedServiceReads).toBeGreaterThan(0)
+  expect(observe()).toMatchObject({ visible: false, acceptsInput: false })
+  await act(async () => original.input('blocked', true))
+  expect(fixture.write).toHaveBeenCalledOnce()
+  await scene(true)
+  expect(observe()).toMatchObject({ visible: true, acceptsInput: true })
+  await act(async () => original.input('healthy', true))
+  expect(fixture.write).toHaveBeenLastCalledWith(session.control, 'healthy', 'user', expect.anything())
+  expect(new Set(read.mock.calls.map(([item]) => item.id))).toEqual(new Set([session.id]))
+  expect(original.buffer.active.getLine(0)?.translateToString(true)).toBe('live')
+  expect(fixture.attach).toHaveBeenCalledTimes(count)
+  expect(fixture.detach).not.toHaveBeenCalled()
+  expect(original.dispose).not.toHaveBeenCalled()
+  Object.assign(task.meta, { benchmark: { [`hidden-${count}`]: { hiddenViews, serviceReads, relatedServiceReads } } })
+})
+
 it.each(['normal', 'alternate', 'Runtime gap', 'retained read failure', 'line boundary'] as const)(
   'keeps one real Session-owned history entry through the %s terminal state', async (state) => {
     const reader = await historyReader()
@@ -299,9 +359,10 @@ it('history open/live output/return keeps the actual xterm parser, Session and h
   expect(fixture.terminals).toEqual([terminal]);expect(terminal.dispose).not.toHaveBeenCalled()
   expect(fixture.attach).toHaveBeenCalledOnce();expect(fixture.detach).not.toHaveBeenCalled();expect(fixture.resize).not.toHaveBeenCalled()
   expect(document.querySelector('[aria-label="Original Agent composer"]')).not.toBeNull()
+  const sequence = rendererPerformance.snapshot().inputRequests.user.started + 1
   await act(async()=>terminal.input('healthy synthetic input',true))
   expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, 'healthy synthetic input', 'user',
-    expect.objectContaining({ source: 'user', sequence: 1, observerId: expect.any(String) }))
+    expect.objectContaining({ source: 'user', sequence, observerId: expect.any(String) }))
 })
 
 // Controlled Store input with actual SessionPane/TerminalView/xterm parser. Native focus is the
