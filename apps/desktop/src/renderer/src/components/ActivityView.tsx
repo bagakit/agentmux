@@ -28,6 +28,7 @@ import {
   onScroll,
   shouldShowJumpToLatest,
   isAtReadingTail,
+  isNearBottom,
   type ScrollGeometry
 } from '@agentmux/client-ui/activity-autoscroll'
 import { createRulerScale, describeReadout, describeRulerAxis, describeSpan, describeActivityRecordTime, rulerBand, stepRulerSelection, type RulerReadoutText, type RulerScale } from '../lib/activity-ruler'
@@ -277,8 +278,11 @@ export const ActivityView = memo(function ActivityView({
   const presentation = useRef<ConversationPresentationController | null>(null)
   const consumerDocument = useWorkbenchDocument()
   const documentVisible = useWorkbenchDocumentVisibility(consumerDocument)
-  const openingFitsViewport = useCallback(() => Boolean(feedEl?.isConnected && feedEl.clientHeight > 0 &&
-    readingContentEnd(feedEl) <= feedEl.clientHeight), [feedEl, readingContentEnd])
+  const openingFitsViewport = useCallback(() => {
+    if (!feedEl?.isConnected) return false
+    const height = feedEl.clientHeight
+    return height > 0 && readingContentEnd(feedEl) <= height
+  }, [feedEl, readingContentEnd])
   const followLayout = () => followRef.current.following && !hasReadingSelection(feedEl)
   const readingWindow = useSessionConversationWindow(conversationReading, (frame, intent, beforeRecordId) => {
     const paging = intent === 'earlier' || intent === 'newer'
@@ -598,11 +602,12 @@ export const ActivityView = memo(function ActivityView({
     }
   }, [currentSessionId, readingEnabled])
 
-  const readingHeight = (el: HTMLElement): number => Math.max(el.clientHeight, readingContentEnd(el))
+  const readingHeight = (el: HTMLElement, clientHeight: number): number => Math.max(clientHeight, readingContentEnd(el))
   const feedGeometry = (): ScrollGeometry | null => {
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
     if (!(el instanceof HTMLElement)) return null
-    return { scrollTop: el.scrollTop, scrollHeight: readingHeight(el), clientHeight: el.clientHeight }
+    const { scrollTop, clientHeight } = el
+    return { scrollTop, scrollHeight: readingHeight(el, clientHeight), clientHeight }
   }
   function syncTailPosition(): void {
     const geometry = feedGeometry()
@@ -611,14 +616,21 @@ export const ActivityView = memo(function ActivityView({
   function syncTailAfterLayout(cause?: 'resize', pinned = false): void {
     // Only a pin in this same layout already sampled the tail. Historical restore can still have follow intent.
     if (pinned || positionedFrame.current?.phase === 'awaiting-layout') return
-    if (followRef.current.following || atLoadedTail || cause === 'resize') syncTailPosition()
+    if (followRef.current.following || atLoadedTail) { syncTailPosition(); return }
+    if (cause !== 'resize' || !feedEl) return
+    // Only a resize close to the physical end can expose the last row.
+    // Check the actual marker there, excluding the feed's bottom padding.
+    const { scrollTop, scrollHeight, clientHeight } = feedEl
+    if (isNearBottom({ scrollTop, scrollHeight, clientHeight })) {
+      setAtLoadedTail(isAtReadingTail({ scrollTop, scrollHeight: readingHeight(feedEl, clientHeight), clientHeight }))
+    }
   }
 
   const pinToBottom = (): ScrollGeometry | null => {
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
     if (!(el instanceof HTMLElement)) return null
     anchorRef.current = null
-    const clientHeight = el.clientHeight, scrollHeight = readingHeight(el)
+    const clientHeight = el.clientHeight, scrollHeight = readingHeight(el, clientHeight)
     const target = Math.max(0, scrollHeight - clientHeight)
     if (el.scrollTop !== target) el.scrollTop = target
     markProgrammaticReadingScroll(el)
@@ -688,7 +700,7 @@ export const ActivityView = memo(function ActivityView({
       const boundaryTop = boundary ? scrollTop + boundary.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0
       return nextTop - boundaryTop
     }
-    const tail = readingHeight(el)
+    const tail = readingHeight(el, clientHeight)
     return tail >= scrollTop ? tail - clientHeight - nextTop : Infinity
   }
 
@@ -701,7 +713,7 @@ export const ActivityView = memo(function ActivityView({
     const handle = (): void => {
       if (positionedFrame.current?.phase === 'awaiting-layout') return
       const { geometry: physical, origin } = observeReadingScroll(el, physicalScrollRef)
-      const geometry = { ...physical, scrollHeight: readingHeight(el) }
+      const geometry = { ...physical, scrollHeight: readingHeight(el, physical.clientHeight) }
       const direction = Math.sign(geometry.scrollTop - followRef.current.lastScrollTop)
       followRef.current = onScroll(followRef.current, geometry, origin)
       if (geometry.scrollTop > Math.max(0, geometry.scrollHeight - geometry.clientHeight) + FOLLOW_THRESHOLD_PX)
