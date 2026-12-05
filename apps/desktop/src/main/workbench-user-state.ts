@@ -654,9 +654,10 @@ export class WorkbenchUserStateStore {
     try {
       return await this.confirmReceipt(existed ? await this.database.write(value, document, this.confirmedDatabaseFile) : await this.database.create(value, document))
     } catch (error) {
-      // A SQLite rollback can change the file stamp. Do not reuse the prior
-      // receipt, or let the unknown result block the original writer's retry.
-      if ((error as NodeJS.ErrnoException).code !== 'WORKBENCH_USER_DATABASE_CHANGED') this.confirmedDatabaseFile = undefined
+      // Lock exhaustion did not commit. Keep the original revision guard in
+      // case a competing writer commits before the user retries.
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'WORKBENCH_USER_DATABASE_CHANGED' && code !== 'WORKBENCH_USER_DATABASE_BUSY') this.confirmedDatabaseFile = undefined
       this.failed('write', error)
       throw error
     }

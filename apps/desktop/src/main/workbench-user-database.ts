@@ -61,8 +61,8 @@ async function syncFile(path: string): Promise<void> {
   try { await file.sync() } finally { await file.close() }
 }
 
-function transaction<T>(database: DatabaseSync, change: () => T): T {
-  database.exec('BEGIN IMMEDIATE')
+function transaction<T>(database: DatabaseSync, change: () => T, mode: 'immediate' | 'exclusive' = 'immediate'): T {
+  database.exec(mode === 'exclusive' ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE')
   try {
     const result = change()
     database.exec('COMMIT')
@@ -498,7 +498,7 @@ export class WorkbenchUserDatabase {
 
   async write(value: string, document: Document, expectedFile?: string): Promise<Metadata> {
     let repeated = false
-    const write = () => this.use(database => transaction(database, () => {
+    const write = (mode: 'immediate' | 'exclusive') => this.use(database => transaction(database, () => {
       if (expectedFile !== undefined && this.fileStamp() !== expectedFile) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
       const previous = metadata(database)
       if (previous.contentDigest === digest(value) && previous.sizeBytes === Buffer.byteLength(value)) {
@@ -510,18 +510,22 @@ export class WorkbenchUserDatabase {
       if (document.inputQueueDelta === undefined && hasArchive(database)) throw issue(
         'A complete original document is required to replace existing archived records. Original data is retained.', 'WORKBENCH_INPUT_ARCHIVE_REPLACE')
       return writeDocument(database, value, document, previous)
-    }))
-    // A competing connection can briefly hold a lock, including a reader
-    // while COMMIT takes the exclusive lock. Retry only after SQLite rolls the
-    // transaction back and its connection has closed. Yield Electron Main.
+    }, mode))
+    // A reader can block COMMIT after the whole document has been written.
+    // After rollback and close, wait off the Main thread and acquire the
+    // commit lock before rebuilding any rows. Keep room for the save receipt.
+    const busyWaitMs = 3_000
+    let waited = 0
     let result: Metadata
-    for (let pause = 16; ; pause *= 2) {
-      try { result = await write(); break }
+    for (let pause = 16; ; pause = Math.min(pause * 2, 256)) {
+      try { result = await write(waited ? 'exclusive' : 'immediate'); break }
       catch (error) {
         const sqlite = error as { code?: unknown; errcode?: unknown }
         if (sqlite?.code !== 'ERR_SQLITE_ERROR' || sqlite.errcode !== 5) throw error
-        if (pause > 256) throw issue('Desktop storage is busy. Try the same save again.', 'WORKBENCH_USER_DATABASE_BUSY')
-        await delay(pause)
+        if (waited >= busyWaitMs) throw issue('Desktop storage is busy. Try the same save again.', 'WORKBENCH_USER_DATABASE_BUSY')
+        const wait = Math.min(pause, busyWaitMs - waited)
+        await delay(wait)
+        waited += wait
       }
     }
     try {
