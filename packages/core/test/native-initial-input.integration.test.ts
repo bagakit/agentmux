@@ -133,26 +133,35 @@ it.runIf(process.platform === 'darwin').each(['plain', 'git'] as const)(
     expect(nativeAfter.thread.sessionId).toBe(nativeRuntime); expect(nativeAfter.thread.id).toBe(id)
     expect(JSON.stringify(nativeAfter.thread.turns)).toContain(prompt)
     expect(nativeAfter.thread.turns).toHaveLength(1); expect(await exists(nativeAfter.thread.path)).toBe(true)
-    let authorizationReads = 0
-    await expect(provider.reconnectTerminalFrontend({ ...nativeContext, assertCurrent: async () => {
-      if (++authorizationReads === 2) throw new core.AgentMuxError('Private original recovery was cancelled after Native preparation', 'PRIVATE_RECOVERY_CANCELLED')
-    } }, { operationId: 'cancelled-after-native-preparation', expectedFrontendId: before.session.terminalFrontend!.frontendId,
-      target: { kind: 'native-session', nativeSessionId: id } })).rejects.toMatchObject({ code: 'PRIVATE_RECOVERY_CANCELLED' })
-    expect(authorizationReads).toBe(2)
-    expect((await reader.statusAgent(original.agentSessionId)).session.terminalFrontend!.frontendId).toBe(before.session.terminalFrontend!.frontendId)
     // Rejoin the same public operation; no replacement request or Native input.
     resumed = await rpc.call('agent.resume', resumeRequest)
     const after = await until(() => reader.statusAgent(original.agentSessionId), value => value.session.terminalFrontend?.state === 'attached', 'original remote TUI rejoined')
     expect(after.run).toMatchObject({ runId: before.run.runId, pid: before.run.pid, state: 'running' })
     expect(after.session.nativeHandle).toMatchObject(saved.nativeHandle)
+    // The authorized recovery may finish as soon as the native turn completes.
+    // Isolate cancellation against its settled generation, with no competing join.
+    let authorizationReads = 0
+    await expect(provider.reconnectTerminalFrontend({ ...nativeContext, assertCurrent: async () => {
+      if (++authorizationReads === 2) throw new core.AgentMuxError('Private original recovery was cancelled after Native preparation', 'PRIVATE_RECOVERY_CANCELLED')
+    } }, { operationId: 'cancelled-after-native-preparation', expectedFrontendId: after.session.terminalFrontend!.frontendId,
+      target: { kind: 'native-session', nativeSessionId: id } })).rejects.toMatchObject({ code: 'PRIVATE_RECOVERY_CANCELLED' })
+    expect(authorizationReads).toBe(2)
+    expect((await reader.statusAgent(original.agentSessionId)).session.terminalFrontend!.frontendId).toBe(after.session.terminalFrontend!.frontendId)
     if (sha) {
       expect((await exec('git', ['-C', workspace, 'rev-parse', 'HEAD'])).stdout.trim()).toBe(sha)
       const records = (await readFile(nativeAfter.thread.path, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
       expect(records.find(value => value.type === 'session_meta').payload.git.commit_hash).toBe(sha)
     }
     const originalReceipt = structuredClone(delivered)
+    const checkOriginalReceipt = async () => {
+      const current = await reader.inspectAgentPromptSubmission(key)
+      // Later native observations can add semantic idle independently. Keep
+      // every earlier fact and require the complete dispatch claim unchanged.
+      expect(current).toMatchObject(originalReceipt)
+      expect(current?.admission).toEqual(originalReceipt.admission)
+    }
     await rpc.call('agent.resume', { target: { kind: 'agent-session', agentSessionId: original.agentSessionId }, operationId: 'repeat-original-' + mode, text: '' })
-    expect(await reader.inspectAgentPromptSubmission(key)).toEqual(originalReceipt)
+    await checkOriginalReceipt()
     expect((await connection.request('thread/read', { threadId: id, includeTurns: true })).thread.turns).toHaveLength(1)
     // Prove the actual rejoined remote TUI has completed its native bootstrap,
     // rather than treating a spawned frontend projection as successful rejoin.
@@ -178,7 +187,7 @@ it.runIf(process.platform === 'darwin').each(['plain', 'git'] as const)(
     expect(nativeUserInputs).toHaveLength(2)
     expect(nativeUserInputs.filter((text: string) => text.includes(prompt))).toHaveLength(1)
     expect(nativeUserInputs.filter((text: string) => text === followup)).toHaveLength(1)
-    expect(await reader.inspectAgentPromptSubmission(key)).toEqual(originalReceipt)
+    await checkOriginalReceipt()
     if (process.env.AGENTMUX_NATIVE_INITIAL_EVIDENCE) await appendFile(process.env.AGENTMUX_NATIVE_INITIAL_EVIDENCE,
       JSON.stringify({ mode, native, original: { agentSessionId: original.agentSessionId, run: original.run, pid: before.run.pid,
         actorId: originalActor.actorId, nativeId: id, nativeRuntime }, coreOwners: [firstOwnerPid, scope.ownerProcess.pid],
