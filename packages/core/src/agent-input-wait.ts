@@ -1,3 +1,4 @@
+import { sameAgentInputKey } from './agent-input-identity.js'
 import { rpcRecord } from './rpc-data.js'
 import { AgentMuxError } from './errors.js'
 import { agentPromptNotApplied, agentPromptInputId, agentPromptLogicalInputId, validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-prompt-condition.js'
@@ -187,15 +188,8 @@ export function agentInputSubmissionStatus(control: AgentInputWaitControl, admis
   const linkedKey = claim?.inputDispatch && agentInputDeliveryKey(claim.inputDispatch)
   const linked = claim?.inputDispatch && control.state === 'dispatch-authorized' &&
     claim.inputDispatch.ref.waitGeneration === control.ref.waitGeneration &&
-    claim.inputDispatch.ref.key.kind === control.ref.key.kind &&
-    claim.inputDispatch.ref.key.agentSessionId === control.ref.key.agentSessionId &&
-    claim.inputDispatch.ref.key.expectedRun.runId === control.ref.key.expectedRun.runId &&
-    agentPromptInputId(claim.inputDispatch.ref.key) === agentPromptInputId(control.ref.key) && claim.inputDispatch.gateId === control.gateId &&
-    linkedKey?.kind === deliveryKey.kind && linkedKey.agentSessionId === deliveryKey.agentSessionId &&
-    linkedKey.expectedRun.runId === deliveryKey.expectedRun.runId && agentPromptInputId(linkedKey) === agentPromptInputId(deliveryKey) &&
-    claim.inputKey?.kind === deliveryKey.kind && claim.inputKey.agentSessionId === deliveryKey.agentSessionId &&
-    claim.inputKey.expectedRun.runId === deliveryKey.expectedRun.runId &&
-    agentPromptInputId(claim.inputKey) === agentPromptInputId(deliveryKey)
+    claim.inputDispatch.gateId === control.gateId && sameAgentInputKey(claim.inputDispatch.ref.key, control.ref.key) &&
+    sameAgentInputKey(linkedKey, deliveryKey) && sameAgentInputKey(claim.inputKey, deliveryKey)
   if (linked && claim) return agentPromptSubmissionOutcome(admission)
   return admission || control.state === 'dispatch-authorized' ? 'unknown'
     : control.state === 'stopped-before-dispatch' ? 'stopped' : admissionUnconfirmed ? 'unknown' : 'waiting'
