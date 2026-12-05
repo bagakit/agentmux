@@ -1,8 +1,25 @@
-import type { AgentSessionHistorySource } from '@agentmux/core'
-import type { ComposerFollowUpSource } from '../components/ComposerFollowUps'
+import type { AgentSessionHistoryReadPage, AgentSessionHistorySource } from '@agentmux/core'
 import { api } from './api'
 import { clientIncidentDispatcher, createClientIncidentRecorder } from './client-incident-recorder'
 import type { ComposerInputReading } from './use-composer-input-history'
+
+export type ComposerFollowUpSource = {
+  scope: string
+  /** A successful empty page withdraws the choices. A failed check can be retried. */
+  read(signal: AbortSignal): Promise<FollowUpReply | undefined | null>
+  observe?(onChange: (available: boolean) => void, signal: AbortSignal): Promise<{ dispose(): void }>
+  report(message: string, retry?: () => Promise<void>): void
+  insert(text: string, isCurrent: () => boolean): Promise<void>
+}
+export type FollowUpReply = NonNullable<AgentSessionHistoryReadPage['followUpReply']> & { revision: string }
+
+export const followUpLine = (text: string) => text.split(/\r\n?|\n|\u2028|\u2029/u).map(line => line.trim()).filter(Boolean).join(' ')
+
+export function followUpInsertion(draft: string, suggestion: string): string | null {
+  const line = followUpLine(suggestion)
+  if (!line || followUpLine(draft).includes(line)) return null
+  return draft && !draft.endsWith('\n') ? `\n${line}` : line
+}
 
 type FollowUpTarget = {
   hostId: string; agentSessionId: string; runId: string; nativeSource: AgentSessionHistorySource; settled: boolean; turnId?: string | undefined

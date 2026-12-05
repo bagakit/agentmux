@@ -51,8 +51,8 @@ import { moteComposerSessionKey } from './MoteComposer'
 import { moteRolloverStart } from '../lib/mote-main-rollover'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
-import { ComposerFollowUps, followUpInsertion, type ComposerFollowUpSource } from './ComposerFollowUps'
-import { composerFollowUpReading } from '../lib/composer-follow-up-reading'
+import { ComposerFollowUps } from './ComposerFollowUps'
+import { composerFollowUpReading, followUpInsertion, type ComposerFollowUpSource } from '../lib/composer-follow-up-reading'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { ComposerFeedback, useComposerFeedback } from './ComposerFeedback'
@@ -463,7 +463,7 @@ export function AgentSessionComposer({
     report: feedback.report,
     async insert(prompt, isCurrent) {
       const editor = insertionRef.current
-      if (!editor) return
+      if (!editor) { feedback.report('输入框不可用，未写入'); return }
       try {
         await editor.insert(() => {
           const app = useAppStore.getState()
