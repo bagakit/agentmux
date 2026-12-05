@@ -254,6 +254,35 @@ it('updates the open Agent status details without committing the Composer', asyn
   expect(dom.container.querySelector('.tiptap')).toBe(editor)
 })
 
+it.each(['agent-status', 'agent-session'] as const)('defers %s working details without a turn ID until the original Composer is revealed', async type => {
+  const started = Date.now()
+  function publish(sequence: number) {
+    const observedAt = started + sequence, detail = `Working observation ${sequence}`
+    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: type === 'agent-status' ? {
+      type, agentSessionId: session.id, state: 'working', detail,
+      evidence: { source: 'native-hook', observedAt, run: session.control.run }
+    } : { type, session: { ...coreSnapshot(), updatedAt: observedAt,
+      semanticStatus: { state: 'working', source: 'native-hook', observedAt, detail } } } })
+  }
+  publish(0)
+  await show(true)
+  const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  await act(async () => { editor.editor.commands.setTextSelection({ from: 3, to: 6 }) })
+  await show(false)
+  const before = rendererPerformance.snapshot().consumers.composer.hidden
+  for (let sequence = 1; sequence <= 10; sequence++) await act(async () => publish(sequence))
+  const after = rendererPerformance.snapshot().consumers.composer.hidden
+  expect(useAppStore.getState().sessions[0]?.status.detail).toBe('Working observation 10')
+  expect(dom.container.querySelector('[aria-label="Interrupt the current turn"]')).toBeTruthy()
+  await show(true)
+  expect(dom.container.querySelector('.tiptap')).toBe(editor)
+  expect(editor.editor.state.selection).toMatchObject({ from: 3, to: 6 })
+  expect(dom.draft()).toBe('Keep my draft')
+  await dom.click('.composer-agent-identity button')
+  expect(document.querySelector('.agent-state-face__facts')?.textContent).toContain('Working observation 10')
+  expect({ changes: after.changes - before.changes, commits: after.commits - before.commits }).toEqual({ changes: 0, commits: 0 })
+})
+
 it('updates the original Composer control when Agent status changes', async () => {
   const started = Date.now()
   observe(session, started)
