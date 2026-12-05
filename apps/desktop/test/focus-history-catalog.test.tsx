@@ -119,3 +119,23 @@ it('keeps the initial page bounded and retries a failed continuation without rer
   expect(observed.loadMore).toBeUndefined()
   expect(observed.available).toBe(true)
 })
+
+it('resolves a saved action beyond the first page by exact identity without draining the archive', async () => {
+  const [first] = sources(1)
+  const source = { hostId: 'original-host', agentSessionId: 'retired-task', state: 'retired' as const, retiredAt: 2 }
+  const read = vi.spyOn(api.sessions, 'historySources').mockResolvedValueOnce({ sources: [first!], warnings: [],
+    next: [{ hostId: first!.hostId, agentSessionId: first!.agentSessionId }] })
+  const lookup = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => ({ reference, source, issue: null }))
+  const entry = { sessionId: source.agentSessionId, focusedAt: 1, identity: { name: 'Original task', kind: 'agent' as const,
+    hostId: source.hostId, project: { id: 'project', name: 'Saved project' } } }
+  useAppStore.setState({ agentFocus: { execution: { sessionId: null, history: [entry] }, pmo: { sessionId: null } } })
+  await dom.render(<GlobalFocusSurface workspaceOpen={false} />)
+  const toggle = dom.container.querySelector<HTMLButtonElement>('[aria-label="Retained projects"]')
+  if (toggle?.getAttribute('aria-expanded') === 'false') await act(async () => toggle.click())
+  const trigger = dom.container.querySelector<HTMLButtonElement>('[data-saved-focus-session="retired-task"] button')
+  expect(trigger).not.toBeNull()
+  await act(async () => { trigger!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2, cancelable: true })) })
+  expect(lookup).toHaveBeenCalledExactlyOnceWith({ hostId: source.hostId, agentSessionId: source.agentSessionId })
+  expect(read).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect([...document.querySelectorAll('[role="menuitem"]')].some(row => row.textContent === 'Resume from here')).toBe(true))
+})
