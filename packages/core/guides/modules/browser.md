@@ -309,8 +309,10 @@ Read only the matching local help:
 For a new page in the same task, usually choose an explicit readable Region in the Agent's
 Tab. Read [space](space.md "amux:ref") before placement for actual geometry, Focus discoverability,
 the user's new-Tab/tool choice and crowded-layout exceptions, and separate navigation/input
-focus. A link that the system hands to a desktop application may wait for the person's
-handoff choice while the original page stays unchanged.
+focus. A desktop app link can leave pageInfo().url unchanged. Do not retry a click on
+that evidence alone. Before handing a link to the system, AgentMux asks the person
+unless it has a saved choice for that scheme. Only the person can answer. They can
+forget the choice in Settings › Browser under "App links you answered".
 
 Profile native environment uses `browser profile update --profile ID --expected-revision TOKEN --environment JSON`.
 The bundle accepts userAgent, acceptLanguages, timeZone, locale, geolocation, userAgentMetadata, screen

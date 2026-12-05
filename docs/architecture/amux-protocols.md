@@ -44,6 +44,10 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 [命令注册表](../../packages/core/src/agentmux-cli-commands.ts)消费同一份读取定义。[CLI 分发](../../packages/core/src/agentmux.ts)调用 [agentMuxPlaybook 或 agentMuxModuleSkill](../../packages/core/src/agentmux-cli-module-skills.ts)，从已编译的文档返回说明。目录仅读取模块元数据。模块与手册在选中后用同一渲染器解析所需的命令用法、协议目录和 Goal 角色说明。PMO 也沿这条路径读取。运行时不解析源文件路径。动态目标由业务调用者选择，引用不能代替权限检查。启动和角色模板保留公开的 `goal` 与 `entry` 参数。两处默认值都由 [Goal 角色模块](../../packages/core/src/goal-role-guidance.ts)从 CLI 共用的模块读取函数取得。应用内的[协议参考](../../apps/desktop/src/renderer/src/components/documentation/AmuxProtocolReference.tsx)继续展示当前构建的渲染结果。
 
+索引保存文档引用，选中后才取正文和渲染参数。生成的 JavaScript 仍包含正文，按需渲染只减少求值和发给 Agent 的文本。不要在模块顶层提前展开其他手册。[冷启动测试](../../packages/core/test/agentmux-guide-isolation.test.ts)从真实 CLI 入口加载前开始计数，并验证参数缺失的手册只影响对应读取。
+
+[启动消息](../../packages/core/src/agent-outbound-message.ts)只从生产者单独提供的说明中提取来源。任务、批准的知识候选和可选资料进入平台信封，即便其中有格式完全合法的来源示例也保留为原文。检查交付时同时核对存档里的系统段和实际送给 Provider 的首条消息。
+
 ### 改完验证什么
 
 - 改正文或组合，运行 `node packages/core/scripts/generate-guides.mjs`，再用 `--check` 核对。[协议编译器](../../packages/core/scripts/generate-amux-protocols.mjs)和[指南编译器](../../packages/core/scripts/generate-guides.mjs)负责生成文件。

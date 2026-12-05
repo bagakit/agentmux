@@ -113,6 +113,10 @@ contains this source relative to `protocols/`.
 Read [knowledge-consolidate](../guides/actions/knowledge-consolidate.md "amux:ref") once.
 ```
 
+Use double quotes around reserved titles (`amux:ref`, `amux:include` and
+`amux:generated`). Both compilers reject unresolved titles, including single
+quotes and parentheses. Keep literal `amux://` addresses unchanged.
+
 The Agent receives `Read amux knowledge playbook consolidate once.` The body is
 returned only on request. The label does not select the command. A link may target
 the [directory](index.md), a [module](modules/) or a playbook registered in
@@ -179,6 +183,11 @@ to a browser client. These offline reads grant no permission to execute commands
 types. `src/generated/agentmux-guides-index.ts` aggregates the directory for CLI and
 Node readers. Both are generated data. A consumer imports only its named documents;
 Browser readers must not import the aggregate index or retain unrelated guide bodies.
+The index stores document objects. Read the selected body at dispatch. A top-level
+render in a transitive import can break unrelated commands even when the handler
+uses the correct lookup. The [cold CLI test](../test/agentmux-guide-isolation.test.ts)
+counts body reads from process startup and injects a broken fact into another guide.
+
 Runtime reading stays synchronous, offline and free of filesystem, project and network
 lookups. Do not add a resource loader or another runtime authority for a text edit.
 

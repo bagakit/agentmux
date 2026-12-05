@@ -7,7 +7,7 @@ when: "List hook choices, set a rule or check a recorded occurrence"
 # Automation
 
 <!-- amux:content -->
-Use `amux schedule --skill` for time rules. Provider lifecycle hooks are separate.
+Use [schedule](schedule.md "amux:ref code") for time rules. Provider lifecycle hooks are separate.
 
 1. List active Human Context grants with `amux automation hooks --input FILE` using the exact local Mote target. Pass next as after to continue. Check executable, delegated, rules and issue. An archive grant cannot run.
 2. Use `amux automation hook --input FILE` with target, subscriptionId and enabled. Alone this controls calendar recording at a confirmed Main heartbeat. Only the local user may add delegated to allow the current private Main to configure this source. Keep enabled unchanged when changing delegation.
