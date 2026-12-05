@@ -1,0 +1,202 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { dirname, join } from 'node:path'
+import { StatementSync } from 'node:sqlite'
+import { AgentMuxControlServer, parseUserContextParams, parseUserContextResult, type UserContextResultMap } from '@agentmux/core'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { fixture, identity, other, person, ref, source, target } from './helpers/context-heartbeat.js'
+
+const main = { ...person, agent: {hostId:'local',agentSessionId:'private'} }
+const deny = {code:'CONTROL_PERMISSION_DENIED'}
+const grant = {target,...ref,userId:'local' as const,source}
+const change = (receiving:boolean,expectedRevision:number) => ({target,...ref,receiving,expectedRevision})
+const rule = {event:'mention',thread:'reuse',access:'hits',prompt:'Review privately',revision:0,debounceMs:200,maxWaitMs:1000} as const
+const message = (id:string,at=Date.now())=>({id,at,kind:'text' as const,senderId:'other',text:'confidential',automationEvent:'mention' as const})
+afterEach(()=>vi.useRealTimers())
+
+it('uses the compiled CLI and Unix server to grant without starting, inspect all Homes and activate just one',async()=>{
+  const f=fixture(true)
+  const dir=dirname(f.path)
+  const server=new AgentMuxControlServer({socketPath:join(dir,'control.sock'),userContext:f.host.owner,automationHooks:f.host.automationHooks})
+  await server.start()
+  try {
+    const cli=async(method:string,body:unknown)=>{
+      const result=await runCompiledObjectCli(['--endpoint','unix:'+server.path,'context',method,'--input','-'],
+        objectCliEnvironment(dir),JSON.stringify(body),30000)
+      expect(result.code,result.stdout+result.stderr).toBe(0)
+      return JSON.parse(result.stdout).result
+    }
+    expect(await cli('subscribe',{...grant,receiving:false})).toMatchObject({active:true,receiving:false,deliveryRevision:0})
+    await f.grant('other',source.channelId,other)
+    const page=await cli('sharing',{source})
+    expect(page.items).toMatchObject([{subscription:{...ref,receiving:false,target}},{subscription:{target:other,receiving:true}}])
+    expect(await cli('delivery',change(true,0))).toMatchObject({receiving:true,deliveryRevision:1})
+    expect(await cli('ls',{target,...ref})).toMatchObject({subscriptions:[{...ref,receiving:true,deliveryRevision:1}]})
+    expect(f.collect).not.toHaveBeenCalled()
+    expect(f.send).not.toHaveBeenCalled()
+    expect(f.assertOwnAgent).not.toHaveBeenCalled()
+  } finally {await server.stop()}
+},40000)
+
+it('fences stale writes, user-only controls and replaced Homes, but still permits stopping the original grant',async()=>{
+  const f=fixture()
+  await f.grant()
+  const call=f.host.owner.call.bind(f.host.owner)
+  await expect(call('context.sharing',{},main)).rejects.toMatchObject(deny)
+  await expect(call('context.delivery',change(false,0),main)).rejects.toMatchObject(deny)
+  await expect(call('context.delivery',{...change(false,0),target:other},person)).rejects.toMatchObject(deny)
+  f.changeMote('replacement')
+  expect((await call('context.sharing',{},person)).items).toHaveLength(1)
+  await call('context.delivery',change(false,0),person)
+  await expect(call('context.delivery',change(true,1),person)).rejects.toMatchObject(deny)
+  f.changeMote(identity.moteId)
+  expect((await call('context.delivery',change(false,0),person)).deliveryRevision).toBe(1)
+  await expect(call('context.delivery',change(true,0),person)).rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
+  await call('context.delivery',change(true,1),person)
+  await expect(call('context.delivery',change(false,0),person)).rejects.toThrow()
+  await call('context.revoke',ref,person)
+  await expect(call('context.delivery',change(true,2),person)).rejects.toMatchObject(deny)
+  expect((await call('context.sharing',{},person)).items).toEqual([])
+  expect((await f.grant()).active).toBe(false)
+  expect(()=>parseUserContextParams('context.sharing',{target})).toThrow()
+  expect(()=>parseUserContextParams('context.ls',{target,...ref,after:'a'})).toThrow()
+  expect(()=>parseUserContextParams('context.delivery',{...change(true,1),receiving:'yes'})).toThrow()
+})
+
+it('suspends reads and heartbeat intake while keeping the personal source, another Mote and review position intact',async()=>{
+  const f=fixture()
+  await f.grant()
+  await f.grant('second',source.channelId,other)
+  await f.set(true)
+  f.batch('one')
+  await f.tick('first')
+  await f.host.owner.call('context.review',{...ref,sequence:1},main)
+  await f.host.owner.call('context.delivery',change(false,0),person)
+  f.reopen()
+  expect(await f.tick('paused')).toBe(false)
+  for (const input of [{target},{target,...ref}]) {
+    expect((await f.host.owner.call('context.ls',input,main)).subscriptions).toEqual([])
+    expect((await f.host.automationHooks.call('automation.hooks',input,main)).hooks).toEqual([])
+    expect((await f.host.owner.call('context.ls',input,person)).subscriptions).toMatchObject([{receiving:false}])
+  }
+  await expect(f.sync()).rejects.toMatchObject(deny)
+  await expect(f.host.owner.call('context.events',ref,main)).rejects.toMatchObject(deny)
+  await expect(f.host.owner.call('context.read',{...ref,sequence:1},main)).rejects.toMatchObject(deny)
+  expect(f.collect).toHaveBeenCalledTimes(1)
+  f.batch('two')
+  await f.host.owner.call('context.sync',{subscriptionId:'second'},person)
+  await f.host.owner.call('context.source',{source,retention:'metadata',enabled:true},person)
+  f.batch('personal')
+  await f.host.owner.call('context.collect',{source},person)
+  const summary=await f.host.owner.call('context.sharing',{source},person)
+  expect(summary.items[0]).toMatchObject({subscription:{receiving:false,reviewed:1},personal:{retention:'metadata'},
+    latest:{submissionId:'first'},hook:{enabled:true,context:{retention:'metadata',receiving:false}}})
+  expect(summary.items[1]?.subscription).toMatchObject({receiving:true,reviewed:0})
+  expect(JSON.stringify(summary)).not.toContain('private body')
+  const resumed=await f.host.owner.call('context.delivery',change(true,1),person)
+  expect(resumed).toMatchObject({reviewed:1,pending:true,receiving:true})
+  expect((await f.host.owner.call('context.events',ref,main)).events.map(x=>x.id)).toEqual(['two'])
+  f.batch() // Do not introduce another message through shared collection.
+  await f.tick('after')
+  expect((await f.history()).events).toHaveLength(1)
+})
+
+it('does not commit a delayed sync across a pause and immediate restart',async()=>{
+  const f=fixture()
+  await f.grant()
+  f.collect.mockImplementationOnce(async(_source,_cursor,check)=>{
+    await check()
+    await f.host.owner.call('context.delivery',change(false,0),person)
+    await f.host.owner.call('context.delivery',change(true,1),person)
+    return {cursor:'late',more:false,events:[message('late')]}
+  })
+  await expect(f.sync()).rejects.toMatchObject(deny)
+  expect((await f.host.owner.call('context.events',ref,person)).events).toEqual([])
+  await f.sync()
+  expect(f.collect.mock.calls[1]?.[1]).toBeNull()
+})
+
+it('keeps saved rules while off, fences the in-flight cut and pending batch, and resumes only on new native events',async()=>{
+  vi.useFakeTimers()
+  const f=fixture(true)
+  const dispatch=vi.fn(async()=>({conversationId:'thread',agentSessionId:'worker',messageId:'input'}))
+  const start=()=>f.host.runner.start({threads:{dispatch,validateDestination:vi.fn(),isDispatching:()=>false,
+    inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()},resource:async()=>({path:'/homes'})})
+  const toggle=(on:boolean,revision:number)=>f.host.owner.call('context.delivery',change(on,revision),person)
+  const poll=async(ms=1)=>{vi.setSystemTime(Date.now()+ms);await f.host.runner.poll()}
+  start()
+  await f.host.owner.call('context.subscribe',{...grant,receiving:false},person)
+  const saved=await f.host.automationHooks.call('automation.hook',{target,...ref,enabled:true,rule},person)
+  expect(saved).toMatchObject({context:{receiving:false},rules:[{enabled:true}]})
+  await poll()
+  expect(f.collect).not.toHaveBeenCalled()
+  await toggle(true,0)
+  f.collect.mockImplementationOnce(async()=>{
+    await toggle(false,1)
+    await toggle(true,2)
+    return {cursor:'stale',events:[message('stale')],more:false}
+  })
+  await poll()
+  expect((await f.history()).events).toEqual([])
+  f.collect.mockResolvedValueOnce({cursor:'pending',events:[message('pending',Date.now()+1)],more:false})
+  await poll(5)
+  expect((await f.history()).events[0]?.execution?.status).toBe('pending')
+  await toggle(false,3)
+  f.reopen(); start()
+  await poll(20000)
+  expect(dispatch).not.toHaveBeenCalled()
+  const old=message('during-pause')
+  const info=await f.host.owner.call('context.sharing',{},person)
+  expect(info.items[0]).toMatchObject({latest:{execution:{status:'cancelled'}},hook:{rules:[{enabled:true,access:'hits'}]}})
+  vi.setSystemTime(Date.now()+50)
+  await toggle(true,4)
+  f.collect.mockResolvedValueOnce({cursor:'new',events:[old,message('new',Date.now()+1)],more:false})
+  await poll(5);await poll(500)
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  const latest=(await f.host.owner.call('context.sharing',{},person)).items[0]?.latest
+  expect(latest?.execution).toMatchObject({status:'accepted',count:1})
+  await toggle(false,5)
+  expect((await f.history()).events[0]?.execution?.status).toBe('accepted')
+})
+
+it('bounds filtered inventory and exact grant lookups independently of unrelated Homes, checks cross-wired receipts',async()=>{
+  const f=fixture(true)
+  await f.grant()
+  await f.set(true)
+  const read=async()=>{
+    const rows=vi.spyOn(StatementSync.prototype,'all')
+    const gets=vi.spyOn(StatementSync.prototype,'get')
+    const writes=vi.spyOn(StatementSync.prototype,'run')
+    try {
+      const page=await f.host.owner.call('context.sharing',{source},person)
+      expect(page.items).toHaveLength(1)
+      expect((await f.host.owner.call('context.ls',{target,...ref},person)).subscriptions).toHaveLength(1)
+      expect((await f.host.automationHooks.call('automation.hooks',{target,...ref},person)).hooks).toHaveLength(1)
+      const returned=rows.mock.results.flatMap(r=>r.value)
+      const reads=gets.mock.results.map(r=>r.value)
+      expect(writes.mock.calls).toHaveLength(0)
+      return {page,cost:{rows:returned.length,reads:reads.length,
+        bytes:Buffer.byteLength(JSON.stringify([returned,reads])),reply:Buffer.byteLength(JSON.stringify(page))}}
+    } finally {rows.mockRestore(); gets.mockRestore(); writes.mockRestore()}
+  }
+  const first=await read()
+  for(let n=0;n<102;n++) await f.grant('s-'+String(n).padStart(3,'0'),'channel-'+n,other)
+  const later=await read()
+  console.log(JSON.stringify({probe:'context-sharing',unrelated:102,baseline:first.cost,after:later.cost}))
+  expect(later.cost).toEqual(first.cost)
+  expect(later.page).toEqual(first.page)
+  await f.host.owner.call('context.delivery',change(false,0),person)
+  expect((await read()).page.items[0]?.subscription.receiving).toBe(false)
+  const rows:string[]=[]
+  let after:string|null=null
+  do {
+    const page: UserContextResultMap['context.sharing']=await f.host.owner.call('context.sharing',after?{after}:{},person)
+    rows.push(...page.items.map(x=>x.subscription.subscriptionId))
+    after=page.next
+  } while (after)
+  expect(new Set(rows).size).toBe(103)
+  expect(rows).toHaveLength(103)
+  const invalid=structuredClone(later.page)
+  invalid.items[0]!.hook.subscriptionId='different'
+  expect(()=>parseUserContextResult('context.sharing',invalid,{source})).toThrow()
+  expect(f.collect).not.toHaveBeenCalled()
+})

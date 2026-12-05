@@ -77,6 +77,16 @@ it('binds only A and C to a paged receipt, keeps B unread, and rechecks access o
   expect(dispatch).toHaveBeenCalledTimes(1)
 })
 
+it('does not restore a worker’s earlier access when the user reopens the subscription',async()=>{
+  const {f,readHit,hit,hooks}=await batch('hits')
+  expect((await readHit()).event?.text).toBe('body-c')
+  for (const [expectedRevision,receiving] of [false,true].entries()) {
+    await f.host.owner.call('context.delivery',{target,...ref,receiving,expectedRevision},person)
+    await expect(readHit()).rejects.toMatchObject(deny)
+  }
+  expect((await hooks().call('automation.hit',hit,person)).event?.text).toBe('body-c')
+})
+
 it('allows explicit local inspection, never gives default, shared or delegated access',async()=>{
   const {hooks,readHit,hit,request}=await batch()
   await expect(readHit()).rejects.toMatchObject(deny)

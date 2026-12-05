@@ -100,7 +100,14 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   expect((await cli('subscribe',grant)).source).toEqual(source)
   const enable = { ...ref, target, enabled: true }
   await expect(asMain.call('automation.hook',enable)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
-  const controls = {executable:true,delegated:false,rules:[]}
+  const controls = {executable:true,delegated:false,rules:[],context:{receiving:true,read:'full',retention:'full',archive:false}}
+  await expect(asMain.call('context.sharing',{})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  const off = {...ref,target,receiving:false,expectedRevision:0}
+  await expect(asMain.call('context.delivery',off)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  await rpc.call('context.delivery',off)
+  await expect(asMain.call('context.events',ref)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect((await rpc.call('context.sharing',{})).items[0]?.hook.context?.receiving).toBe(false)
+  await rpc.call('context.delivery',{...off,receiving:true,expectedRevision:1})
   expect(await rpc.call('automation.hooks',{target})).toEqual({hooks:[{...ref,source,enabled:false,...controls}],next:null})
   expect(await cli('hook',enable,false,'automation')).toEqual({...ref,source,enabled:true,...controls})
   const rule = {event:'group' as const,thread:'shared' as const,prompt:'review',revision:0,debounceMs:30000,maxWaitMs:120000}

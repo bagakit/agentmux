@@ -164,7 +164,8 @@
     "human-sources": "packages/core/test/human-sources.test.ts",
     "context-query-window": "apps/host/test/context-query.test.ts",
     "hook-receipt-cli": "apps/host/test/mote-schedule-threads.test.ts",
-    "native-turn-model": "packages/core/test/native-completion-authority.test.ts"
+    "native-turn-model": "packages/core/test/native-completion-authority.test.ts",
+    "context-delivery": "apps/host/test/context-delivery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -232,7 +233,8 @@
       "hosted-source-observation",
       "automation-hooks",
       "context-query-window",
-      "hook-receipt-cli"
+      "hook-receipt-cli",
+      "context-delivery"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -327,5 +329,5 @@
       "human-sources"
     ]
   },
-  "revision": "d13e5fb6943bc03be47d4ac9f469de2da014ea8d3df1e8ed6aeb36a4b7c54467"
+  "revision": "1c8d4acf23cc70b86ef39067ac111534f852a6bd773fc8b00969ee50c23d02f6"
 }

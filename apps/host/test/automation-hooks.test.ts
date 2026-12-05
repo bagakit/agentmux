@@ -55,7 +55,7 @@ it('lists only active grants on the original Home, even across a full page, with
   expect(page.hooks).toHaveLength(50)
   expect(page.next).toBe('s-59')
   expect(await list(page.next!)).toEqual({ hooks: [{ subscriptionId: 's-60', enabled: true,
-    source: { ...source, channelId: 'room-60' } }], next: null })
+    context:{receiving:true,read:'full',retention:'full',archive:false}, source: { ...source, channelId: 'room-60' } }], next: null })
 })
 
 it('binds activation to an exact subscription, Home and local user and retains history after revocation', async () => {

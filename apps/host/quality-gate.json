@@ -35,7 +35,8 @@
     "context-query-window": "apps/host/test/context-query.test.ts",
     "hook-receipt-access": "apps/host/test/automation-context.test.ts",
     "source-collection-cost": "apps/host/test/context-retention.test.ts",
-    "note-capture-merge": "apps/desktop/test/note-concurrent-submissions.test.ts"
+    "note-capture-merge": "apps/desktop/test/note-concurrent-submissions.test.ts",
+    "context-delivery": "apps/host/test/context-delivery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -63,7 +64,8 @@
       "context-query-window",
       "hook-receipt-access",
       "source-collection-cost",
-      "note-capture-merge"
+      "note-capture-merge",
+      "context-delivery"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -75,5 +77,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "20eb01969a2df2a7a2720ba08bfa641c732d30588c80e3095dd06dae9d6bd024"
+  "revision": "65c083c49c24806887acffde009ab8d8ae998e3ca0a080c883ae647a691c003a"
 }
