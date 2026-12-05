@@ -73,7 +73,7 @@ Imports in the table use the prefix `@agentmux/client-ui/`. The package manifest
 | --- | --- | --- |
 | Agent work location | `patterns/agent-work-location` | Location summary trigger, confirmed position count and distinct descriptions for exact routes. [Pattern and example](docs/patterns/agent-work-location.md#react-entry). |
 | Conversation | `components/ConversationView`, `components/ConversationMessage`, `components/ConversationRecordSequence` | Messages, native-history reading, reasoning and tool traces, permission and question cards, recorded images and files |
-| Composer | `components/AgentComposer`, `components/InlineComposer`, `components/ComposerEditFooter` | Rich message editing and the action row for a compact multiline edit |
+| Composer | `components/AgentComposer`, `components/ComposerCompletionEditor`, `components/InlineComposer`, `components/ComposerEditFooter` | Rich message editing and the action row for a compact multiline edit |
 | Terminal | `terminal/replay`, `terminal/live-output`, `terminal/input`, `terminal/unicode`, `terminal/images` | xterm replay, live output, input encoding, Unicode width and inline graphics |
 | Notes | `note/note-document`, `note/note-wikilinks`, `note/note-live-merge`, `components/NoteReader` | The `.recall.md` Markdown codec, wiki links, live three-way merge and a read-only Note reader |
 | Theme and icons | `theme`, `icons` | Theme catalog and built-in themes, semantic icons and their animations |
@@ -252,6 +252,20 @@ Use `Switch` from `@agentmux/client-ui/input` for an on/off setting. It keeps th
 `src/input/` is the shared native field module: import `TextInput`, `Textarea` and `InputGroup` from `@agentmux/client-ui/input`, plus `@agentmux/client-ui/input/styles.css` when not using the full stylesheet. Each component forwards native props and React 19 refs; callers keep labels, values, validation and actions. `InputGroup` is the field container with one focus boundary, not an extra wrapper or form-state provider. Surface classes keep their own geometry.
 
 `Textarea` is the native field. `ComposerTextarea` delegates to it while preserving composition and final-value writeback in a controlled draft. Rich messages can use `AgentComposer` with `InlineComposer` (Tiptap). Set `InlineComposer.autoFocus` to a boolean or a stable `(input: HTMLElement) => boolean` callback. The callback runs when the editor is ready and the autofocus request becomes active, after sibling controls have committed. Desktop’s Launcher uses it to let an expanded tool keep its query when the tab returns. The value and change, references, commands, attachments, actions and feedback are explicit props. The host owns draft persistence, file IO and delivery.
+
+Use the smallest editor that provides the interaction you need. `InlineComposer` owns a single Tiptap document, native composition, references, clipboard and history. `ComposerCompletionEditor` adds suggestion discovery callbacks and keyboard navigation. `AgentComposer` adds the action row and submit intents. Keep the editor mounted for the same draft. Give a different draft owner its own keyed instance.
+
+| Import under `@agentmux/client-ui/` | Responsibility | Cost and behavior samples |
+| --- | --- | --- |
+| `composer-document` | Convert durable draft strings and editor documents. Use `projectComposerDocument(doc).offsetAt(position)` for UTF-16 offsets, including inline atoms. | `document`, `selection`, `editing` |
+| `composer-semantic-reference` | Encode selected references and expand the outgoing body. | `codec`, `references` |
+| `composer-decorations` | Derive Markdown, image ordinals and keyword marks from the document. | `decorations` |
+| `composer-completion` | Match and group host candidates at a collapsed caret. Replace candidate arrays when their contents change. | `completion` |
+| `composer-preedit` | Reconcile one native composition with controlled updates in the same draft. | `composition` |
+| `composer-insertion` | Keep typing, explicit replacements and delayed attachments in their own editing ranges and undo groups. | `paste`, `insertion` |
+
+Run `pnpm --silent benchmark:run packages/client-ui:composer-editing` from the workspace root. Counts enforce work limits. Timings are observations with test instrumentation. For production React timings and correctness checks see the [Chromium comparison](../../apps/desktop/scripts/fixtures/composer-editing/scenario.md).
+
 
 ## Verification
 
