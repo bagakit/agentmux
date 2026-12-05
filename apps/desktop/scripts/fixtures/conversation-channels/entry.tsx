@@ -115,8 +115,9 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   throw new Error('This preview never grants access or sends messages.')
 }
 let enabled = false, delegated = true
+let delegatedObservation: AutomationHook['delegatedObservation'] = 'main'
 function previewRule() {
-  const rule: AutomationHook = { enabled, context: { receiving: true, read: 'summary', retention: 'full', archive: false }, subscriptionId: 'preview-subscription', executable: true, delegated,
+  const rule: AutomationHook = { enabled, context: { receiving: true, read: 'summary', retention: 'full', archive: false }, subscriptionId: 'preview-subscription', executable: true, delegated, ...(delegatedObservation && { delegatedObservation }),
     rules: [{ event: 'group', enabled: true, thread: 'reuse', access: 'around', prompt: 'Summarize the new decisions and list questions that still need a reply.',
       debounceMs: 30000, maxWaitMs: 120000, revision: 2 },
       { event:'mention', enabled:true, destination:{kind:'mote'}, prompt:'Review the new mention.',
@@ -136,8 +137,11 @@ api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M
   }
   if (method === 'automation.hook' && 'enabled' in input && input.subscriptionId === rule.subscriptionId) {
     enabled = input.enabled
-    if (input.delegated !== undefined) delegated = input.delegated
-    return { ...rule, enabled, delegated } as AutomationHookResultMap[M]
+    if (input.delegated !== undefined) {
+      delegated = input.delegated
+      delegatedObservation = input.delegatedObservation
+    }
+    return previewRule() as AutomationHookResultMap[M]
   }
   throw new Error('Unknown preview subscription')
 }

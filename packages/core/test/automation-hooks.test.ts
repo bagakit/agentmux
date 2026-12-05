@@ -99,3 +99,33 @@ it('distinguishes the saved conversation from Thread creation policy and executi
     expect(()=>request('automation.hook',{...rule,rule:{...settings,destination}})).toThrow()
   expect(request('automation.hook',{...rule,rule:{...settings,thread:'per-occurrence'}}).rule?.thread).toBe('per-occurrence')
 })
+
+it('requires explicit subscription delegation for observation and binds the receipt to that scope', () => {
+  const privateRule = {
+    event: 'group', thread: 'reuse', prompt: 'Check changes', revision: 1, debounceMs: 30000, maxWaitMs: 120000,
+    access: 'hits', enabled: true, managedByMain: true
+  }
+  for (const delegatedObservation of ['main', 'hits', 'around'] as const) {
+    const input = request('automation.hook', { ...rule, delegated: true, delegatedObservation })
+    const result = { ...applied, delegated: true, delegatedObservation }
+    expect(receipt('automation.hook', result, input)).toEqual(result)
+    expect(() => receipt('automation.hook', { ...applied, delegated: true }, input)).toThrow()
+    expect(() => receipt('automation.hook', { ...result, delegatedObservation: delegatedObservation === 'hits' ? 'around' : 'hits' }, input)).toThrow()
+  }
+  for (const fields of [{ delegatedObservation: 'hits' }, { delegated: false, delegatedObservation: 'main' },
+    { delegated: true, delegatedObservation: 'any' }, { delegated: true, delegatedObservation: null }]) {
+    expect(() => request('automation.hook', { ...rule, ...fields })).toThrow()
+    expect(() => receipt('automation.hooks', { hooks: [{ ...applied, ...fields }], next: null }, { target })).toThrow()
+  }
+  const { enabled, ...write } = privateRule
+  expect(() => request('automation.hook', { ...rule, enabled, rule: write })).toThrow()
+  const item = { ...applied, delegated: true, delegatedObservation: 'hits', rules: [privateRule] }
+  const page = (entry: object) => receipt('automation.hooks', { hooks: [{ ...item, rules: [entry] }], next: null }, { target })
+  expect(page(privateRule).hooks[0]).toEqual(item)
+  expect(() => page({ ...privateRule, managedByMain: 'yes' })).toThrow()
+  const { thread, access, ...managed } = privateRule
+  expect(() => page({ ...managed, thread })).toThrow()
+  expect(() => page({ ...managed, destination: { kind: 'agent', agentId: 'member' } })).toThrow()
+  expect(() => page({ ...managed, destination: { kind: 'mote' } })).not.toThrow()
+  expect(agentMuxCommandHelp('automation.hook', 'full')).toContain('delegatedObservation')
+})

@@ -128,6 +128,41 @@ it('keeps automation delegation separate from Calendar recording and never broad
   expect(grants).not.toHaveBeenCalled()
 })
 
+it('applies only the selected observation scope to the original live subscription and can return to counts', async () => {
+  const grants = vi.spyOn(api.userContext, 'call')
+  const delegated = { ...source, delegated: true, enabled: false }
+  const name = 'Observation permission for room-a · user-a'
+  const select = () => pane().querySelector<HTMLSelectElement>(`[aria-label="${name}"]`)!
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [delegated], next: null })
+  await open()
+  const { target } = call.mock.calls[0]![1]
+  expect(select().value).toBe('')
+  for (const scope of ['main', 'hits', 'around', ''] as const) {
+    const permission = scope ? { delegatedObservation: scope } : {}
+    const saved = { ...delegated, ...permission }
+    call.mockResolvedValueOnce(saved).mockResolvedValueOnce({ hooks: [saved], next: null })
+    await field(name, scope)
+    expect(call.mock.calls.at(-2)).toEqual(['automation.hook', {
+      target, subscriptionId: source.subscriptionId, enabled: false, delegated: true, ...permission
+    }])
+    expect(select().value).toBe(scope)
+  }
+  expect(grants).not.toHaveBeenCalled()
+})
+
+it('keeps the confirmed scope and ownership visible after an unconfirmed permission change', async () => {
+  const managed = { ...source, delegated: true, delegatedObservation: 'hits' as const, rules: [
+    { ...group, enabled: true, revision: 1, thread: 'reuse' as const, access: 'hits' as const, managedByMain: true as const }
+  ] }
+  vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [managed], next: null })
+    .mockRejectedValueOnce(new Error('Permission unconfirmed'))
+  await open()
+  await field('Observation permission for room-a · user-a', 'around')
+  expect(pane().querySelector<HTMLSelectElement>('[aria-label^="Observation permission"]')?.value).toBe('hits')
+  expect(pane().querySelector('[role=alert]')?.textContent).toContain('Permission unconfirmed')
+  expect(pane().textContent).toContain('Managed by Main')
+})
+
 it('creates, pauses and edits a shared group hook without silently resuming or altering recorded activity', async () => {
   const paused = { ...saved, rules: [{ ...group, revision: 2, enabled: false }] }
   const updated = { ...paused, rules: [{ ...paused.rules[0]!, thread: 'reuse' as const, revision: 3, debounceMs: 1250 }] }

@@ -82,7 +82,7 @@ app.whenReady().then(async () => {
           const manage = '[data-settings-pane=automation-hooks] [aria-label^="Allow Main"]'
           for (const state of [true, false]) {
             await until('document.querySelector(`' + manage + '`)?.checked === ' + state)
-            await read('document.querySelector("[data-settings-pane=automation-hooks] h3").scrollIntoView({block:"start"})')
+            await read('document.querySelector(`' + manage + '`).scrollIntoView({block:"center"})')
             await capture('automation-delegation-' + (state ? 'on-' : 'off-') + suffix)
             await click(manage)
           }

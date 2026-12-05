@@ -31,6 +31,7 @@
     "context-boundaries": "apps/host/test/context-boundaries.test.ts",
     "thread-wait-and-ownership": "apps/host/test/automation-targets.test.ts",
     "automation-delegation": "apps/host/test/automation-delegation.test.ts",
+    "automation-main": "apps/host/test/automation-main.test.ts",
     "automation-execution": "apps/host/test/automation-execution.test.ts",
     "automation-threads": "apps/host/test/mote-schedule-threads.test.ts",
     "context-query-window": "apps/host/test/context-query.test.ts",
@@ -64,6 +65,7 @@
       "context-boundaries",
       "thread-wait-and-ownership",
       "automation-delegation",
+      "automation-main",
       "automation-execution",
       "automation-threads",
       "context-query-window",
@@ -84,5 +86,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "31cd486337c8cf1b6bcbfff4413ae963c3144ce534a9439a3e965adc048239fa"
+  "revision": "13b2abad82e17505c264e35592fdd6a071daec7b418c84e5d1575ccd921ecc03"
 }
