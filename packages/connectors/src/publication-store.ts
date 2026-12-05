@@ -699,7 +699,7 @@ export class PublicationStore {
       for (const unit of units) for (const record of unit.records) {
         if (record.reference?.source.kind !== 'native') continue
         if (!isCompleteConversationRecord(record)) throw new AgentMuxError('Recovery requires complete original source records.', 'PUBLICATION_COMPLETE_RECORDS_REQUIRED')
-        insert.run(...scopeKey(boundary), record.id, encode(record.reference), record.revision, conversationContentRevision(record), !publicKeys.has(record.id) ? 2 : record.order.kind === 'native-page' && record.order.recordIdentity === 'protocol' && recoveryRecordClosed(record, unit) ? 1 : 0)
+        insert.run(...scopeKey(boundary), record.id, encode(record.reference), record.revision, conversationContentRevision(record), !publicKeys.has(conversationRecordId(record.reference)) ? 2 : record.order.kind === 'native-page' && record.order.recordIdentity === 'protocol' && recoveryRecordClosed(record, unit) ? 1 : 0)
       }
       if (expected.reviewOperationId) {
         const review = this.nativeReview(boundary, expected.reviewOperationId)!
