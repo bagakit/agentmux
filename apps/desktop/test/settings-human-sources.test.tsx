@@ -1,0 +1,217 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import type { DesktopContextMethod } from '../src/shared/contracts'
+import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import { parseRange } from '../src/renderer/src/components/settings/context/ContextRange'
+import { contextSourcesSettingsModule } from '../src/renderer/src/components/settings/modules/context'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerDOM } from './helpers/composer-dom-fixture'
+import { moteConfig } from './fixtures/mote-workface'
+
+const dom = composerDOM()
+const { Pane } = contextSourcesSettingsModule
+const navigate = vi.fn()
+const source = { adapterId: 'slack', accountId: 'TABCDE:U12345', channelId: 'CROOM123' }
+const event = { kind: 'text' as const, id: 'original', senderId: 'U124', at: 123, text: 'Design notes' }
+const year = new Date().getFullYear()
+const localHour = (month: number, day: number, hour: number) => {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return [year, pad(month), pad(day)].join('-') + 'T' + pad(hour) + ':00'
+}
+const draft = { from: localHour(1, 1, 10), to: localHour(1, 1, 11) }
+const range = { from: Date.parse(draft.from), to: Date.parse(draft.to) }
+const calls: [string, unknown][] = []
+let items: HumanSource[], next: HumanSource | undefined
+const render = (active = true) => dom.render(<Pane config={moteConfig} active={active} onClose={() => {}} onNavigate={navigate} />)
+async function click(text: string) {
+  const node = [...dom.container.querySelectorAll('button')].find(it => it.textContent === text)
+  if (!node) throw new Error('Missing ' + text + ' in ' + dom.container.textContent)
+  await act(async () => node.click())
+}
+async function change(node: HTMLInputElement | HTMLSelectElement, value: string) {
+  await act(async () => {
+    if (node instanceof HTMLSelectElement) {
+      node.value = value
+      node.dispatchEvent(new Event('change', { bubbles: true }))
+    } else {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(node, value)
+      node.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  })
+}
+async function dates() {
+  const [from, to] = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
+  await change(from!, draft.from)
+  await change(to!, draft.to)
+}
+function row(patch: Partial<HumanSource> = {}): HumanSource {
+  return { source, enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: null,
+    coverage: 'unknown', range: null, ...patch }
+}
+beforeEach(() => {
+  useAppStore.setState({ config: { ...moteConfig, workspaces: [] }, sessions: [], scratchTopicSnapshots: {} })
+  calls.length = 0
+  items = [row()]
+  next = undefined
+  vi.spyOn(api.userContext, 'call').mockImplementation(async <M extends DesktopContextMethod,>(
+    method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]> => {
+    calls.push([method, input])
+    let value: unknown
+    if (method === 'context.sources') value = 'after' in input ? { sources: [], next: null } : { sources: items, next: null }
+    else if (method === 'context.connectors') value = { connectors: ['feishu','slack'].map(adapterId =>
+      ({ adapterId, identity: 'human', capabilities: ['account','history','range'] })) }
+    else if (method === 'context.account') value = { adapterId: source.adapterId, accountId: source.accountId }
+    else if (method === 'context.source' && 'enabled' in input) {
+      items = [row({ source: input.source, retention: input.retention, enabled: input.enabled })]
+      value = items[0]
+    } else if (method === 'context.collect') value = next ?? row({ more: true, coverage: 'partial', collectedAt: 900 })
+    else if (method === 'context.history') value = { source, events: 'after' in input ?
+      [{ ...event, text: '', sequence: 19, retained: 'metadata', truncated: false },
+        { ...event, text: '', sequence: 21, deleted: true, truncated: false }] :
+      [{ ...event, sequence: 12, truncated: true }], next: 'after' in input ? null : 12 }
+    else if (method === 'context.item') value = { source, sequence: 12,
+      event: { ...event, text: '<em>Saved body</em>', updatedAt: 1102, resources: ['file-id'], threadId: 'thread' } }
+    else throw new Error('Unexpected ' + method)
+    return value as UserContextResultMap[M]
+  })
+})
+
+it('opens Sources without a Mote, verifies the selected personal account and saves without collecting or granting', async () => {
+  items = []
+  await dom.render(<SettingsPanel visible initialSection="context-sources" onClose={() => {}} />)
+  expect(dom.container.querySelector('[data-settings-pane=context-sources]')).not.toBeNull()
+  expect(calls).toEqual([['context.sources', {}]])
+  await click('Add source')
+  await change(dom.container.querySelector('select[aria-label="Human connector"]')!, 'slack')
+  await click('Check account')
+  expect(calls.at(-1)).toEqual(['context.account', { adapterId: 'slack' }])
+  await change(dom.container.querySelector('[data-settings-pane=context-sources] input')!, source.channelId)
+  await click('Save source')
+  expect(calls.filter(([name]) => name === 'context.source')).toEqual([['context.source', { source, enabled: true, retention: 'metadata' }]])
+  expect(calls.some(([name]) => ['context.collect', 'context.ls', 'context.subscribe'].includes(name))).toBe(false)
+  expect(dom.container.textContent).toContain(source.channelId)
+  expect(dom.container.textContent).toContain('Coverage unconfirmed')
+})
+
+it('edits retention and turns collection off independently of access and saved history', async () => {
+  await render()
+  await click('Edit source')
+  const controls = dom.container.querySelectorAll<HTMLSelectElement>('.context-policy select')
+  await change(controls[0]!, 'off')
+  await change(controls[1]!, 'full')
+  await click('Save changes')
+  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: false, retention: 'full', expectedPolicy: { enabled: true, retention: 'metadata' } }])
+  expect(dom.container.textContent).not.toContain('Collect now')
+  await click('History')
+  expect(calls.at(-1)).toEqual(['context.history', { source, limit: 10 }])
+  await click('Access & Permissions')
+  expect(navigate).toHaveBeenCalledWith('context-access')
+})
+
+it('collects one page per click and recovers the exact unfinished window on a failed continuation', async () => {
+  await render()
+  await click('Collect now')
+  expect(calls).toEqual([['context.sources', {}], ['context.collect', { source }]])
+  expect(dom.container.textContent).toContain('Partial coverage')
+  next = row({ issue: 'Page unavailable', coverage: 'partial', more: true })
+  await click('Collect next page')
+  expect(dom.container.textContent).toContain('Page unavailable')
+  expect(dom.container.textContent).not.toContain('Backfill dates')
+  next = row()
+  await click('Restart this window')
+  expect(calls.at(-1)).toEqual(['context.collect', { source, restartWindow: true }])
+  expect(dom.container.textContent).not.toContain('Restart this window')
+})
+
+it('requests one half-open backfill, resumes without dates and cancels the exact failed range', async () => {
+  await render()
+  await click('Backfill dates')
+  await click('Collect date range')
+  expect(calls).toHaveLength(1)
+  await dates()
+  next = row({ range, more: true, coverage: 'partial' })
+  await click('Collect date range')
+  expect(calls.at(-1)).toEqual(['context.collect', { source, range }])
+  next = row({ range, issue: 'Account unavailable', coverage: 'partial' })
+  await click('Collect next page')
+  expect(calls.at(-1)).toEqual(['context.collect', { source }])
+  await click('Stop backfill…')
+  expect(calls).toHaveLength(3)
+  await click('Stop backfill')
+  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: true, retention: 'metadata', expectedPolicy: { enabled: true, retention: 'metadata' }, cancelRange: range }])
+  expect(dom.container.textContent).not.toContain('Pending backfill')
+})
+
+it('keeps history queries bounded and opens only the requested saved item as text', async () => {
+  await render()
+  await click('History')
+  expect(dom.container.textContent).toContain('Design notes…')
+  await click('Filter by date')
+  await dates()
+  await click('Apply dates')
+  expect(calls.at(-1)).toEqual(['context.history', { source, range, limit: 10 }])
+  expect(calls.some(([name]) => name === 'context.item')).toBe(false)
+  await click('View message')
+  expect(calls.at(-1)).toEqual(['context.item', { source, sequence: 12 }])
+  expect(dom.container.textContent).toContain('<em>Saved body</em>')
+  expect(dom.container.querySelector('.context-history em')).toBeNull()
+  expect(dom.container.textContent).toContain('file-id')
+  await click('Next messages')
+  expect(calls.at(-1)).toEqual(['context.history', { source, range, limit: 10, after: 12 }])
+  expect(dom.container.textContent).toContain('Deleted message')
+  expect(dom.container.textContent).not.toContain('Saved body')
+  await click('Clear dates')
+  expect(calls.at(-1)).toEqual(['context.history', { source, limit: 10 }])
+})
+
+it('retires late pages and uses the exact source cursor without observing hidden settings', async () => {
+  await render(false)
+  expect(calls).toHaveLength(0)
+  let complete!: (page: UserContextResultMap['context.sources']) => void
+  vi.mocked(api.userContext.call).mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  await render()
+  await render(false)
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ sources: items, next: source })
+  await render()
+  await act(async () => complete({ sources: [row({ issue: 'Old page' })], next: null }))
+  expect(dom.container.textContent).not.toContain('Old page')
+  expect(dom.container.textContent).toContain('Next page')
+  await click('Next page')
+  expect(calls.at(-1)).toEqual(['context.sources', { after: source }])
+  await click('First page')
+  expect(calls.at(-1)).toEqual(['context.sources', {}])
+})
+
+it('renders 50 sources at a constant one list request and one preview page for the selected source', async () => {
+  items = Array.from({ length: 50 }, (_, i) => row({ source: { ...source, channelId: 'C' + i } }))
+  await render()
+  expect(dom.container.querySelectorAll('[data-personal-source]')).toHaveLength(50)
+  await click('History')
+  expect(calls).toEqual([['context.sources', {}], ['context.history', { source: items[0]!.source, limit: 10 }]])
+})
+
+it('recovers a backfill interrupted before the first receipt and keeps an external policy change on conflict', async () => {
+  items = [row({ range, coverage: 'partial' })]
+  await render()
+  expect(dom.container.textContent).toContain('Resume backfill')
+  expect(dom.container.textContent).not.toContain('Backfill dates')
+  await click('Stop backfill…')
+  vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Refresh the original source.'))
+  await click('Stop backfill')
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Refresh')
+  items = [row({ range, enabled: false, coverage: 'partial' })]
+  await click('Refresh')
+  expect(dom.container.textContent).not.toContain('Resume backfill')
+  expect(dom.container.textContent).toContain('Stop backfill…')
+  expect(calls.some(([name]) => name === 'context.collect')).toBe(false)
+})
+
+it('does not silently widen invalid local times or reverse a half-open range', () => {
+  expect(parseRange({ from: localHour(2, 30, 10), to: localHour(3, 4, 11) })).toBeUndefined()
+  expect(parseRange({ from: draft.from, to: draft.from })).toBeUndefined()
+  expect(parseRange({ from: draft.to, to: draft.from })).toBeUndefined()
+  expect(parseRange({ from: draft.from + ':00.123', to: draft.to })).toEqual({ ...range, from: range.from + 123 })
+})

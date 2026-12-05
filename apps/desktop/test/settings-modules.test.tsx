@@ -25,7 +25,7 @@ vi.mock('../src/renderer/src/components/settings/settings-modules', async (impor
   }
   const fixture = {
     id: 'fixture-module', archetype: 'preference', group: 'work', title: 'Fixture module',
-    description: 'One independently contributed settings page.', keywords: 'fixture-needle', icon: Settings2,
+    description: 'One independently contributed settings page.', keywords: 'fixture-needle', icon: ({ size = 14 }) => <Settings2 size={size} />,
     savedSummary: (config: AppConfig) => config.copyPathsAsAbsolute === true ? 'Saved absolute paths' : 'Saved abbreviated paths',
     Pane: FixturePane
   } satisfies SettingsModule
@@ -126,7 +126,7 @@ it('a contributed module reaches Overview, sidebar, compact menu, search and its
 })
 
 it('keeps the contributed draft, component identity and reading position while its summary follows only saved configuration', async () => {
-  const save = vi.spyOn(api.config, 'save').mockResolvedValue(undefined)
+  const save = vi.spyOn(api.config, 'save').mockImplementation(async next => next)
   await dom.render(<SettingsPanel onClose={() => {}} />)
   expect(connected('[data-settings-overview] [data-settings-section="general"] .settings-overview__summary').textContent)
     .toBe('Home paths (~)')
@@ -168,7 +168,7 @@ it('keeps the contributed draft, component identity and reading position while i
 })
 
 it('Browser module saves its authored automation value against the original field while preserving newer nested Browser facts', async () => {
-  const save = vi.spyOn(api.config, 'save').mockResolvedValue(undefined)
+  const save = vi.spyOn(api.config, 'save').mockImplementation(async () => useAppStore.getState().config!)
   await dom.render(<SettingsPanel initialSection="browser" onClose={() => {}} />)
   const pane = connected('[data-settings-pane="browser"]')
   const toggle = connected<HTMLInputElement>('[data-settings-field="agent-automation"] input[type="checkbox"]', pane)
@@ -195,7 +195,7 @@ it('Browser module saves its authored automation value against the original fiel
 
 it('finds the saved local Auth tool through ordinary auth and usage settings search without creating or running', async () => {
   useAppStore.setState({ config: { ...composerConfig, toolkit: { tools: [{ id: 'auth', name: 'Auth', icon: 'key-round', enabled: true, statusBar: 'icon', script: 'console.log(1)', args: [], revision: 'saved-local', workspacePath: _hygiene_fixturePath("fixed") }] } } })
-  const save = vi.spyOn(api.config, 'save').mockResolvedValue(undefined)
+  const save = vi.spyOn(api.config, 'save').mockImplementation(async next => next)
   const add = vi.spyOn(api.toolkit, 'add')
   const run = vi.spyOn(api.toolkit, 'run')
   await dom.render(<SettingsPanel onClose={() => {}} />)
@@ -222,7 +222,7 @@ it('finds the saved local Auth tool through ordinary auth and usage settings sea
 
 it('presents Mods beside Preferences through the actual shell and preserves the authored tool draft across pages', async () => {
   useAppStore.setState({ config: { ...composerConfig, toolkit: { tools: [{ id: 'custom-summary', name: 'My summary', icon: 'terminal', enabled: true, statusBar: 'icon', script: 'console.log(1)', args: [], revision: 'saved-local', workspacePath: _hygiene_fixturePath("fixed") }] } } })
-  const save = vi.spyOn(api.config, 'save').mockResolvedValue(undefined)
+  const save = vi.spyOn(api.config, 'save').mockImplementation(async next => next)
   const add = vi.spyOn(api.toolkit, 'add')
   const run = vi.spyOn(api.toolkit, 'run')
   await dom.render(<SettingsPanel onClose={() => {}} />)
@@ -236,7 +236,7 @@ it('presents Mods beside Preferences through the actual shell and preserves the 
   const channelIndex = groups.findIndex(group => group.id === 'connectors')
   expect(channelIndex).toBeGreaterThan(groups.findIndex(group => group.id === 'cluster'))
   expect(channelIndex).toBeLessThan(groups.findIndex(group => group.id === 'toolkit'))
-  expect(groups[channelIndex]!.items.map(item => item.id)).toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark'])
+  expect(groups[channelIndex]!.items.map(item => item.id)).toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark', 'human-slack'])
   expect(groups.find(group => group.id === 'cluster')!.items.map(item => item.id)).toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
   expect(groups.find(group => group.title === 'Mods')!.items.map(item => item.id)).toEqual(['toolkit'])
   expect(groups.find(group => group.title === 'Preferences')!.items.map(item => item.id)).not.toContain('toolkit')

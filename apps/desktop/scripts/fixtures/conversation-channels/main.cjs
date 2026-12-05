@@ -61,27 +61,75 @@ app.whenReady().then(async () => {
         }
         await capture(page + '-' + suffix)
       }
-      const checks = await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length')
-      await navigate('human-lark', narrow)
-      assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
-      await click('[data-settings-pane=human-lark] .context-line button')
-      await until('document.querySelector("[data-settings-pane=human-lark] [role=status] code")')
-      await capture('human-lark-' + suffix)
+      const button = (pane, text) => 'js:[...document.querySelectorAll("[data-settings-pane=' + pane + '] button")].find(b => b.textContent === "' + text + '")'
+      const theme = mode => read('window.conversationChannelsProof.theme("' + mode + '")')
+      for (const page of ['human-lark', 'human-slack', 'context-sources', 'context-access', 'context-subscriptions']) {
+        const checks = await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length')
+        await navigate(page, narrow)
+        assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
+        const panel = '[data-settings-pane=' + page + ']'
+        if (page.startsWith('human-')) {
+          await click(panel + ' .context-line button')
+          await until('document.querySelector("' + panel + ' [role=status] code")')
+        } else {
+          await until('document.querySelector("' + panel + ' .context-settings li")')
+          if (page === 'context-access') {
+            await click(panel + ' .context-account-picker button')
+            await until('document.querySelector("' + panel + ' fieldset input")')
+          }
+        }
+        await read('document.querySelector("' + panel + '").scrollTop = 0')
+        await theme('dark')
+        await capture(page + '-' + suffix)
+        await theme('light')
+        await capture(page + '-light-' + suffix)
+        await theme('dark')
+        if (page === 'context-sources') {
+          await click(button(page, 'Add source'))
+          await click(panel + ' .context-account-picker button')
+          await until('document.querySelector("' + panel + ' fieldset input")')
+          await capture('source-edit-' + suffix)
+          await click(button(page, 'Cancel'))
+          await click(button(page, 'Backfill dates'))
+          await capture('source-backfill-' + suffix)
+          await click(button(page, 'History'))
+          await click(button(page, 'View message'))
+          await read('document.querySelector("' + panel + ' .context-history").scrollIntoView({block:"center"})')
+          await capture('source-history-' + suffix)
+        }
+        if (page === 'context-access') {
+          await click(button(page, 'Message approval'))
+          await read('document.querySelector("' + panel + ' [data-subscription]").scrollIntoView({block:"start"})')
+          await capture('context-approval-' + suffix)
+          await read('document.querySelector(".context-approval select").focus()')
+          for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? 's' : 'S' })
+          await until('document.querySelector(".context-approval select").value === "archive-preview"')
+          await click(button(page, 'Browse messages'))
+          await click('[data-original="8"]')
+          await click('.context-approval textarea')
+          await win.webContents.insertText('The release notes are in the project folder. Screenshot review is scheduled for this afternoon.')
+          await read('document.querySelector(".context-approval").scrollIntoView({block:"center"})')
+          await capture('context-disclose-' + suffix)
+          await click(button(page, 'Allow disclosure'))
+          await until('document.querySelector(".context-receipt")')
+          await read('document.querySelector(".context-receipt").scrollIntoView({block:"center"})')
+          await capture('context-confirm-' + suffix)
+          await click('.context-lookup summary')
+          await read('document.querySelector(".context-lookup").scrollIntoView({block:"center"})')
+          await capture('context-lookup-' + suffix)
+          await click('.context-lookup summary')
+          await click(button(page, 'Revoke…'))
+          await read('document.querySelector("[data-subscription]").scrollIntoView({block:"center"})')
+          await capture('context-revoke-' + suffix)
+          await click(button(page, 'Cancel'))
+        }
+      }
       if (narrow) {
         await click('[aria-label="Settings section"]')
         await until('document.querySelector("[role=menuitemradio][data-settings-target=human-lark]")')
         await read('document.querySelector("[role=menuitemradio][data-settings-target=human-lark]").scrollIntoView({block:"center"})')
         await capture('connector-picker')
         await click('[role=menuitemradio][data-settings-target=human-lark]')
-      }
-      for (const page of ['context-access', 'context-sources', 'context-subscriptions']) {
-        await navigate(page, narrow)
-        await until('document.querySelector("[data-settings-pane=' + page + '] .context-settings li")')
-        if (page === 'context-access') {
-          await click('[data-settings-pane=context-access] fieldset button')
-          await until('document.querySelector("[data-settings-pane=context-access] fieldset input")')
-        }
-        await capture(page + '-' + suffix)
       }
       await navigate('mobile', narrow)
       await until('window.conversationChannelsProof.calls.some(call=>call.method==="device.ls")')
@@ -104,6 +152,8 @@ app.whenReady().then(async () => {
     }
     const facts = await read('({calls:window.conversationChannelsProof.calls,errors:window.conversationChannelsProof.errors})')
     assert.deepEqual(facts.errors, [])
+    assert.deepEqual([...new Set(facts.calls.map(call => call.method).filter(name => name.startsWith('context.')))].sort(),
+      ['context.account', 'context.connectors', 'context.disclose', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sources'])
     assert.equal(facts.calls.filter(call => call.method === 'automation.hook').length, 1)
     assert.equal(facts.calls.filter(call => call.method === 'device.link').length, 1)
     assert.equal(facts.calls.some(call => /(?:begin|advance|configure|revoke)$/u.test(call.method)), false, 'Navigation and original inspection create no new side effects')

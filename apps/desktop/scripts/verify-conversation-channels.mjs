@@ -79,7 +79,8 @@ try {
   const render = JSON.parse(await readFile(resolve(visual, 'render.json'), 'utf8'))
   assert.equal(execution.exitCode, 0, JSON.stringify(render.failure)); assert.equal(render.passed, true)
   assert.deepEqual([...render.frames].sort(), ['overview-wide.png', 'overview-connectors.png', 'connector-picker.png', 'conversation-wide.png', 'mobile-wide.png', 'lark-wide.png', 'lark-original-unknown.png', 'conversation-narrow.png', 'mobile-narrow.png', 'lark-narrow.png',
-    ...['automation', 'automation-hooks', 'automation-progress', 'automation-continuation', 'automation-check-in', 'human-lark', 'context-access', 'context-sources', 'context-subscriptions'].flatMap(page => [page + '-wide.png', page + '-narrow.png'])].sort())
+    ...['automation', 'automation-hooks', 'automation-progress', 'automation-continuation', 'automation-check-in', 'source-edit', 'source-backfill', 'source-history', 'context-approval', 'context-disclose', 'context-confirm', 'context-lookup', 'context-revoke',
+      ...['human-lark', 'human-slack', 'context-access', 'context-sources', 'context-subscriptions'].flatMap(page => [page, page + '-light'])].flatMap(page => [page + '-wide.png', page + '-narrow.png'])].sort())
   receipt.render = render
   receipt.images = Object.fromEntries(await Promise.all(render.frames.map(async image => [image, sha(await readFile(resolve(visual, image)))])))
   assert.ok(Object.keys(receipt.inputs).length > 0)

@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
 import { AGENTMUX_CLI_COMMANDS } from '../../../packages/core/src/agentmux-cli-commands.js'
+import { agentMuxCommandHelp } from '../../../packages/core/src/agentmux-cli-help.js'
+import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills.js'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { ownedSettings, scalarSettings } from '../src/main/settings/setting-catalog.js'
 
@@ -47,6 +49,18 @@ it('finds every documented resource command in the actual CLI command tree', () 
   let resources = 0
   for (const command of commands) {
     const words = command.split(/\s+/)
+    if (words[0] === '--help') {
+      const full = words[1] === '--full'
+      const topic = words.slice(full ? 2 : 1).join('.')
+      expect(agentMuxCommandHelp(topic, full ? 'full' : 'brief'), 'Unsupported help topic: ' + command).not.toBeNull()
+      resources++
+      continue
+    }
+    if (words.length === 2 && words[1] === '--skill') {
+      expect(agentMuxModuleSkill(words[0]!), 'Unsupported module: ' + command).not.toBeNull()
+      resources++
+      continue
+    }
     const scalar = words[0] === 'settings' && ['inspect', 'set'].includes(words[1]!)
     // Arguments, flags and placeholders are not part of a command's identity.
     const boundary = words.findIndex(word => !/^[a-z][a-z0-9-]*$/.test(word))

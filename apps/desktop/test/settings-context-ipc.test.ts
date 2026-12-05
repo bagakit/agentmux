@@ -47,29 +47,65 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
       const { api } = await import('../src/renderer/src/lib/api')
       const { call } = api.userContext
-      expect(await call('context.ls', { target })).toEqual({ subscriptions: [], next: null })
+      expect((await call('context.connectors', {})).connectors).toContainEqual({
+        adapterId: source.adapterId, identity: 'human', capabilities: ['account', 'history', 'send']
+      })
       expect(account).not.toHaveBeenCalled()
       expect(await call('context.account', { adapterId: source.adapterId })).toEqual({
         adapterId: source.adapterId, accountId: source.accountId
       })
+      const settings = { source, enabled: true, retention: 'full' as const }
+      expect(await call('context.source', settings)).toMatchObject({ ...settings, collectedAt: null })
+      expect(await call('context.sources', {})).toMatchObject({ sources: [settings], next: null })
+      expect(collect).not.toHaveBeenCalled()
+      expect(await call('context.collect', { source })).toMatchObject({ ...settings, issue: null })
+      const archive = await call('context.history', { source })
+      expect(archive).toMatchObject({ source, events: [{ text: 'private' }], next: null })
+      const sequence = archive.events[0]!.sequence
+      const item = await call('context.item', { source, sequence })
+      expect(item.event).toMatchObject({ id: 'signal', text: 'private' })
+      const expectedPolicy = { enabled: true, retention: 'full' as const }
+      const paused = { source, enabled: false, retention: 'metadata' as const }
+      expect(await call('context.source', { ...paused, expectedPolicy })).toMatchObject(paused)
+      await expect(call('context.source', { ...settings, expectedPolicy })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+      expect(await call('context.sources', {})).toMatchObject({ sources: [paused] })
+      expect(await call('context.item', { source, sequence })).toEqual(item)
+      expect(await call('context.ls', { target })).toEqual({ subscriptions: [], next: null })
+      expect(collect).toHaveBeenCalledOnce()
       const grant = { ...ref, userId: 'local' as const, target, source }
       const subscription = await call('context.subscribe', grant)
-      expect(subscription).toMatchObject({ ...grant, active: true, collectedAt: null })
+      expect(subscription).toMatchObject({ ...grant, active: true, pending: false, collectedAt: null })
+      await expect(call('context.read', { ...ref, sequence })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
       const rules = () => api.automation.call('automation.hooks', { target })
       expect(await rules()).toEqual({ hooks: [{ ...ref, source, enabled: false }], next: null })
       const change = { target, ...ref, enabled: true }
       expect(await api.automation.call('automation.hook', change)).toEqual({ ...ref, source, enabled: true })
       expect(route).toHaveBeenCalledWith('local', 'automation.hook', change, { transport: 'unix' })
       expect(await rules()).toEqual({ hooks: [{ ...ref, source, enabled: true }], next: null })
-      expect(collect).not.toHaveBeenCalled()
       expect(await call('context.sync', ref)).toMatchObject({ ...grant, pending: true, issue: null })
-      expect(collect).toHaveBeenCalledOnce()
+      expect(collect).toHaveBeenCalledTimes(2)
       expect(collect.mock.calls[0]![0]).toEqual(source)
-      expect(await rpc.call('context.ls', { target })).toMatchObject({ subscriptions: [{ ...grant, pending: true }] })
+      const page = await call('context.events', ref)
+      expect(page).toMatchObject({ events: [{ text: 'private' }], next: null })
+      const origin = { ...ref, sequence: page.events[0]!.sequence }
+      expect(await call('context.read', origin)).toEqual({ ...item, ...origin })
+      expect(await rpc.call('context.ls', { target })).toMatchObject({ subscriptions: [{ ...grant, pending: true, reviewed: 0 }] })
       expect(await api.automation.call('automation.history', { target, from: 0, to: Date.now() })).toEqual({
         events: [], buckets: [], next: null
       })
+      const destination = { ...grant, subscriptionId: 'other-chat', source: { ...source, channelId: 'other' } }
+      await call('context.subscribe', destination)
+      const operation = { subscriptionId: destination.subscriptionId, operationId: 'exact-operation' }
+      const disclosure = { ...operation, source: destination.source, text: item.event.text, origin }
+      expect(await call('context.disclose', disclosure)).toEqual({ ...disclosure, status: 'disclosed', messageId: null })
+      expect(await call('context.approve', disclosure)).toEqual({ ...disclosure, status: 'approved', messageId: null })
+      await expect(bridge.invoke('userContext:call', 'context.send', operation)).resolves.toMatchObject({
+        ok: false, error: { code: 'INVALID_CONTROL_REQUEST' }
+      })
+      expect(await call('context.inspect', operation)).toEqual({ ...disclosure, status: 'approved', messageId: null })
       expect(await call('context.revoke', ref)).toMatchObject({ ...grant, active: false })
+      expect(await call('context.inspect', operation)).toEqual({ ...disclosure, status: 'revoked', messageId: null })
+      await call('context.revoke', { subscriptionId: destination.subscriptionId })
       expect(await rules()).toEqual({ hooks: [], next: null })
       await expect(api.automation.call('automation.hook', change)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
       await expect(call('context.sync', ref)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
@@ -101,8 +137,9 @@ it('rejects foreign frames, extra credentials and non-settings methods before ro
     const operation = { ...ref, operationId: 'original-operation' }
     const approval = { ...operation, source: { adapterId: 'fixture', accountId: 'account', channelId: 'room' }, text: 'original' }
     for (const [method, input] of [
-      ['context.approve', approval], ['context.send', operation], ['context.inspect', operation],
-      ['context.profile', ref], ['context.events', ref], ['context.read', { ...ref, sequence: 1 }],
+      ['context.approve', { ...approval, send: true }], ['context.send', operation], ['context.inspect', { ...operation, hostId: 'remote' }],
+      ['context.profile', ref], ['context.connectors', { token: 'unsolicited' }], ['context.collect', { source: { ...approval.source, token: 'unsolicited' } }],
+      ['context.disclose', approval], ['context.events', { ...ref, agent: true }], ['context.read', { ...ref, sequence: 0 }],
       ['context.review', { ...ref, sequence: 1 }], ['connection.ls', {}]
     ]) {
       await expect(bridge.invoke('userContext:call', method, input)).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_CONTROL_REQUEST' } })

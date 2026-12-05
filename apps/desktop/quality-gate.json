@@ -351,6 +351,8 @@
     "derive-support-matrix": "apps/desktop/test/settings-derived-actions.test.tsx",
     "derive-experience-targets": "apps/desktop/test/derived-experience-flow.test.tsx",
     "settings-connector-identity": "apps/desktop/test/settings-connector-groups.test.tsx",
+    "settings-human-connectors": "apps/desktop/test/settings-human-connectors.test.tsx",
+    "settings-human-sources": "apps/desktop/test/settings-human-sources.test.tsx",
     "settings-context-consumption": "apps/desktop/test/settings-context.test.tsx",
     "settings-context-ipc": "apps/desktop/test/settings-context-ipc.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
@@ -527,6 +529,7 @@
       "existing-agent-picker",
       "recall-open-recovery",
       "derive-recipient-routes",
+      "settings-human-sources",
       "settings-context-consumption",
       "settings-context-ipc",
       "focus-source-discovery",
@@ -656,6 +659,9 @@
       "personal-mote",
       "device-access-direction",
       "work-settings-navigation",
+      "settings-human-connectors",
+      "settings-human-sources",
+      "settings-context-consumption",
       "topic-directory-access",
       "mote-hover-ownership",
       "native-focus-navigation",
@@ -825,5 +831,5 @@
       "recall-reading-points"
     ]
   },
-  "revision": "d5cb8ca7ecfe57def200a90b8cbe96798133508a01756198f0d37410a589af5a"
+  "revision": "08afe185d0551d874e16671a766fad60142810e1b0ad4380d68745fe123aeb0d"
 }
