@@ -1,4 +1,5 @@
-import { isMoteHeartbeatSchedule } from '@agentmux/core/mote-preferences'
+import type { AutomationHookReceipt } from '@agentmux/core'
+import { isMoteHeartbeatSchedule, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DateTime } from 'luxon'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -9,6 +10,7 @@ import { validateScheduleRpcResult, type ScheduleResultMap } from '@agentmux/cor
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleOccurrence, ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
 import { calendarPlanStatus, deliveryLabel, editableCalendarOccurrence, needsAttention, turnLabel } from '../lib/mote-calendar-range'
+import { useCalendarHooks } from '../lib/mote-calendar-hooks'
 import { api } from '../lib/api'
 import type { CalendarSchedule } from '../lib/mote-calendar-range'
 import { MotePublishedAssignment, scheduleCalendarLabel, scheduleStateLabel } from './ScheduleArrangementRow'
@@ -17,7 +19,10 @@ type Page = ScheduleResultMap['schedule.history']
 type Receipt = Page['entries'][number]
 type Publication = NonNullable<Page['publications']>[number]
 type Reading = { entries: Receipt[]; publications: Publication[]; next: string | null; retry?: { cursor: string | undefined } }
-type CalendarEvent = { at: number; saved: CalendarSchedule } & ({ receipt: Receipt } | { planned: ScheduleOccurrence } | { publication: Publication })
+type CalendarEvent = { at: number } & (
+  | { hook: AutomationHookReceipt }
+  | { saved: CalendarSchedule } & ({ receipt: Receipt } | { planned: ScheduleOccurrence } | { publication: Publication })
+)
 type Disclosure = { key: string; inFocus: boolean; open: boolean }
 
 const receiptKey = (receipt: Receipt) => JSON.stringify([receipt.runId, receipt.operationId])
@@ -31,6 +36,13 @@ const History = semanticIconComponent('object.history')
 const Forward = semanticIconComponent('navigation.forward')
 const Down = semanticIconComponent('navigation.down')
 
+function compareEvents(a: CalendarEvent, b: CalendarEvent) {
+  if (a.at !== b.at) return a.at - b.at
+  if ('hook' in a) return 'hook' in b ? a.hook.id - b.hook.id : 1
+  if ('hook' in b) return -1
+  return a.saved.record.loopId.localeCompare(b.saved.record.loopId)
+}
+
 function eventHeadline(label: string) {
   const firstClause = label.split(/[，。！？；]|[.!?;](?=\s|$)/u, 1)[0]?.trim() || label
   const preview = firstClause.match(/^.{1,72}/u)?.[0]
@@ -38,6 +50,8 @@ function eventHeadline(label: string) {
 }
 
 function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: number) {
+  if ('hook' in event) return { at: event.at, hook: event.hook, key: 'hook:' + event.hook.id,
+    label: 'Context ready', status: 'Hook · Through #' + event.hook.through, attention: false, upcoming: false, heartbeat: false }
   const { at, saved: { record } } = event
   const receipt = 'receipt' in event ? event.receipt : undefined
   const planned = 'planned' in event ? event.planned : undefined
@@ -81,23 +95,26 @@ function HeartbeatEventGroup({ first, last, count, timezone, children }: {
   </li>
 }
 
-export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items, timezone, now, active, focusOccurrence, editing, onOpenRule, onOpenDiscussion, onEditOccurrence }: {
+export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh, schedulesObserved, window, schedules, items, timezone, now, active, focusOccurrence, editing, onOpenRule, onOpenDiscussion, onEditOccurrence }: {
   heartbeatSourceId: string
+  hookTarget: MotePreferencesTarget | null
+  hookRefresh: number
+  schedulesObserved: boolean
   window: ScheduleOccurrenceWindow
   schedules: ReadonlyMap<string, CalendarSchedule>
   items: readonly ScheduleOccurrence[]
   timezone: string
   now: number
   active: boolean
-  focusOccurrence?: { scheduleId: string; at: number } | undefined
+  focusOccurrence?: { scheduleId: string | undefined; at: number } | undefined
   editing?: { scheduleId: string; originalAt: number } | undefined
   onOpenRule(scheduleId: string): void
   onEditOccurrence(scheduleId: string, originalAt: number, invoker: HTMLElement): void
   onOpenDiscussion(record: ContinuousProgressLoop, occurrence: Pick<Receipt, 'agentSessionId'>): void
 }) {
   const { from, to } = window
-  // Read only the selected period. A new operation in that period refreshes
-  // the same reader; list polls and clock ticks alone never reread receipts.
+  const hooks = useCalendarHooks(hookTarget, window, active, now, hookRefresh)
+  // Only a new schedule operation in this period refreshes schedule receipts.
   const watch = JSON.stringify(!active || from > now ? [] : [...schedules.values()].map(({ record }) => {
     const input = record.lastInputRef
     const occurrence = input?.futureIntent.occurrenceAt ?? record.lastOccurrenceAt ?? -1
@@ -182,9 +199,9 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
       const saved = schedules.get(planned.scheduleId)
       if (saved && !recorded.has(slotKey(planned.scheduleId, planned.at))) timeline.push({ at: planned.at, saved, planned })
     }
-    const events = timeline.sort((a, b) => a.at - b.at || a.saved.record.loopId.localeCompare(b.saved.record.loopId))
-    return { events, failed, more }
-  }, [items, pages, schedules])
+    for (const hook of hooks.events) timeline.push({ at: hook.at, hook })
+    return { events: timeline.sort(compareEvents), failed, more }
+  }, [items, pages, schedules, hooks.events])
   const { groups, focus, focusLabel } = useMemo(() => {
     const rows = events.map(event => eventDetails(event, heartbeatSourceId, now))
     const groups: EventDetails[][] = []
@@ -192,7 +209,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
     for (const row of rows) {
       if (row.attention) attention = row
       if (row.upcoming) upcoming ??= row
-      if (row.receipt || row.publication || row.planned?.kind === 'last-accepted') recent = row
+      if (row.hook || row.receipt || row.publication || row.planned?.kind === 'last-accepted') recent = row
       const group = groups.at(-1), previous = group?.[0]
       if (row.heartbeat && row.receipt && !row.attention && previous?.receipt && !previous.attention &&
         previous.record.loopId === row.record.loopId && previous.result === row.result && previous.receipt.delivery === row.receipt.delivery) {
@@ -200,7 +217,12 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
       } else groups.push([row])
     }
     if (focusOccurrence) {
-      const related = rows.filter(row => row.record.loopId === focusOccurrence.scheduleId)
+      if (focusOccurrence.scheduleId === undefined) {
+        const newest = rows.filter(row => row.hook).reverse()
+        const selected = newest.find(row => row.at === focusOccurrence.at)
+        return { groups, focus: selected ?? newest[0], focusLabel: selected ? 'Selected event' : 'Latest hook' }
+      }
+      const related = rows.filter(row => row.record?.loopId === focusOccurrence.scheduleId)
       const event = related.find(row => row.at === focusOccurrence.at)
       return { groups, focus: event ?? related[0], focusLabel: event ? 'Selected event' : 'Selected schedule' }
     }
@@ -211,7 +233,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
     return disclosure?.key === event.key && disclosure.inFocus === inFocus && disclosure.open
   }
   function openEvent(event: EventDetails, inFocus: boolean, invoker: HTMLElement) {
-    if (event.receipt || event.publication) {
+    if (event.hook || event.receipt || event.publication) {
       setDisclosure({ key: event.key, inFocus, open: !isExpanded(event, inFocus) })
       return
     }
@@ -220,8 +242,13 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
     else onOpenRule(event.record.loopId)
   }
   function recap(event: EventDetails, inFocus: boolean) {
-    const { receipt, nativeStatus, record, publication } = event
     if (disclosure?.key !== event.key || disclosure.inFocus !== inFocus) return null
+    if (event.hook) return <div className="mote-calendar__recap mote-calendar__reveal" hidden={!disclosure.open} inert={!disclosure.open}>
+      <p className="mote-calendar__original-input"><strong>Subscription</strong> {event.hook.subscriptionId}<br />
+        <strong>Schedule</strong> {event.hook.scheduleId}<br />
+        <strong>Submission</strong> {event.hook.submissionId}</p>
+    </div>
+    const { receipt, nativeStatus, record, publication } = event
     if (publication) return <div className="mote-calendar__recap mote-calendar__reveal" hidden={!disclosure.open} inert={!disclosure.open}>
       <MotePublishedAssignment schedule={record} publication={publication} />
     </div>
@@ -241,32 +268,32 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   }
   function eventRow(event: EventDetails) {
     const Icon = event.attention ? Warning : event.heartbeat ? Heartbeat : event.result === 'completed' ? Completed : event.upcoming ? CalendarTime : History
-    return <li key={event.key} data-event-result={event.result} data-event-kind={event.receipt || event.publication ? 'recorded' : event.planned?.kind}>
-      <button type="button" className="mote-calendar__event" data-event-schedule={event.record.loopId} data-attention={event.attention || undefined}
+    return <li key={event.key} data-event-result={event.result} data-event-kind={event.hook ? 'hook' : event.receipt || event.publication ? 'recorded' : event.planned?.kind}>
+      <button type="button" className="mote-calendar__event" data-event-schedule={event.record?.loopId} data-attention={event.attention || undefined}
         data-event-occurrence={event.at}
-        aria-expanded={event.receipt || event.publication ? isExpanded(event, false) : undefined} onClick={click => openEvent(event, false, click.currentTarget)}>
+        aria-expanded={event.hook || event.receipt || event.publication ? isExpanded(event, false) : undefined} onClick={click => openEvent(event, false, click.currentTarget)}>
         <EventTime at={event.at} timezone={timezone} />
         <Icon size={14} aria-hidden />
         <span className="mote-calendar__event-copy"><strong>{event.label}</strong><small>{event.status}</small></span>
-        {event.receipt || event.publication ? <Down className="mote-calendar__event-arrow" size={12} aria-hidden /> : <Forward className="mote-calendar__event-arrow" size={12} aria-hidden />}
+        {event.hook || event.receipt || event.publication ? <Down className="mote-calendar__event-arrow" size={12} aria-hidden /> : <Forward className="mote-calendar__event-arrow" size={12} aria-hidden />}
       </button>
       {recap(event, false)}
     </li>
   }
-  const focusOriginalAt = focus && editableCalendarOccurrence(focus.planned, focus.record, now)
+  const focusOriginalAt = focus?.record && editableCalendarOccurrence(focus.planned, focus.record, now)
   const focusEditable = focusOriginalAt !== undefined
-  const editedFocus = !!focus && editing?.scheduleId === focus.record.loopId && editing.originalAt === focusOriginalAt
+  const editedFocus = !!focus?.record && editing?.scheduleId === focus.record.loopId && editing.originalAt === focusOriginalAt
   const FocusIcon = focus?.attention ? Warning : focus?.upcoming ? CalendarTime : History
 
-  return <div className="mote-calendar__events" aria-busy={busy}>
+  return <div className="mote-calendar__events" aria-busy={busy || hooks.busy}>
     {focus ? <div className="mote-calendar__focus" hidden={editedFocus} inert={editedFocus}>
       <button type="button" className="mote-calendar__highlight" data-focus-event={focus.key} data-attention={focus.attention || undefined}
-        aria-expanded={focus.receipt || focus.publication ? isExpanded(focus, true) : undefined} onClick={click => openEvent(focus, true, click.currentTarget)}>
+        aria-expanded={focus.hook || focus.receipt || focus.publication ? isExpanded(focus, true) : undefined} onClick={click => openEvent(focus, true, click.currentTarget)}>
         <span className="mote-calendar__highlight-heading"><FocusIcon size={15} aria-hidden /><span>{focusLabel}</span><EventTime at={focus.at} timezone={timezone} /></span>
         <strong>{focus.label}</strong>
         <small>{focus.status}</small>
         {focusEditable ? <span className="mote-calendar__edit-once">Edit once <Forward size={14} aria-hidden /></span>
-          : focus.receipt || focus.publication ? <Down className="mote-calendar__event-arrow" size={14} aria-hidden /> : <Forward className="mote-calendar__event-arrow" size={14} aria-hidden />}
+          : focus.hook || focus.receipt || focus.publication ? <Down className="mote-calendar__event-arrow" size={14} aria-hidden /> : <Forward className="mote-calendar__event-arrow" size={14} aria-hidden />}
       </button>
       {recap(focus, true)}
     </div> : null}
@@ -274,9 +301,15 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
       actions={<Button disabled={!active} onClick={() => setRequest({ action: 'retry' })}>Retry</Button>}>
       Some events could not be checked.
     </Notice> : null}
+    {!schedulesObserved ? <p className="mote-calendar__period-empty">Arrangements are unconfirmed.</p> : null}
+    {hooks.failed ? <Notice tone="unknown" density="compact" messageRole="status"
+      actions={<Button disabled={!active || hooks.busy} onClick={hooks.retry}>Retry hooks</Button>}>
+      Hook history unavailable.
+    </Notice> : null}
     {groups.length || more ? <section className="mote-calendar__timeline">
       <header className="mote-calendar__timeline-heading">
         <h5>Events</h5>
+        {hooks.next !== null && !hooks.failed ? <button type="button" className="mote-calendar__reader-action" disabled={!active || hooks.busy} onClick={hooks.more}>Earlier hooks</button> : null}
         {more ? <button type="button" className="mote-calendar__reader-action" disabled={!active} onClick={() => setRequest({ action: 'more' })}>Earlier events</button> : null}
       </header>
       <ol aria-label="Calendar events">{groups.map(group => {
@@ -286,7 +319,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
           {group.map(eventRow)}
         </HeartbeatEventGroup>
       })}</ol>
-    </section> : !busy && !failed ? <p className="mote-calendar__period-empty">No events in this period.</p> : null}
-    {busy ? <p className="mote-calendar__period-empty" role="status">Checking events…</p> : null}
+    </section> : schedulesObserved && !busy && !failed && !hooks.busy && !hooks.failed ? <p className="mote-calendar__period-empty">No events in this period.</p> : null}
+    {busy || hooks.busy ? <p className="mote-calendar__period-empty" role="status">Checking events…</p> : null}
   </div>
 }
