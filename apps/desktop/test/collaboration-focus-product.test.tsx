@@ -304,15 +304,16 @@ it('keeps Focus List names and status in a foldable creation tree without level 
   expectTask(peer.id, 'Peer task', '1')
   expectTask(isolated.id, 'Isolated task', '2')
   expectTask(independent.id, 'Independent task')
+  expect(slot(peer.id)?.querySelector('.focus-creation-path')?.getAttribute('aria-label')).toBe('Direct derivation')
   expect(slot(session.id)?.nextElementSibling).toBe(slot(peer.id))
   expect(slot(peer.id)?.nextElementSibling).toBe(slot(isolated.id))
 
-  await click('Collapse agents created by Graph task')
+  await click('Collapse child tasks of Graph task')
   expectTask(session.id, 'Graph task')
   expectTask(independent.id, 'Independent task')
   expect(row(peer.id)).toBeNull()
   expect(row(isolated.id)).toBeNull()
-  await click('Expand agents created by Graph task')
+  await click('Expand child tasks of Graph task')
   expectTask(peer.id, 'Peer task', '1')
   expectTask(isolated.id, 'Isolated task', '2')
 
@@ -321,10 +322,10 @@ it('keeps Focus List names and status in a foldable creation tree without level 
   expectTask(peer.id, 'Peer task')
   expectTask(isolated.id, 'Isolated task', '1')
   expectTask(independent.id, 'Independent task')
-  await click('Collapse agents created by Peer task')
+  await click('Collapse child tasks of Peer task')
   expect(row(isolated.id)).toBeNull()
   expectTask(peer.id, 'Peer task')
-  await click('Expand agents created by Peer task')
+  await click('Expand child tasks of Peer task')
   expectTask(isolated.id, 'Isolated task', '1')
 })
 
@@ -377,6 +378,8 @@ it('relation controls filter the actual canvas and inspector without changing in
   const viewport = graph().querySelector<HTMLElement>('.react-flow__viewport')!
   const transform = viewport.style.transform
   await act(async () => document.querySelector('.focus-toolbar [aria-label="Filter map relations"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+  expect(document.querySelector('.collaboration-filter-menu [data-kind="path"]')).toBeNull()
+  expect(reading().querySelector('[aria-label="Relation legend"]')?.textContent).not.toContain('Relation path')
   const toggle = document.querySelector<HTMLElement>('.collaboration-filter-menu [data-kind="communication"]')!
   await act(async () => toggle.click())
   expect(toggle.getAttribute('aria-checked')).toBe('false')
@@ -577,14 +580,14 @@ it('bridges the filtered creation path across Cards, List and Map without promot
   await settleCollaborationCanvas(() => expect(slot(isolated.id)?.dataset.focusCreationRelated).toBe('true'))
   expect(slot(peer.id)).toBeNull()
   expect(slot(session.id)?.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('title')).toBe('1 child Agent')
-  expect(slot(isolated.id)?.querySelector('[data-focus-creation-port="incoming"]')?.getAttribute('title')).toBe('Derived from Middle task')
+  expect(slot(isolated.id)?.querySelector('[data-focus-creation-port="incoming"]')?.getAttribute('title')).toContain('Derived from Middle task')
   await click('List')
   const mark = () => slot(isolated.id)?.querySelector<HTMLElement>('.focus-creation-path')
   await settleCollaborationCanvas(() => expect(mark()?.textContent).toBe('2 跳'))
   expect(slot(isolated.id)?.dataset.focusCreationDepth).toBe('1')
-  await click('Collapse agents created by Signal origin')
+  await click('Collapse child tasks of Signal origin')
   expect(slot(isolated.id)).toBeNull()
-  await click('Expand agents created by Signal origin')
+  await click('Expand child tasks of Signal origin')
   expect(mark()?.textContent).toBe('2 跳')
   await click('Map')
   const path = () => graph().querySelector<SVGGElement>('[role="button"][aria-label*="2 跳"]')
@@ -598,6 +601,57 @@ it('bridges the filtered creation path across Cards, List and Map without promot
   expect(slot(isolated.id)?.dataset.focusCreationDepth).toBe('2')
   expect(mark()?.textContent).not.toContain('跳')
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('filters a mixed path independently and restores the original selection without refetching', async () => {
+  const middle = { hostId: peer.control.hostId, agentSessionId: peer.control.agentSessionId, state: 'active' as const,
+    history: { providerId: peer.providerId, executorId: peer.executorId, workspacePath: peer.workspacePath, createdAt: peer.createdAt,
+      creation: { createOperationId: 'middle-created', initialPrompt: 'not-requested' as const,
+        createdBy: { owner: { kind: 'local' as const }, agentSessionId: session.control.agentSessionId, run: session.control.run } } } }
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [middle, forkSource(isolated, peer)] })
+  useAppStore.setState(state => ({ agentNames: { ...state.agentNames,
+    [session.id]: 'Signal origin', [peer.id]: 'Middle task', [isolated.id]: 'Signal review' } }))
+  await dom.render(createElement(Fixture))
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search contexts"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Signal')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('Map')
+  const path = () => graph().querySelector<SVGGElement>('[role="button"][aria-label*="2 跳"]')
+  const legend = () => reading().querySelector('[aria-label="Relation legend"]')!
+  await settleCollaborationCanvas(() => expect(path()?.getAttribute('aria-label')).toContain('Signal origin → Middle task → Signal review'))
+  expect(legend().textContent).toContain('Relation path')
+  await act(async () => path()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  const heading = reading().querySelector('h3')!
+  expect(heading.textContent).toContain('Relation path')
+  expect(heading.querySelector('[data-kind="path"]')).not.toBeNull()
+  const steps = [...reading().querySelectorAll('[aria-label="Path steps"] li')]
+  expect(steps.map(step => step.textContent)).toEqual(['Signal origin → Middle task · Creation', 'Middle task → Signal review · Derivation (fork)'])
+  expect(reading().querySelector('.collaboration-evidence article')).toBeNull()
+  const camera = graph().querySelector<HTMLElement>('.react-flow__viewport')!
+  const transform = camera.style.transform
+  const reads = vi.mocked(api.sessions.messageEvents).mock.calls.length
+  const spawns = vi.mocked(api.sessions.spawns).mock.calls.length
+  await act(async () => document.querySelector('.focus-toolbar [aria-label="Filter map relations"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+  const toggle = (kind: string) => document.querySelector<HTMLElement>(`.collaboration-filter-menu [role="menuitemcheckbox"][data-kind="${kind}"]`)!
+  expect(toggle('path').getAttribute('aria-checked')).toBe('true')
+  await act(async () => toggle('derivation').click())
+  expect(path()).not.toBeNull()
+  await act(async () => toggle('path').click())
+  await settleCollaborationCanvas(() => expect(path()).toBeNull())
+  expect(toggle('path').getAttribute('aria-checked')).toBe('false')
+  expect(legend().textContent).toContain('Relation path')
+  expect(reading().textContent).toContain('Hidden on the map by relation filters')
+  await act(async () => toggle('path').click())
+  await settleCollaborationCanvas(() => expect(path()).not.toBeNull())
+  expect(heading).toBe(reading().querySelector('h3'))
+  expect(reading().textContent).not.toContain('Hidden on the map by relation filters')
+  expect(camera.style.transform).toBe(transform)
+  expect(api.sessions.messageEvents).toHaveBeenCalledTimes(reads)
+  expect(api.sessions.spawns).toHaveBeenCalledTimes(spawns)
+  expect(api.sessions.readMessage).not.toHaveBeenCalled()
   expect(open).not.toHaveBeenCalled()
 })
 
