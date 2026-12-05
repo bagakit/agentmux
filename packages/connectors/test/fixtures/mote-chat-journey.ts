@@ -273,12 +273,13 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
     hostingRuntime = new AgentMuxHostedRuntimeService(client, original.store.path, () => ({ ...hostedTestOwner(client), runtimeId: 'fixture-original-core', ownerInstanceId: hostingOwnerInstanceId }))
     cleanup.push(() => hostingRuntime!.dispose())
   }
+  const otherClients = vi.fn(() => executionReader ? [{ hostId: mainHostId, client: executionReader }, { hostId: 'same-runtime-alias', client: executionReader }] : [])
   const servingClients = () => executionReader ? [{ hostId: 'local', client: hosting.client }, { hostId: mainHostId, client: executionReader }] : clients()
   async function open() {
     const headless = { get server() { return server }, client: hosting.client, ownerIdentity: () => execution === 'remote'
       ? { runtimeId: 'fixture-hosting-runtime', ownerInstanceId: hostingOwnerInstanceId } : { runtimeId: 'fixture-original-core', ownerInstanceId: hostingOwnerInstanceId } } as core.AgentMuxHeadlessRuntime
     if (mainMode) {
-      connectionOwner = createHostConnectionOwner({ directory: join(original.root, 'connectors'), adapters: [adapter], spatial, moteConfigurationPath: configurationPath, moteMain: () => main, ...(executionReader ? { clients: () => [{ hostId: mainHostId, client: executionReader! }, { hostId: 'same-runtime-alias', client: executionReader! }] } : {}),
+      connectionOwner = createHostConnectionOwner({ directory: join(original.root, 'connectors'), adapters: [adapter], spatial, moteConfigurationPath: configurationPath, moteMain: () => main, clients: otherClients,
         moteChat: { agents, assertTarget: desktopAgents.assertTarget, assertReady: desktopAgents.assertReady, member: createHostMoteMembership(spatial) } })
       await connectionOwner.start(headless)
       services = await connectionOwner.services()
@@ -344,7 +345,7 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
     const parts = typeof text === 'string' ? [text] : text
     await appendFile(source.transcriptPath, nativeProvider === 'grok' ? [grokChunk(source.sessionId, parts.join('\n'), id), grokDone(source.sessionId, id)].map(row => JSON.stringify(row)).join('\n') + '\n' : JSON.stringify({ sessionId: source.sessionId, uuid: id, type: 'assistant', message: { role: 'assistant', content: parts.map(part => ({ type: 'text', text: part })) } }) + '\n')
   }
-  return { ...original, shareMain, setExecutionReplyRoute(enabled: boolean) { executionReplyRoute = enabled }, coldExecutionOwnerObservation() {
+  return { ...original, otherClients, shareMain, setExecutionReplyRoute(enabled: boolean) { executionReplyRoute = enabled }, coldExecutionOwnerObservation() {
       if (!executionReader) throw Error('No original remote execution reader')
       let ready = false
       const originalOwner = executionReader.runtimeOwnerIdentity.bind(executionReader), originalRead = executionReader.readAgentSession.bind(executionReader)

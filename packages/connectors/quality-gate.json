@@ -10,7 +10,8 @@
     "publication-read-priority": "packages/connectors/test/core-conversation-port.test.ts",
     "slack-channel": "packages/connectors/test/slack-channel.test.ts",
     "ingress-custody": "packages/connectors/test/ingress-custody-recovery-consumer.test.ts",
-    "human-platforms": "packages/connectors/test/human-platforms.test.ts"
+    "human-platforms": "packages/connectors/test/human-platforms.test.ts",
+    "main-reply-isolation": "packages/connectors/test/mote-creator-main.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -19,7 +20,8 @@
       "delivery-scope-seek",
       "telegram-publication",
       "ingress-custody",
-      "human-platforms"
+      "human-platforms",
+      "main-reply-isolation"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -31,5 +33,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "9d1b4e4e22fcb0c4fa66454e0889451367585b33592346719ecaf374f97e5be2"
+  "revision": "a6907324530d307c13cd4fb6fb4f3ae91bd33eefeac131557de10dc942b26f74"
 }

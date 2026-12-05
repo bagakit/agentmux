@@ -432,6 +432,44 @@ it('reports the native input wait for the original creator message through the p
   expect(f.start).toHaveBeenCalledOnce()
 }, 25_000)
 
+it('keeps the original Main receiving when reply route observation fails and recovers', async () => {
+  const f = await fixture()
+  const issue = 'private client directory read failed'
+  f.otherClients.mockImplementation(() => { throw Error(issue) })
+  for (const key of ['initial', 'following']) {
+    expect(await f.wire.post(f.message(key))).toBe(202)
+    const record = await f.claimed(key)
+    expect(record.input?.agentSessionId).toBe('original-main')
+    await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: record.ingressId })).inputReceipt?.status).toBe('terminal-confirmed'))
+  }
+  expect(f.otherClients).toHaveBeenCalled()
+  expect(f.submission.mock.calls.map(([input]) => input.moteReply?.route)).toEqual(['unconfirmed', 'unconfirmed'])
+  const report = await f.cli('diagnose', { target: f.target }, f.credentials(0))
+  expect(report.incoming.rows).toHaveLength(2)
+  for (const row of report.incoming.rows) expect(row).toMatchObject({ state: 'claimed', code: null, codeRecorded: false,
+    noticeCode: 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED', input: { status: 'terminal-confirmed' } })
+  expect(JSON.stringify(report)).not.toContain(issue)
+  f.otherClients.mockImplementation(() => [])
+  expect(await f.wire.post(f.message('initial'))).toBe(202)
+  const restored = await f.sdk.call('space.mote.chat.diagnose', { target: f.target })
+  expect(restored.incoming!.rows.map(row => row.noticeCode)).toEqual([undefined, undefined])
+  expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
+  expect(f.start).toHaveBeenCalledOnce()
+})
+
+it('keeps Main authorization independent of the reply directory', async () => {
+  const f = await fixture()
+  f.otherClients.mockClear()
+  expect(await f.wire.post(f.message('route-cost'))).toBe(202)
+  const record = await f.claimed('route-cost')
+  await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: record.ingressId })).inputReceipt?.status).toBe('terminal-confirmed'))
+  expect(f.submission.mock.calls[0]![0].moteReply).toEqual({ ingressId: record.ingressId, route: 'original-owner' })
+  expect(f.otherClients).toHaveBeenCalledOnce()
+  f.otherClients.mockClear()
+  for (let i = 0; i < 32; i++) expect(f.services.ingress!.queryAuthorized(record)).toBe(true)
+  expect(f.otherClients).not.toHaveBeenCalled()
+})
+
 it('keeps a remote Main input healthy while retaining an explicit unconfirmed reply route', async () => {
   const f = await journey(4, 60_000, 'headless', false, 'grok', undefined, 'bound', 'signed-room', 'remote')
   const main = (await f.client.readAgentSession('original-main'))!
