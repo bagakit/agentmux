@@ -414,15 +414,13 @@ it('moves the original Timeline viewport from Now through a real retained-date c
   live.providerId = native.session.providerId
   await mount([live], [workspace('current', 'Current project', native.root)], entries, live.id)
   const messageId = 'native:claude:native-main:record-live'
-  // The source observer and the window observer can acknowledge in either order.
-  // Measure navigation only after both are attached and the initial catch-up has settled.
+  // An unchanged native page can still have the captured source opening.
+  // Both cuts must belong to the settled window before measuring navigation.
   await act(async () => vi.waitFor(() => {
-    const observers = vi.mocked(api.conversation.observeConversation).mock
-    expect(observers.calls.some(([request]) => !request.view)).toBe(true)
-    expect(observers.calls.some(([request]) => request.view)).toBe(true)
-    expect(observers.settledResults.filter(result => result.type === 'fulfilled')).toHaveLength(observers.calls.length)
-    expect(vi.mocked(api.conversation.readConversationChanges).mock.settledResults.at(-1))
-      .toMatchObject({ type: 'fulfilled', value: { update: 'unchanged', more: false } })
+    const last = vi.mocked(api.conversation.readConversationChanges).mock.settledResults.at(-1)
+    expect(last).toMatchObject({ type: 'fulfilled', value: { update: 'unchanged', more: false } })
+    const cuts = last?.type === 'fulfilled' ? last.value.window.checkpoint.frontier.cuts : []
+    expect(cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
   }, { timeout: 2000 }))
   const marker = container!.querySelector<HTMLButtonElement>(`[data-input-message-id="${messageId}"]`)!
   expect(marker).not.toBeNull()
