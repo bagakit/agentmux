@@ -71,16 +71,32 @@ export function focusLaneForSession(
   return kind === 'mote' ? 'pmo' : kind === 'topic' ? 'execution' : null
 }
 
-/** Retain the newest complete prefix, counting the actual JSON including escaping and commas. */
+// Only immutable observations and their owning lists are keys. A nonempty
+// JSON array needs one separator per event plus one remaining bracket.
+const observationUnits = new WeakMap<AgentFocusHistoryEntry, number>()
+const historyUnits = new WeakMap<readonly AgentFocusHistoryEntry[], number>()
+const eventBudget = MAX_EXECUTION_FOCUS_HISTORY_BYTES / 2 - 1
+
+function measuredUnits(entry: AgentFocusHistoryEntry): number {
+  const known = observationUnits.get(entry)
+  if (known !== undefined) return known
+  const units = JSON.stringify(entry).length + 1
+  observationUnits.set(entry, units)
+  return units
+}
+
+/** Restore or accept an unmeasured list once, retaining only complete events. */
 function retainExecutionFocusHistory(history: readonly AgentFocusHistoryEntry[], limit = MAX_EXECUTION_FOCUS_EVENTS): AgentFocusHistoryEntry[] {
   const retained: AgentFocusHistoryEntry[] = []
-  let length = 2 // JSON array brackets, in UTF-16 code units.
+  let units = 0
   for (const entry of history) {
     if (retained.length >= Math.min(limit, MAX_EXECUTION_FOCUS_EVENTS)) break
-    const nextLength = length + (retained.length ? 1 : 0) + JSON.stringify(entry).length
-    if (nextLength * 2 > MAX_EXECUTION_FOCUS_HISTORY_BYTES) break
-    retained.push(entry); length = nextLength
+    const next = units + measuredUnits(entry)
+    if (next > eventBudget) break
+    retained.push(entry)
+    units = next
   }
+  historyUnits.set(retained, units)
   return retained
 }
 
@@ -92,11 +108,18 @@ export function recordExecutionFocus(
   identity?: AgentFocusHistoryIdentity
 ): AgentFocusHistoryEntry[] {
   if (!sessionId || limit < 1) return []
-  const entries = [
-    { sessionId, focusedAt, ...(identity ? { identity } : {}) },
-    ...history
-  ]
-  return retainExecutionFocusHistory(entries, limit)
+  const entry = { sessionId, focusedAt, ...(identity ? { identity } : {}) }
+  const previous = historyUnits.get(history)
+  if (previous === undefined) return retainExecutionFocusHistory([entry, ...history], limit)
+  const incoming = measuredUnits(entry)
+  if (incoming > eventBudget) return []
+  let units = previous + incoming, keep = history.length
+  const capacity = Math.min(limit, MAX_EXECUTION_FOCUS_EVENTS)
+  while (keep >= capacity || units > eventBudget) units -= measuredUnits(history[--keep]!)
+  const retained = history.slice(0, keep)
+  retained.unshift(entry)
+  historyUnits.set(retained, units)
+  return retained
 }
 
 export function focusExecution(
