@@ -78,6 +78,13 @@ it.runIf(process.platform === 'darwin').each(['plain', 'git'] as const)(
     await expect(provider.reconnectTerminalFrontend({ ...nativeContext, nativeHandle: { ...saved.nativeHandle, sessionId: 'wrong-native-object' } }, {
       operationId: 'wrong-native-handle', expectedFrontendId: before.session.terminalFrontend!.frontendId,
       target: { kind: 'native-session', nativeSessionId: id } })).rejects.toMatchObject({ code: 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED' })
+    // Core can defer Resume while the input is pending. Exercise the Provider
+    // directly too, while the real actor is loaded but has no resumable source.
+    await expect(provider.reconnectTerminalFrontend(nativeContext, {
+      operationId: 'join-before-original-source', expectedFrontendId: before.session.terminalFrontend!.frontendId,
+      target: { kind: 'native-session', nativeSessionId: id } })).rejects.toMatchObject({
+      code: 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED', cause: { message: expect.stringMatching(/no rollout found/u) },
+    })
     expect((await sdk.statusAgent(original.agentSessionId)).session.terminalFrontend!.frontendId).toBe(before.session.terminalFrontend!.frontendId)
     await sdk.dispose(); await scope.stopOwner()
     await writeFile(join(scope.env.AGENTMUX_STATE_DIRECTORY!, 'use-candidate'), 'continue exact original saved input')
