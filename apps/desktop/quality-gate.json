@@ -413,6 +413,7 @@
     "browser-workface-exit": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/workface-exit-case.ts",
     "browser-host-placement": "apps/desktop/test/browser-presentation-placement.test.tsx",
     "browser-recovery-placement": "apps/desktop/test/browser-recovery-first-presentation.test.tsx",
+    "browser-recovery-ipc": "apps/desktop/test/browser-recovery-preview-ipc.test.ts",
     "recall-rosters": "apps/desktop/test/note-participants.test.tsx",
     "note-editor-continuity": "apps/desktop/test/note-graph-entry.test.tsx",
     "conversation-snapshot-location": "apps/desktop/test/conversation-source-roles.test.tsx",
@@ -915,6 +916,7 @@
       "browser-workface-exit",
       "browser-host-placement",
       "browser-recovery-placement",
+      "browser-recovery-ipc",
       "browser-mote-overlap",
       "recall-rosters",
       "note-editor-continuity",
@@ -1054,7 +1056,7 @@
       "focus-topic-appearance"
     ],
     "disk": {
-      "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
+      "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
     },
     "memory": [
       "space-device-path",
@@ -1109,5 +1111,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "0d57e00b0f3290596680d01c15546df014a05c47712d83139a9f1baff377649e"
+  "revision": "313de9d0b94ce3a6007911acd0b44c8e87af7d24f1e19bb3843da99bc589e576"
 }
