@@ -495,13 +495,15 @@ it('separates the original source reference from two route catalogs at the actua
   expect(conversationLandmarkIntentKey(original)).not.toBe(conversationLandmarkIntentKey(other))
 })
 
-it('reads a saved literal message as Markdown on hover from a single Note read', async () => {
+it.each([
+  { kind: 'table', title: 'Steps', text: 'Step | State\n:--- | ---:\nRead | Ready', selector: 'td', expected: 'Read' },
+  { kind: 'list', title: '## **Plan**', text: '## **Plan**\n\n- Check `Tab`\n- **Return**', selector: 'li strong', expected: 'Return' }
+])('reads an escaped $kind as Markdown on hover from a single Note read', async ({ title, text, selector, expected, kind }) => {
   const { snapshot, originalCard, noteId, content } = await linkedPoint()
   vi.spyOn(api.notebooks, 'graph').mockResolvedValue(snapshot)
-  const title = '## **Plan**'
   const note = newNoteDocument('Outside', noteId, 'intro')
   note.content.content!.push(recallCardNoteBlock({ ...originalCard, title }, 'research-block', [
-    { type: 'paragraph', content: [{ type: 'text', text: title + '\n\n- Check `Tab`\n- **Return**' }] }
+    { type: 'paragraph', content: [{ type: 'text', text }] }
   ]))
   const markdown = serializeNoteDocument(note)
   content.mockResolvedValue({ status: 'read', noteId, actualNoteId: noteId, resource: snapshot.catalog.pages[noteId]!.resource,
@@ -515,10 +517,12 @@ it('reads a saved literal message as Markdown on hover from a single Note read',
   const bookmark = host.querySelector('button[data-saved]')!
   await act(async () => { bookmark.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' })) })
   const preview = () => document.querySelector('.recall-card-preview')
-  await until(() => expect(preview()?.querySelector('li strong')?.textContent).toBe('Return'))
-  expect(preview()?.querySelector('li code')?.textContent).toBe('Tab')
-  expect(preview()?.textContent).not.toContain(title)
-  expect(preview()?.querySelectorAll('h2 strong')).toHaveLength(1)
+  await until(() => expect(preview()?.querySelector(selector)?.textContent).toBe(expected))
+  if (kind === 'list') {
+    expect(preview()?.querySelector('li code')?.textContent).toBe('Tab')
+    expect(preview()?.textContent).not.toContain(title)
+    expect(preview()?.querySelectorAll('h2 strong')).toHaveLength(1)
+  }
   expect(content).toHaveBeenCalledTimes(1)
 })
 
