@@ -43,7 +43,8 @@ destination requirements and explicit guidance adoption. Check the File and
 maintenance receipts separately. Adoption affects unclaimed future occurrences
 and preserves pending or unknown inputs.
 
-For an explicit interval edit, supply the original `scheduleId`, `expectedRevision`,
-`operationId` and `everyMs`. Keep the original claim, deadline and any pause.
+For an interval edit, use `amux schedule update --scope future --data -` with
+`{scheduleId,expectedRevision,operationId,everyMs}`. An interval changes a series
+and requires explicit `future` or `all`. Keep the original claim, deadline and any pause.
 Pause, resume or cancel that schedule explicitly. Inspect an unknown result
 by its original operation.

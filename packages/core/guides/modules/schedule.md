@@ -238,6 +238,9 @@ Use `amux schedule update --data - [--scope single|future|all]`. Supply
 `{scheduleId,expectedRevision,operationId,prompt}`. Choose scope once, on the command
 line or in JSON. The original authenticated user or device can change a plain
 direct or ordinary Thread prompt. Inspect the arrangement before editing.
+A prompt update replaces the entire body for the selected occurrences. Preserve
+the instructions you intend to keep. The first line supplies the calendar title.
+For a specific time, include `originalAt` even if it is currently the next slot.
 
 - `single` (default) changes just the next scheduled occurrence. To select another,
   include its `originalAt` in Unix milliseconds. A move keeps its original identity.
@@ -255,8 +258,9 @@ Only future work changes. Single edits take precedence over either series edit.
 The latest applicable edit at the same priority wins. Inspect `selection` on the
 original operation in `threadPromptRevisions` or `guidanceAdoptions`. The creation
 body stays in `schedule.prompt`. Check original inputs in `schedule history`.
-Retry an unconfirmed save with the same request and operationId. A prepared
-definition may wait for the original claimed input to settle.
+Retry an unconfirmed save with the same request and operationId. A confirmed
+edit stays readable after cancellation or migration without resubmitting work.
+A prepared definition may wait for the original claimed input to settle.
 
 Changing `everyMs` instead of `prompt` requires explicit `future` or `all` and
 keeps the current deadline, any claimed input and pause state. Use
