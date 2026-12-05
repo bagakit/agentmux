@@ -1,3 +1,4 @@
+import { agentInputIdentity } from './agent-input-identity.js'
 import type { AgentInputNativeAdoption } from './agent-input-wait.js'
 import type { AgentProvider } from './agent-provider.js'
 import type { AgentSessionHistoryDescriptor } from './types.js'
@@ -73,7 +74,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       authorMatches && intent?.prompt === text && sameSource
     // The durable dispatch link was validated against the delivery key when
     // reading the claim. A resumed Run or retry still adopts the saved input.
-    const originalKey = admission?.inputDispatch?.ref.key ?? key
+    const originalKey = key && agentInputIdentity(key, admission?.inputDispatch).original
     const recordedImages = native?.images ?? []
     // PTY admission records text bytes. Selected uploads remain the original
     // submission's attachments even when the Provider records only that wire.
@@ -114,7 +115,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     // An editable native queue entry adopts the frozen answer only while its
     // actual content still matches. A retained correlation alone is insufficient.
     const expectedImages = intent.message?.inputImages ?? [], recordedImages = native.images ?? []
-    const originalKey = claim.inputDispatch?.ref.key ?? key
+    const originalKey = agentInputIdentity(key, claim.inputDispatch).original
     const completeImages = sameInputImages(intent.message, recordedImages, originalKey, ref.hostId, intent.imageDelivery)
     const frozenContent = completeImages && item.contentParts.length === (observation ? 1 : 1 + recordedImages.length) &&
       item.contentParts[0]?.kind === 'text' && item.contentParts[0].text === intent.prompt

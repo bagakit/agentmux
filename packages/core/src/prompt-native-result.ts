@@ -1,3 +1,4 @@
+import { agentInputIdentity } from './agent-input-identity.js'
 import { dequal } from 'dequal'
 import { agentNativeTurnEnd, sameNativeHandle } from './agent-session-identity.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
@@ -20,7 +21,7 @@ export function queuedPromptNativeResult(record: AgentPromptSubmissionRecord, so
   if (candidates.length !== 1) return
   const input = candidates[0]!, native = input.conversation?.nativeInput
   if (input.kind !== 'user-message' || !native?.turnId || native.turnId !== input.turnId ||
-      !dequal(native.source, source) || !dequal(input.conversation?.adoptedInput?.key, claim.inputDispatch?.ref.key ?? key) ||
+      !dequal(native.source, source) || !dequal(input.conversation?.adoptedInput?.key, agentInputIdentity(key, claim.inputDispatch).original) ||
       input.contentParts.length !== 1 || input.contentParts[0]?.kind !== 'text' || input.contentParts[0].text !== claim.intent?.prompt) return
   const ends = items.filter(item => item.turnId === native.turnId && item.turnOutcome !== undefined)
   if (ends.length !== 1) return
