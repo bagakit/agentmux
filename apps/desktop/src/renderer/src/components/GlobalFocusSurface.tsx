@@ -491,7 +491,18 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     return next
   }, [memberLanes])
   const now = Date.now()
-  const retained = useMemo(() => retainedFocusProjectVisits(executionHistory, membership, now), [executionHistory, membership])
+  const previousVisits = useRef<ReturnType<typeof retainedFocusProjectVisits> | null>(null)
+  const retained = useMemo(() => {
+    const next = retainedFocusProjectVisits(executionHistory, membership, now)
+    const previous = previousVisits.current
+    // Opening a current card adds a visit excluded from saved projects. Keep their
+    // Timeline reader only while the same ordered observations and clock boundaries survive.
+    if (previous && previous.visits.length === next.visits.length &&
+      next.visits.every(({ entry }, index) => entry === previous.visits[index]!.entry) &&
+      shallow(previous.futureFocusTimes, next.futureFocusTimes)) return previous
+    previousVisits.current = next
+    return next
+  }, [executionHistory, membership])
   const selectVisitTimelines = useMemo(() => {
     let observed: AppState['timelines'] | undefined
     let held: AppState['timelines'] = {}
