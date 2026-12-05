@@ -409,3 +409,73 @@ it.each(['failure', 'equal revision', 'higher revision', 'previous source'] as c
       .toHaveProperty('timelineObservation.code', 'HISTORY_UNAVAILABLE')
     else expect(state.timelines[sibling.id]).toEqual(late)
   })
+
+it.each([1, 32])('keeps late membership bodies only for current consumers after %i background receipts settle', async count => {
+  const cold = Array.from({ length: count }, (_, index) => agent(`settled-${index}`))
+  const visible = agent('opened-during-read'), pending = agent('still-awaiting-receipt')
+  const sessions = [...cold, visible, pending]
+  const { histories } = harness(sessions)
+  const read = vi.spyOn(api.sessions, 'timeline').mockImplementation(async source => timeline(source, 'Reopened'))
+  const delayed = deferred<SessionTimelineObservation[]>()
+  histories.mockReturnValueOnce(delayed.promise)
+  const receipt = (target: typeof visible) => ({
+    ...timeline(target.control).items[0]!, id: `prompt:input-${target.id}`, kind: 'user_message' as const
+  })
+  useAppStore.setState({ agentSteerQueues: Object.fromEntries(sessions.map(target => [target.id, [{
+    operationId: `input-${target.id}`, text: 'Submitted', status: 'deferred' as const, awaitingExplicitSend: true,
+    promptCondition: { expectedRun: target.control.run, afterSubmissionId: null }
+  }]])) })
+
+  restore(visible.hostId)
+  await vi.waitFor(() => expect(histories.mock.calls[0]?.[0]).toHaveLength(sessions.length))
+  observe(visible)
+  for (const target of [...cold, visible]) historyGap(target, 1, receipt(target))
+  await vi.waitFor(() => expect(Object.keys(useAppStore.getState().agentSteerQueues)).toEqual([pending.id]))
+  const before = useAppStore.getState().timelines
+  expect(cold.every(target => before[target.id]?.bodyAvailable === false)).toBe(true)
+
+  let materialized = 0
+  delayed.resolve(sessions.map(target => {
+    const body = timeline(target.control)
+    return { source: target.control, timeline: { ...body, revision: 2,
+      get items() { if (target !== pending && target !== visible) materialized++; return [receipt(target), ...body.items] } } }
+  }))
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues).toEqual({}))
+  const state = useAppStore.getState()
+  expect(state.timelines[visible.id]?.items[1]?.content).toBe('Recorded history on local')
+  expect(materialized).toBe(0)
+  expect(cold.every(target => state.timelines[target.id] === before[target.id])).toBe(true)
+  expect(histories).toHaveBeenCalledOnce()
+  expect(read).not.toHaveBeenCalled()
+
+  observe(cold[0]!)
+  await vi.waitFor(() => expect(useAppStore.getState().timelines[cold[0]!.id]?.items[0]?.content).toBe('Reopened'))
+  expect(read).toHaveBeenCalledExactlyOnceWith(cold[0]!.control)
+})
+
+it('reports a failed membership batch only to consumers still waiting for it', async () => {
+  const settled = agent('settled-before-failure'), visible = agent('visible-during-failure')
+  const { histories } = harness([settled, visible])
+  const delayed = deferred<SessionTimelineObservation[]>()
+  histories.mockReturnValueOnce(delayed.promise.then(() => { throw new Error('Batch unavailable') }))
+  useAppStore.setState({ agentSteerQueues: { [settled.id]: [{
+    operationId: 'submitted', text: 'Submitted', status: 'deferred', awaitingExplicitSend: true,
+    promptCondition: { expectedRun: settled.control.run, afterSubmissionId: null }
+  }], [visible.id]: [{
+    operationId: 'pending', text: 'Pending', status: 'deferred', awaitingExplicitSend: true,
+    promptCondition: { expectedRun: visible.control.run, afterSubmissionId: null }
+  }] } })
+  restore(visible.hostId)
+  await vi.waitFor(() => expect(histories.mock.calls[0]?.[0]).toHaveLength(2))
+  observe(visible)
+  historyGap(settled, 1, { ...timeline(settled.control).items[0]!, id: 'prompt:submitted', kind: 'user_message' })
+  await vi.waitFor(() => expect(Object.keys(useAppStore.getState().agentSteerQueues)).toEqual([visible.id]))
+  const published = new Set<string>()
+  consumers.push(useAppStore.subscribe(state => {
+    for (const session of state.sessions) if (session.kind === 'agent' && session.timelineObservation) published.add(session.id)
+  }))
+  delayed.resolve([])
+  await vi.waitFor(() => expect(useAppStore.getState().sessions.find(s => s.id === visible.id))
+    .toHaveProperty('timelineObservation.code', 'TIMELINE_OBSERVATION_FAILED'))
+  expect([...published]).toEqual([visible.id])
+})
