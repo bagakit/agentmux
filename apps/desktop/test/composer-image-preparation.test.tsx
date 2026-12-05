@@ -68,7 +68,7 @@ it.each([
     area().editor.commands.setTextSelection(1)
     saves[0]!.resolve(path('first.png'))
   })
-  const committed = () => expandComposerInput(dom.draft(scope)!).text.replace(/ +/gu, ' ')
+  const committed = () => expandComposerInput(dom.draft(scope)!).text
   await vi.waitFor(() => expect(tiles()).toHaveLength(0))
   expect(committed()).toBe(`New Alpha @${path('first.png')} @${path('second.png')} ${kind === 'drop' ? 'omega' : 'ega'}`)
   expect(area().editor.state.selection.from).toBe(1)
@@ -150,7 +150,7 @@ it('keeps successive pending pastes in gesture order before later typing', async
   expect(tiles().map(tile => tile.title)).toEqual(['b.png'])
   expect(area().querySelector('.composer-image-preparation, .composer-image')).not.toBe(tiles()[0])
   await act(async () => saves[1]!.resolve(path('b.png')))
-  expect(expandComposerInput(dom.draft()!).text.replace(/ +/gu, ' ')).toBe(`Alpha @${path('a.png')} @${path('b.png')} newomega`)
+  expect(expandComposerInput(dom.draft()!).text).toBe(`Alpha @${path('a.png')} @${path('b.png')} newomega`)
   expect(editor.state.selection.$head.parent.textContent.slice(-8)).toBe('newomega')
 })
 
@@ -165,6 +165,18 @@ async function pendingPaste(launcher: boolean, selection: number | { from: numbe
   return { scope, editor, saving, text: () => expandComposerInput(dom.draft(scope) ?? '').text,
     finish: () => act(async () => saving.resolve(path('first.png'))) }
 }
+
+it.each([false, true])('keeps typing beyond a reused space so the image path survives reopening, launcher=$0', async launcher => {
+  const { editor, finish, text } = await pendingPaste(launcher, 6)
+  await finish()
+  expect(text()).toBe(`Alpha @${path('first.png')} omega`)
+  await act(async () => editor.commands.insertContent('x'))
+  expect(text()).toBe(`Alpha @${path('first.png')} xomega`)
+  await act(async () => editor.commands.undo())
+  expect(text()).toBe(`Alpha @${path('first.png')} omega`)
+  await act(async () => editor.commands.undo())
+  expect(text()).toBe('Alpha omega')
+})
 
 it.each([false, true])('protects typing within a pending selection and keeps one undo per receipt, launcher=$0', async launcher => {
   const { editor, finish, text } = await pendingPaste(launcher, { from: 7, to: 9 })

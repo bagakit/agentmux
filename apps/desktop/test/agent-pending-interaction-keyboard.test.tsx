@@ -83,7 +83,7 @@ function input(state: 'waiting' | 'blocked' | 'running', pending: boolean, suffi
   fixture.state.agentComposerDrafts = { [id]: 'keep this thought' }
   // Follow both production components to the actual handler passed to the rich input.
   const surface = renderComponentBoundary(AgentSessionComposer, { sessionId: id })
-  const composer = AgentComposer(surface.props as AgentComposerProps)
+  const composer = captureComponentBoundary(AgentComposer, surface.props as AgentComposerProps)
   // The rich editor's own key handler; suggestions are closed, so every key reaches the composer's intent.
   const editor = findElement<ComposerCompletionEditorProps>(composer, element => element.type === ComposerCompletionEditor)
   if (!editor) throw new Error('Expected AgentComposer to render the actual completion editor')

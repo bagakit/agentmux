@@ -64,6 +64,7 @@
     "recall-message-markdown": "packages/client-ui/test/note-message-markdown.test.ts",
     "composer-line-selection": "apps/desktop/test/composer-paste-selection.test.tsx",
     "composer-editing": "packages/client-ui/test/composer-editing.test.tsx",
+    "composer-stream": "apps/desktop/scripts/fixtures/agent-region-identity-menu/composer-stream.cjs",
     "composer-editing-frames": "apps/desktop/scripts/fixtures/composer-editing/benchmark.mjs"
   },
   "coverage": {
@@ -104,7 +105,8 @@
       "note-author-visibility",
       "agent-selector-lazy-search",
       "composer-editing",
-      "composer-editing-frames"
+      "composer-editing-frames",
+      "composer-stream"
     ],
     "fluency": [
       "focus-dense-map",
@@ -156,7 +158,8 @@
       "recall-message-markdown",
       "composer-line-selection",
       "composer-editing",
-      "composer-editing-frames"
+      "composer-editing-frames",
+      "composer-stream"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -173,6 +176,11 @@
       "invariant": "Reuse unchanged document data, keep the original insertion and caret, and emit one write for each accepted replacement.",
       "adversary": "Grow paragraphs, inline atoms and inactive suggestions while keeping the edited range fixed. Interrupt composition or interleave typing with a delayed receipt.",
       "samples": {
+        "layout": [
+          "references",
+          "measurements",
+          "ms"
+        ],
         "codec": [
           "characters",
           "parts",

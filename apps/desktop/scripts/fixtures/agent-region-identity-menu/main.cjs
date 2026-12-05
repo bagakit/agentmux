@@ -399,6 +399,7 @@ app.whenReady().then(async()=>{
     else if(probe==='agent-menu-owning')await agentMenuProof({win,evaluate,waitFor,visible,painted,click,key,point,seed,capture,result,surface,more,menu,open,close,measurement,selection})
     else if(probe==='mailbox-layout-owning')await mailboxLayoutProof({win,evaluate,waitFor,visible,painted,click,key,seed,capture,result,surface})
     else if(probe==='mailbox-radius-owning')await mailboxRadiusProof({win,evaluate,waitFor,painted,click,key,point,seed,capture,result,surface})
+    else if(probe==='composer-stream')await require('./composer-stream.cjs')({win,evaluate,waitFor,visible,painted,click,key,seed,capture,result,surface,privateRoot})
     else if(probe==='composer-toolbar-owning')await composerToolbarProof({win,evaluate,waitFor,visible,painted,click,key,seed,capture,result,surface})
     else if(probe==='composer-delivery-owning')await composerToolbarProof.delivery({win,evaluate,waitFor,painted,click,key,seed,capture,result,surface})
     else if(probe==='mailbox-motion-owning')await mailboxMotionProof({win,evaluate,waitFor,visible,painted,click,key,seed,capture,result,surface})

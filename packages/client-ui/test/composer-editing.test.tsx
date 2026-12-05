@@ -238,3 +238,36 @@ it('retains unmatched opening brackets typed before a file in the saved draft, r
   expect(parts[0]).toEqual({ text: prefix })
   Object.assign(task.meta, { benchmark: { codec } })
 })
+
+it('measures the caret once for a whole batch of mounted references and releases the observer', async ({ task }) => {
+  const batches = new Set<ResizeObserverCallback>()
+  const targets = new Set<Element>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private notify: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!target.classList.contains('composer-file')) return
+      targets.add(target)
+      batches.add(this.notify)
+    }
+    unobserve(target: Element) { targets.delete(target) }
+    disconnect() { batches.delete(this.notify) }
+  })
+  try {
+    const file = semantic.encodeSemanticReference({ kind: 'file', token: '', label: 'index', reference: 'index.ts' })
+    const { field, editor } = await mount((file + ' ').repeat(64) + 'end')
+    expect(targets.size).toBe(64)
+    expect(batches.size).toBe(1)
+    Object.defineProperties(field, { scrollHeight: { value: 800 }, clientHeight: { value: 80 } })
+    vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 80))
+    vi.spyOn(editor.view, 'hasFocus').mockReturnValue(true)
+    const caret = vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({ top: 40, bottom: 56, left: 0, right: 0 })
+    const start = performance.now()
+    for (const notify of batches) notify([], {} as ResizeObserver)
+    const layout = { references: targets.size, measurements: caret.mock.calls.length, ms: performance.now() - start }
+    Object.assign(task.meta, { benchmark: { layout } })
+    expect(layout.measurements).toBe(1)
+    await act(async () => { editor.commands.clearContent() })
+    expect(targets.size).toBe(0)
+    expect(batches.size).toBe(0)
+  } finally { vi.unstubAllGlobals() }
+})

@@ -28,11 +28,13 @@ const terminalLoadingOwning=process.argv.includes('--terminal-loading-owning')
 const messageFeedbackOwning=process.argv.includes('--message-feedback-owning')
 const mailboxMotionOwning=process.argv.includes('--mailbox-motion-owning')
 const mailboxHoverMutation=process.argv.includes('--mailbox-hover-mutation')
+const composerStream=process.argv.includes('--composer-stream')
+assert.ok(!composerStream||visualOnly,'Composer stream uses only the private workbench')
 const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
 const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
 const mailboxRadiusOwning=process.argv.includes('--mailbox-radius-owning')
-const previewSourceAliases=(agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning)
+const previewSourceAliases=(composerStream||agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning)
   ? await menuRendererSources(repository) : []
 assert.ok(!mailboxLayoutOwning||visualOnly,'Mailbox layout uses only the private visual fixture')
 assert.ok(!mailboxRadiusOwning||visualOnly,'Mailbox corners use only the private visual fixture')
@@ -274,6 +276,8 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   assert.equal(progressCssMutations.length,unreadableProgressActions||composerMutation==='navigation'||composerMutation==='wide-trigger'||composerMutation==='mailbox-static-radius'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
   assert.equal(sourceMutations.length,focusMutation||composerMutation==='restore-reading'||composerMutation==='restore-anchor'||composerMutation==='compact'||composerMutation==='send-only'||composerMutation==='mailbox-animation-radius'||menuMutation?1:0)
   const harnessInputs={}
+  if(composerStream)for(const name of ['main.cjs','entry.tsx','composer-stream.cjs','../composer-editing/event-timing.mjs'])
+    harnessInputs[name]=hash(await readFile(join(fixture,name)))
   if(readingOwning){
     for(const name of ['main.cjs','entry.tsx','reading-interruption.ts','reading-interruption.cjs','../conversation-reading-density/generate.mjs','../conversation-reading-density/scene.mjs'])
       harnessInputs[name]=hash(await readFile(join(fixture,name)))
@@ -384,7 +388,7 @@ try{
       AGENTMUX_STATE_DIRECTORY:join(privateRoot,'state'),AGENTMUX_RUNTIME_DIRECTORY:join(privateRoot,'runtime')}})
   }
   const swapOnly=process.argv.includes('--swap-render-only')
-  result.render=await renderer('fixed',visualOnly?(readingOwning?'reading-interruption-owning':composerDeliveryOwning?'composer-delivery-owning':nativeGoalVisual?'native-goal-visual':agentMenuOwning?'agent-menu-owning':mailboxLayoutOwning?'mailbox-layout-owning':mailboxRadiusOwning?'mailbox-radius-owning':composerToolbarOwning?'composer-toolbar-owning':mailboxMotionOwning?'mailbox-motion-owning':messageFeedbackOwning?'message-feedback-owning':terminalLoadingOwning?'terminal-loading-owning':progressLayoutOwning?'composer-layout-owning':'composer-visual'):swapOnly?'swap-full':'complete');assert.equal(result.render.outcome.exitCode,0,JSON.stringify(result.render.rendered.failure));assert.equal(result.render.rendered.passed,true)
+  result.render=await renderer('fixed',visualOnly?(composerStream?'composer-stream':readingOwning?'reading-interruption-owning':composerDeliveryOwning?'composer-delivery-owning':nativeGoalVisual?'native-goal-visual':agentMenuOwning?'agent-menu-owning':mailboxLayoutOwning?'mailbox-layout-owning':mailboxRadiusOwning?'mailbox-radius-owning':composerToolbarOwning?'composer-toolbar-owning':mailboxMotionOwning?'mailbox-motion-owning':messageFeedbackOwning?'message-feedback-owning':terminalLoadingOwning?'terminal-loading-owning':progressLayoutOwning?'composer-layout-owning':'composer-visual'):swapOnly?'swap-full':'complete');assert.equal(result.render.outcome.exitCode,0,JSON.stringify(result.render.rendered.failure));assert.equal(result.render.rendered.passed,true)
   if(visualOnly){
     if(agentMenuOwning){
       await productionCallers()

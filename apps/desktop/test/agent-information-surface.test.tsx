@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { AgentConfigurationInspection, AgentConfigurationReceipt, AgentConfigurationSnapshot, AgentConfigurationTarget, AgentInformationInspection, AgentInformationSnapshot, AgentSessionHistoryReadPage } from '@agentmux/core'
 import type { ConversationObservation, ConversationObservationHandle } from '@agentmux/core/conversation'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { AgentNativeInformation } from '../src/renderer/src/components/AgentNativeInformation'
 import { NativeConfigurationPicker } from '../src/renderer/src/components/PosturePicker'
@@ -337,6 +338,24 @@ it('shows the recorded turn model only when current configuration is unknown and
   expect(visible()).toBe('Model —')
   expect(api.sessions.inspectInformation).not.toHaveBeenCalled()
   expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('edits a live draft without committing the Session owner on each keystroke', async () => {
+  const session = composerSession()
+  useAppStore.setState({ sessions: [session], agentComposerDrafts: { [session.id]: '' } })
+  await dom.render(<AgentSessionComposer sessionId={session.id} />)
+  const editor = dom.editor() as HTMLElement & { editor: import('@tiptap/core').Editor }
+  const commits = vi.spyOn(rendererPerformance, 'commit')
+  const count = () => commits.mock.calls.filter(([kind]) => kind === 'composer').length
+  const text = '输入 still editing.'
+  for (const char of text) await act(async () => { editor.editor.commands.insertContent(char) })
+  expect(dom.draft()).toBe(text)
+  expect(dom.editor()).toBe(editor)
+  expect(count()).toBe(0)
+  await act(async () => useAppStore.setState({ sessions: [{ ...session, nativeConfiguration: configuration }] }))
+  expect(count()).toBeGreaterThan(0)
+  expect(modelText()).toContain('Original Model')
+  expect(dom.draft()).toBe(text)
 })
 
 it('keeps the observed model visible in both the real toolbar and avatar through a live selection and withdrawal', async () => {

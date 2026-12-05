@@ -113,11 +113,12 @@ it('an attachment in flight keeps its original bookmark and editor through hidde
   await dom.render(<ControlledInline active={false} insertion={insertion} />)
   expect(editor()).toBe(original)
   await act(async () => { finish('attachment'); await pending })
-  expect(dom.draft()).toBe('abXattachmentcd')
+  expect(dom.draft()).toBe('abattachmentXcd')
   await dom.render(<ControlledInline active insertion={insertion} />)
   expect(editor()).toBe(original)
   expect(original.editor).toBe(maintained)
-  expect(original.textContent).toBe('abXattachmentcd')
+  expect(original.textContent).toBe('abattachmentXcd')
+  expect(maintained.state.selection.from).toBe('abattachmentX'.length + 1)
 })
 
 it('hidden presentation preserves selection and the original draft undo across temporary history browsing', async () => {

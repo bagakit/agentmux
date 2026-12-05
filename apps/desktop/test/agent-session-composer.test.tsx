@@ -724,15 +724,15 @@ describe('AgentSessionComposer adapter', () => {
       props: { onPasteImage(file: File, insert: ComposerInsert): void; insertionRef: { current: ComposerInsertionHandle | null } }
     }
 
-    const inserted: string[] = []
+    const inserted: { value: string; separate: unknown }[] = []
     composer.props.insertionRef.current = { insert: async (resolve) => { await resolve() }, replace: vi.fn() }
-    composer.props.onPasteImage(new File([new Uint8Array([1])], 'paste.png', { type: 'image/png' }), async (resolve) => {
+    composer.props.onPasteImage(new File([new Uint8Array([1])], 'paste.png', { type: 'image/png' }), async (resolve, options) => {
       const value = await resolve()
-      if (value) inserted.push(value)
+      if (value) inserted.push({ value, separate: options?.separate })
     })
 
     // The editor owns insertion; the adapter supplies the saved reference, never a full draft.
-    await vi.waitFor(() => expect(inserted).toEqual([("@" + _hygiene_fixturePath("tmp/pasted.png") + " ")]))
+    await vi.waitFor(() => expect(inserted).toEqual([{ value: '@' + _hygiene_fixturePath('tmp/pasted.png'), separate: 'attachment' }]))
     expect(fixture.state.setAgentComposerDraft).not.toHaveBeenCalled()
     expect(fixture.state.reportError).not.toHaveBeenCalled()
   })

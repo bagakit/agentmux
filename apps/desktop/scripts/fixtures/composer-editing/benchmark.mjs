@@ -6,11 +6,12 @@ import { arch, cpus, platform, tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { build, preview, version as vite } from 'vite'
+import { keyTimings, stats } from './event-timing.mjs'
 import { menuRendererSources } from '../../lib/menu-renderer-sources.mjs'
 
 const startedAt = new Date().toISOString()
 const { values } = parseArgs({ options: {
-  output: { type: 'string' }, chatscope: { type: 'string' }, rounds: { type: 'string', default: '24' }
+  presentation: { type: 'boolean' }, output: { type: 'string' }, chatscope: { type: 'string' }, rounds: { type: 'string', default: '24' }
 } })
 const rounds = Number(values.rounds)
 assert.ok(Number.isSafeInteger(rounds) && rounds >= 2 && rounds % 2 === 0, 'Use an even number of rounds >= 2')
@@ -78,6 +79,7 @@ async function exercise(page, scenario, order, screenshot) {
       await page.keyboard.press(key)
       if (key === 'Enter') await page.keyboard.up('Shift')
       const times = await page.evaluate((...args) => window.comparison.read(...args), id, key, expected, caret)
+      if (values.presentation && !screenshot) await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done())))
       samples.push({ name: scenario.name, editor: id === 'agent' ? 'agentmux' : peer, action, ...times })
       if (screenshot && action === 'typeAfterBreak') break
     }
@@ -131,12 +133,6 @@ async function checkComposition(page) {
   return results
 }
 
-function stats(samples) {
-  const sorted = samples.filter(v => v !== null).sort((a, b) => a - b)
-  const percentile = q => sorted.length ? Number(sorted[Math.ceil(q * sorted.length) - 1].toFixed(3)) : null
-  return { n: sorted.length, p50: percentile(.50), p95: percentile(.95) }
-}
-
 let browser, server
 try {
   await build(config)
@@ -160,10 +156,17 @@ try {
   const samples = []
   const warmup = 2
   for (let round = -warmup; round < rounds; round++) {
+    const trace = values.presentation && round >= 0
+    const firstSample = samples.length
+    if (trace) await page.tracing.start({ categories: ['devtools.timeline'] })
     for (const [index, scenario] of scenarios.entries()) {
       const order = (round + index) % 2 === 0 ? ['agent', 'peer'] : ['peer', 'agent']
       const batch = await exercise(page, scenario, order, false)
       if (round >= 0) samples.push(...batch.map(sample => ({ round, first: order[0], ...sample })))
+    }
+    if (trace) {
+      const { traceEvents } = JSON.parse(new TextDecoder().decode(await page.tracing.stop()))
+      keyTimings(traceEvents, samples.slice(firstSample))
     }
   }
   for (const scenario of scenarios) await exercise(page, scenario, ['agent', 'peer'], true)
@@ -171,14 +174,14 @@ try {
   assert.deepEqual(errors, [])
   const rows = Object.entries(Object.groupBy(samples, s => [s.name, s.action, s.editor].join('/'))).map(([group, batch]) => {
     assert.equal(batch.length, rounds)
-    return { group, ...Object.fromEntries(['input', 'commit', 'frame'].map(k => [k, stats(batch.map(s => s[k]))])) }
+    return { group, ...Object.fromEntries(['input', 'commit', 'frame', ...(values.presentation ? ['presentation'] : [])].map(k => [k, stats(batch.map(s => s[k]))])) }
   })
   const receipt = {
     startedAt, endedAt: new Date().toISOString(),
     versions: { ...versions, chrome: await browser.version() }, hashes, viewport,
     machine: { platform: platform(), arch: arch(), cpu: cpus()[0]?.model },
     peer, warmup, rounds, lengths: scenarios.map(s => (s.left + s.right).length),
-    unit: 'ms from trusted keydown capture. input = native input capture if emitted, commit = controlled React layout effect, frame = first rAF after commit (not paint)',
+    unit: 'ms from trusted keydown capture. input = native input capture if emitted, commit = controlled React layout effect, frame = first rAF after commit (not paint). Optional presentation = Chromium EventTiming keydown duration, including event queue and rendering',
     boundary: 'isolated controlled components, untimed Chromium composition probes, no system IME, provider, persistence or network delivery',
     checks: samples.length, composition, rows, samples
   }

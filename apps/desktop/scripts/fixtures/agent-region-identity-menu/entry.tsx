@@ -469,19 +469,38 @@ const probe = {
       adoptedNativeSessionId: source?.kind === 'agent' ? source.nativeHandle?.sessionId : undefined,
       regionAddress: formatRegionAddress(leftId), clipboard: [...clipboard], resizes: [...resizes], selections: [...selections], menuInputs: [...menuInputs] }
   },
+  deferImage() {
+    const ready = Promise.withResolvers<void>()
+    api.ui.readPastedImage = async () => {
+      await ready.promise
+      const canvas = document.createElement('canvas')
+      canvas.width = 290
+      canvas.height = 16
+      const context = canvas.getContext('2d')!
+      context.fillStyle = '#428370'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      return { dataUrl: canvas.toDataURL() }
+    }
+    return ready.resolve
+  },
+  setDraft(text: string) { useAppStore.getState().setAgentComposerDraft(first.id, text) },
+  draft() { return useAppStore.getState().agentComposerDrafts[first.id] ?? '' },
+  terminalOutput(data: string) {
+    const session = useAppStore.getState().sessions.find(session => session.id === first.id)!
+    const startByte = menuOutputCursors.get(session.control.run.runId)
+    if (startByte === undefined || menuOutputListeners.size === 0) throw new Error('The original output attachment is unavailable')
+    const dataBytes = new TextEncoder().encode(data)
+    menuOutputCursors.set(session.control.run.runId, startByte + dataBytes.length)
+    const event = { type: 'core', hostId: session.hostId, event: { type: 'terminal-output', run: session.control.run,
+      dataBytes, evidence: { outputByteRange: { startByte, endByte: startByte + dataBytes.length } } } } as RuntimeEvent
+    for (const listener of menuOutputListeners) listener(event)
+  },
   async terminalContext() {
     const element = document.querySelector(`[data-workbench-region-id="${leftId}"] .xterm`)
     const record = (window as any).identityTerminals.find((record: { disposed: boolean; terminal: { element: Element } }) =>
       !record.disposed && record.terminal.element === element)
     if (!record) throw new Error('The original terminal instance is unavailable')
-    const session = useAppStore.getState().sessions.find(session => session.id === first.id)!
-    const startByte = menuOutputCursors.get(session.control.run.runId)
-    if (startByte === undefined || menuOutputListeners.size === 0) throw new Error('The original output attachment is unavailable')
-    const data = '\u001b[?1049h\u001b[HOriginal full-screen output\r\n\u001b[?1003h', dataBytes = new TextEncoder().encode(data)
-    menuOutputCursors.set(session.control.run.runId, startByte + dataBytes.length)
-    const event = { type: 'core', hostId: session.hostId, event: { type: 'terminal-output', run: session.control.run,
-      dataBytes, evidence: { outputByteRange: { startByte, endByte: startByte + dataBytes.length } } } } as RuntimeEvent
-    for (const listener of menuOutputListeners) listener(event)
+    probe.terminalOutput('\u001b[?1049h\u001b[HOriginal full-screen output\r\n\u001b[?1003h')
     const deadline = Date.now() + 5000
     await new Promise<void>((done, reject) => { const check = () => {
       if (record.terminal.buffer.active.type === 'alternate' && record.terminal.modes.mouseTrackingMode === 'any') { done(); return }

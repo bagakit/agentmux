@@ -25,7 +25,7 @@ window.addEventListener('keydown', event => {
   if (!measuring || event.key === 'Shift') return
   if (active || !event.isTrusted) throw new Error('Overlapping or untrusted edit')
   active = {
-    field: event.target.closest('section').id, key: event.key, shift: event.shiftKey,
+    timeStamp: event.timeStamp, field: event.target.closest('section').id, key: event.key, shift: event.shiftKey,
     start: performance.now(), ready: Promise.withResolvers()
   }
 }, true)
@@ -133,7 +133,7 @@ window.comparison = {
     verify(id, expected, caret)
     active = undefined
     return {
-      input: sample.input == null ? null : sample.input - sample.start,
+      timeStamp: sample.timeStamp, input: sample.input == null ? null : sample.input - sample.start,
       commit: sample.commit - sample.start, frame: nextFrame - sample.start
     }
   }
