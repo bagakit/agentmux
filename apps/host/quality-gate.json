@@ -25,7 +25,8 @@
     "user-context-membership": "apps/host/test/user-context-membership.test.ts",
     "context-heartbeat": "apps/host/test/mote-presence.test.ts",
     "user-context-cli": "apps/host/test/user-context-rpc.test.ts",
-    "automation-hook-window": "apps/host/test/automation-hooks.test.ts"
+    "automation-hook-window": "apps/host/test/automation-hooks.test.ts",
+    "human-sources": "apps/host/test/human-sources.test.ts"
   },
   "coverage": {
     "performance": [
@@ -43,7 +44,8 @@
       "user-context-membership",
       "context-heartbeat",
       "user-context-cli",
-      "automation-hook-window"
+      "automation-hook-window",
+      "human-sources"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -55,5 +57,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "7c11ae3bbe04a30956d58a26b0f10f117981dafe222b7108c4079aeebece67c9"
+  "revision": "2ee1de5adca2fda22fe5ebde21bb5526dcde069b5d131a3e33715b57ed047866"
 }

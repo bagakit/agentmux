@@ -10,6 +10,10 @@ vi.mock('../src/agent/feishu.js', async importOriginal => {
   agentModules('bot')
   return importOriginal()
 })
+vi.mock('../src/adapters/slack/client.js', async importOriginal => {
+  agentModules('slack-bot')
+  return importOriginal()
+})
 vi.mock('../src/connection-secrets.js', async importOriginal => {
   agentModules('secrets')
   return importOriginal()
@@ -162,7 +166,7 @@ it('does not use a Bot or another account when a credential is absent, shared, r
     .mockResolvedValueOnce(ok({ open_id: 'ou_other' })).mockResolvedValueOnce(ok({ open_id: 'ou_other' }))
   await expect(collect()).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_READ_UNCONFIRMED', message: expect.not.stringContaining('first-demo') })
   await expect(collect()).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_ACCOUNT_MISMATCH' })
-  await expect(channel.send(source, approved, async () => {})).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_ACCOUNT_MISMATCH' })
+  await expect(channel.send!(source, approved, async () => {})).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_ACCOUNT_MISMATCH' })
   expect(transport.mock.calls.map(([, init]) => init?.method)).toEqual(['GET','GET','GET'])
 })
 
@@ -175,7 +179,7 @@ it('checks the grant immediately before the user write, preserving the approved 
     action.text = 'changed'
     writeFileSync(file, 'another-token')
   })
-  await expect(channel.send(target, action, check)).resolves.toEqual({ messageId: 'om_receipt' })
+  await expect(channel.send!(target, action, check)).resolves.toEqual({ messageId: 'om_receipt' })
   expect(check).toHaveBeenCalledOnce()
   expect(transport).toHaveBeenCalledTimes(2)
   const [url, init] = transport.mock.calls[1]!
@@ -194,8 +198,8 @@ it('rechecks the grant after user authentication and before requesting any messa
 it('stops only the revoked or cancelled write before dispatch', async () => {
   const abort = new AbortController()
   transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok(identity))
-  await expect(channel.send(source, approved, async () => { throw Error('revoked') })).rejects.toThrow('revoked')
-  await expect(channel.send(source, approved, async () => abort.abort(), abort.signal)).rejects.toThrow()
+  await expect(channel.send!(source, approved, async () => { throw Error('revoked') })).rejects.toThrow('revoked')
+  await expect(channel.send!(source, approved, async () => abort.abort(), abort.signal)).rejects.toThrow()
   expect(transport.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET'])
 })
 
@@ -207,7 +211,7 @@ it.each([
   transport.mockResolvedValueOnce(ok(identity))
   if (reply) transport.mockResolvedValueOnce(ok(reply))
   else transport.mockRejectedValueOnce(Error('unknown after dispatch'))
-  await expect(channel.send(source, approved, async () => {})).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_SEND_UNCONFIRMED' })
+  await expect(channel.send!(source, approved, async () => {})).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_SEND_UNCONFIRMED' })
   expect(transport).toHaveBeenCalledTimes(2)
 })
 

@@ -157,7 +157,8 @@
     "retained-session-pages": "packages/core/test/retired-session-history.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
     "hosted-source-observation": "packages/core/test/search-source-observation.test.ts",
-    "automation-hooks": "packages/core/test/automation-hooks.test.ts"
+    "automation-hooks": "packages/core/test/automation-hooks.test.ts",
+    "human-sources": "packages/core/test/human-sources.test.ts"
   },
   "coverage": {
     "performance": [
@@ -310,8 +311,9 @@
       "route-window-ownership",
       "existing-takeover-delivery",
       "context-api",
-      "focus-source-discovery"
+      "focus-source-discovery",
+      "human-sources"
     ]
   },
-  "revision": "2bb7567cd620703eaaf4347521d550dfccf4e9fb0881b1ac5963370245371056"
+  "revision": "b145219ecdd3bc66e049ce4aa667f48dda35729cfe7dcb71419886d7d9d30af2"
 }

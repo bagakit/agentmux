@@ -1,0 +1,172 @@
+import { join } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { agentMuxCliGroupHelp, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
+import { parseUserContextParams as params, parseUserContextResult as result, requiresLocalContextUser, type UserContextPort } from '../src/context/amux.js'
+import { parseContextSignal } from '../src/context/human.js'
+import type { HumanSource, HumanSourceParamsMap, HumanSourceResultMap } from '../src/context/human-sources.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { AgentMuxRpcService } from '../src/public-rpc-service.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
+import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
+import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+
+const source = { adapterId: 'example', accountId: 'person', channelId: 'discussion' }
+const other = { ...source, accountId: 'different' }
+const range = { from: 1000, to: 2000 }
+const policy = { source, enabled: true, retention: 'metadata' } as const
+const status: HumanSource = { ...policy, collectedAt: null, issue: null, more: false, coverage: 'unknown', range: null }
+const event = { id: 'msg', at: range.from, updatedAt: 1100, kind: 'text', senderId: 'author', text: 'Saved content' } as const
+const preview = { ...event, sequence: 3, truncated: false }
+const history = { source, events: [preview], next: 3 }
+const inputs = {
+  'context.account': { adapterId: source.adapterId },
+  'context.connectors': {},
+  'context.source': policy,
+  'context.sources': {},
+  'context.collect': { source, range },
+  'context.history': { source, after: 1, limit: 1, range },
+  'context.item': { source, sequence: 3 }
+} satisfies HumanSourceParamsMap
+const outputs = {
+  'context.account': { adapterId: source.adapterId, accountId: source.accountId },
+  'context.connectors': { connectors: [
+    { adapterId: 'example', identity: 'agent', capabilities: ['ingress', 'publish', 'rooms', 'api'] },
+    { adapterId: 'example', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send'] }
+  ] },
+  'context.source': status,
+  'context.sources': { sources: [status], next: source },
+  'context.collect': { ...status, range, more: true, coverage: 'partial' },
+  'context.history': history,
+  'context.item': { source, sequence: 3, event }
+} satisfies HumanSourceResultMap
+const methods = Object.keys(inputs) as (keyof typeof inputs)[]
+
+it('discovers each local-only source method in the group, offline help and module guide', () => {
+  const group = agentMuxCliGroupHelp('context'), guide = agentMuxModuleSkill('context')
+  for (const method of methods) {
+    const command = method.replace('.', ' ')
+    expect(group).toContain(command)
+    expect(agentMuxCommandHelp(method, 'full')).toContain('Local user only')
+    expect(guide).toContain('amux ' + command + ' --input FILE|-')
+    expect(params(method, inputs[method])).toEqual(inputs[method])
+    expect(parseRpcNativeResult(method, outputs[method], inputs[method])).toEqual(outputs[method])
+  }
+})
+
+it('requires a person even when a source and an existing Mote subscription name the same conversation', () => {
+  expect(requiresLocalContextUser('context.events')).toBe(false)
+  for (const method of methods) expect(requiresLocalContextUser(method), method).toBe(true)
+})
+
+it('keeps all personal methods behind the authenticated local user at the Unix service and real CLI', async () => {
+  const f = await rpcOwnerFixture(['caller'])
+  const call = vi.fn(async (method: keyof HumanSourceParamsMap) => outputs[method])
+  const userContext = { call } as unknown as UserContextPort
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'context.sock'), coreClients: f.coreClients, userContext })
+  try {
+    await server.start()
+    const endpoint = { transport: 'unix' as const, path: server.path }
+    const agent = await connectAgentMuxRpc({ endpoint, credentials: f.credentials })
+    try {
+      for (const method of methods) {
+        await expect(agent.call(method, inputs[method])).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      }
+      expect(call).not.toHaveBeenCalled()
+    } finally { agent.dispose() }
+    const user = await connectAgentMuxRpc({ endpoint })
+    try {
+      for (const method of methods) {
+        await expect(user.call(method, inputs[method])).resolves.toEqual(outputs[method])
+        expect(call).toHaveBeenLastCalledWith(method, inputs[method], expect.objectContaining({ assertCurrent: expect.any(Function) }))
+      }
+    } finally { user.dispose() }
+    const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'context', 'history', '--input', '-'],
+      objectCliEnvironment(f.root), JSON.stringify(inputs['context.history']), 30_000)
+    expect(cli.code, cli.stdout + cli.stderr).toBe(0)
+    expect(JSON.parse(cli.stdout).result).toEqual(history)
+    expect(call).toHaveBeenCalledTimes(methods.length + 1)
+  } finally {
+    await server.stop()
+    await f.close()
+  }
+}, 45_000)
+
+it('does not trust missing, device, forwarded transport or mismatched local user authority', async () => {
+  const call = vi.fn()
+  const service = new AgentMuxRpcService({ userContext: { call } })
+  const principal = { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` } as const
+  for (const context of [{ transport: 'unix' }, { transport: 'unix', principal: { ...principal, kind: 'device' } },
+    { transport: 'unix', principal: { ...principal, id: 'other' } }, { transport: 'http', principal }, { transport: 'relay', principal }] as const) {
+    await expect(service.call('context.collect', { source }, context)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  }
+  expect(call).not.toHaveBeenCalled()
+})
+
+it('rejects forged authority, platform cursors, conflicting windows and invalid bounds', () => {
+  for (const method of methods) {
+    for (const extra of [{ agentSessionId: 'caller' }, { subscriptionId: 'shared' }, { token: 'private' }])
+      expect(() => params(method, { ...inputs[method], ...extra })).toThrow()
+  }
+  for (const bad of [{ from: 2, to: 1 }, { from: 0, to: 0 }, { from: 1, to: 1.5 }, { from: -1, to: 2 },
+    { from: 0, to: Number.MAX_SAFE_INTEGER + 1 }, { from: 0, to: '2' }, { ...range, cursor: 'other' }, null]) {
+    for (const method of ['context.collect', 'context.history'] as const)
+      expect(() => params(method, { source, range: bad })).toThrow()
+  }
+  expect(params('context.collect', { source, restartWindow: true })).toEqual({ source, restartWindow: true })
+  for (const extra of [{ restartWindow: false }, { restartWindow: true, range }, { cursor: 'raw' }])
+    expect(() => params('context.collect', { source, ...extra })).toThrow()
+  for (const extra of [{ enabled: 1 }, { retention: 'none' }, { source: { ...source, channelId: '' } }])
+    expect(() => params('context.source', { ...policy, ...extra })).toThrow()
+  expect(() => params('context.sources', { after: 'platform page' })).toThrow()
+  for (const extra of [{ limit: 0 }, { limit: 21 }, { after: -1 }, { after: 0.1 }])
+    expect(() => params('context.history', { source, ...extra })).toThrow()
+  expect(() => params('context.item', { source, sequence: 0 })).toThrow()
+})
+
+it('keeps both connector identities distinct and verifies source, policy and paging receipts', () => {
+  const connectors = outputs['context.connectors'].connectors
+  for (const extra of [{ identity: 'either' }, { token: 'private' }, { capabilities: ['unknown'] }, { capabilities: ['send', 'send'] }])
+    expect(() => result('context.connectors', { connectors: [{ ...connectors[0], ...extra }] }, {})).toThrow()
+  expect(() => result('context.connectors', { connectors: [...connectors, connectors[0]] }, {})).toThrow()
+  for (const extra of [{ source: other }, { retention: 'full' }, { enabled: false }, { coverage: 'complete' }, { range: {} },
+    { more: 1 }, { issue: false }, { collectedAt: -1 }, { token: 'private' }])
+    expect(() => result('context.source', { ...status, ...extra }, policy)).toThrow()
+  expect(() => result('context.collect', { ...status, source: other }, { source })).toThrow()
+  expect(() => result('context.collect', status, { source, range })).toThrow()
+  expect(() => result('context.collect', { ...status, range: { ...range, to: range.to + 1 } }, { source, range })).toThrow()
+  const rows = Array.from({ length: 51 }, (_, i) => ({ ...status, source: { ...source, channelId: String(i) } }))
+  expect(result('context.sources', { sources: rows.slice(0, 50), next: rows[49]!.source }, {}).sources).toHaveLength(50)
+  for (const page of [{ sources: rows, next: null }, { sources: [status, status], next: null },
+    { sources: [status], next: other }, { sources: [], next: source }])
+    expect(() => result('context.sources', page, {})).toThrow()
+  expect(() => result('context.sources', { sources: [status], next: null }, { after: source })).toThrow()
+})
+
+it('binds history to the exact source, half-open range, page limit, cursor and item sequence', () => {
+  const request = inputs['context.history']
+  const rows = [{ ...preview, sequence: 2 }, preview]
+  for (const extra of [{ source: other }, { events: rows }, { next: 4 }, { events: [], next: 1 }])
+    expect(() => parseRpcNativeResult('context.history', { ...history, ...extra }, request)).toThrow()
+  for (const extra of [{ at: range.to }, { at: range.from - 1 }, { text: 'a'.repeat(241) }, { sequence: 1 }, { truncated: 'true' }])
+    expect(() => result('context.history', { ...history, events: [{ ...preview, ...extra }] }, request)).toThrow()
+  expect(() => result('context.history', { source, events: rows.reverse(), next: null }, { source })).toThrow()
+  for (const extra of [{ source: other }, { sequence: 2 }, { event: { ...event, token: 'private' } }])
+    expect(() => result('context.item', { ...outputs['context.item'], ...extra }, inputs['context.item'])).toThrow()
+})
+
+it('preserves edits and rejects content in deleted or metadata-only signals at both receipt depths', () => {
+  expect(parseContextSignal(event)).toEqual(event)
+  for (const extra of [{ deleted: false }, { retained: 'full' }, { updatedAt: -1 }, { updatedAt: 1.5 }])
+    expect(() => parseContextSignal({ ...event, ...extra })).toThrow()
+  for (const marker of [{ deleted: true }, { retained: 'metadata' }]) {
+    const safe = { ...event, text: '', ...marker }
+    expect(parseContextSignal(safe)).toEqual(safe)
+    for (const extra of [{ text: 'private' }, { mentions: ['person'] }, { resources: ['file'] }]) {
+      const leaked = { ...safe, ...extra }
+      expect(() => result('context.item', { source, sequence: 3, event: leaked }, inputs['context.item'])).toThrow()
+      expect(() => result('context.history', { ...history, events: [{ ...preview, ...leaked }] }, { source })).toThrow()
+    }
+  }
+})
