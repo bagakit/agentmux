@@ -217,6 +217,40 @@ describe('local progressive AgentMux module skills', () => {
     expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
   }, 30000)
 
+  it('routes a private conversation watch to an offline guide with a usable Main rule', async () => {
+    expect(agentMuxBaseSkill()).toMatch(/\| mote \| .*watch .*amux mote --skill/u)
+    for (const module of ['mote', 'context', 'automation'])
+      expect(agentMuxModuleSkill(module), module).toContain('amux mote playbook watch')
+    const read = await run(['--endpoint', endpoint, 'mote', 'playbook', 'watch'])
+    expect(read.code, read.stderr).toBe(0)
+    const output = JSON.parse(read.stdout)
+    expect(output).toMatchObject({ ok: true, operation: 'mote.playbook.watch', result: { readOnly: true, format: 'markdown' } })
+    expect(connections).toBe(0)
+    expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
+
+    const manual = output.result.document as string
+    for (const command of ['context ls', 'automation hooks', 'automation hook', 'context events', 'context read', 'automation hits', 'automation hit'])
+      expect(manual).toContain('amux ' + command + ' ')
+    for (const field of ['delegatedObservation', 'managedByMain', 'enabled:false']) expect(manual).toContain(field)
+    const example = /~~~json\n([\s\S]+?)\n~~~/u.exec(manual)
+    expect(example).not.toBeNull()
+    const rule = JSON.parse(example![1]!)
+    expect(rule).toMatchObject({ event: 'group', destination: { kind: 'mote' }, revision: 0 })
+    expect(rule.prompt).toContain('amux mote playbook watch')
+    expect(rule.prompt).toContain('release')
+
+    // Submit the rendered example only to the private RPC recorder.
+    const probe = new ObjectCliProbe()
+    await probe.start()
+    try {
+      const target = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'original', workspacePath: probe.root } }
+      const params = { target, subscriptionId: 'release', enabled: true, rule }
+      const sent = await probe.run(['--endpoint', 'unix:' + probe.socketPath, 'automation', 'hook', '--input', '-'], JSON.stringify(params))
+      expect(JSON.parse(sent.stderr)).toMatchObject({ error: { code: 'CLI_ROUTE_PROBE' } })
+      expect(probe.requests).toMatchObject([{ method: 'automation.hook', params }])
+    } finally { await probe.stop() }
+  })
+
   it('actual compiled Mote skill and PMO manual retain cooperation, memory and delivery duties offline', async () => {
     const dead = `unix:${join(root, 'never-started.sock')}`
     // The live trap proves zero connections; the dead address also proves no reachable owner is needed.
