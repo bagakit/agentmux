@@ -544,7 +544,7 @@ async function reconcile(ports: SpatialControlPorts, topics: readonly ScratchTop
     catch (error) {
       issues.push(issue('creation-read', 'AGENT_CREATION_UNKNOWN', `Current creation check: ${error instanceof Error ? error.message : String(error)}`))
     }
-    if (!creationConfirmed && binding.originalFailure) issues.unshift({ ...binding.originalFailure,
+    if (!creationConfirmed && binding.originalFailure && !binding.recoveryLaunchClaimed) issues.unshift({ ...binding.originalFailure,
       step: `original-${binding.originalFailure.step}`, message: `Original operation failure: ${binding.originalFailure.message}` })
   }
   ;({ state, catalog, to, atTarget, snapshot } = currentLocation())
@@ -569,7 +569,21 @@ async function reconcile(ports: SpatialControlPorts, topics: readonly ScratchTop
 }
 
 const activeRequests = new Set<string>()
-/** Scoped intent correlation: repeated IDs and request inspection only read owners, never resume side effects. */
+/** Only this local refusal proves that the saved start never reached the launch port. */
+export function unissuedRecoveryStart(binding: SpatialRequestBinding | undefined): boolean {
+  return binding?.operation === 'agent.open' && binding.createAgent && binding.recovery?.mode === 'start-new' &&
+    !binding.recoveryLaunchClaimed && binding.originalFailure?.step === 'target' &&
+    binding.originalFailure.code === 'RECOVERY_SOURCE_CHANGED'
+}
+
+function holdsRecoverySlot(state: SpatialWorkbench, topics: readonly ScratchTopicSnapshot[], binding: SpatialRequestBinding): boolean {
+  const surface = state.tabs[binding.tabId]?.regions[binding.regionId]
+  return state.spatialRequests[binding.requestId] === binding && surface?.kind === 'agent' &&
+    surface.phase === 'launching' && surface.sessionId === binding.agentSessionId && !observedAgent(state.sessions, binding.agentSessionId) &&
+    !!addressOf(spatialCatalog(state, topics, { onlyTabId: binding.tabId }), binding.regionId, binding.target)
+}
+
+/** Inspection and repeated public requests stay read-only. Only the original explicit action can continue an unissued start. */
 export async function executeSpatialControl(ports: SpatialControlPorts,
   request: Extract<AgentMuxSpaceControlRequest, { operation: 'space.ls' | 'space.inspect' | 'agent.open' | 'space.mv' | 'space.bind' | 'space.unbind' }>,
   signal?: AbortSignal, options?: SpatialControlOptions): Promise<AgentMuxSpaceControlResult> {
@@ -614,6 +628,7 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
   }
   const operation = request.operation
   let ownsAdmission = false
+  let continuation: { original: SpatialRequestBinding; claim: SpatialRequestBinding } | undefined
   const report: AgentMuxSpaceMutationReport = { requestId: request.requestId, outcome: 'unknown', from: null, to: null,
     agent: null, resource: null, save: unsaved(), issues: [] }
   const finish = (): AgentMuxSpaceControlResult => ({ operation, ...report })
@@ -624,9 +639,11 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
     report.outcome = report.agent || report.resource || report.save.layoutApplied ? 'partial' : 'unknown'
     ports.notice(notice)
     const binding = ports.get().spatialRequests[request.requestId]
-    if (ownsAdmission && binding?.createAgent && !binding.originalFailure) {
+    // Only this caller knows that a continuation failed before invoking launch.
+    const retained = continuation && continuation.claim === binding ? continuation.original : undefined
+    if (ownsAdmission && binding?.createAgent && (retained || !binding.originalFailure)) {
       ports.patch({ spatialRequests: { ...ports.get().spatialRequests,
-        [request.requestId]: { ...binding, originalFailure: notice } } })
+        [request.requestId]: retained ?? { ...binding, originalFailure: notice } } })
       // Save the original error alongside its admitted identity, without re-entering launch.
       // A storage observation failure cannot erase the in-memory error or claim a disk ACK.
       try {
@@ -643,7 +660,8 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
     const existing = ports.get().spatialRequests[request.requestId]
     if (existing) {
       if (existing.inputDigest !== inputDigest) failure('SPACE_REQUEST_CONFLICT', 'This request ID is already bound to different input.')
-      return { operation, ...await reconcile(ports, topics, existing) }
+      if (!options?.authorize || options.recovery?.mode !== 'start-new' || !unissuedRecoveryStart(existing))
+        return { operation, ...await reconcile(ports, topics, existing) }
     }
     if (activeRequests.has(request.requestId)) failure('SPACE_REQUEST_PENDING', 'This request ID is already being admitted; inspect it instead of replaying.')
     activeRequests.add(request.requestId)
@@ -734,7 +752,7 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
         report.agent = snapshotFact(existingSession)
       }
     }
-    const mint = { tabId: mintObjectId(), regionId: from?.regionId ?? mintObjectId() }
+    const mint = { tabId: existing?.tabId ?? mintObjectId(), regionId: existing?.regionId ?? from?.regionId ?? mintObjectId() }
     let destination: Destination | undefined
     const resourceInput = request.destination.newZone
     let resourceReference: SpatialRequestBinding['resource']
@@ -793,7 +811,10 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
         failure('AGENT_NATIVE_WORKSPACE_MISMATCH', 'Choose the original conversation execution Workspace. Its saved history and current workface are retained.')
       }
     }
-    const binding: SpatialRequestBinding = { requestId: request.requestId, inputDigest, operation, ...(options?.purpose ? { purpose: options.purpose } : {}),
+    if (existing && (adopted || existing.executionHostId !== executionHostId || existing.agentSessionId !== sessionId ||
+      !destination || !match(existing.target, destination.address) || !holdsRecoverySlot(ports.get(), topics, existing)))
+      return { operation, ...await reconcile(ports, topics, existing) }
+    const binding: SpatialRequestBinding = existing ? { ...existing, recoveryLaunchClaimed: true } : { requestId: request.requestId, inputDigest, operation, ...(options?.purpose ? { purpose: options.purpose } : {}),
       tabId: destination?.address.tabId ?? mint.tabId, regionId: destination?.address.regionId ?? mint.regionId,
       agentSessionId: sessionId, createAgent: operation === 'agent.open' && request.content.kind !== 'agent-session',
       ...(executionHostId ? { executionHostId } : {}),
@@ -805,6 +826,7 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
         ...(request.destination.displayWorkspaceId ? { displayWorkspaceId: request.destination.displayWorkspaceId } : {}),
         ...(request.destination.groupId ? { groupId: request.destination.groupId } : {}) },
       ...(resourceReference ? { resource: resourceReference } : {}) }
+    if (existing) continuation = { original: existing, claim: binding }
     const browserSource = options?.browserAgent?.source
     const sourceTab = browserSource && ports.get().tabs[browserSource.tabId]
     const source = browserSource && sourceTab?.regions[browserSource.regionId]
@@ -858,15 +880,19 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
     if (forkParent && zone.hostId !== forkExecutionHostId) failure('AGENT_FORK_HOST_MISMATCH', 'Choose a display destination on the source Host. The source execution directory is retained.')
     const surface: AgentWorkbenchSurface = sourceSurface ?? { kind: 'agent', phase: binding.createAgent && !adopted ? 'launching' : 'attached',
       regionId: target.address.regionId, workspaceId: executionWorkspace?.id ?? target.address.workspaceId, sessionId: existingAgent?.id ?? sessionId }
-    const placement = applySpatialPlacement(ports.get(), topics, target, surface, from, options?.besideTabId)
-    if (from && !request.focus) ports.preserveMovedFocus?.(from)
-    // Record the known removal before patch synchronously captures the durable graph.
-    if (from && !Object.hasOwn(placement.tabs, from.tabId)) ports.recordRemovedTab?.(from.tabId)
-    ports.patch(placement)
+    if (!existing) {
+      const placement = applySpatialPlacement(ports.get(), topics, target, surface, from, options?.besideTabId)
+      if (from && !request.focus) ports.preserveMovedFocus?.(from)
+      // Record the known removal before patch synchronously captures the durable graph.
+      if (from && !Object.hasOwn(placement.tabs, from.tabId)) ports.recordRemovedTab?.(from.tabId)
+      ports.patch(placement)
+    }
     report.to = target.address
-    report.save = await ports.save(true)
+    report.save = existing ? { ...admitted, layoutApplied: true } : await ports.save(true)
     if (!report.save.clientStateWritten && binding.createAgent && !adopted) return await fail('The target workbench could not be written; Agent creation has not been dispatched.', 'layout-save')
-    if (request.focus) ports.focus(target.address)
+    // Focusing a new Tab can unmount the source of an explicit recovery action.
+    // Keep the source selected until its last authorization, after the durable layout save.
+    if (request.focus && (!binding.createAgent || adopted)) ports.focus(target.address)
     if (adopted?.kind === 'agent') {
       report.agent = agentFact(adopted, executionHostId!)
       await ports.attach(target.address.regionId, { created: adopted, projectionFailures: [] })
@@ -901,7 +927,11 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
         ...(options?.agentMuxNote === undefined ? {} : { agentMuxNote: options.agentMuxNote }),
         ...(request.caller ? { creationCaller: { agentSessionId: request.caller.agentSessionId, capability: request.caller.capability ?? '' } } : {}),
         ...(request.caller && request.content.prompt !== undefined ? { initialMessage: { callerAgentSessionId: request.caller.agentSessionId, capability: request.caller.capability ?? '' } } : {}) }
+      if (existing && !holdsRecoverySlot(ports.get(), topics, binding))
+        failure('SPACE_TARGET_CHANGED', 'The reserved recovery Region changed. No creation was dispatched.')
       if (options?.authorize && !options.authorize(launch)) failure('RECOVERY_SOURCE_CHANGED', 'The original recovery selection changed after intent was saved. Its reserved identity is retained; creation was not dispatched.')
+      if (request.focus) ports.focus(target.address)
+      continuation = undefined
       const launched = await ports.launch(launch)
       report.agent = agentFact({ ...launched.created, ...(launched.creation ? { creation: launched.creation } : {}) }, launchHostId)
       if (launched.created.agentSessionId !== sessionId) return await fail('Core returned another Session; its healthy Run has been retained for inspection.', 'creation')

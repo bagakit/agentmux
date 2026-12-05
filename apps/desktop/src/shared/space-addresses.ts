@@ -94,6 +94,8 @@ export type SpatialRequestBinding = {
   createAgent: boolean
   /** First failure of this admitted operation; later reads cannot replace its evidence. */
   originalFailure?: AgentMuxSpatialIssue
+  /** Consumes a proven pre-dispatch rejection before its explicit continuation crosses IPC. */
+  recoveryLaunchClaimed?: true
   /** Original Core owner, independent of any later display move. */
   executionHostId?: string
   /** Original selected tool resource, independent of display and Agent Run cwd. */

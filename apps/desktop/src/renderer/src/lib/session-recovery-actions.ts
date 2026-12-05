@@ -10,7 +10,7 @@ import { dequal } from 'dequal'
 import { api } from './api'
 import { confirmedResumeInputDelivery } from './steer-queue-delivery'
 import { scratchTopicsForWorkspace, scratchTopicKind } from './scratch-topic-snapshots'
-import { spatialCatalog } from './space-agent-control'
+import { spatialCatalog, unissuedRecoveryStart } from './space-agent-control'
 import { canStartNewConversationBeside } from './continuity-failure-notice'
 import { useAppStore, consumeInputReceipt, retainRecoveryMessageIntent, agentRegionExecution, rereadAgentRegionExecution, adoptAgentRegionObservation } from '../store'
 
@@ -241,7 +241,7 @@ export async function startNewConversation(source: RecoverySource, expected: { e
   const requestId = await recoveryOperationId(source, 'start-new')
   assertSource(source, current)
   const original = await inspectRecoveryRequest(source, 'start-new')
-  if (original) return original
+  if (original && (original.report?.agent || !unissuedRecoveryStart(useAppStore.getState().spatialRequests[requestId]))) return original
   assertSource(source, current)
   const state = useAppStore.getState()
   const session = state.sessions.find(item => item.id === source.agentSessionId)
