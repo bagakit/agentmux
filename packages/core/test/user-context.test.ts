@@ -35,3 +35,24 @@ it('allows reopening an unfinished window without accepting a caller-selected pl
   expect(() => parseUserContextParams('context.sync', { ...ref, restartWindow: 'true' })).toThrow()
   expect(() => parseUserContextParams('context.sync', { ...ref, cursor: 'other' })).toThrow()
 })
+
+it('pins the original item, scope and exact disclosure separately from a send',()=>{
+  const target={spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'a',workspacePath:'/a'}}
+  const grant={...ref,userId:'local' as const,target,source,scope:{read:'summary' as const,range:{from:10,to:30}}}
+  expect(parseUserContextParams('context.subscribe',grant)).toEqual(grant)
+  for (const scope of [{read:'send'},{read:'summary',range:{from:30,to:10}},{read:'full',approve:true}])
+    expect(()=>parseUserContextParams('context.subscribe',{...grant,scope})).toThrow()
+  const sub={...grant,active:true,pending:false,reviewed:0,collectedAt:null,more:false,issue:null}
+  expect(()=>parseUserContextResult('context.subscribe',{...sub,scope:{read:'full'}},grant)).toThrow()
+  const event={id:'x',at:20,kind:'text',senderId:'a',text:'s',sequence:1,truncated:false}
+  for (const invalid of [{...event,resources:['secret']},{...event,at:30},{...event,updatedAt:20,updatedAtUs:43000}])
+    expect(()=>parseUserContextResult('context.events',{subscription:sub,events:[invalid],next:null},ref)).toThrow()
+  const approval={...op,source,text:'confirmed',origin:{subscriptionId:'elsewhere',sequence:2}}
+  const receipt={...approval,status:'disclosed',messageId:null}
+  expect(agentMuxModuleSkill('context')).toContain('amux context disclose')
+  expect(requiresLocalContextUser('context.disclose')).toBe(true)
+  expect(parseUserContextResult('context.disclose',receipt,approval)).toEqual(receipt)
+  for(const origin of [undefined,{...ref,sequence:1},{subscriptionId:'elsewhere',sequence:0}])
+    expect(()=>parseUserContextParams('context.disclose',{...approval,origin})).toThrow()
+  expect(()=>parseUserContextResult('context.approve',{...receipt,origin:{...approval.origin,sequence:9}},approval)).toThrow()
+})

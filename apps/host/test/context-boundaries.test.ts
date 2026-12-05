@@ -1,0 +1,255 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { ContextSignal, UserContextChannel } from '@agentmux/core'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { ContextMux } from '../src/context/amux/index.js'
+
+const person = { assertCurrent: async () => {} }
+const agent = { ...person,agent:{hostId:'local',agentSessionId:'main'} }
+const target = {spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'a',workspacePath:'/a'}}
+const source = { adapterId:'test',accountId:'user',channelId:'room' }
+const settings = {source,enabled:true,retention:'full' as const}
+const destination = {...source,channelId:'out'}
+const input = {subscriptionId:'in'}
+const grant = { ...input,source,userId:'local' as const,target }
+const output = {subscriptionId:'out'}
+const receive = {...grant,...output,source:destination}
+const op = {...output,operationId:'operation'}
+const proposal = {...op,source:destination,text:'approved copy',origin:{...input,sequence:1}}
+const range = {from:1000,to:3000}
+const message = (id: string, at = 1000): ContextSignal => ({
+  id,at,kind:'text',senderId:'author',text:'X'.repeat(560),mentions:['sensitive'],resources:['attachment']
+})
+const deleted: ContextSignal = {id:'a',at:1000,kind:'text',senderId:'author',text:'',deleted:true,updatedAt:4100}
+const page = (cursor: string,...events:ContextSignal[]) => ({cursor,more:false,events})
+const close: Array<() => unknown> = []
+afterEach(async () => { for (const f of close.splice(0).reverse()) await f() })
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(),'ctx-'))
+  const path = join(root,'user-context.sqlite')
+  const collect = vi.fn<UserContextChannel['collect']>()
+  const send = vi.fn<NonNullable<UserContextChannel['send']>>(async (_source,_body,check) => {
+    await check()
+    return {messageId:'receipt'}
+  })
+  const open = () => new ContextMux({
+    path, profile:vi.fn(), authorize:async t => t.spaceId,
+    channels:[{adapterId:'test',account:async()=>source.accountId,collect,send,capabilities:['account','send','range','history'],
+      openWindow:(_source,cursor,range)=>range?'range':cursor?'restart':'live'}]
+  })
+  let current=open()
+  close.push(()=>rmSync(root,{recursive:true,force:true}),()=>current.close())
+  return { root,path,collect,send,get owner(){return current},restart(){current.close();current=open()} }
+}
+
+it('keeps private versions out of existing grants until the shared connector confirms them, including tombstones',async()=>{
+  const f=fixture()
+  await f.owner.call('context.subscribe',grant,person)
+  await f.owner.call('context.source',settings,person)
+  f.collect.mockResolvedValueOnce(page('shared',message('a')))
+    .mockResolvedValueOnce(page('private',{...deleted,parentId:'private-parent'}))
+    .mockResolvedValueOnce(page('shared2',deleted))
+    .mockResolvedValueOnce(page('shared3',message('a')))
+  await f.owner.call('context.sync',input,agent)
+  await f.owner.call('context.review',{...input,sequence:1},agent)
+  await f.owner.call('context.collect',{source,range},person)
+  expect(await f.owner.call('context.events',input,agent)).toMatchObject({events:[],subscription:{pending:false}})
+  await expect(f.owner.call('context.read',{...input,sequence:1},agent)).rejects.toThrow()
+  await expect(f.owner.call('context.item',{source,sequence:1},person)).rejects.toThrow()
+  await f.owner.call('context.sync',input,agent)
+  expect((await f.owner.call('context.events',input,agent)).events).toEqual([{...deleted,sequence:3,truncated:false}])
+  await f.owner.call('context.review',{...input,sequence:3},agent)
+  f.restart()
+  expect((await f.owner.call('context.sync',input,agent)).pending).toBe(false)
+  expect((await f.owner.call('context.item',{source,sequence:3},person)).event).toEqual(deleted)
+})
+
+it('revoking the last subscription cannot create personal authority, and an explicit opt-in survives independent revoke',async()=>{
+  const f=fixture()
+  await f.owner.call('context.subscribe',grant,person)
+  await f.owner.call('context.revoke',input,person)
+  await expect(f.owner.call('context.sync',input,agent)).rejects.toThrow()
+  await expect(f.owner.call('context.collect',{source},person)).rejects.toThrow()
+  expect((await f.owner.call('context.sources',{},person)).sources).toEqual([])
+  await f.owner.call('context.source',settings,person)
+  await f.owner.call('context.subscribe',{...grant,subscriptionId:'second'},person)
+  await f.owner.call('context.revoke',{subscriptionId:'second'},person)
+  f.collect.mockResolvedValueOnce(page('1',message('manual')))
+  await f.owner.call('context.collect',{source},person)
+  expect(f.collect).toHaveBeenCalledOnce()
+  expect((await f.owner.call('context.history',{source},person)).events[0]!.id).toBe('manual')
+})
+
+it('ends only the requested stuck backfill and resumes the original live position without marking a gap complete',async()=>{
+  const f=fixture()
+  await f.owner.call('context.source',settings,person)
+  const retryAt = Date.now()+60000
+  f.collect.mockResolvedValueOnce(page('first',message('a')))
+    .mockRejectedValueOnce(Object.assign(new Error('secret'),{retryAt}))
+    .mockResolvedValueOnce(page('second',message('b')))
+  await f.owner.call('context.collect',{source},person)
+  const failed=await f.owner.call('context.collect',{source,range},person)
+  expect(failed.issue).toContain(new Date(retryAt).toISOString())
+  expect(failed.issue).not.toContain('secret')
+  f.restart()
+  await expect(f.owner.call('context.source',{...settings,cancelRange:{...range,to:2000}},person)).rejects.toThrow()
+  await expect(f.owner.call('context.source',{...settings,cancelRange:range},agent)).rejects.toThrow()
+  expect(await f.owner.call('context.source',{...settings,cancelRange:range},person)).toMatchObject({range:null,issue:null,coverage:'unknown'})
+  await f.owner.call('context.collect',{source},person)
+  expect(f.collect.mock.calls.map(c=>c[1])).toEqual(['live','range','first'])
+  expect((await f.owner.call('context.history',{source},person)).events.map(e=>e.id)).toEqual(['a','b'])
+})
+
+it('uses the original creation interval, bounds fields, skips platform reads and does not let retries widen a grant',async()=>{
+  const f=fixture()
+  await f.owner.call('context.source',settings,person)
+  f.collect.mockResolvedValueOnce(page('archive',message('before',999),message('start'),message('end',3000)))
+  await f.owner.call('context.collect',{source},person)
+  for (const read of ['metadata','summary','full'] as const) {
+    const ref={subscriptionId:read}
+    await f.owner.call('context.subscribe',{...grant,...ref,scope:{read,range}},person)
+    await expect(f.owner.call('context.subscribe',{...grant,...ref},person)).rejects.toThrow()
+    expect((await f.owner.call('context.sync',ref,agent)).pending).toBe(true)
+    const {events}=await f.owner.call('context.events',ref,agent)
+    expect(events.map(e=>e.id)).toEqual(['start'])
+    expect(events[0]!.text).toBe(read==='metadata'?'':'X'.repeat(240))
+    if (read==='full') expect((await f.owner.call('context.read',{...ref,sequence:2},agent)).event.text).toHaveLength(560)
+    else {
+      expect(events[0]).not.toHaveProperty('resources')
+      expect(events[0]).not.toHaveProperty('mentions')
+      await expect(f.owner.call('context.read',{...ref,sequence:2},agent)).rejects.toThrow()
+    }
+    await expect(f.owner.call('context.review',{...ref,sequence:3},agent)).rejects.toThrow()
+    expect((await f.owner.call('context.review',{...ref,sequence:2},agent)).pending).toBe(false)
+    await f.owner.call('context.revoke',ref,person)
+  }
+  expect(f.collect).toHaveBeenCalledOnce()
+})
+
+it('preserves microsecond ordering and late arrivals across restart and stale replay',async()=>{
+  const f=fixture(), edit=(us:number)=>({...message('a'),updatedAt:1000,updatedAtUs:us,text:String(us)})
+  await f.owner.call('context.source',settings,person)
+  f.collect.mockResolvedValueOnce(page('v1',message('a')))
+    .mockResolvedValueOnce(page('v2',edit(1000100),edit(1000101)))
+    .mockResolvedValueOnce(page('v3',edit(1000100),message('a'),message('late',900)))
+  await f.owner.call('context.collect',{source},person)
+  await f.owner.call('context.collect',{source},person)
+  f.restart()
+  await f.owner.call('context.collect',{source},person)
+  expect((await f.owner.call('context.history',{source},person)).events.map(e=>[e.sequence,e.id,e.updatedAtUs]))
+    .toEqual([[3,'a',1000101],[4,'late',undefined]])
+})
+
+async function setupDisclosure() {
+  const f=fixture()
+  await f.owner.call('context.subscribe',grant,person)
+  await f.owner.call('context.subscribe',receive,person)
+  f.collect.mockResolvedValueOnce(page('first',message('a')))
+  await f.owner.call('context.sync',input,agent)
+  return f
+}
+
+it('binds disclosure and separate send approval to the exact audience and original version in real CLI and RPC',async()=>{
+  const f=await setupDisclosure()
+  const server=new AgentMuxControlServer({socketPath:join(f.root,'s.sock'),coreClients:()=>[],userContext:f.owner})
+  await server.start()
+  close.push(()=>server.stop())
+  const cli=async(name:string,body:unknown)=>{
+    const r=await runCompiledObjectCli(['--endpoint','unix:'+server.path,'context',name,'--input','-'],objectCliEnvironment(f.root),JSON.stringify(body),30000)
+    expect(r.code,r.stdout+r.stderr).toBe(0)
+    return JSON.parse(r.stdout).result
+  }
+  await expect(f.owner.call('context.approve',proposal,person)).rejects.toThrow()
+  await expect(f.owner.call('context.disclose',proposal,agent)).rejects.toThrow()
+  expect((await cli('disclose',proposal)).status).toBe('disclosed')
+  expect((await f.owner.call('context.send',op,agent)).status).toBe('disclosed')
+  expect(f.send).not.toHaveBeenCalled()
+  await expect(f.owner.call('context.approve',{...proposal,text:'altered'},person)).rejects.toThrow()
+  await expect(f.owner.call('context.approve',{...op,source:destination,text:proposal.text},person)).rejects.toThrow()
+  expect((await cli('approve',proposal)).status).toBe('approved')
+  expect((await cli('send',op)).status).toBe('sent')
+  expect((await cli('inspect',op)).origin).toEqual(proposal.origin)
+  expect(f.send).toHaveBeenCalledOnce()
+  expect(f.send.mock.calls[0]!.slice(0,2)).toEqual([destination,{operationId:op.operationId,text:proposal.text}])
+},60000)
+
+it('checks the revision at the external write boundary and never retries an uncertain delivery after revocation',async()=>{
+  const f=await setupDisclosure()
+  await f.owner.call('context.disclose',proposal,person)
+  await f.owner.call('context.approve',proposal,person)
+  const write=vi.fn()
+  f.collect.mockResolvedValueOnce(page('changed',{...message('a'),updatedAt:3000}))
+  f.send.mockImplementationOnce(async(_s,_body,check)=>{
+    await f.owner.call('context.sync',input,agent)
+    await check()
+    write()
+    return {messageId:'wrong'}
+  })
+  await expect(f.owner.call('context.send',op,agent)).rejects.toThrow()
+  expect(write).not.toHaveBeenCalled()
+  const fresh={...proposal,operationId:'fresh',origin:{...input,sequence:2}}
+  await f.owner.call('context.disclose',fresh,person)
+  await f.owner.call('context.approve',fresh,person)
+  f.send.mockImplementationOnce(async(_s,_body,check)=>{
+    await check()
+    write()
+    throw new Error('unconfirmed')
+  })
+  const action={...output,operationId:fresh.operationId}
+  expect((await f.owner.call('context.send',action,agent)).status).toBe('unknown')
+  await f.owner.call('context.revoke',input,person)
+  f.restart()
+  expect((await f.owner.call('context.inspect',op,person)).status).toBe('revoked')
+  expect((await f.owner.call('context.inspect',action,person)).status).toBe('unknown')
+  expect((await f.owner.call('context.send',action,agent)).status).toBe('unknown')
+  expect(write).toHaveBeenCalledOnce()
+})
+
+it('keeps an ordinary grant and its pending check off the same source’s private archive even at 61000 items',async()=>{
+  const f=fixture()
+  await f.owner.call('context.subscribe',grant,person)
+  await f.owner.call('context.source',settings,person)
+  const db = new DatabaseSync(f.path)
+  try {
+    async function observe() {
+      const trace=vi.spyOn(DatabaseSync.prototype,'prepare')
+      const result=await f.owner.call('context.events',input,agent)
+      const queries=trace.mock.calls.map(([sql])=>sql)
+      trace.mockRestore()
+      expect(result).toMatchObject({events:[],subscription:{pending:false}})
+      const pending=queries.find(sql=>sql.includes('AS available'))
+      const history=queries.find(sql=>sql.includes('ORDER BY seq LIMIT'))
+      expect(pending).toBeDefined()
+      expect(history).toBeDefined()
+      const key=JSON.stringify(source)
+      const plan=[...db.prepare('EXPLAIN QUERY PLAN '+pending).all(key,0),
+        ...db.prepare('EXPLAIN QUERY PLAN '+history).all(key,0,11)]
+      expect(plan).toHaveLength(2)
+      for (const row of plan) expect(row.detail).toMatch(/SEARCH .* USING (?:COVERING )?INDEX by_channel/)
+      return queries.length
+    }
+    const baseline=await observe()
+    db.prepare(`WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<61000)
+      INSERT INTO personal_signals(seq,source,native,data) SELECT n,?,n,json_object('id',n,'at',n) FROM ids`)
+      .run(JSON.stringify(source))
+    const before=db.prepare('PRAGMA data_version').get()
+    expect(await observe()).toBe(baseline)
+    expect(db.prepare('PRAGMA data_version').get()).toEqual(before)
+  } finally {db.close()}
+})
+
+it('does not disclose another Mote’s record or an item available only as a preview',async()=>{
+  const f=await setupDisclosure()
+  const another={subscriptionId:'elsewhere'}
+  await f.owner.call('context.subscribe',{...grant,...another,target:{...target,spaceId:'other'}},person)
+  await expect(f.owner.call('context.disclose',{...proposal,origin:{...another,sequence:1}},person)).rejects.toThrow()
+  await f.owner.call('context.revoke',input,person)
+  const summary={subscriptionId:'preview'}
+  await f.owner.call('context.subscribe',{...grant,...summary,scope:{read:'summary'}},person)
+  await expect(f.owner.call('context.disclose',{...proposal,origin:{...summary,sequence:1}},person)).rejects.toThrow()
+  expect(f.send).not.toHaveBeenCalled()
+})

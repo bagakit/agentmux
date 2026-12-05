@@ -71,7 +71,7 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
     await current()
     return { events:[{ id:'external',kind:'text',senderId:'person',at:100,text:'new fact' }],more:false,cursor:'1' }
   })
-  const send = vi.fn<UserContextChannel['send']>(async (_source,_approval,current) => { await current(); return {messageId:'platform'} })
+  const send = vi.fn<NonNullable<UserContextChannel['send']>>(async (_source,_approval,current) => { await current(); return {messageId:'platform'} })
   const member = createHostMoteMembership(spatial)
   let external = false
   const audit = vi.fn(async () => {})

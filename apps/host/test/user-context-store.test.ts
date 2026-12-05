@@ -23,7 +23,7 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(),'user-context-')), path = join(root,'context.sqlite')
   disposers.push(() => rmSync(root,{ force: true, recursive: true }))
   const collect = vi.fn<UserContextChannel['collect']>().mockResolvedValue(page('p1','a','b'))
-  const send = vi.fn<UserContextChannel['send']>(async (_source,_input,current) => {
+  const send = vi.fn<NonNullable<UserContextChannel['send']>>(async (_source,_input,current) => {
     await current()
     return { messageId:'sent' }
   })
@@ -187,7 +187,7 @@ test('the Host keeps the first window through a failed sync and reopens the same
     queries.push(request.searchParams)
     const n = queries.length
     if (n === 1 || n === 3 || n === 4) throw Error('Private transport diagnostics')
-    const item = { message_id:'om_first',chat_id:source.channelId,create_time:String(syncSecond * 1000 - 2_000),
+    const item = { message_id:'om_first',chat_id:source.channelId,create_time:String(syncSecond * 1000 - 500),
       sender:{ id:'ou_user' },msg_type:'text',body:{ content:'{"text":"first"}' } }
     return ok({items:[item],has_more:n===2,page_token:'expired'})
   })
