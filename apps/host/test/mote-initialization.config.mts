@@ -4,7 +4,12 @@ import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import original from '../../../packages/core/test/a2a-resumed-inbox.config.mts'
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.MOTE_INITIALIZATION_MUTATION
-export default defineConfig({ ...original, plugins: [{ name: 'mote-initialization-original-source', enforce: 'pre',
+export default defineConfig({ ...original,
+  resolve: { alias: [
+    { find: '@agentmux/client-ui/components', replacement: resolve(root, 'packages/client-ui/src/components') },
+    { find: '@agentmux/client-ui/note', replacement: resolve(root, 'packages/client-ui/src/note') }
+  ] },
+  plugins: [{ name: 'mote-initialization-original-source', enforce: 'pre',
   resolveId(source) { if (source.startsWith('@agentmux/host/')) return resolve(root, 'apps/host/src', source.slice('@agentmux/host/'.length) + '.ts') },
   transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
@@ -31,4 +36,4 @@ export default defineConfig({ ...original, plugins: [{ name: 'mote-initializatio
     }
     return loaded === source ? null : { code: loaded, map: null }
   }
-}, ...original.plugins!], test: { ...original.test, include: ['apps/host/test/mote-initialization.test.ts'], testTimeout: 45_000, maxWorkers: 1, passWithNoTests: false } })
+}, ...original.plugins!], test: { ...original.test, include: ['apps/host/test/mote-initialization.test.ts', 'apps/host/test/mote-initialization-new-query.test.ts'], testTimeout: 45_000, maxWorkers: 1, passWithNoTests: false } })

@@ -18,11 +18,17 @@ import {createHostSpatialAgentControl} from '../../src/spatial-agent-control.js'
 import {ScratchTopics,readConfiguredExecutorChoices} from '../../src/mote-resources.js'
 import {directoryIdentity,homeZoneId,serializeMoteQuickMode} from '../../src/mote-model.js'
 import {fixtureHostExecutorOptions} from './configured-executor-owner.js'
-export async function createMoteConversationStartFixture(input:{providerId?:'codex'|'claude'|'grok';fallbackMain?:boolean;extraClients?:import('../../../../packages/core/src/public-rpc-service.js').AgentMuxRpcCoreClient[]}={}){
+export async function createMoteConversationStartFixture(input:{providerId?:'codex'|'claude'|'grok';fallbackMain?:boolean;nativeStartup?:boolean;extraClients?:import('../../../../packages/core/src/public-rpc-service.js').AgentMuxRpcCoreClient[]}={}){
  const closes:Array<()=>unknown|Promise<unknown>>=[]
  let configurationPath=''
  const h=await creationInputOwner(true,fixtureHostExecutorOptions(()=>configurationPath));closes.push(h.close)
  const providerId=input.providerId??'codex'
+ // The post-launch fixture normally has a PTY only. Startup scenarios explicitly
+ // declare a native subject and withhold its first binding until the test supplies it.
+ if(input.nativeStartup){
+  const provider=h.client.providers.get(providerId)
+  h.client.providers.replace({...provider,hook:{...provider.hook,processNativeIdentity:true}})
+ }
  if(providerId==='grok'){
   const provider=h.client.providers.get('grok')
   h.probe.mockResolvedValue({providerId:'grok',executable:'grok',installed:true,capabilities:provider.catalog.capabilities})

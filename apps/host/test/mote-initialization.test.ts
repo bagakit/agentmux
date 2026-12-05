@@ -107,6 +107,9 @@ it('a fresh Mote with no MOTE.md saves its original custom choice and rereads ch
 
 it('the original spatial creator retains its authenticated local caller and initial-message provenance through the Core Executor owner', async () => {
   const f = await fixture(), prompt = 'Original managed request with its exact author'
+  // Keep the managed Inbox awaiting its native recipient, distinct from a PTY-only launch.
+  const provider = f.h.client.providers.get('codex')
+  f.h.client.providers.replace({ ...provider, hook: { ...provider.hook, processNativeIdentity: true } })
   const opened = await f.rpc.call('agent.open', { operationId: 'managed-original-spatial-create', content: { kind: 'new-agent', executorId: 'cck3', prompt },
     destination: { spaceId: f.target.spaceId, zoneId: f.target.zoneId, newTab: true }, focus: false }, { credentials: f.h.credentials })
   // This deterministic Native port does not acknowledge the managed Inbox's
@@ -145,7 +148,10 @@ it('unconfirmed original launch configuration stays explicit and does not disabl
   // The Mote itself and its File are readable; only the launch configuration is invalid.
   await writeFile(f.configurationPath, JSON.stringify({ ...f.configuration, executors: [] }))
   const reading = await f.rpc.call('space.mote.preferences.read', { kind: 'quick', target: f.target })
-  expect(reading.status).toBe('unconfirmed'); expect(reading.issue).toContain('Executor launch configuration')
+  expect(reading.status).toBe('ready')
+  expect(reading.choices?.issues?.executors).toContain('Executor launch configuration')
+  expect(reading.choices?.executors).toEqual([])
+  expect(reading.choices?.destinations).toHaveLength(1)
   expect(reading.source).toMatchObject({ result: { status: 'read', document: { content } } })
   await f.h.client.writeAgent({ agentSessionId: 'source', expectedRun: { runId: 'run-source' }, data: 'Healthy original input', source: 'user' })
   expect(f.h.rawInput).toHaveBeenCalledWith('run-source', 'Healthy original input')

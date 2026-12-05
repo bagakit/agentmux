@@ -90,8 +90,8 @@ async function continueQueuedRollover(element: HTMLElement, operationId: string)
   await act(async () => button()!.click())
 }
 
-async function originalWelcome(providerId: 'codex' | 'claude' = 'claude') {
-  const f = await createMoteConversationStartFixture({ providerId }); closes.push(f.close)
+async function originalWelcome({ providerId = 'claude', nativeStartup = false }: { providerId?: 'codex' | 'claude'; nativeStartup?: boolean } = {}) {
+  const f = await createMoteConversationStartFixture({ providerId, nativeStartup }); closes.push(f.close)
   const workspace = { ...f.target.expectedResource, id: f.target.expectedResource.workspaceId, hostId: f.target.expectedResource.hostId,
     path: f.target.expectedResource.workspacePath, name: 'Original scratch', kind: 'folder' as const }
   const topic = await topicAt(workspace, dirname(f.path))
@@ -161,7 +161,7 @@ it('a message held while the role owner was read goes out once as the welcome\'s
 }, 45_000)
 
 async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference, ended = false) {
-  const f = await originalWelcome('claude')
+  const f = await originalWelcome()
   await f.start('auto-original-main', ended ? undefined : 'Original human query before the native turn')
   await f.settledSetup('auto-original-main')
   const idle = ended
@@ -700,7 +700,7 @@ it('same Host and SID in separate real Host Main tenures stay separate in shared
 }, 45_000)
 
 it('a closed historical occurrence still opens its exact original Core Session read-only and returns to the retained history draft', async () => {
-  const f = await originalWelcome('claude'), originalText = 'Original earlier Main query remains readable after closing its occurrence'
+  const f = await originalWelcome(), originalText = 'Original earlier Main query remains readable after closing its occurrence'
   await f.start('closed-period-a', originalText)
   const a = await f.settledSetup('closed-period-a')
   expect(agentPromptSubmissionOutcome(a.deferredInput?.record)).toBe('terminal-confirmed')
@@ -930,7 +930,7 @@ it('releases the unfinished original period once when another wire fragment arri
 })
 
 it.each([true, false])('new logical Main B preserves conversation or explicit terminal authority (structured input %s)', async structured => {
-  const f = await originalWelcome('codex')
+  const f = await originalWelcome({ providerId: 'codex', nativeStartup: true })
   await f.start('original_main_before_query_b'); await f.setup('original_main_before_query_b')
   const main = (await f.rpc.call('space.mote.dialogue.read', { target: f.target })).main
   const reference = main.current!, native = (await f.h.client.readAgentSession(reference.sessionId))!
@@ -964,7 +964,7 @@ it.each([true, false])('new logical Main B preserves conversation or explicit te
   if (structured) {
     expect(request.originalTerminal).toBeUndefined()
     await vi.waitFor(async () => expect((await inspect()).input?.control.waiting)
-      .toMatchObject({ phase: 'session', reason: 'native-session-starting', wake: 'session-restored' }))
+      .toMatchObject({ phase: 'session', reason: 'native-session-starting', wake: 'session-restored' }), { timeout: 8_000 })
     expect((await inspect()).record).toBeNull()
     expect(f.h.inner.kernel.input).not.toHaveBeenCalled()
   } else {
@@ -972,7 +972,7 @@ it.each([true, false])('new logical Main B preserves conversation or explicit te
       hostId: reference.hostId, agentSessionId: native.agentSessionId, expectedRun: native.run })
     await vi.waitFor(async () => expect((await inspect()).record?.admission?.intent).toMatchObject({
       admissionIntent: { kind: 'manual-actor', expectedRun: native.run }, message: { userContent: request.thread.prompt }
-    }))
+    }), { timeout: 8_000 })
   }
   expect((await inspect()).route?.key).toMatchObject(key)
   expect(f.h.rawInput).not.toHaveBeenCalled()

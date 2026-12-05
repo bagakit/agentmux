@@ -5,7 +5,7 @@ let close: (() => Promise<void>) | undefined
 afterEach(async () => { await close?.(); close = undefined; vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 it('a new logical Main Query stays on its original input while native startup is unconfirmed; explicit terminal input remains usable', async () => {
-  const f = await createMoteConversationStartFixture(); close = f.close
+  const f = await createMoteConversationStartFixture({ nativeStartup: true }); close = f.close
   await f.start('main-before-new-query')
   expect((await f.setup('main-before-new-query')).binding).toBe('confirmed')
   const main = (await f.rpc.call('space.mote.dialogue.read', { target: f.target })).main
