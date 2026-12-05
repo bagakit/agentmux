@@ -21,7 +21,7 @@ import { noteHistoryCoreTarget, readNoteFileHistory } from './lib/note-history-s
 import { createSourceFilesWorkbench, emptySourceFilesInputs, mutationQuery, sameFilesRuntime, selectedMutationLocation, type DeleteEntryKind, type FileMutationLocation, sourceFilesWorkspaceMatches, type SourceFilesInputs } from './lib/source-files-workbench'
 import { captureFileEffect, applyFileEffect } from './lib/file-mutation-projection'
 import type { FileWorkbenchState } from './lib/file-workbench-state'
-import { fileSourceDisplayWorkspaceId, fileSourceWorkspace, fileSourceWorkspaceId, fileViewSourcePointer, mainFileReaderMatches, moveFileViewSourcePointer, projectFileSourceWorkspaces, restoreFileSourceDocuments } from './lib/file-source-workspace'
+import { ambientFileSource, fileSourceDisplayWorkspaceId, fileSourceWorkspace, fileSourceWorkspaceId, fileViewSourcePointer, mainFileReaderMatches, moveFileViewSourcePointer, projectFileSourceWorkspaces, restoreFileSourceDocuments } from './lib/file-source-workspace'
 import type { SourceFilesLocator, SourceFilesResolution } from '../../shared/source-files'
 import type { FolderDirectoryRegistration } from '@agentmux/core/space-folder'
 import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
@@ -3068,7 +3068,7 @@ async function readWorkspaceFileDocument(workspaceId: string, path: string, orig
   }
   const heldMain = state.documents[documentKey(workspaceId, path)]?.manualObservation
   const input = candidateSource ?? (heldMain || retainedSshFileTarget(state, documentKey(workspaceId, path)) ||
-    topicFileDirectory(workspaceId, path) ? undefined : state.sourceFilesInputs.selections[workspaceId])
+    topicFileDirectory(workspaceId, path) ? undefined : ambientFileSource(state.sourceFilesInputs, workspaceId, path))
   if (input?.locator && sourceFilesWorkspaceMatches(input.workspace, originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph()))) {
     const read = await api.sourceFiles.call(input.target, 'file.read', sourceFilesQuery(input.locator, path))
     const current = useAppStore.getState().sourceFilesInputs.selections[workspaceId]
@@ -3276,7 +3276,7 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
   const ownsRequest = () => documentLifetime(key) === openedLifetime && fileOpenRequests.get(key) === request
   const admitted = () => ownsRequest() && resourceCurrent() && !useAppStore.getState().documents[key]
   const releaseObservation = async () => { await observing?.finish(useAppStore.getState()) }
-  const request: Promise<boolean> = Promise.resolve().then(async () => {
+  const request: Promise<boolean | 'missing'> = Promise.resolve().then(async () => {
     try {
       // Invalidation during this read must refresh the attached revision once it has an owner.
       const invalidationSequence = fileInvalidationSequences.get(key)
@@ -3311,7 +3311,8 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
             : result.status === 'directory'
               ? { kind: 'read-error', code: 'WORKSPACE_FILE_IS_DIRECTORY', message: `Not a file: ${path}` }
               : { kind: 'read-error', code: result.code, message: result.message, ...originalSsh }))
-        return false
+        // A concurrent explicit open may need its own Note identity lookup.
+        return result.status === 'deleted' ? 'missing' : false
       }
       const native = mainFileReaderMatches(displayWorkspace, mainWorkspace, path, result.document.readSource, view?.surface.documentScope)
       if (!native) {
@@ -13755,7 +13756,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     const view = { tabId, surface }
     const sshProblem = originalSshFileProblem(get(), fileDocumentWorkspace(surface), surface.path, view)
-    if (!get().documents[key] && (issue?.kind === 'binary' || issue?.kind === 'read-error' || sshProblem)) {
+    if (!get().documents[key] && (issue?.kind === 'deleted' || issue?.kind === 'binary' || issue?.kind === 'read-error' || sshProblem)) {
       if (sshProblem === ORIGINAL_FILE_HOST_CHANGED) return
       const explicitTarget = sshProblem === ORIGINAL_SSH_FILE_UNCONFIRMED
         ? workspaceSshFileTarget(get().config, get().config?.workspaces.find(workspace => workspace.id === fileDocumentWorkspace(surface)))

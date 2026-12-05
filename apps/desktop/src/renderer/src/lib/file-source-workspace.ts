@@ -1,3 +1,5 @@
+import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
+import { isNoteMarkdownPath } from '@agentmux/core/note-format'
 import type { FileDocument, WorkspaceRecord } from '../../../shared/contracts'
 import type { SourceFileReadLocation } from '../../../shared/source-files'
 import type { FileWorkbenchState } from './file-workbench-state'
@@ -5,6 +7,11 @@ import type { SourceFileReadPointer, SourceFilesInputs } from './source-files-wo
 import { documentKey, fileDocumentWorkspace, fileViewPointerKey, type FileWorkbenchSurface, type WorkbenchTab } from './workbench-tabs'
 
 const prefix = 'file-source-workspace:'
+
+/** Browsing Files on a different Runtime does not move the library's original Note. */
+export function ambientFileSource(inputs: SourceFilesInputs, workspaceId: string, path: string) {
+  return workspaceId === NOTES_WORKSPACE_ID && isNoteMarkdownPath(path) ? undefined : inputs.selections[workspaceId]
+}
 
 /** The Desktop's native reader only accepts its own Workspace-relative resource. */
 export function mainFileReaderMatches(workspaceId: string, workspace: { hostId: string; path: string } | undefined, path: string,
