@@ -1,4 +1,4 @@
-import type { AutomationHookReceipt } from '@agentmux/core'
+import type { AutomationHookReceipt, AutomationHookResultMap } from '@agentmux/core'
 import { isMoteHeartbeatSchedule, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DateTime } from 'luxon'
@@ -87,6 +87,48 @@ function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: numb
 }
 
 type EventDetails = ReturnType<typeof eventDetails>
+
+function HookMatches({ target, receiptId }: { target: MotePreferencesTarget; receiptId: number }) {
+  const [request, setRequest] = useState<{ after?: number }>()
+  const [page, setPage] = useState<AutomationHookResultMap['automation.hits']>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!request) return
+    let current = true
+    setFailed(false)
+    setPage(undefined)
+    void api.automation.call('automation.hits', { target, receiptId, limit: 3, ...request }).then(
+      value => {
+        if (!current) return
+        if (value.receiptId === receiptId) setPage(value)
+        else setFailed(true)
+      },
+      () => { if (current) setFailed(true) }
+    )
+    return () => { current = false }
+  }, [request])
+  return <>
+    <button type="button" className="mote-calendar__reader-action" aria-expanded={!!request}
+      onClick={() => { setPage(undefined); setRequest(request ? undefined : {}) }}>
+      {request ? 'Hide matches' : 'Show matches'}
+    </button>
+    {request && (failed ? <>
+      <p className="mote-calendar__period-empty" role="status">Couldn’t check matching messages.</p>
+      <button type="button" className="mote-calendar__reader-action" onClick={() => setRequest({ ...request })}>Retry matches</button>
+    </> : !page ? <p className="mote-calendar__period-empty" role="status">Checking matches…</p> : <>
+      {!page.items.length && <p className="mote-calendar__period-empty">No matches available.</p>}
+      {page.items.map(item => <p key={item.sequence} className="mote-calendar__original-input">
+        <small>#{item.sequence}</small>{' '}
+        <bdi>{item.issue || (item.state === 'unavailable' ? 'Unavailable' :
+          item.preview ? item.preview + (item.truncated ? '…' : '') : 'No text preview')}</bdi>
+      </p>)}
+      {page.next !== null && <button type="button" className="mote-calendar__reader-action"
+        onClick={() => setRequest({ after: page.next! })}>Next matches</button>}
+      {request.after !== undefined && <button type="button" className="mote-calendar__reader-action"
+        onClick={() => setRequest({})}>First matches</button>}
+    </>)}
+  </>
+}
 
 function EventTime({ at, timezone }: { at: number; timezone: string }) {
   const time = DateTime.fromMillis(at, { zone: timezone })
@@ -266,6 +308,8 @@ export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh,
           <small>{execution.count === 1 ? '1 match' : formatCount.format(execution.count) + ' matches'} · Rule v{execution.revision}</small>
           {execution.issue && <p className="mote-calendar__original-input">{execution.issue}</p>}
         </div>}
+        {active && disclosure.open && execution && hookTarget &&
+          <HookMatches key={JSON.stringify([hookTarget, event.hook.id, hookRefresh])} target={hookTarget} receiptId={event.hook.id} />}
         {session && execution.threadId && <button type="button" className="mote-calendar__reader-action" onClick={() => onOpenHookThread(session)}>
           Open original Thread<Forward size={12} aria-hidden />
         </button>}

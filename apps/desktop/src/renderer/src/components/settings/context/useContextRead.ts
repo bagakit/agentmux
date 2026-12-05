@@ -4,7 +4,7 @@ import type { UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
 
 /** Retire late replies when leaving a page or choosing another source, filter or record. */
-export function useContextRead<M extends 'context.ls' | 'context.events' | 'context.connectors' | 'context.sources' | 'context.history' | 'context.item'>(
+export function useContextRead<M extends 'context.ls' | 'context.events' | 'context.connectors' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'>(
   active: boolean, method: M, input: UserContextParamsMap[M]
 ) {
   const [revision, refresh] = useState(0)

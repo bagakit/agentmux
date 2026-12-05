@@ -5,7 +5,9 @@ import type { AutomationHookParamsMap } from '@agentmux/core'
 import { hookLabels, threadLabels, type HookRule } from '../../../lib/mote-automation'
 
 type RuleInput = NonNullable<AutomationHookParamsMap['automation.hook']['rule']>
-type Draft = { revision: number; thread: RuleInput['thread']; prompt: string; quiet: string; limit: string }
+type Draft = { revision: number; thread: RuleInput['thread']; access: RuleInput['access']; prompt: string; quiet: string; limit: string }
+
+const accessLabels = { hits: 'Matched messages', around: 'Matches and nearby messages' }
 
 function milliseconds(seconds: string) {
   return /^\d+(?:\.\d{1,3})?$/.test(seconds) ? Math.round(Number(seconds) * 1000) : NaN
@@ -19,7 +21,7 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
   const title = hookLabels[event]
   const revision = rule?.revision ?? 0
   const open = () => setDraft({
-    revision, thread: rule?.thread ?? 'reuse', prompt: rule?.prompt ?? '',
+    revision, thread: rule?.thread ?? 'reuse', access: rule?.access, prompt: rule?.prompt ?? '',
     quiet: String(rule ? rule.debounceMs / 1000 : event === 'group' ? 30 : 1),
     limit: String(rule ? rule.maxWaitMs / 1000 : event === 'group' ? 120 : 10)
   })
@@ -27,22 +29,22 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
   const maxWaitMs = milliseconds(draft?.limit ?? '')
   const stale = draft && draft.revision !== revision
   const invalidTime = !(debounceMs >= 0 && maxWaitMs > 0 && maxWaitMs >= debounceMs && maxWaitMs <= 3600000)
-  const unchanged = rule && draft && draft.prompt === rule.prompt && draft.thread === rule.thread &&
+  const unchanged = rule && draft && draft.prompt === rule.prompt && draft.thread === rule.thread && draft.access === rule.access &&
     debounceMs === rule.debounceMs && maxWaitMs === rule.maxWaitMs
   const submit = async () => {
     if (draft && await onSave(rule?.enabled ?? true, {
-      event, thread: draft.thread, prompt: draft.prompt, debounceMs, maxWaitMs, revision: draft.revision
+      event, thread: draft.thread, ...(draft.access && { access: draft.access }), prompt: draft.prompt, debounceMs, maxWaitMs, revision: draft.revision
     })) setDraft(undefined)
   }
   return <section className="hook-rule" aria-label={title}>
     <div className="context-line">
       <div>
         <strong>{title}</strong>
-        {rule && <p>{rule.enabled ? 'Enabled' : 'Paused'} · {threadLabels[rule.thread]} · v{revision}</p>}
+        {rule && <p>{rule.enabled ? 'Enabled' : 'Paused'} · {threadLabels[rule.thread]} · v{revision} · {rule.access ? accessLabels[rule.access] : 'Count only'}</p>}
       </div>
       <div className="context-actions">
         {rule && <Button disabled={saving || (!available && !rule.enabled)} aria-label={(rule.enabled ? 'Pause ' : 'Resume ') + title}
-          onClick={() => void onSave(!rule.enabled, { event, revision, thread: rule.thread, prompt: rule.prompt,
+          onClick={() => void onSave(!rule.enabled, { event, revision, thread: rule.thread, ...(rule.access && { access: rule.access }), prompt: rule.prompt,
             debounceMs: rule.debounceMs, maxWaitMs: rule.maxWaitMs })}>{rule.enabled ? 'Pause' : 'Resume'}</Button>}
         {!draft && <Button disabled={saving} aria-label={(rule ? 'Edit ' : 'Set up ') + title} onClick={open}>{rule ? 'Edit' : 'Set up'}</Button>}
       </div>
@@ -52,11 +54,22 @@ export function HookRuleEditor({ event, rule, available, saving, onSave }: {
       <label>Prompt<Textarea rows={3} aria-label="Hook prompt" maxLength={8192} placeholder="What should this Mote do when messages arrive?"
         value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} /></label>
       <label>Thread<NativeSelect aria-label="Hook Thread" value={draft.thread}
-        onChange={e => setDraft({ ...draft, thread: e.target.value as Draft['thread'] })}>
+        onChange={e => setDraft({ ...draft, thread: e.target.value as Draft['thread'], access: undefined })}>
         <option value="reuse">{threadLabels.reuse}</option>
         <option value="shared">{threadLabels.shared}</option>
       </NativeSelect></label>
-      <p>{draft.thread === 'shared' ? 'Other schedules and hooks for this Mote can use the same conversation.' : 'Only this rule uses this conversation.'}</p>
+      {draft.thread === 'shared' ? <p>Shared Threads receive only the match count. Other schedules and hooks can use this Thread.</p> : <>
+        <label>What this dedicated Thread can read
+          <NativeSelect aria-label="Hook message access" value={draft.access ?? ''}
+            onChange={e => setDraft({ ...draft, access: (e.target.value || undefined) as Draft['access'] })}>
+            <option value="">Count only</option>
+            <option value="hits">{accessLabels.hits}</option>
+            <option value="around">{accessLabels.around}</option>
+          </NativeSelect>
+        </label>
+        {draft.access && <p>{draft.access === 'around' ? 'Includes a limited number of nearby shared messages. ' : ''}This subscription’s reading limits apply.</p>}
+      </>}
+      {(draft.access || rule?.access) && <p>Changing access leaves previously read messages in the Thread.</p>}
       <div className="hook-timing">
         <label>Quiet time (s)<TextInput aria-label="Quiet time (s)" inputMode="decimal" value={draft.quiet}
           onChange={e => setDraft({ ...draft, quiet: e.target.value })} /></label>

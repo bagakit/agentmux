@@ -16,7 +16,7 @@ const scenes = {
   },
   sources: {
     title: 'Choose what to keep',
-    description: 'Save one page at a time on this Host, starting with the last 24 hours. You decide what to share with a Mote.',
+    description: 'Collect on demand or in the background, starting with the last 24 hours. You decide what to share with a Mote.',
     art: [folio]
   },
   access: {

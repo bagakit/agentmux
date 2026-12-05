@@ -12,15 +12,17 @@ import { AccountPicker, channelHint, ConversationIdHelp, humanConnectorPage, val
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 
-type Policy = Pick<HumanSource, 'enabled' | 'retention'>
-const defaultPolicy: Policy = { enabled: true, retention: 'metadata' }
+type Policy = Pick<HumanSource, 'enabled' | 'retention' | 'continuous'>
+const defaultPolicy: Policy = { enabled: true, continuous: false, retention: 'metadata' }
 
 function PolicyFields({ value, onChange }: { value: Policy; onChange(value: Policy): void }) {
   return <>
     <div className="context-policy">
       <label>Personal collection
-        <NativeSelect value={value.enabled ? 'on' : 'off'} onChange={e => onChange({ ...value, enabled: e.target.value === 'on' })}>
-          <option value="on">Enabled · on demand</option>
+        <NativeSelect value={!value.enabled ? 'off' : value.continuous ? 'background' : 'on'}
+          onChange={e => onChange({ ...value, enabled: e.target.value !== 'off', continuous: e.target.value === 'background' })}>
+          <option value="on">On demand</option>
+          <option value="background">In the background</option>
           <option value="off">Off</option>
         </NativeSelect>
       </label>
@@ -31,7 +33,37 @@ function PolicyFields({ value, onChange }: { value: Policy; onChange(value: Poli
         </NativeSelect>
       </label>
     </div>
-    <p>{value.retention === 'metadata' ? 'New personal records omit message bodies and attachments.' : 'New personal records include text and resource references.'} Existing records and Mote subscriptions stay in place.</p>
+    <p>{value.retention === 'metadata'
+      ? 'Personal history, shared chats and hooks will save only metadata for new messages.'
+      : 'New records can include message text and attachment references.'} Saved history and Mote permissions stay unchanged.</p>
+  </>
+}
+
+function ConversationPicker({ account, channelId, onSelect }: {
+  account: Omit<ContextSource, 'channelId'>; channelId: string; onSelect(id: string): void
+}) {
+  const [open, setOpen] = useState(false)
+  const [after, setAfter] = useState<string>()
+  const { page, error, reload } = useContextRead(open, 'context.discover', { ...account, ...(after && { after }) })
+  if (!open) return <div><Button onClick={() => setOpen(true)}>Browse conversations</Button></div>
+  const issue = error || (page && (page.accountId !== account.accountId || page.adapterId !== account.adapterId)
+    ? 'Account changed. Check the account again.' : '')
+  return <>
+    {issue ? <div className="context-line"><p role="alert">{issue}</p><Button onClick={reload}>Retry</Button></div> :
+      !page ? <p role="status">Loading conversations…</p> :
+        !page.conversations.length ? <p>No conversations on this page.</p> :
+          <label>Conversations
+            <NativeSelect aria-label="Conversations" value={channelId} onChange={e => onSelect(e.target.value)}>
+              <option value="">Choose a conversation</option>
+              {page.conversations.map(({ channelId: id, name }) =>
+                <option key={id} value={id}>{name ? name + ' · ' + id : id}</option>)}
+            </NativeSelect>
+          </label>}
+    <div className="context-actions">
+      {after && <Button onClick={() => setAfter(undefined)}>First conversations</Button>}
+      {!issue && page?.next && <Button onClick={() => setAfter(page.next!)}>Next conversations</Button>}
+      <Button onClick={() => { setOpen(false); setAfter(undefined) }}>Close list</Button>
+    </div>
   </>
 }
 
@@ -55,6 +87,8 @@ function AddSource({ active, initialAdapter, onSaved, cancel }: {
     <AccountPicker active={active} initialAdapter={initialAdapter} onReset={resetAccount}
       onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
     {account && <>
+      {active && <ConversationPicker account={account} channelId={channelId}
+        onSelect={id => { setChat(id); action.resolve() }} />}
       <label>Conversation ID
         <TextInput spellCheck={false} value={chat} placeholder={channelHint(account.adapterId)}
           onChange={e => { setChat(e.target.value); action.resolve() }} />
@@ -63,7 +97,7 @@ function AddSource({ active, initialAdapter, onSaved, cancel }: {
       <ConversationIdHelp adapterId={account.adapterId} />
       <PolicyFields value={policy} onChange={value => { setPolicy(value); action.resolve() }} />
       <div className="context-line">
-        <p>Saving replaces the settings for this conversation. Collect messages separately.</p>
+        <p>Saving replaces this conversation’s settings.</p>
         <Button variant="primary" disabled={!valid} onClick={() => void action.run(async () => {
           onSaved(await api.userContext.call('context.source', { source: { ...account, channelId }, ...policy }))
         })}>{action.saving ? 'Saving…' : 'Save source'}</Button>
@@ -75,15 +109,15 @@ function AddSource({ active, initialAdapter, onSaved, cancel }: {
 
 function SourceRow({ initial, onNavigate }: { initial: HumanSource; onNavigate: SettingsPaneProps['onNavigate'] }) {
   const [item, update] = useState(initial)
-  const { source, enabled, issue, more, range, retention } = item
+  const { source, enabled, continuous = false, issue, more, range, retention } = item
   const [tool, setTool] = useState<'policy' | 'history' | 'range' | 'cancel'>()
-  const [policy, setPolicy] = useState<Policy>({ enabled, retention })
+  const [policy, setPolicy] = useState<Policy>({ enabled, continuous, retention })
   const [draft, setDraft] = useState({ from: '', to: '' })
   const requested = parseRange(draft)
   const action = useSettingsSave()
   function choose(next?: typeof tool) {
     action.resolve()
-    setPolicy({ enabled, retention })
+    setPolicy({ enabled, continuous, retention })
     setTool(tool === next ? undefined : next)
   }
   function collect(options: Pick<UserContextParamsMap['context.collect'], 'range' | 'restartWindow'> = {}) {
@@ -95,8 +129,7 @@ function SourceRow({ initial, onNavigate }: { initial: HumanSource; onNavigate: 
   }
   function save(next: Policy, cancelRange?: NonNullable<typeof range>) {
     void action.run(async () => {
-      const check = cancelRange ? { cancelRange, expectedRevision: item.revision } : { expectedPolicy: { enabled, retention } }
-      update(await api.userContext.call('context.source', { source, ...next, ...check }))
+      update(await api.userContext.call('context.source', { source, ...next, expectedRevision: item.revision, ...(cancelRange && { cancelRange }) }))
       setTool(undefined)
     })
   }
@@ -105,7 +138,7 @@ function SourceRow({ initial, onNavigate }: { initial: HumanSource; onNavigate: 
   return <li data-personal-source={source.channelId}>
     <div className="context-line">
       <ConversationTitle source={source} />
-      <strong className="context-source-state" data-enabled={enabled}>{enabled ? 'On demand' : 'Off'}</strong>
+      <strong className="context-source-state" data-enabled={enabled}>{!enabled ? 'Off' : continuous ? 'Background' : 'On demand'}</strong>
     </div>
     <p>Account <code>{source.accountId}</code> · {retention === 'full' ? 'Full messages' : 'Metadata only'}</p>
     <p>{item.collectedAt === null ? 'No confirmed collection' : 'Last collected ' + new Date(item.collectedAt).toLocaleString()}
@@ -127,7 +160,7 @@ function SourceRow({ initial, onNavigate }: { initial: HumanSource; onNavigate: 
       {tool === 'policy' && <div className="context-detail">
         <PolicyFields value={policy} onChange={setPolicy} />
         <div className="context-actions">
-          <Button variant="primary" disabled={policy.enabled === enabled && policy.retention === retention} onClick={() => save(policy)}>Save changes</Button>
+          <Button variant="primary" disabled={policy.enabled === enabled && policy.continuous === continuous && policy.retention === retention} onClick={() => save(policy)}>Save changes</Button>
           <Button onClick={() => choose()}>Cancel</Button>
         </div>
       </div>}
@@ -144,7 +177,7 @@ function SourceRow({ initial, onNavigate }: { initial: HumanSource; onNavigate: 
       {tool === 'cancel' && range && <div className="context-detail">
         <p>Stop the pending backfill for these dates? Saved messages and the regular collection position will stay in place.</p>
         <div className="context-actions">
-          <Button variant="danger" onClick={() => save({ enabled, retention }, range)}>Stop backfill</Button>
+          <Button variant="danger" onClick={() => save({ enabled, continuous, retention }, range)}>Stop backfill</Button>
           <Button onClick={() => choose()}>Keep backfill</Button>
         </div>
       </div>}

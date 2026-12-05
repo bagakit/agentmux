@@ -175,7 +175,7 @@ export function AccountPicker({ initialAdapter, ...props }: AccountEvents & { ac
 }
 
 const labels: Record<ContextCapability, string> = {
-  account: 'Account check', history: 'History', range: 'Date range', edits: 'Edits', deletions: 'Deletions',
+  account: 'Account check', discover: 'Browse conversations', history: 'History', range: 'Date range', edits: 'Edits', deletions: 'Deletions',
   send: 'Send with approval', automation: 'Automation events',
   ingress: 'Incoming messages', publish: 'Publishing', rooms: 'Rooms', api: 'API'
 }
