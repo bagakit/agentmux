@@ -34,6 +34,8 @@
     "lint:test-source-assertions": "node scripts/lint-test-source-assertions.mjs",
     "verify:docs": "node --test scripts/verify-docs.node-test.mjs && node scripts/verify-docs.mjs",
     "verify:quality-gates": "node scripts/verify-quality-gates.mjs",
+    "benchmark:list": "node scripts/verify-quality-gates.mjs --benchmarks",
+    "benchmark:run": "node scripts/verify-quality-gates.mjs --run",
     "check": "pnpm build:test-dependencies && pnpm -r typecheck && pnpm test:built && pnpm -r --filter '!@agentmux/host...' --filter '!@agentmux/browser...' --filter '!@agentmux/browser-mcp' --filter '!agentmux-workspace' build",
     "verify:survey-opening": "node apps/desktop/scripts/verify-survey-opening.mjs",
     "update:renderer": "pnpm --config.enable-pre-post-scripts=true --filter @agentmux/desktop build && node apps/desktop/scripts/update-renderer.mjs",
