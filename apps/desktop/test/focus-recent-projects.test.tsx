@@ -185,3 +185,27 @@ it('unrelated loaded timeline changes do not rerender the real lane consumer or 
   expect(render.mock.calls.length).toBe(baseline); expect(recent()[0]).toBe(original)
   expect(api.sessions.historySources).toHaveBeenCalledTimes(calls)
 })
+
+it.each([8, 512])('opening a live card skips the %i unchanged saved timelines and still accepts a new visit', async count => {
+  const entries = Array.from({ length: count }, (_, index) => visit('saved-' + index, 'past', 72))
+  const reads = new Set<string>()
+  const timelines = Object.fromEntries(entries.map(({ sessionId }) => [sessionId, {
+    get agentSessionId() { reads.add(sessionId); return sessionId },
+    sourceHostId: 'local', revision: 1, items: []
+  }]))
+  const live = agent('healthy')
+  await mount(entries, { sessions: [live], timelines })
+  expect(reads.size).toBe(count)
+  expect(past().map(row => row.dataset.retainedProject)).toEqual([key('past')])
+  reads.clear()
+  const card = container.querySelector<HTMLButtonElement>('button.focus-context[data-session-id="healthy"]')!
+  await act(async () => card.click())
+  const state = useAppStore.getState()
+  expect(state.agentFocus.execution.history[0]).toMatchObject({ sessionId: live.id, identity: { project: { id: 'current' } } })
+  expect(state.agentFocus.execution.history).toHaveLength(count + 1)
+  expect(state.agentComposerDrafts.healthy).toBe('Original unsent draft')
+  expect(reads.size).toBe(0)
+  await act(async () => useAppStore.setState({ agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution,
+    history: [visit(entries[0]!.sessionId, 'past', 1), ...entries.slice(1)] } } }))
+  expect(recent().map(row => row.dataset.recentProject)).toContain(key('past'))
+})
