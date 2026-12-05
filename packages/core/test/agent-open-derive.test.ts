@@ -89,7 +89,7 @@ describe('agent open --derive', () => {
     await expect(parseAgentMuxCliInvocation(['agent', 'open', '--derive', 'review', ...destination])).rejects.toThrow()
     await expect(parseAgentMuxCliInvocation(['agent', 'open', '--executor', 'codex', '--from-session', 'original-session', ...destination])).rejects.toThrow('--from-session requires --derive')
     expect(agentMuxCommandHelp('agent.open')).toContain('--derive ACTION --from-session')
-    expect(agentMuxCommandHelp('agent.open')).toContain('For multiple-only actions select the source Agents in Focus')
+    expect(agentMuxCommandHelp('agent.open', 'full')).toContain('Multiple-only actions require an explicit selection of several source Agents. This command accepts one source.')
     expect(agentMuxCommandHelp('settings.derived-actions.create')).toContain('sourceCount?: single|multiple|both')
   })
 

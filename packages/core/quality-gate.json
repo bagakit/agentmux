@@ -105,7 +105,9 @@
     "cli-leaf-help": "packages/core/test/cli-leaf-help-disambiguation.test.ts",
     "system-context-history": "packages/core/test/message-system-context.integration.test.ts",
     "route-window-ownership": "packages/core/test/conversation-route-owner.test.ts",
-    "retained-folder-registration": "packages/core/test/space-folder-directory.test.ts"
+    "retained-folder-registration": "packages/core/test/space-folder-directory.test.ts",
+    "existing-takeover-delivery": "packages/core/test/agent-takeover-delivery.test.ts",
+    "agent-derive-targets": "packages/core/test/agent-derived-actions.test.ts"
   },
   "coverage": {
     "performance": [
@@ -163,7 +165,8 @@
       "input-claim-read-cost",
       "acp-directory-cost",
       "original-input-retry",
-      "route-window-ownership"
+      "route-window-ownership",
+      "existing-takeover-delivery"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -197,7 +200,8 @@
       "signalled-run-recovery",
       "input-claim-read-cost",
       "original-input-retry",
-      "cli-leaf-help"
+      "cli-leaf-help",
+      "agent-derive-targets"
     ],
     "disk": [
       "terminal-readiness",
@@ -228,7 +232,8 @@
       "backup-independent-restart",
       "original-input-retry-restart",
       "system-context-history",
-      "retained-folder-registration"
+      "retained-folder-registration",
+      "existing-takeover-delivery"
     ],
     "memory": [
       "local-guide-isolation",
@@ -243,8 +248,9 @@
       "cli-help-navigation",
       "semantic-owner-survival",
       "passive-hook-load",
-      "route-window-ownership"
+      "route-window-ownership",
+      "existing-takeover-delivery"
     ]
   },
-  "revision": "9531ca5c47bcdfece4fc3dbb69013ec79811d6c3b4729d64dfafa36e4d20b37f"
+  "revision": "9118208d65041738853037fc0dfee3b023b815e6d0eb4d52bf33e926b987b65e"
 }

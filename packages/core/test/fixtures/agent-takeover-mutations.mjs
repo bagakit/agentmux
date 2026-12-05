@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto'
 export const takeoverMutations = {
+  'existing-accept-late-stop': { path: 'packages/core/src/public-rpc-takeover-delivery.ts', before: 'if (retained && retained.route.requestDigest !== requestDigest) throw mismatch()', after: '', test: 'refuses replacement Runs' },
+  'existing-advance-on-inspect': { path: 'packages/core/src/public-rpc-takeover-delivery.ts', before: "!inspectOnly && !retained.restored && report.handoff === 'confirmed'", after: "!retained.restored && report.handoff === 'confirmed'", test: 'requires an explicit continuation' },
+  'existing-stop-before-transfer': { path: 'packages/core/src/public-rpc-takeover-delivery.ts', before: 'advance && (!source.automationOperationId || report.automationTransfer)', after: 'advance', test: 'requires an explicit continuation' },
+  'existing-manual-actor': { path: 'packages/core/src/public-rpc-takeover-delivery.ts', before: "admissionIntent: { kind: 'session-conversation' }", after: "admissionIntent: { kind: 'manual-actor' }", test: 'delivers the exact original context' },
+  'existing-load-all-routes': { path: 'packages/core/src/agent-global-message-queue.ts', before: 'WHERE t.operation_id=?', after: "WHERE CAST(t.operation_id AS TEXT)=?", test: 'finds one retained receipt' },
   'promotion-display-space': { path: 'packages/core/src/public-rpc-service.ts', before: 'spaceId: destination.reference.spaceId, zoneId: located.address.zoneId', after: 'spaceId: located.address.spaceId, zoneId: located.address.zoneId', test: 'category display selector' },
   'promotion-forces-home-zone': { path: 'packages/core/src/public-rpc-service.ts', before: 'spaceId: destination.reference.spaceId, zoneId: located.address.zoneId', after: "spaceId: destination.reference.spaceId, zoneId: JSON.stringify([destination.reference.spaceId, 'home'])", test: 'category display selector' },
   'trust-lookalike-creation-error': { path: 'apps/host/src/spatial-agent-control.ts', before: "if (!(error instanceof AgentMuxError) || error.code !== 'AGENT_CREATION_UNKNOWN') throw error", after: "if (error.code !== 'AGENT_CREATION_UNKNOWN') throw error", test: 'a lookalike creation error' },

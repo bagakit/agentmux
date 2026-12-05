@@ -91,3 +91,38 @@ it('compiled CLI retains a partial handoff until the original request explicitly
   expect(f.started).toHaveLength(1)
   expect(f.submit).not.toHaveBeenCalled()
 }, 30_000)
+
+it('the compiled CLI delivers to a named existing Agent, then inspects that same input without creating a Session', async () => {
+  const f = await createTakeoverOwnerFixture(cleanup, { postLaunch: true })
+  const other = (await f.client.readAgentSession('neighbor'))!
+  const pinned = { hostId: 'local', expectedRuntimeId: f.owner.runtimeId }
+  const input = {
+    operationId: 'existing-cli',
+    source: { ...pinned, organization: null, agentSessionId: f.source.agentSessionId, expectedRun: f.source.run },
+    recipient: { ...pinned, agentSessionId: other.agentSessionId, expectedRun: other.run }
+  }
+  const invoke = (inspect = false) =>
+    runCompiledObjectCli(
+      ['--endpoint', 'unix:' + f.endpointPath, 'agent', 'takeover', 'deliver', ...(inspect ? ['inspect'] : []), '--input', '-'],
+      objectCliEnvironment(f.root),
+      JSON.stringify(input)
+    )
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+  const sent = await invoke()
+  expect(sent.code, sent.stderr + sent.stdout).toBe(0)
+  expect(JSON.parse(sent.stdout).result).toMatchObject({
+    ...input,
+    inputKey: { agentSessionId: other.agentSessionId, submissionId: input.operationId }
+  })
+  await vi.waitFor(
+    async () => {
+      expect((await f.rpc.call('agent.takeover.deliver.inspect', input)).handoff).toBe('confirmed')
+    },
+    { timeout: 8000, interval: 60 }
+  )
+  const observed = await invoke(true)
+  expect(observed.code, observed.stderr + observed.stdout).toBe(0)
+  expect(JSON.parse(observed.stdout)).toMatchObject({ operation: 'agent.takeover.deliver.inspect', result: { ...input, handoff: 'confirmed' } })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(f.started).toEqual([])
+}, 30000)

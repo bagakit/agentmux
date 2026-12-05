@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { agentTakeoverInput, type AgentTakeoverContextSource } from '../src/agent-takeover-context.js'
 import {
   composeAgentDerivedAction, parseAgentDerivedActionFields, parseAgentDerivedActionId, parseAgentDerivedActionsConfig,
-  resolveAgentDerivedActions, supportsAgentDerivedActionSources, AGENT_BUILT_IN_DERIVED_ACTIONS
+  agentDeriveTargets, resolveAgentDerivedActions, supportsAgentDerivedActionSources, AGENT_BUILT_IN_DERIVED_ACTIONS
 } from '../src/agent-derived-actions.js'
 
 const source: AgentTakeoverContextSource = { hostId: 'remote', agentSessionId: 'original', executorId: 'codex', diagnostic: 'Original context unavailable.' }
@@ -85,4 +85,16 @@ it('validates exact Executor ranges and requires an allowed default to skip the 
     { ...scope, base: 'fork' }]) {
     expect(() => parseAgentDerivedActionFields({ ...action, ...fields })).toThrow(expect.objectContaining({ code: 'INVALID_DERIVED_ACTION' }))
   }
+})
+
+it('resolves Derive recipients by action and source count independently of the presentation', () => {
+  const task = { base: 'new-agent', sourceCount: 'both' } as const
+  expect(agentDeriveTargets(task, 1)).toEqual(agentDeriveTargets(task, 9))
+  expect(agentDeriveTargets(task, 1)).toEqual(['new-agent', 'existing-agent', 'mote'])
+  expect(agentDeriveTargets('take-over', 1)).toEqual(['new-agent', 'existing-agent'])
+  expect(agentDeriveTargets('take-over', 2)).toEqual([])
+  expect(agentDeriveTargets({ base: 'fork' }, 1)).toEqual([])
+  expect(agentDeriveTargets('pass-on-experience', 1)).toEqual([])
+  expect(agentDeriveTargets('task', 0)).toEqual([])
+  expect(agentDeriveTargets({ base: 'new-agent', sourceCount: 'multiple' }, 1)).toEqual([])
 })
