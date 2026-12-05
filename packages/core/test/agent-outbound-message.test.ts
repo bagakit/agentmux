@@ -1,6 +1,8 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it } from 'vitest'
+import { encodeAmuxText } from '../src/amux-protocol.js'
+import { formatAmuxSourceReference } from '../src/amux-protocol-definition.js'
 import {
   composeAgentLaunchPrompt,
   composeAgentResumePrompt,
@@ -13,6 +15,23 @@ import {
 } from '../src/agent-capability.js'
 import { planDiscussion } from '../src/agent-discussion.js'
 import { AGENT_LAUNCH_CONTEXT_BUDGET_BYTES, agentLaunchContextExceedsBudget } from '../src/agent-prompt-budget.js'
+
+it.each(['task', 'optional context'] as const)('keeps source examples in %s separate from the producer reference', location => {
+  const sample = formatAmuxSourceReference('agent-context', 'Original Agent Session: EXAMPLE')
+  const original = formatAmuxSourceReference('agent-context', 'Original Agent Session: ORIGINAL')
+  for (const note of [undefined, original]) {
+    for (const content of [sample + '\n\nEnd', 'Begin\n\n' + sample, 'Begin\n\n' + sample + '\n\nEnd']) {
+      const task = location === 'task'
+      const optional = task ? [] : [{ text: content, omittedText: 'omitted' }]
+      const packet = composeAgentLaunchPrompt('request', true, note, optional, task ? content : undefined)
+      expect(packet.systemContext).toContain(content)
+      expect(packet.text).toContain(encodeAmuxText(content))
+      expect(packet.text).not.toContain(sample)
+      expect(packet.text.split(original)).toHaveLength(note ? 2 : 1)
+      expect(packet.text.endsWith((note ? original + '\n\n' : '</amux>\n\n') + 'request')).toBe(true)
+    }
+  }
+})
 
 it('budgets whole optional sources against escaped final wire including all omission notes', () => {
   const optional = [
