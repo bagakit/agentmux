@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest'
 import { collaborationAgentNode, collaborationAreaNode, collaborationConnections, collaborationConnectionStrength } from '../src/renderer/src/lib/collaboration-presentation'
 import { collaborationAreaAncestors, collaborationAreaMembers, collaborationVisibleAreas } from '../src/renderer/src/lib/collaboration-hierarchy'
-import { visibleCollaboration, type CollaborationArea, type CollaborationRelation, type CollaborationEvidence } from '../src/renderer/src/lib/agent-collaboration'
+import { visibleCollaboration, type CollaborationArea, type RecordedCollaborationRelation, type CollaborationEvidence } from '../src/renderer/src/lib/agent-collaboration'
 const areas: CollaborationArea[] = [
   { id: 'mote', name: 'Mote', kind: 'mote', members: ['a', 'b'] },
   { id: 'topic', name: 'Topic', kind: 'topic', members: ['a', 'b', 'c'] },
   { id: 'project', name: 'Project', kind: 'project', members: ['d'] }
 ]
-const relation = (id: string, source: string, target: string, kind: CollaborationEvidence['kind'] = 'communication'): CollaborationRelation => ({ id, source, target, kind, evidence: [] })
+const relation = (id: string, source: string, target: string, kind: CollaborationEvidence['kind'] = 'communication'): RecordedCollaborationRelation => ({ id, source, target, kind, evidence: [] })
 const records = [relation('message-ab', 'a', 'b'), relation('spawn-ab', 'a', 'b', 'creation'), relation('message-ac', 'a', 'c'), relation('message-dc', 'd', 'c')]
 it('projects each original relation once when the same Agents participate in several areas', () => {
   const result = collaborationConnections(areas, records, new Set())

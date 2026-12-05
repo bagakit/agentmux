@@ -542,7 +542,7 @@ describe('finite collaboration Worker engine', () => {
       expect(boxes.filter(box => originalIds.has(box.id))).toEqual(original)
       expect(measurements).toHaveLength(1)
       expect(measurements[0]!.engine).toBe('fdp')
-      expect(measurements[0]!.nodes.toSorted()).toEqual(['active', 'idle', 'closed', 'folded'].sort())
+      expect([...measurements[0]!.nodes].sort()).toEqual(['active', 'idle', 'closed', 'folded'].sort())
       const shelves = boxes.filter(box => !originalIds.has(box.id))
       expect(shelves.map(box => box.id)).toEqual(empty.map(area => area.id))
       expect(shelves.every(box => box.kind === 'area' && box.y > bottom && box.folded === (box.id === 'empty-00'))).toBe(true)
@@ -632,7 +632,7 @@ describe('finite collaboration Worker engine', () => {
       connections: [...local, edge('cross', 'a0', 'b0')] }
     const original = await arrangeCollaboration(input)
     expect(measurements).toHaveLength(1); expect(measurements[0]!.engine).toBe('fdp')
-    expect(measurements[0]!.nodes.toSorted()).toEqual(nodes.map(node => node.id).sort())
+    expect([...measurements[0]!.nodes].sort()).toEqual(nodes.map(node => node.id).sort())
     expect(measurements[0]!.edges).toContainEqual({ source: 'a0', target: 'b0' })
     expect(measurements[0]!.edges).toHaveLength(local.length + 1)
     const changed = await arrangeCollaboration({ ...input, connections: [...local, edge('cross', 'a3', 'b3')] })
@@ -760,12 +760,18 @@ describe('finite collaboration Worker engine', () => {
   it('routes far from the origin despite printed position rounding, and still refuses a real move of a fixed box', async () => {
     // A real dense world: its force layout reaches about 10000 units from the origin, where the
     // router prints five significant digits and pinned boxes read back a fraction of a unit off.
-    const areas: CollaborationLayoutInput['areas'] = [], nodes: CollaborationLayoutInput['nodes'] = [], dense: CollaborationLayoutConnection[] = []
+    const areas: CollaborationLayoutInput['areas'][number][] = [], nodes: CollaborationLayoutInput['nodes'][number][] = []
+    const dense: CollaborationLayoutConnection[] = []
     const sizes = [{ width: 250, height: 94 }, { width: 154, height: 38 }, { width: 24, height: 24 }]
     let n = 0
     for (let a = 0; a < 8; a++) {
-      const id = `area-${a}`; areas.push({ id, name: id, parentId: a > 4 ? 'area-0' : null, members: [], folded: false })
-      for (let m = 0; m < (a === 0 ? 30 : 6 + (a * 5) % 9); m++) { const node = `n-${n++}`; areas[a]!.members.push(node); nodes.push({ id: node, areaId: id, ...sizes[(m * 5 + a) % 3]! }) }
+      const id = `area-${a}`, members: string[] = []
+      for (let m = 0; m < (a === 0 ? 30 : 6 + (a * 5) % 9); m++) {
+        const node = `n-${n++}`
+        members.push(node)
+        nodes.push({ id: node, areaId: id, ...sizes[(m * 5 + a) % 3]! })
+      }
+      areas.push({ id, name: id, parentId: a > 4 ? 'area-0' : null, members, folded: false })
     }
     for (let c = 0; c < 70; c++) { const s = (c * 35) % n, t = (c * 13 + 26) % n; if (s !== t) dense.push({ id: `c-${c}`, source: `n-${s}`, target: `n-${t}`, kind: c % 5 ? 'communication' : 'creation', strength: 1 + c % 7 }) }
     const world = await arrangeCollaboration({ areas, nodes, connections: dense }), routed = await successfulRoutes(world, dense)
@@ -885,7 +891,7 @@ describe('finite collaboration Worker engine', () => {
     expect(await arrangeCollaboration({ ...input, areas: [...input.areas].reverse(), nodes: [...input.nodes].reverse(), connections: [...input.connections].reverse() })).toEqual(result!)
     const folded = { ...input, areas: input.areas.map(area => area.id === 'middle' ? { ...area, folded: true } : area) }
     const fold = await arrangeCollaboration(folded), ids = fold.map(box => box.id)
-    expect(ids.toSorted()).toEqual(['root', 'middle', 'peer', 'p', 'q'].toSorted())
+    expect([...ids].sort()).toEqual(['root', 'middle', 'peer', 'p', 'q'].sort())
     expect(contains(fold.find(box => box.id === 'root')!, fold.find(box => box.id === 'middle')!)).toBe(true)
     const restore = reconcileCollaborationLayout(input, [...result!, ...reconcileCollaborationLayout(folded, result!, 'middle', input)], 'a', folded)
     const restored = new Map(restore.map(box => [box.id, box]))
