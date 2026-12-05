@@ -38,6 +38,30 @@
           "capturesAfterRecovery"
         ]
       }
+    },
+    "raw-input-recovery-cost": {
+      "config": "packages/core/test/session-resumed-interruption.config.mts",
+      "scenario": "Interleave user keystrokes and terminal protocol replies on the same Agent Run.",
+      "invariant": "On a stable snapshot, unrelated recovery attempts add no repeated reads. Recheck new boundaries after replacement and preserve input order.",
+      "adversary": "Grow unrelated attempts, refresh the original Session and replace the recovery boundary while an acknowledgement is pending.",
+      "samples": {
+        "attempts-1": [
+          "attempts",
+          "coldReads",
+          "warmReads",
+          "refreshedReads",
+          "appliedWrites",
+          "acceptedBytes"
+        ],
+        "attempts-48": [
+          "attempts",
+          "coldReads",
+          "warmReads",
+          "refreshedReads",
+          "appliedWrites",
+          "acceptedBytes"
+        ]
+      }
     }
   },
   "checks": {
@@ -172,7 +196,8 @@
     "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts",
     "project-topic-commit": "packages/core/test/project-topic.test.ts",
     "project-markdown-sections": "packages/core/test/project-section.test.ts",
-    "project-link-commit": "apps/host/test/project-continuity.test.ts"
+    "project-link-commit": "apps/host/test/project-continuity.test.ts",
+    "raw-input-recovery-cost": "packages/core/test/session-resumed-interruption.test.ts"
   },
   "coverage": {
     "performance": [
@@ -245,7 +270,8 @@
       "context-delivery",
       "retained-creation-branches",
       "creation-path-restart",
-      "original-takeover-endpoints"
+      "original-takeover-endpoints",
+      "raw-input-recovery-cost"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -282,7 +308,8 @@
       "cli-leaf-help",
       "agent-derive-targets",
       "derive-cli-source-scope",
-      "creation-path-restart"
+      "creation-path-restart",
+      "raw-input-recovery-cost"
     ],
     "disk": [
       "terminal-readiness",
@@ -347,5 +374,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "6927cc02c8c9d7011ea4613846abad82187ece7aa5d7884cbba0ac299a6dc8ee"
+  "revision": "1fc7b46cb429b51f26b490b47b8ca4d703a093490c328e141671d41a58bf4b72"
 }
