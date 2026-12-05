@@ -21,7 +21,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type C
 import { PROJECT_RAIL_DENSITY_DEFAULT, type ProjectRailDensity, type WorkspaceRecord, type SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import {
-  projectRailNavigation,
+  projectRailNavigation, projectRailNodes,
   removeProjectWorkspaces,
   workspaceProjectId,
   type ProjectRailNode
@@ -264,10 +264,9 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     })
   }
 
-  function projectRow({ project, depth }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined, descendants: WorkspaceRecord[], deviceLabel: string, pathHint: string | undefined) {
+  function projectRow({ project, depth, children }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined) {
     const collapsed = disclosure?.expanded === false
-    const workspaces = collapsed ? descendants : project.workspaces
-    return <ProjectPresence key={project.id} workspaces={workspaces} recencyWorkspaces={project.workspaces} visible={visible}>{(projectSessions, lastActivityAt) => {
+    return <ProjectPresence key={project.id} workspaces={project.workspaces} hidden={collapsed ? children : undefined} visible={visible}>{(projectSessions, lastActivityAt) => {
       const sessionCount = projectSessions.length
       // Rolled up from the same Session projection the window bar and the tab dots read, so a
       // collapsed project can no longer hide an Agent that is waiting on you.
@@ -461,14 +460,17 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   )
 }
 
-function ProjectPresence({ workspaces, recencyWorkspaces, visible, children }: {
+function ProjectPresence({ workspaces, hidden, visible, children }: {
   workspaces: readonly WorkspaceRecord[]
-  recencyWorkspaces: readonly WorkspaceRecord[]
+  hidden: ProjectRailNode['children'] | undefined
   visible: boolean
   children(sessions: SessionSnapshot[], lastActivityAt: number | null): ReactNode
 }) {
-  const sessions = useDirectorySessions(workspaces, visible)
-  const own = useDirectorySessions(recencyWorkspaces, visible)
+  const scope = useMemo(() => hidden
+    ? [...workspaces, ...projectRailNodes(hidden).flatMap(node => node.project.workspaces)]
+    : workspaces, [hidden, workspaces])
+  const sessions = useDirectorySessions(scope, visible)
+  const own = useDirectorySessions(workspaces, visible)
   const lastActivityAt = useMemo(() => folderLastActivityAt(own, Date.now()), [own])
   return children(sessions, lastActivityAt)
 }

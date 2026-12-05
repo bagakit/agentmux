@@ -22,7 +22,15 @@ export type ProjectRailGroup<T extends RailProject = RailProject> = {
 }
 
 export function projectRailNodes<T extends RailProject>(groups: readonly ProjectRailGroup<T>[]): ProjectRailNode<T>[] {
-  return groups.flatMap(group => group.nodes.flatMap(node => [node, ...projectRailNodes(node.children)]))
+  const nodes: ProjectRailNode<T>[] = []
+  function visit(branch: readonly ProjectRailGroup<T>[]) {
+    for (const group of branch) for (const node of group.nodes) {
+      nodes.push(node)
+      visit(node.children)
+    }
+  }
+  visit(groups)
+  return nodes
 }
 
 export function filterProjectRail<T extends RailProject>(
@@ -47,16 +55,15 @@ function parentPath(path: string): string {
   return cut > 0 ? root.slice(0, cut) : root
 }
 
-/**
- * `inner` 是否位于 `outer` 的目录内。
- *
- * 必须补上分隔符再比：裸的 `startsWith` 会把 `…/bagakit/agentmux-preview` 判成
- * `…/bagakit/agentmux` 的子目录，而它其实是兄弟。这类错判在 UI 上表现为"某个项目莫名其妙
- * 缩进到另一个下面"，且只在名字恰好是前缀时发生，抽查很难撞上。
- */
-function isInside(inner: string, outer: string): boolean {
-  const root = outer.replace(/[\\/]+$/, '')
-  return inner.startsWith(`${root}/`) || inner.startsWith(`${root}\\`)
+// Only a proper path prefix ending at a separator can be an ancestor.
+// Equal directories are peers, even if their trailing separators differ.
+function ancestorId(path: string, index: ReadonlyMap<string, string>): string | null {
+  for (let i = path.length - 1; i >= 0; i--) {
+    if (path[i] !== '/' && path[i] !== '\\') continue
+    const id = index.get(path.slice(0, i))
+    if (id !== undefined) return id
+  }
+  return null
 }
 
 /**
@@ -72,20 +79,21 @@ function isInside(inner: string, outer: string): boolean {
  * 就有了两套嵌套。这里遍历的是 Project（每个 Project 一个 repoPath），worktree 天然不在其中。
  */
 export function projectRailTree<T extends RailProject>(projects: readonly T[]): ProjectRailGroup<T>[] {
-  const parentOf = new Map<string, T>()
-  for (const project of projects) {
-    let deepest: T | null = null
-    for (const candidate of projects) {
-      if (candidate === project || candidate.hostId !== project.hostId) continue
-      if (!isInside(project.repoPath, candidate.repoPath)) continue
-      if (!deepest || candidate.repoPath.length > deepest.repoPath.length) deepest = candidate
+  const hosts = new Map<string, Map<string, string>>()
+  const directories = projects.map(project => {
+    let index = hosts.get(project.hostId)
+    if (!index) {
+      index = new Map()
+      hosts.set(project.hostId, index)
     }
-    if (deepest) parentOf.set(project.id, deepest)
-  }
-
+    const path = project.repoPath.replace(/[\\/]+$/, '')
+    // A path lookup places children only. Never merge distinct project IDs.
+    if (!index.has(path)) index.set(path, project.id)
+    return { project, path, index }
+  })
   const children = new Map<string | null, T[]>()
-  for (const project of projects) {
-    const parent = parentOf.get(project.id)?.id ?? null
+  for (const { project, path, index } of directories) {
+    const parent = ancestorId(path, index)
     const siblings = children.get(parent)
     if (siblings) siblings.push(project)
     else children.set(parent, [project])
@@ -111,18 +119,7 @@ export function projectRailTree<T extends RailProject>(projects: readonly T[]): 
   return organize(null, 0)
 }
 
-/**
- * 分组头折叠时显示的地址：保留末尾几段，前面用 `…/` 代替。
- *
- * 折叠把成员藏起来，于是分组头必须自己答出"这是磁盘上哪儿"——展开时那几行项目名就是答案，
- * 折叠后就只剩这一行了（用户：「后退的时候，是不是应该显示它的地址之类的元信息呀」）。
- *
- * 从**末尾**保留而不是从开头：路径越靠后越能区分身份。`home//work/tree/kit` 与
- * 同一台机器上的任何别的路径，前三段大概都一样；分辨力全在尾部。这也是不能用 CSS
- * `text-overflow: ellipsis` 的原因——它只砍尾巴，砍掉的正好是唯一有信息的那一头。
- *
- * 完整路径仍然进 tooltip：这里只缩短显示，不隐藏事实。
- */
+/** Short suffix for clients that need to disambiguate equal group labels. */
 export function railGroupAddress(path: string, segments = 3): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   if (parts.length <= segments) return path

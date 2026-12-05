@@ -1,7 +1,7 @@
 import { projectPathHints, projectPathHint } from '../lib/project-path-hints'
 import type { OriginalFolderIndexEntry, OriginalFolderSpace } from '../../../shared/space-mount'
 import { useMemo, type ReactNode } from 'react'
-import { filterProjectRail, projectRailTree, projectRailNodes, type WorkspaceProject, type ProjectRailNode } from '../lib/workspace-projects'
+import { filterProjectRail, projectRailTree, type WorkspaceProject, type ProjectRailNode } from '../lib/workspace-projects'
 import { ProjectRailGroups, type ProjectDisclosure } from './ProjectRailGroups'
 import { ProjectRailRow } from './ProjectRailRow'
 import { folderDirectoryFacts, type FolderDirectoryFact } from '@agentmux/core/space-folder-resources'
@@ -129,7 +129,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   deviceLabel?: string
   catalog?: DirectoryCatalog | undefined
   configured?: WorkspaceProject[]
-  configuredRow?(node: ProjectRailNode, parent: string, disclosure: ProjectDisclosure | undefined, workspaces: WorkspaceRecord[], deviceLabel: string, pathHint: string | undefined): ReactNode
+  configuredRow?(node: ProjectRailNode, parent: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined): ReactNode
   visible?: boolean
   meshRoutes?: readonly string[] | undefined
   runtimeId?: string | undefined
@@ -146,7 +146,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
   const reportError = useAppStore(state => state.reportError)
-  const { tree, rollups, hints } = useMemo(() => {
+  const { tree, projects } = useMemo(() => {
     const projects: DirectoryProject[] = [...configured]
     const routes = typeof hostId === 'string' ? [hostId, ...meshRoutes ?? []] : hostId
     const seen = new Set<string>()
@@ -172,15 +172,11 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
       projects.push({ entry, id, name: resource.name, hostId: host, repoPath: resource.path, workspaces: [],
         preferredWorkspaceId: isBound(entry) ? originalSourceWorkspaceId(entry.target) : id })
     }
-    const hints = projectPathHints(projects.flatMap(project => project.source
-      ? project.source.folders.map(fact => ({ name: fact.resource.name, path: displayPath(fact.resource.path, pathHost(fact)) }))
-      : [{ name: project.name, path: displayPath(project.repoPath, project.hostId) }]))
-    const tree = projectRailTree(projects)
-    const rollups = new Map(projectRailNodes(tree).map(node => [node.project.id, [
-      ...node.project.workspaces, ...projectRailNodes(node.children).flatMap(child => child.project.workspaces)
-    ]]))
-    return { tree, rollups, hints }
-  }, [navigation.byHost, configured, hostId, meshRoutes, runtimeId, catalog?.entries, displayPath])
+    return { tree: projectRailTree(projects), projects }
+  }, [navigation.byHost, configured, hostId, meshRoutes, runtimeId, catalog?.entries])
+  const hints = useMemo(() => projectPathHints(projects.flatMap(project => project.source
+    ? project.source.folders.map(fact => ({ name: fact.resource.name, path: displayPath(fact.resource.path, pathHost(fact)) }))
+    : [{ name: project.name, path: displayPath(project.repoPath, project.hostId) }])), [projects, displayPath])
   const filtering = Boolean(navigation.query.trim())
   const groups = filtering ? filterProjectRail(tree, (project, group) => project.source
     ? matchesSourceProject(displayPath, navigation.query, context, project.source, group)
@@ -205,7 +201,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const hint = projectPathHint(navigation.query, context, { name: project.name, path: project.repoPath },
             path, hints, project.workspaces, display)
           const { entry } = project
-          if (!entry || !catalog) return configuredRow?.(node, parent, disclosure, rollups.get(project.id) ?? project.workspaces, deviceLabel, hint)
+          if (!entry || !catalog) return configuredRow?.(node, parent, disclosure, deviceLabel, hint)
           const { target, resource } = entry
           const choose = !isBound(entry) && navigation.byHost.get(target.hostId)?.has(spaceMountKey(target.reference))
           const folder = { name: choose ? 'Choose workspace…' : resource.name,
