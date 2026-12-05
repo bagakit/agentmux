@@ -1,6 +1,7 @@
 import { NativeSelect } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
+import { ReadingCards } from '../lib/conversation-recall-cards'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { notebookPageArchiveRoot } from '@agentmux/core/notebook-catalog'
@@ -15,6 +16,7 @@ import { SavedRecallCardBody } from './SavedRecallCardBody'
 const Chevron = semanticIconComponent('navigation.down')
 
 export function ConversationRecallCard({ card, backlinks, inNamedRow = false }: { card: RecallCard; inNamedRow?: boolean; backlinks?: RecallBacklinks | null }) {
+  const cards = useContext(ReadingCards)
   const pending = useAppStore(state => {
     const intent = state.recallCardIntents[recallIntentKey(card)]
     return intent?.phase === 'checking' ? intent : undefined
@@ -39,6 +41,7 @@ export function ConversationRecallCard({ card, backlinks, inNamedRow = false }: 
       const chosen = destinationId ? library?.pages[destinationId] : null
       if (destinationId && !chosen) throw new Error('原笔记暂不可用，请重新选择。')
       const destination = pending ? await checkRecallCard(card, pending.operationId) : await saveRecallCard(card, chosen ?? null)
+      cards?.saved(card, destination)
       setSaved({ destination, observation: backlinks })
       if (destination.text === 'link-only') setIssue('已保存原消息链接。正文暂时无法读取。')
       else if (destination.text === 'partial') setIssue('已保存可读取的正文。其余内容可在原消息中查看。')

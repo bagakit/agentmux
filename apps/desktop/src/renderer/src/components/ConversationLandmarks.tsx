@@ -1,6 +1,9 @@
 import { observeLandmarkWrites, publishLandmarkWrite } from '../lib/conversation-landmark-observation'
+import { recallCardHref } from '@agentmux/core/notebook-observation'
+import { ConversationCards, ReadingCards, useMessageCards } from '../lib/conversation-recall-cards'
+import { RecallCardPreview, type PreviewMode } from './RecallCardPreview'
 import { ConversationRecallCard } from './ConversationRecallCard'
-import { recallBacklinks, type RecallBacklinks } from '../lib/recall-card-navigation'
+import { recallBacklinks, type RecallBacklinks, type SavedReference } from '../lib/recall-card-navigation'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -143,7 +146,8 @@ const PointList = createContext<RefObject<PointListEntry | null> | null>(null)
 /** A reader may open only the list mounted on its own reading surface. */
 export function ConversationLandmarkScope({ children }: { children: ReactNode }) {
   const list = useRef<PointListEntry | null>(null)
-  return <PointList.Provider value={list}>{children}</PointList.Provider>
+  const [cards] = useState(() => new ConversationCards())
+  return <PointList.Provider value={list}><ReadingCards.Provider value={cards}>{children}</ReadingCards.Provider></PointList.Provider>
 }
 function OpenReadingPoints({ source }: { source: ConversationRef }) {
   const list = useContext(PointList)?.current
@@ -162,16 +166,21 @@ function RegisterReadingPointList({ source, open }: PointListEntry) {
   return null
 }
 
-type BookmarkCapture = { phase: 'saving' | 'saved' | 'issue'; message: string }
+type BookmarkCapture = { phase: 'saving' | 'issue'; message: string } | { phase: 'saved'; message: string; links: SavedReference[] }
 
 function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, listSource, children }: {
   title: string; trigger: ReactNode; active: boolean; onOpen?: () => void; onClose?: () => void; children: ReactNode
   listSource?: ConversationRef
-  primary?: { label: string; action: () => void; busy: boolean; capture: BookmarkCapture | null; source: ConversationRef; reference: ConversationItemRef }
+  primary?: { label: string; action: () => void; busy: boolean; capture: BookmarkCapture | null; links: readonly SavedReference[] | undefined; source: ConversationRef; reference: ConversationItemRef }
 }) {
   const [panel, setPanel] = useState<'default' | 'capture' | null>(null)
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null), [content, setContent] = useState<HTMLDivElement | null>(null)
   const open = panel !== null
+  const previewId = useId()
+  const [preview, setPreview] = useState<PreviewMode>(null)
+  const links = primary?.links
+  const linked = !!links?.length && !primary?.busy && primary?.capture?.phase !== 'issue'
+  useEffect(() => { if (!active || !linked || open) setPreview(null) }, [active, linked, open])
   const capture = primary?.capture
   const outcome = capture && capture.phase !== 'saving' ? capture : null
   const showingCapture = panel === 'capture'
@@ -219,6 +228,11 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
   function openFromMenu(button: HTMLButtonElement) { setMenuAnchor(button); changeOpen(true) }
   function activatePrimary(fromMenu?: HTMLButtonElement) {
     if (!primary || primary.busy) return
+    if (linked && !fromMenu) {
+      if (open) changeOpen(false)
+      else setPreview(preview === 'pinned' ? null : 'pinned')
+      return
+    }
     if (outcome || fromMenu) {
       if (showingCapture && !fromMenu) { changeOpen(false); return }
       focusPending.current = true
@@ -231,19 +245,21 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
   return <Dialog.Root modal={false} open={open && active} onOpenChange={changeOpen}>
     {listSource && active ? <RegisterReadingPointList source={listSource} open={openFromMenu} /> : null}
     {primary ? <ConversationMenuContribution section="knowledge">{() => <>
-      <ConversationMenuCommand icon={outcome?.phase === 'saved' ? 'action.confirm' : 'object.bookmark'} label={capture?.phase === 'saving' ? '正在收藏…' : outcome ? '查看收藏结果' : '收藏'} hint="今日日记" disabled={primary.busy} onSelect={activatePrimary} />
+      {linked ? <ConversationMenuCommand icon="object.notebook" label="查看收藏卡片" next onSelect={() => setPreview('pinned')} />
+        : <ConversationMenuCommand icon={outcome?.phase === 'saved' ? 'action.confirm' : 'object.bookmark'} label={capture?.phase === 'saving' ? '正在收藏…' : outcome ? '查看收藏结果' : '收藏'} hint="今日日记" disabled={primary.busy} onSelect={activatePrimary} />}
       <ConversationMenuCommand icon="object.notebook" label="命名阅读点" next disabled={primary.busy} onSelect={openFromMenu} />
       <OpenReadingPoints source={primary.source} />
     </>}</ConversationMenuContribution> : null}
     <Dialog.Trigger asChild><button ref={setAnchor} type="button" className={primary ? 'conversation-landmark__trigger conversation-landmark__trigger--capture' : 'conversation-landmark__trigger'}
-      aria-label={primary?.label ?? title} title={primary ? `${primary.label} · 右键命名阅读点` : title}
-      aria-busy={primary?.busy || undefined} data-capture-state={capture?.phase} data-saved={capture?.phase === 'saved' || undefined}
-      {...(primary ? { 'aria-haspopup': outcome ? 'dialog' as const : false as const, 'aria-keyshortcuts': 'Shift+F10',
+      aria-label={linked ? '查看收藏卡片' : primary?.label ?? title} title={linked ? undefined : primary ? `${primary.label} · 右键命名阅读点` : title}
+      aria-busy={primary?.busy || undefined} data-capture-state={capture?.phase} data-saved={linked || undefined}
+      {...(primary ? { ...(preview && { 'aria-controls': previewId }), 'aria-expanded': !!preview || open, 'aria-haspopup': linked || outcome ? 'dialog' as const : false as const, 'aria-keyshortcuts': 'Shift+F10',
         onClick: (event: React.MouseEvent) => { event.preventDefault(); activatePrimary() },
         onContextMenu: (event: React.MouseEvent) => { event.preventDefault(); if (!primary.busy) changeOpen(true) },
         onKeyDown: (event: React.KeyboardEvent) => {
           if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); if (!primary.busy) changeOpen(true) }
-        } } : {})}>{trigger}</button></Dialog.Trigger>
+        } } : {})}>{linked ? <><BookmarkIcon size={13} aria-hidden="true" /><span className="recall-card-label">{links.length > 1 ? links.length : '卡片'}</span></> : trigger}</button></Dialog.Trigger>
+    {active && linked && anchor && !open && <RecallCardPreview id={previewId} anchor={anchor} avoid={anchor.closest('.log-turn')} links={links} mode={preview} onMode={setPreview} />}
     {primary ? <span className="conversation-landmark__announcement" role="status">{capture?.message}</span> : null}
     <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Content ref={setContent} className="conversation-landmark" data-naming={primary && !showingCapture ? true : undefined} data-capture-result={showingCapture ? true : undefined} style={{ visibility: 'hidden' }} aria-describedby={undefined} onOpenAutoFocus={event => event.preventDefault()}
       onCloseAutoFocus={event => {
@@ -281,6 +297,9 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
   const state = useLandmarks(catalog, active, key), field = useId(), [name, setName] = useState(() => { const input = retainedInput(key); return input?.change.kind === 'create' ? input.change.point.name : '' }), pointId = useRef<string | null>(null)
   const saving = useRef(false)
   const [capture, setCapture] = useState<BookmarkCapture | null>(null)
+  const cards = useContext(ReadingCards)
+  const observedLinks = useMessageCards(reference, routeHostId, active)
+  const links = cards ? observedLinks : capture?.phase === 'saved' ? capture.links : undefined
   const savedPoint = state.confirmed ? state.page?.points.find(point => point.id === pointId.current) : undefined
   const toCard = (point: ConversationLandmark) => ({ id: point.id, title: point.name, reference: point.reference, routeHostId: point.routeHostId ?? catalog.hostId })
   async function saveToday() {
@@ -317,7 +336,8 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
       const pending = useAppStore.getState().recallCardIntents[recallIntentKey(card)]
       const destination = pending?.phase === 'checking' ? await checkRecallCard(card, pending.operationId) : await saveRecallCard(card, null, now, source)
       const location = destination.page.title
-      setCapture({ phase: 'saved', message: destination.text === 'link-only' ? `已将原消息链接保存到「${location}」。` : destination.text === 'partial'
+      cards?.saved(card, destination)
+      setCapture({ phase: 'saved', links: [{ href: recallCardHref(card), destination }], message: destination.text === 'link-only' ? `已将原消息链接保存到「${location}」。` : destination.text === 'partial'
           ? `已将可读取的正文保存到「${location}」。` : `已保存到「${location}」。` })
     } catch (error) { setCapture({ phase: 'issue', message: message(error) }) }
     finally { saving.current = false }
@@ -325,7 +345,7 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
   const captureLabel = capture?.phase === 'saving' ? capture.message : capture?.phase === 'saved' ? '已收藏，查看结果' : capture?.phase === 'issue' ? '收藏待处理，查看原因' : '保存到今日日记'
   const Bookmark = capture?.phase === 'saving' ? SavingIcon : capture?.phase === 'saved' ? SavedIcon : capture?.phase === 'issue' ? SaveIssueIcon : BookmarkIcon
   return <LandmarkPopover title="命名阅读点" trigger={<Bookmark size={12} animation={capture?.phase === 'saving' ? 'spin' : 'none'} aria-hidden="true"/>}
-    primary={{ reference, source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', capture }}
+    primary={{ reference, source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', capture, links }}
     active={active} onOpen={() => { const retained = state.restoreRetained(); if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id } else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null } }}>
     <form onSubmit={event => { event.preventDefault(); if (!name.trim() || state.intent || state.confirmed) return; pointId.current ??= mintObjectId(); void state.apply({ kind: 'create', point: { id: pointId.current, name, reference, ...(routeHostId ? { routeHostId } : {}) } }) }}
       onKeyDown={event => { if (event.key === 'Enter' && isImeOwnedKeyboardEvent(event)) event.preventDefault() }}>
@@ -379,14 +399,18 @@ function ConversationLandmarkListInner({ reference, reveal, active }: { referenc
     void state.refresh()
     return release
   }, [active, reference.hostId, reference.agentSessionId])
+  const cards = useContext(ReadingCards)
   const graphRead = useRef<AbortController | null>(null)
   const hasPoints = Boolean(state.page?.points.length)
   useEffect(() => () => graphRead.current?.abort(), [])
   useEffect(() => { if (!active) closeList() }, [active])
 
   function closeList() {
-    graphRead.current?.abort()
-    graphRead.current = null
+    // Closing the list must not cancel the same lookup for a visible message.
+    if (!active || !cards?.hasReaders()) {
+      graphRead.current?.abort()
+      graphRead.current = null
+    }
     setOpen(false)
     setLookingUpLinks(false)
     setBacklinks(null)
@@ -397,12 +421,14 @@ function ConversationLandmarkListInner({ reference, reveal, active }: { referenc
   const findRecallCards = useCallback(() => {
     if (graphRead.current) return
     const read = new AbortController()
+    const publish = cards?.beginLookup()
     graphRead.current = read
     setLinkStatus(null)
     setLookingUpLinks(true)
     void api.notebooks.graph({}, { signal: read.signal }).then(snapshot => {
       if (read.signal.aborted) return
       const observed = recallBacklinks(snapshot, { hostId, agentSessionId })
+      publish?.(observed)
       setBacklinks(previous => {
         if (observed.complete || !previous) return observed
         const byCard = new Map(observed.byCard)
@@ -422,7 +448,11 @@ function ConversationLandmarkListInner({ reference, reveal, active }: { referenc
       graphRead.current = null
       setLookingUpLinks(false)
     })
-  }, [hostId, agentSessionId])
+  }, [hostId, agentSessionId, cards])
+  useEffect(() => {
+    if (active && state.page) return cards?.connect(state.page, findRecallCards)
+  }, [active, state.page, cards, findRecallCards])
+  useEffect(() => () => cards?.reset(), [active, cards])
   useEffect(() => {
     if (active && open && hasPoints) findRecallCards()
   }, [active, open, hasPoints, findRecallCards])
