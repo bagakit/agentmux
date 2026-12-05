@@ -431,7 +431,7 @@ Providers 概览分开读取三种事实。沿所选 Host 的路由在打开、�
 
 Browser Profile 的名称和备注草稿按该 Profile 的原身份与编辑基线保全，保存被拒或结果未知后切换 Profile、关闭 Settings 或重启仍可回到原输入。重新读取当前版本不覆盖草稿。恢复草稿不重放保存，原编辑仍沿 Browser Profile 的准确修订与确认结果。
 
-Infra 的 Browser 组包含 Pages & Resources、Browser Profiles 与 Agent Takeover Feedback。Browser Use 定位到原页的访问控制。Capsule 在 User Interface 独立管理托管页面。原自动化、应用链接选择、页面资源和外部连接等能力保留准确对象、配置键与作用范围；导航、搜索、Overview 和窄窗分类消费同一模块目录。分组不新建 Browser、配置或权限 owner，也不把管理动作变成外观开关。
+Infra 的 Browser 组包含 Pages & Resources、Browser Profiles 与 Agent Takeover Feedback。Browser Use 从 Pages & Resources 页内索引、搜索和具体 Profile 的 Agents 分区定位到同一全局开关。跳转保留草稿，不改变全局或 Profile 权限。Capsule 在 User Interface 独立管理托管页面。原自动化、应用链接选择、页面资源和外部连接等能力保留准确对象、配置键与作用范围；导航、搜索、Overview 和窄窗分类消费同一模块目录。分组不新建 Browser、配置或权限 owner，也不把管理动作变成外观开关。
 
 Browser 基础设置先提供网站开页落点、闲置页处理和 Agent 访问；Profile 出口检查地址在同一偏好保存范围内按需展开，GUI、公共设置与执行检查共用地址规则。已记下的外部应用链接选择与即时管理动作各有自己的结果；网页资源、外部连接和所选文件在打开管理区时开始观察，收起释放观测并保留当前编辑与结果。资源读数由自己的管理区消费，偏好表单只消费配置、草稿和保存反馈。Survey 则先提供已保存网页的复用与分组，再按需调整研究缩略图与起始页预览；系统默认浏览器由 Browser 页直接观察和交接给系统。搜索结果进入原字段并展开所在设置区，公共设置、权限和操作继续由其原入口持有。
 
@@ -513,9 +513,9 @@ Human Context 的 Sources 可在核验账号后按需浏览会话或手填标识
 
 从统一底栏进入 Overview，项目管理仍从原 Host 的项目入口进入。显式分区和 Executor ID 仍指向原对象。不增加第二个齿轮、独立 Copy Paths 页面或兼容路由。搜索须能定位路径、`~`／absolute、字号、通知、日志、恢复、Provider 和设备接入。诊断和只读说明不写入偏好，不自动触发资源检测或改变健康 Run。
 
-侧栏、Overview、窄窗菜单和搜索使用同一编译期目录。移动分组时，保留原分区直达入口、草稿与选择反馈。
+侧栏、Overview、窄窗菜单和搜索使用同一编译期目录。Providers、Executors 与 Workflows 切换实际视图。Capsule 的托管、隔离和页面库，以及 Pages & Resources 的权限、默认浏览器和资源入口只定位到原页内的段落，沿用字段地址，不在侧栏和窄窗菜单重复列出。移动分组时，保留原分区直达入口、草稿与选择反馈。
 
-- Motes 和 Note 沿用伙伴名册与 Notes 各自的分区身份和保存方。Promotion 沿用 `mote-promotion` 分区。导航只打开对象或设置。普通 Agent 与 Topic 的晋升仍须[显式确认](companions-from-work.md#promotion-配置与允许开关)。
+- Motes 和 Recall 沿用伙伴名册与 Notes 各自的分区身份和保存方。Promotion 沿用 `mote-promotion` 分区。导航只打开对象或设置。普通 Agent 与 Topic 的晋升仍须[显式确认](companions-from-work.md#promotion-配置与允许开关)。
 - Topic 管理沿原对象流程。Space 与 Topic 设置共用「Open Topic directory」打开原目录。目录未确认时，可用「Open Space」回到原工作面。
 
 - Topic 提供目录初次打开的 Topics／Knowledge 默认侧面，缺席沿原 Topics。设置通过原 config 与公开 settings inspect/set 保存；只初始化新打开面板，原已打开面板的临时选择、Topic／Category、知识选择、阅读位置和草稿保持。默认 Knowledge 时原知识组件即按实际可见性挂载，不等待用户再点一次，也不常驻挂载隐藏知识面。Promotion 管理[允许新晋升的开关](companions-from-work.md#promotion-配置与允许开关)，普通 Agent 与 Topic 均沿准确原对象和轻确认建立长期伙伴；页内说明 Mote 自有资料空间及原合作连续性，并沿伙伴名册、原 Profile 和 Quick mode 到达每个对象的设置，不复制人格或对象表单。

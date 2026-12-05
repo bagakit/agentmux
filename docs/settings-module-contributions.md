@@ -26,7 +26,7 @@ export const featureSettingsModule = {
 
 - `overview` 是呈现页，不能作为模块 ID；ID 在注册数组内唯一。标题与 ID 可以不同。Runtime、About Me、Project 和 Note 沿用 `agents`、`profile`、`space` 和 `notes`。改标题时把旧名称加入搜索词，保留原深链。
 - `settings-catalog.ts` 的 `SETTINGS_GROUPS` 按 Preferences、User Interface、Agent、Organization、Attention Operations、Infra 排列各域和组。模块按职责选择 `group`，注册数组决定组内次序。例如手机工作面连接归 User Interface → Mobile，分布式设备目录归 Infra → Cluster。各组实际入口见[设置目录](settings-catalog.md)，行为沿[设置页的信息架构](design/behavior/settings-and-observation.md#设置页的信息架构)和[分区资源与配置生效](design/behavior/settings-and-observation.md#分区资源与配置生效)。
-- `branch` 标明组内语境，例如 Human Context 与 Agent Context。用 `subpages` 指向原 Pane 中可到达的子页。若需定位原字段，沿用该字段 ID 并设置 `revealField: true`，例如 [Browser Use](../apps/desktop/src/renderer/src/components/settings/modules/browser.tsx) 的 `agent-automation`。只含说明的段落用 `kind: 'info'` 贡献搜索目标，不列为子页，例如 Recall 的 Daily、ThoughtCard 和 BiLink。不要为尚无设置的概念注册空页面。
+- `branch` 标明组内语境，例如 Human Context 与 Agent Context。只有切换独立视图并由 Pane 回报当前选择时才声明 `subpages`，如 Runtime 的 Providers 和 Executors。同页常用段落在 `searchTargets` 的原字段上设置 `onThisPage: true`，按正文顺序呈现页内跳转，例如 [Browser Use](../apps/desktop/src/renderer/src/components/settings/modules/browser.tsx) 的 `agent-automation`。只含说明的段落用 `kind: 'info'` 贡献搜索目标，不列为子页，例如 Recall 的 Daily、ThoughtCard 和 BiLink。不要为尚无设置的概念注册空页面。
 - Connectors 的 `connectorIdentity` 区分 Agent 和 Human。各身份由 `library` 提供入口，已注册的 `console` 提供平台页。同一平台的两种身份各有独立路由。
 - 分组和管理入口不建立另一套配置或授权 owner：模块保持原偏好和管理 owner，不复制共享编辑表单，不把只读参考包装成可写偏好。管理入口本身不生成 AppConfig 或新 CLI；只有新增实际偏好字段才补 Main scalar 与公开调用者。
 - 支持选中动作的图标由模块 `selectionAnimation` 显式声明，不从组名推断，以免移动模块时丢失反馈。
