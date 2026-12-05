@@ -27,7 +27,7 @@ import type {
 import {
   browserProfilePartition,
   BrowserProfileStore,
-  profileSummary, type BrowserProfileTrashRecord,
+  profileSummary, type BrowserProfilePurgeCleanup, type BrowserProfileTrashRecord,
   BrowserProfileConfigurationConflict, BrowserProfileWriteUnconfirmed,
   type BrowserProfileActivityCheckpoint,
   validateBrowserProfileLabel,
@@ -89,8 +89,8 @@ export class BrowserProfileManager implements BrowserProfileResolver {
   readonly activityObserverId = mintObjectId()
   /** Original encrypted credential owner pins its current endpoint before this Profile changes routes. */
   bindProxyCredentialsBeforeNetworkChange?: (profileId: string) => Promise<void>
-  /** Exact original credential and remembered-permission owners return their own cleanup receipts. */
-  cleanupPurgedIdentity?: (profileId: string) => Promise<{ credentialCleanup: 'confirmed' | 'unknown'; permissionCleanup: 'confirmed' | 'unknown' }>
+  /** Independent owners clean up only after this Profile's permanent deletion is committed. */
+  cleanupPurgedIdentity?: (profileId: string) => Promise<BrowserProfilePurgeCleanup>
   private readonly configurationTails = new Map<string, Promise<unknown>>()
   private initialization: Promise<void> | null = null
   private initializationError: Error | null = null
@@ -674,7 +674,7 @@ export class BrowserProfileManager implements BrowserProfileResolver {
       let purge = result.purge
       if (this.cleanupPurgedIdentity) {
         try { purge = await this.store.updatePurgeOwners(purgeId, await this.cleanupPurgedIdentity(profileId)) }
-        catch { purge = { ...purge, warning: 'Profile metadata and retained data were removed. Credential or permission cleanup confirmation remains unavailable; inspect this original action before another operation.' } }
+        catch { purge = { ...purge, warning: 'The Profile was deleted. Cleanup of credentials, permissions and recovery previews is unconfirmed. Inspect the original purge receipt.' } }
       }
       return { revision: result.snapshot.revision, purge }
     } catch (cause) {

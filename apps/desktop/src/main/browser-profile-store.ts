@@ -144,6 +144,11 @@ const safetyCopySchema = z.object({ relativePath: retainedPartitionSchema.shape.
 const trashRecordSchema = z.object({ id: folderIdSchema, revision: z.string().min(1), archivedAt: nonNegativeSafeIntegerSchema,
   profile: profileRecordSchema, data: retainedPartitionSchema, retention: retentionSchema.optional(), purge: purgeReceiptSchema.optional(), safetyCopy: safetyCopySchema.optional() }).strict()
 export type BrowserProfileTrashRecord = z.infer<typeof trashRecordSchema>
+export type BrowserProfilePurgeCleanup = {
+  credentialCleanup: 'confirmed' | 'unknown'
+  permissionCleanup: 'confirmed' | 'unknown'
+  warning?: string
+}
 
 // JSON object key order is not a persistence contract. Parse the same view semantics as public input.
 const viewSchema = z.unknown().transform((value, context): BrowserProfileView => {
@@ -938,7 +943,7 @@ export class BrowserProfileStore {
     })
   }
 
-  updatePurgeOwners(purgeId: string, owners: { credentialCleanup: 'confirmed' | 'unknown'; permissionCleanup: 'confirmed' | 'unknown' }): Promise<import('@agentmux/core/control').BrowserProfilePurgeReceipt> {
+  updatePurgeOwners(purgeId: string, owners: BrowserProfilePurgeCleanup): Promise<import('@agentmux/core/control').BrowserProfilePurgeReceipt> {
     return this.enqueue(async () => {
       const metadata = await this.readMetadata(), receipt = metadata.purgeReceipts?.find(value => value.purgeId === purgeId && value.status === 'deleted')
       if (!receipt) throw new Error('The original completed purge receipt is unavailable. Other cleanup was not repeated.')

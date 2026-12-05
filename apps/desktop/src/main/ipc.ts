@@ -688,7 +688,12 @@ export async function registerIpc(args: {
     let credentialCleanup: 'confirmed' | 'unknown' = 'unknown', permissionCleanup: 'confirmed' | 'unknown' = 'unknown'
     try { await profileProxyAuth.clear(profileId); credentialCleanup = 'confirmed' } catch { /* Its original encrypted owner retains its bytes and reports this independent unknown. */ }
     try { await browsers.sitePermissions!.forgetProfile(profileId); permissionCleanup = 'confirmed' } catch { /* Keep the original permission owner's bytes when its cleanup is unavailable. */ }
-    return { credentialCleanup, permissionCleanup }
+    let previewsRemoved = false
+    try { previewsRemoved = (await browserRecoveryPreviews.clearProfile(profileId)).status === 'removed' }
+    catch { /* Keep storage diagnostics out of the durable purge receipt. */ }
+    return { credentialCleanup, permissionCleanup, ...(previewsRemoved ? {} : {
+      warning: 'The Profile was deleted. Cleanup of its recovery previews and saved page memory is unconfirmed.'
+    }) }
   }
   browsers.profileProxySignInIssue = profileId => profileProxyAuth.issue(profileId)
   const releaseRetiredBrowserAgents = releaseBrowserAgentsOnRetirement(args.runtime, browsers)
