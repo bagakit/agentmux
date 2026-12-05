@@ -332,7 +332,19 @@ Load only the journey needed now:
   override and this reader cannot confirm the original Session facts, the effective mode is null.
 - After freeing storage, a transport-approved user/device can release only the original active creation's current backoff with `amux agent creation continue --host HOST --operation-id ORIGINAL_CID [--session EXACT_SID]`. Managed Agent callers are refused. Use the original CID, not a new operation; an optional known SID is an extra fence. `woken` confirms scheduling only, not recovered storage, Start or delivered input. `not-waiting` stores no future wake credit; `unknown` does not reconstruct a missing/aborted owner or authorize another create. Inspect stays an observation; neither inspect nor repeating agent open wakes this wait. Keep the original creation result and unknown effects unchanged.
 - Recover an unknown original initial creation with `amux agent creation inspect --host HOST --operation-id ORIGINAL_CID [--session EXACT_SID]`. Inspection keeps the exact original identity and never sends Start or input. A prepared creation may expose a complete matching retained Run observation without committing or publishing a Session; missing historical launch/Runtime material stays unknown. For a transport-approved user/device, `amux agent creation resolve --host HOST --create-operation-id ORIGINAL_CID --operation-id CONTROL_ID [--session EXACT_SID]` admits only the original exact-key observation/fence. Keep that distinct CONTROL_ID on an unknown reply. Explicitly repeating it can continue the same idempotent Native fence after owner death; passive inspect cannot. A retained witness commits the same SID/Run with the old automatic initial input held. A closed no-Run creation preserves its seed/input/receipt and historical effects as unknown; it proves only that future original-key Start is fenced. Neither outcome starts a replacement or resends old input. Independent new input to a healthy Run remains available. Private launch credentials are never returned.
-- Original creator/child relations: amux agent spawn --help. Keep the original creation operation after an unknown receipt; never create a replacement to recover its result.
+- Find direct spawn records in either direction with `amux agent spawn --help`.
+  Keep the original creation operation after an unknown receipt. Inspect it before any retry.
+- Trace a creation with `amux agent creation path --host local --runtime RUNTIME --session CHILD`.
+  Read the original Runtime ID with `amux runtime owner identity`. A managed Agent can
+  read only its own direct parent. A person or authorized device can trace retained
+  ancestors on that Runtime, optionally stopping at `--ancestor SID`. Each path lists
+  original edges from ancestor to child. In A → B → C, closing B leaves two hops
+  and B remains the direct parent of C. Each page has up to 32 hops by default
+  (`--limit 1` through `--limit 100`). For `end: more`, repeat with the Session in
+  `next` and the same filters. Check adjoining endpoints before adding page distances.
+  `ancestor` confirms the requested endpoint. `root` confirms no earlier parent.
+  `scope` stops at a Runtime or authorization boundary. `unknown` means the evidence
+  is incomplete. This read grants no authority and returns no conversation text.
 - Saved native conversations or resume: amux agent native --help.
 - Original output, input mailbox, history or conversation: use that agent action's --help.
 - Authorized unmanaged prompt intake: agent input submit preserves the original prompt key;
