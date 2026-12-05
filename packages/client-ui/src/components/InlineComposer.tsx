@@ -1,3 +1,4 @@
+import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { composerImagePreparation } from '../lib/composer-image-preparation.js'
 import { insertComposerContent, replaceComposerDraft, replaceComposerRange, type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
 import { createContext, useContext, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useId, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
@@ -374,6 +375,13 @@ function PresentedInlineComposer(props: InlineComposerProps) {
           event.preventDefault()
           return true
         }
+      }
+      // Use the same paragraph boundaries as pasted and restored drafts. Chromium can
+      // type on the wrong side of a <br> immediately before a non-editable inline node.
+      const editor = editorRef.current
+      if (event.shiftKey && editor?.isEditable && matchComposerShortcut(event) === 'message-tool.newline') {
+        replaceComposerRange(editor, draftDocument('\n'))
+        return true
       }
       const before = view.state.doc.cut(0, view.state.selection.from)
       latest.current.onKeyDown(event, documentDraft(before.toJSON()).length, view.state.selection.empty)

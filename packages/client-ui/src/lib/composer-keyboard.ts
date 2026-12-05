@@ -21,8 +21,7 @@ export const COMPOSER_KEYBOARD_BINDINGS: readonly ComposerKeyboardBinding[] = [
     chord: { key: 'enter', primary: false, shift: false, alt: false }, allowAlt: true },
   { id: 'message-tool.send-immediately', label: 'Send directly', description: 'Submit through the current Agent’s input channel. The Agent’s native policy governs busy delivery. A pending request keeps its own answer controls.', keyClass: 'named',
     chord: { key: 'enter', primary: true, shift: false, alt: false }, allowAlt: true },
-  // This is the maintained editor's default, recorded for discovery. The Composer never handles it;
-  // InlineComposer/Tiptap owns newline insertion, so this row is not a configurable editor keymap.
+  // InlineComposer handles this editing command before the host's submit shortcuts.
   { id: 'message-tool.newline', label: 'Insert a new line', description: 'Continue editing without sending.', keyClass: 'named',
     chord: { key: 'enter', primary: false, shift: true, alt: false }, allowPrimary: true, allowAlt: true },
   { id: 'message-tool.previous', label: 'Previous suggestion or older message', description: 'Navigate suggestions first; otherwise recall this Agent’s history from the first line, or continue browsing.', keyClass: 'arrow',
