@@ -1889,7 +1889,17 @@ export async function registerIpc(args: {
     const context: SpaceCloseContext = { actor, assertCurrent, originalContext: { principal: actor, transport: 'unix', assertCurrent } }
     return await workbenchClose.call(method, parseSpaceCloseParams(method, value), context)
   }))
-  handleWithEvent('ui:readWorkbenchState', () => workbenchUserState.read())
+  // The native frame can outlive a projection. Only full hydration changes
+  // its write baseline. Diagnostic reads never grant a new writer generation.
+  let workbenchWriter: { hydration: string } | undefined
+  handleWithEvent('ui:readWorkbenchState', (event, hydration?: string) => {
+    if (hydration === undefined) return workbenchUserState.read()
+    if (typeof hydration !== 'string' || !hydration) throw new Error('The Desktop hydration identity is missing.')
+    return workbenchUserState.read(() => {
+      assertAppDocumentSender(event, contents, args.appDocumentSources())
+      workbenchWriter = { hydration }
+    })
+  })
   handleWithEvent('ui:readWorkbenchInputArchive', (_event, query: unknown) => ipcResult(() =>
     workbenchUserState.readInputArchive(parseWorkbenchInputArchiveQuery(query))))
   handleWithEvent('ui:readStorageRecovery', () => args.runtime.readStorageRecovery())
@@ -1951,8 +1961,12 @@ export async function registerIpc(args: {
   })
   handleWithEvent('ui:createStorageBackup', (_event, owner: import('@agentmux/core').AgentMuxRuntimeFence) => args.runtime.createStorageBackup(owner))
   handleWithEvent('ui:importWorkbenchState', (_event, value: string) => workbenchUserState.importIfAbsent(value))
-  handleWithEvent('ui:writeWorkbenchState', (event, request: import('../shared/workbench-user-state').WorkbenchUserStateWrite) =>
-    workbenchUserState.writeFromRenderer(event.senderFrame!, request, () => isAppDocumentSender(event, contents, args.appDocumentSources())))
+  handleWithEvent('ui:writeWorkbenchState', (event, request: import('../shared/workbench-user-state').WorkbenchUserStateWrite, hydration?: string) => {
+    const writer = workbenchWriter ?? event.senderFrame!
+    return workbenchUserState.writeFromRenderer(writer, request, () =>
+      (!workbenchWriter || workbenchWriter === writer && workbenchWriter.hydration === hydration) &&
+      isAppDocumentSender(event, contents, args.appDocumentSources()))
+  })
   handleWithEvent('ui:requestStorageFlush', async (_event, options?: { includeFileViewReading?: true }) => {
     if (options?.includeFileViewReading === true) await workbenchUserState.flushFileViewReadings()
     // All Renderer batches await the real writer before this checkpoint. Reads

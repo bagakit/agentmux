@@ -2154,7 +2154,7 @@ export type AgentMuxDesktopApi = {
     editAttentionQuestionDraft(owner: import('./attention-question-draft').AttentionQuestionDraftOwner, delta: import('@agentmux/core').AgentMuxQuestionAnswer[]): Promise<import('@agentmux/core').AgentMuxQuestionAnswer[]>
     writeSideQuestionDraft(owner: import('./side-question-draft').SideQuestionDraftOwner, expected: string | null,
       value: import('./side-question-draft').SavedSideQuestionDraft | null): Promise<string | null>
-    readWorkbenchState(): Promise<string | null>
+    readWorkbenchState(purpose?: 'hydrate'): Promise<string | null>
     readWorkbenchInputArchive(query: import('./workbench-user-state').WorkbenchInputArchiveQuery): Promise<import('./workbench-user-state').WorkbenchInputArchivePage>
     readStorageRecovery(): Promise<import('./storage-recovery').DesktopStorageRecoveryRead>
     readCliCatalog(): Promise<readonly import('@agentmux/core/cli-help').AgentMuxCliHelpEntry[]>

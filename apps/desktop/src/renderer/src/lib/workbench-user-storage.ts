@@ -9,7 +9,7 @@ import { sameSpatialValue } from './spatial-merge'
 export const WORKBENCH_USER_STATE_KEY = 'agentmux-workbench-v1'
 
 type UserStatePort = {
-  readWorkbenchState(): Promise<string | null>
+  readWorkbenchState(purpose?: 'hydrate'): Promise<string | null>
   importWorkbenchState(value: string): Promise<string>
   writeWorkbenchState(value: string, discoverDraftRows?: true): Promise<unknown>
 }
@@ -121,7 +121,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
       await hydration?.catch(() => {})
     } else if (document) return
     if (!hydration) hydration = (async () => {
-      const raw = readOriginal ? await port.readWorkbenchState() : await root.getItem(WORKBENCH_USER_STATE_KEY)
+      const raw = readOriginal ? await port.readWorkbenchState('hydrate') : await root.getItem(WORKBENCH_USER_STATE_KEY)
       if (readOriginal && raw === null) throw new Error('The original Desktop document is still missing.')
       const value = raw === null ? { state: {}, version: 1 } : JSON.parse(raw)
       if (!object(value) || !object(value.state) || typeof value.version !== 'number') throw new Error('Original Desktop document is invalid. Its bytes are retained.')
@@ -398,7 +398,7 @@ export function createWorkbenchUserStorage(port: UserStatePort, original: () => 
   return {
     async getItem(name: string): Promise<string | null> {
       target(name)
-      const saved = await port.readWorkbenchState()
+      const saved = await port.readWorkbenchState('hydrate')
       if (saved !== null) return saved
       // Import existing user bytes only on confirmed native absence. Read failure
       // never enters this path; failed import retains the original exact bytes.
@@ -411,7 +411,7 @@ export function createWorkbenchUserStorage(port: UserStatePort, original: () => 
       const imported = await port.importWorkbenchState(held)
       // The import reply proves custody of the exact legacy bytes. The
       // original native read projects the hot document after that import.
-      const current = await port.readWorkbenchState()
+      const current = await port.readWorkbenchState('hydrate')
       if (current === null) throw new Error('Imported Desktop user state could not be read from its original owner. Browser bytes are retained.')
       if (imported === held && original().getItem(name) === held) original().removeItem(name)
       return current

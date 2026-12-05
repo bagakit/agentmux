@@ -18,6 +18,7 @@ import type { ContinuousProgressLoop, ContinuousProgressTarget } from '@agentmux
 import type { DesktopControlRequest } from '../shared/contracts'
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 let workbenchWriteRevision = 0
+let workbenchHydration: string | undefined
 import { THEME_BOOTSTRAP_CHANNEL, type ThemeBootstrap } from '../shared/theme-bootstrap'
 import { projectInitialTheme } from './theme-bootstrap'
 import { NATIVE_OVERLAY_FOCUS_CHANNEL, sameNativeOverlayDocument } from '../shared/native-overlay'
@@ -556,7 +557,13 @@ const api: AgentMuxPreloadApi = {
     readAttentionQuestionDraft: owner => ipcRenderer.invoke('ui:readAttentionQuestionDraft', owner).then(unwrapIpcResult<import('../shared/attention-question-draft').AttentionQuestionDraft>),
     editAttentionQuestionDraft: (owner, delta) => ipcRenderer.invoke('ui:editAttentionQuestionDraft', owner, delta).then(unwrapIpcResult<import('@agentmux/core').AgentMuxQuestionAnswer[]>),
     writeSideQuestionDraft: (owner, expected, value) => ipcRenderer.invoke('ui:writeSideQuestionDraft', owner, expected, value).then(unwrapIpcResult<string | null>),
-    readWorkbenchState: () => ipcRenderer.invoke('ui:readWorkbenchState'),
+    readWorkbenchState: async purpose => {
+      if (purpose !== 'hydrate') return ipcRenderer.invoke('ui:readWorkbenchState')
+      const hydration = mintObjectId()
+      const original = await ipcRenderer.invoke('ui:readWorkbenchState', hydration)
+      workbenchHydration = hydration
+      return original
+    },
     readWorkbenchInputArchive: query => ipcRenderer.invoke('ui:readWorkbenchInputArchive', query)
       .then(unwrapIpcResult<import('../shared/workbench-user-state').WorkbenchInputArchivePage>),
     readStorageRecovery: () => ipcRenderer.invoke('ui:readStorageRecovery'),
@@ -580,7 +587,7 @@ const api: AgentMuxPreloadApi = {
     importWorkbenchState: value => ipcRenderer.invoke('ui:importWorkbenchState', value),
     writeWorkbenchState: async (value, discoverDraftRows) => {
       const writeRevision = ++workbenchWriteRevision
-      const receipt = await ipcRenderer.invoke('ui:writeWorkbenchState', { value, writeRevision, ...(discoverDraftRows ? { discoverDraftRows } : {}) }) as import('../shared/workbench-user-state').WorkbenchUserStateWriteReceipt
+      const receipt = await ipcRenderer.invoke('ui:writeWorkbenchState', { value, writeRevision, ...(discoverDraftRows ? { discoverDraftRows } : {}) }, workbenchHydration) as import('../shared/workbench-user-state').WorkbenchUserStateWriteReceipt
       if (!receipt || receipt.writeRevision !== writeRevision) throw new Error('The original Desktop save acknowledgement answered another input. Current input is retained.')
       const { writeRevision: _admission, ...confirmed } = receipt
       return confirmed
