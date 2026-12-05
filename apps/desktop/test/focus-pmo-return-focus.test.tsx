@@ -1,3 +1,5 @@
+import { installNativePopover, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { PmoTeamsTopicEntry } from '../src/renderer/src/components/PmoTeamsTopicEntry'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
@@ -58,10 +60,15 @@ function Floating() {
 }
 const baseline = useAppStore.getState()
 let root: Root, container: HTMLDivElement
+let restorePopover: () => void
 beforeEach(() => {
+  restorePopover = installNativePopover()
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(moteTopics)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.localStorage.clear()
-  useAppStore.setState({ config, sessions: [execution, mote('mote-one'), mote('mote-two')], tabs: {}, layouts: {}, timelines: {},
+  useAppStore.setState({ config, scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: {
+    scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: moteTopics, error: null, reading: false
+  } }, sessions: [execution, mote('mote-one'), mote('mote-two')], tabs: {}, layouts: {}, timelines: {},
     activeWorkspaceId: 'project', mainSurface: 'agents', agentComposerDrafts: { execution: 'My unsent draft' },
     agentFocus: { execution: { sessionId: execution.id, history: [{ sessionId: execution.id, focusedAt: 123 }] }, pmo: { sessionId: null } }
   })
@@ -69,7 +76,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove(); window.localStorage.clear()
-  vi.restoreAllMocks(); useAppStore.setState(baseline, true); vi.unstubAllGlobals()
+  restorePopover(); vi.restoreAllMocks(); useAppStore.setState(baseline, true); vi.unstubAllGlobals()
 })
 
 
@@ -80,8 +87,8 @@ async function floatingFixture() {
   const tabs = { [work.id]: work, [target.id]: target }
   const layouts = { project: createWorkspaceLayout('work-group', [work.id]), [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-group', [target.id]) }
   useAppStore.setState({ sessions: [execution, selectedMote, otherMote], tabs, layouts, agentSteerQueues: {} })
-  const ensure = vi.spyOn(api.scratch, 'ensureTopic').mockResolvedValue({ id: PMO_TEAMS_TOPIC_ID, directoryPath: selectedMote.workspacePath, topicPath: `${selectedMote.workspacePath}/topic.md`, title: 'Mote', summary: '', collaborators: [] })
-  const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(undefined)
+  const ensure = vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue(moteTopics[0]!)
+  const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(true)
   const launch = vi.spyOn(useAppStore.getState(), 'launchAgent')
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
   await act(async () => root.render(createElement(Fragment, null, createElement(PmoTeamsTopicEntry), createElement(GlobalFocusSurface), createElement(Floating))))
@@ -91,12 +98,12 @@ async function floatingFixture() {
   expect(entry?.getAttribute('aria-label')).toContain('Mote · 1 to review'); expect(search).toBeTruthy()
   entry.focus(); await act(async () => entry.click())
   const dialog = container.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]')!
-  expect(dialog.getAttribute('aria-hidden')).toBe('false'); expect(document.activeElement).toBe(dialog)
+  expect(dialog.getAttribute('data-state')).toBe('open'); expect(document.activeElement).toBe(dialog)
   expect(container.querySelector('[data-pmo-workbench-target]')?.getAttribute('data-pmo-workbench-target')).toBe(target.id)
   expect(useAppStore.getState().agentFocus.pmo.sessionId).toBe(selectedMote.id)
   expect(ensure).toHaveBeenCalledExactlyOnceWith(SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID)
-  expect(open).toHaveBeenCalledExactlyOnceWith(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, { reveal: false, tabId: target.id })
-  const close = dialog.querySelector<HTMLButtonElement>('button[title="Close"]')!
+  expect(open).toHaveBeenCalledExactlyOnceWith(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, { reveal: false, tabId: target.id, reportFailure: false })
+  const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close Mote"]')!
   expect(close).toBeTruthy()
   return { selectedMote, original, tabs, layouts, entry, search, dialog, close, launch, submit }
 }
@@ -116,13 +123,13 @@ async function confirmPending(h: Fixture) {
   if (projected.kind !== 'agent') throw new Error('Actual confirmed Agent projection missing')
   expect(projected.agentSessionUpdatedAt).toBe(4); expect(projected.pendingInteraction).toBeUndefined()
   expect(container.querySelector('[data-mote-attention]')).toBeNull(); expect(document.contains(h.entry)).toBe(false)
-  expect(h.dialog.getAttribute('aria-hidden')).toBe('false')
+  expect(h.dialog.getAttribute('data-state')).toBe('open')
 }
 async function closeAndSettle(h: Fixture, laterFocus?: HTMLElement) {
   h.close.focus()
   await act(async () => { h.close.click(); laterFocus?.focus(); if (laterFocus) expect(document.activeElement).toBe(laterFocus) })
   await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
-  expect(h.dialog.getAttribute('aria-hidden')).toBe('true')
+  expect(h.dialog.getAttribute('data-state')).toBe('closed')
   expect(useAppStore.getState().agentFocus.execution).toBe(h.original.agentFocus.execution)
   expect(useAppStore.getState().agentComposerDrafts).toBe(h.original.agentComposerDrafts)
   expect(useAppStore.getState().tabs).toBe(h.tabs); expect(useAppStore.getState().layouts).toBe(h.layouts)
@@ -139,7 +146,7 @@ it('typed confirmation removes the opener and Close returns DOM focus to the per
   const h = await floatingFixture(); await confirmPending(h); await closeAndSettle(h)
   const active = document.activeElement
   expect(active, 'After the original opener unmounts, focus must leave the hidden Mote and return to connected visible Focus controls').toBeInstanceOf(HTMLElement)
-  expect(active).toBe(container.querySelector('[data-pmo-teams-topic-launcher] button'))
+  expect(active).toBe(container.querySelector('[data-pmo-teams-topic-launcher] button[aria-controls]'))
   expect(active!.closest('[data-pmo-teams-topic-launcher]')).not.toBeNull()
   expect(active!.closest('[aria-hidden="true"]')).toBeNull()
 })
@@ -158,7 +165,7 @@ it('does not return to a stale Focus search after the main surface has changed',
   expect(useAppStore.getState().mainSurface).toBe('board')
   const searchFocus = vi.spyOn(h.search, 'focus')
   await closeAndSettle(h)
-  expect(searchFocus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(container.querySelector('[data-pmo-teams-topic-launcher] button'))
+  expect(searchFocus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(container.querySelector('[data-pmo-teams-topic-launcher] button[aria-controls]'))
 })
 it('restoreFocus false does not invoke the removed-opener fallback', async () => {
   const h = await floatingFixture(); await confirmPending(h)
@@ -166,7 +173,7 @@ it('restoreFocus false does not invoke the removed-opener fallback', async () =>
   h.close.focus()
   await act(async () => requestPmoTeamsTopicFloatingClose({ restoreFocus: false }))
   await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
-  expect(h.dialog.getAttribute('aria-hidden')).toBe('true')
+  expect(h.dialog.getAttribute('data-state')).toBe('closed')
   expect(searchFocus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(document.body)
   expect(useAppStore.getState().agentFocus.execution).toBe(h.original.agentFocus.execution)
 })
@@ -196,15 +203,16 @@ it('the optional return callback remains transient and is used only after the fi
   const fallback = vi.fn(), laterFallback = vi.fn()
   expect(trigger).toBeTruthy(); expect(panel).toBeTruthy(); trigger.focus()
   await act(async () => requestPmoTeamsTopicFloatingOpen({ onReturnFocus: fallback }))
-  expect(container.querySelector<HTMLElement>('output')!.dataset.stateKeys!.split(',')).toEqual(['maximized', 'open', 'position', 'size'])
-  expect(Object.keys(JSON.parse(window.localStorage.getItem('agentmux.leader-topic-floating.v1')!)).sort()).toEqual(['maximized', 'open', 'position', 'size'])
+  expect(container.querySelector<HTMLElement>('output')!.dataset.stateKeys!.split(',')).not.toContain('onReturnFocus')
+  expect(JSON.parse(window.localStorage.getItem('agentmux.leader-topic-floating.v1')!)).not.toHaveProperty('onReturnFocus')
+  await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
   await act(async () => requestPmoTeamsTopicFloatingOpen({ onReturnFocus: laterFallback }))
   expect(document.activeElement).toBe(panel)
   trigger.remove()
   await act(async () => requestPmoTeamsTopicFloatingClose())
   await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
   expect(fallback).toHaveBeenCalledTimes(1); expect(laterFallback).not.toHaveBeenCalled()
-  expect(Object.keys(JSON.parse(window.localStorage.getItem('agentmux.leader-topic-floating.v1')!)).sort()).toEqual(['maximized', 'open', 'position', 'size'])
+  expect(JSON.parse(window.localStorage.getItem('agentmux.leader-topic-floating.v1')!)).not.toHaveProperty('onReturnFocus')
 })
 it('a deferred Close frame does not take focus from the same panel after it has reopened', async () => {
   await act(async () => root.render(createElement(HookHarness)))

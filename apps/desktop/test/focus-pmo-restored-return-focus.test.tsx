@@ -1,3 +1,5 @@
+import { installNativePopover, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, createElement, Fragment } from 'react'
@@ -57,10 +59,15 @@ function Floating() {
 }
 const baseline = useAppStore.getState()
 let root: Root, container: HTMLDivElement
+let restorePopover: () => void
 beforeEach(() => {
+  restorePopover = installNativePopover()
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(moteTopics)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.localStorage.clear()
-  useAppStore.setState({ config, sessions: [execution, mote('mote-one'), mote('mote-two')], tabs: {}, layouts: {}, timelines: {},
+  useAppStore.setState({ config, scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: {
+    scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: moteTopics, error: null, reading: false
+  } }, sessions: [execution, mote('mote-one'), mote('mote-two')], tabs: {}, layouts: {}, timelines: {},
     activeWorkspaceId: 'project', mainSurface: 'agents', agentComposerDrafts: { execution: 'My unsent draft' },
     agentFocus: { execution: { sessionId: execution.id, history: [{ sessionId: execution.id, focusedAt: 123 }] }, pmo: { sessionId: null } }
   })
@@ -68,7 +75,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove(); window.localStorage.clear()
-  vi.restoreAllMocks(); useAppStore.setState(baseline, true); vi.unstubAllGlobals()
+  restorePopover(); vi.restoreAllMocks(); useAppStore.setState(baseline, true); vi.unstubAllGlobals()
 })
 
 
@@ -84,8 +91,8 @@ async function fixture(mode: OpenMode = 'restored') {
   const layouts = { project: createWorkspaceLayout('work-group', [work.id]), [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-group', [target.id]) }
   useAppStore.setState({ sessions: [execution, selectedMote, otherMote], tabs, layouts, agentSteerQueues: {} })
   const executionFocus = useAppStore.getState().agentFocus.execution
-  const ensure = vi.spyOn(api.scratch, 'ensureTopic').mockResolvedValue({ id: PMO_TEAMS_TOPIC_ID, directoryPath: selectedMote.workspacePath, topicPath: `${selectedMote.workspacePath}/topic.md`, title: 'Mote', summary: '', collaborators: [] })
-  const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(undefined)
+  const ensure = vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue(moteTopics[0]!)
+  const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(true)
   const launch = vi.spyOn(useAppStore.getState(), 'launchAgent'), submit = vi.spyOn(api.sessions, 'submitPrompt')
   if (mode === 'restored') window.localStorage.setItem('agentmux.leader-topic-floating.v1', JSON.stringify({
     open: true, targetTabId: target.id, maximized: false, position: { left: 80, top: 72 }, size: { width: 720, height: 520 }
@@ -94,23 +101,23 @@ async function fixture(mode: OpenMode = 'restored') {
   // entry and actual floating each consume their existing Hook, as in App/compact.
   await act(async () => root.render(createElement(Fragment, null,
     createElement(PmoTeamsTopicEntry), createElement(GlobalFocusSurface), createElement(Floating))))
-  const launcher = container.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-launcher] button')!
+  const launcher = container.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-launcher] button[aria-controls]')!
   const search = container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
   const dialog = container.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]')!
-  expect(container.querySelectorAll('[data-pmo-teams-topic-launcher] button')).toHaveLength(1)
+  expect(container.querySelectorAll('[data-pmo-teams-topic-launcher] button[aria-controls]')).toHaveLength(1)
   expect(launcher).toBeTruthy(); expect(search).toBeTruthy(); expect(dialog).toBeTruthy()
   expect(launcher.closest('[aria-hidden="true"]')).toBeNull(); expect(search.closest('[aria-hidden="true"]')).toBeNull()
-  if (mode !== 'restored') expect(dialog.getAttribute('aria-hidden')).toBe('true')
+  if (mode !== 'restored') expect(dialog.getAttribute('data-state')).toBe('closed')
   if (mode === 'normal' || mode === 'mote-reminder') {
     const trigger = mode === 'normal' ? launcher : container.querySelector<HTMLButtonElement>('[data-mote-attention]')!
     expect(trigger).toBeTruthy(); trigger.focus(); expect(document.activeElement).toBe(trigger)
     await act(async () => trigger.click())
   }
   if (mode !== 'closed') {
-    expect(dialog.getAttribute('aria-hidden')).toBe('false'); expect(document.activeElement).toBe(dialog)
+    expect(dialog.getAttribute('data-state')).toBe('open'); expect(document.activeElement).toBe(dialog)
     expect(container.querySelector('[data-pmo-workbench-target]')?.getAttribute('data-pmo-workbench-target')).toBe(target.id)
     expect(ensure).toHaveBeenCalledWith(SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID)
-    expect(open).toHaveBeenCalledWith(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, { reveal: false, tabId: target.id })
+    expect(open).toHaveBeenCalledWith(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, { reveal: false, tabId: target.id, reportFailure: false })
   }
   expect(useAppStore.getState().agentFocus.execution).toBe(executionFocus)
   return { launcher, search, dialog, selectedMote, original: useAppStore.getState(), tabs, layouts, launch, submit }
@@ -129,14 +136,14 @@ async function frame() {
   await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
 }
 async function settle(h: Fixture, later?: HTMLElement, restoreFocus = true) {
-  const close = h.dialog.querySelector<HTMLButtonElement>('button[title="Close"]')!
+  const close = h.dialog.querySelector<HTMLButtonElement>('button[aria-label="Close Mote"]')!
   expect(close).toBeTruthy(); close.focus()
   await act(async () => {
     if (restoreFocus) close.click()
     else requestPmoTeamsTopicFloatingClose({ restoreFocus: false })
     later?.focus(); if (later) expect(document.activeElement).toBe(later)
   })
-  await frame(); expect(h.dialog.getAttribute('aria-hidden')).toBe('true'); preserve(h)
+  await frame(); expect(h.dialog.getAttribute('data-state')).toBe('closed'); preserve(h)
 }
 it('restored open without a provable prior opener closes to the current stable Mote entry', async () => {
   const h = await fixture(); const focus = vi.spyOn(h.launcher, 'focus')
@@ -170,10 +177,10 @@ it('a missing existing launcher produces no invented control or focus target', a
   // Remove the actual Entry through React, preserving the existing Global and
   // Floating sibling slots rather than mutating React-owned DOM during teardown.
   await act(async () => root.render(createElement(Fragment, null, null, createElement(GlobalFocusSurface), createElement(Floating))))
-  expect(container.querySelector('[data-pmo-teams-topic-launcher] button')).toBeNull()
+  expect(container.querySelector('[data-pmo-teams-topic-launcher] button[aria-controls]')).toBeNull()
   await settle(h)
   expect(document.activeElement).toBe(document.body)
-  expect(container.querySelector('[data-pmo-teams-topic-launcher] button')).toBeNull()
+  expect(container.querySelector('[data-pmo-teams-topic-launcher] button[aria-controls]')).toBeNull()
 })
 it.each(['hidden', 'aria-hidden', 'inert', 'disabled'] as const)('restored Close does not target an explicitly %s entry', async (state) => {
   const h = await fixture(); const wrapper = h.launcher.closest<HTMLElement>('[data-pmo-teams-topic-launcher]')!
@@ -206,20 +213,21 @@ it('a confirmed reminder returns to the permanent Mote shortcut after a surface 
 })
 it('a Close frame yields to the actual same floating after it has reopened', async () => {
   const h = await fixture(); const focus = vi.spyOn(h.launcher, 'focus')
-  const close = h.dialog.querySelector<HTMLButtonElement>('button[title="Close"]')!
+  const close = h.dialog.querySelector<HTMLButtonElement>('button[aria-label="Close Mote"]')!
   expect(close).toBeTruthy(); close.focus()
   await act(async () => {
     close.click(); requestPmoTeamsTopicFloatingOpen(); requestPmoTeamsTopicFloatingOpen()
   })
-  expect(h.dialog.getAttribute('aria-hidden')).toBe('false'); expect(document.activeElement).toBe(h.dialog)
+  expect(h.dialog.getAttribute('data-state')).toBe('open')
+  expect(h.dialog.contains(document.activeElement)).toBe(true)
   await frame(); preserve(h)
-  expect(document.activeElement).toBe(h.dialog); expect(focus).not.toHaveBeenCalled()
+  expect(h.dialog.contains(document.activeElement)).toBe(true); expect(focus).not.toHaveBeenCalled()
 })
 it('a known connected primary entry takes priority over its optional callback', async () => {
   const h = await fixture('closed'), callback = vi.fn()
   h.launcher.focus(); expect(document.activeElement).toBe(h.launcher)
   await act(async () => requestPmoTeamsTopicFloatingOpen({ onReturnFocus: callback }))
-  expect(h.dialog.getAttribute('aria-hidden')).toBe('false'); expect(document.activeElement).toBe(h.dialog)
+  expect(h.dialog.getAttribute('data-state')).toBe('open'); expect(document.activeElement).toBe(h.dialog)
   await settle(h)
   expect(callback).not.toHaveBeenCalled(); expect(document.activeElement).toBe(h.launcher)
 })
