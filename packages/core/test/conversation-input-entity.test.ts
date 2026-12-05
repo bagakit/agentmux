@@ -1,12 +1,14 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
 import { nativeHistoryFixture } from './fixtures/native-history-session.js'
 import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
 import { SESSION_HISTORY_MAX_PAGE_BYTES } from '../src/session-history.js'
 import { join } from 'node:path'
 import { paginatedFixture, user, source, turn, jsonl } from './helpers/codex-paginated.js'
-import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
+import { agentInputIdentity } from '../src/agent-input-identity.js'
+import { agentInputDeliveryKey, validateAgentInputDeliveryKey } from '../src/agent-input-wait.js'
+import { createNativeInputCorrelation, nativeInputCorrelationKey } from '../src/native-input-correlation.js'
 import { renderAgentMuxMessageEnvelope, renderHumanMessage } from '../src/agent-message-render.js'
 import { prepareMessageInputRepresentation } from '../src/agent-message-input.js'
 import type { AgentExternalMessageAuthor } from '../src/external-author.js'
@@ -15,7 +17,8 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
 import { projectSessionInputs } from '../src/session-inputs.js'
-import { conversationSubmissionAdopted, consumeConversationWindowPage, projectConversationWindow, projectConversationReading, retainConversationInputs,
+import { conversationInputIdentity, conversationOriginalInput, conversationRecordId, conversationSubmissionAdoption,
+  conversationSubmissionAdopted, consumeConversationWindowPage, projectConversationWindow, projectConversationReading, retainConversationInputs,
   type AgentConversationReadPage, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentPromptSubmissionRecord, AgentTimelineItem } from '../src/types.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
@@ -26,6 +29,30 @@ beforeEach(() => vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', undefined))
 afterEach(async () => {
   try { for (const close of closes.splice(0).reverse()) await close() }
   finally { vi.restoreAllMocks(); vi.unstubAllEnvs() }
+})
+
+it('preserves the producer through ten distinct attempts across Runs for both input kinds', () => {
+  for (const producer of [{ kind: 'prompt', submissionId: 'send' }, { kind: 'message', messageId: 'send' }] as const) {
+    const key = { ...producer, agentSessionId: 'owner', expectedRun: { runId: 'initial' } }
+    const ref = { key, waitGeneration: 1 }, mid = promptMessageId(key)
+    const deliveries = new Set<string>()
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const deliveryKey = validateAgentInputDeliveryKey(key, { ...key,
+        expectedRun: { runId: 'run-' + (attempt % 2) }, attemptId: 'attempt-' + attempt })
+      const identity = agentInputIdentity(agentInputDeliveryKey({ ref, deliveryKey }), { ref })
+      expect(promptMessageId(identity.original)).toBe(mid)
+      expect(nativeInputCorrelationKey(createNativeInputCorrelation(identity.delivery))).toEqual(deliveryKey)
+      const id = conversationInputIdentity('host', identity.delivery)
+      deliveries.add(id)
+      expect(id).not.toBe(conversationInputIdentity('host', { ...deliveryKey, ...(
+        key.kind === 'message' ? { kind: key.kind, messageId: 'other' } : { kind: key.kind, submissionId: 'other' }) }))
+      expectTypeOf(identity.delivery).not.toMatchTypeOf<Parameters<typeof promptMessageId>[0]>()
+      expectTypeOf(identity.original).not.toMatchTypeOf<Parameters<typeof createNativeInputCorrelation>[0]>()
+      expectTypeOf(id).not.toMatchTypeOf<ReturnType<typeof conversationRecordId>>()
+      expectTypeOf(mid).not.toMatchTypeOf<typeof id>()
+    }
+    expect(deliveries.size).toBe(10)
+  }
 })
 
 async function complete(read: (input: ConversationTimelineReadInput) => Promise<AgentConversationReadPage>, input: ConversationTimelineReadInput) {
@@ -128,6 +155,14 @@ it.each([
     expect(native.original.kind === 'native' && native.original.item.conversation?.adoptedInput?.key).toEqual(f.key)
     const record = records.find(row => row.event?.id === entity.event.id)!
     expect(conversationSubmissionAdopted(record, captured)).toBe(true)
+    expect(conversationOriginalInput(native)).toEqual(f.key)
+    expect(conversationSubmissionAdoption({ ...record, event: { ...entity.event, relations: [] } }, captured)).toBe('unlinked')
+    const other = structuredClone(captured)
+    if (other.original.kind !== 'captured') throw new Error('Expected the saved contribution')
+    other.original.item.inputRef = { ...f.key, expectedRun: { runId: 'unrelated' } }
+    expect(conversationSubmissionAdopted(record, other)).toBe(false)
+    other.original.item.inputRef = { ...f.key, agentSessionId: 'another-session' }
+    expect(conversationOriginalInput(other)).toBeUndefined()
   }
   expect((await f.rpc.call('agent.input.inspect', { key: f.delivery })).record?.admission?.inputKey).toEqual(f.delivery)
 })
@@ -171,6 +206,9 @@ it('does not promote a changed wire or conflicting off-page originals to accepta
   const ambiguous = await read()
   expect(ambiguous.event.inputAdoption?.witnesses).toHaveLength(2)
   expect(ambiguous.event.relations).toEqual([])
+  const { records } = projectConversationWindow(await f.read())
+  const record = records.find(row => row.records?.some(part => part.original.kind === 'captured'))!
+  expect(conversationSubmissionAdoption(record, record.records!.find(part => part.original.kind === 'captured')!)).toBe('ambiguous')
 })
 
 it('batches three original receipts in one bounded read regardless of unrelated older JSONL', async () => {
@@ -321,6 +359,9 @@ it.each(['edited-text', 'missing-attachment'] as const)('groups %s using the str
     const contribution = joined.records.find(record => record.original.kind === 'native')!.original.item
     expect(contribution).toMatchObject({ contentParts: [{ kind: 'text', text: rawText }], conversation: { inputContentDifference: f.key } })
     expect(contribution.conversation?.adoptedInput).toBeUndefined()
+    const row = projectConversationWindow(frame).records.find(value => value.event?.id === joined.event.id)!
+    expect(conversationSubmissionAdoption(row, joined.records.find(part => part.original.kind === 'captured')!)).toBe('content-differs')
+    expect(conversationOriginalInput(joined.records.find(part => part.original.kind === 'native')!)).toBeUndefined()
     expect(inputs.find(input => input !== joined)?.conversation?.inputContentDifference).toBeUndefined()
   }
   const captured = await f.rpc.call('agent.history', { ...f.reference, source: 'captured', kind: 'user-message' })

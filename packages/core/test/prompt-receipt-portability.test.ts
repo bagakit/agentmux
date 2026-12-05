@@ -40,6 +40,7 @@ function receipt(record: AgentPromptSubmissionRecord) {
 }
 function damaged(record: AgentPromptSubmissionRecord, field: 'digest' | 'operation' | 'payload-bytes' | 'submit-bytes' | 'interrupt-bytes' | 'refresh-bytes' | 'run') {
   const next = structuredClone(record), terminal = next.terminalPromptSubmission!, admission = next.admission!
+  if (admission.endByte === undefined) throw new Error('Expected a terminal byte receipt')
   if (field === 'digest') terminal.promptDigest = 'different-original-digest'
   if (field === 'operation') terminal.payload.operationId = phaseIdentity('payload', 'different bytes')
   if (field === 'payload-bytes' || field === 'interrupt-bytes') {
