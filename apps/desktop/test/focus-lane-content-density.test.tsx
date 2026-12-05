@@ -1,3 +1,6 @@
+import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
+import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
+import { waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
 import { readStyleSheet } from './helpers/styles.js'
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 const { fixtureIso: _hygiene_fixtureIso, fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
@@ -63,6 +66,7 @@ const tool = (id: string): AgentTimelineItem => ({ id: `${id}-tool`, agentSessio
 const page = (id: string, items: AgentSessionHistoryPage['items'] = []): AgentSessionHistoryPage => ({
   agentSessionId: id, source: { providerId: 'claude', nativeSessionId: `${id}-native` }, items, nextCursor: null
 })
+const closes: Array<() => unknown | Promise<unknown>> = []
 const mount = () => act(async () => root!.render(createElement(GlobalFocusSurface)))
 const board = () => { const node = container.querySelector<HTMLElement>('.focus-project-board__live'); expect(node).not.toBeNull(); return node! }
 const lane = () => { const node = board().querySelector<HTMLElement>('.focus-project-lanes__row'); expect(node).not.toBeNull(); return node! }
@@ -82,7 +86,8 @@ async function open(id = A) {
   await act(async () => vi.waitFor(() => expect(preview()).not.toBeNull()))
 }
 async function escape() {
-  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  const panel = preview()!
+  await act(async () => { panel.focus(); panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   expect(preview()).toBeNull()
 }
 beforeEach(async () => {
@@ -129,6 +134,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount())
   await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
+  for (const close of closes.splice(0).reverse()) await close()
   container?.remove(); input?.remove(); style?.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
@@ -342,34 +348,49 @@ it('keeps attention instructions visible and preserves both service reasons and 
   expect(useAppStore.getState().sessions.map(session => session.control)).toEqual(sessions.map(session => session.control))
 })
 
-it('keeps irrelevant churn dormant, preserves the latest three hover inputs and rejects a reflow click on another SID', async () => {
-  const captured = Array.from({ length: 4 }, (_, i) => ({ ...message(A, 'user_message', `Request ${i}`, i + 1), source: 'user' as const, authorHuman: true }))
-  await seed([agent(A), agent(B)], { [A]: timeline(A, [...captured, message(A, 'assistant_message', 'Original response', _tailFixtureEpoch(0, 0, 10))]) })
-  vi.mocked(api.sessions.historyPage).mockResolvedValue(page(A, [{ id: 'native', kind: 'user-message', startedAt: _tailFixtureEpoch(0, 0, 2.5), contentParts: [{ kind: 'text', text: 'Native input' }] }]))
+it('holds the latest six native and captured inputs through unrelated churn and rejects a reflow click on another SID', async () => {
+  const native = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'original-input', sessionId: 'native-main',
+    timestamp: new Date(_tailFixtureEpoch(0, 0, 9)).toISOString(), message: { role: 'user', content: 'Native input' } }]), { agentSessionId: A })
+  closes.push(native.close)
+  const captured = Array.from({ length: 7 }, (_, i) => ({ ...message(A, 'user_message', `Request ${i}`, _tailFixtureEpoch(0, 0, (i + 1) * 2)), source: 'user' as const, authorHuman: true }))
+  for (const item of captured) await native.store.applyTimelineMutation({ type: 'append', agentSessionId: A, item })
+  const source = agent(A)
+  await seed([{ ...source, providerId: native.session.providerId, executorId: native.session.executorId, control: { ...source.control, run: native.session.run } }, agent(B)],
+    { [A]: timeline(A, [...captured, message(A, 'assistant_message', 'Original response', _tailFixtureEpoch(0, 0, 20))]) })
+  await desktopConversationReadBridge(native, closes)
   await mount(); expect(api.workspaces.listBranches).toHaveBeenCalled(); expect(api.workspaces.appearance).toHaveBeenCalled()
   expect(renders.cards[A]).toBeGreaterThan(0); expect(renders.cards[B]).toBeGreaterThan(0)
   const allocate = vi.spyOn(allocation, 'allocateFocusLaneColumns'), partition = vi.spyOn(projection, 'groupFocusContexts')
   const timelineRead = vi.spyOn(api.sessions, 'timeline'), catalog = vi.spyOn(api.sessions, 'historySources')
-  const branchReads = vi.mocked(api.workspaces.listBranches).mock.calls.length, iconReads = vi.mocked(api.workspaces.appearance).mock.calls.length
   const original = card(), sibling = card(B), before = useAppStore.getState(); await open()
-  await act(async () => vi.waitFor(() => expect(preview()!.querySelectorAll('[data-hover-input-id]')).toHaveLength(3)))
-  expect([...preview()!.querySelectorAll<HTMLElement>('[data-hover-input-id]')].map(node => node.dataset.hoverInputId)).toEqual([
-    `native:claude:${A}-native:native`, `captured:${A}-user_message-3`, `captured:${A}-user_message-4`
-  ])
-  expect(preview()!.textContent).toContain('Original response'); expect(api.sessions.historyPage).toHaveBeenCalledExactlyOnceWith(before.sessions[0]!.control, { limit: 30 })
+  const inputs = () => [...preview()!.querySelectorAll<HTMLElement>('[data-hover-input-id]')]
+  await waitForAgentCardReading(() => expect(inputs()).toHaveLength(6))
+  const entries = inputs()
+  expect(entries.map(entry => entry.querySelector('p')?.textContent)).toEqual(['Request 2', 'Request 3', 'Native input', 'Request 4', 'Request 5', 'Request 6'])
+  expect(new Set(entries.map(entry => entry.dataset.hoverInputId)).size).toBe(6)
+  expect(preview()!.textContent).toContain('Original response')
+  expect(api.sessions.historyPage).not.toHaveBeenCalled()
+  const reads = vi.mocked(api.conversation.readAgentConversation).mock.calls
+  expect(reads.length).toBeGreaterThan(0)
+  expect(reads.every(([request]) => request.agentSessionId === A && request.hostId === source.hostId)).toBe(true)
+  const readCount = reads.length
+  const branchReads = vi.mocked(api.workspaces.listBranches).mock.calls.length, iconReads = vi.mocked(api.workspaces.appearance).mock.calls.length
   const reply = preview()!.querySelector('.focus-context-hover__recap p')!, range = document.createRange(); range.selectNodeContents(reply)
   window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range)
-  const counts = { ...renders.cards }, reads = vi.mocked(api.sessions.historyPage).mock.calls.length
+  const counts = { ...renders.cards }
   for (let i = 0; i < 20; i++) await act(async () => useAppStore.setState(state => ({
     sessions: state.sessions.map(session => ({ ...session, latestOutputBytes: session.latestOutputBytes + 1, status: { ...session.status, observedAt: session.status.observedAt + 1 } })),
     agentNames: { ...state.agentNames, 'not-a-context': `Unrelated ${i}` }
   })))
   expect(allocate).not.toHaveBeenCalled(); expect(partition).not.toHaveBeenCalled(); expect(renders.cards).toEqual(counts)
   expect(api.workspaces.listBranches).toHaveBeenCalledTimes(branchReads); expect(api.workspaces.appearance).toHaveBeenCalledTimes(iconReads)
-  expect(timelineRead).not.toHaveBeenCalled(); expect(catalog).not.toHaveBeenCalled(); expect(api.sessions.historyPage).toHaveBeenCalledTimes(reads)
+  expect(timelineRead).not.toHaveBeenCalled(); expect(catalog).not.toHaveBeenCalled(); expect(api.sessions.historyPage).not.toHaveBeenCalled()
+  expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(readCount)
+  expect(inputs()).toEqual(entries)
   expect(card()).toBe(original); expect(card(B)).toBe(sibling); expect(preview()!.querySelector('.focus-context-hover__recap p')).toBe(reply)
   expect(window.getSelection()!.toString()).toBe('Original response'); expect(document.activeElement).toBe(input)
   expect([input.selectionStart, input.selectionEnd]).toEqual([2, 8]); expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+  await act(async () => { window.getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
   await escape(); await act(async () => original.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })))
   width = 320; await act(async () => notify(listObservers()[0]!))
   expect(allocate).toHaveBeenCalled(); expect(partition).toHaveBeenCalled()
