@@ -1,5 +1,6 @@
 {
   "checks": {
+    "project-rail-tree": "apps/desktop/test/workspace-projects.test.ts",
     "focus-dense-map": "apps/desktop/scripts/fixtures/focus-source-unification/dense-map.cjs",
     "detail-projection-cost": "packages/client-ui/test/conversation-detail-level.test.tsx",
     "presentation-invariants": "packages/client-ui/test/conversation-presentation.test.tsx",
@@ -65,6 +66,7 @@
   },
   "coverage": {
     "performance": [
+      "project-rail-tree",
       "focus-dense-map",
       "visible-conversation-latest",
       "detail-projection-cost",
@@ -157,5 +159,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "2cad548b3bf77b30afd975c633db096343d226a5014a8fe482056d0d7754d1e1"
+  "revision": "78ed6824c560af29b602d56eecb9f70742f5f549b1ca7d630bd235a8bed1984c"
 }

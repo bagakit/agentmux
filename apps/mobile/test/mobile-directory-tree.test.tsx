@@ -62,7 +62,7 @@ describe('original mobile directory tree consumers', () => {
     expect(view.element.querySelector('.mobile-mote-choice')?.getAttribute('aria-pressed')).toBe('true')
     expect(view.element.querySelector('.mobile-mote-selected')?.textContent).toContain('Agents')
     expect(view.element.querySelector('.mobile-session-recap')?.textContent).toBe('从原 owner 读回的 recap')
-    expect(rpc).toHaveBeenCalledExactlyOnceWith('space.ls', { target: {}, presentation: true })
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('space.ls', { target: {}, presentation: 'status' }, { signal: expect.any(AbortSignal) })
     await click(view.element.querySelector('.mobile-mote-agents .mobile-agent-row__open')!)
     expect(open).toHaveBeenCalledExactlyOnceWith('session-original', expect.objectContaining({ context: catalog.locations[0] }))
     expect(f.submit).not.toHaveBeenCalled()

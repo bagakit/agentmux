@@ -186,6 +186,7 @@
     "signing-settings-consumer": "apps/desktop/test/agent-signing-recovery-settings.test.tsx",
     "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
     "device-home-navigation": "apps/desktop/test/device-home-navigation.test.tsx",
+    "project-rail-tree": "apps/desktop/test/workspace-projects.test.ts",
     "project-navigation-cost": "apps/desktop/test/project-navigation-cost.test.tsx",
     "space-device-path": "apps/desktop/test/space-device-path.test.tsx",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
@@ -430,6 +431,7 @@
   },
   "coverage": {
     "performance": [
+      "project-rail-tree",
       "survey-page-location",
       "native-permission-card",
       "visible-conversation-latest",
@@ -904,5 +906,5 @@
       "idle-run-residency"
     ]
   },
-  "revision": "7fd344617d5bcf1f0dfe75a1fb2d6e295069ce894ed99534233e004d5f0450b3"
+  "revision": "e5c7fb029eeee6feb28df00b15581f6b0fd2cbae857d83179dee027cfd1383a8"
 }

@@ -261,3 +261,31 @@ it('keeps the managed Notes resource available without presenting it as a Projec
   expect(projectRailNavigation(workspaces).projects.flatMap(project => project.workspaces)).toEqual([project])
   expect(workspaces[0]).toBe(notes)
 })
+
+describe('project tree ownership and work per directory', () => {
+  it.each([32, 512])('reads each directory a bounded number of times for %i peers', count => {
+    let reads = 0
+    const root = _hygiene_fixturePath('owner')
+    const projects = Array.from({ length: count }, (_, index) => ({
+      id: String(index), hostId: 'studio',
+      get repoPath() { reads++; return root + '/repo-' + index }
+    }))
+    const groups = projectRailTree([...projects, { id: 'root', hostId: 'studio', repoPath: root }])
+    const parent = groups[0]!.nodes[0]!
+    expect(parent.project.id).toBe('root')
+    expect(parent.children.flatMap(group => group.nodes.map(node => node.project.id))).toEqual(projects.map(project => project.id))
+    expect(reads).toBeLessThanOrEqual(6 * count)
+  })
+
+  it('keeps equivalent roots visible and assigns only strict descendants to the first exact parent on their Host', () => {
+    const folder = (id: string, repoPath: string, hostId = 'owner') => ({ id, repoPath, hostId })
+    const groups = projectRailTree([folder('child', '/code/app'), folder('a', '/code/'), folder('b', '/code/'),
+      folder('other', '/code/app', 'other'), folder('root', '/'), folder('prefix', '/codec')])
+    const nodes = groups.flatMap(group => group.nodes)
+    expect(nodes.map(node => node.project.id)).toEqual(['other', 'root'])
+    const inside = nodes[1]!.children.flatMap(group => group.nodes)
+    expect(inside.map(node => node.project.id)).toEqual(['a', 'b', 'prefix'])
+    expect(inside[0]!.children[0]!.nodes[0]!.project.id).toBe('child')
+    expect(inside[1]!.children).toHaveLength(0)
+  })
+})
