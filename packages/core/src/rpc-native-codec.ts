@@ -10,6 +10,7 @@ import { parseCreationInspectionResult } from './agent-creation-inspection.js'
 import { isStorageRecoveryMethod, parseStorageRecoveryParams, parseStorageRecoveryResult } from './storage-recovery-rpc.js'
 import { isCaptureSequenceMethod, parseCaptureSequenceParams, parseCaptureSequenceResult } from './capture-sequence.js'
 import { FOCUS_METHODS, parseFocusParams, parseFocusResult, type FocusMethod } from './focus-control.js'
+import { parseAgentTakeoverDeliveryPage } from './agent-takeover-route.js'
 import { parseAgentTakeoverDelivery, parseAgentTakeoverDeliveryResult, parseAgentTakeoverPage, type AgentTakeoverQuery } from './agent-takeover.js'
 import { SPACE_LINK_METHODS, parseSpaceLinkParams, parseSpaceLinkResult, type SpaceLinkMethod } from './space-link.js'
 import { isAgentPromotionMethod, parseAgentPromotionParams, parseAgentPromotionResult } from './agent-promotion.js'
@@ -1035,6 +1036,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
       }
       case 'agent.discuss': record(p, ['threadId', 'delivery', 'targetAgentSessionId', 'creation']); string(p.threadId); string(p.targetAgentSessionId); if (!isAgentDeliveryState(p.delivery)) fail();
         if (!isDeepStrictEqual(parseAgentCreationFact(p.creation), p.creation)) fail(); break
+      case 'agent.takeover.deliver.ls': parseAgentTakeoverDeliveryPage(p, input as AgentTakeoverQuery); break
       case 'agent.takeover.ls': parseAgentTakeoverPage(p, input as AgentTakeoverQuery); break
       case 'agent.spawn.ls': {
         record(p, ['hostId', 'participantSessionId', 'direction', 'creatorRuntimeId', 'records', 'nextCursor', 'coverage'])

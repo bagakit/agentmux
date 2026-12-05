@@ -70,7 +70,7 @@ export type AgentTakeoverPage = {
   owner: SpaceAuthoritySource; direction: AgentTakeoverQuery['direction']; subject: AgentTakeoverQuery['subject']; records: AgentTakeoverRecord[]; nextCursor: string | null
   coverage: { scope: 'selected-owner'; history: 'recorded-takeovers'; audience?: 'recipient' }
 }
-export const AGENT_TAKEOVER_METHODS = { 'agent.takeover.ls': 'short', 'agent.takeover.deliver': 'long', 'agent.takeover.deliver.inspect': 'short' } as const
+export const AGENT_TAKEOVER_METHODS = { 'agent.takeover.ls': 'short', 'agent.takeover.deliver': 'long', 'agent.takeover.deliver.inspect': 'short', 'agent.takeover.deliver.ls': 'short' } as const
 const invalid = (message: string, code = 'INVALID_CONTROL_REQUEST'): never => { throw new AgentMuxError(message, code) }
 const run = (value: unknown): AgentMuxRunRef => { const p = rpcRecord(value, ['runId']); return { runId: rpcString(p.runId, 'Original Takeover Run') } }
 export function parseAgentTakeoverSource(value: unknown): AgentTakeoverSource {

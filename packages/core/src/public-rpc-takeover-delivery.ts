@@ -11,9 +11,11 @@ import {
   takeoverTransportConfirmed,
   type AgentTakeoverDelivery,
   type AgentTakeoverDeliveryResult,
+  type AgentTakeoverQuery,
   type AgentTakeoverSource
 } from './agent-takeover.js'
-import type { AgentTakeoverRoute } from './agent-takeover-route.js'
+import type { AgentTakeoverRoute, AgentTakeoverDeliveryPage, AgentTakeoverDeliveryRecord } from './agent-takeover-route.js'
+import type { SpaceAuthoritySource } from './space-reference.js'
 import type { AgentMuxRpcCoreClient, AgentMuxRpcCorePort } from './public-rpc-service.js'
 import type { AgentMuxRpcSchedulesOwner } from './public-rpc-schedules.js'
 import type { DurableAgentMuxMessageQueue } from './agent-global-message-queue.js'
@@ -93,9 +95,9 @@ async function prepare(request: AgentTakeoverDelivery, ports: DeliveryPorts, rec
 }
 
 /** Re-read the original recipient before each authorized source action. An input receipt never grants authority over a later Run. */
-async function recipientStatus(scope: AgentMuxRpcCoreClient, recipient: AgentTakeoverDelivery['recipient']) {
+async function recipientStatus(target: AgentMuxRpcCoreClient, recipient: AgentTakeoverDelivery['recipient']) {
   const { agentSessionId, expectedRun } = recipient
-  const { session, run } = await scope.client.statusAgent(agentSessionId)
+  const { session, run } = await target.client.statusAgent(agentSessionId)
   if (
     session.agentSessionId !== agentSessionId ||
     run.agentSessionId !== agentSessionId ||
@@ -105,17 +107,18 @@ async function recipientStatus(scope: AgentMuxRpcCoreClient, recipient: AgentTak
   )
     throw new AgentMuxError('The selected recipient Run has changed or ended. Inspect the original handoff.', 'AGENT_TAKEOVER_RECIPIENT_CHANGED')
   assertAgentInputEpoch(session, recipient)
-  return { session, run }
-}
-
-async function assertRecipientForHandoff(target: AgentMuxRpcCoreClient, recipient: AgentTakeoverDelivery['recipient'], terminalOnly: boolean) {
-  const { session } = await recipientStatus(target, recipient)
-  if (!terminalOnly) return
-  if (!takeoverTransportConfirmed({
+  const terminalEligible = async () => takeoverTransportConfirmed({
     requiresNativeAdmission: !!session.structuredPromptInput,
     durableNativeIdentity: !!session.nativeHandle && session.nativeHandlePersistence === 'confirmed',
     resumeStrategy: () => target.client.catalog().find(p => p.id === session.providerId)?.resumeStrategy.kind
-  })) throw new AgentMuxError(
+  })
+  return { session, run, terminalEligible }
+}
+
+async function assertRecipientForHandoff(target: AgentMuxRpcCoreClient, recipient: AgentTakeoverDelivery['recipient'], terminalOnly: boolean) {
+  const { terminalEligible } = await recipientStatus(target, recipient)
+  if (!terminalOnly) return
+  if (!await terminalEligible()) throw new AgentMuxError(
     'Terminal input was delivered. Native admission or a durable conversation identity is still unconfirmed. Check the original handoff.',
     'AGENT_TAKEOVER_HANDOFF_UNCONFIRMED'
   )
@@ -262,7 +265,7 @@ export async function deliverAgentTakeover(
       sourceRuntimeId: prepared.sourceRuntimeId,
       recipientRuntimeId: target.runtimeId
     }
-    const { session } = await recipientStatus(target, recipient)
+    const { session, terminalEligible } = await recipientStatus(target, recipient)
     const native = original.source.nativeSource?.nativeHandle
     if (
       prepared.sourceRuntimeId === target.runtimeId &&
@@ -275,10 +278,23 @@ export async function deliverAgentTakeover(
     await ports.assertCurrent()
     const crossRuntime = binding.sourceRuntimeId !== binding.recipientRuntimeId
     const promptDigest = prepared.prompt === null ? null : digest(prepared.prompt)
-    if (!retained && promptDigest && prepared.prompt) {
-      retained = await ports.journal.takeoverDeliveryRoute(operationId, { ...binding, promptDigest }, crossRuntime ? prepared.prompt : undefined)
+    const { source } = original
+    const endpoints = {
+      source: { hostId: source.hostId, agentSessionId: source.agentSessionId ?? null, runId: source.expectedRun?.runId ?? null,
+        ...(source.closeOperationId && { closeOperationId: source.closeOperationId }),
+        ...(source.automationOperationId && { automationOperationId: source.automationOperationId }) },
+      recipient: { hostId: recipient.hostId, agentSessionId: recipient.agentSessionId, runId: recipient.expectedRun.runId,
+        ...(recipient.inputEpoch && { inputEpoch: recipient.inputEpoch }) }
     }
-    if (!retained || !isDeepStrictEqual(retained.route, { ...binding, promptDigest: retained.route.promptDigest })) throw mismatch()
+    if (!retained && promptDigest && prepared.prompt) {
+      // A historical PTY observation never authorizes a source action. Missing optional evidence must not prevent intake.
+      let eligible = false
+      try { eligible = await terminalEligible() } catch { /* The original input still follows its normal admission. */ }
+      const route = { ...binding, promptDigest, ...endpoints, recipient: { ...endpoints.recipient, terminalEligible: eligible } }
+      retained = await ports.journal.takeoverDeliveryRoute(operationId, route, crossRuntime ? prepared.prompt : undefined)
+    }
+    if (!retained || !isDeepStrictEqual(retained.route, { ...binding, promptDigest: retained.route.promptDigest,
+      ...(retained.route.recipient && { ...endpoints, recipient: { ...endpoints.recipient, terminalEligible: retained.route.recipient.terminalEligible } }) })) throw mismatch()
     // A concurrent caller may have committed this same operation with an earlier context page.
     let prompt = prepared.prompt
     if (!retained.restored && retained.route.promptDigest !== promptDigest) {
@@ -344,4 +360,55 @@ export async function deliverAgentTakeover(
     report.issues.push('Check the original delivery. ' + describe(cause))
   }
   return withSourceReceipts(report, ports, retained.route, !inspectOnly && !retained.restored && report.handoff === 'confirmed')
+}
+
+type DeliveryReadPorts = Pick<DeliveryPorts, 'assertCurrent' | 'endpoint' | 'inspect'> & {
+  journal: Pick<DurableAgentMuxMessageQueue, 'readTakeoverDeliveryRoutes'>
+}
+
+/** Read the original input only. No current Run, source action, staging, or retry capability is required. */
+export async function listAgentTakeoverDeliveries(
+  query: AgentTakeoverQuery, owner: SpaceAuthoritySource, ports: DeliveryReadPorts
+): Promise<AgentTakeoverDeliveryPage> {
+  if (owner.runtimeId !== query.expectedRuntimeId) throw new AgentMuxError('The original ingress Runtime changed.', 'RUNTIME_OWNER_MISMATCH')
+  await ports.assertCurrent()
+  const { routes, nextCursor, unindexed } = await ports.journal.readTakeoverDeliveryRoutes(query)
+  const records: AgentTakeoverDeliveryRecord[] = []
+  for (const { sequence, route } of routes) {
+    await ports.assertCurrent()
+    const { operationId, source: { runId, ...source }, recipient: target } = route
+    const recipient = { hostId: target.hostId, runtimeId: route.recipientRuntimeId, agentSessionId: target.agentSessionId, run: { runId: target.runId } }
+    const inputKey = { kind: 'prompt' as const, agentSessionId: target.agentSessionId, expectedRun: recipient.run, submissionId: operationId }
+    const record: AgentTakeoverDeliveryRecord = {
+      sequence, operationId, source: { ...source, runtimeId: route.sourceRuntimeId, run: runId ? { runId } : null },
+      recipient, inputKey, handoff: 'unconfirmed', issue: 'Inspect the original receiving input to verify this handoff.'
+    }
+    try {
+      const scope = await ports.endpoint(target.hostId)
+      const checkOwner = () => {
+        const owner = scope.client.runtimeOwnerIdentity?.()
+        const runtimeId = scope.client.runtimeOwnerIdentity ? owner?.runtimeId : scope.client.semanticRuntimeAddress?.()
+        if (scope.hostId !== target.hostId || runtimeId !== route.recipientRuntimeId || owner && owner.availability !== 'connected')
+          throw new AgentMuxError('The original recipient Runtime changed.', 'RUNTIME_OWNER_MISMATCH')
+      }
+      checkOwner()
+      const { input } = await ports.inspect(scope, inputKey)
+      checkOwner()
+      if (durableInput(input, inputKey, route, false) && input.status !== 'launch-carried' &&
+          input.status === agentInputSubmissionStatus(input.control, input.admission)) {
+        record.inputStatus = input.status
+        if (input.status === 'admitted' || input.status === 'terminal-confirmed' && target.terminalEligible) {
+          record.handoff = 'confirmed'
+          record.issue = null
+        }
+      }
+    } catch {
+      // A peer error can include private context. Only the observation boundary belongs in this relationship page.
+      record.issue = 'The original recipient or its receipt could not be verified. Reconnect that Runtime and inspect the original input.'
+    }
+    records.push(record)
+  }
+  await ports.assertCurrent()
+  return { owner, direction: query.direction, subject: query.subject, records, nextCursor,
+    coverage: { scope: 'selected-owner', history: 'recorded-deliveries', unindexed } }
 }

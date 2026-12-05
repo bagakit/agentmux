@@ -23,6 +23,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'agent.recovery': 'Check a Host’s recovery queue, receipts and coverage.',
   'agent.role': 'Register the caller, list bindings or resolve a role in scope.',
   'agent.spawn': 'Look up recorded parent and child creation relationships.',
+  'agent.takeover.deliver': 'Deliver work to an existing Agent, inspect a request, or find handoffs at either endpoint.',
   'agent.takeover': 'List recorded Takeovers or cancel future execution of one request.',
 
   'app.mobile': 'Manage the web assets served to mobile clients.',

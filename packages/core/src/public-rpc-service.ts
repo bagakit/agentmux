@@ -19,7 +19,8 @@ import { isStorageRecoveryMethod, parseStorageRecoveryParams, parseStorageRecove
 import { isCaptureSequenceMethod, parseCaptureSequenceParams, parseCaptureSequenceResult, type CaptureSequencePort, type CaptureSequenceMethod } from './capture-sequence.js'
 import { FOCUS_METHODS, parseFocusParams, parseFocusResult, type FocusMethod } from './focus-control.js'
 import { spatialDestination } from './spatial-destination.js'
-import { deliverAgentTakeover, readOriginalTakeoverSource } from './public-rpc-takeover-delivery.js'
+import { parseAgentTakeoverDeliveryPage } from './agent-takeover-route.js'
+import { deliverAgentTakeover, listAgentTakeoverDeliveries, readOriginalTakeoverSource } from './public-rpc-takeover-delivery.js'
 import { parseAgentTakeoverDelivery, parseAgentTakeoverDeliveryResult, parseAgentTakeoverProvenance, parseAgentTakeoverQuery, parseAgentTakeoverPage, takeoverDestinationOrganization, qualifyTakeoverOrganization, agentTakeoverNature, takeoverRecipientExited, type AgentTakeoverPreparation, type AgentTakeoverRecord, type AgentTakeoverPage } from './agent-takeover.js'
 import { SPACE_LINK_METHODS, formatSpaceLink, parseSpaceLinkParams, parseSpaceLinkResult, type SpaceLinkMethod } from './space-link.js'
 import { isAgentPromotionMethod, parseAgentPromotionParams, parseAgentPromotionResult, type AgentPromotionPort, type AgentPromotionMethod } from './agent-promotion.js'
@@ -630,6 +631,7 @@ const NATIVE_FIELDS = {
   'agent.broadcast.inspect': ['operationId', 'hostId'],
   'agent.discuss': ['executorId', 'providerId', 'text', 'operationId'],
   'agent.takeover.deliver': ['operationId','source','recipient'],
+  'agent.takeover.deliver.ls': ['expectedRuntimeId', 'direction', 'subject', 'cursor', 'limit'],
   'agent.takeover.deliver.inspect': ['operationId','source','recipient'],
   'agent.takeover.ls': ['expectedRuntimeId', 'direction', 'subject', 'cursor', 'limit'],
   'agent.spawn.ls': ['hostId', 'participantSessionId', 'direction', 'creatorRuntimeId', 'cursor', 'limit'],
@@ -2509,30 +2511,47 @@ export class AgentMuxRpcService {
       }) as AgentMuxRpcResult<M>
     }
     await this.assertRuntimeFence(context)
-    if (method === 'agent.takeover.deliver' || method === 'agent.takeover.deliver.inspect') {
+    if (method === 'agent.takeover.deliver' || method === 'agent.takeover.deliver.inspect' || method === 'agent.takeover.deliver.ls') {
       const actor = delegatedHostRouteActor(context) ?? context.principal
       if (context.caller !== undefined || !context.principal || !['user','device'].includes(context.principal.kind) ||
           !actor || !['user','device'].includes(actor.kind))
         throw new AgentMuxError('Takeover delivery requires an authenticated person or device.', 'CONTROL_PERMISSION_DENIED')
+      const assertCurrent = async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.() }
+      const endpoint = async (hostId: string) => {
+        const matches = (await this.clients(hostId)).filter(item => item.hostId === hostId)
+        if (matches.length !== 1 || this.endpointUnverified(matches[0]!.client))
+          throw new AgentMuxError('The exact Takeover Host is unavailable or ambiguous. Inspect the original operation.', 'CONTROL_UNAVAILABLE')
+        return matches[0]!
+      }
+      const inspect = (scope: AgentMuxRpcCoreClient, key: Parameters<typeof this.inspectInputAt>[1]) => this.inspectInputAt(scope, key, context)
+      await assertCurrent()
+      if (method === 'agent.takeover.deliver.ls') {
+        const query = parseAgentTakeoverQuery(params)
+        if (this.ports.callOriginalCore) {
+          const page = await this.ports.callOriginalCore('local', 'agent.takeover.deliver.ls', query, context)
+          await assertCurrent()
+          return parseAgentTakeoverDeliveryPage(page, query) as AgentMuxRpcResult<M>
+        }
+        const local = await this.ports.hostedRuntime?.()
+        if (!local) throw new AgentMuxError('The original Takeover ingress is unavailable.', 'CONTROL_UNAVAILABLE')
+        if (context.runtimeFence) local.assertFence(context.runtimeFence)
+        const { owner } = await local.call('runtime.owner.identity', { expectedRuntimeId: query.expectedRuntimeId }, context)
+        const journal = await this.messageRouteJournal([await endpoint('local')])
+        const page = await listAgentTakeoverDeliveries(query, { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }, { assertCurrent, journal, endpoint, inspect })
+        await assertCurrent()
+        if (context.runtimeFence) local.assertFence(context.runtimeFence)
+        return parseAgentTakeoverDeliveryPage(page, query) as AgentMuxRpcResult<M>
+      }
       const original = parseAgentTakeoverDelivery(params)
-      context.signal?.throwIfAborted()
-      await context.assertCurrent?.()
       if (this.ports.callOriginalCore && original.source.hostId === 'local' && original.recipient.hostId === 'local') {
         const result = await this.ports.callOriginalCore<'agent.takeover.deliver'|'agent.takeover.deliver.inspect'>('local', method, original, context)
         return parseAgentTakeoverDeliveryResult(result, original) as AgentMuxRpcResult<M>
       }
       const result = await deliverAgentTakeover(original, method === 'agent.takeover.deliver.inspect', {
-        async assertCurrent() { context.signal?.throwIfAborted(); await context.assertCurrent?.() },
+        assertCurrent, endpoint, inspect,
         journal: await this.messageRouteJournal(await this.clients('local')),
         schedules: this.ports.schedules,
-        endpoint: async hostId => {
-          const matches = (await this.clients(hostId)).filter(item => item.hostId === hostId)
-          if (matches.length !== 1 || this.endpointUnverified(matches[0]!.client))
-            throw new AgentMuxError('The exact Takeover Host is unavailable or ambiguous. Inspect the original operation.', 'CONTROL_UNAVAILABLE')
-          return matches[0]!
-        },
         readContext: (source, scope) => this.takeoverContextAt(scope, source, context),
-        inspect: (scope,key) => this.inspectInputAt(scope,key,context),
         rejoin: async (scope,ref) => {
           if (scope.client.forwardRpc) return await scope.client.forwardRpc('agent.input.rejoin',{ref},await this.inputForwardContext(context))
           if (scope.hostId === 'local' && this.ports.callOriginalCore)
