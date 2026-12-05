@@ -164,9 +164,11 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     if (card) revealQueueRow(card as HTMLElement)
   }, [revealId, suppressed])
 
+  // Queue entries share one surface. Its resize observer owns changes in content size.
+  const hasSurface = Boolean(selected || notice)
   useEffect(() => {
     const composer = composerRef.current, floating = surfaceRef.current
-    if (suppressed || (!queued.length && !notice) || !composer?.isConnected || !floating) return
+    if (suppressed || !hasSurface || !composer?.isConnected || !floating) return
     const region = layout?.boundaryRef.current
     const document = composer.ownerDocument
     let disposed = false, revision = 0, geometryFrame = 0
@@ -216,7 +218,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     const stopLayout = layout?.subscribe(scheduleUpdate)
     const stop = autoUpdate(composer, floating, scheduleUpdate)
     return () => { disposed = true; stop(); stopLayout?.(); cancelAnimationFrame(geometryFrame); layout?.reserveReadingSpace?.(null) }
-  }, [composerRef, surfaceRef, layout, queued.length, suppressed, Boolean(notice)])
+  }, [composerRef, surfaceRef, layout, hasSurface, suppressed])
 
   useLayoutEffect(() => {
     const floating = surfaceRef.current
@@ -255,7 +257,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
 
   useLayoutEffect(() => { if (!suppressed && editingId) surfaceRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true }) }, [suppressed, editingId])
 
-  if (!selected && !notice) return null
+  if (!hasSurface) return null
   const select = (id: string) => {
     if (editingId) return
     setHoveredId(null)
