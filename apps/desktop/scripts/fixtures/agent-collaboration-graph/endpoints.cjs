@@ -200,7 +200,9 @@ module.exports = async function endpoints({ win, result, read, click, key, move,
     assert.equal(selected.pressed, 'true'); data.selections.push(selected)
   }
   await check('endpoints-original-phases-parallel-and-input', async () => {
-    await click('button.surface-navigation__focus'); await click('[aria-label="Map"]'); await mapReady(); await read('window.graphCapture.rememberMap()')
+    await click('button.surface-navigation__focus')
+    await until('visible Focus view switch', () => read(`Boolean(document.querySelector('.global-focus-surface:not([hidden]) [data-surface-mode="map"]')?.getClientRects().length)`))
+    await click('.global-focus-surface:not([hidden]) [data-surface-mode="map"]'); await mapReady(); await read('window.graphCapture.rememberMap()')
     await locateTarget(scope.source); await mapReady()
     await until('all three original creation phases arrive', () => read(`document.querySelectorAll('.collaboration-edge-group--creation').length>=3`))
     await click('[aria-label="Arrange map"]'); await mapReady(); await locateTarget(scope.active); await wheelTo(.8); await closeDetails()

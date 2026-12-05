@@ -401,6 +401,12 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   const steps = () => read(`[...document.querySelectorAll('ol[aria-label="Path steps"] li')].map(item => item.textContent)`)
   await until('Map discloses the two original edges', async () => (await steps()).length === 2)
   assert.deepEqual(await steps(), ['核对发布版本与业务数据 → 补齐周报的渠道覆盖率 · Creation', '补齐周报的渠道覆盖率 → 整理退款原因和核验材料 · Creation'])
+  const inks = await read(`Object.fromEntries([...document.querySelectorAll('[aria-label="Relation legend"] [data-kind]')].map(item =>
+    [item.dataset.kind, getComputedStyle(item.querySelector('path')).stroke]))`)
+  assert.deepEqual(Object.keys(inks).sort(), ['communication', 'creation', 'derivation', 'path', 'supervision'])
+  assert.ok(Object.values(inks).every(ink => ink !== 'none' && ink !== 'transparent'), 'Every legend stroke resolves in the current theme')
+  assert.equal(inks.path, inks.creation)
+  assert.equal(new Set(Object.values(inks)).size, 4, 'Each direct relation has its own visible ink')
   await capture('filtered-path-map.png', 'Map and the inspector keep the original path through the filtered Agent')
   await controls.choose('list')
   await click(search)
