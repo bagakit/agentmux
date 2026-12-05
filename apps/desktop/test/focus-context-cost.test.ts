@@ -1,9 +1,60 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
-import {expect,it} from 'vitest'
+import {expect,it,vi} from 'vitest'
+import {msUntilSemanticStatusStale} from '@agentmux/core/agent-status'
+import {replaceSessionPresentationAt} from '../src/renderer/src/lib/session-presentation'
 import {api} from '../src/renderer/src/lib/api'
 import {createFocusProjectionSelector} from '../src/renderer/src/lib/focus-context'
 import type {AgentTimelineSnapshot} from '@agentmux/core'
+
+it.each([16, 1024])('updates the last Agent without revisiting %i interrupted identities', async count => {
+  const { sessions } = await api.sessions.snapshot()
+  const base = sessions.find(session => session.kind === 'agent')!
+  let reads = 0
+  const stopped = Array.from({ length: count }, (_, i) => new Proxy({
+    ...base, id: `stopped-${i}`, processState: 'interrupted' as const,
+    control: { ...base.control, agentSessionId: `stopped-${i}` }
+  }, { get(target, key, receiver) { reads++; return Reflect.get(target, key, receiver) } }))
+  const active = { ...base, processState: 'running' as const, status: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() } }
+  const input = { sessions: [...stopped, active], config: await api.config.get(), agentNames: {}, timelines: {}, scratchTopicSnapshots: {} }
+  const select = createFocusProjectionSelector()
+  const before = select(input, true, 'metadata')
+  expect(before.contexts).toHaveLength(count + 1)
+  expect(reads).toBeGreaterThan(count)
+  const failed = { ...active, status: { ...active.status, state: 'error' as const, detail: 'Original failure' } }
+  const changed = replaceSessionPresentationAt(input.sessions, count, failed)
+  reads = 0
+  const next = select({ ...input, sessions: changed }, true, 'metadata')
+  expect(reads).toBe(0)
+  expect(next.contexts[count]).toMatchObject({ id: active.id, bucket: 'attention' })
+  expect(next.laneContexts[count]!.bucket).toBe('attention')
+  expect(before.contexts[count]!.bucket).toBe('working')
+  expect(next.contexts[0]).toBe(before.contexts[0])
+  const repeated = replaceSessionPresentationAt(changed, count, { ...failed })
+  expect(select({ ...input, sessions: repeated }, true, 'metadata')).toBe(next)
+  expect(reads).toBe(0)
+})
+
+it('refreshes expired peers and rereads a skipped status version', async () => {
+  const { sessions } = await api.sessions.snapshot()
+  const base = sessions.find(session => session.kind === 'agent')!
+  const now = Date.now()
+  const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: now }
+  const peer = { ...base, status, processState: 'running' as const }
+  const target = { ...peer, id: 'target', control: { ...peer.control, agentSessionId: 'target' } }
+  const input = { sessions: [peer, target], config: await api.config.get(), timelines: {}, agentNames: {}, scratchTopicSnapshots: {} }
+  const select = createFocusProjectionSelector()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  try {
+    expect(select(input).contexts[0]!.activitySemantic).toBe('active')
+    clock.mockReturnValue(now + msUntilSemanticStatusStale(status, now))
+    const refreshed = replaceSessionPresentationAt(input.sessions, 1, { ...target, status: { ...status, observedAt: Date.now() } })
+    expect(select({ ...input, sessions: refreshed }).contexts.map(row => row.activitySemantic)).toEqual(['unknown', 'active'])
+    const first = replaceSessionPresentationAt(refreshed, 0, { ...peer, status: { ...status, state: 'error' } })
+    const second = replaceSessionPresentationAt(first, 1, { ...target, status: { ...status, state: 'done' } })
+    expect(select({ ...input, sessions: second }).contexts.map(row => row.bucket)).toEqual(['attention', 'idle'])
+  } finally { clock.mockRestore() }
+})
 
 it('skips unrelated Store writes and derives only one changed context at both input sizes',async()=>{
   const baseConfig=await api.config.get(), {sessions:available}=await api.sessions.snapshot(), base=available.find(session=>session.kind==='agent')!
@@ -58,10 +109,21 @@ it('keeps PMO requests separate in the same cache and invalidates actual owner c
   const before=select(input)
   expect(before.contexts.map(row=>row.id)).toEqual(['execution'])
   expect(before.coordinationContexts).toEqual([])
-  const settled=select({...input,sessions:[{...pmo,status:{...pmo.status,state:'done' as const}},execution]})
+  const settled=select({...input,sessions:replaceSessionPresentationAt(input.sessions,0,{...pmo,status:{...pmo.status,state:'done'}})})
   expect(settled.contexts).toBe(before.contexts);expect(settled).toBe(before)
   const moved=select({...input,sessions:[{...pmo,workspacePath:execution.workspacePath},execution]})
   expect(moved.contexts.map(row=>row.id)).toEqual(['pmo','execution']);expect(moved.coordinationContexts).toEqual([])
   const renamed=select({...input,config:{...input.config,workspaces:[{...workspace,name:'Renamed Topics'}]}})
   expect(renamed.contexts).toHaveLength(1);expect(renamed.contexts[0]!.workspaceName).toBe('Renamed Topics')
+})
+
+it('keeps duplicate display occurrences distinct when one shared snapshot changes', async () => {
+  const { sessions } = await api.sessions.snapshot()
+  const base = sessions.find(session => session.kind === 'agent')!
+  const input = { sessions: [base, base], config: await api.config.get(), timelines: {}, agentNames: {}, scratchTopicSnapshots: {} }
+  const select = createFocusProjectionSelector()
+  const before = select(input)
+  const updated = replaceSessionPresentationAt(input.sessions, 0, { ...base, label: 'First occurrence only' })
+  const after = select({ ...input, sessions: updated })
+  expect(after.contexts.map(row => row.name)).toEqual(['First occurrence only', before.contexts[1]!.name])
 })
