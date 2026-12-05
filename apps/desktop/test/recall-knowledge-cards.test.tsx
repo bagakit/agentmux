@@ -737,6 +737,34 @@ it('updates only the original Note on a real save receipt, sharing reads and ign
   }
 })
 
+it('starts one fresh read for a newly opened card group while an earlier reader still awaits the same Note', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  note.content.content!.push(recallCardNoteBlock(card, 'saved-card', [
+    { type: 'paragraph', attrs: { blockId: 'body' }, content: [{ type: 'text', text: 'Previous paragraph' }] }
+  ]))
+  const initial = serializeNoteDocument(note)
+  files.set(path, initial)
+  const graph = await originalObservation.graph(catalog, {})
+  const first = recallBacklinks({ catalog, graph }, { hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId })
+  const next = { ...first }
+  const previous = await originalObservation.content(catalog, note.noteId)
+  let finish!: () => void
+  const read = vi.spyOn(api.notebooks, 'content').mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(previous) }))
+    .mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  const readers = (opened: boolean) => <>
+    <ConversationRecallCard card={card} backlinks={first} />
+    {opened && <><ConversationRecallCard card={card} backlinks={next} /><ConversationRecallCard card={card} backlinks={next} /></>}
+  </>
+  await display(readers(false))
+  files.set(path, initial.replace('Previous paragraph', 'Current paragraph'))
+  await display(readers(true))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(read.mock.calls[0]![1]?.signal?.aborted).toBe(false)
+  await act(async () => finish())
+  expect([...container!.querySelectorAll('.note-embedded-content')].map(body => body.textContent))
+    .toEqual(['Previous paragraph', 'Current paragraph', 'Current paragraph'])
+})
+
 it('rejects late saved content even when another reader still holds the original request', async () => {
   const note = newNoteDocument('Intro', 'selected-note', 'intro')
   note.content.content!.push(recallCardNoteBlock(card, 'saved-card', [
