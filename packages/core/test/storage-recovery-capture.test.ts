@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 type BackupIo = (operation: 'clone' | 'copy' | 'link' | 'sync' | 'lstat' | 'open' | 'read', path: string, bytes?: number) => void
 const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', availableBytes: undefined as bigint | (() => bigint) | undefined,
   backupIo: undefined as BackupIo | undefined,
+  beforeWatch: undefined as ((path: string) => void) | undefined,
   hashed: undefined as ((bytes: number) => void) | undefined,
   afterLink: undefined as ((target: string) => Promise<void>) | undefined,
   beforeRecord: undefined as ((path: string) => Promise<void>) | undefined,
@@ -34,7 +35,10 @@ vi.mock('node:worker_threads', async original => {
 })
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
-  return { ...fs, statfsSync: (path: string, options: { bigint: true }) => control.availableBytes === undefined ? fs.statfsSync(path, options)
+  return { ...fs, watch(...args: Parameters<typeof fs.watch>) {
+    control.beforeWatch?.(String(args[0]))
+    return fs.watch(...args)
+  }, statfsSync: (path: string, options: { bigint: true }) => control.availableBytes === undefined ? fs.statfsSync(path, options)
     : { bavail: typeof control.availableBytes === 'function' ? control.availableBytes() : control.availableBytes, bsize: 1n } }
 })
 vi.mock('node:fs/promises', async original => {
@@ -107,7 +111,7 @@ import { claudeRecoveryFiles } from '../src/providers/claude-native-sources.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { grokRecoveryFiles } from '../src/providers/grok-history.js'
 import { recoveryDirectorySource, recoveryDigest, hashRecoveryFile } from '../src/storage-recovery.js'
-import { semanticRecoverySource } from '../src/storage-recovery-sources.js'
+import { coreJournalRecoverySource, semanticRecoverySource } from '../src/storage-recovery-sources.js'
 import { mintObjectId } from '../src/object-id.js'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -125,6 +129,7 @@ function fileSource(id: string, path: string) {
   return { id, capture }
 }
 afterEach(async () => {
+  control.beforeWatch = undefined
   control.hashed = undefined; control.afterLink = undefined
   control.directoryFailure = ''; control.afterTarget = ''; control.availableBytes = undefined; control.beforeBackup = undefined; control.beforeRecord = undefined
   control.backupRate = undefined; control.backupProgress = undefined; control.afterBackup = undefined; control.holdCheck = undefined; control.backupIo = undefined
@@ -1120,6 +1125,105 @@ it('bounds subscription gaps across unrelated cuts and rechecks missed writes on
     Object.assign(task.meta, { benchmark: { subscription: { unrelatedCuts, watchAttempts, sourceCapturesBeforeRecovery,
       sourceCapturesAfterRecovery, initialGapBytes, maxGapBytes, remainingGaps: recovered.gaps.length } } })
   } finally { await recovery.dispose(); vi.useRealTimers() }
+})
+
+it('keeps asynchronous journal watch failures idle and retains the healthy sibling subscription', async ({ task }) => {
+  const path = await root(), offline = join(path, 'offline'), live = join(path, 'live'), draft = join(path, 'draft')
+  await mkdir(offline); await mkdir(live); await writeFile(draft, 'initial')
+  let broken = true, failedWatchAttempts = 0, activeWatcherStarts = 0
+  control.beforeWatch = target => {
+    if (target === live) activeWatcherStarts++
+    if (target === offline && broken) {
+      failedWatchAttempts++
+      throw Object.assign(Error('directory watch unavailable after lstat'), { code: 'EIO' })
+    }
+  }
+  const journals = coreJournalRecoverySource('core.journals', [offline, live]), other = fileSource('draft', draft)
+  const source = { ...journals, capture: vi.fn(journals.capture), captureIncremental: vi.fn(journals.captureIncremental) }
+  const captures = () => source.capture.mock.calls.length + source.captureIncremental.mock.calls.length
+  const recovery = owner(path, [source, other])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const automatic = () => {
+    vi.advanceTimersByTime(30_000)
+    expect(recovery.status().state).toBe('capturing')
+    return recovery.capture({ changedOnly: true })
+  }
+  try {
+    recovery.start()
+    await vi.waitFor(() => {
+      expect(activeWatcherStarts).toBe(1)
+      expect(recovery.status().issue).toBe('EIO')
+    })
+    const first = await automatic()
+    expect(first.gaps).toEqual([{ sourceId: source.id, code: 'EIO' }])
+    for (let index = 0; index < 12; index++) {
+      await writeFile(draft, 'revision-' + index)
+      recovery.changed(other.id)
+      const cut = automatic()
+      expect(recovery.status().issue).toBe('EIO')
+      expect((await cut).gaps).toEqual(first.gaps)
+    }
+    const unrelatedCuts = other.capture.mock.calls.length - 1
+    const capturesDuringFailure = captures(), pendingAfterFailure = Number(recovery.status().pending)
+    expect(unrelatedCuts).toBe(12)
+    expect(failedWatchAttempts).toBeGreaterThan(1)
+    expect(capturesDuringFailure).toBe(1)
+    expect(pendingAfterFailure).toBe(0)
+    vi.advanceTimersByTime(300_000)
+    expect(recovery.status().state).toBe('unavailable')
+    await writeFile(join(live, 'receipt'), 'still observed')
+    await vi.waitFor(() => expect(recovery.status().pending).toBe(true))
+    const during = await automatic()
+    expect(during.gaps).toEqual(first.gaps)
+    await writeFile(join(offline, 'missed'), 'offline write')
+    // A real watcher may deliver another live notification during the copy.
+    const livePending = Number(recovery.status().pending)
+    broken = false
+    recovery.changed(other.id)
+    await automatic()
+    await vi.waitFor(() => expect(recovery.status().pending).toBe(true))
+    const recovered = await automatic()
+    expect(recovered.gaps).toEqual([])
+    const capturesAfterRecovery = captures()
+    expect(capturesAfterRecovery).toBe(3 + livePending)
+    expect(activeWatcherStarts).toBe(1)
+    const cold = owner(path, [source, other])
+    for (const [point, target, content] of [[during, join(live, 'receipt'), 'still observed'],
+      [recovered, join(offline, 'missed'), 'offline write']] as const) {
+      const { manifest } = await cold.readManifest(point.generationId, true)
+      const member = manifest.sources.flatMap(s => s.members).find(m => m.target === target)!
+      expect(await readFile(cold.blobPath(member.sha256), 'utf8')).toBe(content)
+    }
+    Object.assign(task.meta, { benchmark: { asyncSubscription: { unrelatedCuts, failedWatchAttempts,
+      capturesDuringFailure, pendingAfterFailure, activeWatcherStarts, capturesAfterRecovery } } })
+  } finally { await recovery.dispose(); vi.useRealTimers() }
+})
+
+it('rechecks a recovered journal root while another is unavailable and shares a missing parent watch', async () => {
+  const path = await root(), first = join(path, 'first'), second = join(path, 'second'), shared = await root()
+  await mkdir(first); await mkdir(second)
+  let broken = true, parentStarts = 0
+  control.beforeWatch = target => {
+    if (target === shared) parentStarts++
+    if (target === first || target === second && broken) throw Object.assign(Error('watch failed'), { code: 'EIO' })
+  }
+  const source = coreJournalRecoverySource('journals', [first, second, join(shared, 'missing-a'), join(shared, 'missing-b')])
+  const changed = vi.fn(), unavailable = vi.fn()
+  const stop = source.subscribe!(changed, unavailable)
+  try {
+    await vi.waitFor(() => {
+      expect(unavailable).toHaveBeenCalledTimes(2)
+      expect(parentStarts).toBe(1)
+    })
+    await writeFile(join(second, 'receipt'), 'missed')
+    expect(changed).not.toHaveBeenCalled()
+    broken = false
+    await expect(stop.retry!()).rejects.toMatchObject({ code: 'EIO' })
+    expect(changed).toHaveBeenCalledOnce()
+    await expect(stop.retry!()).rejects.toMatchObject({ code: 'EIO' })
+    expect(changed).toHaveBeenCalledOnce()
+    expect(parentStarts).toBe(1)
+  } finally { stop() }
 })
 
 it('the Session source observes another valid Store writer rather than only its own object callbacks', async () => {
