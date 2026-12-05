@@ -43,8 +43,8 @@ let missingToken: 'default' | 'custom' | undefined
 api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   if (method === 'context.connectors') return { connectors: [
-    { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
-    { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'automation'] }
+    { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
+    { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] }
   ] } as UserContextResultMap[M]
   if (method === 'context.account' && missingToken) {
     const custom = missingToken === 'custom'
@@ -56,8 +56,10 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   }
   if (method === 'context.account' && 'adapterId' in input) return (input.adapterId === 'slack'
     ? { adapterId: slack.adapterId, accountId: slack.accountId } : account) as UserContextResultMap[M]
+  if (method === 'context.discover') return { ...account,
+    conversations: [{ name: 'Design review', channelId: conversation.channelId }], next: 'next-page' } as UserContextResultMap[M]
   if (method === 'context.sources') return { sources: [
-    { source: slack, revision: 'demo-live', enabled: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
+    { source: slack, revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
     { source: conversation, revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
   ], next: null } as UserContextResultMap[M]
   if (method === 'context.history') return { source: slack, events: [{ ...note, sequence: 8, truncated: false }], next: null } as UserContextResultMap[M]
@@ -82,7 +84,7 @@ let enabled = false
 api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M, input: AutomationHookParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   const rule = { subscriptionId: 'preview-subscription', executable: true, delegated: true,
-    rules: [{ event: 'group', enabled: true, thread: 'shared', prompt: 'Summarize the new decisions and list questions that still need a reply.',
+    rules: [{ event: 'group', enabled: true, thread: 'reuse', access: 'around', prompt: 'Summarize the new decisions and list questions that still need a reply.',
       debounceMs: 30000, maxWaitMs: 120000, revision: 2 }], source: { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' } }
   if (method === 'automation.hooks') return { hooks: [{ ...rule, enabled }], next: null } as AutomationHookResultMap[M]
   if (method === 'automation.hook' && 'enabled' in input && input.subscriptionId === rule.subscriptionId) {

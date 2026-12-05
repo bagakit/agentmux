@@ -64,8 +64,11 @@ beforeEach(() => {
     else if (method === 'context.connectors') value = { connectors: ['feishu','slack'].map(adapterId =>
       ({ adapterId, identity: 'human', capabilities: ['account','history','range'] })) }
     else if (method === 'context.account') value = { adapterId: source.adapterId, accountId: source.accountId }
+    else if (method === 'context.discover') value = { adapterId: source.adapterId, accountId: source.accountId,
+      ...('after' in input ? { conversations: [{ channelId: source.channelId, name: 'Design review' }], next: null } :
+        { conversations: [], next: 'next-page' }) }
     else if (method === 'context.source' && 'enabled' in input) {
-      items = [row({ source: input.source, retention: input.retention, enabled: input.enabled })]
+      items = [row({ source: input.source, retention: input.retention, enabled: input.enabled, continuous: !!input.continuous })]
       value = items[0]
     } else if (method === 'context.collect') value = next ?? row({ more: true, coverage: 'partial', collectedAt: 900 })
     else if (method === 'context.history') value = { source, events: 'after' in input ?
@@ -92,10 +95,77 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(dom.container.textContent).toContain('Where do I find the conversation ID?')
   await change(dom.container.querySelector('[data-settings-pane=context-sources] input')!, source.channelId)
   await click('Save source')
-  expect(calls.filter(([name]) => name === 'context.source')).toEqual([['context.source', { source, enabled: true, retention: 'metadata' }]])
+  expect(calls.filter(([name]) => name === 'context.source')).toEqual([['context.source', { source, enabled: true, continuous: false, retention: 'metadata' }]])
   expect(calls.some(([name]) => ['context.collect', 'context.ls', 'context.subscribe'].includes(name))).toBe(false)
   expect(dom.container.textContent).toContain(source.channelId)
   expect(dom.container.textContent).toContain('Coverage unconfirmed')
+})
+
+it('browses only the verified account on request, follows an empty page and saves background collection for the selected chat', async () => {
+  items = []
+  await render()
+  await click('Add source')
+  await change(dom.container.querySelector('select[aria-label="Human connector"]')!, 'slack')
+  await click('Check account')
+  expect(calls.map(([name]) => name)).toEqual(['context.sources', 'context.account'])
+  const account = { adapterId: source.adapterId, accountId: source.accountId }
+  await click('Browse conversations')
+  expect(calls.at(-1)).toEqual(['context.discover', account])
+  await click('Next conversations')
+  expect(calls.at(-1)).toEqual(['context.discover', { ...account, after: 'next-page' }])
+  expect(dom.container.textContent).toContain('Design review')
+  await change(dom.container.querySelector('select[aria-label=Conversations]')!, source.channelId)
+  await change(dom.container.querySelector('.context-policy select')!, 'background')
+  expect(calls).toHaveLength(4)
+  await click('Save source')
+  expect(calls.slice(4)).toEqual([['context.source', { source, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Background')
+})
+
+it('keeps the selected chat when returning to Sources without making another platform request', async () => {
+  await render()
+  await click('Add source')
+  await change(dom.container.querySelector('select[aria-label="Human connector"]')!, 'slack')
+  await click('Check account')
+  await click('Browse conversations')
+  await click('Next conversations')
+  await change(dom.container.querySelector('select[aria-label=Conversations]')!, source.channelId)
+  const before = calls.length
+  await render(false)
+  await render()
+  expect(calls.slice(before)).toEqual([['context.sources', {}]])
+  expect(dom.container.querySelector<HTMLInputElement>('.context-detail input')?.value).toBe(source.channelId)
+  expect(dom.container.textContent).toContain('Browse conversations')
+})
+
+it('keeps manual entry available after discovery fails and retires a retry on account change', async () => {
+  await render()
+  await click('Add source')
+  const connector = dom.container.querySelector<HTMLSelectElement>('select[aria-label="Human connector"]')!
+  await change(connector, 'slack')
+  await click('Check account')
+  const late = Promise.withResolvers<UserContextResultMap['context.discover']>()
+  vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Directory unavailable')).mockReturnValueOnce(late.promise)
+  await click('Browse conversations')
+  expect(dom.container.textContent).toContain('Directory unavailable')
+  await change(dom.container.querySelector('.context-detail input')!, source.channelId)
+  expect([...dom.container.querySelectorAll('button')].find(node => node.textContent === 'Save source')?.disabled).toBe(false)
+  await click('Retry')
+  await change(connector, 'feishu')
+  await act(async () => late.resolve({ ...source, conversations: [{ channelId: source.channelId, name: 'Late chat' }], next: null }))
+  expect(dom.container.textContent).not.toContain('Late chat')
+  expect(dom.container.querySelector('.context-detail input')).toBeNull()
+})
+
+it.each([true, false])('sets background collection to %s without disabling manual collection', async continuous => {
+  items = [row({ continuous: !continuous })]
+  await render()
+  await click('Edit source')
+  await change(dom.container.querySelector('.context-policy select')!, continuous ? 'background' : 'on')
+  await click('Save changes')
+  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: true, continuous, retention: 'metadata', expectedRevision: 'initial' }])
+  expect(dom.container.textContent).toContain('Collect now')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe(continuous ? 'Background' : 'On demand')
 })
 
 it('clears the previous conversation and full retention draft when the user checks their account again', async () => {
@@ -121,7 +191,7 @@ it('edits retention and turns collection off independently of access and saved h
   await change(controls[0]!, 'off')
   await change(controls[1]!, 'full')
   await click('Save changes')
-  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: false, retention: 'full', expectedPolicy: { enabled: true, retention: 'metadata' } }])
+  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: false, continuous: false, retention: 'full', expectedRevision: 'initial' }])
   expect(dom.container.textContent).not.toContain('Collect now')
   await click('History')
   expect(calls.at(-1)).toEqual(['context.history', { source, limit: 10 }])
@@ -161,7 +231,7 @@ it('requests one half-open backfill, resumes without dates and cancels the exact
   await click('Stop backfill…')
   expect(calls).toHaveLength(3)
   await click('Stop backfill')
-  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: true, retention: 'metadata', expectedRevision: 'retry', cancelRange: range }])
+  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: true, continuous: false, retention: 'metadata', expectedRevision: 'retry', cancelRange: range }])
   expect(dom.container.textContent).not.toContain('Pending backfill')
 })
 

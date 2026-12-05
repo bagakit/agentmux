@@ -191,3 +191,39 @@ it('keeps revocation and pausing available if the source loses event support', a
   expect(call.mock.calls[3]?.[1]).toMatchObject({ enabled: true, delegated: false })
   expect(toggle().checked).toBe(true)
 })
+
+it.each(['hits', 'around'] as const)('requires an explicit %s choice on a dedicated Thread and preserves it across pause', async access => {
+  const original = { ...group, enabled: true, thread: 'reuse' as const, revision: 1 }
+  const updated = { ...source, rules: [{ ...original, access, revision: 2 }] }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [{ ...source, rules: [original] }], next: null })
+    .mockResolvedValueOnce(updated).mockResolvedValueOnce({ hooks: [updated], next: null })
+    .mockResolvedValueOnce(updated).mockResolvedValueOnce({ hooks: [updated], next: null })
+  await open()
+  await action('Edit Group messages')
+  expect(pane().querySelector<HTMLSelectElement>('[aria-label="Hook message access"]')?.value).toBe('')
+  await field('Hook message access', access)
+  expect(call).toHaveBeenCalledOnce()
+  await click('Save changes')
+  expect(call.mock.calls[1]?.[1]).toMatchObject({ enabled: true, rule: { access, revision: 1, thread: 'reuse' } })
+  await action('Pause Group messages')
+  expect(call.mock.calls[3]?.[1]).toMatchObject({ enabled: false, rule: { access, revision: 2, thread: 'reuse' } })
+})
+
+it('clears message access on switching to a shared Thread and never silently restores it', async () => {
+  const original = { ...group, enabled: true, thread: 'reuse' as const, revision: 1, access: 'around' as const }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [{ ...source, rules: [original] }], next: null })
+    .mockResolvedValueOnce(saved).mockResolvedValueOnce({ hooks: [saved], next: null })
+  await open()
+  await action('Edit Group messages')
+  const access = () => pane().querySelector<HTMLSelectElement>('[aria-label="Hook message access"]')
+  expect(access()?.value).toBe('around')
+  await field('Hook Thread', 'shared')
+  expect(access()).toBeNull()
+  await field('Hook Thread', 'reuse')
+  expect(access()?.value).toBe('')
+  await field('Hook message access', 'hits')
+  await field('Hook Thread', 'shared')
+  await click('Save changes')
+  expect(call.mock.calls[1]?.[1]).toMatchObject({ enabled: true, rule: { thread: 'shared', revision: 1 } })
+  expect(call.mock.calls[1]?.[1]).not.toHaveProperty('rule.access')
+})

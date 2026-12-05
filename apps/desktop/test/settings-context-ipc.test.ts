@@ -71,6 +71,11 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
   const source = { adapterId: 'fixture', accountId: 'original-account', channelId: 'original-channel' }
   const ref = { subscriptionId: 'from-settings' }
   const account = vi.fn(async () => source.accountId)
+  const discover = vi.fn<NonNullable<UserContextChannel['discover']>>(async (accountId, after, current) => {
+    await current()
+    expect(accountId).toBe(source.accountId)
+    return after ? { conversations: [{ channelId: source.channelId }], next: null } : { conversations: [], next: 'channel-page' }
+  })
   const collect = vi.fn<UserContextChannel['collect']>(async (_source, _cursor, current) => {
     await current()
     return { cursor: 'next', more: false, events: [{ id: 'signal', senderId: 'sender', kind: 'text', at: 1, text: 'private' }] }
@@ -79,7 +84,7 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
   const agentAudience = vi.fn(async () => undefined)
   const host = createHostContext({ path: join(bridge.directory, 'user-context.sqlite'),
     configurationPath: join(bridge.directory, 'configuration.json'), agentAudience,
-    channels: [{ adapterId: source.adapterId, account, collect, send }],
+    channels: [{ adapterId: source.adapterId, capabilities: ['account', 'discover', 'history'], account, discover, collect, send }],
     main: {
       readCurrentMoteMain: async () => ({ target, status: 'ready', identity: { hostId: 'local', moteId: 'mote' },
         resource: null, documentRevision: null, roleRevision: 'original', current: null, issue: null }),
@@ -97,15 +102,30 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       const { api } = await import('../src/renderer/src/lib/api')
       const { call } = api.userContext
       expect((await call('context.connectors', {})).connectors).toContainEqual({
-        adapterId: source.adapterId, identity: 'human', capabilities: ['account', 'history', 'send']
+        adapterId: source.adapterId, identity: 'human', capabilities: ['account', 'discover', 'history', 'send']
       })
       expect(account).not.toHaveBeenCalled()
       expect(await call('context.account', { adapterId: source.adapterId })).toEqual({
         adapterId: source.adapterId, accountId: source.accountId
       })
+      const verified = { adapterId: source.adapterId, accountId: source.accountId }
+      expect(discover).not.toHaveBeenCalled()
+      const first = await call('context.discover', verified)
+      expect(first.conversations).toEqual([])
+      expect(await call('context.discover', { ...verified, after: first.next! })).toEqual({
+        ...verified, conversations: [{ channelId: source.channelId }], next: null
+      })
+      expect(discover.mock.calls.map(([, after]) => after)).toEqual([undefined, 'channel-page'])
       const settings = { source, enabled: true, retention: 'full' as const }
       const stale = await call('context.source', { ...settings, retention: 'metadata' })
-      const latest = await rpc.call('context.source', settings)
+      const original = await rpc.call('context.source', settings)
+      const background = await call('context.source', { ...settings, expectedRevision: original.revision, continuous: true })
+      expect(background.continuous).toBe(true)
+      expect(await call('context.sources', {})).toEqual({ sources: [background], next: null })
+      await expect(call('context.source', { ...settings, expectedRevision: original.revision, continuous: false }))
+        .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+      const latest = await call('context.source', { ...settings, expectedRevision: background.revision, continuous: false })
+      expect(latest.continuous).toBeFalsy()
       expect(await call('context.sources', {})).toEqual({ sources: [latest], next: null })
       await expect(call('context.collect', { source, expectedRevision: stale.revision }))
         .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })

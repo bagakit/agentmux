@@ -82,12 +82,12 @@ try {
     plugin.onResolve({ filter: /^@agentmux\/identity\/runtime-source$/ }, () => ({ path: 'runtime-source', namespace: 'original-identity' }))
     plugin.onLoad({ filter: /.*/, namespace: 'original-identity' }, () => ({ loader: 'js', contents: 'export const identityRuntimeSource = ' + JSON.stringify(identity.source) }))
   } }
-  for (const name of ['core', 'layout', 'demand', 'identity']) {
-    const folder = path.join(root, 'packages', name), manifest = JSON.parse((await readBound(path.join(folder, 'package.json'))).toString('utf8'))
+  for (const name of ['core', 'layout', 'demand', 'identity', 'host']) {
+    const folder = path.join(root, name === 'host' ? 'apps' : 'packages', name), manifest = JSON.parse((await readBound(path.join(folder, 'package.json'))).toString('utf8'))
     for (const [subpath, target] of Object.entries(manifest.exports)) {
       if (subpath.includes('*') || name === 'identity' && subpath === './runtime-source') continue
       const source = name === 'identity' && subpath === './runtime' ? './src/runtime-entry.ts'
-        : target.import.replace('./dist/', ['core', 'identity'].includes(name) ? './src/' : './').replace(/\.js$/, '.ts')
+        : target.import.replace('./dist/', ['core', 'identity', 'host'].includes(name) ? './src/' : './').replace(/\.js$/, '.ts')
       alias['@agentmux/' + name + (subpath === '.' ? '' : subpath.slice(1))] = path.join(folder, source)
     }
   }

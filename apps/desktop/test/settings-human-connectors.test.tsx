@@ -12,7 +12,7 @@ const lark = { adapterId: 'feishu', accountId: 'ou_original' }
 const slack = { adapterId: 'slack', accountId: 'T01:U02' }
 const discovery: UserContextResultMap['context.connectors'] = { connectors: [
   { adapterId: 'slack', identity: 'agent', capabilities: ['publish', 'send'] },
-  { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'automation'] },
+  { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] },
   { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'history', 'deletions', 'send', 'automation'] }
 ] }
 async function click(text: string) {
@@ -41,7 +41,7 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect(pane.textContent).toContain('account permissions')
     expect(pane.textContent).toContain(adapterId === 'slack' ? 'read-only' : 'Each message needs your approval')
     expect([...pane.querySelectorAll('li')].map(item => item.textContent)).toEqual(adapterId === 'slack'
-      ? ['Account check', 'History', 'Date range', 'Edits', 'Automation events']
+      ? ['Account check', 'Browse conversations', 'History', 'Date range', 'Edits', 'Automation events']
       : ['Account check', 'History', 'Deletions', 'Send with approval', 'Automation events'])
     expect(call.mock.calls).toEqual([['context.connectors', {}]])
     await click('Check account')

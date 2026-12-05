@@ -168,6 +168,57 @@ describe('Calendar Automation hook history', () => {
     expect(api.schedule.create).not.toHaveBeenCalled()
   })
 
+  it.each([1, 20])('reads only the explicitly opened matches among %i receipts and retries the same page', async count => {
+    await owner([])
+    const events = receipts.slice(0, count).map(receipt => ({ ...receipt,
+      execution: { event: 'group' as const, status: 'completed' as const, revision: 1, count: 4 } }))
+    const receiptId = events[0]!.id
+    const source = { adapterId: 'fixture', accountId: 'local', channelId: 'room' }
+    const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockResolvedValueOnce({ events, next: null, buckets: [] })
+      .mockResolvedValueOnce({ receiptId, source, items: [
+        { sequence: 42, state: 'current', preview: '<b>Preview</b>', truncated: true },
+        { sequence: 43, state: 'unavailable', issue: 'Deleted message' },
+        { sequence: 45, state: 'current', issue: 'Only metadata was retained.' }
+      ], next: 45 }).mockRejectedValueOnce(new Error('Interrupted')).mockResolvedValueOnce({ receiptId, source,
+        items: [{ sequence: 49, state: 'current', preview: 'Last match' }], next: null })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await dom.click('button[data-hook]')
+    await dom.click('[data-focus-event]')
+    expect(read).toHaveBeenCalledTimes(2)
+    await button('Show matches')
+    const params = { target: moteTarget, receiptId, limit: 3 }
+    expect(read.mock.calls[2]).toEqual(['automation.hits', params])
+    for (const text of ['<b>Preview</b>…', 'Deleted message', 'Only metadata was retained.']) expect(dom.container.textContent).toContain(text)
+    await button('Next matches')
+    await button('Retry matches')
+    expect(read.mock.calls.slice(3)).toEqual(Array(2).fill(['automation.hits', { ...params, after: 45 }]))
+    expect(dom.container.textContent).toContain('Last match')
+    expect(dom.container.textContent).not.toContain('Next matches')
+    await button('Hide matches')
+    expect(dom.container.textContent).not.toContain('Last match')
+    expect(read).toHaveBeenCalledTimes(5)
+  })
+
+  it('retires an outstanding match read when the receipt is closed', async () => {
+    await owner([])
+    const events = [{ ...receipts[0]!, execution: { event: 'direct' as const, status: 'accepted' as const, revision: 1, count: 1 } }]
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.automation.call>>>()
+    const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockResolvedValueOnce({ events, next: null, buckets: [] })
+      .mockReturnValueOnce(pending.promise)
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await dom.click('button[data-hook]')
+    await dom.click('[data-focus-event]')
+    await button('Show matches')
+    expect(read).toHaveBeenCalledTimes(3)
+    await dom.click('[data-focus-event]')
+    await dom.click('[data-focus-event]')
+    await act(async () => pending.resolve({ receiptId: events[0]!.id, source: { adapterId: 'fixture', accountId: 'local', channelId: 'room' },
+      items: [{ sequence: 42, state: 'current', preview: 'Late preview' }], next: null }))
+    expect(dom.container.textContent).not.toContain('Late preview')
+    expect(dom.container.textContent).toContain('Show matches')
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
   it('ignores late replies after moving off the exact local Home and never reads a remote one', async () => {
     await owner([])
     const pending = Promise.withResolvers<typeof month>()

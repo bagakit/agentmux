@@ -112,6 +112,9 @@ app.whenReady().then(async () => {
           await theme('dark')
           await click(button(page, 'Check again'))
           await until('document.querySelector("' + panel + ' fieldset input")')
+          await click(button(page, 'Browse conversations'))
+          await until('!!document.querySelector("' + panel + ' select[aria-label=Conversations]")')
+          await read('document.querySelector("' + panel + ' .context-detail").scrollIntoView({block:"center"})')
           await capture('source-edit-' + suffix)
           await click(button(page, 'Cancel'))
           await click(button(page, 'Backfill dates'))
@@ -177,7 +180,7 @@ app.whenReady().then(async () => {
     const facts = await read('({calls:window.conversationChannelsProof.calls,errors:window.conversationChannelsProof.errors})')
     assert.deepEqual(facts.errors, [])
     assert.deepEqual([...new Set(facts.calls.map(call => call.method).filter(name => name.startsWith('context.')))].sort(),
-      ['context.account', 'context.connectors', 'context.disclose', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sources'])
+      ['context.account', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sources'])
     assert.equal(facts.calls.filter(call => call.method === 'automation.hook').length, 1)
     assert.equal(facts.calls.filter(call => call.method === 'device.link').length, 1)
     assert.equal(facts.calls.some(call => /(?:begin|advance|configure|revoke)$/u.test(call.method)), false, 'Navigation and original inspection create no new side effects')

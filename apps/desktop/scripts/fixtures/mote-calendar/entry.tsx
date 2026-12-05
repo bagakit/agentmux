@@ -87,8 +87,16 @@ const make = (id: string, index: number, prompt: string, due: number, rest: Part
   loopId: id, creationOperationId: 'original-' + id, futureIntentId: 'private-intent-' + id, revision: 2, intervalMs: 60_000, calendar, prompt, status: 'active', nextCheckAt: due, ...rest })
 const assignmentMote = { spaceId, zoneId, expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
 api.automation.call = (async (method: string, params: AutomationHookParamsMap['automation.history']) => {
-  if (method !== 'automation.history' || !sameMotePreferencesTarget(params.target, assignmentMote)) throw new Error('PRIVATE_FIXTURE_AUTOMATION_MISMATCH')
+  if (!sameMotePreferencesTarget(params.target, assignmentMote)) throw new Error('PRIVATE_FIXTURE_AUTOMATION_MISMATCH')
   calls.push({ method, params })
+  if (method === 'automation.hits' && 'receiptId' in params && params.receiptId === 2) return {
+    receiptId: 2, source: { adapterId: 'preview', accountId: 'local', channelId: 'design' }, items: [
+      { sequence: 80, state: 'current', preview: 'Can we review the updated mockups this afternoon?' },
+      { sequence: 81, state: 'unavailable', issue: 'Message deleted' },
+      { sequence: 82, state: 'current', issue: 'Only metadata was retained.' }
+    ], next: 82
+  }
+  if (method !== 'automation.history') throw new Error('PRIVATE_FIXTURE_AUTOMATION_MISMATCH')
   const events = hookProof ? [34, 12].map((offset, index) => ({
     id: 2 - index, at: nine(now - day) + offset * minute, subscriptionId: 'ctx-6efc4ee5-68b0-4fb7-b531-f35c76717119',
     scheduleId: index ? 'maintenance' : 'group-automation', submissionId: index ? 'heartbeat-input-1' : 'automation-input-2', through: 87 - index,
