@@ -45,7 +45,9 @@ Pass the same nested source to collect for one page. To request a time window,
 add `range` with integer Unix milliseconds `from` (inclusive) and `to` (exclusive).
 Check issue before more. Omit range to continue a pending window. If a page
 token fails, pass `restartWindow:true` without range to reopen the same window.
-A finished page does not establish complete coverage.
+If the backfill cannot be completed, repeat source with the desired policy and
+`cancelRange` set to the exact pending range. This ends that backfill and keeps
+stored records and the live cursor. A finished page does not establish complete coverage.
 
 History reads stored previews with the same source and optional range. Keep
 the range and pass next as after until next is null. The default limit is 10,
@@ -93,7 +95,16 @@ Example input with placeholders
 {"userId":"local","subscriptionId":"project-a","target":{"spaceId":"SPACE","zoneId":"ZONE","expectedResource":{"hostId":"local","workspaceId":"WORKSPACE","workspacePath":"/original/workspace"}},"source":{"adapterId":"feishu","accountId":"ou_USER","channelId":"oc_CHAT"}}
 ~~~
 
-Use a fresh ID. Existing grants only read signals observed through shared collection.
+Use a fresh ID. By default the grant reads shared intake only. To limit fields,
+add `"scope":{"read":"metadata"}` for identifiers, type and timestamps or use
+`summary` for a preview without mentions or attachment references. Only
+`full` allows a full read. To share a bounded part of the personal archive,
+include `range` in scope, e.g. `{"read":"summary","range":{"from":1000,"to":2000}}`.
+A range applies to the original event time in milliseconds, including the start
+and excluding the end. It includes private items in that interval. This grant
+does not collect from the platform. Sync reports the local view. Revoke and
+create a new ID to change the scope.
+
 Private backfills do not extend them. Revoking the last subscription ends shared
 collection. Personal collection remains available only if the user enabled it.
 
@@ -120,12 +131,20 @@ or forward the contents. No change requires no announcement.
 
 ## Act with explicit approval
 
+<!-- amux:generated command:context.disclose -->
 <!-- amux:generated command:context.approve -->
 <!-- amux:generated command:context.send -->
 <!-- amux:generated command:context.inspect -->
 <!-- amux:generated command:context.revoke -->
 
-Only the local user may approve {subscriptionId,operationId,source,text}. Verify the
+For cross-channel disclosure, the local user must first use disclose with
+the exact destination subscriptionId, source, operationId, text and an
+`origin` object naming the original subscriptionId and current item sequence.
+Both grants must belong to the same Mote. Only a full current item is eligible.
+The disclosed state cannot send. Approve with that same input to authorize a send.
+A changed or withdrawn item or a revoked grant prevents the pending operation.
+
+For a standalone message, only the local user may approve {subscriptionId,operationId,source,text}. Verify the
 recipient and content with the person. Send and inspect accept just
 {subscriptionId,operationId}. The send uses that exact saved approval once.
 Only a sent receipt with a platform message ID confirms delivery to the channel.
