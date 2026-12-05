@@ -13,6 +13,8 @@ import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 
 type Policy = Pick<HumanSource, 'enabled' | 'retention'>
+const defaultPolicy: Policy = { enabled: true, retention: 'metadata' }
+
 function PolicyFields({ value, onChange }: { value: Policy; onChange(value: Policy): void }) {
   return <>
     <div className="context-policy">
@@ -38,13 +40,19 @@ function AddSource({ active, initialAdapter, onSaved, cancel }: {
 }) {
   const [account, setAccount] = useState<Omit<ContextSource, 'channelId'>>()
   const [chat, setChat] = useState('')
-  const [policy, setPolicy] = useState<Policy>({ enabled: true, retention: 'metadata' })
+  const [policy, setPolicy] = useState(defaultPolicy)
   const action = useSettingsSave()
+  function resetAccount() {
+    setAccount(undefined)
+    setChat('')
+    setPolicy(defaultPolicy)
+    action.resolve()
+  }
   const channelId = chat.trim()
   const valid = account && validChannelId(account.adapterId, channelId)
   return <fieldset disabled={action.saving} className="context-detail">
     <div className="context-line"><h3>Add or update a conversation</h3><Button onClick={cancel}>Cancel</Button></div>
-    <AccountPicker active={active} initialAdapter={initialAdapter} onReset={() => { setAccount(undefined); setChat(''); action.resolve() }}
+    <AccountPicker active={active} initialAdapter={initialAdapter} onReset={resetAccount}
       onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
     {account && <>
       <label>Conversation ID
@@ -77,16 +85,17 @@ function SourceRow({ initial }: { initial: HumanSource }) {
     setPolicy({ enabled, retention })
     setTool(tool === next ? undefined : next)
   }
-  function collect(options: Omit<UserContextParamsMap['context.collect'], 'source'> = {}) {
+  function collect(options: Pick<UserContextParamsMap['context.collect'], 'range' | 'restartWindow'> = {}) {
     void action.run(async () => {
-      const result = await api.userContext.call('context.collect', { source, ...options })
+      const result = await api.userContext.call('context.collect', { source, expectedRevision: item.revision, ...options })
       setTool(undefined)
       update(result)
     })
   }
   function save(next: Policy, cancelRange?: NonNullable<typeof range>) {
     void action.run(async () => {
-      update(await api.userContext.call('context.source', { source, ...next, expectedPolicy: { enabled, retention }, ...(cancelRange && { cancelRange }) }))
+      const check = cancelRange ? { cancelRange, expectedRevision: item.revision } : { expectedPolicy: { enabled, retention } }
+      update(await api.userContext.call('context.source', { source, ...next, ...check }))
       setTool(undefined)
     })
   }

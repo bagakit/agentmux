@@ -26,22 +26,26 @@ export class HumanContext {
       await caller.assertCurrent()
       this.store.sources.access(input.source,access.generation)
     }
-    await this.collect(access, !!input.restartWindow, current, caller.signal, input.range)
+    await this.collect(access, !!input.restartWindow, current, caller.signal, input)
     await current()
     return this.store.sources.info(input.source)
   }
 
-  async collect(access: Collection, restart: boolean, current: () => Promise<void>, signal?: AbortSignal, range?: ContextRange) {
+  async collect(access: Collection, restart: boolean, current: () => Promise<void>, signal?: AbortSignal,
+    request?: Pick<UserContextParamsMap['context.collect'], 'range' | 'expectedRevision'>) {
     const { source } = access
+    const range = request?.range
     const personal = 'generation' in access
     const key = (personal ? access.generation : 'shared') + sourceKey(source)
+    // Only a conditional request needs to verify the page before sharing a read.
     while (this.collecting.has(key)) {
+      if (personal && request?.expectedRevision) this.store.sources.checkpoint(source, request)
       const shared = await this.collecting.get(key)!.then(() => true, () => false)
       await current()
       if (shared && !restart && !range) return
     }
+    const state = personal ? this.store.sources.checkpoint(source, request) : this.sharedCheckpoint(access.subscriptionId)
     const channel = this.options.channel(source.adapterId)
-    const state = personal ? this.store.sources.checkpoint(source) : this.sharedCheckpoint(access.subscriptionId)
     const { cursor, more, issue } = state
     if (restart && (!channel.openWindow || !more || !issue))
       throw new AgentMuxError('Only a failed continuation on a windowed channel may be reopened. Inspect the original source.', 'INVALID_CONTROL_REQUEST')
@@ -53,7 +57,7 @@ export class HumanContext {
       else this.store.begin(source,start)
     }
     const prior = range ? start : cursor ?? start
-    const window = range ?? (state.replay ? state.range : null)
+    const window = range ?? state.range
     const next = this.fetchPage(channel,access,start,prior,window,current,signal)
     this.collecting.set(key,next)
     try { await next } finally { this.collecting.delete(key) }
@@ -61,7 +65,7 @@ export class HumanContext {
 
   private sharedCheckpoint(id: ContextSubscription['subscriptionId']) {
     const { cursor, subscription: { more, issue } } = this.store.get(id)
-    return { cursor, more, issue, replay: false, range: null }
+    return { cursor, more, issue, range: null }
   }
 
   private async fetchPage(channel: UserContextChannel, access: Collection, start: string | null, prior: string | null,

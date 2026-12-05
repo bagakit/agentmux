@@ -68,7 +68,7 @@ export function ReceiptLookup({ receipts }: { receipts: ReceiptRef[] }) {
         </div>
         <div><Button disabled={!id.trim() || !operation.trim()} onClick={() => void action.run(async () => {
           setResult(undefined)
-          setResult(await api.userContext.call('context.inspect', { subscriptionId: id.trim(), operationId: operation.trim() }))
+          setResult(await api.userContext.call('context.inspect', { subscriptionId: id, operationId: operation }))
         })}>{action.saving ? 'Checking…' : 'Look up receipt'}</Button></div>
         {action.error && <p role="alert">{action.error}</p>}
         {result && <Receipt request={result} result={result} />}

@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSource, type ContextRange, type ContextSource, type HumanSource, type UserContextParamsMap } from '@agentmux/core'
 
@@ -26,13 +27,19 @@ type SourceRow = {
   range_start: number | null; range_end: number | null; replay_cursor: string | null
 }
 
+// The private row includes both cursors and the generation bumped on cancel.
+// An equality check survives a Host restart without exporting either cursor.
+function revision(row: SourceRow) {
+  return hash('sha256', JSON.stringify(row), 'hex')
+}
+
 function describe(row: SourceRow): HumanSource {
   // A frozen backfill survives a restart even before its first page. Older rows
   // can retain the last finished range after a later live page failed.
   const pendingBackfill = row.replay_cursor !== null
   const partial = pendingBackfill || !!row.more || row.issue !== null
   return {
-    source: JSON.parse(row.source), enabled: !!row.enabled, retention: row.retention,
+    source: JSON.parse(row.source), revision: revision(row), enabled: !!row.enabled, retention: row.retention,
     collectedAt: row.collected, issue: row.issue, more: !!row.more,
     range: row.range_start !== null && (pendingBackfill || !partial) ? { from: row.range_start, to: row.range_end! } : null,
     coverage: partial ? 'partial' : 'unknown'
@@ -49,12 +56,11 @@ export class PersonalSources {
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
-  configure({ source, enabled, retention, expectedPolicy, cancelRange }: UserContextParamsMap['context.source']) {
+  configure(input: UserContextParamsMap['context.source']) {
+    const { source, enabled, retention, cancelRange } = input
     const key = sourceKey(source)
     return this.transaction(db => {
-      if (expectedPolicy && !db.prepare('SELECT 1 FROM personal_sources WHERE source=? AND enabled=? AND retention=?')
-        .get(key, Number(expectedPolicy.enabled), expectedPolicy.retention))
-        throw new AgentMuxError('Refresh personal sources. The original source is missing or its policy has changed.', 'INVALID_CONTROL_REQUEST')
+      if (input.expectedRevision || input.expectedPolicy) this.row(source, input)
       if (cancelRange) {
         const cancelled = db.prepare(`UPDATE personal_sources SET replay_cursor=NULL,range_start=NULL,range_end=NULL,
           generation=generation+1,issue=NULL,more=0 WHERE source=? AND range_start=? AND range_end=? AND replay_cursor IS NOT NULL`)
@@ -69,11 +75,16 @@ export class PersonalSources {
     })
   }
 
-  private row(source: ContextSource): SourceRow {
-    const row = this.db.prepare('SELECT * FROM personal_sources WHERE source=?').get(sourceKey(source))
+  private row(source: ContextSource, expected?: Pick<UserContextParamsMap['context.source'], 'expectedPolicy' | 'expectedRevision'>) {
+    const row = this.db.prepare('SELECT * FROM personal_sources WHERE source=?').get(sourceKey(source)) as SourceRow | undefined
+    const policy = expected?.expectedPolicy
+    if ((policy && (!row || !!row.enabled !== policy.enabled || row.retention !== policy.retention)) ||
+        (expected?.expectedRevision && (!row || revision(row) !== expected.expectedRevision)))
+      throw new AgentMuxError('Refresh personal sources. The source, its policy or its page has changed.', 'INVALID_CONTROL_REQUEST')
     if (!row) sourceConflict()
-    return row as SourceRow
+    return row
   }
+
   info(source: ContextSource) { return describe(this.row(source)) }
 
   access(source: ContextSource, expected?: number) {
@@ -83,9 +94,11 @@ export class PersonalSources {
     return { source, generation: row.generation, retention: row.retention }
   }
 
-  checkpoint(source: ContextSource) {
-    const row = this.row(source)
-    return { ...describe(row), cursor: row.replay_cursor ?? row.cursor, replay: row.replay_cursor !== null }
+  checkpoint(source: ContextSource, expected?: Pick<UserContextParamsMap['context.collect'], 'expectedRevision'>) {
+    const row = this.row(source, expected)
+    const replay = row.replay_cursor !== null
+    return { cursor: row.replay_cursor ?? row.cursor, more: !!row.more, issue: row.issue, replay,
+      range: replay ? { from: row.range_start!, to: row.range_end! } : null }
   }
 
   begin(source: ContextSource, start: string, range?: ContextRange) {
