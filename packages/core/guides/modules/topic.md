@@ -33,6 +33,16 @@ Keep the allocated Topic identity. Check the original project after a lost reply
 Opening an existing Zone needs no creation. This action does not allocate a checkout
 or move a running Agent.
 
+Run `topic project links --space SPACE --zone TOPIC_ZONE` for a project's
+Topic links and revision. To change one, use `topic project link --input FILE`
+with spaceId, topicZoneId, expectedRevision, action ("add" or "remove") and
+link. A link contains kind ("workface" or "section") and target (hostId,
+workspaceId, workspacePath, zoneId and zonePath). For a section also include
+path relative to that Zone and the unique heading text. Check current bindings
+and content when following a link. If the target moved, keep the original
+reference until explicitly removed. Links grant no access or membership.
+After a lost reply, inspect links before another mutation.
+
 Use `topic knowledge project --space SPACE` to read sources and their revision.
 Add `--query TEXT` to search selected Markdown. Follow each result's source index
 and relative path back to the original Files resource. Check unavailable before
