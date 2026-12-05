@@ -57,7 +57,7 @@ import { projectAgentInputSubmissionObservation } from './agent-input-conversati
 import { originalMessageInputKey, parseMessageParticipantSelection, messageHasParticipant } from './agent-message-query.js'
 import { validateMessageFieldRead } from './agent-message-field.js'
 import { readMessageField } from './agent-message-field-reader.js'
-import type { AgentMuxMessageRead, AgentMuxMessageReadRequest, AgentMuxMessageFieldRead, AgentMuxMessageReadView, AgentMuxMessageFieldPage } from './agent-message-query.js'
+import type { AgentMuxMessageMetadata, AgentMuxMessageRead, AgentMuxMessageReadRequest, AgentMuxMessageFieldRead, AgentMuxMessageReadView, AgentMuxMessageFieldPage } from './agent-message-query.js'
 import { lifecycleDiagnosticSource, lifecycleObserved } from './lifecycle-diagnostic.js'
 import { parsePreparedTerminal, parsePreparedTerminalStop, type AgentMuxPreparedTerminal, type AgentMuxPreparedTerminalStop } from './terminal-preparation.js'
 import { TerminalRecoveryOwner } from './terminal-recovery-owner.js'
@@ -82,7 +82,7 @@ import { AgentMuxMessageNotifications, automaticNotification, messageIdleBoundar
 import { MoteInputOwner, type AutomaticInputOpportunity } from './mote/input-owner.js'
 import { isWrittenInteractionDelivery } from './interaction-delivery.js'
 import { moteInputObservationId, moteInputMember, type MoteInputOrigin, type MoteInputInspection } from './mote/input.js';
-import type { AgentMuxMessageNotification, AgentMuxMessageNotificationStatus } from './agent-message-notification.js'
+import type { AgentMuxMessageNotification } from './agent-message-notification.js'
 import { isMessageNotificationInput } from './agent-message-notification.js'
 import { parseTerminalFrontendObservation, type AgentTerminalFrontend } from './agent-terminal-frontend.js'
 import { type AgentMuxAgentRestartIdentity, type AgentMuxAgentRestartInput, type AgentMuxAgentRestartInspection } from './agent-session-recovery/restart-contract.js'
@@ -759,7 +759,7 @@ export class AgentMuxClient {
         senderAgentSessionId: author.agentSessionId, senderSessionId: author.agentSessionId, senderRunId, recipientSessionId: peerId, recipientRunId })
     })
     if (!retained) this.messageNotifications.saved(peerId)
-    return this.withAutomaticNotification(receipt, author.agentSessionId)
+    return this.withMessageObservation(receipt, author.agentSessionId)
   }
 
   /** Sign and retain one exact outbox intent. A network carrier never becomes its author. */
@@ -6840,7 +6840,7 @@ export class AgentMuxClient {
     const key = originalMessageInputKey(message)
     // Optional membership observation cannot revoke the original authorized body read.
     const inputOrigin = key ? await this.messageQueue.readConversationInputOrigin(key).catch(() => null) : null
-    return { ...this.withAutomaticNotification(message, participant?.participantSessionId ?? input.caller?.agentSessionId), inputOrigin }
+    return { ...this.withMessageObservation(message, participant?.participantSessionId ?? input.caller?.agentSessionId), inputOrigin }
   }
 
   private async localMessageParticipant(envelope: Pick<AgentMuxMessageEnvelope, 'senderSessionId' | 'recipientSessionId' | 'senderRuntimeId' | 'recipientRuntimeId'>, agentSessionId: string): Promise<boolean> {
@@ -6921,9 +6921,21 @@ export class AgentMuxClient {
     return 'attempted'
   }
 
-  /** A saved reference still waiting for an automatic path names it; an unknown recipient or Provider stays absent. */
-  private withAutomaticNotification<T extends { envelope: { recipientSessionId: string | null }; deliveryMode?: 'reference' | 'outbox'; notification?: AgentMuxMessageNotificationStatus }>(message: T, viewer?: string): T {
-    const notification = message.notification, recipient = message.envelope.recipientSessionId
+  /** Use only the original local binding. A mailbox read never probes a Run or changes a receipt. */
+  private withMessageObservation<T extends Pick<AgentMuxMessageMetadata,
+    'envelope' | 'delivery' | 'deliveryMode' | 'notification'>>(message: T, viewer?: string): T {
+    const { envelope, notification, delivery } = message
+    const recipient = envelope.recipientSessionId
+    if (message.deliveryMode === undefined && delivery.state === 'queued' && delivery.reason === undefined &&
+        envelope.sender.kind === 'agent-session' && envelope.recipient.kind === 'agent-session' &&
+        recipient && envelope.recipientRunId && this.registry.has(recipient) &&
+        (!envelope.recipientRuntimeId || envelope.recipientRuntimeId === this.creationAuthority?.runtimeId)) {
+      const session = this.registry.get(recipient)
+      if (session.run.runId !== envelope.recipientRunId && session.retiredRuns.some(run => run.runId === envelope.recipientRunId)) {
+        return { ...message, delivery: { ...delivery,
+          reason: 'The original Run was replaced. Direct delivery is unconfirmed and does not move to the new Run. Check the saved Inbox message and any reply before retrying.' } }
+      }
+    }
     // Senders may inspect reminder state, never the recipient's processing timestamp.
     if (notification?.handledAt !== undefined && viewer !== undefined && viewer !== recipient) {
       const { handledAt: _private, ...status } = notification
@@ -6950,7 +6962,7 @@ export class AgentMuxClient {
       const page = await this.messageQueue.listMessages(input, async () => {
         if (caller) await this.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
       }, runtimeId)
-      return { ...page, messages: page.messages.map(message => this.withAutomaticNotification(message, input.participantSessionId)) }
+      return { ...page, messages: page.messages.map(message => this.withMessageObservation(message, input.participantSessionId)) }
     })
   }
 
