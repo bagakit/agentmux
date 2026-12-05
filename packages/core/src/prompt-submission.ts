@@ -1,3 +1,4 @@
+import { agentInputIdentity, type AgentInputIdentity } from './agent-input-identity.js'
 import { withAgentInputClaimLease, type AgentInputClaimLease } from './agent-input-claim-lease.js'
 import type { AgentInputCarrier, AgentInputHandoff } from './agent-input-handoff.js'
 import type { InputPerformanceHandle, InputPerformanceStage } from './performance-diagnostics.js'
@@ -283,7 +284,6 @@ export type AgentPostLaunchInputControl = Pick<AgentPromptInputAuthority, 'asser
 
 /** Private producer restrictions, never a public prompt option or reusable grant. */
 export type AgentPromptInputControl = {
-  sourceKey?: AgentPromptInputKey
   authority?: AgentPromptInputAuthority
   authorizeDispatch?: (lease: AgentInputClaimLease, carrier: AgentInputCarrier) => Promise<import('./agent-input-wait.js').AgentInputDispatchLink | null>
   assertTerminalStartup?: (session: AgentMuxAgentSession) => void
@@ -390,7 +390,7 @@ export class AgentPromptSubmissionCoordinator {
     expectedFutureIntent?: AgentFuturePromptOccurrence,
     assertSession?: (session: AgentMuxAgentSession) => void,
     transportQualification?: AgentPromptTransportQualification,
-    inputKey?: AgentPromptInputKey,
+    identity?: AgentInputIdentity,
     control?: AgentPromptInputControl,
     diagnostic?: InputPerformanceHandle,
     protocolInput?: AgentPromptProtocolInputBoundary
@@ -404,14 +404,14 @@ export class AgentPromptSubmissionCoordinator {
       'Automatic input must keep its exact admission condition.', 'INVALID_AGENT_PROMPT')
     // The explicit producer supplies message identity; this public coordinator's
     // omitted key means its original prompt API, never a guess from input text.
-    const originalInputKey = validateAgentPromptInputKey(inputKey ?? { kind: 'prompt',
+    const delivery = validateAgentPromptInputKey(identity?.delivery ?? { kind: 'prompt',
       agentSessionId: session.agentSessionId, expectedRun: binding.expectedRun, submissionId })
-    if (originalInputKey.agentSessionId !== session.agentSessionId || !sameRun(originalInputKey.expectedRun, session.run) ||
-        originalInputKey.expectedRun.runId !== run.runId || !sameRun(originalInputKey.expectedRun, binding.expectedRun) ||
-        agentPromptInputId(originalInputKey) !== submissionId) throw new AgentMuxError(
+    if (delivery.agentSessionId !== session.agentSessionId || !sameRun(delivery.expectedRun, session.run) ||
+        delivery.expectedRun.runId !== run.runId || !sameRun(delivery.expectedRun, binding.expectedRun) ||
+        agentPromptInputId(delivery) !== submissionId) throw new AgentMuxError(
       'This input key does not belong to the original producer, Session, Run or operation. The Agent remains available.', 'INVALID_AGENT_PROMPT')
     if (control?.idleOnly && (manual || execution !== 'default' || expectedFutureIntent !== undefined ||
-        originalInputKey.kind !== 'prompt' || message?.a2aNotificationId !== submissionId || message.systemContext !== prompt ||
+        delivery.kind !== 'prompt' || message?.a2aNotificationId !== submissionId || message.systemContext !== prompt ||
         message.userContent !== undefined || message.authorAgentSessionId !== undefined || message.authorHuman !== undefined || message.authorExternal !== undefined ||
         expectedCompletionId !== control.idleOnly.completionId ||
         (control.idleOnly.nativeEvidence ? expectedCompletionId !== undefined || !control.idleOnly.nativeEvidence.sourceId || !control.idleOnly.nativeEvidence.id : !expectedCompletionId) ||
@@ -421,10 +421,10 @@ export class AgentPromptSubmissionCoordinator {
     try {
       const boundary = protocolInput
       beginPromptPreparationPhase(boundary, 'submission-store')
-      return await observeInput(diagnostic, 'submission-store', () => withAgentInputClaimLease(this.deps.store, this.deps.inputJournalId ?? 'unbound-coordinator', originalInputKey, async lease => {
+      return await observeInput(diagnostic, 'submission-store', () => withAgentInputClaimLease(this.deps.store, this.deps.inputJournalId ?? 'unbound-coordinator', delivery, async lease => {
         const lockedControl = control ? { ...control, claimLease: lease } : undefined
         try {
-          if (!control?.authorizeDispatch) await this.deps.assertUncontrolledInput?.(originalInputKey)
+          if (!control?.authorizeDispatch) await this.deps.assertUncontrolledInput?.(delivery)
           completePromptPreparationPhase(boundary)
           beginPromptPreparationPhase(boundary, 'session-refresh')
           // No claim/rejoin has started in this callback. End only this initial
@@ -450,7 +450,7 @@ export class AgentPromptSubmissionCoordinator {
             const intent = originalAdmission.intent
             if (!intent || !originalAdmission.inputKey) throw new AgentMuxError(
               'The original input identity is unconfirmed; its historical claim cannot be replaced.', 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'unknown')
-            if (!isDeepStrictEqual(originalAdmission.inputKey, originalInputKey) || originalAdmission.restoredFrom !== control?.restoredFrom || intent.prompt !== prompt ||
+            if (!isDeepStrictEqual(originalAdmission.inputKey, delivery) || originalAdmission.restoredFrom !== control?.restoredFrom || intent.prompt !== prompt ||
                 promptMessageIdentity(intent.message) !== promptMessageIdentity(message) || (intent.execution ?? 'default') !== execution ||
                 !isDeepStrictEqual(intent.admissionIntent, admissionIntent)) {
               throw new AgentMuxError('The original input conflicts with this request.', 'AGENT_PROMPT_OPERATION_CONFLICT')
@@ -489,7 +489,7 @@ export class AgentPromptSubmissionCoordinator {
               }
               if (!previous.inputKey) throw new AgentMuxError(
                 'The original input producer key is unconfirmed. Its payload, receipt and healthy Agent are kept; no source was inferred or replayed.', 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'unknown')
-              if (previous.submissionId === submissionId && !isDeepStrictEqual(previous.inputKey, originalInputKey)) throw new AgentMuxError(
+              if (previous.submissionId === submissionId && !isDeepStrictEqual(previous.inputKey, delivery)) throw new AgentMuxError(
                 'The original input producer key conflicts with this request. Keep its frozen identity and payload.', 'AGENT_PROMPT_OPERATION_CONFLICT')
               if (previous.submissionId === submissionId && previous.intent.message === undefined && message !== undefined) {
                 throw new AgentMuxError('Original message source facts are unconfirmed. The original Input and healthy Agent are kept; use the terminal while its source is reviewed.', 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'unknown')
@@ -522,7 +522,7 @@ export class AgentPromptSubmissionCoordinator {
               try {
                 if (protocolInput?.preclaim) protocolInput.preclaim.claimStarted = true
                 await this.submitOwnedInputPlan(current, currentRun, previous.submissionId,
-                  previous.intent.prompt, previous.intent.plan, previous.inputKey, undefined, signal, true, renderSignal, undefined, previous.intent.message, previous.intent.execution, undefined, assertSession,
+                  previous.intent.prompt, previous.intent.plan, agentInputIdentity(previous.inputKey, previous.inputDispatch), undefined, signal, true, renderSignal, undefined, previous.intent.message, previous.intent.execution, undefined, assertSession,
                   undefined, previous.intent.admissionIntent, previous.submissionId === submissionId ? lockedControl : undefined, diagnostic, protocolInput)
               } catch (error) {
                 const settled = await observeInput(diagnostic, 'session-state', () => this.deps.registry.refresh(session.agentSessionId, session.run))
@@ -542,7 +542,7 @@ export class AgentPromptSubmissionCoordinator {
               this.deps.assertAgentRun(current, currentRun)
             }
             await this.submitOwnedInputPlan(current, currentRun, submissionId, prompt, plan,
-              originalInputKey, expectedCompletionId, signal, allowUncertainTurn, renderSignal, expectedInputByte, message, execution, expectedFutureIntent, assertSession, transportQualification, admissionIntent, lockedControl, diagnostic, protocolInput)
+              identity ? { ...identity, delivery } : agentInputIdentity(delivery), expectedCompletionId, signal, allowUncertainTurn, renderSignal, expectedInputByte, message, execution, expectedFutureIntent, assertSession, transportQualification, admissionIntent, lockedControl, diagnostic, protocolInput)
             return structuredClone(message)
           } catch (error) {
             if (error instanceof AgentMuxError && error.code === 'AGENT_PROMPT_INPUT_UNCONFIRMED' &&
@@ -578,7 +578,7 @@ export class AgentPromptSubmissionCoordinator {
     submissionId: string,
     prompt: string,
     plan: AgentPromptInputPlan | AgentNativePromptInputPlan,
-    inputKey: AgentPromptInputKey,
+    identity: AgentInputIdentity,
     expectedCompletionId?: string,
     signal?: AbortSignal,
     allowUncertainTurn = false,
@@ -594,6 +594,7 @@ export class AgentPromptSubmissionCoordinator {
     diagnostic?: InputPerformanceHandle,
     protocolInput?: AgentPromptProtocolInputBoundary
   ): Promise<void> {
+    const inputKey = identity.delivery
     const provider = this.deps.providers.get(session.providerId)
     const manual = admissionIntent?.kind === 'manual-actor'
     const frozen = session.promptCompletionAdmission
@@ -994,7 +995,7 @@ export class AgentPromptSubmissionCoordinator {
         const capabilities = await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
         const selectedImages = message.inputImages
         const imagePacket = selectedImages?.length ? await observeInput(diagnostic, 'provider-prepare', () => prepareInputImages(this.deps.inputResources, {
-          prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: control?.sourceKey ?? inputKey,
+          prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: identity.original,
           supportsImages: Boolean(prepared.images || capabilities?.images), frozen: control?.frozenImageWire, signal
         })) : undefined
         // The exact Provider queue arbitrates idle dispatch atomically; a screen cannot renew a consumed boundary.
@@ -1098,7 +1099,7 @@ export class AgentPromptSubmissionCoordinator {
     const selectedImages = message?.inputImages
     const terminalImages = selectedImages?.length && message && (!rejoiningFrozenPlan || control?.frozenImageWire?.imageDelivery)
       ? await observeInput(diagnostic, 'provider-prepare', () => prepareInputImages(this.deps.inputResources, {
-        prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: control?.sourceKey ?? inputKey,
+        prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: identity.original,
         supportsImages: false, frozen: control?.frozenImageWire, signal: renderSignal ?? signal
       })) : undefined
     if (terminalImages && !rejoiningFrozenPlan) {

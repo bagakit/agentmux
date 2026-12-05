@@ -199,6 +199,7 @@ import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import { observeMessageJournal } from './agent-message-observer.js'
 import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
+import { agentInputIdentity, type AgentInputIdentity } from './agent-input-identity.js'
 import { initialHumanMessageId, promptMessageId } from './agent-message-identity.js'
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
 import { parseScheduledPromptHistoryRequest } from './scheduled-prompt-history.js'
@@ -562,8 +563,7 @@ type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'au
 }
 
 type WaitingPromptControls = Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'recoveryInput' | 'futureReminderNoticeId' | 'handoff' | 'assertTerminalStartup'> & {
-  sourceKey?: AgentPromptInputKey
-  deliveryKey?: AgentPromptInputKey
+  identity?: AgentInputIdentity
   scheduledThreadContinuation?: true
   frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent']
 }
@@ -9785,7 +9785,7 @@ export class AgentMuxClient {
         const frozen = saved.control.retry ? (await this.inspectAgentPromptSubmission(saved.control.retry.previousKey))?.admission?.intent : undefined
         if (saved.control.retry && !frozen) throw new AgentMuxError('The exact previous input recipe is unavailable. Its successor remains waiting.', 'AGENT_INPUT_READ_UNCONFIRMED')
         await this.submitPromptInternal({ ...context.input, operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun, signal: context.controller.signal }, context.authorAgentSessionId, assertTarget, undefined, authority, key.kind,
-          { sourceKey: key, deliveryKey, ...(context.scheduledThreadContinuation ? { scheduledThreadContinuation: true as const } : {}),
+          { identity: agentInputIdentity(deliveryKey, context), ...(context.scheduledThreadContinuation ? { scheduledThreadContinuation: true as const } : {}),
             ...(frozen ? { frozen } : {}), ...(context.continueGate ? { handoff: saved.control.handoff! } : {}),
             assertTerminalStartup: session => {
               if (this.nativeSessionStarting(session, saved.intent.admissionIntent)) throw new TerminalStartupPending()
@@ -10136,13 +10136,13 @@ export class AgentMuxClient {
     // A message's authored envelope was already checked against the immutable
     // journal. Resume its original Input recipe; a newer formatter or reminder
     // cannot change bytes or producer facts after a possibly applied claim.
-    const frozen = inputControl?.frozen ?? (producer === 'message' || input.authorHuman || input.agentMuxNote || inputContext || platformNotification ? (await this.inspectAgentPromptSubmission(inputControl?.deliveryKey ?? {
-      agentSessionId: input.agentSessionId, expectedRun: input.expectedRun,
-      ...(producer === 'message' ? { kind: 'message', messageId: input.operationId } : { kind: 'prompt', submissionId: input.operationId })
-    }))?.admission?.intent : undefined)
-    const waiting = input.admissionIntent !== undefined ? await this.messageQueue.inspectInput({ key: inputControl?.sourceKey ?? {
-      agentSessionId: input.agentSessionId, expectedRun: input.expectedRun,
-      ...(producer === 'message' ? { kind: 'message', messageId: input.operationId } : { kind: 'prompt', submissionId: input.operationId }) } }) : undefined
+    const operationId = safeId(input.operationId, 'Agent prompt operation id')
+    const identity = inputControl?.identity ?? agentInputIdentity(producer === 'prompt'
+      ? { kind: producer, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: operationId }
+      : { kind: producer, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, messageId: operationId })
+    const frozen = inputControl?.frozen ?? (producer === 'message' || input.authorHuman || input.agentMuxNote || inputContext || platformNotification
+      ? (await this.inspectAgentPromptSubmission(identity.delivery))?.admission?.intent : undefined)
+    const waiting = input.admissionIntent !== undefined ? await this.messageQueue.inspectInput({ key: identity.original }) : undefined
     const waitingSource = waiting?.intent.source.kind === 'prompt' ? waiting.intent.source : undefined
     const messageSource = waiting?.intent.source.kind === 'message' ? waiting.intent.source : undefined
     const systemContext = messageSource?.representation?.reminder ?? composed.systemContext
@@ -10169,7 +10169,6 @@ export class AgentMuxClient {
     // and provenance. A text envelope never supplies those producer facts.
     const retainWire = frozen && (producer === 'message' || isDeepStrictEqual(frozen.message, authored))
     const message = producer === 'message' && frozen?.message ? frozen.message : authored
-    const operationId = safeId(input.operationId, 'Agent prompt operation id')
     // 握手绝不做发 prompt 的前置门。这里不是生命周期路径——run 早就活着，用户此刻正在提交。
     // 而 `[?u` 是 codex 一次性的启动输出，对一个几分钟前启动的 run 早已不可达，于是一旦拦在
     // 这里，**那个 run 之后的每一条 prompt 都被永久挡住**。栅栏起点由 daemon 的权威
@@ -10182,16 +10181,13 @@ export class AgentMuxClient {
     if (!sameRun(session.run, expectedRun)) {
       throw new AgentMuxError('Agent Session changed before prompt submission.', 'STALE_AGENT_SESSION')
     }
-    const inputKey: AgentPromptInputKey = inputControl?.deliveryKey ?? (producer === 'prompt'
-      ? { kind: producer, agentSessionId: session.agentSessionId, expectedRun, submissionId: operationId }
-      : { kind: producer, agentSessionId: session.agentSessionId, expectedRun, messageId: operationId })
     // Preserve the native syntax of slash commands and structured replies.
     const preparedBody = messageSource?.promptWire ?? waitingSource?.promptWire ?? composed.text
     const humanPrompt = producer === 'prompt' && message.authorHuman === true && !questionReply &&
       Boolean(content.trim()) && !content.trimStart().startsWith('/')
     // Every message has a producer-issued MID, independent of the sender's role.
     const messageId = retainWire ? frozen.messageId
-      : humanPrompt || producer === 'message' || questionReply ? promptMessageId(inputControl?.sourceKey ?? inputKey) : undefined
+      : humanPrompt || producer === 'message' || questionReply ? promptMessageId(identity.original) : undefined
     const outbound = retainWire ? frozen.prompt : humanPrompt && messageId
       ? renderHumanMessage(messageId, preparedBody) : preparedBody
     const provider = this.providers.get(session.providerId)
@@ -10269,7 +10265,7 @@ export class AgentMuxClient {
             } : message
             return await this.promptSubmission.submitInputPlan(current, run, operationId, outbound, ordinaryPlan, condition,
               input.expectedCompletionId, input.signal, input.allowUncertainTurn, renderObservation.signal, input.expectedInputByte, admittedMessage, input.execution, input.expectedFutureIntent, assertCurrentSubmission, transportQualification,
-              inputKey,
+              identity,
               { ...(authority ? { authority } : {}), ...inputControl, ...(restoredFrom === undefined ? {} : { restoredFrom }),
                 ...(messageId === undefined ? {} : { messageId }),
                 ...(retainWire && message.inputImages?.length
@@ -10318,8 +10314,8 @@ export class AgentMuxClient {
       const automatic = input.expectedCompletionId !== undefined || input.expectedFutureIntent !== undefined || restoredFrom !== undefined
       const declaredTrigger = inputControl?.recoveryInput && delivered.userContent === AMUX_CONTINUE_MARKER ? 'continuation'
         : delivered.declaredTrigger ?? (automatic && delivered.systemContext ? readAmuxTriggerNote(delivered.systemContext)?.kind : undefined)
-      await this.recordPromptMessageAfterSideEffect(session, operationId, 'Prompt', delivered, 'complete', inputControl?.sourceKey ?? inputKey,
-        inputControl?.sourceKey?.kind === 'prompt' ? 'controlled-prompt' : undefined, declaredTrigger)
+      await this.recordPromptMessageAfterSideEffect(session, operationId, 'Prompt', delivered, 'complete', identity.original,
+        inputControl?.identity?.original.kind === 'prompt' ? 'controlled-prompt' : undefined, declaredTrigger)
     } finally { releasePreparationObservation?.() }
   }
 
@@ -12909,7 +12905,7 @@ export class AgentMuxClient {
               managedPlan ?? provider.planPromptInput(text),
               originalKey ? { expectedRun: session.run, afterSubmissionId: null, ...optionalInputEpoch(control?.inputEpoch) } : agentPromptCondition(session),
               undefined, undefined, false, renderObservation.signal, undefined, message,
-              undefined, undefined, undefined, undefined, originalKey,
+              undefined, undefined, undefined, undefined, originalKey && agentInputIdentity(originalKey),
               {
                 ...(originalKey ? { onlyIfUnclaimed: true } : {}),
                 ...(nativeSource ? { requiredNativeSource: nativeSource } : {}),
