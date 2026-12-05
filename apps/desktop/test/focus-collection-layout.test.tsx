@@ -134,7 +134,10 @@ it('actual Global Focus combines two Topics in one Collection without replacing 
   await render()
   const research = laneFor('a1')
   expect(research).toBeTruthy(); expect(laneFor('b1')).toBe(research); expect(laneFor('a2')).toBe(research)
-  expect(research.textContent).toContain('Research'); expect(workingCards(research)).toEqual(['a1', 'b1', 'a2'])
+  const heading = research.querySelector('.focus-project-lanes__axis')!
+  expect(heading.textContent).toContain('Research')
+  expect(heading.querySelector('[data-host-id]')).toBeNull()
+  expect(workingCards(research)).toEqual(['a1', 'b1', 'a2'])
   for (const [id, suffix] of [['a1', 'a'], ['b1', 'b'], ['a2', 'a']] as const) {
     expect(card(id).querySelector('.focus-context__identity strong')?.textContent).toBe(`Task ${id}`)
     expect(card(id).querySelector('[data-focus-topic-id]')).toBeNull()

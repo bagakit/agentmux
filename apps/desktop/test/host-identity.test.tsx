@@ -62,9 +62,14 @@ it('Focus distinguishes same named original project lanes by their own machine w
   const lane = (hostId: string): FocusProjectLane => ({ id: hostId, hostId, workspaceId: hostId, projectId: 'shared-project', name: 'Same project', path: _hygiene_fixturePath("same/path"), labels: ['Same project'], topicId: null, recovery: null, projectWorkspaceId: null, summary: null, activeAgentRefs: [], contextRefs: [] })
   const onSelect = vi.fn()
   await mount(<FocusProjectLanes lanes={['local', 'farm', 'removed'].map(lane)} selectedProjectKey={focusProjectKey('farm', 'shared-project')} onSelect={onSelect} renderLane={(_, heading) => heading} />)
-  expect(badges().map(b => b.dataset.hostId)).toEqual(['local', 'farm', 'removed'])
+  expect(badges().map(b => b.dataset.hostId)).toEqual(['farm', 'removed'])
   expect(container.querySelectorAll('.focus-project-lanes__label strong')).toHaveLength(3)
-  const project = (id: string) => badges().find(badge => badge.dataset.hostId === id)!.closest('button')!
+  const project = (id: string) => [...container.querySelectorAll<HTMLElement>('[data-project-group-key]')]
+    .find(group => group.dataset.projectGroupKey === focusProjectKey(id, 'shared-project'))!
+    .querySelector<HTMLButtonElement>('[data-focus-project-scope-control]')!
+  expect(project('local').querySelector('[data-host-id]')).toBeNull()
+  expect(project('farm').textContent).toContain('Build machine')
+  expect(project('removed').textContent).toContain('Unknown')
   expect(project('farm').getAttribute('aria-pressed')).toBe('true')
   expect(project('local').getAttribute('aria-pressed')).toBe('false')
   await act(async () => project('removed').click())

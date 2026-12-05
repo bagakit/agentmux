@@ -135,6 +135,10 @@ it('shows original saved tasks before the startup directory resolves, then yield
   expect(localTasks.textContent).not.toContain('Older task name')
   expect([...localTasks.querySelectorAll<HTMLElement>('[data-saved-focus-session]')].map(node => node.dataset.savedFocusSession)).toEqual(['same-sid', 'second-task'])
   expect(container!.querySelector('[aria-label="Saved tasks in Other Host project"]')?.textContent).toContain('Other Host original task')
+  const project = localTasks.closest('[data-observed-project]')!.querySelector('[data-recent-project]')!
+  expect(project.textContent).toContain('Startup project')
+  expect(project.querySelector('[data-host-id]')).toBeNull()
+  expect(container!.querySelector('[data-recent-project] [data-host-id="other"]')?.textContent).toContain('Other proof')
   expect(localTasks.querySelectorAll('.focus-saved-task')).toHaveLength(2)
   expect(localTasks.closest<HTMLElement>('[data-observed-project]')?.dataset.projectKey).toBe(key('local', 'startup'))
   const pendingCard = localTasks.querySelector('[data-saved-focus-session="second-task"]')!

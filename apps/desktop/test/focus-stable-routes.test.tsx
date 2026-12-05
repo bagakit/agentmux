@@ -236,16 +236,23 @@ it.each(['list', 'cards'] as const)('orders %s by current group activity without
   expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
 })
 
-it('shows device type and remote label directly on otherwise similar project headings', async () => {
+it.each(['list', 'cards'] as const)('omits local badges in %s while keeping remote and unknown hosts distinct', async focusTaskLayout => {
   const { before } = await scene()
   const remote = { id: 'remote', kind: 'ssh' as const, label: 'Build node', hostname: 'build.invalid' }
   await act(async () => useAppStore.setState({
-    config: { ...before.config!, hosts: [...before.config!.hosts, remote],
+    focusTaskLayout, config: { ...before.config!, hosts: [...before.config!.hosts, remote],
       workspaces: before.config!.workspaces.map(workspace => workspace.id === 'three' ? { ...workspace, hostId: remote.id } : workspace) },
     sessions: before.sessions.map(session => session.id === 'three' && session.kind === 'agent' ? { ...session, hostId: remote.id, control: { ...session.control, hostId: remote.id } } : session)
   }))
-  const label = (kind: string) => dom.container.querySelector('.focus-project-lanes__axis [data-host-kind="' + kind + '"]')?.textContent
-  expect(label('local')).toBe('Local')
-  expect(label('ssh')).toContain('Remote')
-  expect(label('ssh')).toContain('Build node')
+  const heading = (id: string) => rows().find(row => row.dataset.projectId === id)!.querySelector('.focus-project-lanes__axis')!
+  expect(heading('one').querySelector('strong')?.textContent).toBe('one')
+  expect(heading('one').querySelector('[data-host-id]')).toBeNull()
+  const badge = () => heading('three').querySelector('[data-host-id="remote"]')
+  expect(badge()?.textContent).toContain('Remote')
+  expect(badge()?.textContent).toContain(remote.label)
+  expect(badge()?.getAttribute('aria-label')).toContain(remote.label)
+  await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, hosts: before.config!.hosts } })))
+  expect(badge()?.textContent).toContain('Unknown')
+  expect(badge()?.textContent).toContain(remote.id)
+  expect(heading('one').querySelector('[data-host-id]')).toBeNull()
 })
