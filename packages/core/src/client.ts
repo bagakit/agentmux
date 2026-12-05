@@ -8488,7 +8488,8 @@ export class AgentMuxClient {
         const session = await this.currentStoredAgentSession(input.agentSessionId)
         const saved = await this.messageQueue.inspectInputForIntake({ key })
         if (!saved) assertAgentInputEpoch(session, input)
-        const authorHuman = saved?.intent.source.kind === 'prompt' ? saved.intent.source.authorHuman : input.authorHuman
+        // A retry may omit the author. An explicit author must reach the journal's source comparison unchanged.
+        const authorHuman = input.authorHuman ?? (saved?.intent.source.kind === 'prompt' ? saved.intent.source.authorHuman : undefined)
         const changedRun = !sameRun(session.run, input.expectedRun)
         const recovered = !saved && changedRun && input.inputContext === undefined &&
           (scheduledThreadContinuation || isHumanPromptAdmission(binding.kind) && input.authorHuman === true)
