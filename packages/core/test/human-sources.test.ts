@@ -23,7 +23,7 @@ const history = { source, events: [preview], next: 3 }
 const inputs = {
   'context.account': { adapterId: source.adapterId },
   'context.connectors': {},
-  'context.source': policy,
+  'context.source': { ...policy, expectedPolicy: { enabled: false, retention: 'full' }, cancelRange: range },
   'context.sources': {},
   'context.collect': { source, range },
   'context.history': { source, after: 1, limit: 1, range },
@@ -45,6 +45,8 @@ const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 
 it('discovers each local-only source method in the group, offline help and module guide', () => {
   const group = agentMuxCliGroupHelp('context'), guide = agentMuxModuleSkill('context')
+  expect(agentMuxCommandHelp('context.source', 'full')).toContain('expectedPolicy')
+  expect(guide).toContain('expectedPolicy')
   for (const method of methods) {
     const command = method.replace('.', ' ')
     expect(group).toContain(command)
@@ -53,6 +55,16 @@ it('discovers each local-only source method in the group, offline help and modul
     expect(params(method, inputs[method])).toEqual(inputs[method])
     expect(parseRpcNativeResult(method, outputs[method], inputs[method])).toEqual(outputs[method])
   }
+})
+
+it('accepts unconditional source updates or an exact observed policy, never a partial comparison', () => {
+  expect(params('context.source', policy)).toEqual(policy)
+  const expected = inputs['context.source'].expectedPolicy
+  for (const expectedPolicy of [null, {}, { enabled: true }, { retention: 'full' }, { ...expected, enabled: 1 },
+    { ...expected, retention: 'none' }, { ...expected, source }, { ...expected, token: 'private' }])
+    expect(() => params('context.source', { ...policy, expectedPolicy })).toThrow()
+  expect(() => params('context.collect', { source, expectedPolicy: expected })).toThrow()
+  expect(() => result('context.source', { ...status, ...expected }, inputs['context.source'])).toThrow()
 })
 
 it('requires a person even when a source and an existing Mote subscription name the same conversation', () => {

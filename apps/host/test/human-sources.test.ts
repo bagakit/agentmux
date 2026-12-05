@@ -91,6 +91,84 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   try { expect(db.prepare('SELECT count(*) AS n FROM subscriptions').get()?.n).toBe(0) } finally { db.close() }
 },90000)
 
+it('checks the exact last observed policy from the compiled CLI and never creates a missing source on conflict', async () => {
+  const f = fixture(), owner = f.open()
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'source.sock'), userContext: owner })
+  await server.start()
+  cleanup.push(() => server.stop())
+  const update = { source, enabled: false, retention: 'metadata', expectedPolicy: { enabled: true, retention: 'full' } }
+  const run = () => runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'context', 'source', '--input', '-'],
+    objectCliEnvironment(f.root), JSON.stringify(update), 30000)
+  const missing = await run()
+  expect(missing.code).not.toBe(0)
+  expect(missing.stderr + missing.stdout).toContain('Refresh personal sources')
+  expect(await owner.call('context.sources', {}, person)).toEqual({ sources: [], next: null })
+  await owner.call('context.source', settings, person)
+  const changed = await run()
+  expect(changed.code, changed.stderr + changed.stdout).toBe(0)
+  expect(JSON.parse(changed.stdout).result).toMatchObject({ source, enabled: false, retention: 'metadata' })
+  expect((await owner.call('context.sources', {}, person)).sources).toMatchObject([{ enabled: false, retention: 'metadata' }])
+}, 70000)
+
+it.each([{ enabled: false, retention: 'full' }, { enabled: true, retention: 'metadata' }] as const)(
+  'does not cancel a pending backfill or overwrite a concurrent policy change to %o', async changed => {
+    const f = fixture(), owner = f.open(), range = { from: 1000, to: 3000 }
+    await owner.call('context.source', settings, person)
+    f.collect.mockResolvedValueOnce(page('next', [event('saved')], true))
+    await owner.call('context.collect', { source, range }, person)
+    const current = await owner.call('context.source', { source, ...changed }, person)
+    expect(current).toMatchObject({ ...changed, range, coverage: 'partial' })
+    const cancel = { ...settings, cancelRange: range, expectedPolicy: { enabled: true, retention: 'full' as const } }
+    const observer = new DatabaseSync(f.path, { readOnly: true })
+    try {
+      const before = observer.prepare('PRAGMA data_version').get()
+      await expect(owner.call('context.source', cancel, person)).rejects.toThrow('Refresh personal sources')
+      expect(observer.prepare('PRAGMA data_version').get()).toEqual(before)
+    } finally { observer.close() }
+    expect((await owner.call('context.sources', {}, person)).sources).toEqual([current])
+    expect(await owner.call('context.source', { ...cancel, ...changed, expectedPolicy: changed }, person))
+      .toMatchObject({ ...changed, range: null, more: false, coverage: 'unknown' })
+    expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ id: 'saved' }])
+  })
+
+it('retains a frozen first page when interrupted before channel I/O, including across reopen', async () => {
+  const f = fixture(), range = { from: 1000, to: 3000 }
+  let owner = f.open()
+  await owner.call('context.source', settings, person)
+  f.collect.mockImplementationOnce(async (_source, _cursor, check) => {
+    await check()
+    throw new Error('Unexpected channel read')
+  })
+  const interrupted = { assertCurrent: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Interrupted')) }
+  await expect(owner.call('context.collect', { source, range }, interrupted)).rejects.toThrow('Interrupted')
+  cleanup.pop()!()
+  owner = f.open()
+  expect((await owner.call('context.sources', {}, person)).sources)
+    .toMatchObject([{ range, coverage: 'partial', issue: null, more: false }])
+  expect(await owner.call('context.source', { ...settings, cancelRange: range, enabled: false, retention: 'metadata' }, person))
+    .toMatchObject({ enabled: false, retention: 'metadata', range: null, coverage: 'unknown' })
+})
+
+it('distinguishes a failed live page from a previously finished backfill in the original database', async () => {
+  const f = fixture(), range = { from: 1000, to: 3000 }
+  let owner = f.open()
+  await owner.call('context.source', settings, person)
+  f.collect.mockResolvedValueOnce(page('tail', []))
+    .mockResolvedValueOnce(page('done', [event('old')]))
+    .mockRejectedValueOnce(new Error('Live page failed'))
+    .mockResolvedValueOnce(page('next', [event('new', 5000)]))
+  await owner.call('context.collect', { source }, person)
+  expect(await owner.call('context.collect', { source, range }, person)).toMatchObject({ range, coverage: 'unknown' })
+  const failed = await owner.call('context.collect', { source }, person)
+  expect(failed).toMatchObject({ range: null, coverage: 'partial', issue: expect.stringContaining('retry') })
+  cleanup.pop()!()
+  owner = f.open()
+  expect((await owner.call('context.sources', {}, person)).sources).toEqual([failed])
+  expect(await owner.call('context.collect', { source }, person)).toMatchObject({ range: null, issue: null })
+  expect(f.collect.mock.calls.map(call => call[1])).toEqual(['start', 'frozen', 'tail', 'tail'])
+  expect((await owner.call('context.history', { source }, person)).events.map(item => item.id)).toEqual(['old', 'new'])
+})
+
 it('keeps a separate live cursor, retries a frozen failed page across reopen and never infers full coverage', async () => {
   const f = fixture(), range = {from:1000,to:3000}
   let owner = f.open()
