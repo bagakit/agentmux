@@ -1,16 +1,16 @@
 /* Native reports share the observation reading origin, without a speaker-avatar column. */
 .log-turn[data-native-collaboration] { --conversation-disclosure-padding: var(--sp-4); container: collaboration / inline-size; display: block; margin: 0; padding: 0; }
-.log-turn[data-native-collaboration] > .log-turn__collaboration-head { align-items: center; padding: 0 var(--sp-4); }
+.log-turn[data-native-collaboration] > .log-turn__collaboration-head { align-items: center; padding-inline-end: var(--sp-4); }
 .log-turn__collaboration-toggle {
   display: flex; align-items: center; gap: var(--sp-3); min-width: 0;
   min-height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm);
   color: var(--text-3); background: transparent; font: var(--fs-micro)/1.5 var(--font-sans); text-align: left; cursor: pointer;
 }
-.log-turn__collaboration-node { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; }
+.log-turn__collaboration-node { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 12px; height: 20px; }
 .log-turn__collaboration-toggle[aria-expanded='true'] .log-turn__collaboration-chevron { transform: rotate(90deg); }
-.log-turn__collaboration-label { display: inline-flex; flex: none; align-items: center; gap: var(--sp-1); padding-inline: 4px; border: 1px solid var(--line-soft); border-radius: 4px; white-space: nowrap; }
+.log-turn__collaboration-label { order: -1; display: inline-flex; flex: none; align-items: center; gap: var(--sp-1); padding-inline: 4px; border: 1px solid var(--line-soft); border-radius: 4px; white-space: nowrap; }
 .log-turn__collaboration-label > svg { flex: none; }
-.log-turn__collaboration-toggle > .log-turn__time { flex: none; font: inherit; font-variant-numeric: tabular-nums; }
+.log-turn__collaboration-toggle > .log-turn__time { order: -1; flex: none; font: inherit; font-variant-numeric: tabular-nums; }
 .log-turn__collaboration-path { flex: 0 1 auto; max-width: 30%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font: inherit; font-family: var(--font-mono); }
 .log-turn__collaboration-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: var(--fs-meta)/1.5 var(--font-sans); }
 .log-turn__collaboration-toggle:hover { color: var(--text-2); }

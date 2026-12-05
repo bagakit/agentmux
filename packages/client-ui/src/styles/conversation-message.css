@@ -49,7 +49,7 @@
 .log-turn[data-message-phase='progress'] > .log-turn__collaboration-content > .log-turn__body > .log-turn__text > .conversation-progressive-body > .md .md-paragraph { color: inherit; }
 .log-turn[data-message-phase='progress'] > .log-turn__head > .log-turn__identity > .log-turn__title > .log-turn__sender > .log-turn__who { color: var(--text-2); font-weight: 500; }
 .log-turn[data-message-continuation='true'] { padding-block: var(--sp-1); }
-.log-turn[data-message-continuation='true'] > .log-turn__node { visibility: hidden; height: 20px; }
+.log-turn[data-message-continuation='true'] > .log-turn__node { display: none; }
 
 /* Shared message shells retain their identity and direction. */
 .log-turn[data-message-bubble='true'] {
@@ -72,7 +72,7 @@
 .log-turn[data-message-bubble='true'] > .log-turn__head > .log-turn__identity > .log-turn__time { font-size: var(--fs-micro); }
 /* The identity spans the text rows instead of making an empty, avatar-height header. */
 .log-turn[data-message-bubble='true'] > .log-turn__node { grid-row: 1 / span 3; align-self: start; }
-.log-turn[data-message-bubble='true'][data-speaker-role='agent']:where(:not([data-message-layout='stacked'])) {
+.log-turn[data-message-bubble='true'][data-speaker-role='agent'] {
   grid-template-columns: 32px minmax(0, 1fr);
 }
 .log-turn[data-message-bubble='true'][data-speaker-role='agent'] > .log-turn__node {
@@ -83,6 +83,7 @@
 }
 /* The executing Agent's public speech shares one reading surface. */
 .log-turn[data-speaker-role='agent']:is([data-message-bubble='true'], [data-message-phase='progress']):not([data-compact='true'], [data-speaker-relation='other-agent'], [data-recorded-identity], [data-process-content], [data-native-collaboration], [data-trace-only]) {
+  grid-template-columns: var(--conversation-agent-avatar-size, 32px) minmax(0, 1fr);
   width: 100%;
   max-width: 72ch;
   background: transparent;
@@ -91,10 +92,13 @@
   padding-inline-start: 0;
   --conversation-sender-ink: color-mix(in srgb, var(--green) 34%, var(--text-2));
 
-  &:not([data-message-layout='stacked']) {
-    grid-template-columns: var(--conversation-agent-avatar-size, 32px) minmax(0, 1fr);
-    .conversation-person__face { inline-size: var(--conversation-agent-avatar-size, 32px); justify-content: center; }
+  & .conversation-person__face {
+    inline-size: var(--conversation-agent-avatar-size, 32px);
+    justify-content: center;
   }
+
+  /* The avatar belongs to the heading. Continued progress has no avatar column. */
+  > :is(.log-turn__body, .message-disclosure, .log-turn__meta, .log-turn__continue) { grid-column: 1 / -1; }
 }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) {
   grid-template-columns: minmax(0, 1fr) 20px;
@@ -134,7 +138,7 @@
   grid-template-columns: minmax(0, 1fr);
   > :is(.log-turn__head, .log-turn__meta, .log-turn__body, .message-disclosure, .conversation-a2a-timing, .log-turn__continue) { grid-column: 1; }
 }
-.log-turn[data-person-identity][data-speaker-role='agent'] > .log-turn__head { grid-column: 1 / -1; }
+.log-turn[data-speaker-role='agent']:is([data-person-identity], [data-message-continuation]) > .log-turn__head { grid-column: 1 / -1; }
 .log-turn[data-person-identity][data-speaker-role='agent'] .conversation-person { gap: var(--sp-3); }
 .log-turn:where(:not([data-compact='true'])) > .log-turn__head[data-speech-heading] {
   --speech-heading-line: max(var(--speech-avatar-line, 24px), var(--conversation-message-action-size, 24px));
@@ -151,6 +155,15 @@
   .conversation-person__face, > .log-turn__actions, > .conversation-input-details > .conversation-input-details__toggle,
   > .log-turn__identity > .log-turn__time { min-height: var(--speech-heading-line); align-items: center; }
   > .log-turn__identity > .log-turn__time { grid-column: 4; display: flex; justify-self: end; }
+}
+/* Keep time and actions beside the speaker, including progress without a repeated avatar. */
+.log-turn:is([data-person-identity], [data-message-continuation]):not([data-speaker-relation='other-agent'], [data-recorded-identity]) > .log-turn__head[data-speech-heading] {
+  grid-template-columns: minmax(0, max-content) auto auto auto;
+  justify-content: start;
+  column-gap: var(--sp-3);
+  > .log-turn__identity > .log-turn__time { grid-column: 2; align-self: start; }
+  > .log-turn__actions { grid-column: 3; }
+  > .conversation-input-details > .conversation-input-details__toggle { grid-column: 4; }
 }
 .log-turn[data-person-identity][data-speaker-role='agent'] > .log-turn__head[data-speech-heading] { --speech-avatar-line: 32px; }
 .conversation-person-profile__address { min-width: 0; color: var(--text-3); font: var(--fs-micro)/1.4 var(--font-mono); overflow-wrap: anywhere; }
@@ -199,20 +212,6 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 .log-turn[data-message-layout='stacked'] > .log-turn__meta { grid-column: 1; grid-row: 2; }
 .log-turn[data-message-layout='stacked'] > .log-turn__head {
   grid-column: 1; grid-row: 3; min-width: 0; min-height: 0; align-items: center;
-}
-/* The reply starts at the reading edge. Its byline keeps the clock beside the author. */
-.log-turn[data-message-layout='stacked'][data-speaker-role='agent'] > .log-turn__head[data-speech-heading] {
-  --speech-avatar-line: 18px;
-  align-items: start;
-  grid-template-columns: minmax(0, max-content) auto auto auto;
-  justify-content: start;
-  margin-block-start: var(--sp-1);
-  column-gap: var(--sp-2);
-  .conversation-person { gap: var(--sp-2); }
-  .conversation-person .log-turn__who { font-weight: 500; text-wrap: balance; }
-  > .log-turn__identity > .log-turn__time { grid-column: 2; align-self: start; }
-  > .log-turn__actions { grid-column: 3; }
-  > .conversation-input-details > .conversation-input-details__toggle { grid-column: 4; }
 }
 .log-turn__context { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-micro); }
 .log-turn__source-caption { color: var(--text-3); font-weight: 400; }
@@ -340,15 +339,15 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
   .log-turn > .log-turn__head[data-sender-identity] > .conversation-input-details > .conversation-input-details__body { grid-column: 1 / -1; grid-row: auto; }
 }
 .conversation-reply-observation { --conversation-disclosure-padding: var(--sp-4); min-width: 0; }
-.conversation-reply-observation__controls { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4); color: var(--text-3); font-size: var(--fs-micro); }
+.conversation-reply-observation__controls { display: flex; align-items: center; gap: var(--sp-2); padding-inline-end: var(--sp-4); color: var(--text-3); font-size: var(--fs-micro); }
 .conversation-reply-observation__toggle { display: flex; flex: 1; align-items: center; gap: var(--sp-3); min-width: 0; min-height: 28px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.conversation-reply-observation__node { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; }
+.conversation-reply-observation__node { display: inline-flex; order: 1; flex: none; align-items: center; justify-content: center; width: 12px; height: 20px; }
 .conversation-reply-observation__toggle > :is(time, .conversation-source-labels) { flex-shrink: 0; }
 [data-conversation-reply-snapshot-summary] { flex: 0 1 auto; }
 [data-conversation-snapshot-original] { margin-inline-start: var(--sp-3); }
 .conversation-reply-observation__toggle .conversation-source-labels { flex-wrap: nowrap; }
 .conversation-reply-observation__toggle time { font-variant-numeric: tabular-nums; }
-.conversation-reply-observation__expand { flex-shrink: 0; margin-inline-start: auto; white-space: nowrap; color: var(--text-3); font-size: var(--fs-micro); }
+.conversation-reply-observation__expand { flex-shrink: 0; white-space: nowrap; color: var(--text-3); font-size: var(--fs-micro); }
 .conversation-reply-observation__toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
 .conversation-reply-observation__toggle[aria-expanded='true'] > .conversation-reply-observation__node > svg { transform: rotate(90deg); }
 .conversation-reply-observation__controls [data-status='failed'] { color: var(--red-text); }
@@ -363,6 +362,7 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 .conversation-submission-summary[data-status='failed'] { color: var(--red-text); }
 .conversation-submission .conversation-input-details__facts { margin: var(--sp-2) 0; }
 .conversation-reply-observation__preview {
+  order: 2;
   flex: 1;
   min-width: 0;
   color: var(--text);
