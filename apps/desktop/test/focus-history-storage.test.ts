@@ -37,7 +37,7 @@ async function fixture() {
     importWorkbenchState: value => owner.importIfAbsent(value),
     writeWorkbenchState: async (value, discoverDraftRows) => {
       const writeRevision = submissions.push(value)
-      const receipt = await owner.writeFromRenderer(writer, { value, writeRevision, discoverDraftRows }, () => true)
+      const receipt = await owner.writeFromRenderer(writer, { value, writeRevision, ...(discoverDraftRows ? { discoverDraftRows } : {}) }, () => true)
       if (loseReply) { loseReply = false; throw new Error('Detached after native commit') }
       return receipt
     }

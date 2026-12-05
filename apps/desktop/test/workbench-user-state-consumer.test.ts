@@ -239,6 +239,31 @@ it('actual Desktop hydration and user editing use the host file and preserve ori
   expect(f.user.observe().lastConfirmedWrite?.diskDurability).toBe('confirmed')
 })
 
+it('reuses confirmed Focus history for an actual Store draft edit without moving the original Run', async () => {
+  const f = await fixture()
+  const { desktopUserDocument } = await import('../src/renderer/src/lib/desktop-user-state')
+  f.store.getState().focusExecutionSession(null, undefined, { navigate: false })
+  f.store.getState().focusExecutionSession(f.session.id, undefined, { navigate: false })
+  await desktopUserDocument.persistent.flush()
+  const original = f.store.getState().agentFocus
+  expect(original.execution.history[0]?.sessionId).toBe(f.session.id)
+  const revision = f.user.observe().lastConfirmedWrite?.contentDigest
+  expect(revision).toBeTruthy()
+  const writer = vi.mocked(f.api.ui.writeWorkbenchState)
+  writer.mockClear()
+  f.store.getState().setAgentComposerDraft('original-region', 'Independent edit')
+  await desktopUserDocument.persistent.flush()
+  expect(writer).toHaveBeenCalledOnce()
+  const submission = JSON.parse(writer.mock.calls[0]![0])
+  expect(submission.state).not.toHaveProperty('agentFocus')
+  expect(submission.inputQueueDelta.agentFocusBase).toBe(revision)
+  const saved = JSON.parse((await new WorkbenchUserStateStore(f.user.path).read())!).state
+  expect(saved.agentFocus).toEqual(original)
+  expect(saved.agentComposerDrafts['original-region']).toBe('Independent edit')
+  expect(f.store.getState().sessions[0]?.control).toEqual(f.session.control)
+  expect(f.api.sessions.stop).not.toHaveBeenCalled()
+})
+
 it('reopens the latest Source Tab selection and edited Regions from the native user document', async () => {
   const f = await fixture()
   const { desktopUserDocument } = await import('../src/renderer/src/lib/desktop-user-state')
