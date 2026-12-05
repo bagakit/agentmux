@@ -72,7 +72,7 @@ function Board({ list = false, anotherGroup = false, offscreen = 0, obstacle = f
       <FocusPlacementScope.Provider value="first">{creator(210)}
         <FocusPlacementCard cardKey="child" data-x={420} data-offscreen={childOffscreen || undefined}>
           <button className="focus-context" onClick={() => select('child')}>Child</button>
-          <FocusCreationMarks createdBy="Created by Creator" />
+          <FocusCreationMarks incoming={{ kind: 'creation', title: 'Created by Creator' }} />
         </FocusPlacementCard>
       </FocusPlacementScope.Provider>
       {obstacle && <span className="focus-context__copy" data-test-obstacle>Another recap</span>}

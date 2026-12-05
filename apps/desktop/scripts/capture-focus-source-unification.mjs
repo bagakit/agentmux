@@ -177,7 +177,7 @@ try{
     if(creationRelations && creationMutation==='same-direction-glyph' && component==='FocusCardConnections.tsx'){
       const target="semanticIconComponent('object.agent-created-others')"
       assert.equal(source.split(target).length,2,'One product outgoing relationship glyph')
-      const code=source.replace(target,'CreatedByIcon')
+      const code=source.replace(target,"semanticIconComponent('object.agent-creation')")
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'tsx'}
     }
