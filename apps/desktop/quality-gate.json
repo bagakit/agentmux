@@ -328,6 +328,7 @@
     "cli-reference-ipc": "apps/desktop/test/cli-reference-ipc.test.ts",
     "takeover-main-cost": "apps/desktop/test/takeover-flow-main.test.tsx",
     "workbench-window-fanout": "apps/desktop/test/renderer-fanout-cost.test.tsx",
+    "member-event-dispatch": "apps/desktop/test/space-mount-preload.test.ts",
     "member-reader-release": "apps/desktop/test/space-mount.test.ts",
     "launcher-execution-target": "apps/desktop/test/launcher-source-ui.test.tsx",
     "launcher-project-terminal": "apps/desktop/test/launcher-project-terminal.test.tsx",
@@ -539,6 +540,7 @@
       "focus-history-storage",
       "focus-document-consumer",
       "focus-rename-cost",
+      "member-event-dispatch",
       "focus-source-isolation",
       "automation-calendar-cost",
       "published-settings",
@@ -752,6 +754,7 @@
       "recall-reading-points",
       "cli-reference-ipc",
       "workbench-window-fanout",
+      "member-event-dispatch",
       "member-reader-release",
       "launcher-execution-target",
       "launcher-projected-controls",
@@ -819,6 +822,7 @@
       "terminal-search-visibility",
       "terminal-write-attribution",
       "recall-card-receipts",
+      "member-event-dispatch",
       "member-reader-release",
       "launcher-project-terminal",
       "project-terminal-recovery",
@@ -833,5 +837,5 @@
       "recall-reading-points"
     ]
   },
-  "revision": "d518a19dae83ba4bcca9e62a49a6c66a3f686c95151a3f3d15b0d49e7c4d9d9f"
+  "revision": "f28b1b0fbe3687c883a07661dfa2c5e732e5ac7a10a6f3848da80d17b85c8c4b"
 }
