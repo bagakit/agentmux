@@ -1,6 +1,6 @@
 # AgentMux 文档导航
 
-第一次运行项目，先读 [中文 README](../README.zh-CN.md#快速开始) 或 [English README](../README.md#quick-start)。已经在使用 AgentMux，可以直接按任务查找。
+首次运行见 [中文 README](../README.zh-CN.md#快速开始) 或 [English README](../README.md#quick-start)。按要做的决定选择入口。查产品承诺看设计，查实际调用看架构，确认本机是否生效看[当前事实](#当前事实从哪里读取)。
 
 | 我要做什么 | 从哪里开始 |
 | --- | --- |
@@ -8,7 +8,7 @@
 | 把 Agent 接入自己的应用 | [选择 SDK 连接方式](../packages/core/README.md#选择连接方式) · [查 JSON-RPC 与 CLI 的源码入口](specs/public-capabilities.md) |
 | 确认产品应该怎样工作 | [行为、权限与恢复](design/agentmux-desktop-interaction.md) · [界面、密度与控件](design/agentmux-surface-density.md) |
 | 找到处理请求的模块或排查故障 | [架构与调用链](#架构与调用链) · [按症状找案例](#历史与本机过程资料) |
-| 改代码、写文档或验收 | [协作约定](../AGENTS.md) · [按改动定位规则](#按改动定位规则) · [核实当前事实](#当前事实从哪里读取) |
+| 开始改动或验证交付 | [协作约定](../AGENTS.md) · [开发与接入](#开发与接入) · [验收与维护](#验收与维护) |
 
 ## 先理解项目
 
@@ -63,9 +63,14 @@
 
 ### 验收与维护
 
-- 先把要求写成[可观察的场景](testing/product-behavior-validation.md)，再按[测试策略](testing/strategy.md)选择调用链、变异与成本验证。测量协议见 [Runtime Benchmark](benchmarks/agentmux-daemon-cutover.md)。
-- 专项验证分别见[真实 Codex 生命周期](guides/real-codex-private-lifecycle-test.md)、[输入工作面重启](guides/composer-workface-restart.md)、[原生层验证](testing/native-desktop.md)和[独立看图评审](guides/agent-visual-e2e-review.md)。
-- 增删技术文档先查[事实归属](guides/document-truth-and-maintenance.md)和[防膨胀规则](guides/document-truth-and-maintenance.md#技术文档的防膨胀规则)。记录历史故障用[事故案例写作指南](guides/incident-writing.md)。第三方代码来源见[项目声明](../THIRD_PARTY_NOTICES.md)。
+| 要作的判断 | 查哪一处 |
+| --- | --- |
+| 任务通过了吗 | [可区分正反结果的场景](testing/product-behavior-validation.md#枚举有区分力的场景) · [变异与实际调用](testing/strategy.md#任务验收与假绿防护) |
+| 成本随什么增长 | [定向成本](testing/strategy.md#定向成本测试) · [模块门禁](testing/strategy.md#模块质量门禁) · [Runtime Benchmark](benchmarks/agentmux-daemon-cutover.md) |
+| 重启后恢复了什么 | [真实 Codex 的覆盖范围](guides/real-codex-private-lifecycle-test.md#覆盖什么) · [输入工作面重启](guides/composer-workface-restart.md) · [原身份恢复](testing/strategy.md#真实重启与恢复) |
+| 交付证据是否足够 | [原生层验证](testing/native-desktop.md) · [独立看图评审](guides/agent-visual-e2e-review.md) · [打包时复用哪些结果](guides/macos-packaging.md#必要核对与触发式补查) |
+
+增删文档先定[事实归属](guides/document-truth-and-maintenance.md#每份文档只回答一类问题)，再查[是否值得新增](guides/document-truth-and-maintenance.md#技术文档的防膨胀规则)及[怎么验收](guides/document-truth-and-maintenance.md#完成一次文档修改)。历史故障按[事故指南](guides/incident-writing.md)记录。第三方代码来源见[项目声明](../THIRD_PARTY_NOTICES.md)。
 
 ## 当前事实从哪里读取
 

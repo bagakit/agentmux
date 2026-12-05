@@ -4,7 +4,7 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 ## 仓库阅读路径
 
-从[模板目录](../../packages/core/protocols/README.md)阅读源文件，从[知识沉淀的业务入口](#知识沉淀的业务入口)反查负责选择和发送模板的代码。源文件按职责存放。场景通过相对路径直接引用所需的说明。
+先分清要改哪一次输入。新消息从[模板源文件](../../packages/core/protocols/README.md)追到[业务调用者](#知识沉淀的业务入口)。历史消息或重试先查[冻结输入](#原-owner-与冻结输入)。
 
 | 想确认的事实 | 读到哪里就够了 |
 | --- | --- |
@@ -15,9 +15,9 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 ## 模板到调用者
 
-`packages/core/protocols/` 中的 `.amux.prompt.md` 分别持有协议或内置 prompt 的元数据、文本模板和必要的显示样本。构建把这些文件编译为 Core 静态模块。源文件变更由同一生成步骤刷新，生成物可用构建检查核对。运行时由 [Core AMUX 模块](../../packages/core/src/amux-protocol.ts) 提供目录、原模板与参数化渲染。Desktop 协议参考和 CLI 的 Settings guide 直接消费这个目录。CLI guide 用 Markdown 引用需要复用的无参数片段，编译时从同一模板展开。
+Core 将 `packages/core/protocols/` 中的 `.amux.prompt.md` 元数据、模板与显示样本编译为静态模块。[AMUX API](../../packages/core/src/amux-protocol.ts)提供目录、原模板和参数化渲染。Desktop 协议参考与 CLI 的 Settings guide 使用同一目录。语言或平台差异可在同一模板身份下表达。
 
-模板参数由调用方按原业务类型取值。协议的 formatter 继续负责 canonical 转义、JSON 编码和内容分界，再把编码后的值交给模板渲染。用户正文只在原输入的正文边界拼接。模板参数的一次替换保留值中的字面模板字符。模板名称和变体是编译定义，构建可校对缺少的参数和样本。新增或修改模板后一并运行 `node packages/core/scripts/generate-guides.mjs`。语言和平台适配可沿同一模板身份增加匹配的内容。
+调用者从原业务类型取值。formatter 完成 canonical 转义、JSON 编码与内容分界，渲染器只替换一遍模板参数。参数中的模板字符保留为字面量。用户正文只在原输入的正文边界拼接。构建检查模板、变体、必需参数和样本。
 
 ### 共用知识沉淀提示
 
@@ -40,9 +40,16 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 ### 文件引用如何变成读取命令
 
-[指南源目录](../../packages/core/scripts/guide-sources.mjs)在编译时发现系统 Markdown。模块从文件名得到模块名，操作手册只有在[本地命令定义](../../packages/core/src/agentmux-cli-guide-commands.ts)中绑定后才能按需读取。[协议编译器](../../packages/core/scripts/generate-amux-protocols.mjs)和[指南编译器](../../packages/core/scripts/generate-guides.mjs)在声明引用的文件内解析相对地址，随后才展开内联片段。按需引用不会沿目标继续展开，手册可以相互指路。写法见[指南引用](../../packages/core/guides/README.md#reference-a-local-guide)。
+[源目录](../../packages/core/scripts/guide-sources.mjs)在编译时发现 Markdown。模块名取自文件名。操作手册还须绑定[本地读取命令](../../packages/core/src/agentmux-cli-guide-commands.ts)。[协议编译器](../../packages/core/scripts/generate-amux-protocols.mjs)与[指南编译器](../../packages/core/scripts/generate-guides.mjs)都从声明引用的文件解析相对地址。
 
-[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)消费同一份读取定义。[CLI 分发](../../packages/core/src/agentmux.ts)调用 [agentMuxPlaybook 或 agentMuxModuleSkill](../../packages/core/src/agentmux-cli-module-skills.ts)，从已编译的文档返回说明。目录仅读取模块元数据。模块与手册在选中后用同一渲染器解析所需的命令用法、协议目录和 Goal 角色说明。PMO 也沿这条路径读取。运行时不解析源文件路径。动态目标由业务调用者选择，引用不能代替权限检查。启动和角色模板保留公开的 `goal` 与 `entry` 参数。两处默认值都由 [Goal 角色模块](../../packages/core/src/goal-role-guidance.ts)从 CLI 共用的模块读取函数取得。应用内的[协议参考](../../apps/desktop/src/renderer/src/components/documentation/AmuxProtocolReference.tsx)继续展示当前构建的渲染结果。
+| 读者何时需要正文 | 用哪种引用 | 必须检查 |
+| --- | --- | --- |
+| 首次输入就需要 | `amux:include` 内联无参数片段 | 渲染的正文与边界，含嵌套引用。运行时参数及用户正文不能再次展开 |
+| 后续按任务读取 | [手册引用](../../packages/core/guides/README.md#reference-a-local-guide) | 首次只发送读取命令。按需引用允许相互指路，不递归发送目标正文 |
+
+[注册表](../../packages/core/src/agentmux-cli-commands.ts)消费同一份读取定义。[CLI 分发](../../packages/core/src/agentmux.ts)经 [agentMuxPlaybook 或 agentMuxModuleSkill](../../packages/core/src/agentmux-cli-module-skills.ts)读取构建结果。目录只查询模块元数据。选中后才渲染命令用法、协议目录和 Goal 角色说明，运行时不解析源路径。业务调用者选择动态目标并核对权限。
+
+PMO 复用同一路径。启动与角色模板保留公开的 `goal` 和 `entry` 参数，默认值由 [Goal 角色模块](../../packages/core/src/goal-role-guidance.ts)通过共用的模块读取函数取得。[应用内参考](../../apps/desktop/src/renderer/src/components/documentation/AmuxProtocolReference.tsx)展示当前构建的渲染结果。
 
 索引保存文档引用，选中后才取正文和渲染参数。生成的 JavaScript 仍包含正文，按需渲染只减少求值和发给 Agent 的文本。不要在模块顶层提前展开其他手册。[冷启动测试](../../packages/core/test/agentmux-guide-isolation.test.ts)从真实 CLI 入口加载前开始计数，并验证参数缺失的手册只影响对应读取。
 
@@ -50,9 +57,9 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 ### 改完验证什么
 
-- 改正文或组合，运行 `node packages/core/scripts/generate-guides.mjs`，再用 `--check` 核对。[协议编译器](../../packages/core/scripts/generate-amux-protocols.mjs)和[指南编译器](../../packages/core/scripts/generate-guides.mjs)负责生成文件。
+- 修改源模板或指南正文后，从仓库根运行 `pnpm --filter @agentmux/core generate:guides`。它也会编译协议与官方日程。用 `node packages/core/scripts/generate-guides.mjs --check` 检查生成物是否同步，类型与实际渲染另按[指南验证表](../../packages/core/guides/README.md#validation-and-delivery)执行。
 - 改发送路径，核对[日常、转正和 Dreaming 的实际输入](../../apps/host/test/knowledge-consolidation.test.ts)、[普通输入和心跳](../../apps/host/test/mote-work-continuity-guidance.test.ts)或[晋升接手](../../apps/desktop/test/takeover-flow.test.tsx)。
-- 改手册路由，核对[阶段组合](../../packages/core/test/knowledge-playbook.test.ts)和[编译后的 CLI 回执](../../packages/core/test/agentmux-cli-module-skills.test.ts)。[独立安装检查](../../packages/core/scripts/verify-system-guides.mjs)逐个调用注册手册，核对操作名、只读回执、正文、连接数和用户目录。验证后续任务是否用对记忆，另见[复用评测](../../docs/testing/mote-knowledge-reuse.md)。
+- 改手册路由，核对[阶段组合](../../packages/core/test/knowledge-playbook.test.ts)和[编译后的 CLI 回执](../../packages/core/test/agentmux-cli-module-skills.test.ts)。[独立安装检查](../../packages/core/scripts/verify-system-guides.mjs)逐个调用注册手册，核对操作名、只读回执、正文、连接数和用户目录。验证后续任务是否用对记忆，另见[复用评测](../testing/mote-knowledge-reuse.md)。
 
 ### 项目资料如何按问题读取
 
