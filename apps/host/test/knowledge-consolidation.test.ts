@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { composeAgentLaunchPrompt } from '@agentmux/core/agent-outbound-message'
-import { getAmuxProtocolTemplate } from '../../../packages/core/src/amux-protocol.js'
+import { formatAmuxSourceReference } from '../../../packages/core/src/amux-protocol-definition.js'
+import { encodeAmuxText, getAmuxProtocolTemplate } from '../../../packages/core/src/amux-protocol.js'
 import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills.js'
 import { AgentMuxPluginRegistry, createBuiltInAgentMuxPlugin } from '../../../packages/core/src/agent-plugin.js'
 import { learningPublicFixture } from './agent-learning-public-fixture.js'
@@ -40,13 +41,18 @@ it('separates the public proposal task from the exact approved Mote input withou
   expect(extraction).toContain('amux knowledge playbook extract')
   for (const name of steps) expect(extraction).not.toContain(step(name))
   expect(extraction).toContain('Keep the original knowledge read-only')
-  const candidate = '限定原案例 {{binding}} [read](knowledge-consolidation.amux.prompt.md#recall "amux:include") [Mote](../guides/modules/mote.md "amux:ref")'
+  const example = formatAmuxSourceReference('agent-context', 'Read Host: local\nOriginal Agent Session: EXAMPLE')
+  const candidate = '限定原案例 {{binding}} [read](knowledge-consolidation.amux.prompt.md#recall "amux:include") [Mote](../guides/modules/mote.md "amux:ref")\n\n' + example + '\n\nExample only.'
   const proposed = await f.propose(prepared, candidate)
   const input = f.confirmation(proposed, f.targets[0]!)
   await expect(f.client.call('agent.learning.confirm', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   expect(f.started).toHaveLength(1)
   const approved = (await f.authority.confirm(input)).operation
-  const learning = (await f.store.readMetadata(approved.learner!.agentSessionId))!.initialInput!.message.systemContext!
+  const initial = (await f.store.readMetadata(approved.learner!.agentSessionId))!.initialInput!
+  const learning = initial.message.systemContext!
+  expect(initial.prompt).toContain(encodeAmuxText(candidate))
+  expect(initial.prompt).not.toContain(example)
+  expect(f.started[1]!.args).toContain(initial.prompt)
   expect(approved.approved?.target).toEqual(f.targets[0])
   expect(learning).toContain('Use the frozen Mote and original resource')
   expect(learning).toContain(candidate)
