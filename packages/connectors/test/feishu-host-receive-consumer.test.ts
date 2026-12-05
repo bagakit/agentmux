@@ -201,7 +201,7 @@ it('Desktop default registration receives an exact SDK reply after durable ACK t
   await sdk.receive(payload)
   expect(original.inner.kernel.input).toHaveBeenCalledOnce()
   expect((await cli(['ingress', 'ls', '--connection', config.connectionId])).ingresses).toHaveLength(1)
-  const unsupported = feishuPayload({ message_id: 'unsupported-message', message_type: 'image', content: JSON.stringify({ image_key: 'complete-original-image' }) })
+  const unsupported = feishuPayload({ message_id: 'unsupported-message', message_type: 'image', content: JSON.stringify({ image_key: '' }) })
   unsupported.header.event_id = 'unsupported-event'
   await sdk.receive(unsupported)
   const retained = (await cli(['ingress', 'ls', '--connection', config.connectionId])).ingresses

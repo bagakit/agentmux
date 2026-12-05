@@ -59,7 +59,16 @@ it('delivers the authenticated creator to the original logical Main once and kee
 const sharedChat = 'oc_shared_group'
 const code = "  SELECT '```' AS sample;\n  -- @_user_1  "
 const block = [[{ tag: 'code_block', language: 'SQL', text: code }]]
+const nativeContent = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value)
 it.each([
+  {
+    type: 'image', content: { image_key: 'original-image' }, invalidContent: { image_key: '' },
+    originalBody: '[Image 1 not read; original Feishu resource "original-image"]'
+  },
+  {
+    type: 'merge_forward', content: 'Merged and Forwarded Message', invalidContent: '',
+    originalBody: '[Merged forward not read; original Feishu message "original-private-message"]'
+  },
   {
     type: 'share_chat', content: { chat_id: sharedChat }, invalidContent: { chat_id: 'oc_group&openChatId=oc_other' },
     originalBody: `[转发的飞书群名片：${sharedChat}](https://applink.feishu.cn/client/chat/open?openChatId=${sharedChat})`
@@ -90,15 +99,23 @@ it.each([
     expect(saved).toMatchObject({ configuration: { creator: { userId: author } } })
     const original = feishuPayload({
       chat_type: 'p2p', chat_id: sourceChat, message_id: 'original-private-message', message_type: type,
-      mentions: [], content: JSON.stringify(content)
+      mentions: [], content: nativeContent(content)
     })
+    const invalid = structuredClone(original)
+    invalid.header.event_id = 'invalid-private-message-event'
+    invalid.event.message.message_id = 'invalid-private-message'
+    invalid.event.message.content = nativeContent(invalidContent)
+    await sdk.receive(invalid)
+    await vi.waitFor(async () => expect((await f.records()).find(value => value.externalMessageId === 'invalid-private-message'))
+      .toMatchObject({ state: 'refused', code: 'INGRESS_CONTENT_UNSUPPORTED', body: '' }))
     await sdk.receive(original)
     const expectedInput = {
       conversationKind: 'direct', externalConversationId: sourceChat, externalMessageId: 'original-private-message', body: originalBody,
       state: 'claimed', input: { agentSessionId: 'original-main', author: { actor: { userId: author }, externalConversationId: sourceChat } }
     }
-    await vi.waitFor(async () => expect((await f.records())[0]).toMatchObject(expectedInput), { timeout: 8_000 })
-    const [record] = await f.records()
+    const accepted = async () => (await f.records()).find(value => value.externalMessageId === expectedInput.externalMessageId)
+    await vi.waitFor(async () => expect(await accepted()).toMatchObject(expectedInput), { timeout: 8_000 })
+    const record = await accepted()
     await vi.waitFor(async () => {
       const { inputReceipt } = await f.services.ingress!.inspect({ ingressId: record!.ingressId })
       expect(inputReceipt?.status, JSON.stringify(f.submissionErrors)).toBe('terminal-confirmed')
@@ -108,17 +125,10 @@ it.each([
     const raw = f.services.database!.prepare('SELECT raw_payload FROM connection_ingress_event WHERE event_id=?').get(original.header.event_id)!
     expect(JSON.parse(String(raw.raw_payload))).toEqual(original)
     await sdk.receive(original)
-    const invalid = structuredClone(original)
-    invalid.header.event_id = 'invalid-private-message-event'
-    invalid.event.message.message_id = 'invalid-private-message'
-    invalid.event.message.content = JSON.stringify(invalidContent)
-    await sdk.receive(invalid)
-    await vi.waitFor(async () => expect((await f.records()).find(value => value.externalMessageId === 'invalid-private-message'))
-      .toMatchObject({ state: 'refused', code: 'INGRESS_CONTENT_UNSUPPORTED', body: '' }))
     expect(await f.records()).toHaveLength(2)
     expect(sdk.ack()).toEqual([{ code: 200 }, { code: 200 }, { code: 200 }])
     expect(f.inner.kernel.input).toHaveBeenCalledOnce()
-    expect(http.calls.every(call => !call.path.includes(sharedChat))).toBe(true)
+    expect(http.calls.some(call => call.path.includes(sharedChat) || call.path.includes('/messages/original-private-message/resources'))).toBe(false)
   } finally { await http.close() }
 }, 30_000)
 

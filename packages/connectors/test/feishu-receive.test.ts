@@ -107,7 +107,28 @@ it('keeps ACK pending while the original durable handler is pending', async () =
 })
 
 it.each([
+  ['image', JSON.stringify({ image_key: 'original-image' }), '[Image 1 not read; original Feishu resource "original-image"]'],
+  ['merge_forward', '@_user_1 nested message', '[Merged forward not read; original Feishu message "platform-message"]']
+])('preserves $0 attachment scope without promoting mentions or fetching resources', async (message_type, content, body) => {
+  const f = await fixture(), payload = feishuPayload({ message_type, content })
+  await f.transport.receive(payload)
+  const repeated = structuredClone(payload)
+  repeated.header.event_id = 'another-delivery'
+  await f.transport.receive(repeated)
+  expect(f.transport.ack()).toEqual([{ code: 200 }, { code: 200 }])
+  const rows = f.database.prepare('SELECT event_json FROM connection_ingress_event').all()
+  expect(rows.map(row => JSON.parse(String(row.event_json)))).toMatchObject([
+    { body, selection: 'message', conversationKind: 'group' },
+    { body, selection: 'message', conversationKind: 'group' }
+  ])
+  expect((await f.ingress.list({ connectionId: feishuConfig.connectionId })).ingresses).toHaveLength(1)
+  expect(f.transport.request.mock.calls.some(([request]) => request.url?.includes('/im/v1/messages/'))).toBe(false)
+})
+
+it.each([
   { message_type: 'image', content: JSON.stringify({ image_key: 'original-image-key', untouched: 'complete attachment metadata' }) },
+  { message_type: 'image', content: JSON.stringify({ image_key: 'invalid\nkey' }) },
+  { message_type: 'merge_forward', content: '  ' },
   { message_type: 'text', content: 'unrecognized text encoding' },
   ...[
     { tag: 'code_block', language: 'SQL' },
