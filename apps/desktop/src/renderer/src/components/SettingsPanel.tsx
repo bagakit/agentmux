@@ -20,7 +20,7 @@ import { SettingsObservationFrame, useSettingsObservationActive } from './settin
 import { SettingsDetailHeadingContext } from './settings/use-settings-detail-heading'
 import { SettingsSearchResults } from './settings/SettingsSearchResults'
 import { SettingsSidebarNavigation } from './settings/SettingsSidebarNavigation'
-import { connectorHeading, connectorLabel, settingsCategory, type SettingsDetailHeading, type SettingsModule } from './settings/settings-catalog'
+import type { SettingsDetailHeading, SettingsModule } from './settings/settings-catalog'
 import { settingsCatalog, settingsModules, visibleSettingsSections, settingsNavGroups, type SettingsPageId, type SettingsSectionId } from './settings/settings-modules'
 
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
@@ -42,7 +42,7 @@ function unmatchedChannel(request: SettingsNavigationRequest | undefined): strin
 
 function sameNormalizedNavigationRequest(a: SettingsNavigationRequest | undefined, b: SettingsNavigationRequest | undefined): boolean {
   return a === b || Boolean(a && b && a.section === b.section && a.field === b.field && a.executorId === b.executorId
-    && a.toolId === b.toolId && a.hostId === b.hostId && a.publicSectionId === b.publicSectionId && a.channelOrigin === b.channelOrigin && a.moteConnectionOrigin === b.moteConnectionOrigin)
+    && a.toolId === b.toolId && a.hostId === b.hostId && a.publicSectionId === b.publicSectionId && a.humanAccountId === b.humanAccountId && a.botOrigin === b.botOrigin && a.channelOrigin === b.channelOrigin && a.moteConnectionOrigin === b.moteConnectionOrigin)
 }
 
 function SettingsPanelView({ onClose, visible = true, initialSection = 'overview', executorId, toolId, navigationRequest, observationRef, inputPolicy = 'target' }: {
@@ -81,7 +81,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const [visited, setVisited] = useState<SettingsSectionId[]>(normalizedInitialSection === 'overview' ? [] : [normalizedInitialSection])
   const page = useRef<HTMLDivElement>(null)
   const route = useMemo(() => ({}), [normalizedInitialSection, executorId, toolId, normalizedNavigationRequest])
-  const searchOrigin = useRef<{ section: SettingsPageId; scrollTop: number; route: object } | null>(null)
+  const searchOrigin = useRef<{ section: SettingsPageId; scrollTop: number; route: object; request: SettingsNavigationRequest | undefined } | null>(null)
   const restoreReading = useRef<number | null>(null)
   const searchResultOrigin = useRef<{ section: SettingsPageId; target: string | undefined; scrollTop: number } | null>(null)
   const restoreResultFocus = useRef(false)
@@ -140,13 +140,14 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     searchResultOrigin.current = null
     setQuery('')
     setShowResults(false)
-    setDestination(null)
+    // Restore the selected instance without re-focusing a previous search highlight.
+    if (origin) setDestination(origin.route === route && origin.request ? { section: origin.section, route, request: origin.request } : null)
     setTargetIssue('')
   }
 
   function updateQuery(value: string): void {
     if (!value.trim()) { clearSearch(); setQuery(value); return }
-    if (!searchOrigin.current) searchOrigin.current = { section: active, scrollTop: originalScroll(active)?.scrollTop ?? 0, route }
+    if (!searchOrigin.current) searchOrigin.current = { section: active, scrollTop: originalScroll(active)?.scrollTop ?? 0, route, request: destination?.request }
     searchResultOrigin.current = null
     setQuery(value)
     setShowResults(true)
@@ -154,15 +155,16 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     setTargetIssue('')
   }
 
-  function chooseSection(section: SettingsPageId, target?: string, fromSidebar = false, hostId?: string, revealTarget = false): void {
+  function chooseSection(destination: SettingsPageId | SettingsNavigationRequest, target?: string, fromSidebar = false, hostId?: string, revealTarget = false): void {
+    const section = typeof destination === 'string' ? destination : destination.section
     if (section !== 'diagnostics-recovery' || fromSidebar) recoveryOrigin.current = null
     const field = target ?? (section === 'hosts' ? 'mesh-paths' : section === 'agents' ? 'executors' : undefined)
-    const request = normalizeSettingsNavigationRequest({ section, field, hostId }, config?.hosts ?? [])
+    const request = normalizeSettingsNavigationRequest(typeof destination === 'string' ? { section, field, hostId } : destination, config?.hosts ?? [])
     setActive(request.section)
     setShowResults(false)
     setTargetIssue('')
     const hasSubpages = settingsModules.some(module => module.id === request.section && Boolean((module as SettingsModule).subpages?.length))
-    const hasRequest = searching || target || hostId !== undefined || fromSidebar && hasSubpages
+    const hasRequest = typeof destination !== 'string' || searching || target || hostId !== undefined || fromSidebar && hasSubpages
       || section === 'hosts' || section === 'agents' || section === 'network-node' || section === 'remote-execution'
     setDestination(hasRequest ? { section: request.section,
       ...(request.field && revealTarget ? { target: request.field } : {}), route, request } : null)
@@ -321,11 +323,12 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const currentSection: SettingsModule | undefined = settingsModules.find(candidate => candidate.id === active)
   const subpages = currentSection?.subpages
   const subpage = subpages?.find(item => item.field === activeSubpage)
-  const navigationSelection = subpage ? `${active}:${subpage.field}` : active
+  const library = currentSection && settingsCatalog.connectorLibrary(currentSection)
+  const navigationSelection = subpage ? `${active}:${subpage.field}` : library?.id ?? active
   const openNavigation = (id: string, field?: string) => chooseSection(id as SettingsPageId, field, true)
   const section = searching && showResults ? { title: 'Search results', description: '' } : active === 'overview' ? { title: 'Overview', description: '' } : currentSection!
   const description = showResults ? section.description : detail ? detail.description : subpage?.description ?? section.description
-  const groupTitle = showResults || !currentSection ? 'Settings' : settingsCategory(currentSection)
+  const groupTitle = showResults || !currentSection ? 'Settings' : settingsCatalog.category(currentSection)
   const wideContent = !showResults && (active === 'overview' || currentSection?.wideContent)
   const overviewGroups = settingsNavGroups('')
 
@@ -364,7 +367,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           autoFocus={!preserveInput} value={query} onValueChange={updateQuery} placeholder="Search settings" />
         <DropdownMenu.Root modal={false} open={visible && sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
           <DropdownMenu.Trigger asChild>
-            <button type="button" className="settings-section-picker" aria-label={recovery.issue ? 'Settings section, this Mac’s Node needs attention' : 'Settings section'} disabled={!visibleSections.length}>{visibleSections.length ? subpage?.title ?? section.title : 'No matches'}{recovery.issue ? <LocalNodeRecoveryDot /> : null}<ThemeNavigationDownIcon size={13} /></button>
+            <button type="button" className="settings-section-picker" aria-label={recovery.issue ? 'Settings section, this Mac’s Node needs attention' : 'Settings section'} disabled={!visibleSections.length}>{visibleSections.length ? showResults ? section.title : library?.title ?? subpage?.title ?? section.title : 'No matches'}{recovery.issue ? <LocalNodeRecoveryDot /> : null}<ThemeNavigationDownIcon size={13} /></button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content className="settings-section-menu" align="end" sideOffset={6} collisionPadding={{ top: 34, right: 8, bottom: 40, left: 8 }} onEscapeKeyDown={(event) => event.stopPropagation()} onCloseAutoFocus={(event) => {
@@ -381,12 +384,10 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
                 {!query.trim() ? <DropdownMenu.RadioItem value="overview" className="settings-section-menu__item" data-settings-target="overview"><span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><OverviewIcon size={15} aria-hidden="true" />Overview</DropdownMenu.RadioItem> : null}
                 {navGroups.map((group) => <Fragment key={group.id}>
                   <DropdownMenu.Label className="settings-section-menu__label"><span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span></DropdownMenu.Label>
-                  {group.items.map((item, index) => {
-                    const heading = connectorHeading(item, group.items[index - 1])
+                  {group.items.map(item => {
                     const Icon = item.icon
                     return <Fragment key={item.id}>
-                      {heading && <DropdownMenu.Label className="settings-connector-heading"><SemanticIcon name={heading.icon} size={13} aria-hidden="true" />{heading.title}</DropdownMenu.Label>}
-                      <DropdownMenu.RadioItem value={item.id} aria-label={connectorLabel(item)} className="settings-section-menu__item" data-settings-target={item.id}>
+                      <DropdownMenu.RadioItem value={item.id} className="settings-section-menu__item" data-settings-target={item.id}>
                         <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" />{item.title}{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
                       </DropdownMenu.RadioItem>
                       {!searching ? (item as SettingsModule).subpages?.map(child => <DropdownMenu.RadioItem key={child.field} value={`${item.id}:${child.field}`} className="settings-section-menu__item settings-section-menu__child" data-settings-target={`${item.id}:${child.field}`}>
@@ -407,6 +408,9 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
         <header className="settings-content__header">
           {detail ? <Button type="button" className="settings-content__back" aria-label={`Back to ${detail.backLabel}`} onClick={detail.onBack}>
             <ThemeNavigationBackIcon size={14} />{detail.backLabel}
+          </Button> : library && !showResults ? <Button type="button" className="settings-content__back"
+            data-connector-identity={currentSection?.connectorIdentity} aria-label={`Back to ${library.title}`} onClick={() => chooseSection(library.id)}>
+            <ThemeNavigationBackIcon size={14} />{library.title}
           </Button> : <div className="settings-content__breadcrumb" data-connector-identity={showResults ? undefined : currentSection?.connectorIdentity}>{groupTitle}{subpage && !showResults ? ` / ${currentSection?.title}` : ''}</div>}
           <h2 ref={titleRef} className="settings-content__title" tabIndex={-1}>{detail?.title ?? (showResults ? section.title : subpage?.title ?? section.title)}</h2>
           <div className="settings-content__actions">

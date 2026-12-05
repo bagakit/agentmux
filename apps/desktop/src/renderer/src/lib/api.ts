@@ -467,6 +467,7 @@ const mockApi: AgentMuxDesktopApi = {
   moteConnections: { call: async () => { throw new Error('Open Desktop to read or continue the original Mote bot setup. Your request and current bot are retained.') } },
   automation: { call: async () => { throw new Error('请在 Desktop 中管理自动化事件。') } },
   userContext: {
+    configureAccount: async () => { throw new Error('Open Desktop on the original Host to connect an account.') },
     openDefaultFolder: async () => { throw new Error('Open Desktop to view this Host’s default folder.') },
     call: async () => { throw new Error('请在 Desktop 中管理用户上下文。') }
   },
@@ -1882,6 +1883,7 @@ function requireDesktopApi(): AgentMuxDesktopApi {
     spatial: createRendererSpatialApi(preload.spatial),
     automation: { call: (method, input) => preload.automation.call(method, input).then(unwrapIpcResult) },
     userContext: {
+      configureAccount: input => preload.userContext.configureAccount(input).then(unwrapIpcResult),
       openDefaultFolder: () => preload.userContext.openDefaultFolder().then(unwrapIpcResult),
       call: (method, input) => preload.userContext.call(method, input).then(unwrapIpcResult)
     },

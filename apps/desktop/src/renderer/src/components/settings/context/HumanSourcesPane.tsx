@@ -8,7 +8,8 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
 import { ConversationTitle } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
-import { AccountPicker, channelHint, ConversationIdHelp, humanConnectorPage, validChannelId } from './HumanConnectors'
+import { AccountPicker, SourceAccount } from './HumanConnectors'
+import { channelHint, ConversationIdHelp, humanConnectorPage, validChannelId } from './HumanPlatforms'
 import { ConversationPicker } from './ConversationPicker'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
@@ -40,8 +41,8 @@ function PolicyFields({ value, onChange }: { value: Policy; onChange(value: Poli
   </>
 }
 
-function AddSource({ active, initialAdapter, onSaved, cancel }: {
-  active: boolean; initialAdapter: string | undefined; onSaved(value: HumanSource): void; cancel(): void
+function AddSource({ active, initialAdapter, initialAccountId, onSaved, cancel }: {
+  active: boolean; initialAdapter: string | undefined; initialAccountId: string | undefined; onSaved(value: HumanSource): void; cancel(): void
 }) {
   const [account, setAccount] = useState<Omit<ContextSource, 'channelId'>>()
   const [chat, setChat] = useState('')
@@ -57,12 +58,12 @@ function AddSource({ active, initialAdapter, onSaved, cancel }: {
   const valid = account && validChannelId(account.adapterId, channelId)
   return <fieldset disabled={action.saving} className="context-detail">
     <div className="context-line"><h3>Add or update a conversation</h3><Button onClick={cancel}>Cancel</Button></div>
-    <AccountPicker active={active} initialAdapter={initialAdapter} onReset={resetAccount}
+    <AccountPicker active={active} initialAdapter={initialAdapter} initialAccountId={initialAccountId} onReset={resetAccount}
       onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
     {account && <>
       {active && <ConversationPicker account={account} channelId={channelId}
         onSelect={id => { setChat(id); action.resolve() }} />}
-      <label>Conversation ID
+      <label>Conversation ID · choose above or enter manually
         <TextInput spellCheck={false} value={chat} placeholder={channelHint(account.adapterId)}
           onChange={e => { setChat(e.target.value); action.resolve() }} />
       </label>
@@ -80,10 +81,10 @@ function AddSource({ active, initialAdapter, onSaved, cancel }: {
   </fieldset>
 }
 
-function SourceRow({ initial, onNavigate }: { initial: HumanSource; onNavigate: SettingsPaneProps['onNavigate'] }) {
+function SourceRow({ initial }: { initial: HumanSource }) {
   const [item, update] = useState(initial)
   const { source, enabled, continuous = false, issue, more, range, retention } = item
-  const [tool, setTool] = useState<'policy' | 'history' | 'range' | 'cancel'>()
+  const [tool, setTool] = useState<'account' | 'policy' | 'history' | 'range' | 'cancel'>()
   const [policy, setPolicy] = useState<Policy>({ enabled, continuous, retention })
   const [draft, setDraft] = useState({ from: '', to: '' })
   const requested = parseRange(draft)
@@ -123,13 +124,16 @@ function SourceRow({ initial, onNavigate }: { initial: HumanSource; onNavigate: 
         {enabled && <Button variant="primary" onClick={() => collect()}>
           {issue ? 'Retry page' : more ? 'Collect next page' : pendingRange ? 'Resume backfill' : 'Collect now'}
         </Button>}
-        {issue && accountPage && <Button onClick={() => onNavigate(accountPage)}>Review account</Button>}
+        {issue && accountPage && <Button aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</Button>}
         {enabled && issue && more && <Button onClick={() => collect({ restartWindow: true })}>Restart this window</Button>}
         {pendingRange ? <Button aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</Button> :
           enabled && item.coverage !== 'partial' && <Button aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</Button>}
         <Button aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</Button>
         <Button aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</Button>
       </div>
+      {tool === 'account' && <div className="context-detail">
+        <SourceAccount source={source} />
+      </div>}
       {tool === 'policy' && <div className="context-detail">
         <PolicyFields value={policy} onChange={setPolicy} />
         <div className="context-actions">
@@ -176,12 +180,12 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           {!adding && <Button variant="primary" onClick={() => { setSaved(undefined); add(true) }}>Add source</Button>}
         </div>
       </div>
-      {adding && <AddSource active={active} initialAdapter={navigationRequest?.field} cancel={() => add(false)}
+      {adding && <AddSource active={active} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId} cancel={() => add(false)}
         onSaved={value => { setSaved(value); add(false); reload() }} />}
       {saved && <p role="status">Saved <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>.</p>}
       {!active ? null : error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
         !page.sources.length ? !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p> :
-          <ul>{page.sources.map(item => <SourceRow key={JSON.stringify(item.source)} initial={item} onNavigate={onNavigate} />)}</ul>}
+          <ul>{page.sources.map(item => <SourceRow key={JSON.stringify(item.source)} initial={item} />)}</ul>}
       <div className="context-actions">
         {after && <Button onClick={() => move(undefined)}>First page</Button>}
         {page?.next && <Button onClick={() => move(page.next!)}>Next page</Button>}

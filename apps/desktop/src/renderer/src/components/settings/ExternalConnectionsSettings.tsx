@@ -56,7 +56,9 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const pending = useAppStore(state => state.manualConnectionIntents[intentKey]?.pending)
   const navigation = useContext(SettingsNavigation), origin = navigationRequest?.channelOrigin
   const moteOrigin = navigationRequest?.moteConnectionOrigin
+  const botOrigin = navigationRequest?.botOrigin
   const applicationOrigin = origin ?? (moteOrigin?.connection ? moteOrigin : undefined)
+    ?? (botOrigin && JSON.stringify(botOrigin.hostingTarget) === ownerKey ? botOrigin : undefined)
   const [routeIssue, setRouteIssue] = useState('')
   const originalAgent = useAppStore(state => {
     if (!active || !origin) return undefined
@@ -78,10 +80,10 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const [records, setRecords] = useState<ConnectionRecord[]>([]), [issue, setIssue] = useState(''), [busy, setBusy] = useState(false)
   const platformRecords = records.filter(record => record.config.adapterId === (manual?.adapterId ?? 'feishu'))
   const [listIssue, setListIssue] = useState('')
-  const [restoration, setRestoration] = useState(() => !manualOnly && !navigationRequest?.moteConnectionOrigin && !origin ? ownManagement : null)
+  const [restoration, setRestoration] = useState(() => !manualOnly && !navigationRequest?.moteConnectionOrigin && !applicationOrigin ? ownManagement : null)
   const [restoreReading, setRestoreReading] = useState({ pending: !!restoration, issue: '' }), [restoreAttempt, setRestoreAttempt] = useState(0)
   const [view, setView] = useState<'loading' | 'library' | 'enrollment' | 'new' | 'saved' | 'edit' | 'management' | 'mote' | 'motes'>(() =>
-    initial.current?.view ?? (restoration ? 'management' : !manualOnly && !navigationRequest?.moteConnectionOrigin && !origin && ownEnrollment ? 'enrollment' : 'loading'))
+    initial.current?.view ?? (restoration ? 'management' : !manualOnly && !navigationRequest?.moteConnectionOrigin && !applicationOrigin && ownEnrollment ? 'enrollment' : 'loading'))
   const [moteSelection, setMoteSelection] = useState<{ origin: MoteConnectionSettingsOrigin; create: boolean; suggestedConnection?: ConnectionRecord } | null>(null)
   // The pane stays mounted while another section is shown, so drafts survive; a typed secret is private
   // material and never outlives leaving, it is asked for again on return.
@@ -312,6 +314,10 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   useEffect(() => {
     if (!active || appliedRoute.current === navigationRequest || !applicationOrigin?.connection) return
     if (pending) { setRouteIssue('Check the current original save before opening another application. Your draft and original request are kept.'); return }
+    if (botOrigin && (view === 'new' || view === 'edit')) {
+      setRouteIssue('Your draft is kept. Finish it or return to the bot list before choosing a saved bot.')
+      return
+    }
     const connection = applicationOrigin.connection
     const record = records.find(record => record.config.connectionId === connection.connectionId && record.config.adapterId === connection.adapterId &&
       sameConnectionApplication(record.config.application, connection.application))

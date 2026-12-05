@@ -1,0 +1,54 @@
+.agent-connector-library h3 { font: inherit; margin: 0; }
+.agent-connector-library select { max-width: 100%; }
+.connector-directory { min-width: 0; display: grid; gap: var(--sp-3); container: connector-directory / inline-size; }
+.connector-directory__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 214px), 1fr));
+  gap: var(--sp-3);
+}
+.connector-directory [role="listitem"] { min-width: 0; }
+.connector-directory__entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  justify-items: start;
+  width: 100%;
+  height: 100%;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  text-align: left;
+  font: inherit;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+button.connector-directory__entry { cursor: pointer; }
+.connector-directory__grid .connector-directory__entry {
+  align-items: start;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+}
+.connector-directory__list [role="listitem"] + [role="listitem"] { border-top: 1px solid var(--line-soft); }
+.connector-directory__list .connector-directory__entry:has(.connector-directory__status) {
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 36%) auto;
+}
+.connector-directory__copy { display: grid; gap: var(--sp-1); min-width: 0; }
+.connector-directory__copy strong { font-size: var(--fs-body); color: var(--text); font-weight: 550; }
+.connector-directory__copy small, .connector-directory__status {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.connector-directory__status { justify-self: end; text-align: right; }
+button.connector-directory__entry > .semantic-icon:last-child { align-self: center; grid-column: -2; grid-row: 1; }
+button.connector-directory__entry:is(:hover, :focus-visible) { background: var(--surface-2); color: var(--text); }
+button.connector-directory__entry:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
+@container connector-directory (width < 520px) {
+  .connector-directory__list .connector-directory__entry:has(.connector-directory__status) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: var(--sp-1);
+  }
+  .connector-directory__status { grid-row: 2; grid-column: 2; justify-self: start; text-align: left; }
+}

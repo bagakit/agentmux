@@ -25,7 +25,8 @@ export type HumanSourceParamsMap = {
   'context.query': ContextQuery
   'context.around': ContextAround
   'context.discover': { adapterId:string; accountId:string; after?:string }
-  'context.account': { adapterId: string }
+  'context.accounts': { adapterId: string }
+  'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
   'context.sources': { after?: ContextSource }
   'context.source': SourceMutation & SourcePolicy & { continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
@@ -37,6 +38,7 @@ export type HumanSourceResultMap = {
   'context.query': ContextQueryResult
   'context.around': ContextAroundResult
   'context.discover': { adapterId:string; accountId:string; conversations:{channelId:string; name?:string}[]; next:string|null }
+  'context.accounts': { adapterId: string; accountIds: string[]; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
   'context.sources': { sources: HumanSource[]; next: ContextSource | null }
@@ -48,7 +50,7 @@ export type HumanSourceResultMap = {
 export type HumanSourceMethod = keyof HumanSourceParamsMap
 export const HUMAN_SOURCE_METHODS = {
   'context.query':'short', 'context.around':'short', 'context.discover':'long',
-  'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
+  'context.accounts': 'short', 'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
   'context.collect': 'long', 'context.history': 'short', 'context.item': 'short'
 } as const satisfies Record<HumanSourceMethod, 'short' | 'long'>
 export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod =>
@@ -56,7 +58,8 @@ export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod 
 
 const fields = {
   'context.discover':['adapterId','accountId','after'],
-  'context.account': ['adapterId'],
+  'context.accounts': ['adapterId'],
+  'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
   'context.sources': ['after'],
   'context.source': ['source', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
@@ -81,8 +84,10 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       id(p.accountId,code)
       if ('after' in p) discoveryPosition(p.after,code)
       break
+    case 'context.accounts':
     case 'context.account':
       id(p.adapterId, code)
+      if ('accountId' in p) id(p.accountId, code)
       break
     case 'context.sources':
       if ('after' in p) parseContextSource(p.after, code)
@@ -138,9 +143,10 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   if (method==='context.query') return parseQueryResult(value,input as ContextQuery) as HumanSourceResultMap[M]
   if (method==='context.around') return parseAroundResult(value,input as ContextAround) as HumanSourceResultMap[M]
   if (method==='context.discover') {
+    const request = input as HumanSourceParamsMap['context.discover']
     const page = rpcRecord(value,['adapterId','accountId','conversations','next'],protocol)
-    if (!('accountId' in input) || page.adapterId!==input.adapterId || page.accountId!==input.accountId ||
-      !Array.isArray(page.conversations) || page.conversations.length>50 || page.next!==null && discoveryPosition(page.next)===input.after) invalid()
+    if (page.adapterId!==request.adapterId || page.accountId!==request.accountId ||
+      !Array.isArray(page.conversations) || page.conversations.length>50 || page.next!==null && discoveryPosition(page.next)===request.after) invalid()
     const seen = new Set<string>()
     for (const raw of page.conversations) {
       const item = rpcRecord(raw,['channelId','name'],protocol)
@@ -149,10 +155,17 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       seen.add(channel)
       if ('name' in item) id(item.name)
     }
+  } else if (method === 'context.accounts') {
+    const p = rpcRecord(value, ['adapterId', 'accountIds', 'custom', 'hasDefault'], protocol)
+    if (!('adapterId' in input) || id(p.adapterId) !== input.adapterId ||
+      typeof p.custom !== 'boolean' || typeof p.hasDefault !== 'boolean' || !Array.isArray(p.accountIds) ||
+      p.custom && p.accountIds.length || new Set(p.accountIds).size !== p.accountIds.length) invalid()
+    for (const accountId of p.accountIds) id(accountId)
   } else if (method === 'context.account') {
     const p = rpcRecord(value, ['adapterId', 'accountId'], protocol)
     if (!('adapterId' in input) || id(p.adapterId) !== input.adapterId) invalid()
-    id(p.accountId)
+    const accountId = id(p.accountId)
+    if ('accountId' in input && input.accountId !== accountId) invalid()
   } else if (method === 'context.connectors') {
     connectors(value)
   } else if (method === 'context.sources') {

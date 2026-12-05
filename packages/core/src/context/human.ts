@@ -19,8 +19,10 @@ export type ContextSignal = {
 export type UserContextChannel = {
   adapterId: string
   readonly capabilities?: readonly ContextCapability[]
+  /** Local account metadata only. No credentials or network requests. */
+  accounts?(): Promise<{ adapterId: string; accountIds: string[]; custom: boolean; hasDefault: boolean }>
   /** Verify the original user credential without accessing a conversation. Return only the platform account ID. */
-  account(signal?: AbortSignal): Promise<string>
+  account(signal?: AbortSignal, accountId?: string): Promise<string>
   /** Verify this account and recheck authority before reading one native page of at most 50
    * conversations. Even an empty page may have a continuation. Discovery grants no access. */
   discover?(accountId: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal):

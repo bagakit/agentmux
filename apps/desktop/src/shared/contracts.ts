@@ -1848,10 +1848,11 @@ export type ThemeFileExportResult = { status: 'saved'; path: string } | { status
 
 // Settings can grant and inspect individual approvals. Sending and advancing a Mote's review position stay outside this bridge.
 export const DESKTOP_CONTEXT_METHODS = [
-  'context.connectors', 'context.account', 'context.discover', 'context.sources', 'context.source', 'context.collect', 'context.history', 'context.item',
+  'context.connectors', 'context.accounts', 'context.account', 'context.discover', 'context.sources', 'context.source', 'context.collect', 'context.history', 'context.item',
   'context.sharing', 'context.delivery', 'context.ls', 'context.subscribe', 'context.revoke', 'context.sync', 'context.events', 'context.read',
   'context.disclose', 'context.approve', 'context.inspect'
 ] as const satisfies readonly UserContextMethod[]
+export type PersonalAccountInput = UserContextParamsMap['context.account'] & { token: string; expectedAccountId?: string }
 export type DesktopContextMethod = typeof DESKTOP_CONTEXT_METHODS[number]
 
 export const DESKTOP_GOAL_DELEGATION_METHODS = ['goal.delegations', 'goal.collect', 'goal.patrol', 'goal.patrol.continue',
@@ -2053,6 +2054,7 @@ export type AgentMuxDesktopApi = {
   }
   automation: { call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<AutomationHookResultMap[M]> }
   userContext: {
+    configureAccount(input: PersonalAccountInput): Promise<UserContextResultMap['context.account']>
     openDefaultFolder(): Promise<void>
     call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]>
   }
@@ -2647,6 +2649,7 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions'
   topics: { call<M extends import('@agentmux/core').TopicMethod>(method: M, params: import('@agentmux/core').TopicParams<M>): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').TopicResult<M>>> }
   automation: { call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<import('./ipc-result').IpcResult<AutomationHookResultMap[M]>> }
   userContext: {
+    configureAccount(input: PersonalAccountInput): Promise<import('./ipc-result').IpcResult<UserContextResultMap['context.account']>>
     openDefaultFolder(): Promise<import('./ipc-result').IpcResult<void>>
     call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<import('./ipc-result').IpcResult<UserContextResultMap[M]>>
   }

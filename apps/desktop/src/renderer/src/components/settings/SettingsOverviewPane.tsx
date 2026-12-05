@@ -1,7 +1,7 @@
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AppConfig } from '../../../../shared/contracts'
-import { connectorHeading, connectorLabel, type SettingsModule, type SettingsNavGroup } from './settings-catalog'
+import { type SettingsModule, type SettingsNavGroup } from './settings-catalog'
 import { resolveBrandHero } from '../../lib/brand-hero'
 
 const ThemeNavigationDisclosureIcon = semanticIconComponent('navigation.disclosure')
@@ -55,18 +55,14 @@ export function SettingsOverviewPane<Module extends SettingsModule>({ config, gr
               <h3 id={`settings-overview-${group.id}`} className="settings-group-heading"><SemanticIcon name={group.icon} size={16} aria-hidden="true" />{group.title}</h3><p>{group.description}</p>
             </header>
             <div className="settings-overview__entries">
-              {group.items.map((item, index) => {
-                const heading = connectorHeading(item, group.items[index - 1])
+              {group.items.map(item => {
                 const Icon = item.icon
-                return <Fragment key={item.id}>
-                  {heading && <h4 className="settings-connector-heading"><SemanticIcon name={heading.icon} size={13} aria-hidden="true" />{heading.title}</h4>}
-                  <button type="button" aria-label={connectorLabel(item)} className="settings-overview__entry" title={item.description} data-settings-section={item.id} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
-                    <Icon size={16} aria-hidden="true" />
-                    <span className="settings-overview__entry-label"><strong>{item.title}</strong></span>
-                    <span className="settings-overview__summary">{item.savedSummary(config)}</span>
-                    <ThemeNavigationDisclosureIcon size={14} aria-hidden="true" />
-                  </button>
-                </Fragment>
+                return <button key={item.id} type="button" className="settings-overview__entry" title={item.description} data-settings-section={item.id} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
+                  <Icon size={16} aria-hidden="true" />
+                  <span className="settings-overview__entry-label"><strong>{item.title}</strong></span>
+                  <span className="settings-overview__summary">{item.savedSummary(config)}</span>
+                  <ThemeNavigationDisclosureIcon size={14} aria-hidden="true" />
+                </button>
               })}
             </div>
           </section>)}

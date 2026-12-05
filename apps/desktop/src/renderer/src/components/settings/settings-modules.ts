@@ -1,3 +1,4 @@
+import { agentConnectorsSettingsModule } from './modules/agent-connectors'
 import { slackSettingsModule } from './modules/slack'
 import { telegramSettingsModule } from './modules/telegram'
 import { discordSettingsModule } from './modules/discord'
@@ -18,7 +19,7 @@ import { messageToolSettingsModule } from './modules/message-tool'
 import { a2aSettingsModule } from './modules/a2a'
 import { schedulesSettingsModule, hooksSettingsModule, progressSettingsModule, continuationSettingsModule, checkInSettingsModule } from './modules/automation'
 import { profileSettingsModule } from './modules/profile'
-import { humanLarkSettingsModule, humanSlackSettingsModule, contextSourcesSettingsModule, contextSharingSettingsModule, contextAccessSettingsModule, contextSubscriptionsSettingsModule } from './modules/context'
+import { humanConnectorsSettingsModule, humanLarkSettingsModule, humanSlackSettingsModule, contextSourcesSettingsModule, contextSharingSettingsModule, contextAccessSettingsModule, contextSubscriptionsSettingsModule } from './modules/context'
 import { focusSettingsModule } from './modules/focus'
 import { networkNodeSettingsModule } from './modules/network-node'
 import { devicesSettingsModule } from './modules/devices'
@@ -75,6 +76,8 @@ export const settingsModules = [
   devicesSettingsModule,
   networkNodeSettingsModule,
   remoteExecutionSettingsModule,
+  agentConnectorsSettingsModule,
+  humanConnectorsSettingsModule,
   larkSettingsModule,
   discordSettingsModule,
   telegramSettingsModule,

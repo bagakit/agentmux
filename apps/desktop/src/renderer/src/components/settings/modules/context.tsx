@@ -1,9 +1,19 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ContextSharingPane } from '../context/ContextSharingPane'
 import { MoteSourcesPane } from '../context/ContextSettings'
-import { HumanConnectorIcon, HumanLarkPane, HumanSlackPane } from '../context/HumanConnectors'
+import { HumanConnectorIcon } from '../context/HumanPlatforms'
+import { HumanConnectorsPane, HumanLarkPane, HumanSlackPane } from '../context/HumanConnectors'
 import { HumanSourcesPane } from '../context/HumanSourcesPane'
 import type { SettingsModule } from '../settings-catalog'
+
+export const humanConnectorsSettingsModule = {
+  id: 'human-connectors', group: 'connectors', connectorIdentity: 'human', archetype: 'library',
+  title: 'Human Connectors', description: 'Connect and verify your personal accounts.',
+  icon: semanticIconComponent('object.human'),
+  keywords: 'human personal user accounts connections credentials 用户 个人 账号 验证 令牌 连接器',
+  savedSummary: () => 'Personal accounts on this Host',
+  Pane: HumanConnectorsPane
+} as const satisfies SettingsModule
 
 export const humanLarkSettingsModule = {
   id: 'human-lark', group: 'connectors', connectorIdentity: 'human', archetype: 'console',

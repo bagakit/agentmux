@@ -301,6 +301,7 @@ import {
   BrowserResultArtifactStore
 } from '@agentmux/browser/operations'
 import { browserRunResult } from '../shared/browser-run-result.js'
+import { createHumanAccounts } from '@agentmux/connectors'
 import { ipcResult } from '../shared/ipc-result.js'
 import { BrowserDemonstrationFileStore, BrowserDemonstrationRecorder, BROWSER_DEMONSTRATION_FILE } from './browser-demonstration-recorder.js'
 import { BrowserUploads } from './browser-uploads.js'
@@ -3080,6 +3081,22 @@ export async function registerIpc(args: {
     if (!isAutomationHookMethod(method))
       throw new AgentMuxError('Choose a supported Automation event action.', 'INVALID_CONTROL_REQUEST')
     return args.runtime.callOriginalCore('local', method, parseAutomationHookParams(method, params), { transport: 'unix' })
+  }))
+  // Only the trusted application document may submit a new credential. Never forward it to RPC.
+  const humanAccounts = createHumanAccounts(dirname(desktopAgentSessionStorePath()))
+  handle('userContext:configureAccount', (input: import('../shared/contracts.js').PersonalAccountInput) => ipcResult(async () => {
+    if (!input || typeof input.token !== 'string') throw new AgentMuxError('Enter a user token.', 'INVALID_CONTROL_REQUEST')
+    const { token, expectedAccountId, ...identity } = input
+    const selection = parseUserContextParams('context.account', identity)
+    const { adapterId } = selection
+    const readAccounts = () => args.runtime.callOriginalCore('local', 'context.accounts', { adapterId }, { transport: 'unix' })
+    if ((await readAccounts()).custom)
+      throw new AgentMuxError('This Host uses a custom token file. Update that file and check again.', 'HUMAN_ACCOUNT_CUSTOM')
+    const saved = await humanAccounts.save({ ...selection, token: token.trim(), ...(expectedAccountId !== undefined && { expectedAccountId }) })
+    const confirmed = await readAccounts().catch(() => undefined)
+    if (!confirmed?.accountIds.includes(saved.accountId))
+      throw new AgentMuxError('Saved locally. Refresh accounts on the original Host to confirm the change.', 'HUMAN_ACCOUNT_SAVE_UNCONFIRMED')
+    return saved
   }))
   // Desktop owns this folder. Never accept a renderer path or open a token file.
   handle('userContext:openDefaultFolder', () => ipcResult(async () => {

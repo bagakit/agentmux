@@ -423,6 +423,7 @@ const api: AgentMuxPreloadApi = {
   moteConnections: { call: (method, params, target) => ipcRenderer.invoke('moteConnections:call', method, params, ...(target === undefined ? [] : [target])) },
   automation: { call: (method, input) => ipcRenderer.invoke('automation:call', method, input) },
   userContext: {
+    configureAccount: input => ipcRenderer.invoke('userContext:configureAccount', input),
     openDefaultFolder: () => ipcRenderer.invoke('userContext:openDefaultFolder'),
     call: (method, input) => ipcRenderer.invoke('userContext:call', method, input)
   },

@@ -65,9 +65,18 @@ export class ContextMux implements UserContextPort {
           next:page.next===null ? null : JSON.stringify([adapterId,accountId,page.next])}
       }
       case 'context.connectors': return this.adapters.connectors()
+      case 'context.accounts': {
+        const channel = this.adapters.channel((input as UserContextParamsMap['context.accounts']).adapterId)
+        if (!channel.accounts) throw new AgentMuxError('This connector does not list saved accounts.', 'CONTROL_UNAVAILABLE')
+        const accounts = await channel.accounts()
+        await caller.assertCurrent()
+        return accounts
+      }
       case 'context.account': {
-        const channel = this.adapters.channel((input as UserContextParamsMap['context.account']).adapterId)
-        const accountId = await channel.account(caller.signal)
+        const request = input as UserContextParamsMap['context.account']
+        const channel = this.adapters.channel(request.adapterId)
+        const accountId = await channel.account(caller.signal, request.accountId)
+        if (request.accountId !== undefined && request.accountId !== accountId) denied()
         await caller.assertCurrent()
         return { adapterId: channel.adapterId, accountId }
       }

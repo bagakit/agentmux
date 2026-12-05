@@ -2,16 +2,23 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { AgentMuxError } from '@agentmux/core'
+import { savedTokenPath, tokenLocation, type HumanPlatform } from './account-store.js'
+
+export function validToken(platform: HumanPlatform, token: unknown): token is string {
+  return typeof token === 'string' && !!token && Buffer.byteLength(token) <= 16384 && !/[\s\x00-\x1f\x7f]/u.test(token) &&
+    (platform !== 'slack' || /^xoxp-[\w-]+$/u.test(token))
+}
 
 /** Resolve once per operation. Rotation applies to the next operation, never between identity and I/O. */
-export async function userToken(platform: 'feishu' | 'slack', directory?: string, format?: RegExp): Promise<string> {
-  const fileName = platform + '-user-token'
-  const variable = 'AGENTMUX_' + platform.toUpperCase() + '_USER_TOKEN_FILE'
-  const override = process.env[variable]
-  const path = override ?? (directory && join(directory, fileName))
+export async function userToken(platform: HumanPlatform, directory?: string, expected?: string): Promise<string> {
+  const { fileName, variable, override } = tokenLocation(platform)
+  const saved = override === undefined && directory && isAbsolute(directory) && expected !== undefined
+    ? await savedTokenPath(directory, platform, expected) : undefined
+  const path = override ?? saved ?? (directory && join(directory, fileName))
   // The public detail names the selected setting. It never contains the Host path or file contents.
-  const issue = (message: string) => new AgentMuxError(message, platform.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE',
-    override === undefined ? fileName : variable)
+  const issue = (message: string) => saved
+    ? new AgentMuxError('Could not read the saved token. Select the original account and renew it.', 'HUMAN_ACCOUNT_TOKEN_UNAVAILABLE')
+    : new AgentMuxError(message, platform.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE', override === undefined ? fileName : variable)
   if (!path || !isAbsolute(path)) throw issue('The personal token file needs an absolute path on this Host.')
   try {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -24,7 +31,7 @@ export async function userToken(platform: 'feishu' | 'slack', directory?: string
       const { buffer, bytesRead } = await file.read(Buffer.alloc(stat.size + 1))
       if (bytesRead !== stat.size) throw issue('The token file changed while being read. Check it again.')
       const token = buffer.toString('utf8', 0, bytesRead).trim()
-      if (!token || /\s/u.test(token) || (format && !format.test(token)))
+      if (!validToken(platform, token))
         throw issue('Save only the personal token as plain text, without a Bearer header or application secret.')
       return token
     } finally { await file.close() }

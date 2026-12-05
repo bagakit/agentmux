@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken } from './access.js'
+import { accountIdFor, listAccounts } from './account-store.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
@@ -42,28 +43,30 @@ async function request(path: string, token: string, signal?: AbortSignal, body?:
   }
 }
 
-const isOpenId = (id: unknown): id is string => typeof id === 'string' && /^ou_[\w-]+$/u.test(id)
+const isOpenId = (id: unknown): id is string => accountIdFor('feishu', id)
 
-async function userIdentity(directory?: string, signal?: AbortSignal) {
-  signal?.throwIfAborted()
-  const token = await userToken('feishu', directory)
+export async function verifyFeishuToken(token: string, signal?: AbortSignal) {
   const identity = await request('/authen/v1/user_info', token, signal)
-  if (!isOpenId(identity.open_id))
+  if (!isOpenId(identity.open_id) || identity.open_id.includes(token))
     throw new AgentMuxError('Feishu did not confirm the user open ID. Check the original user credential.', 'FEISHU_CONTEXT_ACCOUNT_UNCONFIRMED')
-  return { token, accountId: identity.open_id }
+  return identity.open_id
+}
+
+async function userIdentity(directory?: string, signal?: AbortSignal, expected?: string) {
+  signal?.throwIfAborted()
+  if (expected !== undefined && !isOpenId(expected))
+    throw new AgentMuxError('Select a Feishu user open ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
+  const token = await userToken('feishu', directory, expected)
+  const accountId = await verifyFeishuToken(token, signal)
+  if (expected !== undefined && accountId !== expected)
+    throw new AgentMuxError('Restore the original Feishu user account.', 'FEISHU_CONTEXT_ACCOUNT_MISMATCH')
+  return { token, accountId }
 }
 
 async function authenticate(source: ContextSource, directory?: string, signal?: AbortSignal) {
   if (source.adapterId !== 'feishu' || !isOpenId(source.accountId) || !/^oc_[\w-]+$/u.test(source.channelId))
     throw new AgentMuxError('Select a Feishu user open ID and a chat ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
-  return accountToken(source.accountId, directory, signal)
-}
-
-async function accountToken(expected: string, directory?: string, signal?: AbortSignal) {
-  const { token, accountId } = await userIdentity(directory, signal)
-  if (accountId !== expected)
-    throw new AgentMuxError('Restore the original Feishu user account.', 'FEISHU_CONTEXT_ACCOUNT_MISMATCH')
-  return token
+  return (await userIdentity(directory, signal, source.accountId)).token
 }
 
 function project(row: Record<string, unknown>, chat: string): ContextSignal {
@@ -136,14 +139,15 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
   return {
     adapterId: 'feishu',
     capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
-    async account(signal) {
-      return (await userIdentity(directory, signal)).accountId
+    accounts() { return listAccounts(directory, 'feishu') },
+    async account(signal, expected?: string) {
+      return (await userIdentity(directory, signal, expected)).accountId
     },
     async discover(accountId, after, assertCurrent, signal) {
       if (!isOpenId(accountId)) throw new AgentMuxError('Select a Feishu user open ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
       const query = new URLSearchParams({ page_size: String(discoverySize) })
       if (after !== undefined) query.set('page_token', discoveryCursor(after))
-      const token = await accountToken(accountId, directory, signal)
+      const { token } = await userIdentity(directory, signal, accountId)
       await assertCurrent()
       signal?.throwIfAborted()
       const data = await request('/im/v1/chats?' + query, token, signal)

@@ -1,178 +1,216 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { NativeSelect } from '@agentmux/client-ui/input'
+import { TextInput } from '@agentmux/client-ui/input'
 import { describeError, presentError } from '@agentmux/client-ui/error-presentation'
-import type { ContextCapability } from '@agentmux/core'
+import type { ContextCapability, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
+import { ConnectorInstanceList, ConnectorTypeGrid, type ConnectorInstance } from '../ConnectorDirectory'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { ContextScene } from './ContextScene'
-import { useContextRead } from './useContextRead'
 import './HumanConnectors.css'
+import { useContextRead } from './useContextRead'
+import { HumanConnectorIcon, platform, platforms, lark, slack, type Platform, TokenSetup, SetupHelp, tokenVariable } from './HumanPlatforms'
 
-const larkArtwork = new URL('../../../assets/connector-icons/feishu.ico', import.meta.url).href
-const slackArtwork = new URL('../../../assets/connector-icons/slack.png', import.meta.url).href
-
-const lark = {
-  page: 'human-lark', tokenGuide: 'https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token',
-  conversationGuide: 'https://open.feishu.cn/document/server-docs/group/chat/intro',
-  tokenHelp: 'Use a user_access_token granted to your account through a Feishu app on open.feishu.cn. An app or tenant token cannot verify you.',
-  chatHelp: 'Use the chat_id returned by Feishu for this conversation. For a group, look it up in the list of chats you belong to.',
-  artwork: larkArtwork, id: 'feishu', name: 'Lark', hint: 'oc_…', channel: /^oc_[\w-]+$/u, token: 'Feishu user access token'
-} as const
-const slack = {
-  page: 'human-slack', tokenGuide: 'https://docs.slack.dev/authentication/tokens/',
-  conversationGuide: 'https://docs.slack.dev/reference/methods/conversations.list/',
-  tokenHelp: 'Use a user token issued for your own account and workspace by a Slack app. A bot token cannot verify you.',
-  chatHelp: 'Use the conversation ID from Slack’s channel details or conversations.list. Channel names and user IDs won’t work.',
-  artwork: slackArtwork, id: 'slack', name: 'Slack', hint: 'C… / G… / D…', channel: /^[CGD][A-Z0-9]+$/u, token: 'Slack user token (xoxp-…)'
-} as const
-const platforms = [lark, slack]
-const platform = (id: string) => platforms.find(item => item.id === id)
-export const humanConnectorPage = (id: string) => platform(id)?.page
-export const humanConnectorName = (id: string) => platform(id)?.name ?? id
-export const channelHint = (id: string) => platform(id)?.hint ?? 'Conversation ID'
-export const validChannelId = (id: string, channelId: string) => platform(id)?.channel.test(channelId) ?? false
-
-export function HumanConnectorIcon({ adapterId, size = 15 }: { adapterId: string; size?: number }) {
-  const artwork = platform(adapterId)?.artwork
-  return artwork ? <img src={artwork} alt="" width={size} height={size} draggable={false} /> : null
-}
-
-export function useHumanConnectors(active: boolean) {
-  const { page, error, reload } = useContextRead(active, 'context.connectors', {})
-  return { connectors: page?.connectors.filter(item => item.identity === 'human') ?? null, error: error ?? '', reload }
-}
-
-type Platform = typeof platforms[number]
-
-function SetupHelp({ title, text, guide }: { title: string; text: string; guide: string }) {
-  const [error, setError] = useState('')
-  async function openGuide() {
-    setError('')
-    try { await api.ui.openExternal(guide) }
-    catch (cause) { setError(presentError(cause)) }
-  }
-  return <details className="human-setup-help">
-    <summary>{title}</summary>
-    <p>{text}</p>
-    <button type="button" className="human-guide-link" onClick={openGuide}>Open official guide ↗</button>
-    {error && <p role="alert">{error} <code>{guide}</code></p>}
-  </details>
-}
-
-export function ConversationIdHelp({ adapterId }: { adapterId: string }) {
-  const adapter = platform(adapterId)
-  return adapter && <SetupHelp title="Where do I find the conversation ID?" text={adapter.chatHelp} guide={adapter.conversationGuide} />
-}
-
-const tokenVariable = (adapter: Platform) => 'AGENTMUX_' + adapter.id.toUpperCase() + '_USER_TOKEN_FILE'
-
-function TokenSetup({ adapter, source }: { adapter: Platform; source: string | undefined }) {
-  const custom = source === tokenVariable(adapter)
-  const file = adapter.id + '-user-token'
-  const [error, setError] = useState('')
-  async function openFolder() {
-    setError('')
-    try { await api.userContext.openDefaultFolder() }
-    catch (cause) { setError(presentError(cause)) }
-  }
-  return <div className="human-token-setup">
-    <div className="context-line">
-      <h4>{custom ? 'Check your custom token file' : 'Set up your personal token'}</h4>
-      {!custom && <Button onClick={openFolder}>Open default folder</Button>}
-    </div>
-    {error && <p role="alert">{error}</p>}
-    {custom ? <p>This Host uses the file set by <code>{tokenVariable(adapter)}</code>. Use an absolute path to a plain text file.
-      {' '}The default folder is ignored.</p> :
-      <p>{source !== file && <>If <code>{tokenVariable(adapter)}</code> is set, update that file. Otherwise, use the default folder. </>}
-        The default file is <code>{file}</code> without an extension. Create it as plain text if needed.</p>}
-    <p>Save only your {adapter.token} in the file. Set permissions to <code>600</code> so only your Host user can read and write it. Check again after saving.</p>
-    <SetupHelp title="How do I get a personal token?" text={adapter.tokenHelp + ' Replace expired tokens in the same file.'} guide={adapter.tokenGuide} />
-    {!custom && <details className="human-setup-help">
-      <summary>Use a different folder</summary>
-      <p>Start the Host with <code>{tokenVariable(adapter)}</code> set to the absolute path of your token file. This overrides the default folder.</p>
-    </details>}
-  </div>
-}
-
+type Account = UserContextResultMap['context.account']
+type Inventory = UserContextResultMap['context.accounts']
+type Selection = { adapter: Platform; accountId?: string; file?: boolean }
 type AccountEvents = {
   initialAccount?: string | undefined
   onVerified(adapterId: string, accountId: string): void
   onReset(): void
 }
 
-function AccountCheck({ adapter, active, showSetup, onReset, onVerified, initialAccount }: { adapter: Platform; active: boolean; showSetup?: boolean } & Partial<AccountEvents>) {
-  const { id: adapterId, name } = adapter
-  const [account, setAccount] = useState(initialAccount ?? '')
-  const [failure, setFailure] = useState<ReturnType<typeof describeError>>()
-  const [checking, setChecking] = useState(false)
-  const pending = useRef(0)
-  // A hidden pane can stay mounted. Its old reply must never validate a later choice.
-  useLayoutEffect(() => {
-    if (!active) setChecking(false)
-    return () => { pending.current++ }
-  }, [active])
+function icon({ id }: Platform) {
+  return ({ size = 20 }: { size?: number | undefined }) => <HumanConnectorIcon adapterId={id} size={size} />
+}
 
-  async function verify() {
-    onReset?.()
-    setAccount('')
-    setFailure(undefined)
-    setChecking(true)
-    const request = ++pending.current
-    try {
-      const { accountId } = await api.userContext.call('context.account', { adapterId })
-      if (pending.current !== request) return
-      setAccount(accountId)
-      onVerified?.(adapterId, accountId)
-    } catch (cause) {
-      if (pending.current !== request) return
-      setFailure(describeError(cause))
-    } finally {
-      if (pending.current === request) setChecking(false)
+/** Keep failures local to one platform. Listing never verifies a credential. */
+export function HumanDirectory({ active, open }: { active: boolean; open(value: Selection): void }) {
+  const [revision, refresh] = useState(0)
+  const [results, setResults] = useState<Record<string, Inventory | string>>({})
+  useEffect(() => {
+    if (!active) return
+    let current = true
+    setResults({})
+    for (const adapter of platforms) {
+      const update = (result: Inventory | string) => {
+        if (current) setResults(saved => ({ ...saved, [adapter.id]: result }))
+      }
+      void api.userContext.call('context.accounts', { adapterId: adapter.id }).then(update, cause => update(presentError(cause)))
     }
+    return () => { current = false }
+  }, [active, revision])
+  const rows: ConnectorInstance[] = []
+  for (const adapter of platforms) {
+    const result = results[adapter.id]
+    if (!result || typeof result === 'string') continue
+    const common = { icon: icon(adapter), keywords: adapter.id }
+    for (const accountId of result.accountIds)
+      rows.push({ ...common, id: adapter.id + ':' + accountId, title: accountId, description: adapter.name,
+        status: 'Saved', onOpen: () => open({ adapter, accountId }) })
+    if (result.hasDefault || result.custom)
+      rows.push({ ...common, id: adapter.id + ':file', title: adapter.name, description: result.custom ? 'Custom token file' : 'Default token file',
+        status: 'File', onOpen: () => open({ adapter, file: true }) })
   }
-
-  const needsToken = failure?.code === adapterId.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE'
-  const setup = <TokenSetup adapter={adapter} source={failure?.detail} />
-  return <div>
+  const loading = Object.keys(results).length < platforms.length
+  return <div className="context-account-picker">
     <div className="context-line">
-      <div>
-        <h3><HumanConnectorIcon adapterId={adapterId} />Personal {name} account</h3>
-        {failure ? <p role="alert">{failure.message}</p> : <p role="status">{account
-          ? <>Verified user <code>{account}</code></>
-          : checking ? 'Checking your account…' : 'Verify your identity without reading any conversations.'}</p>}
-      </div>
-      <Button variant={account ? 'secondary' : 'primary'} onClick={verify} disabled={checking || !active}>
-        {checking ? 'Checking…' : account || failure ? 'Check again' : 'Check account'}
-      </Button>
+      <h3>Your accounts</h3>
+      <Button onClick={() => refresh(n => n + 1)}>Refresh accounts</Button>
     </div>
-    {needsToken || (showSetup && !checking && !account && !failure) ? setup : failure && <details className="human-setup-help">
-      <summary>Review token setup</summary>
-      {setup}
-    </details>}
+    <ConnectorInstanceList items={rows} />
+    {loading && <p role="status">Loading accounts…</p>}
+    {platforms.map(({ id, name }) => typeof results[id] === 'string' && <p key={id} role="alert">{name} · {results[id]}</p>)}
+    {!rows.length && !loading && Object.values(results).every(item => typeof item !== 'string') &&
+      <p>Connect your first account below. No messages will be read.</p>}
+    <h3>Connect an account</h3>
+    <ConnectorTypeGrid items={platforms.map(adapter => {
+      const result = results[adapter.id]
+      const custom = typeof result !== 'string' && result?.custom
+      return { id: adapter.page, title: adapter.name, icon: icon(adapter), keywords: adapter.id,
+        description: custom ? 'Check custom file' : adapter.id === 'feishu' ? 'Feishu user account' : 'Personal workspace account',
+        onOpen: () => open(custom ? { adapter, file: true } : { adapter }) }
+    })} />
   </div>
 }
 
-export function AccountPicker({ initialAdapter, ...props }: AccountEvents & { active: boolean; initialAdapter?: string | undefined }) {
-  const [adapter, select] = useState(() => platform(initialAdapter ?? '') ?? lark)
-  const [lastTarget, acknowledge] = useState(initialAdapter)
+type EditorProps = Partial<AccountEvents> & { selection: Selection; active: boolean; original?: Account; openSources?(accountId?: string): void }
+function AccountEditor({ selection, active, onReset, onVerified, original, openSources, initialAccount }: EditorProps) {
+  const { adapter, file } = selection
+  const [managed, bind] = useState(selection.accountId)
+  const [verified, setVerified] = useState<Account | undefined>(() => initialAccount ? { adapterId: adapter.id, accountId: initialAccount } : undefined)
+  const { page, error, reload } = useContextRead(active && !verified, 'context.accounts', { adapterId: adapter.id })
+  const accountId = managed ?? (original && page?.accountIds.includes(original.accountId) ? original.accountId : undefined)
+  const [failure, setFailure] = useState<ReturnType<typeof describeError>>()
+  const [pending, setPending] = useState(false)
+  const [updating, setUpdating] = useState(false)
+  const token = useRef<HTMLInputElement>(null)
+  const generation = useRef(0)
   useLayoutEffect(() => {
-    if (!props.active) acknowledge(undefined)
-  }, [props.active])
-  const requested = initialAdapter !== lastTarget && initialAdapter !== adapter.id ? platform(initialAdapter ?? '') : undefined
-  return <div className="context-account-picker">
-    <label>Human connector
-      <NativeSelect aria-label="Human connector" value={adapter.id} onChange={event => {
-        props.onReset()
-        acknowledge(initialAdapter)
-        select(platform(event.target.value)!)
-      }}>
-        {platforms.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-      </NativeSelect>
-    </label>
-    {requested && <p role="status">Your {adapter.name} draft is still open. Select {requested.name} above to start over.</p>}
-    <AccountCheck key={adapter.id} adapter={adapter} {...props} />
+    if (!active) setPending(false)
+    return () => { generation.current++ }
+  }, [active])
+
+  async function check(save: boolean) {
+    const credential = save ? token.current?.value.trim() : undefined
+    if (save && !credential) {
+      token.current?.focus()
+      setFailure(describeError(new Error('Enter a personal user token to connect.')))
+      return
+    }
+    if (token.current) token.current.value = ''
+    const request = ++generation.current
+    onReset?.()
+    setPending(true)
+    setVerified(undefined)
+    setFailure(undefined)
+    const identity = { adapterId: adapter.id, ...(accountId && { accountId }) }
+    try {
+      const account = credential ? await api.userContext.configureAccount({
+        ...identity, token: credential, ...(original && !accountId && { expectedAccountId: original.accountId })
+      }) :
+        await api.userContext.call('context.account', original ? { ...identity, accountId: original.accountId } : identity)
+      if (request !== generation.current) return
+      if (original && original.accountId !== account.accountId) {
+        setFailure(describeError(new Error('This account differs from the source. Choose the original account and try again.')))
+        return
+      }
+      if (save) bind(account.accountId)
+      setVerified(account)
+      setUpdating(false)
+      onVerified?.(account.adapterId, account.accountId)
+    } catch (cause) {
+      if (request === generation.current) setFailure(describeError(cause))
+    } finally {
+      if (request === generation.current) setPending(false)
+    }
+  }
+
+  if (!page && !verified && !error) return <p role="status">Loading accounts…</p>
+  const custom = page?.custom || failure?.detail === tokenVariable(adapter)
+  const editing = !verified && !custom && (updating || !file && !accountId)
+  const showFile = file || custom || page?.hasDefault && !accountId
+  const checkButton = <Button onClick={() => check(false)} disabled={!active || pending}
+    variant={verified || editing ? 'secondary' : 'primary'}>{pending ? 'Checking…' : editing ? 'Check token file' : verified || failure ? 'Check again' : 'Check account'}</Button>
+  return <div className="context-account-picker" data-account-editor={adapter.id}>
+    <div className="context-line">
+      <div>
+        <h3><HumanConnectorIcon adapterId={adapter.id} />Personal {adapter.name} account</h3>
+        {verified ? <p role="status">Verified user <code>{verified.accountId}</code></p> :
+          <p>{accountId ? <code>{accountId}</code> : 'Verify your identity without reading any conversations.'}</p>}
+      </div>
+      {verified && <div className="context-actions">
+        {checkButton}
+        {openSources && <Button variant="primary" onClick={() => openSources(accountId)}>Open Sources</Button>}
+      </div>}
+    </div>
+    {failure && <p role="alert">{failure.message}</p>}
+    {!verified && <>
+      {error && <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Refresh accounts</Button></div>}
+      {custom && <TokenSetup adapter={adapter} source={tokenVariable(adapter)} />}
+      {!editing && <div className="context-actions">
+        {checkButton}
+        {!custom && <Button onClick={() => setUpdating(true)}>{accountId ? 'Update token' : 'Connect with a token'}</Button>}
+      </div>}
+      {editing && active && <>
+        <label>Personal user token
+          <TextInput ref={token} type="password" aria-label="Personal user token" autoComplete="off" spellCheck={false}
+            disabled={pending} placeholder={adapter.token} />
+        </label>
+        <div className="human-token-note">
+          <p>Only tokens verified by {adapter.name} are saved privately on this Host. No Mote gets access.</p>
+          <SetupHelp title="How do I get a personal token?" text={adapter.tokenHelp} guide={adapter.tokenGuide} />
+        </div>
+        <div className="context-actions">
+          <Button variant="primary" onClick={() => check(true)} disabled={pending}>
+            {pending ? 'Verifying…' : accountId ? 'Verify and update' : 'Verify and connect'}
+          </Button>
+          {updating && <Button disabled={pending} onClick={() => { setUpdating(false); setFailure(undefined) }}>Cancel update</Button>}
+          {showFile && !updating && checkButton}
+        </div>
+      </>}
+      {!custom && !accountId && <details className="human-setup-help">
+        <summary>Use a token file</summary>
+        <TokenSetup adapter={adapter} source={failure?.detail} />
+        {!showFile && checkButton}
+      </details>}
+    </>}
   </div>
+}
+
+export function SourceAccount({ source }: { source: Account }) {
+  const adapter = platform(source.adapterId)
+  return adapter && <AccountEditor selection={{ adapter }} original={source} active />
+}
+
+export function AccountPicker({ initialAdapter, initialAccountId, ...props }: AccountEvents & {
+  active: boolean; initialAdapter?: string | undefined; initialAccountId?: string | undefined
+}) {
+  const [selected, select] = useState<Selection | undefined>(() => {
+    const adapter = platform(initialAdapter ?? '')
+    if (adapter) return { adapter, ...(initialAccountId && { accountId: initialAccountId }) }
+  })
+  const [lastTarget, acknowledge] = useState(initialAdapter)
+  useLayoutEffect(() => { if (!props.active) acknowledge(undefined) }, [props.active])
+  const requested = initialAdapter !== lastTarget && initialAdapter !== selected?.adapter.id ? platform(initialAdapter ?? '') : undefined
+  return selected ? <div className="context-account-picker">
+    <div><Button onClick={() => { props.onReset(); acknowledge(initialAdapter); select(undefined) }}>Change account</Button></div>
+    {requested && <p role="status">Your {selected.adapter.name} draft is still open. Choose Change account to switch to {requested.name}.</p>}
+    <AccountEditor selection={selected} {...props} />
+  </div> : <HumanDirectory active={props.active} open={value => { acknowledge(initialAdapter); select(value) }} />
+}
+
+export function HumanConnectorsPane({ active, onNavigate }: SettingsPaneProps) {
+  return <div className="settings-pane-stack context-settings">
+    <ContextScene scene="account" />
+    <section><HumanDirectory active={active} open={({ adapter, accountId, file }) =>
+      onNavigate({ section: adapter.page, field: file ? 'file' : undefined, humanAccountId: accountId })} /></section>
+  </div>
+}
+
+export function useHumanConnectors(active: boolean) {
+  const { page, error, reload } = useContextRead(active, 'context.connectors', {})
+  return { connectors: page?.connectors.filter(item => item.identity === 'human') ?? null, error: error ?? '', reload }
 }
 
 const labels: Record<ContextCapability, string> = {
@@ -181,13 +219,17 @@ const labels: Record<ContextCapability, string> = {
   ingress: 'Incoming messages', publish: 'Publishing', rooms: 'Rooms', api: 'API'
 }
 
-function HumanConnectorPane({ adapter, active, onNavigate }: SettingsPaneProps & { adapter: Platform }) {
+function HumanConnectorPane({ adapter, active, onNavigate, navigationRequest }: SettingsPaneProps & { adapter: Platform }) {
   const { connectors, error, reload } = useHumanConnectors(active)
+  if (!active) return null
+  const managed = navigationRequest?.humanAccountId
   const capabilities = connectors?.find(item => item.adapterId === adapter.id)?.capabilities
   return <div className="settings-pane-stack context-settings" data-human-connector={adapter.id}>
     <ContextScene scene="account" />
     <section>
-      <AccountCheck adapter={adapter} active={active} showSetup />
+      <AccountEditor key={managed ?? navigationRequest?.field ?? 'new'} active={active} selection={{ adapter,
+        ...(navigationRequest?.field === 'file' && { file: true }), ...(managed && { accountId: managed }) }}
+        openSources={humanAccountId => onNavigate({ section: 'context-sources', field: adapter.id, humanAccountId })} />
     </section>
     <section>
       <h3>Connector capabilities</h3>
@@ -200,10 +242,6 @@ function HumanConnectorPane({ adapter, active, onNavigate }: SettingsPaneProps &
           {capabilities.map(capability => <li key={capability}>{labels[capability]}</li>)}
         </ul>
       </> : <p role="status">{connectors ? 'No capabilities reported for this personal connector.' : 'Loading capabilities…'}</p>}
-    </section>
-    <section className="context-line">
-      <div><h3>Personal history</h3><p>Choose a conversation to collect privately. You can share it with a Mote later.</p></div>
-      <Button onClick={() => onNavigate('context-sources', adapter.id)}>Open Sources</Button>
     </section>
   </div>
 }

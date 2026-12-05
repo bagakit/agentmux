@@ -1,8 +1,3 @@
 .settings-group-heading { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .settings-group-heading > .semantic-icon { display: block; flex: none; color: var(--text-3); opacity: .78; }
 .settings-overview__group .settings-group-heading > .semantic-icon { color: var(--text-2); opacity: .85; }
-
-.settings-connector-heading { display: flex; align-items: center; gap: 6px; margin: 0; padding: var(--sp-2) var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; font-weight: 500; }
-.settings-nav-items .settings-connector-heading { padding-inline-start: var(--sp-5); }
-.settings-overview__entries .settings-connector-heading { grid-column: 1 / -1; color: var(--text-2); font-weight: 600; }
-.settings-section-menu .settings-connector-heading { padding-inline-start: calc(var(--sp-3) * 2 + 14px); }

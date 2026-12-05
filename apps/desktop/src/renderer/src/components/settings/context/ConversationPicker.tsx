@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect } from '@agentmux/client-ui/input'
 import type { ContextSource, HumanSource } from '@agentmux/core'
-import { humanConnectorName } from './HumanConnectors'
+import { humanConnectorName } from './HumanPlatforms'
 import { useContextRead } from './useContextRead'
 
 export function ConversationPicker({ account, channelId, onSelect }: {

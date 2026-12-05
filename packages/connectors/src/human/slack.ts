@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type UserContextChannel } from '@agentmux/core'
 import { messageTs, object, slackId, SlackRateLimit, userId } from '../adapters/slack/protocol.js'
 import { ContextAccessError, readPage, userToken } from './access.js'
+import { accountIdFor, listAccounts } from './account-store.js'
 import { discoveryCursor, discoveryPage, discoverySize } from './discovery.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 
@@ -82,8 +83,7 @@ function conversationMode(channel: Record<string, unknown>, id: string) {
   if ((channel.is_im === false || channel.is_im === undefined) && group.includes(true)) return 'group'
 }
 
-/** Read-only user history. Hidden delete events and thread replies are not a history guarantee. */
-export function createSlackContextChannel(directory?: string): UserContextChannel {
+export function createSlackAccess() {
   const blocked = new Map<string, SlackRateLimit>()
   function available(scope: string) {
     const limit = blocked.get(scope)
@@ -132,9 +132,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     }
   }
 
-  async function userIdentity(signal?: AbortSignal) {
-    signal?.throwIfAborted()
-    const token = await userToken('slack', directory, /^xoxp-[\w-]+$/u)
+  async function verify(token: string, signal?: AbortSignal) {
     // Before auth.test succeeds there is no confirmed workspace. Never let
     // an unverified source set a cooldown for another workspace or credential.
     const scope = 'auth.test:' + createHash('sha256').update(token).digest('hex')
@@ -143,22 +141,34 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       throw new AgentMuxError('Slack did not confirm a user identity.', 'SLACK_CONTEXT_ACCOUNT_UNCONFIRMED')
     const team = slackId(auth.team_id, /^T[A-Z0-9]+$/u)
     const self = userId(auth.user_id)
-    return { token, team, self, accountId: team + ':' + self }
+    const accountId = team + ':' + self
+    if (!accountIdFor('slack', accountId)) throw new AgentMuxError('Slack did not confirm a user identity.', 'SLACK_CONTEXT_ACCOUNT_UNCONFIRMED')
+    return { team, self, accountId }
   }
+  return { available, read, verify }
+}
 
-  async function authenticate(expected: string, signal?: AbortSignal) {
-    const identity = await userIdentity(signal)
-    if (expected !== identity.accountId)
+/** Read-only user history. Hidden delete events and thread replies are not a history guarantee. */
+export function createSlackContextChannel(directory?: string): UserContextChannel {
+  const { available, read, verify } = createSlackAccess()
+  async function authenticate(expected?: string, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    if (expected !== undefined && !accountIdFor('slack', expected))
+      throw new AgentMuxError('Choose an exact Slack team:user account.', 'SLACK_CONTEXT_SOURCE_INVALID')
+    const token = await userToken('slack', directory, expected)
+    const identity = await verify(token, signal)
+    if (expected !== undefined && expected !== identity.accountId)
       throw new AgentMuxError('Restore the original Slack workspace and user account.', 'SLACK_CONTEXT_ACCOUNT_MISMATCH')
-    return identity
+    return { token, ...identity }
   }
 
   return {
     adapterId: 'slack',
     capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'],
-    async account(signal) { return (await userIdentity(signal)).accountId },
+    accounts() { return listAccounts(directory, 'slack') },
+    async account(signal, expected?: string) { return (await authenticate(expected, signal)).accountId },
     async discover(accountId, after, assertCurrent, signal) {
-      if (!/^T[A-Z0-9]+:[UW][A-Z0-9]+$/u.test(accountId))
+      if (!accountIdFor('slack', accountId))
         throw new AgentMuxError('Choose an exact Slack team:user account.', 'SLACK_CONTEXT_SOURCE_INVALID')
       const scope = 'users.conversations:' + accountId.split(':')[0]
       available(scope)
@@ -176,7 +186,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     async collect(input, cursor, assertCurrent, signal, options) {
       const automation = options?.automation === true
       const source = { ...input }
-      if (source.adapterId !== 'slack' || !/^T[A-Z0-9]+:[UW][A-Z0-9]+$/u.test(source.accountId) || !/^[CGD][A-Z0-9]+$/u.test(source.channelId))
+      if (source.adapterId !== 'slack' || !accountIdFor('slack', source.accountId) || !/^[CGD][A-Z0-9]+$/u.test(source.channelId))
         throw new AgentMuxError('Choose an exact Slack team:user account and conversation ID.', 'SLACK_CONTEXT_SOURCE_INVALID')
       const window = historyWindow(source, cursor, 'exclusive')
       const scope = 'conversations.history:' + source.accountId.split(':')[0]
