@@ -1,0 +1,315 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
+import { expect, it, vi } from 'vitest'
+import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
+import { moteScheduleInputOperationId, type MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
+import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
+import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
+import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
+import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
+import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
+
+const current = async () => {}
+const occurrence = (scheduleId: string, occurrenceAt: number) =>
+  ({ scheduleId, occurrenceAt, operationId: moteScheduleInputOperationId(scheduleId, occurrenceAt) })
+
+async function fixture() {
+  const executor = { providerId: 'grok', executorId: 'grok' }
+  const sessions = ['original', 'dedicated', 'other', 'successor', 'new']
+  const f = await rpcOwnerFixture(sessions, undefined, () => executor)
+  vi.spyOn(f.client, 'listHostExecutors').mockResolvedValue({ runtimeId: 'fixture-runtime', executors: [{ ...executor,
+    label: 'Grok', command: 'grok', source: 'provider-default', configRevision: 'default', availability: 'available' }] })
+  const plan = vi.spyOn(f.client.providers.get('grok'), 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
+  const launch = vi.fn(async (_work: unknown, createOperationId: string) => {
+    const id = sessions.shift()!
+    const stored = (await f.store.readMetadata(id))!
+    await f.store.compareAndSwap(stored, { ...stored, creation: { createOperationId, initialPrompt: 'not-requested' } })
+    await f.inner.registry.load('local')
+    return id
+  })
+  const path = join(f.root, 'threads.sqlite')
+  const open = (moteId = 'stable') => createMoteScheduleThreads({ path, client: () => f.client,
+    resource: async () => ({ path: f.root, moteId, executors: () => [executor.executorId] }), launch })
+  const shared: MoteInternalSchedule = { kind: 'internal', thread: 'shared',
+    mote: { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } } }
+  return { ...f, launch, path, open, shared, close: async () => { plan.mockRestore(); await f.close() } }
+}
+
+type Owner = ReturnType<typeof createMoteScheduleThreads>
+
+// Core accepts custody before the asynchronous write. Observe the exact receipt
+// before asking the original owner to record delivery.
+async function delivered(owner: Owner, ...args: Parameters<Owner['dispatch']>) {
+  try { return await owner.dispatch(...args) }
+  catch (error) {
+    const { scheduleId, occurrenceAt, operationId } = args[2]
+    if (!owner.inspectOccurrence(scheduleId, occurrenceAt)) throw error
+    await vi.waitFor(async () => expect(await owner.reportingInput(scheduleId, occurrenceAt, operationId)).toBeTruthy(), { timeout: 4000 })
+    return owner.dispatch(...args)
+  }
+}
+
+it('creates shared work through the public CLI and keeps rule receipts separate when a Schedule is cancelled', async () => {
+  const f = await fixture()
+  const createdAt = 10_000
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
+    async () => { throw Error('Thread input required') }, () => createdAt, async () => { throw Error('Direct Agent inspection was unexpected') })
+  const owner = f.open()
+  manager.setMoteScheduleThreads(owner)
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager })
+  let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    await manager.start()
+    await server.start()
+    rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const shared = { mote: { target: f.shared.mote, thread: 'shared' as const }, everyMs: 60_000, operationId: 'clock', prompt: 'Time to check' }
+    const cli = await runSourceObjectCli(['--endpoint', 'unix:' + server.path, 'schedule', 'create', '--data', '-'],
+      objectCliEnvironment(f.root), JSON.stringify(shared))
+    expect(cli.code, cli.stderr).toBe(0)
+    const { schedule } = JSON.parse(cli.stdout).result
+    expect(schedule.moteWork).toEqual(f.shared)
+    const { schedule: other } = await rpc.call('schedule.create', { ...shared, operationId: 'other', prompt: 'Separate clock' })
+    const { schedule: dedicated } = await rpc.call('schedule.create', { ...shared, mote: { target: f.shared.mote }, operationId: 'own', prompt: 'Independent' })
+    expect(dedicated.moteWork).toMatchObject({ thread: 'reuse' })
+    const definition = (await rpc.call('schedule.catalog', {})).definitions.find(entry => !entry.management)!
+    const subscribed = await rpc.call('schedule.subscribe', { mote: shared.mote, definition: definition.reference, operationId: 'subscribe' })
+    expect(subscribed.schedule.moteWork).toEqual(f.shared)
+    await rpc.call('schedule.pause', { scheduleId: subscribed.schedule.loopId, expectedRevision: subscribed.schedule.revision!, operationId: 'pause' })
+    await expect(rpc.call('schedule.create', { ...shared, mote: { target: f.shared.mote } })).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+    expect(f.launch).not.toHaveBeenCalled()
+    const from = schedule.nextCheckAt
+    let now = createdAt
+    const check = async (at: number, ...ids: string[]) => {
+      now = at
+      for (const id of ids) await manager.check(now, id)
+      for (const id of ids) await vi.waitFor(async () => {
+        expect(await owner.reportingInput(id, at, moteScheduleInputOperationId(id, at))).toBeTruthy()
+      }, { timeout: 4000 })
+      now += 5_000
+      for (const id of ids) await manager.check(now, id)
+    }
+    const history = async (scheduleId: string) => (await rpc!.call('schedule.history', { scheduleId, from, to: now + 1 })).entries
+    await check(from, schedule.loopId, dedicated.loopId, other.loopId)
+    const first = (await history(schedule.loopId))[0]!
+    expect(first, (await rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule?.lastDecision).toMatchObject({ agentSessionId: 'original', recap: { text: shared.prompt } })
+    const own = (await history(dedicated.loopId))[0]!
+    expect(own.threadId).not.toBe(first.threadId)
+    expect((await history(other.loopId))[0]).toMatchObject({ threadId: first.threadId, recap: { text: 'Separate clock' } })
+    await rpc.call('schedule.cancel', { scheduleId: schedule.loopId, expectedRevision: schedule.revision, operationId: 'stop-clock' })
+    await check(from + 60_000, other.loopId, dedicated.loopId)
+    await manager.check(now, schedule.loopId)
+    expect(await history(schedule.loopId)).toEqual([first])
+    expect((await history(other.loopId)).map(entry => entry.threadId)).toEqual([first.threadId, first.threadId])
+    expect((await history(dedicated.loopId)).map(entry => entry.threadId)).toEqual([own.threadId, own.threadId])
+    expect(f.launch).toHaveBeenCalledTimes(2)
+    const hook = await delivered(f.open(), f.shared, 'Event prompt', occurrence('hook-event', now), current, false, f.root)
+    expect(hook).toMatchObject({ conversationId: first.threadId, agentSessionId: 'original' })
+    expect((await history(other.loopId))).toHaveLength(2)
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(6)
+    await expect(f.open('replaced').dispatch(f.shared, 'Unrelated', occurrence('unrelated',now), current,false,f.root))
+      .rejects.toThrow('another Mote identity')
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(6)
+  } finally {
+    rpc?.dispose()
+    await server.stop()
+    await manager.stop()
+    await f.close()
+  }
+}, 30_000)
+
+it('serializes one Home, revalidates a queued rule and permits independent targets before release', async () => {
+  const f = await fixture()
+  const owner = f.open()
+  let entered!: () => void, release!: () => void
+  const ready = new Promise<void>(resolve => { entered = resolve }), hold = new Promise<void>(resolve => { release = resolve })
+  const first = delivered(owner, f.shared, 'First', occurrence('clock', 10), async () => {
+    entered()
+    await hold
+  }, false, f.root)
+  await ready
+  expect(owner.isDispatching(f.shared, 'hook-private', 10)).toBe(true)
+  expect(owner.isDispatching({ ...f.shared, thread: 'reuse' }, 'hook-private', 10)).toBe(false)
+  let revoked = false
+  const verify = vi.fn(async () => { if (revoked) throw Error('Membership revoked') })
+  const waiting = Promise.allSettled([owner.dispatch(f.shared, 'Private', occurrence('hook-private', 10), current, false, f.root,
+    undefined, undefined, undefined, verify)])
+  try {
+    const other = { ...f.shared, mote: { ...f.shared.mote, expectedResource: { ...f.shared.mote.expectedResource, workspaceId: 'another' } } }
+    const separate = await delivered(owner, other, 'Other Home', occurrence('other', 10), current, false, f.root)
+    expect(owner.inspectOccurrence('hook-private', 10)).toBeUndefined()
+    expect(f.launch).toHaveBeenCalledOnce()
+    expect(verify).not.toHaveBeenCalled()
+    revoked = true
+    release()
+    expect(await waiting).toMatchObject([{ status: 'rejected', reason: { message: 'Membership revoked' } }])
+    const shared = await first
+    expect(separate.conversationId).not.toBe(shared.conversationId)
+    expect(verify).toHaveBeenCalledWith(shared.agentSessionId)
+    expect(owner.hasUnpreparedOccurrence(f.shared, 'hook-private', 10)).toBe(true)
+    const third = await delivered(owner, f.shared, 'Next', occurrence('hook-next', 10), current, false, f.root)
+    expect(third).toMatchObject({ conversationId: shared.conversationId, agentSessionId: shared.agentSessionId })
+    expect(f.launch).toHaveBeenCalledTimes(2)
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(3)
+    expect(owner.isDispatching(f.shared, 'clock', 10)).toBe(false)
+  } finally {
+    release()
+    await Promise.allSettled([first, waiting])
+    await f.close()
+  }
+}, 15_000)
+
+it('reconciles a lost ACK on reopen and continues only new input on the confirmed successor', async () => {
+  const f = await fixture()
+  try {
+    const owner = f.open(), tick = occurrence('hook', 20)
+    const submit = f.client.submitAgentPrompt.bind(f.client)
+    const beforeSubmit = vi.fn().mockImplementationOnce(() => { throw Error('Hook marker not persisted') })
+    const writes = vi.spyOn(f.client, 'submitAgentPrompt').mockImplementationOnce(async (input, context) => {
+      expect(beforeSubmit).toHaveBeenCalledTimes(2)
+      await submit(input, context)
+      throw Error('Lost ACK')
+    })
+    const originalInput = (threads: Owner) => threads.dispatch(f.shared, 'First', tick, current, false, f.root,
+      undefined, undefined, undefined, undefined, beforeSubmit)
+    await expect(originalInput(owner)).rejects.toThrow('Hook marker not persisted')
+    expect(writes).not.toHaveBeenCalled()
+    await expect(originalInput(owner)).rejects.toThrow('Lost ACK')
+    const opened = f.open(), pending = opened.inspectOccurrence('hook', 20)!
+    expect(pending).toMatchObject({ agentSessionId: 'original', accepted: false })
+    expect(beforeSubmit).toHaveBeenLastCalledWith({ threadId: pending.threadId, agentSessionId: pending.agentSessionId })
+    await vi.waitFor(async () => expect(await opened.reportingInput('hook', 20, tick.operationId)).toBeTruthy(), { timeout: 4000 })
+    const entry = fileURLToPath(new URL('./fixtures/mote-schedule-thread-process.ts', import.meta.url))
+    const loader = new URL('./helpers/continuous-progress-source-loader.mjs', import.meta.url)
+    const registration = `import {register} from 'node:module'; register(${JSON.stringify(loader.href)},import.meta.url)`
+    const cold = async () => JSON.parse((await promisify(execFile)(process.execPath,
+      ['--import', 'data:text/javascript,' + encodeURIComponent(registration), entry, f.root, 'hook', '20'],
+      { env: objectCliEnvironment(f.root), timeout: 15_000 })).stdout)
+    const reconciled = await cold(), restarted = await cold()
+    expect(reconciled).toMatchObject({ before: pending, after: { ...pending, accepted: true } })
+    expect(restarted.pid).not.toBe(reconciled.pid)
+    expect(restarted).toMatchObject({ before: reconciled.after, after: reconciled.after })
+    f.inner.kernel.prepareStop = async (runId: string, operationKey: string) => ({ daemonInstance: 'fixture-runtime', operationKey, runId })
+    f.inner.kernel.remove = async () => {}
+    await f.client.stopAgent('original', { runId: 'run-original' }, { operationId: 'retire-executor' })
+    const reopened = f.open()
+    const next = await delivered(reopened, f.shared, 'Second', occurrence('clock', 21), current, false, f.root)
+    expect(next.conversationId).toBe(pending.threadId)
+    expect(next.agentSessionId).not.toBe(pending.agentSessionId)
+    expect(writes.mock.calls[1]![0].agentMuxNote).toContain(tick.operationId)
+    const original = await originalInput(reopened)
+    expect(beforeSubmit).toHaveBeenCalledTimes(2)
+    expect(original).toMatchObject({ conversationId: pending.threadId, agentSessionId: 'original', runId: 'run-original' })
+    expect((await reopened.readHistory({ scheduleId: 'hook', from: 0, to: 100 })).entries).toMatchObject([
+      { threadId: pending.threadId, operationId: tick.operationId, agentSessionId: 'original' }])
+    expect(writes).toHaveBeenCalledTimes(2)
+    expect(f.launch).toHaveBeenCalledTimes(2)
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
+  } finally { await f.close() }
+}, 40_000)
+
+it('keeps exact receipt reads and retries local when unrelated Home and input history grows', async () => {
+  const f = await fixture()
+  try {
+    const tick = occurrence('clock', 200)
+    const accepted = await delivered(f.open(), f.shared, 'Check', tick, current, false, f.root)
+    const measure = async () => {
+      const owner = f.open()
+      const get = vi.spyOn(StatementSync.prototype, 'get'), all = vi.spyOn(StatementSync.prototype, 'all')
+      const run = vi.spyOn(StatementSync.prototype, 'run')
+      try {
+        expect(owner.inspectOccurrence('clock', 200)).toMatchObject({ accepted: true })
+        expect((await owner.reconcileOccurrence('clock', 200))?.threadId).toBe(accepted.conversationId)
+        expect(await owner.dispatch(f.shared, 'Check', tick, current, false, f.root)).toEqual(accepted)
+        const rows = [...get.mock.results, ...all.mock.results].flatMap(result => result.value ? [result.value].flat() : [])
+        return { rows: rows.length, bytes: Buffer.byteLength(JSON.stringify(rows)), writes: run.mock.calls.length }
+      } finally { get.mockRestore(); all.mockRestore(); run.mockRestore() }
+    }
+    const baseline = await measure()
+    expect(baseline.rows).toBeGreaterThan(0)
+    expect(baseline.writes).toBe(0)
+    const db = new DatabaseSync(f.path)
+    try {
+      db.exec('BEGIN')
+      const thread = db.prepare('INSERT INTO threads(id,body) SELECT ?,body FROM threads WHERE id=?')
+      const input = db.prepare('INSERT INTO inputs(schedule,occurrence,body,accepted) SELECT ?,occurrence,body,accepted FROM inputs WHERE schedule=?')
+      for (let i = 0; i < 5000; i++) {
+        thread.run('other-' + i, accepted.conversationId)
+        input.run('rule-' + i, 'clock')
+      }
+      db.exec('COMMIT')
+    } finally { db.close() }
+    expect(await measure()).toEqual(baseline)
+    expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+  } finally { await f.close() }
+})
+
+it('checks the exact private Session again inside Core, without mistaking a retained claim for acceptance', async () => {
+  const f = await fixture()
+  try {
+    const owner = f.open(), tick = occurrence('hook-private', 300)
+    let allowed = true
+    const verify = vi.fn(async (id: string) => {
+      if (!allowed || id !== 'original') throw Error('Private permission revoked')
+    })
+    const submit = f.client.submitAgentPrompt.bind(f.client)
+    vi.spyOn(f.client, 'submitAgentPrompt').mockImplementationOnce(async (input, context) => {
+      allowed = false
+      return submit(input, context)
+    })
+    await expect(owner.dispatch(f.shared, 'Private event', tick, current, false, f.root, undefined, undefined, undefined, verify))
+      .rejects.toThrow('Private permission revoked')
+    const ref = owner.inspectOccurrence(tick.scheduleId, tick.occurrenceAt)
+    expect(ref).toMatchObject({ agentSessionId: 'original', accepted: false })
+    expect(await f.open().reconcileOccurrence(tick.scheduleId, tick.occurrenceAt)).toEqual(ref)
+    await expect(owner.dispatch({ ...f.shared, thread: 'reuse' }, 'Wrong scope', tick, current, false, f.root))
+      .rejects.toMatchObject({ code: 'MOTE_SCHEDULE_THREAD_UNCONFIRMED' })
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  } finally { await f.close() }
+})
+
+it('delivers native Hook hits without a Main to the same durable Thread as a clock and reconciles the exact Core input', async () => {
+  const { createHostContext } = await import('../src/context/index.js')
+  const f = await fixture()
+  const owner = f.open(), target = f.shared.mote, subscriptionId = 'native'
+  const source = { adapterId:'test',accountId:'person',channelId:'group' }
+  const person = {assertCurrent:current}
+  const assertOwnAgent = vi.fn(async () => {})
+  const context = createHostContext({path:join(f.root,'live.sqlite'),configurationPath:join(f.root,'settings.json'),
+    agentAudience:async()=>({assertOwnAgent}), main:{
+      readCurrentMoteMain:async()=>({target,identity:{hostId:'local',moteId:'local-mote'},current:null,status:'ready',
+        roleRevision:null,resource:null,documentRevision:null,issue:null}),assertCurrent:current
+    },channels:[{adapterId:'test',capabilities:['automation'],account:async()=>source.accountId,
+      collect:async(_,cursor,check,_signal,options)=>{
+        await check()
+        expect(options?.automation).toBe(true)
+        return {events:[{id:'inbound',kind:'text',text:'Sensitive content',senderId:'third-party',automationEvent:'mention',at:Date.now()}],
+          cursor:String(Number(cursor)+1),more:false}
+      }}]})
+  const server = new AgentMuxControlServer({socketPath:join(f.root,'hooks.sock'),automationHooks:context.automationHooks})
+  try {
+    await server.start()
+    await context.owner.call('context.subscribe',{source,target,userId:'local',subscriptionId},person)
+    const config = {target,subscriptionId,enabled:true,rule:{thread:'shared',event:'mention',prompt:'Check my notification',
+      debounceMs:0,maxWaitMs:10000,revision:0}}
+    const saved = await runSourceObjectCli(['--endpoint','unix:'+server.path,'automation','hook','--input','-'],
+      objectCliEnvironment(f.root),JSON.stringify(config))
+    expect(saved.code,saved.stderr).toBe(0)
+    expect(f.launch).not.toHaveBeenCalled()
+    const time = await delivered(owner,f.shared,'Clock',occurrence('clock',Date.now()),current,false,f.root)
+    context.runner.start({threads:owner,resource:async()=>({path:f.root})})
+    await context.runner.poll()
+    await context.runner.poll()
+    const history = async() => (await context.automationHooks.call('automation.history',
+      {target,from:0,to:Date.now()+1},person)).events[0]!
+    await vi.waitFor(async()=>expect((await history()).execution).toMatchObject({event:'mention',status:'accepted',
+      threadId:time.conversationId,agentSessionId:time.agentSessionId}),{timeout:5000})
+    expect(f.launch).toHaveBeenCalledTimes(1)
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(vi.mocked(f.inner.kernel.input as (...args:unknown[])=>void).mock.calls)).not.toContain('Sensitive content')
+    expect(assertOwnAgent).toHaveBeenCalled()
+  } finally {context.close();await server.stop();await f.close()}
+},30000)

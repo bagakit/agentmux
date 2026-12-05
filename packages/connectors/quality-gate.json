@@ -11,7 +11,8 @@
     "slack-channel": "packages/connectors/test/slack-channel.test.ts",
     "ingress-custody": "packages/connectors/test/ingress-custody-recovery-consumer.test.ts",
     "human-platforms": "packages/connectors/test/human-platforms.test.ts",
-    "main-reply-isolation": "packages/connectors/test/mote-creator-main.integration.test.ts"
+    "main-reply-isolation": "packages/connectors/test/mote-creator-main.integration.test.ts",
+    "human-automation": "packages/connectors/test/human-automation.test.ts"
   },
   "coverage": {
     "performance": [
@@ -21,7 +22,8 @@
       "telegram-publication",
       "ingress-custody",
       "human-platforms",
-      "main-reply-isolation"
+      "main-reply-isolation",
+      "human-automation"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -33,5 +35,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "316ba213ed59ee89671754b2d754809b924fc9332d5ace757ee11e5c0a1c5009"
+  "revision": "0d84c6421a3810b85f93db6acc39ea8c5241a6dc315b5229d6a92bdacee09abe"
 }

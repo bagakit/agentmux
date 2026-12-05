@@ -18,7 +18,7 @@ it('discovers separate Automation controls and the read-only calendar projection
     expect(agentMuxCliGroupHelp('automation')).toContain('automation ' + action)
     expect(agentMuxCommandHelp('automation.' + action)).toContain('--input FILE|-')
   }
-  expect(agentMuxCommandHelp('automation.hook', 'full')).toContain('Local user only')
+  expect(agentMuxCommandHelp('automation.hook', 'full')).toContain('delegated private Main')
 })
 
 it('binds the returned rule to the requested subscription and rejects grants or forged receipts', () => {
@@ -52,4 +52,22 @@ it('preserves exact half-open windows and bounds per-page events without mixing 
   expect(() => receipt('automation.history', page, summary)).toThrow()
   for (const extra of [{ from: 11 }, { count: 0 }, { lastAt: 30 }, { firstAt: 9 }])
     expect(() => receipt('automation.history', { ...counts, buckets: [{ ...bucket, ...extra }] }, summary)).toThrow()
+})
+
+it('binds a private rule to the exact revision and receipt without changing calendar consent',()=>{
+  const settings = {event:'group' as const,thread:'shared' as const,prompt:'Review',revision:0,debounceMs:30000,maxWaitMs:120000}
+  const input = {...rule,rule:settings}
+  const saved = {...settings,enabled:true,revision:1}
+  const result = {...applied,enabled:false,executable:true,rules:[saved]}
+  expect(receipt('automation.hook',result,input)).toEqual(result)
+  for(const extra of [{event:'any'},{thread:'main'},{revision:-1},{prompt:' '},{maxWaitMs:100},{debounceMs:-1},{agent:{}}])
+    expect(()=>request('automation.hook',{...input,rule:{...settings,...extra}})).toThrow()
+  expect(()=>request('automation.hook',{...input,delegated:true})).toThrow()
+  for(const extra of [{revision:2},{thread:'reuse'},{prompt:'changed'},{enabled:false}])
+    expect(()=>receipt('automation.hook',{...result,rules:[{...saved,...extra}]},input)).toThrow()
+  const execution = {event:'group',count:2,status:'accepted',revision:1}
+  const page = {events:[{...event,execution}],next:null,buckets:[]}
+  expect(()=>receipt('automation.history',page,interval)).toThrow()
+  Object.assign(execution,{threadId:'t',agentSessionId:'s'})
+  expect(receipt('automation.history',page,interval)).toEqual(page)
 })

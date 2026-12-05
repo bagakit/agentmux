@@ -40,8 +40,8 @@ afterEach(() => {
 it('discovers both identities from the actual built-ins without opening a connection or requiring credentials', () => {
   const channels = createUserContextChannels(join(directory, 'empty'))
   expect(channels.map(({ adapterId, capabilities }) => ({ adapterId, capabilities }))).toEqual([
-    { adapterId: 'feishu', capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send'] },
-    { adapterId: 'slack', capabilities: ['account', 'history', 'range', 'edits'] }
+    { adapterId: 'feishu', capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
+    { adapterId: 'slack', capabilities: ['account', 'history', 'range', 'edits', 'automation'] }
   ])
   expect(channels.find(item => item.adapterId === 'slack')?.send).toBeUndefined()
   expect(channels.find(item => item.adapterId === 'feishu')?.send).toBeTypeOf('function')

@@ -17,7 +17,7 @@ const managedSource = { sourceId: motePresenceSourceId(identity), revision: 'cur
 const cleanup: (() => void)[] = []
 afterEach(() => { vi.restoreAllMocks(); for (const close of cleanup.splice(0)) close() })
 
-export function fixture() {
+export function fixture(automation=false) {
   const root = mkdtempSync(join(tmpdir(), 'host-automation-')), path = join(root,'context.sqlite')
   let batch: string[] = [], mote = identity.moteId
   const collect = vi.fn<UserContextChannel['collect']>(async (_source, cursor, check) => {
@@ -29,7 +29,7 @@ export function fixture() {
   const send = vi.fn(async () => { throw new Error('No message dispatch') })
   const open = () => createHostContext({
     path, configurationPath: join(root,'configuration.json'), agentAudience: async () => ({ assertOwnAgent }),
-    channels: [{ adapterId: source.adapterId, account: async () => source.accountId, collect, send }],
+    channels: [{ adapterId: source.adapterId, account: async () => source.accountId, collect, send, ...(automation ? {capabilities:['automation' as const]} : {}) }],
     main: {
       async readCurrentMoteMain(home) {
         return { target: home, identity: { ...identity, moteId: mote }, status: 'ready', current: main, roleRevision: managedSource.revision,

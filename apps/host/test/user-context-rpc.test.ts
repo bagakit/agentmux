@@ -75,7 +75,7 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   const member = createHostMoteMembership(spatial)
   let external = false
   const audit = vi.fn(async () => {})
-  const context = createHostContext({path:join(f.root,'user-context.sqlite'),configurationPath,main,channels:[{adapterId:'example',account:async()=>source.accountId,collect,send,openWindow:()=> 'first'}],
+  const context = createHostContext({path:join(f.root,'user-context.sqlite'),configurationPath,main,channels:[{adapterId:'example',capabilities:['account','history','automation'],account:async()=>source.accountId,collect,send,openWindow:()=> 'first'}],
     agentAudience:async () => ({ assertOwnAgent:async (home,caller) => {
       await audit()
       if (external || !await member(home,{hostId:caller.agentHostId!,agentSessionId:caller.actor.id})) throw new Error('external audience')
@@ -100,8 +100,19 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   expect((await cli('subscribe',grant)).source).toEqual(source)
   const enable = { ...ref, target, enabled: true }
   await expect(asMain.call('automation.hook',enable)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
-  expect(await rpc.call('automation.hooks',{target})).toEqual({hooks:[{...ref,source,enabled:false}],next:null})
-  expect(await cli('hook',enable,false,'automation')).toEqual({...ref,source,enabled:true})
+  const controls = {executable:true,delegated:false,rules:[]}
+  expect(await rpc.call('automation.hooks',{target})).toEqual({hooks:[{...ref,source,enabled:false,...controls}],next:null})
+  expect(await cli('hook',enable,false,'automation')).toEqual({...ref,source,enabled:true,...controls})
+  const rule = {event:'group' as const,thread:'shared' as const,prompt:'review',revision:0,debounceMs:30000,maxWaitMs:120000}
+  await expect(asMain.call('automation.hook',{...enable,rule})).rejects.toThrow()
+  await expect(asMain.call('automation.hook',{...enable,delegated:true})).rejects.toThrow()
+  expect((await cli('hook',{...enable,delegated:true},false,'automation')).delegated).toBe(true)
+  const saved = await cli('hook',{...enable,rule},true,'automation')
+  expect(saved.rules).toEqual([{...rule,enabled:true,revision:1}])
+  expect((await asMain.call('automation.hooks',{target})).hooks[0]?.rules).toEqual(saved.rules)
+  await expect(asMain.call('automation.hook',{...enable,rule})).rejects.toThrow()
+  expect((await rpc.call('automation.hook',{...enable,delegated:false})).rules).toEqual([{...rule,enabled:false,revision:2}])
+  expect((await asMain.call('automation.hooks',{target})).hooks[0]?.rules).toBeUndefined()
   const managedSource = {sourceId:motePresenceSourceId(original.identity!),revision:original.roleRevision!}
   const loop = { loopId:'heartbeat',managedSource,status:'active',agentSessionId:'primary',hostId:'local',lastOutcome:'sent',
     lastInputRef:{managedSource,inputKey:{agentSessionId:'primary',submissionId:'tick-1'}} } as ContinuousProgressLoop

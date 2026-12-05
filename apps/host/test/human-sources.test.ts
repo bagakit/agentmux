@@ -70,7 +70,7 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   expect(connectors).toEqual(expect.arrayContaining([
     expect.objectContaining({ identity:'agent',adapterId:'slack',capabilities:expect.arrayContaining(['publish']) }),
     expect.objectContaining({ identity:'human',adapterId:'feishu',capabilities:expect.arrayContaining(['send']) }),
-    { identity:'human',adapterId:'slack',capabilities:['account','history','range','edits'] }
+    { identity:'human',adapterId:'slack',capabilities:['account','history','range','edits','automation'] }
   ]))
   expect(await cli('sources',{})).toEqual({ sources:[],next:null })
   const account = await cli('account',{adapterId:'slack'})
