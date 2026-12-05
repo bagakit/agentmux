@@ -2,7 +2,7 @@ import { connectionApplicationScope } from '@agentmux/core/connections'
 import { sourceReviewItems, recoveryRecordClosed } from './publication-source-review.js'
 import type { ConnectionSourceReview, ConnectionSourceReviewAction } from '@agentmux/core/connections'
 import { queryInputPosition, queryInputPage, queryInputPending, queryInputReceipt, type QueryInputPosition } from './publication-query-input.js'
-import { isCompleteConversationRecord } from '@agentmux/core/conversation'
+import { conversationOriginalInput, isCompleteConversationRecord } from '@agentmux/core/conversation'
 import { closeQueryFeedbackForReply, projectQueryFeedback, queueQueryFeedback, queryFeedbackOperationId, reconcileQueryFeedback } from './publication-query-feedback.js'
 import { originalFinalReply } from './publication-original-reply.js'
 import { externalConversationAuthor, externalConversationRecordId } from '@agentmux/core'
@@ -1230,7 +1230,8 @@ export class PublicationStore {
     if (boundary.scope.publication !== 'future-shared-conversation') return
     const records = units.flatMap(unit => unit.records).filter(isCompleteConversationRecord), keys = new Map<string, NonNullable<RepresentationIntent['publicInputKey']>>()
     for (const record of records) {
-      const key = record.original.kind === 'native' ? record.original.item.conversation?.adoptedInput?.key : record.original.item.kind === 'user_message' ? record.original.item.inputRef : undefined
+      if (record.original.kind === 'captured' && record.original.item.kind !== 'user_message') continue
+      const key = conversationOriginalInput(record)
       if (key) keys.set(encode(key), key)
     }
     const aliases = new Map<number, InputAliasDecision>(), witnesses = units.flatMap(unit => unit.event.inputAdoption?.witnesses ?? [])

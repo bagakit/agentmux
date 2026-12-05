@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, originalMessageInputKey, type AgentMuxMessageNotification, type AgentMuxMessageReadView, type AgentPromptInputKey, type AgentInputJournalCut } from '@agentmux/core'
-import { conversationA2ANotificationId, isCompleteConversationRecord, type ConversationCheckpoint, type ConversationContentRef, type ConversationItemRef, type ConversationRef, type ConversationUnit } from '@agentmux/core/conversation'
+import { conversationOriginalInput, conversationA2ANotificationId, isCompleteConversationRecord, type ConversationCheckpoint, type ConversationContentRef, type ConversationItemRef, type ConversationRef, type ConversationUnit } from '@agentmux/core/conversation'
 import type { PublicationSpeaker } from './publication-speaker.js'
 
 /** Read only the original journal on the exact conversation Host. No notification or consumption. */
@@ -27,7 +27,7 @@ export function publicationMessageTargets(unit: ConversationUnit, start?: Conver
   const targets = unit.records.filter(isCompleteConversationRecord).flatMap(record => {
     if (!record.reference) return []
     const original = record.original
-    const key = original.kind === 'native' ? original.item.conversation?.adoptedInput?.key : original.item.inputRef
+    const key = conversationOriginalInput(record)
     const notificationId = conversationA2ANotificationId(record)
     const senderSessionId = original.kind === 'captured' ? original.item.authorAgentSessionId : undefined
     if (!key || (key.kind === 'prompt' ? !notificationId || key.submissionId !== notificationId : original.kind === 'captured' && !senderSessionId)) return []

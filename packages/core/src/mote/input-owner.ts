@@ -1,3 +1,4 @@
+import { conversationOriginalInput } from '../conversation-stream.js'
 import { isDeepStrictEqual } from 'node:util'
 import { observePromptInput } from '../prompt-submission.js'
 import type {
@@ -443,7 +444,7 @@ export class MoteInputOwner {
                 value.original.kind === 'native' &&
                 value.reference?.source.kind === 'native' &&
                 value.original.item.kind === 'user-message' &&
-                isDeepStrictEqual(value.original.item.conversation?.adoptedInput?.key, inputKey)
+                isDeepStrictEqual(conversationOriginalInput(value), inputKey)
             )
           if (inputs.length > 1)
             throw new AgentMuxError(
