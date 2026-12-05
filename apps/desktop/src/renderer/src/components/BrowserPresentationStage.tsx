@@ -1,5 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
-import { useWorkbenchWindowDocument } from '../lib/workbench-document'
+import { useWorkbenchDocument, useWorkbenchWindowDocument } from '../lib/workbench-document'
+import { observeWorkbenchHostPlacement } from '../lib/workbench-host-placement'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { BrowserPresentationOccurrence, BrowserPresentationLease, BrowserPresentationCapture, BrowserPresentationGeometry, BrowserPresentationActivationReceipt, BrowserPresentationMouseModifier, BrowserPresentationEvent, BrowserBounds } from '../../../shared/contracts'
@@ -278,6 +279,8 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   const surface = presentation.target.surface
   const knowledgeSurface = surface === 'survey' || surface === 'recall' ? surface : undefined
   const windowDocument = useWorkbenchWindowDocument()
+  const hostDocument = useWorkbenchDocument()
+  const placed = useRef(false)
   const element = useRef<HTMLDivElement | null>(null)
   const video = useRef<HTMLVideoElement>(null)
   const still = useRef<HTMLCanvasElement>(null)
@@ -300,7 +303,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   const registrationRetry = useRef<((explicit?: boolean) => void) | null>(null)
   const geometry = useCallback((): BrowserPresentationGeometry => {
     const stage = element.current, facts = latest.current
-    if (!stage?.isConnected || !facts.presentation.visible || facts.blocked) return { visible: false }
+    if (!stage?.isConnected || !placed.current || !facts.presentation.visible || facts.blocked) return { visible: false }
     const rect = stage.getBoundingClientRect()
     if (!hasPositiveBrowserStageGeometry(rect)) return { visible: false }
     const bounds = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
@@ -323,7 +326,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     }
     const stage = element.current
     stopGeometry.current = stage ? observeBrowserStageGeometry(stage, update,
-      latest.current.presentation.visible && !latest.current.blocked) : () => {}
+      placed.current && latest.current.presentation.visible && !latest.current.blocked) : () => {}
     update()
   }, [geometry])
   const returnContextKey = JSON.stringify(presentation.occurrence.returnContext ?? null)
@@ -391,7 +394,19 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       else if (!registering) removed.current?.() }
   }, [browserId, windowDocument?.windowId, windowDocument?.documentGeneration, presentation.occurrence.presentationId, occurrenceLocationKey, returnContextKey, knowledgeSurface, geometry, observe, inputCurrent, media.registered, media.ensureCapture])
   useLayoutEffect(() => { registrationRetry.current?.() }, [navigationId])
-  useLayoutEffect(observe, [presentation.visible, presentation.yieldToFocusRing, presentation.stageHostId, blocked, observe])
+  useLayoutEffect(() => {
+    const stage = element.current
+    if (!stage || !presentation.visible || blocked) {
+      placed.current = false
+      observe()
+      return
+    }
+    return observeWorkbenchHostPlacement(stage, mounted => {
+      // Adoption can precede this occurrence's new window document and lease.
+      placed.current = mounted && stage.ownerDocument === hostDocument
+      observe()
+    })
+  }, [presentation.visible, presentation.yieldToFocusRing, presentation.stageHostId, blocked, hostDocument, observe])
   // Returning to a workface can restore its connection. Ring and overlay
   // changes only refresh geometry, without replaying a failed registration.
   useLayoutEffect(() => { if (presentation.visible) registrationRetry.current?.(true) }, [presentation.visible])

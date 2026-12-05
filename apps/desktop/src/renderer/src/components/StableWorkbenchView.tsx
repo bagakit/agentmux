@@ -15,6 +15,7 @@ import { WorkbenchDocumentContext, useWorkbenchDocument, useWorkbenchWindowChrom
 import { registerWorkbenchHost, workbenchDocumentIdentity, useWorkbenchDocumentVisibility, useWorkbenchSurfaceDocument, type WorkbenchSurface, type WorkbenchWindowPlacement } from '../lib/workbench-window-registry'
 import type { AppWindowTarget } from '@agentmux/core/control'
 import { createWorkbenchReadingPlacement } from '../lib/workbench-reading-placement'
+import { createWorkbenchHostPlacement } from '../lib/workbench-host-placement'
 
 class OutgoingWorkbenchPlacement extends Component<{
   visible: boolean
@@ -74,6 +75,7 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
     return element
   })
   const [reading] = useState(() => createWorkbenchReadingPlacement(host))
+  const [commitSlot] = useState(() => createWorkbenchHostPlacement(host))
   const committedReading = useRef({ active: false, visible: false })
   const retryAttach = useRef<(() => void) | null>(null)
   const wasVisible = useRef(false)
@@ -164,6 +166,7 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
     const destinationId = windowPlacement?.destination.id ?? targetId ?? homeId
     const previouslyVisible = committedReading.current.visible
     committedReading.current = { active: presentedActive, visible: presentedVisible }
+    if (!presentedVisible) commitSlot(null)
     const attach = () => {
       if (placementRequest.revision !== placementRevision.current) return false
       // A Region's exact home is its sibling slot, including while its parent
@@ -173,6 +176,7 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
       const destination = windowPlacement?.destination ?? siblingHome ?? host.ownerDocument.getElementById(destinationId) ?? parentDocument.getElementById(destinationId) ?? surfaceDocument.getElementById(destinationId) ?? document.getElementById(destinationId)
       const displaced = placedHostId !== destinationId && claimedDestinations?.has(placedHostId)
       if (!destination) {
+        commitSlot(null)
         // A replacement already owns this slot. Park the same tree while its exact home is restored.
         if (displaced && host.parentElement?.id === placedHostId && parking.current?.isConnected) {
           if (previouslyVisible) reading.capture(true)
@@ -224,6 +228,7 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
       }
       setHostDocument(host.ownerDocument)
       setPlacedHostId(destinationId)
+      if (presentedVisible) commitSlot(destination)
       if (presentedVisible && host.isConnected && host.parentElement === destination) wasVisible.current = true
       if (placementWaiters.current.length && hostDocument === host.ownerDocument && placedHostId === destinationId) {
         // A committed DOM placement is applied even when its document cannot paint.
@@ -269,7 +274,7 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
     resolveAttachment()
     return () => { retryAttach.current = null; observer?.disconnect() }
   }) // The original layout can replace a slot without changing its exact address.
-  useLayoutEffect(() => () => host.remove(), [host])
+  useLayoutEffect(() => () => { commitSlot(null); host.remove() }, [commitSlot, host])
   const windowNotice = windowPlacement && originalTarget ? <WorkbenchWindowPlaceholder target={originalTarget} placement={windowPlacement} /> : null
   // Only the home workbench and its Space view belong to the surrounding Mote.
   // Other destinations own their context, even when they reuse this exact Session.
