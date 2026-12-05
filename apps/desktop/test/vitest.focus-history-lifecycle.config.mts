@@ -6,7 +6,7 @@ import shared from './vitest.performance-reading.config.mts'
 
 export const focusHistoryMutations = [
   { name: 'hidden-page-invalidation', before: 'if (!request.changes.has(key)) request.changes.set(key, change)', after: '', assertion: 'rechecks a retained change outside the first page after the reader returns' },
-  { name: 'ordinary-tick-rescan', before: "if (change.active && (pending ? pending.active : state === 'active')) return", after: '', assertion: 'invalidates new exact Host identities and reopened sources without rescanning ordinary Session ticks' },
+  { name: 'ordinary-tick-rescan', before: "if (change.reason === 'tick' && (pending ? pending.reason === 'tick' : state === 'active')) return", after: '', assertion: 'invalidates new exact Host identities and reopened sources without rescanning ordinary Session ticks' },
   { name: 'exact-lifecycle-host', before: '{ hostId: event.hostId, agentSessionId: id }', after: "{ hostId: 'local', agentSessionId: id }", assertion: 'invalidates new exact Host identities and reopened sources without rescanning ordinary Session ticks' },
   { name: 'pending-lifecycle-revision', before: '      request.changes.set(key, change)', after: '      if (!previous) request.changes.set(key, change)', assertion: 'drains a lifecycle invalidation received during the original catalogue read without overlapping reads' },
   { name: 'inactive-catalogue-demand', before: 'if (!enabled || !documentVisible) return', after: 'if (!documentVisible) return', assertion: 'tracks lifecycle invalidation while disabled and ignores removal without an exact Session identity' },
