@@ -35,7 +35,7 @@ import { associateCreatedSourceCoordinator } from './lib/source-coordinator-requ
 import { launcherSourceMatches, type SourceCoordinatorStart } from './lib/launcher-source'
 import { editMountedSpaceInput, editMountedRegistration, mountedSpaceInput, mountedSpaceInputs as mountedSpaceInputEntries, mountedSpaceTarget, acceptsMountedSnapshot, type MountedSpaceObservation, type MountedSpaceRegistrationInput } from './lib/space-mount-view'
 import { ordinarySpaceMember, type OrdinaryMemberReference } from './lib/ordinary-space-member'
-import { originalSourceMember, originalSourceProjectionAt, originalSpaceResource, originalSpaceWorkspace, originalFilesSibling, originalSourceFileSurface, ensureOriginalSourceFilesInput, originalSourceActionUnavailable, isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, reconcileOriginalSourceProjection, originalSourceScopeFromGraph, preserveOriginalSourceProjection, originalSourceEntryForSelection, originalRawSourceOccurrenceConfirmed, originalSourceWorkspaceId, originalSourceLauncherTabId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceLauncherRegionId, originalSourceInputOwnerKey, type OriginalSpaceLocation } from './lib/original-space-navigation'
+import { originalSourceMember, originalSourceProjectionAt, originalSpaceResource, originalSpaceWorkspace, originalFilesSibling, originalSourceFileSurface, ensureOriginalSourceFilesInput, originalSourceActionUnavailable, isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, reconcileOriginalSourceProjection, originalSourceScopeFromGraph, preserveOriginalSourceProjection, originalSourceEntryForSelection, originalRawSourceOccurrenceConfirmed, originalSourceWorkspaceId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceInputOwnerKey, type OriginalSpaceLocation } from './lib/original-space-navigation'
 import { observeMountedSessions, type MountedSessionObservation, type MountedSessionUpdate } from './lib/space-mount-sessions'
 import { spaceMountKey, type SourceAgentLocation, type SpaceMountRecord, type SpaceMountView, type SpaceMountMemberTarget } from '../../shared/space-mount'
 import type { SpaceSnapshot } from '@agentmux/core'
@@ -7964,16 +7964,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   openOriginalSpaceLauncher(workspaceId, tabGroupId) {
     const entry = originalSourceEntryForSelection(get(), workspaceId)
-    if (!entry) return null
-    const target = entry.target, tabId = originalSourceLauncherTabId(target), regionId = originalSourceRegionProjectionId(target, originalSourceLauncherRegionId)
+    const unavailable = () => {
+      get().reportError(Error('The original project or tab group changed. Reopen that project to add a tab. Existing work is kept.'))
+      return null
+    }
+    if (!entry) return unavailable()
+    const target = entry.target, slot = 'new-work:' + mintObjectId(), sourceTab = slot + ':' + target.zoneId
+    const tabId = originalSourceTabProjectionId(target, sourceTab), regionId = originalSourceRegionProjectionId(target, slot)
     let created = false
     set(state => {
       const layout = state.layouts[workspaceId], group = layout?.groups.find(group => group.id === tabGroupId)
       if (!layout || !group) return state
-      const source = { reference: { ...target.reference }, zoneId: target.zoneId, workspaceId: target.workspaceId, tabId: 'new-work:' + target.zoneId }
-      const existing = state.tabs[tabId]
-      const tab = existing ?? { id: tabId, workspaceId, titleRegionId: regionId, layout: createWorkbenchViewLayout(regionId),
-        regions: { [regionId]: { regionId, kind: 'launcher' as const, workspaceId, source: { ...source, regionId: originalSourceLauncherRegionId } } },
+      const source = { reference: { ...target.reference }, zoneId: target.zoneId, workspaceId: target.workspaceId, tabId: sourceTab }
+      const tab = { id: tabId, workspaceId, titleRegionId: regionId, layout: createWorkbenchViewLayout(regionId),
+        regions: { [regionId]: { regionId, kind: 'launcher' as const, workspaceId, source: { ...source, regionId: slot } } },
         source, space: { spaceId: target.reference.spaceId, zoneId: target.zoneId }, name: 'New work' }
       const composition = addTabOccurrence(layout, tabGroupId, tabId)
       if (!composition) return state
@@ -7985,7 +7989,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           sourceRuntimeId: target.reference.runtimeId } as AgentMuxDesktopSpaceSelection }
     })
     if (created && get().workbenchSpaceSelection) requestDesktopFocusWorkfaceReveal(get().workbenchSpaceSelection!)
-    return created ? { tabId, regionId } : null
+    return created ? { tabId, regionId } : unavailable()
   },
   openSourceFolder(target) {
     get().openOriginalSpaceLocation({ target })

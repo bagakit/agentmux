@@ -43,7 +43,10 @@ export function projectedLaunchFailure(value: unknown, source: MountedAgentOpenI
       if (saved && saved.target.hostId === source.hostId && saved.target.workspaceId === source.workspaceId &&
           saved.target.zoneId === source.zoneId && saved.request.operationId === region.creationOperationId &&
           to?.spaceId === source.reference.spaceId && to.zoneId === source.zoneId && to.workspaceId === source.workspaceId &&
-          to.tabId === tab.tabId && to.regionId === region.regionId) return originalCommandFailure(saved)
+          to.tabId === tab.tabId && to.regionId === region.regionId) {
+        const issue = originalCommandFailure(saved)
+        if (issue) return { issue, slot: saved.slot }
+      }
     }
   } catch {
     // Unreadable private input has its own recovery on the Launcher. Keep the Session recovery here.

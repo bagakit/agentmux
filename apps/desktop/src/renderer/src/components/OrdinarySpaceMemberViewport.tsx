@@ -81,13 +81,17 @@ function Viewport({ tabId, groupId, regionId, sessionId, visible, active, intera
     const store = useAppStore.getState(), tab = store.tabs[tabId]
     if (sourceGroup && tab?.source && tab.workspaceId === store.activeWorkspaceId &&
         store.layouts[tab.workspaceId]?.groups.some(group => group.id === sourceGroup && group.tabOrder.includes(tabId))) {
-      store.openOriginalSpaceLauncher(tab.workspaceId, sourceGroup)
+      const slot = launchFailure?.slot
+      if (slot?.kind === 'region' && store.tabs[slot.tabId]?.regions[slot.regionId]?.kind === 'launcher' &&
+          store.layouts[tab.workspaceId]?.groups.some(group => group.id === sourceGroup && group.tabOrder.includes(slot.tabId))) {
+        store.activateTab(tab.workspaceId, sourceGroup, slot.tabId)
+      } else store.openOriginalSpaceLauncher(tab.workspaceId, sourceGroup)
     }
   }
   const runtimeRecovery = recoverSession ? (layout: 'inline' | 'surface', memberIssue?: string, retry?: () => void) => layout === 'surface'
     ? <FullPageLoadingSurface scope="region" visible={visible} phase={checking ? 'loading' : 'parked'} eyebrow={launchFailure ? 'Original launch' : 'Session connection'}
       title={checking ? 'Checking the original session' : launchFailure ? 'Agent failed to start' : sessionState?.status === 'missing' ? 'Original session unavailable' : 'Session connection unconfirmed'}
-      description={checking ? 'Reading this session from its original device.' : launchFailure ? launchFailure.message : sessionState?.status === 'missing'
+      description={checking ? 'Reading this session from its original device.' : launchFailure ? launchFailure.issue.message : sessionState?.status === 'missing'
         ? 'The device returned this tab but could not find its session. The run status is unknown.' : 'The original session cannot be read through this connection yet.'}
       detail={launchFailure ? 'No session confirmed. New work keeps your request and draft.' : 'This tab and your draft are kept.'}
       actions={<><Button type="button" variant="primary" onClick={retry ?? refreshSource}>Check again</Button>

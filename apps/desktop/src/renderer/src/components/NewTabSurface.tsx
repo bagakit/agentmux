@@ -648,6 +648,11 @@ export function NewTabSurface({
         actions={<><Button type="button" disabled={detecting} onClick={sourceLauncher.refresh}>Check Source</Button>
           {settings && workspace ? <Button type="button" onClick={() => settings.openHost(workspace.hostId)}>Project device settings</Button> : null}</>} /> : null}
       {retainedSourceRequests.inputs.map(input => <SourceLauncherRequest key={`${mountedAgentOpenKey(input.target, input.slot)}:${input.request.operationId}`} input={input} busy={busyKind !== null} active={motionActive && !moteId}
+        onNewTab={tabWorkspaceId && tabId && !focusProject && !moteId && !projection ? () => {
+          const store = useAppStore.getState()
+          if (isOriginalSourceWorkspaceProjection(tabWorkspaceId)) store.openOriginalSpaceLauncher(tabWorkspaceId, tabGroupId)
+          else store.openLauncher({ workspaceId: tabWorkspaceId, tabGroupId, reveal: true })
+        } : undefined}
         newTaskLabel={canLaunchDraft ? checkedExecutor?.label : undefined}
         onContinue={original => { void run('agent', () => sendSourceLauncherRequest(original, original.submitted)) }} />)}
       {retainedSourceRequests.issue ? <p role="status">{retainedSourceRequests.issue}</p> : null}

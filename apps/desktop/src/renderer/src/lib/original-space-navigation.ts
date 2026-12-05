@@ -136,14 +136,18 @@ export function reconcileOriginalSourceProjection<T extends OriginalSpaceSelecti
   try { savedView = (mountedSpaceInput(state.mountedSpaceInputs, key) as (MountedSpaceInput & { view?: SpaceMountView }) | undefined)?.view } catch { savedView = undefined }
   const sourceTabs = snapshot.scope.tabs.filter(tab => tab.zoneId === target.zoneId && tab.workspaceId === target.workspaceId)
   const wanted = new Set(sourceTabs.map(tab => originalSourceTabProjectionId(target, tab.tabId)))
-  const launcherId = originalSourceLauncherTabId(target), retainedLaunchers = Object.values(state.tabs).filter(tab => tab.id === launcherId && tab.source?.tabId.startsWith('new-work:'))
+  const launcherId = originalSourceLauncherTabId(target)
+  const retainedLaunchers = Object.values(state.tabs).filter(tab => tab.workspaceId === workspaceId &&
+    tab.source?.tabId.startsWith('new-work:') && tab.id === originalSourceTabProjectionId(target, tab.source.tabId) &&
+    Object.values(tab.regions).some(surface => surface.kind === 'launcher' && surface.source &&
+      privateLauncherPair(tab.source!.tabId, surface.source.regionId, target.zoneId)))
   // A Source write can finish while the common close still reviews newer local
   // input. Keep that original workface until its existing document owner settles it.
   const retained = Object.values(state.tabs).filter(tab => tab.source && spaceMountKey(tab.source.reference) === key &&
     tab.source.zoneId === target.zoneId && tab.source.workspaceId === target.workspaceId && (state.closingWorkbenchViews?.[tab.id] ||
       Object.values(tab.regions).some(surface => surface.kind === 'file' && (state.dirtyDocuments?.[fileDocumentKey(surface)] ||
         state.documentIssues?.[fileDocumentKey(surface)] && state.documents?.[fileDocumentKey(surface)]))))
-  if (!currentLayout && savedView?.tabLayouts[legacyLauncherId(target)] && !retainedLaunchers.length) {
+  if (!currentLayout && savedView?.tabLayouts[legacyLauncherId(target)] && !retainedLaunchers.some(tab => tab.id === launcherId)) {
     const tabId = 'new-work:' + target.zoneId, source = sourceAddress(target, tabId), regionId = 'new-work'
     retainedLaunchers.push({ id: launcherId, workspaceId, titleRegionId: originalSourceRegionProjectionId(target, regionId),
       layout: projectRegionLayout(savedView.tabLayouts[legacyLauncherId(target)]!, target),
@@ -423,6 +427,11 @@ export const originalSourceLauncherRegionId = 'new-work'
 export function originalSourceLauncherTabId(target: SpaceMountRecord): string {
   return originalSourceTabProjectionId(target, 'new-work:' + target.zoneId)
 }
+// Only this window owns these empty launchers. Already saved singleton addresses
+// still identify their own drafts, even after more launchers have been opened.
+function privateLauncherPair(tabId: string, regionId: string, zoneId: string) {
+  return (regionId === originalSourceLauncherRegionId || regionId.startsWith('new-work:')) && tabId === regionId + ':' + zoneId
+}
 export function originalSourceLauncherExecution(state: OriginalSpaceSelectionState, tabId: string | undefined, regionId: string | undefined, graph?: AgentMuxSpatialGraph | null): LauncherSourceExecution | undefined {
   const entry = originalSourceEntryForSelection(state)
   if (!entry || !tabId || !regionId) return undefined
@@ -431,7 +440,7 @@ export function originalSourceLauncherExecution(state: OriginalSpaceSelectionSta
     source.zoneId !== entry.target.zoneId || source.workspaceId !== entry.target.workspaceId || surface.kind !== 'launcher') return undefined
   const resource = originalSpaceResource(state, entry.target, source.workspaceId, graph)
   if (!resource) return undefined
-  const synthetic = source.tabId === 'new-work:' + source.zoneId && surface.source.regionId === originalSourceLauncherRegionId
+  const synthetic = privateLauncherPair(source.tabId, surface.source.regionId, source.zoneId)
   if (!synthetic) {
     const key = entry.key, snapshot = state.mountedSpaceObservations?.[key]?.snapshot ?? state.mountedSpaceObservations?.[key]?.lastPresentSnapshot
     const originalTab = snapshot?.scope.tabs.find(tab => tab.tabId === source.tabId && tab.zoneId === source.zoneId && tab.workspaceId === source.workspaceId && tab.regionIds.includes(surface.source!.regionId))

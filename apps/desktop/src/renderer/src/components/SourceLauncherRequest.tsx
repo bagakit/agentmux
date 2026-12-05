@@ -11,10 +11,11 @@ import { sourceLaunchDiagnostics } from './source-launch-diagnostics'
 import './SourceLauncherRequest.css'
 
 /** Historical request receipts and fresh original-owner reads remain separate. */
-export function SourceLauncherRequest({ input, busy, onContinue, newTaskLabel, active = true }: {
+export function SourceLauncherRequest({ input, busy, onContinue, onNewTab, newTaskLabel, active = true }: {
   input: MountedAgentOpenInput
   busy: boolean
   active?: boolean
+  onNewTab?: (() => void) | undefined
   newTaskLabel?: string | undefined
   onContinue(input: MountedAgentOpenInput): void
 }) {
@@ -101,6 +102,7 @@ export function SourceLauncherRequest({ input, busy, onContinue, newTaskLabel, a
     {copyState ? <p className="source-launch-feedback__copy-status" role="status">{copyState === 'copied' ? 'Diagnostics copied' : copyState === 'writing' ? 'Copying diagnostics…' : 'Could not copy diagnostics. Try again.'}</p> : null}
     <div className="source-launch-feedback__actions">
       {!terminal ? <Button type="button" className="source-launch-feedback__primary" onClick={() => void check()}>Check original status</Button> : null}
+      {!terminal && onNewTab ? <Button type="button" onClick={onNewTab} title="Keep this task and draft here and open a blank tab">New tab</Button> : null}
       {!terminal ? <Button type="button" disabled={busy} onClick={() => onContinue(input)}>{input.submitted ? 'Continue original task' : 'Send original task'}</Button> : null}
       {report?.to ? <button type="button" className={`small-button${terminal ? ' source-launch-feedback__primary' : ''}`} onClick={() => void open()}>Open original work</button> : null}
       {terminal ? <Button type="button" onClick={() => void check()}>Check original status</Button> : null}
