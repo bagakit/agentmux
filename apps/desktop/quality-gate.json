@@ -176,19 +176,25 @@
     },
     "hidden-session-presentation": {
       "config": "apps/desktop/test/vitest.hidden-session-presentation.config.mts",
-      "scenario": "Publish working details while the original Composer is hidden.",
-      "invariant": "Preserve the draft and selection. Show the latest detail on reveal without intermediate commits.",
+      "scenario": "Publish working details while the original Session Pane and Composer are hidden.",
+      "invariant": "Defer display-only checks and commits. Preserve controls, draft and selection, then show the latest detail on reveal.",
       "adversary": "Run separate bursts of short status updates and full Session updates with no turn ID.",
       "samples": {
         "agent-status": [
           "updates",
+          "checks",
           "changes",
-          "commits"
+          "commits",
+          "paneChecks",
+          "paneCommits"
         ],
         "agent-session": [
           "updates",
+          "checks",
           "changes",
-          "commits"
+          "commits",
+          "paneChecks",
+          "paneCommits"
         ]
       }
     },
@@ -1111,5 +1117,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "235aedcf6f87c47c703d47d1589f3ff054ed9a4ff708fc82361b5e453702336d"
+  "revision": "a65990e4a06a11e1bef80d6a1a1da90b7d3e24047e8a70083b5b80a5c0020053"
 }
