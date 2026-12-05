@@ -67,7 +67,7 @@ it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqu
   }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.171.0', '0.172.0', '0.174.0', '0.177.1', '0.177.4'])('qualifies Codex %s prompted creation without stranding empty terminal launches', async version => {
+it.runIf(process.platform === 'darwin').each(['0.171.0', '0.172.0', '0.174.0', '0.177.1', '0.177.4', '0.179.0'])('qualifies Codex %s prompted creation without stranding empty terminal launches', async version => {
   const f = await command('codex-cli ' + version)
   const plan = { command: f.path, args: ['--sandbox', 'read-only'], env: {} }
   expect(await prepareFixtureLaunch(plan, 'empty', { kind: 'create' })).toEqual({ plan, managedLaunchRelease: { state: 'supported', release: version } })

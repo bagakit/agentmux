@@ -307,7 +307,7 @@ it.runIf(process.platform === 'darwin')('Codex 0.174 coalesces each real submiss
   } finally { await h.close() }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.171.0', '0.177.1', '0.177.4'])('Codex %s adopts the original startup prompt once and joins the same live thread', async version => {
+it.runIf(process.platform === 'darwin').each(['0.171.0', '0.177.1', '0.177.4', '0.179.0'])('Codex %s adopts the original startup prompt once and joins the same live thread', async version => {
   const h = await fixture('managed-create', version)
   try {
     await h.reopen()
@@ -324,7 +324,7 @@ const selectedImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4n
 
 it.runIf(process.platform === 'darwin').each([
   ['0.172.0', 'native'], ['0.174.0', 'native'], ['0.174.0', 'file-references'],
-  ['0.177.1', 'native'], ['0.177.4', 'native']
+  ['0.177.1', 'native'], ['0.177.4', 'native'], ['0.179.0', 'native']
 ] as const)('Codex %s sends selected image input via %s and observes the original message', async (version, delivery) => {
   const h = await fixture('managed-create', version, undefined, true)
   try {
@@ -462,7 +462,7 @@ it.runIf(process.platform === 'darwin')('steers and queues image bytes on the ex
   } finally { release(); await h.close() }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0', '0.177.1', '0.177.4'])('Codex %s rejoins the original managed native thread after resume', async version => {
+it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0', '0.177.1', '0.177.4', '0.179.0'])('Codex %s rejoins the original managed native thread after resume', async version => {
   const h = await fixture('managed-create', version)
   try {
     const resumed = await h.resumeOriginal()
