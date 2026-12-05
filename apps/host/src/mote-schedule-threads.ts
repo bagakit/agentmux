@@ -17,7 +17,7 @@ type Claim = ({ threadId: string; conversationId?: never; persistent?: true } |
   recap: { text: string; truncated: boolean }; accepted?: { runId: string; delivery: 'native-admitted' | 'terminal-confirmed' } }
 type Client = Pick<AgentMuxClient, 'ensureAgentContinuity' | 'inspectAgentCreation' | 'inspectAgentInput' |
   'submitAgentPrompt' | 'rejoinAgentInputWaiting' | 'listHostExecutors' | 'readAgentInputEpoch' |
-  'readAgentIdentity' | 'adoptAgentIdentitySession'>
+  'readAgentIdentity' | 'adoptAgentIdentitySession'> & Partial<Pick<AgentMuxClient,'isObservingAgentInput'>>
 type Options = {
   owners?: ConversationOwners
   path: string
@@ -38,7 +38,9 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS thread_receipts (thread TEXT PRIMARY KEY, schedule TEXT NOT NULL, occurrence INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS inputs (schedule TEXT NOT NULL, occurrence INTEGER NOT NULL, body TEXT NOT NULL,
-          accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(schedule,occurrence));`)
+          accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(schedule,occurrence));
+        CREATE INDEX IF NOT EXISTS pending_conversation ON inputs(
+          coalesce(json_extract(body,'$.threadId'),json_extract(body,'$.conversationId'))) WHERE accepted=0;`)
       return operation(db)
     } finally { db.close() }
   }
@@ -202,6 +204,13 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
 
   const queue = new AutomationQueue()
   const pending = new Map<string, Promise<unknown>>()
+  async function serialize<T>(id:string, run:()=>Promise<T>) {
+    const dispatching = queue.enqueue([id],run)
+    pending.set(id,dispatching)
+    try { return (await dispatching)! }
+    finally { if (pending.get(id) === dispatching) pending.delete(id) }
+  }
+
   const owner = {
     resource,
     async validateDestination(work: MoteAutomationWork, verify: (sessionId:string) => Promise<void>): Promise<void> {
@@ -233,6 +242,52 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     },
     inspectOccurrence(scheduleId: string, occurrenceAt: number) {
       return occurrenceOf(claimAt(scheduleId, occurrenceAt))
+    },
+    // This path has no submission capability. Only Core can authorize waking
+    // an existing wait. A missing claim, changed audience or missing receipt
+    // leaves the original operation untouched.
+    async resumeWaiting(work:MoteAutomationWork, scheduleId:string, occurrenceAt:number,
+      expected:{threadId:string|null;agentSessionId:string}, check:()=>Promise<void>, verify:(session:string)=>Promise<void>) {
+      const address = conversationKey(work,scheduleId,occurrenceAt)
+      return serialize(address,async()=>{
+        const claim = claimAt(scheduleId,occurrenceAt)
+        if (!claim || claim.sessionId!==expected.agentSessionId || (claim.threadId ?? null)!==expected.threadId ||
+            (claim.threadId ?? claim.conversationId)!==address) return
+        if (claim.accepted) return occurrenceOf(claim)
+        const operationId = moteScheduleInputOperationId(scheduleId,occurrenceAt)
+        let receipt = await client().inspectAgentInput({key:key(claim,operationId)})
+        if (receipt?.persistence==='confirmed' && receipt.continuation==='rejoin-wait' &&
+            receipt.control.state==='enabled' && receipt.status==='waiting' && receipt.key.kind==='prompt' &&
+            receipt.key.agentSessionId===claim.sessionId && receipt.key.submissionId===operationId &&
+            receipt.key.expectedRun.runId===claim.run.runId) {
+          await check()
+          const original = await resource(work)
+          const recipient = work.destination && work.destination.kind!=='thread'
+            ? await currentRecipient(owners,work.mote,original.moteId,work.destination) : undefined
+          const assertCurrent = async()=>{
+            if (recipient) {
+              if (recipient.sessionId!==claim.sessionId) return unconfirmed('The original recipient changed.')
+              await recipient.confirm()
+            } else if (claim.persistent && thread(address)?.sessionId!==claim.sessionId)
+              return unconfirmed('The original Thread has a different recipient.')
+            await verify(claim.sessionId)
+            await check()
+          }
+          await assertCurrent()
+          const source = await client().inspectAgentCreation(claim.sessionId)
+          if (source.kind!=='agent' || source.agentSessionId!==claim.sessionId || source.workspacePath!==original.path) return
+          if (source.run.runId!==claim.run.runId || receipt.control.waiting?.reason==='session-resume-needed') {
+            const result = await rejoinSession(address,source,assertCurrent)
+            if (result.kind!=='resumed' && result.kind!=='reattachable') return
+          }
+          await assertCurrent()
+          receipt = await client().rejoinAgentInputWaiting({ref:receipt.ref,scope:'wake-only'},
+            {assertCurrent,scheduledThreadContinuation:true})
+        }
+        const outcome = deliveryOf(receipt,claim,operationId)
+        if (outcome?.state==='refused') return {...occurrenceOf(claim)!,refused:true as const}
+        if (outcome?.state==='accepted') return occurrenceOf(confirm(scheduleId,occurrenceAt,claim,outcome.accepted))
+      })
     },
     async reconcileOccurrence(scheduleId: string, occurrenceAt: number) {
       const claim = claimAt(scheduleId, occurrenceAt)
@@ -319,17 +374,40 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       const reference = { conversationId: address, messageId: operationId, agentSessionId: claim.sessionId }
       if (claim.accepted) return { ...reference, runId: claim.accepted.runId }
-      const exact = key(claim, operationId)
-      let receipt = await client().inspectAgentInput({ key: exact })
+      let receipt = await client().inspectAgentInput({ key: key(claim,operationId) })
       await assertCurrent()
-      const sessionId = claim.sessionId
-      // The Hook journal grants one submission only while its original preparation
-      // is still pending. A recovered claim must keep its exact recipient.
+      let sessionId = claim.sessionId
+      // Submitted inputs stay bound. Only the original Hook preparer may
+      // follow a role change before crossing the durable submission marker.
       if (work.kind === 'internal' && explicit && explicit.kind !== 'thread' && !recipient && (!receipt || receipt.continuation)) {
         if (!beforeSubmit || receipt) return unconfirmed('Check the original input receipt before continuing this conversation.')
         const original = await resource(work)
         if (original.path !== expectedPath) return unconfirmed('The original execution directory changed.')
         recipient = await currentRecipient(owners,work.mote,original.moteId,explicit)
+        if (recipient.sessionId!==sessionId) {
+          // Only the Hook preparer can reach this branch. No Core receipt
+          // exists, and the original batch has never crossed beginSubmission.
+          const next = recipient.sessionId
+          await assertDispatchAllowed(next)
+          const source = await client().inspectAgentCreation(next)
+          if (source.kind!=='agent' || source.agentSessionId!==next || source.workspacePath!==expectedPath)
+            return unconfirmed('The current private recipient is unconfirmed.')
+          const restored = await rejoinSession(address,source,()=>assertDispatchAllowed(next))
+          if (restored.kind!=='resumed' && restored.kind!=='reattachable')
+            return unconfirmed('The new recipient cannot be resumed yet.')
+          await assertDispatchAllowed(next)
+          const changed:Claim = { conversationId:address,sessionId:next,run:restored.session.run,recap:claim.recap,
+            ...(restored.session.inputEpoch ? {inputEpoch:restored.session.inputEpoch} : {}) }
+          const prior = JSON.stringify(claim)
+          const replaced = write(db=> db.prepare(`UPDATE inputs SET body=?
+            WHERE schedule=? AND occurrence=? AND accepted=0 AND body=?`)
+            .run(JSON.stringify(changed),scheduleId,occurrenceAt,prior).changes)
+          if (!replaced) return unconfirmed('The original input changed while preparing its recipient.')
+          sessionId = next
+          claim = changed
+          reference.agentSessionId = next
+          receipt = await client().inspectAgentInput({key:key(claim,operationId)})
+        }
         await assertDispatchAllowed(sessionId)
       }
       const assertInputAllowed = () => assertDispatchAllowed(sessionId)
@@ -364,7 +442,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         const submitted = await client().submitAgentPrompt({ agentSessionId: claim.sessionId, expectedRun: claim.run,
           operationId, prompt: body, agentMuxNote: formatAmuxTriggerNote('calendar', [note, predecessor].filter(Boolean).join('\n\n')), authorHuman: false, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate',
           ...(claim.inputEpoch === undefined ? {} : { inputEpoch: claim.inputEpoch }) }, inputContext)
-        receipt = submitted && 'control' in submitted ? submitted : await client().inspectAgentInput({ key: exact })
+        receipt = submitted && 'control' in submitted ? submitted : await client().inspectAgentInput({ key:key(claim,operationId) })
       }
       const outcome = deliveryOf(receipt, claim, operationId)
       if (outcome?.state === 'refused') throw new AutomaticInputNotDispatchedError('Core confirmed this Thread occurrence was not delivered.')
@@ -425,15 +503,28 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     isDispatching(work: InternalScheduleThread, scheduleId: string, occurrenceAt: number) {
       return pending.has(conversationKey(work, scheduleId, occurrenceAt))
     },
+    // Submission can return before Core writes to the Runtime. Leave the next
+    // batch open while that exact input still has a live delivery observer.
+    async waitingForInput(work:MoteAutomationWork,scheduleId:string,at:number) {
+      const address = conversationKey(work,scheduleId,at)
+      const row = read(db=>db.prepare(`SELECT schedule,occurrence,body FROM inputs WHERE accepted=0 AND
+        coalesce(json_extract(body,'$.threadId'),json_extract(body,'$.conversationId'))=? ORDER BY rowid DESC LIMIT 1`).get(address))
+      if (!row || (row.schedule===scheduleId && row.occurrence===at)) return false
+      const claim = decode<Claim>(row)!
+      const operation = moteScheduleInputOperationId(String(row.schedule),Number(row.occurrence))
+      const receipt = await client().inspectAgentInput({key:key(claim,operation)})
+      return receipt?.persistence==='confirmed' && (receipt.status==='waiting' && receipt.observation==='owned' ||
+        receipt.status==='unknown' && client().isObservingAgentInput?.(receipt.ref)===true)
+    },
+    withPreparation(work:MoteAutomationWork,scheduleId:string,at:number,run:(dispatch:typeof owner.dispatch)=>Promise<void>) {
+      return serialize(conversationKey(work,scheduleId,at),()=>run(owner.dispatch))
+    },
     async dispatch(...args: Parameters<typeof owner.dispatch>) {
       const [work, , tick] = args
       // Schedule and Hook checks have separate lifetimes. Serialize from lookup through
       // receipt at their common destination, rechecking every caller after queueing.
       const id = conversationKey(work, tick.scheduleId, tick.occurrenceAt)
-      const dispatching = queue.enqueue([id], () => owner.dispatch(...args))
-      pending.set(id, dispatching)
-      try { return (await dispatching)! }
-      finally { if (pending.get(id) === dispatching) pending.delete(id) }
+      return serialize(id, () => owner.dispatch(...args))
     }
   }
 }

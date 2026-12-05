@@ -78,12 +78,7 @@ export class HumanContext {
     let page: Awaited<ReturnType<UserContextChannel['collect']>>
     try {
       const result = await channel.collect({ ...access.source }, start, beforeRead, signal)
-      if (!result.cursor || typeof result.cursor !== 'string' || typeof result.more !== 'boolean' ||
-          (result.more && result.cursor === start) || !Array.isArray(result.events) || result.events.length > 50)
-        throw new AgentMuxError('Invalid channel page. The previous cursor is retained.', 'CONTROL_PROTOCOL_ERROR')
-      const events = result.events.map(parseContextSignal)
-      if (range && events.some(event => event.at < range.from || event.at >= range.to)) sourceConflict()
-      page = { cursor: result.cursor, more: result.more, events }
+      page = verifiedPage(result,start,range)
     } catch (error) {
       if (authorityFailure) throw authorityFailure.error
       await current()
@@ -97,4 +92,17 @@ export class HumanContext {
     await current()
     this.store.append(access,prior,page)
   }
+}
+
+export function verifiedPage(result:Awaited<ReturnType<UserContextChannel['collect']>>,start:string|null,range:ContextRange|null=null) {
+  if (!result.cursor || typeof result.cursor !== 'string' || typeof result.more !== 'boolean' ||
+      (result.more && result.cursor === start) || !Array.isArray(result.events) || result.events.length > 50)
+    throw new AgentMuxError('Invalid channel page. The previous cursor is retained.', 'CONTROL_PROTOCOL_ERROR')
+  // Classification is all-or-nothing. Established edits and tombstones still
+  // carry a usable native version when that optional observation failed.
+  const events = result.automationIssue
+    ? result.events.map(({automationEvent:_, ...event})=>parseContextSignal(event))
+    : result.events.map(parseContextSignal)
+  if (range && events.some(event => event.at < range.from || event.at >= range.to)) sourceConflict()
+  return { cursor: result.cursor, more: result.more, events }
 }

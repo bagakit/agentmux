@@ -8843,6 +8843,14 @@ export class AgentMuxClient {
     }
   }
 
+  /** Local backpressure only. A live observer includes the gap between
+   * dispatch authorization and the Runtime acknowledgement. Its absence
+   * establishes neither delivery nor permission to resubmit the input. */
+  isObservingAgentInput(ref: AgentInputWaitRef): boolean {
+    const active = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
+    return !!active && !active.controller.signal.aborted && isDeepStrictEqual(active.ref, ref)
+  }
+
   /** Same original journal/key selector. Inspect never constructs a new waiting generation. */
   async inspectAgentInput(selector: AgentInputSelector, caller?: { agentSessionId: string; capability: string }): Promise<AgentInputSubmissionReceipt | null> {
     const observed = await this.messageQueue.observeInput(selector)

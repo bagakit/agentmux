@@ -125,6 +125,10 @@ export function createSlackAccess() {
       const reply = object(await readPage(response, query && method === 'conversations.history' ? 4 * 1024 * 1024 : 512 * 1024))
       if (reply.ok === false) {
         switch (reply.error) {
+          case 'invalid_cursor':
+            if (method === 'conversations.history' && query?.has('cursor'))
+              throw new ContextAccessError('Reopen the original history window.', 'CONTEXT_CONTINUATION_INVALID')
+            return invalid()
           case 'token_expired':
             throw new ContextAccessError('Slack user token expired. Renew the original user token, replace the private Host file and verify the account.', 'SLACK_CONTEXT_CREDENTIAL_EXPIRED')
           case 'token_revoked':

@@ -6,6 +6,7 @@ import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { appendSignals } from './context/human/signals.js'
 import { sourceKey } from './context/human/sources.js'
 
+export const liveIntervalMs = 15000
 type Settings = AutomationHookParamsMap['automation.hook']
 type Rule = AutomationHookRule & { enabled:boolean }
 // A Host predating conversation destinations reads only enabled. It must never
@@ -92,8 +93,43 @@ export class AutomationRules {
       WHERE rule=? AND (status='pending' OR (status='unknown' AND likely(due<0)))`).run(id)
   }
 
+  private hasPeriods() {
+    return !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_mention_periods'").get()
+  }
+
+  // Old stores have only the last configuration. Do not infer a fallback
+  // for an interval that may have belonged to an earlier mention revision.
+  private ensurePeriods() {
+    if (this.hasPeriods()) return
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS hook_mention_periods (
+        subscription TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,PRIMARY KEY(subscription,start));
+      INSERT INTO hook_mention_periods
+      SELECT g.subscription,g.start,m.start FROM hook_rules AS g JOIN hook_rules AS m USING(subscription)
+      WHERE g.event='group' AND m.event='mention' AND g.start<m.start AND json_extract(m.body,'$.revision')>1;`)
+  }
+
+  private clearPeriods(sub:string) {
+    if (this.hasPeriods()) this.db.prepare('DELETE FROM hook_mention_periods WHERE subscription=?').run(sub)
+  }
+
+  // Only the current group rule can receive a fallback. Keep the times when a
+  // previous mention rule won against it, never that rule's prompt or destination.
+  private endPeriod(sub:string, event:Rule['event'], start:number, end:number) {
+    if (event==='group') return this.clearPeriods(sub)
+    if (event!=='mention') return
+    const group = this.rows(sub).find(row => row.event==='group' && decodeRule(row.body).enabled)
+    if (!group) return
+    const from = Math.max(start,group.start)
+    if (from >= end) return
+    if (!this.db.prepare(`UPDATE hook_mention_periods SET end=? WHERE subscription=? AND end=?
+      AND start=(SELECT max(start) FROM hook_mention_periods WHERE subscription=?)`).run(end,sub,from,sub).changes)
+      this.db.prepare('INSERT INTO hook_mention_periods VALUES (?,?,?)').run(sub,from,end)
+  }
+
   /** Keep prompts and original receipts. Never replay a pending batch from a prior delivery period. */
   delivery(subscription:string, receiving:boolean) {
+    this.clearPeriods(subscription)
     const now = Date.now()
     let enabled = false
     for (const row of this.rows(subscription)) {
@@ -110,6 +146,7 @@ export class AutomationRules {
   }
 
   revoke(subscription:string) {
+    this.clearPeriods(subscription)
     for (const row of this.rows(subscription)) this.cancel(row.id)
     this.db.prepare('DELETE FROM hook_delegates WHERE subscription=?').run(subscription)
     this.db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(subscription)
@@ -122,6 +159,7 @@ export class AutomationRules {
       const grant = this.grant(sub)
       if (delegated !== undefined || !rule || !grant || !permits(rule,grant.scope)) denied()
     }
+    this.ensurePeriods()
     // Older databases remain read-only on inspection. Add the optional snapshot
     // at the first explicit destination write, in the same settings transaction.
     if (rule?.destination && !db.prepare("SELECT 1 FROM pragma_table_info('hook_batches') WHERE name='destination'").get())
@@ -139,6 +177,7 @@ export class AutomationRules {
         if (!row.managed) continue
         const saved = decodeRule(row.body)
         if (!saved.enabled || delegated && permits(saved,delegatedObservation)) continue
+        this.endPeriod(sub,saved.event,row.start,now)
         this.cancel(row.id)
         db.prepare('UPDATE hook_rules SET body=? WHERE id=?').run(encodeRule({...saved,enabled:false,revision:saved.revision+1}),row.id)
       }
@@ -154,6 +193,7 @@ export class AutomationRules {
       // A change of disclosure scope must not expose old dedicated history to a new prompt owner.
       const separate = saved && saved.access !== rule.access
       if (previous) {
+        if (saved?.enabled) this.endPeriod(sub,saved.event,previous.start,now)
         this.cancel(previous.id)
         if (separate) db.prepare('DELETE FROM hook_rules WHERE id=?').run(previous.id)
       }
@@ -176,33 +216,26 @@ export class AutomationRules {
       FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='unknown' AND b.due BETWEEN ? AND -1 LIMIT 8`).all(-now) as Batch[]
   }
 
-  // A claim freezes the batch. Reschedule only the preparation, never merge
-  // later arrivals into it. Zero is the durable, one-way submission boundary.
-  settlePreparation(id:number, revoked:boolean) {
-    this.db.prepare(`UPDATE hook_batches SET status=?,due=?,issue=? WHERE id=? AND status='unknown' AND due<0`)
-      .run(revoked?'cancelled':'unknown',revoked?0:-(Date.now()+15000),
-        revoked?'Original permission or message is no longer current.':'Waiting for the original recipient before submission.',id)
+  // Scan only unresolved submissions, in bounded index order. The cursor is
+  // ephemeral. Reopening may repeat an inspection but never a submission.
+  submitted(after:number) {
+    return this.db.prepare(`SELECT r.id,r.at,r.schedule,r.submission,r.subscription,b.revision,b.event,b.status,b.size,
+      b.threadId,b.agentSessionId FROM hook_batches b CROSS JOIN context_ready r USING(id)
+      WHERE b.status='unknown' AND b.due=0 AND b.id>? ORDER BY b.id LIMIT 4`).all(after) as
+      (Batch & {threadId:string|null;agentSessionId:string|null})[]
   }
 
-  retry(batch:Batch,claimed:boolean) {
-    const issue = 'Conversation or Home unavailable. Retained for another check.'
-    this.transaction(db => {
-      // A missing Thread journal cannot undo the separate submission marker.
-      if (claimed && !db.prepare("SELECT 1 FROM hook_batches WHERE id=? AND status='unknown' AND due<0").get(batch.id)) return
-      const open = db.prepare("SELECT id FROM hook_batches WHERE rule=? AND status='pending'").get(batch.schedule)
-      if (!db.prepare("SELECT 1 FROM hook_rules WHERE id=? AND json_extract(body,'$.revision')=?").get(batch.schedule,batch.revision)) {
-        this.finish(batch.id,'cancelled',undefined,issue)
-        return
-      }
-      if (claimed && open) {
-        db.prepare('UPDATE hook_hits SET batch=? WHERE batch=?').run(batch.id,open.id!)
-        db.prepare('UPDATE context_ready SET through=max(through,(SELECT through FROM context_ready WHERE id=?)) WHERE id=?').run(open.id!,batch.id)
-        db.prepare('UPDATE hook_batches SET size=size+(SELECT size FROM hook_batches WHERE id=?) WHERE id=?').run(open.id!,batch.id)
-        db.prepare("UPDATE hook_batches SET status='cancelled',issue=? WHERE id=?").run('Merged into earlier pending receipt '+batch.id,open.id!)
-      }
-      db.prepare("UPDATE hook_batches SET status='pending',issue=?,due=? WHERE id=? AND status=?")
-        .run(issue,Date.now()+15000,batch.id,claimed?'unknown':'pending')
-    })
+  // A claim freezes the batch. Reschedule only the preparation, never merge
+  // later arrivals into it. Zero is the durable, one-way submission boundary.
+  settlePreparation(id:number, revoked:boolean,issue='Waiting for the original recipient before submission.',retryAt=Date.now()+liveIntervalMs) {
+    this.db.prepare(`UPDATE hook_batches SET status=?,due=?,issue=? WHERE id=? AND status='unknown' AND due<0`)
+      .run(revoked?'cancelled':'unknown',revoked?0:-retryAt,
+        revoked?'Original permission or message is no longer current.':issue,id)
+  }
+
+  retry(batch:Batch) {
+    this.db.prepare("UPDATE hook_batches SET issue=?,due=? WHERE id=? AND status='pending'")
+      .run('Conversation or Home unavailable. Retained for another check.',Date.now()+liveIntervalMs,batch.id)
   }
 
   due(now:number) {
@@ -228,11 +261,14 @@ export class AutomationRules {
       const key = sourceKey(sub.source), id = sub.subscriptionId
       this.current(id,prior)
       const now = Date.now()
-      db.prepare('UPDATE hook_watches SET cursor=?,more=?,due=?,issue=NULL WHERE subscription=?').run(cursor,Number(more),now+(more?0:15000),id)
+      db.prepare('UPDATE hook_watches SET cursor=?,more=?,due=?,issue=NULL WHERE subscription=?').run(cursor,Number(more),now+(more?0:liveIntervalMs),id)
       // Only the native live adapter can classify. Store normal Human Context
       // records, never persist a reusable trigger flag on history items.
       appendSignals(db,key,sub,events.map(({automationEvent:_,...signal}) => signal))
       const rules = this.rows(id).filter(row => decodeRule(row.body).enabled)
+      this.ensurePeriods()
+      const past = db.prepare(`SELECT end FROM hook_mention_periods
+        WHERE subscription=? AND start<=? ORDER BY start DESC LIMIT 1`)
       const read = db.prepare('SELECT seq,data FROM signals WHERE source=? AND native=?')
       // Restoring a metadata-only item assigns a new sequence even without a native edit.
       // Check the retired version too, without rebinding its receipt to a newly stored body.
@@ -241,15 +277,18 @@ export class AutomationRules {
         WHERE source=? AND json_extract(data,'$.id')=? AND json_extract(data,'$.retained')='metadata'
           AND subscription=? LIMIT 1`)
       for (const event of events) {
-        if (!event.automationEvent || event.deleted || event.senderId === sub.source.accountId ||
+        if (!event.automationEvent || event.edited || event.deleted || event.senderId === sub.source.accountId ||
             event.at > now || (event.updatedAt ?? event.at) > event.at) continue
-        const row = rules.find(r => event.at > r.start && r.event === event.automationEvent) ??
-          (event.automationEvent === 'mention' ? rules.find(r => event.at > r.start && r.event === 'group') : undefined)
-        if (!row || event.at <= row.start) continue
+        let row = rules.find(r => event.at >= r.start && r.event === event.automationEvent)
+        if (!row && event.automationEvent==='mention') {
+          if (Number(past.get(id,event.at)?.end ?? 0)>event.at) continue
+          row = rules.find(r => r.event==='group' && event.at >= r.start)
+        }
+        if (!row) continue
         const signal = read.get(key,event.id)
         if (!signal || seen.get(id,signal.seq!,key,event.id,id)) continue
         const saved:ContextSignal = JSON.parse(String(signal.data))
-        if (saved.deleted || saved.at !== event.at || saved.senderId !== event.senderId ||
+        if (saved.deleted || saved.edited || saved.at !== event.at || saved.senderId !== event.senderId ||
             saved.updatedAt !== event.updatedAt || saved.updatedAtUs !== event.updatedAtUs) continue
         this.match(row,scope,Number(signal.seq),now)
       }
@@ -281,8 +320,8 @@ export class AutomationRules {
 
   defer(batch:Batch) {
     const next = Date.now()+1000
-    this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND (status='pending' OR (status='unknown' AND due<0))")
-      .run(batch.status==='pending'?next:-next,batch.id)
+    this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND ((status='pending' AND due<=?) OR (status='unknown' AND due<0))")
+      .run(batch.status==='pending'?next:-next,batch.id,Date.now())
   }
 
   ready(now:number) {
@@ -290,33 +329,63 @@ export class AutomationRules {
       FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='pending' AND b.due<=? ORDER BY b.due,b.id LIMIT 4`).all(now) as Batch[]
   }
 
-  // Only a pending batch may lose members. Once claimed, a version change
-  // invalidates admission instead of changing the original input in place.
+  // Recheck only the originally admitted versions. Return bounded metadata,
+  // never message bodies, and do not scan an unrelated archive.
+  originals(batch:Batch,after:number) {
+    return this.db.prepare(`SELECT h.seq,s.native AS id,json_extract(s.data,'$.at') AS at,
+      json_extract(s.data,'$.senderId') AS sender FROM hook_hits h JOIN signals s ON s.seq=h.seq
+      WHERE h.batch=? AND h.seq>? ORDER BY h.seq LIMIT 50`).all(batch.id,after) as
+      {seq:number;id:string;at:number;sender:string}[]
+  }
+
+  // A failed classification or a version check may retire a shared original.
+  // Neither admits new messages, advances a cursor, nor promotes personal history.
+  changes(sub:ContextSubscription,events:ContextSignal[]) {
+    const changed = events.filter(e=>e.deleted || e.edited || e.updatedAtUs!==undefined || (e.updatedAt ?? e.at)>e.at)
+    if (!changed.length) return
+    this.transaction(db=>{
+      const source = sourceKey(sub.source)
+      const known = db.prepare('SELECT 1 FROM signals WHERE source=? AND native=?')
+      appendSignals(db,source,sub,changed.filter(e=>known.get(source,e.id)))
+    })
+  }
+
+  // Membership is closed to new hits. Only a first preparation without an
+  // input claim may now discard retired versions from the original count.
   prune(batch:Batch) {
     const row = this.db.prepare(`SELECT count(*) AS n,max(h.seq) AS last FROM hook_hits h
       JOIN signals s USING(seq) WHERE h.batch=?`).get(batch.id)!
     if (row.n === batch.size || !row.n) return
     this.transaction(db => {
-      if (!db.prepare("UPDATE hook_batches SET size=? WHERE id=? AND status='pending' AND size=?")
+      if (!db.prepare("UPDATE hook_batches SET size=? WHERE id=? AND status='unknown' AND due<0 AND size=?")
         .run(row.n!,batch.id,batch.size).changes) return
       db.prepare('UPDATE context_ready SET through=? WHERE id=?').run(row.last!,batch.id)
       batch.size = Number(row.n)
     })
   }
 
-  verify(batch:Batch) {
+  rule(batch:Batch) {
     const rule = this.db.prepare('SELECT body FROM hook_rules WHERE id=? AND subscription=?').get(batch.schedule,batch.subscription)
     if (!rule) return denied()
     const saved = decodeRule(String(rule.body))
     if (!saved.enabled || saved.revision !== batch.revision) denied()
-    const count = this.db.prepare('SELECT count(*) AS n FROM hook_hits h JOIN signals s USING(seq) WHERE h.batch=?').get(batch.id)
-    if (Number(count?.n) !== batch.size) denied()
     return saved
   }
 
+  verify(batch:Batch) {
+    this.rule(batch)
+    const count = this.db.prepare('SELECT count(*) AS n FROM hook_hits h JOIN signals s USING(seq) WHERE h.batch=?').get(batch.id)
+    if (Number(count?.n) !== batch.size) denied()
+  }
+
   claim(batch:Batch) {
-    return !!this.db.prepare(`UPDATE hook_batches SET status='unknown',due=-1 WHERE id=? AND status='pending' AND size=?`)
-      .run(batch.id,batch.size).changes
+    // A page can finish while the original Home is being read. Take the
+    // latest size and deadline together, before any further asynchronous work.
+    const row = this.db.prepare(`UPDATE hook_batches SET status='unknown',due=-1
+      WHERE id=? AND status='pending' AND due<=? RETURNING size`).get(batch.id,Date.now())
+    if (!row) return false
+    batch.size = Number(row.size)
+    return true
   }
 
   // Only the original, unsubmitted preparation can cross this boundary.

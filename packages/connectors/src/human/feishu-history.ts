@@ -24,6 +24,7 @@ function project(row: Record<string, unknown>, chat: string): ContextSignal {
     if (typeof row.update_time !== 'string' || !/^\d+$/u.test(row.update_time)) return invalid()
     event.updatedAt = Number(row.update_time)
   }
+  if (row.updated === true && (event.updatedAt ?? event.at) === event.at) event.edited = true
   if (row.deleted) return parseContextSignal({ ...event, deleted: true })
   if (row.mentions !== undefined) {
     if (!Array.isArray(row.mentions)) return invalid()

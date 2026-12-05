@@ -7,7 +7,7 @@ import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { AutomationJournal } from '../automation-hook-journal.js'
 import { sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
-import { appendSignals, signalSchema, visibility, historyPage } from './human/signals.js'
+import { appendSignals, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
 
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
@@ -221,7 +221,7 @@ export class ContextStore {
     const { table } = visibility(undefined,true)
     const row = this.db.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?`).get(sourceKey(source),sequence)
     if (!row) throw new AgentMuxError('Read the current item from context history on this source.', 'INVALID_CONTROL_REQUEST')
-    return { source, sequence, event: JSON.parse(String(row.data)) as ContextSignal }
+    return { source, sequence, event: publicSignal(JSON.parse(String(row.data))) }
   }
   events(subscription: ContextSubscription, after = subscription.reviewed, limit = 10) {
     return { subscription, ...historyPage(this.db,sourceKey(subscription.source),after,limit,subscription.scope) }
@@ -235,7 +235,7 @@ export class ContextStore {
   }
   read(subscription: ContextSubscription, sequence: number) {
     if (subscription.scope && subscription.scope.read !== 'full') denied()
-    return { subscriptionId: subscription.subscriptionId, source: subscription.source, sequence, event:this.entry(subscription,sequence) }
+    return { subscriptionId: subscription.subscriptionId, source: subscription.source, sequence, event:publicSignal(this.entry(subscription,sequence)) }
   }
   review(sub: ContextSubscription, sequence: number) {
     this.entry(sub,sequence)

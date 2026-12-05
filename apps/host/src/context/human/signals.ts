@@ -15,7 +15,7 @@ export const signalSchema = `
 
 function metadata(event: ContextSignal): ContextSignal {
   const { id, kind, at, senderId, updatedAt, updatedAtUs } = event
-  return { id, kind, at, senderId, text: '', retained: 'metadata',
+  return { id, kind, at, senderId, text: '', retained: 'metadata', ...(event.edited && {edited:true}),
     ...(updatedAt === undefined ? {} : { updatedAt }), ...(updatedAtUs === undefined ? {} : { updatedAtUs }) }
 }
 
@@ -55,7 +55,10 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
       } else if (!event.deleted) {
         const delta = revision(event) - revision(saved)
         const restore = saved.retained === 'metadata' && !event.retained
-        if (delta < 0 || delta === 0 && !share && !restore) continue
+        // A confirmed edit outranks the unedited original at equal precision.
+        const hadEdit = !!saved.edited || saved.updatedAtUs !== undefined
+        const hasEdit = !!event.edited || event.updatedAtUs !== undefined
+        if (delta < 0 || delta === 0 && (hadEdit && !hasEdit || hadEdit === hasEdit && !share && !restore)) continue
       }
       if (prior.data !== JSON.stringify(event)) archive.run(prior.seq!,key,prior.data!)
       remove[Number(prior.personal)]!.run(prior.seq!)
@@ -85,8 +88,11 @@ export function historyPage(db: DatabaseSync, key: string, after: number, limit:
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
 }
 
+// Channel-only evidence must not change the strict public history/read shape.
+export function publicSignal({edited:_,automationEvent:__,...signal}:ContextSignal) { return signal }
+
 export function preview(event:ContextSignal, read:ContextReadScope['read']) {
-  if (read === 'full') return { ...event, text:event.text.slice(0,240), truncated:event.text.length > 240 }
+  if (read === 'full') return { ...publicSignal(event), text:event.text.slice(0,240), truncated:event.text.length > 240 }
   // Structured content, mentions and attachments may disclose references beyond a text preview.
   const plain = read === 'summary' && event.kind === 'text' && !event.mentions?.length && !event.resources?.length
   const { id, kind, at, senderId } = event
