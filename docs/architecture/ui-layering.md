@@ -20,7 +20,7 @@ Portal 使用稳定的 DOM host。工作面跨 document 移动时，host 随原�
 
 ## 共享菜单
 
-[动作目录](../../packages/core/src/agent-derived-actions.ts)用来源 Agent 的 Host 和 Session 标识表达上下文。选区如何形成由调用入口处理。[单来源的目标选择](../../apps/desktop/src/renderer/src/components/AgentDeriveDestination.tsx)与[任务选择](../../apps/desktop/src/renderer/src/components/AgentTaskAction.tsx)共用 Core 目标规则。普通任务沿[会话输入](../../apps/desktop/src/renderer/src/lib/agent-task-handoff.ts)交付，正式接手沿[原交接操作](spatial-state.md#derive-的交接步骤)确认。资料引用保留上游选定的范围。
+[动作目录](../../packages/core/src/agent-derived-actions.ts)用来源 Agent 的 Host 和 Session 标识表达上下文。选区如何形成由调用入口处理。[单来源的目标选择](../../apps/desktop/src/renderer/src/components/AgentDeriveDestination.tsx)与[任务选择](../../apps/desktop/src/renderer/src/components/AgentTaskAction.tsx)共用 Core 目标规则。Core 由动作定义解析出按来源数区分的目标、触发方式和交接选项。Desktop 菜单与设置矩阵消费相同的解析结果。客户端负责把触发条件与当前宿主、Executor 和位置事实结合，实际准入仍由各操作 owner 核对。设置矩阵随编辑草稿生成，不持久化第二份能力表，不启动目录读取或 Agent 探测。普通任务沿[会话输入](../../apps/desktop/src/renderer/src/lib/agent-task-handoff.ts)交付，正式接手沿[原交接操作](spatial-state.md#derive-的交接步骤)确认。资料引用保留上游选定的范围。
 
 [Agent 目录](../../apps/desktop/src/renderer/src/lib/agent-directory.ts)的候选选择和搜索同时服务于 [Composer 的 @](../../apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx)、[已有 Agent 选择器](../../apps/desktop/src/renderer/src/components/ExistingAgentField.tsx)与 [`focus.agents` 查询](../../apps/desktop/src/renderer/src/lib/focus-read-projection.ts)。界面打开候选时按需订阅。关闭后选人控件只跟随选中的原会话。只读来源可用于识别对象，投递前仍需核对原会话、执行条件及动作限制。
 
