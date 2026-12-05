@@ -229,17 +229,17 @@ it('keeps a pinned hover record and zero unrelated cost through the single-card 
 
 it('shows a complete wrapper body as the ordinary recap while raw aria/hover and unrecognized source bytes remain intact', async () => {
   const body = '已核 src/scroll-anchor.ts，保留原草稿与正文选区。'.repeat(20)
-  const wrapped = ("[Message from Agent " + ('declared-'.repeat(25)) + ("]\n<bagakit-msg type=\"result\" name=\"Declared only\" time=\"" + _hygiene_fixtureIso(24112800000, "zone-second", 480) + "\">") + (body) + "</bagakit-msg>")
+  const wrapped = `<bagakit-msg type="result" name="${'Declared only'.repeat(28)}" time="${_hygiene_fixtureIso(24112800000, 'zone-second', 480)}">${body}</bagakit-msg>`
   expect(wrapped.length).toBeGreaterThan(800); expect(parseAgentMuxMessagePrefix(wrapped)?.body).toBe(body)
   await seed([agent(A)], { [A]: timeline(A, [message(A, 'assistant_message', wrapped, _tailFixtureEpoch(0, 0, 2)), tool(A)]) }); await mount()
   const original = useAppStore.getState().timelines[A]!
   expect(card().querySelector('.focus-context__recap > span')?.textContent).toBe(body)
   expect(card().querySelector('.focus-context__activity')).toBeNull()
   expect(card().getAttribute('aria-label')).toContain(excerpt(wrapped)); expect(card().getAttribute('aria-label')).toContain('Bash pnpm test --filter density')
-  expect(card().querySelector('.focus-context__recap')?.getAttribute('title')).toBe('Last assistant message (timeline)')
+  expect(card().querySelector('.focus-context__recap')?.getAttribute('title')).toBe('Last reply observation (timeline)')
   // HappyDOM does not compute this vendor property. The real CSS and real matching
   // Row seam are bound here; compiled captures own physical two-line readability.
-  expect(style.textContent).toMatch(/\.focus-context__recap > span\s*\{[^}]*-webkit-line-clamp:\s*2\s*;/u)
+  expect(style.textContent).toMatch(/\.focus-context__recap > span\s*\{[^}]*-webkit-line-clamp:\s*var\(--focus-reply-lines, 2\)\s*;/u)
   expect(api.sessions.historyPage).not.toHaveBeenCalled(); await open()
   expect(preview()?.querySelector('.focus-context-hover__recap p')?.textContent).toBe(excerpt(body))
   expect(useAppStore.getState().timelines[A]!.items[0]!.content).toBe(wrapped)
@@ -255,10 +255,11 @@ it('shows a complete wrapper body as the ordinary recap while raw aria/hover and
     ("[Message from Agent declared]\n<bagakit-msg type=\"result\" name=\"Incomplete\" time=\"" + _hygiene_fixtureIso(24141600000, "second") + "\">原未闭合结构"),
     ("```text\n[Message from Agent declared]\n<bagakit-msg type=\"result\" name=\"Code\" time=\"" + _hygiene_fixtureIso(24141600000, "second") + "\">原代码引用</bagakit-msg>\n```")
   ]
-  for (const raw of unrecognized) {
+  for (const [index, raw] of unrecognized.entries()) {
     expect(parseAgentMuxMessagePrefix(raw)).toBeNull()
-    await act(async () => useAppStore.setState({ timelines: { [A]: timeline(A, [message(A, 'assistant_message', raw, _tailFixtureEpoch(0, 0, 2))]) } }))
-    expect(card().querySelector('.focus-context__recap > span')?.textContent).toBe(excerpt(raw))
+    await act(async () => useAppStore.setState({ timelines: { [A]: { ...timeline(A, [message(A, 'assistant_message', raw, _tailFixtureEpoch(0, 0, 4 + index))]), revision: original.revision + index + 1 } } }))
+    const snippet = card().querySelector('.focus-context__recap > span')!
+    expect(snippet.textContent).toBe(raw.startsWith('```') ? raw.split('\n').slice(1, -1).join('\n') : raw)
     expect(card().getAttribute('aria-label')).toContain(excerpt(raw)); expect(useAppStore.getState().timelines[A]!.items[0]!.content).toBe(raw)
   }
 })
@@ -288,9 +289,9 @@ it('distinguishes idle completion without a result, unknown activity and a recor
   expect(card('idle-done').dataset).toMatchObject({ state: 'done', bucket: 'idle', activity: 'idle' })
   expect(card('unknown').dataset).toMatchObject({ state: 'running', bucket: 'idle', activity: 'unknown' })
   expect(card('result').dataset).toMatchObject({ state: 'done', bucket: 'results', activity: 'idle' })
-  expect(card('idle-done').querySelector('[data-focus-state-icon="idle"]')).not.toBeNull()
-  expect(card('unknown').querySelector('[data-focus-state-icon="unknown"]')).not.toBeNull()
-  expect(card('result').querySelector('[data-focus-state-icon="results"]')).not.toBeNull()
+  expect(card('idle-done').closest('.focus-context-card')!.querySelector('[data-focus-state-icon="idle"]')).not.toBeNull()
+  expect(card('unknown').closest('.focus-context-card')!.querySelector('[data-focus-state-icon="unknown"]')).not.toBeNull()
+  expect(card('result').closest('.focus-context-card')!.querySelector('[data-focus-state-icon="results"]')).not.toBeNull()
   expect(card('idle-done').querySelector('.status__dot')).toBeNull(); expect(card('unknown').querySelector('.status__dot')).toBeNull()
   expect(card('idle-done').textContent).toContain('No result observed'); expect(card('unknown').textContent).toContain('Held reply, activity remains unknown')
   expect(card('idle-done').matches(".focus-context[data-bucket='idle']")).toBe(true)
@@ -304,7 +305,7 @@ it('distinguishes idle completion without a result, unknown activity and a recor
   expect(useAppStore.getState().agentComposerDrafts).toBe(draft)
 })
 
-it('keeps pending, failure, connection and unconfirmed Mote service facts directly readable over retained recaps', async () => {
+it('keeps attention instructions visible and preserves both service reasons and retained recaps on neutral cards', async () => {
   const permission: Agent = { ...agent('permission'), pendingInteraction: { kind: 'permission', id: 'permission-request', agentSessionId: 'permission',
     title: 'Allow editing src/density.ts?', options: [{ id: 'once', label: 'Allow once', kind: 'allow-once' }],
     evidence: { source: 'native-hook', observedAt: _tailFixtureEpoch(0, 0, 2), run: { runId: 'permission-original-run' } } } }
@@ -327,14 +328,15 @@ it('keeps pending, failure, connection and unconfirmed Mote service facts direct
     { id: '__scratch__', name: 'Topics', hostId: 'local', kind: 'folder', path: _hygiene_fixturePath("unconfirmed-mote") }] } })))
   await mount(); expect(board().querySelectorAll('.focus-context')).toHaveLength(5)
   for (const [id, detail] of [['permission', 'Allow editing src/density.ts?'], ['question', 'Ship stable or canary?'],
-    ['failure', 'Attachment failed; original Run retained'], ['connection', 'Connection lost; current execution unconfirmed']] as const) {
+    ['failure', 'Attachment failed; original Run retained']] as const) {
     expect(card(id).querySelector('.focus-context__detail')?.textContent).toBe(detail)
     expect(card(id).querySelector('.focus-context__recap')).toBeNull(); expect(card(id).getAttribute('aria-label')).toContain('Old recap remains held')
   }
   expect(card('permission').dataset.bucket).toBe('attention'); expect(card('question').dataset.bucket).toBe('attention')
   expect(card('failure').dataset.bucket).toBe('attention'); expect(card('connection').closest('[data-bucket="idle"]')).not.toBeNull()
   expect(card('unconfirmed').querySelector('.focus-context__recap')?.textContent).toBe('Old recap remains held')
-  expect(card('unconfirmed').querySelector('.focus-context__activity')?.textContent).toContain('Mote identity is not confirmed')
+  expect(card('connection').querySelector('.focus-context__recap')?.textContent).toBe('Old recap remains held')
+  expect(card('connection').getAttribute('aria-label')).toContain('Connection lost; current execution unconfirmed')
   expect(card('unconfirmed').getAttribute('aria-label')).toContain('Mote identity is not confirmed')
   expect(sessions.every(session => !card(session.id).disabled)).toBe(true)
   expect(useAppStore.getState().sessions.map(session => session.control)).toEqual(sessions.map(session => session.control))
