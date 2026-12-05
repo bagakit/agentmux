@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js'
-import { agentPromptInputId, conversationQuestionIdentity, recordedConversationAuthor,
+import { agentPromptLogicalInputId, conversationQuestionIdentity, recordedConversationAuthor,
   type AgentPromptInputKey, type AgentSessionHistoryItem, type AgentSessionHistorySource, type AgentSessionUserMessageAuthor,
   type AgentTimelineItemKind, type AmuxTriggerKind, type ConversationCapturedItem, type ConversationItemRef, type ConversationQuestionIdentity,
   type ConversationRef } from './records.js'
@@ -140,11 +140,15 @@ export function conversationContentRevision(record: ConversationSourceRecord): s
     return content
   }) })
 }
-export function conversationRecordId(reference: { hostId?: string; agentSessionId: string; source: ConversationItemRef['source'] }): string {
+declare const identityRole: unique symbol
+export type ConversationRecordId = string & { readonly [identityRole]: 'record' }
+export type ConversationInputId = string & { readonly [identityRole]: 'input' }
+
+export function conversationRecordId(reference: { hostId?: string; agentSessionId: string; source: ConversationItemRef['source'] }): ConversationRecordId {
   const { source } = reference
   return JSON.stringify(source.kind === 'native'
     ? [reference.hostId ?? null, reference.agentSessionId, 'native', source.providerId, source.nativeSessionId, source.recordId]
-    : [reference.hostId ?? null, reference.agentSessionId, 'captured', source.recordId])
+    : [reference.hostId ?? null, reference.agentSessionId, 'captured', source.recordId]) as ConversationRecordId
 }
 /** Original scoped invocation identity, independent of accepted peers or parent events. */
 export function conversationInvocationId(ref: ConversationInvocationRef): string {
@@ -368,16 +372,28 @@ export function conversationEventCoalesces(records: readonly ConversationSourceR
   })
 }
 
-export function conversationInputKey(record: ConversationInputRecord): string | undefined {
-  const key = record.original.kind === 'native' ? record.original.item.conversation?.adoptedInput?.key ?? record.original.item.conversation?.inputContentDifference
-    : record.original.item.kind === 'user_message' && record.original.item.source === 'user' ||
-      record.original.item.kind === 'system_message' && record.original.item.source === 'agentmux' && record.original.item.a2aNotificationId !== undefined
-      ? record.original.item.inputRef : undefined
+// Only an authored capture or a confirmed adoption can identify the producer.
+// A content difference is useful for grouping but cannot open a producer journal.
+export function conversationOriginalInput(record: ConversationInputRecord): AgentPromptInputKey | undefined {
+  const { original, reference } = record
+  const key = original.kind === 'native' ? original.item.conversation?.adoptedInput?.key
+    : original.item.kind === 'user_message' && original.item.source === 'user' ||
+      original.item.kind === 'system_message' && original.item.source === 'agentmux' && original.item.a2aNotificationId !== undefined
+      ? original.item.inputRef : undefined
+  return key && key.agentSessionId === reference?.agentSessionId ? key : undefined
+}
+
+export function conversationInputKey(record: ConversationInputRecord): ConversationInputId | undefined {
+  const key = conversationOriginalInput(record) ?? (record.original.kind === 'native' ? record.original.item.conversation?.inputContentDifference : undefined)
   return key && record.reference && key.agentSessionId === record.reference.agentSessionId
     ? conversationInputIdentity(record.reference.hostId, key) : undefined
 }
-export const conversationInputIdentity = (hostId: string, key: AgentPromptInputKey): string => JSON.stringify([hostId, key.kind, key.agentSessionId, key.expectedRun.runId, agentPromptInputId(key)])
-export const conversationInputWitnessKey = (fact: ConversationInputWitness): string | undefined => fact.key ? conversationInputIdentity(fact.record.hostId, fact.key) : undefined
+export function conversationInputIdentity(hostId: string, key: AgentPromptInputKey): ConversationInputId {
+  const logical = agentPromptLogicalInputId(key)
+  return JSON.stringify([hostId, key.kind, key.agentSessionId, key.expectedRun.runId,
+    key.attemptId === undefined ? logical : [logical, key.attemptId]]) as ConversationInputId
+}
+export const conversationInputWitnessKey = (fact: ConversationInputWitness): ConversationInputId | undefined => fact.key ? conversationInputIdentity(fact.record.hostId, fact.key) : undefined
 export const conversationInputWitnessTurn = (record: ConversationItemRef, turnId: string): string => {
   const source = record.source
   return JSON.stringify([record.hostId, record.agentSessionId, source.kind === 'native' ? source.providerId : null,
@@ -467,7 +483,7 @@ export function conversationInputAdoptionEdges(records: readonly ConversationInp
   }
   const recordKeys = new Map<string, ReadonlySet<string>>()
   for (const record of records) {
-    const key = conversationInputKey(record), keys = new Set(key ? [key] : [])
+    const key = conversationInputKey(record), keys = new Set<string>(key ? [key] : [])
     if (record.original.kind === 'native' && record.reference) {
       for (const known of keysByOriginal.get(record.id) ?? []) keys.add(known)
       const turn = record.original.item.turnId

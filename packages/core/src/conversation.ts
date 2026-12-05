@@ -392,7 +392,7 @@ export type * from './conversation-stream.js'
 export { conversationValuesEqual, conversationRevision, conversationContentRevision, conversationRecordId, conversationInvocationId,
   conversationRecordRelations, conversationRecordRole, conversationRecordAuthor, conversationEventAuthor,
   conversationSourceKey, conversationTailComesAfter, conversationInvocationFacts, conversationInvocationMembers,
-  conversationSameEventTarget, conversationEventCoalesces, conversationInputKey, conversationInputIdentity, conversationInputWitnessTurn, conversationInputWitnessKey,
+  conversationSameEventTarget, conversationEventCoalesces, conversationOriginalInput, conversationInputKey, conversationInputIdentity, conversationInputWitnessTurn, conversationInputWitnessKey,
   conversationNativeInputWitness, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationRecordAnchors,
   projectConversationStream, conversationCoverageWithDiagnostics, isCapturedProcessDetailGap } from './conversation-stream.js'
 export { projectConversationTimeline } from './conversation-timeline.js'
