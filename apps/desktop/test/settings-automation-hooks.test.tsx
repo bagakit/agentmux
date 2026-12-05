@@ -231,3 +231,32 @@ it('clears message access on switching to a shared Thread and never silently res
   expect(call.mock.calls[1]?.[1]).toMatchObject({ enabled: true, rule: { thread: 'shared', revision: 1 } })
   expect(call.mock.calls[1]?.[1]).not.toHaveProperty('rule.access')
 })
+
+
+it.each([
+  ['agent', 'member-agent', {kind:'agent',agentId:'member-agent'}],
+  ['thread', 'saved-thread', {kind:'thread',threadId:'saved-thread'}],
+  ['mote', '', {kind:'mote'}]
+] as const)('keeps the %s destination on pause and does not transfer message access', async (where,id,destination) => {
+  const {thread:_, ...fields} = group
+  const input = {...fields,revision:1,destination}
+  const updated = {...source,rules:[{...input,revision:2,enabled:true}]}
+  const call = vi.spyOn(api.automation,'call').mockResolvedValueOnce({hooks:[{...source,rules:[
+    {...fields,thread:'reuse',access:'hits',revision:1,enabled:true}
+  ]}],next:null}).mockResolvedValueOnce(updated).mockResolvedValueOnce({hooks:[updated],next:null})
+    .mockResolvedValueOnce(updated).mockResolvedValueOnce({hooks:[updated],next:null})
+  await open()
+  await action('Edit Group messages')
+  await field('Hook Thread',where)
+  expect(pane().querySelector('[aria-label="Hook message access"]')).toBeNull()
+  if (id) {
+    await click('Save changes')
+    expect(call).toHaveBeenCalledTimes(1)
+    await field('Hook destination ID',id)
+  }
+  await click('Save changes')
+  expect(call.mock.calls[1]?.[1]).toMatchObject({enabled:true})
+  expect(call.mock.calls[1]?.[1]).toHaveProperty('rule',input)
+  await action('Pause Group messages')
+  expect(call.mock.calls[3]?.[1]).toHaveProperty('rule',{...input,revision:2})
+})

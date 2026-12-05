@@ -100,7 +100,7 @@ api.automation.call = (async (method: string, params: AutomationHookParamsMap['a
   const events = hookProof ? [34, 12].map((offset, index) => ({
     id: 2 - index, at: nine(now - day) + offset * minute, subscriptionId: 'ctx-6efc4ee5-68b0-4fb7-b531-f35c76717119',
     scheduleId: index ? 'maintenance' : 'group-automation', submissionId: index ? 'heartbeat-input-1' : 'automation-input-2', through: 87 - index,
-    ...(!index && { execution: { event: 'group', status: 'accepted', revision: 3, count: 8, threadId: 'shared-automation',
+    ...(!index && { execution: { event: 'group', status: 'accepted', revision: 3, count: 8, destination: { kind: 'agent', agentId: 'member-automation' },
       agentSessionId: sessions[0]!.control.agentSessionId } })
   })).filter(event => event.at >= params.from && event.at < params.to) : []
   if (!params.bucketStarts || !events.length) return { events, next: null, buckets: [] }

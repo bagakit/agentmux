@@ -85,7 +85,11 @@ api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M
   calls.push({ method, input: structuredClone(input) })
   const rule = { subscriptionId: 'preview-subscription', executable: true, delegated,
     rules: [{ event: 'group', enabled: true, thread: 'reuse', access: 'around', prompt: 'Summarize the new decisions and list questions that still need a reply.',
-      debounceMs: 30000, maxWaitMs: 120000, revision: 2 }], source: { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' } }
+      debounceMs: 30000, maxWaitMs: 120000, revision: 2 },
+      { event:'mention', enabled:true, destination:{kind:'mote'}, prompt:'Review the new mention.',
+        debounceMs:1000, maxWaitMs:10000, revision:1 },
+      { event:'direct', enabled:true, destination:{kind:'thread',threadId:'mote-schedule-thread-'+'a'.repeat(64)}, prompt:'Review the event.',
+        debounceMs:1000, maxWaitMs:10000, revision:1 }], source: { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' } }
   if (method === 'automation.hooks') return { hooks: [{ ...rule, enabled }], next: null } as AutomationHookResultMap[M]
   if (method === 'automation.hook' && 'enabled' in input && input.subscriptionId === rule.subscriptionId) {
     enabled = input.enabled

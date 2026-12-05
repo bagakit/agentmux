@@ -66,6 +66,12 @@ app.whenReady().then(async () => {
             await click(manage)
           }
           await until('document.querySelector(`' + manage + '`)?.checked')
+          const direct = '[aria-label="Edit Direct messages"]'
+          const address = '[aria-label="Hook destination ID"]'
+          if (!await read('!!document.querySelector(`' + address + '`)')) await click(direct)
+          await read('document.querySelector(`' + address + '`).scrollIntoView({block:"center"})')
+          await capture('automation-target-' + suffix)
+          await click('js:[...document.querySelector(`' + address + '`).closest("fieldset").querySelectorAll("button")].find(b=>b.textContent==="Cancel")')
           const edit = '[aria-label="Edit Group messages"]'
           if (!await read('!!document.querySelector(".hook-rule fieldset")')) await click(edit)
           await until('document.querySelector(".hook-rule textarea")?.value.includes("Summarize")')

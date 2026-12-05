@@ -138,6 +138,21 @@ describe('Calendar Automation hook history', () => {
     expect(read).toHaveBeenCalledTimes(4)
   })
 
+  it('shows a persistent Agent separately from the Session that received the original event',async()=>{
+    await owner([])
+    const open = vi.fn(()=>true)
+    const events = [{...receipts[0]!,execution:{event:'group' as const,status:'accepted' as const,revision:1,count:1,
+      destination:{kind:'agent' as const,agentId:'persistent-member'},agentSessionId:defaultAgent.control.agentSessionId}}]
+    vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockResolvedValueOnce({events,next:null,buckets:[]})
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active onSelectDiscussion={open}/>)
+    await dom.click('button[data-hook]')
+    await dom.click('[data-event-kind=hook] button.mote-calendar__event')
+    expect(dom.container.textContent).toContain('persistent-member')
+    expect(dom.container.textContent).toContain(defaultAgent.control.agentSessionId)
+    await button('Open original discussion')
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({tabId:defaultTab.id}))
+  })
+
   it('keeps matched, merged, accepted and unknown separate and opens only the original Hook Session', async () => {
     await owner([])
     const open = vi.fn(() => true)
