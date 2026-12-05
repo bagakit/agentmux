@@ -639,6 +639,14 @@ it('filters a mixed path independently and restores the original selection witho
   const steps = [...reading().querySelectorAll('[aria-label="Path steps"] li')]
   expect(steps.map(step => step.textContent)).toEqual(['Signal origin → Middle task · Creation', 'Middle task → Signal review · Derivation (fork)'])
   expect(reading().querySelector('.collaboration-evidence article')).toBeNull()
+  // Projected ancestry can paint before the first viewport asks for the two visible records.
+  await settleCollaborationCanvas(() => {
+    const sources = document.querySelector('[aria-label="Map sources"]')?.getAttribute('title') ?? ''
+    expect(sources).toContain('2 participants observed')
+    expect(sources).not.toContain('Reading…')
+    const observed = new Set(vi.mocked(api.sessions.messageEvents).mock.calls.map(([subject]) => subject.agentSessionId))
+    expect(observed).toEqual(new Set([session.id, isolated.id]))
+  })
   const camera = graph().querySelector<HTMLElement>('.react-flow__viewport')!
   const transform = camera.style.transform
   const reads = vi.mocked(api.sessions.messageEvents).mock.calls.length
