@@ -60,6 +60,7 @@ PMO 复用同一路径。启动与角色模板保留公开的 `goal` 和 `entry`
 - **检查已有产物。** 从仓库根运行 `node packages/core/scripts/generate-guides.mjs --check`，只比对生成物。需要同时核对类型与实际渲染时按[指南验证表](../../packages/core/guides/README.md#validation-and-delivery)执行。
 - **更新产物。** 改过模板或指南正文，运行 `pnpm --filter @agentmux/core generate:guides`，再执行上述检查。它导入协议编译器，同时生成协议、官方日程和手册。仅编译协议不能保证引用它的手册已更新。
 - 改发送路径，核对[日常、转正和 Dreaming 的实际输入](../../apps/host/test/knowledge-consolidation.test.ts)、[普通输入和心跳](../../apps/host/test/mote-work-continuity-guidance.test.ts)或[晋升接手](../../apps/desktop/test/takeover-flow.test.tsx)。
+- 改 Goal 角色或模块引用，从仓库根运行 [`node apps/host/scripts/verify-goal-role-inputs.mjs`](../../apps/host/scripts/verify-goal-role-inputs.mjs)。首次讨论只注入一次管理者职责，复用只追加本次上下文。有限任务启动交付执行者职责，Supervisor 续办保留管理者职责和原服务路由。按原操作重试要核对 Core 保存的原输入，包括原本没有系统段的情况。验证器只在测试进程里注入错误，逐项核对实际加载的代码和失败的断言。
 - 改手册路由，核对[阶段组合](../../packages/core/test/knowledge-playbook.test.ts)和[编译后的 CLI 回执](../../packages/core/test/agentmux-cli-module-skills.test.ts)。[独立安装检查](../../packages/core/scripts/verify-system-guides.mjs)逐个调用注册手册，核对操作名、只读回执、正文、连接数和用户目录。验证后续任务是否用对记忆，另见[复用评测](../testing/mote-knowledge-reuse.md)。
 
 ### 项目资料如何按问题读取
