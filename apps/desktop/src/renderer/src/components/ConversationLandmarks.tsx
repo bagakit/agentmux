@@ -19,7 +19,7 @@ import { api } from '../lib/api'
 import { useAppStore, retainConversationLandmarkIntent, clearConversationLandmarkIntent } from '../store'
 import { conversationLandmarkIntentKey, conversationLandmarkRecordKey } from '../lib/conversation-landmark-intent'
 import { checkRecallCard, saveRecallCard } from '../lib/recall-card-capture'
-import { recallIntentKey } from '../lib/recall-card-intent'
+import type { RecallCardIntent } from '../lib/recall-card-intent'
 import { readRecallSource, recallSourceTitle } from '../lib/recall-card-source'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
@@ -76,8 +76,8 @@ function useLandmarks(reference: ConversationRef, active: boolean, retainedKey?:
     publishLandmarkWrite(next)
     void clearConversationLandmarkIntent(original)
   }
-  function apply(change: ConversationLandmarkChange, observedPage?: ConversationLandmarkPage) { return run(async () => {
-    const original = intent ?? { hostId: reference.hostId, agentSessionId: reference.agentSessionId, operationId: mintObjectId(), expectedRevision: (observedPage ?? await load()).revision, change }
+  function apply(change: ConversationLandmarkChange, observedPage?: ConversationLandmarkPage, retry?: ConversationLandmarkWrite) { return run(async () => {
+    const original = retry ?? intent ?? { hostId: reference.hostId, agentSessionId: reference.agentSessionId, operationId: mintObjectId(), expectedRevision: (observedPage ?? await load()).revision, change }
     if (!valid()) return
     const persistenceIssue = await retainConversationLandmarkIntent(original)
     if (valid()) setIntent(original)
@@ -166,7 +166,8 @@ function RegisterReadingPointList({ source, open }: PointListEntry) {
   return null
 }
 
-type BookmarkCapture = { phase: 'saving' | 'issue'; message: string } | { phase: 'saved'; message: string; links: SavedReference[] }
+type BookmarkCapture = { phase: 'saving'; message: string } | { phase: 'issue'; message: string; action?: 'point'; check?: RecallCardIntent }
+  | { phase: 'saved'; message: string; links: SavedReference[] }
 
 function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, listSource, children }: {
   title: string; trigger: ReactNode; active: boolean; onOpen?: () => void; onClose?: () => void; children: ReactNode
@@ -270,12 +271,13 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
       }}>
       <header><Dialog.Title>{panelTitle}</Dialog.Title><Dialog.Close ref={closeButton} type="button" className="icon-button" aria-label={`关闭${panelTitle}`}><CloseIcon size={13}/></Dialog.Close></header>
       {showingCapture ? <>
-        <p className="conversation-landmark__capture-result">{capture?.phase === 'saving' ? <><SavingIcon size={12} animation="spin" aria-hidden="true" />正在保存…</> : capture?.message}</p>
+        <p className="conversation-landmark__capture-result">{capture?.phase === 'saving' ? <><SavingIcon size={12} animation="spin" aria-hidden="true" />{capture.message}</> : capture?.message}</p>
         {capture?.phase === 'issue' && primary ? <Button type="button" onClick={() => {
+          if (capture.action === 'point') { changeOpen(true); return }
           // The retry button disappears as soon as saving starts.
           closeButton.current?.focus({ preventScroll: true })
           primary.action()
-        }}>重试收藏</Button> : null}
+        }}>{capture.action === 'point' ? '检查阅读点' : capture.check ? '检查上次保存' : '重试收藏'}</Button> : null}
       </> : <>{excerpt ? <button type="button" className="conversation-landmark__excerpt" title="回到这条消息" aria-label={excerpt.text ? '回到原消息：' + excerpt.text : '回到原消息'} onClick={() => {
         returnTo.current = excerpt.record
         changeOpen(false)
@@ -307,24 +309,34 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
   const links = cards ? observedLinks : capture?.phase === 'saved' ? capture.links : undefined
   const savedPoint = state.confirmed ? state.page?.points.find(point => point.id === pointId.current) : undefined
   const toCard = (point: ConversationLandmark) => ({ id: point.id, title: point.name, reference: point.reference, routeHostId: point.routeHostId ?? catalog.hostId })
+  function pendingCapture() {
+    const recordId = conversationRecordId(reference)
+    return Object.values(useAppStore.getState().recallCardIntents).find(intent =>
+      intent.phase === 'checking' && intent.card.routeHostId === catalog.hostId && conversationRecordId(intent.card.reference) === recordId)
+  }
   async function saveToday() {
     if (saving.current || !active) return
     saving.current = true
     const now = new Date()
-    setCapture({ phase: 'saving', message: '正在保存到今日日记…' })
+    const pending = capture?.phase === 'issue' && capture.check ? capture.check : pendingCapture()
+    const retained = retainedInput(key)
+    setCapture({ phase: 'saving', message: pending ? '正在检查上次保存…' : '正在保存…' })
     try {
-      const retained = retainedInput(key)
-      const page = await api.landmarks.list({ ...catalog, ...(retained ? { operationId: retained.operationId } : {}) })
-      const recordId = conversationRecordId(reference)
-      let point = page.points.find(candidate => conversationRecordId(candidate.reference) === recordId)
-      let source: Awaited<ReturnType<typeof readRecallSource>> | undefined
-      if (retained) {
-        const retainedId = retained.change.kind === 'create' ? retained.change.point.id : null
-        point = page.points.find(candidate => candidate.id === retainedId && conversationRecordId(candidate.reference) === recordId)
-        if (JSON.stringify(page.recordedOperation?.input) !== JSON.stringify(retained) || !point) {
-          throw new Error('上次保存尚未确认，可在阅读点选项中检查。')
-        }
+      // A file receipt can outlive the reading point, including after a restart.
+      // Checking it must never create a replacement point or choose a new Daily.
+      if (pending) {
+        const destination = await checkRecallCard(pending.card, pending.operationId)
+        showSaved(pending.card, destination)
+        return
       }
+      const recordId = conversationRecordId(reference)
+      const page = retained?.change.kind === 'create'
+        ? await state.apply(retained.change, undefined, retained)
+        : await api.landmarks.list(catalog)
+      const retainedId = retained?.change.kind === 'create' ? retained.change.point.id : undefined
+      let point = page?.points.find(candidate => (!retainedId || candidate.id === retainedId) && conversationRecordId(candidate.reference) === recordId)
+      let source: Awaited<ReturnType<typeof readRecallSource>> | undefined
+      if (retained && !point) throw new Error('无法确认原阅读点。请先检查阅读点的保存状态。')
       if (!point) {
         const draft = { id: mintObjectId(), name: 'Conversation excerpt', reference, ...(routeHostId ? { routeHostId } : {}) }
         source = await readRecallSource(toCard(draft))
@@ -338,20 +350,32 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
         if (!point) throw new Error('阅读点保存尚未确认，可在阅读点选项中查看。')
       }
       const card = toCard(point)
-      const pending = useAppStore.getState().recallCardIntents[recallIntentKey(card)]
-      const destination = pending?.phase === 'checking' ? await checkRecallCard(card, pending.operationId) : await saveRecallCard(card, null, now, source)
-      const location = destination.page.title
-      cards?.saved(card, destination)
-      setCapture({ phase: 'saved', links: [{ href: recallCardHref(card), destination }], message: destination.text === 'link-only' ? `已将原消息链接保存到「${location}」。` : destination.text === 'partial'
-          ? `已将可读取的正文保存到「${location}」。` : `已保存到「${location}」。` })
-    } catch (error) { setCapture({ phase: 'issue', message: message(error) }) }
-    finally { saving.current = false }
+      const destination = await saveRecallCard(card, null, now, source)
+      showSaved(card, destination)
+    } catch (error) {
+      const outstanding = pendingCapture()
+      if (outstanding) setCapture({ phase: 'issue', check: outstanding,
+        message: pending ? message(error) : `「${outstanding.location.resource.path}」的收藏结果尚未确认。检查原笔记不会重复写入。` })
+      else if (retained && retainedInput(key)?.operationId === retained.operationId) setCapture({ phase: 'issue', action: 'point', message: message(error) })
+      else setCapture({ phase: 'issue', message: message(error) })
+    } finally { saving.current = false }
+  }
+  function showSaved(card: ReturnType<typeof toCard>, destination: Awaited<ReturnType<typeof saveRecallCard>>) {
+    const location = destination.page.title
+    cards?.saved(card, destination)
+    setCapture({ phase: 'saved', links: [{ href: recallCardHref(card), destination }], message: destination.text === 'link-only' ? `已将原消息链接保存到「${location}」。` : destination.text === 'partial'
+        ? `已将可读取的正文保存到「${location}」。` : `已保存到「${location}」。` })
   }
   const captureLabel = capture?.phase === 'saving' ? capture.message : capture?.phase === 'saved' ? '已收藏，查看结果' : capture?.phase === 'issue' ? '收藏待处理，查看原因' : '保存到今日日记'
   const Bookmark = capture?.phase === 'saving' ? SavingIcon : capture?.phase === 'saved' ? SavedIcon : capture?.phase === 'issue' ? SaveIssueIcon : BookmarkIcon
   return <LandmarkPopover title="命名阅读点" trigger={<Bookmark size={12} animation={capture?.phase === 'saving' ? 'spin' : 'none'} aria-hidden="true"/>}
     primary={{ reference, source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', capture, links }}
-    active={active} onOpen={() => { const retained = state.restoreRetained(); if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id } else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null } }}>
+    active={active} onOpen={() => {
+      if (capture?.phase === 'issue' && capture.action === 'point') setCapture(null)
+      const retained = state.restoreRetained()
+      if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id }
+      else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null }
+    }}>
     <form onSubmit={event => { event.preventDefault(); if (!name.trim() || state.intent || state.confirmed) return; pointId.current ??= mintObjectId(); void state.apply({ kind: 'create', point: { id: pointId.current, name, reference, ...(routeHostId ? { routeHostId } : {}) } }) }}
       onKeyDown={event => { if (event.key === 'Enter' && isImeOwnedKeyboardEvent(event)) event.preventDefault() }}>
       <label htmlFor={field}>名称</label><input id={field} value={name} onChange={event => setName(event.target.value)} readOnly={state.busy || !!state.intent || !!state.confirmed} autoComplete="off" placeholder="给这处原文起个名字"/>
