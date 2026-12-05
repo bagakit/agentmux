@@ -309,7 +309,7 @@ try {
   for (const owner of ['App.tsx', 'GlobalFocusSurface.tsx', 'FocusToolbar.tsx', 'FocusViewSwitch.tsx', 'SurfaceToolDock.tsx', 'WorkspaceCollaboration.tsx', 'CollaborationMapToolbar.tsx', 'collaboration-areas.ts', 'collaboration-presentation.ts', 'collaboration-hierarchy.ts', 'workspace-agent-scope.ts', 'AgentCollaborationMap.tsx', 'AgentCollaborationGraph.tsx', 'collaboration-layout.worker.ts', 'collaboration-layout-engine.ts', 'collaboration-layout-refinement.ts', 'collaboration-map-transition.ts', 'collaboration-map-geometry.ts', 'desktop-presentation.ts', 'FocusContextCards.tsx', 'use-collaboration-layout.ts', 'FocusContextCardBody.tsx', 'FocusContextRow.tsx', 'AgentInformationPreview.tsx', 'AgentInformationReader.tsx', 'store.ts', 'collaboration.css']) {
     assert.ok(Object.keys(sources).some(file => file.endsWith('/' + owner)), 'Actual owning module must compile: ' + owner)
   }
-  if (scenario === 'endpoints') for (const owner of ['CollaborationRelationMark.tsx', 'collaboration-relation-presentation.ts', 'icon-catalog.ts', 'icon-glyphs.ts', 'icons.tsx', 'icon-sprite.ts']) assert.ok(Object.keys(sources).some(file => file.endsWith('/' + owner)), 'The original endpoint and theme owner actually compiles: ' + owner)
+  if (scenario === 'endpoints') for (const owner of ['FocusRelationMark.tsx', 'focus-relation-style.ts', 'collaboration-relation-presentation.ts', 'icon-catalog.ts', 'icon-glyphs.ts', 'icons.tsx', 'icon-sprite.ts']) assert.ok(Object.keys(sources).some(file => file.endsWith('/' + owner)), 'The original endpoint and theme owner actually compiles: ' + owner)
   receipt.outputs = {}
   async function recordOutputs(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
