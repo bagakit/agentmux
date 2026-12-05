@@ -425,8 +425,15 @@ export async function captureBrowserPageSnapshot(
 export async function captureBrowserPageObservation(
   input: BrowserPageSnapshotInput
 ): Promise<{ capture: BrowserPageCapture; identity: BrowserSnapshotIdentity }> {
-  const nodes: BrowserPageNode[] = []
-  const missingFrames: BrowserPageFrameFailure[] = []
+  let nodes: BrowserPageNode[] = []
+  // Only a failure of a discovered document has a proven owner. Discovery
+  // warnings may use the same display ID and must stay separate.
+  const documentFailures = new Map<string, BrowserPageFrameFailure>()
+  function recordFailure(frameId: string, reason: string) {
+    const previousFailure = documentFailures.get(frameId)
+    if (previousFailure) previousFailure.reason += ` ${reason}`
+    else documentFailures.set(frameId, { frameId, reason })
+  }
   let counter = 0
   const nextRef = input.nextRef ?? (() => `@e${(counter += 1)}`)
   const query = input.query ?? parseBrowserSnapshotQuery(undefined)
@@ -438,7 +445,6 @@ export async function captureBrowserPageObservation(
   const mainSend = counted(input.send)
   const frames = new Map([...input.frames ?? []].map(([id, sender]) => [id, counted(sender)]))
   const discovery = await discoverBrowserFrameDocuments(mainSend, frames)
-  missingFrames.push(...discovery.missingFrames)
   const mainDocument = discovery.documents.find((document) => document.depth === 0 && !document.sessionId)
   const scopedDocument = input.withinTarget
     ? discovery.documents.find((document) => document.frameId !== null && document.frameId === input.withinTarget!.frameId && document.sessionId === input.withinTarget!.sessionId)
@@ -499,7 +505,7 @@ export async function captureBrowserPageObservation(
               }
             } finally { if (isolatedRegion) await document.sendCommand('Runtime.releaseObject', { objectId: isolatedRegion }) }
           } catch (error) {
-            missingFrames.push({ frameId: actualFrameId ?? '(unidentified main document)', reason: `Main-document clickable observation is unavailable (${error instanceof Error ? error.message : String(error)}). Accessibility content remains observable; retry snapshot().` })
+            recordFailure(actualFrameId ?? '(unidentified main document)', `Main-document clickable observation is unavailable (${error instanceof Error ? error.message : String(error)}). Accessibility content remains observable; retry snapshot().`)
           }
         }
         for (const node of observed) nodes.push({ ...node,
@@ -508,17 +514,13 @@ export async function captureBrowserPageObservation(
         })
       } catch (error) {
         if (document === mainDocument) throw error
-        missingFrames.push({ frameId: document.frameId!, reason: error instanceof Error ? error.message : String(error) })
+        recordFailure(document.frameId!, error instanceof Error ? error.message : String(error))
       }
     }
     const changed = await changedBrowserFrameDocuments(discovery)
-    for (const [frameId, reason] of changed) {
-      const previousFailure = missingFrames.find((failure) => failure.frameId === frameId)
-      if (previousFailure) previousFailure.reason += ` ${reason}`
-      else missingFrames.push({ frameId, reason })
-      // Refs consumed by a document that changed are never published or reused.
-      for (let index = nodes.length - 1; index >= 0; index -= 1) if (nodes[index]!.frameId === frameId) nodes.splice(index, 1)
-    }
+    for (const [frameId, reason] of changed) recordFailure(frameId, reason)
+    // Discard all stale refs in one pass, preserving full-graph order.
+    if (changed.size) nodes = nodes.filter(node => !node.frameId || !changed.has(node.frameId))
     if (scopedDocument.frameId && changed.has(scopedDocument.frameId) && (regionBackendNodeId || query.scope === 'viewport')) throw new Error('The observation document changed during capture. Take a new snapshot().')
 
     if (regionBackendNodeId && !regionNodes) throw new Error('The requested observation document could not be read. Take an unscoped snapshot() to inspect missingFrames, then retry.')
@@ -541,7 +543,7 @@ export async function captureBrowserPageObservation(
       title: input.title,
       navigationId: input.navigationId,
       nodes,
-      missingFrames,
+      missingFrames: [...discovery.missingFrames, ...documentFailures.values()],
       scopeFacts: {
         document: localScope ? scopedDocument.frameId : null,
         backendNodes,
@@ -556,6 +558,7 @@ export async function captureBrowserPageObservation(
         documents: (localScope ? [scopedDocument] : discovery.documents).map(({ frameId, loaderId, sessionId }) =>
           ({ frameId, loaderId, ...(sessionId !== undefined ? { sessionId } : {}) })),
         supplementIncomplete: (!localScope || scopedDocument === mainDocument) && supplementIncomplete,
+        ...(localScope && documentFailures.size ? { documentFailures } : {}),
         ...(regionBackendNodeId ? { regionBackendNodeId } : {}),
         ...(viewport ? { viewport: viewport.rect } : {})
       }

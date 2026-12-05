@@ -1,11 +1,13 @@
 import type { BrowserFrameDocument } from './browser-frame-documents.js'
 import type { NormalizedBrowserSnapshotQuery } from './browser-snapshot-query.js'
 import type { BrowserScopedSnapshot } from './model/browser-snapshot-query.js'
-import type { BrowserElementRect, BrowserPageNode } from './model/page.js'
+import type { BrowserElementRect, BrowserPageFrameFailure, BrowserPageNode } from './model/page.js'
 
 /** Private capture facts. An empty frame can navigate even when no matched node mentions it. */
 export type BrowserSnapshotIdentity = {
   documents: Pick<BrowserFrameDocument, 'frameId' | 'loaderId' | 'sessionId'>[]
+  /** Original read failures keyed by discovered document, only for local queries. */
+  documentFailures?: ReadonlyMap<string, BrowserPageFrameFailure>
   supplementIncomplete: boolean
   regionBackendNodeId?: number
   viewport?: BrowserElementRect
@@ -83,7 +85,11 @@ export function projectBrowserChanges(
   if (!sameScope(previous, next)) return full('scope-changed')
   for (const { snapshot: page, identity } of [previous, next]) {
     if (page.observation.truncated) return full('truncated')
-    if (identity.supplementIncomplete || page.missingFrames.length || page.observation.unlocated ||
+    const scopedDocument = page.observation.scope.document
+    // Only the capture owner's exact failure record can prove an out-of-scope read.
+    const missing = page.missingFrames.some(failure => !scopedDocument || failure.frameId === scopedDocument ||
+      identity.documentFailures?.get(failure.frameId) !== failure)
+    if (identity.supplementIncomplete || missing || page.observation.unlocated ||
       page.nodes.length !== page.observation.matched) return full('incomplete')
     if (!page.navigationId) return full('identity-unavailable')
   }
