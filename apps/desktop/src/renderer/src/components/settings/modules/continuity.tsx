@@ -2,17 +2,19 @@ import { normalizeAgentContinuityPolicy } from '@agentmux/core/agent-session-rec
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { saveContinuitySettings } from '../save-continuity-settings'
 import { ContinuitySettingsPane } from '../ContinuitySettingsPane'
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { useAppStore } from '../../../store'
 import { RecoveryActivityPane } from '../RecoveryActivityPane'
 import type { SettingsModule, SettingsPaneProps } from '../settings-catalog'
 
 function ContinuityPane({ config, active, onClose, navigationRequest }: SettingsPaneProps) {
   const id = useId()
-  const [view, setView] = useState<'policy' | 'activity'>(() => navigationRequest?.field && navigationRequest.field !== 'recoveryActivity' ? 'policy' : 'activity')
-  useEffect(() => {
-    if (navigationRequest?.field) setView(navigationRequest.field === 'recoveryActivity' ? 'activity' : 'policy')
-  }, [navigationRequest])
+  // Reveal a search destination in the same render as the shell's field lookup.
+  const [choice, choose] = useState<{ request: typeof navigationRequest; view: 'policy' | 'activity' }>({ request: undefined, view: 'activity' })
+  const view = choice.request !== navigationRequest && navigationRequest?.field
+    ? navigationRequest.field === 'recoveryActivity' ? 'activity' : 'policy' : choice.view
+  if (choice.request !== navigationRequest) choose({ request: navigationRequest, view })
+  const setView = (next: typeof view) => choose({ request: navigationRequest, view: next })
   return <>
     <div className="recovery-view-switch" role="group" aria-label="Session recovery views">
       <button type="button" aria-pressed={view === 'activity'} aria-controls={`${id}-activity`} onClick={() => setView('activity')}>Recovery activity</button>

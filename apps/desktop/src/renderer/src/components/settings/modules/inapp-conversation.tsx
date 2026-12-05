@@ -18,7 +18,7 @@ import '../inapp-conversation-settings.css'
 
 export const inappConversationSettingsModule = {
   id: 'inapp-conversation', archetype: 'preference',
-  group: 'conversation-channels',
+  group: 'messages',
   title: 'InApp',
   description: 'Conversation detail, send receipts and shared input preferences.',
   icon: semanticIconComponent('object.conversations'),

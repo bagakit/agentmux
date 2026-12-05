@@ -1,5 +1,5 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { SETTINGS_GROUPS, type SettingsModule, type SettingsSearchTarget } from './settings-catalog'
+import { settingsCategory, type SettingsModule, type SettingsSearchTarget } from './settings-catalog'
 
 const ForwardIcon = semanticIconComponent('navigation.forward')
 
@@ -15,7 +15,7 @@ export function SettingsSearchResults<Module extends SettingsModule>({ results, 
       const Icon = module.icon
       return <section key={module.id} className="settings-search-results__section">
         <button type="button" className="settings-search-results__section-link" data-settings-search-section={module.id} onClick={() => onChoose(module.id)}>
-          <Icon size={16} aria-hidden="true" /><span><small>{SETTINGS_GROUPS.find(group => group.id === module.group)!.title}</small><strong>{module.title}</strong></span><ForwardIcon size={13} aria-hidden="true" />
+          <Icon size={16} aria-hidden="true" /><span><small>{settingsCategory(module)}</small><strong>{module.title}</strong></span><ForwardIcon size={13} aria-hidden="true" />
         </button>
         {targets.length ? <div className="settings-search-results__targets">{targets.map(target => <button type="button" key={target.id}
           className="settings-search-results__target" data-settings-search-result={`${module.id}:${target.id}`} onClick={() => onChoose(module.id, target.id)}>

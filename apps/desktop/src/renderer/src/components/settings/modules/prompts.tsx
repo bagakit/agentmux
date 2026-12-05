@@ -9,7 +9,7 @@ const ThemeObjectPromptIcon = semanticIconComponent('object.prompt')
 export const promptsSettingsModule = {
   id: 'prompts', archetype: 'library',
   wideContent: true,
-  group: 'message-tool',
+  group: 'messages',
   title: 'Prompts',
   overviewShortcut: 3,
   description: 'Keep your everyday instructions close at hand.',

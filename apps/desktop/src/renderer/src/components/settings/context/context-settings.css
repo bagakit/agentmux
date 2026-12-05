@@ -1,0 +1,19 @@
+.context-settings { font-size: var(--fs-body); max-width: 48rem; color: var(--text-2); line-height: 1.5; }
+.context-settings > section + section { border-top: 1px solid var(--line-soft); padding-top: var(--sp-5); }
+.context-settings h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
+.context-settings p { margin: var(--sp-1) 0 0; max-width: 68ch; }
+.context-settings p + p { margin-top: var(--sp-2); }
+.context-settings :is(p, code, strong) { overflow-wrap: anywhere; user-select: text; }
+.context-settings code { font-size: var(--fs-meta); color: var(--text); }
+.context-settings [role="alert"] { color: var(--danger); }
+.context-line, .context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.context-line { justify-content: space-between; }
+.context-line > :first-child:not(:only-child) { min-width: 0; flex: 1 1 16rem; }
+.context-settings label { display: grid; gap: var(--sp-2); color: var(--text); font-weight: 500; }
+.context-settings label > * { width: 100%; max-width: 32rem; min-width: 0; font-weight: normal; }
+.context-settings fieldset:not([hidden]) { display: grid; gap: var(--sp-4); padding: 0; margin: 0; min-width: 0; border: 0; }
+.context-settings ul { margin: var(--sp-3) 0 0; padding: 0; list-style: none; }
+.context-settings li { border-top: 1px solid var(--line-soft); padding: var(--sp-3) 0; }
+.context-line + .context-line { margin-top: var(--sp-3); }
+.context-settings .context-home { color: var(--text-3); font-size: var(--fs-meta); }
+.context-settings .context-home code { color: inherit; }

@@ -10,6 +10,7 @@ import { wasWindowOverlayDismissed } from './WindowOverlayHost'
 import { useAppStore } from '../store'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { desktopElementVisible, desktopPresentationCommitted } from '../lib/desktop-presentation'
+import { ContextHomeProvider } from './settings/context/ContextHome'
 import { GoalsPromptDraftProvider } from './settings/GoalsPromptDrafts'
 import { NodePublicationObservation } from './settings/NodePublicationObservation'
 import { SettingsOverviewPane } from './settings/SettingsOverviewPane'
@@ -19,7 +20,7 @@ import { SettingsObservationFrame, useSettingsObservationActive } from './settin
 import { SettingsDetailHeadingContext } from './settings/use-settings-detail-heading'
 import { SettingsSearchResults } from './settings/SettingsSearchResults'
 import { SettingsSidebarNavigation } from './settings/SettingsSidebarNavigation'
-import { SETTINGS_GROUPS, type SettingsDetailHeading, type SettingsModule } from './settings/settings-catalog'
+import { connectorHeading, connectorLabel, settingsCategory, type SettingsDetailHeading, type SettingsModule } from './settings/settings-catalog'
 import { settingsCatalog, settingsModules, visibleSettingsSections, settingsNavGroups, type SettingsPageId, type SettingsSectionId } from './settings/settings-modules'
 
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
@@ -324,8 +325,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const openNavigation = (id: string, field?: string) => chooseSection(id as SettingsPageId, field, true)
   const section = searching && showResults ? { title: 'Search results', description: '' } : active === 'overview' ? { title: 'Overview', description: '' } : currentSection!
   const description = showResults ? section.description : detail ? detail.description : subpage?.description ?? section.description
-  const currentGroup = currentSection && SETTINGS_GROUPS.find(group => group.id === currentSection.group)
-  const groupTitle = searching && showResults || !currentGroup ? 'Settings' : currentGroup.title
+  const groupTitle = showResults || !currentSection ? 'Settings' : settingsCategory(currentSection)
   const wideContent = !showResults && (active === 'overview' || currentSection?.wideContent)
   const overviewGroups = settingsNavGroups('')
 
@@ -381,14 +381,17 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
                 {!query.trim() ? <DropdownMenu.RadioItem value="overview" className="settings-section-menu__item" data-settings-target="overview"><span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><OverviewIcon size={15} aria-hidden="true" />Overview</DropdownMenu.RadioItem> : null}
                 {navGroups.map((group) => <Fragment key={group.id}>
                   <DropdownMenu.Label className="settings-section-menu__label"><span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span></DropdownMenu.Label>
-                  {group.items.map((item) => {
+                  {group.items.map((item, index) => {
+                    const heading = connectorHeading(item, group.items[index - 1])
                     const Icon = item.icon
-                    return <Fragment key={item.id}><DropdownMenu.RadioItem value={item.id} className="settings-section-menu__item" data-settings-target={item.id}>
-                      <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" />{item.title}{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
-                    </DropdownMenu.RadioItem>
-                    {!searching ? (item as SettingsModule).subpages?.map(child => <DropdownMenu.RadioItem key={child.field} value={`${item.id}:${child.field}`} className="settings-section-menu__item settings-section-menu__child" data-settings-target={`${item.id}:${child.field}`}>
-                      <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span>{child.title}
-                    </DropdownMenu.RadioItem>) : null}
+                    return <Fragment key={item.id}>
+                      {heading && <DropdownMenu.Label className="settings-connector-heading">{heading}</DropdownMenu.Label>}
+                      <DropdownMenu.RadioItem value={item.id} aria-label={connectorLabel(item)} className="settings-section-menu__item" data-settings-target={item.id}>
+                        <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" />{item.title}{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
+                      </DropdownMenu.RadioItem>
+                      {!searching ? (item as SettingsModule).subpages?.map(child => <DropdownMenu.RadioItem key={child.field} value={`${item.id}:${child.field}`} className="settings-section-menu__item settings-section-menu__child" data-settings-target={`${item.id}:${child.field}`}>
+                        <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span>{child.title}
+                      </DropdownMenu.RadioItem>) : null}
                     </Fragment>
                   })}
                 </Fragment>)}
@@ -404,7 +407,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
         <header className="settings-content__header">
           {detail ? <Button type="button" className="settings-content__back" aria-label={`Back to ${detail.backLabel}`} onClick={detail.onBack}>
             <ThemeNavigationBackIcon size={14} />{detail.backLabel}
-          </Button> : <div className="settings-content__breadcrumb">{groupTitle}{subpage && !showResults ? ` / ${currentSection?.title}` : ''}</div>}
+          </Button> : <div className="settings-content__breadcrumb" data-connector-identity={showResults ? undefined : currentSection?.connectorIdentity}>{groupTitle}{subpage && !showResults ? ` / ${currentSection?.title}` : ''}</div>}
           <h2 ref={titleRef} className="settings-content__title" tabIndex={-1}>{detail?.title ?? (showResults ? section.title : subpage?.title ?? section.title)}</h2>
           <div className="settings-content__actions">
             <span className="settings-content__hint"><kbd>Esc</kbd><span>{query ? 'Clear search' : 'Close'}</span></span>
@@ -414,7 +417,9 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
         </header>
         {searching && showResults ? <SettingsSearchResults results={searchResults} query={query} onChoose={chooseSearchResult} /> : null}
         {active === 'overview' && !(searching && showResults) ? <SettingsOverviewPane config={config} groups={overviewGroups} onOpen={chooseSection} active={visible} notice={unmatchedChannel(navigationRequest)} /> : null}
-        {visited.map(pane => pane !== 'goals' && pane !== 'prompts' ? renderPane(pane) : null)}
+        <ContextHomeProvider>
+          {visited.map(pane => pane !== 'goals' && pane !== 'prompts' ? renderPane(pane) : null)}
+        </ContextHomeProvider>
         <GoalsPromptDraftProvider config={config} enabled={active === 'goals' || active === 'prompts' || visited.includes('goals') || visited.includes('prompts')}>
           {visited.map(pane => pane === 'goals' || pane === 'prompts' ? renderPane(pane) : null)}
         </GoalsPromptDraftProvider>

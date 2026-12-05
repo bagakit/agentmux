@@ -5,7 +5,7 @@ import type { WorkbenchWindowDocument } from './workbench-windows'
 import type { DeliveryAttempt, DeliveryAttemptLookup } from '@agentmux/core'
 import type { PastedImage } from '@agentmux/client-ui/pasted-images'
 import type { AgentMuxBrowserTarget, AgentMuxExternalBrowserPairing } from '@agentmux/core'
-import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
+import type { AgentMuxRpcParams, AgentMuxRpcResult, UserContextMethod, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { MoteGroupMethod } from '@agentmux/core/mote/group'
 
 export type MoteGroupClientMethod = Exclude<MoteGroupMethod, 'space.mote.group.reply' | 'space.mote.group.discuss'> |
@@ -1841,6 +1841,9 @@ export type HostMessageTrustSnapshot = {
 
 export type ThemeFileExportResult = { status: 'saved'; path: string } | { status: 'cancelled' } | { status: 'download-requested' }
 
+export const DESKTOP_CONTEXT_METHODS = ['context.account', 'context.ls', 'context.subscribe', 'context.revoke', 'context.sync'] as const satisfies readonly UserContextMethod[]
+export type DesktopContextMethod = typeof DESKTOP_CONTEXT_METHODS[number]
+
 export const DESKTOP_GOAL_DELEGATION_METHODS = ['goal.delegations', 'goal.collect', 'goal.patrol', 'goal.patrol.continue',
   'goal.plan.review', 'goal.plan', 'goal.plan.assignment', 'goal.plan.active'] as const
 export type DesktopGoalDelegationMethod = typeof DESKTOP_GOAL_DELEGATION_METHODS[number]
@@ -2038,6 +2041,7 @@ export type AgentMuxDesktopApi = {
   moteConnections: {
     call<M extends import('@agentmux/core').MoteConnectionMethod>(method: M, params: import('@agentmux/core').MoteConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<import('@agentmux/core').MoteConnectionResultMap[M]>
   }
+  userContext: { call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]> }
   moteGroup: { call<M extends MoteGroupClientMethod>(method: M, input: AgentMuxRpcParams<M>): Promise<AgentMuxRpcResult<M>> }
   moteDialogue: {
     submitInput(params: import('@agentmux/core/mote-dialogue').MoteThreadInputSubmit): Promise<import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection>
@@ -2622,11 +2626,12 @@ export type LocalRuntimeRecoveryStatus = { state: 'unchanged' | 'restored' }
   | { state: 'connecting'; code?: string }
   | null
 
-export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'moteGroup' | 'topics' | 'spatial'> & {
+export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'userContext' | 'moteGroup' | 'topics' | 'spatial'> & {
   storageRetention: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['storageRetention']>
   workbenchRecovery: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['workbenchRecovery']>
   spatial: Omit<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>>
   topics: { call<M extends import('@agentmux/core').TopicMethod>(method: M, params: import('@agentmux/core').TopicParams<M>): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').TopicResult<M>>> }
+  userContext: { call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<import('./ipc-result').IpcResult<UserContextResultMap[M]>> }
   moteGroup: { call<M extends MoteGroupClientMethod>(method: M, input: AgentMuxRpcParams<M>): Promise<import('./ipc-result').IpcResult<AgentMuxRpcResult<M>>> }
   workbenchClose: { call<M extends import('@agentmux/core').SpaceCloseMethod>(method: M, input: import('@agentmux/core').SpaceCloseParams[M]): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').SpaceCloseResults[M]>> }
   hostRoutes: import('./host-routes.js').PreloadHostRoutes

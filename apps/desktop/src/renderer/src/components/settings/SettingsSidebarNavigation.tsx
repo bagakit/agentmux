@@ -2,7 +2,7 @@ import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { LocalNodeRecoveryDot } from './LocalNodeRecovery'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
-import type { SettingsNavGroup, SettingsModule } from './settings-catalog'
+import { connectorHeading, connectorLabel, type SettingsNavGroup, type SettingsModule } from './settings-catalog'
 
 const OverviewIcon = semanticIconComponent('object.board')
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
@@ -44,19 +44,22 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
           <span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span>{group.id === 'cluster' && !open && nodeAttention ? <LocalNodeRecoveryDot /> : null}<DisclosureIcon size={12} aria-hidden="true" />
         </button>}
         <div id={`settings-nav-${group.id}`} className="settings-nav-items" hidden={!open}>
-          {group.items.map(item => {
+          {group.items.map((item, index) => {
+            const heading = connectorHeading(item, group.items[index - 1])
             const Icon = item.icon
-            return <Fragment key={item.id}><button type="button" className={selected === item.id ? 'selected' : ''} aria-current={selected === item.id ? 'page' : undefined} title={`${item.title}: ${item.description}`} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
-              <Icon size={15} animation={item.selectionAnimation && selected === item.id ? 'selection' : 'none'} /><span><strong>{item.title}</strong></span>{item.id === 'network-node' && open && nodeAttention ? <LocalNodeRecoveryDot /> : null}
-            </button>
-            {!searching && item.subpages ? <div className="settings-nav-children" role="group" aria-label={item.title}>
-              {item.subpages.map(child => {
-                const target = `${item.id}:${child.field}`
-                return <button key={child.field} type="button" data-settings-target={target} className={selected === target ? 'selected' : ''} aria-current={selected === target ? 'page' : undefined} onClick={() => onOpen(item.id, child.field)}>
-                  <span><strong>{child.title}</strong></span>
-                </button>
-              })}
-            </div> : null}
+            return <Fragment key={item.id}>
+              {heading && <h4 className="settings-connector-heading">{heading}</h4>}
+              <button type="button" aria-label={connectorLabel(item)} className={selected === item.id ? 'selected' : ''} aria-current={selected === item.id ? 'page' : undefined} title={`${item.title}: ${item.description}`} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
+                <Icon size={15} animation={item.selectionAnimation && selected === item.id ? 'selection' : 'none'} /><span><strong>{item.title}</strong></span>{item.id === 'network-node' && open && nodeAttention ? <LocalNodeRecoveryDot /> : null}
+              </button>
+              {!searching && item.subpages ? <div className="settings-nav-children" role="group" aria-label={item.title}>
+                {item.subpages.map(child => {
+                  const target = `${item.id}:${child.field}`
+                  return <button key={child.field} type="button" data-settings-target={target} className={selected === target ? 'selected' : ''} aria-current={selected === target ? 'page' : undefined} onClick={() => onOpen(item.id, child.field)}>
+                    <span><strong>{child.title}</strong></span>
+                  </button>
+                })}
+              </div> : null}
             </Fragment>
           })}
         </div>

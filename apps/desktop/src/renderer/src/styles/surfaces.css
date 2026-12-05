@@ -228,7 +228,7 @@
   .settings-sidebar nav { display: none; }
   .settings-section-picker { display: flex; width: 100%; min-width: 0; min-block-size: 46px; white-space: normal; text-align: left; }
   .settings-content { --settings-gutter: var(--sp-4); min-height: 0; flex: 1 1 auto; padding-top: 0; }
-  .settings-content__breadcrumb { display: none; }
+  .settings-content__breadcrumb:not([data-connector-identity]) { display: none; }
   .settings-detection-tools { margin-left: auto; }
   .settings-content__hint { display: none; }
   .settings-content__scroll { padding-block-start: var(--sp-3); }

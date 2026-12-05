@@ -6,7 +6,7 @@ const platform = manualConnectionPlatforms.telegram
 const artwork = new URL('../../../assets/connector-icons/telegram.png', import.meta.url).href
 function ChannelIcon({ size = 14 }: { size?: number | undefined }) { return <img src={artwork} width={size} height={size} alt="" /> }
 export const telegramSettingsModule = {
-  id: 'telegram', archetype: 'console', group: 'conversation-channels', title: platform.title,
+  id: 'telegram', archetype: 'console', group: 'connectors', connectorIdentity: 'agent', title: platform.title,
   description: 'Share conversations with your Agents through a Telegram bot.',
   channel: { adapterId: platform.adapterId, domains: [{ domain: platform.domain, title: platform.title }], icon: ChannelIcon },
   icon: ChannelIcon, keywords: 'telegram channel bot token chat group topic 电报 频道 群 机器人',

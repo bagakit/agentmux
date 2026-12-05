@@ -87,7 +87,7 @@ import type { WorkbenchWindows } from './workbench-windows.js'
 import { WORKBENCH_WINDOW_RESPONSE } from '../shared/workbench-windows.js'
 import { goalRoleInputNote } from '@agentmux/host/goal-role-input'
 import { registerConnectorIpc } from './connector-ipc.js'
-import { DESKTOP_GOAL_DELEGATION_METHODS, type DesktopGoalDelegationMethod } from '../shared/contracts.js'
+import { DESKTOP_CONTEXT_METHODS, DESKTOP_GOAL_DELEGATION_METHODS, type DesktopContextMethod, type DesktopGoalDelegationMethod } from '../shared/contracts.js'
 import { createWorkspaceFileOperations } from './workspace-file-operations.js'
 import { parseGoalDelegationParams, parseGoalDelegationResult, type GoalDelegationParamsMap } from '@agentmux/core/goal-delegation'
 import { observeTerminalBrightness, terminalPaletteChanged, terminalPaletteForAppearance } from './terminal-theme.js'
@@ -216,6 +216,7 @@ import {
 } from 'electron'
 import {
   AgentMuxControlServer,
+  parseUserContextParams,
   connectAgentMuxRpc,
   defaultAgentMuxControlSocketPath,
   agentMuxRpcHttpOptions,
@@ -3057,6 +3058,11 @@ export async function registerIpc(args: {
   registerMoteChatIpc({ handleWithEvent, runtime: args.runtime })
   registerMoteConnectionIpc({ handleWithEvent, runtime: args.runtime })
   registerMoteDialogueIpc({ handleWithEvent, runtime: args.runtime })
+  handle('userContext:call', (method: DesktopContextMethod, params: unknown) => ipcResult(async () => {
+    if (!DESKTOP_CONTEXT_METHODS.includes(method))
+      throw new AgentMuxError('Choose a supported User Context settings action.', 'INVALID_CONTROL_REQUEST')
+    return args.runtime.callOriginalCore('local', method, parseUserContextParams(method, params), { transport: 'unix' })
+  }))
   handle('moteGroup:call', (method: unknown, params: unknown) => ipcResult(async () => {
     if (method === 'space.mote.direct.list' || method === 'space.mote.direct.inspect' || method === 'space.mote.direct.image.read')
       return args.runtime.callOriginalCore('local', method, parseMoteDirectParams(method, params), { transport: 'unix' })

@@ -1,14 +1,12 @@
+import { useMoteHomes } from './useMoteHomes'
 import { sameConnectionApplication } from '@agentmux/core/connections'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { parseMotePreferencesReadResult, type MoteConnectionPreferencesReadResult } from '@agentmux/core/mote-preferences'
 import type { ConnectionHostingTarget } from '../../../../shared/contracts'
 import type { ConnectionRecord } from '@agentmux/core/connections'
 import type { MoteChatConfiguration } from '@agentmux/core/mote-chat'
-import { SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
-import { useScratchTopics } from '../../hooks/useScratchTopics'
-import { scratchMoteTopics } from '../../lib/scratch-topic-snapshots'
 import { moteConnectionChoice, moteConnectionTarget } from '../../lib/mote-connection-default'
 import { api } from '../../lib/api'
 import type { MoteWorkfaceScope } from '../../lib/mote-workface'
@@ -28,13 +26,7 @@ export type MoteIdentityReading = {
 
 /** One metadata read per original Mote, shared by its card and the saved identity library. */
 export function useMoteIdentityReadings(active: boolean, revision: number, hostingTarget?: ConnectionHostingTarget | null) {
-  const workspace = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
-  const bindings = useAppStore(state => state.spaceZoneBindings)
-  const directory = useScratchTopics(workspace?.id ?? null, active)
-  const scopes = useMemo(() => workspace && directory.topics ? scratchMoteTopics(directory.topics).flatMap(topic => {
-    const rootPath = scratchTopicLogicalPath(workspace, topic)
-    return rootPath === null ? [] : [{ topic, workspace, rootPath }]
-  }) : [], [workspace, directory.topics])
+  const { scopes, directory, bindings } = useMoteHomes(active)
   const targets = scopes.map(scope => moteConnectionTarget(scope, bindings)), identity = JSON.stringify([hostingTarget === undefined ? 'default' : hostingTarget, targets])
   const [readings, setReadings] = useState<{ identity: string; items: MoteIdentityReading[]; reading: boolean }>({ identity: '', items: [], reading: false })
   const [attempt, setAttempt] = useState(0), lifetime = useRef(0)

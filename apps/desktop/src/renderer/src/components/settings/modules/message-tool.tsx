@@ -16,7 +16,7 @@ async function saveCompletion(messageToolCompletion: ComposerInputConfig, expect
 
 export const messageToolSettingsModule = {
   id: 'message-tool', archetype: 'preference',
-  group: 'message-tool',
+  group: 'messages',
   title: 'User Input',
   description: 'Input layout, shortcut prefixes, prompt suggestions and sending shortcuts.',
   icon: semanticIconComponent('object.user-input'),

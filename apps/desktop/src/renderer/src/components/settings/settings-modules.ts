@@ -18,6 +18,7 @@ import { messageToolSettingsModule } from './modules/message-tool'
 import { a2aSettingsModule } from './modules/a2a'
 import { automationSettingsModule } from './modules/automation'
 import { profileSettingsModule } from './modules/profile'
+import { humanLarkSettingsModule, contextSourcesSettingsModule, contextAccessSettingsModule, contextSubscriptionsSettingsModule } from './modules/context'
 import { focusSettingsModule } from './modules/focus'
 import { networkNodeSettingsModule } from './modules/network-node'
 import { devicesSettingsModule } from './modules/devices'
@@ -38,7 +39,6 @@ import { derivedActionsSettingsModule } from './modules/derived-actions'
 
 /** The only Renderer composition point. Registration preserves order within each group. */
 export const settingsModules = [
-  profileSettingsModule,
   mobileSettingsModule,
   appearanceSettingsModule,
   notificationsSettingsModule,
@@ -53,6 +53,7 @@ export const settingsModules = [
   diagnosticsRecoverySettingsModule,
   keyboardShortcutsSettingsModule,
   messageToolSettingsModule,
+  inappConversationSettingsModule,
   a2aSettingsModule,
   automationSettingsModule,
   promptsSettingsModule,
@@ -70,11 +71,15 @@ export const settingsModules = [
   devicesSettingsModule,
   networkNodeSettingsModule,
   remoteExecutionSettingsModule,
-  inappConversationSettingsModule,
   larkSettingsModule,
   discordSettingsModule,
   telegramSettingsModule,
-  slackSettingsModule
+  slackSettingsModule,
+  humanLarkSettingsModule,
+  profileSettingsModule,
+  contextSourcesSettingsModule,
+  contextAccessSettingsModule,
+  contextSubscriptionsSettingsModule
 ] as const
 
 export type SettingsSectionId = typeof settingsModules[number]['id']
