@@ -198,7 +198,7 @@
   height: 1px;
   overflow: visible;
   pointer-events: none;
-  color: color-mix(in srgb, var(--green) 86%, var(--text));
+  color: var(--text-2);
 }
 .focus-creation-edge { outline: none; }
 .focus-creation-hit, .focus-creation-underlay, .focus-creation-line, .focus-creation-pulse, .focus-message-terminal {
@@ -210,13 +210,8 @@
 .focus-creation-underlay { stroke: var(--surface-0); stroke-width: 3.25px; }
 :is(.focus-creation-line, .focus-message-terminal) { stroke: currentColor; stroke-width: 1.5px; }
 .focus-creation-ring { fill: none; stroke: currentColor; stroke-width: 1.25px; stroke-dasharray: 2 1.65; stroke-linecap: round; }
-.focus-creation-arrow { fill: context-stroke; }
 .focus-creation-connections[data-preview] :is(.focus-creation-edge, .focus-creation-ring):not([data-preview]) { opacity: .38; }
 .focus-creation-edge[data-preview] :is(.focus-creation-line, .focus-message-terminal) { stroke-width: 2px; }
-.focus-creation-edge[data-focus-message-edge], .focus-creation-ring[data-focus-message-port] {
-  color: var(--blue);
-}
-.focus-creation-edge[data-focus-message-edge] .focus-creation-line { stroke-dasharray: 5 3.5; }
 .focus-creation-ring[data-focus-message-port] { stroke-dasharray: none; fill: var(--surface-0); }
 .focus-message-connection-notice {
   position: sticky;
@@ -236,7 +231,7 @@
 }
 .focus-message-connection-notice button { color: var(--blue); }
 .focus-creation-pulse {
-  stroke: color-mix(in srgb, var(--text) 76%, var(--green));
+  stroke: color-mix(in srgb, var(--text) 76%, currentColor);
   stroke-width: 2.75px;
   stroke-dasharray: 16 100;
   animation: focus-creation-direction 620ms ease-out both;

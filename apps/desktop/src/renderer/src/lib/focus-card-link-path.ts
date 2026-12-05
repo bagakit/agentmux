@@ -160,7 +160,7 @@ function gutterRails(rails: readonly number[], surfaces: readonly CardLinkBox[],
   return [...new Set([...lanes, ...rails.filter(rail => !gaps.some(([low, high]) => rail >= low && rail <= high))])]
 }
 
-export type FocusCardLink = { path: string; terminals: string; bounds: CollaborationBounds; samples: readonly Point[] }
+export type FocusCardLink = { path: string; length: number; terminals: string; bounds: CollaborationBounds; samples: readonly Point[] }
 export function focusCardLink(input: CardLinkInput): FocusCardLink | null {
   const { origin, view, obstacles, channels, radius, bidirectional } = input
   const from = input.from.rect, to = input.to.rect
@@ -193,7 +193,7 @@ export function focusCardLink(input: CardLinkInput): FocusCardLink | null {
       control: reach => inView(fromJoin(entry, reach)) }
   }
   const ends = ports(input.to, true).map(arrival)
-  let best: { start: Point; segments: Segment[]; points: readonly Point[]; clearCurve: boolean } | undefined, bestScore = Infinity
+  let best: { start: Point; segments: Segment[]; points: readonly Point[]; length: number; clearCurve: boolean } | undefined, bestScore = Infinity
   const consider = (departure: RoutePort, end: Arrival, connector: Segment[], detourCost = 0) => {
     const { tip: start } = departure
     const { tip, approachCost } = end
@@ -238,7 +238,7 @@ export function focusCardLink(input: CardLinkInput): FocusCardLink | null {
     const total = score + overlap + occupied * 2
     if (total >= bestScore) return
     bestScore = total
-    best = { start, segments, points, clearCurve: overlap < .01 && approachCost < .01 && extent >= 5 && occupied < 1 }
+    best = { start, segments, points, length, clearCurve: overlap < .01 && approachCost < .01 && extent >= 5 && occupied < 1 }
   }
 
   for (const start of starts) for (const end of ends) {
@@ -306,5 +306,5 @@ export function focusCardLink(input: CardLinkInput): FocusCardLink | null {
   const path = relationPathData(start, segments)
   const end = input.dashed ? relationTerminal(start, segments, arrowClearance, false) : ''
   const begin = input.dashed && bidirectional ? relationTerminal(start, segments, arrowClearance, true) : ''
-  return { path, terminals: begin ? `${end} ${begin}` : end, bounds, samples: best.points.map(relative) }
+  return { path, length: best.length, terminals: begin ? `${end} ${begin}` : end, bounds, samples: best.points.map(relative) }
 }
