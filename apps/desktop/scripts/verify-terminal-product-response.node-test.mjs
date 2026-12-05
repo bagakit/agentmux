@@ -10,7 +10,7 @@ import { runInNewContext } from 'node:vm'
 import { createRequire } from 'node:module'
 import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork, verifyRevealedWork } from './fixtures/terminal-product-response/protocol.mjs'
 import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
-import { installFrameProbe, installTerminalProbe, installHiddenProtocolProbe } from './fixtures/terminal-product-response/observers.mjs'
+import { installFrameProbe, installWindowProbe, installTerminalProbe, installHiddenProtocolProbe } from './fixtures/terminal-product-response/observers.mjs'
 import { measureHistoryScroll } from './fixtures/terminal-product-response/active-reading.mjs'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
@@ -701,12 +701,21 @@ test('the original capture callback separates prior scans, bitmap copies, Main t
       assert.equal(keyCode, 'a')
       echo.resolve({ type: 'output', chunk: { start_byte: 0, end_byte: 1, data: Buffer.from(keyCode) } })
     } }
-  const electron = { BrowserWindow: { getAllWindows: () => [{ webContents }] } }
-  const probe = await runInNewContext(`(${installFrameProbe})({payload: 'test', sdkPath: 'sdk'})`, {
+  const windows = [{ webContents }]
+  const electron = { BrowserWindow: { getAllWindows: () => windows } }
+  const context = {
     process: { getBuiltinModule: () => ({ createRequire: () => id => id === 'electron' ? electron : { CtxmuxClient } }) },
     Buffer, performance: { now: () => now }, setTimeout, clearTimeout, setImmediate(fn) { turn = fn }, clearImmediate() {},
-  })
-  const pending = probe.type({ key: 'a', expected: 'a', bits: [1],
+  }
+  const probe = runInNewContext(`(${installWindowProbe})('test')`, context)
+  const attach = () => runInNewContext(`probe.attachFrames(${installFrameProbe}, { sdkPath: 'sdk' })`, { ...context, probe })
+  const original = windows[0]
+  windows[0] = { webContents }
+  await assert.rejects(attach(), /frame owner changed/)
+  windows[0] = original
+  assert.equal(callback, undefined)
+  await attach()
+  const pending = probe.frames.type({ key: 'a', expected: 'a', bits: [1],
     box: { x: 0, y: 0, width: 4, height: 4, cols: 4, viewportWidth: 4, viewportHeight: 4 } })
   now = 102; turn()
   await received.promise
@@ -838,29 +847,37 @@ test('preserves the last confirmed scroll position and frame gap if the next whe
 })
 
 test('requests focus only on the original private document and never retries activation while waiting', async () => {
-  const expected = { pid: process.pid, userData: 'isolated', rendererDocument: 'file:///private/index.html', token: 'original' }
-  const renderer = {}
+  const expected = { pid: process.pid, userData: 'isolated', rendererDocument: 'file:///out/renderer/index.html', token: 'original' }
+  const renderer = { document: { visibilityState: 'hidden' } }
   const calls = []
-  const app = {
+  let active = false
+  const app = Object.assign(new EventEmitter(), {
+    isActive: () => active,
     getPath(name) { assert.equal(name, 'userData'); return expected.userData },
     focus(options) { calls.push(['app', options.steal]) },
+  })
+  const owner = Object.assign(new EventEmitter(), {
+    id: 7, focus() { calls.push(['window', this.id]) }, isFocused: () => true, isVisible: () => true, isMinimized: () => false,
+    webContents: Object.assign(new EventEmitter(), {
+      id: 8, isFocused: () => true, getURL: () => expected.rendererDocument, executeJavaScript: code => runInNewContext(code, renderer),
+    }),
+  })
+  const electron = { app, BrowserWindow: { getAllWindows: () => [owner], getFocusedWindow: () => owner } }
+  let probe
+  const create = emulated => {
+    probe = runInNewContext(`(${installWindowProbe})('test')`, {
+      process: { getBuiltinModule: () => ({ createRequire: () => id => { assert.equal(id, 'electron'); return electron } }) },
+    })
+    return responseWindow({ evaluate: code => runInNewContext(code, { probe, process }) },
+      { evaluate: code => runInNewContext(code, renderer) }, emulated)
   }
-  const owner = { id: 7, focus() { calls.push(['window', this.id]) }, webContents: {
-    id: 8, getURL: () => expected.rendererDocument, executeJavaScript: code => runInNewContext(code, renderer),
-  } }
-  const probe = {
-    activateOnce: (activate, target) => activate({ app }, owner, target),
-    readFocus() {
-      const appActive = calls.length > 2
-      calls.push(['read'])
-      return { windowId: 7, contentsId: 8, after: {
-        focusedWindowId: 7, appActive, windowFocused: true, contentsFocused: true, visible: true, minimized: false,
-      } }
-    },
+  const waitFor = async (_, observe) => {
+    assert.equal(await observe(), false)
+    active = true
+    assert.equal(await observe(), false, 'Native focus alone cannot reveal a hidden Renderer')
+    renderer.document.visibilityState = 'visible'
+    assert.equal(await observe(), true)
   }
-  const create = emulated => responseWindow({ evaluate: code => runInNewContext(code, { probe, process }) },
-    { evaluate: code => runInNewContext(code, renderer) }, emulated)
-  const waitFor = async (_, observe) => { assert.equal(await observe(), false); assert.equal(await observe(), true) }
   await assert.rejects(create(true).acquire({}, expected, waitFor), /emulated/)
   for (const wrong of [{ pid: -1 }, { userData: 'different' }, { rendererDocument: 'different' }]) {
     await assert.rejects(create(false).acquire({}, { ...expected, ...wrong }, waitFor), /unverified/)
@@ -871,9 +888,14 @@ test('requests focus only on the original private document and never retries act
   owner.webContents.executeJavaScript = readToken
   assert.deepEqual(calls, [])
   const receipt = {}
-  await create(false).acquire(receipt, expected, waitFor)
-  assert.deepEqual(calls, [['app', true], ['window', 7], ['read'], ['read']])
+  const monitor = create(false)
+  await monitor.acquire(receipt, expected, waitFor)
+  await assert.rejects(monitor.acquire({}, expected, waitFor), /already requested/)
+  assert.deepEqual(calls, [['app', true], ['window', 7]])
   assert.equal(receipt.activation.observed.after.appActive, true)
+  assert.equal(receipt.activation.rendererVisible, true)
+  runInNewContext('globalThis.privateResponseToken = undefined', renderer)
+  await assert.rejects(probe.attachFrames(installFrameProbe, { sdkPath: 'sdk' }), /Renderer changed/)
 })
 
 test('warm-up and post-arrival frames do not cover a wheel action that never sampled an interval', async () => {

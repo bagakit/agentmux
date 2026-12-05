@@ -20,7 +20,7 @@ import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-pr
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
-import { findVisibleTerminal, findVisibleTerminalRecord, installFrameProbe, installHiddenProtocolProbe, installTerminalProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
+import { findVisibleTerminal, findVisibleTerminalRecord, installFrameProbe, installWindowProbe, installHiddenProtocolProbe, installTerminalProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
 
 const foregroundRequired = process.argv[2] === '--foreground'
 const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(foregroundRequired ? 3 : 2)
@@ -257,7 +257,7 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
   if (background) assert.equal(await view(background.regionId), null, 'Expected a hidden background PTY View')
   const terminal = await waitFor('the visible focused terminal', () => view(foreground.regionId))
   assert.equal(terminal.focused, true)
-  const clockBefore = await main.evaluate('probe.clockBracket()')
+  const clockBefore = await main.evaluate('probe.frames.clockBracket()')
   const readBusy = async () => {
     const { metrics } = await renderer.call('Performance.getMetrics')
     return metrics.find(metric => metric.name === 'TaskDuration').value
@@ -269,7 +269,7 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
       const byte = key.charCodeAt(0)
       try {
         const started = performance.now()
-        const observed = await main.evaluate(`probe.type(${JSON.stringify({ key, expected: markerRecord(byte), bits: markerBits(byte), box: terminal.box })})`)
+        const observed = await main.evaluate(`probe.frames.type(${JSON.stringify({ key, expected: markerRecord(byte), bits: markerBits(byte), box: terminal.box })})`)
         return { key, probeRoundTripMs: performance.now() - started, ...observed }
       } catch (error) {
         return { key, error: error.message }
@@ -287,7 +287,7 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
   measurement.samples.forEach((sample, index) => Object.assign(sample, terminalTimings[index]))
   measurement.parsedCount = terminalTimings.filter(row => Number.isFinite(row.parsedAtRendererMs)).length
   measurement.renderedCount = terminalTimings.filter(row => Number.isFinite(row.renderedAtRendererMs)).length
-  const clockAfter = await main.evaluate('probe.clockBracket()')
+  const clockAfter = await main.evaluate('probe.frames.clockBracket()')
   correlateKeyFrames(measurement, clockBefore, clockAfter, keyFrames)
   measurement.renderer.taskDurationMs = (busyAfter - busyBefore) * 1000
   const after = await sdk.status(foreground.runId)
@@ -381,6 +381,12 @@ try {
   assert.equal(await realpath(fileURLToPath(rendererDocument)), await realpath(join(payload, 'out/renderer/index.html')))
   const release = await jsonFile(join(payload, 'out/renderer/release.json'))
   receipt.identity.loadedRenderer = { id: release.id, identity: release.identity }
+  await main.evaluate(`void (globalThis.probe = (${installWindowProbe})(${JSON.stringify(payload)}))`)
+  if (foregroundRequired) {
+    phase = 'acquire-private-foreground'
+    await monitor.acquire(receipt, { pid: desktop.pid, userData, rendererDocument, token: randomUUID() }, waitFor)
+  }
+  phase = 'open-workspace'
   await click('.project-rail-row[data-workspace-id="probe-space"]')
 
   phase = 'open-real-ptys'
@@ -425,13 +431,9 @@ try {
   await click(`[data-workbench-region-id="${foreground.regionId}"] .xterm-screen`)
   assert.ok((await view(foreground.regionId)).focused)
   await renderer.evaluate(`globalThis.productTerminalProbe = (${installTerminalProbe})((${findVisibleTerminal})(${JSON.stringify(foreground.regionId)}))`)
-  await main.evaluate(`(async () => { globalThis.probe = await (${installFrameProbe})(${JSON.stringify({
-    payload, sdkPath, socketPath, runId: foreground.runId,
-  })}); return true })()`)
-  if (foregroundRequired) {
-    phase = 'acquire-private-foreground'
-    await monitor.acquire(receipt, { pid: desktop.pid, userData, rendererDocument, token: randomUUID() }, waitFor)
-  }
+  await main.evaluate(`probe.attachFrames(${installFrameProbe}, ${JSON.stringify({
+    sdkPath, socketPath, runId: foreground.runId,
+  })})`)
   phase = 'idle'
   await runCase('idle', 'abcdefghijklmnopqrst', foreground, sdk)
   phase = 'background-pty'

@@ -79,21 +79,57 @@ export function installHiddenProtocolProbe(terminal, expectedReplies) {
   }
 }
 
-// The passive pixel callback uses the private Main clock, as does the original
-// PTY echo observed by the SDK. It has no OS presentation timestamp.
-export async function installFrameProbe({ payload, sdkPath, socketPath, runId }) {
+// Pin the private window before any UI operation. Screen sampling and SDK
+// attachment must wait for the idle PTY boundary on that same window.
+export function installWindowProbe(payload) {
   const originalRequire = process.getBuiltinModule('module').createRequire(payload + '/package.json')
   const electron = originalRequire('electron')
-  const windows = electron.BrowserWindow.getAllWindows().filter(window => /\/out\/renderer\//.test(window.webContents.getURL()))
-  if (windows.length !== 1) throw new Error('Expected one packaged primary frame owner')
-  const contents = windows[0].webContents
-  const { CtxmuxClient } = originalRequire(sdkPath)
+  function primary() {
+    const windows = electron.BrowserWindow.getAllWindows().filter(window => /\/out\/renderer\//.test(window.webContents.getURL()))
+    if (windows.length !== 1) throw new Error('Expected one packaged primary frame owner')
+    return windows[0]
+  }
+  const owner = primary(), contents = owner.webContents
+  let stopFocusWatch, activation
+  return {
+    activateOnce(activate, expected) {
+      if (activation) throw new Error('Private foreground activation was already requested')
+      activation = expected
+      return activate(electron, owner, expected)
+    },
+    readFocus(watch) {
+      return watch(electron, owner)()
+    },
+    startFocusWatch(watch) {
+      stopFocusWatch = watch(electron, owner)
+    },
+    stopFocusWatch() {
+      const stop = stopFocusWatch
+      stopFocusWatch = undefined
+      return stop()
+    },
+    async attachFrames(install, { sdkPath, socketPath, runId }) {
+      if (primary() !== owner || owner.webContents !== contents) throw new Error('Private frame owner changed')
+      if (activation && (contents.getURL() !== activation.rendererDocument ||
+        await contents.executeJavaScript('globalThis.privateResponseToken') !== activation.token)) throw new Error('Private Renderer changed')
+      this.frames = await install(contents, originalRequire(sdkPath), { socketPath, runId })
+    },
+    dispose() {
+      stopFocusWatch?.()
+      this.frames?.dispose()
+    },
+  }
+}
+
+// The passive pixel callback uses the private Main clock, as does the original
+// PTY echo observed by the SDK. It has no OS presentation timestamp.
+export async function installFrameProbe(contents, { CtxmuxClient }, { socketPath, runId }) {
   const sdk = new CtxmuxClient({ socketPath })
   const initial = await sdk.status(runId)
   const attachment = await sdk.attach(runId, initial.latest_output_bytes)
   let cursor = initial.latest_output_bytes
   if (attachment.snapshot.replay.truncated || attachment.snapshot.replay.chunks.length) throw new Error('Unexpected replay at the idle probe boundary')
-  let active, error, stopFocusWatch, activationRequested = false
+  let active, error
   void (async () => {
     for await (const event of attachment.events()) {
       if (event.type !== 'output') {
@@ -155,22 +191,6 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
     active.complete()
   })
   return {
-    activateOnce(activate, expected) {
-      if (activationRequested) throw new Error('Private foreground activation was already requested')
-      activationRequested = true
-      return activate(electron, windows[0], expected)
-    },
-    readFocus(watch) {
-      return watch(electron, windows[0])()
-    },
-    startFocusWatch(watch) {
-      stopFocusWatch = watch(electron, windows[0])
-    },
-    stopFocusWatch() {
-      const stop = stopFocusWatch
-      stopFocusWatch = undefined
-      return stop()
-    },
     async clockBracket() {
       if (error) throw error
       const start = performance.now()
@@ -204,7 +224,6 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
       })
     },
     dispose() {
-      stopFocusWatch?.()
       contents.endFrameSubscription()
       attachment.close()
     },

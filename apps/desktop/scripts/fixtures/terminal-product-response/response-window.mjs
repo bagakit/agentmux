@@ -185,11 +185,13 @@ export function responseWindow(main, renderer, focusEmulated) {
       assert.equal(focusEmulated, false, 'Cannot activate a focus-emulated diagnostic')
       await renderer.evaluate(`void (globalThis.privateResponseToken = ${JSON.stringify(expected.token)})`)
       receipt.activation = await main.evaluate(`probe.activateOnce(${activatePrivateWindow}, ${JSON.stringify(expected)})`)
-      await waitFor('the original private native window to receive focus', async () => {
+      await waitFor('the original private native window and its visible Renderer to receive focus', async () => {
         const observed = await main.evaluate(`probe.readFocus(${watchWindowFocus})`)
         receipt.activation.observed = observed
+        // Chromium may still be occluded after Electron confirms native focus.
+        receipt.activation.rendererVisible = await renderer.evaluate(`globalThis.privateResponseToken === ${JSON.stringify(expected.token)} && document.visibilityState === 'visible'`)
         return observed.windowId === receipt.activation.windowId && observed.contentsId === receipt.activation.contentsId &&
-          focused(observed.after, observed.windowId)
+          focused(observed.after, observed.windowId) && receipt.activation.rendererVisible
       })
     },
     async start(terminal = 'undefined', collectKeys = false) {
