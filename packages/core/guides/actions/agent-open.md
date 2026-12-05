@@ -30,8 +30,16 @@ placed in another local Zone. `--prompt` supplies an optional first instruction.
 Check the original operation with `space inspect --operation-id ID`. The
 opening receipt and `agent inspect` expose the confirmed direct parent.
 
+For a single-source custom action, `agent open --derive ACTION --from-session SID`
+expands the saved action into a new Agent or a native fork. Choose a destination
+and, for a new Agent, a permitted Executor if no default is set. Use
+`agent learning prepare --input FILE|-` for Pass on experience.
+
 Submitting a Takeover requires the original person or device. A managed Agent can
-discover candidates with its own credential. For Takeover, use
+discover candidates with its own credential. To hand work to an existing Session,
+see [the Agent guide](../modules/agent.md "amux:ref code") and
+`amux --help agent takeover deliver`. Opening a view with `--session` does not
+deliver a task. For a new Agent taking over, use
 `agent open --executor EXECUTOR --takeover-source FILE|-` with an
 explicit `--operation-id` and an existing background destination. The source JSON is
 `{hostId,agentSessionId,organization:{runtimeId,spaceId}|null,expectedRun?,expectedRuntimeId?,closeOperationId?,automationOperationId?}`. A saved
@@ -98,7 +106,7 @@ context at the original owner. Cancel using the complete original request with
 its Main intent. A confirmed cancellation prevents any Main binding not yet
 dispatched and preserves the created Agent and any existing binding.
 
-Read `agent takeover ls --input FILE|-` with
+For creation relations, read `agent takeover ls --input FILE|-` with
 `{expectedRuntimeId,direction:"incoming"|"outgoing",subject:{runtimeId,agentSessionId},limit?}`.
 Select the exact original admission Core and follow each `nextCursor` with that same
 query. Incoming names the created Agent; outgoing names the original managed Agent.

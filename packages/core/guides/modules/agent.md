@@ -69,14 +69,65 @@ trust and upgrade are distinct reasons only when their native evidence exists.
 Use the original terminal for required confirmation, then inspect or rejoin that same
 input. No check automatically approves a request or resends an unknown delivery.
 
-For a new Agent taking over original work at a chosen destination, read agent open
---help and [space](space.md "amux:ref args"). Core qualifies the source and supplies its context; keep
-the exact operation for inspection. `agent takeover ls` reads selected-owner
-relations. A managed Agent can read its own incoming relations with its exact
+## Derive and Take over
+
+Derive uses one or more source Agents as context for a task performed by one
+recipient. A normal message to an existing Session leaves responsibility with
+the original owner. A single-source Take over has its own handoff receipt.
+Only an authenticated user or device can submit that operation. The original
+Session stays open unless explicitly selected for closure.
+
+For an existing recipient, verify the exact Host, Session, Runtime and Run with
+the original owner. A name, a mention or a directory match grants no permission.
+Use `agent takeover deliver --input FILE|-`. Keep the complete original JSON.
+This example uses two distinct Sessions on the same confirmed Runtime.
+
+```json
+{
+  "operationId": "handoff-1",
+  "source": {
+    "hostId": "local", "expectedRuntimeId": "runtime-1",
+    "agentSessionId": "source-session", "expectedRun": { "runId": "source-run" },
+    "organization": null
+  },
+  "recipient": {
+    "hostId": "local", "expectedRuntimeId": "runtime-1",
+    "agentSessionId": "recipient-session", "expectedRun": { "runId": "recipient-run" }
+  }
+}
+```
+
+Replace the example identities with the original observations. Choose a delivery
+ID of up to 128 ASCII letters, digits, underscores or hyphens, starting with a
+letter or digit. Include `recipient.inputEpoch` when present. Use the source
+locator from `agent open --takeover-source`, including the original organization
+when known. Retain `source.expectedRun` when observed. Request a Stop only with
+that exact Run and a distinct `source.closeOperationId`. Omit the close operation
+ID to leave the source running.
+
+Request an authorized Automation transfer with a distinct
+`source.automationOperationId`. Both Sessions must share the same local owner
+and the same authorized execution directory. Confirm delivery before either
+action. When both are selected, transfer must confirm before Stop.
+
+Run `agent takeover deliver inspect --input FILE|-` with that identical JSON
+for a read-only check. Read `handoff`, `issues`, `automationTransfer` and
+`sourceStop` separately. Only `handoff: "confirmed"` establishes delivery.
+While `inputStatus` is `waiting`, keep checking. Verify task completion separately.
+For `unconfirmed` or `not-found`, preserve the request and check the original
+owner. Never mint a second operation for an unknown outcome. To explicitly continue,
+repeat the same delivery request. The recipient keeps its own Session, parent
+and Mote roles. This operation has no creation record in `agent takeover ls`.
+
+For a new Agent taking over at a chosen destination, read `amux --help --full agent open`
+and [space](space.md "amux:ref args"). Core qualifies the source and supplies its context.
+Keep the exact operation for inspection. `agent takeover ls` reads selected-owner
+creation relations. A managed Agent can read its own incoming relations with its exact
 execution Runtime and Session. Consult the original user or device for private
 source evidence or diagnostics according to their existing authorization.
 
-For an explicitly cancelled Takeover, read `agent takeover cancel --help` and submit
+To cancel remaining steps of a Takeover submitted through `agent open`,
+read `amux --help agent takeover cancel` and submit
 its complete original request with a distinct cancellation operation. The input is
 `{expectedRuntimeId,operationId,request}`; expectedRuntimeId names the original spatial
 admission Core, not the source Agent's execution Core. After a missing reply, use
@@ -88,6 +139,8 @@ Unconfirmed effects stay unknown; the read does not acknowledge a lost disk-writ
 Explicitly continuing the same cancellation may use its retained control ID after checking;
 new work after confirmed cancellation needs a fresh explicitly chosen Takeover intent.
 
+
+## Session setup and Provider capabilities
 
 To create from an existing Browser, first read [browser](browser.md "amux:ref args") and browser agent-workspace
 prepare --help. Its ready receipt supplies the original execution Workspace; preparation

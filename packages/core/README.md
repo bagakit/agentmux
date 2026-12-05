@@ -240,7 +240,9 @@ Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作�
 
 空间命令从 `@agentmux/core/control` 使用类型化请求和报告。`agent open` 创建 Agent，或为已有 Session 增加一个投影；`space mv` 只移动指定的 Region。执行 cwd、AgentSession 与 Run 身份各自保持不变。
 
-`amux agent ls` 当前可按 Provider、状态和活动时间筛选。Workspace 筛选仍是目录的目标能力，当前 CLI 与 JSON-RPC 均未提供该参数。可用参数见 `amux agent ls --help`。
+`amux agent ls` 当前可按 Provider、状态和活动时间筛选。Workspace 筛选仍是目录的目标能力，当前 CLI 与 JSON-RPC 均未提供该参数。可用参数见 `amux --help agent ls`。已载入的引用与接收者候选可经 `amux focus agents` 查询。目录表示可发现的对象，投递资格由具体操作核对。
+
+Derive 使用一个或多个来源 Agent 的上下文，让一个目标 Agent 执行指令。新建接手使用 `agent.open` 的 `takeover-agent`，沿空间操作核对创建和首条输入。指定已有 Agent 正式接手时，使用 `agent.takeover.deliver` 和只读的 `agent.takeover.deliver.inspect`，保留双方会话和创建关系。两种接手默认都保留来源。普通消息的入队回执不能确认接手。示例见 [Agent 指南](guides/modules/agent.md#derive-and-take-over)。
 
 ### 事件订阅
 

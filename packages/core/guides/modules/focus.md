@@ -26,7 +26,13 @@ To inspect a whole group independently, copy its `scope` from `amux focus ls`
 and pass that scope to `amux focus read --group -`. For one JSON page at a time,
 use `--input`. Its schema and cursor rules are in `amux focus read --help`.
 
-Use `amux focus agents` to browse the loaded Agent reference directory. Add
+Use `amux focus agents` to browse the same loaded directory as Agent mentions
+and existing-recipient selection. For broader Session discovery, including
+retired and unavailable records, use `amux agent ls`. These reads grant no
+delivery rights. A saved group selection identifies sources for context and
+does not choose who receives the task.
+
+With `amux focus agents`, add
 `--query TEXT` to find a name, Session ID, Host or project. An exact name or ID
 takes priority, followed by prefixes and other matches. Within each tier,
 pinned Agents appear first, then Agents with the most recent known task activity.
