@@ -84,6 +84,8 @@ it('a cancelled Note request remains cancelled before validating a superseded bl
 })
 
 it.each(['invalid', 'unavailable'] as const)('a cancelled Note read ignores its late %s result', async result => {
+  // A resident document is reused immediately. Exercise a pending file read.
+  useAppStore.setState({ documents: { [documentKey(workspace.id, attachment.path)]: attachment }, dirtyDocuments: {} })
   let release!: (value: Awaited<ReturnType<typeof api.files.read>>) => void
   vi.mocked(api.files.read).mockImplementation(() => new Promise(resolve => { release = resolve }))
   const controller = new AbortController(), selected = vi.fn()
