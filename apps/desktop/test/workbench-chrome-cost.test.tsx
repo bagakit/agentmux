@@ -9,9 +9,11 @@ import { rpcControlRequest } from '../../../packages/core/src/rpc-business-codec
 import { App } from '../src/renderer/src/App'
 import { BrowserRegionContent } from '../src/renderer/src/components/BrowserRegionContent'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
+import { WorkbenchRegionOwners } from '../src/renderer/src/components/WorkbenchRegionOwners'
 import * as tabActions from '../src/renderer/src/lib/workbench-tab-actions'
 import * as tabHandoff from '../src/renderer/src/lib/tab-control-handoff'
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
+import { awaitOriginalWorkbenchHost, originalWorkbenchHost, subscribeWorkbenchWindows } from '../src/renderer/src/lib/workbench-window-registry'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { api } from '../src/renderer/src/lib/api'
 import { createSpatialSessionSelector, spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
@@ -275,15 +277,16 @@ it('mounts saved Launcher editors on first display and retains the original draf
     agentComposerDrafts: expectedDrafts, prewarmTerminal: prewarm })
 
   await dom.render(<App />)
-  const originalRegion = region(regionId), originalTerminal = terminal(original.active.id)
-  expect(originalRegion).not.toBeNull()
+  const originalTerminal = terminal(original.active.id)
+  expect(region(regionId)).toBeNull()
   expect(originalTerminal).not.toBeNull()
-  const editors = () => launchers.flatMap(tab => Array.from(region(tab.layout.activeRegionId).querySelectorAll('.launch-surface')))
+  const editors = () => dom.container.querySelectorAll('.launch-surface')
   expect(editors()).toHaveLength(0)
   expect(prewarm).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts).toBe(expectedDrafts)
 
   await act(async () => useAppStore.getState().selectWorkspace(workspaceId))
+  const originalRegion = region(regionId)
   const editor = originalRegion.querySelector('[aria-label="Agent prompt"]')
   expect(editor?.textContent).toBe(draft)
   expect(editors()).toHaveLength(1)
@@ -296,6 +299,28 @@ it('mounts saved Launcher editors on first display and retains the original draf
   expect(useAppStore.getState().agentComposerDrafts).toBe(expectedDrafts)
 })
 
+it('carries a previously displayed launcher into a new hidden Tab without replacing its editor', async () => {
+  const { active, drafts } = scene(2)
+  const regionId = 'saved-editor', workspaceId = active.id
+  const place = (id: string) => ({
+    tabs: { [id]: createWorkbenchTab(id, { kind: 'launcher', regionId, workspaceId }) },
+    layouts: { [workspaceId]: createWorkspaceLayout('launcher-group', [id]) }
+  })
+  useAppStore.setState({ ...place('source'), agentComposerDrafts: { ...drafts, [regionId]: 'original input' } })
+  const view = (visible: boolean) => <WorkbenchRegionOwners>
+    <WorkspaceWorkbench workspaceId={workspaceId} visible={visible} />
+  </WorkbenchRegionOwners>
+  await dom.render(view(true))
+  const editor = () => region(regionId)?.querySelector('[aria-label="Agent prompt"]')
+  const original = editor()
+  expect(original?.textContent).toBe('original input')
+  await dom.render(view(false))
+  await act(async () => useAppStore.setState(place('destination')))
+  expect(editor()).toBe(original)
+  await dom.render(view(true))
+  expect(editor()).toBe(original)
+})
+
 function coldBrowser(id: string, workspaceId: string): BrowserWorkbenchSurface {
   return {
     id, browserId: id, regionId: 'region-' + id, kind: 'browser', workspaceId, mode: 'normal',
@@ -304,6 +329,52 @@ function coldBrowser(id: string, workspaceId: string): BrowserWorkbenchSurface {
     canGoBack: false, canGoForward: false, error: null, driving: false, appLinkPrompt: null
   }
 }
+
+it.each([1, 64])('keeps %i restored pages addressable without building their portal trees', async count => {
+  const { active, drafts } = scene(2)
+  const pages = Array.from({ length: count }, (_, i) => coldBrowser('saved-' + i, active.id))
+  const tabs = Object.fromEntries(pages.map(page => [page.id, createWorkbenchTab(page.id, page)]))
+  const groupId = 'saved-group'
+  const layout = createWorkspaceLayout(groupId, Object.keys(tabs))
+  useAppStore.setState({ tabs, layouts: { [active.id]: layout } })
+  const registrations = vi.spyOn(HTMLElement.prototype, 'addEventListener')
+  const portalListeners = () => registrations.mock.contexts.filter(node =>
+    node.matches('.retained-workbench-view, .retained-workbench-region')).length
+  const restore = vi.spyOn(api.browser, 'restore')
+  await dom.render(<WorkspaceWorkbench workspaceId={active.id} visible={false} />)
+  const page = pages.at(-1)!
+  const target = { kind: 'region' as const, displayWorkspaceId: active.id, groupId, tabId: page.id, regionId: page.regionId }
+  expect(useAppStore.getState().tabs).toBe(tabs)
+  expect(useAppStore.getState().layouts[active.id]).toBe(layout)
+  expect(portalListeners()).toBe(0)
+  expect(dom.container.querySelectorAll('[data-workbench-region-id]')).toHaveLength(0)
+  expect(originalWorkbenchHost(target)).toBeNull()
+
+  // An independent window can request an original Region before Space ever selected it.
+  const request = awaitOriginalWorkbenchHost(target)
+  const cancelled = new AbortController()
+  const interrupted = awaitOriginalWorkbenchHost(target, cancelled.signal)
+  cancelled.abort()
+  await expect(interrupted).rejects.toThrow('observation ended')
+  const changed = vi.fn()
+  const unsubscribe = subscribeWorkbenchWindows(changed)
+  try {
+    await dom.render(<WorkspaceWorkbench workspaceId={active.id} visible={false} windowTargets={[{ windowId: 'window', target }]} />)
+    expect(changed).not.toHaveBeenCalled()
+  } finally { unsubscribe() }
+  const entry = originalWorkbenchHost(target)
+  expect(entry).not.toBeNull()
+  expect(await request).toBe(entry)
+  const first = region(page.regionId)
+  expect(entry!.host.contains(first)).toBe(true)
+  await dom.render(<WorkspaceWorkbench workspaceId={active.id} visible={false} />)
+  expect(region(page.regionId)).toBe(first)
+  expect(portalListeners()).toBeGreaterThan(0)
+  expect(dom.container.querySelectorAll('[data-workbench-region-id]')).toHaveLength(1)
+  expect(surfaceLoad.requests).not.toContain('Browser')
+  expect(restore).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
 
 it('loads only the original cold Browser being displayed and keeps its native owner on return', async () => {
   const original = scene(4)
@@ -322,7 +393,7 @@ it('loads only the original cold Browser being displayed and keeps its native ow
   try {
     surfaceLoad.held = 'Browser'
     await dom.render(<App />)
-    expect(region(browser.regionId)).not.toBeNull()
+    expect(region(browser.regionId)).toBeNull()
     expect(surfaceLoad.requests).not.toContain('Browser')
     expect(restore).not.toHaveBeenCalled()
     await act(async () => useAppStore.getState().selectWorkspace(first.id))
@@ -333,7 +404,7 @@ it('loads only the original cold Browser being displayed and keeps its native ow
     expect(restore).toHaveBeenCalledExactlyOnceWith(browser.id, {
       workspaceId: first.id, profileId: browser.profileId, mode: browser.mode, viewport: browser.viewport
     })
-    expect(region(otherBrowser.regionId).querySelector('[data-browser-surface]')).toBeNull()
+    expect(region(otherBrowser.regionId)).toBeNull()
     await act(async () => useAppStore.getState().selectWorkspace(original.active.id))
     await act(async () => useAppStore.getState().selectWorkspace(first.id))
     expect(region(browser.regionId).querySelector('[data-browser-surface="cold-browser"]')).not.toBeNull()

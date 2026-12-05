@@ -7,6 +7,7 @@ const chromeGate = 'surfaceVisible && !conversationChrome && <TopRowLeadingChrom
 const surfaceEntries = { Focus: 'GlobalFocusSurface', Recall: 'GlobalRecallSurface', Survey: 'GlobalSurveySurface', Goals: 'GlobalBoardSurface' } as const
 const goalsLoader = "const loadGoals = () => import('./components/GlobalBoardSurface').then(module => module.GlobalBoardSurface)"
 const mutations = {
+  'eager-restored-portals': ['/components/WorkspaceWorkbench.tsx', 'if (!useRetainedView(requested)) return null', 'useRetainedView(true)'],
   'retain-hidden-tab-menu': ['/components/WorkspaceWorkbench.tsx', 'const bindingMenuOpen = visible && menuRequested\n  if (!visible && menuRequested) setBindingMenuOpen(false)', 'const bindingMenuOpen = menuRequested'],
   'retain-conversation-tab-menu': ['/components/WorkspaceWorkbench.tsx', '<WorkbenchTabNavigation visible={surfaceVisible && !conversationChrome}', '<WorkbenchTabNavigation visible={surfaceVisible}'],
   'focus-hidden-tab': ['/components/WorkbenchTabContextMenu.tsx', 'if (props.hidden) keyboardTrigger.current = null', ''],
