@@ -528,6 +528,8 @@ type InputStartupRead = {
   retry?: ReturnType<typeof setTimeout>
 }
 
+const INPUT_TARGET_RECHECK_DELAYS = [500, 1_000, 2_000, 4_000, 8_000] as const
+
 type InputWaitingContext = {
   ref: AgentInputWaitRef
   input: AgentMuxAgentPromptInput
@@ -547,6 +549,8 @@ type InputWaitingContext = {
   confirmPersistence?: true
   storageRetries?: number
   storageRetry?: ReturnType<typeof setTimeout> | undefined
+  targetRetries?: number
+  targetRetry?: ReturnType<typeof setTimeout> | undefined
 }
 
 type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'authority' | 'messageContinuation' | 'scheduledThreadContinuation'> & {
@@ -9608,6 +9612,7 @@ export class AgentMuxClient {
             controller.signal.addEventListener('abort', () => {
               const interruptedRecheck = context.storageRetry !== undefined
               clearTimeout(context.storageRetry)
+              clearTimeout(context.targetRetry)
               context.storageRetry = undefined
               accepted?.release()
               if (this.inputWaitingContexts.get(id) === context) this.inputWaitingContexts.delete(id)
@@ -9693,6 +9698,8 @@ export class AgentMuxClient {
   }
 
   private async advanceInputWaiting(context: InputWaitingContext): Promise<void> {
+    clearTimeout(context.targetRetry)
+    context.targetRetry = undefined
     const key = context.ref.key
     const release = () => { context.controller.abort() }
     const saved = context.confirmPersistence
@@ -9713,11 +9720,13 @@ export class AgentMuxClient {
       return
     }
     const continuation = this.isRetainedHumanInput(saved.intent) || context.messageContinuation === true || context.scheduledThreadContinuation === true
-    const waiting = async (reason: import('./agent-input-wait.js').AgentInputWaitReason) => {
+    let recheckTarget = false
+    const waiting = async (reason: import('./agent-input-wait.js').AgentInputWaitReason, transientTarget = false) => {
       context.runtimeWake = reason.wake === 'runtime-restored'
       context.sessionWake = reason.wake === 'session-restored' || reason.wake === 'runtime-restored' && continuation
       if (!context.runtimeWake && !context.sessionWake) context.requested = false
       const recorded = await this.messageQueue.recordInputWaiting(context.ref, reason)
+      recheckTarget = recorded && transientTarget && reason.wake === 'session-restored'
       const failure = reason.phase === 'native-environment' ? reason.observation?.failure : reason.failure
       if (!recorded && failure) this.publisher.publish({ type: 'agent-error', agentSessionId: key.agentSessionId,
         code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED', message: failure.message, failure,
@@ -9880,6 +9889,8 @@ export class AgentMuxClient {
                 failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now(), run: attemptRun } })
             }
           }
+          const transientTarget = targetReadFailure !== undefined ||
+            !targetChanged && error instanceof AgentMuxError && error.code === 'STALE_AGENT_SESSION'
           await waiting(context.controller.signal.aborted
           ? { phase: 'observer', reason: 'observer-stopped', wake: 'explicit-rejoin', failure: deliveryFailure(error), observation: { phase: preparationPhase } }
           : authorizationFailed
@@ -9892,8 +9903,23 @@ export class AgentMuxClient {
           ? { phase: 'session', reason: 'session-resume-needed', wake: 'session-restored', failure: deliveryFailure(error) }
           : error instanceof AgentMuxError ? { phase: 'input-environment', reason: targetChanged ? 'original-target-changed' : 'original-input-unconfirmed', wake: 'explicit-rejoin',
             failure: deliveryFailure(error), observation: { phase: preparationPhase } }
-          : { phase: 'service', reason: 'observation-failed', wake: 'explicit-rejoin', failure: deliveryFailure(error), observation: { phase: preparationPhase } })
+          : { phase: 'service', reason: 'observation-failed', wake: 'explicit-rejoin', failure: deliveryFailure(error), observation: { phase: preparationPhase } },
+          transientTarget)
         }
+      }
+    }
+    // A failed target observation can recover without a Session event. Keep
+    // this wait out of the recipient queue until a fact changes or its timer
+    // expires. Repeated failures yield the exact ref for an authorized rejoin.
+    if (recheckTarget && !context.controller.signal.aborted && !context.requested) {
+      const retries = context.targetRetries ?? 0, delay = INPUT_TARGET_RECHECK_DELAYS[retries]
+      if (delay === undefined) release()
+      else {
+        context.targetRetries = retries + 1
+        context.targetRetry = setTimeout(() => {
+          context.requested = true
+          void this.scheduleInputWaiting(key.agentSessionId)
+        }, delay).unref()
       }
     }
     const receipt = await this.inspectAgentInput({ key })
