@@ -13,6 +13,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { chooseFocusFilter } from './fixtures/focus-filter-menu'
 import { historySourcesReader } from './helpers/startup-observation-api-fixture'
 import { observeFocusCardCommits } from './helpers/focus-card-commits'
+import { focusAgentPinScope } from '../src/renderer/src/lib/focus-agent-pins'
 import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import * as ProjectRows from '../src/renderer/src/components/FocusProjectLanes'
 
@@ -211,7 +212,7 @@ it('keeps focus and rechecks timeline identity when a duplicate appears before t
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(original.id)
 })
 
-for (const count of [8, 128]) it(`opens and updates the last card without refreshing ${count} stopped peers`, async ({ task }) => {
+for (const pinned of [false, true]) for (const count of [8, 128]) it(`opens and updates the last card without refreshing ${count} stopped peers${pinned ? ' in pinned placements' : ''}`, async ({ task }) => {
   const commits = new Map<string, number>()
   observeFocusCardCommits(key => commits.set(key, (commits.get(key) ?? 0) + 1))
   let reads = 0
@@ -220,8 +221,13 @@ for (const count of [8, 128]) it(`opens and updates the last card without refres
     return new Proxy({ ...session, processState: 'interrupted' as const, status: { ...session.status, state: 'exited' as const } },
       { get(row, key, receiver) { reads++; return Reflect.get(row, key, receiver) } })
   })
+  if (pinned) {
+    const pins = peers.map(({ id }, index) => (index % 2 ? 'pinned-only:' : '') + JSON.stringify(['host', 'local', id]))
+    useAppStore.setState({ pinnedItems: { [focusAgentPinScope(key('current'))]: pins } })
+  }
   await mount([], { sessions: [...peers, agent('healthy')] })
-  expect(container.querySelectorAll('button.focus-context')).toHaveLength(count + 1)
+  expect(container.querySelectorAll('[data-focus-agent-pin]')).toHaveLength(pinned ? count : 0)
+  expect(container.querySelectorAll('button.focus-context')).toHaveLength(count + 1 + (pinned ? count / 2 : 0))
   expect(reads).toBeGreaterThanOrEqual(count)
   const card = container.querySelector<HTMLButtonElement>('button.focus-context[data-session-id="healthy"]')!
   const target = key('healthy')
@@ -231,7 +237,7 @@ for (const count of [8, 128]) it(`opens and updates the last card without refres
   await act(async () => card.click())
   expect(useAppStore.getState().agentFocus.execution.history[0]?.sessionId).toBe('healthy')
   expect(useAppStore.getState().agentComposerDrafts.healthy).toBe('Original unsent draft')
-  expect(reads).toBe(0)
+  expect.soft(reads).toBe(0)
   const peerReads = reads
   const peerCommits = () => [...commits].reduce((sum, [id, total]) => id === target ? sum : sum + total, 0)
   const clickCommits = peerCommits()
@@ -247,7 +253,7 @@ for (const count of [8, 128]) it(`opens and updates the last card without refres
     updateCommits.push(peerCommits())
   }
   expect([clickCommits, ...updateCommits]).toEqual([0, 0, 0])
-  Object.assign(task.meta, { benchmark: { [`cards-${count}`]: { stopped: count, peerReads, clickCommits, changeCommits: updateCommits[0], detailCommits: updateCommits[1] } } })
+  Object.assign(task.meta, { benchmark: { [`${pinned ? 'pinned' : 'cards'}-${count}`]: { stopped: count, peerReads, clickCommits, changeCommits: updateCommits[0], detailCommits: updateCommits[1] } } })
 })
 
 it('honors the original activity once the clock reaches it when opening a current card', async () => {
