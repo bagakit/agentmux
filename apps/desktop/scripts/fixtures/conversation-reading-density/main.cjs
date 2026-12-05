@@ -42,7 +42,7 @@ app.whenReady().then(async () => {
     assert.equal(await read(() => document.documentElement.scrollWidth <= innerWidth), true, 'No page-wide horizontal overflow')
     assert.equal(await read(() => { const previews = [...document.querySelectorAll('.conversation-reply-observation__toggle')]; return previews.length > 0 && previews.every(node => node.scrollWidth <= node.clientWidth + 1) }), true, 'Nonempty previews fit their own available width')
   }
-  const checkReadingAlignment = async () => {
+  const checkReadingLayout = async () => {
     const layout = await read(() => {
       const box = (root, selector) => root.querySelector(selector).getBoundingClientRect()
       const speech = ['progress-one', 'progress-two', 'final-reply'].map(id => {
@@ -50,24 +50,26 @@ app.whenReady().then(async () => {
         const author = box(card, '.conversation-person, .log-turn__who')
         const clock = box(card, '.log-turn__time'), text = box(card, '.md-paragraph')
         const avatar = card.querySelector('.conversation-person__face > *')?.getBoundingClientRect()
-        return { id, start: author.left, body: text.left, gap: clock.left - author.right,
+        return { id, name: box(card, '.log-turn__who').left, body: text.left, gap: clock.left - author.right,
           headerFirst: author.bottom <= text.top, avatar: avatar?.width, width: Math.min(author.width, clock.width, text.width) }
       })
       const snapshot = document.querySelector('[data-captured-reply-observation] .conversation-reply-observation__toggle')
       const label = box(snapshot, '.conversation-source-labels'), time = box(snapshot, 'time')
       const action = snapshot.querySelector('.conversation-reply-observation__expand')?.getBoundingClientRect()
-      return { speech, edge: box(document, '.conversation-record-process .wf-head .wf-observation__label').left,
-        label: label.left, timeGap: time.left - label.right, actionGap: action?.width ? action.left - time.right : null,
+      const process = document.querySelector('.conversation-record-process .wf-head')
+      return { speech, processGap: box(process, '.wf-observation__label').left - box(process, '.log-fold__node').right,
+        snapshotGap: label.left - box(snapshot, '.conversation-reply-observation__node').right, timeGap: time.left - label.right, actionGap: action?.width ? action.left - time.right : null,
         touch: matchMedia('(hover: none)').matches, collapsed: snapshot.getAttribute('aria-expanded') === 'false' }
     })
     const close = gap => gap >= 0 && gap <= 12
     for (const row of layout.speech) {
       assert.ok(row.headerFirst && row.width > 0 && close(row.gap) &&
-        Math.abs(row.start - layout.edge) <= 1 && Math.abs(row.body - layout.edge) <= 1,
-        'Every Agent heading, body and process label must align: ' + JSON.stringify(layout))
+        Math.abs(row.name - row.body) <= 1 && Math.abs(row.body - layout.speech[0].body) <= 1,
+        'Agent text follows the name column and the clock stays beside its author: ' + JSON.stringify(layout))
       if (row.id !== 'progress-two') assert.equal(row.avatar, layout.touch ? 15 : 32)
     }
-    assert.ok(Math.abs(layout.label - layout.edge) <= 1 && close(layout.timeGap), 'Snapshot starts with its label and time')
+    assert.ok(close(layout.processGap) && close(layout.snapshotGap), 'Disclosure arrows precede process and snapshot labels')
+    assert.ok(close(layout.timeGap), 'Snapshot time follows the source label')
     if (layout.collapsed && !layout.touch) assert.ok(layout.actionGap !== null && close(layout.actionGap), 'Open original follows snapshot time')
   }
   const captureReceipt = async name => {
@@ -227,8 +229,8 @@ app.whenReady().then(async () => {
     assert.equal(await read(() => JSON.parse(document.querySelector('[data-native-record-id="progress-two"] [data-conversation-author]').dataset.conversationAuthor).agentSessionId === window.readingDensityPreview.data.expected.sessionId), true)
     assert.equal(await read(() => document.querySelectorAll('[data-captured-reply-observation]').length), 1)
     assert.equal(await read(() => document.querySelector('[data-captured-reply-observation]').closest('.conversation-record-process') !== null), true)
-    await checkReadingAlignment(); await hasNoOverflow(); await frame('desktop-wide-dark.png')
-    window.setContentSize(332, 960); await settle(); await checkReadingAlignment(); await hasNoOverflow(); await frame('desktop-narrow-dark.png')
+    await checkReadingLayout(); await hasNoOverflow(); await frame('desktop-wide-dark.png')
+    window.setContentSize(332, 960); await settle(); await checkReadingLayout(); await hasNoOverflow(); await frame('desktop-narrow-dark.png')
     await read(() => window.readingDensityPreview.appearance('light')); await settle(); await hasNoOverflow(); await frame('desktop-narrow-light.png')
     window.setContentSize(1000, 960); await settle(); await frame('desktop-wide-light.png')
     await captureReceipt('desktop-linked-receipt.png')
@@ -286,7 +288,7 @@ app.whenReady().then(async () => {
       document.querySelector('[data-captured-reply-observation]').closest('.conversation-record-process').querySelector('.wf-head').click()
     }); await settle()
     await read(() => document.querySelector('[data-captured-reply-observation]').closest('.conversation-record-process').querySelector('.wf-head').click()); await settle()
-    await checkReadingAlignment()
+    await checkReadingLayout()
     assert.equal(await read(() => document.querySelector('[data-captured-reply-observation] .log-turn__body') === window.originalDensityNode && getSelection().toString() === window.originalDensitySelection), true, 'Original DOM and Range survive process disclosure')
     const readsBefore = await read(() => window.readingDensityPreview.reads.length)
     for (let count = 0; count < 8; count++) { await read(() => window.readingDensityPreview.unrelated()); await settle() }
@@ -328,7 +330,7 @@ app.whenReady().then(async () => {
     await until(() => document.querySelector('.mobile-conversation [data-native-record-id="final-reply"] .log-turn__body'))
     assert.equal(await read(() => matchMedia('(hover: none)').matches), true, 'Mobile receipt fits with actual touch affordances')
     await read(() => document.querySelector('[data-native-record-id="progress-one"]').scrollIntoView({ block: 'start' })); await settle()
-    await checkReadingAlignment(); await hasNoOverflow(); await frame('mobile-dark.png')
+    await checkReadingLayout(); await hasNoOverflow(); await frame('mobile-dark.png')
     await keyboardActivate('[data-captured-reply-observation] button[aria-expanded]')
     assert.equal(await read(() => document.querySelector('[data-captured-reply-observation] .log-turn__sender')), null, 'Mobile uses the same snapshot heading')
     await read(() => document.querySelector('[data-captured-reply-observation] [aria-label="Copy message"]').click()); await settle()
@@ -338,7 +340,7 @@ app.whenReady().then(async () => {
     await hasNoOverflow(); await frame('mobile-original-light.png')
     await captureReceipt('mobile-linked-receipt.png')
     window.setContentSize(332, 960); await settle()
-    await checkReadingAlignment()
+    await checkReadingLayout()
     await captureReceipt('mobile-linked-receipt-narrow.png')
     await keyboardActivate('[data-native-record-id="adopted-input"] .conversation-receipt-mark')
     await keyboardActivate('[role="dialog"][aria-label="投递状态"] .conversation-receipt-panel__original')
