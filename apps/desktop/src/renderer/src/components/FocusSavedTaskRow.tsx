@@ -2,7 +2,7 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AgentSessionHistoryDescriptor } from '@agentmux/core'
 import type { AgentFocusHistoryEntry } from '../lib/agent-focus'
 import type { FocusHistoryCatalogue } from '../lib/focus-history-sources'
@@ -29,20 +29,20 @@ function address(entry: AgentFocusHistoryEntry) {
 
 type Preview = { entry: AgentFocusHistoryEntry; trigger: HTMLButtonElement | null; detail: string }
 type SavedHistoryActions = {
-  preview(value: Preview): void
+  resolve(entry: AgentFocusHistoryEntry): void
   getRestore(entry: AgentFocusHistoryEntry): 'open' | 'resume' | 'check' | undefined
   restore(entry: AgentFocusHistoryEntry): Promise<void>
   canTakeOver(entry: AgentFocusHistoryEntry): boolean
   takeOver(value: Preview): void
 }
-const SavedHistoryContext = createContext<RefObject<SavedHistoryActions | null> | null>(null)
+const SavedPreviewContext = createContext<((value: Preview) => void) | null>(null)
+const SavedHistoryContext = createContext<SavedHistoryActions | null>(null)
 
 export function FocusSavedHistory({ catalogue, visible, children }: {
   catalogue: FocusHistoryCatalogue; visible: boolean; children: ReactNode
 }) {
   const [preview, setPreview] = useState<(Preview & { conversation?: boolean }) | null>(null)
   const [takeover, setTakeover] = useState<{ source: TakeoverSource; sessionId: string; trigger: HTMLButtonElement | null } | null>(null)
-  const actionsRef = useRef<SavedHistoryActions | null>(null)
   const active = useRef(visible)
   const inFlight = useRef(new Set<string>())
   const intents = useRef(new Map<string, string>())
@@ -141,17 +141,22 @@ export function FocusSavedHistory({ catalogue, visible, children }: {
   const source = preview ? sources.get(address(preview.entry)) : undefined
   const readable = preview && (source?.state === 'active' || source?.state === 'retired' && source.history)
   const close = () => setPreview(null)
-  useLayoutEffect(() => {
-    actionsRef.current = { preview: setPreview, restore,
+  const lookup = catalogue.lookup
+  const resolve = useCallback((entry: AgentFocusHistoryEntry) => {
+    const hostId = entry.identity?.hostId
+    if (hostId && !entry.identity?.source) lookup?.({ hostId, agentSessionId: entry.sessionId })
+  }, [lookup])
+  useEffect(() => { if (preview) resolve(preview.entry) }, [preview, resolve])
+  const actions = useMemo<SavedHistoryActions>(() => ({ resolve, restore,
       getRestore: entry => inFlight.current.has(address(entry)) ? undefined : restoreTarget(entry)?.kind,
       canTakeOver: entry => Boolean(takeoverSource(entry)),
       takeOver: ({ entry, trigger }) => {
         const original = takeoverSource(entry)
         if (original) setTakeover({ source: original, sessionId: entry.sessionId, trigger })
-      } }
-  }, [restore, restoreTarget, takeoverSource])
-  return <SavedHistoryContext.Provider value={actionsRef}>
-    {children}
+      }
+  }), [resolve, restore, restoreTarget, takeoverSource])
+  return <SavedHistoryContext.Provider value={actions}>
+    <SavedPreviewContext.Provider value={setPreview}>{children}</SavedPreviewContext.Provider>
     {visible && preview ? preview.conversation && readable ? <AgentSessionReadingSurface source={{ hostId: source!.hostId, agentSessionId: source!.agentSessionId }}
       label={preview.entry.identity?.name || preview.entry.sessionId} returnTrigger={preview.trigger} onClose={close} /> :
       <AgentSessionActionSurface compact title="Quick Look" description={preview.entry.identity?.name || preview.entry.sessionId}
@@ -166,13 +171,32 @@ export function FocusSavedHistory({ catalogue, visible, children }: {
   </SavedHistoryContext.Provider>
 }
 
+// Subscribe only the open menu to arrivals. Closed rows keep their original
+// preview callback and do not rerender when another Host returns a page.
+function SavedSessionActions({ entry, preview, select }: {
+  entry: AgentFocusHistoryEntry; preview(): Preview; select(action: () => void): void
+}) {
+  const actions = useContext(SavedHistoryContext)
+  const resolve = actions?.resolve
+  useEffect(() => { resolve?.(entry) }, [resolve, entry])
+  const restore = actions?.getRestore(entry)
+  return <>
+    {restore ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => { void actions?.restore(entry) }}>
+      <ResumeIcon size={14} />{restore === 'open' ? 'Open original Session' : restore === 'check' ? 'Check original restore' : 'Resume from here'}
+    </ContextMenu.Item> : null}
+    {actions?.canTakeOver(entry) ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => select(() => actions.takeOver(preview()))}>
+      <TakeoverIcon size={14} />Take over
+    </ContextMenu.Item> : null}
+  </>
+}
+
 export const FocusSavedTaskRow = memo(function FocusSavedTaskRow({ entry, time, displayPath, onRead }: {
   entry: AgentFocusHistoryEntry
   time: ReturnType<typeof createFocusTimeFormatters>
   displayPath: ReturnType<typeof usePathDisplay>
   onRead: ((at: number) => void) | undefined
 }) {
-  const actions = useContext(SavedHistoryContext)
+  const showPreview = useContext(SavedPreviewContext)
   const menu = useSpaceObjectMenu()
   const [open, setOpen] = useState(false)
   const identity = entry.identity!
@@ -185,9 +209,8 @@ export const FocusSavedTaskRow = memo(function FocusSavedTaskRow({ entry, time, 
   const detail = [`Saved observation · ${entry.sessionId}`, identity.hostId, displayPath(identity.workspacePath, identity.hostId),
     location, dated ? `Last focused · ${time.detailed(entry.focusedAt)}` : 'Focus time not recorded'].filter(Boolean).join('\n')
   const preview = () => ({ entry, trigger: menu.triggerProps.ref.current as HTMLButtonElement | null, detail })
-  const quickLook = () => actions?.current?.preview(preview())
+  const quickLook = () => showPreview?.(preview())
   const readTimeline = dated && onRead ? () => onRead(entry.focusedAt) : undefined
-  const restore = open ? actions?.current?.getRestore(entry) : undefined
   return <div role="listitem" data-saved-focus-session={entry.sessionId} data-saved-focus-host={identity.hostId}>
     <ContextMenu.Root onOpenChange={value => { setOpen(value); menu.onOpenChange(value) }}>
       <ContextMenu.Trigger asChild {...menu.triggerProps}>
@@ -203,13 +226,7 @@ export const FocusSavedTaskRow = memo(function FocusSavedTaskRow({ entry, time, 
         <ContextMenu.Content className="tab-context-menu" collisionPadding={8} onCloseAutoFocus={menu.onCloseAutoFocus}>
           <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(quickLook)}><PreviewIcon size={14} />Quick Look</ContextMenu.Item>
           {readTimeline ? <ContextMenu.Item className="tab-context-menu__item" onSelect={readTimeline}><TimelineIcon size={14} />View in timeline</ContextMenu.Item> : null}
-          {restore ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => { void actions?.current?.restore(entry) }}>
-            <ResumeIcon size={14} />{restore === 'open' ? 'Open original Session' : restore === 'check' ? 'Check original restore' : 'Resume from here'}
-          </ContextMenu.Item> : null}
-          {open && actions?.current?.canTakeOver(entry) ? <ContextMenu.Item className="tab-context-menu__item"
-            onSelect={() => menu.changeIcon(() => actions.current?.takeOver(preview()))}>
-            <TakeoverIcon size={14} />Take over
-          </ContextMenu.Item> : null}
+          {open ? <SavedSessionActions entry={entry} preview={preview} select={menu.changeIcon} /> : null}
         </ContextMenu.Content>
       </DocumentOverlayPortal>
     </ContextMenu.Root>
