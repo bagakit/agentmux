@@ -49,7 +49,7 @@ export function liquidProductDOM() {
       })
     },
     field: (name: string) => [...dom.container.querySelectorAll<HTMLLabelElement>('[data-prompt-editor] label')]
-      .find((label) => label.querySelector('span')?.textContent === name)!.querySelector<HTMLInputElement | HTMLTextAreaElement>('input,textarea')!,
+      .find((label) => label.querySelector('span')?.textContent === name)!.control as HTMLInputElement | HTMLTextAreaElement,
     fill: async (node: HTMLInputElement | HTMLTextAreaElement, value: string) => {
       await act(async () => {
         const prototype = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype

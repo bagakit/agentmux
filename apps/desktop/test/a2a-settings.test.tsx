@@ -49,6 +49,10 @@ it('the original central Runtime subscription consumes A2A without a mounted mai
     for (const listener of listeners) listener(message(2))
     await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce())
     expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'reader', mode: 'standard', sound: true }))
-    expect(list).not.toHaveBeenCalled(); expect(dom.container.querySelector('[data-session-mailbox]')).toBeNull()
+    // Only the new message can request a banner preview. Replayed events cause no mailbox reads.
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledWith({ hostId: 'local', agentSessionId: 'reader' },
+      { direction: 'incoming', beforeSequence: 3, limit: 1 })
+    expect(dom.container.querySelector('[data-session-mailbox]')).toBeNull()
   } finally { dispose() }
 })

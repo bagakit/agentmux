@@ -90,7 +90,7 @@ it('saves the first two-line edit through the real Message Tool adapter and Conf
   expect((await f.disk()).copyPathsAsAbsolute).toBe(true)
   expect(ipc).toHaveBeenCalledTimes(1)
   expect(pane().textContent).toContain('Saved: Two lines')
-  expect(pane().querySelector('[data-settings-save-bar]')!.textContent).toContain('Changes saved')
+  expect(pane().querySelector('[data-settings-save-bar]')!.textContent).toContain('Layout saved')
   expect(messageToolSettingsModule.savedSummary(f.owner.current)).toContain('Two-line input')
 })
 
@@ -144,6 +144,9 @@ it('finds the initial layout through the actual settings search and retains the 
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(pane()).toBe(original)
+    expect(original.hidden).toBe(true)
+    await dom.click('[data-settings-search-section="message-tool"]')
+    expect(pane()).toBe(original)
     expect(original.hidden).toBe(false)
     expect(original.querySelector<HTMLInputElement>('input[value="two-line"]')!.checked).toBe(true)
   }
@@ -151,10 +154,10 @@ it('finds the initial layout through the actual settings search and retains the 
 
 it('preserves a later edit while the original save is pending', async () => {
   const pending = deferred<void>()
-  vi.spyOn(api.config, 'save').mockImplementation(() => pending.promise)
+  vi.spyOn(api.config, 'save').mockImplementation(async next => { await pending.promise; return next })
   await dom.render(<SettingsPanel initialSection="message-tool" onClose={() => {}} />)
   await choose('two-line'); await save(); await choose('one-line')
   await act(async () => pending.resolve())
   expect(pane().querySelector<HTMLInputElement>('input[value="one-line"]')!.checked).toBe(true)
-  expect(pane().querySelector('[data-settings-save-bar]')!.textContent).toContain('Unsaved changes')
+  expect(pane().querySelector('[data-settings-save-bar]')!.textContent).toContain('Layout: unsaved changes')
 })

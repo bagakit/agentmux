@@ -35,7 +35,8 @@ exports.run = async ({ read, q, until, settle, click, field, type, scene, captur
   await click(inPane('message-tool', 'input[value="two-line"]'))
   await section('a2a'); await section('automation'); await section('inapp-conversation'); await section('message-tool')
   assert.equal(await read(`${inPane('message-tool', 'input[value="two-line"]')}.checked`), true)
-  await save('message-tool'); await saved('message-tool')
+  await save('message-tool')
+  await until(`${inPane('message-tool', '[data-settings-field="initial-layout"] [data-settings-save-bar]')}?.textContent.includes('Layout saved')`)
   assert.equal(owner.current.messageToolInitialLayout, 'two-line')
   assert.deepEqual(owner.current.composerShortcuts, originals)
 

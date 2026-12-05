@@ -32,6 +32,9 @@ it('A2A preview follows the effective global rule and the unsaved local choice w
   const save = saveOwner(), notify = vi.spyOn(api.ui, 'notifyAgentAttention')
   await dom.render(<SettingsPanel initialSection="a2a" onClose={() => {}} />)
   const preview = () => page().querySelector<HTMLElement>('[data-a2a-preview]')!
+  const guide = page().querySelector('[data-settings-field="mailbox"]')?.closest('details')
+  expect(guide?.open).toBe(false)
+  expect(guide?.querySelector('ol')?.textContent).toContain('Respond')
   expect(preview().dataset.a2aPreview).toBe('off')
   expect(preview().textContent).toContain('No system banner')
   await dom.click('[data-a2a-settings] input[value="notify"]')
@@ -67,6 +70,8 @@ it('User Input previews its literal prefix drafts and saves layout independently
   expect(save.mock.calls[0]![0].messageToolInitialLayout).toBe('two-line')
   expect(save.mock.calls[0]![0].messageToolCompletion).toEqual(composerConfig.messageToolCompletion)
   expect(preview().textContent).toContain('Unsaved preview')
+  expect(page().querySelector('[data-settings-field="initial-layout"] [role="status"]')?.textContent).toContain('Layout saved')
+  expect(page().querySelector('[data-message-tool-completion] [data-settings-save-bar]')?.textContent).toContain('Shortcut input: unsaved changes')
   await clickText('Save shortcut input')
   expect(save.mock.calls[1]![0].messageToolCompletion).toEqual(expect.objectContaining({ command: '!', skill: null }))
   expect(preview().textContent).toContain('Saved settings')

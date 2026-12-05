@@ -71,13 +71,15 @@ it('opens the real settings result and confirms only the exact reviewed recovery
     await dom.render(<SettingsPanel onClose={() => {}} initialSection="appearance" />)
     expect(f.methods()).not.toContain('storage.retention.inspect')
     await edit(dom.container.querySelector('[aria-label="Search settings"]')!, 'Recovery point retention')
-    await dom.click('[data-settings-search-section="general"]')
+    await dom.click('[data-settings-search-result="diagnostics-recovery:recovery-point-retention"]')
     expect(field().textContent).toContain('Currently keeping 5 · Default 2')
     expect(input().value).toBe('5')
     await edit(input(), '1.5')
     expect(action('Review change').disabled).toBe(true)
     await edit(input(), '2')
-    expect(field().closest('[data-settings-pane="general"]')?.querySelector('[data-settings-save-bar] [role="status"]')?.textContent).toBe('Path preference saved')
+    expect(field().closest('[data-settings-pane="diagnostics-recovery"]')).not.toBeNull()
+    expect(field().closest('details')?.open).toBe(true)
+    expect(field().querySelector('[data-settings-save-bar]')).toBeNull()
     await click(action('Review change'))
     expect(f.methods().filter(method => method.startsWith('storage.retention'))).toEqual(['storage.retention.inspect', 'storage.retention.preview'])
     expect(dialog()?.textContent).toContain('16 MB')
@@ -105,7 +107,7 @@ it('opens the real settings result and confirms only the exact reviewed recovery
 it('saves an impact-free increase through the owner without a removal prompt', async () => {
   const f = await host()
   try {
-    await dom.render(<SettingsPanel onClose={() => {}} initialSection="general" />)
+    await dom.render(<SettingsPanel onClose={() => {}} navigationRequest={{ section: 'diagnostics-recovery', field: 'recovery-point-retention' }} />)
     await edit(input(), '8')
     await click(action('Save retention'))
     expect(dialog()).toBeNull()
@@ -117,7 +119,7 @@ it('saves an impact-free increase through the owner without a removal prompt', a
 it('reads the reasons for extra points in the unchanged window only on request', async () => {
   const f = await host()
   try {
-    await dom.render(<SettingsPanel onClose={() => {}} initialSection="general" />)
+    await dom.render(<SettingsPanel onClose={() => {}} navigationRequest={{ section: 'diagnostics-recovery', field: 'recovery-point-retention' }} />)
     expect(f.methods()).not.toContain('storage.retention.preview')
     expect(input().value).toBe('5')
     await click(action('Show extra points'))
@@ -138,7 +140,7 @@ it('lets the user leave a pending confirmation while the original application co
   try {
     let finish!: () => void
     f.applyFault.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
-    await dom.render(<SettingsPanel onClose={() => {}} initialSection="general" />)
+    await dom.render(<SettingsPanel onClose={() => {}} navigationRequest={{ section: 'diagnostics-recovery', field: 'recovery-point-retention' }} />)
     await edit(input(), '2')
     await click(action('Review change'))
     await click(confirm())
@@ -158,7 +160,7 @@ it('requires a new review when the original plan is stale and keeps an unknown r
   try {
     f.applyFault.mockImplementationOnce(() => { throw Object.assign(new Error('Changed catalog'), { code: 'RECOVERY_RETENTION_PLAN_STALE' }) })
       .mockImplementationOnce(() => { f.publish({ ...basis, ordinaryGenerations: 2, configuration: 'confirmed' }); throw Object.assign(new Error('Lost cleanup receipt'), { code: 'RECOVERY_RETENTION_UNCONFIRMED' }) })
-    await dom.render(<SettingsPanel onClose={() => {}} initialSection="general" />)
+    await dom.render(<SettingsPanel onClose={() => {}} navigationRequest={{ section: 'diagnostics-recovery', field: 'recovery-point-retention' }} />)
     await edit(input(), '2')
     await click(action('Review change'))
     await click(confirm())
