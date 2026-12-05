@@ -11,7 +11,7 @@ const mutations: Record<string, [string, string, string]> = {
   'borrow-loop-receipt': ['mote/preferences.ts', 'maintenanceAdoption.loopId !== action.expectedSchedule.loopId', 'false'],
   'accept-agent-actor': ['continuous-progress-definition.ts', "actor.kind !== 'user' && actor.kind !== 'device'", 'false'],
   'adopt-without-publish': ['continuous-progress-definition.ts', "p.state === 'adopted' && (publishedAt === undefined || p.issue !== null)", 'false'],
-  'ignore-definition-shape': ['public-rpc-schedules.ts', 'if (p.currentDefinition !== undefined) parseContinuousProgressDefinition(p.currentDefinition)', 'if (false) parseContinuousProgressDefinition(p.currentDefinition)'],
+  'ignore-definition-shape': ['public-rpc-schedules.ts', 'p.currentDefinition === undefined ? undefined : parseContinuousProgressDefinition(p.currentDefinition)', 'p.currentDefinition'],
   'lose-adoption-op-read': ['public-rpc-schedules.ts', ' && !schedule.guidanceAdoptions?.some(receipt => receipt.operationId === request.operationId)', ''],
   'drop-control-adoption': ['space-control-parser.ts', "['kind', 'target', 'requestId', 'status', 'source', 'message', 'maintenanceAdoption']", "['kind', 'target', 'requestId', 'status', 'source', 'message']"],
   'change-unchanged-file': ['mote/preferences.ts', 'if (action && confirmed && !dequal(source, params.baseline))', 'if (false && action && confirmed && !dequal(source, params.baseline))']

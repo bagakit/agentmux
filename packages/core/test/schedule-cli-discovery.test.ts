@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AGENTMUX_CLI_COMMANDS } from '../src/agentmux-cli-commands.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { AgentMuxError } from '../src/errors.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -120,6 +121,24 @@ describe('compiled schedule discovery and invocation', () => {
       expect(JSON.parse(next.stdout).result).not.toHaveProperty('nextCursor')
       expect(observed.mock.calls).toEqual([['schedule.list', request()], ['schedule.list', request(cursor)]])
     } finally { await owner.stop() }
+  })
+
+  it('sends an explicit single before the Host parser can apply its own default', async () => {
+    const owner = new AgentMuxControlServer({ socketPath: join(root, 'schedule-default.sock'), schedules: {
+      call: async () => { throw new AgentMuxError('Probe ends at the owner.', 'CONTROL_UNAVAILABLE') }
+    } })
+    await owner.start()
+    const calls = vi.spyOn(AgentMuxRpcService.prototype, 'call')
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: owner.path } })
+    try {
+      const request = { scheduleId: 'series', expectedRevision: 1, operationId: 'edit-next', prompt: 'Once' }
+      await expect(rpc.call('schedule.update', request)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+      expect(calls).toHaveBeenCalledWith('schedule.update', { ...request, scope: 'single' }, expect.anything())
+      expect(request).not.toHaveProperty('scope')
+      const cli = await run(['--endpoint', 'unix:' + owner.path, 'schedule', 'update', '--data', '-'], JSON.stringify(request))
+      expect(JSON.parse(cli.stderr)).toMatchObject({ error: { code: 'CONTROL_UNAVAILABLE' } })
+      expect(calls).toHaveBeenNthCalledWith(2, 'schedule.update', { ...request, scope: 'single' }, expect.anything())
+    } finally { calls.mockRestore(); await rpc.dispose(); await owner.stop() }
   })
 
   it('uses the original dispatcher for listed syntax and preserves unavailable owner detail', async () => {
