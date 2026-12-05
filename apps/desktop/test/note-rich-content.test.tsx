@@ -201,7 +201,7 @@ it.each(['heading', 'listItem', 'blockquote'])('retains a formula input when %s 
   const render = (value: typeof note) => dom.render(<NoteBlockEditor note={value} knowledge={noteKnowledge([])} onChange={() => {}} onSave={() => {}} onOpen={() => {}} onIssue={() => {}} />)
   await render(note); const editor = activeEditor()
   await openNested(); const field = input()!
-  const next = { ...note, content: editor.getJSON() }, block = kind === 'listItem' ? next.content.content![0]!.content![0]! : next.content.content![0]!
+  const next: typeof note = { ...note, content: editor.getJSON() }, block = kind === 'listItem' ? next.content.content![0]!.content![0]! : next.content.content![0]!
   const id = block.attrs!.blockId
   block.attrs!.provenance = { created: { actor: { kind: 'user', id: 'saved-author' }, at: 1 }, lastEdited: null }
   await render(next)
