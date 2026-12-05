@@ -68,7 +68,9 @@ export function rollUpSubtrees(
   const byPid = new Map<number, ProcessRow>()
   for (const row of rows) {
     byPid.set(row.pid, row)
-    childrenByParent.set(row.ppid, [...(childrenByParent.get(row.ppid) ?? []), row.pid])
+    const siblings = childrenByParent.get(row.ppid)
+    if (siblings) siblings.push(row.pid)
+    else childrenByParent.set(row.ppid, [row.pid])
   }
 
   const claimed = new Set<number>()
@@ -93,7 +95,8 @@ export function rollUpSubtrees(
       processCount += 1
       rssKib += row.rssKib
       cpuPercent += row.cpuPercent
-      stack.push(...(childrenByParent.get(current) ?? []))
+      const children = childrenByParent.get(current)
+      if (children) for (const child of children) stack.push(child)
     }
     // 根进程本身被前一个 root 认领掉时，这个 run 一个进程都没剩下——如实报"不可用"。
     const rootRssKib = byPid.get(pid)!.rssKib
