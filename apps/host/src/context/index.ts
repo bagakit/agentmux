@@ -5,6 +5,8 @@ import { readOriginalMoteConfiguration } from '../mote-resources.js'
 import type { UserProfile } from './human/profile.js'
 import { createMoteContext, type MoteContextOptions } from './mote/index.js'
 import { ContextMux } from './amux/index.js'
+import { ContextStore } from './store.js'
+import { AutomationHooks } from '../automation-hooks.js'
 
 export function createHostContext(options: {
   main: MoteContextOptions['main']
@@ -14,6 +16,8 @@ export function createHostContext(options: {
   channels?: readonly UserContextChannel[]
 }) {
   const mote = createMoteContext({ main: options.main, assertPrivateAgent: privateAgentCheck(options.agentAudience) })
+  const store = new ContextStore(options.path)
+  const automationHooks = new AutomationHooks(store, mote.authorize)
   const owner = new ContextMux({
     path: options.path,
     ...(options.channels ? { channels: options.channels } : {}),
@@ -23,10 +27,11 @@ export function createHostContext(options: {
       return (config as { profile?: Partial<UserProfile> }).profile
     },
     authorize: mote.authorize
-  })
+  }, store)
   return {
     owner,
-    heartbeat: (target: MotePreferencesTarget, loop: ContinuousProgressLoop) => mote.heartbeat(owner, target, loop),
+    automationHooks,
+    heartbeat: (target: MotePreferencesTarget, loop: ContinuousProgressLoop) => mote.heartbeat(owner, automationHooks, target, loop),
     close() { mote.close(); owner.close() }
   }
 }

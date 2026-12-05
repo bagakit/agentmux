@@ -57,6 +57,7 @@ import { parseMobileAssetsParams } from './mobile-web-codec.js'
 import { MOTE_GROUP_METHODS, MOTE_GROUP_PROGRESS_LIMIT, parseMoteGroupParams, type MoteGroupMethod } from './mote/group.js'
 import { MOTE_DIRECT_METHODS, parseMoteDirectParams, type MoteDirectMethod } from './mote/direct.js'
 import { AGENT_CONTEXT_DEFAULT_LIMIT, AGENT_CONTEXT_MAX_LIMIT } from './agent-context.js'
+import { parseAutomationHookParams } from './automation-hooks.js'
 import { parseUserContextParams } from './context/amux.js'
 import { MOTE_CHAT_UNREVIEWED_BOUND, parseMoteChatParams } from './mote/chat-codec.js'
 import { parseAgentLearningParams } from './agent-learning.js'
@@ -1089,6 +1090,13 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
     return command(method, '--input FILE|-', summary, { '--input': 'data' },
       async flags => parseMoteDirectParams(method, await readControlJsonInput(value(flags, '--input', true)!, 'Mote private thread input')), details)
   }),
+  ...([
+    ['hooks', 'List event rules for the authorized subscriptions of a Mote.', 'Pass next as after.', 'after?'],
+    ['hook', 'Enable or disable a calendar entry for new unreviewed signals at heartbeat.', 'Recheck an uncertain save with automation hooks. Does not grant access, send or mark reviewed.', 'subscriptionId,enabled'],
+    ['history', 'Read recorded event batches in a half-open interval.', 'Unix milliseconds [from,to). Pass next as before for older entries (default 20, max 50), or pass ascending bucketStarts beginning at from for counts only.', 'from,to,before?,limit?,bucketStarts?']
+  ] as const).map(([action, summary, details, fields]) => command(`automation.${action}`, '--input FILE|-', summary,
+    { '--input': 'data' }, async f => parseAutomationHookParams(`automation.${action}`, await readControlJsonInput(value(f, '--input', true)!, 'Automation input')),
+    `Local user only. JSON {target:${MOTE_TARGET_INPUT},${fields}}. ${details}`)),
   ...([
     ['account', 'Verify a user connector account on the original Host.', 'Local user only. JSON {adapterId}. Returns {adapterId,accountId} without reading chats, granting access or sending a message.'],
     ['subscribe', 'Grant a Mote access to one user channel.', `Local user only. JSON {subscriptionId,userId:"local",target:${MOTE_TARGET_INPUT},source:{adapterId,accountId,channelId}}. Use a fresh ID. Grants access to retained and future events of that channel. No sending authority.`],

@@ -339,8 +339,10 @@ export function createHostMotePresence(options: {
         contextChecks.set(id,check)
         void check.then(checked => {
           if (checked && contextChecks.get(id) === check) contextIssues.delete(id)
-        }, () => {
-          if (!closed && contextChecks.get(id) === check) contextIssues.set(id,'User Context could not check this heartbeat. Inspect context ls and retry context sync. Other heartbeat work is unchanged.')
+        }, error => {
+          if (!closed && contextChecks.get(id) === check) contextIssues.set(id,
+            error instanceof AgentMuxError && error.code === 'AUTOMATION_HOOK_WRITE_UNCONFIRMED' ? error.message :
+              'User Context could not check this heartbeat. Inspect context ls and retry context sync. Other heartbeat work is unchanged.')
         })
       }
     }

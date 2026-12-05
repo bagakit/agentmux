@@ -15,12 +15,10 @@ type Options = {
 
 /** AMUX owns cross-identity grants, review positions and single-use action claims. */
 export class ContextMux implements UserContextPort {
-  private readonly store: ContextStore
   private readonly human: HumanContext
   private readonly channel: HumanContextOptions['channel']
 
-  constructor(private readonly options: Options) {
-    this.store = new ContextStore(options.path)
+  constructor(private readonly options: Options, private readonly store = new ContextStore(options.path)) {
     this.channel = userChannelLookup(options.path, options.channels)
     this.human = new HumanContext({ profile: options.profile, channel: this.channel }, this.store)
   }

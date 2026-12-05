@@ -362,7 +362,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     hostTailcatKey: (input: Parameters<typeof prepareTailcatKey>[0], signal?: AbortSignal) => prepareTailcatKey(input, { ...(signal ? { signal } : {}),
       ...(options.prepareExecutionEnvironment ? { prepareEnvironment: options.prepareExecutionEnvironment } : {}) }),
     ...(options.hostConfiguration ? { hostConfiguration: options.hostConfiguration } : {}),
-    ...(userContext ? { userContext: userContext.owner } : {}),
+    ...(userContext ? { userContext: userContext.owner, automationHooks: userContext.automationHooks } : {}),
     ...(moteDialogue ? { moteDialogue } : {}),
     ...(moteQuickPreferences ? { moteQuickPreferences } : {}),
     ...(spatialAgentControl ? { spatialAgentControl } : {}),

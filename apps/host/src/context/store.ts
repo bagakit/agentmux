@@ -2,13 +2,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, statSync } from 'node:fs'
 import { AgentMuxError, parseContextSource, type ContextActionReceipt, type ContextSignal, type ContextSource,
   type ContextSubscription, type UserContextParamsMap } from '@agentmux/core'
-import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { moteTargetKey as targetKey } from '../mote-main-observation.js'
+import { AutomationJournal } from '../automation-hook-journal.js'
 
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
 export const sourceKey = (s: ContextSource) => JSON.stringify(parseContextSource(s))
-const targetKey = ({ spaceId, zoneId, expectedResource: r }: MotePreferencesTarget) =>
-  JSON.stringify([spaceId, zoneId, r.hostId, r.workspaceId, r.workspacePath])
 const conflict = () => { throw new AgentMuxError('Keep the original subscription, user channel and operation. Inspect its original receipt.', 'INVALID_CONTROL_REQUEST') }
 export function denied(): never {
   throw new AgentMuxError('Use an active subscription for this exact Mote. Grants and action approvals require the local user.', 'CONTROL_PERMISSION_DENIED')
@@ -18,8 +18,13 @@ export function denied(): never {
 export class ContextStore {
   private database?: DatabaseSync
   private closed = false
+  private journal?: AutomationJournal
+  get hooks() {
+    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this))
+  }
   constructor(private readonly path: string) {}
   close() { this.closed = true; this.database?.close() }
+  get exists() { return !!this.database || !!statSync(this.path,{throwIfNoEntry:false}) }
   private get db() {
     if (this.closed) throw new AgentMuxError('Reopen the original User Context owner.', 'CONTROL_UNAVAILABLE')
     if (this.database) return this.database
@@ -72,6 +77,7 @@ export class ContextStore {
     this.transaction(db => {
       db.prepare('UPDATE subscriptions SET active=0 WHERE id=?').run(id)
       db.prepare("UPDATE actions SET status='revoked' WHERE subscription=? AND status='approved'").run(id)
+      this.hooks.disable(id)
     })
     return this.get(id).subscription
   }
@@ -85,8 +91,15 @@ export class ContextStore {
     return { subscription, cursor: row.cursor as string | null, mote: String(row.mote) }
   }
   hasSubscriptions(target: MotePreferencesTarget) {
-    if (!this.database && !statSync(this.path,{throwIfNoEntry:false})) return false
+    if (!this.exists) return false
     return !!this.db.prepare('SELECT 1 FROM subscriptions WHERE target=? AND active=1 LIMIT 1').get(targetKey(target))
+  }
+  /** The original grant and last committed position. No message body or native cursor leaves Context. */
+  private position(target: MotePreferencesTarget, mote: string, id: string) {
+    const { subscription, mote: original } = this.get(id)
+    if (!subscription.active || mote !== original || !sameMotePreferencesTarget(subscription.target, target)) denied()
+    const row = this.db.prepare('SELECT MAX(seq) AS last FROM signals WHERE source=?').get(sourceKey(subscription.source))
+    return { source: subscription.source, reviewed: subscription.reviewed, through: Number(row?.last ?? 0) }
   }
   list(target: MotePreferencesTarget, mote: string, after = '') {
     const ids = this.db.prepare('SELECT id FROM subscriptions WHERE target=? AND mote=? AND active=1 AND id>? ORDER BY id LIMIT 51')
