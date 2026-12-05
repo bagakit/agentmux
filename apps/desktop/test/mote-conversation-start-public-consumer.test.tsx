@@ -929,7 +929,7 @@ it('releases the unfinished original period once when another wire fragment arri
   await expect(f.release.mock.results[0]!.value).resolves.toMatchObject({ viewId: f.pages[0]!.window.id, released: true })
 })
 
-it('new logical Main B uses the conversation producer and waits in the original public Core instead of entering native startup', async () => {
+it.each([true, false])('new logical Main B preserves conversation or explicit terminal authority (structured input %s)', async structured => {
   const f = await originalWelcome('codex')
   await f.start('original_main_before_query_b'); await f.setup('original_main_before_query_b')
   const main = (await f.rpc.call('space.mote.dialogue.read', { target: f.target })).main
@@ -937,30 +937,45 @@ it('new logical Main B uses the conversation producer and waits in the original 
   const topic = (await topicAt(f.scope.workspace, dirname(f.path)))!
   const projected = desktopWorkbenchFromSpatial((await f.spatial.read())!.graph)
   const session = { ...moteAgent(reference.sessionId, null, 'waiting'), providerId: 'codex', executorId: 'saved', workspacePath: native.workspacePath,
+    ...(structured ? { structuredPromptInput: true as const } : {}),
     control: { kind: 'agent' as const, hostId: reference.hostId, agentSessionId: reference.sessionId, run: native.run } }
   useAppStore.setState({ tabs: projected.tabs as never, layouts: projected.layouts, sessions: [session],
     scratchTopicSnapshots: { [f.scope.workspace.id]: { scope: scratchTopicsScope(f.scope.workspace), revision: 0, topics: [topic], error: null, reading: false } },
     agentComposerDrafts: { [session.id]: 'Independent Session draft stays separate' }, agentSteerQueues: {}, agentSteerInFlight: {} })
   useLauncherState.getState().setDraft(f.key, 'prompt', 'New logical Main Query B before startup')
-  const controller = Object.create(RuntimeController.prototype) as RuntimeController
-  Object.assign(controller, { trackHostOperation: (_host: unknown, call: () => unknown) => call(),
-    callOriginalCore: (_host: unknown, method: string, input: unknown) => f.rpc.call(method as never, input as never) })
-  vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async (_control, key) => (await f.rpc.call('agent.input.inspect', { key })).input ?? null)
-  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, text, id, condition, choice, human, note, channel) =>
-    unwrapSessionInputWriteResult(await sessionInputWriteResult(() => controller.submitPrompt(control, text, id, condition, undefined, choice, human, note, channel))))
+  const direct = vi.spyOn(api.sessions, 'submitPrompt')
+  const submit = vi.spyOn(api.moteDialogue, 'submitInput').mockImplementation(input =>
+    f.rpc.call('space.mote.dialogue.input.submit', input))
   const view = await mounted(<MoteWorkface workspaceId={f.scope.workspace.id} topicId={topic.id} reference={reference} floating visible recoverOnOpen={false}>
     <AgentSessionComposer sessionId={session.id} visible mailboxOrigin={{ workspaceId: reference.displayWorkspaceId,
       tabGroupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId }} /></MoteWorkface>)
-  await wait(() => expect(view.element.querySelector<HTMLButtonElement>('.mote-composer-surface [aria-label=Send]')?.disabled, JSON.stringify({ text: view.element.textContent, drafts: useLauncherState.getState().drafts, key: f.key })).toBe(false))
-  await act(async () => view.element.querySelector<HTMLButtonElement>('.mote-composer-surface [aria-label=Send]')!.click()); await wait(() => expect(submit, JSON.stringify({ text: view.element.textContent, queue: useAppStore.getState().agentSteerQueues, drafts: useLauncherState.getState().drafts })).toHaveBeenCalledOnce())
-  const operationId = submit.mock.calls[0]![2]
-  await vi.waitFor(async () => expect((await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId })).input?.control.waiting)
-    .toMatchObject({ phase: 'session', reason: 'native-session-starting', wake: 'session-restored' }))
-  const retained = await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId })
-  expect(retained.route!.key).toMatchObject({ agentSessionId: native.agentSessionId, expectedRun: native.run, submissionId: operationId })
-  expect(retained.record).toBeNull()
-  expect(submit.mock.calls[0]![3]).toEqual({ expectedRun: native.run, admissionIntent: { kind: 'session-conversation' } })
-  expect(f.h.inner.kernel.input).not.toHaveBeenCalled(); expect(f.h.rawInput).not.toHaveBeenCalled()
+  const send = () => view.element.querySelector<HTMLButtonElement>('.mote-composer-surface [aria-label=Send]')
+  await wait(() => expect(send()?.disabled).toBe(false))
+  await act(async () => send()!.click())
+  await wait(() => expect(submit).toHaveBeenCalledOnce())
+  await submit.mock.results[0]!.value
+  const request = submit.mock.calls[0]![0]
+  if (!('thread' in request)) throw Error('A logical Mote message must use the conversation producer')
+  const { operationId } = request.thread
+  expect(request).toMatchObject({ target: f.target, thread: { prompt: 'New logical Main Query B before startup' } })
+  expect(direct).not.toHaveBeenCalled()
+  const inspect = () => f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId, thread: true })
+  const key = { agentSessionId: native.agentSessionId, expectedRun: native.run, submissionId: operationId }
+  if (structured) {
+    expect(request.originalTerminal).toBeUndefined()
+    await vi.waitFor(async () => expect((await inspect()).input?.control.waiting)
+      .toMatchObject({ phase: 'session', reason: 'native-session-starting', wake: 'session-restored' }))
+    expect((await inspect()).record).toBeNull()
+    expect(f.h.inner.kernel.input).not.toHaveBeenCalled()
+  } else {
+    expect(request.originalTerminal).toMatchObject({ expectedRoleRevision: main.roleRevision,
+      hostId: reference.hostId, agentSessionId: native.agentSessionId, expectedRun: native.run })
+    await vi.waitFor(async () => expect((await inspect()).record?.admission?.intent).toMatchObject({
+      admissionIntent: { kind: 'manual-actor', expectedRun: native.run }, message: { userContent: request.thread.prompt }
+    }))
+  }
+  expect((await inspect()).route?.key).toMatchObject(key)
+  expect(f.h.rawInput).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Independent Session draft stays separate')
   expect(f.h.started).toHaveLength(1); expect(f.h.inner.kernel.stop).not.toHaveBeenCalled()
 }, 45_000)
