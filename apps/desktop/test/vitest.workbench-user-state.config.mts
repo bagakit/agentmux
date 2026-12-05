@@ -4,15 +4,15 @@ import { relative, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_USER_OWNER_MUTATION
 const edits: Record<string, { module: string; anchor: string; changed: string; suffix?: string }> = {
-  'await-diagnostic': { module: 'workbench-user-state.ts', anchor: 'if (!this.diagnosticRead) this.diagnosticReading = this.readDiagnostic()\n    if (!await this.openDatabase())',
-    changed: 'if (!this.diagnosticRead) this.diagnosticReading = this.readDiagnostic()\n    await this.diagnosticReading\n    if (!await this.openDatabase())' },
-  'split-input-transaction': { module: 'workbench-user-database.ts', anchor: 'database => transaction(database, () => {\n      const previous = metadata(database)',
-    changed: 'database => withoutTransaction(database, () => {\n      const previous = metadata(database)',
+  'await-diagnostic': { module: 'workbench-user-state.ts', anchor: 'this.diagnosticReading = this.readDiagnostic()\n    if (!await this.openRoot())',
+    changed: 'this.diagnosticReading = this.readDiagnostic()\n    await this.diagnosticReading\n    if (!await this.openRoot())' },
+  'split-input-transaction': { module: 'workbench-user-database.ts', anchor: 'const result = transaction(database, () => {',
+    changed: 'const result = withoutTransaction(database, () => {',
     suffix: '\nfunction withoutTransaction(_database, write) { return write() }\n' },
   'hydrate-cold-input': { module: 'workbench-user-database.ts', anchor: 'WHERE cold = 0 AND operation_id IS NOT NULL ORDER BY',
     changed: 'WHERE operation_id IS NOT NULL ORDER BY' },
   'reuse-stale-database-receipt': { module: 'workbench-user-state.ts',
-    anchor: '(this.observation.lastConfirmedWrite === null || this.confirmedDatabaseFile === current)', changed: 'true' },
+    anchor: 'fileStamp === current && this.confirmedDatabaseFile === current', changed: 'fileStamp === current' },
   'side-question-ignore-revision': { module: 'workbench-user-database.ts',
     anchor: "if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected)", changed: 'if (false)' },
   'side-question-read-all': { module: 'workbench-user-database.ts',

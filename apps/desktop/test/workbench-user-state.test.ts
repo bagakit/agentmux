@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { durableWriteFile, recoveryDigest } from '@agentmux/core'
+import { durableWriteFile } from '@agentmux/core/durable-write'
+import { recoveryDigest } from '@agentmux/core/storage-recovery'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
@@ -41,6 +42,133 @@ async function fixture() {
 }
 
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 10 }))) })
+
+// SQLite's in-process connection bookkeeping can mask a lost OS lock.
+function competingDraft(path: string) {
+  return execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
+    try {
+      db.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE')
+      const result = db.prepare("UPDATE document_rows SET body = ? WHERE scope = 'agentComposerDrafts' AND name = 'original-region'")
+        .run(JSON.stringify('Competing draft'))
+      if (result.changes !== 1) throw Error('No original draft')
+      db.exec('COMMIT')
+      process.stdout.write('committed')
+    } catch (error) {
+      if (error.errcode !== 5) throw error
+      process.stdout.write('busy')
+    } finally { db.close() }
+  `, path], { encoding: 'utf8' })
+}
+
+describe('SQLite checkpoint ownership', () => {
+  it('pairs the initial projection with its own revision when a process commits before the read reply', async () => {
+    const { path } = await fixture()
+    await new WorkbenchUserStateStore(path).write(value('Original'))
+    const owner = new WorkbenchUserStateStore(path)
+    const read = WorkbenchUserDatabase.prototype.read
+    vi.spyOn(WorkbenchUserDatabase.prototype, 'read').mockImplementationOnce(async function (this: WorkbenchUserDatabase) {
+      const snapshot = await read.call(this)
+      expect(competingDraft(this.path)).toBe('committed')
+      return snapshot
+    })
+    expect(await readDocument(owner)).toEqual(decoded(value('Original')))
+    expect(owner.observe().availability).toBe('unconfirmed')
+    await expect(owner.write(save('Stale'))).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect((await readDocument(new WorkbenchUserStateStore(path))).state.agentComposerDrafts['original-region']).toBe('Competing draft')
+  })
+
+  it('pins the first read across restart, a competing process and a later diagnostic read', async () => {
+    const { path } = await fixture()
+    await new WorkbenchUserStateStore(path).write(value('Original'))
+    const owner = new WorkbenchUserStateStore(path)
+    expect(await readDocument(owner)).toEqual(decoded(value('Original')))
+    expect(competingDraft(owner.databasePath)).toBe('committed')
+    expect((await readDocument(owner)).state.agentComposerDrafts['original-region']).toBe('Competing draft')
+    await expect(owner.writeFromRenderer({}, { value: save('Stale'), writeRevision: 1 }, () => true))
+      .rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect((await readDocument(new WorkbenchUserStateStore(path))).state.agentComposerDrafts['original-region']).toBe('Competing draft')
+  })
+
+  it('cannot turn an observed absence into permission to replace a concurrent first save', async () => {
+    const { path } = await fixture(), owner = new WorkbenchUserStateStore(path)
+    expect(await owner.read()).toBeNull()
+    await new WorkbenchUserStateStore(path).write(value('First native save'))
+    await expect(owner.writeFromRenderer({}, { value: save('Stale empty projection'), writeRevision: 1 }, () => true))
+      .rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect(await readDocument(new WorkbenchUserStateStore(path))).toEqual(decoded(value('First native save')))
+  })
+
+  it('adopts a confirmed native import winner and permits subsequent edits', async () => {
+    const { path } = await fixture(), owner = new WorkbenchUserStateStore(path)
+    expect(await owner.read()).toBeNull()
+    await new WorkbenchUserStateStore(path).write(value('First native save'))
+    expect(decoded(await owner.importIfAbsent(value('Earlier browser draft')))).toEqual(decoded(value('First native save')))
+    await owner.write(save('Next edit'))
+    expect((await readDocument(new WorkbenchUserStateStore(path))).state.agentComposerDrafts['original-region']).toBe('Next edit')
+  })
+
+  it('preserves a competing draft after initial publication with an unconfirmed directory sync', async () => {
+    const { path } = await fixture()
+    let calls = 0
+    const owner = new WorkbenchUserStateStore(path, { syncDirectory: async () => {
+      if (++calls === 1) throw Error('Directory sync unconfirmed')
+    } })
+    expect(await owner.read()).toBeNull()
+    await expect(owner.write(save('First edit'))).rejects.toMatchObject({ phase: 'after-replace' })
+    expect(competingDraft(owner.databasePath)).toBe('committed')
+    await expect(owner.write(save('Retry'))).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect((await readDocument(new WorkbenchUserStateStore(path))).state.agentComposerDrafts['original-region']).toBe('Competing draft')
+  })
+
+  it('keeps the original baseline after a rejected delta and protects the other process on full retry', async () => {
+    const { path } = await fixture(), owner = new WorkbenchUserStateStore(path), frame = {}
+    await owner.write(value('Original'))
+    const stale = JSON.stringify({ version: 1, state: {}, inputQueueDelta: { changes: [], agentFocusBase: 'another-save' } })
+    await expect(owner.writeFromRenderer(frame, { value: stale, writeRevision: 1 }, () => true))
+      .rejects.toMatchObject({ code: 'WORKBENCH_USER_STATE_INVALID' })
+    expect(competingDraft(owner.databasePath)).toBe('committed')
+    await expect(owner.writeFromRenderer(frame, { value: save('Full retry'), writeRevision: 2 }, () => true))
+      .rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect((await readDocument(new WorkbenchUserStateStore(path))).state.agentComposerDrafts['original-region']).toBe('Competing draft')
+  })
+
+  it.each(['before', 'after'])('keeps a second process out %s COMMIT until the saved revision is known', async phase => {
+    const { path } = await fixture(), owner = new WorkbenchUserStateStore(path)
+    await owner.write(value('Original'))
+    const exec = DatabaseSync.prototype.exec
+    let peer: string | undefined
+    vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+      if (sql === 'COMMIT' && phase === 'before') peer = competingDraft(owner.databasePath)
+      exec.call(this, sql)
+      if (sql === 'COMMIT' && phase === 'after') peer = competingDraft(owner.databasePath)
+    })
+    await owner.write(save('Updated'))
+    vi.restoreAllMocks()
+    expect(peer).toBe('busy')
+    expect((await readDocument(new WorkbenchUserStateStore(path))).state.agentComposerDrafts['original-region']).toBe('Updated')
+    expect(competingDraft(owner.databasePath)).toBe('committed')
+  })
+
+  it('does not acknowledge an intervening commit or adopt its revision for the next save', async () => {
+    const { path } = await fixture(), owner = new WorkbenchUserStateStore(path), frame = {}
+    const original = await owner.write(value('Original'))
+    const write = WorkbenchUserDatabase.prototype.write
+    let peer: string | undefined
+    vi.spyOn(WorkbenchUserDatabase.prototype, 'write').mockImplementationOnce(async function (this: WorkbenchUserDatabase, ...args) {
+      const receipt = await write.apply(this, args)
+      peer = competingDraft(this.path)
+      return receipt
+    })
+    await expect(owner.writeFromRenderer(frame, { value: save('Updated'), writeRevision: 1 }, () => true))
+      .rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect(peer).toBe('committed')
+    expect(owner.observe()).toMatchObject({ diskDurability: 'unconfirmed', lastConfirmedWrite: original })
+    await expect(owner.writeFromRenderer(frame, { value: save('Full retry'), writeRevision: 2 }, () => true))
+      .rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect((await readDocument(new WorkbenchUserStateStore(path))).state.agentComposerDrafts['original-region']).toBe('Competing draft')
+  })
+})
 
 it('confirms the original document without rebuilding rows while a SQLite reader blocks commit', async () => {
   const { path } = await fixture()
@@ -421,6 +549,7 @@ describe('Main-owned Desktop user state', () => {
     const owner = new WorkbenchUserStateStore(path, { syncDirectory: async () => {
       if (++writes === 1) throw Object.assign(new Error('Directory sync failed'), { code: 'EIO' })
     } })
+    expect(await owner.read()).toBeNull()
     await expect(owner.write(input)).rejects.toMatchObject({ phase: 'after-replace' })
     expect(await readDocument(owner)).toEqual(decoded(input))
     expect(owner.observe()).toMatchObject({ diskDurability: 'unconfirmed', confirmedAt: null })
@@ -615,9 +744,9 @@ describe('Main-owned Desktop user state', () => {
     let release!: (value: string) => void
     const historical = new Promise<string>(resolve => { release = resolve })
     const owner = new WorkbenchUserStateStore(path, { read: (file, encoding) => file.endsWith('.failure.json') ? historical : readFile(file, encoding) })
+    let settled = false
+    const reading = owner.read().then(value => { settled = true; return value })
     try {
-      let settled = false
-      const reading = owner.read().then(value => { settled = true; return value })
       await vi.waitFor(() => expect(settled).toBe(true), { timeout: 1000 })
       expect(decoded(await reading)).toEqual(decoded(original))
       await expect(owner.write(value('Still usable'))).resolves.toMatchObject({ diskDurability: 'confirmed' })
@@ -628,7 +757,7 @@ describe('Main-owned Desktop user state', () => {
       await Promise.resolve()
       expect(owner.observe().lastFailure).toEqual(current)
       expect(owner.observe().lastFailure?.code).toBe('WORKBENCH_USER_STATE_INVALID')
-    } finally { release('{}'); await owner.flushDiagnostics() }
+    } finally { release('{}'); await reading; await owner.flushDiagnostics() }
   })
 
   it('rolls back the draft when the same move to draft cannot archive its original queue row', async () => {
@@ -687,10 +816,13 @@ describe('Main-owned Desktop user state', () => {
       expect(lookup.get('original-session', 'archive-a', 2)?.detail).toContain('input_archive_operation')
       database.exec(`CREATE TRIGGER guard_untouched_archive BEFORE UPDATE OF body ON input_queue
         WHEN OLD.cold = 1 BEGIN SELECT RAISE(ABORT, 'ordinary draft save rewrote an unrelated archive'); END;`)
-      const receipt = await owner.writeFromRenderer(frame, { value: save('only this draft changed'), writeRevision: 1 }, () => true)
+      // Installing the guard commits a schema change. Hydrate the writer from that actual version.
+      const rendererOwner = new WorkbenchUserStateStore(path)
+      expect(await readDocument(rendererOwner)).toEqual(active)
+      const receipt = await rendererOwner.writeFromRenderer(frame, { value: save('only this draft changed'), writeRevision: 1 }, () => true)
       expect(receipt.inputQueueArchiveOwners).toBeUndefined()
-      expect((await readDocument(owner)).state.agentSteerQueues).toEqual({ 'original-session': [pending] })
-      expect((await owner.readInputArchive({ ownerKey: 'original-session', operationId: 'archive-a' })).entries[0]?.entry).toEqual(a)
+      expect((await readDocument(rendererOwner)).state.agentSteerQueues).toEqual({ 'original-session': [pending] })
+      expect((await rendererOwner.readInputArchive({ ownerKey: 'original-session', operationId: 'archive-a' })).entries[0]?.entry).toEqual(a)
     } finally { database.close() }
   })
 
