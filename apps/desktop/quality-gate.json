@@ -271,7 +271,9 @@
     "launcher-project-terminal": "apps/desktop/test/launcher-project-terminal.test.tsx",
     "project-terminal-recovery": "apps/desktop/test/launcher-project-terminal.native.ts",
     "launcher-projected-controls": "apps/desktop/scripts/fixtures/space-context-clarity/main.cjs",
-    "source-launcher-tabs": "apps/desktop/test/space-mount-view.test.tsx"
+    "source-launcher-tabs": "apps/desktop/test/space-mount-view.test.tsx",
+    "source-project-menu": "apps/desktop/test/file-explorer-open-as-project.integration.test.tsx",
+    "source-project-registration": "apps/desktop/test/source-files-gateway.test.ts"
   },
   "coverage": {
     "performance": [
@@ -417,7 +419,8 @@
       "workbench-window-fanout",
       "launcher-execution-target",
       "launcher-project-terminal",
-      "source-launcher-tabs"
+      "source-launcher-tabs",
+      "source-project-menu"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -619,7 +622,9 @@
       "launcher-execution-target",
       "launcher-projected-controls",
       "project-terminal-recovery",
-      "source-launcher-tabs"
+      "source-launcher-tabs",
+      "source-project-menu",
+      "source-project-registration"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -661,5 +666,5 @@
       "project-terminal-recovery"
     ]
   },
-  "revision": "877dad294363ef6400bcb8290cc35f326f92bfc736639dcb1023dbe4f70bd1cd"
+  "revision": "6023d35292196310b7f4ea0cf84a7a383f5e26753e08e7cea964fbfc49368966"
 }

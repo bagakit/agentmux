@@ -15,8 +15,11 @@ const { configGet, addWorkspace, writeClipboard, listTopics, tree, defaultChildr
   const dirCache: Record<string, { children: typeof defaultChildren }> = { '': { children: defaultChildren } }
   return { configGet: vi.fn(), addWorkspace: vi.fn(), writeClipboard: vi.fn(), listTopics: vi.fn(), tree: { children: defaultChildren, dirCache }, defaultChildren }
 })
+const { stat, resolveFolder, registerFolder } = vi.hoisted(() => ({ stat: vi.fn(), resolveFolder: vi.fn(), registerFolder: vi.fn() }))
 vi.mock('../src/renderer/src/lib/api.js', () => ({
   api: {
+    sourceFiles: { call: stat, resolve: resolveFolder },
+    spaceMounts: { call: registerFolder },
     config: { get: configGet },
     ui: { writeClipboardText: writeClipboard },
     scratch: { listTopics },
@@ -49,6 +52,8 @@ vi.mock('../src/renderer/src/components/file-tree/useWorkspaceFileTree.js', () =
 import * as moveModel from '../src/renderer/src/lib/file-explorer-move.js'
 import { FileExplorer } from '../src/renderer/src/components/FileExplorer.js'
 import { CONFIG_VERSION, type AppConfig, type WorkspaceRecord } from '../src/shared/contracts.js'
+import { meshSpaceSourceId } from '../src/shared/mesh-space-source'
+import * as storeModule from '../src/renderer/src/store'
 import { useAppStore } from '../src/renderer/src/store.js'
 import { joinWorkspacePath } from '../src/renderer/src/lib/workspace-paths.js'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -257,6 +262,59 @@ describe('FileExplorer directory context menu', () => {
       .find((entry) => entry.textContent?.includes('Open as Project'))
     return { item, root }
   }
+
+  it.each(['registered', 'new', 'lost reply', 'moved away'] as const)('opens a Mesh directory on its original device only · %s', async scenario => {
+    const hostId = meshSpaceSourceId({ domain: 'team', peerId: 'peer', runtimeId: 'remote', serverId: 'server', daemonPublicKeyB64: 'key' })
+    const target = { hostId, reference: { runtimeId: 'remote', spaceId: 'home' }, zoneId: 'home-zone', workspaceId: workspace.id }
+    const child = { hostId, reference: { runtimeId: 'remote', spaceId: 'child' }, zoneId: 'child-zone', workspaceId: created.id }
+    const resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: workspace.path, zoneId: target.zoneId, zonePath: workspace.path, path: '.' }
+    const directory = { hostId: 'local', workspacePath: created.path, projectRootPath: created.path, witness: { realPath: created.path, device: '1', inode: '2' } }
+    const packet = { runtimeId: 'remote', directory }
+    const located = { status: 'located', locator: { mount: child, resource: { ...resource, workspaceId: created.id, zoneId: child.zoneId,
+      workspacePath: created.path, zonePath: created.path } } }
+    const checkpoint = vi.spyOn(storeModule, 'checkpointMountedSpaceInputs').mockResolvedValue()
+    const reportError = vi.fn()
+    useAppStore.setState({ config: config(), loading: false, reportError })
+    useAppStore.getState().openOriginalSpaceLocation({ target, resource: workspace })
+    const id = useAppStore.getState().activeWorkspaceId!
+    const inputs = useAppStore.getState().sourceFilesInputs
+    useAppStore.setState({ sourceFilesInputs: { ...inputs, selections: { [id]: { ...inputs.selections[id]!, locator: { mount: target, resource } } } } })
+    stat.mockResolvedValue({ carrierCurrent: true, result: { resource: { ...resource, path: 'packages/core' },
+      result: { status: 'observed', observation: { entry: { kind: 'directory' } } } } })
+    resolveFolder.mockResolvedValue(located)
+    if (scenario !== 'registered') resolveFolder.mockResolvedValueOnce({ status: 'registration-required', registration: packet })
+    registerFolder.mockImplementation(async () => {
+      if (scenario === 'lost reply') throw Error('connection lost')
+      if (scenario === 'moved away') useAppStore.setState({ activeWorkspaceId: workspace.id })
+      return { ...child, diskDurability: 'confirmed', directory, resource: directory }
+    })
+    const chooseProject = async () => {
+      const { item, root } = await openMenu('packages/core')
+      try { await act(async () => item!.click()) } finally { await act(async () => root.unmount()) }
+    }
+    await chooseProject()
+    expect(addWorkspace).not.toHaveBeenCalled()
+    expect(resolveFolder).toHaveBeenNthCalledWith(1, { hostId, expectedRuntimeId: 'remote' }, { kind: 'directory', path: created.path })
+    if (scenario === 'registered') {
+      expect(registerFolder).not.toHaveBeenCalled()
+      expect(checkpoint).not.toHaveBeenCalled()
+    } else {
+      expect(registerFolder).toHaveBeenCalledExactlyOnceWith('register', { hostId, registration: packet })
+      expect(checkpoint.mock.invocationCallOrder[0]).toBeLessThan(registerFolder.mock.invocationCallOrder[0]!)
+    }
+    if (scenario === 'lost reply') {
+      expect(useAppStore.getState().activeWorkspaceId).toBe(id)
+      expect(reportError).toHaveBeenCalled()
+      expect(Object.values(useAppStore.getState().sourceFilesInputs.folderRequests)[0]?.packet).toEqual(packet)
+      await chooseProject()
+      expect(resolveFolder).toHaveBeenLastCalledWith({ hostId, expectedRuntimeId: 'remote' }, { kind: 'directory', path: created.path, expectedResource: directory })
+      expect(registerFolder).toHaveBeenCalledTimes(1)
+    }
+    if (scenario === 'moved away') expect(useAppStore.getState().activeWorkspaceId).toBe(workspace.id)
+    else expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: 'remote', spaceId: 'child', zoneId: 'child-zone' })
+    expect(useAppStore.getState().config?.workspaces).toEqual([workspace])
+    expect(useAppStore.getState().sourceFilesInputs.selections[id]?.locator?.mount).toEqual(target)
+  })
 
   it('已注册的目录不重复添加，改选中已存在的项目', async () => {
     // Main owns same-location reuse; the Renderer uses the returned original identity.

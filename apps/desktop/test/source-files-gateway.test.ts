@@ -26,6 +26,22 @@ async function located() {
   return { ...f, b, target, mount, locator: resolved.locator, receipt }
 }
 
+it('opens a child project on the original Files device and reads its registration back with the same directory witness', async () => {
+  const f = await located(), path = join(f.b.project, 'code')
+  await mkdir(path)
+  const lookup = await f.runtime.resolveSourceFiles(f.target, { kind: 'directory', path })
+  if (lookup.status !== 'registration-required') throw Error('Expected an unregistered child on the original device')
+  const registration = await f.runtime.registerFolderSpace(f.target.hostId, lookup.registration)
+  expect(registration.workspaceId).not.toBe(f.mount.workspaceId)
+  const child = { hostId: f.target.hostId, reference: registration.reference, zoneId: registration.zoneId, workspaceId: registration.workspaceId }
+  const observed = await f.runtime.resolveSourceFiles(f.target, { kind: 'directory', path,
+    expectedResource: lookup.registration.directory, registration: child })
+  expect(observed).toMatchObject({ status: 'located', locator: { mount: child, resource: { hostId: 'local', workspacePath: path, zonePath: path } } })
+  expect(await f.runtime.resolveSourceFiles(f.target, { kind: 'directory', path })).toEqual(observed)
+  expect((await f.sources[0]!.rpc.call('app.snapshot', { include: ['spaces'] })).spaces).toEqual([])
+  expect(await f.runtime.resolveSourceFiles(f.target, { kind: 'mount', mount: f.mount })).toEqual({ status: 'located', locator: f.locator })
+})
+
 it('actual Main uses Source directory registration and Native Files without an Agent metadata bootstrap or alias rewrite', async () => {
   const f = await sourceFilesHosts(cleanup), [a, b] = f.sources
   const reads = vi.spyOn(b!.client, 'readAgentSessions').mockRejectedValue(new Error('Unrelated Agent metadata unavailable'))
