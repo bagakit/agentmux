@@ -16,7 +16,7 @@ export const browserProfilesSettingsModule = {
     { id: 'browser-profiles', title: 'Browser Profiles', keywords: 'profile sign-in cookies 浏览器配置文件 登录环境 网站数据 代理设置 import default rename color proxy network route environment fingerprint language locale timezone location screen hardware client hints' },
   ],
   savedSummary: () => '',
-  Pane({ active, onClose }) {
-    return <BrowserProfilesSettingsPane active={active} onClose={onClose} />
+  Pane({ active, onClose, onNavigate }) {
+    return <BrowserProfilesSettingsPane active={active} onClose={onClose} onOpenBrowserUse={() => onNavigate('browser', 'agent-automation')} />
   }
 } as const satisfies SettingsModule

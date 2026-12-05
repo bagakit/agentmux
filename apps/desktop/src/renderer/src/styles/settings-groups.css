@@ -11,8 +11,6 @@
   border-top: 1px solid var(--line-soft); margin-top: var(--sp-3); padding-top: var(--sp-3);
 }
 .settings-nav-domain .settings-nav-section:first-child { margin-top: 0; }
-.settings-nav-split { display: grid; grid-template-columns: 1fr 28px; align-items: center; }
-.settings-nav-split .settings-nav-group { justify-content: center; padding: 0; }
 .settings-branch { display: block; font-size: var(--fs-micro); color: var(--text-3); line-height: 1.45; }
 .settings-overview__directory-heading { flex-wrap: wrap; gap: var(--sp-2); }
 .settings-domain-index { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
@@ -32,4 +30,23 @@
 .settings-overview__group[data-settings-domain]:focus > header .settings-group-heading {
   color: var(--green);
   box-shadow: inset 0 -1px currentColor;
+}
+
+/* Shortcuts belong to the scrolling editor. A jump never looks like another tab. */
+.settings-page-links {
+  display: flex; gap: var(--sp-1) var(--sp-5); flex-wrap: wrap; align-items: center;
+  margin: 0 0 var(--sp-4); padding-top: var(--sp-2); border-top: 1px solid var(--line-soft);
+}
+.settings-page-links + .settings-pane-stack { min-height: auto; }
+.settings-page-links button {
+  display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 28px;
+  padding: var(--sp-2) var(--sp-3); margin-inline-start: calc(-1 * var(--sp-3));
+  background: transparent; color: var(--text-2); border: none; border-radius: var(--radius-sm);
+  font: inherit; font-size: var(--fs-body); font-weight: 500; cursor: pointer;
+}
+.settings-page-links button svg { color: var(--green); flex: none; }
+.settings-page-links button:is(:hover, :focus-visible) { color: var(--text); background: var(--surface-2); }
+.settings-page-links button:focus-visible { outline: 2px solid var(--focus-line); }
+@media (max-width: 560px), (pointer: coarse) {
+  .settings-page-links button { min-height: 44px; }
 }

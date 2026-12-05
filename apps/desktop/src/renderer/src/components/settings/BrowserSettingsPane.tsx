@@ -72,11 +72,14 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
         </label>
         <details className="settings-browser__help"><summary>What happens when I return?</summary><p>The page reloads in place. Forms and page state can be lost. Protected pages stay in use, and saving this preference does not release a page immediately.</p></details>
       </section>
-      <section className="settings-group">
-        <header><span>Browser Use</span><small>Saved: {saved.agentAutomation ? 'On' : 'Off'}</small></header>
+      <section className="settings-group" data-settings-reveal-scope>
+        <header><span>Browser Use</span><small>Saved: {saved.agentAutomation ? 'On' : 'Off'}
+          {draft.value.agentAutomation !== saved.agentAutomation && <strong> → {draft.value.agentAutomation ? 'On' : 'Off'} on save</strong>}
+        </small></header>
         <label className="settings-browser__toggle" data-settings-field="agent-automation">
           <span><strong>Let agents interact with browser pages</strong>
-            <small>Agents can use your signed-in accounts to read pages and submit forms, including actions that spend money. Each Profile can restrict this access.</small></span>
+            <small>Agents can use your signed-in accounts to read pages and submit forms, including actions that spend money.</small>
+            <small>{draft.value.agentAutomation ? 'Only Profiles that allow Agent access can be used.' : 'Off blocks Agent access across all Profiles. Individual Profile choices are kept.'}</small></span>
           <Switch aria-label="Let agents interact with browser pages" checked={draft.value.agentAutomation}
             onChange={event => draft.setField('agentAutomation', event.target.checked)} />
         </label>

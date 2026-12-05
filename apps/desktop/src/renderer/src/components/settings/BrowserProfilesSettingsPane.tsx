@@ -7,8 +7,7 @@ import { Switch, TextInput, Textarea } from '@agentmux/client-ui/input'
 import * as RovingFocus from '@radix-ui/react-roving-focus'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { describeError, presentError } from '@agentmux/client-ui/error-presentation'
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { SettingsNavigation } from '../SettingsNavigation'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import type { BrowserProfileSite, BrowserProfileSummary, BrowserProfileFolder } from '../../../../shared/contracts'
 import { BROWSER_PROFILE_COOKIE_SKIP_REASONS, type BrowserProfileCookieSkipCounts, type BrowserProfileCookieSkipReason } from '../../../../shared/browser-profile-import-skip'
 import { api } from '../../lib/api'
@@ -107,7 +106,7 @@ function detailLine(profile: BrowserProfileSummary): string {
 }
 
 /** Settings › Browser Profiles: every Profile in one list, one Profile edited in place beside it. */
-export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { active: boolean; onClose?: () => void }) {
+export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpenBrowserUse }: { active: boolean; onClose?: () => void; onOpenBrowserUse?: () => void }) {
   const list = useBrowserProfiles(active)
   const tabs = useAppStore(state => state.tabs)
   // The Profile switch only narrows the global one, so the editor says when the global switch already keeps Agents out.
@@ -233,7 +232,7 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { ac
             <ThemeNavigationBackIcon size={13} />All Profiles
           </button> : null}
           {selected && list.revision !== null ? <ProfileEditor titleInPageHeader={profileInPageHeader} active={active && !showTrash} assignment={hueAssignment} key={selected.id} profile={selected} textDrafts={textDrafts} revision={list.revision} folders={folders} proxies={list.proxies ?? []}
-            uses={usage.byProfile.get(selected.id) ?? []} busy={busy} run={run} error={error} errorCode={errorCode} automation={automation} exitCheckUrl={exitCheckUrl}
+            uses={usage.byProfile.get(selected.id) ?? []} busy={busy} run={run} error={error} errorCode={errorCode} automation={automation} onOpenBrowserUse={onOpenBrowserUse} exitCheckUrl={exitCheckUrl}
             onShow={use => void showBrowser(use, onClose)} onOpen={() => void openInProfile(selected.id, onClose)}
             onCopy={() => void copy(selected, selected.revision)}
             editName={renameRequest === selected.id} onNameEdited={() => setRenameRequest(null)}
@@ -246,7 +245,7 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { ac
   )
 }
 
-function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDrafts, revision, uses, busy, run, error, errorCode, automation, exitCheckUrl, editName, onNameEdited, onDeleted, onShow, onOpen, onCopy, folders, proxies }: {
+function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDrafts, revision, uses, busy, run, error, errorCode, automation, onOpenBrowserUse, exitCheckUrl, editName, onNameEdited, onDeleted, onShow, onOpen, onCopy, folders, proxies }: {
   titleInPageHeader: boolean
   active: boolean
   profile: BrowserProfileSummary
@@ -260,8 +259,8 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
   run: Run
   error: string | null
   errorCode: string | null
-  /** Settings › Infra › Browser › Browser Use. */
   automation: boolean
+  onOpenBrowserUse: (() => void) | undefined
   /** Settings › Browser › Exit check address; empty means no check is offered. */
   exitCheckUrl: string
   editName: boolean
@@ -387,7 +386,12 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
       </nav>
 
       <section className="browser-profile-editor__section" aria-label="Agents" data-profile-section="access">
-        <h4>Agents</h4>
+        <div className="browser-profile-editor__access">
+          <h4>Agents</h4>
+          {onOpenBrowserUse && <button type="button" data-open-browser-use className="small-button" title="Settings › Infra › Browser › Pages &amp; Resources › Browser Use" onClick={onOpenBrowserUse}>
+            Browser Use <ThemeNavigationNextIcon size={12} aria-hidden="true" />
+          </button>}
+        </div>
         <label className="browser-automation-toggle browser-profile-editor__agents">
           <Switch checked={profile.agentAccess !== false} disabled={busy !== null}
             onChange={event => {
@@ -397,7 +401,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
             }} />
           <span>
             <strong>Let agents use Browsers in this Profile</strong>
-            <small>{!automation ? 'Agent browser automation is off in Settings › Infra › Browser › Browser Use. This blocks Agent access for every Profile.'
+            <small>{!automation ? 'Browser Use is off for all Profiles. This switch applies only when Browser Use is on.'
               : profile.agentAccess === false ? 'Agents are refused here. You can still run your own steps.'
               : 'Agents may read and act on pages in this Profile’s Browsers, with its sign-ins.'}</small>
           </span>

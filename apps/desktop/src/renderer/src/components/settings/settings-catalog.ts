@@ -56,6 +56,8 @@ export type SettingsSearchTarget = {
   description?: string
   keywords?: string
   kind?: 'field' | 'action' | 'info'
+  /** Also offer this exact target in the editor's local index, in declaration order. */
+  onThisPage?: true
 }
 
 type SettingsPlacement =
@@ -81,7 +83,8 @@ export type SettingsModule = SettingsPlacement & {
   searchTargets?: readonly SettingsSearchTarget[]
   /** Optional context within a group, shared by all navigation and search surfaces. */
   branch?: string
-  subpages?: readonly { field: string; title: string; description?: string; revealField?: true }[]
+  /** A view switch reported by the pane, never a scroll destination. */
+  subpages?: readonly { field: string; title: string; description?: string }[]
   icon: ComponentType<{ size?: number | undefined; animation?: IconAnimation | undefined }>
   /** This module's authored icon supports a finite navigation-selection gesture. */
   selectionAnimation?: boolean
@@ -175,7 +178,11 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
   }
   const channelEntries: ChannelEntry[] = agentPlatforms.map(({ id: section, title, channel }) =>
     ({ section, title, adapterId: channel.adapterId, domains: channel.domains.map(item => item.domain), icon: channel.icon }))
-  return { visibleSections, navGroups, searchResults, category, connectorLibrary, agentPlatforms, channelPresentation, channelEntries }
+  const pageLinks = new Map(orderedModules.flatMap(module => {
+    const links = module.searchTargets?.filter(target => target.onThisPage)
+    return links?.length ? [[module.id, links] as const] : []
+  }))
+  return { pageLinks, visibleSections, navGroups, searchResults, category, connectorLibrary, agentPlatforms, channelPresentation, channelEntries }
 }
 
 function targetText(target: SettingsSearchTarget): string {

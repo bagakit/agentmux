@@ -265,7 +265,9 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
       const temporaryTabIndex = focusTarget.tabIndex < 0 && !focusTarget.hasAttribute('tabindex')
       if (temporaryTabIndex) focusTarget.tabIndex = -1
       focusTarget.focus({ preventScroll: true })
-      pane.scrollTop += target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16
+      // Keep the setting's name and saved value visible while focusing the control.
+      const scope = target.closest('[data-settings-reveal-scope]') ?? target
+      pane.scrollTop += scope.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16
       target.dataset.settingsSearchHighlight = ''
       const timer = window.setTimeout(() => { delete target.dataset.settingsSearchHighlight }, 1400)
       cleanupTarget = () => {
@@ -320,16 +322,12 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
 
   if (!config) return null
   const currentSection: SettingsModule | undefined = settingsModules.find(candidate => candidate.id === active)
-  const subpages = currentSection?.subpages
-  const subpage = subpages?.find(item => item.field === (item.revealField
-    ? destination?.section === active ? destination.request.field : undefined
-    : activeSubpage))
+  const subpage = currentSection?.subpages?.find(item => item.field === activeSubpage)
+  const pageLinks = settingsCatalog.pageLinks.get(active)
   const library = currentSection && settingsCatalog.connectorLibrary(currentSection)
   const navigationSelection = subpage ? `${active}:${subpage.field}` : library?.id ?? active
   const openNavigation = (id: string, field?: string) => {
-    const entry: SettingsModule | undefined = settingsModules.find(item => item.id === id)
-    const reveal = entry?.subpages?.some(item => item.field === field && item.revealField)
-    chooseSection(id as SettingsPageId, field, true, undefined, reveal)
+    chooseSection(id as SettingsPageId, field, true)
   }
   const section = searching && showResults ? { title: 'Search results', description: '' } : active === 'overview' ? { title: 'Overview', description: '' } : currentSection!
   const description = showResults ? section.description : detail ? detail.description : subpage?.description ?? section.description
@@ -346,13 +344,21 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     return <div key={pane} className="settings-content__scroll" data-settings-pane={pane} hidden={!paneVisible} inert={!paneVisible}>
       {paneVisible && searching ? <div className="settings-search-return"><Button type="button" onClick={returnToSearchResults}>Search results</Button><span>“{query}”</span>{targetIssue ? <span role="status">{targetIssue}</span> : null}</div>
         : paneVisible && targetIssue ? <p className="settings-target-issue" role="status" data-settings-target-issue>{targetIssue}</p> : null}
+      {paneVisible && pageLinks?.length ? <nav className="settings-page-links" aria-label="On this page">
+        {pageLinks.map(link => <button type="button" key={link.id} data-settings-jump={link.id}
+          onClick={() => chooseSection(pane, link.id, false, undefined, true)}>
+          {link.title}<ThemeNavigationDownIcon size={12} aria-hidden="true" />
+        </button>)}
+      </nav> : null}
       <SettingsDetailHeadingContext.Provider value={paneVisible ? reportDetail : undefined}>
         <Pane config={config} onClose={onClose} onReturnToEdit={origin ? () => chooseSection(origin.section, origin.field, false, origin.hostId) : undefined}
           onNavigate={(section, field, hostId) => {
             if (section === 'diagnostics-recovery' && pane !== section) recoveryOrigin.current = {
               ...paneNavigationRequest, section: pane, field: field ?? paneNavigationRequest?.field,
             }
-            chooseSection(section, section === 'diagnostics-recovery' ? undefined : field, false, hostId)
+            const target = section === 'diagnostics-recovery' ? undefined : field
+            const reveal = typeof section === 'string' && settingsCatalog.pageLinks.get(section)?.some(item => item.id === target)
+            chooseSection(section, target, false, hostId, reveal)
           }} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} preserveInput={preserveInput} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} />
       </SettingsDetailHeadingContext.Provider>
     </div>
@@ -371,7 +377,10 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           autoFocus={!preserveInput} value={query} onValueChange={updateQuery} placeholder="Search settings" />
         <DropdownMenu.Root modal={false} open={visible && sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
           <DropdownMenu.Trigger asChild>
-            <button type="button" className="settings-section-picker" aria-label={recovery.issue ? 'Settings section, this Mac’s Node needs attention' : 'Settings section'} disabled={!navGroups.length}>{navGroups.length ? showResults ? section.title : library?.title ?? subpage?.title ?? section.title : 'No matches'}{recovery.issue ? <LocalNodeRecoveryDot /> : null}<ThemeNavigationDownIcon size={13} /></button>
+            <button type="button" className="settings-section-picker" aria-label={recovery.issue ? 'Settings section, this Mac’s Node needs attention' : 'Settings section'} disabled={!navGroups.length}><span>
+              {!showResults && currentSection?.branch && <small className="settings-branch">{currentSection.branch}</small>}
+              {navGroups.length ? showResults ? section.title : library?.title ?? subpage?.title ?? section.title : 'No matches'}
+            </span>{recovery.issue ? <LocalNodeRecoveryDot /> : null}<ThemeNavigationDownIcon size={13} /></button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content className="settings-section-menu" align="end" sideOffset={6} collisionPadding={{ top: 34, right: 8, bottom: 40, left: 8 }} onEscapeKeyDown={(event) => event.stopPropagation()} onCloseAutoFocus={(event) => {
@@ -413,7 +422,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           searching={searching} visible={visible} navigationKey={route} onOpen={openNavigation} />
       </aside>
       <main className="settings-content" data-settings-active={showResults ? undefined : active} data-wide-content={wideContent ? '' : undefined}>
-        <header className="settings-content__header">
+        <header className="settings-content__header" data-picker-title={description && !detail && !library && !showResults && !currentSection?.connectorIdentity ? '' : undefined}>
           {detail ? <Button type="button" className="settings-content__back" aria-label={`Back to ${detail.backLabel}`} onClick={detail.onBack}>
             <ThemeNavigationBackIcon size={14} />{detail.backLabel}
           </Button> : library && !showResults ? <Button type="button" className="settings-content__back"

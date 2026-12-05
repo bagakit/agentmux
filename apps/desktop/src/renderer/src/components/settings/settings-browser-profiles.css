@@ -83,6 +83,7 @@
 .browser-profile-editor__section h4 { margin: 0; color: var(--text-2); font-size: var(--fs-body); font-weight: 600; }
 .browser-profile-editor__quiet { margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
 .browser-profile-editor__skips { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.browser-profile-editor__access { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); justify-content: space-between; }
 /* The Agents switch reuses the shared toggle; inside the editor it sits on the section's edge, not in a card. */
 /* Scoped under the editor so it outranks the shared toggle's padding whichever stylesheet loads last. */
 .browser-profile-editor .browser-profile-editor__agents { padding: 0; align-items: center; }

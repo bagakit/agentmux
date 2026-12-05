@@ -71,11 +71,11 @@
   padding: var(--sp-5) var(--settings-inset); background: var(--surface-0);
 }
 .settings-content__title { grid-area: title; align-self: center; min-width: 0; overflow-wrap: anywhere; }
-.settings-content__breadcrumb { grid-area: context; margin-block-end: var(--sp-1); color: var(--text-3); font-size: var(--fs-micro); }
+.settings-content__breadcrumb { grid-area: context; margin-block-end: var(--sp-1); color: var(--text-3); font-size: var(--fs-meta); }
 .settings-content__back { grid-area: context; justify-self: start; margin-block-end: var(--sp-2); }
-.settings-content__header h2 { margin: 0; font-size: var(--fs-title); font-weight: 650; letter-spacing: -.015em; }
-.settings-content__header p { margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
-.settings-content__description { grid-area: description; max-inline-size: var(--settings-content-width); overflow-wrap: anywhere; }
+.settings-content__header h2 { margin: 0; font-size: var(--fs-display); font-weight: 650; letter-spacing: -.025em; line-height: 1.3; }
+.settings-content__header p { margin: 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; }
+.settings-content__description { grid-area: description; padding-top: var(--sp-1); max-inline-size: var(--settings-content-width); overflow-wrap: anywhere; }
 .settings-content__actions { grid-area: actions; display: flex; align-items: center; gap: var(--sp-3); }
 .settings-content__hint { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .settings-content__hint kbd { min-width: 24px; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); color: var(--text-2); font: var(--fs-micro)/1 var(--font-mono); text-align: center; }
@@ -228,6 +228,13 @@
   .settings-sidebar nav { display: none; }
   .settings-section-picker { display: flex; width: 100%; min-width: 0; min-block-size: 46px; white-space: normal; text-align: left; }
   .settings-content { --settings-gutter: var(--sp-4); min-height: 0; flex: 1 1 auto; padding-top: 0; }
+  .settings-content__header h2 { font-size: var(--fs-title); letter-spacing: -.015em; }
+  .settings-content__header { padding-block: var(--sp-4); }
+  /* The picker already names this editor. Keep the heading in the accessibility tree. */
+  .settings-content__header[data-picker-title] { grid-template: "description actions" / minmax(0, 1fr) auto; align-items: center; }
+  .settings-content__header[data-picker-title] h2 {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
   .settings-content__breadcrumb:not([data-connector-identity]) { display: none; }
   .settings-detection-tools { margin-left: auto; }
   .settings-content__hint { display: none; }

@@ -21,6 +21,7 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(groups.map(group => group.id)))
   const [collapsedDomains, setCollapsedDomains] = useState<Set<string>>(() => new Set())
+  const nav = useRef<HTMLElement>(null)
   const previousNavigation = useRef({ activeGroup, navigationKey, searching })
   useLayoutEffect(() => {
     const previous = previousNavigation.current
@@ -34,7 +35,20 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
     if (domain) setCollapsedDomains(current => current.has(domain) ? toggle(current, domain) : current)
   }, [activeGroup, navigationGroup, navigationKey, searching])
 
-  return <nav aria-label="Settings sections">
+  // A directory or deep link can open an editor far outside the visible sidebar.
+  // Move only this scroller, once per selection. Manual reading and input stay put.
+  useLayoutEffect(() => {
+    const container = nav.current
+    if (!visible || !selected || !container?.clientHeight) return
+    const target = container.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!target || target.closest('[hidden]')) return
+    const bounds = container.getBoundingClientRect()
+    const row = target.getBoundingClientRect()
+    if (row.top < bounds.top) container.scrollTop += row.top - bounds.top
+    else if (row.bottom > bounds.bottom) container.scrollTop += row.bottom - bounds.bottom
+  }, [visible, selected, searching])
+
+  return <nav ref={nav} aria-label="Settings sections">
     {/* Disclosure moves later rows without resizing them. Rebind this local decoration to its new geometry. */}
     <LiquidSelectionSurface key={[...expanded, ...collapsedDomains].sort().join(' ')} selected={selected} active={visible} targetAttribute="data-settings-target" />
     {!searching ? <button type="button" className={selected === 'overview' ? 'selected' : ''} aria-current={selected === 'overview' ? 'page' : undefined} data-settings-target="overview" data-settings-overview-nav onClick={() => onOpen('overview')}>
@@ -72,17 +86,10 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
       <div id={`settings-nav-${group.id}`} className="settings-nav-items" hidden={!open && !single}>
         {group.items.map(item => {
           const Icon = item.icon
-          const link = <button type="button" className={selected === item.id ? 'selected' : ''} aria-current={selected === item.id ? 'page' : undefined} title={`${item.title}: ${item.description}`} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
+          return <Fragment key={item.id}>
+            <button type="button" className={selected === item.id ? 'selected' : ''} aria-current={selected === item.id ? 'page' : undefined} title={`${item.title}: ${item.description}`} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
               <Icon size={15} animation={item.selectionAnimation && selected === item.id ? 'selection' : 'none'} /><span>{item.branch && <small className="settings-branch">{item.branch}</small>}<strong>{item.title}</strong></span>{item.id === 'network-node' && domainOpen && open && nodeAttention ? <LocalNodeRecoveryDot /> : null}
             </button>
-          return <Fragment key={item.id}>
-            {single && !searching && item.subpages ? <div className="settings-nav-split">
-              {link}
-              <button type="button" className="settings-nav-group" data-settings-group-toggle={group.id}
-                aria-label={group.title} aria-controls={`settings-children-${item.id}`} aria-expanded={open} onClick={() => setExpanded(current => toggle(current, group.id))}>
-                <DisclosureIcon size={12} aria-hidden="true" />
-              </button>
-            </div> : link}
             {!searching && item.subpages ? <div className="settings-nav-children" id={`settings-children-${item.id}`} hidden={!open} role="group" aria-label={item.title}>
               {item.subpages.map(child => {
                 const target = `${item.id}:${child.field}`
