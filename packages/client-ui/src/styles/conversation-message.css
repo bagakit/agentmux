@@ -49,7 +49,7 @@
 .log-turn[data-message-phase='progress'] > .log-turn__collaboration-content > .log-turn__body > .log-turn__text > .conversation-progressive-body > .md .md-paragraph { color: inherit; }
 .log-turn[data-message-phase='progress'] > .log-turn__head > .log-turn__identity > .log-turn__title > .log-turn__sender > .log-turn__who { color: var(--text-2); font-weight: 500; }
 .log-turn[data-message-continuation='true'] { padding-block: var(--sp-1); }
-.log-turn[data-message-continuation='true'] > .log-turn__node { display: none; }
+.log-turn[data-message-continuation='true'] > .log-turn__node { visibility: hidden; height: 20px; }
 
 /* Shared message shells retain their identity and direction. */
 .log-turn[data-message-bubble='true'] {
@@ -96,9 +96,6 @@
     inline-size: var(--conversation-agent-avatar-size, 32px);
     justify-content: center;
   }
-
-  /* The avatar belongs to the heading. Continued progress has no avatar column. */
-  > :is(.log-turn__body, .message-disclosure, .log-turn__meta, .log-turn__continue) { grid-column: 1 / -1; }
 }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) {
   grid-template-columns: minmax(0, 1fr) 20px;
@@ -138,7 +135,7 @@
   grid-template-columns: minmax(0, 1fr);
   > :is(.log-turn__head, .log-turn__meta, .log-turn__body, .message-disclosure, .conversation-a2a-timing, .log-turn__continue) { grid-column: 1; }
 }
-.log-turn[data-speaker-role='agent']:is([data-person-identity], [data-message-continuation]) > .log-turn__head { grid-column: 1 / -1; }
+.log-turn[data-person-identity][data-speaker-role='agent'] > .log-turn__head { grid-column: 1 / -1; }
 .log-turn[data-person-identity][data-speaker-role='agent'] .conversation-person { gap: var(--sp-3); }
 .log-turn:where(:not([data-compact='true'])) > .log-turn__head[data-speech-heading] {
   --speech-heading-line: max(var(--speech-avatar-line, 24px), var(--conversation-message-action-size, 24px));
@@ -339,9 +336,9 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
   .log-turn > .log-turn__head[data-sender-identity] > .conversation-input-details > .conversation-input-details__body { grid-column: 1 / -1; grid-row: auto; }
 }
 .conversation-reply-observation { --conversation-disclosure-padding: var(--sp-4); min-width: 0; }
-.conversation-reply-observation__controls { display: flex; align-items: center; gap: var(--sp-2); padding-inline-end: var(--sp-4); color: var(--text-3); font-size: var(--fs-micro); }
+.conversation-reply-observation__controls { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4); color: var(--text-3); font-size: var(--fs-micro); }
 .conversation-reply-observation__toggle { display: flex; flex: 1; align-items: center; gap: var(--sp-3); min-width: 0; min-height: 28px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.conversation-reply-observation__node { display: inline-flex; order: 1; flex: none; align-items: center; justify-content: center; width: 12px; height: 20px; }
+.conversation-reply-observation__node { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; }
 .conversation-reply-observation__toggle > :is(time, .conversation-source-labels) { flex-shrink: 0; }
 [data-conversation-reply-snapshot-summary] { flex: 0 1 auto; }
 [data-conversation-snapshot-original] { margin-inline-start: var(--sp-3); }
@@ -362,7 +359,7 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 .conversation-submission-summary[data-status='failed'] { color: var(--red-text); }
 .conversation-submission .conversation-input-details__facts { margin: var(--sp-2) 0; }
 .conversation-reply-observation__preview {
-  order: 2;
+  order: 1;
   flex: 1;
   min-width: 0;
   color: var(--text);

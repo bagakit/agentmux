@@ -11,15 +11,6 @@
 .conversation-detail-summary > button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
 @media (pointer: coarse) { .conversation-detail-summary > button { min-height: 44px; } }
 
-/* The process label shares the reply edge. Its disclosure stays inside the button. */
-.conversation-record-process .native-process-observation > .wf-card--observation {
-  margin-inline-start: 0;
-  > .wf-observation__header > .wf-head {
-    padding-inline-start: 0;
-    > .log-fold__node { order: 1; }
-  }
-}
-
 /* Only real child slots carry an ownership edge. Interleaved originals remain peers. */
 .log-turn__collaboration-content,
 .conversation-reply-observation__body,
