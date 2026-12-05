@@ -8,28 +8,30 @@ import { CollaborationMapSearchInput } from './CollaborationMapSearchInput'
 import { FocusViewSwitch } from './FocusViewSwitch'
 import { TopRowLeadingChrome } from './TopRowChrome'
 import { COLLABORATION_LABELS } from '../lib/collaboration-relation-presentation'
-import { CollaborationRelationKey } from './CollaborationRelationMark'
-import { COLLABORATION_RELATION_KINDS, type CollaborationAgent, type CollaborationRelation } from '../lib/agent-collaboration'
+import { FocusRelationKey } from './FocusRelationMark'
+import { collaborationRelationKinds, type CollaborationAgent, type CollaborationRelation } from '../lib/agent-collaboration'
 import { collaborationAgentName } from '../lib/collaboration-map-presentation'
 
-export function CollaborationMapToolbar({ embedded, active, agents, selectedKinds, onToggleKind, onLocate, sourcesOpen, onSources, issues, loading, connectionVisibility, participants, onRefresh }: {
-  embedded?: boolean; active: boolean; agents: ReadonlyMap<string, CollaborationAgent>; selectedKinds: ReadonlySet<CollaborationRelation['kind']>
+export function CollaborationMapToolbar({ embedded, active, agents, hasPaths, selectedKinds, onToggleKind, onLocate, sourcesOpen, onSources, issues, loading, connectionVisibility, participants, onRefresh }: {
+  embedded?: boolean; active: boolean; agents: ReadonlyMap<string, CollaborationAgent>; hasPaths: boolean; selectedKinds: ReadonlySet<CollaborationRelation['kind']>
   onToggleKind(kind: CollaborationRelation['kind']): void; onLocate(id: string): void
   sourcesOpen: boolean; onSources(): void; issues: number; loading: boolean; connectionVisibility: string; participants: number; onRefresh(): void
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const available = collaborationRelationKinds(hasPaths)
+  const shown = available.filter(kind => selectedKinds.has(kind)).length
   const status = `${agents.size} Agents · Connections: ${connectionVisibility} · ${participants} participants observed${loading ? ' · Reading…' : ''}${issues ? ` · ${issues} source issues` : ''}`
   const tools = <div className="collaboration-map__tools">
       {!embedded ? <MapSearch agents={agents} active={active} onLocate={onLocate} /> : null}
       <Menu.Root open={active && filtersOpen} onOpenChange={setFiltersOpen}>
-        <Menu.Trigger asChild><Button type="button" className="collaboration-map__filter" aria-label="Filter map relations" title="Filter map relations" data-active={selectedKinds.size !== COLLABORATION_RELATION_KINDS.length || undefined}>
-          <SemanticIcon name="object.link" size={14} /><span>Relations</span>{selectedKinds.size !== COLLABORATION_RELATION_KINDS.length ? <small>{selectedKinds.size}</small> : null}
+        <Menu.Trigger asChild><Button type="button" className="collaboration-map__filter" aria-label="Filter map relations" title="Filter map relations" data-active={shown !== available.length || undefined}>
+          <SemanticIcon name="object.link" size={14} /><span>Relations</span>{shown !== available.length ? <small>{shown}</small> : null}
         </Button></Menu.Trigger>
         <Menu.Portal><Menu.Content className="tab-context-menu collaboration-filter-menu" align="end" sideOffset={6} collisionPadding={8}>
           <Menu.Label className="tab-context-menu__hint">Show relations</Menu.Label>
-          {COLLABORATION_RELATION_KINDS.map(kind => <Menu.CheckboxItem key={kind} className="tab-context-menu__item" data-kind={kind} checked={selectedKinds.has(kind)} onCheckedChange={() => onToggleKind(kind)} onSelect={event => event.preventDefault()}>
+          {available.map(kind => <Menu.CheckboxItem key={kind} className="tab-context-menu__item" data-kind={kind} checked={selectedKinds.has(kind)} onCheckedChange={() => onToggleKind(kind)} onSelect={event => event.preventDefault()}>
             <span className="collaboration-filter-menu__check"><Menu.ItemIndicator><SemanticIcon name="status.selected" size={13} /></Menu.ItemIndicator></span>
-            <CollaborationRelationKey kind={kind} />{COLLABORATION_LABELS[kind]}
+            <FocusRelationKey kind={kind} />{COLLABORATION_LABELS[kind]}
           </Menu.CheckboxItem>)}
         </Menu.Content></Menu.Portal>
       </Menu.Root>

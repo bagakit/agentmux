@@ -29,12 +29,12 @@ import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
 import { WorkbenchPresentationContext, useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { api } from '../lib/api'
 import { AgentCollaborationGraph, CollaborationLegend, type CollaborationSelection } from './AgentCollaborationGraph'
-import { collaborationRelationSummary, collaborationRelationVisibility } from '../lib/collaboration-relation-presentation'
-import { CollaborationRelationKey } from './CollaborationRelationMark'
+import { collaborationPathTitle, collaborationRelationSummary, collaborationRelationVisibility } from '../lib/collaboration-relation-presentation'
+import { FocusRelationKey } from './FocusRelationMark'
 import { MailboxA2A } from './MailboxA2A'
 import type { CollaborationMapTarget } from '../lib/collaboration-map-navigation'
 import { useFocusHistorySources, type FocusHistoryCatalogue } from '../lib/focus-history-sources'
-import type { FocusAgentCreations } from '../lib/focus-agent-creations'
+import { focusCreationStepLabel, type FocusAgentCreations, type FocusCreationPath } from '../lib/focus-agent-creations'
 import { useCollaborationIdentities, resolveCollaborationIdentities } from '../lib/use-collaboration-identities'
 import { CollaborationMapToolbar } from './CollaborationMapToolbar'
 import { collaborationAgentPresentation, collaborationAgentName, createCollaborationSessionSelector } from '../lib/collaboration-map-presentation'
@@ -224,9 +224,15 @@ const CollaborationReadingMap = memo(function CollaborationReadingMap({ request,
   }, [affiliation.areas, agents, memberScope, inScope])
   // The notification scope follows original displayed identities; it never expands history/body demand.
   activityScope.current = useMemo(() => new Set([...agents.values()].flatMap(agent => agent.subject ? [collaborationSubjectKey(agent.subject)] : [])), [agents])
-  const resolvedSelection = selection ? { ...selection, id: resolved.aliases.get(selection.id) ?? selection.id } : null
+  const resolvedSelection = useMemo(() => {
+    if (!selection) return null
+    const original = (id: string) => resolved.aliases.get(id) ?? id
+    const relatedIds = selection.relatedIds && [...new Set(selection.relatedIds.map(original))]
+    return { ...selection, id: original(selection.id), ...(relatedIds && { relatedIds }) }
+  }, [selection, resolved.aliases])
   const members = useMemo(() => new Set(areas.flatMap(area => area.members)), [areas])
   const paths = useMemo(() => collaborationCreationPaths(addressing?.creation, members, agents), [addressing?.creation, members, agents])
+  const hasPaths = paths.length > 0
   const loadedRelations = useMemo(() => [...collaborationRelationsInScope(resolved.relations, members), ...paths], [resolved.relations, members, paths])
   const relations = useMemo(() => visibleCollaboration(loadedRelations, kinds), [loadedRelations, kinds])
   const identitySelector = useMemo(createFocusContextIdentitySelector, []), goalSelector = useMemo(createFocusGoalLinksSelector, [])
@@ -240,6 +246,12 @@ const CollaborationReadingMap = memo(function CollaborationReadingMap({ request,
   const selectedAffiliations = selectedAgent ? areas.filter(area => area.kind !== 'unplaced' && area.affiliations?.has(selectedAgent.id)) : []
   const selectedMetadata = selectedAgent ? [...metadata.reads].find(([id]) => (resolved.aliases.get(id) ?? id) === selectedAgent.id) : undefined
   const selectedRelation = resolvedSelection?.kind === 'relation' ? loadedRelations.find(relation => relation.id === resolvedSelection.id) ?? resolved.relations.find(relation => relation.id === resolvedSelection.id) : undefined
+  const grouped = useMemo(() => {
+    const ids = resolvedSelection?.relatedIds
+    if (!ids || ids.length < 2) return []
+    const members = new Set(ids)
+    return loadedRelations.filter(relation => members.has(relation.id))
+  }, [resolvedSelection, loadedRelations])
   const open = useCallback((context: FocusContext, intent: WorkfaceChoice['intent'] = 'open', chosen?: WorkbenchProjectionSelection) => {
     const state = useAppStore.getState()
     const session = uniqueSessionPresentation(state.sessions, context.id)
@@ -291,7 +303,7 @@ const CollaborationReadingMap = memo(function CollaborationReadingMap({ request,
   const visibleAgentRelations = visibleCollaboration(loadedAgentRelations, kinds)
   const connectionVisibility = collaborationRelationVisibility(loadedRelations.length, relations.length)
   const clearFilters = <Button type="button" onClick={() => setKinds(allKinds)}>Clear relation filters</Button>
-  const toolbar = <CollaborationMapToolbar embedded={Boolean(addressing)} active={enabled} agents={agents} selectedKinds={kinds} onToggleKind={kind => setKinds(previous => { const next = new Set(previous); if (!next.delete(kind)) next.add(kind); return next })}
+  const toolbar = <CollaborationMapToolbar embedded={Boolean(addressing)} active={enabled} agents={agents} hasPaths={hasPaths} selectedKinds={kinds} onToggleKind={kind => setKinds(previous => { const next = new Set(previous); if (!next.delete(kind)) next.add(kind); return next })}
         onLocate={locateAgent} sourcesOpen={sourcesOpen} onSources={() => { setCollapsed(false); setSourcesOpen(value => !value); setNavigation(null) }} issues={sourceIssues} loading={loading} connectionVisibility={connectionVisibility} participants={subjects.length}
         onRefresh={() => { history.refresh(); for (const [id] of metadataIssues) metadata.retry(id); for (const subject of subjects) reading.act(subject, 'refresh') }} />
   const readingOpen = detailsOpen || sourcesOpen || Boolean(navigation)
@@ -346,13 +358,15 @@ const CollaborationReadingMap = memo(function CollaborationReadingMap({ request,
           {visibleAgentRelations.map(relation => <RelationButton key={relation.id} relation={relation} agents={agents} subjectId={selectedAgent.id} onSelect={select} />)}
         </section>
       </div> : selectedRelation ? <>
-        <div className="collaboration-inspector__heading"><span className="collaboration-inspector__eyebrow">Relation</span><h3>{selectedRelation.path ? 'Creation path' : collaborationRelationSummary(selectedRelation.kind, selectedRelation.evidence).title}</h3></div>
+        <div className="collaboration-inspector__heading"><span className="collaboration-inspector__eyebrow">Relation</span><h3>
+          <FocusRelationKey kind={selectedRelation.kind} />{collaborationRelationSummary(selectedRelation.kind, selectedRelation.evidence).title}
+        </h3></div>
         {!kinds.has(selectedRelation.kind) ? <p>Hidden on the map by relation filters. {clearFilters}</p> : null}
         <div className="collaboration-endpoints">{[selectedRelation.source, selectedRelation.target].map((id, index) => <button key={`${id}-${index}`} type="button" onClick={() => locateAgent(id)} title="Locate Agent in map"><small>{index ? 'To' : 'From'}</small><span>{collaborationAgentName(agents.get(id))}</span><SemanticIcon name="action.locate" size={13} /></button>)}</div>
-        {selectedRelation.path ? <p className="collaboration-creation-path">{selectedRelation.path.hops} 跳 · {selectedRelation.path.labels()}</p> : <p>{selectedRelation.evidence.length} recorded {selectedRelation.kind === 'communication' ? 'message' : selectedRelation.kind === 'supervision' ? 'request' : selectedRelation.kind}{selectedRelation.evidence.length === 1 ? '' : 's'}</p>}
-        {selection?.relatedIds && selection.relatedIds.length > 1 ? <div aria-label="Grouped connections">{selection.relatedIds.map(id => loadedRelations.find(relation => relation.id === id)).filter((relation): relation is CollaborationRelation => Boolean(relation)).map(relation => <RelationButton key={relation.id} relation={relation} agents={agents} onSelect={select} />)}</div> : null}
+        {selectedRelation.kind === 'path' ? <PathDetail key={selectedRelation.id} path={selectedRelation.path} /> : <p>{selectedRelation.evidence.length} recorded {selectedRelation.kind === 'communication' ? 'message' : selectedRelation.kind === 'supervision' ? 'request' : selectedRelation.kind}{selectedRelation.evidence.length === 1 ? '' : 's'}</p>}
+        {grouped.length > 1 ? <div aria-label="Grouped connections">{grouped.map(relation => <RelationButton key={relation.id} relation={relation} agents={agents} onSelect={select} />)}</div> : null}
         <div className="collaboration-evidence">{selectedRelation.evidence.map(evidence => <Evidence key={evidence.id} evidence={evidence} active={enabled && detailsOpen && !collapsed && !sourcesOpen} />)}</div>
-      </> : null}</div>
+      </> : resolvedSelection?.kind === 'relation' ? <p role="status">The selected relation is outside the current map. Check the scope or refresh sources.</p> : null}</div>
       {!sourcesOpen ? areaNotice : null}
     </aside>
   )
@@ -367,7 +381,7 @@ const CollaborationReadingMap = memo(function CollaborationReadingMap({ request,
               <SemanticIcon name={collapsed ? 'navigation.up' : 'navigation.down'} size={14} />
               <strong>Map details</strong>{readingTitle ? <span title={readingTitle}>{readingTitle}</span> : null}
             </button> : null}
-            <CollaborationLegend />
+            <CollaborationLegend hasPaths={hasPaths} />
           </div>
           {inspector}
         </>, addressing.reading) : inspector}
@@ -401,12 +415,21 @@ function AreaIssues({ areas, scopeIssue, title }: { areas: CollaborationArea[]; 
   </details>
 }
 
+function PathDetail({ path }: { path: FocusCreationPath }) {
+  const [expanded, setExpanded] = useState(false)
+  return <details className="collaboration-identity" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary className="collaboration-creation-path">{path.hops} 跳 · {path.labels()}</summary>
+    {expanded ? <div className="collaboration-evidence"><ol aria-label="Path steps">{path.steps().map((step, index) =>
+      <li key={index}><p><FocusRelationKey kind={step.kind} />{step.from} → {step.to} · {focusCreationStepLabel(step)}</p></li>)}</ol></div> : null}
+  </details>
+}
+
 function RelationButton({ relation, agents, subjectId, onSelect }: { relation: CollaborationRelation; agents: ReturnType<typeof collaborationAgents>; subjectId?: string; onSelect(selection: CollaborationSelection): void }) {
   const from = agents.get(relation.source), to = agents.get(relation.target), outgoing = relation.source === subjectId
-  const summary = relation.path ? { title: `Creation path · ${relation.path.hops} 跳` } : collaborationRelationSummary(relation.kind, relation.evidence)
+  const label = relation.kind === 'path' ? collaborationPathTitle(relation.path.hops) : collaborationRelationSummary(relation.kind, relation.evidence).title
   const title = subjectId ? collaborationAgentName(outgoing ? to : from) : `${collaborationAgentName(from)} → ${collaborationAgentName(to)}`
-  return <button type="button" className="collaboration-relation" data-kind={relation.kind} aria-label={`${collaborationAgentName(from)} → ${collaborationAgentName(to)} · ${summary.title}`} onClick={() => onSelect({ kind: 'relation', id: relation.id })}>
-    <CollaborationRelationKey kind={relation.kind} /><span className="collaboration-relation__body"><span>{title}</span><small>{subjectId ? `${outgoing ? 'Outgoing' : 'Incoming'} · ` : ''}{summary.title}{relation.path ? '' : ` · ${relation.evidence.length}`}</small></span><SemanticIcon name="navigation.next" size={13} />
+  return <button type="button" className="collaboration-relation" data-kind={relation.kind} aria-label={`${collaborationAgentName(from)} → ${collaborationAgentName(to)} · ${label}`} onClick={() => onSelect({ kind: 'relation', id: relation.id })}>
+    <FocusRelationKey kind={relation.kind} /><span className="collaboration-relation__body"><span>{title}</span><small>{subjectId ? `${outgoing ? 'Outgoing' : 'Incoming'} · ` : ''}{label}{relation.kind === 'path' ? '' : ` · ${relation.evidence.length}`}</small></span><SemanticIcon name="navigation.next" size={13} />
   </button>
 }
 function Source({ source, onAction }: { source: CollaborationSource; onAction(action: 'refresh' | 'earlier' | 'updates' | 'created'): void }) {
