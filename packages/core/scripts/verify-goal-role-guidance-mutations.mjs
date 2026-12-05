@@ -32,8 +32,8 @@ const source = ['packages/core/src/goal-role-guidance.ts', 'packages/core/src/ag
   'apps/desktop/test/helpers/injected-context-core.ts', 'apps/desktop/test/helpers/local-runtime-connector.ts', ...tests]
 const cases = [
   { name: 'shared-lifecycle-precedes-selected-responsibility', file: 'packages/core/src/goal-role-guidance.ts',
-    from: "[role === 'manager' ? manager : executor, shared]",
-    to: "[shared, role === 'manager' ? manager : executor]",
+    from: "[guideText(role === 'manager' ? guideSharedGoalManager : guideSharedGoalExecutor), guideText(guideSharedGoalCommon)]",
+    to: "[guideText(guideSharedGoalCommon), guideText(role === 'manager' ? guideSharedGoalManager : guideSharedGoalExecutor)]",
     oracle: 'presents the selected responsibility before shared lifecycle guidance with one module entry' },
   { name: 'role-header-repeats-the-required-module', file: 'packages/core/src/goal-role-guidance.ts',
     from: "identity: JSON.stringify(identity),",
