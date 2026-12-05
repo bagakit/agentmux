@@ -128,9 +128,9 @@ function workingDisplayFacts({ observedAt, evidenceRevision, currentActivityRevi
   return { ...facts, nativeTurnId: nativeTurnId ?? retainedTurn }
 }
 
-function sameWorkingDisplay(before: AgentStatus, after: AgentStatus, retainedTurn: string | undefined, running: boolean): boolean {
+function sameWorkingDisplay(before: AgentStatus, after: AgentStatus, retainedTurn: string | undefined, deferDetail: boolean): boolean {
   return before.state === 'working' && after.state === 'working' && !before.failure && !after.failure &&
-    (before.detail === after.detail || running && !before.continuity && !after.continuity) &&
+    (deferDetail || before.detail === after.detail) &&
     sameWorkingSource(before.source, after.source, retainedTurn) &&
     shallow(workingDisplayFacts(before, retainedTurn), workingDisplayFacts(after, retainedTurn))
 }
@@ -158,16 +158,17 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
   if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.control !== next.control) return false
   const before = previous.semanticStatus, after = next.semanticStatus
   const running = next.processState === 'running'
+  const deferDetail = running && !previous.status.continuity && !next.status.continuity
   const retainedTurn = before?.state === 'working' && !before.failure && before.nativeTurnId === after?.nativeTurnId &&
     running && next.status.state === 'working' && !next.status.failure &&
     sameWorkingSource(before.source, next.status.source, before.nativeTurnId)
     ? before.nativeTurnId : undefined
   if (previous.status !== next.status) {
-    if (!sameWorkingDisplay(previous.status, next.status, retainedTurn, running)) return false
+    if (!sameWorkingDisplay(previous.status, next.status, retainedTurn, deferDetail)) return false
   }
   if (before !== after) {
     if (next.status.state !== 'working' || !before || !after || before.stateEnteredAt !== after.stateEnteredAt ||
-      !sameWorkingDisplay(before, after, retainedTurn, running)) return false
+      !sameWorkingDisplay(before, after, retainedTurn, deferDetail)) return false
   }
   // Reconfirming the same binding advances its observation time. Handle,
   // confirmation, source observations and every other field still compare below.
