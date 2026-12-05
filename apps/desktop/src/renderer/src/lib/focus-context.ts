@@ -2,6 +2,7 @@ import { agentStatusRefreshAt } from './agent-status-decay'
 import { sessionPresentationReplacementPosition } from './session-presentation'
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { shallow } from 'zustand/shallow'
+import { sameAgentControl } from './agent-menu-target'
 import { type AgentConversationRecord, projectConversationSummary } from '@agentmux/core/conversation'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import type { AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
@@ -442,6 +443,17 @@ export function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
     && a.hostId === b.hostId && a.workspacePath === b.workspacePath && a.topicId === b.topicId
     && a.workspaceId === b.workspaceId && a.workspaceName === b.workspaceName && a.liveAgent === b.liveAgent && a.bucket === b.bucket && a.lastActivityAt === b.lastActivityAt
 }
+function retainFocusContext(previous: FocusContext | null | undefined, next: FocusContext): FocusContext {
+  if (!previous) return next
+  // Core snapshots can recreate the original control on a fresh observation.
+  if (previous.control && next.control && sameAgentControl(previous.control, next.control)) next.control = previous.control
+  if (next.retainedRunIds && previous.retainedRunIds && sameItems(next.retainedRunIds, previous.retainedRunIds)) {
+    next.retainedRunIds = previous.retainedRunIds
+  }
+  const keys = Object.keys(next) as (keyof FocusContext)[]
+  return keys.length === Object.keys(previous).length && keys.every(key => next[key] === previous[key]) ? previous : next
+}
+
 /** One per-surface cache owns execution and explicitly
  * requested coordination metadata. Coordination never enters execution history. */
 function createFocusProjectionCache() {
@@ -562,7 +574,7 @@ function createFocusProjectionCache() {
           // Metadata only: no first prompt, retained body or new conversation
           // projection. Explicit null also prevents an unsolicited card recap read.
           const next = agentContextWithConversation(session, undefined, name, workspace, topicId, focusConversationFacts(undefined), promptTitle, durableLabel)
-          coordinationModel = old?.coordinationModel && Object.keys(next).length === Object.keys(old.coordinationModel).length && Object.keys(next).every(key => next[key as keyof FocusContext] === old.coordinationModel![key as keyof FocusContext]) ? old.coordinationModel : next
+          coordinationModel = retainFocusContext(old?.coordinationModel, next)
           coordinationRows.push(coordinationModel)
         }
       } else {
@@ -576,8 +588,7 @@ function createFocusProjectionCache() {
           delete next.recovery
           delete next.recoveryDetail
         }
-        if (next.retainedRunIds && old?.model?.retainedRunIds && sameItems(next.retainedRunIds, old.model.retainedRunIds)) next.retainedRunIds = old.model.retainedRunIds
-        model = old?.model && Object.keys(next).length === Object.keys(old.model).length && Object.keys(next).every(key => next[key as keyof FocusContext] === old.model![key as keyof FocusContext]) ? old.model : next
+        model = retainFocusContext(old?.model, next)
         rows.push(model)
         laneModel = old?.laneModel && sameLaneFacts(old.laneModel, model) ? old.laneModel : model
         laneRows.push(laneModel)
