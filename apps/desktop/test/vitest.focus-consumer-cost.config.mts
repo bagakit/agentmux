@@ -25,5 +25,6 @@ export default defineConfig({ ...base, cacheDir: '.tmp/focus-consumer-cost-vites
       source.slice(at, start) + '((globalThis as any).__agentmuxFocusTimelineRead?.(id), ' + source.slice(start, end) + ')' + source.slice(end)
   }
 }], test: { ...base.test,
-  include: ['apps/desktop/test/focus-consumer-cost.test.tsx', 'apps/desktop/test/focus-collection-concurrent.test.tsx',
+  include: ['apps/desktop/test/focus-consumer-cost.test.tsx', 'apps/desktop/test/focus-recent-projects.test.tsx',
+    'apps/desktop/test/focus-collection-concurrent.test.tsx',
     'apps/desktop/test/focus-group-heading-menu.test.tsx', 'apps/desktop/test/focus-collection-layout.test.tsx'], testTimeout: 20000 } })

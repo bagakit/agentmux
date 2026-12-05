@@ -188,6 +188,21 @@ it('unrelated loaded timeline changes do not rerender the real lane consumer or 
   expect(api.sessions.historySources).toHaveBeenCalledTimes(calls)
 })
 
+it('honors the original activity once the clock reaches it when opening a current card', async () => {
+  const at = NOW + 1000
+  const timeline: AgentTimelineSnapshot = { agentSessionId: 'saved', revision: 1, items: [{
+    id: 'task', agentSessionId: 'saved', kind: 'tool_call', title: 'Task', status: 'complete',
+    source: 'native-hook', createdAt: at, updatedAt: at
+  }] }
+  await mount([visit('saved', 'past', 72)], { sessions: [agent('healthy')], timelines: { saved: timeline } })
+  expect(past().map(row => row.dataset.retainedProject)).toEqual([key('past')])
+  vi.mocked(Date.now).mockReturnValue(at)
+  const card = container.querySelector<HTMLButtonElement>('button.focus-context[data-session-id="healthy"]')!
+  await act(async () => card.click())
+  expect(recent().map(row => row.dataset.recentProject)).toEqual([key('past')])
+  expect(recent()[0]!.querySelector('time')?.dateTime).toBe(new Date(at).toISOString())
+})
+
 it.each([8, 512])('opening a live card skips the %i unchanged saved timelines and still accepts a new visit', async count => {
   const entries = Array.from({ length: count }, (_, index) => visit('saved-' + index, 'past', 72))
   const reads = new Set<string>()
