@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RuntimeController } from '../../../apps/desktop/src/main/runtime-controller.js'
-import type { AppConfig, SessionControl } from '../../../apps/desktop/src/shared/contracts.js'
+import { DEFAULT_CONFIG } from '../../../apps/desktop/src/main/config-store.js'
+import type { SessionControl } from '../../../apps/desktop/src/shared/contracts.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { HostedAttachmentOpening, splitHostedAttachment } from '../src/hosted-attachment-transfer.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
@@ -13,7 +14,10 @@ import type { AgentMuxRunDataEvent, AgentMuxTerminalContinuation } from '../src/
 import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 
-vi.mock('electron', () => ({ app: { getPath: () => process.env.AGENTMUX_STATE_DIRECTORY } }))
+vi.mock('../../../apps/desktop/node_modules/electron/index.js', async () => {
+  const { tmpdir } = await import('node:os')
+  return { app: { getPath: tmpdir } }
+})
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {
   const errors: unknown[] = []
@@ -56,7 +60,7 @@ it('attaches and refreshes the original Desktop Run when ordered replay exceeds 
   const controller = new RuntimeController(f.store, async () => { throw Error('Unexpected replacement of the original Hosted client') })
   cleanup.push(() => controller.dispose())
   const local = { id: 'local', kind: 'local', label: 'Original' } as const
-  const config = { hosts: [local], executors: {}, workspaces: [] } as AppConfig
+  const config = { ...structuredClone(DEFAULT_CONFIG), hosts: [local], workspaces: [] }
   const main = controller as unknown as { hosts: Map<string, unknown> }
   main.hosts.set('local', { client, config: local, executionHost: { dispose: async () => {} }, unsubscribe: () => {}, historyObservationDisposers: new Set() })
   const control: SessionControl = { kind: 'agent', hostId: 'local', agentSessionId: 'original-agent', run: { runId } }
@@ -68,9 +72,9 @@ it('attaches and refreshes the original Desktop Run when ordered replay exceeds 
   const retained = await client.readRunReplay({ runId }, 0, 'terminal')
   expect(refresh.attachmentId).toBe(first.attachmentId)
   expect(retained.run).toMatchObject({ runId, pid: 321, state: 'running' })
-  const digest = (items: readonly AgentMuxRunDataEvent[]) => {
+  const digest = (items: readonly Pick<AgentMuxRunDataEvent, 'dataBytes'>[]) => {
     const hash = createHash('sha256')
-    for (const item of items) hash.update(item.dataBytes).update(item.data)
+    for (const item of items) hash.update(item.dataBytes)
     return hash.digest('hex')
   }
   for (const attachment of [first, refresh, retained]) {
@@ -80,6 +84,9 @@ it('attaches and refreshes the original Desktop Run when ordered replay exceeds 
     expect(digest(attachment.replay)).toBe(digest(replay))
     expect(attachment.gap).toBeNull()
   }
+  // Core retains semantic text. Desktop terminal frames carry the original bytes only.
+  expect(retained.replay.map(item => item.data)).toEqual(replay.map(item => item.data))
+  for (const result of [first, refresh]) expect(result.replay.some(item => 'data' in item)).toBe(false)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
   await controller.detachSession(17, first.attachmentId)
