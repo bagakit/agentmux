@@ -47,13 +47,17 @@ function messageDirection(sender: string, recipient: string, count: number) {
   return `${sender} → ${recipient} · ${count} observed ${count === 1 ? 'message' : 'messages'}`
 }
 
+function messageDirections(edge: FocusMessageConnection) {
+  const lines = [messageDirection(edge.sender, edge.recipient, edge.sent)]
+  if (edge.received) lines.push(messageDirection(edge.recipient, edge.sender, edge.received))
+  return lines
+}
+
 function connectionLabel(edge: FocusCardConnection) {
+  if (edge.kind === 'communication') return messageDirections(edge).join(' · ')
   if (edge.kind === 'path') return `${collaborationPathTitle(edge.via.hops)} · ${edge.creator} → ${edge.child}`
-  if (edge.kind === 'creation') return `${edge.creator} created ${edge.child}`
   if (edge.kind === 'derivation') return `${edge.child} derived from ${edge.creator}`
-  const forward = messageDirection(edge.sender, edge.recipient, edge.sent)
-  const reverse = edge.received ? ` · ${messageDirection(edge.recipient, edge.sender, edge.received)}` : ''
-  return `${forward}${reverse}`
+  return `${edge.creator} created ${edge.child}`
 }
 
 const openedPlacement = new WeakMap<HTMLElement, WeakRef<HTMLElement>>()
@@ -105,8 +109,7 @@ function CardConnectionHint({ edge, x, y, placement }: ConnectionPreview) {
   const anchorY = outside && placement === 'top' ? top : y
   const anchorWidth = outside && placement === 'right-start' ? right - left : 1
   const anchorHeight = outside && placement === 'top' ? bottom - top : 1
-  const detail = edge.kind === 'communication' ? [messageDirection(edge.sender, edge.recipient, edge.sent),
-    edge.received ? messageDirection(edge.recipient, edge.sender, edge.received) : '', edge.coverage].filter(Boolean).join('\n')
+  const detail = edge.kind === 'communication' ? [...messageDirections(edge), edge.coverage].join('\n')
     : edge.kind === 'path' ? focusPathDetail(edge.via) : connectionLabel(edge)
   const title = edge.kind === 'path' ? collaborationPathTitle(edge.via.hops) : COLLABORATION_LABELS[edge.kind]
   const tooltip = useWorkbenchNameTooltip(title, detail, false, { placement, pointerPassThrough: true })
