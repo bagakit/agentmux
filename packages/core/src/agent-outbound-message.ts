@@ -52,7 +52,7 @@ const FOLLOW_UP_GUIDANCE = /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'gui
 })
 
 /**
- * 把 AgentMux 自己的话裹进署名信封。只在内部用于 {@link composeOutboundMessage}——
+ * 把 AgentMux 自己的话裹进署名信封。只在内部用于 {@link serializeMessage}——
  * 出站文本的唯一组装出口是那一个函数，署名不该被第二处直接拼。
  */
 function amuxEnvelope(text: string): string {
@@ -73,24 +73,26 @@ function splitSourceReference(note: string): { guidance: string; reference: stri
 }
 
 /**
- * 组装一条出站消息，这是 AgentMux 出站文本的**唯一出口**。
+ * 从独立的平台说明提取来源，交给统一的出站序列化函数。
  *
  * `amux` 是 AgentMux 自己的话，进信封署名；`user` 是用户/发起 Agent 的原文，**逐字节透传**——
  * 不进属性、不转义、不改写。两者都缺则产出空串。
  */
 export function composeOutboundMessage(input: { amux?: string; user?: string; inputContext?: BrowserInputContext }): string {
-  const segments: string[] = []
   const source = input.amux ? splitSourceReference(input.amux) : undefined
-  if (input.amux) {
-    const guidance = source ? source.guidance : input.amux
-    if (guidance) segments.push(parseGoalConfirmation(guidance) ? guidance : amuxEnvelope(guidance))
-  }
-  if (input.inputContext) segments.push(renderAmuxProtocol('browser', 'wire', {
-    json: browserInputContextJson(input.inputContext),
-    reference: source ? source.reference + '\n' : ''
+  return serializeMessage(source?.guidance ?? input.amux, source?.reference, input.user, input.inputContext)
+}
+
+// Only the producer's note can declare a source. Never scan a joined task or saved context for one.
+function serializeMessage(guidance?: string, reference?: string, user?: string, inputContext?: BrowserInputContext): string {
+  const segments: string[] = []
+  if (guidance) segments.push(parseGoalConfirmation(guidance) ? guidance : amuxEnvelope(guidance))
+  if (inputContext) segments.push(renderAmuxProtocol('browser', 'wire', {
+    json: browserInputContextJson(inputContext),
+    reference: reference ? reference + '\n' : ''
   }))
-  else if (source) segments.push(source.reference)
-  if (input.user) segments.push(input.user)
+  else if (reference) segments.push(reference)
+  if (user) segments.push(user)
   return segments.join('\n\n')
 }
 
@@ -141,7 +143,7 @@ export function composeAgentLaunchPrompt(
   const note = agentMuxNote?.trim() ? agentMuxNote : undefined
   const task = agentMuxTask?.trim() ? agentMuxTask : undefined
   const source = note ? splitSourceReference(note) : undefined
-  const guidance = source ? source.guidance : note
+  const guidance = source?.guidance ?? note
   const amuxParts: string[] = []
   if (injectAgentMuxGuide) amuxParts.push(AGENTMUX_RUNTIME_GUIDE)
   if (task) amuxParts.push(task)
@@ -151,11 +153,14 @@ export function composeAgentLaunchPrompt(
   const selected = optionalContext.map(part => part.omittedText)
   // 只有当 AgentMux 确实要说话时，才引出用户段——否则一个空信封只会徒增噪音。
   const compose = () => {
-    const parts = [...amuxParts, ...selected, source?.reference ?? ''].filter(part => part.trim())
+    const parts = [...amuxParts, ...selected].filter(part => part.trim())
     // Reuse an existing creation packet; an empty disabled-guide launch stays empty.
-    if (!injectAgentMuxGuide && (userRequest || parts.length > 0) && !parts.includes(AGENTMUX_SESSION_NAMING_ENTRY)) parts.unshift(AGENTMUX_SESSION_NAMING_ENTRY)
-    if (parts.length > 0) parts.unshift(getAmuxProtocolTemplate('agent-runtime', userRequest ? 'request' : task ? 'task' : 'await'))
-    return composeAgentPrompt(userRequest, parts.join('\n\n'))
+    if (!injectAgentMuxGuide && (userRequest || source || parts.length > 0) && !parts.includes(AGENTMUX_SESSION_NAMING_ENTRY)) parts.unshift(AGENTMUX_SESSION_NAMING_ENTRY)
+    if (source || parts.length > 0) parts.unshift(getAmuxProtocolTemplate('agent-runtime', userRequest ? 'request' : task ? 'task' : 'await'))
+    const context = parts.join('\n\n')
+    const text = serializeMessage(context, source?.reference, userRequest)
+    const systemContext = source ? context + '\n\n' + source.reference : context
+    return systemContext ? { text, systemContext } : { text }
   }
   for (const [index, part] of optionalContext.entries()) {
     selected[index] = part.text
