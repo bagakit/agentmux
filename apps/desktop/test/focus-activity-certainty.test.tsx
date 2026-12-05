@@ -34,7 +34,7 @@ afterEach(async () => {
   await act(async () => root.unmount()); node.remove(); useAppStore.setState(initial, true)
   await Promise.all(opened.splice(0).map(item => item.close())); vi.restoreAllMocks()
 })
-async function open(id: string, provider: 'codex' | 'grok' | 'traex' = 'codex', workspacePath?: string) {
+async function open(id: string, provider: 'claude' | 'grok' | 'traex' = 'claude', workspacePath?: string) {
   const h = await activityCertaintyClient(id, provider, workspacePath ? { workspacePath } : {}); opened.push(h); return h
 }
 function present(status: AgentMuxAgentRuntimeStatus): Extract<SessionSnapshot, { kind: 'agent' }> {
@@ -88,17 +88,19 @@ it('persisted stale working reaches the actual neutral lane without a false Work
   expect((await h.sessions())[0]!.semanticStatus?.state).toBe('working')
 })
 it('mixed confirmed Idle and unknown share one original group but retain separately readable counts', async () => {
-  const bare = await open('unknown-mixed'), done = await open('idle-mixed', 'codex', bare.directory)
-  await done.hook('Stop', 'ui-confirmed-done')
+  const bare = await open('unknown-mixed')
+  const done = await activityCertaintyClient('idle-mixed', 'claude', { workspacePath: bare.directory,
+    semanticStatus: { state: 'done', source: 'native-hook', observedAt: NOW } })
+  opened.push(done)
   await mount([await bare.client.statusAgent('unknown-mixed'), await done.client.statusAgent('idle-mixed')])
   expect(neutral().getAttribute('aria-label')).toBe('Idle / Unknown')
-  expect(neutral().querySelector('header')!.getAttribute('aria-label')).toBe('Idle 1 · Activity unknown 1 · Recovery 0')
+  expect(node.querySelector('.focus-group-count[data-bucket="idle"]')!.getAttribute('aria-label')).toBe('Idle 1 · Activity unknown 1 · Recovery 0')
   expect(row('unknown-mixed').dataset.activity).toBe('unknown'); expect(row('idle-mixed').dataset.activity).toBe('idle')
-  expect(node.querySelectorAll('.focus-context-group')).toHaveLength(5) // four original states and disconnected
+  expect(node.querySelectorAll('.focus-context-group')).toHaveLength(1)
 })
 it('confirmed working remains Working while an observation-unsupported Provider stays distinct and usable', async () => {
   const working = await open('working-ui'), unsupported = await open('unsupported-ui', 'traex', working.directory)
-  await working.hook('UserPromptSubmit', 'ui-current-working')
+  await working.hook('UserPromptSubmit', 'ui-current-working', { session_id: 'primary' })
   await mount([await working.client.statusAgent('working-ui'), await unsupported.client.statusAgent('unsupported-ui')])
   expect(row('working-ui').dataset.bucket).toBe('working'); expect(row('working-ui').dataset.activity).toBe('active')
   expect(row('unsupported-ui').dataset.activity).toBe('unsupported')
@@ -108,12 +110,12 @@ it('confirmed working remains Working while an observation-unsupported Provider 
 it('same-state accepted fresh confirmation updates the original cached unknown context to Working', async () => {
   const h = await open('fresh-confirmation')
   vi.mocked(Date.now).mockReturnValue(NOW - 25 * 60_000)
-  await h.hook('UserPromptSubmit', 'initial-work-observation')
+  await h.hook('UserPromptSubmit', 'initial-work-observation', { session_id: 'primary' })
   vi.mocked(Date.now).mockReturnValue(NOW)
   const stale = await h.client.statusAgent('fresh-confirmation'); await mount([stale])
   expect(row('fresh-confirmation').dataset.activity).toBe('unknown')
   const enteredAt = stale.session.semanticStatus!.stateEnteredAt
-  await h.hook('UserPromptSubmit', 'accepted-fresh-confirmation')
+  await h.hook('UserPromptSubmit', 'accepted-fresh-confirmation', { session_id: 'primary' })
   const fresh = await h.client.statusAgent('fresh-confirmation')
   expect(fresh.session.semanticStatus!.stateEnteredAt).toBe(enteredAt)
   expect(fresh.session.semanticStatus!.observedAt).toBe(NOW)
@@ -125,16 +127,20 @@ it('same-state accepted fresh confirmation updates the original cached unknown c
 })
 it('same active confirmation preserves the existing context reference, while capability replacement changes the meaning', async () => {
   const h = await open('stable-current')
-  vi.mocked(Date.now).mockReturnValue(NOW - 1); await h.hook('UserPromptSubmit', 'current-one')
+  vi.mocked(Date.now).mockReturnValue(NOW - 1); await h.hook('UserPromptSubmit', 'current-one', { session_id: 'primary' })
   vi.mocked(Date.now).mockReturnValue(NOW)
   const session = present(await h.client.statusAgent('stable-current'))
   const select = createFocusProjectionSelector(), config = await api.config.get()
   const input = { sessions: [session], timelines: {}, config, agentNames: {}, scratchTopicSnapshots: {} }
   const before = select(input); expect(before.contexts[0]!.activitySemantic).toBe('active')
-  await h.hook('UserPromptSubmit', 'current-two')
+  await h.hook('UserPromptSubmit', 'current-two', { session_id: 'primary' })
   const confirmed = present(await h.client.statusAgent('stable-current'))
   expect(confirmed.status.observedAt).not.toBe(session.status.observedAt)
   expect(select({ ...input, sessions: [confirmed] }).contexts[0]).toBe(before.contexts[0])
+  const nextRun = { runId: 'different-run' }
+  const changed = select({ ...input, sessions: [{ ...confirmed, control: { ...confirmed.control, run: nextRun } }] })
+  expect(changed.contexts[0]).not.toBe(before.contexts[0])
+  expect(changed.contexts[0]!.control?.run).toEqual(nextRun)
   // Snapshot capability is an independent authoritative input to this consumer.
   const unsupported = select({ ...input, sessions: [{ ...confirmed,
     capabilities: { ...confirmed.capabilities, timeline: 'unavailable' } }] })
