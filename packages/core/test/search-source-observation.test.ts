@@ -33,6 +33,8 @@ it('keeps exact original sources through the Unix Hosted SDK without reading ano
   const directory = [vi.spyOn(f.store, 'loadMetadata'), vi.spyOn(f.store, 'loadRetiredAgentSessions'), vi.spyOn(f.store, 'loadReopenCorrelations')]
   for (const read of directory) read.mockRejectedValue(new Error('Hosted exact source cannot load unrelated catalogues'))
   await expect(f.client.sessionHistorySources({ agentSessionId: f.session.agentSessionId })).resolves.toEqual(expected)
+  await expect(f.client.sessionHistorySources({ limit: 1 })).resolves.toEqual(expected)
+  await expect(f.client.sessionHistorySources({ limit: 1, afterAgentSessionId: f.session.agentSessionId })).resolves.toEqual([])
   expect(directory.map(read => read.mock.calls.length)).toEqual([0, 0, 0]); await f.noControls()
 })
 
