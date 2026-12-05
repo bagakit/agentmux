@@ -14,7 +14,7 @@ import { FocusScanActions } from './FocusScanActions'
 import { CollaborationMapSearchInput, type MapSearchOption } from './CollaborationMapSearchInput'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { agentRegionExecution, agentRegionLocationsKnown, currentCoreSpatialGraph, useAppStore, type AppState } from '../store'
 import { useShallow } from 'zustand/react/shallow'
 import { changedTimelineIds } from '../lib/session-timeline-patch'
@@ -126,9 +126,10 @@ function FocusLocationChoice({ reference, workspaceName, groupIndex, onSelect }:
   </Button>
 }
 
-export function GlobalFocusSurface({ presentation, currentReference = null, directoryIssue = null, viewTargets, regionOnly, onToggleRegion, workspaceOpen, mapExpanded = false, onMapExpandedChange, onCloseWorkspace, onSelectContext, onSelectCard, onSelectLocation, onOpenWorkface, visible: hostVisible = true }: {
+export function GlobalFocusSurface({ presentation, currentReference = null, directoryIssue = null, viewTargets, regionOnly, onToggleRegion, workspaceOpen, workspaceRef, mapExpanded = false, onMapExpandedChange, onCloseWorkspace, onSelectContext, onSelectCard, onSelectLocation, onOpenWorkface, visible: hostVisible = true }: {
   visible?: boolean
   workspaceOpen?: boolean
+  workspaceRef?: Ref<HTMLDivElement>
   mapExpanded?: boolean
   onMapExpandedChange?: (expanded: boolean) => void
   onCloseWorkspace?: (() => void) | undefined
@@ -1235,7 +1236,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         <p>Choose the exact workface for this Agent.</p>{sourceChoices.locations.map(location => <Button type="button" className="focus-location-choice" key={JSON.stringify(location)} onClick={() => { sourceChoices.choose(location); setSourceChoices(null) }}><strong>Tab {location.tabId}</strong><small>Region {location.regionId}</small>{location.originalPosition ? <small>Group {location.originalPosition.groupId} · {location.originalPosition.displayWorkspaceId}</small> : null}</Button>)}
         <Button type="button" onClick={() => setSourceChoices(null)}>Dismiss location choices</Button>
       </div> : projection
-        ? <div className="focused-tab-workspace" data-focus-tab-id={selectedTab?.id} data-focus-workface-level={projection.entity.kind}
+        ? <div ref={workspaceRef} className="focused-tab-workspace" data-focus-tab-id={selectedTab?.id} data-focus-workface-level={projection.entity.kind}
           data-focus-zone-id={projection.entity.kind === 'zone' ? projection.entity.zoneId : undefined}>
           {directoryIssue || presentation?.issue ? <ServiceWindowNotice
             disclosure={{ scope: JSON.stringify([projection.presentationId, projection.displayWorkspaceId, projection.entity, projection.selection]),

@@ -284,6 +284,11 @@ function DesktopApp() {
     if (focusMode !== 'map') setMapExpanded(false)
   }, [focusMode])
   const focusVisible = focusSurfaceVisible && !mapExpanded
+  // Focus keeps its selection while another panel replaces the workspace.
+  // The retained Tab can still have bounds without a place to display it.
+  const [focusWorkspaceMounted, setFocusWorkspaceMounted] = useState(false)
+  const bindFocusWorkspace = useCallback((host: HTMLDivElement | null) => setFocusWorkspaceMounted(host !== null), [])
+  const focusTargetVisible = focusVisible && focusWorkspaceMounted
   const goalsVisible = mainSurface === 'board' && !settingsOpen
   const focusEntry = useDeferredSurface('focus', !loading && focusSurfaceVisible, loadFocus)
   const recallEntry = useDeferredSurface('recall', !loading && recallVisible, loadRecall)
@@ -666,14 +671,14 @@ function DesktopApp() {
       const reference = focusProjection.selection[0]!
       append(focusTab.id, {
         hostId: focusProjection.entity.kind === 'region' ? workbenchRegionProjectionSlotId(`${focusProjection.presentationId}-slot`, reference) : workbenchProjectionSlotId(`${focusProjection.presentationId}-slot`, reference),
-        active: focusVisible, visible: focusVisible, surface: 'focus', retainedRegionId: reference.regionId,
+        active: focusTargetVisible, visible: focusTargetVisible, surface: 'focus', retainedRegionId: reference.regionId,
         projection: focusProjection, reference,
         onSelectRegion: regionId => selectFocusReference({ ...reference, regionId })
       })
     }
     return targets
   }, [config?.browser.startPage, moteViewTargets, surveyVisible, surveyPageOpening, surveyProjection, surveySelection, surveyCurrentSelection, layouts, tabs, surveyToolsOpen, narrowControls, selectSurveyReference,
-    focusVisible, focusProjection, focusTab, selectFocusReference, ordinaryTargets, recallVisible, recallProjection, recallCurrentSelection, selectRecallReference])
+    focusTargetVisible, focusProjection, focusTab, selectFocusReference, ordinaryTargets, recallVisible, recallProjection, recallCurrentSelection, selectRecallReference])
   const compactSidebars = windowWidth <= 760 && mainSurface === 'workbench' && Boolean(config?.workspaces.some(item => item.id === activeWorkspaceId))
   const windowSidebars = useWindowSidebarLayout(compactSidebars)
   const { projectRailOpen } = windowSidebars
@@ -954,7 +959,8 @@ function DesktopApp() {
                     : recallVisible ? <SurfaceLoadNotice name="Recall" detached={recallDetached} failure={recallEntry?.status === 'failed' ? recallEntry : undefined} /> : null}
                 </WorkbenchSurfaceHost>
               </div>
-              {FocusSurface ? <FocusSurface visible={focusSurfaceVisible} mapExpanded={mapExpanded} onMapExpandedChange={setMapExpanded} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectCard={selectFocusCard} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} onOpenWorkface={selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
+              {FocusSurface ? <FocusSurface visible={focusSurfaceVisible} workspaceRef={bindFocusWorkspace}
+                mapExpanded={mapExpanded} onMapExpandedChange={setMapExpanded} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectCard={selectFocusCard} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} onOpenWorkface={selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
                 : focusSurfaceVisible ? <SurfaceLoadNotice name="Focus" failure={focusEntry?.status === 'failed' ? focusEntry : undefined} /> : null}
               {mainSurface === 'board' ? GoalsSurface ? <GoalsSurface />
                 : goalsVisible ? <SurfaceLoadNotice name="Goals" failure={goalsEntry?.status === 'failed' ? goalsEntry : undefined} /> : null : null}
