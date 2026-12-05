@@ -58,20 +58,25 @@ function geometry() {
   const feed = container.querySelector<HTMLElement>('.activity-feed')!
   const tail = feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
   expect(feed).not.toBeNull(); expect(tail).not.toBeNull()
-  let height = 1000, top = 600
+  let height = 1000, top = 600, viewport = 400
   const writes: number[] = []
-  const readViewportHeight = vi.fn(() => 400)
+  const readViewportHeight = vi.fn(() => viewport)
   Object.defineProperties(feed, {
     clientHeight: { configurable: true, get: readViewportHeight },
     scrollHeight: { configurable: true, get: () => height },
-    scrollTop: { configurable: true, get: () => top, set: value => { top = Math.max(0, Math.min(value, height - 400)); writes.push(top) } }
+    scrollTop: { configurable: true, get: () => top, set: value => { top = Math.max(0, Math.min(value, height - viewport)); writes.push(top) } }
   })
-  feed.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400)
+  feed.getBoundingClientRect = () => new DOMRect(0, 0, 600, viewport)
   const tailRect = vi.spyOn(tail, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, height - top, 600, 0))
   const scroll = async (position: number) => {
     await act(async () => { feed.scrollTop = position; feed.dispatchEvent(new Event('scroll')) })
   }
-  return { feed, tail, tailRect, readViewportHeight, writes, scroll, grow() { height += 200 }, setHeight(value: number) { height = value; top = Math.max(0, Math.min(top, height - 400)) } }
+  return { feed, tail, tailRect, readViewportHeight, writes, scroll, grow() { height += 200 },
+    setHeight(value: number, clientHeight = viewport) {
+      height = value
+      viewport = clientHeight
+      top = Math.max(0, Math.min(top, height - viewport))
+    } }
 }
 function revised(revision: number, content = originalItems[1]!.content) {
   return originalItems.map(item => ({ ...item, updatedAt: revision, ...(item.id === 'original-reply' ? { content } : {}) }))
@@ -179,9 +184,13 @@ it('rechecks the loaded tail after real resize clamps a detached reader, preserv
   expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).not.toBeNull()
   expect(vi.mocked(api.conversation.readAgentConversation)).toHaveBeenCalledTimes(reads)
   expect(vi.mocked(api.conversation.readConversationChanges)).toHaveBeenCalledTimes(changes)
-  // The reading marker can reach the viewport before the physical end with bottom padding.
-  view.setHeight(466)
-  view.tailRect.mockImplementationOnce(() => new DOMRect(0, 400, 600, 0))
+  // The last line is still clipped despite being near the physical end.
+  view.setHeight(480)
+  view.tailRect.mockImplementation(() => new DOMRect(0, view.feed.scrollHeight - view.feed.scrollTop - 16, 600, 0))
+  await resize()
+  expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).not.toBeNull()
+  // Expanding the viewport reveals the line while the bottom padding remains offscreen.
+  view.setHeight(480, 414)
   await resize()
   expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).toBeNull()
   view.setHeight(1000); await resize()
