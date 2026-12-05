@@ -156,7 +156,7 @@
 .focus-context-group__cards { display: grid; align-content: start; align-items: start; gap: var(--sp-1); grid-template-columns: repeat(var(--focus-card-columns, 1), minmax(0, 1fr)); }
 /* Overlay scrollbars do not reduce the measured row width. The column
    allocator reads this inset from either first grid, including pin-only rows. */
-.global-focus-surface:not([data-task-layout='list']) :is(.focus-project-lanes__groups, .focus-agent-pins) { padding-inline-end: var(--sp-5); }
+.global-focus-surface:not([data-task-layout='list']) :is(.focus-project-lanes__groups, .focus-agent-pins) { padding-inline-end: var(--sp-4); }
 .focus-project-lanes__groups[data-focus-lane-layout='cards'],
 .focus-project-lanes__groups[data-focus-lane-layout='cards'] .focus-context-group__cards,
 .focus-agent-pins > .focus-context-group__cards {
