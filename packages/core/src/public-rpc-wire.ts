@@ -1,3 +1,4 @@
+import { packTerminalSnapshot, terminalSnapshotStream } from './attachment-snapshot-wire.js'
 import { mintObjectId } from './object-id.js'
 import { JSONRPCServer, createJSONRPCErrorResponse,
   type JSONRPCRequest, type JSONRPCResponse, type JSONRPCID } from 'json-rpc-2.0'
@@ -41,7 +42,9 @@ export class AgentMuxRpcDispatcher {
     for (const method of [...Object.keys(AGENTMUX_RPC_CONTROL_METHODS), ...Object.keys(AGENTMUX_RPC_NATIVE_METHODS)] as AgentMuxRpcMethod[]) {
       this.server.addMethodAdvanced(method, async (request, channel) => {
         try {
-          const { caller, runtimeFence, ...params } = rpcRecord(request.params ?? {})
+          const { caller, runtimeFence, acceptSnapshotEncoding, ...params } = rpcRecord(request.params ?? {})
+          if (acceptSnapshotEncoding !== undefined && (acceptSnapshotEncoding !== 'gzip' || !terminalSnapshotStream(method, params)))
+            throw new AgentMuxError('Snapshot encoding requires a terminal subscription.', 'INVALID_CONTROL_REQUEST')
           const context: AgentMuxRpcCallContext = { signal: channel.signal, afterResponse: channel.afterResponse, responseId: request.id ?? null,
             ...(channel.openingSignal ? { openingSignal: channel.openingSignal } : {}),
             ...(channel.assertCurrent ? { assertCurrent: channel.assertCurrent } : {}),
@@ -67,7 +70,7 @@ export class AgentMuxRpcDispatcher {
                   while (pending.length && !channel.signal.aborted && !pendingFailure) {
                     const item = pending.shift()!
                     try { await channel.send({ jsonrpc: '2.0', method: 'system.subscription.event',
-                      params: { subscriptionId, method, sequence: ++sequence, event: item.event } }) }
+                      params: { subscriptionId, method, sequence: ++sequence, event: acceptSnapshotEncoding ? packTerminalSnapshot(item.event) : item.event } }) }
                     finally { pendingBytes = Math.max(0, pendingBytes - item.bytes); item.resolve?.() }
                   }
                   if (pendingFailure && !channel.signal.aborted) {

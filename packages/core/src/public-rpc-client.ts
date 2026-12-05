@@ -1,3 +1,4 @@
+import { terminalSnapshotStream, unpackTerminalSnapshot } from './attachment-snapshot-wire.js'
 import { parseScheduleRpcParams } from './public-rpc-schedules.js'
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult } from './mote/direct.js'
 import { isMoteGroupMethod, parseMoteGroupParams, parseMoteGroupResult } from './mote/group.js'
@@ -398,15 +399,19 @@ class RpcClient implements AgentMuxRpcClient {
     }
   }
   private async exchange<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>,
-    handlers?: AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, signal?: AbortSignal, options: AgentMuxRpcCallOptions = {}, route = this.route): Promise<{ response: JSONRPCResponse; reader: Reader; subscriptionId?: string }> {
+    handlers?: AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, signal?: AbortSignal, options: AgentMuxRpcCallOptions = {}, route = this.route, legacySnapshot = false): Promise<{ response: JSONRPCResponse; reader: Reader; subscriptionId?: string }> {
     if (this.closed) throw new AgentMuxError('RPC client is disposed.', 'CONTROL_CANCELLED')
     const body = rpcRecord(params)
     if ((method === 'connection.credential.store' || method === 'connection.credential.identify' || method === 'connection.credential.enroll') && route.endpoint.transport === 'http') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')
+    if (Object.hasOwn(body, 'acceptSnapshotEncoding')) throw new AgentMuxError('Terminal encoding is a transport option.', 'INVALID_CONTROL_REQUEST')
     if (Object.hasOwn(body, 'caller') || Object.hasOwn(body, 'runtimeFence')) throw new AgentMuxError('RPC caller is a connection credential, not business input.', 'INVALID_CONTROL_REQUEST')
+    const gzip = !legacySnapshot && handlers && route.endpoint.transport === 'relay' &&
+      !(options.forwarding ?? this.forwarding) && terminalSnapshotStream(method, body)
+    let refusedEncoding = false
     const credentials = options.credentials ?? this.credentials, runtimeFence = options.runtimeFence ?? this.runtimeFence
     if (credentials) { rpcRecord(credentials, ['agentSessionId', 'capability']); rpcString(credentials.agentSessionId, 'Caller Session ID'); rpcString(credentials.capability, 'Caller capability') }
     const request: JSONRPCRequest = { jsonrpc: '2.0', id: mintObjectId(), method,
-      params: { ...body, ...(credentials ? { caller: credentials } : {}), ...(runtimeFence ? { runtimeFence } : {}) } }
+      params: { ...body, ...(gzip ? { acceptSnapshotEncoding: 'gzip' } : {}), ...(credentials ? { caller: credentials } : {}), ...(runtimeFence ? { runtimeFence } : {}) } }
     const controller = new AbortController()
     let opened = false, responseSeen = false, responseDelivered = false, subscriptionId: string | undefined, sequence = 0
     let appearancePrevious: Pick<import('./public-rpc-settings-observation.js').AgentMuxAppearanceObservation, 'sourceId' | 'revision'> | undefined
@@ -475,7 +480,11 @@ class RpcClient implements AgentMuxRpcClient {
             responseDelivered = true; rpc.receive(response)
             handlers.onFrame?.(response)
             if (!finished) handlers.onInitial(initial as AgentMuxRpcStreamInitial<AgentMuxRpcStreamMethod>)
-          } else { handlers?.onFrame?.(response)
+          } else {
+            // Legacy dispatchers reject unknown fields before admitting a
+            // reader. Keep this negotiation out of the consumer's frame stream.
+            refusedEncoding = !!gzip && rpcResponseError(response)?.code === 'INVALID_CONTROL_REQUEST'
+            if (!refusedEncoding) handlers?.onFrame?.(response)
             if (finished) return
             responseDelivered = true; rpc.receive(response) }
         } else {
@@ -485,13 +494,14 @@ class RpcClient implements AgentMuxRpcClient {
           const p = rpcRecord(notification.params, ['subscriptionId', 'method', 'sequence', 'event'], 'CONTROL_PROTOCOL_ERROR')
           if (p.subscriptionId !== subscriptionId || p.method !== method || p.sequence !== sequence + 1) throw new AgentMuxError('Subscription notification identity or sequence is invalid.', 'CONTROL_PROTOCOL_ERROR')
           sequence++
-          const event = streamEvent(method as AgentMuxRpcStreamMethod, p.event, initial, outputCursor, rpcRecord(params), appearancePrevious)
+          const payload = gzip ? unpackTerminalSnapshot(p.event) : p.event
+          const event = streamEvent(method as AgentMuxRpcStreamMethod, payload, initial, outputCursor, rpcRecord(params), appearancePrevious)
           if (method === 'settings.appearance.watch' && event.type === 'snapshot') {
             const observation = event.data as import('./public-rpc-settings-observation.js').AgentMuxAppearanceObservation
             appearancePrevious = { sourceId: observation.sourceId, revision: observation.revision }
           }
           if (event.type === 'output') outputCursor = (event.data as { endByte: number }).endByte
-          handlers!.onFrame?.(notification)
+          handlers!.onFrame?.(payload === p.event ? notification : { ...notification, params: { ...p, event: payload } })
           if (finished) return
           handlers!.onEvent(event as AgentMuxRpcStreamEvent<AgentMuxRpcStreamMethod>)
           if (event.type === 'end') end()
@@ -577,7 +587,14 @@ class RpcClient implements AgentMuxRpcClient {
     let response: JSONRPCResponse
     try { response = await rpc.requestAdvanced(request, undefined)
       const error = rpcResponseError(response); if (error) throw unavailableTransport ?? error
-    } catch (error) { end(transportError(error)); if (!responseDelivered) retainUnconfirmedReply(error); throw error }
+    } catch (error) {
+      end(transportError(error))
+      if (refusedEncoding && !signal?.aborted && this.route === route && !this.closed) {
+        return this.exchange(method, params, handlers, signal, options, route, true)
+      }
+      if (!responseDelivered) retainUnconfirmedReply(error)
+      throw error
+    }
     return { response, reader: finalReader!, ...(subscriptionId === undefined ? {} : { subscriptionId }) }
   }
   async call<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>, options: AgentMuxRpcCallOptions = {}): Promise<AgentMuxRpcResult<M>> {
