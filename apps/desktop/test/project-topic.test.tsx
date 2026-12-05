@@ -44,6 +44,10 @@ it.each([true, false])('projects two same-directory Topics without merging their
   }
   await dom.click('.project-zone-views button:first-child')
   expect(execute).toHaveBeenCalledTimes(2)
+  expect(dom.container.querySelector('.selector-list__header strong')?.textContent).toBe('Saved views')
+  const view = dom.container.querySelector('[aria-pressed="true"][data-zone-id]')!
+  expect(view.querySelector('.workspace-zone-entry__kind')?.textContent).toBe('Topic')
+  expect(view.querySelector('.workspace-zone-entry__path')?.textContent).toBe(workspace.name)
   expect(dom.container.querySelector('[aria-pressed="true"][data-zone-id]')?.getAttribute('data-zone-id')).toBe(projectTopicZoneId(ids[1]!))
   const after = desktopSpatialGraph(useAppStore.getState(), [])
   expect(after.zones.map(zone => zone.projectTopic?.topicId)).toEqual([undefined, ...ids])
