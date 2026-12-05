@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { Editor } from '@tiptap/core'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { noteKnowledge } from '@agentmux/client-ui/note/note-knowledge'
+import * as noteDocument from '@agentmux/client-ui/note/note-document'
 import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { closeHistory } from '@agentmux/client-ui/note/note-editor-extensions'
 import { NoteBlockEditor } from '../src/renderer/src/components/NoteBlockEditor'
@@ -47,6 +48,32 @@ async function changeSource(value: string, display = false) {
   const field = input(display)!, prototype = display ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
   await act(async () => { Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })) })
 }
+
+it('reuses only the exact preceding Note encoding and refreshes the baseline after a rename', async () => {
+  installNoteCanvasGeometry()
+  vi.stubGlobal('Worker', WorkerIO)
+  const change = vi.fn(), issue = vi.fn(), note = newNoteDocument('Draft', 'current-note', 'intro')
+  const render = (title: string) => dom.render(<NoteBlockEditor note={{ ...note, title }} knowledge={noteKnowledge([])}
+    onChange={change} onSave={vi.fn()} onOpen={vi.fn()} onIssue={issue} />)
+  await render('Initial')
+  const editor = activeEditor()
+  const write = (text: string) => act(async () => { editor.commands.insertContentAt(2, text) })
+  await write('a')
+  const serialize = vi.spyOn(noteDocument, 'serializeNoteDocument')
+  try {
+    await write('b')
+    expect(serialize).toHaveBeenCalledTimes(1)
+    expect(change.mock.calls[1]![1]).toBe(change.mock.calls[0]![0])
+    await render('Renamed')
+    expect(activeEditor()).toBe(editor)
+    const expected = serializeNoteDocument({ ...note, title: 'Renamed', content: editor.getJSON() })
+    serialize.mockClear()
+    await write('c')
+    expect(change.mock.calls.at(-1)![1]).toBe(expected)
+    expect(serialize).toHaveBeenCalledTimes(2)
+    expect(issue).not.toHaveBeenCalledWith(expect.any(String))
+  } finally { serialize.mockRestore() }
+})
 
 it.each([false, true])('edits %s formula source as an undoable draft and preserves the original editor', async display => {
   const { editor, change, save } = await setup(display)
