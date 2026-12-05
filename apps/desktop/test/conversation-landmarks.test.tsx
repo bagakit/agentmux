@@ -495,6 +495,33 @@ it('separates the original source reference from two route catalogs at the actua
   expect(conversationLandmarkIntentKey(original)).not.toBe(conversationLandmarkIntentKey(other))
 })
 
+it('reads a saved literal message as Markdown on hover from a single Note read', async () => {
+  const { snapshot, originalCard, noteId, content } = await linkedPoint()
+  vi.spyOn(api.notebooks, 'graph').mockResolvedValue(snapshot)
+  const title = '## **Plan**'
+  const note = newNoteDocument('Outside', noteId, 'intro')
+  note.content.content!.push(recallCardNoteBlock({ ...originalCard, title }, 'research-block', [
+    { type: 'paragraph', content: [{ type: 'text', text: title + '\n\n- Check `Tab`\n- **Return**' }] }
+  ]))
+  const markdown = serializeNoteDocument(note)
+  content.mockResolvedValue({ status: 'read', noteId, actualNoteId: noteId, resource: snapshot.catalog.pages[noteId]!.resource,
+    content: markdown, revision: fileUploadRevision(new TextEncoder().encode(markdown)), blockIds: ['intro', 'research-block'] })
+  vi.spyOn(api.notebooks, 'actor').mockResolvedValue(actor)
+  await render(<ConversationLandmarkScope>
+    <ConversationLandmarkList reference={scope} reveal={vi.fn()} active/>
+    <SaveConversationLandmark reference={ref()} />
+  </ConversationLandmarkScope>)
+  await until(() => expect(host.querySelector('button[data-saved]')).not.toBeNull())
+  const bookmark = host.querySelector('button[data-saved]')!
+  await act(async () => { bookmark.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' })) })
+  const preview = () => document.querySelector('.recall-card-preview')
+  await until(() => expect(preview()?.querySelector('li strong')?.textContent).toBe('Return'))
+  expect(preview()?.querySelector('li code')?.textContent).toBe('Tab')
+  expect(preview()?.textContent).not.toContain(title)
+  expect(preview()?.querySelectorAll('h2 strong')).toHaveLength(1)
+  expect(content).toHaveBeenCalledTimes(1)
+})
+
 it('reads the current card on reopen even when another reader still holds the first preview request', async () => {
   const { snapshot, noteId, originalCard, content } = await linkedPoint()
   const page = snapshot.catalog.pages[noteId]!
