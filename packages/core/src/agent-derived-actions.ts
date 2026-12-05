@@ -10,25 +10,35 @@ export { agentCreationParent, type AgentMuxAgentParent, type AgentMuxAgentDeriva
  */
 export type AgentDerivedActionBase = 'new-agent' | 'fork'
 export type AgentDerivedActionSourceCount = 'single' | 'multiple' | 'both'
-export const AGENT_BUILT_IN_DERIVED_ACTIONS = [
+/** Public route and label lists are shared by many projections, including JavaScript clients. */
+function immutableRows<const T extends readonly object[]>(rows: T): T {
+  for (const row of rows) Object.freeze(row)
+  Object.freeze(rows)
+  return rows
+}
+
+export const AGENT_BUILT_IN_DERIVED_ACTIONS = immutableRows([
   { id: 'take-over', label: 'Take over', base: 'takeover', sourceCount: 'single', description: 'Choose a new or existing Agent to read the original work and continue it.' },
   { id: 'fork', label: 'Fork current conversation', base: 'fork', sourceCount: 'single', description: 'The same Provider continues a copy of the current conversation.' },
   { id: 'pass-on-experience', label: 'Pass on experience', base: 'learning', sourceCount: 'single', description: 'Review what this work taught, then hand it to a Mote or Topic.' }
-] as const
+])
 export type AgentBuiltInDerivedActionId = typeof AGENT_BUILT_IN_DERIVED_ACTIONS[number]['id']
 
 /** Presentation order and settings eligibility. Execution remains with the owner of each effect. */
-export const AGENT_DERIVE_HANDOFF_CHOICES = [
+export const AGENT_DERIVE_HANDOFF_CHOICES = immutableRows([
   { id: 'transfer-automation', label: 'Transfer Automation' },
   { id: 'close-original', label: 'Close original session after handoff' }
-] as const
+])
 export type AgentDeriveHandoffChoiceId = typeof AGENT_DERIVE_HANDOFF_CHOICES[number]['id']
-const HANDOFF_CHOICES: Partial<Record<AgentBuiltInDerivedActionId, readonly AgentDeriveHandoffChoiceId[]>> = {
-  'take-over': ['transfer-automation', 'close-original']
-}
+export const AGENT_TASK_PRESETS = immutableRows([
+  { id: 'organize', label: '找出可合并或收尾的任务', description: '按跟进收益和清理风险，提出有依据的整理建议' },
+  { id: 'analyze', label: '分析问题原因，给出改进建议', description: '判断哪里值得介入，给出依据和最小改动' },
+  { id: 'learn', label: '把可复用的做法写成草稿', description: '提炼下次可用的判断方法和适用条件' }
+])
+export type AgentTaskPresetId = typeof AGENT_TASK_PRESETS[number]['id']
+
 export function agentDeriveHandoffChoices(actionId: AgentBuiltInDerivedActionId) {
-  const supported = HANDOFF_CHOICES[actionId]
-  return AGENT_DERIVE_HANDOFF_CHOICES.filter(choice => supported?.includes(choice.id))
+  return isAgentBuiltInDerivedActionId(actionId) ? [...agentDeriveDefinition(actionId).handoffChoices] : []
 }
 
 export function parseAgentDeriveHandoffDefaults(actionId: AgentBuiltInDerivedActionId, value: unknown): AgentDeriveHandoffChoiceId[] {
@@ -55,26 +65,120 @@ export function isAgentBuiltInDerivedActionId(value: unknown): value is AgentBui
 
 function invalid(message: string): never { throw new AgentMuxError(message, 'INVALID_DERIVED_ACTION') }
 
-/** Existing actions with no saved scope apply to a single original Agent. */
-export function supportsAgentDerivedActionSources(action: Pick<AgentDerivedAction, 'base' | 'sourceCount'>, count: number): boolean {
-  if (!Number.isSafeInteger(count) || count < 1) return false
-  if (action.base === 'fork') return count === 1
-  const scope = action.sourceCount ?? 'single'
-  return scope === 'both' || (count === 1 ? scope === 'single' : scope === 'multiple')
-}
-
 /** A source is an execution identity. Presentation and selection belong to the caller. */
 export type AgentDeriveSource = { hostId: string; agentSessionId: string }
 export type AgentDeriveTargetKind = 'new-agent' | 'existing-agent' | 'mote'
+export type AgentDeriveRoute = {
+  /** A context packet alone cannot authorize a launch from the original Agent. */
+  materialTrigger?: 'confirm-launcher'
+  target: AgentDeriveTargetKind | 'native-fork' | 'experience-mote' | 'topic'
+  trigger: 'choose-executor' | 'launch-if-ready' | 'confirm-launcher' | 'send-task' | 'confirm-handoff' | 'review-fork' | 'review-experience'
+}
 
-/** The saved base controls how to create a conversation, independently of the recipient.
- * Native forks and experience review own their own selection and confirmation flows. */
+type AgentDeriveCapabilities = {
+  flow: 'task' | 'takeover' | 'fork' | 'learning'
+  single: readonly AgentDeriveRoute[]
+  multiple: readonly AgentDeriveRoute[]
+  handoffChoices: readonly (typeof AGENT_DERIVE_HANDOFF_CHOICES[number])[]
+  configurableSources: boolean
+  configurableExecutors: boolean
+}
+
+type Definition = AgentDeriveCapabilities & { label: string; description: string; hidden: boolean }
+export type AgentDeriveCatalogEntry = Definition & (
+  | { kind: 'built-in'; id: AgentBuiltInDerivedActionId }
+  | { kind: 'preset'; id: AgentTaskPresetId }
+  | { kind: 'custom'; id: string; action: AgentDerivedAction }
+)
+export type AgentDeriveDefinition = AgentDeriveCatalogEntry | (Definition & { kind: 'preset'; id: 'task' })
+
+const NONE = Object.freeze([])
+const FIXED = { configurableSources: false, configurableExecutors: false, handoffChoices: NONE, multiple: NONE } as const
+const BUILT_IN = {
+  takeover: {
+    ...FIXED, handoffChoices: AGENT_DERIVE_HANDOFF_CHOICES,
+    single: immutableRows([{ target: 'new-agent', trigger: 'choose-executor' }, { target: 'existing-agent', trigger: 'confirm-handoff' }])
+  },
+  fork: {
+    ...FIXED, single: immutableRows([{ target: 'native-fork', trigger: 'review-fork' }])
+  },
+  learning: {
+    ...FIXED,
+    single: immutableRows([{ target: 'experience-mote', trigger: 'review-experience' }, { target: 'topic', trigger: 'review-experience' }])
+  }
+} as const satisfies Record<typeof AGENT_BUILT_IN_DERIVED_ACTIONS[number]['base'], Omit<AgentDeriveCapabilities, 'flow'>>
+
+function taskRoutes(trigger: 'confirm-launcher' | 'choose-executor' | 'launch-if-ready'): readonly AgentDeriveRoute[] {
+  const launch = trigger === 'confirm-launcher'
+    ? { target: 'new-agent', trigger } as const
+    : { target: 'new-agent', trigger, materialTrigger: 'confirm-launcher' } as const
+  return immutableRows([launch, { target: 'existing-agent', trigger: 'send-task' }, { target: 'mote', trigger: 'send-task' }])
+}
+
+const launcherRoutes = taskRoutes('confirm-launcher')
+const chooseExecutorRoutes = taskRoutes('choose-executor')
+const directLaunchRoutes = taskRoutes('launch-if-ready')
+const PRESET = { ...FIXED, kind: 'preset', flow: 'task', hidden: false, single: launcherRoutes, multiple: launcherRoutes } as const
+
+function customCapabilities(action: Pick<AgentDerivedAction, 'base' | 'sourceCount' | 'executorId' | 'skipDerivePage'>): AgentDeriveCapabilities {
+  if (action.base === 'fork') return { flow: 'fork', ...BUILT_IN.fork }
+  const scope = action.sourceCount ?? 'single'
+  const single = action.skipDerivePage && action.executorId ? directLaunchRoutes : chooseExecutorRoutes
+  return {
+    flow: 'task', configurableSources: true, configurableExecutors: true, handoffChoices: NONE,
+    single: scope === 'single' || scope === 'both' ? single : NONE,
+    multiple: scope === 'multiple' || scope === 'both' ? launcherRoutes : NONE
+  }
+}
+
+function builtInDefinition({ id, label, description, base }: typeof AGENT_BUILT_IN_DERIVED_ACTIONS[number], hidden: boolean): AgentDeriveCatalogEntry {
+  return { kind: 'built-in', id, label, description, hidden, flow: base, ...BUILT_IN[base] }
+}
+
+function customDefinition(action: AgentDerivedAction): AgentDeriveCatalogEntry {
+  const snapshot = { ...action }
+  if (action.allowedExecutorIds) snapshot.allowedExecutorIds = [...action.allowedExecutorIds]
+  return { kind: 'custom', id: action.id, label: action.label, description: action.instruction, hidden: false, action: snapshot, ...customCapabilities(action) }
+}
+
+/** Pure projections also accept unsaved drafts. The settings owner validates on save and each effect checks its own authorization. */
+export function resolveAgentDeriveCatalog(config: AgentDerivedActionsConfig | undefined): AgentDeriveCatalogEntry[] {
+  return [
+    ...AGENT_BUILT_IN_DERIVED_ACTIONS.map(action => builtInDefinition(action, config?.hidden?.includes(action.id) ?? false)),
+    ...AGENT_TASK_PRESETS.map(preset => ({ ...PRESET, ...preset })),
+    ...(config?.actions ?? []).map(customDefinition)
+  ]
+}
+
+/** Generic task composition shares the preset routes without adding another named preset to the catalog. */
+export function agentDeriveDefinition(input: AgentBuiltInDerivedActionId | 'task' | AgentDerivedAction): AgentDeriveDefinition {
+  if (typeof input !== 'string') return customDefinition(input)
+  if (input === 'task') return { ...PRESET, id: 'task', label: 'Task', description: 'Run a task with the selected Agent context.' }
+  const action = AGENT_BUILT_IN_DERIVED_ACTIONS.find(action => action.id === input)
+  if (!action) invalid('Unknown official derived action.')
+  return builtInDefinition(action, false)
+}
+
+export function agentDeriveRoutes(definition: Pick<AgentDeriveDefinition, 'flow' | 'single' | 'multiple'>, count: number,
+  context: 'agent' | 'material' = 'agent'): readonly AgentDeriveRoute[] {
+  if (!Number.isSafeInteger(count) || count < 1) return NONE
+  const routes = count === 1 ? definition.single : definition.multiple
+  if (context === 'agent') return routes
+  if (definition.flow !== 'task') return NONE
+  return routes.map(route => route.materialTrigger ? { target: route.target, trigger: route.materialTrigger } : route)
+}
+
+export function supportsAgentDerivedActionSources(action: Pick<AgentDerivedAction, 'base' | 'sourceCount'>, count: number): boolean {
+  return agentDeriveRoutes(customCapabilities(action), count).length > 0
+}
+
+/** Ordinary Agent recipients only. Fork and experience review have dedicated destinations. */
 export function agentDeriveTargets(action: AgentBuiltInDerivedActionId | 'task' | Pick<AgentDerivedAction, 'base' | 'sourceCount'>,
   sourceCount: number): readonly AgentDeriveTargetKind[] {
-  if (!Number.isSafeInteger(sourceCount) || sourceCount < 1) return []
-  if (action === 'take-over') return sourceCount === 1 ? ['new-agent', 'existing-agent'] : []
-  if (action !== 'task' && (typeof action === 'string' || action.base === 'fork' || !supportsAgentDerivedActionSources(action, sourceCount))) return []
-  return ['new-agent', 'existing-agent', 'mote']
+  if (typeof action === 'string' && action !== 'task' && !isAgentBuiltInDerivedActionId(action)) return []
+  const definition = typeof action === 'string' ? agentDeriveDefinition(action) : customCapabilities(action)
+  return agentDeriveRoutes(definition, sourceCount).map(route => route.target)
+    .filter((target): target is AgentDeriveTargetKind => target === 'new-agent' || target === 'existing-agent' || target === 'mote')
 }
 
 export function allowsAgentDerivedExecutor(action: Pick<AgentDerivedAction, 'allowedExecutorIds'>, executorId: string): boolean {
@@ -101,7 +205,8 @@ export function parseAgentDerivedActionFields(value: unknown): Omit<AgentDerived
   const instruction = typeof fields.instruction === 'string' ? fields.instruction : ''
   if (!instruction.trim() || instruction.length > AGENT_DERIVED_ACTION_LIMITS.instruction || instruction.includes('\0')) invalid(`A derived action needs an instruction of up to ${AGENT_DERIVED_ACTION_LIMITS.instruction} characters.`)
   const { executorId, allowedExecutorIds, skipDerivePage } = fields
-  if (fields.base === 'fork' && [executorId, allowedExecutorIds, skipDerivePage].some(value => value !== undefined))
+  const capabilities = customCapabilities({ base: fields.base })
+  if (!capabilities.configurableExecutors && [executorId, allowedExecutorIds, skipDerivePage].some(value => value !== undefined))
     invalid('A fork continues the same Provider and requires an explicit destination.')
   if (Object.hasOwn(fields, 'executorId') && !isExecutorId(executorId)) invalid('The default Agent must be an exact configured Executor ID.')
   if (Object.hasOwn(fields, 'allowedExecutorIds') &&
@@ -114,7 +219,7 @@ export function parseAgentDerivedActionFields(value: unknown): Omit<AgentDerived
   if (Object.hasOwn(fields, 'sourceCount')) {
     const requested = fields.sourceCount
     if (requested !== 'single' && requested !== 'multiple' && requested !== 'both') invalid('Choose single, multiple or both for the source Agent count.')
-    if (fields.base === 'fork' && requested !== 'single') invalid('A fork needs exactly one source Agent.')
+    if (!capabilities.configurableSources && requested !== 'single') invalid('A fork needs exactly one source Agent.')
     sourceCount = requested
   }
   return { label, base: fields.base, instruction, ...(typeof executorId === 'string' ? { executorId } : {}),
@@ -169,13 +274,13 @@ export type AgentResolvedDerivedAction =
   | { kind: 'built-in'; id: AgentBuiltInDerivedActionId; label: string; description: string; sourceCount: 'single' }
   | { kind: 'custom'; action: AgentDerivedAction }
 
-/** Menus, Settings and the CLI read this one order: visible official actions, then the user's own. */
+/** The saved-action list omits presets and hidden actions. */
 export function resolveAgentDerivedActions(config: AgentDerivedActionsConfig | undefined): AgentResolvedDerivedAction[] {
-  const hidden = new Set<string>(config?.hidden ?? [])
-  return [
-    ...AGENT_BUILT_IN_DERIVED_ACTIONS.filter(action => !hidden.has(action.id)).map(({ id, label, description, sourceCount }) => ({ kind: 'built-in' as const, id, label, description, sourceCount })),
-    ...(config?.actions ?? []).map(action => ({ kind: 'custom' as const, action }))
-  ]
+  return resolveAgentDeriveCatalog(config).flatMap((item): AgentResolvedDerivedAction[] => {
+    if (item.hidden || item.kind === 'preset') return []
+    if (item.kind === 'custom') return [{ kind: item.kind, action: item.action }]
+    return [{ kind: item.kind, id: item.id, label: item.label, description: item.description, sourceCount: 'single' }]
+  })
 }
 
 export function composeAgentDerivedAction(action: Pick<AgentDerivedAction, 'instruction'>, source: AgentTakeoverContextSource): string {

@@ -65,7 +65,7 @@ import { isImageMethod, parseImageParams, parseImageResult, type AgentMuxRpcImag
 import { agentPromptSubmissionOutcome, isHumanPromptAdmission } from './agent-input-wait.js'
 import { moteMainHandoverInputId, moteMainBindingDefaults, moteMainBaseline, spatialAgentOpenRecord, isSpatialAgentAssociation, spatialAgentAssociationRecord } from './spatial-agent-open-contract.js'
 import { agentTakeoverInput } from './agent-takeover-context.js'
-import { composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, requireAgentDerivedExecutor, supportsAgentDerivedActionSources } from './agent-derived-actions.js'
+import { agentDeriveDefinition, agentDeriveRoutes, composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, requireAgentDerivedExecutor } from './agent-derived-actions.js'
 import { moteMainBindingNext, reconcileMoteMainSetup } from './mote/main-setup.js'
 import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod, type MoteDialogueIdentity, type MoteDialogueInputRead, type MoteDialogueInputInspection, type MoteThreadInputSubmit, type MoteThreadQuery } from './mote/dialogue.js'
 import { handsonBackgroundCandidate, isMoteHandsonMethod, parseMoteHandsonParams, parseMoteHandsonResult,
@@ -959,12 +959,13 @@ export class AgentMuxRpcService {
       ? await this.ports.callOriginalCore('local', 'settings.derived-actions.inspect', { id: actionId }, context) as { item?: { value?: unknown } }
       : (await this.execute(rpcControlRequest('settings.derived-actions.inspect', { id: actionId }), undefined, context) as { item?: { value?: unknown } })
     if (!found?.item) throw new AgentMuxError('The saved derived action is unavailable on this endpoint. Nothing was started.', 'CONTROL_UNAVAILABLE')
-    const action = parseAgentDerivedActionFields(found.item.value)
-    if (!supportsAgentDerivedActionSources(action, 1)) throw new AgentMuxError('This action requires multiple source Agents. agent open --derive accepts one source.', 'INVALID_DERIVED_ACTION')
+    const action = { id: actionId, ...parseAgentDerivedActionFields(found.item.value) }
+    const route = agentDeriveRoutes(agentDeriveDefinition(action), 1).find(item => item.target === 'new-agent' || item.target === 'native-fork')
+    if (!route) throw new AgentMuxError('This action requires multiple source Agents. agent open --derive accepts one source.', 'INVALID_DERIVED_ACTION')
     const owner = await this.owner(source.agentSessionId, true, caller?.hostId)
     const session = owner.session
     const { content: _shorthand, ...rest } = params as Record<string, unknown>
-    if (action.base === 'fork') {
+    if (route.target === 'native-fork') {
       if (executorId !== undefined) throw new AgentMuxError('A fork continues the source Provider; remove --executor.', 'INVALID_CONTROL_REQUEST')
       const native = session.nativeHandle
       if (native?.kind !== 'provider') throw new AgentMuxError('The source native conversation is not confirmed; it cannot be forked. Inspect the Session first.', 'AGENT_FORK_UNSUPPORTED')
