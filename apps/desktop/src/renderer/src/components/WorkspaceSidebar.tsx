@@ -38,10 +38,10 @@ import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { originalSpaceWorkspace } from '../lib/original-space-navigation'
 import { SpaceTopicsTree } from './SpaceTopicsTree'
 import { SpaceCreateMenu } from './SpaceCreateMenu'
-import { SpaceDisclosure, SpaceSectionHeader } from './SpaceSectionHeader'
+import { SpaceSectionHeader } from './SpaceSectionHeader'
 import { SpaceDeviceSection, DeviceDirectoryHeader, useSpaceMesh } from './MeshSpaceNavigation'
 import { spaceDeviceDirectory } from './space-device-directory'
-import { WorkspaceRowContextMenu } from './WorkspaceRowContextMenu'
+import { ProjectRailRow } from './ProjectRailRow'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { SidebarToggleChrome } from './TopRowChrome'
 import { matchesSpaceQuery, navigateSpaceTree } from '../lib/space-tree-navigation'
@@ -251,9 +251,6 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     return <ProjectPresence key={project.id} workspaces={workspaces} recencyWorkspaces={project.workspaces} visible={visible}>{(projectSessions, lastActivityAt) => {
       const target = folderSpaceIconTarget(project)
       const manualIcon = icons[target.key] ?? null
-      const identity = <SpaceObjectIcon kind="folder" name={project.name} workspaceId={project.preferredWorkspaceId} folderIdentityKey={target.key}
-        manualIcon={manualIcon} lastActivityAt={manualIcon === null ? lastActivityAt : undefined}
-        visible={manualIcon === null ? visible : undefined} />
       const sessionCount = projectSessions.length
       // Rolled up from the same Session projection the window bar and the tab dots read, so a
       // collapsed project can no longer hide an Agent that is waiting on you.
@@ -288,69 +285,46 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const sourceFacts = project.workspaces.flatMap(workspace => (sourceFolders.byWorkspace.get(workspace.id) ?? []).filter(fact => sourceFolderMatchesWorkspace(fact, workspace)))
       const originalSource = sourceFacts.length === 1 ? sourceFacts[0] : undefined
       const originalSourceHostId = originalSource?.carrierHostId ?? sourceFolders.carrier?.id
-      const row = (
-        <div className="project-rail-row-shell" style={{ '--rail-depth': depth } as CSSProperties}>
-        {hasChildren ? <SpaceDisclosure icon={identity}
-          expanded={!collapsed} label={`${collapsed ? 'Expand' : 'Collapse'} ${project.name}`} disabled={filtering}
-          onToggle={() => toggleProjectGroup(projectCollapseKey(project.id))} /> : null}
-        <button
-          className={`project-rail-row ${hasChildren ? 'project-rail-row--disclosure ' : ''}${active ? 'project-rail-row--active' : ''}`}
-          data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
-          title={`${memberships.length ? `In ${groupNames}\n` : ''}${displayPath(project.repoPath, project.hostId)} · ${countTitle}`}
-          aria-label={[project.name, memberships.length ? `In ${groupNames}` : null, rowStateLabel].filter(Boolean).join(' · ')}
-          aria-current={active ? 'page' : undefined}
-          data-space-nav={project.id}
-          data-space-parent={parentKey}
-          data-space-expanded={hasChildren && !filtering ? !collapsed : undefined}
-          data-workspace-id={preferred ?? undefined}
-          data-original-source-space={originalSource?.spaceId}
-          data-space-icon-target={target.key}
-          {...(active ? { 'data-active-workspace-id': activeWorkspaceId } : {})}
-          data-focus-project-scope-control
-          // 分类成员、路径聚合与真实目录层级相加；这里只报层数，像素归密度合同和样式表。
-          {...(depth > 0 ? { style: { '--rail-depth': depth } as CSSProperties } : {})}
-          {...(activity.working > 0 ? { 'data-running': 'true' } : {})}
-          onClick={() => {
-            const keepBoardOpen = mainSurface === 'board'
-            if (originalSource && originalSourceHostId) {
-              useAppStore.getState().openOriginalSpaceLocation({ target: { hostId: originalSourceHostId,
-                reference: { runtimeId: originalSource.runtimeId, spaceId: originalSource.spaceId }, zoneId: originalSource.zoneId, workspaceId: originalSource.resource.id }, resource: originalSource.resource })
-              if (keepBoardOpen) setMainSurface('board')
-              return
-            }
-            if (!preferred) return
-            void selectWorkspace(preferred).then(() => {
-              if (keepBoardOpen) setMainSurface('board')
-            })
-          }}
-        >
-          {hasChildren ? null : identity}
-          <span className="project-rail-row__identity">
-            <strong>{project.name}</strong>
-
-          </span>
-        </button>
-        {related.length > 0 ? <IconButton type="button" className="project-association"
-          aria-label={`Related projects for ${project.name}`} title={`Related Git projects\n${related.map(id => {
-            const candidate = projects.find(candidate => candidate.id === id)!
-            return `${candidate.name} · ${config?.hosts.find(host => host.id === candidate.hostId)?.label ?? candidate.hostId} · ${displayPath(candidate.repoPath, candidate.hostId)}`
-          }).join('\n')}\nSame Git origin; grouping is optional`}
-          onClick={() => setGroupDialog({ seed: project.id })}><ThemeObjectLinkIcon size={13} /></IconButton> : null}
-        </div>
-      )
       return (
         <div key={project.id} data-space-folder={project.id}
           className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
-          <WorkspaceRowContextMenu
-            path={project.repoPath}
-            branch={branch}
-            isLocal={project.hostId === 'local'}
-            workspaceId={preferred ?? project.preferredWorkspaceId}
-            onRemove={() => setRemoveRequest(project)}
-            onChangeIcon={() => changeIcon(target)}
-            onGroupProjects={() => setGroupDialog({ seed: project.id })}
+          <ProjectRailRow target={target} manualIcon={manualIcon}
+            automaticIcon={<SpaceObjectIcon kind="folder" name={project.name} workspaceId={project.preferredWorkspaceId}
+              folderIdentityKey={target.key} manualIcon={null} lastActivityAt={lastActivityAt} visible={visible} />}
+            depth={depth} active={active} navigationId={project.id} parentId={parentKey}
+            disclosure={hasChildren ? { expanded: !collapsed, disabled: filtering,
+              onToggle: () => toggleProjectGroup(projectCollapseKey(project.id)) } : undefined}
+            menu={{ path: project.repoPath, branch, isLocal: project.hostId === 'local',
+              workspaceId: preferred ?? project.preferredWorkspaceId, onRemove: () => setRemoveRequest(project),
+              onChangeIcon: () => changeIcon(target), onGroupProjects: () => setGroupDialog({ seed: project.id }) }}
+            data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
+            title={`${memberships.length ? `In ${groupNames}\n` : ''}${displayPath(project.repoPath, project.hostId)} · ${countTitle}`}
+            aria-label={[project.name, memberships.length ? `In ${groupNames}` : null, rowStateLabel].filter(Boolean).join(' · ')}
+            data-workspace-id={preferred ?? undefined}
+            data-original-source-space={originalSource?.spaceId}
+            {...(active ? { 'data-active-workspace-id': activeWorkspaceId } : {})}
+            {...(activity.working > 0 ? { 'data-running': 'true' } : {})}
+            onClick={() => {
+              const keepBoardOpen = mainSurface === 'board'
+              if (originalSource && originalSourceHostId) {
+                useAppStore.getState().openOriginalSpaceLocation({ target: { hostId: originalSourceHostId,
+                  reference: { runtimeId: originalSource.runtimeId, spaceId: originalSource.spaceId }, zoneId: originalSource.zoneId, workspaceId: originalSource.resource.id }, resource: originalSource.resource })
+                if (keepBoardOpen) setMainSurface('board')
+                return
+              }
+              if (!preferred) return
+              void selectWorkspace(preferred).then(() => {
+                if (keepBoardOpen) setMainSurface('board')
+              })
+            }}
+            accessory={related.length > 0 ? <IconButton type="button" className="project-association"
+              aria-label={`Related projects for ${project.name}`} title={`Related Git projects\n${related.map(id => {
+                const candidate = projects.find(candidate => candidate.id === id)!
+                return `${candidate.name} · ${config?.hosts.find(host => host.id === candidate.hostId)?.label ?? candidate.hostId} · ${displayPath(candidate.repoPath, candidate.hostId)}`
+              }).join('\n')}\nSame Git origin; grouping is optional`}
+              onClick={() => setGroupDialog({ seed: project.id })}><ThemeObjectLinkIcon size={13} /></IconButton> : null}
           >
-            <div className="project-rail-entry" data-space-entry>{row}{sourceFacts.length > 1 ? <div aria-label={`Original Source occurrences for ${project.name}`}>
+            {sourceFacts.length > 1 ? <div aria-label={`Original Source occurrences for ${project.name}`}>
               {sourceFacts.map(fact => {
                 const carrierHostId = fact.carrierHostId ?? sourceFolders.carrier?.id
                 return <button type="button" className="project-rail-row" key={JSON.stringify([fact.runtimeId, fact.spaceId, fact.zoneId])}
@@ -363,8 +337,9 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
                     if (keepBoardOpen) setMainSurface('board')
                   }}><span className="project-rail-row__identity"><strong>{fact.resource.name}</strong><small>Source {fact.runtimeId} · Zone {fact.zoneId}</small></span></button>
               })}
-            </div> : null}{projectSessions.some((session) => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={projectSessions} /> : null}</div>
-          </WorkspaceRowContextMenu>
+            </div> : null}
+            {projectSessions.some((session) => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={projectSessions} /> : null}
+          </ProjectRailRow>
           {/* Branch pins key by workspaceProjectId(workspace) — which is exactly project.id (see
               projectWorkspaces). The pinned branch name labels the row; navigation prefers the
               worktree carrying that branch (in-scope data, no fetch), else the project's preferred
@@ -397,7 +372,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         activity={foldersCollapsed ? <DirectoryActivity workspaces={section.workspaces} visible={visible} /> : undefined} />
       {homeReads[section.hostId]?.error ? <DeviceHomeFailure label={section.label} error={homeReads[section.hostId]!.error} onRetry={() => void openDeviceHome(section.hostId)} /> : null}
       {paths}
-      {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} hostId={section.hostId} parentId={section.key} context={section.context} /> : null}
+      {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon} hostId={section.hostId} parentId={section.key} context={section.context} /> : null}
       {foldersCollapsed ? null : <ProjectRailGroups groups={section.groups} parentKey={section.key} filtering={filtering} visible={visible} row={projectRow} />}
       {section.hostId === 'local' && section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
         <div className="workspace-list__empty"><span>Open a folder to get started.</span></div>
@@ -446,7 +421,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
         <div className="space-devices">
           {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
-            retained={sourceFolders} query={query} renderHost={renderHost}
+            retained={sourceFolders} onChangeIcon={changeIcon} query={query} renderHost={renderHost}
             matches={!filtering || matchesSpaceQuery(query, device.context) ||
               device.hostIds.some(id => folderSections.get(id)!.groups.length > 0) ||
               [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}

@@ -2,6 +2,7 @@ import { currentFolder, folderGroups, folderKey, readFolderDirectory } from '../
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useState, type ReactNode } from 'react'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
+import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import type { SpaceDevice } from './space-device-directory'
 import { useSettingsObservationActive } from './settings/SettingsObservation'
 import { acceptsMountedSnapshot } from '../lib/space-mount-view'
@@ -84,7 +85,8 @@ export function DeviceDirectoryHeader({ count, observation }: { count: number; o
   </>
 }
 
-export function SpaceDeviceSection({ device, observation, retained, query, matches, renderHost }: {
+export function SpaceDeviceSection({ device, observation, retained, query, matches, renderHost, onChangeIcon }: {
+  onChangeIcon(target: SpaceIconTarget): void
   device: SpaceDevice; observation: Observation; retained: Retained; query: string; matches: boolean
   renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode): ReactNode
 }) {
@@ -197,7 +199,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const unconfirmed = stale || selected?.unconfirmed
   const published = selected?.name ?? mesh?.label ?? label
   const originalFolders = opened.length ? <div className="mesh-opened-projects" aria-label="Opened Mesh Spaces">
-    <SourceFolderNavigation navigation={retained} hostId={opened} onOpen={folder => {
+    <SourceFolderNavigation navigation={retained} onChangeIcon={onChangeIcon} hostId={opened} onOpen={folder => {
       if (active && paths.some(path => path.id === folder.target.hostId && path.route)) selectFolder({ entry: folder, retained: true })
       else useAppStore.getState().openOriginalSpaceLocation(folder)
     }} parentId={navId} context={context} />

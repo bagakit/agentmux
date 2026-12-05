@@ -1,10 +1,10 @@
 import type { OriginalFolderSpace } from '../../../shared/space-mount'
-import { useMemo, type CSSProperties } from 'react'
+import { useMemo } from 'react'
 import { filterProjectRail, projectRailTree } from '../lib/workspace-projects'
 import { ProjectRailGroups, projectCollapseKey } from './ProjectRailGroups'
-import { SpaceDisclosure } from './SpaceSectionHeader'
+import { ProjectRailRow } from './ProjectRailRow'
 import { folderDirectoryFacts, type FolderDirectoryFact } from '@agentmux/core/space-folder-resources'
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { folderSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { spaceMountKey } from '../../../shared/space-mount'
 import type { WorkspaceRecord } from '../../../shared/contracts'
@@ -12,7 +12,6 @@ import { mountedSpaceInput, mountedSpaceInputs, mountedSpaceTarget } from '../li
 import { originalSourceWorkspaceId } from '../lib/original-space-navigation'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 
-const FolderIcon = semanticIconComponent('object.folder')
 type SourceFolderFact = Omit<FolderDirectoryFact, 'directory'> & { directory?: FolderDirectoryFact['directory'] | undefined; carrierHostId?: string | undefined }
 
 type SourceProject = { key: string; folders: SourceFolderFact[] }
@@ -73,13 +72,15 @@ export function useSourceFolderNavigation(query: string) {
   return { byHost, forHost, byWorkspace, issues: sourceFacts.issues, carrier, query }
 }
 /** Unconfigured Core-owned Folders join the same ordinary project partition and WorkspaceWorkbench. */
-export function SourceFolderNavigation({ navigation, onOpen, hostId = 'local', parentId = 'space:folders', context = '' }: {
+export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostId = 'local', parentId = 'space:folders', context = '' }: {
   navigation: ReturnType<typeof useSourceFolderNavigation>
+  onChangeIcon?(target: SpaceIconTarget): void
   onOpen?(folder: OriginalFolderSpace): void
   hostId?: string | readonly string[]
   parentId?: string
   context?: string
 }) {
+  const icons = useAppStore(state => state.spaceObjectIcons)
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
   const reportError = useAppStore(state => state.reportError)
@@ -116,19 +117,21 @@ export function SourceFolderNavigation({ navigation, onOpen, hostId = 'local', p
           const active = (activeWorkspaceId === fact.resource.id || activeWorkspaceId === originalSourceWorkspaceId(targetFor(fact))) &&
             selection?.spaceId === fact.spaceId && selection.zoneId === fact.zoneId && selection.sourceRuntimeId === fact.runtimeId
           const branch = index === 0 && children.length > 0
-          const identity = <span className="project-rail-row__icon"><FolderIcon size={14} aria-hidden="true" /></span>
-          return <div key={fact.zoneId} className="project-rail-row-shell" data-space-entry style={{ '--rail-depth': depth } as CSSProperties}>
-            {branch ? <SpaceDisclosure icon={identity} expanded={expanded} disabled={filtering}
-              label={(expanded ? 'Collapse ' : 'Expand ') + fact.resource.name} onToggle={() => toggle(projectCollapseKey(project.id))} /> : null}
-            <button type="button" data-space-nav={JSON.stringify([project.key, fact.zoneId])} data-space-parent={parent}
-              data-space-expanded={branch && !filtering ? expanded : undefined}
-              className={`project-rail-row${branch ? ' project-rail-row--disclosure' : ''}${active ? ' project-rail-row--active' : ''}`}
-              aria-current={active ? 'page' : undefined} disabled={!(fact.carrierHostId ?? navigation.carrier?.id)}
-              title={`${fact.resource.path} · Source ${fact.runtimeId}`} onClick={() => open(fact)}>
-              {branch ? null : identity}
-              <span className="project-rail-row__identity"><strong>{fact.resource.name}</strong><small>{fact.resource.path}</small></span>
-            </button>
-          </div>
+          const { resource } = fact
+          // A mounted device's own "local" host is distinct from this Mac.
+          // The tree already scopes it by Runtime and Host across transport routes.
+          const target = folderSpaceIconTarget({
+            hostId: fact.carrierHostId && fact.carrierHostId !== 'local' ? project.hostId : resource.hostId,
+            repoPath: resource.repoPath ?? resource.path, name: resource.name
+          })
+          return <ProjectRailRow key={fact.zoneId} target={target} manualIcon={icons[target.key] ?? null}
+            navigationId={JSON.stringify([project.key, fact.zoneId])} parentId={parent} depth={depth}
+            active={active} detail={resource.path} disabled={!(fact.carrierHostId ?? navigation.carrier?.id)}
+            disclosure={branch ? { expanded, disabled: filtering, onToggle: () => toggle(projectCollapseKey(project.id)) } : undefined}
+            menu={{ path: resource.path, branch: resource.branch ?? null, isLocal: false,
+              workspaceId: originalSourceWorkspaceId(targetFor(fact)),
+              ...(onChangeIcon ? { onChangeIcon: () => onChangeIcon(target) } : {}) }}
+            title={`${resource.path} · Source ${fact.runtimeId}`} onClick={() => open(fact)} />
         })
       }} />
     {hostId==='local'&&!navigation.carrier&&navigation.byHost.has(hostId)?<p role="status">The original local Source carrier is unconfirmed. Its folders and existing work are retained.</p>:null}
