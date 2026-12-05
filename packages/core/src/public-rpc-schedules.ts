@@ -1,7 +1,7 @@
 import { parsePromptSelection, type SchedulePromptSelection, parseContinuousProgressDefinition, parseContinuousProgressGuidanceAdoptions } from './continuous-progress-definition.js'
 import { parseContinuousProgressOutcome, parseContinuousProgressDelivery, parseContinuousProgressInputReference, parseContinuousProgressInputReading, type ContinuousProgressInputFacts, type ContinuousProgressInputReading } from './continuous-progress-input.js'
 export * from './continuous-progress-input.js'
-export { scheduleDefinitionPrompt, scheduleIntentPrompt, scheduleOccurrenceIntent, type SchedulePromptSelection } from './continuous-progress-definition.js'
+export { liveScheduleIntents, scheduleDefinitionPrompt, scheduleIntentPrompt, scheduleOccurrenceIntent, type SchedulePromptSelection } from './continuous-progress-definition.js'
 import { parseAutomaticInputSource, sameAutomaticInputSource, type AutomaticInputSource } from './automatic-input-source.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'

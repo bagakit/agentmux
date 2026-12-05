@@ -21,7 +21,7 @@ import { agentPromptInputId, projectContinuousProgressInput, type ContinuousProg
 import { readMigratedScheduleHistory } from './schedule-migration-history.js'
 import { scheduledDefinitionOperation } from './scheduled-input-source.js'
 import { motePresenceSourceId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, scheduleDefinitionPrompt, scheduleOccurrenceIntent, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
+import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, liveScheduleIntents, scheduleDefinitionPrompt, scheduleOccurrenceIntent, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
 import type { createMoteScheduleThreads, InternalScheduleThread, WorkspaceScheduleThread } from './mote-schedule-threads.js'
 import type { createHostMoteMainReader } from './mote-dialogue.js'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
@@ -118,35 +118,6 @@ export type MaintenanceSourceOwner = { maintain(now: number, signal: AbortSignal
 function workspaceScheduleThread(loop: ContinuousProgressLoop): WorkspaceScheduleThread | undefined {
   const space = loop.threadSpace
   return space && { kind: 'workspace', space, thread: 'reuse' }
-}
-
-// A paused arrangement may have received a one-time edit. Resume both that
-// definition and the underlying series, without activating superseded edits.
-function* liveScheduleIntents(loop: ContinuousProgressLoop) {
-  if (!loop.currentDefinition || loop.managedSource) { yield loop; return }
-  const moves = new Map(loop.occurrenceOverrides?.entries.map(edit => [edit.originalAt, edit.at]))
-  const singles = new Set<number>()
-  let from = Infinity
-  const changes = loop.guidanceAdoptions ?? []
-  for (let index = changes.length - 1; index >= 0; index--) {
-    const edit = changes[index]!
-    if (edit.publishedAt === undefined || edit.prompt === undefined) continue
-    const selection = edit.selection
-    if (selection?.scope === 'single') {
-      const slot = selection.originalAt
-      if (singles.has(slot) || (moves.get(slot) ?? slot) < loop.nextCheckAt) continue
-      singles.add(slot)
-    } else {
-      const start = Math.max(edit.publishedAt + 1, selection?.scope === 'future' ? selection.from : 0, loop.nextCheckAt)
-      if (start >= from) continue
-      from = start
-    }
-    yield { ...loop, futureIntentId: edit.newDefinition.intentId, currentDefinition: edit.newDefinition }
-  }
-  if (from > loop.nextCheckAt) {
-    const { currentDefinition, ...base } = loop
-    yield { ...base, futureIntentId: currentDefinition.baseIntentId }
-  }
 }
 
 function endedScheduleRun(observed: ContinuousProgressObservation): string {
@@ -1694,7 +1665,7 @@ export class ContinuousProgressLoopManager {
     if (loop.moteWork || loop.threadSpace) return
     const current = this.require(loop.loopId), activating = active && current.status !== 'stopped'
     try {
-      for (const intent of liveScheduleIntents(current)) {
+      for (const intent of liveScheduleIntents(current, this.now())) {
         if (activating && this.require(loop.loopId).status === 'stopped') break
         await this.futureInputs?.saveFutureIntent(intent, activating, context)
       }
@@ -1702,7 +1673,7 @@ export class ContinuousProgressLoopManager {
       const latest = this.require(loop.loopId)
       // Terminal cancellation can supersede an activation while its Core save is still running.
       if (activating && latest.status === 'stopped')
-        for (const intent of liveScheduleIntents(latest)) await this.futureInputs?.saveFutureIntent(intent, false, context)
+        for (const intent of liveScheduleIntents(latest, this.now())) await this.futureInputs?.saveFutureIntent(intent, false, context)
     }
   }
   async callProgress<M extends import('@agentmux/core').AgentProgressMethod>(method: M, input: import('@agentmux/core').AgentProgressParams[M], context: AgentMuxRpcCallContext): Promise<import('@agentmux/core').AgentProgressResults[M]> {

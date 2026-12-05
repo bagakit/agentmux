@@ -79,32 +79,88 @@ export function scheduleIntentPrompt(loop: Pick<ContinuousProgressLoop, 'prompt'
     receipt.newDefinition.operationId === definition.operationId)?.prompt) ?? loop.prompt
 }
 
-// Edits are sparse. A move changes the effective time, never the identity of a single edit.
-function selectedPrompt(loop: ContinuousProgressLoop, at: number) {
-  const originalAt = loop.occurrenceOverrides?.entries.find(entry => entry.at === at)?.originalAt ?? at
-  let single: { prompt: string; definition?: ContinuousProgressDefinition } | undefined
-  let series: typeof single
-  function consider(prompt: string, selection: SchedulePromptSelection | undefined, changeAt: number, definition?: ContinuousProgressDefinition) {
-    if (at <= changeAt) return
-    const value = definition ? { prompt, definition } : { prompt }
-    if (selection?.scope === 'single') {
-      if (originalAt === selection.originalAt) single = value
-    } else if (selection?.scope !== 'future' || at >= selection.from) series = value
-  }
-  for (const edit of loop.guidanceAdoptions ?? []) {
-    if (edit.publishedAt !== undefined && edit.prompt !== undefined)
-      consider(edit.prompt, edit.selection, edit.publishedAt, edit.newDefinition)
+type PromptRevision = {
+  prompt: string
+  from: number
+  originalAt: number | undefined
+  adoption: ContinuousProgressGuidanceAdoption | undefined
+}
+
+// The publication instant itself is read-only. Older unscoped revisions are series edits.
+function revision(prompt: string, changedAt: number, selection?: SchedulePromptSelection,
+  adoption?: ContinuousProgressGuidanceAdoption): PromptRevision {
+  return { prompt, adoption, from: Math.max(changedAt + 1, selection?.scope === 'future' ? selection.from : 0),
+    originalAt: selection?.scope === 'single' ? selection.originalAt : undefined }
+}
+
+/** Newest first, across migration. Only the exact intent reader may see unpublished content. */
+export function* schedulePromptRevisions(loop: ContinuousProgressLoop): Generator<PromptRevision> {
+  const thread = loop.threadPromptRevisions ?? []
+  for (let i = thread.length - 1; i >= 0; i--) {
+    const edit = thread[i]!
+    yield revision(edit.prompt, edit.recordedAt, edit.selection)
   }
   const migration = loop.threadMigration
-  if (migration?.prompt !== undefined) consider(migration.prompt, undefined, migration.recordedAt)
-  for (const edit of loop.threadPromptRevisions ?? []) consider(edit.prompt, edit.selection, edit.recordedAt)
-  return single ?? series
+  if (migration?.prompt !== undefined) yield revision(migration.prompt, migration.recordedAt)
+  const direct = loop.guidanceAdoptions ?? []
+  for (let i = direct.length - 1; i >= 0; i--) {
+    const edit = direct[i]!
+    if (edit.publishedAt !== undefined && edit.prompt !== undefined)
+      yield revision(edit.prompt, edit.publishedAt, edit.selection, edit)
+  }
+}
+
+export function scheduleOriginalAt(loop: ContinuousProgressLoop, at: number): number {
+  return loop.occurrenceOverrides?.entries.find(entry => entry.at === at)?.originalAt ?? at
+}
+
+function selectedPrompt(loop: ContinuousProgressLoop, at: number): PromptRevision | undefined {
+  if (!loop.guidanceAdoptions && !loop.threadPromptRevisions && !loop.threadMigration) return
+  const originalAt = scheduleOriginalAt(loop, at)
+  let series: PromptRevision | undefined
+  for (const edit of schedulePromptRevisions(loop)) {
+    if (at < edit.from) continue
+    if (edit.originalAt === originalAt) return edit
+    if (edit.originalAt === undefined) series ??= edit
+  }
+  return series
+}
+
+/** Lifecycle writes cover each still-selectable direct intent once, including restorable skips. */
+export function* liveScheduleIntents(loop: ContinuousProgressLoop, now: number): Generator<ContinuousProgressLoop> {
+  if (!loop.currentDefinition || loop.managedSource) { yield loop; return }
+  const moves = new Map<number, number>()
+  let earliest = loop.nextCheckAt
+  for (const { originalAt, at } of loop.occurrenceOverrides?.entries ?? []) {
+    if (at !== null) moves.set(originalAt, at)
+    else if (originalAt > Math.max(now, loop.lastOccurrenceAt ?? -1)) earliest = Math.min(earliest, originalAt)
+  }
+  const singles = new Set<number>()
+  let from = Infinity
+  for (const { adoption, originalAt, from: start } of schedulePromptRevisions(loop)) {
+    if (!adoption) continue
+    if (originalAt !== undefined) {
+      const at = moves.get(originalAt) ?? originalAt
+      if (singles.has(originalAt) || at < earliest || at < start) continue
+      singles.add(originalAt)
+    } else {
+      if (from <= earliest || start >= from) continue
+      from = start
+    }
+    // This projection is for a single Core save. Avoid rescanning the entire history per intent.
+    yield { ...loop, futureIntentId: adoption.newDefinition.intentId, currentDefinition: adoption.newDefinition,
+      guidanceAdoptions: [adoption] }
+  }
+  if (from > earliest) {
+    const { currentDefinition, ...base } = loop
+    yield { ...base, futureIntentId: currentDefinition.baseIntentId }
+  }
 }
 
 /** A due read selects one immutable intent without repointing the arrangement or rewriting history. */
 export function scheduleOccurrenceIntent(loop: ContinuousProgressLoop): ContinuousProgressLoop {
   if (!loop.currentDefinition || loop.managedSource || loop.threadSpace || loop.moteWork) return loop
-  const selected = selectedPrompt(loop, loop.nextCheckAt)?.definition
+  const selected = selectedPrompt(loop, loop.nextCheckAt)?.adoption?.newDefinition
   if (selected?.intentId === loop.currentDefinition.intentId) return loop
   const { currentDefinition, ...rest } = loop
   return selected ? { ...rest, futureIntentId: selected.intentId, currentDefinition: selected }
