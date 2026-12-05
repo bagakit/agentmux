@@ -16,7 +16,7 @@ const source = { adapterId: 'example', accountId: 'person', channelId: 'discussi
 const other = { ...source, accountId: 'different' }
 const range = { from: 1000, to: 2000 }
 const policy = { source, enabled: true, retention: 'metadata' } as const
-const status: HumanSource = { ...policy, collectedAt: null, issue: null, more: false, coverage: 'unknown', range: null }
+const status: HumanSource = { ...policy, revision: 'current', collectedAt: null, issue: null, more: false, coverage: 'unknown', range: null }
 const event = { id: 'msg', at: range.from, updatedAt: 1100, kind: 'text', senderId: 'author', text: 'Saved content' } as const
 const preview = { ...event, sequence: 3, truncated: false }
 const history = { source, events: [preview], next: 3 }
@@ -25,7 +25,7 @@ const inputs = {
   'context.connectors': {},
   'context.source': { ...policy, expectedPolicy: { enabled: false, retention: 'full' }, cancelRange: range },
   'context.sources': {},
-  'context.collect': { source, range },
+  'context.collect': { source, range, expectedRevision: 'before' },
   'context.history': { source, after: 1, limit: 1, range },
   'context.item': { source, sequence: 3 }
 } satisfies HumanSourceParamsMap
@@ -65,6 +65,19 @@ it('accepts unconditional source updates or an exact observed policy, never a pa
     expect(() => params('context.source', { ...policy, expectedPolicy })).toThrow()
   expect(() => params('context.collect', { source, expectedPolicy: expected })).toThrow()
   expect(() => result('context.source', { ...status, ...expected }, inputs['context.source'])).toThrow()
+})
+
+it('validates opaque source revisions on both mutations and every returned row', () => {
+  for (const method of ['context.source', 'context.collect'] as const) {
+    expect(agentMuxCommandHelp(method, 'full')).toContain('expectedRevision')
+    const request = { ...inputs[method], expectedRevision: 'observed' }
+    expect(params(method, request)).toEqual(request)
+    for (const revision of [null, '', ' ', 0, {}, 'unsafe\nvalue']) {
+      expect(() => params(method, { ...inputs[method], expectedRevision: revision })).toThrow()
+      expect(() => result(method, { ...outputs[method], revision }, inputs[method])).toThrow()
+    }
+  }
+  expect(() => result('context.sources', { sources: [{ ...status, revision: undefined }], next: null }, {})).toThrow()
 })
 
 it('requires a person even when a source and an existing Mote subscription name the same conversation', () => {

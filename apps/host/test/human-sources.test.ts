@@ -78,8 +78,10 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   const source = { ...account,channelId:'C123' }
   expect(await cli('source',{ source, enabled:true,retention:'full' })).toMatchObject({ source,enabled:true })
   const range = { from:historySecond * 1000,to:historySecond * 1000 + 1_000 }
-  expect(await cli('collect',{source,range})).toMatchObject({range,more:true,issue:null,coverage:'partial'})
-  expect(await cli('collect',{source})).toMatchObject({range,more:false,issue:null,coverage:'unknown'})
+  const pending = await cli('collect',{source,range})
+  expect(pending).toMatchObject({range,more:true,issue:null,coverage:'partial'})
+  expect(typeof pending.revision).toBe('string')
+  expect(await cli('collect',{source,expectedRevision:pending.revision})).toMatchObject({range,more:false,issue:null,coverage:'unknown'})
   const history = await cli('history',{source,range,limit:1})
   expect(history.events[0]).toMatchObject({ text:content.slice(0,240),truncated:true })
   const sequence = history.next
@@ -130,6 +132,71 @@ it.each([{ enabled: false, retention: 'full' }, { enabled: true, retention: 'met
       .toMatchObject({ ...changed, range: null, more: false, coverage: 'unknown' })
     expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ id: 'saved' }])
   })
+
+it('pins a page to the observed policy before freezing a window or reading the channel', async () => {
+  const f = fixture(), owner = f.open()
+  const stale = await owner.call('context.source', { ...settings, retention: 'metadata' }, person)
+  const current = await owner.call('context.source', settings, person)
+  const range = { from: 1000, to: 3000 }
+  for (const options of [{}, { range }]) {
+    await expect(owner.call('context.collect', { source, expectedRevision: stale.revision, ...options }, person))
+      .rejects.toThrow('Refresh personal sources')
+  }
+  expect(f.collect).not.toHaveBeenCalled()
+  expect((await owner.call('context.sources', {}, person)).sources).toEqual([current])
+  expect((await owner.call('context.history', { source }, person)).events).toEqual([])
+  f.collect.mockResolvedValueOnce(page('next', [event('saved')]))
+  const refreshed = await f.open().call('context.collect', { source, expectedRevision: current.revision }, person)
+  expect(refreshed.revision).not.toBe(current.revision)
+  expect(f.collect.mock.calls[0]?.[1]).toBe('start')
+  await owner.call('context.source', { ...settings, enabled: false }, person)
+  await expect(owner.call('context.collect', { source, expectedRevision: refreshed.revision }, person))
+    .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(f.collect).toHaveBeenCalledOnce()
+})
+
+it('never substitutes a replay for a live page or cancels a replacement replay with identical dates', async () => {
+  const f = fixture(), owner = f.open(), range = { from: 1000, to: 3000 }
+  const live = await owner.call('context.source', settings, person)
+  f.collect.mockResolvedValueOnce(page('pending', [event('saved')], true))
+    .mockResolvedValueOnce(page('pending', [], true)).mockResolvedValueOnce(page('complete', []))
+  const first = await owner.call('context.collect', { source, range }, person)
+  const collect = (expectedRevision: string) => owner.call('context.collect', { source, expectedRevision }, person)
+  const cancel = { ...settings, cancelRange: range, expectedRevision: first.revision }
+  await expect(collect(live.revision)).rejects.toThrow('Refresh personal sources')
+  await owner.call('context.source', cancel, person)
+  const second = await owner.call('context.collect', { source, range }, person)
+  await expect(owner.call('context.source', cancel, person)).rejects.toThrow('Refresh personal sources')
+  expect((await owner.call('context.sources', {}, person)).sources).toEqual([second])
+  expect(await collect(second.revision)).toMatchObject({ range, coverage: 'unknown' })
+  await expect(collect(second.revision)).rejects.toThrow('Refresh personal sources')
+  expect(f.collect.mock.calls.map(call => call[1])).toEqual(['frozen', 'frozen', 'pending'])
+  expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ id: 'saved' }])
+})
+
+it('checks the observed page before sharing a read and again before starting a queued backfill', async () => {
+  const f = fixture(), owner = f.open(), range = { from: 1000, to: 3000 }
+  const live = await owner.call('context.source', settings, person)
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  f.collect.mockImplementationOnce(async () => {
+    started.resolve()
+    await finish.promise
+    return page('done', [event('saved')])
+  })
+  const active = owner.call('context.collect', { source, range }, person)
+  await started.promise
+  const frozen = (await owner.call('context.sources', {}, person)).sources[0]!
+  const stale = expect(owner.call('context.collect', { source, expectedRevision: live.revision }, person))
+    .rejects.toThrow('Refresh personal sources')
+  const joined = owner.call('context.collect', { source, expectedRevision: frozen.revision }, person)
+  const queued = expect(owner.call('context.collect', { source, range, expectedRevision: frozen.revision }, person))
+    .rejects.toThrow('Refresh personal sources')
+  finish.resolve()
+  await Promise.all([stale, queued])
+  expect(await joined).toEqual(await active)
+  expect(f.collect).toHaveBeenCalledOnce()
+})
 
 it('retains a frozen first page when interrupted before channel I/O, including across reopen', async () => {
   const f = fixture(), range = { from: 1000, to: 3000 }

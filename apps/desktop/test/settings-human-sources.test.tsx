@@ -48,7 +48,7 @@ async function dates() {
   await change(to!, draft.to)
 }
 function row(patch: Partial<HumanSource> = {}): HumanSource {
-  return { source, enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: null,
+  return { source, revision: 'initial', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: null,
     coverage: 'unknown', range: null, ...patch }
 }
 beforeEach(() => {
@@ -96,6 +96,22 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(dom.container.textContent).toContain('Coverage unconfirmed')
 })
 
+it('clears the previous conversation and full retention draft when the user checks their account again', async () => {
+  await render()
+  await click('Add source')
+  await change(dom.container.querySelector('select[aria-label="Human connector"]')!, 'slack')
+  await click('Check account')
+  const chat = () => dom.container.querySelector<HTMLInputElement>('.context-detail input')!
+  const retention = () => dom.container.querySelectorAll<HTMLSelectElement>('.context-detail .context-policy select')[1]!
+  await change(chat(), source.channelId)
+  await change(retention(), 'full')
+  expect(retention().value).toBe('full')
+  await click('Check again')
+  expect(chat().value).toBe('')
+  expect(retention().value).toBe('metadata')
+  expect(calls.some(([method]) => method === 'context.source')).toBe(false)
+})
+
 it('edits retention and turns collection off independently of access and saved history', async () => {
   await render()
   await click('Edit source')
@@ -114,15 +130,15 @@ it('edits retention and turns collection off independently of access and saved h
 it('collects one page per click and recovers the exact unfinished window on a failed continuation', async () => {
   await render()
   await click('Collect now')
-  expect(calls).toEqual([['context.sources', {}], ['context.collect', { source }]])
+  expect(calls).toEqual([['context.sources', {}], ['context.collect', { source, expectedRevision: 'initial' }]])
   expect(dom.container.textContent).toContain('Partial coverage')
-  next = row({ issue: 'Page unavailable', coverage: 'partial', more: true })
+  next = row({ revision: 'failed', issue: 'Page unavailable', coverage: 'partial', more: true })
   await click('Collect next page')
   expect(dom.container.textContent).toContain('Page unavailable')
   expect(dom.container.textContent).not.toContain('Backfill dates')
   next = row()
   await click('Restart this window')
-  expect(calls.at(-1)).toEqual(['context.collect', { source, restartWindow: true }])
+  expect(calls.at(-1)).toEqual(['context.collect', { source, restartWindow: true, expectedRevision: 'failed' }])
   expect(dom.container.textContent).not.toContain('Restart this window')
 })
 
@@ -132,16 +148,16 @@ it('requests one half-open backfill, resumes without dates and cancels the exact
   await click('Collect date range')
   expect(calls).toHaveLength(1)
   await dates()
-  next = row({ range, more: true, coverage: 'partial' })
+  next = row({ range, revision: 'pending', more: true, coverage: 'partial' })
   await click('Collect date range')
-  expect(calls.at(-1)).toEqual(['context.collect', { source, range }])
-  next = row({ range, issue: 'Account unavailable', coverage: 'partial' })
+  expect(calls.at(-1)).toEqual(['context.collect', { source, range, expectedRevision: 'initial' }])
+  next = row({ range, revision: 'retry', issue: 'Account unavailable', coverage: 'partial' })
   await click('Collect next page')
-  expect(calls.at(-1)).toEqual(['context.collect', { source }])
+  expect(calls.at(-1)).toEqual(['context.collect', { source, expectedRevision: 'pending' }])
   await click('Stop backfill…')
   expect(calls).toHaveLength(3)
   await click('Stop backfill')
-  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: true, retention: 'metadata', expectedPolicy: { enabled: true, retention: 'metadata' }, cancelRange: range }])
+  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: true, retention: 'metadata', expectedRevision: 'retry', cancelRange: range }])
   expect(dom.container.textContent).not.toContain('Pending backfill')
 })
 

@@ -55,10 +55,14 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
         adapterId: source.adapterId, accountId: source.accountId
       })
       const settings = { source, enabled: true, retention: 'full' as const }
-      expect(await call('context.source', settings)).toMatchObject({ ...settings, collectedAt: null })
-      expect(await call('context.sources', {})).toMatchObject({ sources: [settings], next: null })
+      const stale = await call('context.source', { ...settings, retention: 'metadata' })
+      const latest = await rpc.call('context.source', settings)
+      expect(await call('context.sources', {})).toEqual({ sources: [latest], next: null })
+      await expect(call('context.collect', { source, expectedRevision: stale.revision }))
+        .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
       expect(collect).not.toHaveBeenCalled()
-      expect(await call('context.collect', { source })).toMatchObject({ ...settings, issue: null })
+      expect(await call('context.collect', { source, expectedRevision: latest.revision }))
+        .toMatchObject({ ...settings, issue: null })
       const archive = await call('context.history', { source })
       expect(archive).toMatchObject({ source, events: [{ text: 'private' }], next: null })
       const sequence = archive.events[0]!.sequence

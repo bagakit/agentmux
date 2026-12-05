@@ -42,14 +42,14 @@ let archiveSubscription: UserContextResultMap['context.events']['subscription'] 
 api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   if (method === 'context.connectors') return { connectors: [
-    { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send'] },
-    { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'edits'] }
+    { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
+    { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'automation'] }
   ] } as UserContextResultMap[M]
   if (method === 'context.account' && 'adapterId' in input) return (input.adapterId === 'slack'
     ? { adapterId: slack.adapterId, accountId: slack.accountId } : account) as UserContextResultMap[M]
   if (method === 'context.sources') return { sources: [
-    { source: slack, enabled: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
-    { source: conversation, enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
+    { source: slack, revision: 'demo-live', enabled: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
+    { source: conversation, revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
   ], next: null } as UserContextResultMap[M]
   if (method === 'context.history') return { source: slack, events: [{ ...note, sequence: 8, truncated: false }], next: null } as UserContextResultMap[M]
   if (method === 'context.item') return { source: slack, event: note, sequence: 8 } as UserContextResultMap[M]

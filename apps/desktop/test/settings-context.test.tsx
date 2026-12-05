@@ -348,9 +348,9 @@ it('inspects the exact receipt even when its Home and grant are gone', async () 
   expect(calls).toHaveLength(0)
   await dom.click('summary')
   const [id, operation] = dom.container.querySelectorAll<HTMLInputElement>('details input')
-  await type('prior-grant', id!)
-  await type('prior-op', operation!)
-  const request = { subscriptionId: 'prior-grant', operationId: 'prior-op' }
+  const request = { subscriptionId: ' prior-grant', operationId: 'prior-op ' }
+  await type(request.subscriptionId, id!)
+  await type(request.operationId, operation!)
   vi.mocked(api.userContext.call).mockResolvedValueOnce({ ...request, source, text: exact, messageId: null, status: 'revoked' })
   await click('Look up receipt')
   expect(vi.mocked(api.userContext.call).mock.calls).toEqual([['context.inspect', request]])
