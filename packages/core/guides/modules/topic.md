@@ -22,6 +22,34 @@ returned original identity and follow `amux --help --full agent open` for Promot
 A Mote display location is not its knowledge directory. Missing/unavailable sources stay
 explicit; do not replace a user's SOUL/Wiki or invent a parallel registry.
 
+## Project topics and existing Markdown
+
+For a Folder project, use `space inspect --space SPACE` to find the exact source
+directory Zone and its project Topics. A project Topic has its own Zone and workface.
+Its files share the selected directory, including uncommitted edits. To create one,
+read the original revision with `space state`, then use
+`space project-topic create --space SPACE --from-zone ZONE --topic ID --title TITLE --revision N`.
+Keep the allocated Topic identity. Check the original project after a lost reply.
+Opening an existing Zone needs no creation. This action does not allocate a checkout
+or move a running Agent.
+
+Use `topic knowledge project --space SPACE` to read sources and their revision.
+Add `--query TEXT` to search selected Markdown. Follow each result's source index
+and relative path back to the original Files resource. Check unavailable before
+reporting coverage. For `topic knowledge source --input FILE`, supply spaceId,
+expectedRevision, action ("add" or "remove") and source with kind ("directory" or
+"markdown"), path and resource. The resource pins hostId, workspaceId, workspacePath,
+zoneId and zonePath. Removing a reference leaves original files in place. Inclusion
+does not add startup instructions.
+
+Only for an explicitly requested empty-directory template, run
+`topic knowledge template --input FILE` with spaceId, resource and action "preview".
+Review the actual targets. To proceed, use the same target with action "apply",
+a new operationId and expectedPreview from that preview. Check every item. After
+a partial or unknown write use action "inspect" with the original operationId
+and target. Current files cannot confirm a lost write receipt. Never replay
+an uncertain initialization.
+
 ## Confirm an earlier knowledge save
 
 Retain the original `topic inspect` identity and its Workspace root when opening a draft. Pass
