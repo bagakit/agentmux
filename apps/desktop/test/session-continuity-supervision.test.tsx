@@ -45,7 +45,7 @@ let dispose: (() => void) | undefined
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto); localStorage.clear()
   vi.spyOn(api.config, 'get').mockResolvedValue(composerConfig)
-  vi.spyOn(api.providers, 'list').mockResolvedValue({ catalog: [], warnings: [] } as never)
+  vi.spyOn(api.providers, 'list').mockResolvedValue({ catalog: [], catalogsByHost: { local: [] }, warnings: [] })
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)

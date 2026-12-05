@@ -12,7 +12,6 @@ import { useComposerInputHistory } from '../src/renderer/src/lib/use-composer-in
 
 const runtime = vi.hoisted(() => ({ read: vi.fn(), native: { messages: [] as ConversationInputEntity[], sourceMessages: [] as AgentSessionUserMessage[], loading: false } }))
 vi.mock('../src/renderer/src/lib/session-user-messages', () => ({ useSessionUserMessages: () => runtime.native }))
-vi.mock('../src/renderer/src/store', () => ({ useAppStore: (selector: (state: unknown) => unknown) => selector({ agentComposerHistory: {} }) }))
 vi.mock('../src/renderer/src/lib/api', () => ({ api: { sessions: { readHistory: (...args: unknown[]) => runtime.read(...args) }, ui: { writeClipboardText: vi.fn() } } }))
 
 const scope = { hostId: 'route', agentSessionId: 'recipient' }, sourceHostId = 'original-host'

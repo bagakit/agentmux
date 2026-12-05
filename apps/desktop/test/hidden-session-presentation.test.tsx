@@ -1,23 +1,45 @@
 // @vitest-environment happy-dom
 import { createRequire } from 'node:module'
 import { act, useMemo } from 'react'
+import type { StateCreator } from 'zustand'
 import type { Editor } from '@tiptap/core'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
 import { expect, it, vi } from 'vitest'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import type { DesktopQuestionReplyAttempt } from '../src/renderer/src/lib/conversation-question-intent'
 import { api } from '../src/renderer/src/lib/api'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
+import { useMoteConversationOwner } from '../src/renderer/src/lib/mote-conversation-identity'
 import { useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
 import { useAppStore } from '../src/renderer/src/store'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { questionRefusalEvent } from './helpers/question-refusal-fixture'
 import { promptCarrierUnknown } from './helpers/prompt-carrier-receipt'
-import { installNativePopover } from './fixtures/mote-workface'
+import { defaultTab, installNativePopover, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
+
+// Observe the Store API before Zustand binds its hook. The actual initializer,
+// middleware, subscriptions and React snapshot comparison all stay in place.
+const publications = vi.hoisted(() => ({ callbacks: 0, reads: 0 }))
+vi.mock('zustand', async importOriginal => {
+  const actual = await importOriginal<typeof import('zustand')>()
+  function observed<T>(initialize: StateCreator<T>) {
+    return actual.create<T>((set, get, store) => {
+      const initial = initialize(set, get, store)
+      if (initial && typeof initial === 'object' && 'agentComposerDrafts' in initial) {
+        const { subscribe, getState } = store
+        store.subscribe = listener => subscribe((...args) => { publications.callbacks++; listener(...args) })
+        store.getState = () => { publications.reads++; return getState() }
+      }
+      return initial
+    })
+  }
+  return { ...actual, create: <T,>(initialize?: StateCreator<T>) => initialize ? observed(initialize) : observed }
+})
 
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
 // Only replace the platform terminal. Pane, mailbox and rich editor use the production components.
@@ -50,6 +72,61 @@ function observe(target: typeof session, observedAt: number, state: 'working' | 
     evidence: { source: 'native-hook', observedAt, run: target.control.run }
   } })
 }
+
+it('keeps global subscriptions constant as unrelated hidden Agent workfaces accumulate', async ({ task }) => {
+  const retained = Array.from({ length: 8 }, (_, index) => composerSession(`retained-${index}`))
+  useAppStore.setState({ sessions: [session, ...retained] })
+  const start = Date.now()
+  observe(session, start)
+  async function measure(count: number) {
+    const showRows = (visible: boolean) => dom.render(<>
+      {[session, ...retained.slice(0, count)].map(row => <DesktopClientUiProvider key={row.id} document={document}>
+        <section data-workbench-region-id={row.id} inert={row !== session && !visible}>
+          <SessionPane sessionId={row.id} surfaceKind="agent" visible={row === session || visible}
+            linkOrigin={origin} interactiveResize={false} />
+        </section>
+      </DesktopClientUiProvider>)}
+    </>)
+    await showRows(true)
+    await showRows(false)
+    expect(dom.container.querySelectorAll('.tiptap')).toHaveLength(count + 1)
+    publications.callbacks = publications.reads = 0
+    await act(async () => observe(session, start + count + 1))
+    const status = { ...publications }
+    expect(useAppStore.getState().sessions[0]?.status.observedAt).toBe(start + count + 1)
+    publications.callbacks = publications.reads = 0
+    await act(async () => useAppStore.getState().setAgentComposerDraft(session.id, `Draft ${count}`))
+    expect(dom.editorText()).toBe(`Draft ${count}`)
+    const draft = { ...publications }
+    publications.callbacks = publications.reads = 0
+    await act(async () => useAppStore.getState().recordAgentComposerHistory(session.id, `Accepted ${count}`))
+    return { statusCallbacks: status.callbacks, statusReads: status.reads, draftCallbacks: draft.callbacks,
+      draftReads: draft.reads, historyReads: publications.reads }
+  }
+  const base = await measure(0), one = await measure(1), many = await measure(retained.length)
+  Object.assign(task.meta, { benchmark: { 'hidden-0': base, 'hidden-1': one, 'hidden-8': many } })
+  for (const metric of Object.values(base)) expect(metric).toBeGreaterThan(0)
+  expect({ one, many }).toEqual({ one: base, many: base })
+})
+
+it('re-reads the original Mote on reveal and follows later icon changes', async () => {
+  seedMoteWorkface()
+  function Owner({ visible }: { visible: boolean }) {
+    const owner = useMoteConversationOwner(scratchWorkspace.id, defaultTab.id, visible)
+    return <output data-key={owner?.objectKey}>{owner?.name} {owner?.icon}</output>
+  }
+  await dom.render(<Owner visible />)
+  const output = dom.container.querySelector('output')!
+  const key = output.dataset.key!
+  expect(key).toBeTruthy()
+  await dom.render(<Owner visible={false} />)
+  await act(async () => useAppStore.setState({ spaceObjectIcons: { [key]: 'brain' } }))
+  expect(output.textContent?.trim()).toBe('')
+  await dom.render(<Owner visible />)
+  expect(output.textContent).toContain('Mote brain')
+  await act(async () => useAppStore.setState({ spaceObjectIcons: {} }))
+  expect(output.textContent?.trim()).toBe('Mote')
+})
 
 function capture(sequence: number, observedAt: number) {
   const item = {
@@ -414,11 +491,15 @@ it('returns to the original open input reading window after hidden capture', asy
     await show(false)
     expect(mailbox.dataset.state).toBe('closed')
     await act(async () => capture(2, 3))
+    await act(async () => useAppStore.getState().recordAgentComposerHistory(session.id, 'Local history while hidden', 'another-draft'))
     await show(true)
     expect(dom.container.querySelector('.composer-mailbox')).toBe(mailbox)
     expect(mailbox.dataset.state).toBe('open')
     expect(mailbox.querySelector('[role="tab"][id$="-user-tab"]')?.getAttribute('aria-selected')).toBe('true')
     expect(mailbox.textContent).toContain('Plan weekend trip')
+    expect(mailbox.textContent).toContain('Local history while hidden')
+    await act(async () => useAppStore.getState().recordAgentComposerHistory(session.id, 'Later local history', 'another-draft'))
+    expect(mailbox.textContent).toContain('Later local history')
   } finally {
     restorePopover()
   }
