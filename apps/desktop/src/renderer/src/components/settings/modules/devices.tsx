@@ -13,6 +13,6 @@ export const devicesSettingsModule = {
     { id: 'mesh-machines', title: 'Cluster machine resources', description: 'CPU, memory, storage volume and sample coverage.', keywords: '设备资源 设备监控 内存 存储', kind: 'info' },
     { id: 'add-device', title: 'Add a device by access link', keywords: '添加设备 访问链接', kind: 'action' }
   ],
-  savedSummary: () => 'Saved connections and Remote View.',
+  savedSummary: () => 'Machine resources and Remote View',
   Pane: deferredSettingsPane('settings-devices', title, () => import('../DevicesSettingsPane').then(module => module.DevicesSettingsPane))
 } as const satisfies SettingsModule

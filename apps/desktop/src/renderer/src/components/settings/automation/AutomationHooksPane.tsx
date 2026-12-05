@@ -60,13 +60,13 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 
   return <section>
     <div className="context-line">
-      <h3>New chat activity</h3>
+      <h3>Incoming chat rules</h3>
       <div className="context-actions">
         {selected && <Button onClick={() => onNavigate('automation-hooks', JSON.stringify({ target: home.target }))}>Show all</Button>}
         <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
       </div>
     </div>
-    <p>Rules handle new incoming messages. Your own messages, edits and older history do not trigger runs.</p>
+    <p>Your own messages, edits and older history do not trigger runs.</p>
     {save.error && <p role="alert">{save.error} Refresh to check the current rule.</p>}
     {issue && <p role="alert">{issue}</p>}
     {!page ? !issue && <p role="status">Loading hooks…</p> :
@@ -147,7 +147,8 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 export function AutomationHooksPane({ active, onNavigate, navigationRequest }: SettingsPaneProps) {
   // Editors can remount on a targeted visit, page change or Show all. Keep only open drafts in this Settings window.
   const [drafts] = useState<HookDrafts>(() => new Map())
-  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}>
+  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
+    intro={<p className="settings-group-note">Choose a Mote to set how new messages in its subscribed chats trigger a run or a Calendar entry.</p>}>
     {home => {
       const selected = selectedSubscription(navigationRequest?.field, home.target)
       return <HookRules key={JSON.stringify([home.id, selected])} home={home} active={active} selected={selected} drafts={drafts} onNavigate={onNavigate} />

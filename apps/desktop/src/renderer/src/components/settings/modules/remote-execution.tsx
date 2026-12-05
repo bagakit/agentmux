@@ -1,4 +1,5 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { meshAddNetworkField } from '../../SettingsNavigation'
 import { deferredSettingsPane } from '../deferred-settings-pane'
 import type { SettingsModule } from '../settings-catalog'
 
@@ -12,6 +13,7 @@ export const remoteExecutionSettingsModule = {
   savedSummary: () => 'Connect, share and work across devices',
   searchTargets: [
     { id: 'mesh-join', title: 'Connect to a Relay Gateway', keywords: '加入网络 中继网关', kind: 'action' },
+    { id: meshAddNetworkField, title: 'Add a Mesh network', keywords: 'group invitation gateway code 群组邀请 网络邀请 加入组网', kind: 'action' },
     { id: 'mesh-share', title: 'Share a device', keywords: '共享设备 分享设备', kind: 'action' },
     { id: 'prepare', title: 'Start cross-device work in Launcher', keywords: '开始跨设备工作 启动远程工作', kind: 'action' },
     { id: 'guide', title: 'Step-by-step remote execution guide', keywords: '远程执行指南', kind: 'info' },

@@ -13,9 +13,9 @@ import '../cluster-settings.css'
 
 const tasks = [
   { id: 'mesh-join', title: 'Connect to a Relay Gateway', description: 'Join a network using a code from its operator.', Icon: semanticIconComponent('object.topology') },
-  { id: meshAddNetworkField, title: 'Add a Mesh network', description: 'Use a group invitation or gateway code.', Icon: semanticIconComponent('object.topology') },
+  { id: meshAddNetworkField, title: 'Add a Mesh network', description: 'Review a group invitation or gateway code before joining.', Icon: semanticIconComponent('object.topology') },
   { id: 'mesh-share', title: 'Share a device', description: 'Create an access link, then approve the other device.', Icon: semanticIconComponent('object.node') },
-  { id: 'open-device', title: 'Open a device', description: 'Use a saved device or an access link to open its workspace.', Icon: semanticIconComponent('object.host') },
+  { id: 'open-device', title: 'Open a device', description: 'Go to Devices to open a saved workspace or add an access link.', Icon: semanticIconComponent('object.host') },
   { id: 'prepare', title: 'Start cross-device work', description: 'Choose where your project lives and where the Agent runs.', Icon: semanticIconComponent('object.agent') },
   { id: 'bindings', title: 'Continue existing work', description: 'Return to an original Session on a connected machine.', Icon: semanticIconComponent('object.folder') },
 ] as const
@@ -71,7 +71,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     <div hidden={!home} inert={!home} className="cluster-panel" ref={content}>
       <header className="cluster-landing">
         <img src={meshArt} width="1100" height="619" alt="" draggable={false} />
-        <div><p>Connect your devices and bring the right machine into your work.</p>
+        <div><p>Have a gateway code? Connect this Mac to the Relay Gateway.</p>
           <Button type="button" variant="primary" data-quick-task="mesh-join" onClick={() => go('mesh-join')}>Connect to a Relay Gateway</Button></div>
       </header>
       <div className="cluster-task-grid" aria-label="Quick tasks">
@@ -97,7 +97,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
         onStorageRecovery={() => onNavigate('diagnostics-recovery', 'mesh-join')}
         onDone={() => onNavigate('hosts')} onAccess={() => onNavigate('devices')} onManage={() => onNavigate('network-node', gatewaySettingsField(separateRuntimeId))} /> : null}
     </div>
-    <div hidden={!showAddNetwork} inert={!showAddNetwork} className="cluster-panel">
+    <div hidden={!showAddNetwork} inert={!showAddNetwork} className="cluster-panel" data-settings-field={meshAddNetworkField}>
       {showAddNetwork || visited.has(meshAddNetworkField) ? <MeshNetworkSettings addNetwork active={active && showAddNetwork}
         onStorageRecovery={() => onNavigate('diagnostics-recovery', meshAddNetworkField)}
         onDone={() => onNavigate('hosts')} onAccess={() => onNavigate('devices')}

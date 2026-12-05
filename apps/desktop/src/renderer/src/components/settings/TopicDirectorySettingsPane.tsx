@@ -19,14 +19,14 @@ function TopicInitialViewSettings({ config }: Pick<SettingsPaneProps, 'config'>)
     }))
   }
   return <section className="settings-group settings-topic-default" data-settings-field="topic-directory-initial-view">
-    <header><span>Initial directory view</span><small>Saved: {saved === 'knowledge' ? 'Knowledge' : 'Topics'}</small></header>
+    <header><span>Default view for new panels</span><small>Saved: {saved === 'knowledge' ? 'Knowledge' : 'Topics'}</small></header>
     <fieldset className="settings-topic-default__choices" aria-label="Initial Topic directory view">
       {TOPIC_DIRECTORY_INITIAL_VIEW_IDS.map(value => <label key={value} data-selected={draft.value === value}>
         <input type="radio" name="topic-directory-initial-view" value={value} checked={draft.value === value} onChange={() => draft.setValue(value)} />
         <span><strong>{value === 'topics' ? 'Topics' : 'Knowledge'}</strong><small>{value === 'topics' ? 'Browse categories and discussions' : 'Search and read saved knowledge'}</small></span>
       </label>)}
     </fieldset>
-    <p className="settings-workflows__note">Applies when a new Topic directory panel opens. Your current view, selection and reading position stay as you left them.</p>
+    <p className="settings-workflows__note">Open panels keep their view, selection and reading position.</p>
     <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} label="Save Topic default" onSave={() => void commit()} />
   </section>
 }
@@ -35,15 +35,14 @@ export function TopicDirectorySettingsPane({ config, onClose }: Pick<SettingsPan
   return <div className="settings-pane-stack">
     <section className="settings-concept-intro" aria-label="Topic">
       <div className="settings-concept-intro__copy">
-        <h3 className="settings-concept-intro__title">Build knowledge around a Topic.</h3>
-        <p className="settings-concept-intro__description">Bring related discussions, sources and discoveries into one Topic, with context you can return to.</p>
+        <h3 className="settings-concept-intro__title">Organize discussions by Topic.</h3>
+        <p className="settings-concept-intro__description">Group Topics by category, then save discoveries alongside the discussion. You can start without choosing a Project.</p>
       </div>
       <div className="settings-concept-intro__art" aria-hidden="true"><img src={topicArt} alt="" loading="lazy" decoding="async" draggable={false} /></div>
     </section>
     <TopicInitialViewSettings config={config} />
     <section className="settings-group" data-settings-field="topic-directory">
-      <header><span>Topic directory</span></header>
-      <p className="settings-workflows__note">Manage categories and Topics, continue discussions, organize knowledge or open related files.</p>
+      <p className="settings-workflows__note">Open the directory to manage categories, continue a discussion or browse related files.</p>
       <TopicDirectoryAction config={config} onClose={onClose} />
     </section>
   </div>

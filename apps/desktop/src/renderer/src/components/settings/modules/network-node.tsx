@@ -6,10 +6,10 @@ const title = 'Node'
 export const networkNodeSettingsModule = {
   id: 'network-node', archetype: 'console', group: 'cluster', title,
   wideContent: true,
-  description: 'Manage what this device shares and how other devices connect.',
+  description: 'Manage sharing, incoming access and saved connections to other devices.',
   keywords: 'node publish identity alias shared resources directories paths access permissions listener relay gateway tailcat ssh host hostname user port key projects trust 节点 发布 权限 资源共享 节点配置',
   icon: NodePublicationIcon,
-  savedSummary: () => 'Sharing, Gateway, Tailcat and SSH',
+  savedSummary: () => 'Sharing, Gateway, Tailcat and Connections',
   searchTargets: [
     { id: 'publishing', title: 'Node profile and shared folders', keywords: '共享文件夹 共享目录 节点发布', kind: 'field' },
     { id: 'monitoring', title: 'Private service resources', keywords: '服务资源', kind: 'info' },

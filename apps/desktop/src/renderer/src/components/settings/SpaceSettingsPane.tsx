@@ -3,6 +3,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { PROJECT_RAIL_DENSITY_DEFAULT, PROJECT_RAIL_DENSITY_IDS, type ProjectRailDensity } from '../../../../shared/contracts'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraftRecord } from './use-setting-draft'
+import { SettingsDisclosure } from './SettingsDisclosure'
 import { SpaceIntroduction } from './SettingsConceptIntro'
 import { TopicDirectoryAction } from './TopicDirectoryAction'
 import type { SettingsPaneProps } from './settings-catalog'
@@ -30,7 +31,7 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
   return <div className="settings-pane-stack settings-space">
     <SpaceIntroduction />
     <section className="settings-group" data-settings-field="project-rail">
-      <header><span>Project rail</span><small>Saved: {projectRailDensityLabel(saved)}</small></header>
+      <header><span>Project sidebar</span><small>Saved: {projectRailDensityLabel(saved)}</small></header>
       <fieldset className="settings-workflows__density"><legend>Project rail density</legend>
         {PROJECT_RAIL_DENSITY_IDS.map(value => <label key={value} data-selected={draft.value.projectRailDensity === value}>
           <span className="settings-workflows__rail-preview" data-density={value} aria-hidden="true">
@@ -39,7 +40,7 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
           <span className="settings-workflows__choice"><input type="radio" name="space-rail-density" value={value} checked={draft.value.projectRailDensity === value} onChange={() => draft.setField('projectRailDensity', value)} />{projectRailDensityLabel(value)}</span>
         </label>)}
       </fieldset>
-      <p className="settings-workflows__note">Fits more projects into the sidebar. Your projects, topics and layouts stay in place.</p>
+      <p className="settings-workflows__note">Density changes row spacing. Projects, Topics and layouts stay in place.</p>
     </section>
     <section className="settings-group" data-settings-field="git-history-time">
       <header><span>Git History</span><small>Saved: {showHistoryTime !== false ? 'Time shown' : 'Time hidden'}</small></header>
@@ -49,20 +50,22 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
       </label>
       <div className="settings-space__commit" aria-label="Git History display preview"><span>Example commit</span><div><code>a1b2c3d</code><strong>Refine project navigation</strong>{draft.value.gitHistoryShowTime && <time>{[10, 42].map(value => String(value).padStart(2, '0')).join(':')}</time>}</div></div>
     </section>
-    <section className="settings-group">
-      <header><span>Project resources</span></header>
+    <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} label="Save project display" onSave={() => void save()} />
+    <SettingsDisclosure title="Project guide" description="Worktrees, branches and project knowledge">
       <p className="settings-workflows__note" data-settings-field="project-worktrees"><strong>Worktrees &amp; Branches.</strong> Open the project’s Git tools to switch branches or create a worktree.</p>
       <p className="settings-workflows__note" data-settings-field="project-knowledge"><strong>Project Knowledge.</strong> Open Markdown in Files to read or edit the original document. Use the Topic directory for discussions and saved knowledge.</p>
+    </SettingsDisclosure>
+    <section className="settings-group">
+      <header><span>Related destinations</span></header>
       <div className="settings-workflows__destinations">
         <TopicDirectoryAction config={config} onClose={onClose} destination />
         <button type="button" data-settings-field="project-hosts" onClick={() => onNavigate('network-node', 'mesh-devices')}>
-          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Find projects by Host</strong><small>In Connections, select a Host and open Projects to see its folders and worktrees.</small></span>
+          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Find projects by Host</strong><small>In Node → Connections, select a Host and open Projects to see its folders and worktrees.</small></span>
         </button>
         <button type="button" data-workflows-manage="projects" onClick={() => onNavigate('hosts')}>
           <MeshIcon size={17} aria-hidden="true" /><span><strong>View Mesh</strong><small>Inspect network paths and devices.</small></span>
         </button>
       </div>
     </section>
-    <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} onSave={() => void save()} />
   </div>
 }

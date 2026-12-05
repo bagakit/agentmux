@@ -101,14 +101,14 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
           </div>,
           incoming: <>
             <div className="cluster-section-heading"><div><h3>Receive Tailcat connections</h3><p>Give approved clients access to the service on this Mac.</p></div>
-              <Button type="button" onClick={() => onNavigate('network-node', 'mesh-devices')}>Manage saved clients</Button></div>
+              <Button type="button" onClick={() => onNavigate('network-node', 'mesh-devices')}>Saved connections</Button></div>
             {tailcatUnavailable || !local ? <p data-settings-field="incoming" role="status">The requested local Host is unavailable. Select This Mac to check the local listener.</p> : null}
             {tailcatUnavailable && local ? <Button type="button" onClick={() => onNavigate('network-node', 'incoming', local.id)}>Open this Mac’s listener</Button> : null}
             {!tailcatUnavailable && local ? <LocalIncomingConnections config={config} active={active && shown} /> : null}
           </>,
           'mesh-devices': <div data-settings-field={sshRequest?.field ?? 'mesh-devices'}>
             <div className="cluster-section-heading">
-              <div><h3>SSH & saved connections</h3><p>Set up SSH to another machine or open an existing connection.</p></div>
+              <div><h3>Saved SSH and Tailcat connections</h3><p>Add a connection to another machine or select a Host to manage its projects.</p></div>
               {local ? <Button type="button" onClick={() => onNavigate('network-node', 'resources', local.id)}>Inspect this Mac</Button> : null}
             </div>
             <HostSettingsPane {...props} navigationRequest={sshRequest} active={active && shown} onSave={saveHosts}

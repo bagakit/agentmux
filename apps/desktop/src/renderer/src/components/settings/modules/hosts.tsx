@@ -10,8 +10,8 @@ export const hostsSettingsModule = {
   icon: semanticIconComponent('object.relationships'),
   keywords: 'mesh topology gateway paths routes peers connections cluster network map hosts 组网 网关',
   searchTargets: [
-    { id: 'mesh-paths', title: 'Mesh network overview', description: 'Network topology, paths and saved devices.', keywords: '网络拓扑 连接路径 网络地图', kind: 'info' }
+    { id: 'mesh-paths', title: 'Mesh network overview', description: 'Inspect gateways and paths between network peers.', keywords: '网络拓扑 连接路径 网络地图', kind: 'info' }
   ],
-  savedSummary: () => 'Network topology and gateways.',
+  savedSummary: () => 'Network topology and gateways',
   Pane: deferredSettingsPane('settings-mesh', title, () => import('../MeshSettingsPane').then(module => module.MeshSettingsPane))
 } as const satisfies SettingsModule
