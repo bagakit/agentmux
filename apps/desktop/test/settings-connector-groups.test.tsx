@@ -36,12 +36,14 @@ async function searchFor(label: string, value: string) {
 it('keeps connector identity independent of the platform, the original conversation routes and both contexts', () => {
   const groups = settingsNavGroups('')
   const ids = (groupId: string) => groups.find(group => group.id === groupId)!.items.map(item => item.id)
-  expect(ids('messages')).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'prompts'])
+  expect(ids('messages')).toEqual(['message-tool', 'inapp-conversation', 'prompts'])
+  expect(ids('agents')).toContain('a2a')
+  expect(groups.filter(group => group.domain === 'Organization').map(group => group.title)).toEqual(['Human', 'Mote', 'Connectors'])
   expect(ids('connectors')).toEqual(directories)
-  expect(groups.find(item => item.id === 'human-context')?.icon).toBe('object.human-context')
+  expect(groups.find(item => item.id === 'human-context')?.icon).toBe('object.human')
   expect(ids('human-context')).toEqual(['profile', 'context-sources', 'context-sharing', 'context-access'])
   expect(settingsCatalog.visibleSections('共享').map(item => item.id)).toContain('context-sharing')
-  expect(ids('mote-context')).toEqual(['context-subscriptions'])
+  expect(ids('mote')).toEqual(['mote', 'mote-threads', 'mote-promotion', 'context-subscriptions'])
   expect(settingsCatalog.channelEntries.map(entry => entry.section)).toEqual(['lark', 'discord', 'telegram', 'slack'])
   for (const domain of ['open.feishu.cn', 'open.larksuite.com']) {
     const application = { domain, appId: 'cli_example' }
@@ -50,6 +52,49 @@ it('keeps connector identity independent of the platform, the original conversat
   }
   expect(settingsCatalog.visibleSections('Human Connectors').map(item => item.id)).toEqual(['human-connectors'])
   expect(settingsCatalog.visibleSections('Agent Connectors').map(item => item.id)).toEqual(['agent-connectors'])
+})
+
+it('reopens the original profile editor from My Profile and its new About Me name', async () => {
+  const save = vi.spyOn(api.config, 'save')
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  await searchFor('Search settings', 'My Profile')
+  await dom.click('[data-settings-search-section="profile"]')
+  expect(dom.container.querySelector('.settings-content__breadcrumb')?.textContent).toBe('Organization / Human')
+  expect(dom.container.querySelector('.settings-content__title')?.textContent).toBe('About Me')
+  const field = '[data-settings-pane="profile"] [aria-label="About Me"] input[aria-label="Display name"]'
+  const original = dom.container.querySelector<HTMLInputElement>(field)
+  expect(original).not.toBeNull()
+  await searchFor('Display name', 'Draft name')
+  await searchFor('Search settings', 'About Me')
+  await dom.click('[data-settings-search-result="profile:display-name"]')
+  expect(dom.container.querySelector(field)).toBe(original)
+  expect(original?.value).toBe('Draft name')
+  expect(save).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['个人数据源', 'context-sources', 'Sources', 'Human / Human Context'],
+  ['共享总览', 'context-sharing', 'Sharing Overview', 'Human / Human Context'],
+  ['读取权限', 'context-access', 'Access & Permissions', 'Human'],
+  ['伙伴名册', 'mote', 'Motes', 'Mote'],
+  ['伙伴会话', 'mote-threads', 'Threads', 'Mote'],
+  ['Mote Context', 'context-subscriptions', 'Subscriptions', 'Mote / Agent Context'],
+  ['暂停接收', 'context-subscriptions', 'Subscriptions', 'Mote / Agent Context'],
+])('distinguishes the original organization destination for %s without loading accounts', async (query, id, title, category) => {
+  const account = vi.spyOn(api.userContext, 'call')
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  await searchFor('Search settings', query)
+  const row = dom.container.querySelector(`[data-settings-search-section="${id}"]`)
+  expect(row?.querySelector('strong')?.textContent).toBe(title)
+  expect(row?.querySelector('small')?.textContent).toBe('Organization / ' + category)
+  expect(account).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['飞书个人账号', 'human-lark'], ['飞书机器人', 'lark'], ['Slack account', 'human-slack'],
+  ['Slack bot', 'slack'], ['Discord bot', 'discord'], ['Telegram bot', 'telegram']
+])('resolves %s to the requested connector identity alone', (query, target) => {
+  expect(settingsCatalog.searchResults(query).map(({ module }) => module.id)).toEqual([target])
 })
 
 it('does not register a human account as an Agent route even when it shares platform metadata', () => {
@@ -92,7 +137,7 @@ it.each(['Lark', 'Slack'])('keeps %s identity labels after filtering and opens t
   expectConnectorSections(dom.container.querySelector('nav[aria-label="Settings sections"]')!)
   const rows = [...dom.container.querySelectorAll<HTMLElement>('[data-settings-search-section]')]
   expect(rows.map(row => [row.dataset.settingsSearchSection, row.querySelector('small')?.textContent]))
-    .toEqual([[key, 'Agent Connectors'], [target, 'Human Connectors']])
+    .toEqual([[key, 'Organization / Connectors / Agent Connectors'], [target, 'Organization / Connectors / Human Connectors']])
   await dom.click(`[data-settings-search-section="${target}"]`)
   expect(dom.container.querySelector('.settings-content__back')?.textContent).toBe('Human Connectors')
   expect(dom.container.querySelector('nav [aria-current="page"]')?.getAttribute('data-settings-target')).toBe('human-connectors')
