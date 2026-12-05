@@ -23,13 +23,14 @@ const groupDiscussion = requestedMode === '--group-discussion' || compactDiscuss
 const fixedTargetOnly = requestedMode === '--group-discussion' && process.env.AGENTMUX_FOCUS_FIXED_TARGET_ONLY === '1'
 const savedInProject = requestedMode === '--saved-in-project'
 const takeoverRecipients = requestedMode === '--takeover-recipients'
+const topicLauncher = requestedMode === '--topic-launcher'
 const savedInputs = requestedMode === '--saved-inputs'
-assert.ok(evidenceIndex >= 0 && evidencePath && (modes.length === 0 || modes.length === 1 && (containerOrder || groupDiscussion || neutralSurfaces || groupOrganization || selectionSettings || savedInProject || takeoverRecipients || savedInputs)), 'Use --evidence <private evidence directory> [--container-order|--group-discussion|--group-compact|--neutral-surfaces|--group-organization|--selection-settings|--focus-preferences|--saved-in-project|--takeover-recipients|--saved-inputs]')
+assert.ok(evidenceIndex >= 0 && evidencePath && (modes.length === 0 || modes.length === 1 && (containerOrder || groupDiscussion || neutralSurfaces || groupOrganization || selectionSettings || savedInProject || takeoverRecipients || savedInputs || topicLauncher)), 'Use --evidence <private evidence directory> [--container-order|--group-discussion|--group-compact|--neutral-surfaces|--group-organization|--selection-settings|--focus-preferences|--saved-in-project|--takeover-recipients|--saved-inputs|--topic-launcher]')
 const evidence = resolve(evidencePath); await mkdir(evidence, { recursive: true })
 const privateRoot = await mkdtemp(join(tmpdir(), 'amux-project-appearance-')), fixture = join(desktop, 'scripts/fixtures/focus-project-appearance')
 const require = createRequire(join(desktop, 'package.json')), { build } = browserSourceBuild(createRequire(require.resolve('vite/package.json'))('esbuild'))
 const hash = bytes => createHash('sha256').update(bytes).digest('hex'), inputs = new Map(), transformations = [], aliases = [], logs = []
-const receipt = { schema: 'agentmux.focus-project-appearance-capture.v1', capturedPass: false, captureOnly: true, aestheticReview: 'not-performed', mode: savedInputs ? 'saved-inputs' : takeoverRecipients ? 'takeover-recipients' : savedInProject ? 'saved-in-project' : combinedPreferences ? 'focus-preferences' : selectionSettings ? 'selection-settings' : groupOrganization ? 'group-organization' : neutralSurfaces ? 'neutral-surfaces' : compactDiscussion ? 'group-compact' : groupDiscussion ? 'group-discussion' : containerOrder ? 'container-order' : 'appearance', userAppRunRuntimeControlled: false,
+const receipt = { schema: 'agentmux.focus-project-appearance-capture.v1', capturedPass: false, captureOnly: true, aestheticReview: 'not-performed', mode: topicLauncher ? 'topic-launcher' : savedInputs ? 'saved-inputs' : takeoverRecipients ? 'takeover-recipients' : savedInProject ? 'saved-in-project' : combinedPreferences ? 'focus-preferences' : selectionSettings ? 'selection-settings' : groupOrganization ? 'group-organization' : neutralSurfaces ? 'neutral-surfaces' : compactDiscussion ? 'group-compact' : groupDiscussion ? 'group-discussion' : containerOrder ? 'container-order' : 'appearance', userAppRunRuntimeControlled: false,
   boundary: 'Private Electron Renderer with actual App, GlobalFocusSurface, FocusFilters, Store and Workbench; maintained typed preview API. Only PTY/Agent and unused Monaco painting leaves isolated. No live Runtime, native Run proof, installation, user navigation or restart.' }
 try {
   assert.ok(!process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT || ['oversized-menu', 'unbounded-menu', 'search-overflow', 'wrapped-footer', 'starved-search', 'preferences-scale', 'selected-frame', 'split-identity', 'split-derive-width'].includes(process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT), 'Known actual style inverse')
@@ -173,12 +174,16 @@ try {
     receipt.scope = 'fixed-launcher-target'
     for (const file of ['dark-fixed-launcher-target-1440.png', 'light-fixed-launcher-target-420.png'])
       assert.ok(receipt.frames.some(frame => frame.file === file), 'Actual fixed destination frame: ' + file)
-  } else assert.ok(receipt.frames.length >= (savedInputs ? 8 : takeoverRecipients ? 14 : savedInProject ? 11 : combinedPreferences ? 14 : selectionSettings || groupOrganization ? 7 : neutralSurfaces ? process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT === 'selected-frame' ? 1 : 4 : compactDiscussion ? 6 : groupDiscussion ? 8 : containerOrder ? 8 : 10), 'Actual complete App frames cover the selected bounded scenario')
+  } else assert.ok(receipt.frames.length >= (topicLauncher ? 3 : savedInputs ? 8 : takeoverRecipients ? 14 : savedInProject ? 11 : combinedPreferences ? 14 : selectionSettings || groupOrganization ? 7 : neutralSurfaces ? process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT === 'selected-frame' ? 1 : 4 : compactDiscussion ? 6 : groupDiscussion ? 8 : containerOrder ? 8 : 10), 'Actual complete App frames cover the selected bounded scenario')
   receipt.sourceAfter = Object.fromEntries(await Promise.all([...inputs.keys()].map(async path => {
     try { return [relative(root, path), hash(await readFile(path))] }
     catch (error) { if (error.code === 'ENOENT') return [relative(root, path), null]; throw error }
   })))
   receipt.affectedInputs = [...productInputs, ...captureInputs]
+  if (topicLauncher) receipt.affectedInputs.push(...[
+    'lib/focus-project-launcher.ts', 'components/FocusProjectLauncher.tsx', 'components/NewTabSurface.tsx',
+    'components/LauncherEnvironment.tsx', 'components/LauncherAgentDevice.tsx', 'components/agent-work-mode.css', 'styles/launcher.css',
+  ].map(file => 'apps/desktop/src/renderer/src/' + file))
   if (compactDiscussion) receipt.affectedInputs.push(
     'apps/desktop/src/renderer/src/components/AgentMenuContent.tsx',
     'apps/desktop/src/renderer/src/components/FocusContextMenu.tsx',

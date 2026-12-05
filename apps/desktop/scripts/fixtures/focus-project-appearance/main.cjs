@@ -96,6 +96,11 @@ app.whenReady().then(async () => { try {
   assert.equal(alpha.entries, 1); assert.equal(alpha.branches, 1); assert.equal(alpha.zones, 3); assert.equal(alpha.watermarks, 1)
   assert.ok(result.initial.groups.every(group => group.entries === 1 && group.watermarks <= 1))
   assert.ok(!result.initial.calls.some(id => id.startsWith('branch-') || id === 'orphan'), 'No branch is probed as a project root')
+  if (mode === '--topic-launcher') {
+    await require('./topic-project-launcher.cjs')({ win, read, click, key, until, settle, result, evidence })
+    result.passed = true
+    return
+  }
   if (takeoverRecipients) {
     await require('./takeover-recipients-scene.cjs')({ win, read, click, key, frame, until, settle, result })
     result.final = await read('window.appearanceProof.facts()')

@@ -507,7 +507,10 @@
     "project-topic-entry": "apps/desktop/test/project-entry.test.tsx",
     "project-view-links": "apps/desktop/test/project-continuity.test.tsx",
     "project-section-edit": "apps/desktop/test/project-section.test.tsx",
-    "project-entry-restart": "apps/desktop/scripts/verify-project-entry-restart.mjs"
+    "project-entry-restart": "apps/desktop/scripts/verify-project-entry-restart.mjs",
+    "focus-topic-launcher": "apps/desktop/test/focus-topic-launcher.test.tsx",
+    "focus-topic-device": "apps/desktop/test/focus-topic-launcher-device.test.tsx",
+    "focus-topic-appearance": "apps/desktop/scripts/fixtures/focus-project-appearance/topic-project-launcher.cjs"
   },
   "coverage": {
     "performance": [
@@ -951,7 +954,10 @@
       "project-topic-entry",
       "project-view-links",
       "project-section-edit",
-      "project-entry-restart"
+      "project-entry-restart",
+      "focus-topic-launcher",
+      "focus-topic-device",
+      "focus-topic-appearance"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1007,5 +1013,5 @@
       "idle-run-residency"
     ]
   },
-  "revision": "59f1588c9aaabf7b7fec1701835449297baa8234aec4803638a63edd637881bb"
+  "revision": "2335e8d51390676478690b03cfe7c0f0cd2548dab0813230bc17af07b014b16c"
 }
