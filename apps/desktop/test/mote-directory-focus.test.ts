@@ -58,7 +58,9 @@ describe('shared filesystem Mote identity', () => {
     list.mockResolvedValueOnce(fresh.map(topic => { if (topic.id !== customMoteId) return topic; const { soul: _soul, ...unreadable } = topic; return { ...unreadable, readError: 'SOUL unreadable' } }))
     await useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true)
     const failedFile = useAppStore.getState().scratchTopicSnapshots[SCRATCH_WORKSPACE_ID]!
-    expect(failedFile.topics?.find(topic => topic.id === customMoteId)).toEqual({ ...fresh[1], readError: 'SOUL unreadable' })
+    expect(failedFile.topics?.find(topic => topic.id === customMoteId)).toEqual({
+      ...fresh[1], readError: 'SOUL unreadable', moteArchive: { state: 'unknown', issue: 'SOUL unreadable' },
+    })
     expect(failedFile.error).toContain('SOUL unreadable')
     expect(focusLaneForSession(customMoteId, failedFile.topics)).toBe('pmo')
     list.mockRejectedValueOnce(new Error('Directory offline'))
