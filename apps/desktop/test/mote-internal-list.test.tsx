@@ -221,7 +221,7 @@ it('folds only same-group children, finds collapsed originals by name and projec
   await openThreads()
 
   const parentRow = readRow(parent.agent.id)!
-  const toggle = button(`折叠 ${parent.name} 创建的会话`)
+  const toggle = button(`折叠 ${parent.name} 的下级会话`)
   expect(toggle).toBeTruthy()
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(parentRow.contains(toggle)).toBe(false)
@@ -231,13 +231,14 @@ it('folds only same-group children, finds collapsed originals by name and projec
     .filter(label => /^L\d+$/.test(label ?? ''))
   expect(levelLabels).toEqual([])
   const related = () => group(promotedLabel)?.querySelector<HTMLButtonElement>(`.focus-creation-references button[title^="打开 ${crossGroup.name}"]`)
-  expect(related()).toBeTruthy()
+  expect(related()?.getAttribute('aria-label')).toContain('直接创建')
+  expect(readRow(child.agent.id)?.closest('li')?.querySelector('.focus-creation-path')?.getAttribute('aria-label')).toBe('直接派生')
 
   const tabs = useAppStore.getState().tabs, drafts = useAppStore.getState().agentComposerDrafts
   toggle.focus()
   await moteClick(toggle)
-  expect(button(`展开 ${parent.name} 创建的会话`).getAttribute('aria-expanded')).toBe('false')
-  expect(document.activeElement).toBe(button(`展开 ${parent.name} 创建的会话`))
+  expect(button(`展开 ${parent.name} 的下级会话`).getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(button(`展开 ${parent.name} 的下级会话`))
   expect(readRow(child.agent.id)).toBeNull()
   expect(readRow(crossGroup.agent.id)).toBeTruthy()
   expect(activeReader()).toBeNull()
@@ -267,7 +268,7 @@ it('folds only same-group children, finds collapsed originals by name and projec
   expect(activeReader()?.querySelector('[data-mote-session-conversation]')).toBe(original)
   await moteClick(button(backName))
   await search('')
-  expect(button(`展开 ${parent.name} 创建的会话`).getAttribute('aria-expanded')).toBe('false')
+  expect(button(`展开 ${parent.name} 的下级会话`).getAttribute('aria-expanded')).toBe('false')
   expect(readRow(child.agent.id)).toBeNull()
   expect(readRow(crossGroup.agent.id)).toBeTruthy()
   expect(useAppStore.getState().tabs).toBe(tabs)
@@ -275,7 +276,7 @@ it('folds only same-group children, finds collapsed originals by name and projec
   expect(app.send).not.toHaveBeenCalled()
   expect(app.launch).not.toHaveBeenCalled()
 
-  await moteClick(button(`展开 ${parent.name} 创建的会话`))
+  await moteClick(button(`展开 ${parent.name} 的下级会话`))
   expect(readRow(child.agent.id)).toBeTruthy()
   const reference = related()!
   expect(reference).toBeTruthy()
@@ -300,8 +301,8 @@ it.each([
 
   expect(readRow(child.agent.id)?.closest('li')?.getAttribute('data-focus-creation-depth')).toBe('2')
   expect(readRow(sibling.agent.id)?.closest('li')?.getAttribute('data-focus-creation-depth')).toBe('1')
-  await moteClick(button(`折叠 ${parent.name} 创建的会话`))
-  expect(button(`展开 ${parent.name} 创建的会话`).getAttribute('aria-expanded')).toBe('false')
+  await moteClick(button(`折叠 ${parent.name} 的下级会话`))
+  expect(button(`展开 ${parent.name} 的下级会话`).getAttribute('aria-expanded')).toBe('false')
   expect(readRow(child.agent.id)).toBeNull()
 
   await act(async () => useAppStore.setState(state => {
@@ -319,7 +320,7 @@ it.each([
   expect(restoredChild!.closest('li')?.getAttribute('data-focus-creation-depth')).toBeNull()
   expect(memberIds(group(promotedLabel)!).filter(id => id === child.agent.id)).toEqual([child.agent.id])
 
-  await moteClick(button(`折叠 ${grandparent.name} 创建的会话`))
+  await moteClick(button(`折叠 ${grandparent.name} 的下级会话`))
   expect(readRow(sibling.agent.id)).toBeNull()
   expect(readRow(child.agent.id)).toBe(restoredChild)
   await moteClick(restoredChild!)
@@ -376,7 +377,7 @@ it.each(['available', 'unavailable'] as const)('preserves exact reading with an 
     ? [expect.stringMatching(/^晋升接手\s*2$/), expect.stringMatching(/^其他会话\s*1$/)] : [])
   expect(Boolean(readRow(child.agent.id)?.textContent?.includes('晋升来源待确认'))).toBe(state === 'unavailable')
 
-  await moteClick(button(`折叠 ${parent.name} 创建的会话`))
+  await moteClick(button(`折叠 ${parent.name} 的下级会话`))
   expect(readRow(child.agent.id)).toBeNull()
   await search(child.name)
   expect(readRow(child.agent.id)).toBeTruthy()
@@ -405,7 +406,7 @@ it('keeps children with exact pending authorization or questions visible when th
 
   expect(readRow(quiet.agent.id)?.closest('li')?.getAttribute('data-focus-creation-depth')).toBe('1')
   expect(readRow(stale.agent.id)).toBeTruthy()
-  await moteClick(button(`折叠 ${parent.name} 创建的会话`))
+  await moteClick(button(`折叠 ${parent.name} 的下级会话`))
   expect(readRow(quiet.agent.id)).toBeNull()
   expect(readRow(stale.agent.id)).toBeNull()
   expect(readRow(approval.agent.id)).toBeTruthy()
