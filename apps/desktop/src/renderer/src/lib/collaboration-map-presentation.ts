@@ -48,7 +48,7 @@ export function collaborationNodeSize(tier: CollaborationAgent['tier'], step?: C
 export const collaborationCardSlot = (box: { width: number; height: number }) => box.width >= 250 && box.height >= 94
 
 /** Three steps the eye can actually rank. A continuous curve flattens after a day. */
-export type CollaborationRecencyStep = 'recent' | 'today' | 'older'
+export type CollaborationRecencyStep = 'recent' | 'today' | 'older' | 'unknown'
 const HOUR = 3_600_000
 /** One coarse clock per visible map. Steps are an hour apart, so a minute tick
  * keeps nodes and endpoints on the same step without per-frame time reads. */
@@ -63,14 +63,16 @@ export function useCollaborationRecencyClock(visible: boolean) {
   return now
 }
 /** Observed activity first; a retired member has only its retirement record. */
-const recencyAt = (agent: CollaborationAgent | undefined) => agent?.lastActivityAt ?? agent?.retiredAt ?? null
+const validTime = (value: number | null | undefined): value is number =>
+  value != null && Number.isSafeInteger(value) && value > 0 && value <= 8.64e15
 /** Recency weighs ink inside the stable slot; it never feeds layout geometry. The map clock
  * ticks once a minute while facts carry their own fresh time, so a fact newer than the clock
  * is the newest there is, not an unknown one. */
 export function collaborationRecencyStep(agent: CollaborationAgent | undefined, now: number): CollaborationRecencyStep {
-  const at = recencyAt(agent), age = at != null && Number.isFinite(at) && at > 0 ? Math.max(0, now - at) : null
-  if (agent?.tier === 'active' || age != null && age < HOUR) return 'recent'
-  return age != null && age < 24 * HOUR ? 'today' : 'older'
+  const at = validTime(agent?.lastActivityAt) ? agent.lastActivityAt : agent?.retiredAt
+  if (!validTime(at)) return 'unknown'
+  const age = now - at
+  return agent?.tier === 'active' || age < HOUR ? 'recent' : age < 24 * HOUR ? 'today' : 'older'
 }
 /** Face diameter per step, in world px at full identity. Runnable faces sit on a disc;
  * closed faces have none and fit the closed slot, so their whole scale is one step smaller. */
@@ -81,15 +83,17 @@ export const COLLABORATION_CLOSED_FACE_MAX = FACE.closed.recent
 
 /** One visual glyph contract, shared by its body, endpoints, legend and settings preview. */
 export function collaborationAgentGlyph(agent: CollaborationAgent | undefined, step: CollaborationRecencyStep) {
-  const closed = agent?.tier === 'closed', icon = FACE[closed ? 'closed' : 'runnable'][step]
+  // Keep the neutral footprint for undated members without assigning them an age.
+  const weight = step === 'unknown' ? agent?.tier === 'active' ? 'recent' : 'older' : step
+  const closed = agent?.tier === 'closed', icon = FACE[closed ? 'closed' : 'runnable'][weight]
   const radius = closed ? icon / 2 : icon / 2 + DISC / 2
-  return { icon, closed, distant: step === 'older' && agent?.tier !== 'active', overviewRadius: radius, pointRadius: radius }
+  return { icon, closed, distant: weight === 'older' && agent?.tier !== 'active', overviewRadius: radius, pointRadius: radius }
 }
 
 /** Retirement time is a lifecycle record, not observed activity; say which one is shown. */
 export function collaborationRecencyLabel(agent: CollaborationAgent | undefined) {
-  if (agent?.lastActivityAt) return `Last activity ${new Date(agent.lastActivityAt).toLocaleString()}`
-  return agent?.retiredAt ? `Retired ${new Date(agent.retiredAt).toLocaleString()}` : 'Activity time unknown'
+  if (validTime(agent?.lastActivityAt)) return `Last activity ${new Date(agent.lastActivityAt).toLocaleString()}`
+  return validTime(agent?.retiredAt) ? `Retired ${new Date(agent.retiredAt).toLocaleString()}` : 'Activity time unknown'
 }
 
 export const collaborationAgentName = (agent: CollaborationAgent | undefined) => agent?.name ?? agent?.context?.name ?? agent?.sessionId ?? ''

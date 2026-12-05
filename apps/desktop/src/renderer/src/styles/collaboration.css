@@ -29,13 +29,19 @@
 /* Recency changes background ink inside the retained slot, never its content contrast. */
 .collaboration-agent[data-recency=recent] { --collaboration-warmth: 6%; }
 .collaboration-agent[data-recency=today] { --collaboration-warmth: 3%; }
-.collaboration-agent[data-recency=older] { --collaboration-warmth: 0%; }
+.collaboration-agent:is([data-recency=older], [data-recency=unknown]) { --collaboration-warmth: 0%; }
 .collaboration-agent[data-recency] .collaboration-agent__body { background: color-mix(in srgb, var(--text) var(--collaboration-warmth), var(--collaboration-disc)); }
 .collaboration-agent__identity-layer, .collaboration-agent__detail-layer { position: absolute; inset: 0; border-radius: inherit; pointer-events: auto; }
 .collaboration-agent__identity-layer { display: flex; align-items: center; justify-content: center; }
 .collaboration-agent [inert] { pointer-events: none; }
 .collaboration-agent__body:has(:focus-visible), .collaboration-agent[data-reading=true] .collaboration-agent__body { outline: 2px solid var(--focus-line); outline-offset: 4px; }
-.collaboration-agent__body[data-selected=true] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 70%, transparent), 0 0 0 6px color-mix(in srgb, var(--green) 9%, transparent); }
+.collaboration-agent__body[data-selected=true] {
+  --selected-border: color-mix(in srgb, var(--focus-selection-ink, var(--text)) var(--focus-selection-border, 35%), transparent);
+  box-shadow: 0 0 0 2px var(--selected-border);
+}
+.collaboration-agent[data-recency] .collaboration-agent__body[data-selected=true] {
+  background: color-mix(in srgb, var(--focus-selection-ink, var(--text)) var(--focus-selection-fill, 20%), var(--surface-1));
+}
 .collaboration-agent__detail-layer { overflow: hidden; }
 .collaboration-agent__focus-proxy { position: absolute; z-index: 2; display: inline-flex; align-items: center; gap: 9px; max-width: 260px; padding: 5px 8px; border: 1px solid var(--focus-line); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text); box-shadow: var(--elev-1); font-size: 11px; line-height: 15px; transform-origin: 0 0; pointer-events: none; }
 .collaboration-agent__focus-proxy strong { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
@@ -53,7 +59,7 @@
 .collaboration-agent .focus-context__identity strong, .focus-map-preview__detail .focus-context__identity strong { font-size: max(var(--fs-meta), var(--collaboration-name-size)); }
 .collaboration-agent .focus-context__detail, .focus-map-preview__detail .focus-context__detail { font-size: max(var(--fs-micro), var(--collaboration-summary-size)); }
 .collaboration-agent .focus-context__state small, .focus-map-preview__detail .focus-context__state small { font-size: max(var(--fs-micro), var(--collaboration-state-size)); }
-.collaboration-agent .focus-context.is-selected { border-color: var(--green); background: var(--surface-2); }
+.collaboration-agent .focus-context.is-selected { border-color: var(--selected-border); background: var(--focus-selected-surface); }
 /* Resting weight follows the saturated message strength the layout uses (0 one message, 1 at 16+). */
 .collaboration-edge { stroke: currentColor; stroke-width: calc(1px + 1.25px * var(--edge-weight, 0)); opacity: calc(var(--edge-rest, .4) + .3 * var(--edge-weight, 0)); fill: none; }
 :root[data-appearance="light"] .collaboration-canvas { --edge-rest: .55; }

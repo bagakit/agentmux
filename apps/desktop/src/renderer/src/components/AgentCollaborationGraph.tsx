@@ -140,9 +140,13 @@ function AgentMark({ zoom, data, label, tier, glyph, overview = false, identityP
   const providerId = data.agent.providerId ?? context?.providerId ?? undefined, executorId = data.agent.executorId ?? context?.executorId
   const appearance = executorId ? config?.executors[executorId]?.avatar ?? config?.appearance.agentAvatars?.[executorId] : undefined
   const preview = useAgentInformationPreview(context, true, data.identity, data.goals, () => { if (context) data.onOpen(context.id) })
+  const activity = useMemo(() => collaborationRecencyLabel(data.agent), [data.agent.lastActivityAt, data.agent.retiredAt])
+  const tierLabel = TIER_LABELS[tier as keyof typeof TIER_LABELS] ?? tier
+  const state = tier === 'closed' || context?.stateLabel === tierLabel ? undefined : context?.stateLabel
+  const description = [state, tierLabel, activity].filter(Boolean).join(' · ')
   const diameter = glyph.overviewRadius * 2, faceInk = glyph.distant ? collaborationDistantFaceInk(zoom) : Math.max(0, Math.min(1, (zoom - .039) / .011))
   return <button type="button" ref={preview.anchor} {...preview.triggerEvents} className={overview ? "collaboration-agent__dot" : "collaboration-agent__mark"} data-tier={tier} data-distant={faceInk < 1 || undefined} data-session-id={context?.id} style={{ ...(overview ? { width: diameter, height: diameter } : {}), '--collaboration-hit-size': `${Math.min(24, 480 * zoom) / (zoom * markScale)}px` } as CSSProperties}
-    aria-pressed={data.selected} aria-label={`${label} · ${tier}`} aria-describedby={preview.describedBy} onClick={data.onSelect} title={`${TIER_LABELS[tier as keyof typeof TIER_LABELS] ?? tier} · ${collaborationRecencyLabel(data.agent)}`}>
+    aria-pressed={data.selected} aria-label={`${label} · ${description}`} aria-describedby={preview.describedBy} onClick={data.onSelect} title={description}>
     <span className="collaboration-agent__avatar" style={{ '--collaboration-avatar-scale': markScale + (1 - markScale) * identityProgress } as CSSProperties}>
       <span aria-hidden="true" className="collaboration-agent__far-point" style={{ opacity: 1 - faceInk, width: diameter, height: diameter }} />
       <span className="collaboration-agent__face" style={{ opacity: faceInk }}><ResolvedAgentAvatar label={label} providerId={providerId} executorId={executorId} appearance={appearance} size={glyph.icon} tintMark={!glyph.closed} />
@@ -405,7 +409,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
         if (!card) continue
         const old = previous?.type === 'agent' ? previous.data : undefined, context = agent.context
         const presentationKey = context && JSON.stringify([context.hostId, context.id]), identity = presentationKey ? identities?.get(presentationKey) : undefined, links = presentationKey ? goals?.get(presentationKey) : undefined
-        const selected = selection?.kind === 'agent' && selection.id === id, live = activity.get(id), step = steps.get(id) ?? 'older'
+        const selected = selection?.kind === 'agent' && selection.id === id, live = activity.get(id), step = steps.get(id) ?? 'unknown'
         const readingBox = selectedBoxes.get(nodeId) ?? card
         const node: AgentNode = old?.box === card && old.readingBox === readingBox && previous?.position.x === card.x - box.x && previous.position.y === card.y - box.y && old.agent === agent && old.step === step && old.selected === selected && old.identity === identity && old.goals === links && old.activity === live ? previous as AgentNode : {
           id: nodeId, type: 'agent', parentId: areaId, position: { x: card.x - box.x, y: card.y - box.y }, width: card.width, height: card.height,
@@ -448,7 +452,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       const emphasis = selection || peeked ? selected || related ? 'related' : 'muted' : 'normal'
       const from = areaNames.get(connection.source) ?? (collaborationAgentName(fromAgent) || first.source)
       const to = areaNames.get(connection.target) ?? (collaborationAgentName(toAgent) || first.target)
-      const sourceGlyph = collaborationAgentGlyph(fromAgent, steps.get(first.source) ?? 'older'), targetGlyph = collaborationAgentGlyph(toAgent, steps.get(first.target) ?? 'older')
+      const sourceGlyph = collaborationAgentGlyph(fromAgent, steps.get(first.source) ?? 'unknown'), targetGlyph = collaborationAgentGlyph(toAgent, steps.get(first.target) ?? 'unknown')
       const sourceRadius = sourceGlyph.overviewRadius, targetRadius = targetGlyph.overviewRadius
       const sourcePointRadius = sourceGlyph.pointRadius, targetPointRadius = targetGlyph.pointRadius
       const records = connection.relations.reduce((count, relation) => count + relation.evidence.length, 0)
