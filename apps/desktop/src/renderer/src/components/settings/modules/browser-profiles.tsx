@@ -9,7 +9,7 @@ export const browserProfilesSettingsModule = {
   wideContent: true,
   group: 'browser-use',
   title: 'Browser Profiles',
-  description: 'Each Profile keeps its own sign-ins, site data and saved settings.',
+  description: 'Each Profile keeps its own sign-ins, site data, network and device settings.',
   icon: ThemeObjectProfilesIcon,
   keywords: 'browser & profiles browser profile profiles 浏览器与配置文件 浏览器环境 sign-in signin login cookies site data identity account import chrome default proxy network route environment fingerprint language locale timezone location screen hardware client hints',
   searchTargets: [

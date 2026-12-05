@@ -5,7 +5,7 @@ import type { SettingsModule } from '../settings-catalog'
 export const diagnosticsRecoverySettingsModule = {
   id: 'diagnostics-recovery', archetype: 'console', group: 'preferences',
   title: 'Diagnostics & recovery',
-  description: 'Check this Mac’s workbench, recovery points, and Agent signing key.',
+  description: 'Restore the local workbench, manage backup retention and inspect the Agent signing key.',
   icon: semanticIconComponent('object.session-recovery'),
   keywords: 'local data storage restore backup repair workbench sqlite diagnostics launcher bookmarks mesh 诊断 恢复 存储 修复 恢复数据 数据恢复 备份 恢复点',
   searchTargets: [

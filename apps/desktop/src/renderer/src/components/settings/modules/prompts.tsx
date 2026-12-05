@@ -12,7 +12,7 @@ export const promptsSettingsModule = {
   group: 'messages',
   title: 'Prompts',
   overviewShortcut: 3,
-  description: 'Keep your everyday instructions close at hand.',
+  description: 'Create reusable instructions for all Providers or one Provider, then choose where they appear.',
   icon: ThemeObjectPromptIcon,
   keywords: 'message tool composer prompt preset shortcut keyword slash command snippet template library review changes summarize progress eli5 custom quick replies 提示词库 常用指令 斜杠命令 快捷回复 提示词模板',
   savedSummary(config) {

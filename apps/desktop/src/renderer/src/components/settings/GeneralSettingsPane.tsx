@@ -13,11 +13,12 @@ import './general-settings.css'
 
 export type GeneralSettingsValues = { copyPathsAsAbsolute: boolean }
 
-export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSave, onOpenRecovery, onOpenDiagnostics, onOpenHosts }: {
+export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSave, onOpenRecovery, onOpenDiagnostics, onOpenConnections, onOpenMesh }: {
   active?: boolean
   onOpenRecovery?: () => void
   onOpenDiagnostics?: () => void
-  onOpenHosts?: () => void
+  onOpenConnections?: () => void
+  onOpenMesh?: () => void
   copyPathsAsAbsolute: boolean | undefined
   onSave: (value: GeneralSettingsValues, expected: GeneralSettingsValues) => Promise<void>
 }) {
@@ -62,24 +63,27 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
         <p className="general-settings__scope">Remote paths and paths belonging to another user stay complete.</p>
       </section>
       <section className="settings-group general-settings__data">
-        <header><span>Data & recovery</span><small>Stored on this machine</small></header>
+        <header><span>Related settings</span></header>
         <dl>
           <div>
             <dt data-settings-field="local-data"><SemanticIcon name="object.folder" size={16} aria-hidden="true" />Local data</dt>
-            <dd>Workspace configuration is saved on this Mac.
+            <dd>Check this Mac’s saved workbench and recovery points.
               {onOpenDiagnostics && <Button type="button" onClick={onOpenDiagnostics}>Open Diagnostics &amp; recovery</Button>}
             </dd>
           </div>
           <div>
             <dt data-settings-field="session-recovery"><SemanticIcon name="object.session-recovery" size={16} aria-hidden="true" />Session recovery</dt>
-            <dd>Your tabs and layouts are restored when you return. Running agents stay available when the desktop window closes.
+            <dd>Choose when interrupted Agent Sessions can resume.
               {onOpenRecovery && <Button type="button" onClick={onOpenRecovery}>Open Session recovery</Button>}
             </dd>
           </div>
           <div>
             <dt data-settings-field="system-ssh"><SemanticIcon name="object.host" size={16} aria-hidden="true" />System SSH</dt>
-            <dd>Connection metadata and key file paths stay on this machine; private key contents are never stored.
-              {onOpenHosts && <Button type="button" onClick={onOpenHosts}>Open Hosts</Button>}
+            <dd>Manage SSH Hosts in Node → Connections. This Mac stores key file paths, never private key contents.
+              <div className="settings-workflows__inline-action">
+                {onOpenConnections && <Button type="button" onClick={onOpenConnections}>Open Connections</Button>}
+                {onOpenMesh && <Button type="button" onClick={onOpenMesh}>View Mesh</Button>}
+              </div>
             </dd>
           </div>
         </dl>

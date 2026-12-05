@@ -58,7 +58,7 @@ export function CapsuleRuntimeSettings({ active, observed }: { active: boolean; 
   }
   const locked = attempt?.phase === 'pending' || attempt?.phase === 'unknown'
   return <section className="settings-group" data-settings-field="capsule-service" aria-label="Capsule service">
-    <header><span>Page service</span><small>Runs independently of the App and its management connection.</small></header>
+    <header><span>Page Hosting</span><small>Runs independently of the App and its management connection.</small></header>
     <div className="capsule-settings__actions"><span role="status">{value ? labels[value.phase] : issue ? 'Status unknown' : 'Reading service status…'}</span>
       <Button type="button" onClick={() => void inspect()}>{attempt?.phase === 'unknown' ? 'Check original service command' : 'Read service status'}</Button>
       {value?.issue?.retry === 'start' && !value.run

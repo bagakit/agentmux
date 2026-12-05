@@ -48,7 +48,7 @@ export function DefaultBrowserSetting({ active }: { active: boolean }) {
     <div className="settings-survey__system">
       <div>
         <p className="settings-survey__system-state" role="status">{fact ? stateLabel(fact) : reading ? 'Checking current default browser…' : 'Current default browser is unknown.'}</p>
-        <p className="settings-group-note">Choose AgentMux in System Settings to open web links in Survey.</p>
+        {fact?.outcome !== 'default' && fact?.outcome !== 'unsupported' && <p className="settings-group-note">Choose AgentMux in System Settings to open HTTP and HTTPS links in Survey. Browser preferences are saved separately.</p>}
         {fact?.protocols && fact.outcome !== 'default' ? <details className="settings-survey__handlers">
           <summary>HTTP and HTTPS handlers</summary>
           <dl>{(['http', 'https'] as const).map(scheme => {

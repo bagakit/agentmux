@@ -23,6 +23,6 @@ export const capsuleSettingsModule = {
     { id: library.field, title: library.title, keywords: 'registered pages open copy page identity 页面库 已注册页面', kind: 'info' },
     { id: 'capsule-import', title: 'Import a page directory', keywords: 'html build spa 导入页面', kind: 'action' }
   ],
-  savedSummary: () => 'Persistent pages, isolation and interaction',
+  savedSummary: () => 'Hosting, isolation & page library',
   Pane({ active }) { return <CapsuleSettingsPane active={active} /> }
 } as const satisfies SettingsModule

@@ -6,7 +6,6 @@ import { MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT, MESSAGE_TOOL_INITIAL_LAYOUT_IDS, t
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraft, useSettingDraftRecord } from './use-setting-draft'
 import { KeyboardShortcutsPane } from './KeyboardShortcutsPane'
-import { SettingsConceptSummary } from './SettingsConceptSummary'
 
 const completionFields = [
   { key: 'command', label: 'Commands', detail: 'Agent commands and saved prompts' },
@@ -43,14 +42,11 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
   }
 
   return <div className="settings-pane-stack" data-message-tool-settings>
-    <SettingsConceptSummary icon="object.user-input" title="Your message, ready to send"
-      description="Write instructions, bring in context and reuse prompts from one input."
-      steps={[{ label: 'Write', detail: 'Keep your instruction in the input.' }, { label: 'Add context', detail: 'Find commands, skills, Agents and files.' }, { label: 'Send', detail: 'Review the message before submitting.' }]} />
     <div className="message-tool-layout-workspace">
     <section className="settings-group" data-settings-field="initial-layout">
       <header><span>Initial layout</span><small>Saved: {saved === 'one-line' ? 'One line' : 'Two lines'}</small></header>
       <fieldset className="settings-reading-width message-tool-layouts">
-        <legend>New Message Tools start with</legend>
+        <legend>Layout for new inputs</legend>
         {MESSAGE_TOOL_INITIAL_LAYOUT_IDS.map(layout => <label key={layout} data-selected={draft.value === layout}>
           <input type="radio" name={layoutGroup} value={layout} checked={draft.value === layout}
             onChange={() => draft.setValue(layout)} />
@@ -71,12 +67,12 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
           <span className="message-tool-preview__send" aria-label="Send example">↑</span>
         </div>
       </div>
-      <p>{draft.value === 'one-line' ? 'Input and tools share one row.' : 'A separate tool row leaves more room for your message.'} Empty prefixes turn off shortcuts; toolbar menus remain available.</p>
+      <p>Preview combines layout and shortcut drafts. Save each section separately.</p>
     </figure>
     </div>
     <section className="settings-group" aria-label="Shortcut input" data-message-tool-completion>
       <header><span>Shortcut input</span></header>
-      <p className="settings-workflows__note">Choose the symbols that open each menu. Leave a field empty to turn off its shortcut; toolbar menus stay available.</p>
+      <p className="settings-workflows__note">Choose the symbols that open each menu. Leave a field empty to disable its shortcut. Toolbar menus stay available.</p>
       <div className="message-tool-prefixes">
         {completionFields.map(field => <label key={field.key} data-settings-field={`completion-${field.key}`}>
           <span>{field.label}</span>

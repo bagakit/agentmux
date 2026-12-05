@@ -98,7 +98,7 @@ export function AppearanceSettingsPane({ appearance, onSave, active = true }: {
   return (
     <div className="settings-pane-stack settings-appearance" data-theme-editing={editingTheme ? '' : undefined}>
       <section className="settings-group" data-settings-field="app-icon">
-        <header><span>App icon</span><small>AgentMux</small></header>
+        <header><span>App icon</span></header>
         <div className="settings-app-icons" role="radiogroup" aria-label="App icon">
           {APP_ICON_IDS.map(id => <label key={id} className="settings-app-icon" data-selected={appIcon.value === id ? '' : undefined}>
             <input className="settings-choice-radio" type="radio" name={`${choiceId}-app-icon`} value={id}
@@ -137,7 +137,7 @@ export function AppearanceSettingsPane({ appearance, onSave, active = true }: {
       </section>
       {editingTheme ? <ThemeEditor key={editingTheme.id} item={editingTheme} appearance={appearance} active={active} onSave={onSave} onClose={() => setEditingTheme(null)} /> : null}
       <section className="settings-group" data-settings-field="app-appearance">
-        <header><span>Application appearance</span><small>Window</small></header>
+        <header><span>Application appearance</span></header>
         <div className="settings-appearance-modes" role="radiogroup" aria-label="Application appearance">
           {APP_APPEARANCE_IDS.map((mode) => (
             <label key={mode} className={`settings-appearance-choice ${appAppearance === mode ? 'settings-appearance-choice--selected' : ''}`}>
@@ -197,7 +197,7 @@ export function AppearanceSettingsPane({ appearance, onSave, active = true }: {
         <p id={`${choiceId}-terminal-size-hint`} className="settings-hint">Applies to every open terminal, from {TERMINAL_FONT_SIZE_MIN} to {TERMINAL_FONT_SIZE_MAX} pixels.</p>
       </section>
       <section className="settings-group" data-settings-field="terminal-palette">
-        <header><span>Terminal palette</span><small>{TERMINAL_THEME_CATALOG.length}</small></header>
+        <header><span>Terminal palette</span><small>{TERMINAL_THEME_CATALOG.length} palettes</small></header>
         <div className="terminal-theme-grid" role="radiogroup" aria-label="Terminal palette">
           {TERMINAL_THEME_CATALOG.map((definition) => {
             const selected = terminalTheme === definition.id

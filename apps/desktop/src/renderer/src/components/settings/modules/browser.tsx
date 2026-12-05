@@ -24,12 +24,13 @@ const browserUse = { field: 'agent-automation', title: 'Browser Use', revealFiel
 export const browserSettingsModule = {
   id: 'browser', archetype: 'preference',
   group: 'browser-use',
-  title: 'Browser',
-  description: 'Choose where new pages open and manage memory and agent access.',
+  title: 'Pages & Resources',
+  description: 'Manage page placement, memory, Agent access and the system default browser.',
   icon: ThemeObjectBrowserIcon,
   subpages: [browserUse],
   keywords: 'browser & profiles 浏览器与配置文件 浏览器设置 browser resources memory release restore process idle agent automation drive page permission website new page window tab region space focus survey popup',
   searchTargets: [
+    { id: 'default-browser', title: 'Default browser', keywords: 'http https system settings 默认浏览器', kind: 'action' },
     { id: 'new-page-space', title: 'New webpages in Space', keywords: 'website new page window tab region destination' },
     { id: 'new-page-focus', title: 'New webpages in Focus', keywords: 'website new page window tab region destination' },
     { id: 'new-page-survey', title: 'New webpages in Survey', keywords: 'website new page window tab region destination' },

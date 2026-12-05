@@ -101,7 +101,7 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
     <div className="device-management__connection phone-connect-hero">
       <header className="phone-connect-hero__head">
         <span className="phone-connect-hero__badge"><ThemeObjectPhoneIcon size={22} aria-hidden="true" /></span>
-        <div><h3>Connect your phone</h3><p>Your agents, conversations and terminals, in your pocket. Everything stays encrypted between this Mac and your phone.</p></div>
+        <div><h3>Connect your phone</h3><p>Pair a phone or browser to use the Agents and terminals on this Mac. The connection is encrypted.</p></div>
       </header>
       <div className="phone-connect-hero__body">
         <div className="phone-connect-hero__code">
@@ -128,7 +128,7 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
       </div>
     </div>
     <div className="device-management__devices">
-      <div className="settings-pane-toolbar"><div><h3>Devices</h3><p className="device-management__count">{list ? <>{readIssue ? 'Last observed · ' : ''}<strong className="phone-device-count"><DevicePresence online={devices.some(device => device.online === true) || undefined} />{devices.filter(device => device.online === true).length} online</strong><span> · {devices.length} authorized</span></> : 'Device status not yet confirmed'}</p></div><button className="small-button" disabled={refreshing} onClick={() => { void read() }}>{refreshing ? <ThemeStatusLoadingIcon size={16} animation="spin" /> : <ThemeActionRefreshIcon size={16} />}{refreshing ? 'Checking…' : 'Refresh'}</button></div>
+      <div className="settings-pane-toolbar"><div><h3>Paired devices</h3><p className="device-management__count">{list ? <>{readIssue ? 'Last observed · ' : ''}<strong className="phone-device-count"><DevicePresence online={devices.some(device => device.online === true) || undefined} />{devices.filter(device => device.online === true).length} online</strong><span> · {devices.length} authorized</span></> : 'Device status not yet confirmed'}</p></div><button className="small-button" disabled={refreshing} onClick={() => { void read() }}>{refreshing ? <ThemeStatusLoadingIcon size={16} animation="spin" /> : <ThemeActionRefreshIcon size={16} />}{refreshing ? 'Checking…' : 'Refresh'}</button></div>
       {observedAt && <p className="device-management__updated">Last checked {new Date(observedAt).toLocaleTimeString()}</p>}
       {list && <div className="device-management__service">
         <span>Connection service{readIssue ? ' · last observed' : ''}</span><strong>{list.mobileAccess.state === 'connected' ? 'Ready to connect' : list.mobileAccess.state === 'starting' ? 'Starting' : 'Unavailable'}</strong>

@@ -7,6 +7,7 @@ import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useId, useState } from 'react'
 import type { AppLinkSchemeChoice, BrowserConfig } from '../../../../shared/contracts'
 import { useSettingDraftRecord } from './use-setting-draft'
+import { DefaultBrowserSetting } from './DefaultBrowserSetting'
 import { RetainedBrowserUploads } from './RetainedBrowserUploads'
 import { ExternalBrowserConnections } from './ExternalBrowserConnections'
 import { BrowserResources } from '../browser/BrowserResources'
@@ -72,7 +73,7 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
         <details className="settings-browser__help"><summary>What happens when I return?</summary><p>The page reloads in place. Forms and page state can be lost. Protected pages stay in use, and saving this preference does not release a page immediately.</p></details>
       </section>
       <section className="settings-group">
-        <header><span>Agent access</span><small>Saved: {saved.agentAutomation ? 'On' : 'Off'}</small></header>
+        <header><span>Browser Use</span><small>Saved: {saved.agentAutomation ? 'On' : 'Off'}</small></header>
         <label className="settings-browser__toggle" data-settings-field="agent-automation">
           <span><strong>Let agents interact with browser pages</strong>
             <small>Agents can use your signed-in accounts to read pages and submit forms, including actions that spend money. Each Profile can restrict this access.</small></span>
@@ -91,6 +92,7 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
       </SettingsDisclosure>
       <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} scopeLabel="Browser preferences" blocked={exitCheckValid ? undefined : exitCheckHint} label="Save browser" onSave={() => void save()} />
       </section>
+      <DefaultBrowserSetting active={active} />
       <AppLinkSchemes browser={browser} onForget={onForget} />
       <BrowserManagementSettings active={active} />
     </div>

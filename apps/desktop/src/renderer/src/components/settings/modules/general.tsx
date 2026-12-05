@@ -30,6 +30,7 @@ export const generalSettingsModule = {
   savedSummary: (config) => config.copyPathsAsAbsolute === true ? 'Absolute paths' : 'Home paths (~)',
   Pane({ config, onNavigate, active }) {
     return <GeneralSettingsPane active={active} copyPathsAsAbsolute={config.copyPathsAsAbsolute} onSave={saveGeneralSettings}
-      onOpenRecovery={() => onNavigate('continuity')} onOpenDiagnostics={() => onNavigate('diagnostics-recovery')} onOpenHosts={() => onNavigate('hosts')} />
+      onOpenRecovery={() => onNavigate('continuity')} onOpenDiagnostics={() => onNavigate('diagnostics-recovery')}
+      onOpenConnections={() => onNavigate('network-node', 'mesh-devices')} onOpenMesh={() => onNavigate('hosts')} />
   }
 } as const satisfies SettingsModule

@@ -95,7 +95,7 @@ export function NotificationSettingsPane({ notifications, onSave }: {
           <span className="status status--waiting" aria-hidden="true"><span className="status__dot" /></span>
           Review Agent — Needs you
         </div>
-        <p className="notification-preview__body">Review Agent: Ready for your call on the migration plan.</p>
+        <p className="notification-preview__body">Should we proceed with the migration plan?</p>
         <div className="notification-preview__dwell" data-persist={persist ? 'true' : undefined} style={{ '--dwell-fill': dwellFill } as CSSProperties}><i /></div>
         </div>
         <p className="notification-preview__context">{mode === 'off' ? 'Agent status banners are off. Current issues and Focus requests remain available in AgentMux.' : 'When an agent finishes, needs you or runs into trouble while you are elsewhere.'}</p>
@@ -113,7 +113,7 @@ export function NotificationSettingsPane({ notifications, onSave }: {
         </FormRow>
       </section>
       <details className="notification-settings__about"><summary>When desktop banners appear</summary>
-      <p className="settings-hint">Desktop banners appear outside AgentMux when a background Agent finishes, needs your input or fails. These settings control their duration and sound. Current issues in the notification center and requests in Focus stay available when banners are off. Agent message alerts follow your A2A preference.</p>
+      <p className="settings-hint">A background Agent can notify you when it finishes, needs your input or encounters an error. For messages between Agents, choose when to show alerts in Agent → A2A.</p>
       </details>
       <SettingsSaveBar save={saveState} dirty={modeDraft.dirty || soundDraft.dirty} resolution={{ useSaved: () => { modeDraft.useSaved(); soundDraft.useSaved() }, keepMine: () => { modeDraft.keepMine(); soundDraft.keepMine() } }} label="Save notifications" onSave={() => void save()} />
     </div>

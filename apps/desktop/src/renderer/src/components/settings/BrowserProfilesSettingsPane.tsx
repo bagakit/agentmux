@@ -25,7 +25,6 @@ import { ProfileExitCheck, ProfileNetworkRoute, ProfileProxySignIn } from './Bro
 import { ProfileNetworkDiagnostics } from './ProfileNetworkDiagnostics'
 import { ProfileEnvironmentEditor } from './ProfileEnvironmentEditor'
 import { BrowserProfileOrganization } from './BrowserProfileOrganization'
-import { SettingsConceptSummary } from './SettingsConceptSummary'
 import * as Menu from '../HoverDropdownMenu'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
 import { useBrowserProfileTextEditor } from './useBrowserProfileTextEditor'
@@ -202,8 +201,6 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { ac
 
   return (
     <div ref={host} className="settings-resource-workbench settings-browser-profiles" data-resource-view={view} data-settings-field="browser-profiles">
-      <SettingsConceptSummary icon="object.settings-browser-use" title="Sign-ins, pages and environment"
-        description="Choose a Profile to continue its pages. Network and device settings stay with that same environment." />
       <BrowserProfilePendingCreations />
       <div className="settings-pane-toolbar" hidden={showTrash}>
         <strong>Profiles <span>{list.profiles ? profiles.length : '…'}</span></strong>

@@ -54,7 +54,7 @@ export function KeyboardShortcutsPane({ group: groupId }: { group?: CheatSheetGr
   }
 
   return <div className="keyboard-shortcuts" data-keyboard-shortcuts>
-    <div className="keyboard-shortcuts__intro"><p>Shortcuts for {isMac ? 'macOS' : 'this platform'}. These bindings are read-only.</p></div>
+    <div className="keyboard-shortcuts__intro"><p>Read-only reference for {isMac ? 'macOS' : 'this platform'}.</p></div>
     <div className="keyboard-shortcuts__tools">
       <SearchInput className="keyboard-shortcuts__search" ref={search} aria-label="Find a command or shortcut" clearLabel="Clear shortcut search"
         placeholder="Find a command or shortcut" value={query} onValueChange={setQuery} />

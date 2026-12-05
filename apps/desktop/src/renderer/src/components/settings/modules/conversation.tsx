@@ -20,7 +20,7 @@ export const conversationSettingsModule = {
   id: 'inapp-conversation', archetype: 'preference',
   group: 'messages',
   title: 'Conversation',
-  description: 'Conversation detail, send receipts and shared input preferences.',
+  description: 'Choose which execution details and delivery receipts appear with messages.',
   icon: semanticIconComponent('object.conversations'),
   keywords: 'inapp in-app conversation activity terminal view reading input messages 对话 应用内 阅读 消息',
   searchTargets: [
@@ -57,8 +57,7 @@ export const conversationSettingsModule = {
       <ConversationPreferences value={draft.value} onChange={draft.setField} active={active} />
       <details className="conversation-settings__view-guide"><summary>Activity and Terminal share one Session</summary>
       <section className="conversation-settings__intro" data-settings-field="conversation-view">
-        <h3>One Session, two views</h3>
-        <p className="settings-group-note">Read messages and work in the same Agent Session. Use Show Activity or Show Terminal in its input toolbar to switch that Agent’s view.</p>
+        <p className="settings-group-note">Switch views with Show Activity or Show Terminal in the Agent’s input toolbar.</p>
         <div className="conversation-settings__session" aria-label="View relationship">
           <SemanticIcon name="object.agent" size={17} aria-hidden="true" />
           <strong>One Agent Session</strong><span>Same conversation · Same input draft</span>

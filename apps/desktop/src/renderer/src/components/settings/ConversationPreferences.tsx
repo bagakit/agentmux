@@ -14,7 +14,6 @@ export function ConversationPreferences({ value, onChange, active }: { value: Co
   return <>
     <section className="conversation-settings__reading-detail" data-settings-field="reading-detail">
       <h3>Conversation detail</h3>
-      <p className="settings-group-note">Keep the conversation in focus. Each choice adds another part of the execution record.</p>
       <fieldset className="conversation-reading-choices"><legend className="sr-only">Conversation detail</legend>
         <LiquidSelectionSurface selected={value.level !== undefined && !isConversationDetailLevel(value.level) ? null : level} active={active} targetAttribute="data-reading-choice" />
         {CONVERSATION_DETAIL_LEVELS.map((option, index) => <label key={option} data-reading-choice={option} data-selected={level === option && (value.level === undefined || isConversationDetailLevel(value.level))}>

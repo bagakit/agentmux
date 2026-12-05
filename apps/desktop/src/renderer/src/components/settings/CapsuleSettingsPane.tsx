@@ -64,7 +64,7 @@ function CapsuleDefaults({ config, onConfirmed, refresh }: { config: CapsuleConf
     void mutation.submit({ operationId: mintObjectId(), expectedRevision: draft.revision, changes })
   }
   return <section className="settings-group capsule-settings__defaults" aria-label="Capsule defaults">
-    <header><span>New page defaults</span><small>Existing pages keep their modes, permissions and locations.</small></header>
+    <header><span>Runtime &amp; Isolation</span><small>Defaults for new pages only. Existing permissions and locations stay unchanged.</small></header>
     <Field label="Content management" id="capsule-storage"><NativeSelect aria-label="Default Capsule content management" value={draft.value.defaultStorageMode} onChange={event => draft.set('defaultStorageMode', event.target.value as 'managed' | 'path')}><option value="managed">Managed by AgentMux</option><option value="path">Use a configured path</option></NativeSelect></Field>
     <Field label="Run mode" hint="Injected pages can use explicitly granted App capabilities." id="capsule-mode"><ModeSelect label="Default Capsule run mode" value={draft.value.defaultMode} change={value => draft.set('defaultMode', value)} /></Field>
     <Field label="Follow App theme" hint="Applies to new injected pages with theme access; this does not grant messaging." id="capsule-theme"><Switch aria-label="Follow App theme for new Capsules" checked={draft.value.defaultTheme === 'follow'} onChange={event => draft.set('defaultTheme', event.target.checked ? 'follow' : 'none')} /></Field>
@@ -197,11 +197,12 @@ export function CapsuleSettingsPane({ active = true }: { active?: boolean }) {
   return <div className="settings-pane-stack capsule-settings">
     <CapsuleIntroduction />
     <CapsuleRuntimeSettings active={active} observed={setRuntime} />
-    <div data-settings-field="capsule-runtime">
+    <div data-settings-field="capsule-runtime" className={config ? undefined : 'settings-group'}>
+      {!config && <header><span>Runtime &amp; Isolation</span></header>}
       {configIssue ? <p role="alert" className="capsule-settings__issue">Defaults could not be confirmed: {configIssue} <Button type="button" onClick={() => void loadConfig()}>Read defaults</Button></p> : null}
       {config ? <CapsuleDefaults config={config} onConfirmed={confirmedConfig} refresh={() => void loadConfig()} /> : !configIssue ? <p role="status">{runtime?.phase === 'running' ? 'Reading Capsule defaults…' : runtime?.desired === 'stopped' || runtime?.desired === 'unconfigured' ? 'Start the service to read page defaults and content.' : 'Page defaults remain with the original service. Read service status to reconnect.'}</p> : null}
     </div>
-    <section className="settings-group" data-settings-field="capsule-pages" aria-label="Capsule pages"><header><span>Pages</span><Button type="button" onClick={() => void loadPages()}>Refresh pages</Button></header>
+    <section className="settings-group" data-settings-field="capsule-pages" aria-label="Capsule pages"><header><span>Page Library</span><Button type="button" onClick={() => void loadPages()}>Refresh pages</Button></header>
       {config ? <CapsuleImport config={config} created={value => { confirmedPage(value); select(value.record.capsuleId) }} /> : null}
       {pagesIssue ? <p role="alert" className="capsule-settings__issue">Page directory is incomplete: {pagesIssue}</p> : null}
       {pages.length ? <><SearchInput aria-label="Find Capsule pages" clearLabel="Clear Capsule search" placeholder="Find a page" value={filter} onValueChange={setFilter} />

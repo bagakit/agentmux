@@ -16,7 +16,7 @@ export const notificationsSettingsModule = {
   id: 'notifications', archetype: 'preference',
   group: 'preferences',
   title: 'Notifications',
-  description: 'Desktop banner duration and sound. In-app issues and Focus requests stay available.',
+  description: 'Choose how long desktop banners stay visible and whether they play a sound.',
   icon: ThemeObjectNotificationsIcon,
   keywords: 'notification alert attention dwell duration banner needs you done error until dismiss sound audio silent mute chime 通知 提醒 声音 静音',
   searchTargets: [
