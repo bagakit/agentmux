@@ -106,6 +106,37 @@ it('keeps ACK pending while the original durable handler is pending', async () =
   expect(f.transport.ack()).toEqual([{ code: 200 }])
 })
 
+it('acknowledges the original refusal when the identical event becomes readable and keeps conflicts isolated', async () => {
+  const f = await fixture(), original = feishuPayload({ message_type: 'image', content: JSON.stringify({ image_key: 'original-image' }) })
+  const verify = f.adapter.verify.bind(f.adapter)
+  // The prior decoder verified this exact SDK delivery but had no image projection.
+  const decoder = vi.spyOn(f.adapter, 'verify').mockImplementationOnce(async (...args) => {
+    const event = await verify(...args)
+    if (event.kind === 'action') throw Error('Expected an authenticated message')
+    return { ...event, body: '', unsupportedContent: true }
+  })
+  await f.transport.receive(original)
+  const retained = () => f.database.prepare('SELECT ingress_id,event_json,raw_payload FROM connection_ingress_event').all()
+  const before = retained()
+  expect(before).toHaveLength(1)
+  const ingressId = String(before[0]!.ingress_id)
+  const refusal = await f.ingress.inspect({ ingressId })
+  expect(refusal).toMatchObject({ ingress: { state: 'refused', code: 'INGRESS_CONTENT_UNSUPPORTED', body: '' }, inputReceipt: null })
+  await f.transport.receive(original)
+  expect(f.transport.ack()).toEqual([{ code: 200 }, { code: 200 }])
+  await f.transport.receive(feishuPayload({ message_type: 'image', content: JSON.stringify({ image_key: 'another-image' }) }))
+  decoder.mockImplementationOnce(async (...args) => ({ ...await verify(...args), messageId: 'another-message' }))
+  await f.transport.receive(original)
+  expect(f.transport.ack().slice(2)).toEqual([{ code: 500 }, { code: 500 }])
+  expect(retained()).toEqual(before)
+  expect(await f.ingress.dispatch(ingressId)).toEqual(refusal)
+  const next = feishuPayload({ message_id: 'independent-message' })
+  next.header.event_id = 'independent-delivery'
+  await f.transport.receive(next)
+  expect(f.transport.ack().at(-1)).toEqual({ code: 200 })
+  expect(retained()).toHaveLength(2)
+})
+
 it.each([
   ['image', JSON.stringify({ image_key: 'original-image' }), '[Image 1 not read; original Feishu resource "original-image"]'],
   ['merge_forward', '@_user_1 nested message', '[Merged forward not read; original Feishu message "platform-message"]']
