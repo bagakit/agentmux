@@ -6502,6 +6502,17 @@ export async function retainRecoveryMessageIntent(binding: SpatialRequestBinding
   useAppStore.setState(state => ({ spatialRequests: { ...state.spatialRequests, [binding.requestId]: binding } }))
   return await saveWorkbenchSelection(false)
 }
+// Explicit transfers adopt the saved prompt. Background edits to a parked draft instead
+// use updateBrowsingDraft, so an attachment receipt never dismisses a history preview.
+export function replaceMoteComposerDraft(owner: string, write: () => boolean): boolean {
+  const navigation = useAppStore.getState().agentComposerHistoryNavigation[owner]
+  if (!write()) return false
+  const current = useAppStore.getState().agentComposerHistoryNavigation
+  if (navigation && current[owner] === navigation)
+    useAppStore.setState({ agentComposerHistoryNavigation: exitComposerHistory(current, owner) })
+  return true
+}
+
 /** Preserve the original create key before dispatch; facts stay with Core/Files/dialogue. */
 export async function retainMoteMainCreationReference(reference: MoteMainCreationReference, expectedOperationId: string | null): Promise<void> {
   const key = JSON.stringify(reference.target), parsed = restoredMoteMainCreationReferences({ [key]: reference })[key]
@@ -15383,9 +15394,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const { entry: original } = readOriginal(get())
     const move = { operationId, sessionId, runId: expectedRunId, text: expectedText, body: restoreComposerInput(original.text, original.inputImages) }
     if (moteDraftKey && !original.archived) {
-      if (!useLauncherState.getState().retainQueuedInputInDraft(moteDraftKey, move)) throw new Error('The original queued input remains available. Saving its destination draft is unconfirmed.')
-      const navigation = get().agentComposerHistoryNavigation
-      if (navigation[moteDraftKey]) set({ agentComposerHistoryNavigation: exitComposerHistory(navigation, moteDraftKey) })
+      if (!replaceMoteComposerDraft(moteDraftKey, () => useLauncherState.getState().retainQueuedInputInDraft(moteDraftKey, move))) throw new Error('The original queued input remains available. Saving its destination draft is unconfirmed.')
       // The destination owns this body before its original queue can archive it. The exact OP receipt makes a lost ACK retry idempotent.
       await checkpointLauncherState()
     }

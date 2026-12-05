@@ -116,7 +116,8 @@
   .composer-pending__more.composer-tool { min-width: 44px; min-height: 44px; touch-action: manipulation; }
 }
 
-.composer-file { position: relative; display: inline-flex; align-items: center; flex-wrap: wrap; max-width: 100%; padding: 0 16px 0 4px; margin-inline-end: 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-2); vertical-align: middle; line-height: inherit; }
+/* Keep a collapsed file on the text line grid even when several wrap in succession. */
+.composer-file { position: relative; display: inline-flex; align-items: center; flex-wrap: wrap; max-width: 100%; padding: 0 16px 0 4px; margin-inline-end: 8px; box-shadow: inset 0 0 0 1px var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-2); vertical-align: top; line-height: inherit; }
 .composer-file__name { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--text-2); font: inherit; line-height: inherit; cursor: pointer; }
 .composer-file__name > span { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-file__name > svg { flex: none; }

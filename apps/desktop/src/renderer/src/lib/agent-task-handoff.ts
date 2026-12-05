@@ -4,7 +4,7 @@ import { moteEntryDraftKey } from './mote-entry-hold'
 import type { MoteWorkfaceScope } from './mote-workface'
 import { useLauncherState } from './launcher-state'
 import { agentSessionPresentationIndex, selectedAgentSession, type ExistingAgentTarget } from './session-presentation'
-import { originalMoteRecoveryNotSent, useAppStore, type MoteMainInputSelection } from '../store'
+import { originalMoteRecoveryNotSent, replaceMoteComposerDraft, useAppStore, type MoteMainInputSelection } from '../store'
 import { describeError } from '@agentmux/client-ui/error-presentation'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import { api } from './api'
@@ -53,7 +53,9 @@ export async function handoffMoteTask(scope: MoteWorkfaceScope, createTask: (hos
     const key = moteEntryDraftKey(scope), drafts = useLauncherState.getState(), draft = drafts.drafts[key]
     const occupied = Boolean(draft?.prompt?.trim() || draft?.heldPrompt)
     const material = taskMaterial(task)
-    const retained = !occupied && (material ? drafts.setTaskDraft(key, { prompt: task.prompt, ...material }) : drafts.setDraft(key, 'prompt', task.prompt)) && !useLauncherState.getState().persistenceIssue
+    const retained = !occupied && replaceMoteComposerDraft(key, () => material
+      ? drafts.setTaskDraft(key, { prompt: task.prompt, ...material })
+      : drafts.setDraft(key, 'prompt', task.prompt)) && !useLauncherState.getState().persistenceIssue
     return { state: 'not-queued', ...task, draftSaved: retained, detail: retained
       ? 'Task saved in this Mote’s draft. Open this Mote to start or recover its conversation.'
       : occupied ? 'Task not sent. This Mote’s existing draft is kept. Open Mote or copy the task below.'

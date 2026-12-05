@@ -49,14 +49,10 @@
 .composer__context-turn dd { margin: var(--sp-1) 0 0; color: var(--text-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .composer__context-card p { margin: var(--sp-2) 0 0; color: var(--text-3); }
 
-/* The document is plain prose plus atomic tool references; ProseMirror owns native editing.
-   max-height 与上下 padding 都走变量（默认在 .composer 上）而不是就地写死：三态的大输入框档位要
-   放高前者、一行态要压掉后者，而在这里再写一条 `.composer__editor .tiptap { … }` 会让这个选择器
-   在全表出现两次，agent-composer.test.tsx 的地板判据按「基础规则恰好一条」取值就会认错对象。
-   几何预算因此只有一个家——档位只改变量，落点始终是下面这一条。
-   min-height 里的上下两档必须跟着同两个变量走：border-box 让地板含 padding，写死 --sp-4/--sp-1
-   会在一行态把地板算高，于是空输入框仍按两行高画（正是这条地板当初要修的那个缺陷）。 */
-.composer { --composer-input-max: calc(4lh + var(--composer-input-pad-top) + var(--composer-input-pad-bottom)); --composer-input-pad-top: var(--sp-4); --composer-input-pad-bottom: var(--sp-1); }
+/* At the bottom of a long draft the top padding has already scrolled away.
+   Reserve the trailing inset only, so the previous line cannot peek above four rows.
+   The one-line minimum still includes both insets. Launcher and expanded sizes override this cap. */
+.composer { --composer-input-max: calc(4lh + var(--composer-input-pad-bottom)); --composer-input-pad-top: var(--sp-4); --composer-input-pad-bottom: var(--sp-1); }
 .composer__editor .tiptap { position: relative; width: 100%; height: var(--composer-input-height, auto); min-height: calc(1lh + var(--composer-input-pad-top) + var(--composer-input-pad-bottom)); max-height: var(--composer-input-max); overflow-y: auto; padding: var(--composer-input-pad-top) var(--sp-5) var(--composer-input-pad-bottom); outline: 0; color: var(--text); font-size: var(--fs-meta); line-height: 1.45; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer__editor .tiptap p { margin: 0; }
 .composer-link-title { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-1) var(--sp-5); color: var(--text-2); font-size: var(--fs-meta); }
@@ -276,9 +272,9 @@
 .composer-image:has(.md-conversation-image__reference) { align-items: flex-start; padding-inline-end: 20px; }
 .composer-image .md-conversation-image { vertical-align: middle; }
 .composer-image .md-conversation-image__thumb { width: auto; height: auto; max-height: 1lh; max-width: min(10em, 100%); object-fit: contain; }
-.composer-image__remove, .composer-file__remove { position: absolute; top: -2px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; padding: 0; border: 1px solid var(--line-soft); border-radius: 50%; color: var(--text-2); background: var(--surface-2); font: inherit; opacity: 1; cursor: pointer; }
+.composer-image__remove, .composer-file__remove { position: absolute; top: calc((1lh - 12px) / 2); right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; padding: 0; border: 1px solid var(--line-soft); border-radius: 50%; color: var(--text-2); background: var(--surface-2); font: inherit; opacity: 1; cursor: pointer; }
 .composer-image__remove > svg, .composer-file__remove > svg { width: 8px; height: 8px; }
-.composer-image__remove::before, .composer-file__remove::before { content: ''; position: absolute; top: 2px; height: 1lh; inset-inline: 0 -12px; }
+.composer-image__remove::before, .composer-file__remove::before { content: ''; position: absolute; top: calc((12px - 1lh) / 2); height: 1lh; inset-inline: 0 -12px; }
 .composer-image__remove { top: max(-6px, calc(0px - var(--composer-input-pad-top, 0px))); right: 0; }
 .composer-image__remove::before { top: -4px; height: 12px; inset-inline: 0; }
 .composer-image__remove:hover, .composer-file__remove:hover { color: var(--text); background: var(--surface-3); }

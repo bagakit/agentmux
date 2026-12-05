@@ -7,7 +7,7 @@ export type ComposerFollowUpSource = {
   scope: string
   /** A successful empty page withdraws the choices. A failed check can be retried. */
   read(signal: AbortSignal): Promise<FollowUpReply | undefined | null>
-  observe?(onChange: (available: boolean) => void, signal: AbortSignal): Promise<{ dispose(): void }>
+  observe?(onChange: (available: boolean) => void, signal: AbortSignal): Promise<{ closed?: AbortSignal; dispose(): void } | undefined>
   report(message: string, retry?: () => Promise<void>): void
   insert(text: string, isCurrent: () => boolean): Promise<void>
 }
@@ -56,27 +56,28 @@ export function composerFollowUpReading(target: FollowUpTarget, original?: Compo
     ...(settled ? {} : { async observe(onChange, signal) {
       try {
         const conversation = original?.conversation ?? { reference, port: api.conversation }
-        let nativeAvailable = true
+        // Opening may replay newer native notifications before the handle resolves.
+        let nativeAvailable: boolean | undefined
         const handle = await conversation.port.observeConversation(conversation.reference, value => {
           if (value.agentSessionId !== agentSessionId) return
           if (value.source.kind === 'native' && sameSource(value.source)) {
             nativeAvailable = value.kind === 'invalidated'
             onChange(nativeAvailable)
-          } else if (nativeAvailable && value.source.kind === 'captured' && value.kind === 'invalidated') onChange(true)
+          } else if (nativeAvailable !== false && value.source.kind === 'captured' && value.kind === 'invalidated') onChange(true)
         }, { signal })
         const coverage = handle.coverage.find(value => value.source.kind === 'native' && sameSource(value.source))
         if (!coverage) {
           handle.dispose()
           throw sourceChanged
         }
-        if (handle.closed?.aborted || coverage.current === 'unavailable' || coverage.current === 'unsupported') {
+        if (nativeAvailable === undefined && (coverage.current === 'unavailable' || coverage.current === 'unsupported')) {
           nativeAvailable = false
           onChange(false)
         }
-        handle.closed?.addEventListener('abort', () => onChange(false), { once: true })
         return handle
       } catch (error) {
-        if ((error as { code?: unknown } | null)?.code !== 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED') unavailable(error, signal)
+        if ((error as { code?: unknown } | null)?.code === 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED') return
+        unavailable(error, signal)
         throw error
       }
     } })

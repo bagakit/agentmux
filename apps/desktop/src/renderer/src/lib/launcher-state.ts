@@ -11,7 +11,7 @@ import type { SplitDirection } from '@agentmux/layout'
 import { launcherSourceExecution } from './launcher-source'
 import { restoredMoteQuickDraft, type MoteQuickDraft } from './mote-quick-draft'
 import { moteChatDraftKey, restoredMoteChatDraft, type MoteChatDraft } from './mote-chat-draft'
-import { prepareAgentTask, type PreparedAgentTask } from './agent-task-packet'
+import { prepareAgentTask, type AgentTaskPacket, type PreparedAgentTask } from './agent-task-packet'
 import type { MoteHandsonDraft } from './mote-handson'
 
 export type LauncherSection = 'agents' | 'terminal' | 'browser' | 'note'
@@ -34,6 +34,8 @@ export type LauncherDraft = { browser: string; note: string; noteCreation?: Note
   unconfirmedProgressUpdates?: (import('../../../shared/continuous-progress').ProgressUpdateRequest & { notDispatched?: true })[];
   /** Cross-owner custody until this exact queue archive and destination draft both have storage ACKs. */
   queuedInputMoves?: Record<string, QueuedDraftMove> | undefined
+  /** Last local first-message handoff for this draft. A lost storage ACK must not prepend it twice. */
+  firstInputMove?: string
   prompt?: string; focusTask?: PreparedAgentTask['focusTask']; names?: LauncherNames; optionsByProvider?: LauncherProviderOptions
   /** Exact Source selection shares this original private draft; future values remain opaque. */
   sourceExecution?: unknown
@@ -57,7 +59,7 @@ type LauncherState = {
   moteTopicId: string | null
   setSection(workspaceId: string, section: LauncherSection, mode: LauncherSectionMode): boolean
   setDraft(launcherId: string, field: 'browser' | 'note' | 'prompt', value: string): boolean
-  setTaskDraft(launcherId: string, task: PreparedAgentTask & { focusTask: NonNullable<PreparedAgentTask['focusTask']> }, expected?: { draft: LauncherDraft | undefined }): boolean
+  setTaskDraft(launcherId: string, task: AgentTaskPacket, expected?: { draft: LauncherDraft | undefined; firstInputMove?: string }): boolean
   retainQueuedInputInDraft(launcherId: string, source: QueuedDraftMove): boolean
   clearQueuedInputMove(launcherId: string, source: QueuedDraftMove): boolean
   setBrowserAgentDraft(launcherId: string, patch: { prompt?: string; executorId?: string; split?: SplitDirection; hostId?: string }): boolean
@@ -242,7 +244,8 @@ export const useLauncherState = create<LauncherState>()(persist((save) => {
         const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT
         if (draft.heldPrompt || (expected ? state.drafts[launcherId] !== expected.draft : draft.prompt?.trim())) return state
         retained = true
-        return { persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...draft, ...task } } }
+        return { persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...draft, ...task,
+          ...(expected?.firstInputMove ? { firstInputMove: expected.firstInputMove } : {}) } } }
       })
       return retained
     } catch { reportStorageIssue('The original task reference and prompt could not be saved. Existing drafts are kept.'); return false }

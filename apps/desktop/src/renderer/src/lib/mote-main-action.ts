@@ -5,7 +5,7 @@ import { pendingMoteMainStarts, type MoteDialoguePage, type MoteMainSetupResult,
 import type { MoteWorkfaceScope } from './mote-workface'
 import { moteConnectionTarget } from './mote-connection-default'
 import { api } from './api'
-import { useAppStore, retainMoteMainCreationReference } from '../store'
+import { useAppStore, replaceMoteComposerDraft, retainMoteMainCreationReference } from '../store'
 import { documentKey } from './workbench-tabs'
 import type { MoteMainCreationReference } from '../../../shared/mote-main-action'
 import { checkpointLauncherState, useLauncherState } from './launcher-state'
@@ -29,14 +29,24 @@ export async function moveMoteMainFirstInputToDraft(scope: MoteWorkfaceScope, re
   const key = JSON.stringify(reference.target), current = () => useAppStore.getState().moteMainCreationReferences[key]
   if (!same(targetOf(scope), reference.target) || !reference.deferredInput || !same(current(), reference)) throw new Error('The original first-message intent changed. Keep its text and inspect that same Mote.')
   const draftKey = moteEntryDraftKey(scope), originalDraft = useLauncherState.getState().drafts[draftKey], draft = originalDraft?.prompt ?? '', prompt = reference.deferredInput.prompt
-  const merged = draft === prompt ? draft : [prompt, draft].filter(value => value.trim()).join('\n\n')
+  const firstInputMove = JSON.stringify([reference.operationId, reference.deferredInput.operationId])
+  const received = originalDraft?.firstInputMove === firstInputMove
+  const merged = received || draft === prompt ? draft : [prompt, draft].filter(value => value.trim()).join('\n\n')
   const focusTask = reference.deferredInput.focusTask
-  if (originalDraft?.focusTask && focusTask && !same(originalDraft.focusTask, focusTask)) throw new Error('This draft retains another original Focus task. Both tasks are kept; choose an empty draft before moving the original question.')
-  const saved = focusTask ? useLauncherState.getState().setTaskDraft(draftKey, { prompt: merged, focusTask }, { draft: originalDraft })
-    : useLauncherState.getState().setDraft(draftKey, 'prompt', merged)
-  if (!saved) throw new Error('The original question is retained; its draft transfer could not be saved.')
+  if (!received && originalDraft?.focusTask && focusTask && !same(originalDraft.focusTask, focusTask)) throw new Error('This draft retains another original Focus task. Both tasks are kept; choose an empty draft before moving the original question.')
+  // On retry only confirm custody. Later edits and a new history preview belong to the user.
+  if (!received) {
+    const task = focusTask ? { prompt: merged, focusTask } : merged
+    const saved = replaceMoteComposerDraft(draftKey, () =>
+      useLauncherState.getState().setTaskDraft(draftKey, task, { draft: originalDraft, firstInputMove }))
+    if (!saved) throw new Error('The original question is retained; its draft transfer could not be saved.')
+  }
+  const expectedFocus = received ? originalDraft.focusTask : focusTask ?? originalDraft?.focusTask
   await checkpointLauncherState(); await api.ui.requestStorageFlush()
-  if (useLauncherState.getState().drafts[draftKey]?.prompt !== merged || focusTask && !same(useLauncherState.getState().drafts[draftKey]?.focusTask, focusTask) || !same(current(), reference)) throw new Error('A later draft or original intent changed during saving. Both are kept; the original question remains retained.')
+  const saved = useLauncherState.getState().drafts[draftKey]
+  if (saved?.firstInputMove !== firstInputMove || saved.prompt !== merged ||
+    !same(saved.focusTask, expectedFocus) || !same(current(), reference))
+    throw new Error('A later draft or original intent changed during saving. Both are kept; the original question remains retained.')
   await retainMoteMainCreationReference({ target: reference.target, operationId: reference.operationId }, reference.operationId)
 }
 async function actionId(read: MoteQuickPreferencesReadResult): Promise<string> {

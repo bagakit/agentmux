@@ -2,13 +2,14 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { ComposerFollowUpSource, FollowUpReply } from './composer-follow-up-reading'
 
 type Selection = { original: FollowUpReply; text: string }
-type Notice = { message: string; retry?: boolean }
+type Notice = { message: string; retry?: 'changed' | 'interrupted' | 'unavailable' }
 const failed = '追问读取失败，未写入'
 
 /** One reader per original input. Only explicit choices enter the insertion queue. */
 export function useComposerFollowUps(source: ComposerFollowUpSource) {
   const [reply, setReply] = useState<FollowUpReply>()
   const [checking, setChecking] = useState<string>()
+  const [connection, reconnect] = useState(0)
   const [notice, setNotice] = useState<Notice>()
   const reader = useRef<{ choose(selection: Selection): void; retry(): void } | null>(null)
   const port = useEffectEvent(() => source)
@@ -17,8 +18,8 @@ export function useComposerFollowUps(source: ComposerFollowUpSource) {
     const { signal } = lifetime
     const { read, observe } = port()
     const queue: Selection[] = []
-    let handle: { dispose(): void } | undefined
-    let available = true
+    let handle: { closed?: AbortSignal; dispose(): void } | undefined
+    let availability: 'ready' | 'unavailable' | 'closed' = 'ready'
     let pending: AbortController | undefined
     let invalidated = false
 
@@ -30,7 +31,11 @@ export function useComposerFollowUps(source: ComposerFollowUpSource) {
 
     async function retryRead() {
       if (signal.aborted) return
-      if (!available) { stop({ message: '来源中断，未写入' }); return }
+      if (availability !== 'ready') {
+        setNotice(undefined)
+        reconnect(value => value + 1)
+        return
+      }
       if (!pending) {
         setNotice(undefined)
         return refresh(true)
@@ -38,7 +43,7 @@ export function useComposerFollowUps(source: ComposerFollowUpSource) {
     }
 
     async function refresh(retry = false): Promise<void> {
-      if (signal.aborted || !available || pending) return
+      if (signal.aborted || availability !== 'ready' || pending) return
       const request = new AbortController()
       pending = request
       const active = () => !request.signal.aborted
@@ -58,7 +63,7 @@ export function useComposerFollowUps(source: ComposerFollowUpSource) {
       if (invalidated) {
         pending = undefined
         setReply(undefined)
-        if (queue.length || retry) stop({ message: '回复持续更新，未写入', retry: true })
+        if (queue.length || retry) stop({ message: '回复持续更新，未写入', retry: 'changed' })
         return
       }
 
@@ -70,7 +75,11 @@ export function useComposerFollowUps(source: ComposerFollowUpSource) {
         return
       }
       if (retry) setNotice(latest ? undefined : { message: '建议已撤回，未写入' })
-      else if (latest) setNotice(previous => previous?.retry ? { message: '回复已更新，请重选' } : previous)
+      else if (latest) setNotice(previous => {
+        if (!previous?.retry) return previous
+        if (previous.retry === 'unavailable') return undefined
+        return { message: previous.retry === 'interrupted' ? previous.message : '回复已更新，请重选' }
+      })
       const original = queue[0]?.original
       if (original && !latest) stop({ message: '建议已撤回，未写入' })
       else if (original && latest && (latest.recordId !== original.recordId || latest.revision !== original.revision)) {
@@ -87,7 +96,7 @@ export function useComposerFollowUps(source: ComposerFollowUpSource) {
 
     reader.current = {
       choose(selection) {
-        if (!available || queue.some(item => item.text === selection.text)) return
+        if (availability !== 'ready' || queue.some(item => item.text === selection.text)) return
         setNotice(undefined)
         if (!queue.length && pending) {
           // A background read started before this click cannot confirm it.
@@ -100,28 +109,42 @@ export function useComposerFollowUps(source: ComposerFollowUpSource) {
       retry: retryRead
     }
 
-    if (observe) void observe(observable => {
+    function interrupt(closed: boolean) {
       if (signal.aborted) return
-      available = observable
-      if (!available) {
-        pending?.abort()
-        pending = undefined
-        if (queue.length) stop({ message: '来源中断，未写入' })
-        setReply(undefined)
-      } else if (pending) invalidated = true
+      availability = closed ? 'closed' : 'unavailable'
+      pending?.abort()
+      pending = undefined
+      setReply(undefined)
+      if (queue.length) stop({ message: '来源中断，未写入', retry: 'interrupted' })
+      else if (closed || handle || connection > 0) stop({ message: '追问来源暂不可用', retry: 'unavailable' })
+    }
+
+    // A transient outage can resume on this handle. A closed handle needs a
+    // new effect lifetime and a fresh read, never a replay of an earlier click.
+    const disconnected = () => interrupt(true)
+    if (observe) void observe(observable => {
+      if (signal.aborted || availability === 'closed') return
+      if (!observable) { interrupt(false); return }
+      availability = 'ready'
+      if (pending) invalidated = true
       else if (handle) void refresh()
     }, signal).then(opened => {
-      if (signal.aborted) opened.dispose()
-      else { handle = opened; void refresh() }
-    }).catch(() => { /* The original reader records observation failure. */ })
+      if (!opened) return
+      if (signal.aborted) { opened.dispose(); return }
+      handle = opened
+      if (opened.closed?.aborted) { disconnected(); return }
+      opened.closed?.addEventListener('abort', disconnected, { once: true })
+      void refresh(connection > 0)
+    }, disconnected)
     else void refresh()
     return () => {
       reader.current = null
       lifetime.abort()
       pending?.abort()
+      handle?.closed?.removeEventListener('abort', disconnected)
       handle?.dispose()
     }
-  }, [source.scope])
+  }, [source.scope, connection])
 
   return { reply, checking, notice, dismiss: () => setNotice(undefined), retry: () => reader.current?.retry(),
     choose: (original: FollowUpReply, text: string) => reader.current?.choose({ original, text }) }
