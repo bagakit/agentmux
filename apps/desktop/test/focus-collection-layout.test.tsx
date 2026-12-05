@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { chooseField } from './helpers/selection-field'
+import { prepareFocusTopicLauncher } from '../src/renderer/src/lib/focus-group-launcher'
 import { focusTaskTopics } from '../src/renderer/src/lib/focus-task-topics'
 import { focusScanAction } from './fixtures/focus-scan-actions'
 import { act, useRef } from 'react'
@@ -817,4 +818,42 @@ it('never writes a draft into a different Topic when the requested Zone and Topi
   expect(id).toBeUndefined()
   expect(useAppStore.getState().tabs).toBe(state.tabs)
   expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts)
+})
+
+it.each([true, false])('rechecks all original bindings of a single Topic and opens it under the selected Collection (other parent retained %s)', async otherParent => {
+  const { state, scan } = readCollectionLanes()
+  const group = scan.find(item => item.collection?.categories.length === 2)!
+  const topic = topicBy('c'), zone = source(topic).zoneId
+  const lane = group.collection!.topics.find(item => item.topicId === topic.id)!
+  const selected = focusTaskTopics(state, [], { ...group, contextRefs: lane.contextRefs })!
+  expect(selected.topics).toHaveLength(1)
+  const create = vi.spyOn(api.topics, 'call')
+  const prepare = () => prepareFocusTopicLauncher(selected, categories[1], topic.id, 'Review the original', () => true)
+  const binding = bindings[zone]!
+  for (const changed of [
+    { ...binding, topicId: topicBy('d').id },
+    { ...binding, directoryPath: topicBy('d').directoryPath },
+    { ...binding, relations: { [categories[0]!.spaceId]: true } }
+  ]) {
+    useAppStore.setState({ spaceZoneBindings: { ...bindings, [zone]: changed } })
+    await expect(prepare()).rejects.toThrow('original Topic or Collection changed')
+    expect(useAppStore.getState().tabs).toBe(state.tabs)
+  }
+  useAppStore.setState({ spaceZoneBindings: bindings })
+  await expect(prepareFocusTopicLauncher(selected, categories[1], topicBy('d').id, 'Review', () => true)).rejects.toThrow('original Topic')
+  // Choosing the second parent does not depend on continued membership in the first.
+  useAppStore.setState({ spaceZoneBindings: otherParent ? bindings : { ...bindings, [zone]: { ...binding, relations: { [categories[1]!.spaceId]: true } } },
+    reportError: error => { throw error } })
+  const prepared = await prepare()
+  expect(prepared).toMatchObject({ topicId: topic.id })
+  const tab = useAppStore.getState().tabs[prepared!.tabId]!
+  expect(tab.space).toEqual(source(topic))
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: categories[1]!.spaceId, zoneId: zone, topicId: topic.id })
+  const here = focusTaskTopics(useAppStore.getState(), [], { ...group, contextRefs: lane.contextRefs })
+  expect(here?.displaySpaceId).toBe(categories[1]!.spaceId)
+  useAppStore.setState({ workbenchSpaceSelection: null, mainSurface: 'agents' })
+  prepared!.open()
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: categories[1]!.spaceId, tabId: tab.id })
+  expect(useAppStore.getState().mainSurface).toBe('workbench')
+  expect(create).not.toHaveBeenCalled()
 })

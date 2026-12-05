@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, relative } from 'node:path'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
@@ -150,15 +150,20 @@ try {
   for (const input of captureInputs) { const path = join(root, input); inputs.set(path, hash(await readFile(path))) }
   inputs.set(join(desktop, 'src/main/project-appearance.ts'), hash(await readFile(join(desktop, 'src/main/project-appearance.ts'))))
   await build({ entryPoints: [join(desktop, 'src/main/project-appearance.ts')], outfile: join(privateRoot, 'project-appearance.cjs'), bundle: true, platform: 'node', format: 'cjs', plugins: [workspaceSource], logLevel: 'silent' })
-  const out = takeoverRecipients ? join(privateRoot, 'renderer', 'out') : join(privateRoot, 'out')
+  const iconRoot = 'packages/client-ui/src/assets/agent-icons'
+  const icons = groupDiscussion ? (await readdir(join(root, iconRoot))).filter(file => file.endsWith('.png')).sort()
+    : takeoverRecipients ? ['gemini.png'] : []
+  const out = icons.length ? join(privateRoot, 'renderer', 'out') : join(privateRoot, 'out')
   await mkdir(out, { recursive: true })
-  if (takeoverRecipients) {
-    // Keep the Vite-relative URL working with this private, unmodified bundle.
-    const resource = 'src/assets/agent-icons/gemini.png'
-    const source = join(root, 'packages/client-ui', resource), bytes = await readFile(source)
-    await mkdir(join(privateRoot, 'src/assets/agent-icons'), { recursive: true })
-    await writeFile(join(privateRoot, resource), bytes)
-    inputs.set(source, hash(bytes))
+  if (icons.length) {
+    // AgentProviderIcon resolves ../../src/assets relative to the Renderer bundle.
+    const destination = join(privateRoot, 'src/assets/agent-icons')
+    await mkdir(destination, { recursive: true })
+    for (const file of icons) {
+      const source = join(root, iconRoot, file), bytes = await readFile(source)
+      await writeFile(join(destination, file), bytes)
+      inputs.set(source, hash(bytes))
+    }
   }
   const renderer = join(out, 'app.js'), buildResult = await build({ entryPoints: [join(fixture, 'entry.mjs')], outfile: renderer, bundle: true, platform: 'browser', format: 'esm', target: 'es2022', jsx: 'automatic', metafile: true,
     plugins: [workspaceSource], conditions: ['browser', 'import', 'production', 'default'], logLevel: 'silent', define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.png': 'file', '.jpg': 'file', '.avif': 'file', '.webp': 'file', '.gif': 'file', '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' } })
@@ -179,7 +184,7 @@ try {
     try { return [relative(root, path), hash(await readFile(path))] }
     catch (error) { if (error.code === 'ENOENT') return [relative(root, path), null]; throw error }
   })))
-  receipt.affectedInputs = [...productInputs, ...captureInputs]
+  receipt.affectedInputs = [...productInputs, ...captureInputs, ...icons.map(file => join(iconRoot, file))]
   if (topicLauncher) receipt.affectedInputs.push(...[
     'lib/focus-project-launcher.ts', 'components/FocusProjectLauncher.tsx', 'components/NewTabSurface.tsx',
     'components/LauncherEnvironment.tsx', 'components/LauncherAgentDevice.tsx', 'components/agent-work-mode.css', 'styles/launcher.css',
@@ -205,7 +210,6 @@ try {
     'apps/desktop/src/renderer/src/styles/agent-operation-feedback.css',
     'packages/client-ui/src/components/AvatarGroup.tsx',
     'packages/client-ui/src/styles/avatar-group.css',
-    'packages/client-ui/src/assets/agent-icons/gemini.png',
   )
   for (const path of receipt.affectedInputs) {
     assert.equal(typeof receipt.inputs[path], 'string', 'Actual loaded affected input ' + path)

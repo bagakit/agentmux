@@ -209,3 +209,21 @@ it('a replacement Topic at the same address cannot assume an open handoff', asyn
   expect(dom.container.textContent).toContain('Your draft is kept')
   expect(useLauncherState.getState().drafts[key]?.prompt).toBe(request)
 })
+
+it('looks up Collection members without rescanning unrelated Topic snapshots for every missing member', () => {
+  const project = topicProject()
+  const unrelated = Array.from({ length: 128 }, (_, i) => original('other-' + i, 'Unrelated'))
+  const missing = unrelated.map((_, i) => ({ ...project.collection.topics[0]!, topicId: 'missing-' + i }))
+  let visits = 0
+  const observed = new Proxy([...unrelated, ...topics], {
+    get(items, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) visits++
+      return Reflect.get(items, key, receiver)
+    }
+  })
+  useAppStore.setState({ scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: observed } } })
+  const targets = focusLauncherTargets({ ...project, collection: { ...project.collection, topics: [...missing, ...project.collection.topics] } })
+  expect(targets.map(item => item.topicId)).toEqual([target.id])
+  expect(visits).toBeGreaterThanOrEqual(observed.length)
+  expect(visits).toBeLessThanOrEqual(8 * observed.length)
+})

@@ -950,3 +950,39 @@ it('retains the original single source when the native conversation changes befo
   expect(useAppStore.getState().regionDerivedActionRequest).toBeFalsy()
   expect(useAppStore.getState().agentComposerDrafts.first).toBe('Original task draft')
 })
+
+it('retains a prepared project when unrelated Topics move and keeps opening the original after membership changes', async () => {
+  const before = useAppStore.getState(), contexts = createFocusProjectionSelector()(before).laneContexts
+  const lane = deriveFocusProjectLanes(contexts, before.config).find(lane => lane.projectId === project.id)!
+  const host = document.createElement('div'); document.body.append(host)
+  const render = (current: typeof lane) => dom.render(<FocusGroupDiscussion lane={current} contexts={contexts} active container={host} />)
+  await render(lane)
+  await reviewTask('organize'); await submitTask()
+  const prepared = useAppStore.getState(), tab = Object.values(prepared.tabs).find(tab => !before.tabs[tab.id])!
+  await act(async () => useAppStore.setState({ config: { ...before.config!, workspaces: before.config!.workspaces.map(item =>
+    item.id === SCRATCH_WORKSPACE_ID ? { ...item, path: item.path + '-elsewhere' } : item) } }))
+  expect(document.querySelector('[data-task-confirm]')?.textContent).toContain('Open original Launcher')
+  await render({ ...lane, contextRefs: lane.contextRefs.slice(0, 1) })
+  expect(document.querySelector('[data-task-confirm]')?.hasAttribute('disabled')).toBe(false)
+  const focus = vi.spyOn(useAppStore.getState(), 'focusRegion')
+  await submitTask()
+  expect(focus).toHaveBeenCalledWith(project.id, tab.id, tab.layout.activeRegionId, 'navigation', expect.any(String), undefined)
+  expect(Object.keys(useAppStore.getState().tabs)).toEqual(Object.keys(prepared.tabs))
+  host.remove()
+})
+
+it('stays on the current workface when opening a prepared Launcher cannot resolve its exact occurrence', async () => {
+  const before = useAppStore.getState(), contexts = createFocusProjectionSelector()(before).laneContexts
+  const lane = deriveFocusProjectLanes(contexts, before.config).find(lane => lane.projectId === project.id)!
+  const host = document.createElement('div'); document.body.append(host)
+  await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
+  await reviewTask('organize'); await submitTask()
+  const prepared = useAppStore.getState()
+  const focusRegion = vi.fn()
+  await act(async () => useAppStore.setState({ focusRegion, mainSurface: 'agents', workbenchSpaceSelection: null }))
+  await submitTask()
+  expect(focusRegion).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().mainSurface).toBe('agents')
+  expect(useAppStore.getState().tabs).toBe(prepared.tabs)
+  host.remove()
+})

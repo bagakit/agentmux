@@ -314,6 +314,20 @@ window.appearanceProof = {
   copiedInputs, collectionKey,
   projectAddress(id) { const matches=arranged.config.workspaces.filter(p=>p.id===id);if(matches.length!==1)throw Error('Exact original fixture Project required');return formatSpaceAddress({spaceId:folderSpaceFacts(matches[0]).space.spaceId}) },
   taskReference(regionId) { return parseFocusHandoffNote(useAppStore.getState().agentComposerNotes[regionId]) },
+  async addTopicCollection() {
+    const state = useAppStore.getState(), saved = await api.spatial.read()
+    const directoryPath = scratch.path + '/category--writing'
+    const writing = { ...category, categoryId: '22222222-2222-4222-8222-222222222222', title: 'Writing',
+      directoryPath, spaceId: directoryIdentity(scratch.hostId, directoryPath) }
+    const zoneId = homeZoneId(topicBinding(originalTopic).spaceId), binding = state.spaceZoneBindings[zoneId]
+    const spaceZoneBindings = { ...state.spaceZoneBindings, [zoneId]: { ...binding, relations: { ...binding.relations, [writing.spaceId]: true } } }
+    const graph = desktopSpatialGraph({ ...state, topicCategories: [...state.topicCategories, writing], spaceZoneBindings },
+      await api.scratch.listTopics(scratch.id), saved.graph)
+    await api.spatial.commit({ expectedRevision: saved.revision, graph })
+    await state.refreshSpatialState()
+    const host = state.config.hosts.find(item => item.id === scratch.hostId)
+    return { writing, zoneId, hostLabel: host.label ?? host.id, memberSessions: state.sessions.filter(session => session.workspacePath === originalTopic.directoryPath).map(session => session.id) }
+  },
   discussionFacts() {
     const state = useAppStore.getState()
     return { activeWorkspaceId: state.activeWorkspaceId, savedMote: useLauncherState.getState().moteTopicId,
