@@ -147,7 +147,7 @@ async function capture(intent: RecallCardIntent, allowCreate = true, observedSou
     try { await persistRecallCardIntent(intent) }
     catch (error) {
       await persistRecallCardIntent(intent, true).catch(() => {})
-      throw new Error('The Recall save could not start. Try saving again.', { cause: error })
+      throw new Error('本机未能确认收藏请求。阅读点已保留，笔记尚未写入，请稍后重试。', { cause: error })
     }
     const query = { ...scope, expectedResource: mapping }
     const saved = result.status === 'read'

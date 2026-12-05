@@ -188,6 +188,7 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null)
   const [excerpt, setExcerpt] = useState<ReturnType<typeof originalMessageExcerpt>>(null)
   const returnTo = useRef<HTMLElement | null>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const triggerAnchor = menuAnchor ?? anchor
   const focusPending = useRef(false)
   useLayoutEffect(() => { if (!active) { focusPending.current = false; setPanel(null); setMenuAnchor(null) } }, [active])
@@ -267,10 +268,14 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
         if (target?.isConnected) { event.preventDefault(); target.focus({ preventScroll: true }) }
         returnTo.current = null
       }}>
-      <header><Dialog.Title>{panelTitle}</Dialog.Title><Dialog.Close type="button" className="icon-button" aria-label={`关闭${panelTitle}`}><CloseIcon size={13}/></Dialog.Close></header>
+      <header><Dialog.Title>{panelTitle}</Dialog.Title><Dialog.Close ref={closeButton} type="button" className="icon-button" aria-label={`关闭${panelTitle}`}><CloseIcon size={13}/></Dialog.Close></header>
       {showingCapture ? <>
         <p className="conversation-landmark__capture-result">{capture?.phase === 'saving' ? <><SavingIcon size={12} animation="spin" aria-hidden="true" />正在保存…</> : capture?.message}</p>
-        {capture?.phase === 'issue' && primary ? <Button type="button" onClick={primary.action}>重试收藏</Button> : null}
+        {capture?.phase === 'issue' && primary ? <Button type="button" onClick={() => {
+          // The retry button disappears as soon as saving starts.
+          closeButton.current?.focus({ preventScroll: true })
+          primary.action()
+        }}>重试收藏</Button> : null}
       </> : <>{excerpt ? <button type="button" className="conversation-landmark__excerpt" title="回到这条消息" aria-label={excerpt.text ? '回到原消息：' + excerpt.text : '回到原消息'} onClick={() => {
         returnTo.current = excerpt.record
         changeOpen(false)
