@@ -506,7 +506,7 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 | User Interface | [Messages](#messages-设置分组) 管理输入、对话和 Prompts。Capsule 独立管理托管、运行与隔离、页面库。Extensions 提供 Toolkit Library。Mobile 是移动端入口，和 Cluster 的设备组网分开。 |
 | Agent | Runtime 下保留 Providers 与 Executors。Session recovery 管理恢复活动与策略。Communication 中 A2A 编辑来信通知，H2A 和 Mailbox 提供定位说明。[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作) 管理官方与用户动作。 |
 | Organization | Human 管理 About Me、Human Context、Access & Permissions。Mote 包含伙伴名册、[Threads](motes-and-coordination.md#thread-类型与设置)、Promotion 和 Agent Context。Connectors 按 Agent 与 Human 两种身份分库，只有已支持的平台有详情入口。 |
-| Attention Operations | Focus、Survey、Goals 与 Recall。Recall 的 Note 页保留阅读与存储编辑，Daily、ThoughtCard 和 BiLink 定位到相应说明和原工作面。 |
+| Attention Operations | Focus、Survey、Goals 与 Recall。Recall 直接打开阅读、找回笔记与存储设置。搜索和原字段链接仍可定位到 Daily、ThoughtCard 和 BiLink 的页内说明，保留未保存的编辑。 |
 | Infra | Space 并列提供 Project 与 [Topic](spaces-and-layout.md#统一概念与空间寻址)，分别保留 `space` 和 `topic` 身份。Project 说明工作树、分支与项目知识。Topic 依 Category 组织讨论与知识视图，不要求先选 Project。[Browser](#browser-use-与-agent-操作呈现) 管理浏览器、Profiles、Browser Use 和 Agent 接管反馈。[Automation](#automation-设置分组) 管理时间与事件触发、持续推进、恢复后续行与跟进。[Cluster](mesh.md#mesh-工作面与配置) 提供 Quick、Mesh、Devices 和 Node。 |
 
 Human Context 的 Sources 可在核验账号后按需浏览会话或手填标识。本人可选择按需、后台或停用采集。仅保留元数据限制同源的个人、共享和事件新写入，既有历史仍保留。Sharing Overview 汇总共享，Access & Permissions 按准确的 Mote Home 管理阅读范围、披露和单次代发批准。Agent Context 的 Subscriptions 查看该伙伴获准阅读的来源和各自进度。Agent Connectors 保留 Lark、Discord、Telegram 和 Slack 的应用与机器人接入。Human Connectors 下的 Lark 和 Slack 分别核验本机用户账号。
