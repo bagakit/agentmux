@@ -280,12 +280,18 @@ it('releases the selected preview, mounted reader and retained track on exact de
   const timeline = host.querySelector<HTMLElement>('.recent-focus')!
   expect(Number(timeline.dataset.mountedReaderCount)).toBeGreaterThan(0)
   const before = reads.mock.calls.length
+  const releases = vi.mocked(api.conversation.releaseConversationView)
+  const held = releases.mock.calls.length
   await act(async () => publishRecordDeletion(listeners, { hostId: 'local', agentSessionId: ID }))
   expect(overlay().textContent).not.toContain('Repeated original speech')
   expect(rawIds()).toEqual([])
   expect(timeline.dataset.mountedReaderCount).toBe('0')
   expect(timeline.dataset.readBytes).toBe('0')
   expect(reads.mock.calls.length).toBe(before)
+  await wait(() => expect(releases.mock.calls.length).toBeGreaterThan(held))
+  const receipt = releases.mock.results[held]!
+  expect(receipt.type).toBe('return')
+  await expect(receipt.value).resolves.toMatchObject({ hostId: 'local', agentSessionId: ID, released: true })
   expect(useAppStore.getState().agentComposerDrafts[ID]).toBe(DRAFT)
 })
 
