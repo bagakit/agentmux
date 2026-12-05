@@ -33,8 +33,8 @@ const nativeMutant = goalsArtMutant || conceptIntroMutant || navigationMutant ||
 if (domains) assert.ok(!conceptIntros && !nativeMutant && process.argv.includes('--visual-only'), 'Use --domains --visual-only for the navigation review')
 const pageArguments = process.argv.filter(argument => argument.startsWith('--pages='))
 assert.ok(pageArguments.length <= 1, 'One explicit page selection')
-const requestedPages = pageArguments.length ? pageArguments[0].slice('--pages='.length).split(',') : domains ? ['overview'] : conceptIntros ? ['capsule','goals'] : null
-if (domains) assert.deepEqual(requestedPages,['overview'])
+const requestedPages = pageArguments.length ? pageArguments[0].slice('--pages='.length).split(',') : conceptIntros ? ['capsule','goals'] : null
+if (domains) assert.equal(requestedPages,null)
 if (conceptIntros) assert.deepEqual([...requestedPages].sort(),['capsule','goals'],'Concept scope is exactly Capsule and Goals')
 if (requestedPages) {
   assert.ok(requestedPages.every(Boolean), 'Page selection is nonempty')
@@ -182,7 +182,7 @@ try {
         return {code:mutated,map:null}
       }
       if(navigationMutant&&file.endsWith('/components/settings/SettingsSidebarNavigation.tsx')) {
-        const anchor="key={[...expanded].sort().join(' ')}"
+        const anchor="key={[...expanded, ...collapsedDomains].sort().join(' ')}"
         assert.equal(code.split(anchor).length,2,'One actual navigation geometry rebind')
         navigationMutationLoads++
         const mutated=code.replace(anchor,'key="fixed"')
@@ -276,23 +276,27 @@ try {
   } else {
     assert.equal(capture.exitCode,0,render.failure?.message)
     assert.equal(render.passed,true,render.failure?.message)
-    if (domains) assert.equal(render.frames.length,16, 'Full domain navigation review')
-    assert.ok(render.catalog.length>0)
-    assert.ok(render.scope.resolved.length > 0)
-    for (const entry of render.catalog.filter(entry=>render.scope.resolved.includes(entry.id))) for (const theme of ['dark','light']) {
-      assert.ok(render.frames.some(frame=>frame.page===entry.id&&frame.theme===theme&&frame.position==='top'),'Every actual page is captured in both themes: '+entry.id)
-    }
-    for(const id of render.scope.resolved.filter(id=>id!=='overview')) {
-      assert.ok(render.interactions.some(event=>event.kind==='page-interactions-complete'&&event.page===id&&event.actions>0&&event.implicitSaves===0),'Every selected original page consumes input without an implicit save: '+id)
-      for(const theme of ['dark','light']) assert.ok(render.frames.some(frame=>frame.page===id&&frame.theme===theme&&frame.file===`page-${id}-compact-${theme}.png`),'Every selected page has both compact themes: '+id)
-    }
-    if(render.scope.resolved.includes('lark')) {
-      assert.ok(render.lark.calls.some(call=>call.method==='connection.setup.inspect'),'Lark consumes its actual original Setup path')
-      assert.ok(render.interactions.some(event=>event.kind==='lark-read-only-navigation'&&event.calls>0&&event.implicitConnectorWrites===0))
-      assert.ok(render.interactions.some(event=>event.kind==='lark-explicit-actions'&&event.serviceSaves===1&&event.botSaves===1&&event.permissionRequests===1&&event.versionCreations===1))
-      const publicationEditors=render.interactions.filter(event=>event.kind==='lark-publication-editor')
-      assert.deepEqual(publicationEditors.map(event=>event.selector),['[aria-label="Publication release notes"]','[aria-label="Publication review reason"]'])
-      assert.equal(render.frames.filter(frame=>frame.page==='lark'&&frame.position==='focused two-line editor').length,2)
+    if (domains) {
+      assert.equal(render.frames.length,12 + render.catalog.length, 'Full domain navigation review')
+      for (const { id } of render.catalog) assert.ok(render.frames.some(frame => frame.file === `${id}.png` && frame.page === id), 'Missing original editor: ' + id)
+    } else {
+      assert.ok(render.catalog.length>0)
+      assert.ok(render.scope.resolved.length > 0)
+      for (const entry of render.catalog.filter(entry=>render.scope.resolved.includes(entry.id))) for (const theme of ['dark','light']) {
+        assert.ok(render.frames.some(frame=>frame.page===entry.id&&frame.theme===theme&&frame.position==='top'),'Every actual page is captured in both themes: '+entry.id)
+      }
+      for(const id of render.scope.resolved.filter(id=>id!=='overview')) {
+        assert.ok(render.interactions.some(event=>event.kind==='page-interactions-complete'&&event.page===id&&event.actions>0&&event.implicitSaves===0),'Every selected original page consumes input without an implicit save: '+id)
+        for(const theme of ['dark','light']) assert.ok(render.frames.some(frame=>frame.page===id&&frame.theme===theme&&frame.file===`page-${id}-compact-${theme}.png`),'Every selected page has both compact themes: '+id)
+      }
+      if(render.scope.resolved.includes('lark')) {
+        assert.ok(render.lark.calls.some(call=>call.method==='connection.setup.inspect'),'Lark consumes its actual original Setup path')
+        assert.ok(render.interactions.some(event=>event.kind==='lark-read-only-navigation'&&event.calls>0&&event.implicitConnectorWrites===0))
+        assert.ok(render.interactions.some(event=>event.kind==='lark-explicit-actions'&&event.serviceSaves===1&&event.botSaves===1&&event.permissionRequests===1&&event.versionCreations===1))
+        const publicationEditors=render.interactions.filter(event=>event.kind==='lark-publication-editor')
+        assert.deepEqual(publicationEditors.map(event=>event.selector),['[aria-label="Publication release notes"]','[aria-label="Publication review reason"]'])
+        assert.equal(render.frames.filter(frame=>frame.page==='lark'&&frame.position==='focused two-line editor').length,2)
+      }
     }
   }
   const ts=require('typescript'), callers=[]

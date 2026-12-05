@@ -122,12 +122,12 @@ it('every sidebar group starts expanded with Runtime, Derived actions and Sessio
   expect(group('agents').getAttribute('aria-expanded')).toBe('true')
   expect([...node('#settings-nav-agents').querySelectorAll<HTMLElement>('[data-settings-target]')].map(item => item.dataset.settingsTarget)).toEqual(['agents', 'agents:providers', 'agents:executors', 'continuity', 'a2a', 'derived-actions'])
   expect([...node('[data-settings-directory] [data-settings-group="agents"]').querySelectorAll('[data-settings-section]')].map(item => item.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Runtime'), expect.stringContaining('Derived actions'), expect.stringContaining('Session recovery')]))
-  expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].slice(0,3).map(item => item.textContent)).toEqual(['Preferences','Messages','Browser'])
+  expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].slice(0,3).map(item => item.getAttribute('aria-label') ?? item.textContent)).toEqual(['Preferences','Messages','Capsule'])
   expect(node('nav [data-settings-target="hosts"]').textContent).toBe('Mesh')
   expect(node('nav [data-settings-target="agents"]').textContent).toBe('Runtime')
   expect(node('nav [data-settings-target="continuity"]').textContent).toBe('Session recovery')
   expect(dom.container.querySelector('[data-standalone]')).toBeNull()
-  expect(dom.container.querySelector('nav')!.textContent).not.toMatch(/Resources|Environments/)
+  for (const obsolete of ['Resources', 'Environments']) expect(toggles.map(toggle => toggle.textContent)).not.toContain(obsolete)
 })
 
 it('an exact field search reveals its original advanced disclosure and keeps the draft', async () => {
@@ -175,7 +175,7 @@ it('six domains keep their actual landmarks, independent mobile entry and origin
   for (const scope of ['nav', '[data-settings-directory]']) {
     const headings = Array.from(node(scope).querySelectorAll<HTMLElement>('[data-settings-domain]'))
     expect(headings.map(item => item.dataset.settingsDomain), 'six domain landmarks').toEqual(names)
-    expect(headings.map(item => item.dataset.settingsGroup)).toEqual(['preferences', 'messages', 'agents', 'human-context', 'work', 'space'])
+    expect(headings.map(item => item.dataset.settingsGroup ?? item.querySelector<HTMLElement>('[data-settings-group]')?.dataset.settingsGroup)).toEqual(['preferences', 'messages', 'agents', 'human-context', 'work', 'space'])
   }
   const jump = [...node('.settings-domain-index').querySelectorAll('button')]
   expect(jump.map(b => b.textContent)).toEqual(names)
@@ -198,4 +198,34 @@ it('six domains keep their actual landmarks, independent mobile entry and origin
   expect(useAppStore.getState().detectExecutors).not.toHaveBeenCalled()
   expect(useAppStore.getState().checkHost).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
+})
+
+it('collapses whole domains, keeps subgroup choices and exposes Browser only under Infra', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  const domain = (name: string) => node<HTMLButtonElement>(`[data-settings-domain-toggle="${name}"]`)
+  const entry = (id: string) => node<HTMLElement>(`nav [data-settings-target="${id}"]`)
+  expect(entry('browser').closest('[data-settings-domain]')?.getAttribute('data-settings-domain'), 'Browser belongs to Infra').toBe('Infra')
+  expect(entry('capsule').closest('[data-settings-domain]')?.getAttribute('data-settings-domain')).toBe('User Interface')
+  expect(node('nav [data-settings-group="capsule"]').textContent?.match(/Capsule/g)).toHaveLength(1)
+  await act(async () => domain('Attention Operations').click())
+  for (const id of ['focus', 'survey', 'goals', 'notes']) expect(entry(id).closest('[hidden]')).not.toBeNull()
+  expect(entry('topic').closest('[hidden]')).toBeNull()
+  await act(async () => group('browser-use').click())
+  await act(async () => domain('Infra').click())
+  await query('browser')
+  expect(entry('browser').closest('[hidden]')).toBeNull()
+  await dom.click('[aria-label="Clear settings search"]')
+  expect(domain('Infra').getAttribute('aria-expanded')).toBe('false')
+  await act(async () => domain('Infra').click())
+  expect(group('browser-use').getAttribute('aria-expanded')).toBe('false')
+  await dom.click('[data-settings-section="browser"]')
+  expect(entry('browser').closest('[hidden]')).toBeNull()
+  expect(node('.settings-content__breadcrumb').textContent).toBe('Infra / Browser')
+})
+
+it('routes the original Survey system setting to the single Browser action', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} navigationRequest={{ section: 'survey', field: 'default-browser' }} />)
+  expect(node('[data-settings-field="default-browser"]').closest('[data-settings-pane]')?.getAttribute('data-settings-pane')).toBe('browser')
+  expect(dom.container.querySelector('[data-settings-pane="survey"]')).toBeNull()
+  expect(node('nav [data-settings-target="browser"]').getAttribute('aria-current')).toBe('page')
 })

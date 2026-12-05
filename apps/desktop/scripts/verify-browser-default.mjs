@@ -20,6 +20,7 @@ const sourceFiles = [
   'apps/desktop/src/preload/index.ts', 'apps/desktop/src/shared/contracts.ts', 'apps/desktop/src/shared/system-web-url.ts',
   'apps/desktop/src/renderer/src/lib/survey-system-url.ts', 'apps/desktop/src/renderer/src/lib/survey-browser-creation.ts',
   'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/components/settings/DefaultBrowserSetting.tsx',
+  'apps/desktop/src/renderer/src/components/settings/modules/browser.tsx', 'apps/desktop/src/renderer/src/components/SettingsNavigation.tsx',
   'apps/desktop/src/renderer/src/components/settings/modules/survey.tsx', 'apps/desktop/scripts/package-macos.mjs',
   'packages/core/dist/browser-default.js', 'packages/core/dist/control-codec.js', 'packages/core/dist/public-rpc.js',
   'packages/core/package.json', 'packages/core/src/sharing.ts', 'packages/core/src/index.ts',

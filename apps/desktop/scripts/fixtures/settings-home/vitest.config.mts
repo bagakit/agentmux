@@ -10,6 +10,7 @@ assert.ok(evidence, 'The isolated test has an explicit evidence directory')
 mkdirSync(evidence, { recursive: true })
 const mutant = process.env.AGENTMUX_SETTINGS_HOME_MUTANT
 const edits: Record<string, [string, string, string]> = {
+  browserDomain: ['components/settings/settings-catalog.ts', "domain: 'Infra', id: 'browser-use'", "domain: 'User Interface', id: 'browser-use'"],
   domain: ['components/settings/settings-catalog.ts', "domain: 'User Interface', id: 'mobile'", "domain: 'Infra', id: 'mobile'"],
   disclosure: ['components/SettingsPanel.tsx', 'if (parent instanceof HTMLDetailsElement) parent.open = true', 'if (parent instanceof HTMLDetailsElement) void parent.open'],
   expanded: ['components/settings/SettingsSidebarNavigation.tsx', 'new Set(groups.map(group => group.id))', "new Set(['preferences'])"],
@@ -37,7 +38,7 @@ export default defineConfig({ root, cacheDir: resolve(evidence, 'cache'),
       return { code: output, map: null }
     } }],
   test: { include: process.env.AGENTMUX_SETTINGS_DOMAIN_TESTS
-    ? ['apps/desktop/test/settings-search.test.ts', ...['home', 'overview', 'modules', 'connections', 'structure', 'work-groups', 'connector-groups', 'interface-search', 'message-tool', 'parent-cost'].map(name => `apps/desktop/test/settings-${name}.test.tsx`)]
+    ? ['apps/desktop/test/settings-search.test.ts', ...['home', 'overview', 'modules', 'connections', 'structure', 'work-groups', 'connector-groups', 'interface-search', 'message-tool', 'parent-cost', 'preview-return', 'recall', 'reference', 'product-polish'].map(name => `apps/desktop/test/settings-${name}.test.tsx`)]
     : ['apps/desktop/test/settings-overview.test.tsx', 'apps/desktop/test/settings-home.test.tsx'],
     setupFiles: [resolve(root, 'vitest.setup.ts')], maxWorkers: 1, passWithNoTests: false, testTimeout: 15000 }
 })

@@ -86,7 +86,7 @@ it('keeps the same open editor, native focus, and draft when availability change
   await fill('[aria-label="Filter executors"]', 'no-match')
   expect(card.hidden).toBe(false)
   expect(dom.container.querySelectorAll('[aria-label="Executors"] [data-resource-row]')).toHaveLength(0)
-  expect(dom.container.querySelector('[aria-label="Executors"] .settings-resource-empty[role="status"]')!.textContent).toContain('No executors match')
+  expect(dom.container.querySelector('.settings-resource-library:has([aria-label="Executors"]) .settings-resource-empty[role="status"]')!.textContent).toContain('No executors match')
   await fill('[aria-label="Filter executors"]', 'REVIEWER')
   expect(card.hidden).toBe(false)
   expect(card.querySelector('[data-executor-name]')).toBe(name)
@@ -201,8 +201,8 @@ it('appends an advanced argument without changing any existing literal argument'
   expect(save).toHaveBeenCalledExactlyOnceWith({ reviewer: { ...special.executors.reviewer, args: [...args, '--effort', 'high'] } }, special.executors)
 })
 
-it('keeps invalid quoted arguments as a draft and reports both save and explicit launch-action failures', async () => {
-  const save = vi.fn(async () => {})
+it('rejects invalid arguments on draft save and keeps them out of a separate launch action', async () => {
+  const save = vi.fn(async () => { throw new Error('Launch update rejected') })
   await dom.render(<AgentSettingsPane config={config} onSave={save} executorId="reviewer" />)
   const selector = '#executor-settings-reviewer [aria-label="Executor arguments"]'
   await fill(selector, '--model "unfinished')
@@ -210,7 +210,10 @@ it('keeps invalid quoted arguments as a draft and reports both save and explicit
   expect(save).not.toHaveBeenCalled()
   expect(dom.container.querySelector('[role="alert"]')!.textContent).toMatch(/quote|quoting/i)
   await dom.click('#executor-settings-reviewer .settings-launch-action button')
-  expect(save).not.toHaveBeenCalled()
+  const saved = config.executors.reviewer
+  expect(save).toHaveBeenCalledExactlyOnceWith({ reviewer: {
+    ...saved, args: [...saved.args, '--sandbox', 'danger-full-access', '--ask-for-approval', 'never']
+  } }, { reviewer: saved })
   expect(dom.container.querySelector<HTMLTextAreaElement>(selector)!.value).toBe('--model "unfinished')
-  expect(dom.container.querySelector('[role="alert"]')!.textContent).toMatch(/quote|quoting/i)
+  expect(dom.container.querySelector('[role="alert"]')!.textContent).toContain('Launch update rejected')
 })

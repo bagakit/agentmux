@@ -37,7 +37,7 @@ it('Focus previews the chosen group and returns to the same edited control and r
   await dom.render(<SettingsPanel initialSection="focus" onClose={() => {}} />)
   const pane = page('focus'), preview = pane.querySelector<HTMLElement>('.focus-settings-preview')!
   for (const [field, value, group, scene, label] of [
-    ['reply-lines', '3', 'project-scanning', 'board', 'Reply excerpt'],
+    ['reply-lines', '3', 'cards', 'board', 'Reply excerpt'],
     ['recent-inputs', '10', 'agent-reading', 'reading', 'Recent inputs in a new preview'],
     ['link-destination', 'tab', 'opening-resources', 'links', 'Message and terminal links']
   ]) {

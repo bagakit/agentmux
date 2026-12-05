@@ -31,8 +31,8 @@ const section = (id: string) => dom.click(`nav [data-settings-target="${id}"]`)
 it('the catalog and Overview separate Attention Operations from Infra and Organization', async () => {
   const groups = settingsNavGroups('')
   expect(groups.map(group => group.id)).toEqual([
-    'preferences', 'messages', 'browser-use', 'capsule', 'toolkit', 'mobile', 'agents',
-    'human-context', 'mote', 'connectors', 'work', 'know', 'space', 'automation', 'cluster'
+    'preferences', 'messages', 'capsule', 'toolkit', 'mobile', 'agents',
+    'human-context', 'mote', 'connectors', 'work', 'know', 'space', 'browser-use', 'automation', 'cluster'
   ])
   expect(groups.find(group => group.id === 'mote')?.items.map(module => module.id)).toEqual(['mote', 'mote-threads', 'mote-promotion', 'context-subscriptions'])
   expect(groups.find(group => group.id === 'work')?.items.map(module => module.id)).toEqual(['focus', 'survey', 'goals'])
@@ -152,7 +152,9 @@ it('visiting the new management modules keeps the original Space draft and cause
   await act(async () => project.click())
   expect(dom.container.querySelector('[data-settings-pane="space"]')).toBe(originalPane)
   expect(dom.container.querySelector<HTMLInputElement>('input[value=dense]')!.checked).toBe(true)
-  expect(originalPane?.textContent).toContain('Unsaved changes')
+  const saveDisplay = originalPane!.querySelector<HTMLButtonElement>('[data-settings-save-bar] button')!
+  expect(saveDisplay.textContent).toBe('Save project display')
+  expect(saveDisplay.disabled).toBe(false)
   expect(close).not.toHaveBeenCalled(); expect(read).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled()
   expect(readPmoTeamsTopicFloatingState().open).toBe(false)
 })

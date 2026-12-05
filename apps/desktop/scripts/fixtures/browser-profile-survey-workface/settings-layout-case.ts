@@ -65,6 +65,12 @@ export async function settingsLayoutCase({ phase, directory, window, evaluate, c
   assert.equal(readManagement(), hiddenReads, 'Opening Browser preferences must not observe the closed management section')
   await capture('browser-preferences', 'dark', 1180, 800)
 
+  assert.ok(await evaluate(`Boolean(document.querySelector('${pane('browser')} [data-settings-field="default-browser"]'))`))
+  if (await evaluate('Boolean(document.querySelector(".settings-survey__handlers"))')) {
+    await click('.settings-survey__handlers > summary')
+    await capture('browser-handlers', 'light', 1180, 800, '[data-settings-field="default-browser"]')
+    await click('.settings-survey__handlers > summary')
+  }
   await type('[aria-label="Search settings"]', 'exit check')
   await click('[data-settings-search-result="browser:exit-check"]')
   assert.ok(await wait(`document.querySelector('${field('exit-check')}').closest('details').open && document.activeElement?.ariaLabel === 'Exit check address'`))
@@ -88,11 +94,6 @@ export async function settingsLayoutCase({ phase, directory, window, evaluate, c
   await click('[data-settings-target="survey"]')
   await capture('survey-overview', 'light', 1180, 800)
   await capture('survey-overview-short', 'dark', 800, 540)
-  if (await evaluate('Boolean(document.querySelector(".settings-survey__handlers"))')) {
-    await click('.settings-survey__handlers > summary')
-    await capture('survey-handlers', 'light', 1180, 800, '[data-settings-field="default-browser"]')
-    await click('.settings-survey__handlers > summary')
-  }
   await type('[aria-label="Search settings"]', 'start page title')
   await click('[data-settings-search-result="survey:start-title"]')
   await wait(`document.querySelector('${field('start-title')}').closest('details').open && document.activeElement?.ariaLabel === 'Start page title'`)

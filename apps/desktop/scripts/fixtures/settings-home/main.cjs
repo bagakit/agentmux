@@ -661,7 +661,7 @@ app.whenReady().then(async () => {
       const original = await read(`${node(field)}.checked`)
       await choose(field)
       assert.equal(await read(`${node('[aria-label="Project path draft preview"]')}.dataset.pathFormat`),original?'abbreviated':'absolute','The path example follows the unsaved original preference')
-      for (const [label,target] of [['Open Session recovery','continuity'],['Open Hosts','hosts']]) {
+      for (const [label,target] of [['Open Session recovery','continuity'],['Open Connections','network-node'],['View Mesh','hosts']]) {
         await click(button(pane,label)); await until(`!!${node(`[data-settings-pane="${target}"]:not([hidden])`)}`)
         await nav(id); assert.equal(await read(`${node(field)}.checked`),!original)
       }
@@ -1009,7 +1009,12 @@ app.whenReady().then(async () => {
       await fill('[aria-label="Search settings"]','会话恢复')
       await capture('search','continuity','dark')
       await click(node('[aria-label="Clear settings search"]'))
-      for (const id of ['agents', 'capsule', 'notes', 'space']) {
+      const dividers = selector => read(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), n => parseFloat(getComputedStyle(n).borderTopWidth))`)
+      assert.deepEqual(await dividers('nav .settings-nav-domain'), [0,1,1,1,1,1])
+      await click(node('[data-settings-domain-toggle="Attention Operations"]'))
+      assert.equal(await read(`${node('nav [data-settings-target="notes"]')}.checkVisibility()`), false)
+      await click(node('[data-settings-domain-toggle="Attention Operations"]'))
+      for (const { id } of catalog) {
         await nav(id)
         await capture(id, id, 'dark')
       }
@@ -1019,6 +1024,7 @@ app.whenReady().then(async () => {
       await capture('compact', 'overview','light')
       await click(node('.settings-section-picker'))
       await until('!!document.querySelector("[role=menuitemradio]")')
+      assert.deepEqual(await dividers('.settings-menu-domain'), [0,1,1,1,1,1])
       await capture('picker','overview','light')
       await click(node('[role=menuitemradio][data-settings-target="continuity"]'))
       await until(`!!document.querySelector('[data-settings-pane="continuity"]:not([hidden])')`)
@@ -1050,7 +1056,7 @@ app.whenReady().then(async () => {
       const initialSaves=await read('window.settingsHomeProbe.saves.length')
       await resize(1440,940);await theme('dark')
       assert.deepEqual(await read(`Array.from(document.querySelectorAll('nav [data-settings-domain]'), n=>n.dataset.settingsDomain)`),['Preferences','User Interface','Agent','Organization','Attention Operations','Infra'],'The sidebar follows domain order')
-      assert.deepEqual(await read(`Array.from(document.querySelectorAll('#settings-nav-agents [data-settings-target] strong'), n=>n.textContent.trim())`),['Runtime','Session recovery','A2A','Derived actions'],'The Agent group names its original CLI and recovery editors')
+      assert.deepEqual(await read(`Array.from(document.querySelectorAll('#settings-nav-agents [data-settings-target] strong'), n=>n.textContent.trim())`),['Runtime','Providers','Executors','Session recovery','A2A','Derived actions'],'The Agent group names its original CLI and recovery editors')
       assert.equal(await read(`${node('[data-settings-directory] [data-settings-group="agents"] header h3')}.textContent`),'Agent')
       for(const color of ['dark','light']) { await theme(color);await capture('agents-navigation-expanded-'+color,'overview',color,'Agent group expanded') }
       await theme('dark');await nav('continuity')

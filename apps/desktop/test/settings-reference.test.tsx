@@ -34,7 +34,7 @@ it('sidebar: named groups and exact routes remain available through the register
   expect(groups.length).toBeGreaterThan(0)
   const toggles = [...dom.container.querySelectorAll<HTMLElement>('[data-settings-group-toggle]')]
   expect(toggles.map(node => node.dataset.settingsGroupToggle)).toEqual(groups.map(group => group.id))
-  expect(toggles.map(node => node.textContent)).toEqual(groups.map(group => group.title))
+  expect(toggles.map(node => node.getAttribute('aria-label') ?? node.textContent)).toEqual(groups.map(group => group.title))
   await dom.click('[data-settings-target="general"]')
   expect(dom.container.querySelector('.settings-page')!.getAttribute('data-settings-page')).toBe('general')
   expect(dom.container.querySelector('.settings-content__breadcrumb')!.textContent).toBe('Preferences')

@@ -28,7 +28,7 @@ it('renders preference, resource and connection entries, with Overview before th
   await dom.render(<SettingsPanel onClose={() => {}} />)
   const groups = settingsNavGroups('')
   expect(groups.length).toBeGreaterThan(0)
-  expect([...dom.container.querySelectorAll('nav[aria-label="Settings sections"] [data-settings-group-toggle]')].map(node => node.textContent))
+  expect([...dom.container.querySelectorAll('nav[aria-label="Settings sections"] [data-settings-group-toggle]')].map(node => node.getAttribute('aria-label') ?? node.textContent))
     .toEqual(groups.map(group => group.title))
   expect([...dom.container.querySelectorAll('nav[aria-label="Settings sections"] button[data-settings-target]:not([data-settings-overview-nav])')].map(node => node.textContent))
     .toEqual(groups.flatMap(group => group.items.flatMap(item => [('branch' in item ? item.branch : '') + item.title, ...('subpages' in item ? item.subpages.map(child => child.title) : [])])))
