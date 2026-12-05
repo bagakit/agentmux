@@ -7,6 +7,7 @@ import type { FocusContext } from '../lib/focus-context'
 import { sessionWorkbenchLocationChoices, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { focusTakeoverRecipients, focusTakeoverRuntime, type FocusTakeoverRecipient } from '../lib/focus-takeover-recipients'
 import { createFirstPromptSelector, sessionPresentationById } from '../lib/session-presentation'
+import { useObservedAppStore } from '../lib/use-observed-app-store'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { executorAvatarAppearance, ResolvedAgentAvatar } from './AgentAvatar'
 import * as Menu from './HoverDropdownMenu'
@@ -37,11 +38,12 @@ function openRecipient(recipient: FocusTakeoverRecipient) {
 
 function RecipientGroup({ recipients, onOpen }: { recipients: readonly FocusTakeoverRecipient[]; onOpen(): void }) {
   const prompts = useMemo(() => recipients.map(recipient => createFirstPromptSelector(recipient.sessionId)), [recipients])
-  const labels = useAppStore(useShallow(state => recipients.map((recipient, index) => agentDisplayName({
+  const scope = useMemo(() => ({ sessionIds: [...new Set(recipients.map(row => row.sessionId))], navigation: false }), [recipients])
+  const labels = useObservedAppStore('speaker', true, scope, useShallow(state => recipients.map((recipient, index) => agentDisplayName({
     userName: state.agentNames[recipient.sessionId], firstPrompt: prompts[index]!(state),
     fallbackLabel: recipient.label, providerLabel: recipient.providerId,
   }))))
-  const config = useAppStore(state => state.config)
+  const config = useObservedAppStore('speaker', true, scope, state => state.config)
   const counts = new Map<string, number>()
   for (const name of labels) counts.set(name, (counts.get(name) ?? 0) + 1)
   const faces = recipients.map((recipient, index) => {
@@ -89,14 +91,17 @@ function RecipientGroup({ recipients, onOpen }: { recipients: readonly FocusTake
 
 /** The same Focus card can show a known outcome and another original request still in flight. */
 export function FocusTakeoverFeedback({ context, active, onOpen }: { context: FocusContext; active: boolean; onOpen(): void }) {
-  const recipients = useAppStore(state => {
+  const agentSessionId = context.access?.identity.agentSessionId ?? context.control?.agentSessionId
+  const presentationId = active && context.control && !context.access ? context.id : undefined
+  const scope = useMemo(() => ({ sessionIds: presentationId ? [presentationId] : [], navigation: false,
+    takeoverSource: active ? agentSessionId : undefined }), [presentationId, active, agentSessionId])
+  const recipients = useObservedAppStore('takeover', active, scope, state => {
     if (!active) return NONE
     const regions = agentRegionLocationBindings()
-    const session = context.control && !context.access ? sessionPresentationById(state.sessions).get(context.id) : undefined
+    const session = presentationId ? sessionPresentationById(state.sessions).get(presentationId) : undefined
     const ordinary = session?.kind === 'agent' && session.control.hostId === context.control?.hostId &&
       session.control.agentSessionId === context.control?.agentSessionId && session.control.run.runId === context.control.run.runId
     const runtimeId = context.access?.identity.runtimeId ?? (ordinary ? focusTakeoverRuntime(session, regions) : undefined)
-    const agentSessionId = context.access?.identity.agentSessionId ?? context.control?.agentSessionId
     return runtimeId && agentSessionId ? focusTakeoverRecipients(state.sessions, regions, { runtimeId, agentSessionId }) : NONE
   })
   return recipients.length ? <RecipientGroup recipients={recipients} onOpen={onOpen} /> : null

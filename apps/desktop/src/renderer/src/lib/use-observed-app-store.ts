@@ -7,7 +7,7 @@ import { composerDraftEditOwner } from './composer-draft-edits'
 import { changedDemandIds } from './goal-current-work'
 import { directReceiptEdit } from './notification-read-identity'
 import { rendererPerformance } from './renderer-performance'
-import { agentSessionPresentationIndex, onlyAgentDisplayChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationSettings } from './session-presentation'
+import { agentSessionPresentationIndex, onlyAgentDisplayChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationReplacementPosition, sessionPresentationSettings, uniqueSessionPresentation } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import type { WorkbenchNavigationTab } from './workbench-tabs'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
@@ -17,7 +17,8 @@ import { referencedTabZoneId } from './space-agent-control'
 import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 
 type MeasuredConsumerKind = 'composer' | 'sessionPane'
-type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' | 'noticeReceipts' | 'terminal' | 'lifecycle'
+type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' |
+  'noticeReceipts' | 'terminal' | 'lifecycle' | 'timeTrack' | 'speaker' | 'timelineObservation' | 'takeover'
 type State = ReturnType<typeof useAppStore.getState>
 // This is the read protocol for the retained Pane/Composer, not a second Store.
 // A new fact read must join its notification owner here; actions are imperative.
@@ -30,6 +31,10 @@ const sharedFacts = {
   workbenchTab: ['layouts', 'config', 'scratchTopicSnapshots'],
   agentOperation: ['agentOperations'],
   lifecycle: ['notificationEvents', 'loading'],
+  timeTrack: [],
+  speaker: ['config', 'scratchTopicSnapshots', 'spaceObjectIcons'],
+  timelineObservation: ['runtimeEndpointWarnings', 'observeTimeline'],
+  takeover: [],
   terminal: [],
   noticeReceipts: []
 } as const satisfies Record<ConsumerKind, readonly (keyof State)[]>
@@ -47,6 +52,10 @@ const sessionFactsByKind = {
   workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines', 'viewModes'],
   agentOperation: [],
   lifecycle: [],
+  timeTrack: ['agentNames', 'timelines'],
+  speaker: ['agentNames', 'timelines'],
+  timelineObservation: ['timelines'],
+  takeover: [],
   terminal: [],
   noticeReceipts: []
 } as const satisfies Record<ConsumerKind, readonly (typeof sessionFacts[number])[]>
@@ -60,6 +69,7 @@ type ConsumerFacts<K extends ConsumerKind> = Pick<State,
     K extends 'noticeReceipts' ? 'noticeReadReceipts' : never)>
 export type RetainedConsumerScope = {
   readonly sessionIds: readonly string[]
+  readonly takeoverSource?: string | undefined
   readonly navigation: boolean
   readonly activeFile?: { readonly workspaceId: string; readonly visible: boolean }
   readonly terminalAssociation?: true
@@ -106,6 +116,7 @@ const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; li
 // One group per shared reader. Only primary visible Panes consume navigation.
 const sharedReaders = new Map<ConsumerKind | 'navigation', Set<RetainedConsumerScope>>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
+const takeoverReaders = new Map<string, Set<RetainedConsumerScope>>()
 const goalReaders = new Map<string, Set<RetainedConsumerScope>>()
 const panesByRegion = new Map<string, Set<RetainedConsumerScope>>()
 const panesByTab = new Map<string, Set<RetainedConsumerScope>>()
@@ -141,7 +152,8 @@ function changedConfiguration(before: State['config'], after: State['config']): 
       before?.appearance.terminalFontSize !== after?.appearance.terminalFontSize,
     composer: workspace || executor || prior?.completion !== next?.completion,
     reactions: prior?.completion.composerShortcuts !== next?.completion.composerShortcuts,
-    workbenchTab: true
+    workbenchTab: true,
+    speaker: true
   }
 }
 
@@ -286,6 +298,19 @@ function notify(current: State, previous: State): void {
   }
   const graph = currentCoreSpatialGraph(), beforeGraph = observedGoalGraph
   observedGoalGraph = graph
+  // A receiving Agent changes feedback on its source card. Route the invalidation
+  // by canonical Session, leaving Runtime and placement checks to the projection.
+  if (takeoverReaders.size && (current.sessions !== previous.sessions || graph?.regions !== beforeGraph?.regions)) {
+    const slot = sessionPresentationReplacementPosition(previous.sessions, current.sessions)
+    if (slot === undefined || graph?.regions !== beforeGraph?.regions) {
+      for (const readers of takeoverReaders.values()) for (const reader of readers) changed.add(reader)
+    } else {
+      for (const row of [previous.sessions[slot], current.sessions[slot]]) {
+        const id = row?.kind === 'agent' && row.creation?.takeover?.source.agentSessionId
+        if (id) for (const reader of takeoverReaders.get(id) ?? []) changed.add(reader)
+      }
+    }
+  }
   if (graph && panesByRegion.size && previous.demands !== current.demands) {
     const addDiscussion = (id: string) => {
       // Missing and explicitly unassigned (null) produce different file contexts.
@@ -365,7 +390,9 @@ function notify(current: State, previous: State): void {
       if (!scopes) continue
       const previousSession = (before ??= sessionPresentationById(previous.sessions)).get(id)
       const nextSession = (after ??= sessionPresentationById(current.sessions)).get(id)
-      if (previousSession === nextSession) continue
+      // The last row can stay in place while a second occurrence appears or disappears.
+      if (previousSession === nextSession &&
+        uniqueSessionPresentation(previous.sessions, id) === uniqueSessionPresentation(current.sessions, id)) continue
       const prior = previousSession?.kind === 'agent' ? previousSession.control : undefined
       const next = nextSession?.kind === 'agent' ? nextSession.control : undefined
       const identityChanged = prior?.hostId !== next?.hostId || prior?.agentSessionId !== next?.agentSessionId
@@ -479,7 +506,8 @@ function routeGoalReader(scope: RetainedConsumerScope, session: State['sessions'
 
 function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listener: Listener): () => void {
   const group = kind === 'sessionPane' && scope.navigation ? 'navigation' : kind
-  const shared = sharedFacts[kind].length && !scope.activeFile
+  const shared = sharedFacts[kind].length && !scope.activeFile &&
+    (scope.sessionIds.length || (kind !== 'speaker' && kind !== 'timelineObservation'))
   let listeners = listenersByScope.get(scope)?.listeners
   if (!listeners) {
     listeners = new Set()
@@ -488,6 +516,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
     if (presentationId !== undefined)
       routeGoalReader(scope, sessionPresentationById(useAppStore.getState().sessions).get(presentationId))
     if (shared) indexScope(sharedReaders, group, scope)
+    if (scope.takeoverSource) indexScope(takeoverReaders, scope.takeoverSource, scope)
     if (scope.activeFile?.visible) indexScope(activeFileReaders, scope.activeFile.workspaceId, scope)
     if (scope.pane?.regionId !== undefined) indexScope(panesByRegion, scope.pane.regionId, scope)
     if (scope.pane?.tabId) { indexScope(panesByTab, scope.pane.tabId, scope); routePaneZone(scope, useAppStore.getState()) }
@@ -510,6 +539,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
       if (listenersByScope.get(scope)?.goalKey !== undefined) routeGoalReader(scope, undefined)
       listenersByScope.delete(scope)
       if (shared) removeScope(sharedReaders, group, scope)
+      if (scope.takeoverSource) removeScope(takeoverReaders, scope.takeoverSource, scope)
       if (scope.activeFile?.visible) removeScope(activeFileReaders, scope.activeFile.workspaceId, scope)
       if (scope.pane?.regionId !== undefined) removeScope(panesByRegion, scope.pane.regionId, scope)
       if (scope.terminal) removeScope(terminalsByHost, scope.terminal.hostId, scope)

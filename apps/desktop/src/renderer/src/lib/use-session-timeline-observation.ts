@@ -1,8 +1,9 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { SessionHistoryReference } from '../../../shared/contracts'
 import { useAppStore } from '../store'
 import { uniqueSessionPresentation } from './session-presentation'
+import { useObservedAppStore } from './use-observed-app-store'
 
 /** Register an open consumer of one original captured Timeline. */
 export function useSessionTimelineObservation(
@@ -12,8 +13,9 @@ export function useSessionTimelineObservation(
 ): { status: 'unrequested' | 'loading' | 'ready' | 'unavailable'; error: string | null; retry(): void } {
   const hostId = source?.hostId, agentSessionId = source?.agentSessionId
   const active = enabled && presentationId !== null && hostId !== undefined && agentSessionId !== undefined
-  const retain = useAppStore(state => state.observeTimeline)
-  const { error, ready } = useAppStore(useShallow(state => {
+  const scope = useMemo(() => ({ sessionIds: active ? [presentationId] : [], navigation: false }), [active, presentationId])
+  const retain = useObservedAppStore('timelineObservation', active, scope, state => state.observeTimeline)
+  const { error, ready } = useObservedAppStore('timelineObservation', active, scope, useShallow(state => {
     if (!active || presentationId === null) return { error: null, ready: false }
     const session = uniqueSessionPresentation(state.sessions, presentationId)
     if (session?.kind !== 'agent' || session.control.hostId !== hostId || session.control.agentSessionId !== agentSessionId) {

@@ -19,6 +19,7 @@ import type { AgentSessionControl, SessionHistoryReference } from '../../../shar
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from '../lib/agent-focus'
 import { focusTimelineForSession, type FocusContext } from '../lib/focus-context'
 import { useAppStore } from '../store'
+import { useObservedAppStore } from '../lib/use-observed-app-store'
 import { FOCUS_TIMELINE_HEIGHT_MAX, FOCUS_TIMELINE_HEIGHT_MIN } from '../lib/focus-timeline-height'
 import { FOCUS_TIMELINE_NAME_WIDTH_DEFAULT, FOCUS_TIMELINE_NAME_WIDTH_MIN, FOCUS_TIMELINE_NAME_WIDTH_MAX } from '../lib/focus-timeline-name-width'
 import { useSidebarResize } from '../hooks/useSidebarResize'
@@ -28,7 +29,7 @@ import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { useChannelActorProfiles, channelProfileKey } from '../lib/use-channel-actor-profiles'
 import { useConversationSelfLabel } from '@agentmux/client-ui/platform'
 import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
-import { currentConversationSenderDetails, currentConversationSpeakerMetadata, type FocusDescribeSpeaker } from '../lib/conversation-sender-details'
+import { createConversationSpeakerFactsSelector, createConversationSpeakerMetadataReader, currentConversationSenderDetails, type FocusDescribeSpeaker } from '../lib/conversation-sender-details'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { semanticStatusStale } from '@agentmux/core/agent-status'
 import { createFirstPromptSelector, sessionPresentationById } from '../lib/session-presentation'
@@ -79,7 +80,12 @@ const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
 // Keep the temporary Store snapshot outside the long-lived resolver's closure scope.
 function focusSpeakerMetadata(ids: readonly string[]) {
   const state = useAppStore.getState()
-  return new Map(ids.map(id => [id, currentConversationSpeakerMetadata(id, { sessions: state.sessions, config: state.config, workspaces: state.config?.workspaces ?? [], agentNames: state.agentNames, timelines: state.timelines, scratchTopicSnapshots: state.scratchTopicSnapshots, spaceObjectIcons: state.spaceObjectIcons })]))
+  const read = createConversationSpeakerMetadataReader({
+    sessions: state.sessions, config: state.config, workspaces: state.config?.workspaces ?? [],
+    agentNames: state.agentNames, timelines: state.timelines, scratchTopicSnapshots: state.scratchTopicSnapshots,
+    spaceObjectIcons: state.spaceObjectIcons
+  })
+  return new Map(ids.map(id => [id, read(id)]))
 }
 
 function focusSpeakerResolver(selfLabel: string, profiles?: ReturnType<typeof useChannelActorProfiles>, metadataById?: ReturnType<typeof focusSpeakerMetadata>): FocusDescribeSpeaker {
@@ -111,33 +117,15 @@ function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visibl
   }, [messages])
   const profiles = useChannelActorProfiles(external, owner, visible)
   const ids = useMemo(() => [...new Set(messages.flatMap(message => message.speaker?.role === 'agent' ? [message.speaker.id] : []))], [messages])
-  const selectFacts = useMemo(() => {
-    let previous: unknown[] = [], result: unknown[] = []
-    return (state: ReturnType<typeof useAppStore.getState>) => {
-      if (!ids.length) return result
-      const sessions = sessionPresentationById(state.sessions)
-      const inputs = [state.config, state.scratchTopicSnapshots, state.spaceObjectIcons, ...ids.flatMap(id => {
-        const session = sessions.get(id)
-        return [session?.kind, session?.label, session?.kind === 'agent' ? session.providerId : undefined,
-          session?.hostId, session?.workspacePath, state.agentNames[id], state.timelines[id]]
-      })]
-      if (inputs.length === previous.length && inputs.every((value, index) => Object.is(value, previous[index]))) return result
-      previous = inputs
-      result = ids.flatMap(id => {
-        const metadata = currentConversationSpeakerMetadata(id, { sessions: state.sessions, config: state.config, workspaces: state.config?.workspaces ?? [], agentNames: state.agentNames, timelines: state.timelines, scratchTopicSnapshots: state.scratchTopicSnapshots, spaceObjectIcons: state.spaceObjectIcons })
-        return [id, metadata?.label, metadata?.providerId, metadata?.project?.workspaceId,
-          metadata?.project?.name, metadata?.project?.path, metadata?.project?.branch,
-          metadata?.mote?.objectKey, metadata?.mote?.workspaceId,
-          metadata?.mote?.topicId, metadata?.mote?.icon]
-      })
-      return result
-    }
-  }, [ids])
-  const facts = useAppStore(useShallow(selectFacts))
+  const selectFacts = useMemo(() => createConversationSpeakerFactsSelector(ids), [ids])
+  const scope = useMemo(() => ({ sessionIds: visible ? ids : [], navigation: false }), [ids, visible])
+  const facts = useObservedAppStore('speaker', visible, scope, useShallow(selectFacts))
+  const topics = useObservedAppStore('speaker', visible, scope, state => state.scratchTopicSnapshots)
+  const icons = useObservedAppStore('speaker', visible, scope, state => state.spaceObjectIcons)
   const selfLabel = useConversationSelfLabel()
   return useMemo(() => {
     return focusSpeakerResolver(selfLabel, profiles, ids.length ? focusSpeakerMetadata(ids) : undefined)
-  }, [ids, facts, profiles, selfLabel])
+  }, [ids, facts, topics, icons, profiles, selfLabel])
 }
 
 type LatestInputs = { messages: readonly ConversationRecord[]; loading: boolean; error: Error | null; observationError: Error | null; windowFrozen: boolean; windowIncomplete: boolean; refresh(): Promise<void> }
@@ -302,7 +290,7 @@ function trackAgentFacts(session: Parameters<typeof observeAgentSession>[0], now
 function createTrackAgentSelector(sessionId: string, now: number) {
   let previous: WeakRef<Parameters<typeof observeAgentSession>[0]> | undefined
   let facts: ReturnType<typeof trackAgentFacts> | undefined
-  return (state: ReturnType<typeof useAppStore.getState>) => {
+  return (state: Pick<ReturnType<typeof useAppStore.getState>, 'sessions'>) => {
     const row = sessionPresentationById(state.sessions).get(sessionId)
     const agent = row?.kind === 'agent' ? row : undefined
     if (agent && agent === previous?.deref()) return facts
@@ -339,22 +327,24 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const gutter = useRef<HTMLSpanElement>(null)
   const originalSource = !!context?.access || mountedMessages
   const trackHost = context?.hostId ?? track.inputReference?.hostId ?? identity?.hostId
-  const localIdentity = useAppStore(state => observing && !originalSource && trackHost !== undefined &&
+  const follow = observing && !originalSource && trackHost !== undefined
+  const scope = useMemo(() => ({ sessionIds: follow ? [sessionId] : [], navigation: false }), [follow, sessionId])
+  const localIdentity = useObservedAppStore('timeTrack', observing, scope, state => follow &&
     sessionPresentationById(state.sessions).get(sessionId)?.hostId === trackHost)
   // Coalesce Store notifications only until this row renders. A new work record
   // must pair with the latest heartbeat at the same instant as Core's projection.
   const observedAt = Date.now()
   const selectAgent = localIdentity ? createTrackAgentSelector(sessionId, observedAt) : () => undefined
-  const local = useAppStore(useShallow(selectAgent))
+  const local = useObservedAppStore('timeTrack', observing, scope, useShallow(selectAgent))
   const source = context?.access?.session
   const agent = source?.kind === 'agent' ? trackAgentFacts(source, observedAt) : local
-  const userName = useAppStore(state => localIdentity ? state.agentNames[sessionId] : undefined)
+  const userName = useObservedAppStore('timeTrack', observing, scope, state => localIdentity ? state.agentNames[sessionId] : undefined)
   const sessionControl = agent?.control
   const canonicalSessionId = sessionControl?.agentSessionId ?? context?.control?.agentSessionId ?? context?.access?.identity.agentSessionId
   const selectPrompt = useMemo(() => createFirstPromptSelector(sessionId), [sessionId])
   const selectWork = useMemo(() => createFocusWorkSelector(sessionId), [sessionId])
-  const firstPrompt = useAppStore(state => local && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) ? selectPrompt(state) : null)
-  const localWorkItems = useAppStore(state => localIdentity && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)
+  const firstPrompt = useObservedAppStore('timeTrack', observing, scope, state => local && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) ? selectPrompt(state) : null)
+  const localWorkItems = useObservedAppStore('timeTrack', observing, scope, state => localIdentity && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)
     ? selectWork(state) : EMPTY_FOCUS_WORK_ITEMS)
   const timeline = context?.access?.timeline
   useSessionTimelineObservation(sessionId, sessionControl,
