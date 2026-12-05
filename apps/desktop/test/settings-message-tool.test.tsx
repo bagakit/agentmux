@@ -43,8 +43,11 @@ it('separates Messages from Automation across the real catalog, Overview, naviga
   const groups = settingsNavGroups('')
   const messages = groups.find(group => group.id === 'messages')!
   expect(messages.title).toBe('Messages')
-  expect(messages.items.map(item => item.title)).toEqual(['User Input', 'Conversation', 'A2A', 'Prompts'])
-  expect(messages.items.map(item => item.id)).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'prompts'])
+  expect(messages.items.map(item => item.title)).toEqual(['User Input', 'Conversation', 'Prompts'])
+  expect(messages.items.map(item => item.id)).toEqual(['message-tool', 'inapp-conversation', 'prompts'])
+  expect(messages.domain).toBe('User Interface')
+  expect(groups.find(group => group.id === 'agents')?.items.find(item => item.id === 'a2a'))
+    .toMatchObject({ title: 'A2A', branch: 'Communication' })
   const automation = groups.find(group => group.id === 'automation')!
   expect(automation.title).toBe('Automation')
   expect(automation.items.map(item => item.title)).toEqual(['Schedules', 'Hooks', 'Continuous Progress', 'Continuation', 'Check-in'])

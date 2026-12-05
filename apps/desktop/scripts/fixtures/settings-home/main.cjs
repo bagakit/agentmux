@@ -105,6 +105,11 @@ app.whenReady().then(async () => {
     assert.ok(checks.frameScrolls.every(owner=>owner.top===0&&owner.left===0),'Settings frame ancestors remain anchored around the original reader')
     const file = name + '.png'
     if (mode === 'domains') {
+      // Hidden windows can finish layout before their current pane's artwork is decoded.
+      await read(`Promise.all(Array.from(document.querySelectorAll('[data-settings-overview] img, [data-settings-pane]:not([hidden]) img'))
+        .filter(img => img.checkVisibility() && img.loading !== 'lazy')
+        .map(img => img.decode())).then(() => true)`)
+      await settle()
       const [width, height] = checks.viewport
       const scale = 1 / await read('devicePixelRatio')
       const snapshot = await bounded(win.webContents.debugger.sendCommand('Page.captureScreenshot', {
