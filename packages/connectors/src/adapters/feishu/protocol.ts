@@ -3,6 +3,12 @@ import { AgentMuxError } from '@agentmux/core'
 /** Native message request body limit, measured after JSON encoding. */
 export const FEISHU_MESSAGE_BODY_BYTES = 30 * 1024
 
+export function feishuCodeFence(text: string, minimum = 1): string {
+  let length = minimum
+  for (const match of text.matchAll(/`+/gu)) length = Math.max(length, match[0].length + 1)
+  return '`'.repeat(length)
+}
+
 export function feishuFailure(code: string): never {
   throw new AgentMuxError('The original Feishu operation could not be confirmed. Existing Agents are retained.', code)
 }

@@ -3,20 +3,15 @@ import remarkParse from 'remark-parse'
 import remarkGfm from 'remark-gfm'
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly'
 import remarkStringify from 'remark-stringify'
-import { FEISHU_MESSAGE_BODY_BYTES } from './message.js'
+import { FEISHU_MESSAGE_BODY_BYTES, feishuCodeFence } from './protocol.js'
 import type { Nodes, Table } from 'mdast'
 
 import type { PublicationTextFragment } from '../../publication-store.js'
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly).use(remarkStringify)
 const source = (text: string, node: Nodes) => text.slice(node.position!.start.offset!, node.position!.end.offset!)
-function longestTicks(text: string, minimum = 0): number {
-  let length = minimum
-  for (const match of text.matchAll(/`+/gu)) length = Math.max(length, match[0].length)
-  return length
-}
 const codeSpan = (text: string) => {
-  const fence = '`'.repeat(longestTicks(text) + 1)
+  const fence = feishuCodeFence(text)
   return /[\r\n]/u.test(text) ? `\n\n${fence.repeat(3)}text\n${text}\n${fence.repeat(3)}\n\n` : `${fence} ${text} ${fence}`
 }
 /** Native extension tags in authored prose remain literal, never new mentions.
@@ -135,7 +130,7 @@ export function fragmentFeishuReply(text: string, fits: (part: PublicationTextFr
       // (including original CRLF and trailing whitespace) remains exact slices.
       const nodeStart = node.position!.start.offset! - start, nodeEnd = node.position!.end.offset! - start
       const opening = raw.slice(nodeStart).match(/^ {0,3}(`{3,}|~{3,})[^\r\n]*(?:\r?\n|$)/u)
-      const fence = opening?.[1] ?? '`'.repeat(longestTicks(raw, 2) + 1)
+      const fence = opening?.[1] ?? feishuCodeFence(raw, 3)
       const prefix = opening?.[0] ?? fence + (node.lang ?? '') + '\n'
       const closing = raw.slice(0, nodeEnd).match(/(?:^|\n)[ \t]*(`{3,}|~{3,})[ \t]*$/u)
       const contentEnd = closing ? nodeEnd - closing[0].length : nodeEnd

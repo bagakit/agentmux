@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ConnectionApplication } from '@agentmux/core/connections'
 import type { VerifiedIngressEvent } from '../../durable-ingress.js'
-import { feishuFailure, feishuIdentity, feishuObject as object, feishuTextBody } from './protocol.js'
+import { feishuCodeFence, feishuFailure, feishuIdentity, feishuObject as object, feishuTextBody } from './protocol.js'
 export { FEISHU_MESSAGE_BODY_BYTES, feishuFailure, feishuIdentity, feishuTextBody } from './protocol.js'
 
 export const FEISHU_MESSAGE_EVENT = 'im.message.receive_v1'
@@ -48,6 +48,14 @@ function sharedChatBody(content: string, domain: string): string {
   return `[转发的飞书群名片：${chatId}](https://${host}/client/chat/open?openChatId=${chatId})`
 }
 
+const postFields = new Map<string, readonly string[]>([
+  ['text', ['tag', 'text', 'style', 'un_escape']],
+  ['a', ['tag', 'text', 'href', 'style']],
+  ['at', ['tag', 'user_id', 'user_name', 'style']],
+  ['img', ['tag', 'image_key', 'width', 'height', 'style']],
+  ['code_block', ['tag', 'text', 'language']]
+])
+
 /** Inbound post at-nodes reference mention keys, not the outbound user-id namespace. Images retain an explicit unread position. */
 function postBody(content: string, mentions: FeishuMessageEvent['event']['message']['mentions'], botOpenId: string): { body: string; mentioned: boolean } {
   const parsed = object(JSON.parse(content))
@@ -68,10 +76,17 @@ function postBody(content: string, mentions: FeishuMessageEvent['event']['messag
   let mentioned = false, imageOrdinal = 0
   const paragraphs = post.content.map(paragraph => {
     if (!Array.isArray(paragraph)) feishuFailure('FEISHU_CONTENT_INVALID')
-    return paragraph.map(value => {
+    return paragraph.map((value, index) => {
       const node = object(value)
-      const fields = node.tag === 'text' ? ['tag', 'text', 'style', 'un_escape'] : node.tag === 'a' ? ['tag', 'text', 'href', 'style'] : node.tag === 'at' ? ['tag', 'user_id', 'user_name', 'style'] : node.tag === 'img' ? ['tag', 'image_key', 'width', 'height', 'style'] : []
-      if (!fields.length || Object.keys(node).some(key => !fields.includes(key)) || node.style !== undefined && (!Array.isArray(node.style) || node.style.some(style => !['bold', 'underline', 'lineThrough', 'italic'].includes(style)))) feishuFailure('FEISHU_CONTENT_INVALID')
+      const fields = typeof node.tag === 'string' && postFields.get(node.tag)
+      if (!fields || Object.keys(node).some(key => !fields.includes(key)) || node.style !== undefined && (!Array.isArray(node.style) || node.style.some(style => !['bold', 'underline', 'lineThrough', 'italic'].includes(style)))) feishuFailure('FEISHU_CONTENT_INVALID')
+      if (node.tag === 'code_block') {
+        const { text, language = '' } = node
+        if (typeof text !== 'string' || typeof language !== 'string' || /[`\u0000-\u001f\u007f\u2028\u2029]/u.test(language)) feishuFailure('FEISHU_CONTENT_INVALID')
+        const fence = feishuCodeFence(text, 3)
+        const block = fence + language + '\n' + text + (text.endsWith('\n') ? '' : '\n') + fence
+        return (index ? '\n' : '') + block + (index + 1 < paragraph.length ? '\n' : '')
+      }
       if (node.tag === 'text') {
         if (typeof node.text !== 'string' || node.un_escape !== undefined && node.un_escape !== false) feishuFailure('FEISHU_CONTENT_INVALID')
         return node.text
