@@ -16,7 +16,9 @@ export const scopeKey = (target: MotePreferencesTarget, mote: string) => JSON.st
 // The row exists exactly while enabled and holds the last observed position.
 // Receipts outlive this row. Sharing the grant database keeps the read of the
 // committed source position, the receipt and its deduplication in one transaction.
-const latestIndex = 'CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id);'
+const latestIndex = `
+  CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id);
+  CREATE INDEX IF NOT EXISTS context_ready_page ON context_ready(scope,id);`
 const schema = `
   CREATE TABLE IF NOT EXISTS context_hooks (
     subscription TEXT PRIMARY KEY REFERENCES subscriptions(id), through INTEGER NOT NULL);
@@ -157,10 +159,21 @@ export class AutomationJournal {
       }
       return { events: [], next: null, buckets }
     }
-    const rows = db.prepare(`SELECT id, at, subscription AS subscriptionId, schedule AS scheduleId,
-      submission AS submissionId, through FROM context_ready INDEXED BY context_ready_window
-      WHERE scope=? AND at>=? AND at<? AND id<? ORDER BY id DESC LIMIT ?`)
-      .all(scope, from, to, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as unknown as AutomationHookReceipt[]
+    // Dense windows and refreshes anchored at an earlier ID need at most one
+    // indexed page. For a sparse window, switch to its time index rather than
+    // walking unrelated history. Receipt IDs need not follow wall-clock order.
+    const select = `SELECT id, at, subscription AS subscriptionId, schedule AS scheduleId,
+      submission AS submissionId, through FROM context_ready`
+    const cursor = before ?? Number.MAX_SAFE_INTEGER
+    const recent = db.prepare(`${select} INDEXED BY context_ready_page
+      WHERE scope=? AND id<? ORDER BY id DESC LIMIT ?`).all(scope,cursor,limit+1) as unknown as AutomationHookReceipt[]
+    let rows = recent.filter(event=>event.at>=from && event.at<to)
+    if (recent.length>limit && rows.length<=limit) {
+      const remaining = db.prepare(`${select} INDEXED BY context_ready_window
+        WHERE scope=? AND at>=? AND at<? AND id<? ORDER BY id DESC LIMIT ?`)
+        .all(scope,from,to,recent.at(-1)!.id,limit+1-rows.length) as unknown as AutomationHookReceipt[]
+      rows = rows.concat(remaining)
+    }
     const events = rows.slice(0, limit)
     const rules = this.rules
     if (rules) for (const event of events) {

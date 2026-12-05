@@ -6,11 +6,26 @@ import { api } from './api'
 import type { CalendarPreviews } from './mote-calendar-preview'
 import type { CalendarCellLine } from './mote-calendar-range'
 
+type OpenRange = { first: number; next: number | null }
+
+// Only coalesce intervals proved contiguous by a page. A Home can have gaps in
+// its receipt IDs and several refresh bursts can leave multiple unopened gaps.
+function includePage(opened: OpenRange[] = [], first: number, next: number | null) {
+  const ranges: OpenRange[] = []
+  for (const page of [...opened, { first, next }].sort((a, b) => b.first - a.first)) {
+    const last = ranges.at(-1)
+    if (!last || (last.next !== null && last.next > page.first)) ranges.push({ ...page })
+    else if (last.next !== null && (page.next === null || page.next < last.next)) last.next = page.next
+  }
+  return ranges
+}
+
 type History = {
   key: string
   buckets: ReadonlyMap<number, AutomationHookBucket>
   events: AutomationHookReceipt[]
   next: number | null
+  opened?: OpenRange[]
   refreshFailed?: boolean
   failedPage?: number
 }
@@ -72,13 +87,13 @@ export function useCalendarHooks(target: MotePreferencesTarget | null, { from, t
         if (!current) return
         if (query.bucketStarts) return setHistory({ key, events, next, buckets: new Map(buckets.map(bucket => [bucket.from, bucket])) })
         const receipts = new Map(prior?.events.map(item => [item.id, item]))
-        const overlap = events.some(item => receipts.has(item.id))
+        const opened = includePage(prior?.opened, before ?? events[0]?.id ?? 0, next)
         for (const item of events) receipts.set(item.id, item)
         const refreshFailed = before === undefined
           ? !!prior && next !== null && await recheckOlder(prior.events, next, events.length, receipts)
           : !!prior?.refreshFailed
         if (current) setHistory({ key, events: [...receipts.values()], buckets: empty.buckets, refreshFailed,
-          next: before === undefined && prior && overlap ? prior.next : next })
+          opened, next: opened[0]?.next ?? null })
       } catch {
         if (current) setHistory({ ...(prior ?? empty), key, ...(before === undefined ? { refreshFailed: true } : { failedPage: before }) })
       } finally {

@@ -31,7 +31,6 @@ function timing(rule: HookRule) {
 // A hypothetical platform event and the last saved settings only. The Host classifies and delivers real events.
 function Outcome({ hook, archived, event }: { hook: AutomationHook; archived: boolean; event: Event }) {
   const { context, rules } = hook
-  if (archived) return <p>This Mote is archived. Restore it before expecting new activity.</p>
   if (!context) return <p>Subscription status and reading limits are unknown. Refresh or check Subscriptions.
     {!hook.executable && ' Event execution unavailable for this source.'}</p>
   if (context.archive) return <p>History only. New messages cannot start a run. Share a live chat in Access &amp; Permissions.</p>
@@ -43,6 +42,7 @@ function Outcome({ hook, archived, event }: { hook: AutomationHook; archived: bo
   if (!rule) return <p>No run. {exact ? 'This rule is paused.' : 'There is no rule for this event.'}
     {event === 'mention' && ' No group rule is enabled either.'}</p>
   return <>
+    {archived && <p>Archiving this Mote leaves existing rules on. Pause this rule to stop new runs.</p>}
     {event === 'mention' && <p>{rule.event === 'mention'
       ? 'A platform-confirmed @mention takes priority. It counts once.'
       : 'No @mention rule is enabled, so the group rule handles this once.'}</p>}

@@ -31,9 +31,9 @@ function milliseconds(seconds: string) {
   return /^\d+(?:\.\d{1,3})?$/.test(seconds) ? Math.round(Number(seconds) * 1000) : NaN
 }
 
-export function HookRuleEditor({ event, rule, available, saving, onSave, receiving, drafts, draftKey }: {
+export function HookRuleEditor({ event, rule, available, executable, saving, onSave, receiving, drafts, draftKey }: {
   drafts: HookDrafts; draftKey: string
-  event: HookRule['event']; receiving: boolean | undefined; rule: HookRule | undefined; available: boolean; saving: boolean
+  event: HookRule['event']; receiving: boolean | undefined; rule: HookRule | undefined; available: boolean; executable: boolean; saving: boolean
   onSave(enabled: boolean, input: RuleInput): Promise<boolean>
 }) {
   const [draft, edit] = useState(() => drafts.get(draftKey))
@@ -43,7 +43,7 @@ export function HookRuleEditor({ event, rule, available, saving, onSave, receivi
     edit(value)
   }
   const title = hookLabels[event]
-  const state = !rule?.enabled ? 'Paused' : !available ? 'Unavailable' : receiving === false
+  const state = !rule?.enabled ? 'Paused' : !executable ? 'Unavailable' : receiving === false
     ? 'Waiting for subscription' : receiving ? 'Enabled' : 'Status unknown'
   const revision = rule?.revision ?? 0
   const open = () => setDraft({
