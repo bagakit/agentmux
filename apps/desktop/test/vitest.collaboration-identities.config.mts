@@ -11,7 +11,7 @@ export const identityMutations = [
   { name: 'original-owner', file: 'main/runtime-controller.ts', before: 'hostId === reference.hostId)', after: "hostId === 'another-owner')" },
   { name: 'ipc-consumer', file: 'main/ipc.ts', before: 'args.runtime.sessionHistorySource(reference)', after: 'args.runtime.sessionHistorySources()' },
   { name: 'map-consumer', file: 'renderer/src/components/AgentCollaborationMap.tsx', before: 'wanted, catalog.agents, enabled, facts.config?.hosts', after: 'wanted, catalog.agents, false, facts.config?.hosts' },
-  { name: 'partial-observation', file: 'renderer/src/lib/focus-history-sources.ts', before: 'api.sessions.historySources({ observation: true })', after: 'api.sessions.historySources()' },
+  { name: 'partial-observation', file: 'renderer/src/lib/focus-history-sources.ts', before: 'api.sessions.historySources({ observation: true, page: true,', after: 'api.sessions.historySources({ page: true,' },
   { name: 'identity-check', file: 'renderer/src/lib/use-collaboration-identities.ts', before: 'result.source.agentSessionId !== reference.agentSessionId', after: 'false' },
   { name: 'late-owner-result', file: 'renderer/src/lib/use-collaboration-identities.ts', before: 'if (!accepted()) return\n          const read = { reference, source: result.source', after: 'const read = { reference, source: result.source' },
   { name: 'pending-connection-result', file: 'renderer/src/lib/use-collaboration-identities.ts', before: 'current() && !request.invalidated', after: 'current()' },

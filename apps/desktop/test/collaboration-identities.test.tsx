@@ -44,7 +44,11 @@ it('keeps successful Host metadata and the failed Host prior sources visible wit
   let history!: ReturnType<typeof useFocusHistorySources>
   function Catalogue() { history = useFocusHistorySources(true); return <output>{history.error}</output> }
   await dom.render(<Catalogue />); await act(async () => history.refresh())
-  expect(history.sources.map(source => source.agentSessionId)).toEqual(['new-local', 'kept'])
+  // Catalogue insertion order is independent of presentation order. A retained
+  // remote descriptor must not be reattributed to the Host that refreshed.
+  expect(history.sources).toHaveLength(2)
+  expect(history.sources).toContainEqual(original[0])
+  expect(history.sources).toContainEqual({ hostId: 'local', agentSessionId: 'new-local', state: 'retired' })
   expect(history.error).toContain('remote: Remote metadata unavailable'); expect(history.available).toBe(false)
   expect(read).toHaveBeenCalledTimes(2)
 })
