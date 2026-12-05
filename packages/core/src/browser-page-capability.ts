@@ -75,8 +75,8 @@ export type BrowserPageCapability = {
  * 计——它们能做任何事，漏掉任何一个都等于没拦。
  */
 export const BROWSER_PAGE_CAPABILITIES: readonly BrowserPageCapability[] = [
-  { name: 'snapshot', effect: 'observe', summary: 'read a bounded ref tree with {scope: "page"|"viewport", within, withinRef, interactiveOnly, maxNodes}; includes counts, truncation, omitted documents and missing frames' },
-  { name: 'snapshotText', effect: 'observe', summary: 'read the same bounded observation as text, with refs and completeness; each call replaces the previous snapshot refs' },
+  { name: 'snapshot', effect: 'observe', summary: 'read a bounded ref tree with control states, counts, truncation and frame coverage. Options include scope, within, withinRef, interactiveOnly, maxNodes and changes. snapshot.after(actionPromise, options?) observes once after success' },
+  { name: 'snapshotText', effect: 'observe', summary: 'read the same observation as text. Both forms replace previous refs, including when changes returns no nodes' },
   { name: 'pageInfo', effect: 'observe', summary: 'read the current url and title' },
   { name: 'extractStructured', effect: 'observe', summary: 'read 1–32 declared string/number/boolean fields from the current document or {within, withinRef}; explicit per-field status, bounded previews and a retained JSON result reference, without default values or page actions' },
   { name: 'readDownload', effect: 'observe', summary: 'read a completed Workspace binary download reference with {offset?, maxBytes?}; bounded base64 bytes and revision, without retriggering its download' },
