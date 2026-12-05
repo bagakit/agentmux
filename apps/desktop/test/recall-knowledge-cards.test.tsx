@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseAgentMuxControlReceipt, type AgentMuxControlRequest, type AgentSessionHistoryItem } from '@agentmux/core'
 import { applyNotebookChange, DEFAULT_NOTEBOOK_ID, emptyNotebookState, type NoteResource } from '@agentmux/core/notebook-catalog'
 import { observeNotebookLibraryContent, parseNotebookGraph, readRecallCard, recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
-import { fileUploadRevision } from '@agentmux/core/files'
+import { fileUploadRevision, parseFileCreateResult, parseFileWriteResult, parseFileHistoryResult, type FileHistoryParams } from '@agentmux/core/files'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import * as noteDocument from '@agentmux/client-ui/note/note-document'
@@ -134,7 +134,7 @@ beforeEach(() => {
   changeBook({ kind: 'bind', notebookId: DEFAULT_NOTEBOOK_ID, workface }, 'bind-notes')
   changeBook({ kind: 'register', noteId: 'selected-note', title: 'Research note', resource: resource(path) }, 'selected-note-register')
   workbench.useAppStore.setState({
-    config: { ...composerConfig, workspaces: [workspace] }, recallCardIntents: {}, tabs: {}, sessions: [],
+    config: { ...composerConfig, workspaces: [workspace] }, conversationLandmarkIntents: {}, recallCardIntents: {}, tabs: {}, sessions: [],
     spaceZoneBindings: { [workface.zoneId]: { spaceId, workspaceId: workspace.id, directoryPath: workspace.path, relations: { [spaceId]: false } } }
   })
   useNotebookLibrary.setState({ state: catalog })
@@ -157,7 +157,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
-it.each(['Conversation', 'Message menu', 'Message menu retry', 'Input history'])('saves one selected original message to today’s Daily from %s', async surface => {
+it.each(['Conversation', 'Message menu', 'Message menu retry', 'Lost point receipt', 'Lost Daily receipt', 'Input history'])('saves one selected original message to today’s Daily from %s', async surface => {
   const originalText = '**An idea** to keep.\n\nThese supporting details belong to the same record.'
   const conversation = originalConversation([{ kind: 'text', text: originalText }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
@@ -202,8 +202,23 @@ it.each(['Conversation', 'Message menu', 'Message menu retry', 'Input history'])
   expect(api.landmarks.list).not.toHaveBeenCalled()
   const daily = recallDailyAddress(new Date())
   const more = bookmark.closest('.log-turn')?.querySelector<HTMLButtonElement>('.conversation-actions-trigger')
-  const retry = surface === 'Message menu retry'
-  if (retry) vi.mocked(workbench.persistRecallCardIntent).mockRejectedValueOnce(new Error('Desktop storage is busy'))
+  const pointRetry = surface === 'Lost point receipt', check = surface === 'Lost Daily receipt'
+  const retry = surface === 'Message menu retry' || pointRetry || check
+  if (pointRetry) {
+    const apply = vi.mocked(api.landmarks.apply).getMockImplementation()!
+    vi.mocked(api.landmarks.apply).mockImplementationOnce(async input => {
+      await apply(input)
+      throw new Error('Lost original point reply')
+    }).mockImplementationOnce(async input => {
+      expect(input).toEqual(vi.mocked(api.landmarks.apply).mock.calls[0]![0])
+      return { ...scope, revision: points.length, points, recordedOperation: { input, actor, revision: points.length } }
+    })
+  } else if (check) {
+    vi.mocked(api.files.createPublic).mockImplementationOnce(async input => {
+      await originalFiles.create(input)
+      throw new Error('Lost original Daily reply')
+    })
+  } else if (retry) vi.mocked(workbench.persistRecallCardIntent).mockRejectedValueOnce(new Error('Desktop storage is busy'))
   if (surface === 'Message menu' || retry) {
     await act(async () => more!.click())
     const save = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === '收藏今日日记')!
@@ -211,10 +226,11 @@ it.each(['Conversation', 'Message menu', 'Message menu retry', 'Input history'])
     await act(async () => save.click())
     if (retry) {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"][data-capture-result]')!
-      expect(dialog.textContent).toContain('阅读点已保留，笔记尚未写入，请稍后重试')
-      expect(api.files.createPublic).not.toHaveBeenCalled()
+      expect(dialog.textContent).toContain(check ? '检查原笔记不会重复写入' : pointRetry ? '阅读点保存尚未确认' : '阅读点已保留，笔记尚未写入，请稍后重试')
+      expect(api.files.createPublic).toHaveBeenCalledTimes(check ? 1 : 0)
+      if (check) vi.mocked(api.landmarks.list).mockRejectedValue(new Error('A readback does not require the original point catalog'))
       expect(api.files.writePublic).not.toHaveBeenCalled()
-      const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === '重试收藏')!
+      const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === (check ? '检查上次保存' : '重试收藏'))!
       await act(async () => { button.focus(); button.click() })
       expect(document.activeElement).toBe(dialog.querySelector('[aria-label="关闭收藏到今日日记"]'))
     }
@@ -239,12 +255,13 @@ it.each(['Conversation', 'Message menu', 'Message menu retry', 'Input history'])
   expect(files.get(daily.path)).toContain('These supporting details belong to the same record.')
   expect(recallCardBlocks(note.note.content)[0]?.body?.[0]?.content?.[0]).toMatchObject({ text: 'An idea', marks: [{ type: 'bold' }] })
   expect(files.get(daily.path)).not.toContain('Unselected neighbour.')
-  expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(retry ? 2 : 1)
+  expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(retry && !check ? 2 : 1)
   await act(async () => bookmark.click())
   for (let attempt = 0; attempt < 30 && bookmark.getAttribute('aria-busy'); attempt++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
   expect(bookmark.dataset.saved).toBe('true')
   expect(document.querySelector('.recall-card-preview')).not.toBeNull()
-  expect(api.landmarks.apply).toHaveBeenCalledTimes(1)
+  expect(api.landmarks.apply).toHaveBeenCalledTimes(pointRetry ? 2 : 1)
+  expect(workbench.useAppStore.getState().conversationLandmarkIntents).toEqual({})
   expect(api.files.createPublic).toHaveBeenCalledTimes(1)
   expect(api.files.writePublic).not.toHaveBeenCalled()
 })
@@ -921,6 +938,17 @@ it('checks the same Daily after midnight without replaying its unconfirmed creat
   }
 })
 
+function captureHistory(input: FileHistoryParams, status: 'committed' | 'not-applied' | 'prepared', before: string, after: string,
+  originalResource: NoteResource = resource(input.expectedResource.path)) {
+  const { eventId, expectedResource, noteId } = input
+  if (!eventId) throw Error('Expected an exact history check')
+  const current = resource(expectedResource.path), at = date.getTime()
+  return parseFileHistoryResult({ resource: expectedResource, result: { status: 'read', noteId, resource: current, hasMore: false,
+    batches: [{ batchId: eventId, actor, from: at, to: at, eventIds: [eventId] }],
+    entries: [{ eventId, batchId: eventId, sequence: 1, noteId, resource: current, originalResource,
+      at, actor, parentEventId: null, status, operation: 'edit', baseRevision: revision(before), revision: revision(after) }] } }, input)
+}
+
 it('keeps the exact pending destination after a lost write reply and checks the same file without a duplicate write', async () => {
   const conversation = originalConversation([
     { kind: 'text', text: 'The visible text.' },
@@ -940,10 +968,7 @@ it('keeps the exact pending destination after a lost write reply and checks the 
     expect(input.path).toBe(path)
     const saved = read(path), { eventId, expectedResource } = input
     if (saved.status !== 'read' || !eventId || !expectedResource) throw new Error('Original saved history fixture is incomplete.')
-    const original = resource(path), noteId = 'selected-note'
-    return { resource: expectedResource, result: { status: 'read', noteId, resource: original, batches: [], hasMore: false,
-      entries: [{ eventId, batchId: eventId, sequence: 1, noteId, resource: original, originalResource: original,
-        at: date.getTime(), actor, parentEventId: null, status: 'committed', operation: 'edit', baseRevision: revision(body), revision: saved.document.revision }] } }
+    return captureHistory(input, 'committed', body, saved.document.content)
   })
   await expect(saveRecallCard(card, null, date)).rejects.toThrow('Check the original Recall save')
   await display(<ConversationRecallCard card={card} />)
@@ -955,6 +980,72 @@ it('keeps the exact pending destination after a lost write reply and checks the 
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
   expect(api.files.createPublic).not.toHaveBeenCalled()
   expect(workbench.useAppStore.getState().recallCardIntents).toEqual({})
+})
+
+it.each(['NOTEBOOK_JOURNAL_UNCONFIRMED', 'NOTE_BASELINE_UNAVAILABLE', 'NOTE_MERGE_UNAVAILABLE'])(
+  'permits an explicit retry after the original writer refuses before IO with %s', async code => {
+    const create = code === 'NOTEBOOK_JOURNAL_UNCONFIRMED'
+    const target = create ? null : catalog.pages['selected-note']!
+    if (create) vi.mocked(api.files.createPublic).mockImplementationOnce(async input => parseFileCreateResult({
+      resource: input.expectedResource, result: { status: 'unknown', code, message: 'Directory unavailable' }
+    }, input))
+    else vi.mocked(api.files.writePublic).mockImplementationOnce(async input => parseFileWriteResult({
+      resource: input.expectedResource, result: { status: 'unknown', code, message: 'Preparation unavailable',
+        noteHistory: { status: 'unconfirmed', eventId: input.operationId, reason: 'Unavailable' } }
+    }, input))
+    await expect(saveRecallCard(card, target, date, null)).rejects.toThrow('尚未写入')
+    expect(workbench.useAppStore.getState().recallCardIntents).toEqual({})
+    expect(files.get(path)).toBe(body)
+    expect(files.has(recallDailyAddress(date).path)).toBe(false)
+    const result = await saveRecallCard(card, target, date, null)
+    const saved = readNoteDocument(files.get(result.page.resource.path)!)
+    expect(saved.status === 'valid' && recallCardBlocks(saved.note.content)).toMatchObject([{ blockId: result.blockId, card }])
+  })
+
+it('keeps an uncertain physical write even when its diagnostic text suggests a preflight failure', async () => {
+  const page = catalog.pages['selected-note']!
+  vi.mocked(api.files.writePublic).mockImplementationOnce(async input => parseFileWriteResult({
+    resource: input.expectedResource, result: { status: 'unknown', code: 'FILE_WRITE_UNCONFIRMED', message: 'NOTE_BASELINE_UNAVAILABLE',
+      noteHistory: { status: 'unconfirmed', eventId: input.operationId, reason: 'Original event unconfirmed' } }
+  }, input))
+  await expect(saveRecallCard(card, page, date, null)).rejects.toThrow('unconfirmed')
+  const [held] = Object.values(workbench.useAppStore.getState().recallCardIntents)
+  expect(held?.phase).toBe('checking')
+  await expect(saveRecallCard(card, page, date, null)).rejects.toThrow('Check the original')
+  expect(api.files.writePublic).toHaveBeenCalledTimes(1)
+})
+
+it.each(['missing block', 'wrong revision'])('does not accept the proposed card as a canonical receipt with a %s', async failure => {
+  const page = catalog.pages['selected-note']!
+  vi.mocked(api.files.writePublic).mockImplementationOnce(async input => ({
+    resource: input.expectedResource,
+    result: { status: 'written', revision: revision(failure === 'missing block' ? body : input.content),
+      ...(failure === 'missing block' ? { content: body } : { contentUnavailable: 'Read the saved version separately' }),
+      noteHistory: { status: 'committed', eventId: input.operationId!, batchId: 'original-batch' } }
+  }))
+  await expect(saveRecallCard(card, page, date, null)).rejects.toThrow('检查上次保存')
+  expect(Object.values(workbench.useAppStore.getState().recallCardIntents)).toMatchObject([{ phase: 'checking' }])
+  expect(api.files.writePublic).toHaveBeenCalledTimes(1)
+})
+
+it.each(['committed', 'not-applied'] as const)('settles a %s original operation after the Note path is reused, without replay', async status => {
+  let proposed = ''
+  vi.mocked(api.files.writePublic).mockImplementationOnce(async input => {
+    proposed = input.content
+    throw new Error('Original reply missing')
+  })
+  await expect(saveRecallCard(card, catalog.pages['selected-note']!, date, null)).rejects.toThrow('Original reply missing')
+  const held = Object.values(workbench.useAppStore.getState().recallCardIntents)[0]!
+  files.set(path, serializeNoteDocument(newNoteDocument('Unrelated', 'replacement', 'another-block')))
+  vi.spyOn(api.files, 'historyPublic').mockImplementationOnce(async input => captureHistory(input, 'prepared', body, proposed))
+    .mockImplementationOnce(async input => captureHistory(input, status, body, proposed))
+  await expect(checkRecallCard(card, held.operationId)).rejects.toThrow('尚未确认')
+  expect(Object.values(workbench.useAppStore.getState().recallCardIntents)).toEqual([held])
+  await expect(checkRecallCard(card, held.operationId)).rejects.toThrow(status === 'committed' ? '原笔记已被移走或替换' : '未写入笔记')
+  expect(workbench.useAppStore.getState().recallCardIntents).toEqual({})
+  expect(files.get(path)).toContain('Unrelated')
+  expect(api.files.writePublic).toHaveBeenCalledTimes(1)
+  expect(api.files.createPublic).not.toHaveBeenCalled()
 })
 
 it('keeps the Note untouched on an unconfirmed Recall request and saves one card on retry', async () => {
@@ -1098,10 +1189,8 @@ it('checks the same captured card at the confirmed migrated path without another
     resourceChanges: [{ noteId: daily.noteId, from, to }], directoryChanges: [], operation: null,
     coverage: { resourceChanges: 'retained-committed-operations', directoryChanges: 'retained-committed-operations', conversionIssues: 'latest-directory-observation' } })
   const eventId = intent.writeAttempt!
-  const history = vi.spyOn(api.files, 'historyPublic').mockResolvedValue({ resource: { ...to, zoneId: workface.zoneId, zonePath: to.workspacePath },
-    result: { status: 'read', noteId: daily.noteId, resource: to, batches: [], hasMore: false,
-      entries: [{ eventId, batchId: eventId, sequence: 1, noteId: daily.noteId, resource: to, originalResource: from,
-        at: date.getTime(), actor, parentEventId: null, status: 'committed', operation: 'edit', baseRevision: revision(serializeNoteDocument(daily.note)), revision: revision(savedBody) }] } })
+  const history = vi.spyOn(api.files, 'historyPublic').mockImplementation(async input =>
+    captureHistory(input, 'committed', serializeNoteDocument(daily.note), savedBody, from))
   await expect(checkRecallCard(card, intent.operationId)).resolves.toMatchObject({ page: { noteId: daily.noteId, resource: to }, blockId: intent.operationId })
   expect(history).toHaveBeenCalledWith(expect.objectContaining({ path: to.path, eventId }))
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
