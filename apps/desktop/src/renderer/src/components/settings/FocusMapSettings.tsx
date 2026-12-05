@@ -1,7 +1,9 @@
 import { TextInput } from '@agentmux/client-ui/input'
-import { useState, type CSSProperties } from 'react'
+import { useId, useState, type CSSProperties } from 'react'
 import { FOCUS_MAP_FORMS, FOCUS_MAP_INFORMATION, FOCUS_MAP_LEVEL_COUNTS, focusMapInformationChoices, focusMapPreset, type FocusMapLodLevel, type FocusMapPreferences } from '../../../../shared/focus-map-preferences'
-import { collaborationEnvelope, collaborationVisiblePath } from '../../lib/collaboration-map-geometry'
+import { FocusRelationMarker } from '../FocusRelationMark'
+import { focusRelationStroke } from '../../lib/focus-relation-style'
+import { collaborationEnvelope, collaborationVisibleRoute, collaborationRouteLength } from '../../lib/collaboration-map-geometry'
 import { COLLABORATION_OVERVIEW_MARK_SIZE, collaborationIdentityInk, collaborationMapContentInk, collaborationDistantFaceInk, collaborationMapLod, collaborationMapTextBudget, collaborationOverviewScale, collaborationVisibleHull } from '../../lib/collaboration-map-lod'
 import { collaborationAgentGlyph } from '../../lib/collaboration-map-presentation'
 import type { CollaborationLayoutBox, CollaborationPath } from '../../lib/collaboration-layout-engine'
@@ -50,12 +52,20 @@ export function FocusMapSettings({ value, onChange }: { value: FocusMapPreferenc
  * This preview has no Agent actions, source leases or synthetic activity. */
 export function FocusMapPreview({ value, contexts, lastValid }: { value: FocusMapPreferences; contexts: readonly FocusContext[]; lastValid: boolean }) {
   const [zoom, setZoom] = useState(.82), lod = collaborationMapLod(zoom, value), ink = collaborationMapContentInk(lod.detail)
+  const marker = useId()
+  const line = collaborationVisibleRoute(route, members[0]!, members[1]!, zoom, glyphs[0]!.overviewRadius, glyphs[1]!.overviewRadius, glyphs[0]!.pointRadius, glyphs[1]!.pointRadius, value, glyphs[0]!.distant, glyphs[1]!.distant)
   return <div className="focus-map-preview">
     <label className="focus-map-preview__zoom"><span>Preview zoom</span><input type="range" aria-label="Map preview zoom" min="5" max="140" value={Math.round(zoom * 100)} onChange={event => setZoom(Number(event.target.value) / 100)} /><output>{Math.round(zoom * 100)}%</output></label>
     {lastValid ? <p role="status" className="settings-inline-error">Showing the last valid Map preview. Correct the draft before saving.</p> : null}
     <div className="focus-map-preview__canvas" aria-label="Example Map" data-boundary={value.boundary} data-levels={value.levels.length}>
       <div className="focus-map-preview__world" style={{ width: 400, height: 290, transform: `translate(-50%, -50%) scale(${zoom})` }}>
-        <svg width="400" height="290" aria-hidden="true"><path className="focus-map-preview__contour" d={collaborationEnvelope(area, members, value.boundary)} /><path className="focus-map-preview__route" d={collaborationVisiblePath(route, members[0]!, members[1]!, zoom, glyphs[0]!.overviewRadius, glyphs[1]!.overviewRadius, glyphs[0]!.pointRadius, glyphs[1]!.pointRadius, value, glyphs[0]!.distant, glyphs[1]!.distant)} /><text x="28" y="35">Example project</text></svg>
+        <svg width="400" height="290" aria-hidden="true">
+          <defs><FocusRelationMarker id={marker} kind="communication" zoom={zoom} /></defs>
+          <path className="focus-map-preview__contour" d={collaborationEnvelope(area, members, value.boundary)} />
+          <path className="focus-map-preview__route" d={line.path} markerEnd={`url(#${marker})`}
+            {...focusRelationStroke('communication', collaborationRouteLength(line.points) * zoom)} />
+          <text x="28" y="35">Example project</text>
+        </svg>
         {members.map((box, index) => {
           const glyph = glyphs[index]!, hull = collaborationVisibleHull(box, zoom, glyph.overviewRadius, glyph.pointRadius, value, glyph.distant), context = contexts[index] ?? contexts[0]!, scale = collaborationOverviewScale(box, zoom, glyph.overviewRadius * 2, glyph.distant), identityInk = collaborationIdentityInk(hull.width, zoom, lod.identity, scale, COLLABORATION_OVERVIEW_MARK_SIZE / 2)
           return <div key={box.id} className="focus-map-preview__agent" style={{ left: hull.x, top: hull.y, width: hull.width, height: hull.height, borderRadius: hull.radius }}>

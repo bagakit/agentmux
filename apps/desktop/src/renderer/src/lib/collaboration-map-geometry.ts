@@ -95,6 +95,12 @@ export function collaborationVisibleRoute(route: CollaborationPath, source: Coll
   return { path: relationPathData(points[0]!, segments), points }
 }
 
+/** Control-polygon budget shared by captions, static line patterns and motion.
+ * Use the already clipped geometry without measuring a mounted SVG. */
+export function collaborationRouteLength(points: readonly { x: number; y: number }[]) {
+  return points.reduce((total, point, index) => index ? total + Math.hypot(point.x - points[index - 1]!.x, point.y - points[index - 1]!.y) : 0, 0)
+}
+
 export function collaborationVisiblePath(...args: Parameters<typeof collaborationVisibleRoute>) {
   return collaborationVisibleRoute(...args).path
 }

@@ -37,7 +37,7 @@
 .focus-map-preview__world { position: absolute; left: 50%; top: 50%; transform-origin: center; }
 .focus-map-preview__world > svg { position: absolute; overflow: visible; }
 .focus-map-preview__world text { fill: var(--text-2); font: 16px sans-serif; }
-.focus-map-preview__route { fill: none; stroke: var(--green); stroke-width: 2; }
+.focus-map-preview__route { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .focus-map-preview__agent { position: absolute; background: var(--surface-1); border: 1px solid var(--line); overflow: hidden; }
 .focus-map-preview__identity { position: absolute; inset: 0; }
 .focus-map-preview__agent:has(> .focus-map-preview__closed) { background: transparent; border-color: transparent; overflow: visible; }
