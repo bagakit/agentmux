@@ -1,5 +1,16 @@
 # AgentMux connectors
 
+[Identity connectors and context](../../docs/architecture/context/README.md) describes the two independent entry points.
+
+| Platform identity | Registry | Use |
+| --- | --- | --- |
+| User | [createUserContextChannels](src/human/index.ts) | Supply channel signals to Human Context and carry out an individually approved user action. See [amux context](../core/guides/modules/context.md). |
+| Agent | [createBuiltinConnectionAdapters](src/agent/index.ts) | Connect Agent conversations, including a Mote's Bot, to external chat apps. See [publication](../../docs/architecture/conversation.md#connector-publication). |
+
+A shared platform ID never selects an identity. Each registry uses its own credentials and permissions. The rest of this guide covers Agent identity connectors.
+
+## Agent identity connectors
+
 `@agentmux/connectors` connects AgentMux Agent conversations to external chat apps. Built-in adapters are `feishu` for Feishu (`open.feishu.cn`) and Lark (`open.larksuite.com`), `discord`, `telegram`, and `slack`. See [Telegram text conversations](#telegram-text-conversations) and [Slack setup and limits](../../docs/guides/slack-channel.md). Each adapter declares which of the following features a Host can use.
 
 - receive group and direct messages, authenticate them, store each event durably before acknowledging the platform, and submit messages from authorized members as Agent input;

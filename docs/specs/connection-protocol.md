@@ -1,6 +1,6 @@
 # Connection 公共协议
 
-本文是 `connection.*` 与 `space.mote.connection.*` 公共方法的调用合同：宿主怎样接入、谁可以调用、写操作的身份与回执，以及每组方法的效果边界。字段与签名唯一见下文各组链接的 Core 合同文件和严格解析（`packages/core/src/*-contract.ts`、`*-codec.ts`），本文不复制字段表。产品行为归[外部对话渠道与群聊连接](../design/behavior/conversation-channels.md)和[外部对话应用接入](../design/behavior/settings-and-observation.md#外部对话应用接入)；宿主实现与平台 adapter 见 [`@agentmux/connectors`](../../packages/connectors/README.md)；命令用法以所运行版本的 `amux connection --help` / `--skill` 为准（[connection 指南](../../packages/core/guides/modules/connection.md)）。源码中存在某个方法，不代表它已打包、安装或在某个平台完成验收。
+[身份连接器与上下文总览](../architecture/context/README.md)说明两类连接器的职责。Agent 身份连接器使用 `connection.*` 与 `space.mote.connection.*`。Human Context 经 AMUX 使用 [`context.*`](#用户上下文渠道)。本文说明公共方法的调用合同：宿主怎样接入、谁可以调用、写操作的身份与回执，以及每组方法的效果边界。字段与签名唯一见下文各组链接的 Core 合同文件和严格解析（`packages/core/src/*-contract.ts`、`*-codec.ts`），本文不复制字段表。产品行为归[外部对话渠道与群聊连接](../design/behavior/conversation-channels.md)和[外部对话应用接入](../design/behavior/settings-and-observation.md#外部对话应用接入)；宿主实现与平台 adapter 见 [`@agentmux/connectors`](../../packages/connectors/README.md)；命令用法以所运行版本的 `amux connection --help` / `--skill` 为准（[connection 指南](../../packages/core/guides/modules/connection.md)）。源码中存在某个方法，不代表它已打包、安装或在某个平台完成验收。
 
 [文档导航](../README.md) · [公共能力入口](public-capabilities.md) · [对话协议](conversation-protocol.md)
 
@@ -14,10 +14,10 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ## 用户上下文渠道
 
-用户渠道与应用连接使用独立的身份协议。行为见[用户上下文与渠道订阅](../design/behavior/motes-and-coordination.md#用户上下文与渠道订阅)，公共类型及校验见 [UserContextPort 与 UserContextChannel](../../packages/core/src/user-context.ts)，命令与配置见 [amux context --skill](../../packages/core/guides/modules/context.md)。宿主经 `AgentMuxRpcServiceOptions.userContext` 注入原 owner。没有该端口时仅此组操作不可用，不向其他 Host 转发。
+用户身份连接器向 Human Context 提供渠道接口。订阅和代办由 AMUX 授权。行为见[用户上下文与渠道订阅](../design/behavior/motes-and-coordination.md#用户上下文与渠道订阅)，公共类型及校验见 [UserContextPort](../../packages/core/src/context/amux.ts) 和 [UserContextChannel](../../packages/core/src/context/human.ts)，命令与配置见 [amux context --skill](../../packages/core/guides/modules/context.md)。宿主经 `AgentMuxRpcServiceOptions.userContext` 注入原 owner。没有该端口时仅此组操作不可用，不向其他 Host 转发。
 
 - 本机用户通过 `context.subscribe` 把明确的用户渠道授给一个 Mote。该授权涵盖这一渠道已保留和未来采集的消息。订阅 ID 不可复用到其他目标，撤销后重试原订阅也不能恢复。当前只支持本机用户 `local`。Agent 需要原 Session 凭据、当前 Main 身份、原资源和内部成员事实，并通过原连接器的外部受众检查。原 Bot 绑定和 Profile 分享均不能代替授权。
-- `context.ls` 访问一个 Mote 的有效订阅，`context.profile` 读取原 Profile 的可见文字。Host 将渠道信号及进度写入原会话库同目录的 `user-context.sqlite`，不复制 Profile 配置。渠道以适配器、账号和会话标识，原消息 ID 在渠道内去重。每次 `context.sync` 将一页和原生游标一起提交，失败保留上次进度并返回 `issue`。手动同步与 Schedule 共用同一路径。已确认的内部心跳异步启动采集，已冻结的提示保持原样，新的心跳指引按现有采用机制生效。采集可能晚于本轮读取。
+- `context.ls` 访问一个 Mote 的有效订阅，`context.profile` 读取原 Profile 的可见文字。Host 将渠道信号及进度写入原会话库同目录的 `user-context.sqlite`，不复制 Profile 配置。渠道以适配器、账号和会话标识，原消息 ID 在渠道内去重。有时间窗的适配器通过 `openWindow` 给出首个游标，Host 在首次请求前保存。每次 `context.sync` 将一页和原生游标一起提交，失败保留上次进度并返回 `issue`。续页失败后，支持重开窗口的渠道可用 `restartWindow: true` 从该窗口首页重读，成功前保留旧游标，重复消息不重复入库，不改变已阅位置。适配器完成账号认证后，在读取会话前通过 Host 复核原订阅。手动同步与 Schedule 共用同一路径。已确认的内部心跳异步启动采集，已冻结的提示保持原样，新的心跳指引按现有采用机制生效。采集可能晚于本轮读取。
 - `context.events` 默认从该订阅的已阅位置列摘要，`context.read` 取同一渠道的详情，`context.review` 以属于原渠道的序号单调推进。初版保存首次观测的消息及附件引用，不下载附件，也不保证回补后续编辑、撤回、未获授权或接口未返回的历史。撤销停止该订阅访问，保留本机记录与原回执。
 - 只有本机用户能通过 `context.approve` 确认原订阅、来源、正文和操作 ID。批准不发送。`context.send` 只消费原批准。适配器先核对原账号，在外部写入前必须调用并等待一次 `assertCurrent`。Host 复核原权限并将该操作持久占用为未知，只有核实平台发送回执才能改为已发送。未到这一边界的认证失败保留原批准。未知时沿 `context.inspect` 和原平台核实，不自动重发。`context.revoke` 撤销有效授权及尚未使用的批准，不撤回在途操作。
 

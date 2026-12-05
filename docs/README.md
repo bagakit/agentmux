@@ -36,7 +36,7 @@
 | 终端输入、显示与回放 | [字节与 Attachment](architecture/terminal-runtime.md) · [键盘、复制和输入法](architecture/terminal-interaction-layers.md) · [颜色与外观](architecture/terminal-appearance.md) | [终端语义](../packages/terminal-semantics/README.md) |
 | 读对话与发消息 | [对话总览](architecture/conversation.md) · [Desktop 阅读](architecture/conversation.md#desktop-阅读链) · [输入与邮箱](architecture/conversation.md#输入与-mailbox) | [记录、分页与覆盖](specs/conversation-protocol.md) · [共享 UI](../packages/client-ui/README.md) |
 | 内置指令、信封与链接 | [AMUX 模板与编译](architecture/amux-protocols.md) | [信封和对象链接格式](specs/amux-protocol.md) |
-| 外部聊天与交付 | [发布链路](architecture/conversation.md#connector-publication) · [连接器的消费与验证](architecture/conversation.md#连接器的消费与验证) | [Connection 协议](specs/connection-protocol.md) · [连接器包](../packages/connectors/README.md) |
+| 外部聊天与交付 | [身份连接器与上下文总览](architecture/context/README.md) · [发布链路](architecture/conversation.md#connector-publication) · [连接器的消费与验证](architecture/conversation.md#连接器的消费与验证) | [Connection 协议](specs/connection-protocol.md) · [连接器包](../packages/connectors/README.md) |
 | 目标与定时执行 | [Automation 宿主接入](architecture/system-ownership.md#automation) | [Demand](../packages/demand/README.md) · [Cadence](../packages/cadence/README.md) |
 | 文件、Git 与笔记 | [文件操作和工作树](architecture/files-and-git.md) · [Git 阅读界面](../apps/desktop/src/renderer/src/features/git/README.md) · [Note 保存与对账](architecture/note-editing.md) | [Note 格式与存储](specs/note-markdown.md) · [卡片格式样本](design/recall-card-format-review.md) |
 | 浏览器、窗口与系统能力 | [弹层与原生网页](architecture/ui-layering.md) · [原生 Desktop](architecture/native-desktop.md) | [展示 ABI](specs/browser-presentation-abi.md) · [媒体资源合同](specs/browser-presentation-resource-contract.md) |

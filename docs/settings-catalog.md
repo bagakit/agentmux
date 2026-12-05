@@ -25,7 +25,7 @@ AppConfig 偏好的 GUI 与 CLI 写入都经过唯一 [Main ConfigOwner](../apps
 
 | 页面 | 可修改的内容或其他能力 | CLI 范围 | 字段与编辑入口 |
 | --- | --- | --- | --- |
-| My Profile | 本人称呼、头像、协作背景；是否分享给新 Agent。头像为界面资料，分享开关不代表访问隔离。 | `amux settings inspect profile`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/profile.tsx)、[字段](../apps/host/src/mote-user-profile.ts)、[Main](../apps/desktop/src/main/settings/modules/profile.ts) |
+| My Profile | 本人称呼、头像、协作背景；是否分享给新 Agent。头像为界面资料，分享开关不代表访问隔离。 | `amux settings inspect profile`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/profile.tsx)、[字段](../apps/host/src/context/human/profile.ts)、[Main](../apps/desktop/src/main/settings/modules/profile.ts) |
 | Mobile | 原手机／浏览器连接链接、设备身份、活动与撤销。接入权限不限于聊天；移动端通信与展示复用共同对话语义。 | `amux device ls`、`amux device link`、`amux device revoke`；已认证设备沿 `amux device hello` 命名自身。 | [原设备页](../apps/desktop/src/renderer/src/components/settings/DeviceManagementSettings.tsx)、[公共设备合同](../packages/core/src/public-rpc-device.ts)、[Desktop 接线](../apps/desktop/src/main/device-management-ipc.ts)、[原 Host Authority](design/behavior/public-control.md#手机版-relay-连接) |
 | Appearance | 五款 App 品牌图标、App 主题身份与明暗、终端主题与字号、Source/Diff 编辑字号及继承选项；Notes 正文另设。 | `amux settings inspect appearance`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/appearance.tsx)、[Main](../apps/desktop/src/main/settings/modules/appearance.ts) |
 | Notifications | 通知模式和声音。 | `amux settings inspect notifications`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/notifications.tsx)、[模式解析](../apps/desktop/src/shared/notification-presentation.ts)、[Main](../apps/desktop/src/main/settings/modules/notifications.ts) |

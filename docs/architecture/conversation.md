@@ -500,6 +500,8 @@ Desktop 的 [Mote 快捷配置](../../apps/desktop/src/renderer/src/components/M
 
 ## Connector publication
 
+这里的发布链路使用 Agent 身份连接器。用户账号、两侧上下文与跨身份授权见[身份连接器与上下文总览](context/README.md)。
+
 ### 连接器的 Host 组合与设置路由
 
 [`startAgentMuxHost`](../../apps/host/src/host.ts) 把连接器挂在语义 Host 上；[`createHostConnectionOwner`](../../apps/host/src/connections.ts) 组合一份连接存储、接收器、publication、外部输入授权，以及 Mote 私聊和资料操作。普通 `MOTE.md` 偏好与默认身份的写入由 Host 内部的文件 owner 消费；公开 profile／PNG 由显式的 client 准备，之后 parent 的推进不依赖 Desktop 回调。执行客户端来自同一 Host 的配置，连接器托管身份与 Agent 执行身份分别保留。
