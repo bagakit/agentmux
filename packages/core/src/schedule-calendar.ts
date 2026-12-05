@@ -1,7 +1,7 @@
-import { scheduleOriginalAt, type SchedulePromptSelection } from './continuous-progress-definition.js'
+import { scheduleOriginalAt, schedulePromptRevisions, type SchedulePromptSelection } from './continuous-progress-definition.js'
 import { AgentMuxError } from './errors.js'
 import { DateTime } from 'luxon'
-import { nextIntervalOccurrence } from '@agentmux/cadence'
+import { latestIntervalOccurrence, nextIntervalOccurrence } from '@agentmux/cadence'
 import { isAgentSchedule, type ContinuousProgressLoop } from './continuous-progress-scheduler.js'
 import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from './agent-schedule.js'
 
@@ -124,10 +124,19 @@ export function scheduleOccurrenceTimeReserved(record: Readonly<ContinuousProgre
   return record.occurrenceOverrides?.entries.some(edit => edit.originalAt !== originalAt && (edit.originalAt === at || edit.at === at)) ?? false
 }
 
+function reservedTimes(entries: NonNullable<ContinuousProgressLoop['occurrenceOverrides']>['entries']): Set<number> {
+  const times = new Set<number>()
+  for (const { originalAt, at } of entries) {
+    times.add(originalAt)
+    if (at !== null) times.add(at)
+  }
+  return times
+}
+
 /** The occurrence cursor and any calendar forecast use the same sparse edits. */
 export function editedScheduleOccurrence(record: Readonly<ContinuousProgressLoop>, boundary: number, direction: 1 | -1): number | null {
   const entries = record.occurrenceOverrides!.entries
-  const adjusted = new Set(entries.flatMap(change => change.at === null ? [change.originalAt] : [change.originalAt, change.at]))
+  const adjusted = reservedTimes(entries)
   let regular = regularScheduleAt(record, boundary, direction)
   while (regular !== null && adjusted.has(regular)) regular = regularScheduleAt(record, regular + direction, direction)
   for (const { at } of entries) {
@@ -136,6 +145,49 @@ export function editedScheduleOccurrence(record: Readonly<ContinuousProgressLoop
   return regular
 }
 
+
+/** The scheduler and interval edits must agree on the single eligible overdue occurrence. */
+export function latestScheduleOccurrence(record: ContinuousProgressLoop, now: number): number {
+  const due = record.nextCheckAt
+  if (record.occurrenceOverrides) return Math.max(due, editedScheduleOccurrence(record, now, -1) ?? due)
+  if (record.calendar) return latestCalendarOccurrence(record.calendar, due, now)
+  return record.everyMs === undefined ? due : latestIntervalOccurrence(due, now, record.everyMs)
+}
+
+export function nextScheduleOccurrence(record: ContinuousProgressLoop, occurrenceAt: number, now: number): number | null {
+  if (record.occurrenceOverrides) return editedScheduleOccurrence(record, Math.max(occurrenceAt, now) + 1, 1)
+  if (record.calendar) return nextCalendarOccurrence(record.calendar, Math.max(occurrenceAt, now))
+  return record.everyMs === undefined ? null : nextIntervalOccurrence(occurrenceAt, now, record.everyMs)
+}
+
+/** Change only the cadence. Keep prior moves, skips, due work and individually edited slots. */
+export function scheduleIntervalChange(record: ContinuousProgressLoop, everyMs: number, now: number):
+  Pick<ContinuousProgressLoop, 'everyMs' | 'occurrenceOverrides'> {
+  if (record.everyMs === undefined) throw new AgentMuxError('Only an interval arrangement can change interval.', 'SCHEDULE_CANCELLED')
+  const overrides = record.occurrenceOverrides
+  if (everyMs === record.everyMs || !supportsScheduleOccurrenceOverrides(record)) return { everyMs }
+  const cutoff = Math.max(now, record.lastOccurrenceAt ?? -1)
+  let anchorAt = overrides ? nextRegularScheduleOccurrence(record, record.nextCheckAt) ?? overrides.anchorAt : record.nextCheckAt
+  const entries = [...(overrides?.entries ?? [])]
+  const reserved = reservedTimes(entries)
+  function retain(at: number) {
+    if (reserved.has(at)) return
+    entries.push({ originalAt: at, at })
+    reserved.add(at)
+  }
+  if (anchorAt <= cutoff) {
+    const next = nextIntervalOccurrence(anchorAt, cutoff, everyMs)
+    if (next === null) throw new AgentMuxError('The new interval has no representable future time.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
+    anchorAt = next
+    retain(record.nextCheckAt)
+    retain(latestScheduleOccurrence(record, cutoff))
+  }
+  for (const { originalAt } of schedulePromptRevisions(record)) {
+    if (originalAt !== undefined && originalAt > cutoff &&
+        (originalAt < anchorAt || (originalAt - anchorAt) % everyMs !== 0)) retain(originalAt)
+  }
+  return entries.length || overrides ? { everyMs, occurrenceOverrides: { entries, anchorAt } } : { everyMs }
+}
 
 export type ScheduleOccurrenceWindow = Readonly<{ from: number; to: number }>
 /** A display reference to the original record, never an input claim or mutation receipt. */
@@ -204,7 +256,7 @@ export function projectScheduleOccurrences(records: readonly Readonly<Continuous
     if (record.lastOccurrenceAt !== undefined) add(record, record.lastOccurrenceAt, 'last-accepted')
     if (!canForecast(record)) continue
     const after = Math.max(now, record.nextCheckAt + 1, window.from)
-    const originalSlots = new Set(edits.flatMap(edit => edit.at === null ? [edit.originalAt] : [edit.originalAt, edit.at]))
+    const originalSlots = reservedTimes(edits)
     for (const edit of edits) if (edit.at !== null && edit.at >= after)
       add(record, edit.at, 'projected', undefined, edit.originalAt === edit.at ? undefined : edit.originalAt)
     if (record.everyMs !== undefined) {
