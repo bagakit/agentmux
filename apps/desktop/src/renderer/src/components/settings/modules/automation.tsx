@@ -1,34 +1,65 @@
 import { normalizeAgentContinuityPolicy } from '@agentmux/core/agent-session-recovery'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { AutomationDefaults } from '../../../../../shared/automation-preferences'
+import { resolveAutomationPreferences } from '../../../../../shared/automation-preferences'
+import { AutomationHooksPane } from '../automation/AutomationHooksPane'
+import { CheckInDefaultsPane, ProgressDefaultsPane, ScheduleDefaultsPane } from '../automation/TaskDefaults'
 import { ContinuationSettingsPane } from '../ContinuationSettingsPane'
-import { AutomationDefaultsSettingsPane, AUTOMATION_DEFAULTS_SEARCH_TARGETS, automationDefaultsSavedSummary } from '../AutomationDefaultsSettingsPane'
 import { saveContinuitySettings } from '../save-continuity-settings'
 import type { SettingsModule } from '../settings-catalog'
-import { SettingsConceptSummary } from '../SettingsConceptSummary'
-import { saveConfigSlice } from '../save-config-slice'
 
-async function saveDefaults(value: AutomationDefaults, expected: AutomationDefaults): Promise<void> {
-  await saveConfigSlice((current, defaults: AutomationDefaults) => ({ ...current, automation: { ...current.automation, ...defaults } }), value, expected)
-}
+export const schedulesSettingsModule = {
+  // Keep the original public settings destination for the first Automation page.
+  id: 'automation', archetype: 'preference', group: 'automation', title: 'Schedules', icon: semanticIconComponent('object.schedule'),
+  description: 'Choose the timezone for new scheduled tasks.',
+  keywords: 'calendar schedule time zone arrangement 自动化 日历 安排 定时 时区',
+  searchTargets: [{ id: 'calendarTimezone', title: 'Default arrangement timezone', keywords: 'calendar system IANA local 时区 安排' }],
+  savedSummary: config => resolveAutomationPreferences(config.automation).calendarTimezone || 'System timezone',
+  Pane: ScheduleDefaultsPane
+} as const satisfies SettingsModule
 
-export const automationSettingsModule = {
-  id: 'automation', archetype: 'preference', group: 'messages', title: 'Automation', icon: semanticIconComponent('object.automation'),
-  description: 'Continue interrupted work and set defaults for new tasks.',
-  keywords: 'automation progress calendar schedule quiet follow-up interruption continuation 自动化 持续推进 日历 安排 静默 续行',
+export const hooksSettingsModule = {
+  id: 'automation-hooks', archetype: 'console', group: 'automation', title: 'Hooks', icon: semanticIconComponent('object.workflow'),
+  description: 'Record new chat activity in a Mote’s Calendar at heartbeat.',
+  keywords: 'Mote event trigger heartbeat source subscription calendar 事件 触发 来源 订阅 日历',
+  savedSummary: () => 'Calendar records by Mote and source',
+  Pane: AutomationHooksPane
+} as const satisfies SettingsModule
+
+export const progressSettingsModule = {
+  id: 'automation-progress', archetype: 'preference', group: 'automation', title: 'Continuous Progress', icon: semanticIconComponent('object.automation-continuous'),
+  description: 'Set the interval and prompt for new progress tasks.',
+  keywords: 'periodic minutes interval instruction 自动化 持续推进',
+  searchTargets: [
+    { id: 'progressIntervalMs', title: 'Default progress interval', keywords: 'periodic minutes check interval 周期 持续推进' },
+    { id: 'progressPrompt', title: 'Default progress prompt', keywords: 'periodic instruction 提示词' }
+  ],
+  savedSummary: config => `${resolveAutomationPreferences(config.automation).progressIntervalMs / 60_000} min`,
+  Pane: ProgressDefaultsPane
+} as const satisfies SettingsModule
+
+export const continuationSettingsModule = {
+  id: 'automation-continuation', archetype: 'preference', group: 'automation', title: 'Continuation', icon: semanticIconComponent('action.resume'),
+  description: 'Choose whether to continue interrupted work after recovery.',
+  keywords: 'interruption recovery fallback 自动化 续行 中断 恢复',
   searchTargets: [
     { id: 'continuationEnabled', title: 'Continue interrupted work', keywords: 'send continuation after recovery 续行' },
-    { id: 'activeInterruptionFallback', title: 'Use active state when interruption detection is unsupported', keywords: 'provider unsupported active fallback off 兜底 中断' },
-    ...AUTOMATION_DEFAULTS_SEARCH_TARGETS
+    { id: 'activeInterruptionFallback', title: 'Use active state when interruption detection is unsupported', keywords: 'provider unsupported active fallback off 兜底 中断' }
   ],
-  savedSummary: config => `Continuation ${normalizeAgentContinuityPolicy(config.continuity).continuationEnabled ? 'on' : 'off'} · ${automationDefaultsSavedSummary(config.automation)}`,
-  Pane({ config }) {
-    return <div className="settings-pane-stack" data-automation-settings>
-      <SettingsConceptSummary icon="object.automation" title="Keep work moving between turns"
-        description="Control continuation after recovery and the defaults used by new automated tasks."
-        steps={[{ label: 'Recover', detail: 'Reconnect interrupted work.' }, { label: 'Continue', detail: 'Apply your continuation preferences.' }, { label: 'Check in', detail: 'Use progress and follow-up defaults.' }]} />
-      <ContinuationSettingsPane preferences={config.continuity} onSave={saveContinuitySettings} />
-      <AutomationDefaultsSettingsPane preferences={config.automation} onSave={saveDefaults} />
-    </div>
-  }
+  savedSummary: config => normalizeAgentContinuityPolicy(config.continuity).continuationEnabled ? 'Continue interrupted work' : 'No continuation',
+  Pane: ({ config }) => <ContinuationSettingsPane preferences={config.continuity} onSave={saveContinuitySettings} />
+} as const satisfies SettingsModule
+
+export const checkInSettingsModule = {
+  id: 'automation-check-in', archetype: 'preference', group: 'automation', title: 'Check-in', icon: semanticIconComponent('action.reply'),
+  description: 'Set quiet hours and follow-up limits for new schedules.',
+  keywords: 'check in quiet follow-up silence interval budget 自动化 静默 跟进',
+  searchTargets: [
+    { id: 'checkInQuietStart', title: 'Quiet period starts', keywords: 'follow-up quiet start 静默' },
+    { id: 'checkInQuietEnd', title: 'Quiet period ends', keywords: 'follow-up quiet end 静默' },
+    { id: 'checkInSilenceMs', title: 'Minimum silence before follow-up', keywords: 'quiet follow-up hours 沉默' },
+    { id: 'checkInMinIntervalMs', title: 'Minimum follow-up interval', keywords: 'quiet follow-up hours 间隔' },
+    { id: 'checkInDailyBudget', title: 'Daily follow-up budget', keywords: 'quiet follow-up local day attempts 每日 预算' }
+  ],
+  savedSummary: config => `Up to ${resolveAutomationPreferences(config.automation).checkInDailyBudget} per day`,
+  Pane: CheckInDefaultsPane
 } as const satisfies SettingsModule

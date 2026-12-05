@@ -13,13 +13,13 @@ import { useSettingDraftRecord } from '../use-setting-draft'
 import { SettingsSaveBar, useSettingsSave } from '../SettingsSaveBar'
 import { saveConfigSlice } from '../save-config-slice'
 import { configValuesEqual } from '../../../../../shared/config-edit'
-import { InAppConversationPreferences, type InAppConversationValues } from '../InAppConversationPreferences'
-import '../inapp-conversation-settings.css'
+import { ConversationPreferences, type ConversationValues } from '../ConversationPreferences'
+import '../conversation-settings.css'
 
-export const inappConversationSettingsModule = {
+export const conversationSettingsModule = {
   id: 'inapp-conversation', archetype: 'preference',
   group: 'messages',
-  title: 'InApp',
+  title: 'Conversation',
   description: 'Conversation detail, send receipts and shared input preferences.',
   icon: semanticIconComponent('object.conversations'),
   keywords: 'inapp in-app conversation activity terminal view reading input messages 对话 应用内 阅读 消息',
@@ -42,52 +42,52 @@ export const inappConversationSettingsModule = {
     const theme = getThemeCatalog(config.appearance.customThemes).items.find(item => item.id === (config.appearance.themeId ?? DEFAULT_THEME_ID))
     const question = 'Summarize the proposed changes.'
     const answer = 'The input keeps your draft while you switch views. **Review the changes** before sending the next message.'
-    const draft = useSettingDraftRecord<InAppConversationValues>({ level: config.appearance.conversationDetailLevel,
+    const draft = useSettingDraftRecord<ConversationValues>({ level: config.appearance.conversationDetailLevel,
       showReceipts: config.appearance.conversationShowSendReceipts, confirmedReceipt: config.appearance.conversationConfirmedSendReceipt }, configValuesEqual)
     const save = useSettingsSave()
     async function commit() {
       const submitted = draft.beginSave()
       const committed = await save.run(async () => {
-        await saveConfigSlice((current, value: InAppConversationValues) => ({ ...current, appearance: { ...current.appearance,
+        await saveConfigSlice((current, value: ConversationValues) => ({ ...current, appearance: { ...current.appearance,
           conversationDetailLevel: value.level, conversationShowSendReceipts: value.showReceipts, conversationConfirmedSendReceipt: value.confirmedReceipt } }), submitted.value, submitted.expected)
       })
       submitted.finish(committed)
     }
-    return <div className="settings-pane-stack inapp-conversation" data-inapp-conversation-settings>
-      <InAppConversationPreferences value={draft.value} onChange={draft.setField} active={active} />
-      <details className="inapp-conversation__view-guide"><summary>Activity and Terminal share one Session</summary>
-      <section className="inapp-conversation__intro" data-settings-field="conversation-view">
+    return <div className="settings-pane-stack conversation-settings" data-conversation-settings>
+      <ConversationPreferences value={draft.value} onChange={draft.setField} active={active} />
+      <details className="conversation-settings__view-guide"><summary>Activity and Terminal share one Session</summary>
+      <section className="conversation-settings__intro" data-settings-field="conversation-view">
         <h3>One Session, two views</h3>
         <p className="settings-group-note">Read messages and work in the same Agent Session. Use Show Activity or Show Terminal in its input toolbar to switch that Agent’s view.</p>
-        <div className="inapp-conversation__session" aria-label="View relationship">
+        <div className="conversation-settings__session" aria-label="View relationship">
           <SemanticIcon name="object.agent" size={17} aria-hidden="true" />
           <strong>One Agent Session</strong><span>Same conversation · Same input draft</span>
         </div>
-        <div className="inapp-conversation__views" aria-label="Conversation view examples">
-          <figure className="inapp-conversation__view" data-example-view="activity"><figcaption><SemanticIcon name="object.conversations" size={15} aria-hidden="true" /><strong>Activity</strong><span>Reading example</span></figcaption>
-            <div className="inapp-conversation__activity"><ClientUiProvider platform={platform}><ConversationMessage content={question} speaker={{ role: 'human', id: 'inapp-example-human' }} name="You" messageId="inapp-example-question" compact expandedContent detailsOnlyMetadata />
-              <ConversationMessage content={answer} speaker={{ role: 'agent', id: 'inapp-example-agent' }} name="Review" messageId="inapp-example-answer" compact expandedContent detailsOnlyMetadata /></ClientUiProvider></div>
+        <div className="conversation-settings__views" aria-label="Conversation view examples">
+          <figure className="conversation-settings__view" data-example-view="activity"><figcaption><SemanticIcon name="object.conversations" size={15} aria-hidden="true" /><strong>Activity</strong><span>Reading example</span></figcaption>
+            <div className="conversation-settings__activity"><ClientUiProvider platform={platform}><ConversationMessage content={question} speaker={{ role: 'human', id: 'conversation-example-human' }} name="You" messageId="conversation-example-question" compact expandedContent detailsOnlyMetadata />
+              <ConversationMessage content={answer} speaker={{ role: 'agent', id: 'conversation-example-agent' }} name="Review" messageId="conversation-example-answer" compact expandedContent detailsOnlyMetadata /></ClientUiProvider></div>
           </figure>
-          <figure className="inapp-conversation__view" data-example-view="terminal"><figcaption><SemanticIcon name="object.terminal" size={15} aria-hidden="true" /><strong>Terminal</strong><span>Text example</span></figcaption>
-            <div className="inapp-conversation__terminal"><p><b>You</b><span>{question}</span></p><p><b>Review</b><span>{answer}</span></p></div>
+          <figure className="conversation-settings__view" data-example-view="terminal"><figcaption><SemanticIcon name="object.terminal" size={15} aria-hidden="true" /><strong>Terminal</strong><span>Text example</span></figcaption>
+            <div className="conversation-settings__terminal"><p><b>You</b><span>{question}</span></p><p><b>Review</b><span>{answer}</span></p></div>
           </figure>
         </div>
-        <p className="inapp-conversation__example-note">Illustrative content, not a live Session. The terminal’s actual display is provided by the Agent CLI.</p>
+        <p className="conversation-settings__example-note">Illustrative content, not a live Session. The terminal’s actual display is provided by the Agent CLI.</p>
       </section>
       </details>
-      <section className="inapp-conversation__destination" data-settings-field="input-preferences">
+      <section className="conversation-settings__destination" data-settings-field="input-preferences">
         <div><h3>User Input</h3>
         <p className="settings-group-note">Shared by every view using the same message input.</p>
-        <div className="inapp-conversation__saved" data-inapp-input-summary><span>{layout === 'one-line' ? 'One line' : 'Two lines'}</span><span>Commands <kbd>{completion.command ?? 'Off'}</kbd></span><span>Skills <kbd>{completion.skill ?? 'Off'}</kbd></span><span>Agents & files <kbd>{completion.reference ?? 'Off'}</kbd></span></div></div>
+        <div className="conversation-settings__saved" data-conversation-input-summary><span>{layout === 'one-line' ? 'One line' : 'Two lines'}</span><span>Commands <kbd>{completion.command ?? 'Off'}</kbd></span><span>Skills <kbd>{completion.skill ?? 'Off'}</kbd></span><span>Agents & files <kbd>{completion.reference ?? 'Off'}</kbd></span></div></div>
         <Button type="button" onClick={() => onNavigate('message-tool')}>Open User Input</Button>
       </section>
-      <section className="inapp-conversation__destination" data-settings-field="appearance-preferences">
+      <section className="conversation-settings__destination" data-settings-field="appearance-preferences">
         <div><h3>Appearance</h3>
         <p className="settings-group-note">Shared app colors, typography and reading density.</p>
-        <div className="inapp-conversation__saved" data-inapp-appearance-summary><span>{theme?.value.name ?? 'Unavailable theme'}</span><span>{appearance[0]!.toUpperCase() + appearance.slice(1)} appearance</span></div></div>
+        <div className="conversation-settings__saved" data-conversation-appearance-summary><span>{theme?.value.name ?? 'Unavailable theme'}</span><span>{appearance[0]!.toUpperCase() + appearance.slice(1)} appearance</span></div></div>
         <Button type="button" onClick={() => onNavigate('appearance')}>Open Appearance</Button>
       </section>
-      <section className="inapp-conversation__references" data-settings-field="references">
+      <section className="conversation-settings__references" data-settings-field="references">
         <h3>Reading & controls</h3>
         <p className="settings-group-note">Read the existing keyboard bindings and supported message formats.</p>
         <div className="settings-workflows__inline-action">

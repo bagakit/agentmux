@@ -44,8 +44,6 @@
 .continuation-settings > .settings-pane-actions { position: static; min-height: 0; margin-top: var(--sp-4); padding: var(--sp-3) 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; }
 .continuation-detection { margin-top: var(--sp-3); }
 .continuation-detection .browser-automation-toggle { padding-left: var(--sp-5); }
-.automation-defaults { padding-top: var(--sp-5); border-top: 1px solid var(--line); }
-.automation-defaults-heading h3 { margin: 0 0 var(--sp-2); color: var(--text); font-size: var(--fs-body); font-weight: 600; }
 
 .continuity-duration-editor { gap: var(--sp-2); }
 .continuity-duration-editor > input { width: 116px; }

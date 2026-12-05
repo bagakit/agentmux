@@ -1,20 +1,14 @@
-import { useContext, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
+import { TextInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextSubscription, UserContextResultMap } from '@agentmux/core'
-import { isMoteNewTarget, moteArchiveIssue } from '@agentmux/host/mote-model'
-import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { api } from '../../../lib/api'
-import { moteConnectionTarget } from '../../../lib/mote-connection-default'
-import { useMoteHomes } from '../useMoteHomes'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
-import { ContextHome } from './ContextHome'
-import './context-settings.css'
+import { LocalMotePane, type Home } from './LocalMotePane'
 
 type View = 'access' | 'sources' | 'subscriptions'
-type Home = { target: MotePreferencesTarget; name: string; archived: boolean }
 
 function usePersonalAccount(onVerify?: () => void) {
   const check = useSettingsSave()
@@ -203,30 +197,8 @@ function SubscriptionPage({ home, view, active }: { home: Home; view: View; acti
 }
 
 export function MoteSourcesPane({ active, view, onNavigate }: SettingsPaneProps & { view: View }) {
-  const { scopes, directory, bindings } = useMoteHomes(active)
-  const [selection, select] = useContext(ContextHome)!
-  const homes = scopes.flatMap(scope => {
-    const target = moteConnectionTarget(scope, bindings)
-    return target?.expectedResource.hostId === 'local' ? [{ target, name: scope.topic.title, path: scope.rootPath, id: JSON.stringify(target),
-      archived: !isMoteNewTarget(scope.topic, true), issue: moteArchiveIssue(scope.topic) }] : []
-  })
-  const home = selection ? homes.find(item => item.id === selection) : homes.length === 1 ? homes[0] : undefined
-  return <div className="settings-pane-stack context-settings">
-    <section>
-      {homes.length ? <label>Mote
-        <NativeSelect value={home?.id ?? ''} onChange={event => select(event.target.value)}>
-          <option value="" disabled>Choose a Mote</option>
-          {homes.map(item => <option key={item.id} value={item.id}>{item.name}{item.archived ? ' (archived)' : ''} · {item.path}</option>)}
-        </NativeSelect>
-      </label> : <p role="status">{directory.reading ? 'Loading Motes…' : 'No local Mote home is available.'}</p>}
-      {home && <p className="context-home">Local home <code>{home.path}</code></p>}
-      {home?.archived && <p role="status">Archived Mote. Restore it in Motes to grant new access. Existing access can still be revoked.</p>}
-      {home?.issue && <p role="alert">{home.issue}</p>}
-      {selection && !home && homes.length > 0 && <p role="alert">The selected home is unavailable. Choose a Mote to continue.</p>}
-      {directory.error && <p role="alert">{directory.error}</p>}
-      {!homes.length && !directory.reading && <Button onClick={() => onNavigate('mote')}>Open Motes</Button>}
-    </section>
-    {home && <SubscriptionPage key={home.id} home={home} active={active} view={view} />}
-    {view !== 'access' && <div><Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button></div>}
-  </div>
+  return <LocalMotePane active={active} onNavigate={onNavigate}
+    footer={view !== 'access' && <div><Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button></div>}>
+    {home => <SubscriptionPage key={home.id} home={home} active={active} view={view} />}
+  </LocalMotePane>
 }

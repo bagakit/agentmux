@@ -216,6 +216,7 @@ import {
 } from 'electron'
 import {
   AgentMuxControlServer,
+  isAutomationHookMethod, parseAutomationHookParams,
   parseUserContextParams,
   connectAgentMuxRpc,
   defaultAgentMuxControlSocketPath,
@@ -3061,6 +3062,11 @@ export async function registerIpc(args: {
   registerMoteChatIpc({ handleWithEvent, runtime: args.runtime })
   registerMoteConnectionIpc({ handleWithEvent, runtime: args.runtime })
   registerMoteDialogueIpc({ handleWithEvent, runtime: args.runtime })
+  handle('automation:call', (method: unknown, params: unknown) => ipcResult(async () => {
+    if (!isAutomationHookMethod(method))
+      throw new AgentMuxError('Choose a supported Automation event action.', 'INVALID_CONTROL_REQUEST')
+    return args.runtime.callOriginalCore('local', method, parseAutomationHookParams(method, params), { transport: 'unix' })
+  }))
   handle('userContext:call', (method: DesktopContextMethod, params: unknown) => ipcResult(async () => {
     if (!DESKTOP_CONTEXT_METHODS.includes(method))
       throw new AgentMuxError('Choose a supported User Context settings action.', 'INVALID_CONTROL_REQUEST')

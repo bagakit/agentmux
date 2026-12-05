@@ -16,7 +16,7 @@ import { agentsSettingsModule } from './modules/agents'
 import { promptsSettingsModule } from './modules/prompts'
 import { messageToolSettingsModule } from './modules/message-tool'
 import { a2aSettingsModule } from './modules/a2a'
-import { automationSettingsModule } from './modules/automation'
+import { schedulesSettingsModule, hooksSettingsModule, progressSettingsModule, continuationSettingsModule, checkInSettingsModule } from './modules/automation'
 import { profileSettingsModule } from './modules/profile'
 import { humanLarkSettingsModule, contextSourcesSettingsModule, contextAccessSettingsModule, contextSubscriptionsSettingsModule } from './modules/context'
 import { focusSettingsModule } from './modules/focus'
@@ -25,7 +25,7 @@ import { devicesSettingsModule } from './modules/devices'
 import { hostsSettingsModule } from './modules/hosts'
 import { remoteExecutionSettingsModule } from './modules/remote-execution'
 import { mobileSettingsModule } from './modules/mobile'
-import { inappConversationSettingsModule } from './modules/inapp-conversation'
+import { conversationSettingsModule } from './modules/conversation'
 import { toolkitSettingsModule } from './modules/toolkit'
 import { spaceSettingsModule } from './modules/space'
 import { goalsSettingsModule } from './modules/goals'
@@ -53,10 +53,14 @@ export const settingsModules = [
   diagnosticsRecoverySettingsModule,
   keyboardShortcutsSettingsModule,
   messageToolSettingsModule,
-  inappConversationSettingsModule,
+  conversationSettingsModule,
   a2aSettingsModule,
-  automationSettingsModule,
   promptsSettingsModule,
+  schedulesSettingsModule,
+  hooksSettingsModule,
+  progressSettingsModule,
+  continuationSettingsModule,
+  checkInSettingsModule,
   moteSettingsModule,
   moteThreadsSettingsModule,
   motePromotionSettingsModule,

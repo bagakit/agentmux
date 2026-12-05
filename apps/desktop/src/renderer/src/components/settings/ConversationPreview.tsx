@@ -10,9 +10,9 @@ import type { ConversationDetailLevel } from '@agentmux/client-ui/conversation-d
 import type { ConversationConfirmedSendReceipt } from '@agentmux/client-ui/conversation-send-receipts'
 import { SurfaceModeSwitch } from '../SurfaceModeSwitch'
 
-const sessionId = 'inapp-illustration', hostId = 'example-host'
+const sessionId = 'conversation-illustration', hostId = 'example-host'
 const epoch = Date.UTC(new Date(0).getUTCFullYear(), 0, 1, 1, 41)
-const source = { providerId: 'codex', nativeSessionId: 'inapp-illustration' }
+const source = { providerId: 'codex', nativeSessionId: 'conversation-illustration' }
 const coverage: ConversationSourceCoverage[] = [{ kind: 'native' as const, ...source }, { kind: 'captured' as const }].map(source => ({ source, origin: 'beginning', readExtent: { through: 'illustration' }, earlier: 'complete', current: 'complete-through-cut', gaps: [] }))
 const text = (value: string): AgentSessionHistoryItem['contentParts'] => [{ kind: 'text', text: value }]
 const page = (items: AgentSessionHistoryItem[]): AgentSessionHistoryPage => ({ agentSessionId: sessionId, sourceHostId: hostId, source, nextCursor: null, items })
@@ -39,7 +39,7 @@ function receiptExample(confirmed: boolean) {
 const receipts = { pending: receiptExample(false), confirmed: receiptExample(true) }
 
 /** Static typed examples run through the same reader components, without IO or live Sessions. */
-export function InAppConversationPreview({ level, showReceipts, confirmedReceipt, kind, active }: {
+export function ConversationPreview({ level, showReceipts, confirmedReceipt, kind, active }: {
   level: ConversationDetailLevel; showReceipts: boolean; confirmedReceipt: ConversationConfirmedSendReceipt; kind: 'reading' | 'receipts'; active: boolean
 }) {
   const host = useClientUiPlatform()
@@ -48,14 +48,14 @@ export function InAppConversationPreview({ level, showReceipts, confirmedReceipt
     renderMessageAvatar: ({ speaker }: Parameters<typeof host.renderMessageAvatar>[0]) => <SemanticIcon name={speaker.role === 'human' ? 'object.user' : 'object.agent'} size={16} />
   }), [host, level, showReceipts, confirmedReceipt])
   const value = kind === 'reading' ? { page: readingPage, ...reading } : receipts[phase]
-  return <figure className="inapp-reading-preview" data-inapp-preview={kind}>
+  return <figure className="conversation-reading-preview" data-conversation-preview={kind}>
     <figcaption><span><SemanticIcon name="action.preview" size={14} />Preview</span><span>Illustrative conversation</span></figcaption>
     {kind === 'receipts' ? <SurfaceModeSwitch value={phase} options={[{ value: 'pending', label: 'Before confirmation' }, { value: 'confirmed', label: 'After confirmation' }]} onChange={setPhase} active={active} ariaLabel="Send receipt example" /> : null}
-    <div className="inapp-reading-preview__body" data-workbench-reading-scroll><ClientUiProvider platform={platform}>
+    <div className="conversation-reading-preview__body" data-workbench-reading-scroll><ClientUiProvider platform={platform}>
       <ConversationView key={kind === 'receipts' ? phase : kind} sessionId={sessionId} executionHostId={hostId} page={value.page} records={value.records} originalRecords={value.originalRecords} coverage={value.timeline.coverage} active={active} detailsOnlyMetadata sourceLabelsInDetails coverageSummary="Example sources"
         describeSpeaker={speaker => ({ name: speaker.role === 'human' ? 'You' : 'Agent' })}
         renderProcess={process => <NativeProcessObservation {...process} compact />} />
     </ClientUiProvider></div>
-    <p className="inapp-reading-preview__note">{kind === 'reading' ? 'The same example, with the detail you choose.' : 'A sample receipt — no message is sent.'}</p>
+    <p className="conversation-reading-preview__note">{kind === 'reading' ? 'The same example, with the detail you choose.' : 'A sample receipt — no message is sent.'}</p>
   </figure>
 }
