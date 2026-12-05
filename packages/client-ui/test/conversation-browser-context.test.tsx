@@ -46,7 +46,7 @@ function message(props: Partial<ConversationMessageProps> = {}) {
 
 it('reads the Core-parsed Browser declaration while preserving the unknown author and exact original Copy', async () => {
   await render(message())
-  expect(find('.conversation-browser-context').dataset.browserContextSource).toBe('caller-declared')
+  expect(find('.conversation-browser-context').dataset.browserContextSource, 'Wire declarations retain their declared source').toBe('caller-declared')
   expect(find('.conversation-browser-context > summary').textContent).toContain('Declared context')
   expect(find('.log-turn__who').textContent).toBe('Author unknown')
   expect(markdownInputs).toContain(body)
@@ -65,7 +65,7 @@ it('consumes the actual captured conversation projection without reparsing its c
   const item = capturedItem(authoredExample)
   const reading = projectConversationReading({ agentSessionId: 'recipient', timeline: { agentSessionId: 'recipient', revision: 1, items: [item] } })
   await render(<ConversationView sessionId="recipient" records={reading.records} originalRecords={reading.originalRecords} />)
-  expect(element.querySelectorAll('.conversation-browser-context')).toHaveLength(1)
+  expect(element.querySelectorAll('.conversation-browser-context'), 'Confirmed body text is not a second Browser declaration').toHaveLength(1)
   expect(find('.conversation-browser-context').dataset.browserContextSource).toBe('host-capture')
   expect(find('.conversation-browser-context > summary').textContent).toContain('Browser capture')
   expect(markdownInputs).toContain(authoredExample)
@@ -95,7 +95,7 @@ it.each(['wire', 'body'] as const)('uses the same reading face for explicitly lo
   await click('.conversation-resource-text__controls button')
   expect(read).toHaveBeenCalledOnce()
   expect(find('.conversation-resource-text .conversation-browser-context').dataset.browserContextSource).toBe('host-capture')
-  expect(markdownInputs).toContain(boundary === 'wire' ? body : authoredExample)
+  expect(markdownInputs, 'Complete resources preserve the authored body').toContain(boundary === 'wire' ? body : authoredExample)
   await click('.conversation-resource-text__controls button')
   expect(copy).toHaveBeenCalledExactlyOnceWith(original, expect.any(Function))
 })
@@ -119,5 +119,5 @@ it.each(['controlled', 'submission'] as const)('reads the original %s mailbox co
   expect(find('[data-mailbox-author]').textContent).toBe('Author unknown')
   expect(markdownInputs).toContain(body)
   await click('[aria-label="Copy message"]')
-  expect(copy).toHaveBeenCalledExactlyOnceWith(wire, expect.any(Function))
+  expect(copy, 'Mailbox copy preserves the original wire').toHaveBeenCalledExactlyOnceWith(wire, expect.any(Function))
 })

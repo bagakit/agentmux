@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../..'), output = join(root, '.tmp/browser-context-reading', randomUUID())
@@ -15,35 +15,42 @@ const text = 'packages/client-ui/src/components/ConversationInputText.tsx'
 const resource = 'packages/client-ui/src/components/ConversationResourceText.tsx'
 const mailbox = 'packages/client-ui/src/components/InputMailboxRecords.tsx'
 const mutants = [
-  { id: 'shared-core-parser', file: message, from: 'const parsed = parseAgentMuxMessagePrefix(firstText)', to: 'const parsed = null', expected: 'reads the Core-parsed Browser declaration' },
-  { id: 'declared-source', file: text, from: "source={index === matching ? inputContextSource ?? 'caller-declared' : 'caller-declared'}", to: "source={inputContextSource ?? 'host-capture'}", expected: 'reads the Core-parsed Browser declaration' },
-  { id: 'confirmed-body-boundary', file: captured, from: "item.kind === 'user_message' && input.publicContent === 'confirmed' ? 'body'", to: "item.kind === 'user_message' && input.publicContent === 'confirmed' ? 'wire'", expected: 'consumes the actual captured conversation projection' },
-  { id: 'complete-body-boundary', file: resource, from: "if (contentBoundary !== 'wire' || !(inputMode || a2aNotificationId)", to: 'if (!(inputMode || a2aNotificationId)', expected: 'complete body resources' },
-  { id: 'frozen-mailbox-copy', file: mailbox, from: 'copyText: original.promptWire', to: 'copyText: original.prompt', expected: 'original controlled mailbox context' },
-  { id: 'submission-mailbox-copy', file: mailbox, from: 'copyText: admission.intent.prompt', to: 'copyText: message?.userContent', expected: 'original submission mailbox context' }
+  { id: 'shared-core-parser', file: message, from: 'parseAgentMuxMessagePrefix(firstText)', to: 'null', expected: 'reads the Core-parsed Browser declaration', assertion: 'Actual mounted .conversation-browser-context' },
+  { id: 'declared-source', file: text, from: "source={index === matching ? inputContextSource ?? 'caller-declared' : 'caller-declared'}", to: "source={inputContextSource ?? 'host-capture'}", expected: 'reads the Core-parsed Browser declaration', assertion: 'Wire declarations retain their declared source' },
+  { id: 'confirmed-body-boundary', file: captured, from: "input.publicContent === 'confirmed'", to: 'false', expected: 'consumes the actual captured conversation projection', assertion: 'Confirmed body text is not a second Browser declaration' },
+  { id: 'complete-body-boundary', file: resource, from: "contentBoundary !== 'wire'", to: 'false', expected: 'complete body resources', assertion: 'Complete resources preserve the authored body' },
+  { id: 'frozen-mailbox-copy', file: mailbox, from: 'copyText: original.promptWire', to: 'copyText: original.prompt', expected: 'original controlled mailbox context', assertion: 'Mailbox copy preserves the original wire' },
+  { id: 'submission-mailbox-copy', file: mailbox, from: 'copyText: admission.intent.prompt', to: 'copyText: message?.userContent', expected: 'original submission mailbox context', assertion: 'Mailbox copy preserves the original wire' }
 ]
-const production = [message, captured, text, resource, mailbox,
+const browserSuite = 'packages/client-ui/test/conversation-browser-context.test.tsx'
+const suites = [browserSuite, 'packages/client-ui/test/conversation-leading-context.test.tsx']
+const manifest = 'packages/core/package.json'
+const production = [message, captured, text, resource, mailbox, ...suites,
+  'packages/client-ui/src/lib/conversation-input-source.ts',
   'packages/client-ui/src/components/ConversationBrowserContext.tsx', 'packages/client-ui/src/components/ConversationView.tsx',
   'packages/client-ui/src/styles/conversation-browser-context.css', 'packages/client-ui/src/styles/conversation-message.css',
-  'packages/client-ui/test/conversation-browser-context.test.tsx', 'packages/client-ui/test/fixtures/browser-context-reading.ts',
-  'packages/client-ui/scripts/verify-browser-context-reading.mjs']
+  'packages/client-ui/test/fixtures/browser-context-reading.ts', 'test/fixture-values.mjs',
+  'packages/client-ui/scripts/verify-browser-context-reading.mjs', manifest]
+
+// Load the candidate's Core sources, even if a different checkout has built dist.
+const aliases = {}
+const pkg = JSON.parse(await readFile(join(root, manifest), 'utf8'))
+assert.equal(pkg.name, '@agentmux/core')
+for (const [key, spec] of Object.entries(pkg.exports)) {
+  const target = typeof spec === 'string' ? spec : spec.import
+  if (!target?.startsWith('./dist/')) continue
+  const source = resolve(root, dirname(manifest), target.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/\.js$/u, '.ts'))
+  try { await stat(source) } catch (error) { if (error.code === 'ENOENT') continue; throw error }
+  aliases[key === '.' ? pkg.name : pkg.name + key.slice(1)] = source
+}
+for (const name of ['@agentmux/core/agent-message-render', '@agentmux/core/agent-outbound-message']) {
+  assert.ok(aliases[name], 'Missing candidate source for ' + name)
+  production.push(relative(root, aliases[name]))
+}
 for (const file of production) sources.set(file, digest(await readFile(join(root, file))))
 for (const mutation of mutants) assert.equal((await readFile(join(root, mutation.file), 'utf8')).split(mutation.from).length, 2, 'Unique production anchor: ' + mutation.id)
 
-// Use the candidate's original portable Core leaves rather than another worktree's dist.
-const aliases = {}
-for (const name of await readdir(join(root, 'packages'))) {
-  const manifest = join(root, 'packages', name, 'package.json')
-  let pkg; try { pkg = JSON.parse(await readFile(manifest, 'utf8')) } catch { continue }
-  if (pkg.name !== '@agentmux/core') continue
-  for (const [key, spec] of Object.entries(pkg.exports ?? {})) {
-    const target = typeof spec === 'string' ? spec : spec.import
-    if (!target?.startsWith('./dist/')) continue
-    const source = resolve(dirname(manifest), target.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/\.js$/u, '.ts'))
-    try { await stat(source); aliases[key === '.' ? pkg.name : pkg.name + key.slice(1)] = source } catch {}
-  }
-}
-
+let baselineCases
 async function run(label, mutation) {
   const config = join(output, label + '.config.mts'), report = join(output, label + '.tests.json'), loads = join(output, label + '.loads.json')
   await writeFile(config, `import{readFileSync,writeFileSync}from'node:fs';import{createHash}from'node:crypto';
@@ -51,7 +58,7 @@ const mutation=${JSON.stringify(mutation ?? null)},root=${JSON.stringify(root)},
 export default{root,resolve:{alias:${JSON.stringify(Object.fromEntries(Object.entries(aliases).sort(([a], [b]) => b.length - a.length)))}},cacheDir:${JSON.stringify(join(output, label + '-cache'))},plugins:[{name:'private-browser-context-production',enforce:'pre',load(id){
 if(!mutation||id.split('?')[0]!==root+'/'+mutation.file)return;const original=readFileSync(id.split('?')[0],'utf8'),source=original.replace(mutation.from,mutation.to);
 loads[mutation.file]={original:hash(original),consumed:hash(source)};writeFileSync(${JSON.stringify(loads)},JSON.stringify(loads));return source;
-}}],test:{include:['packages/client-ui/test/conversation-browser-context.test.tsx','packages/client-ui/test/conversation-leading-context.test.tsx'],environment:'happy-dom',passWithNoTests:false,maxWorkers:1,fileParallelism:false,testTimeout:10000}};`)
+}}],test:{include:${JSON.stringify(suites)},environment:'happy-dom',passWithNoTests:false,maxWorkers:1,fileParallelism:false,testTimeout:10000}};`)
   const result = await new Promise((resolveRun, reject) => {
     const child = spawn(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=default', '--reporter=json', '--outputFile.json=' + report], { cwd: root, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] })
     let log = '', timedOut = false
@@ -63,18 +70,36 @@ loads[mutation.file]={original:hash(original),consumed:hash(source)};writeFileSy
   await writeFile(join(output, label + '.log'), result.log)
   assert.equal(result.timedOut, false, 'Timeout is not assertion RED'); assert.equal(result.signal, null, 'Crash is not assertion RED')
   const tests = JSON.parse(await readFile(report, 'utf8'))
-  assert.equal(tests.testResults.length, 2); assert.equal(tests.numTotalTests, 17); assert.equal(tests.numPendingTests, 0)
+  assert.deepEqual(tests.testResults.map(file => relative(root, file.name)).sort(), [...suites].sort())
+  const cases = []
+  for (const file of tests.testResults) {
+    assert.equal(file.message, '', 'Collection failure is not behavioral RED')
+    assert.ok(file.assertionResults.length > 0, 'Empty suite: ' + file.name)
+    for (const item of file.assertionResults) {
+      assert.ok(item.status === 'passed' || item.status === 'failed', 'Test did not run: ' + item.fullName)
+      if (item.status === 'failed') {
+        assert.ok(item.failureMessages.length > 0, item.fullName)
+        for (const failure of item.failureMessages) assert.match(failure, /^AssertionError:/u, 'Unexpected error in ' + item.fullName)
+      }
+      cases.push(relative(root, file.name) + ' / ' + item.fullName)
+    }
+  }
+  assert.equal(cases.length, tests.numTotalTests)
+  if (label === 'baseline') baselineCases = cases.sort()
+  else assert.deepEqual(cases.sort(), baselineCases, 'Mutation must run the same cases as the candidate')
   assert.doesNotMatch(result.log, /Unhandled Errors|Unhandled Rejection|Uncaught Exception/u)
-  for (const file of tests.testResults) assert.equal(file.message, '', 'Collection failure is not behavioral RED')
   if (mutation) {
-    const owning = tests.testResults.flatMap(file => file.assertionResults).filter(item => item.fullName.includes(mutation.expected))
-    assert.ok(owning.length > 0); assert.notEqual(result.code, 0)
-    assert.ok(owning.some(item => item.status === 'failed' && item.failureMessages.some(value => /AssertionError|Actual mounted/u.test(value))), 'Original mounted assertion must turn RED')
+    const suite = tests.testResults.find(file => relative(root, file.name) === browserSuite)
+    const owning = suite.assertionResults.filter(item => item.fullName.includes(mutation.expected))
+    assert.equal(owning.length, 1, mutation.expected)
+    assert.equal(result.code, 1)
+    assert.equal(owning[0].status, 'failed', mutation.expected)
+    assert.ok(owning[0].failureMessages.some(value => value.startsWith('AssertionError: ' + mutation.assertion + ':')), mutation.assertion)
     const loaded = JSON.parse(await readFile(loads, 'utf8'))[mutation.file]
     assert.equal(loaded.original, sources.get(mutation.file))
     assert.equal(loaded.consumed, digest((await readFile(join(root, mutation.file), 'utf8')).replace(mutation.from, mutation.to)))
   } else { assert.equal(result.code, 0, result.log); assert.equal(tests.numFailedTests, 0) }
-  receipt.runs.push({ label, mutation: mutation?.id ?? null, exit: result.code, tests: tests.numTotalTests }); await save()
+  receipt.runs.push({ label, mutation: mutation?.id ?? null, assertion: mutation?.assertion, exit: result.code, tests: tests.numTotalTests }); await save()
   console.log(label + ': ' + (mutation ? 'AssertionRED' : 'GREEN'))
 }
 try {
