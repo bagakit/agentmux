@@ -80,7 +80,7 @@ const mutations = (method: CapsuleMethod) => calls.filter(call => call.method ==
 it('registers one real resource module with static summary and discoverable fields', async () => {
   expect(settingsModules.filter(module => module.id === 'capsule')).toHaveLength(1)
   expect(settingsCatalog.searchResults('managed').some(result => result.module.id === 'capsule')).toBe(true)
-  expect(capsuleSettingsModule.savedSummary()).toBe('Persistent pages, isolation and interaction')
+  expect(capsuleSettingsModule.savedSummary()).toBe('Hosting, isolation & page library')
   await act(async () => root.render(<capsuleSettingsModule.Pane active config={undefined as never} onClose={() => {}} onNavigate={() => {}} />))
   await settleTransport()
   expect(element<HTMLInputElement>('New Capsule content root').value).toBe((await owner.call('capsule.config.inspect', {})).config.contentRoot)

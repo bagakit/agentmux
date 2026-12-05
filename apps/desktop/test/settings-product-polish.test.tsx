@@ -152,8 +152,8 @@ it('keeps edits and actionable failure feedback on a rejected save, then saves t
 it('uses the complete grouped category picker and preserves executor drafts when changing sections', async () => {
   await dom.render(<SettingsPanel initialSection="agents" executorId="reviewer" onClose={() => {}} />)
   await fill('#executor-settings-reviewer [data-executor-name]', 'Preserved')
-  await category('Browser')
-  expect(dom.container.querySelector('.settings-content__header h2')!.textContent).toBe('Browser')
+  await category('Pages & Resources')
+  expect(dom.container.querySelector('.settings-content__header h2')!.textContent).toBe('Pages & Resources')
   await category('Runtime')
   expect(dom.container.querySelector<HTMLInputElement>('#executor-settings-reviewer [data-executor-name]')!.value).toBe('Preserved')
   expect(dom.container.querySelector<HTMLElement>('#executor-settings-reviewer')!.dataset.resourceEditor).toBe('reviewer')

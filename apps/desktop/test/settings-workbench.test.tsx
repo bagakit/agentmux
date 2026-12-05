@@ -42,7 +42,7 @@ it('keeps drafts and each visited scroll container while leaving unvisited panes
   await input('[aria-label="Terminal font size in pixels"]', '17')
   const appearance = dom.container.querySelector<HTMLElement>('[data-settings-pane="appearance"]')!
   appearance.scrollTop = 123
-  await section('Browser')
+  await section('Pages & Resources')
   expect(appearance.hidden).toBe(true)
   expect(appearance.inert).toBe(true)
   await section('Appearance')
@@ -100,7 +100,7 @@ it('returns Clear focus to the original search input so the next query can be ty
   const hosts = dom.container.querySelector<HTMLButtonElement>('[data-settings-search-section="hosts"]')!
   expect(hosts).not.toBeNull()
   await act(async () => hosts.click())
-  expect(dom.container.querySelector('.settings-content__header h2')!.textContent).toBe('Hosts')
+  expect(dom.container.querySelector('.settings-content__header h2')!.textContent).toBe('Mesh')
   expect(close).not.toHaveBeenCalled()
   await input('[aria-label="Search settings"]', '')
   await section('Appearance')
@@ -113,7 +113,7 @@ it('keeps one Copy Paths introduction and the actual path examples and scope', a
   expect(pane.isConnected).toBe(true)
   expect(pane.hidden).toBe(false)
   expect(dom.container.querySelector('.settings-content__header h2')!.textContent).toBe('General')
-  expect(dom.container.querySelector('.settings-content__header p')!.textContent).toBe('Project paths, local data, and diagnostics.')
+  expect(dom.container.querySelector('.settings-content__header p')!.textContent).toBe('Project paths, local data, running versions, and diagnostics.')
   const copiedPaths = pane.querySelector<HTMLElement>('.settings-group')!
   expect(copiedPaths.isConnected).toBe(true)
   expect(copiedPaths.querySelector('header > span')!.textContent).toBe('Project path display and copying')
@@ -126,9 +126,21 @@ it('keeps one Copy Paths introduction and the actual path examples and scope', a
   expect(pane.textContent).toContain('Shown in paths, tooltips and Copy Path')
 })
 
+async function openLocalProjects(onClose = () => {}) {
+  await dom.render(<SettingsPanel onClose={onClose} initialSection="general" />)
+  const connections = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-settings-pane="general"] button')].find(button => button.textContent === 'Open Connections')!
+  await act(async () => connections.click())
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(dom.container.querySelector('[data-settings-pane="network-node"] [data-resource-view]')).not.toBeNull()
+  })
+  const list = dom.container.querySelector<HTMLButtonElement>('[data-settings-pane="network-node"] [aria-label="List"]')
+  if (list && list.getAttribute('aria-pressed') !== 'true') await act(async () => list.click())
+  await dom.click('[data-host-disclosure="local"] [data-host-panel="projects"]')
+}
+
 it('prioritizes existing workspaces and retains the creation draft across disclosure and section switches', async () => {
-  await dom.render(<SettingsPanel onClose={() => {}} initialSection="hosts" />)
-  await dom.click('[data-resource-editor="local"] [data-host-panel="projects"]')
+  await openLocalProjects()
   const projects = dom.container.querySelector<HTMLElement>('[data-host-projects="local"]')!
   expect(projects.querySelector('.host-projects__list')!.textContent).toContain('Project')
   expect(projects.querySelector<HTMLElement>('.host-projects__form')!.hidden).toBe(true)
@@ -137,7 +149,7 @@ it('prioritizes existing workspaces and retains the creation draft across disclo
   await dom.click('.host-projects__heading button')
   expect(projects.querySelector<HTMLElement>('.host-projects__form')!.hidden).toBe(true)
   await section('Appearance')
-  await section('Hosts')
+  await section('Node')
   expect(dom.container.querySelector('[data-host-projects="local"]')).toBe(projects)
   await dom.click('.host-projects__heading button')
   expect(dom.container.querySelector<HTMLInputElement>('[placeholder="Project directory"]')!.value).toBe(_hygiene_fixturePath("new-project"))
@@ -152,14 +164,13 @@ it('starts empty workspaces with a creation path and calls the original registra
   useAppStore.setState({ selectWorkspace: select })
   const close = vi.fn()
   useAppStore.setState({ config })
-  await dom.render(<SettingsPanel onClose={close} initialSection="hosts" />)
-  await dom.click('[data-resource-editor="local"] [data-host-panel="projects"]')
+  await openLocalProjects(close)
   expect(dom.container.querySelector('[data-host-projects="local"]')!.textContent).toContain('No projects yet')
   await dom.click('.host-projects__heading button')
   expect(dom.container.querySelector<HTMLElement>('.host-projects__form')!.hidden).toBe(false)
   await input('[placeholder="Project directory"]', _hygiene_fixturePath("new"))
   await dom.click('[data-open-folder]')
-  expect(add).toHaveBeenCalledWith({ hostId: 'local', path: _hygiene_fixturePath("new") })
+  expect(add).toHaveBeenCalledWith({ hostId: 'local', expectedHost: config.hosts.find(host => host.id === 'local'), path: _hygiene_fixturePath("new") })
   expect(select).toHaveBeenCalledWith('new')
   expect(close).toHaveBeenCalledOnce()
 })
@@ -173,8 +184,8 @@ it('keeps the real App footer interactive, returns through its surface controls 
   const footer = dom.container.querySelector<HTMLElement>('.window-status-bar')!
   expect(settings).not.toBeNull()
   expect(settings.querySelector('.settings-content__header h2')!.textContent).toBe('Overview')
-  await section('Hosts')
-  expect(settings.querySelector('.settings-content__header h2')!.textContent).toBe('Hosts')
+  await section('Mesh')
+  expect(settings.querySelector('.settings-content__header h2')!.textContent).toBe('Mesh')
   expect(footer.closest('[inert]')).toBeNull()
   expect(footer.closest('[aria-hidden="true"]')).toBeNull()
   expect(dom.container.querySelector<HTMLElement>('.app-shell__workspace')!.inert).toBe(true)

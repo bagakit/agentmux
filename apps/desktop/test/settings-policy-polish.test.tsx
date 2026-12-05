@@ -89,7 +89,7 @@ it('opens global Notifications from A2A and restores the unsaved notification ch
   expect(save).not.toHaveBeenCalled()
 })
 
-it('General links open the original recovery and Host owners without saving its path draft', async () => {
+it('General links open recovery, Connections and Mesh without saving its path draft', async () => {
   const save = saveOwner()
   await dom.render(<SettingsPanel initialSection="general" onClose={() => {}} />)
   const path = page().querySelector<HTMLInputElement>('[data-settings-field="copy-paths"] input')!
@@ -99,7 +99,11 @@ it('General links open the original recovery and Host owners without saving its 
   await dom.click('[data-settings-target="general"]')
   expect(page().querySelector('[data-settings-field="copy-paths"] input')).toBe(path)
   expect(path.checked).toBe(true)
-  await clickText('Open Hosts')
+  await clickText('Open Connections')
+  expect(page().dataset.settingsPage).toBe('network-node')
+  await dom.click('[data-settings-target="general"]')
+  expect(path.checked).toBe(true)
+  await clickText('View Mesh')
   expect(page().dataset.settingsPage).toBe('hosts')
   expect(save).not.toHaveBeenCalled()
 })

@@ -63,7 +63,9 @@ describe('read-only shortcuts through connected original SettingsPanel', () => {
 
   it('reroutes an already-open Prompt without hidden focus, remounting its textarea, losing draft or writing config', async () => {
     await dom.mount('prompts')
-    const textarea = dom.field('Prompt') as HTMLTextAreaElement
+    const instruction = () => dom.container.querySelector<HTMLTextAreaElement>('[data-prompt-editor] .prompt-editor__instruction textarea')!
+    const textarea = instruction()
+    expect(textarea).not.toBeNull()
     await dom.fill(textarea, 'unwritten 中文 draft')
     await act(async () => { textarea.focus(); textarea.setSelectionRange(3, 7) })
     await dom.render(<SettingsPanel initialSection="keyboard-shortcuts" onClose={() => {}} />)
@@ -72,7 +74,7 @@ describe('read-only shortcuts through connected original SettingsPanel', () => {
     expect(focused.isConnected).toBe(true)
     expect(focused.closest('[hidden], [inert]')).toBeNull()
     await dom.click('[data-settings-target="prompts"]')
-    expect(dom.field('Prompt')).toBe(textarea)
+    expect(instruction()).toBe(textarea)
     expect(textarea.value).toBe('unwritten 中文 draft')
     expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 7])
     expect(api.config.save).not.toHaveBeenCalled()

@@ -25,13 +25,31 @@ it('finds UI preferences and libraries through the rendered search without openi
     ['提示词库', 'prompts'], ['浏览器配置文件', 'browser-profiles:browser-profiles'],
     ['接管反馈', 'browser-agent-control'], ['状态栏', 'toolkit'], ['手机连接', 'mobile'],
     ['Page Hosting', 'capsule:capsule-service'], ['Runtime & Isolation', 'capsule:capsule-runtime'],
-    ['页面库', 'capsule:capsule-pages']
+    ['页面库', 'capsule:capsule-pages'], ['默认浏览器', 'browser:default-browser']
   ] as const) {
     await search(query)
     const kind = id.includes(':') ? 'result' : 'section'
     expect(dom.container.querySelector(`[data-settings-search-${kind}="${id}"]`), query).not.toBeNull()
   }
   expect(dom.container.querySelector('[data-settings-pane]')).toBeNull()
+})
+
+it('opens the system default browser action in Pages & Resources without changing the browser or saving preferences', async () => {
+  const inspect = vi.spyOn(api.ui, 'inspectDefaultBrowser').mockResolvedValue({ platform: 'linux', outcome: 'unsupported', protocols: null })
+  const open = vi.spyOn(api.ui, 'openDefaultBrowserSettings')
+  const save = vi.spyOn(api.config, 'save')
+  await dom.render(<SettingsPanel initialSection="survey" onClose={() => {}} />)
+  expect(dom.container.querySelector('[data-settings-field="default-browser"]')).toBeNull()
+  expect(inspect).not.toHaveBeenCalled()
+  await search('默认浏览器')
+  await dom.click('[data-settings-search-result="browser:default-browser"]')
+  expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Pages & Resources')
+  const field = dom.container.querySelector('[data-settings-pane="browser"] [data-settings-field="default-browser"]')
+  expect(field).not.toBeNull()
+  expect(document.activeElement?.closest('[data-settings-field]')).toBe(field)
+  expect(inspect).toHaveBeenCalledOnce()
+  expect(open).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
 })
 
 it('Browser Use finds the existing access toggle and keeps its draft separate from takeover feedback', async () => {
@@ -73,6 +91,7 @@ it('Capsule navigation reaches the same service, unavailable defaults and librar
     expect(dom.container.querySelector(nav)?.getAttribute('aria-current')).toBe('page')
     expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe(title)
     expect(document.activeElement?.getAttribute('data-settings-field')).toBe(field)
+    expect(dom.container.querySelector(`[data-settings-field="${field}"] header span`)?.textContent).toBe(title)
   }
   expect(dom.container.querySelector('[data-settings-field="capsule-runtime"]')?.textContent).toContain('Start the service')
   expect(runtime.mock.calls.map(([method]) => method)).toEqual(['capsule.runtime.inspect'])

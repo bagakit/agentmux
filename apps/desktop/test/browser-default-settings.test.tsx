@@ -5,10 +5,10 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BrowserDefaultInspection } from '@agentmux/core'
 import type { AppConfig } from '../src/shared/contracts'
-import { surveySettingsModule } from '../src/renderer/src/components/settings/modules/survey'
+import { browserSettingsModule } from '../src/renderer/src/components/settings/modules/browser'
 
 const ui = vi.hoisted(() => ({ inspect: vi.fn(), open: vi.fn(), save: vi.fn() }))
-vi.mock('../src/renderer/src/lib/api', () => ({ api: { ui: { inspectDefaultBrowser: ui.inspect, openDefaultBrowserSettings: ui.open }, config: { save: ui.save } } }))
+vi.mock('../src/renderer/src/lib/api', () => ({ api: { ui: { inspectDefaultBrowser: ui.inspect, openDefaultBrowserSettings: ui.open }, browser: { forgetAppLinkScheme: vi.fn() }, config: { save: ui.save } } }))
 vi.mock('../src/renderer/src/store', async importOriginal => {
   const state = { config: null, surveySidebarWidth: 240 }
   return { ...await importOriginal<typeof import('../src/renderer/src/store')>(),
@@ -16,7 +16,7 @@ vi.mock('../src/renderer/src/store', async importOriginal => {
 })
 const current = (matched = false): BrowserDefaultInspection => ({ platform: 'darwin', outcome: matched ? 'default' : 'not-default', protocols: { http: { state: 'known', isCurrentApplication: matched, application: { name: matched ? 'AgentMux' : 'Another browser', path: 'application-bundle' } }, https: { state: 'known', isCurrentApplication: matched, application: { name: matched ? 'AgentMux' : 'Another browser', path: 'application-bundle' } } } })
 const config = { browser: { startPage: { title: 'Original title', subtitle: 'Original subtitle', icon: '', backgroundImage: '', showHistory: true } } } as AppConfig
-const Pane = surveySettingsModule.Pane
+const Pane = browserSettingsModule.Pane
 const view = (active = true) => <Pane config={config} active={active} onClose={() => {}} onNavigate={() => {}} />
 beforeEach(() => { ui.inspect.mockReset().mockResolvedValue(current()); ui.open.mockReset().mockResolvedValue({ requested: true, target: 'default-web-browser', platform: 'darwin' }) })
 let container: HTMLDivElement, root: Root
@@ -36,13 +36,14 @@ const fireEvent = {
   async focus() { await act(async () => { window.dispatchEvent(new Event('focus')) }) }
 }
 
-it('offers the explicit action in the original Survey module and does not turn a request into a default fact', async () => {
+it('offers the explicit action in the Browser module and does not turn a request into a default fact', async () => {
   await render(view()); await screen.findByText('Web links currently open in another app.')
-  await fireEvent.change(screen.getByLabelText('Start page title'), { target: { value: 'Unsaved start page draft' } })
+  await fireEvent.click(screen.getByLabelText('Exit check address').closest('details')!.querySelector('summary')!)
+  await fireEvent.change(screen.getByLabelText('Exit check address'), { target: { value: 'https://draft.invalid/' } })
   await fireEvent.click(screen.getByRole('button', { name: 'Set as default browser…' }))
   await screen.findByText(/System Settings requested/)
   expect(ui.open).toHaveBeenCalledTimes(1); expect(screen.queryByText('Web links currently open in another app.')).toBeTruthy()
-  expect((screen.getByLabelText('Start page title') as HTMLInputElement).value).toBe('Unsaved start page draft')
+  expect((screen.getByLabelText('Exit check address') as HTMLInputElement).value).toBe('https://draft.invalid/')
   expect(ui.save).not.toHaveBeenCalled()
 })
 it('keeps system settings available after an unknown read and ignores a superseded status reply', async () => {
