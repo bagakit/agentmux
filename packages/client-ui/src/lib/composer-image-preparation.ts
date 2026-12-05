@@ -1,6 +1,5 @@
-import { Extension, type Editor } from '@tiptap/core'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import type { Editor } from '@tiptap/core'
+import { Decoration } from '@tiptap/pm/view'
 import { createSemanticIconElement } from '../theme/icon-sprite.js'
 import { PASTED_IMAGE_MIME_TYPES, PASTED_IMAGE_MAX_BYTES } from './pasted-images.js'
 
@@ -11,40 +10,10 @@ export type ComposerImagePreparation = {
   result: Promise<string | null>
 }
 
-export const imagePreparationKey = new PluginKey<DecorationSet>('composerImagePreparations')
-export const composerImagePreparation = Extension.create({
-  name: 'composerImagePreparations',
-  addProseMirrorPlugins() {
-    return [new Plugin<DecorationSet>({
-      key: imagePreparationKey,
-      state: {
-        init: () => DecorationSet.empty,
-        apply(tr, current) {
-          const change = tr.getMeta(imagePreparationKey) as { add?: Decoration[]; remove?: object; commit?: object } | undefined
-          // Normal typing stays after the previews. An earlier paste settling at
-          // the same caret goes before them, in the original gesture order.
-          if (change?.commit) {
-            const remaining = current.find(undefined, undefined, spec => spec.owner !== change.commit)
-            return DecorationSet.create(tr.doc, remaining.map(widget =>
-              Decoration.widget(tr.mapping.map(widget.from), widget.spec.tile, widget.spec)))
-          }
-          const mapped = current.map(tr.mapping, tr.doc)
-          if (change?.add) return mapped.add(tr.doc, change.add)
-          if (change?.remove) return mapped.remove(mapped.find(undefined, undefined, spec => spec.owner === change.remove))
-          return mapped
-        }
-      },
-      props: { decorations: state => imagePreparationKey.getState(state) }
-    })]
-  }
-})
-
-// Negative widget sides keep the caret after each preview. Increase in paste order.
-let gestureOrder = Number.MIN_SAFE_INTEGER
-export function showPreparingImages(editor: Editor, images: readonly ComposerImagePreparation[]) {
+/** A preview lives until the gesture settles, including while history temporarily hides its draft. */
+export function createImagePreviews(editor: Editor, images: readonly ComposerImagePreparation[]) {
   const document = editor.view.dom.ownerDocument
-  const owner = {}
-  const decorations = images.map(image => {
+  return images.map(image => {
     const { file, cancel, result } = image
     const tile = document.createElement('span')
     tile.className = 'composer-image composer-image-preparation'
@@ -102,21 +71,13 @@ export function showPreparingImages(editor: Editor, images: readonly ComposerIma
       tile.setAttribute('aria-busy', 'false')
       preview.setAttribute('aria-label', 'Prepared ' + name)
     })
-    return Decoration.widget(editor.state.selection.from, tile, {
-      owner, tile, side: ++gestureOrder, ignoreSelection: true,
-      stopEvent: event => button.contains(event.target as Node),
-      destroy() {
+    const stopEvent = (event: Event) => button.contains(event.target as Node)
+    return {
+      at: (position: number, side: number) => Decoration.widget(position, tile, { side, ignoreSelection: true, stopEvent }),
+      dispose() {
         cancel.signal.removeEventListener('abort', hide)
         releasePreview()
       }
-    })
-  })
-  editor.view.dispatch(editor.state.tr.setMeta(imagePreparationKey, { add: decorations }))
-  return {
-    owner,
-    position: () => imagePreparationKey.getState(editor.state)?.find(undefined, undefined, spec => spec.owner === owner)[0]?.from,
-    hide() {
-      if (!editor.isDestroyed && this.position() !== undefined) editor.view.dispatch(editor.state.tr.setMeta(imagePreparationKey, { remove: owner }))
     }
-  }
+  })
 }

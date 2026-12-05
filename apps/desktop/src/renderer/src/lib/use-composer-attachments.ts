@@ -125,6 +125,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
       })
       return image
     })
+    const originalEditor = insertion.current
     const prior = target.imageInsertions
     let finish: (() => void) | undefined
     if (images.length) {
@@ -144,7 +145,12 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
           try { return fileReference(reference) }
           catch (error) { recordFailure(reference, error); return null }
         }))
-        if (images.length) await prior
+        if (images.length) {
+          await prior
+          // Defer only this receipt. Recheck cancellations after the original IME edit lands.
+          const composition = originalEditor?.compositionEnd?.()
+          if (composition) await composition
+        }
         return results.filter((value, index) => {
           const reference = references[index]!
           return value && (!('cancel' in reference) || !reference.cancel.signal.aborted)

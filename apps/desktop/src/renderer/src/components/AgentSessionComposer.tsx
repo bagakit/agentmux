@@ -796,6 +796,13 @@ export function AgentSessionComposer({
         submitHint: 'Cmd/Ctrl+Enter sends to the terminal. Enter queues in AgentMux.'
       } : {})}
       onHistoryRecall={historyRecall}
+      onHistoryDraftChange={(previous, next) => {
+        const navigation = useAppStore.getState().agentComposerHistoryNavigation
+        const original = navigation[draftOwner]
+        if (original?.stash !== previous) return false
+        useAppStore.setState({ agentComposerHistoryNavigation: { ...navigation, [draftOwner]: { ...original, stash: next } } })
+        return true
+      }}
       {...(historyPhase ? { historyNavigation: historyPhase } : {})}
       onChange={(value) => setAgentComposerDraft(ownerKey, value, moteDraftKey)}
       // Core’s interrupt operation remains available independently of draft submission and pending requests.

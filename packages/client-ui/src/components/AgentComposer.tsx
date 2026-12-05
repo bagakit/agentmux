@@ -40,6 +40,7 @@ export type AgentComposerProps = ComposerCompletionProps & {
   // The adapter atomically updates its draft and navigation. Non-null means handled; the shell
   // must not call the ordinary edit callback again, which would exit that navigation.
   historyNavigation?: 'browsing' | 'restored'
+  onHistoryDraftChange?: import('./InlineComposer.js').InlineComposerProps['onHistoryDraftChange']
   onHistoryRecall?: (direction: 'older' | 'newer', draft: string, caret: number) => string | null
   onChange(value: string): void
   onSubmit?: () => void
@@ -97,6 +98,7 @@ export function AgentComposer({
   insertionRef,
   onHistoryRecall,
   historyNavigation,
+  onHistoryDraftChange,
   promptKeywords = []
 }: AgentComposerProps) {
   const hasContent = Boolean(value.trim()) || hasPendingContent
@@ -139,6 +141,7 @@ export function AgentComposer({
         disabled={disabled}
         value={value}
         {...(historyNavigation ? { historyNavigation } : {})}
+        {...(onHistoryDraftChange ? { onHistoryDraftChange } : {})}
         onValueChange={onChange}
         {...(onCompositionActivity ? { onCompositionActivity } : {})}
         {...(onSelectionChange ? { onSelectionChange } : {})}

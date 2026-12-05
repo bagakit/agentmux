@@ -1,5 +1,5 @@
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
-import { composerImagePreparation } from '../lib/composer-image-preparation.js'
+import { composerPendingInsertion, pendingInsertion } from '../lib/composer-pending-insertion.js'
 import { insertComposerContent, replaceComposerDraft, replaceComposerRange, type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
 import { createContext, useContext, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useId, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
 import { Decoration, Extension, Node, type Editor, type JSONContent } from '@tiptap/core'
@@ -267,7 +267,7 @@ export function composerExtensions(
     addNodeView() {
       return ReactNodeViewRenderer(props => <ComposerImage {...props} readImage={readPastedImage} />)
     }
-  }), keywordUnderlineExtension(keywords, config), composerMarkdownExtension, composerImagePreparation]
+  }), keywordUnderlineExtension(keywords, config), composerMarkdownExtension, composerPendingInsertion]
 }
 
 export type InlineComposerProps = {
@@ -278,6 +278,7 @@ export type InlineComposerProps = {
   readPastedImage?: ReadPastedImage
   value: string
   historyNavigation?: 'browsing' | 'restored'
+  onHistoryDraftChange?: (previous: string, next: string) => boolean
   onValueChange(value: string): void
   disabled: boolean
   placeholder: string
@@ -339,6 +340,19 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   const historyOrigin = useRef<{ editor: Editor; state: EditorState; draft: string } | null>(null)
   const latest = useRef(props)
   latest.current = props
+  const history = useMemo(() => ({
+    state: () => historyOrigin.current?.state,
+    update(state: EditorState) {
+      const origin = historyOrigin.current!
+      if (origin.state.doc !== state.doc) {
+        const draft = documentDraft(state.doc.toJSON())
+        if (!latest.current.onHistoryDraftChange?.(origin.draft, draft))
+          throw new Error('The original draft changed while browsing history. The attachment was not added.')
+        origin.draft = draft
+      }
+      origin.state = state
+    }
+  }), [])
   const titleReader = usePersonalLinkTitleReader()
   const linkPreview = useLinkTitlePreview(props.previewLinks ? titleReader : undefined, props.active !== false, props.value)
   const latestPreview = useRef(linkPreview.read)
@@ -403,7 +417,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
           files.push(file)
           if (isImage) image ??= file
         }
-        const insert: ComposerInsertionHandle['insert'] = (resolve, options) => insertComposerContent(editor, resolve, draftDocument, options)
+        const insert: ComposerInsertionHandle['insert'] = (resolve, options) => insertComposerContent(editor, resolve, draftDocument, options, history)
         // Handle the original file before ProseMirror reads unrelated text or HTML.
         if (files.length > 1 && onDropFiles) {
           event.preventDefault()
@@ -504,7 +518,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       if (!editor || latest.current.disabled || !editor.isEditable) return true
       const point = view.posAtCoords({ left: event.clientX, top: event.clientY })
       if (point && !view.composing) editor.commands.setTextSelection(point.pos)
-      latest.current.onDropFiles(files, (resolve, options) => insertComposerContent(editor, resolve, draftDocument, options))
+      latest.current.onDropFiles(files, (resolve, options) => insertComposerContent(editor, resolve, draftDocument, options, history))
       return true
     },
     clipboardTextSerializer: (slice: any) => documentDraft({ type: 'doc', content: slice.content.toJSON() })
@@ -564,6 +578,19 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     })
   }, [editor, props.disabled, platform])
   useImperativeHandle(props.insertionRef, () => ({
+    compositionEnd() {
+      if (!editor || editor.isDestroyed || !editor.view.composing) return
+      const input = editor.view.dom
+      return new Promise<void>(resolve => {
+        const finish = () => {
+          input.removeEventListener('compositionend', finish)
+          editor.off('destroy', finish)
+          resolve()
+        }
+        input.addEventListener('compositionend', finish)
+        editor.on('destroy', finish)
+      })
+    },
     atFirstVisualLine: () => {
       if (!editor || editor.isDestroyed) return false
       // Layout can reflow without an editor transaction. Read the two caret boxes on this keypress.
@@ -587,7 +614,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       replaceComposerDraft(editor, draftDocument(value))
     },
     insert: async (resolve, options) => {
-      if (editor && !editor.isDestroyed) await insertComposerContent(editor, resolve, draftDocument, options)
+      if (editor && !editor.isDestroyed) await insertComposerContent(editor, resolve, draftDocument, options, history)
     }
   }), [editor])
   useEffect(() => {
@@ -604,8 +631,9 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       if (cancelled || editor.isDestroyed || editor.view.composing) return
       const current = documentDraft(editor.getJSON())
       if (props.historyNavigation === 'browsing') {
+        const entering = !historyOrigin.current
         historyOrigin.current ??= { editor, state: editor.state, draft: current }
-        if (current !== props.value) {
+        if (entering || current !== props.value) {
           const doc = editor.schema.nodeFromJSON(draftContent)
           // Preview through the maintained editor, with no prompt replacements in its undo stack.
           editor.view.updateState(EditorState.create({ schema: editor.schema, doc,
@@ -620,7 +648,8 @@ function PresentedInlineComposer(props: InlineComposerProps) {
         editor.view.updateState(origin.state)
       } else if (current !== props.value) {
         const wasEmpty = editor.isEmpty
-        editor.chain().setMeta('addToHistory', false).setContent(draftContent, { emitUpdate: false }).run()
+        editor.chain().command(({ tr }) => { pendingInsertion.reset(tr); return true })
+          .setMeta('addToHistory', false).setContent(draftContent, { emitUpdate: false }).run()
         if (wasEmpty) editor.commands.setTextSelection(editor.state.doc.content.size - 1)
       }
       reportSelection(editor)
