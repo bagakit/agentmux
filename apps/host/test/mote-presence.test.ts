@@ -353,7 +353,7 @@ it('the original scheduler defers busy input, preserves claimed unknown across r
   f.busy(true);await f.manager.check(f.advance());expect(f.sent).toHaveLength(0);expect(f.loop().pendingCompletion).toBeUndefined()
   f.busy(false);f.outcome('unknown');await f.manager.check(f.advance());expect(f.sent,JSON.stringify(f.loop())).toHaveLength(1)
   const claimed=structuredClone(f.loop().pendingCompletion);expect(claimed?.operationId).toBe(f.sent[0].operationId);expect(f.loop().status).toBe('paused')
-  await f.manager.call('schedule.update',{scheduleId:f.loop().loopId,expectedRevision:f.loop().revision!,operationId:'paused-period-edit',everyMs:120000})
+  await f.manager.call('schedule.update',{ scope: 'future',scheduleId:f.loop().loopId,expectedRevision:f.loop().revision!,operationId:'paused-period-edit',everyMs:120000})
   expect(f.loop().pendingCompletion).toEqual(claimed);expect(f.loop().status).toBe('paused');expect(f.loop().everyMs).toBe(120000)
   await f.restart();expect(f.loop().pendingCompletion).toEqual(claimed);expect(f.sent).toHaveLength(1);expect(f.loop().status).toBe('paused')
 })

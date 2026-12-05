@@ -33,6 +33,7 @@
     "automation-delegation": "apps/host/test/automation-delegation.test.ts",
     "automation-main": "apps/host/test/automation-main.test.ts",
     "automation-execution": "apps/host/test/automation-execution.test.ts",
+    "schedule-scope-delivery": "apps/host/test/direct-schedule-recovery.test.ts",
     "automation-threads": "apps/host/test/mote-schedule-threads.test.ts",
     "context-query-window": "apps/host/test/context-query.test.ts",
     "hook-receipt-access": "apps/host/test/automation-context.test.ts",
@@ -67,6 +68,7 @@
       "automation-delegation",
       "automation-main",
       "automation-execution",
+      "schedule-scope-delivery",
       "automation-threads",
       "context-query-window",
       "hook-receipt-access",
@@ -86,5 +88,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "58cf539c3376abae1b8b99ccb02fd7c91c3eda0f7e536f037640118f2524269f"
+  "revision": "2697cb4d0eae6d0bbff05a285a368a2f63a4f4f2e0471eb57aed40bc7a93ff2f"
 }

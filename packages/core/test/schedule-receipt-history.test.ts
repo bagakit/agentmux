@@ -86,7 +86,8 @@ async function fixture(kind: 'memory' | 'file', initialPrompt?: string) {
         newDefinition: unpublished, guidance: 'unpublished guidance', preparedAt: 45_000, state: 'prepared', issue: null }
     ]
   }
-  const sessions = { load: vi.fn(async () => [loop]), save: vi.fn(async () => {}) }
+  const sessions = { load: vi.fn(async () => [loop]), save: vi.fn(async () => {}),
+    claimWriter: vi.fn(async () => {}), releaseWriter: vi.fn(async () => {}), flush: vi.fn(async () => []) }
   const runtime = createGoalRuntime({ clients: () => [{ hostId: loop.hostId, client }],
     checkIn: async () => { throw Error('History never reads live check-in state.') } })
   const tick = vi.fn(async () => 'sent' as const), future = vi.spyOn(runtime, 'saveFutureIntent')
@@ -326,4 +327,17 @@ it('history CLI discovery and the strict result codec preserve the exact selecta
     expect(() => validateScheduleRpcResult('schedule.history', { ...page, buckets: [bad] }, query)).toThrow()
   expect(() => validateScheduleRpcResult('schedule.history', { ...page, scheduleId: 'different' }, scope)).toThrow()
   expect(() => validateScheduleRpcResult('schedule.history', { ...page, entries: [{ operationId: 'exact', occurrenceAt: scope.to, delivery: 'terminal-confirmed', nativeResult: { state: 'unknown' } }] }, scope)).toThrow()
+})
+
+it('derives terminal history only from the original outcome and refuses a contradictory result', () => {
+  const entry = { operationId: 'exact', occurrenceAt: scope.from, runId: 'original', recap: null }
+  const read = (delivery: string, nativeResult: object, extra = {}) => validateScheduleRpcResult('schedule.history', {
+    scheduleId: scope.scheduleId, from: scope.from, to: scope.to, executionScope: 'connected-host', coverage: 'recorded-inputs',
+    entries: [{ ...entry, delivery, nativeResult, ...extra }], nextCursor: null
+  }, scope).entries[0]!.execution
+  expect(read('native-admitted', { state: 'completed', observedAt: scope.to })).toBe('executed')
+  for (const state of ['failed', 'interrupted']) expect(read('native-admitted', { state, observedAt: scope.to })).toBe('failed')
+  expect(read('not-applied', { state: 'unknown' })).toBe('failed')
+  expect(read('unconfirmed', { state: 'unknown' })).toBeUndefined()
+  expect(() => read('unconfirmed', { state: 'unknown' }, { execution: 'failed' })).toThrow()
 })

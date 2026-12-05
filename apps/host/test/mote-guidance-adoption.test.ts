@@ -327,7 +327,7 @@ it('a published original operation remains reconcilable after notes-only edits w
 it.each(['update', 'pause', 'pause-resume'] as const)('a later explicit %s can be read back to settle the original published operation without old-authority activation', async action => {
   const f = await fixture(), { input } = await publishedUnknown(f)
   let loop = f.manager.inspectLoop(f.original.loopId)!
-  if (action === 'update') await f.manager.call('schedule.update', { scheduleId: loop.loopId, expectedRevision: loop.revision!, everyMs: 120000, operationId: 'later-interval' })
+  if (action === 'update') await f.manager.call('schedule.update', { scope: 'future', scheduleId: loop.loopId, expectedRevision: loop.revision!, everyMs: 120000, operationId: 'later-interval' })
   else {
     loop = (await f.manager.call('schedule.pause', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'later-pause' })).schedule
     if (action === 'pause-resume') await f.manager.call('schedule.resume', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'later-resume' })
@@ -343,7 +343,7 @@ it.each(['update', 'pause', 'pause-resume'] as const)('a later explicit %s can b
 it('an unmatched later Core activation stays unknown until the exact explicit control converges it', async () => {
   const f = await fixture(), { input } = await publishedUnknown(f, true)
   let loop = f.manager.inspectLoop(f.original.loopId)!
-  loop = (await f.manager.call('schedule.update', { scheduleId: loop.loopId, expectedRevision: loop.revision!, everyMs: 120000, operationId: 'later-interval' })).schedule
+  loop = (await f.manager.call('schedule.update', { scope: 'future', scheduleId: loop.loopId, expectedRevision: loop.revision!, everyMs: 120000, operationId: 'later-interval' })).schedule
   const calls = f.writer.mock.calls.length
   expect((await f.quick.save(input, person)).maintenanceAdoption?.state).toBe('unconfirmed')
   expect(f.writer.mock.calls).toHaveLength(calls)

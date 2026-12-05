@@ -39,7 +39,7 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   const originalArrangement = await desktop.call('schedule.create', scheduleRequest)
   await f.stopMain()
   const phone = await f.relay()
-  const arrangement = await phone.call('schedule.update', { scheduleId: originalArrangement.schedule.loopId,
+  const arrangement = await phone.call('schedule.update', { scope: 'future', scheduleId: originalArrangement.schedule.loopId,
     expectedRevision: originalArrangement.schedule.revision!, everyMs: 7_200_000, operationId: 'update-original-interval' })
   expect(await phone.call('schedule.create', scheduleRequest)).toEqual(arrangement)
   await expect(phone.call('schedule.create', { ...scheduleRequest, everyMs: 7_200_000 })).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })

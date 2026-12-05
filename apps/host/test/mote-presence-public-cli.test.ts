@@ -30,7 +30,7 @@ it('actual schedule update CLI retains the original paused Host arrangement and 
   const created=await call('create',{target:{hostId:'local',agentSessionId:'main',providerId:'codex',workspacePath:f.root},everyMs:60000,prompt:'Retained original private work',operationId:'cli-original-create'})
   const id=created.schedule.loopId,deadline=created.schedule.nextCheckAt
   const paused=await call('pause',{scheduleId:id,expectedRevision:created.schedule.revision,operationId:'cli-original-pause'})
-  const updated=await call('update',{scheduleId:id,expectedRevision:paused.schedule.revision,operationId:'cli-original-update',everyMs:120000})
+  const updated=await call('update',{scheduleId:id,expectedRevision:paused.schedule.revision,operationId:'cli-original-update',scope:'future',everyMs:120000})
   expect(updated).toMatchObject({executionScope:'connected-host',diskDurability:'confirmed',schedule:{loopId:id,status:'paused',everyMs:120000,nextCheckAt:deadline}})
   expect(await call('inspect',{operationId:'cli-original-update'})).toMatchObject({schedule:{loopId:id,revision:updated.schedule.revision,lastMutation:{operationId:'cli-original-update'}}})
   expect(f.rawInput).not.toHaveBeenCalled();expect(f.inner.kernel.stop).not.toHaveBeenCalled()

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc, type ContinuousProgressLoop, type ContinuousProgressObservation } from '@agentmux/core'
-import { scheduleDefinitionPrompt } from '@agentmux/core/schedule-rpc'
+import { scheduleIntentPrompt } from '@agentmux/core/schedule-rpc'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { ContinuousProgressLoopManager, type FutureProgressInputOwner } from '../src/continuous-progress-loop-manager.js'
@@ -37,7 +37,7 @@ async function fixture() {
   })
   const dispatch = vi.fn(async (_loop: ContinuousProgressLoop, _operation: string, _isCurrent: () => boolean, _signal: AbortSignal, onDispatch?: () => void) => { onDispatch?.(); return ack })
   const saveFutureIntent: FutureProgressInputOwner['saveFutureIntent'] = async (loop, active) => {
-    const prompt = scheduleDefinitionPrompt(loop)
+    const prompt = scheduleIntentPrompt(loop)
     const intentId = loop.futureIntentId!
     const operationId = loop.currentDefinition?.operationId ?? loop.creationOperationId!
     if (active && failActivation === 'before') { failActivation = undefined; throw new Error('Core activation unavailable') }
@@ -136,7 +136,7 @@ it('a pending unknown stays on its original Run and definition while a prompt up
   const held = await f.read()
   expect(held).toMatchObject({ status: 'paused', lastOutcome: 'unknown', pendingCompletion: { prompt: 'old exact text' } })
   f.changeRun()
-  const request = { scheduleId: f.scheduleId, expectedRevision: 1, operationId: 'edit-after-input', prompt: 'later text' }
+  const request = { scheduleId: f.scheduleId, expectedRevision: 1, operationId: 'edit-after-input', scope: 'future' as const, prompt: 'later text' }
   await expect(f.rpc.call('schedule.update', request)).rejects.toMatchObject({ code: 'SCHEDULE_PROMPT_UPDATE_UNCONFIRMED' })
   await f.check(f.due)
   expect(await f.read()).toMatchObject({ status: 'paused', futureIntentId: held.futureIntentId,
@@ -156,11 +156,99 @@ it('an explicit resume confirms a missing activation after a later interval edit
   const request = { scheduleId: f.scheduleId, expectedRevision: 1, operationId: 'edit-before-core', prompt: 'revised work' }
   f.loseActivation('before')
   await expect(f.rpc.call('schedule.update', request)).rejects.toMatchObject({ code: 'SCHEDULE_PROMPT_UPDATE_UNCONFIRMED' })
-  const { schedule } = await f.rpc.call('schedule.update', { scheduleId: f.scheduleId, expectedRevision: 2, operationId: 'later-interval', everyMs: 180_000 })
+  const { schedule } = await f.rpc.call('schedule.update', { scope: 'future', scheduleId: f.scheduleId, expectedRevision: 2, operationId: 'later-interval', everyMs: 180_000 })
   expect(f.intents[schedule.futureIntentId!]!.active).toBe(false)
   await f.rpc.call('schedule.resume', { scheduleId: f.scheduleId, expectedRevision: 3, operationId: 'explicit-resume' })
   const { schedule: settled } = await f.rpc.call('schedule.update', request)
   expect(settled).toMatchObject({ revision: 4, everyMs: 180_000, nextCheckAt: f.due, guidanceAdoptions: [{ state: 'adopted' }] })
   expect(f.intents[settled.futureIntentId!]!.active).toBe(true)
   expect(f.dispatch).not.toHaveBeenCalled()
+})
+
+it('keeps a default single edit through a move, a later CLI series edit and a scheduler reopen', async () => {
+  const f = await fixture()
+  const scheduleId = f.scheduleId, originalAt = f.due, moved = originalAt + 5000
+  const cli = (flags: string[], value: object) => runSourceObjectCli(
+    ['--endpoint', 'unix:' + f.server.path, 'schedule', 'update', ...flags, '--data', '-'],
+    objectCliEnvironment(f.root), JSON.stringify(value))
+  const one = { scheduleId, expectedRevision: 1, operationId: 'only-next', prompt: 'Just this time' }
+  const result = await cli([], one)
+  expect(result.code, result.stderr).toBe(0)
+  expect(JSON.parse(result.stdout).result.schedule.guidanceAdoptions[0].selection).toEqual({ scope: 'single', originalAt })
+  await f.rpc.call('schedule.occurrence.edit', { scheduleId, expectedRevision: 2, operationId: 'move-selected',
+    originalAt, change: { kind: 'move', at: moved } })
+  const series = { scheduleId, expectedRevision: 3, operationId: 'series', prompt: 'Later occurrences' }
+  const all = await cli(['--scope=all'], series)
+  expect(all.code, all.stderr).toBe(0)
+  expect((await cli(['--scope','single'], { ...series, scope: 'all' })).code).not.toBe(0)
+  await expect(f.rpc.call('schedule.update', { ...series, scope: 'future' })).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+  await f.close()
+  const reopened = await f.open()
+  await f.check(moved, reopened.manager)
+  await f.check(originalAt + 120_000, reopened.manager)
+  expect(f.dispatch.mock.calls.map(([loop]) => loop.pendingCompletion?.prompt)).toEqual([one.prompt, series.prompt])
+  const frozen = await reopened.rpc.call('schedule.inspect', { scheduleId })
+  await expect(reopened.rpc.call('schedule.update', { ...one, originalAt, operationId: 'rewrite', expectedRevision: 4 }))
+    .rejects.toMatchObject({ code: 'SCHEDULE_OCCURRENCE_UNAVAILABLE' })
+  expect(await reopened.rpc.call('schedule.inspect', { scheduleId })).toEqual(frozen)
+}, 30_000)
+
+it('freezes an overdue unclaimed input and resolves a future day without expanding the intervening interval', async () => {
+  const f = await fixture()
+  const scheduleId = f.scheduleId
+  f.setState('unknown')
+  await f.check(f.due)
+  const one = { scheduleId, expectedRevision: 1, operationId: 'expired', prompt: 'wrong' }
+  await expect(f.rpc.call('schedule.update', one)).rejects.toMatchObject({ code: 'SCHEDULE_OCCURRENCE_UNAVAILABLE' })
+  const nextDay = f.due + 86_400_000
+  await f.rpc.call('schedule.update', { ...one, operationId: 'rest', scope: 'all', prompt: 'This day' })
+  await f.rpc.call('schedule.update', { ...one, expectedRevision: 2, operationId: 'from-next-day',
+    scope: 'future', originalAt: nextDay, prompt: 'Following day' })
+  f.setState('idle')
+  for (const at of [f.due, f.due + 120_000, nextDay]) await f.check(at)
+  expect(f.dispatch.mock.calls.map(([loop]) => loop.pendingCompletion?.prompt)).toEqual(['old exact text', 'This day', 'Following day'])
+  expect((await f.read()).guidanceAdoptions).toHaveLength(2)
+})
+
+it('resumes the single message and the original series after editing while paused', async () => {
+  const f = await fixture(), scheduleId = f.scheduleId
+  await f.rpc.call('schedule.pause', { scheduleId, expectedRevision: 1, operationId: 'pause' })
+  await f.rpc.call('schedule.update', { scheduleId, expectedRevision: 2, operationId: 'single', prompt: 'Once' })
+  await f.rpc.call('schedule.resume', { scheduleId, expectedRevision: 3, operationId: 'resume' })
+  await f.check(f.due)
+  await f.check(f.due + 120_000)
+  expect(f.dispatch.mock.calls.map(([loop]) => loop.pendingCompletion?.prompt)).toEqual(['Once', 'old exact text'])
+})
+
+it('refuses invalid or implicit series writes before changing any definition', async () => {
+  const f = await fixture()
+  const before = await f.read()
+  const request = { scheduleId: f.scheduleId, expectedRevision: 1, operationId: 'unqualified' }
+  for (const fields of [{ everyMs: 60_000 }, { scope: 'single', everyMs: 60_000 }, { scope: 'all', originalAt: f.due, prompt: 'x' },
+    { scope: 'typo', prompt: 'x' }]) {
+    await expect(f.rpc.call('schedule.update', { ...request, ...fields } as never)).rejects.toThrow()
+  }
+  await expect(f.manager.call('schedule.update', { ...request, prompt: 'x' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(await f.read()).toEqual(before)
+  expect(Object.keys(f.intents)).toHaveLength(1)
+})
+
+it('preserves an explicitly edited slot even when an interval edit would remove it', async () => {
+  const f = await fixture(), scheduleId = f.scheduleId, single = f.due + 120_000
+  await f.rpc.call('schedule.update', { scheduleId, originalAt: single, expectedRevision: 1, operationId: 'second', prompt: 'Keep this one' })
+  await f.rpc.call('schedule.update', { scheduleId, scope: 'future', expectedRevision: 2, operationId: 'new cadence', everyMs: 240_000 })
+  for (const at of [f.due, single, f.due + 240_000]) await f.check(at)
+  expect(f.dispatch.mock.calls.map(([loop]) => loop.pendingCompletion?.prompt)).toEqual(['old exact text', 'Keep this one', 'old exact text'])
+})
+
+it('does not invent a past occurrence when shortening an overdue interval', async () => {
+  const f = await fixture()
+  const now = f.due + 90_000
+  f.setState('unknown')
+  await f.check(now)
+  await f.rpc.call('schedule.update', { scheduleId: f.scheduleId, expectedRevision: 1,
+    operationId: 'shorter', scope: 'future', everyMs: 60_000 })
+  f.setState('idle')
+  await f.check(now)
+  expect(await f.read()).toMatchObject({ lastOccurrenceAt: f.due, nextCheckAt: f.due + 120_000 })
 })

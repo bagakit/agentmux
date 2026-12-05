@@ -9,6 +9,7 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/co
 import { nextCalendarOccurrence, latestCalendarOccurrence, projectScheduleOccurrences } from '@agentmux/core/schedule-calendar'
 import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservationProvider, type FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { readSchedulePlugins } from '../../host/src/schedule-plugins.js'
+import { conversationKey } from '../../host/src/automation-conversation.js'
 import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads.js'
 import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-loop-store'
 import { AgentMuxControlServer, AgentMuxError, createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
@@ -186,7 +187,7 @@ it('keeps the next deadline after an interval edit and never restores a previous
     originalAt: due + 3 * 60_000, operationId: 'skip-future', change: { kind: 'skip' } })
   expect(changed.schedule.nextCheckAt).toBe(due)
   expect(changed.schedule.lastOccurrenceAt).toBe(accepted)
-  const updated = await h.manager.call('schedule.update', { scheduleId: schedule.loopId, expectedRevision: 3,
+  const updated = await h.manager.call('schedule.update', { scope: 'future', scheduleId: schedule.loopId, expectedRevision: 3,
     operationId: 'update-interval', everyMs: 120_000 })
   expect(updated.schedule.nextCheckAt).toBe(due)
   await h.manager.check(accepted)
@@ -206,7 +207,7 @@ it('restores a future occurrence at its original time even after the series chan
   const first = schedule.nextCheckAt, originalAt = first + 60_000, scheduleId = schedule.loopId
   await h.manager.call('schedule.occurrence.edit', { scheduleId, originalAt, expectedRevision: 1,
     operationId: 'move-original', change: { kind: 'move', at: originalAt + 10_000 } })
-  await h.manager.call('schedule.update', { scheduleId, expectedRevision: 2, operationId: 'new-cadence', everyMs: 120_000 })
+  await h.manager.call('schedule.update', { scope: 'future', scheduleId, expectedRevision: 2, operationId: 'new-cadence', everyMs: 120_000 })
   const restored = await h.manager.call('schedule.occurrence.edit', { scheduleId, originalAt,
     expectedRevision: 3, operationId: 'restore-original', change: { kind: 'restore' } })
   expect(projectScheduleOccurrences([restored.schedule], { from: originalAt - 10_000, to: originalAt + 30_000 }, first - 1))
@@ -229,7 +230,7 @@ it.each(['original time', 'effective time'] as const)('preserves another edited 
   await h.manager.call('schedule.occurrence.edit', { scheduleId, expectedRevision: 1, operationId: 'edit-original',
     ...(usesOrigin ? { originalAt: earlier, change: { kind: 'skip' as const } }
       : { originalAt: later, change: { kind: 'move' as const, at: earlier } }) })
-  const updated = await h.manager.call('schedule.update', { scheduleId, expectedRevision: 2, operationId: 'new-cadence',
+  const updated = await h.manager.call('schedule.update', { scope: 'future', scheduleId, expectedRevision: 2, operationId: 'new-cadence',
     everyMs: usesOrigin ? 120_000 : 60_000 })
   await expect(h.manager.call('schedule.occurrence.edit', { scheduleId, expectedRevision: 3, operationId: 'edit-reserved-time',
     ...(usesOrigin ? { originalAt: later, change: { kind: 'move' as const, at: earlier } }
@@ -473,14 +474,14 @@ describe('original schedule owner', () => {
     const dispatch = () => threads.dispatch(work, 'Frozen input', tick, async () => {}, true, target.workspacePath, denied)
     await expect(dispatch()).rejects.toThrow('Definition was removed')
     expect(actions).not.toHaveBeenCalled()
-    const claim = { threadId: 'original-thread', sessionId, run, recap: { text: 'Frozen input', truncated: false } }
+    const claim = { threadId: conversationKey(work, tick.scheduleId, tick.occurrenceAt), sessionId, run, recap: { text: 'Frozen input', truncated: false } }
     const db = new DatabaseSync(path)
     try {
       db.exec('CREATE TABLE inputs (schedule TEXT, occurrence INTEGER, body TEXT, accepted INTEGER, PRIMARY KEY(schedule,occurrence))')
       db.prepare('INSERT INTO inputs VALUES(?,?,?,0)').run(tick.scheduleId, tick.occurrenceAt, JSON.stringify(claim))
     } finally { db.close() }
     await expect(dispatch()).rejects.toThrow('Definition was removed')
-    inspect.mockResolvedValueOnce({ persistence: 'confirmed', continuation: 'rejoin-wait', ref: { key } })
+    inspect.mockResolvedValueOnce({ persistence: 'confirmed', continuation: 'rejoin-wait', key, ref: { key }, control: { state: 'enabled', ref: { key } } })
     await expect(dispatch()).rejects.toThrow('Definition was removed')
     denied.mockClear()
     inspect.mockRejectedValueOnce(new Error('Original receipt unavailable'))
@@ -1056,7 +1057,7 @@ describe('original schedule owner', () => {
       await entered.promise
       const [candidate] = h.manager.list()
       const paused = await h.manager.call('schedule.pause', { scheduleId: candidate!.loopId, expectedRevision: 1, operationId: 'original-explicit-pause' })
-      const latest = await h.manager.call('schedule.update', { scheduleId: paused.schedule.loopId, expectedRevision: 2, everyMs: 120_000, operationId: 'original-interval-update' })
+      const latest = await h.manager.call('schedule.update', { scope: 'future', scheduleId: paused.schedule.loopId, expectedRevision: 2, everyMs: 120_000, operationId: 'original-interval-update' })
       release.resolve()
       const result = await creation
       if (unknown) expect(result).toMatchObject({ message: 'Original Core activation response was lost' })
@@ -1112,7 +1113,7 @@ describe('original schedule owner', () => {
     const h = await owner()
     const request = { target, everyMs: 60_000, prompt: 'Original message', operationId: 'interval-create' }
     const first = await h.manager.call('schedule.create', request)
-    const updated = await h.manager.call('schedule.update', { scheduleId: first.schedule.loopId, expectedRevision: 1, everyMs: 120_000, operationId: 'interval-update' })
+    const updated = await h.manager.call('schedule.update', { scope: 'future', scheduleId: first.schedule.loopId, expectedRevision: 1, everyMs: 120_000, operationId: 'interval-update' })
     const replay = await h.manager.call('schedule.create', request)
     expect(replay.schedule).toEqual(updated.schedule)
     expect(validateScheduleRpcResult('schedule.create', replay, request)).toEqual(replay)
@@ -1133,7 +1134,7 @@ describe('original schedule owner', () => {
       await entered.promise
       const input = h.manager.inspectLoop(schedule.loopId)!.lastInputRef
       vi.spyOn(h.store, 'save').mockRejectedValueOnce(Error('Interval save unavailable'))
-      await expect(h.manager.call('schedule.update', { scheduleId: schedule.loopId, expectedRevision: 1, everyMs: 120_000, operationId: 'interval-edit' })).rejects.toThrow('Interval save unavailable')
+      await expect(h.manager.call('schedule.update', { scope: 'future', scheduleId: schedule.loopId, expectedRevision: 1, everyMs: 120_000, operationId: 'interval-edit' })).rejects.toThrow('Interval save unavailable')
       expect(h.manager.inspectLoop(schedule.loopId)).toMatchObject({ status: 'active', lastInputRef: input })
       release.resolve(); await check
       expect(h.manager.inspectLoop(schedule.loopId)).toMatchObject({ status: 'active', lastOutcome: 'sent', lastInputRef: input })

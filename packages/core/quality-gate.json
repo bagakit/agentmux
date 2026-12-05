@@ -163,6 +163,7 @@
     "automation-hooks": "packages/core/test/automation-hooks.test.ts",
     "human-sources": "packages/core/test/human-sources.test.ts",
     "context-query-window": "apps/host/test/context-query.test.ts",
+    "schedule-original-history": "packages/core/test/schedule-receipt-history.test.ts",
     "hook-receipt-cli": "apps/host/test/mote-schedule-threads.test.ts",
     "native-turn-model": "packages/core/test/native-completion-authority.test.ts",
     "context-delivery": "apps/host/test/context-delivery.test.ts",
@@ -239,6 +240,7 @@
       "hosted-source-observation",
       "automation-hooks",
       "context-query-window",
+      "schedule-original-history",
       "hook-receipt-cli",
       "context-delivery",
       "retained-creation-branches",
@@ -345,5 +347,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "81282b6e0e082ee2bdedde02912fda6d1bb8f2cc1004e4eacec3bf22efddb37e"
+  "revision": "4493f19a02bffb3449a0eab48fbf2d58ca5d64b540fb24c85bccd77f57fdc681"
 }

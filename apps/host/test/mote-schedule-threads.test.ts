@@ -58,7 +58,7 @@ async function delivered(owner: Owner, ...args: Parameters<Owner['dispatch']>) {
 
 it('creates shared work through the public CLI and keeps rule receipts separate when a Schedule is cancelled', async () => {
   const f = await fixture()
-  const createdAt = 10_000
+  let createdAt = 10_000
   const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
     async () => { throw Error('Thread input required') }, () => createdAt, async () => { throw Error('Direct Agent inspection was unexpected') })
   const owner = f.open()
@@ -103,7 +103,13 @@ it('creates shared work through the public CLI and keeps rule receipts separate 
     expect(own.threadId).not.toBe(first.threadId)
     expect((await history(other.loopId))[0]).toMatchObject({ threadId: first.threadId, recap: { text: 'Separate clock' } })
     await rpc.call('schedule.cancel', { scheduleId: schedule.loopId, expectedRevision: schedule.revision, operationId: 'stop-clock' })
+    createdAt = now
+    const changed = { scheduleId: other.loopId, expectedRevision: 1, operationId: 'edit-clock', prompt: 'One special clock' }
+    await expect(rpc.call('schedule.update', { ...changed, originalAt: from })).rejects.toMatchObject({ code: 'SCHEDULE_OCCURRENCE_UNAVAILABLE' })
+    await rpc.call('schedule.update', changed)
+    await rpc.call('schedule.update', { ...changed, expectedRevision: 2, operationId: 'broad', scope: 'future', prompt: 'Future series' })
     await check(from + 60_000, other.loopId, dedicated.loopId)
+    expect((await history(other.loopId)).map(entry => entry.recap?.text)).toEqual(['One special clock', 'Separate clock'])
     await manager.check(now, schedule.loopId)
     expect(await history(schedule.loopId)).toEqual([first])
     expect((await history(other.loopId)).map(entry => entry.threadId)).toEqual([first.threadId, first.threadId])

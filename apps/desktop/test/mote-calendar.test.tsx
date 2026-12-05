@@ -501,7 +501,7 @@ describe('Mote calendar original schedule consumer', () => {
     const shifted = original.nextCheckAt + 600_000
     const local = DateTime.fromMillis(shifted, { zone: 'UTC' }).toFormat("yyyy-MM-dd'T'HH:mm")
     await edit('Move to', local, editor)
-    await fixture!.rpc.call('schedule.update', { scheduleId: original.loopId, expectedRevision: 1, operationId: 'other-client-update', everyMs: 7_200_000 })
+    await fixture!.rpc.call('schedule.update', { scope: 'future', scheduleId: original.loopId, expectedRevision: 1, operationId: 'other-client-update', everyMs: 7_200_000 })
     await button('Save new time')
     await vi.waitFor(() => expect(editor.textContent).toContain('The original edit was not applied'))
     expect(editor.textContent).not.toContain('Retry original operation')
@@ -555,7 +555,7 @@ describe('Mote calendar original schedule consumer', () => {
     vi.mocked(api.schedule.editOccurrence).mockRejectedValueOnce(new Error('Original request did not reach Host'))
     await button('Save new time')
     await vi.waitFor(() => expect(editor.textContent).toContain('Original request did not reach Host'))
-    await fixture!.rpc.call('schedule.update', { scheduleId: record.loopId, expectedRevision: 1,
+    await fixture!.rpc.call('schedule.update', { scope: 'future', scheduleId: record.loopId, expectedRevision: 1,
       operationId: 'new-series-rule', everyMs: 7_200_000 })
     await button('Upcoming')
     await vi.waitFor(() => expect(dom.container.querySelector('[data-schedule-id="rejected-occurrence"]')).not.toBeNull())
@@ -611,7 +611,9 @@ describe('Mote calendar original schedule consumer', () => {
     await owner([{ ...base, agentSessionId: '', providerId: '', moteWork: { kind: 'internal', mote: moteTarget, thread: 'per-occurrence' },
       lastMotePublication: { occurrenceAt: later, conversationId: 'later-thread', messageId: moteScheduleInputOperationId(scheduleId, later),
         operationId: `scheduled/${scheduleId}/${later}`, agentSessionId: neighborAgent.control.agentSessionId, runId: neighborAgent.control.run.runId },
-      lastOccurrenceAt: later, lastOutcome: 'sent', prompt: 'Review original occurrence' }])
+      lastOccurrenceAt: later, lastOutcome: 'sent', prompt: 'Review original occurrence', revision: 2,
+      threadPromptRevisions: [{ operationId: 'new-body', expectedRevision: 1, recordedAt: later, requestDigest: 'a'.repeat(64),
+        actor: { kind: 'user', id: 'person' }, prompt: 'Entirely different future work', selection: { scope: 'all' } }] }])
     const original: ScheduleHistoryEntry = {
       occurrenceAt, operationId: moteScheduleInputOperationId(scheduleId, occurrenceAt), runId: defaultAgent.control.run.runId,
       delivery: 'native-admitted', nativeResult: { state: 'completed', observedAt: occurrenceAt + 1000 },
@@ -630,7 +632,8 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(selected()).not.toBeNull())
     await act(async () => selected()!.click())
     const event = () => dom.container.querySelector<HTMLButtonElement>('button[data-event-schedule="internal-history"]')
-    await vi.waitFor(() => expect(event()).not.toBeNull())
+    await vi.waitFor(() => expect(event()?.textContent).toContain('First original instruction'))
+    expect(event()!.textContent).not.toContain('Entirely different future work')
     await act(async () => event()!.click())
     expect(dom.container.textContent).toContain('First original instruction')
     await button(hasOriginal ? 'Open original Thread' : 'Open original discussion')

@@ -447,6 +447,8 @@ it('publishes an immutable replacement body through the real Core and admits it 
   const edited = (await f.core.readAgentFuturePromptIntent(f.old.agentSessionId, schedule.futureIntentId!))!
   expect(edited).toMatchObject({ active: true, message: { userContent: prompt, systemContext: old.message.systemContext } })
   expect(await f.core.readAgentFuturePromptIntent(f.old.agentSessionId, f.loop.futureIntentId!)).toEqual(old)
+  await f.manager.call('schedule.update', { scheduleId: f.loop.loopId, expectedRevision: schedule.revision!,
+    operationId: 'bulk-after-single', prompt: 'A different future body', scope: 'all' }, { principal: { kind: 'user', id: 'private-person' } })
   await f.manager.check(f.advance(), f.loop.loopId)
   const result = await f.manager.call('schedule.inspect', { scheduleId: f.loop.loopId })
   expect(result.schedule).toMatchObject({ lastOutcome: 'sent', lastOccurrenceAt: f.loop.nextCheckAt })

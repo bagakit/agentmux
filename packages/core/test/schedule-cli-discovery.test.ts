@@ -36,7 +36,7 @@ describe('compiled schedule discovery and invocation', () => {
       }
       const syntax = 'amux ' + command.method.replaceAll('.', ' ') +
         (command.method === 'schedule.catalog' ? '' : command.method === 'schedule.list'
-          ? ' [--self | --data <FILE|->]' : acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
+          ? ' [--self | --data <FILE|->]' : command.method === 'schedule.update' ? ' --data <FILE|-> [--scope single|future|all]' : acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
       const parent = command.method.startsWith('schedule.result.') ? resultSurface : command.method.startsWith('schedule.occurrence.') ? occurrence : surface
       const lines = parent.stdout.split('\n').map(line => line.trim())
       const prefix = 'amux ' + command.method.replaceAll('.', ' ')

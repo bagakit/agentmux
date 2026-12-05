@@ -34,7 +34,7 @@ it('manual pause owns one onset across retries and interval changes; resume star
   const first=(await f.manager.call('schedule.pause',request)).schedule!
   expect(first.pause).toEqual({reason:'manual',episodeId:expect.any(String),pausedAt:1000})
   f.at(9000);expect((await f.manager.call('schedule.pause',request)).schedule!.pause).toEqual(first.pause)
-  const updated=(await f.manager.call('schedule.update',{scheduleId:first.loopId,expectedRevision:first.revision!,operationId:'change-interval',everyMs:120000})).schedule!
+  const updated=(await f.manager.call('schedule.update',{ scope: 'future',scheduleId:first.loopId,expectedRevision:first.revision!,operationId:'change-interval',everyMs:120000})).schedule!
   expect(updated.pause).toEqual(first.pause)
   const resumed=(await f.manager.call('schedule.resume',{scheduleId:first.loopId,expectedRevision:updated.revision!,operationId:'explicit-resume'})).schedule!
   expect(resumed.pause).toBeUndefined()
