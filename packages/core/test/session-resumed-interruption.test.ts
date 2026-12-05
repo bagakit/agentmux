@@ -183,11 +183,13 @@ it.each(['interrupted', 'completed', 'unknown'] as const)('public Core lifecycle
   const currentRun = () => ({ ...h.run('resumed-run'), pid: process.pid, program: started[0]?.program ?? 'gemini', args: started[0]?.args ?? [], lifecycleOperationId: started[0]?.operationKey ?? null })
   core.kernel.status = vi.fn(async (id: string) => id === 'run-recipient' ? { ...h.run(id), state: { type: 'exited', code: 143, signal: null } } : currentRun())
   core.kernel.list = vi.fn(async () => started.length ? [currentRun()] : [])
+  core.kernel.creationRuntimeIdentity = () => ({ runtimeId: 'fixture-runtime', instanceId: 'fixture-runtime', protocolVersion: 1, buildIdentity: 'fixture' })
+  core.kernel.startPrepared = (spec: object, operationKey: string) => core.kernel.start({ ...spec, operationKey })
   core.kernel.start = vi.fn(async (spec: any) => { started.push(spec); return currentRun() })
   core.probePreparedAgent = async () => ({ providerId: 'gemini', executable: 'gemini', installed: true, capabilities: provider.catalog.capabilities })
   core.ensureTerminalHandshakeOrDegrade = async (session: any) => session
   core.hookServer.isRunning = () => true
-  core.hookServer.createBinding = () => ({ bindingId: 'binding'.padEnd(43, 'B'), endpoint: { url: 'http://127.0.0.1:0', token: 'token'.padEnd(43, 'T') }, bindRun: async () => {}, close: async () => {} })
+  core.hookServer.createBinding = (_session: string, _provider: string, bindingId: string) => ({ bindingId, endpoint: { url: 'http://127.0.0.1:0', token: 'token'.padEnd(43, 'T') }, bindRun: async () => {}, close: async () => {} })
   await core.registry.update('recipient', { runId: 'run-recipient' }, (session: any) => ({ ...session, updatedAt: Date.now(), semanticStatus: { state: 'working', source: 'native-hook', observedAt: now } }))
   try {
     const request = { agentSessionId: 'recipient', expectedRun: { runId: 'run-recipient' }, operationId: 'root', trigger: 'manual' as const }

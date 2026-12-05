@@ -89,11 +89,13 @@ async function recoveryFixture(options: { healthy?: boolean; age?: number; inter
   const currentRun = () => ({ ...h.run(newRun.runId), program: started[0]?.program ?? provider.executable, args: started[0]?.args ?? [], lifecycleOperationId: started[0]?.operationKey ?? null })
   core.kernel.status = vi.fn(async (id: string) => id === oldRun.runId ? { ...h.run(id), state: options.healthy ? { type: 'running' } : { type: 'exited', code: 143, signal: null } } : currentRun())
   core.kernel.list = vi.fn(async () => started.length ? [currentRun()] : [])
+  core.kernel.creationRuntimeIdentity = () => ({ runtimeId: 'fixture-runtime', instanceId: 'fixture-runtime', protocolVersion: 1, buildIdentity: 'fixture' })
+  core.kernel.startPrepared = (spec: object, operationKey: string) => core.kernel.start({ ...spec, operationKey })
   core.kernel.start = vi.fn(async (spec: any) => { started.push(spec); return currentRun() })
   core.probePreparedAgent = vi.fn(async () => ({ providerId: 'gemini', executable: provider.executable, installed: true, capabilities: provider.catalog.capabilities }))
   core.ensureTerminalHandshakeOrDegrade = async (value: any) => value
   core.hookServer.isRunning = () => true
-  core.hookServer.createBinding = () => ({ bindingId: 'binding'.padEnd(43, 'B'), endpoint: { url: 'http://127.0.0.1:0', token: 'token'.padEnd(43, 'T') }, bindRun: async () => {}, close: async () => {} })
+  core.hookServer.createBinding = (_session: string, _provider: string, bindingId: string) => ({ bindingId, endpoint: { url: 'http://127.0.0.1:0', token: 'token'.padEnd(43, 'T') }, bindRun: async () => {}, close: async () => {} })
   await core.registry.update('recipient', oldRun, (value: any) => ({ ...value, updatedAt: Date.now(), semanticStatus: {
     state: options.interrupted === false ? 'done' : 'working', source: 'native-hook', observedAt: Date.now() - (options.age ?? 1000), stateEnteredAt: Date.now() - (options.age ?? 1000) } }))
   const request = { agentSessionId: 'recipient', expectedRun: oldRun, operationId: 'original-continuity', trigger: 'startup' as const,
