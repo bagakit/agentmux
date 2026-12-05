@@ -218,7 +218,7 @@ AgentMux Session 持有一个已确认的原生语义目标；原生前台正在
 
 来源工作面同样逐项消费原协议已确认的能力。原执行身份尚未确认时，保留准确来源位置、已有阅读与改名能力、工作面导航及原来源检查入口；不能借展示目录、Runtime ID 或本机默认 Host 构造会话控制。Host 与 Runtime 分别表达，原 Session 观察未知不使持久名称和可用阅读失效；所选传输未提供的生命周期控制如实说明其边界，不以另一套简化菜单替代已满足资格的能力。仅关闭工作面与停止准确 Run 明确区分。
 
-Focus 卡片、Agents 列表、Agent Region 的右键与 More 使用同一个共享 Agent 菜单组件。通用 Agent 资料、动作及其资格消费原 Session 事实与控制器；Focus 同样接齐已满足资格的通用 Session 能力，不能因入口位于泳道而仅装配简化的停止／重启菜单。各入口通过扩展位提供自己的上下文与特定动作，不复制一套通用菜单，也不另建状态 Store 或 Provider 检测器；派生动作的唯一目录与顺序只由[Agent 派生动作](#agent-派生动作)持有，各入口消费同一份解析结果。菜单打开、关闭或所处页面不改变已确认的 Agent 能力；只读、原身份、操作确认及回执继续由原动作 owner 裁决。
+Focus 卡片、Agents 列表、Agent Region 的右键与 More 使用同一个共享 Agent 菜单组件。单个 Agent 菜单以本次选中的准确 Agent 为唯一派生来源。通用 Agent 资料、动作及其资格消费原 Session 事实与控制器；Focus 同样接齐已满足资格的通用 Session 能力，不能因入口位于泳道而仅装配简化的停止／重启菜单。各入口通过扩展位提供自己的上下文与特定动作，不复制一套通用菜单，也不另建状态 Store 或 Provider 检测器；派生动作的唯一目录与顺序只由[Agent 派生动作](#agent-派生动作)持有，各入口消费同一份解析结果。菜单打开、关闭或所处页面不改变已确认的 Agent 能力；只读、原身份、操作确认及回执继续由原动作 owner 裁决。
 
 菜单明确区分准确 Host／Session／Run 的会话动作与需要准确空间 occurrence 的动作。Focus 按 Agent 聚合，无确认位置或有多个位置时不借当前焦点、同名对象或首位置构造 Tab／Region 目标；已有准确 Session 控制不因缺少位置而消失。原卡片导航和改名编辑、终端正文的复制／粘贴／路径／输出上下文、Region 布局动作各由调用入口提供，仍遵循[Focus 卡片](focus-context.md#卡片内容预览与-agent-操作)和[Agent Region](spaces-and-layout.md#agent-region-关闭与身份入口)的原对象与焦点边界。
 
@@ -228,21 +228,24 @@ Focus 卡片、Agents 列表、Agent Region 的右键与 More 使用同一个共
 
 ## Agent 派生动作
 
-**Derive（派生）是以一个或多个明确的来源 Agent 为上下文，按本次指令运行一个目标 Agent 的过程。** 未加限定的 Derive 涵盖所有派生动作和入口，包括 Take over 等官方动作、自定义动作和 Focus 预设。仅适用于某个动作或入口的规则须明确写出范围。
+**Derive（派生）是以一个或多个明确的来源 Agent 为上下文，按本次指令运行一个目标 Agent 的过程。** 未加限定的 Derive 涵盖所有入口的官方动作（含 Take over）、预设和自定义动作。
 
-来源决定使用哪些上下文，指令说明要做什么，目标决定由哪个 Agent 执行。目标可以是已有 Agent，也可以为本次任务新建，具体选择取决于动作支持的能力。普通 Agent 菜单限定当前来源，Focus 组菜单或多选操作使用[本次组或右键选区](focus-context.md#项目组讨论与建议)。多来源交付是一份任务和一份目标回执，原 Session、Run、工作面及未发送草稿继续保留。派生与会话生命周期分开，呈现归[共享 Agent 菜单的动作层级](../presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级)。
+上游负责把选择解析为准确的来源 Agent，并保留用户选定的资料范围。Derive 直接操作来源和目标 Agent，按动作、指令及明确的交接选择执行，无需读取上游视图、分组或选区。**同一批来源、同一动作与指令，在相同权限、资源和运行状态下，换入口不能改变可选目标、投递方式、交接条件或回执含义。** 资料引用说明去哪里读取上下文，不能用它的类型决定输入资格。多来源交付是一份任务和一份目标回执，原 Session、Run、工作面及未发送草稿继续保留。派生与会话生命周期分开，呈现归[共享 Agent 菜单的动作层级](../presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级)。
+
+- **目标与资格。** 先按动作要求确定可用的目标类型。对已有 Agent，复用 Agent 目录发现和辨认候选，再按本次操作核对准确身份和接收资格。能被引用、已固定或有展示位置都不授予投递资格。新建时选择 Executor 和位置。选 Mote 时沿该 Mote 已确认的 Main 角色核对实际接收者。预览、切换目标或打开菜单均不发送、不启动。
+- **交给已有会话的普通任务。** 从本次来源以外的已载入 Agent 会话中明确选择一个。提交时按原 Host 和 AgentSession 核对接收方，沿该会话的普通对话输入队列交付，保留原草稿。任务不能回答待处理的权限或交互请求。身份无法确认时保留指令和重新选择入口，不改投同名会话或默认 Mote。已入队任务沿原回执查看。提交、入队、执行完成和正式接手分别依据各自回执。
 
 - **派生创建的父节点。** 从一个准确原 Agent 派生并创建新的 Agent 时，原 Agent 是新 Session 的直接父节点。Core 在原创建事实中保留准确来源和操作，沿[创建关系](focus-context.md#创建关系)与 Agent 经 CUI 创建的子节点共用关联箭头和层级规则。实际认证发起者、首条输入作者及 Provider 原生会话来源各沿原事实核对，父节点关系不授予权限。多来源动作可保留所有来源，只有本次有明确的单一父节点时才进入子树。将资料交给已有 Agent、只打开派生页或尚无已确认新 Session 时，不生成新的子节点。
 - **创建与核对。** GUI 与 CUI 的 Fork 共享原 `agent.open` 的创建归属与核对入口。准确来源及选定的目的地随原操作核对，切换展示焦点不改变任一对象。原生分叉、Session 创建、实际放置及首条输入各保留独立回执，沿[从 Region 显式 fork 到新工作面](session-recovery.md#从-region-显式-fork-到新工作面)处理部分完成。
 - **官方动作。** Take over、Fork current conversation 与 Pass on experience 为官方默认提供，行为与确认各归原合同：[接手原会话的工作](session-recovery.md#接手原会话的工作)、[从 Region 显式 fork 到新工作面](session-recovery.md#从-region-显式-fork-到新工作面)与[Agent 工作经验的转正](knowledge-workflows.md#agent-工作经验的转正)。官方动作的定义只读。用户可以设置菜单显隐和该动作提供的交接默认项；隐藏只影响菜单，恢复失败等入口仍可使用 Take over。
 - **交接选择。** 支持交接的 Derive 动作为自己的可用交接项提供设置入口。未配置时各交接项均不预选；已保存偏好只预选下一次打开的、对该来源可用的选项，用户可逐项覆写。明确发起派生时冻结所选项及准确来源；继续、核对原请求沿原选择。确认条件、操作顺序和回执由各交接业务 owner 决定。当前单一来源 Take over 提供[转移 Automation 与关闭原会话](session-recovery.md#接手原会话的工作)。
 - **用户动作。** 用户可新增自己的派生动作，定义菜单名、起点及交给目标 Agent 的任务指令。新 Agent 起点可允许全部 Executor，或保存一组准确 Executor ID；默认 Executor 属于这个范围。运行时按准确去向的原 Host 候选求交集。原生 Fork 继续原 Provider。
-- **直接启动。** 新 Agent 动作可在设置了唯一默认 Executor 后勾选「Skip Derive page」。用户明确选中单来源菜单动作时，只有默认 Executor 在当前 Host 上可用、来源与去向已唯一确认、所有启动选项均有准确值，才直接交给原派生的准入与回执路径。需选目的地、确认新值或处理未知时，打开原派生工作面并保留本次指令。Focus 选区把多来源任务交给已选接收方。去向是新 Agent 时，先准备目标项目的 Launcher，用户在那里确认启动。更改设置、打开菜单、预览和编辑均不启动 Agent。
+- **直接启动。** 新 Agent 动作可在设置了唯一默认 Executor 后勾选「Skip Derive page」。用户明确选中单来源菜单动作时，只有默认 Executor 在当前 Host 上可用、来源与去向已唯一确认、所有启动选项均有准确值，才直接交给原派生的准入与回执路径。需选目的地、确认新值或处理未知时，打开原派生工作面并保留本次指令。多来源任务交给已选接收方。多来源任务选择新建 Agent 时，先准备目标项目的 Launcher，用户在那里确认启动。更改设置、打开菜单、预览和编辑均不启动 Agent。
 - **来源数。** 自定义指令可用于单个、多个或两种来源。已有指令未配置时沿用单个。Provider 原生 Fork 使用一个准确原对话；Take over、Fork 和 Pass on experience 继续沿各自单来源确认。菜单只显示能处理当前来源的动作。
 - **唯一目录。** 官方动作定义在 Core，不复制进用户列表；用户列表、官方动作的显隐与交接默认项由 Settings 的唯一 owner 保存，缺席即「没有用户动作、官方全部显示」且不回写，显式空列表保持为空。菜单、Settings 与公共 CLI 读取同一解析顺序：显示中的官方动作在前，用户动作按保存顺序在后。
-- **发起与呈现。** 普通 Agent 菜单的新 Agent 起点沿 Take over 的同一中央选择区域与创建链路，显示「原 Agent → 动作名」、完整指令预览与 Agent 候选，只有明确选择才创建；它是与 Take over 不同的操作身份。菜单本次审阅固定打开时已确认的原 Host、Session、Run、动作、起点与默认 Agent；编辑只改变本次指令。原身份确认变化时，这次派生给出就地说明；重新打开后可从当前 Agent 派生。配置变化在下次打开时读取。同一 Region 被另一原 Session 或 Run 复用时，新的明确派生有自己的操作身份。已受理的结果仍可按原 operation ID 核对，查看不再次创建。新 Agent 的首条输入由 Core 同一组合函数生成：完整原会话上下文读取方式、原任务与诊断，加上用户指令；名称为「原 Agent 名 - 动作名」。官方与自定义 Fork 在共享 Derived 页审阅来源并选择目的地，自定义指令作为分叉会话的首条消息。只读视图不提供用户动作。
-- **位置。** 有唯一已确认 Region 时，动作在该 Region 中央就地展开；Focus 卡片先导航到该 Region，交接携带原 Host、canonical Session 与 Run；Region 展示前核对这三项，变化时保留原工作面并说明。无位置或多位置时不猜位置，就地在 Focus 工作区一侧展开并显式选择目的地，不使用独立 Dialog 或全局遮罩。
-- **公共能力。** 定义经 `settings derived-actions ls|inspect|create|update|delete` 发现与编辑，官方动作的定义只读，可变字段为显隐与该动作可用的交接默认项。支持单来源的用户动作经 `agent open --derive ACTION --from-session SID [--executor ID]` 在显式已有目的地执行；多来源任务通过 [Focus 原选区](focus-context.md#项目组讨论与建议) 交付，接收方沿 `focus read` 读取。Core 在受理前读取同一定义与准确原 Session，展开为普通新 Agent 或原生 Fork 内容。托管 Agent 只能从自己的 Session 派生，官方动作沿各自原命令。未知结果沿原 operation id 查询，不另铸新身份重发。
+- **发起与呈现。** 单来源自定义动作选择新建 Agent 时，复用 Take over 的中央选择区域和 Agent 创建能力，显示「原 Agent → 动作名」、完整指令预览与 Agent 候选，只有明确选择才创建；它是与 Take over 不同的操作身份。菜单本次审阅固定打开时已确认的原 Host、Session、Run、动作、起点与默认 Agent；编辑只改变本次指令。原身份确认变化时，这次派生给出就地说明；重新打开后可从当前 Agent 派生。配置变化在下次打开时读取。同一 Region 被另一原 Session 或 Run 复用时，新的明确派生有自己的操作身份。已受理的结果仍可按原 operation ID 核对，查看不再次创建。新 Agent 的首条输入由 Core 同一组合函数生成：完整原会话上下文读取方式、原任务与诊断，加上用户指令；名称为「原 Agent 名 - 动作名」。官方与自定义 Fork 在共享 Derived 页审阅来源并选择目的地，自定义指令作为分叉会话的首条消息。只读视图不提供用户动作。
+- **位置。** 单来源有唯一已确认 Region 时，动作在该 Region 中央就地展开。导航携带原 Host、canonical Session 与 Run，Region 展示前核对这三项，变化时保留原工作面并说明。无位置或多位置时不猜位置，沿[接手的中央 Agent 选择](../presentation/session-recovery.md#接手的中央-agent-选择)就地展开并显式选择目的地。展示位置不决定由哪个 Agent 执行。
+- **公共能力。** 定义经 `settings derived-actions ls|inspect|create|update|delete` 发现与编辑，官方动作的定义只读，可变字段为显隐与该动作可用的交接默认项。支持单来源的用户动作经 `agent open --derive ACTION --from-session SID [--executor ID]` 在显式已有空间位置执行。Core 在受理前读取同一定义与准确原 Session，展开为普通新 Agent 或原生 Fork 内容。接收方按所附[资料引用](../../specs/amux-protocol.md#资料引用)读取原范围。托管 Agent 只能从自己的 Session 派生，官方动作沿各自原命令。未知结果沿原 operation id 查询，不另铸新身份重发。
 
 ### 从对话选区发起侧问
 
