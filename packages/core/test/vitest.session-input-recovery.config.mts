@@ -58,6 +58,8 @@ const edits: Record<string, Array<{ path: string; before: string; after: string 
   'missing-delivery-binding': [{ path: 'packages/core/src/agent-global-message-queue.ts',
     before: "control: { ref, state: 'dispatch-authorized', gateId, ...(deliveryKey ? { deliveryKey } : {}), ...(current.control.retry ? { retry: current.control.retry } : {}), at: Date.now() }",
     after: "control: { ref, state: 'dispatch-authorized', gateId, ...(current.control.retry ? { retry: current.control.retry } : {}), at: Date.now() }" }],
+  'event-only-target-recovery': [{ path: 'packages/core/src/client.ts',
+    before: "recheckTarget = recorded && transientTarget && reason.wake === 'session-restored'", after: 'recheckTarget = false' }],
   'late-target-release': [{ path: 'packages/core/src/client.ts',
     before: 'targetChanged ||= !sameRun(current.run, attemptRun)', after: 'targetChanged ||= false' }]
 }

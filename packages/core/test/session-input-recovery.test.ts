@@ -938,7 +938,7 @@ it('discards a late preclaim Run observation after the Session moves and authori
   expect(h.writes.mock.calls.map(([id]) => id)).toEqual([current.run.runId, current.run.runId])
 })
 
-it('retains the original wait when its recovery target observation fails and resumes it after a connection restoration', async () => {
+it.each(['connection', 'backoff'] as const)('retains the original wait after a failed target observation and resumes on %s', async recovery => {
   const h = await fixture(), saved = await h.save('target-observation'), first = await h.resumeFacts()
   let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), released = new Promise<void>(resolve => { release = resolve })
@@ -951,19 +951,83 @@ it('retains the original wait when its recovery target observation fails and res
   })
   const pending = h.wake(); await entered
   const current = await h.resumeFacts()
-  // The delayed old Run read fails its binding before Core rechecks the current
-  // target. Fail that exact Store observation once, leaving the journal healthy.
-  const metadata = vi.spyOn(h.store, 'readMetadata').mockRejectedValueOnce(new Error('Current target observation unavailable'))
-  release(); await pending
-  expect(metadata.mock.calls[0]).toEqual(['recipient'])
-  metadata.mockRestore()
-  const waiting = await h.read('target-observation')
-  expect(waiting).toMatchObject({ key: saved.intent.key, ref: saved.control.ref, status: 'waiting', admission: null,
-    control: { state: 'enabled', waiting: { phase: 'service', reason: 'observation-failed', wake: 'session-restored',
-      observation: { phase: 'current-target' }, failure: { message: 'Current target observation unavailable' } } } })
-  expect(h.writes).not.toHaveBeenCalled()
-  await h.wake('connection')
-  expect(await h.read('target-observation')).toMatchObject({ key: saved.intent.key, ref: saved.control.ref, status: 'terminal-confirmed',
-    control: { deliveryKey: { ...saved.intent.key, expectedRun: current.run } }, admission: { run: current.run } })
-  expect(h.writes.mock.calls.map(([id]) => id)).toEqual([current.run.runId, current.run.runId])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    // The delayed old Run read fails its binding before Core rechecks the current
+    // target. Fail that exact Store observation once, leaving the journal healthy.
+    const metadata = vi.spyOn(h.store, 'readMetadata').mockRejectedValueOnce(new Error('Current target observation unavailable'))
+    release(); await pending
+    expect(metadata.mock.calls[0]).toEqual(['recipient'])
+    metadata.mockRestore()
+    const waiting = await h.read('target-observation')
+    expect(waiting).toMatchObject({ key: saved.intent.key, ref: saved.control.ref, status: 'waiting', admission: null,
+      control: { state: 'enabled', waiting: { phase: 'service', reason: 'observation-failed', wake: 'session-restored',
+        observation: { phase: 'current-target' }, failure: { message: 'Current target observation unavailable' } } } })
+    expect(h.writes).not.toHaveBeenCalled()
+    if (recovery === 'connection') await h.wake('connection')
+    await vi.advanceTimersByTimeAsync(1_000)
+    await h.settled()
+    expect(await h.read('target-observation')).toMatchObject({ key: saved.intent.key, ref: saved.control.ref, status: 'terminal-confirmed',
+      control: { deliveryKey: { ...saved.intent.key, expectedRun: current.run } }, admission: { run: current.run } })
+    expect(h.writes.mock.calls.map(([id]) => id)).toEqual([current.run.runId, current.run.runId])
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['continue', 'stop'] as const)('backs off a stale target without blocking newer input on the same Run (%s)', async action => {
+  const h = await fixture(), id = 'transient-target', saved = await h.save(id)
+  const status = vi.mocked(h.inner.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>)
+  const stale = new AgentMuxError('Target observation lost its stable view', 'STALE_AGENT_SESSION')
+  status.mockRejectedValueOnce(stale).mockRejectedValueOnce(stale)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake()
+    const waiting = await h.read(id)
+    expect(waiting).toMatchObject({ ref: saved.control.ref, status: 'waiting', observation: 'owned',
+      control: { waiting: { reason: 'session-resume-needed' } } })
+    expect(status).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(500)
+    await h.settled()
+    expect(status).toHaveBeenCalledTimes(2)
+    expect(await h.read(id)).toMatchObject({ ref: waiting.ref, status: 'waiting', observation: 'owned' })
+    await vi.advanceTimersByTimeAsync(500)
+    await h.settled()
+    expect(status).toHaveBeenCalledTimes(2)
+    await h.client.submitAgentPrompt(h.input('newer'))
+    await h.settled()
+    expect((await h.read('newer')).status).toBe('terminal-confirmed')
+    expect(h.writes).toHaveBeenCalledTimes(2)
+    if (action === 'stop') await h.rpc.call('agent.input.stop', { ref: waiting.ref, cancelOperationId: 'stop-stale-target' })
+    await vi.advanceTimersByTimeAsync(500)
+    await h.settled()
+    expect(await h.read(id)).toMatchObject({ ref: waiting.ref, status: action === 'stop' ? 'stopped' : 'terminal-confirmed' })
+    expect(h.writes).toHaveBeenCalledTimes(action === 'stop' ? 2 : 4)
+    const calls = status.mock.calls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    await h.settled()
+    expect(status).toHaveBeenCalledTimes(calls)
+  } finally { vi.useRealTimers() }
+})
+
+it('returns the original wait to its owner when target rechecks make no progress', async () => {
+  const h = await fixture(), id = 'stale-target', saved = await h.save(id)
+  const status = vi.mocked(h.inner.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>)
+  status.mockRejectedValue(new AgentMuxError('Target observation remains stale', 'STALE_AGENT_SESSION'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake()
+    for (const delay of [500, 1_000, 2_000, 4_000, 8_000]) {
+      await vi.advanceTimersByTimeAsync(delay)
+      await h.settled()
+    }
+    await vi.advanceTimersByTimeAsync(60_000)
+    await h.settled()
+    expect(status).toHaveBeenCalledTimes(6)
+    expect(h.writes).not.toHaveBeenCalled()
+    expect(await h.read(id)).toMatchObject({ ref: saved.control.ref, status: 'waiting', observation: 'rejoin-needed', continuation: 'rejoin-wait' })
+  } finally { vi.useRealTimers() }
+  status.mockImplementation(async runId => h.run(runId))
+  await h.client.rejoinAgentInputWaiting({ ref: saved.control.ref, scope: 'wake-only' })
+  await h.settled()
+  expect(await h.read(id)).toMatchObject({ ref: saved.control.ref, status: 'terminal-confirmed' })
+  expect(h.writes).toHaveBeenCalledTimes(2)
 })
