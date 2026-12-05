@@ -505,3 +505,66 @@ it('groups opened device projects across routes, retains real parents in search 
   expect(row('beta').getAttribute('aria-current')).toBe('page')
   expect(calls).not.toHaveBeenCalled()
 })
+
+it('opens the project menu on the original device path and keyboard without operating on a matching local project', async () => {
+  const mesh = vi.spyOn(api.mesh, 'call').mockResolvedValue({ owner, networks: [] } as never)
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockRejectedValue(Error('Menus read the existing row'))
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
+  const path = '/studio/code/feature'
+  const local = { ...composerConfig.workspaces[0]!, id: workspaceId, name: 'code', path, repoPath: '/studio/code' }
+  const remote = { ...local, kind: 'worktree', branch: 'topic/code' }
+  const inputs = { [spaceMountKey(reference)]: { target, resource: remote, drafts: {} } }
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [local] }, localHome: '/studio',
+    activeWorkspaceId: local.id, mountedSpaceInputs: inputs, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  const original = dom.container.querySelector<HTMLButtonElement>('[aria-label="Opened Mesh Spaces"] .project-rail-row')!
+  const configured = dom.container.querySelector<HTMLButtonElement>('[data-folder-host="local"] .project-rail-row')!
+  const reads = mesh.mock.calls.length
+  const actions = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  const choose = async (name: string) => {
+    await act(async () => actions().find(item => item.textContent === name)!.click())
+    await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+  }
+  const pointer = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+  await act(async () => original.querySelector('small')!.dispatchEvent(pointer))
+  expect(pointer.defaultPrevented).toBe(true)
+  expect(actions().map(item => item.textContent)).toEqual(['Change icon…', 'Copy Path', 'Copy Branch Name'])
+  await choose('Copy Path')
+  expect(copy).toHaveBeenCalledWith(path)
+  expect(document.activeElement).toBe(original)
+
+  original.focus()
+  await act(async () => original.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, shiftKey: true, key: 'F10' })))
+  await choose('Copy Branch Name')
+  expect(copy).toHaveBeenLastCalledWith('topic/code')
+  expect(document.activeElement).toBe(original)
+  expect(original.dataset.spaceIconTarget).toBeTruthy()
+  expect(original.dataset.spaceIconTarget).not.toBe(configured.dataset.spaceIconTarget)
+  await act(async () => configured.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ContextMenu' })))
+  expect(actions().map(item => item.textContent)).toEqual(expect.arrayContaining([
+    'Change icon…', 'Group across devices...', 'Copy Path', 'Open in Terminal', 'Remove from Project Rail'
+  ]))
+  await choose('Copy Path')
+  expect(copy).toHaveBeenLastCalledWith('~/code')
+  expect(document.activeElement).toBe(configured)
+  expect(useAppStore.getState().activeWorkspaceId).toBe(local.id)
+  expect(useAppStore.getState().mountedSpaceInputs).toBe(inputs)
+  expect(mesh).toHaveBeenCalledTimes(reads)
+  expect(mount).not.toHaveBeenCalled()
+
+  const save = vi.spyOn(api.config, 'save').mockImplementation(async next => next)
+  await act(async () => original.querySelector('strong')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
+  await choose('Change icon…')
+  for (const label of ['Book icon', 'Save icon']) {
+    const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find(node => node.getAttribute('aria-label') === label || node.textContent === label)
+    expect(button, label).toBeDefined()
+    await act(async () => button!.click())
+  }
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save.mock.calls[0]![0].appearance.spaceObjectIcons).toEqual({ [original.dataset.spaceIconTarget!]: 'book' })
+  expect(original.querySelector('[data-space-icon="book"]')).not.toBeNull()
+  expect(configured.querySelector('[data-space-icon="book"]')).toBeNull()
+  expect(mount).not.toHaveBeenCalled()
+})
