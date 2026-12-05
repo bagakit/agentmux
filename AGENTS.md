@@ -79,7 +79,7 @@ AgentMux 提供的所有 prompt 通过 Core AMUX 协议模块实现。按对话�
 
 新增功能或修改行为时，作者必须按[公共能力贡献约定](docs/guides/public-capability-contributions.md)在同一计划中判断 JSON-RPC／CLI 的复用、修改或新增，以及受影响的发现、回执与真实消费；无需变更也须说明理由。交付和 review 核对该判断已兑现，不能只完成 GUI 或 help 就将受影响的公共能力标 done。
 
-每个 pnpm 工作区模块的根目录必须维护 `quality-gate.json`。规划时沿清单检查性能、流畅度、磁盘和内存的影响。每次迭代后，Agent 显式复核并更新受影响模块的清单，再执行统一校验。清单格式、命令、跨模块引用和验收边界见[模块质量门禁](docs/testing/strategy.md#模块质量门禁)。
+每个 pnpm 工作区模块的根目录必须维护 `quality-gate.json`。规划时沿清单检查性能、流畅度、磁盘和内存的影响。每次迭代后，Agent 显式复核并更新受影响模块的清单，再执行统一校验。遇到性能退化或可靠性故障时，把最小复现和对抗场景[回流到原模块](docs/testing/strategy.md#系统回归基准与案例回流)。清单格式、命令、跨模块引用和验收边界见[模块质量门禁](docs/testing/strategy.md#模块质量门禁)。
 
 验收随改动类型成立，不能用一种证据代替另一种：
 
