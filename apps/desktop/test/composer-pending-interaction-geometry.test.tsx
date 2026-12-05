@@ -45,7 +45,7 @@ async function settle() { await act(async () => { await new Promise(resolve => s
 const terminalIdentity = { regionId: 'original-region', sessionId: 'original-session', runId: 'original-run' }
 let terminalSubscriptions = 0
 function OwnedSurface({ kind, entries, neighbor, notice, retainHost, surfaceVisible = true }: {
-  kind?: 'permission' | 'question'; entries: readonly ComposerQueuedMessage[]; neighbor: boolean; notice: boolean; retainHost: boolean; surfaceVisible?: boolean
+  kind: 'permission' | 'question' | undefined; entries: readonly ComposerQueuedMessage[]; neighbor: boolean; notice: boolean; retainHost: boolean; surfaceVisible?: boolean
 }) {
   const boundaryRef = useRef<HTMLElement>(null), bodyRef = useRef<HTMLDivElement>(null), interactionSourceRef = useRef<HTMLDivElement>(null), interactionRef = useRef<HTMLElement>(null)
   const layout = usePendingDeliveryLayout({ boundaryRef, bodyRef, interactionSourceRef, interactionRef, interactionId: !neighbor && kind ? request(kind).id : undefined,
@@ -63,7 +63,7 @@ function OwnedSurface({ kind, entries, neighbor, notice, retainHost, surfaceVisi
         {!neighbor && (kind || retainHost) ? <div ref={interactionSourceRef} className="agent-interaction-source">{notice ? <p className="agent-interaction-source__notice">This current request belongs to the retained source.</p> : null}{kind ? <AgentInteractionCard surfaceRef={interactionRef} request={request(kind)} onRespond={respond} /> : null}</div> : null}
       </div>
       <SessionMailbox visible={surfaceVisible} pendingLayout={layout} queued={entries} pendingInteraction={Boolean(kind)} onSendQueued={send} onEditQueued={edit} onCopyQueued={copy} onArchiveQueued={archive}
-        system={{ notices: [], unread: [], available: true, acknowledge() {} }}>
+        system={{ scope: 'original-region', notices: [], unread: [], available: true, acknowledge() {} }}>
         {(mailbox, pending, composerRef) => <AgentComposer surfaceRef={composerRef} value="Original draft" onChange={change} disabled={false} placeholder="Original" aboveInput={pending} mailbox={mailbox} />}
       </SessionMailbox>
     </section>
@@ -241,8 +241,17 @@ it('clears the reading inset without forcing layout when the pending queue empti
   const body = container.querySelector<HTMLElement>('.agent-body')!
   const inset = () => parseFloat(body.style.getPropertyValue('--pending-delivery-inset'))
   expect(inset()).toBeGreaterThan(0)
+  const [update] = geometry.updates
+  await render(undefined, queue.slice(1))
+  expect(geometry.updates).toEqual([update])
+  const previous = inset()
+  geometry.height += 32
+  await act(async () => update!())
+  await settle()
+  expect(inset()).toBeGreaterThan(previous)
   const measure = vi.spyOn(body, 'getBoundingClientRect')
   await render(undefined, [])
+  expect(geometry.updates).toHaveLength(0)
   expect(inset()).toBe(0)
   expect(measure).not.toHaveBeenCalled()
   await render()
