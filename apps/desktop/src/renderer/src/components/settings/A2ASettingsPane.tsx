@@ -5,6 +5,7 @@ import { A2A_NOTIFICATION_IDS, a2aNotificationPresentation, type A2ANotification
 import { NOTIFICATION_TIERS, type NotificationSettings } from '../../../../shared/notification-presentation'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraft } from './use-setting-draft'
+import { SettingsDisclosure } from './SettingsDisclosure'
 import { SettingsConceptSummary } from './SettingsConceptSummary'
 import './a2a-settings.css'
 
@@ -55,6 +56,10 @@ export function A2ASettingsPane({ notifications, globalNotifications, onSave, on
       {onOpenNotifications && <div className="a2a-settings__global"><span>Review global banner duration and sound.</span><Button type="button" onClick={onOpenNotifications}>Open Notifications</Button></div>}
     </section>
     <p className="a2a-settings__scope">Agents still receive message references when their Provider offers an automatic opportunity, or when you notify them from the Inbox, and read original messages by ID. A banner does not mark a message read or accepted.</p>
+    <SettingsDisclosure title="H2A and Mailbox" description="Where to check delivery for a specific Agent.">
+      <p className="settings-group-note" data-settings-field="h2a"><strong>H2A · Human to Agent</strong> — Send instructions from the Agent’s input. Open its mailbox and choose Inputs to check queued messages and delivery receipts.</p>
+      <p className="settings-group-note" data-settings-field="mailbox"><strong>Mailbox</strong> — Open the mailbox in the Agent’s input toolbar. Choose Agent messages for incoming mail, sent messages and collaboration records, or Notices for service issues.</p>
+    </SettingsDisclosure>
     <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} label="Save A2A notifications" onSave={() => void persist()} />
   </div>
 }

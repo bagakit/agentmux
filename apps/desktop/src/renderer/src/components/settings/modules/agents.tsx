@@ -20,16 +20,16 @@ export const agentsSettingsModule = {
   id: 'agents', archetype: 'library',
   wideContent: true,
   group: 'agents',
-  title: 'Agent CLIs',
+  title: 'Runtime',
   overviewShortcut: 2,
-  description: 'Providers, CLI availability and launch configurations.',
+  description: 'Check Agent CLI capabilities on a Host and configure how new sessions launch.',
   subpages: [{ field: 'providers', title: 'Providers' }, { field: 'executors', title: 'Executors' }],
   searchTargets: [
-    { id: 'providers', title: 'Provider capabilities and Hooks', keywords: 'compare history streaming follow-up suggestions permissions resume adapter check update hook configuration workspace scope', kind: 'info' },
-    { id: 'host-executors', title: 'Host Executors', keywords: 'register command configuration availability', kind: 'info' }
+    { id: 'providers', title: 'Provider capabilities and Hooks', keywords: 'compare history streaming follow-up suggestions permissions resume adapter check update hook configuration workspace scope 供应商能力 模型提供商 钩子配置', kind: 'info' },
+    { id: 'host-executors', title: 'Host Executors', keywords: 'register command configuration availability 主机执行器 命令可用性', kind: 'info' }
   ],
   icon: ThemeObjectAgentIcon,
-  keywords: `${AGENT_PROVIDER_KEYWORDS} agent agents cli clis executor launch startup command args env installed provider`,
+  keywords: `${AGENT_PROVIDER_KEYWORDS} agent clis agents cli executor launch startup command args env installed provider 运行时 命令行 执行器 启动参数 环境变量`,
   savedSummary(config) {
     const count = Object.keys(config.executors).length
     return `${count} ${count === 1 ? 'executor' : 'executors'}`
