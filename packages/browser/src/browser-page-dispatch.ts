@@ -69,7 +69,7 @@ export type BrowserPageContext = {
    * 报一件「做了，但有损」的事——目前只有 ref 自愈。
    *
    * 必须有这个出口：自愈按外观匹配，可能落在一个长得一样的**另一个**元素上。不说出来，Agent 收到的
-   * 是一次干净的成功（AGENTS.md:32-52 明令不许把分不清的当成好的）。抛又是错的——页面好好的，
+   * 是一次干净的成功（AGENTS.md《健康能力与未知状态》）。抛又是错的——页面好好的，
    * 是我们的中间步骤没跟上，属第 2 类，不许阻断。
    */
   note(text: string): void
@@ -162,7 +162,7 @@ function requireString(value: unknown, name: string): string {
  *
  * 所以在**入口**就把它圈起来，而不是在下游猜：下游只看到一个字符串，分不清来源。圈法是
  * 标注来源 + 去掉换行（多行能在日志里伪造出"新的一条记录"的样子）。内容一个字不改——
- * 那是排障要看的真东西，删掉它等于让 Agent 面对一次无从下手的失败（AGENTS.md:32-52）。
+ * 那是排障要看的真东西，删掉它等于让 Agent 面对一次无从下手的失败（AGENTS.md《健康能力与未知状态》）。
  */
 function pageAuthoredText(text: string | undefined): string {
   if (text === undefined || text.trim() === '') return 'unknown error (the page gave no message)'

@@ -1333,7 +1333,7 @@ export async function registerIpc(args: {
   // 确认框弹出**之前**答完，用户才有机会据此改主意。
   //
   // 永不抛：答不出来是一个正常答案（文案里如实说「没查出来」）。为了一句提示而挡住删除，属于
-  // AGENTS.md 原则 11 的第 2 类——我们自己这段流程降级了，而用户的能力不该因此被收走。
+  // AGENTS.md《健康能力与未知状态》——我们自己这段流程降级了，而用户的能力不该因此被收走。
   handle('workspaces:worktreeRemovalNotice', async (workspaceId: string): Promise<WorktreeRemovalNotice> => ({
     note: await worktrees.orphanCommitNote(workspaceId, config)
   }))
@@ -2845,7 +2845,7 @@ export async function registerIpc(args: {
    * 放在 Control 那一侧的话，每多一个入口就要记得再写一遍同样的检查——而漏写是静默的：
    * 那条新入口会在开关关着的时候照样跑。
    *
-   * 拒绝要说清去哪开（AGENTS.md:32-52：不许静默、也不许给一句无法行动的拒绝）。
+   * 拒绝要说清去哪开（RED-LINES.md《降级如何表达》）。
    */
   handleWithEvent('browser:runScript', async (
     event,

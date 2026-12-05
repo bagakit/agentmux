@@ -453,7 +453,7 @@ async function executeBrowserScript(input: BrowserScriptRunInput, resultPath: st
   }
   if (exit.code === 0 && result) return { logs, completed: true, value: result.value }
 
-  // 退出码 0 但没带回结果帧，同样不算成功——「没报错」不等于「跑完了」（AGENTS.md:32-52）。
+  // 退出码 0 但没带回结果帧，同样不算成功——「没报错」不等于「跑完了」（AGENTS.md《健康能力与未知状态》）。
   const reason = exit.signal
     ? `Script process was killed with ${exit.signal}`
     : exit.code === 0

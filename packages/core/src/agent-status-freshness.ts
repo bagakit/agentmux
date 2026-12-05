@@ -48,7 +48,7 @@ function semanticStatusCanDecay(state: AgentStatus['state']): boolean {
  * 证据，见 types.ts 的 AgentMuxEvidenceSource 注释）。于是真正在干活的 Agent 的最长静默 = 相邻两次
  * 活动事件的最大间隔——一条跑满的测试套件或一次构建，执行期间不产出任何事件（hook 的 Pre 在工具开始
  * 时落、Post 要等它结束；ACP 同理只在有可汇报的进展时才发 status），几分钟很常见。阈值必须**明确高过**
- * 这个上界，否则会把一个正跑长命令的健康 Agent 误降级（这比慢一点更糟，见 AGENTS.md 原则 11：绝不许
+ * 这个上界，否则会把一个正跑长命令的健康 Agent 误降级（这比慢一点更糟，见 AGENTS.md《健康能力与未知状态》：绝不许
  * 我们的流程挤掉健康 Agent）。取 15 分钟：稳稳盖过一次长构建/长测试，又把「永远转的圈」收敛成「最多
  * 在最后一次真实活动后 15 分钟」。衰减落 `unknown`（诚实的不知道，不伪造 done/error），且下一条 observedAt
  * 更大的证据——无论来自 hook 还是 acp——会经 session-state 的门禁把它重新点亮，故对两种刷新源都自愈。

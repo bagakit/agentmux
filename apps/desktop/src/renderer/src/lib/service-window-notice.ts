@@ -4,7 +4,7 @@ import { CONNECTION_UNRECOVERABLE_DETAIL, CONNECTION_RETRYING_DETAIL } from './s
 import { runEndedByRuntimeRestart } from './session-recovery-banner'
 
 /**
- * 服务窗（AGENTS.md 原则 11）的判定层：一处失败在阻断用户之前，先分清它是哪一种。
+ * 服务窗（AGENTS.md《健康能力与未知状态》）的判定层：一处失败在阻断用户之前，先分清它是哪一种。
  *
  * 这一层是纯函数，因为要害不是渲染，是**分类**——判据是「Agent 还能干活吗」，不是「我们的检查
  * 过了吗」。同一次超时，进程还活着就是我们的流程坏了（放行 + 提醒），进程退了才是 Agent 坏了

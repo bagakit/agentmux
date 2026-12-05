@@ -116,7 +116,7 @@ export async function resolveBrowserRef(input: BrowserRefResolveInput): Promise<
   }
 
   // CDP 不抛错但也没给 objectId，同样是没解开。不能因为"没抛错"就当成功
-  // （AGENTS.md:32-52 原则 11：不许把分不清的当成好的）。
+  // （AGENTS.md《健康能力与未知状态》）。
   if (!resolvedObjectId) {
     return {
       resolved: false,

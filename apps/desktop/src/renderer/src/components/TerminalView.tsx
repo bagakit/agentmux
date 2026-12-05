@@ -389,7 +389,7 @@ function TerminalViewOwner({
    * 揭示是被我们自己的步骤逼出来的，而不是走通了（`lib/terminal-reveal.ts`）。
    *
    * 独立于 `hydrating`：揭示之后 `hydrating` 就是假，无从区分"正常走完"与"到点硬揭示"，
-   * 而后者必须留下一条告示——只揭示不说话就是静默降级（AGENTS.md 原则 11 的两条边界之一）。
+   * 而后者必须留下一条告示——只揭示不说话就是静默降级（RED-LINES.md《降级如何表达》）。
    */
   const [revealOverdue, setRevealOverdue] = useState(false)
   const [liveOutputReady, setLiveOutputReady] = useState(false)
@@ -2313,7 +2313,7 @@ function TerminalViewOwner({
     )
 
     /**
-     * 揭示的兜底时限（AGENTS.md 原则 11）。
+     * 揭示的兜底时限（AGENTS.md《健康能力与未知状态》）。
      *
      * 恢复态此前只有两个出口——全链成功、attach 抛错——所以链上任一处"既不成功也不抛错"就是
      * 永久转圈，而 ctxmux / Run / PTY 全都好着。这个 timer 是那一类的唯一出口：到点把画布交还

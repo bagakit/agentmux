@@ -55,7 +55,7 @@ export class BrowserRefLedgerStore {
    * 读这个 Browser 上一次留下的账本。
    *
    * 文件缺失或读坏了一律当成"没有账本"：ref 解不开会退回一句明确的"重新取快照"，而崩在启动路径上
-   * 会把一个能干活的 Agent 连同整个应用一起挡住（AGENTS.md:32-52 第 2 类）。
+   * 会把一个能干活的 Agent 连同整个应用一起挡住（AGENTS.md《健康能力与未知状态》）。
    */
   async read(browserId: string): Promise<BrowserRefLedger | null> {
     return (await this.all())[browserId] ?? null

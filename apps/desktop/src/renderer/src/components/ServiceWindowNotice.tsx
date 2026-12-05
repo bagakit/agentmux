@@ -12,7 +12,7 @@ export type ServiceNoticeDisclosureIdentity = Pick<ServiceNoticeItem, 'id' | 'oc
 }
 
 /**
- * 服务窗（AGENTS.md 原则 11）。像窗口上贴的一条告示：停在旁边，不挡路，也不消失。
+ * 服务窗（AGENTS.md《健康能力与未知状态》）。像窗口上贴的一条告示：停在旁边，不挡路，也不消失。
  *
  * 它**不是** toast（会自己消失，用户就再也无从知道自己在降级状态里），**不是**错误弹窗
  * （会抢焦点、挡住工作，且在说「你完了」——而事实是「能干活，只是少一项能力」）。它说清三件事：

@@ -89,7 +89,7 @@ class BrowserCdpConnection implements BrowserPageTransport {
     // 失败不致命但**必须记下来**：没有 auto-attach 就永远不会有 `attachedToTarget`，于是跨域
     // iframe 一个都不会被枚举——而快照的 `missingFrames` 只在**尝试过**某个 frame 时才写入
     // （browser-page-snapshot.ts 的 catch 挂在遍历 frames 上）。两者一叠，Agent 读到的是
-    // 「这页没有 iframe」，而真相是「有，我们够不着」。这正是 AGENTS.md:32-52 不许出现的那种
+    // 「这页没有 iframe」，而真相是「有，我们够不着」。这正是 AGENTS.md《健康能力与未知状态》不许出现的那种
     // 静默：一张有洞的地图，却声称自己是完整的。
     void contents.debugger.sendCommand('Target.setAutoAttach', AUTO_ATTACH_PARAMS).catch((error: unknown) => {
       session.frameAttachFailure = error instanceof Error ? error.message : String(error)

@@ -632,7 +632,7 @@ export type AgentMuxControlDemandActivityReadRequest = RequestBase & { operation
  *
  * **本方案对外表面的全部，只有这一条。** 页面能力（snapshot / click / waitFor / js / cdp……）
  * 全在子进程注入的函数库里，那是内部 API——改名改签名不动这份契约。契约是版本化的，而
- * AGENTS.md:21 禁止 backward-compat migration：发出去就撤不回。所以宁可只发一条通用的
+ * AGENTS.md《实现选择》禁止 backward-compat migration：发出去就撤不回。所以宁可只发一条通用的
  * 「跑这段代码」，也不要发十九条动词。
  *
  * 没有 `destination`：它作用在一个已存在的 Browser 上（`browserId`），不是往某个空间落一个新东西。
@@ -847,7 +847,7 @@ export type AgentMuxControlRequest =
 /**
  * 一段 Agent 程序的结局——**四分类，不是布尔成败**。
  *
- * 与 renderer 的 `service-window-notice.ts` 那个 `StepOutcome` 是同一条原则（AGENTS.md:32-52）的两次
+ * 与 renderer 的 `service-window-notice.ts` 那个 `StepOutcome` 是同一条原则（AGENTS.md《健康能力与未知状态》）的两次
  * 兑现，不是同一个类型：那个带的是服务窗的 UI 文案（label / degradedMode / restore），core 既看不见
  * 也不该看见。这里落的是原则本身——**「分不清」必须是一等状态，不许折进成功或失败**。
  *

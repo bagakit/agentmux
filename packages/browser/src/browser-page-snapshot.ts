@@ -10,8 +10,8 @@ import { browserSnapshotNodeIdentity, parseBrowserSnapshotQuery, type BrowserSna
  * 页面语义快照：把一页 DOM 走成一棵带 ref 的角色树，交给 Agent 指名操作。
  *
  * 实现改编自一个 MIT 许可的参考实现（署名见 THIRD_PARTY_NOTICES.md），但**错误模型是我方的**：
- * 原实现对取不到的跨域 iframe 是「catch 住什么都不做」——静默跳过。那违反 AGENTS.md:32-52
- * 原则 11，也正是本文件要避免的那种失败：Agent 拿到一张缺了半页的地图，却以为页面上就只有这些。
+ * 原实现对取不到的跨域 iframe 是「catch 住什么都不做」——静默跳过。那违反 AGENTS.md《健康能力与未知状态》。
+ * Agent 拿到一张缺了半页的地图，却以为页面上就只有这些。
  * 这里改成缺失必须浮现（`missingFrames`），不阻断、不静默。
  *
  * 这一层只跟一个 CDP 闭包打交道，不引 Electron。于是它可以用一个假的 CDP 对端完整测试——

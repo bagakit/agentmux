@@ -15,7 +15,7 @@ import type { BrowserScriptFailure } from './browser-script-runner.js'
  *   - `result-unavailable` → `indeterminate`：动作可能已完成，但结果未保全，不能自动重跑。
  *
  * 最后那一条是这层的全部理由。`crashed` 报成一次普通失败，调用方会重试——而页面上可能已经点过
- * 一次了。"分不清"必须是一等结局（AGENTS.md:32-52），它对调用方的含义是「先去看一眼页面，别重试」。
+ * 一次了。"分不清"必须是一等结局（AGENTS.md《健康能力与未知状态》），它对调用方的含义是「先去看一眼页面，别重试」。
  *
  * 写成 `Record<kind, …>` 而不是 switch：执行器往失败联合里加一支时，这张表少一格是 TS2741，
  * 而不是安静落进某个 default 被当成 indeterminate。

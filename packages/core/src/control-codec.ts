@@ -899,7 +899,7 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     // 一段 256KB 的调试程序已经远超任何合理规模，再大应该写成文件。
     const code = text(source.code, 'Browser script')
     // **空程序在协议层就拒，不在 CLI 里。** 放它过去的话，回执是一份「跑完了、什么都没发生」的成功，
-    // 与真的跑完一段什么都不做的程序在回执上完全无法区分（AGENTS.md:32-52 明令不许发这种结局）。
+    // 与真的跑完一段什么都不做的程序在回执上完全无法区分（AGENTS.md《健康能力与未知状态》）。
     // 规则住在这一层，CLI、编辑器、将来任何直连客户端就都经同一条；写在 CLI 里的话，只有走 CLI
     // 那一条路被拦住，别的客户端照旧拿到那次不确定的成功。空白不算内容，所以判的是 trim 之后。
     if (code.trim() === '') {

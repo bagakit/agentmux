@@ -6,7 +6,7 @@ import type { BrowserPageNode, BrowserPageSnapshot } from './model/page.js'
  * **不做这件事的后果不是"ref 失效"，是"ref 静默指错"**。快照的 ref 是按走查顺序现编的
  * （`browser-page-snapshot.ts` 的 `nextRef`，每次从 @e1 重新数）。Agent 第二轮拿着上一轮的
  * `@e3` 来 click，派发层缓存是空的，于是它取一张新快照，而新快照里**照样有 @e3**——解得开，
- * 点得下去，点的是另一个元素。整条路上没有一处报错。这正是 AGENTS.md:32-52 不许出现的那种
+ * 点得下去，点的是另一个元素。整条路上没有一处报错。这正是 AGENTS.md《健康能力与未知状态》不许出现的那种
  * 结局：分不清的被当成了好的。
  *
  * 所以账本记的不是 `backendNodeId`（它随 CDP 会话消亡，重启后一个都不作数），而是**内容身份**：

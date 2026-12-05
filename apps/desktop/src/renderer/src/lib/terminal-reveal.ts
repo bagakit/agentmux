@@ -2,7 +2,7 @@ import type { AgentMuxAgentWriteInput, AgentMuxRunInputData, AgentMuxRunState } 
 import { agentViabilityFromProcessState, type StepOutcome } from './service-window-notice'
 
 /**
- * 揭示不得被我们自己的步骤无限期挡住（AGENTS.md 原则 11）。
+ * 揭示不得被我们自己的步骤无限期挡住（AGENTS.md《健康能力与未知状态》）。
  *
  * 隐藏终端画布的正当理由只有一个：把 replay 的历史重绘帧一次性写完，别让用户看见"终端自己在
  * resize"。那是一个**有终点**的理由。而恢复态此前只有两个出口——全链成功、attach 抛错——所以
