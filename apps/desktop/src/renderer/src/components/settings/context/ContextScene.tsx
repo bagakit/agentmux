@@ -1,6 +1,6 @@
 import { useId } from 'react'
-import human from '@agentmux/client-ui/brand/illustrations/concepts/human-relief.svg'
-import folio from '@agentmux/client-ui/brand/illustrations/concepts/human-context-relief.svg'
+import navigatorArt from '@agentmux/client-ui/brand/illustrations/concepts/human-navigator.webp'
+import routeReader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
 import steward from '@agentmux/client-ui/brand/illustrations/goals/goal-understand.png'
 import companion from '@agentmux/client-ui/brand/illustrations/goals/goal-ideas.png'
 import ledger from '@agentmux/client-ui/brand/illustrations/concepts/recall-fold.png'
@@ -12,12 +12,12 @@ const scenes = {
   account: {
     title: 'Your account on this Host',
     description: 'Verify your account before choosing a conversation. This check reads no messages and grants no access to a Mote.',
-    art: [human]
+    art: [navigatorArt]
   },
   sources: {
     title: 'Choose what to keep',
     description: 'Collect on demand or in the background, starting with the last 24 hours. You decide what to share with a Mote.',
-    art: [folio]
+    art: [routeReader]
   },
   access: {
     title: 'Share on your terms',
@@ -34,7 +34,7 @@ const scenes = {
 export function ContextScene({ scene }: { scene: keyof typeof scenes }) {
   const id = useId()
   const { title, description, art } = scenes[scene]
-  return <div className="settings-concept-intro settings-concept-intro--workview context-scene" data-scene={scene} data-relief={art.length === 1 || undefined} role="group" aria-labelledby={id}>
+  return <div className="settings-concept-intro settings-concept-intro--workview context-scene" data-scene={scene} role="group" aria-labelledby={id}>
     <div className="settings-concept-intro__copy">
       <h3 className="settings-concept-intro__title" id={id}>{title}</h3>
       <p className="settings-concept-intro__description">{description}</p>

@@ -197,6 +197,24 @@
       "followsAppIcon": false
     },
     {
+      "id": "illustration.concept.human-navigator",
+      "kind": "illustration",
+      "file": "illustrations/concepts/human-navigator.webp",
+      "title": "Human · 工坊领航员",
+      "realm": "commons",
+      "origin": "generated",
+      "followsAppIcon": false
+    },
+    {
+      "id": "illustration.concept.human-route-reader",
+      "kind": "illustration",
+      "file": "illustrations/concepts/human-route-reader.webp",
+      "title": "Human Context · 航迹读片器",
+      "realm": "commons",
+      "origin": "generated",
+      "followsAppIcon": false
+    },
+    {
       "id": "illustration.concept.promotion-identity",
       "kind": "illustration",
       "file": "illustrations/concepts/promotion-identity.png",

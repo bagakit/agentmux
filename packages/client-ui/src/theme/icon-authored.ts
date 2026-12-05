@@ -587,19 +587,21 @@ export const AUTHORED_ICON_DEFINITIONS = {
   },
   "human-profile": {
     shapes: [
-      ["path", { d: "M7.2 13.4C5.8 11.8 5.2 10.1 5.2 8c0-3.6 2.7-6.2 6.3-6.2 3.4 0 5.8 2.2 6.1 5.5l2 3.2c.2.4.1.7-.4.8l-1.7.5-.3 1.8c-.2 1.3-1 1.9-2.3 2l-1.6.1.1 1.3-6.2-3.6Z M6.3 15.3c-2.1 1-3.6 2.9-4.2 5.8h17.8c-.8-1.9-2.2-3-4.1-3.6l-3.1 1.2Z", fill: "currentColor", stroke: "none", "fill-rule": "evenodd" }]
+      ["path", { d: "M1.5 2.9c.6-1.8 3.1-2.2 5.9-1.1 2.9 1.2 4.5 3.3 3.8 5.1s-3.4 2-6.1.8C2.3 6.5.9 4.5 1.5 2.9Z M4 3.5c-.2.6.8 1.5 2.1 2.1s2.3.6 2.5.1c.1-.6-.8-1.5-2.1-2.1S4.2 3 4 3.5Z M5.6 9.1c2.7.9 5 .8 6.2-.6l5.7-1.4-.5-1.8-4.4 1c-.2-1-.9-2.1-2.1-3.1 1.3-.8 3.1-1.2 4.6-1.2 2.4 0 4 1.6 6 .6-.3 1.3-1 2.1-2 3 .8.2 1.5 0 2.4-.3-.2 3.2-1.3 5-3.2 6.3l1.3-.2c-.6 1.8-1.9 3.2-3.6 3.6l-.8 1.8-4.4 2-1-2.9-2.2.1c-1.3.1-2.2-.5-2.4-1.7L5 13.1 3 12.6Z M7.3 17.3 3 18.1l-1.6 3.7h18.4l1.3-1.6-2.4-5.2-1 3.4-7.6 3.1Z", stroke: "none", fill: "currentColor", "fill-rule": "evenodd" }]
     ],
     design: {
-      rest: "A right-facing human profile and a separate shoulder are divided by the collar.",
+      rest: "A surveyor looks left under a raised optical lens. The swept hair and field collar follow the sight line.",
       motion: { kind: "still", animation: "none", description: "The silhouette stays still.", trigger: "The Human object is shown." }
     }
   },
   "human-folio": {
     shapes: [
-      ["path", { d: "M2.2 5.7 17.1 2.4v2.4L4.5 7.6v11.1l-2.3-.5Z M6.5 8.7 20 5.6c.9-.2 1.5.2 1.5 1.1v13.5c0 .7-.4 1.2-1.2 1.2H6.5Z M7.88 19.73C8.17 17.72 9.59 16.54 11.53 15.95V14.77C10.41 13.94 9.82 12.82 9.82 11.47C9.82 9.58 11.3 8.16 13.3 8.16C15.25 8.16 16.61 9.46 16.78 11.29L18.02 13.24C18.14 13.41 18.08 13.65 17.79 13.71L16.78 14L16.61 15.07C16.49 15.83 16.02 16.19 15.25 16.25L14.19 16.3V17.42L16.43 18.25C17.14 18.55 17.67 19.02 18.14 19.73H7.88Z", fill: "currentColor", stroke: "none", "fill-rule": "evenodd" }]
+      ["path", { d: "M13.3 7c-1.6-.5-3.8.1-6.3 1.2C2.7 10 0 13.2 1.1 15.2c1.3 2.1 6 1.7 10.3-.2 2.1-1 3.7-2.2 4.8-3.7-2.6 1.7-6.8 2.9-9.1 1.2-1.8-1.3-.6-3.3 1.8-4.7Z", stroke: "none", fill: "currentColor", "fill-rule": "evenodd" }],
+      ["path", { d: "M6.54 9.53C7.3 7.04 11.08 4.03 15.28 2.84C19.31 1.67 22.08 2.63 21.66 5.24C21.24 8.11 17.46 11.54 12.93 13.04C8.48 14.44 5.7 13.39 6.54 9.53H6.54ZM8.9 9.96C9.57 9.1 10.49 8.88 11.08 9.22L13.35 7.03L16.2 6.87L17.38 5.77C17.3 5.36 17.55 4.81 17.97 4.41C18.64 3.72 19.56 3.59 19.98 4.04C20.49 4.56 20.15 5.54 19.48 6.24C18.98 6.65 18.47 6.8 17.97 6.71L16.46 8.2L13.68 8.25L11.42 10.36C11.33 10.8 11 11.36 10.49 11.68C9.74 12.3 8.81 12.43 8.39 11.9C8.06 11.44 8.22 10.65 8.9 9.96L8.9 9.96Z", stroke: "none", fill: "currentColor", "fill-rule": "evenodd" }],
+      ["path", { d: "M1.8 17.4c2.2 1.5 6.3.8 10.3-1.1 2.5-1.1 5-2.9 7.7-5.7l2.6 1.8.2 4.9-13.8 5.6-7.4-2.4Z", stroke: "none", fill: "currentColor", "fill-rule": "evenodd" }]
     ],
     design: {
-      rest: "A personal folio has a portrait cut into its cover and another leaf behind it.",
+      rest: "Two overlapping optical plates sit off-axis in a sloping cradle. A trail crosses the raised plate between offset waypoints.",
       motion: { kind: "still", animation: "none", description: "The silhouette stays still.", trigger: "The Human Context object is shown." }
     }
   },

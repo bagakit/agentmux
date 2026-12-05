@@ -190,7 +190,7 @@ function renderBrand() {
         <div class="brand-realm__heroes">${lineage(focus)}<div><h4>启动</h4>${heroCard(focus,'launch','launch',true)}</div><div class="brand-realm__banner"><div><h4>Launcher 背景</h4>${heroCard(focus,'banner','launcher',false)}</div><div><h4>Derived 派生页</h4>${heroCard(focus,'derived','derived',false)}</div><div><h4>Settings 概览</h4>${heroCard(focus,'banner','overview',true)}</div></div></div>
       </article>`:''}
     </section>
-    <section class="brand-commons" aria-label="工坊插画"><header><h3>工坊 · 所有境共用</h3><p>所有境的 Agent 与 Mote 在这里相遇工作。插画不随所选的境切换，也不加题款。</p></header>
+    <section class="brand-commons" aria-label="工坊插画"><header><h3>工坊 · 所有境共用</h3><p>人、Agent 与 Mote 在这里一起工作。插画不随所选的境切换，也不加题款。</p></header>
       ${commons.map(({group,items})=>`<div class="brand-commons__group"><h4>${escape(commonsLabels[group]??group)}</h4><div class="brand-art-grid">${items.map(item=>`<figure class="brand-art" data-brand-entry="${escape(item.id)}" title="${escape(item.title+' · '+item.file)}"><img src="${escape(item.url??'')}" alt="" loading="lazy"><figcaption><strong>${escape(item.title)}</strong><code>${escape(item.file.split('/').pop())}</code></figcaption></figure>`).join('')}</div></div>`).join('')||'<p class="empty">没有匹配的插画。</p>'}
     </section>
     <section class="brand-ip" aria-label="Mote 的多元宇宙"><header><h3>Mote 的多元宇宙</h3><p>同一个 Mote，十二种美术方向；头像归 Mote 自己的 owner，不并入五境。</p></header>

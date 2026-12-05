@@ -19,7 +19,7 @@ const linkedAssets = new Map()
 const linkedBrandAssets = () => ({name:'icon-review-linked-brand-assets',enforce:'pre',load(id){
   const [path, query] = id.split('?')
   if (query !== undefined && !/(^|&)url(&|$)/.test(query)) return null
-  if (!/\.(png|avif|svg|webp)$/.test(path)) return null
+  if (!this.environment.config.assetsInclude(path)) return null
   const owner = linkedRoots.find(([from]) => path.startsWith(join(root, from) + '/'))
   if (!owner) return null
   const published = owner[1] + '/' + relative(join(root, owner[0]), path).replaceAll('\\', '/')

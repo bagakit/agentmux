@@ -13,7 +13,7 @@ import { resolveBrandHero, type BrandHeroSurface } from '../../src/renderer/src/
 type ManifestEntry = (typeof manifest.entries)[number]
 
 /** Brand files resolve through the bundler from their one source, never a copied path. */
-const brandFiles = import.meta.glob('../../../../packages/client-ui/brand/**/*.{png,jpg,avif,svg}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
+const brandFiles = import.meta.glob('../../../../packages/client-ui/brand/**/*.{png,jpg,avif,webp,svg}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 const seriesFiles = import.meta.glob('../../resources/avatar-series/{mote-silhouettes,lowpoly}/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 export function brandFileUrl(file: string): string | undefined {
   return brandFiles['../../../../packages/client-ui/brand/' + file]
