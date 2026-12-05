@@ -51,6 +51,10 @@ User Input 内的快捷键说明与全局 Keyboard shortcuts 消费实际共享�
 
 Prompts 保持原库身份、编辑器实例、保存与公共资源接口。Goals 常用操作、快捷回复、状态动作等消费者继续引用同一条 Prompt，导航归组不复制正文、收窄作用范围或新增配置 owner。
 
+### 自动化规则与执行位置
+
+同一 Mote 的时间与事件入口并列。执行规则可选择共用或专属工作位置，配置指令和事件条件，确认后可查看、暂停、恢复和停用。用户独立决定是否委托 Main 配置。仅查看、编辑或保存不启动 Agent。参见[时间与事件共用执行 Thread](motes-and-coordination.md#时间与事件共用执行-thread)。
+
 ### Automation 设置分组
 
 Automation 与 Messages 平级。Schedules 配置新安排的默认时区，具体时间规则由原目标的安排入口管理。Hooks 按本机 Mote Home 展示已授权来源和对应的事件开关，只改变这个来源的触发规则。授权或撤销访问仍在 Human Context，已有订阅沿 Mote Context 查看。未授权时提供授权入口，读取失败时允许原地重试。事件含义与记录范围见[Mote 安排日历](motes-and-coordination.md#mote-安排日历)。Agent CLI 的[受管 Hooks](agent-hooks.md)仍由 Provider 配置。
