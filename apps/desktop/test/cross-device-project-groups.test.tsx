@@ -82,7 +82,7 @@ describe('actual Space cross-device group interaction', () => {
     await act(async () => { useAppStore.setState(state => ({ config: { ...state.config!, workspaces: state.config!.workspaces.filter(workspace => workspace.hostId !== 'farm') } })) })
     const member = [...document.querySelectorAll<HTMLButtonElement>('[data-project-group-member]')].find(element => element.dataset.projectGroupMember === ids[1])!
     expect(member.getAttribute('aria-disabled')).toBe('true')
-    expect(member.title).toContain(_hygiene_fixturePath("remote/shared"))
+    expect(member.getAttribute('aria-description')).toContain(_hygiene_fixturePath("remote/shared"))
     expect(member.textContent).toContain('Unavailable')
     expect(useAppStore.getState().projectGroups).toEqual([group])
   })
@@ -123,7 +123,7 @@ describe('actual Space cross-device group interaction', () => {
     expect(useAppStore.getState().activeWorkspaceId).toBe('local-project')
     await click(button('Open Folder'))
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
-    expect(add).toHaveBeenLastCalledWith({ hostId: 'farm', path: _hygiene_fixturePath("remote/new") })
+    expect(add).toHaveBeenLastCalledWith({ hostId: 'farm', expectedHost: expect.objectContaining({ id: 'farm' }), path: _hygiene_fixturePath("remote/new") })
     expect(useAppStore.getState().activeWorkspaceId).toBe('new-remote')
     expect(document.querySelector('[data-folder-host="farm"] [data-workspace-id="new-remote"]')).toBeTruthy()
   })
@@ -178,7 +178,7 @@ it('groups an opened source folder, hides its entry only here, and reopens the o
   const config = vi.spyOn(api.config, 'save')
   const source = vi.spyOn(api.spaceMounts, 'call')
   await act(async () => useAppStore.setState({ mountedSpaceInputs: { [key]: input } }))
-  const entry = () => container.querySelector<HTMLButtonElement>('.mesh-opened-projects .project-rail-row')
+  const entry = () => container.querySelector<HTMLButtonElement>('[data-device-runtime] .source-folder-projects .project-rail-row')
   async function menu(label: string) {
     expect(entry()).toBeTruthy()
     await act(async () => entry()!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true })))

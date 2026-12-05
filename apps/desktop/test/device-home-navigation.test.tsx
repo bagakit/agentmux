@@ -99,6 +99,7 @@ it('the local device name is usable with no projects and its home comes from the
 })
 
 it('a failed home read stays beside its device, leaves original work available and allows an explicit retry', async () => {
+  vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId: remote.runtimeId, home: directory } as never)
   const read = vi.spyOn(api.hosts, 'home').mockRejectedValueOnce(new Error('Original Host is unavailable')).mockResolvedValue({ routeHostId: R, homeDirectory: directory })
   const add = vi.spyOn(api.workspaces, 'add').mockResolvedValue(home)
   await mount(); await click(R)
@@ -215,7 +216,24 @@ it('device disclosure and plus remain independent and home registration uses the
   await dom.click(`[data-folder-host="${R}"] [data-space-disclosure]`)
   await click(R)
   expect(dom.container.querySelectorAll(`[data-folder-host="${R}"] [data-space-folder]`)).toHaveLength(2)
-  const child = dom.container.querySelector(`[data-workspace-id="${project.id}"]`) ?? dom.container.querySelector(`[data-space-folder] .project-rail-row[title*="${project.path}"]`)
+  const child = dom.container.querySelector(`[data-workspace-id="${project.id}"]`) ?? dom.container.querySelector(`[data-space-folder] .project-rail-row[aria-description*="${project.path}"]`)
   expect(useAppStore.getState().config!.workspaces.find(item => item.id === project.id)).toEqual(project)
   expect(child).not.toBeNull()
+})
+
+it('expands a typed home path on the selected SSH device before submitting the reviewed destination', async () => {
+  const read = vi.spyOn(api.hosts, 'home').mockResolvedValue({ routeHostId: R, homeDirectory: directory })
+  const add = vi.spyOn(api.workspaces, 'add').mockResolvedValue({ ...home, path: directory + '/code' })
+  vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId: remote.runtimeId, home: directory } as never)
+  await mount()
+  await dom.click('[aria-label="Open Folder on Studio Mac"]')
+  const input = document.querySelector<HTMLInputElement>('.host-folder-dialog input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '~/code')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => document.querySelector<HTMLButtonElement>('.host-folder-dialog [type="submit"]')!.click())
+  expect(read).toHaveBeenCalledExactlyOnceWith(remote)
+  expect(add).toHaveBeenCalledExactlyOnceWith({ hostId: R, path: directory + '/code', expectedHost: remote })
+  expect(useAppStore.getState().activeWorkspaceId).toBe(home.id)
 })

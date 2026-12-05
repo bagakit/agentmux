@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { createElement } from 'react'
@@ -54,16 +55,12 @@ const fixture = vi.hoisted(() => ({
   }
 }))
 
-vi.mock('../src/renderer/src/store.js', () => ({
-  useAppStore: Object.assign(
-    (selector: (state: typeof fixture.state) => unknown) => selector(fixture.state),
-    { getState: () => fixture.state }
-  )
-}))
-
-vi.mock('../src/renderer/src/lib/api.js', () => ({
-  api: { workspaces: { chooseLocalFolder: vi.fn(async () => null) } }
-}))
+vi.mock('../src/renderer/src/store.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/store.js')>()
+  const current = () => ({ ...actual.useAppStore.getInitialState(), ...fixture.state })
+  return { ...actual, useAppStore: Object.assign((select: (state: ReturnType<typeof current>) => unknown) => select(current()),
+    { getState: current, getInitialState: current }) }
+})
 
 vi.mock('../src/renderer/src/hooks/useScratchTopics.js', () => ({
   useScratchTopics: () => ({ topics: fixture.topics, error: null })
@@ -242,7 +239,7 @@ describe('Project Rail selection and running signals', () => {
     expect(regularRows).toHaveLength(3)
     expect(regularRows.every((row) => row.includes('project-rail-row__icon'))).toBe(true)
     expect(rowFor(markup, 'Topics overview')).toContain('Topics')
-    expect(markup).toContain('lucide-notebook-text')
+    expect(markup).toContain('#agentmux-icon-object.topic')
   })
 
   it('counts running Agents in the badge, not worktrees', () => {
@@ -292,7 +289,7 @@ describe('Project Rail selection and running signals', () => {
     expect(renderRail()).toContain('Needs you')
   })
 
-  it('gives Host a slot only when it is not this machine', () => {
+  it('keeps the device in the heading and out of the visible project name', () => {
     // `This Mac` 在每一行上逐字相同——它不区分任何东西，只占掉标题的宽度。
     fixture.state.config = structuredClone(config)
     fixture.state.config!.hosts.push({ id: 'studio', kind: 'ssh', label: 'Studio', hostname: 'studio' })
@@ -300,23 +297,34 @@ describe('Project Rail selection and running signals', () => {
       { id: 'project-d', name: 'Delta', hostId: 'studio', path: _hygiene_fixturePath("delta"), kind: 'folder' }
     )
     const markup = renderRail()
-    expect(markup).not.toContain('This Mac')
-    expect(rowFor(markup, 'Delta')).toContain('studio')
+    expect(rowFor(markup, 'Open This Mac home')).toContain('This Mac')
+    expect(rowFor(markup, 'Open Studio home')).toContain('Studio')
+    expect(rowFor(markup, 'Delta')).toContain('aria-description="Studio')
+    expect(rowFor(markup, 'Alpha')).toContain('aria-description="This Mac')
+    expect(rowFor(markup, 'Delta')).not.toContain('<small')
     // 本机行连 <small> 都不该有——留一个空的次级槽仍然会撑出行高。
     expect(rowFor(markup, 'Alpha')).not.toContain('<small')
   })
 
   it('keeps every row on a single line', () => {
-    // 「一行只占一行」是密度预算里写死的一条，而两行结构的印记是 identity 里的 flex-direction:
-    // column。这里连着断言 DOM 与 CSS 两侧：DOM 侧证明没有常驻次行内容，CSS 侧证明就算有
-    // 内容也不会被摞成两行。
     fixture.state.config = structuredClone(config)
-    const markup = renderRail()
-    expect(rowFor(markup, 'Alpha')).not.toContain('Unscoped workspace')
-    expect(markup).not.toContain('Unscoped workspace')
-    const identity = allStyles().match(/\.project-rail-row__identity\s*\{([^}]*)\}/)?.[1] ?? ''
-    expect(identity.length).toBeGreaterThan(0)
-    expect(identity).not.toContain('flex-direction: column')
+    const surface = document.createElement('aside')
+    surface.innerHTML = renderRail()
+    const style = document.createElement('style')
+    style.textContent = allStyles()
+    document.head.append(style)
+    document.body.append(surface)
+    try {
+      const names = [...surface.querySelectorAll('.space-devices .project-rail-row__identity')]
+      expect(names.length).toBeGreaterThan(0)
+      for (const name of names) {
+        const css = getComputedStyle(name)
+        expect(css.display).toBe('flex')
+        expect(css.flexDirection || 'row').toBe('row')
+        expect(name.querySelector('small')).toBeNull()
+      }
+      expect(surface.textContent).not.toContain('Unscoped workspace')
+    } finally { style.remove(); surface.remove() }
   })
 
   it('uses the special Topics icon in the unified Space tree', () => {
@@ -324,7 +332,7 @@ describe('Project Rail selection and running signals', () => {
     const markup = renderRail()
     const topics = rowFor(markup, 'Topics overview')
     expect(topics).toContain('Topics')
-    expect(markup).toContain('lucide-notebook-text')
+    expect(markup).toContain('#agentmux-icon-object.topic')
     expect(topics).not.toContain('brand-icon')
   })
 
@@ -489,12 +497,7 @@ describe('Project Rail 的分组与嵌套', () => {
     expect(exactRow(markup, 'two')).toContain('project-rail-row')
   })
 
-  it('折叠后藏掉成员行，并在头上补出地址', () => {
-    // 用户：「后退的时候，是不是应该显示它的地址之类的元信息呀」。成员一藏，这一行就是那几个
-    // 项目在界面上唯一的痕迹，所以它必须自己答出"这是磁盘上哪儿"。
-    //
-    // 父目录故意取得够深（4 段）：`fixtureRoot/proj/kit` 那种两段路径根本不会被缩短，拿它断言"保留尾部"
-    // 会得出一个与实现无关的绿——这条本来就是要判缩短方向的。
+  it('折叠时保留组路径提示，隐藏成员和常驻路径', () => {
     useWorkspaces([['one', _hygiene_fixturePath("private/me/proj/kit/one")], ['two', _hygiene_fixturePath("private/me/proj/kit/two")]])
     fixture.state.collapsedProjectGroups = { [JSON.stringify(['local', _hygiene_fixturePath("private/me/proj/kit")])]: true }
     const markup = renderRail()
@@ -502,9 +505,11 @@ describe('Project Rail 的分组与嵌套', () => {
     // 成员行真的不在了——只把 chevron 转个方向而不藏行，是这个功能最容易的假实现。
     expect(markup).not.toMatch(/aria-label="one"/)
     expect(markup).not.toMatch(/aria-label="two"/)
-    // 保留尾部而不是砍尾部：靠后的段才有分辨力，`fixtureRoot/private/` 那一头对区分身份毫无帮助。
-    expect(markup).toContain('…/me/proj/kit')
-    expect(markup).not.toContain((_hygiene_fixturePath("private/me/proj/kit") + "</span>"))
+    const surface = document.createElement('aside')
+    surface.innerHTML = markup
+    const header = surface.querySelector('.project-rail-group__header')!
+    expect(header.getAttribute('aria-description')).toContain(_hygiene_fixturePath("private/me/proj/kit"))
+    expect(header.textContent).toBe('kit')
   })
 
   it('折叠的分组把里面等你的 Agent 卷到头上——不是藏起来', () => {
@@ -627,27 +632,23 @@ describe('Pinned Topics / Branches as child nodes in the rail', () => {
     expect(at).toBeGreaterThan(0)
     const prefix = markup.slice(0, at)
     expect(prefix).toMatch(/<div class="project-rail-row-shell" style="--rail-depth:2">$/)
-    expect(child).toContain('lucide-pin')
+    expect(child).toContain('#agentmux-icon-action.pin')
     expect(child).toContain('data-space-parent=')
   })
 
-  it('projects pinned Topics from the same filesystem collection under Topics', () => {
+  it('keeps a pinned Topic without a confirmed category available through overview', () => {
     fixture.state.config = structuredClone(config)
     fixture.topics = [{ id: 'view:launcher-abc', title: 'Pinned Topic', summary: 'Shared goal',
       directoryPath: _hygiene_fixturePath("scratch/topic--view--launcher-abc"),
       topicPath: _hygiene_fixturePath("scratch/topic--view--launcher-abc/topic.md"), collaborators: [] }]
     fixture.state.pinnedItems = { [SCRATCH_WORKSPACE_ID]: ['view:launcher-abc'] }
     const markup = renderRail()
-    const child = rowFor(markup, 'Open Pinned Topic')
-    expect(depthOf(child)).toBe(1)
-    expect(markup).toContain('aria-label="Unpin Pinned Topic"')
-    const topicsAt = markup.indexOf('aria-label="Topics overview"')
-    const topicAt = markup.indexOf('aria-label="Open Pinned Topic"')
-    const alphaAt = markup.indexOf('aria-label="Alpha"')
-    expect(topicsAt).toBeGreaterThan(-1)
-    expect(topicAt).toBeGreaterThan(topicsAt)
-    expect(alphaAt).toBeGreaterThan(topicAt)
-    expect(child).not.toContain('project-rail-row--pinned-child')
+    const surface = document.createElement('aside')
+    surface.innerHTML = markup
+    expect(surface.querySelector('.space-topics-section')?.textContent).toContain('Category not confirmed for 1 Topic')
+    expect(surface.querySelector('[aria-label="Topics overview"]')).not.toBeNull()
+    expect(surface.querySelector('[aria-label="Open Pinned Topic"]')).toBeNull()
+    expect(fixture.state.pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual(['view:launcher-abc'])
   })
 
   it('does not invent a Topic from a stale pin when its filesystem snapshot is absent', () => {

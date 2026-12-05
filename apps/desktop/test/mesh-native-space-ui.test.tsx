@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as storeModule from '../src/renderer/src/store'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { installFileTreeGeometry } from './helpers/file-tree-geometry'
@@ -75,7 +76,9 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   expect(mesh).toHaveBeenCalledTimes(3)
   expect(dom.container.querySelectorAll('.mesh-space-device')).toHaveLength(1)
   expect(mount).not.toHaveBeenCalled()
-  await click('Studio Node')
+  expect(dom.container.querySelector('[aria-label="Open Studio Node home"]')?.textContent).toContain('~')
+  expect(dom.container.querySelector('[aria-label="Open Folder on Studio Node"]')).toBeTruthy()
+  await dom.click('.mesh-trigger')
   const failure = dom.container.querySelector('.mesh-space-notice details')!
   expect(failure.hasAttribute('open')).toBe(false)
   expect(failure.querySelector('summary')?.textContent).toContain('Read failed')
@@ -87,11 +90,12 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   await dom.click('[aria-label="Refresh Spaces on Studio Node"]')
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before)
   await click('other-domain')
-  const discovered = dom.container.querySelector<HTMLButtonElement>('.mesh-space-folders .project-rail-row')!
-  expect(discovered.title).toBe('~/work')
-  expect(discovered.querySelector('small')?.textContent).toBe('~/work')
+  const discovered = dom.container.querySelector<HTMLButtonElement>('[data-device-runtime] .project-rail-row')!
+  expect(discovered.getAttribute('aria-description')).toBe('Studio Node\n~/work')
+  expect(discovered.title).toBe('')
+  expect(discovered.querySelector('small')).toBeNull()
   await click('Original project')
-  expect(dom.container.querySelector('.mesh-opened-projects .project-rail-row small')?.textContent).toBe('~/work')
+  expect(dom.container.querySelector('[data-device-runtime] .source-folder-projects .project-rail-row')?.getAttribute('aria-description')).toContain('~/work')
   const state = useAppStore.getState()
   expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([
     ['meshFolders', { hostId }], ['meshFolders', { hostId }], ['meshFolders', { hostId: approvedHostId }],
@@ -123,7 +127,7 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   expect(dom.container.textContent).toContain('Path unconfirmed')
   offline = true
   await dom.click('[aria-label="Refresh Mesh devices"]')
-  const opened = dom.container.querySelector('[aria-label="Opened Mesh Spaces"]')!
+  const opened = dom.container.querySelector('[data-device-runtime] .source-folder-projects')!
   await click('Original project', opened)
   expect(mount).toHaveBeenCalledTimes(6)
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
@@ -162,10 +166,10 @@ it('keeps a signed device without a path, then refreshes that device without pro
     await act(async () => button!.click())
   }
   expect(mesh).toHaveBeenCalledTimes(2)
-  const device = () => [...dom.container.querySelectorAll('.mesh-space-device')].find(row => row.textContent?.includes('Studio Node'))
+  const device = () => [...dom.container.querySelectorAll('[data-device-runtime]')].find(row => row.textContent?.includes('Studio Node'))
   expect(dom.container.querySelectorAll('.mesh-space-device')).toHaveLength(33)
-  expect(device()?.textContent).toContain('No path')
-  await act(async () => device()!.querySelector<HTMLButtonElement>('.space-section-label')!.click())
+  expect(device()?.querySelector('.mesh-trigger')?.getAttribute('aria-label')).toContain('No path')
+  await act(async () => device()!.querySelector<HTMLButtonElement>('.mesh-trigger')!.click())
   expect(device()?.textContent).toContain('Last reported neighbor')
   expect(device()?.textContent).toContain('CN1')
   expect(mount).not.toHaveBeenCalled()
@@ -216,7 +220,7 @@ it('joins only pinned Host identities, keeps same-name destinations separate and
   expect(dom.container.querySelectorAll('[data-folder-host="unbound"] .mesh-space-device, [data-folder-host="other"] .mesh-space-device')).toHaveLength(0)
   expect(dom.container.querySelectorAll('.device-qualifier')).toHaveLength(3)
   expect(dom.container.querySelector('[data-device-runtime="mesh-only"]')?.textContent).toContain('New device')
-  expect(dom.container.querySelector('[data-device-runtime="mesh-only"] .space-section-add')).toBeNull()
+  expect(dom.container.querySelector('[data-device-runtime="mesh-only"] [aria-label="Open Folder on New device"]')).toBeTruthy()
   await search('Published alias')
   expect(dom.container.querySelectorAll('[data-space-device]')).toHaveLength(1)
   await dom.click(saved + ' .space-section-label')
@@ -255,11 +259,11 @@ it('releases hidden readers and ignores late discovery without touching the curr
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
 
-function observeSelectedMesh(hasPath: () => boolean) {
+function observeSelectedMesh(hasPath: () => boolean, relay = false) {
   return vi.spyOn(api.mesh, 'call').mockImplementation(async method => method === 'mesh.networks'
     ? { owner, networks: [{ domain, mode: 'signed' }] } as never
     : { owner, domain, observedAt: Date.now(), network: { identity: { peerId: own }, membership: { members: [peerId, own] },
-      routes: hasPath() ? [route] : [], publishedNodes: [{ peerId, runtimeId, displayName: 'Office' }],
+      routes: hasPath() ? [relay ? { ...route, path: [own, 'relay-hop', peerId] } : route] : [], publishedNodes: [{ peerId, runtimeId, displayName: 'Office' }],
       records: [{ originPeerId: peerId, neighbors: [], advertisedIngress: [], publishers: [{ serverId: route.serverId, endpoint }] }]
     } } as never)
 }
@@ -272,7 +276,7 @@ it('rechecks topology once after a lost relay and reopens only the original path
     throw Object.assign(new Error('Original transport interrupted'), { code: 'CONTROL_UNAVAILABLE' })
   }).mockResolvedValue([] as never)
   await dom.render(<WorkspaceSidebar />)
-  await dom.click('.mesh-space-device .space-section-label')
+  await dom.click('.mesh-trigger')
   expect(mesh).toHaveBeenCalledTimes(4)
   expect(dom.container.textContent).toContain('No path')
   expect(dom.container.textContent).toContain('Original transport interrupted')
@@ -298,11 +302,11 @@ it('loads the Space index on directory rejection and resolves only confirmed bin
     throw new Error('Unexpected operation')
   })
   await dom.render(<WorkspaceSidebar />)
-  await dom.click('.mesh-space-device .space-section-label')
+  await dom.click('.mesh-trigger')
   expect(dom.container.textContent).toContain('Directory field not accepted')
   expect(dom.container.textContent).not.toContain('Read failed')
   expect(dom.container.querySelector('.mesh-space-folders .mesh-space-status summary')?.textContent).toBe('Space list details')
-  const folder = '.mesh-space-folders .project-rail-row'
+  const folder = '[data-device-runtime] .project-rail-row'
   expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([['meshFolders', { hostId }], ['meshSpaceIndex', { hostId }], ['pathStyle', { hostId, expectedRuntimeId: runtimeId }]])
   expect(dom.container.querySelector(folder)?.textContent).toContain(resource.name)
   await dom.click(folder)
@@ -311,7 +315,7 @@ it('loads the Space index on directory rejection and resolves only confirmed bin
   await dom.click(folder)
   expect(dom.container.querySelectorAll(folder)).toHaveLength(2)
   expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
-  await dom.click(folder + '[title="/second"]')
+  await dom.click(folder + '[aria-description$="/second"]')
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId: 'second-zone' })
   expect(mount).toHaveBeenCalledTimes(6)
   expect(mesh).toHaveBeenCalledTimes(2)
@@ -321,7 +325,7 @@ it('never treats a permission denial or an error string as a rejected directory 
   const mesh = observeSelectedMesh(() => true)
   const mount = vi.spyOn(api.spaceMounts, 'call').mockRejectedValue(Object.assign(new Error('INVALID_CONTROL_REQUEST'), { code: 'CONTROL_PERMISSION_DENIED' }))
   await dom.render(<WorkspaceSidebar />)
-  await dom.click('.mesh-space-device .space-section-label')
+  await dom.click('.mesh-trigger')
   expect(dom.container.textContent).not.toContain('Browse by Space')
   expect(dom.container.textContent).toContain('INVALID_CONTROL_REQUEST')
   expect(mount).toHaveBeenCalledTimes(1)
@@ -353,12 +357,12 @@ it('keeps Files on the selected original binding after a relay retry and a rejec
       entries: [{ name: 'from-original.md', path: 'from-original.md', isDirectory: false, isSymlink: false }] } } } as never
   })
   await dom.render(<WorkspaceSidebar />)
-  await dom.click('.mesh-space-device .space-section-label')
+  await dom.click('.mesh-trigger')
   await dom.click('.mesh-space-notice button')
   expect(mount.mock.calls.map(([method]) => method)).toEqual(['meshFolders', 'meshFolders', 'meshSpaceIndex', 'pathStyle'])
   expect(dom.container.textContent).not.toContain('Read failed')
-  await dom.click('.mesh-space-folders .project-rail-row')
-  await dom.click('.mesh-space-folders .project-rail-row[title="/workspace/example/work"]')
+  await dom.click('[data-device-runtime] .project-rail-row')
+  await dom.click('[data-device-runtime] .project-rail-row[aria-description$="/workspace/example/work"]')
   const state = useAppStore.getState()
   const workspace = originalSpaceWorkspace(state, state.activeWorkspaceId)!
   expect(workspace.hostId).toBe(hostId)
@@ -403,8 +407,8 @@ function observeTwins(index: boolean, inventory: () => unknown) {
 it.each([true, false])('enters one verified current folder and keeps old Tabs independent (index %s)', async index => {
   const mounts = observeTwins(index, () => ({ hostId, runtimeId, workspaces: [listed] }))
   await dom.render(<WorkspaceSidebar />)
-  await dom.click('.mesh-space-device .space-section-label')
-  const row = '.mesh-space-device .project-rail-row'
+  await dom.click('.mesh-trigger')
+  const row = '[data-device-runtime] .project-rail-row'
   expect(dom.container.querySelectorAll(row)).toHaveLength(1)
   expect(mounts.mock.calls.filter(([m]) => m === 'resources')).toHaveLength(0)
   await dom.click(row)
@@ -412,7 +416,7 @@ it.each([true, false])('enters one verified current folder and keeps old Tabs in
   expect(state.workbenchSpaceSelection).toMatchObject({ zoneId, sourceRuntimeId: runtimeId })
   expect(mounts.mock.calls.filter(([m]) => m === 'resources')).toHaveLength(1)
   expect(dom.container.querySelectorAll('[data-device-runtime] .project-rail-row')).toHaveLength(1)
-  expect(dom.container.querySelector('[aria-label="Opened Mesh Spaces"] [aria-current="page"] strong')?.textContent).toBe(resource.name)
+  expect(dom.container.querySelector('[data-device-runtime] .source-folder-projects [aria-current="page"] strong')?.textContent).toBe(resource.name)
   const directory = { ...listed, zoneId, workspacePath: resource.path, zonePath: resource.path, path: '.' }
   installFileTreeGeometry()
   vi.spyOn(api.sourceFiles, 'watch').mockResolvedValue({ initial: {}, start: async () => {}, dispose: () => {} } as never)
@@ -450,7 +454,7 @@ it.each([true, false])('enters one verified current folder and keeps old Tabs in
   await act(async () => useAppStore.setState({ sessions: Array.from({length: 300}, (_, i) => composerSession('unrelated-'+i)) }))
   expect(mounts.mock.calls).toHaveLength(count)
   await dom.render(<WorkspaceSidebar />)
-  await dom.click('[aria-label="Opened Mesh Spaces"] .project-rail-row')
+  await dom.click('[data-device-runtime] .source-folder-projects .project-rail-row')
   await vi.waitFor(() => expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId))
   expect(useAppStore.getState().agentComposerDrafts['agent-1']).toBe('Keep my draft')
 })
@@ -464,8 +468,8 @@ it.each(['unavailable','wrong device','multiple','none','partial'])('keeps exact
   })
   const before = useAppStore.getState().workbenchSpaceSelection
   await dom.render(<WorkspaceSidebar />)
-  await dom.click('.mesh-space-device .space-section-label')
-  await dom.click('.mesh-space-device .project-rail-row')
+  await dom.click('.mesh-trigger')
+  await dom.click('[data-device-runtime] .project-rail-row')
   expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
   expect(dom.container.querySelectorAll('.original-folder-choices button')).toHaveLength(3)
   await dom.click('.original-folder-choices button')
@@ -484,7 +488,7 @@ it('groups opened device projects across routes, retains real parents in search 
   const inputs = Object.fromEntries(entries)
   useAppStore.setState({ mountedSpaceInputs: inputs, collapsedProjectGroups: {} })
   await dom.render(<WorkspaceSidebar />)
-  const root = '[aria-label="Opened Mesh Spaces"]'
+  const root = '[data-device-runtime]'
   const names = () => [...dom.container.querySelectorAll(root + ' .project-rail-row strong')].map(el => el.textContent)
   const row = (name: string) => [...dom.container.querySelectorAll<HTMLButtonElement>(root + ' .project-rail-row')].find(item => item.querySelector('strong')?.textContent === name)!
   const header = dom.container.querySelector<HTMLButtonElement>(root + ' .project-rail-group__header')!
@@ -524,7 +528,7 @@ it('opens the project menu on the original device path and keyboard without oper
   useAppStore.setState({ config: { ...composerConfig, workspaces: [local] }, localHome: '/studio',
     activeWorkspaceId: local.id, mountedSpaceInputs: inputs, collapsedProjectGroups: {} })
   await dom.render(<WorkspaceSidebar />)
-  const original = dom.container.querySelector<HTMLButtonElement>('[aria-label="Opened Mesh Spaces"] .project-rail-row')!
+  const original = dom.container.querySelector<HTMLButtonElement>('[data-device-runtime] .source-folder-projects .project-rail-row')!
   const configured = dom.container.querySelector<HTMLButtonElement>('[data-folder-host="local"] .project-rail-row')!
   const reads = mesh.mock.calls.length
   const actions = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
@@ -534,7 +538,7 @@ it('opens the project menu on the original device path and keyboard without oper
     expect(document.querySelector('[role="menu"]')).toBeNull()
   }
   const pointer = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
-  await act(async () => original.querySelector('small')!.dispatchEvent(pointer))
+  await act(async () => original.querySelector('strong')!.dispatchEvent(pointer))
   expect(pointer.defaultPrevented).toBe(true)
   expect(actions().map(item => item.textContent)).toEqual(['Change icon…', 'Group across devices...', 'Copy Path', 'Copy Branch Name', 'Remove from Project Rail'])
   await choose('Copy Path')
@@ -591,16 +595,16 @@ it('uses the same project identity, path layout and branch search for configured
   expect(rows).toHaveLength(2)
   for (const row of rows) {
     expect(row.querySelector('strong')?.textContent).toBe(record.name)
-    expect(row.querySelector('small')?.textContent).toBe(record.path)
+    expect(row.querySelector('small')).toBeNull()
     expect(row.querySelector('[data-monogram]')?.textContent).toBe('S')
-    expect(row.title).toContain(record.path)
+    expect(row.getAttribute('aria-description')).toContain(record.path)
   }
   expect(appearance).toHaveBeenCalledTimes(1)
   expect(appearance).toHaveBeenCalledWith(record.id)
   expect(mount).not.toHaveBeenCalled()
 })
 
-const openedRow = '.mesh-opened-projects .project-rail-row'
+const openedRow = '[data-device-runtime] .source-folder-projects .project-rail-row'
 const originalId = originalGroupId(reference)
 function showGroup(input: unknown) {
   useAppStore.setState({ mountedSpaceInputs: { [spaceMountKey(reference)]: input },
@@ -693,4 +697,112 @@ it.each(['resolved', 'rejected'])('ignores a late %s directory read after local 
   await act(async () => member().click())
   expect(dom.container.querySelector(openedRow)).toBeTruthy()
   expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId)
+})
+
+it.each([false, true])('opens home and a chosen directory on the same confirmed device (relay=%s)', async relay => {
+  observeSelectedMesh(() => true, relay)
+  const paths = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId, home: '/workspace/example' } as never)
+  const resolve = vi.spyOn(api.sourceFiles, 'resolve').mockImplementation(async (_target, selection) => {
+    if (selection.kind !== 'directory') throw Error('Expected directory')
+    const path = selection.path
+    return { status: 'located', locator: { mount: { ...target, hostId },
+      resource: { hostId: 'local', zonePath: path, workspacePath: path, zoneId, workspaceId } },
+      folder: { ...resource, path } } as never
+  })
+  const add = vi.spyOn(api.workspaces, 'add')
+  const reveal = vi.spyOn(useAppStore.getState(), 'openOriginalSpaceLocation')
+  await dom.render(<WorkspaceSidebar />)
+  expect(paths).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.mesh-trigger')?.getAttribute('aria-label')).toContain(relay ? 'Via' : 'Direct')
+  await dom.click('[aria-label="Open Office home"]')
+  expect(reveal).toHaveBeenCalledWith({ target: { ...target, hostId }, resource: { ...resource, path: '/workspace/example' } })
+  expect(paths.mock.calls[0]?.slice(0, 2)).toEqual(['pathStyle', { hostId, expectedRuntimeId: runtimeId }])
+  await dom.click('[aria-label="Open Folder on Office"]')
+  const input = document.querySelector<HTMLInputElement>('.host-folder-dialog input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '~/work')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => document.querySelector<HTMLButtonElement>('.host-folder-dialog [type="submit"]')!.click())
+  expect(resolve.mock.calls.map(([target, selection]) => [target, selection])).toEqual(['/workspace/example', resource.path].map(path =>
+    [{ hostId, expectedRuntimeId: runtimeId }, { kind: 'directory', path }]))
+  expect(reveal).toHaveBeenLastCalledWith({ target: { ...target, hostId }, resource })
+  expect(add).not.toHaveBeenCalled()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('cancels a late Mesh home on navigation and refuses the wrong runtime on retry', async () => {
+  observeSelectedMesh(() => true)
+  let finish!: (result: never) => void
+  vi.spyOn(api.spaceMounts, 'call').mockImplementationOnce(() => new Promise<never>(done => { finish = done }))
+    .mockResolvedValue({ runtimeId: 'unrelated', home: '/wrong' } as never)
+  const resolve = vi.spyOn(api.sourceFiles, 'resolve')
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('[aria-label="Open Office home"]')
+  await act(async () => useAppStore.setState({ activeWorkspaceId: 'another' }))
+  await act(async () => finish({ runtimeId, home: '/workspace/example' } as never))
+  expect(resolve).not.toHaveBeenCalled()
+  await dom.click('[aria-label="Open Office home"]')
+  expect(dom.container.querySelector('[aria-label="Retry opening Office home"]')).toBeTruthy()
+  expect(resolve).not.toHaveBeenCalled()
+})
+
+it('uses the retained directory tree and the same context menu while browsing the relay', async () => {
+  observeSelectedMesh(() => true, true)
+  const root = { target: { ...target, hostId }, resource }
+  const child = { target: { ...target, hostId, reference: { ...reference, spaceId: 'child' }, zoneId: 'child', workspaceId: 'child' },
+    resource: { ...resource, name: 'Library', id: 'child', path: resource.path + '/lib' } }
+  vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'meshFolders') return [child, root] as never
+    if (method === 'pathStyle') return { runtimeId, home: '/workspace/example' } as never
+    throw Error('Unexpected write')
+  })
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-trigger')
+  const rows = () => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-device-runtime] .project-rail-row')]
+  expect(rows()).toHaveLength(2)
+  expect(rows()[1]!.dataset.spaceParent).toBe(rows()[0]!.dataset.spaceNav)
+  await dom.click('[aria-label="Collapse Original project"]')
+  expect(rows()).toHaveLength(1)
+  await search('~/work/lib')
+  expect(rows()[1]!.querySelector('small')?.textContent).toBe('~/work/lib')
+  await act(async () => rows()[1]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(menu.map(item => item.textContent)).toEqual(['Change icon…', 'Group across devices...', 'Copy Path'])
+  await act(async () => menu.find(item => item.textContent === 'Copy Path')!.click())
+  expect(copy).toHaveBeenCalledWith('~/work/lib')
+})
+
+it('checks an unknown home registration before offering a separate, explicit retry with the original witness', async () => {
+  observeSelectedMesh(() => true, true)
+  const path = '/workspace/example'
+  const directory = { hostId: 'local' as const, workspacePath: path, projectRootPath: path,
+    witness: { realPath: path, device: '1', inode: '2' } }
+  const packet = { runtimeId, directory }
+  const checkpoint = vi.spyOn(storeModule, 'checkpointMountedSpaceInputs').mockResolvedValue()
+  const resolve = vi.spyOn(api.sourceFiles, 'resolve').mockResolvedValue({ status: 'registration-required', registration: packet })
+  const writes: unknown[] = []
+  vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
+    if (method === 'pathStyle') return { runtimeId, home: path } as never
+    if (method !== 'register') throw Error('Unexpected operation')
+    writes.push(input)
+    if (writes.length === 1) throw Error('Reply lost')
+    return { reference, workspaceId, zoneId, diskDurability: 'confirmed', resource: directory } as never
+  })
+  const before = useAppStore.getState().activeWorkspaceId
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('[aria-label="Open Office home"]')
+  expect(writes).toEqual([{ hostId, registration: packet }])
+  expect(useAppStore.getState().activeWorkspaceId).toBe(before)
+  await dom.click('[aria-label="Retry opening Office home"]')
+  expect(resolve).toHaveBeenLastCalledWith({ hostId, expectedRuntimeId: runtimeId }, { kind: 'directory', path, expectedResource: directory })
+  expect(writes).toHaveLength(1)
+  const confirm = document.querySelector<HTMLButtonElement>('.host-folder-dialog [type="submit"]')!
+  expect(confirm.textContent).toBe('Register folder')
+  await act(async () => confirm.click())
+  expect(checkpoint).toHaveBeenCalledTimes(2)
+  expect(writes).toEqual(Array(2).fill({ hostId, registration: packet }))
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
+  expect(Object.values(useAppStore.getState().sourceFilesInputs.folderRequests)).toHaveLength(0)
 })

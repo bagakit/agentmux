@@ -185,6 +185,8 @@
     "conversation-side-question-preload": "apps/desktop/test/startup-connection-ipc.test.ts",
     "signing-settings-consumer": "apps/desktop/test/agent-signing-recovery-settings.test.tsx",
     "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
+    "device-home-navigation": "apps/desktop/test/device-home-navigation.test.tsx",
+    "project-navigation-cost": "apps/desktop/test/project-navigation-cost.test.tsx",
     "space-device-path": "apps/desktop/test/space-device-path.test.tsx",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "native-mesh-space-workface": "apps/desktop/test/mesh-native-space-ui.test.tsx",
@@ -475,6 +477,8 @@
       "native-mesh-space-directory",
       "native-mesh-space-workface",
       "space-device-path",
+      "project-navigation-cost",
+      "device-home-navigation",
       "conversation-side-reference",
       "attention-question-draft-storage",
       "conversation-find-history",
@@ -669,6 +673,8 @@
       "signing-settings-consumer",
       "native-mesh-space-workface",
       "space-device-path",
+      "project-navigation-cost",
+      "device-home-navigation",
       "remote-folder-rail",
       "revision-explanation-reading",
       "conversation-side-reference",
@@ -849,6 +855,8 @@
     },
     "memory": [
       "space-device-path",
+      "project-navigation-cost",
+      "device-home-navigation",
       "native-permission-card",
       "resource-lifetime",
       "focus-history-window",
@@ -896,5 +904,5 @@
       "idle-run-residency"
     ]
   },
-  "revision": "3a6a263ee93c0b1b7ae7325e3b83eb6d41c3e67e3c8b09fc34612aa2242ab773"
+  "revision": "b27cf4fe3d5b6085cdef5ea465860c84916efa31d0e43d5b003605ae3c5d554b"
 }

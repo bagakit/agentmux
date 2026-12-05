@@ -15,7 +15,7 @@ const config = { ...composerConfig, hosts: [...composerConfig.hosts, station],
     folder(host, 'Other', root + '-other/code')]) }
 const rows = (id: string) => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-folder-host="' + id + '"] .project-rail-row')]
 const row = (id: string, name: string) => rows(id).find(button => button.querySelector('strong')?.textContent === name)!
-const path = (id: string, name: string) => row(id, name).querySelector('small')!.textContent
+const path = (id: string, name: string) => row(id, name).getAttribute('aria-description')!.split('\n')[1]
 async function search(value: string) {
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
   await act(async () => {
@@ -35,10 +35,12 @@ it.each([false, true])('keeps same-path devices independent when remote absolute
   for (const [id, expected] of [['station', remote], ['local', local]] as const) {
     expect(path(id, 'Studio')).toBe(expected)
     expect(path(id, 'Library')).toBe(expected + '/code')
-    expect(row(id, 'Library').title).toContain(expected + '/code')
+    expect(row(id, 'Library').querySelector('small')).toBeNull()
+    expect(row(id, 'Library').title).toBe('')
     expect(path(id, 'Other')).toBe('/studio-other/code')
   }
   await search('~/code')
+  expect(row(absolute ? 'local' : 'station', 'Library').querySelector('small')?.textContent).toBe('~/code')
   expect(rows(absolute ? 'local' : 'station')).toHaveLength(2)
   expect(rows(absolute ? 'station' : 'local')).toHaveLength(0)
   await search('/studio/code')
@@ -93,4 +95,31 @@ it.each(['missing', 'different'])('keeps real paths for %s remote evidence, even
   await dom.render(<WorkspaceSidebar />)
   expect(path('station', 'Library')).toBe('/studio/code')
   expect(path('local', 'Library')).toBe('~/code')
+})
+
+it('retains the original paths and retries a failed style read on this device only', async () => {
+  const read = vi.spyOn(api.spaceMounts, 'call').mockRejectedValueOnce(Error('Offline'))
+    .mockResolvedValue({ runtimeId: 'studio', home: root } as never)
+  useAppStore.setState({ config, localHome: root, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  expect(path('station', 'Library')).toBe('/studio/code')
+  expect(row('station', 'Library').disabled).toBe(false)
+  await dom.click('[aria-label="Retry path format on Studio"]')
+  expect(path('station', 'Library')).toBe('~/code')
+  expect(dom.container.querySelector('.mesh-space-notice')).toBeNull()
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('distinguishes repeated names, shows keyboard details and keeps path search on the same tree', async () => {
+  const workspaces = ['alpha', 'beta'].map(id => ({ ...folder('local', 'Library', root + '/' + id + '/src/code'), id }))
+  useAppStore.setState({ config: { ...composerConfig, workspaces }, localHome: root, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  expect(rows('local').map(node => node.querySelector('small')?.textContent).sort()).toEqual(['…/alpha/src/code', '…/beta/src/code'])
+  await search('~/alpha')
+  const library = row('local', 'Library')
+  expect(library.querySelector('small')?.textContent).toBe('~/alpha/src/code')
+  await act(async () => library.focus())
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('~/alpha/src/code')
+  await act(async () => library.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })))
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
 })

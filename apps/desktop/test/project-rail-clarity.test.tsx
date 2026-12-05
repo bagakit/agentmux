@@ -16,10 +16,7 @@ async function hoverAgents() {
   const trigger = dom.container.querySelector<HTMLButtonElement>('.project-activity')
   expect(trigger).not.toBeNull()
   await act(async () => trigger!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
-  const unplaced = document.querySelector<HTMLElement>('.project-activity-menu [data-unplaced]')
-  expect(unplaced).not.toBeNull()
-  await act(async () => unplaced!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
-  const rows = [...document.querySelectorAll<HTMLButtonElement>('.project-activity-submenu .focus-context[data-session-id]')]
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('.project-activity-menu[data-direct="true"] .project-activity-agent[data-session-id]')]
   expect(rows.length).toBeGreaterThan(0)
   return rows
 }

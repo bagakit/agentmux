@@ -114,7 +114,7 @@ it('collapsed Folder descendants, path groups, Host sections and manual groups r
   await update('nested-one', 'waiting')
   const parent = projectFolder('local', _hygiene_fixturePath("repos/project-0"))
   expect(parent.querySelector('.project-activity')?.getAttribute('aria-label')).toContain('1 Needs you')
-  expect(parent.querySelector('.project-rail-row')?.getAttribute('title')).toContain('6 sessions')
+  expect(parent.querySelector('.project-rail-row')?.getAttribute('aria-description')).toContain('6 sessions')
   // The manual group has registered Project0, not its separate nested Project.
   expect(container.querySelector('[data-project-group="work"] .project-activity')?.getAttribute('aria-label')).not.toContain('Needs you')
   await update('foreign-one', 'waiting')
@@ -146,7 +146,7 @@ it('selection, branch pins and unavailable group references keep original identi
   const originalGroup = useAppStore.getState().projectGroups
   await act(async () => useAppStore.setState({ config: { ...config, workspaces: workspaces.filter(workspace => workspace.hostId !== 'farm') } }))
   const unavailable = [...container.querySelectorAll<HTMLButtonElement>('[data-project-group-member]')].find(element => element.dataset.projectGroupMember === directoryIdentity('farm', _hygiene_fixturePath("repos/project-0")))!
-  expect(unavailable.getAttribute('aria-disabled')).toBe('true'); expect(unavailable.title).toContain(_hygiene_fixturePath("repos/project-0"))
+  expect(unavailable.getAttribute('aria-disabled')).toBe('true'); expect(unavailable.getAttribute('aria-description')).toContain(_hygiene_fixturePath("repos/project-0"))
   expect(useAppStore.getState().projectGroups).toBe(originalGroup)
 })
 
@@ -158,7 +158,7 @@ it('closed Activity keeps the status summary; hover reads current scoped card fa
   await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, 'project-0-one': 'Current own name' }, timelines: { ...state.timelines, 'project-0-one': timeline('project-0-one', 'Current own tool') } })))
   expect(trigger.title).toContain('Agent activity'); expect(trigger.title).not.toContain('Current own tool')
   expect(agents).not.toHaveBeenCalled(); expect(groups).not.toHaveBeenCalled()
-  const select = vi.fn(async (_id: string) => {}); await act(async () => useAppStore.setState({ selectSession: select }))
+  const select = vi.fn((_id: string) => true); await act(async () => useAppStore.setState({ selectSession: select }))
   await pointerOpen(trigger)
   expect(groups).toHaveBeenCalled(); expect(agents).not.toHaveBeenCalled()
   await discloseActivityAgents()

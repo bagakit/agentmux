@@ -19,6 +19,11 @@ const first: HostConfig = { id: 'remote-one', kind: 'ssh', label: 'Same device',
 const second: HostConfig = { ...first, id: 'remote-two', hostname: 'two.invalid', transport: 'tailcat' }
 const connected = (transport: 'ssh' | 'tailcat', fallback = false): HostTransportSnapshot => ({ state: 'connected', transport, fallback, establishedAt: 1_000, observedAt: 1_000 })
 const tooltip = () => document.querySelector<HTMLElement>('[role="tooltip"]')!
+async function hover(element: HTMLElement) {
+  await act(async () => element.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+  expect(tooltip()).toBeNull()
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)) })
+}
 async function focus(element: HTMLElement) { await act(async () => element.focus()); expect(tooltip()).not.toBeNull() }
 async function escape() { await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))); expect(tooltip()).toBeNull() }
 beforeEach(() => {
@@ -42,7 +47,7 @@ it('device names expose home and actual fallback through keyboard and hover with
   expect(heading.getAttribute('aria-describedby')).toBe(tooltip().id)
   expect(document.body.textContent).not.toContain('tcprivateFixture'); expect(document.body.innerHTML).not.toContain('/private/client-key')
   await escape()
-  await act(async () => heading.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+  await hover(heading)
   expect(tooltip().textContent).toContain('Current: Tailcat')
   expect(read).not.toHaveBeenCalled(); expect(home).not.toHaveBeenCalled(); expect(check).not.toHaveBeenCalled(); expect(network).not.toHaveBeenCalled()
 })
@@ -119,7 +124,7 @@ it('compact badges preserve hover and reuse an existing focus owner without inse
   expect(owner.getAttribute('aria-describedby')).toContain(tooltip().id)
   await escape()
   expect(owner.getAttribute('aria-describedby')).toBe('original-description')
-  await act(async () => badge.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+  await hover(badge)
   expect(tooltip().textContent).toContain(first.id)
 })
 
@@ -144,16 +149,18 @@ it('the latest focused reason replaces a still-hovered title, and Escape release
   await dom.render(<WorkspaceSidebar />)
   const heading = dom.container.querySelector<HTMLButtonElement>(`[data-folder-host="${first.id}"] .space-section-label`)!
   await act(async () => heading.click())
-  await act(async () => heading.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+  await hover(heading)
   expect(tooltip().textContent).toContain('Current: Tailcat')
   await focus(dom.container.querySelector<HTMLElement>('.space-device-home-reason')!)
   expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
   expect(tooltip().textContent).toContain('Remote Core update required')
   await escape()
   const close = vi.fn()
-  await dom.render(<SettingsPanel initialSection="hosts" onClose={close} />)
-  await vi.waitFor(() => expect(dom.container.querySelector(`[data-host-node="${first.id}"]`)).not.toBeNull())
-  await focus(dom.container.querySelector<HTMLElement>(`[data-host-node="${first.id}"]`)!)
+  await dom.render(<SettingsPanel navigationRequest={{ section: 'hosts', field: 'mesh-devices' }} onClose={close} />)
+  const entry = () => dom.container.querySelector<HTMLElement>('[data-host-disclosure="' + first.id + '"] summary')
+  await vi.waitFor(() => expect(entry()).not.toBeNull())
+  await focus(entry()!)
+  expect(tooltip().textContent).toContain(first.id)
   await escape()
   expect(close).not.toHaveBeenCalled()
   await escape()
