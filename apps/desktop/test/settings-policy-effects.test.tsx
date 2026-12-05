@@ -38,6 +38,9 @@ it('combines quiet follow-up draft conditions without saving or creating work', 
   await input('Minimum follow-up interval', '25')
   await input('Daily follow-up budget', '2')
   await input('Quiet period starts', [[23,0]].map(parts => parts.map(value => String(value).padStart(2, '0')).join(':')).join(' to '))
+  const clock = () => dom.container.querySelector('.automation-quiet-clock')
+  expect(clock()?.textContent).toContain('next day')
+  expect(clock()?.querySelectorAll('.automation-quiet-clock__track span')).toHaveLength(2)
   const example = () => dom.container.querySelector('[aria-label="Quiet follow-up example"]')!
   expect(example().textContent).toContain('21 hours')
   expect(example().textContent).toContain('25 hours')

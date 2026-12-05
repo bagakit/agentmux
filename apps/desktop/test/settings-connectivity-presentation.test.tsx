@@ -46,6 +46,7 @@ it('Mobile keeps the original device record and makes the full failed observatio
   await act(async () => refresh.click())
   const issue = dom.container.querySelector('.device-management__read-issue')!
   expect(issue?.textContent).toContain('Previous records are kept. Refresh to check again.')
+  expect(dom.container.querySelector('.phone-connect-hero')?.textContent).not.toContain('online now')
   const details = issue.querySelector<HTMLDetailsElement>('details')!
   expect(details.open).toBe(false)
   expect(details.querySelector('summary')?.textContent).toBe('Observation details')
@@ -86,7 +87,7 @@ it('Browser summarizes a failed observation while retaining the original reason 
   expect(restore).not.toHaveBeenCalled()
 })
 
-it('Hosts returns from the compact toolbar and reopens the exact authored connection draft', async () => {
+it('Node Connections returns from the compact toolbar and reopens the exact authored connection draft', async () => {
   const bounds = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
     return this.classList.contains('remote-management') ? { ...bounds.call(this), width: 500 } : bounds.call(this)
@@ -95,7 +96,11 @@ it('Hosts returns from the compact toolbar and reopens the exact authored connec
     { id: 'host-review', kind: 'ssh', label: 'Review host', hostname: 'review.invalid' }] }, sessions: [], hostChecks: {} })
   const save = vi.spyOn(api.config, 'save')
   const check = vi.spyOn(api.hosts, 'check')
-  await dom.render(<SettingsPanel initialSection="hosts" onClose={() => {}} />)
+  await dom.render(<SettingsPanel initialSection="network-node" onClose={() => {}} />)
+  const connections = '[role="tab"][id$="-tab-mesh-devices"]'
+  await vi.waitFor(() => expect(dom.container.querySelector(connections)).not.toBeNull(), { timeout: 5000 })
+  await dom.click(connections)
+  await dom.click('[data-host-disclosure="host-review"] summary')
   const selector = '[data-host-disclosure="host-review"] [data-host-panel="connection"]'
   const choose = () => dom.container.querySelector<HTMLButtonElement>(selector)!
   await act(async () => choose().click())
