@@ -1,6 +1,6 @@
 import { Decoration, Extension, type Editor, type JSONContent } from '@tiptap/core'
 import { noteMessagePreview } from '@agentmux/client-ui/components/NoteRichContent'
-import { closeHistory } from '@agentmux/client-ui/note/note-editor-extensions'
+import { closeHistory, noteBlockDecorations } from '@agentmux/client-ui/note/note-editor-extensions'
 import { recallCardReading } from './recall-card-markdown'
 import { recallCardParagraph, recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
 import { createSemanticIconElement } from '@agentmux/client-ui/icons'
@@ -68,7 +68,7 @@ function convertBody(editor: Editor, start: number, body: Block, blocks: JSONCon
   editor.view.focus()
 }
 
-function messageDecorations(read: ReturnType<typeof cardReader>, projected: WeakSet<Block>) {
+function messageDecorations(read: ReturnType<typeof cardReader>) {
   const sources = new Set<string>()
   return (editor: Editor, card: Block, pos: number, reading: Reading, selection: Selection, out: Decoration[]) => {
     const { preview, bodyIndex, hideTitle, heading, sourceIndex } = reading
@@ -81,8 +81,6 @@ function messageDecorations(read: ReturnType<typeof cardReader>, projected: Weak
     const selected = body && selection.from < start + body.nodeSize && selection.to > start
     const source = !!preview && (selected || sources.has(id))
     if (hideTitle && !source) {
-      const title = card.child(0)
-      projected.add(title)
       if (selection.from > at || selection.to < pos + 2) {
         out.push(Decoration.Inline(pos + 2, at, { class: 'note-recall-duplicate' }))
         if (!preview) out.push(cardAction(at, id, 'edit-title', '编辑标题', here => {
@@ -92,7 +90,6 @@ function messageDecorations(read: ReturnType<typeof cardReader>, projected: Weak
       }
     }
     if (!preview || !body) return
-    projected.add(body)
     if (!source) {
       out.push(noteMessagePreview(editor, start, 'recall-preview:' + reading.version, preview))
       out.push(Decoration.Node(start, start + body.nodeSize, { class: 'note-recall-literal' }))
@@ -100,7 +97,7 @@ function messageDecorations(read: ReturnType<typeof cardReader>, projected: Weak
     out.push(cardAction(at, id, 'source-toggle', source ? '预览' : '原文', here => {
       if (source) sources.delete(id)
       else sources.add(id)
-      const chain = editor.chain().setMeta('recallSource', true)
+      const chain = editor.chain().setMeta('recallSource', here.pos)
       const current = editor.state.selection
       if (source && current.from < here.end(-1) && current.to > here.start(-1)) {
         // Do not leave a selection inside the hidden source or re-open the folded title.
@@ -122,9 +119,8 @@ function messageDecorations(read: ReturnType<typeof cardReader>, projected: Weak
 /** Show the source action at its existing paragraph without changing the editable document. */
 export function noteRecallCardView(open: (card: RecallCard, blockId: string) => void, copy?: (blockId: string) => Promise<boolean>,
   mode: 'projected' | 'editor' = 'projected') {
-  const projected = new WeakSet<Block>()
   const read = cardReader(mode)
-  const renderMessage = messageDecorations(read, projected)
+  const renderMessage = messageDecorations(read)
   return Extension.create({
     name: 'noteRecallCard',
     onBeforeCreate({ editor }) {
@@ -152,78 +148,67 @@ export function noteRecallCardView(open: (card: RecallCard, blockId: string) => 
       })
       editor.on('unmount', () => root?.removeEventListener('click', openSource, true))
     },
-    addDecorations() {
-      return {
-        shouldUpdate: ({ tr, oldState, newState }) => {
-          if (tr.docChanged || tr.getMeta('recallSource')) return true
-          // Reveal the actual text as the caret enters a projected block.
-          if (!tr.selectionSet) return false
-          const before = oldState.selection, after = newState.selection
-          if (before.$from.parent === after.$from.parent && before.$to.parent === after.$to.parent &&
-            before.empty === after.empty) return false
-          return !before.empty || !after.empty || projected.has(before.$from.parent) || projected.has(after.$from.parent)
-        },
-        create: ({ state }) => {
-          const decorations: Decoration[] = []
-          const copyAt = (position: number, blockId: string) => {
-            if (!copy) return
-            decorations.push(Decoration.Widget(position, view => {
-              const button = view.dom.ownerDocument.createElement('button')
-              button.type = 'button'
-              button.className = 'recall-card-link-copy'
-              button.contentEditable = 'false'
-              button.title = 'Copy card link'
+    addProseMirrorPlugins() {
+      return [noteBlockDecorations(mode === 'editor' ? 'recallSource' : undefined, (state, from, to) => {
+        const decorations: Decoration[] = []
+        const copyAt = (position: number, blockId: string) => {
+          if (!copy) return
+          decorations.push(Decoration.Widget(position, view => {
+            const button = view.dom.ownerDocument.createElement('button')
+            button.type = 'button'
+            button.className = 'recall-card-link-copy'
+            button.contentEditable = 'false'
+            button.title = 'Copy card link'
+            button.setAttribute('aria-label', button.title)
+            button.append(createSemanticIconElement('object.link', view.dom.ownerDocument, { size: 14 }))
+            button.addEventListener('click', () => { void copy(blockId).then(copied => {
+              button.title = copied ? 'Card link copied' : 'Copy card link'
               button.setAttribute('aria-label', button.title)
-              button.append(createSemanticIconElement('object.link', view.dom.ownerDocument, { size: 14 }))
-              button.addEventListener('click', () => { void copy(blockId).then(copied => {
-                button.title = copied ? 'Card link copied' : 'Copy card link'
-                button.setAttribute('aria-label', button.title)
-              }) })
-              return button
-            }, { side: -1, marks: [], stopEvent: () => true, ignoreSelection: true, key: 'recall-copy:' + blockId }))
-          }
-          state.doc.descendants((node, pos, parent, index) => {
-            if (node.type.name === 'noteCard') {
-              const first = node.firstChild
-              if (typeof node.attrs.blockId === 'string') copyAt(first?.isTextblock && first.type.name !== 'codeBlock'
-                ? pos + 1 + first.nodeSize - 1 : pos + 1, node.attrs.blockId)
-              const reading = read(node)
-              if (reading) {
-                if (mode === 'editor' && this.editor.isEditable) renderMessage(this.editor, node, pos, reading, state.selection, decorations)
-                const start = pos + 1 + offset(node, reading.sourceIndex)
-                decorations.push(Decoration.Node(start, start + node.child(reading.sourceIndex).nodeSize, { class: 'note-recall-heading--source-line' }))
-              }
-              return false
-            }
-            if (node.type.name === 'blockquote' && mode === 'editor' && this.editor.isEditable && node.attrs.blockId && node.firstChild?.attrs.blockId) {
-              const reading = read(node)
-              if (reading) renderMessage(this.editor, node, pos, reading, state.selection, decorations)
-            }
-            if (node.type.name !== 'paragraph' || !node.attrs.blockId || !node.rangeHasMark(0, node.content.size, state.schema.marks.link!)) return
-            const occurrence = recallCardParagraph(node.toJSON())
-            if (!occurrence) return
-            decorations.push(Decoration.Node(pos, pos + node.nodeSize, { class: occurrence.sourceSeparated
-              ? 'note-recall-heading note-recall-heading--source-line' : 'note-recall-heading' }))
-            if (index === 0 && parent?.type.name === 'blockquote' && parent.attrs.blockId) {
-              decorations.push(Decoration.Node(pos - 1, pos - 1 + parent.nodeSize, { class: 'note-recall-card' }))
-            }
-            copyAt(pos + node.nodeSize - 1, occurrence.blockId)
-            if (occurrence.sourceSeparated) return
-            decorations.push(Decoration.Widget(pos + node.nodeSize - 1, view => {
-              const button = view.dom.ownerDocument.createElement('button')
-              button.type = 'button'
-              button.className = 'note-recall-origin'
-              button.contentEditable = 'false'
-              button.append(createSemanticIconElement('object.link', view.dom.ownerDocument, { size: 13 }), 'Original message')
-              button.setAttribute('aria-label', 'Open original message')
-              button.addEventListener('click', () => open(occurrence.card, occurrence.blockId))
-              return button
-            }, { side: 1, marks: [], stopEvent: () => true, ignoreSelection: true,
-              key: JSON.stringify([occurrence.blockId, recallCardHref(occurrence.card), occurrence.card.title]) }))
-          })
-          return decorations
+            }) })
+            return button
+          }, { side: -1, marks: [], stopEvent: () => true, ignoreSelection: true, key: 'recall-copy:' + blockId }))
         }
-      }
+        state.doc.nodesBetween(from, to, (node, pos, parent, index) => {
+          if (node.type.name === 'noteCard') {
+            const first = node.firstChild
+            if (typeof node.attrs.blockId === 'string') copyAt(first?.isTextblock && first.type.name !== 'codeBlock'
+              ? pos + 1 + first.nodeSize - 1 : pos + 1, node.attrs.blockId)
+            const reading = read(node)
+            if (reading) {
+              if (mode === 'editor' && this.editor.isEditable) renderMessage(this.editor, node, pos, reading, state.selection, decorations)
+              const start = pos + 1 + offset(node, reading.sourceIndex)
+              decorations.push(Decoration.Node(start, start + node.child(reading.sourceIndex).nodeSize, { class: 'note-recall-heading--source-line' }))
+            }
+            return false
+          }
+          if (node.type.name === 'blockquote' && mode === 'editor' && this.editor.isEditable && node.attrs.blockId && node.firstChild?.attrs.blockId) {
+            const reading = read(node)
+            if (reading) renderMessage(this.editor, node, pos, reading, state.selection, decorations)
+          }
+          if (node.type.name !== 'paragraph' || !node.attrs.blockId || !node.rangeHasMark(0, node.content.size, state.schema.marks.link!)) return
+          const occurrence = recallCardParagraph(node.toJSON())
+          if (!occurrence) return
+          decorations.push(Decoration.Node(pos, pos + node.nodeSize, { class: occurrence.sourceSeparated
+            ? 'note-recall-heading note-recall-heading--source-line' : 'note-recall-heading' }))
+          if (index === 0 && parent?.type.name === 'blockquote' && parent.attrs.blockId) {
+            decorations.push(Decoration.Node(pos - 1, pos - 1 + parent.nodeSize, { class: 'note-recall-card' }))
+          }
+          copyAt(pos + node.nodeSize - 1, occurrence.blockId)
+          if (occurrence.sourceSeparated) return
+          decorations.push(Decoration.Widget(pos + node.nodeSize - 1, view => {
+            const button = view.dom.ownerDocument.createElement('button')
+            button.type = 'button'
+            button.className = 'note-recall-origin'
+            button.contentEditable = 'false'
+            button.append(createSemanticIconElement('object.link', view.dom.ownerDocument, { size: 13 }), 'Original message')
+            button.setAttribute('aria-label', 'Open original message')
+            button.addEventListener('click', () => open(occurrence.card, occurrence.blockId))
+            return button
+          }, { side: 1, marks: [], stopEvent: () => true, ignoreSelection: true,
+            key: JSON.stringify([occurrence.blockId, recallCardHref(occurrence.card), occurrence.card.title]) }))
+        })
+        return decorations
+      })]
     }
   })
 }

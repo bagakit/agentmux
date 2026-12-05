@@ -11,3 +11,4 @@ export function noteIdentityExtensions() {
   ]
 }
 export { closeHistory } from '@tiptap/pm/history'
+export { noteBlockDecorations } from './note-block-decorations.js'
