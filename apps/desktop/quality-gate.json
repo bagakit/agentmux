@@ -1,4 +1,40 @@
 {
+  "benchmarks": {
+    "focus-ticket-reading": {
+      "config": "apps/desktop/scripts/fixtures/focus-goal-access/vitest.owning.config.mts",
+      "scenario": "Update progress for one Session with increasing unrelated Goal identities.",
+      "invariant": "Show current work for the original Session without reading unrelated control state.",
+      "adversary": "Keep other Sessions present while changing the selected Goal and its progress.",
+      "samples": {
+        "sessions-1": [
+          "otherSessions",
+          "unrelatedControlReads"
+        ],
+        "sessions-256": [
+          "otherSessions",
+          "unrelatedControlReads"
+        ]
+      }
+    },
+    "focus-consumer-cost": {
+      "config": "apps/desktop/test/vitest.focus-consumer-cost.config.mts",
+      "scenario": "Publish changes against a retained selection while Focus is closed.",
+      "invariant": "The closed consumer stays idle and observes the latest state when reopened.",
+      "adversary": "Grow unrelated sources, change the selected Session while hidden and reopen under ambiguous ownership.",
+      "samples": {
+        "sources-0": [
+          "extraSources",
+          "renders",
+          "reads"
+        ],
+        "sources-1000": [
+          "extraSources",
+          "renders",
+          "reads"
+        ]
+      }
+    }
+  },
   "checks": {
     "takeover-first-run-exit-flow": "apps/desktop/test/takeover-flow.test.tsx",
     "takeover-first-run-exit-restart": "apps/desktop/scripts/fixtures/takeover-flow/capture.mjs",
@@ -713,5 +749,5 @@
       "shared-agent-directory"
     ]
   },
-  "revision": "e69d4238adbae877c496156df2849d3d14892c8c5c27c7fe0772f2f749beae41"
+  "revision": "5e101cf8960d8cb3fc342e34b21541c30b605ea8dd594b2e229f1283d5cea429"
 }

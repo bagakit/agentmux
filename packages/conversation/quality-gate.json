@@ -1,4 +1,30 @@
 {
+  "benchmarks": {
+    "reading-cost": {
+      "config": "packages/core/test/vitest.conversation-reading-cost.config.mts",
+      "scenario": "Open the same latest page and replay it five times with increasing earlier history.",
+      "invariant": "Read the original records at bounded cost and replay without reading native bytes.",
+      "adversary": "Append records, expire the stale cursor and reopen by the original record reference.",
+      "samples": {
+        "records-100": [
+          "total",
+          "pageItems",
+          "coldBytes",
+          "coldRevisionCalls",
+          "replays",
+          "replayBytes"
+        ],
+        "records-1000": [
+          "total",
+          "pageItems",
+          "coldBytes",
+          "coldRevisionCalls",
+          "replays",
+          "replayBytes"
+        ]
+      }
+    }
+  },
   "checks": {
     "package-consumer": "packages/conversation/test/standalone-package.test.ts",
     "reading-cost": "packages/core/test/conversation-reading-cost.test.ts",
@@ -21,5 +47,5 @@
       "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
     }
   },
-  "revision": "59b89118dd87c83c54b1cf7f849185473f01f5316f10867f3f3c8c42feeb2256"
+  "revision": "7b84fa8d87a6a70e45ae7c7c4ec516f94ade1d241a3dd5a6132b955de3b1e798"
 }
