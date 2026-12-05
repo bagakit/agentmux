@@ -369,7 +369,8 @@
     "automation-fields": "apps/desktop/test/automation-defaults.test.tsx",
     "automation-calendar": "apps/desktop/test/mote-calendar.test.tsx",
     "automation-calendar-cost": "apps/desktop/test/mote-calendar-related-cost.test.tsx",
-    "published-settings": "apps/desktop/test/settings-modules-control.test.ts"
+    "published-settings": "apps/desktop/test/settings-modules-control.test.ts",
+    "recall-card-attribution": "apps/desktop/test/recall-card-update.test.ts"
   },
   "coverage": {
     "performance": [
@@ -536,7 +537,9 @@
       "focus-rename-cost",
       "focus-source-isolation",
       "automation-calendar-cost",
-      "published-settings"
+      "published-settings",
+      "recall-card-attribution",
+      "recall-reading-points"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -818,8 +821,9 @@
       "focus-history-storage",
       "focus-session-retention",
       "focus-reading-withdrawal",
-      "focus-source-isolation"
+      "focus-source-isolation",
+      "recall-reading-points"
     ]
   },
-  "revision": "84b7eeca9967c87e892086b49efbbe325f5235756f772a405db435f18234be4d"
+  "revision": "ea25c92597bbbd5785e26fb2995c3f17219d3184fc52d298583ba09c4bb9bc4c"
 }
