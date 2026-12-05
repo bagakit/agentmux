@@ -85,6 +85,7 @@ try {
     ['repeat-subscription-gap', 'bounds subscription gaps'], ['hide-member-gap', 'bounds subscription gaps'],
     ['miss-reattached-source', 'bounds subscription gaps'],
     ['ignore-native-digest-work', 'coalesces repeated native'], ['pending-replaces-native-binding', 'coalesces repeated native'],
+    ['ignore-partial-digest-work', 'limits native digest deferral'],
     ['publish-idle-cut', 'keeps the previous cut on a notification'], ['repeat-slow-source', 'paces expensive successful sources'],
     ['read-manifests-twice', 'charges retention object checks'], ['sqlite-default-steps', 'bounds synchronous volume checks'],
     ['probe-repeated-references', 'charges retention object checks'], ['ignore-concurrent-disk-use', 'yields SQLite staging'],

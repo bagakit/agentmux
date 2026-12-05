@@ -556,6 +556,15 @@ it('limits native digest deferral without pacing unrelated sources or scheduling
     vi.advanceTimersByTime(1)
     expect(trigger).toHaveBeenCalledTimes(2)
     expect(scheduler.begin(true, true)).toEqual(new Set([native]))
+    // A changing sibling leaves the source retryable but does not undo a completed digest.
+    scheduler.published(new Set([native]), [{ sourceId: native, memberId: 'busy', code: 'RECOVERY_SOURCE_CHANGED' }],
+      new Map([[native, { elapsedMs: 1, hashedBytes: 64 * 1024 * 1024 }]]))
+    scheduler.finish()
+    vi.advanceTimersByTime(63_999)
+    expect(trigger).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(1)
+    expect(trigger).toHaveBeenCalledTimes(3)
+    expect(scheduler.begin(true, true)).toEqual(new Set([native]))
   } finally { scheduler.dispose(); vi.useRealTimers() }
 })
 
@@ -575,7 +584,7 @@ it('keeps the same native revision when only capture time changes', async () => 
   } finally { vi.useRealTimers(); await close() }
 })
 
-it.each([false, true])('coalesces repeated native reads and preserves the original cut with an unrelated gap = %s', async partial => {
+it.for([false, true])('coalesces repeated native reads and preserves the original cut with an unrelated gap = %s', { timeout: 30_000 }, async (partial, { task }) => {
   const path = await root(), draft = join(path, 'draft')
   const { history, source: native, close } = await nativeHistoryFixture()
   if (partial) await mkdir(join(dirname(history), 'unsupported'))
@@ -605,7 +614,8 @@ it.each([false, true])('coalesces repeated native reads and preserves the origin
     await writeFile(draft, 'after')
     recovery.changed()
     const interim = await automatic(30_000)
-    expect(hashed - initialBytes).toBe(0)
+    const interimWorkerBytes = hashed - initialBytes
+    expect(interimWorkerBytes).toBe(0)
     expect(recovery.status()).toMatchObject({ pending: true, issue })
     expect(interim.gaps).toEqual([...gaps, { sourceId: native.id, code: 'RECOVERY_CAPTURE_PENDING' }])
     // The only ordinary slot is now occupied. Keep the last actual capture and its binding.
@@ -624,8 +634,9 @@ it.each([false, true])('coalesces repeated native reads and preserves the origin
     const capturing = automatic(6_000)
     expect(recovery.status().issue).toBe(issue)
     const latest = await capturing
-    expect(hashed - initialBytes).toBeGreaterThanOrEqual(size + 2)
-    expect(hashed - initialBytes).toBeLessThanOrEqual(2 * (size + 2))
+    const refreshWorkerBytes = hashed - initialBytes - interimWorkerBytes
+    expect(refreshWorkerBytes).toBeGreaterThanOrEqual(size + 2)
+    expect(refreshWorkerBytes).toBeLessThanOrEqual(2 * (size + 2))
     expect(latest.gaps).toEqual(gaps)
     expect(recovery.status().pending).toBe(false)
     const expected = await hashRecoveryFile(history)
@@ -649,8 +660,11 @@ it.each([false, true])('coalesces repeated native reads and preserves the origin
       expect(files.find(m => m.target === sibling)?.sha256).toBe(recoveryDigest(text))
       expect(hashed).toBe(0)
     }
+    Object.assign(task.meta, { benchmark: { [partial ? 'partial' : 'complete']: {
+      historyBytes: size, initialWorkerBytes: initialBytes, interimWorkerBytes, refreshWorkerBytes, siblingWorkerBytes: hashed
+    } } })
   } finally { vi.useRealTimers(); await recovery.dispose(); await close() }
-}, 30_000)
+})
 
 it('charges retention object checks to distinct objects even across many identical historical cuts', async () => {
   const path = await root(), file = join(path, 'history')
