@@ -1,11 +1,12 @@
 .context-settings { font-size: var(--fs-body); max-width: 48rem; color: var(--text-2); line-height: 1.5; }
 .context-settings > section + section { border-top: 1px solid var(--line-soft); padding-top: var(--sp-5); }
 .context-settings h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
+.context-settings h3 img { margin-right: var(--sp-2); vertical-align: -.15em; }
 .context-settings p { margin: var(--sp-1) 0 0; max-width: 68ch; }
 .context-settings p + p { margin-top: var(--sp-2); }
 .context-settings :is(p, code, strong) { overflow-wrap: anywhere; user-select: text; }
 .context-settings code { font-size: var(--fs-meta); color: var(--text); }
-.context-settings [role="alert"] { color: var(--danger); }
+.context-settings [role="alert"] { color: var(--red-text); }
 .context-line, .context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .context-line { justify-content: space-between; }
 .context-line > :first-child:not(:only-child) { min-width: 0; flex: 1 1 16rem; }
@@ -17,3 +18,30 @@
 .context-line + .context-line { margin-top: var(--sp-3); }
 .context-settings .context-home { color: var(--text-3); font-size: var(--fs-meta); }
 .context-settings .context-home code { color: inherit; }
+.context-range { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--sp-2) var(--sp-3); }
+.context-range label { min-width: 0; }
+.context-range p { grid-column: 1 / -1; font-size: var(--fs-meta); margin: 0; }
+
+.context-scene { background: radial-gradient(ellipse at 83% 60%, color-mix(in srgb, var(--green) 10%, transparent), transparent 52%), var(--surface-1); }
+.context-scene__art { position: relative; aspect-ratio: 1.64; }
+.context-scene__art img { position: absolute; object-fit: contain; }
+.context-scene__art img:first-child { width: 66%; height: 100%; left: 0; bottom: 0; }
+.context-scene__art img:last-child { width: 47%; height: 72%; right: 0; bottom: 0; }
+.context-scene[data-scene=account] img:last-child { height: 85%; }
+.context-scene[data-scene=access] img:last-child { bottom: 22%; width: 48%; height: 51%; transform: rotate(-18deg); }
+.context-scene[data-scene=subscriptions] img:first-child { left: 16%; }
+.context-scene[data-scene=subscriptions] img:last-child { width: 60%; height: 51%; right: 19%; bottom: -4%; }
+
+.context-detail { display: grid; min-width: 0; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--radius); background: var(--surface-1); }
+.context-settings fieldset.context-detail:not([hidden]) { margin-top: var(--sp-4); padding: var(--sp-4); }
+.context-settings [data-personal-source] > fieldset { margin-top: var(--sp-3); }
+.context-policy { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--sp-3); }
+.context-policy label { min-width: 0; }
+.context-source-state { color: var(--text-2); font-size: var(--fs-meta); }
+.context-source-state[data-enabled=true] { color: var(--green); }
+.context-history { list-style: none; margin: 0; padding: 0; }
+.context-message p + p { white-space: pre-wrap; color: var(--text); }
+.context-settings :is(h3, [role=alert], [role=status]) { overflow-wrap: anywhere; }
+.context-settings .context-actions:empty { display: none; }
+
+.context-settings time { display: inline-block; max-width: 100%; }

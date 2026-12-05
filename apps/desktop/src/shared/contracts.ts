@@ -1845,7 +1845,12 @@ export type HostMessageTrustSnapshot = {
 
 export type ThemeFileExportResult = { status: 'saved'; path: string } | { status: 'cancelled' } | { status: 'download-requested' }
 
-export const DESKTOP_CONTEXT_METHODS = ['context.account', 'context.ls', 'context.subscribe', 'context.revoke', 'context.sync'] as const satisfies readonly UserContextMethod[]
+// Settings can grant and inspect individual approvals. Sending and advancing a Mote's review position stay outside this bridge.
+export const DESKTOP_CONTEXT_METHODS = [
+  'context.connectors', 'context.account', 'context.sources', 'context.source', 'context.collect', 'context.history', 'context.item',
+  'context.ls', 'context.subscribe', 'context.revoke', 'context.sync', 'context.events', 'context.read',
+  'context.disclose', 'context.approve', 'context.inspect'
+] as const satisfies readonly UserContextMethod[]
 export type DesktopContextMethod = typeof DESKTOP_CONTEXT_METHODS[number]
 
 export const DESKTOP_GOAL_DELEGATION_METHODS = ['goal.delegations', 'goal.collect', 'goal.patrol', 'goal.patrol.continue',

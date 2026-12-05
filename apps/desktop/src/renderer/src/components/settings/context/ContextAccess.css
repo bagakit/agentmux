@@ -1,0 +1,12 @@
+.context-approval, .context-lookup fieldset { margin-top: var(--sp-3); }
+.context-approval > *, .context-receipt { min-width: 0; }
+.context-approval .context-message { margin: var(--sp-2) 0; }
+.context-approval label > textarea { max-width: none; resize: vertical; }
+.context-lookup summary { color: var(--text); font-weight: 600; cursor: pointer; }
+.context-settings .context-exact-message {
+  padding: var(--sp-3);
+  color: var(--text);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+}

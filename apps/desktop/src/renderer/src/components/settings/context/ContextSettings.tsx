@@ -1,204 +1,216 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { TextInput } from '@agentmux/client-ui/input'
-import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { ContextSubscription, UserContextResultMap } from '@agentmux/core'
+import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
+import type { ContextReadScope, ContextSource, ContextSubscription, UserContextParamsMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
+import { MessageApproval, ReceiptLookup } from './ContextApproval'
+import { ConversationTitle } from './ContextConversation'
+import { ContextRange, parseRange, RangeLabel } from './ContextRange'
+import { ContextScene } from './ContextScene'
+import { AccountPicker, channelHint, useHumanConnectors, validChannelId } from './HumanConnectors'
 import { LocalMotePane, type Home } from './LocalMotePane'
+import { useContextRead } from './useContextRead'
+import './ContextAccess.css'
 
-type View = 'access' | 'sources' | 'subscriptions'
-
-function usePersonalAccount(onVerify?: () => void) {
-  const check = useSettingsSave()
-  const [account, setAccount] = useState('')
-  function verify() {
-    onVerify?.()
-    void check.run(async () => {
-      const { accountId } = await api.userContext.call('context.account', { adapterId: 'feishu' })
-      setAccount(accountId)
-    })
-  }
-  return { ...check, account, verify, verified: check.state === 'saved' }
+type View = 'access' | 'subscriptions'
+type ReceiptRef = UserContextParamsMap['context.inspect']
+const levels = { metadata: 'Metadata only', summary: 'Text previews', full: 'Full messages' }
+const limits = {
+  metadata: 'Shares sender, time, message ID and type. No message content.',
+  summary: 'Adds a short preview for plain text messages. No originals or attachments.',
+  full: 'Includes saved originals, mentions and resource references when available.'
 }
 
-function AccountCheck({ check }: { check: ReturnType<typeof usePersonalAccount> }) {
-  return <>
-    <div className="context-line">
-      <div>
-        <h3>Personal Feishu account</h3>
-        <div role="status">{check.verified
-          ? <>Verified user <code>{check.account}</code></>
-          : 'Check the user token on this Host. This does not read any chats.'}</div>
-      </div>
-      <Button variant={check.verified ? 'secondary' : 'primary'} onClick={check.verify} disabled={check.saving}>
-        {check.saving ? 'Checking…' : check.verified ? 'Check again' : 'Check account'}
-      </Button>
-    </div>
-    {check.error && <p role="alert">{check.error}</p>}
-  </>
-}
-
-export function HumanLarkPane({ onNavigate }: SettingsPaneProps) {
-  const check = usePersonalAccount()
-  return <div className="settings-pane-stack context-settings">
-    <section><AccountCheck check={check} /></section>
-    <section>
-      <h3>Set up the user token</h3>
-      <p>Save a Feishu user access token in <code>feishu-user-token</code> beside the local Host’s <code>user-context.sqlite</code>. Only the Host user should have access to the file (mode 600).</p>
-      <p>For a different location, start the Host with <code>AGENTMUX_FEISHU_USER_TOKEN_FILE</code> set to the absolute file path.</p>
-    </section>
-    <section className="context-line">
-      <div><h3>Chat access</h3><p>Choose which chats to share with a Mote. Sending as you requires separate approval for each message.</p></div>
-      <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
-    </section>
-  </div>
-}
-
-type GrantProps = { home: Home; onGranted(channel: string): void }
-
-function GrantAccess({ home, onGranted }: GrantProps) {
+function GrantAccess({ home, active, onGranted }: {
+  home: Home; active: boolean; onGranted(channel: string): void
+}) {
+  const [account, setAccount] = useState<Omit<ContextSource, 'channelId'>>()
+  const [chat, setChat] = useState('')
+  const [read, setRead] = useState<ContextReadScope['read']>('metadata')
+  const [history, setHistory] = useState(false)
+  const [draft, setDraft] = useState({ from: '', to: '' })
+  const [request, setRequest] = useState(() => crypto.randomUUID())
   const action = useSettingsSave()
-  const check = usePersonalAccount(action.resolve)
+  const channelId = chat.trim()
+  const valid = account && validChannelId(account.adapterId, channelId)
+  const range = history ? parseRange(draft) : undefined
+
+  function reset() {
+    setChat('')
+    setRead('metadata')
+    setHistory(false)
+    setDraft({ from: '', to: '' })
+    setRequest(crypto.randomUUID())
+    action.resolve()
+  }
+
   return <section>
     <fieldset disabled={action.saving}>
-      <AccountCheck check={check} />
-      {check.account && <GrantForm key={check.account} account={check.account} verified={check.verified}
-        action={action} home={home} onGranted={onGranted} />}
+      <AccountPicker active={active} onReset={() => { setAccount(undefined); reset() }}
+        onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
+      {account && <fieldset onChange={() => { setRequest(crypto.randomUUID()); action.resolve() }}>
+        <label>Conversation ID
+          <TextInput aria-label="Conversation ID" placeholder={channelHint(account.adapterId)} value={chat}
+            spellCheck={false} onChange={e => setChat(e.target.value)} />
+        </label>
+        {channelId && !valid && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
+        <div className="context-policy">
+          <label>Reading level
+            <NativeSelect aria-label="Reading level" value={read} onChange={e => setRead(e.target.value as ContextReadScope['read'])}>
+              <option value="metadata">{levels.metadata}</option>
+              <option value="summary">{levels.summary}</option>
+              <option value="full">{levels.full}</option>
+            </NativeSelect>
+          </label>
+          <label>History access
+            <NativeSelect aria-label="History access" value={history ? 'range' : 'live'} onChange={e => setHistory(e.target.value === 'range')}>
+              <option value="live">Shared history and new messages</option>
+              <option value="range">Specific dates only</option>
+            </NativeSelect>
+          </label>
+        </div>
+        {history && <ContextRange value={draft} onChange={setDraft} />}
+        <div className="context-line">
+          <div>
+            <p><strong>{home.name}</strong> · {limits[read]}</p>
+            <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync.'
+              : 'Includes shared history. New live collections start with the last 24 hours.'}</p>
+          </div>
+          <Button variant="primary" disabled={!valid || (history && !range)} onClick={() => void action.run(async () => {
+            const item = await api.userContext.call('context.subscribe', {
+              subscriptionId: request, target: home.target, userId: 'local', source: { ...account, channelId },
+              scope: { read, ...(range && { range }) }
+            })
+            if (!item.active) throw new Error('This grant was revoked. Check the current access list.')
+            reset()
+            onGranted(channelId)
+          })}>{action.saving ? 'Granting…' : 'Grant read access'}</Button>
+        </div>
+        {action.error && <p role="alert">{action.error}</p>}
+      </fieldset>}
     </fieldset>
   </section>
 }
 
-function GrantForm({ home, onGranted, account, verified, action }: GrantProps & {
-  account: string; verified: boolean; action: ReturnType<typeof useSettingsSave>
-}) {
-  const [chat, setChat] = useState('')
-  const [request, setRequest] = useState(() => crypto.randomUUID())
-  const channelId = chat.trim()
-  const valid = /^oc_[\w-]+$/u.test(channelId)
-  function grant() {
-    void action.run(async () => {
-      const subscription = await api.userContext.call('context.subscribe', {
-        subscriptionId: request, userId: 'local', target: home.target,
-        source: { adapterId: 'feishu', accountId: account, channelId }
-      })
-      if (!subscription.active) throw new Error('This grant was revoked. Check the current access list.')
-      setChat('')
-      setRequest(crypto.randomUUID())
-      onGranted(channelId)
-    })
-  }
-  return <fieldset hidden={!verified} disabled={!verified} onChange={action.resolve}>
-    <label>Feishu chat ID
-      <TextInput placeholder="oc_…" value={chat} spellCheck={false} onChange={event => {
-        setChat(event.target.value)
-        setRequest(crypto.randomUUID())
-      }} />
-    </label>
-    <div className="context-line">
-      <p>{channelId && !valid ? 'Enter the chat ID starting with oc_.' :
-        <>Allow <strong>{home.name}</strong> to read this chat, including collected history. New sources start with the last 24 hours. Sending needs separate approval.</>}</p>
-      <Button variant="primary" disabled={!valid} onClick={grant}>{action.saving ? 'Granting…' : 'Grant read access'}</Button>
-    </div>
-    {action.error && <p role="alert">{action.error}</p>}
-  </fieldset>
+function ReadingScope({ item }: { item: ContextSubscription }) {
+  const range = item.scope?.range
+  return <p>{levels[item.scope?.read ?? 'full']} · {range
+    ? <>History only · <RangeLabel range={range} /></>
+    : 'Shared history and new messages'}</p>
 }
 
-function SourceRow({ item, view, name, run, busy }: {
-  item: ContextSubscription; view: View; name: string; busy: boolean
-  run(item: ContextSubscription, operation: () => Promise<unknown>): void
+function SubscriptionPage({ home, view, active, remember }: {
+  home: Home; view: View; active: boolean; remember(ref: ReceiptRef): void
 }) {
-  const { subscriptionId, source } = item
-  const [confirm, setConfirm] = useState(false)
-  function sync(restartWindow = false) {
-    run(item, () => api.userContext.call('context.sync', { subscriptionId, ...(restartWindow && { restartWindow: true as const }) }))
-  }
-  function revoke() {
-    run(item, () => api.userContext.call('context.revoke', { subscriptionId }))
-  }
-  return <li>
-    <div className="context-line">
-      <div>
-        <strong>{source.adapterId === 'feishu' ? 'Feishu' : source.adapterId}</strong> · <code>{source.channelId}</code>
-        <p>Account <code>{source.accountId}</code></p>
-        {view === 'sources' && <>
-          <p>{item.collectedAt === null ? 'No messages collected yet' : 'Last sync ' + new Date(item.collectedAt).toLocaleString()}
-            {item.more && ' · More available'}</p>
-          {item.issue && <p role="alert">{item.issue}</p>}
-        </>}
-        {view === 'subscriptions' && <p>{item.pending ? 'Unread messages' : 'No unread messages'} · {item.reviewed ? 'Reviewed through #' + item.reviewed : 'No messages reviewed yet'}</p>}
-      </div>
-      {view === 'sources' && <div className="context-actions">
-        <Button disabled={busy} onClick={() => sync()}>{busy ? 'Syncing…' : item.more ? 'Sync next page' : 'Sync now'}</Button>
-        {item.issue && item.more && <Button disabled={busy} onClick={() => sync(true)}>Restart this window</Button>}
-      </div>}
-      {view === 'access' && !confirm && <Button onClick={() => setConfirm(true)}>Revoke…</Button>}
-    </div>
-    {confirm && <div className="context-line">
-      <p>Remove access for {name} and cancel unused sending approvals for this chat?</p>
-      <div className="context-actions">
-        <Button disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
-        <Button disabled={busy} variant="danger" onClick={revoke}>Revoke access</Button>
-      </div>
-    </div>}
-  </li>
-}
-
-function SubscriptionPage({ home, view, active }: { home: Home; view: View; active: boolean }) {
+  const access = view === 'access'
   const [after, move] = useState<string | null>(null)
-  const [revision, reload] = useState(0)
-  const [page, setPage] = useState<UserContextResultMap['context.ls']>()
-  const [issue, setIssue] = useState('')
+  const { page, error, reload } = useContextRead(active, 'context.ls', { target: home.target, ...(after && { after }) })
+  const discovery = useHumanConnectors(active && access && !home.archived)
   const action = useSettingsSave()
+  const [selected, setSelected] = useState<{ id: string; tool: 'approve' | 'revoke' }>()
   const [subject, setSubject] = useState<ContextSubscription>()
   const [grant, setGrant] = useState('')
-  function refresh() { reload(n => n + 1) }
-  function run(item: ContextSubscription, operation: () => Promise<unknown>) {
+
+  function go(cursor: string | null) {
+    setSelected(undefined)
+    action.resolve()
+    move(cursor)
+    if (cursor === after) reload()
+  }
+
+  function update(item: ContextSubscription, method: 'context.sync' | 'context.revoke', restart = false) {
     void action.run(async () => {
       setSubject(item)
-      await operation()
-      if (item.source.channelId === grant) setGrant('')
-      refresh()
+      const { subscriptionId } = item
+      try {
+        if (method === 'context.revoke') {
+          await api.userContext.call(method, { subscriptionId })
+          setGrant('')
+        } else {
+          await api.userContext.call(method, { subscriptionId, ...(restart && { restartWindow: true as const }) })
+        }
+      } finally {
+        // A failed collection can leave a resumable window. Only the Host knows its position.
+        setSelected(undefined)
+        reload()
+      }
     })
   }
-  const key = JSON.stringify(home.target)
-  useEffect(() => {
-    if (!active) return
-    let current = true
-    setIssue('')
-    setPage(undefined)
-    void api.userContext.call('context.ls', { target: home.target, ...(after && { after }) }).then(
-      result => { if (current) setPage(result) },
-      error => { if (current) setIssue(presentError(error)) }
-    )
-    return () => { current = false }
-  }, [active, key, after, revision])
+
   return <>
-    {view === 'access' && !home.archived && <GrantAccess home={home} onGranted={channel => { setGrant(channel); move(null); refresh() }} />}
+    {access && !home.archived && <GrantAccess home={home} active={active} onGranted={id => { setGrant(id); go(null) }} />}
     <section>
       <div className="context-line">
-        <h3>{view === 'access' ? 'Read access' : view === 'sources' ? 'Shared sources' : 'Subscribed chats'}</h3>
-        <Button disabled={action.saving} onClick={refresh}>Refresh</Button>
+        <h3>{access ? 'Read access' : 'Subscribed conversations'}</h3>
+        <Button disabled={action.saving} onClick={() => go(after)}>Refresh</Button>
       </div>
+      {access && <p>To change a reading limit, revoke access and grant it again.</p>}
       {grant && <p role="status">Granted {home.name} read access to <code>{grant}</code>.</p>}
       {action.error && <p role="alert">{subject?.source.channelId} · {action.error}</p>}
-      {issue ? <p role="alert">{issue}</p> : !page ? <p role="status">Loading chats…</p> :
-        page.subscriptions.length ? <fieldset disabled={action.saving}><ul>{page.subscriptions.map(item =>
-          <SourceRow key={item.subscriptionId} item={item} name={home.name} view={view} run={run}
-            busy={action.saving && subject?.subscriptionId === item.subscriptionId} />)}</ul></fieldset>
-          : <p>{after ? 'No more chats.' : 'No chats shared with this Mote yet.'}</p>}
+      {discovery.error && <p role="alert">{discovery.error} <Button onClick={discovery.reload}>Retry connectors</Button></p>}
+      {error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading conversations…</p> :
+        !page.subscriptions.length ? <p>{after ? 'No more conversations.' : 'No conversations shared with this Mote yet.'}</p> :
+        <ul>{page.subscriptions.map(item => {
+          const { subscriptionId: id, source, pending, reviewed, issue, more, collectedAt } = item
+          const tool = selected?.id === id ? selected.tool : undefined
+          const canSend = !home.archived && discovery.connectors?.find(c => c.adapterId === source.adapterId)?.capabilities.includes('send')
+          const syncing = action.saving && subject?.subscriptionId === id
+          const live = !item.scope?.range
+          return <li key={id} data-subscription={id}>
+            <div className="context-line">
+              <div>
+                <ConversationTitle source={source} />
+                <p>Account <code>{source.accountId}</code></p>
+                <ReadingScope item={item} />
+              </div>
+              {access ? <div className="context-actions">
+                {canSend && <Button aria-expanded={tool === 'approve'} disabled={action.saving} onClick={() =>
+                  setSelected(tool === 'approve' ? undefined : { id, tool: 'approve' })}>Message approval</Button>}
+                <Button aria-expanded={tool === 'revoke'} disabled={action.saving} onClick={() => setSelected({ id, tool: 'revoke' })}>Revoke…</Button>
+              </div> : <strong className="context-source-state" data-enabled={pending}>{pending ? 'Unread messages' : 'No unread messages'}</strong>}
+            </div>
+            {!access && <>
+              <p>{reviewed ? 'Reviewed through #' + reviewed : 'No messages reviewed yet'}</p>
+              {live && <div className="context-line">
+                <p>{collectedAt === null ? 'No confirmed sync' : 'Last sync ' + new Date(collectedAt).toLocaleString()}
+                  {more && ' · More available'}</p>
+                {!home.archived && <div className="context-actions">
+                  <Button disabled={action.saving} onClick={() => update(item, 'context.sync')}>
+                    {syncing ? 'Syncing…' : more ? 'Sync next page' : 'Sync now'}
+                  </Button>
+                  {issue && more && <Button disabled={action.saving} onClick={() => update(item, 'context.sync', true)}>Restart this window</Button>}
+                </div>}
+              </div>}
+              {issue && <p role="alert">{issue}</p>}
+            </>}
+            {tool === 'revoke' && <div className="context-line">
+              <p>Remove <strong>{home.name}</strong>’s access to <code>{source.channelId}</code>? This cancels unused disclosures and approvals involving this conversation and disables its event hook.</p>
+              <div className="context-actions">
+                <Button disabled={action.saving} onClick={() => setSelected(undefined)}>Cancel</Button>
+                <Button disabled={action.saving} variant="danger" onClick={() => update(item, 'context.revoke')}>Revoke access</Button>
+              </div>
+            </div>}
+            {tool === 'approve' && canSend && <MessageApproval destination={item} home={home} page={page}
+              after={after} remember={remember} />}
+          </li>
+        })}</ul>}
       <div className="context-actions">
-        {after && <Button disabled={action.saving} onClick={() => move(null)}>First page</Button>}
-        {page?.next && <Button disabled={action.saving} onClick={() => move(page.next)}>Next page</Button>}
+        {after && <Button disabled={action.saving} onClick={() => go(null)}>First page</Button>}
+        {page?.next && <Button disabled={action.saving} onClick={() => go(page.next)}>Next page</Button>}
       </div>
     </section>
   </>
 }
 
 export function MoteSourcesPane({ active, view, onNavigate }: SettingsPaneProps & { view: View }) {
-  return <LocalMotePane active={active} onNavigate={onNavigate}
-    footer={view !== 'access' && <div><Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button></div>}>
-    {home => <SubscriptionPage key={home.id} home={home} active={active} view={view} />}
+  // Keep only identifiers for this Settings session, even if the original Home or draft is gone.
+  const [receipts, setReceipts] = useState<ReceiptRef[]>([])
+  function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }
+  return <LocalMotePane active={active} onNavigate={onNavigate} intro={<ContextScene scene={view} />}
+    footer={view === 'access' ? <ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} />
+      : <div><Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button></div>}>
+    {home => <SubscriptionPage key={home.id} home={home} active={active} view={view} remember={remember} />}
   </LocalMotePane>
 }

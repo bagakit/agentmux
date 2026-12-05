@@ -1,0 +1,10 @@
+.context-account-picker { display: grid; gap: var(--sp-3); min-width: 0; }
+.context-settings .human-capabilities { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.context-settings .human-capabilities li {
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  font-size: var(--fs-meta);
+  color: var(--text);
+}

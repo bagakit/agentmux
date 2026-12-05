@@ -12,8 +12,9 @@ import './context-settings.css'
 export type Home = { target: MotePreferencesTarget; name: string; archived: boolean }
 
 /** Navigation between grants, subscriptions and automation keeps the exact selected Home. */
-export function LocalMotePane({ active, onNavigate, children, footer }: Pick<SettingsPaneProps, 'active' | 'onNavigate'> & {
+export function LocalMotePane({ active, onNavigate, children, intro, footer }: Pick<SettingsPaneProps, 'active' | 'onNavigate'> & {
   children(home: Home & { id: string }): ReactNode
+  intro?: ReactNode
   footer?: ReactNode
 }) {
   const { scopes, directory, bindings } = useMoteHomes(active)
@@ -25,6 +26,7 @@ export function LocalMotePane({ active, onNavigate, children, footer }: Pick<Set
   })
   const home = selection ? homes.find(item => item.id === selection) : homes.length === 1 ? homes[0] : undefined
   return <div className="settings-pane-stack context-settings">
+    {intro}
     <section>
       {homes.length ? <label>Mote
         <NativeSelect value={home?.id ?? ''} onChange={event => select(event.target.value)}>

@@ -1,0 +1,24 @@
+import { useEffect, useState } from 'react'
+import { presentError } from '@agentmux/client-ui/error-presentation'
+import type { UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import { api } from '../../../lib/api'
+
+/** Retire late replies when leaving a page or choosing another source, filter or record. */
+export function useContextRead<M extends 'context.ls' | 'context.events' | 'context.connectors' | 'context.sources' | 'context.history' | 'context.item'>(
+  active: boolean, method: M, input: UserContextParamsMap[M]
+) {
+  const [revision, refresh] = useState(0)
+  const [result, setResult] = useState<{ key: string; page?: UserContextResultMap[M]; error?: string }>()
+  const key = JSON.stringify([method, input, revision])
+  useEffect(() => {
+    if (!active) return
+    let current = true
+    setResult(undefined)
+    void api.userContext.call(method, input).then(
+      page => { if (current) setResult({ key, page }) },
+      error => { if (current) setResult({ key, error: presentError(error) }) }
+    )
+    return () => { current = false }
+  }, [active, key])
+  return { ...(result?.key === key ? result : undefined), reload: () => refresh(n => n + 1) }
+}
