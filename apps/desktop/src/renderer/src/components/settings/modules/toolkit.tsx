@@ -21,16 +21,21 @@ async function saveAgentObservation(enabled: boolean, expected: boolean): Promis
   await saveConfigSlice((current, value: boolean) => ({ ...current, toolkit: { ...current.toolkit, agentObservation: { enabled: value } } }), enabled, expected)
 }
 
+function userToolCount(count: number) {
+  return `${count} ${count === 1 ? 'user tool' : 'user tools'}`
+}
+
 export const toolkitSettingsModule = {
   id: 'toolkit', archetype: 'library', group: 'toolkit', title: 'Toolkit Library', icon: ThemeObjectToolsIcon,
   wideContent: true,
   description: 'Manage status bar tools, local scripts and extension packages.',
   keywords: 'mods extensions packages 工具库 状态栏 扩展包 自定义工具 脚本 性能 performance cpu memory rss process resource toolkit tool built in tui terminal shell script javascript directory arguments status bar icon label phone mobile connection device 手机 连接 设备 状态 auth account usage quota reset 账号 账户 鉴权 用量 额度 重置',
+  compactSummary: config => userToolCount(config.toolkit?.tools?.length ?? 0),
   savedSummary(config) {
     const preferences = resolvePerformancePreferences(config)
     const mobile = resolveMobileConnectionPreferences(config)
     const count = config.toolkit?.tools?.length ?? 0
-    return `${count} ${count === 1 ? 'user tool' : 'user tools'} · ${preferences.enabled ? 'Performance available' : 'Performance hidden'} · ${mobile.enabled ? 'Phone connection available' : 'Phone connection hidden'}`
+    return `${userToolCount(count)} · ${preferences.enabled ? 'Performance available' : 'Performance hidden'} · ${mobile.enabled ? 'Phone connection available' : 'Phone connection hidden'}`
   },
   Pane({ config, active, toolId, navigationRequest }) {
     return <ToolkitSettingsPane mobileConnection={resolveMobileConnectionPreferences(config)} onSaveMobileConnection={saveMobileConnection} performance={resolvePerformancePreferences(config)} agentObservation={config.toolkit?.agentObservation?.enabled ?? false} onSaveAgentObservation={saveAgentObservation} tools={config.toolkit?.tools ?? []} toolId={toolId} navigationRequest={navigationRequest} active={active} onSave={savePerformance}

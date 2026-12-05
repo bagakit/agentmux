@@ -13,6 +13,11 @@ async function saveAppearance(appearance: AppearanceConfig, expected: Appearance
   await saveConfigSlice((current, value: AppearanceConfig) => ({ ...current, appearance: value }), appearance, expected)
 }
 
+function appearanceMode(appearance: AppearanceConfig) {
+  const mode = appearance.appAppearance ?? APP_APPEARANCE_DEFAULT
+  return mode[0]!.toUpperCase() + mode.slice(1)
+}
+
 export const appearanceSettingsModule = {
   id: 'appearance', archetype: 'preference',
   group: 'preferences',
@@ -29,10 +34,10 @@ export const appearanceSettingsModule = {
     { id: 'terminal-font-size', title: 'Terminal font size', keywords: 'terminal typography pixels 终端字号 终端字体' },
     { id: 'terminal-palette', title: 'Terminal palette', keywords: 'terminal colors' },
   ],
+  compactSummary: config => appearanceMode(config.appearance),
   savedSummary(config) {
-    const mode = config.appearance.appAppearance ?? APP_APPEARANCE_DEFAULT
     const theme = getThemeCatalog(config.appearance.customThemes).items.find(item => item.id === (config.appearance.themeId ?? DEFAULT_THEME_ID))
-    return `${theme?.value.name ?? 'Unavailable theme'} · ${mode[0]!.toUpperCase()}${mode.slice(1)} · Editor ${config.appearance.editorFontSize === undefined ? 'App size' : `${config.appearance.editorFontSize}px`} · Terminal ${config.appearance.terminalFontSize ?? TERMINAL_FONT_SIZE_DEFAULT}px`
+    return `${theme?.value.name ?? 'Unavailable theme'} · ${appearanceMode(config.appearance)} · Editor ${config.appearance.editorFontSize === undefined ? 'App size' : `${config.appearance.editorFontSize}px`} · Terminal ${config.appearance.terminalFontSize ?? TERMINAL_FONT_SIZE_DEFAULT}px`
   },
   Pane({ config, active }) {
     return <AppearanceSettingsPane appearance={config.appearance} onSave={saveAppearance} active={active} />

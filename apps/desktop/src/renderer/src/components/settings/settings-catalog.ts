@@ -89,6 +89,7 @@ export type SettingsModule = SettingsPlacement & {
   /** Optional ordered shortcut on Overview; the original editor remains the destination. */
   overviewShortcut?: number
   savedSummary(config: AppConfig): string
+  compactSummary?(config: AppConfig): string
   Pane: ComponentType<SettingsPaneProps>
 }
 
