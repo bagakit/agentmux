@@ -129,6 +129,12 @@ it.each([4, 100])('charges one changed partition without rereading %i unrelated 
   window = admit(window, current, 'current')
   window = admit(window, current, 'current')
   expect(window.workCount).toBe(peers + 1)
+  const withdrawn = admit(window, { deleted: new Set([JSON.stringify([retained.hostId, 'current'])]) }, 'current', 'current')
+  expect(withdrawn.workCount).toBe(peers)
+  expect(withdrawn.partitions.has('current')).toBe(false)
+  expect(withdrawn.partitions.get('0')).toBe(window.partitions.get('0'))
+  expect(withdrawn.bytes).toBeLessThan(window.bytes)
+  expect(withdrawn.trimmed).toBe(false)
   const rereads = peerReads
   peerReads = 0
   const expanded = partition('current', 199)

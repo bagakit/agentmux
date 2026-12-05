@@ -264,18 +264,40 @@ it('keeps a deleted identity discoverable without offering it as a readable conv
  expect(api.search.query).not.toHaveBeenCalled()
 })
 
+it('cancels an outstanding scoped conversation when its own original record is deleted', async () => {
+ await retireOriginal()
+ let release!: () => void
+ const wait = new Promise<void>(resolve => { release = resolve })
+ const read = vi.mocked(api.search.query).getMockImplementation()!
+ vi.mocked(api.search.query).mockImplementationOnce(async (input, context) => {
+  await wait
+  return read(input, context)
+ })
+ await query(reference.agentSessionId)
+ await act(async () => container.querySelector<HTMLButtonElement>('.focus-search-result__read')!.click())
+ const [input, context] = vi.mocked(api.search.query).mock.lastCall!
+ expect(input).toMatchObject(reference)
+ expect(context?.signal?.aborted).toBe(false)
+ await act(async () => publishRecordDeletion(listeners, reference))
+ expect(context?.signal?.aborted).toBe(true)
+ await act(async () => release()); await settle()
+ expect(container.querySelector('[aria-label="History search results"]')?.textContent).toMatch(/deleted/i)
+ expect(container.querySelector('.focus-history-hit')).toBeNull()
+ expect(container.querySelector('[aria-label="Continue history search"]')).toBeNull()
+})
+
 it('rejects a late deleted hit while retaining a same-SID match on another Host in the same page', async () => {
  await retireOriginal()
- const local = originalHit('native', 'same', 'Withdrawn hidden needle')
+ const local = Array.from({ length: 90 }, (_, index) => originalHit('native', index ? String(index) : 'same', 'Withdrawn hidden needle'))
  const other = originalHit('native', 'same', 'Available hidden needle')
  other.reference = { ...other.reference, hostId: 'other' }
  let release!: () => void
  const page = new Promise<void>(resolve => { release = resolve })
  vi.mocked(api.search.query).mockImplementationOnce(async () => {
   await page
-  return { mode: 'history', query: 'hidden needle', scope: {}, hits: [local, other],
+  return { mode: 'history', query: 'hidden needle', scope: {}, hits: [other, ...local],
    budgetBytes: 16 * 1024 * 1024, nextCursor: null,
-   coverage: { complete: true, examined: 2, completedSources: 2, totalSources: 2, remainingSources: 0, unavailable: [], unavailableCount: 0 } }
+   coverage: { complete: true, examined: local.length + 1, completedSources: 2, totalSources: 2, remainingSources: 0, unavailable: [], unavailableCount: 0 } }
  })
  await query('hidden needle'); await enter()
  expect(api.search.query).toHaveBeenCalledTimes(1)
