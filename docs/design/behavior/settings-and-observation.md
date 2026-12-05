@@ -431,9 +431,9 @@ Providers 概览分开读取三种事实。沿所选 Host 的路由在打开、�
 
 Browser Profile 的名称和备注草稿按该 Profile 的原身份与编辑基线保全，保存被拒或结果未知后切换 Profile、关闭 Settings 或重启仍可回到原输入。重新读取当前版本不覆盖草稿。恢复草稿不重放保存，原编辑仍沿 Browser Profile 的准确修订与确认结果。
 
-User Interface 的 Browser 组包含浏览器基础设置、Browser Profiles 与 Agent Takeover Feedback。Browser Use 定位到原页的访问控制。Capsule 为同域独立分组。原自动化、应用链接选择、页面资源和外部连接等能力保留准确对象、配置键与作用范围；导航、搜索、Overview 和窄窗分类消费同一模块目录。分组不新建 Browser、配置或权限 owner，也不把管理动作变成外观开关。
+Infra 的 Browser 组包含 Pages & Resources、Browser Profiles 与 Agent Takeover Feedback。Browser Use 定位到原页的访问控制。Capsule 在 User Interface 独立管理托管页面。原自动化、应用链接选择、页面资源和外部连接等能力保留准确对象、配置键与作用范围；导航、搜索、Overview 和窄窗分类消费同一模块目录。分组不新建 Browser、配置或权限 owner，也不把管理动作变成外观开关。
 
-Browser 基础设置先提供网站开页落点、闲置页处理和 Agent 访问；Profile 出口检查地址在同一偏好保存范围内按需展开，GUI、公共设置与执行检查共用地址规则。已记下的外部应用链接选择与即时管理动作各有自己的结果；网页资源、外部连接和所选文件在打开管理区时开始观察，收起释放观测并保留当前编辑与结果。资源读数由自己的管理区消费，偏好表单只消费配置、草稿和保存反馈。Survey 则先提供已保存网页的复用与分组，再按需调整研究缩略图与起始页预览；系统默认浏览器直接观察和交接给系统。搜索结果进入原字段并展开所在设置区，公共设置、权限和操作继续由其原入口持有。
+Browser 基础设置先提供网站开页落点、闲置页处理和 Agent 访问；Profile 出口检查地址在同一偏好保存范围内按需展开，GUI、公共设置与执行检查共用地址规则。已记下的外部应用链接选择与即时管理动作各有自己的结果；网页资源、外部连接和所选文件在打开管理区时开始观察，收起释放观测并保留当前编辑与结果。资源读数由自己的管理区消费，偏好表单只消费配置、草稿和保存反馈。Survey 则先提供已保存网页的复用与分组，再按需调整研究缩略图与起始页预览；系统默认浏览器由 Browser 页直接观察和交接给系统。搜索结果进入原字段并展开所在设置区，公共设置、权限和操作继续由其原入口持有。
 
 - Agent 操作呈现可配置虚拟鼠标、操作者标签与讨论浮窗的显示，指针移动与点击波纹的动效，以及内发光的外观与动画。完整字段、合法值、默认与实际范围由 `apps/desktop/src/shared/browser-agent-control.ts` 与公开配置查询持有，页面清单见[设置目录](../../settings-catalog.md)；修改这些偏好不取得或撤销控制权，不停止 Agent，不延长实际动作或改变任务结果。虚拟鼠标、波纹和执行反馈仍只消费原 Browser 的准确动作事实，位置未知不伪造。
 - 显示偏好不是能力门禁。隐藏鼠标或讨论浮窗仍保留操作者与控制状态、可发现的消息和显式接管入口；关闭浮窗不清草稿或在途输入，用户可以明确重新打开。tween 关闭时保留真实静态目标，减少动态效果下保留可读身份与状态，不由配置强行恢复运动。输入隔离与本人批准仍只沿[Browser 控制合同](browser-workface.md#agent-操作可见性与输入隔离)。
@@ -503,11 +503,11 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 | 域 | 入口与边界 |
 | --- | --- |
 | Preferences | General、Appearance、Notifications、Keyboard shortcuts 和诊断恢复。Copied paths 在 General 内保留单字段草稿、`expected` 和保存范围。 |
-| User Interface | [Messages](#messages-设置分组) 管理输入、对话和 Prompts。[Browser](#browser-use-与-agent-操作呈现) 管理浏览器、Profiles、Browser Use 和 Agent 接管反馈。Capsule 独立管理托管、运行与隔离、页面库。Extensions 提供 Toolkit Library。Mobile 是移动端入口，和 Cluster 的设备组网分开。 |
+| User Interface | [Messages](#messages-设置分组) 管理输入、对话和 Prompts。Capsule 独立管理托管、运行与隔离、页面库。Extensions 提供 Toolkit Library。Mobile 是移动端入口，和 Cluster 的设备组网分开。 |
 | Agent | Runtime 下保留 Providers 与 Executors。Session recovery 管理恢复活动与策略。Communication 中 A2A 编辑来信通知，H2A 和 Mailbox 提供定位说明。[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作) 管理官方与用户动作。 |
 | Organization | Human 管理 About Me、Human Context、Access & Permissions。Mote 包含伙伴名册、[Threads](motes-and-coordination.md#thread-类型与设置)、Promotion 和 Agent Context。Connectors 按 Agent 与 Human 两种身份分库，只有已支持的平台有详情入口。 |
 | Attention Operations | Focus、Survey、Goals 与 Recall。Recall 的 Note 页保留阅读与存储编辑，Daily、ThoughtCard 和 BiLink 定位到相应说明和原工作面。 |
-| Infra | Space 并列提供 Project 与 [Topic](spaces-and-layout.md#统一概念与空间寻址)，分别保留 `space` 和 `topic` 身份。Project 说明工作树、分支与项目知识。Topic 依 Category 组织讨论与知识视图，不要求先选 Project。[Automation](#automation-设置分组) 管理时间与事件触发、持续推进、恢复后续行与跟进。[Cluster](mesh.md#mesh-工作面与配置) 提供 Quick、Mesh、Devices 和 Node。 |
+| Infra | Space 并列提供 Project 与 [Topic](spaces-and-layout.md#统一概念与空间寻址)，分别保留 `space` 和 `topic` 身份。Project 说明工作树、分支与项目知识。Topic 依 Category 组织讨论与知识视图，不要求先选 Project。[Browser](#browser-use-与-agent-操作呈现) 管理浏览器、Profiles、Browser Use 和 Agent 接管反馈。[Automation](#automation-设置分组) 管理时间与事件触发、持续推进、恢复后续行与跟进。[Cluster](mesh.md#mesh-工作面与配置) 提供 Quick、Mesh、Devices 和 Node。 |
 
 Human Context 的 Sources 可在核验账号后按需浏览会话或手填标识。本人可选择按需、后台或停用采集。仅保留元数据限制同源的个人、共享和事件新写入，既有历史仍保留。Sharing Overview 汇总共享，Access & Permissions 按准确的 Mote Home 管理阅读范围、披露和单次代发批准。Agent Context 的 Subscriptions 查看该伙伴获准阅读的来源和各自进度。Agent Connectors 保留 Lark、Discord、Telegram 和 Slack 的应用与机器人接入。Human Connectors 下的 Lark 和 Slack 分别核验本机用户账号。
 
@@ -549,7 +549,7 @@ Human Context 的 Sources 可在核验账号后按需浏览会话或手填标识
 - User Interface 的 Mobile 沿原设备模块管理手机／浏览器接入与设备授权，仅在可见时读取；离开后结束界面观察，返回再读取当前事实。不以移动入口状态推断 Agent 或整体 App 是否可用。设备模块管理原 Host 的接入与授权，不冒充每个 SSH Host 的授权端点，也不因导航自动邀请、批准、撤销或扩大权限；撤销明确针对该设备原访问权限，范围不限于聊天。连接链接、设备身份与操作归属沿[《手机版 Relay 连接》](public-control.md#手机版-relay-连接)。
 - 外部对话应用的首次接入、已有机器人配置与扫码原操作恢复见[外部对话应用接入](#外部对话应用接入)；环境、手机与机器人应用继续各有准确对象与授权边界。
 
-- Survey 设置提供默认浏览器的系统选择入口；Survey 是 AgentMux 内的工作面，系统选择目标是具备真实 HTTP(S) 接收资格的 AgentMux 应用。当前默认处理程序由 Desktop 向操作系统分别读取 HTTP 与 HTTPS，区分已确认、部分匹配与未知；名字只用于展示，不推断默认资格。明确动作只请求系统选择，交接请求已发出与系统实际已选定分别表达，不保存应用内布尔值冒充系统事实，也不在启动、升级、进入设置或保存其他偏好时自动改默认。查询失败不拿走仍可用的设置入口，失败与未知保原工作面并可刷新观察。公开查询与打开系统设置沿同一 owner，不提供自动更改系统默认的 setter。 交付包的 HTTP(S) URL 声明、HTML/XHTML 查看声明、相应文件接收消费者、系统协议／内容类型候选与实际默认浏览器菜单分别核对；其中任何一项不能代签其他项。正式声明的本地网页查看沿原文件／Browser owner，从准确 OS open-file 输入接入，不混入仅接受 HTTP(S) 的原入口。候选修复不能自动改变当前系统默认，也不清理全库注册。
+- Infra → Browser → Pages & Resources 提供默认浏览器的系统选择入口，旧的 `survey/default-browser` 请求仍定位到同一系统动作；Survey 是 AgentMux 内的工作面，系统选择目标是具备真实 HTTP(S) 接收资格的 AgentMux 应用。当前默认处理程序由 Desktop 向操作系统分别读取 HTTP 与 HTTPS，区分已确认、部分匹配与未知；名字只用于展示，不推断默认资格。明确动作只请求系统选择，交接请求已发出与系统实际已选定分别表达，不保存应用内布尔值冒充系统事实，也不在启动、升级、进入设置或保存其他偏好时自动改默认。查询失败不拿走仍可用的设置入口，失败与未知保原工作面并可刷新观察。公开查询与打开系统设置沿同一 owner，不提供自动更改系统默认的 setter。 交付包的 HTTP(S) URL 声明、HTML/XHTML 查看声明、相应文件接收消费者、系统协议／内容类型候选与实际默认浏览器菜单分别核对；其中任何一项不能代签其他项。正式声明的本地网页查看沿原文件／Browser owner，从准确 OS open-file 输入接入，不混入仅接受 HTTP(S) 的原入口。候选修复不能自动改变当前系统默认，也不清理全库注册。
 
 - Browser 的设置 CLI 沿当前 Unix 用户的本地配置管理权限；显式开启自动化要说明能力扩大，但不冒充真人批准，不因浏览器操作失败自动开启，也不绕过已有 Profile 批准、控制交还或原生应用链接选择。界面保存自动化和忘记链接选择时，保护编辑或点击时看到的字段/答案；CLI 的 forget 明确忘记命令处理时当前答案，由同一配置 owner 原子处理，不暗示先前列表的 CAS。forget 回到下次询问，不提供 allow/deny setter，也不覆盖其它链接选择或普通偏好。
 

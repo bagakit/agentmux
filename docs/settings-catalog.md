@@ -52,22 +52,6 @@ AppConfig 偏好的 GUI 与 CLI 写入都经过唯一 [Main ConfigOwner](../apps
 
 这三项配置各自独立。Prompt 仍是同一可复用资源库；Goals、快捷回复及状态动作保留原 ID 引用，分组不建立新库。全局 Keyboard shortcuts 也显示同源 Message Tool 按键；Notifications 保留在 Preferences。协议参考独立于设置，见下文[《Documentation》](#documentation)。
 
-### Browser
-
-| 页面 | 可修改的内容或其他能力 | CLI 范围 | 字段与编辑入口 |
-| --- | --- | --- | --- |
-| Browser | 网页自身的新页可按 Space／Focus／Survey 独立选择 Window、Tab 或 Region，默认 Region／Region／Tab；普通同页导航及消息／终端链接选择保持原样。Browser Use 定位 Agent 页面自动化总开关。同页还能设置安全自动释放后台页面、查看并忘记应用链接选择。「Network check」配置 Profile 出口检查地址，使用不含账号密码的 HTTPS，空地址关闭检查。「Browser management」按需查看网页资源、外部连接和所选文件。 | `amux settings inspect browser.newPagePlacement` and `amux settings set browser.newPagePlacement.survey tab`; `amux settings inspect browser`；`amux settings browser-links ls`、`amux settings browser-links forget` 只查看或忘记应用链接选择，没有 allow/deny setter。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/browser.tsx)、[scalar](../apps/desktop/src/main/settings/modules/browser.ts)、[链接 owner](../apps/desktop/src/main/settings-browser-control.ts) |
-| Browser Profiles | 就地编辑名称、身份色相和备注。网站数据与登录态按 Profile 隔离。Environment 可设 UA、Client Hints、语言、时区、定位、屏幕、CPU 线程与指定网页接口的指纹种子，见 [Profile 环境行为](design/behavior/browser-workface.md#profile-管理环境与指纹编辑)。 | `amux browser profile ls`、`amux browser profile inspect`、`amux browser profile update`（带已读 revision）。`amux browser open --profile ID` 使用指定 Profile。 | [UI](../apps/desktop/src/renderer/src/components/settings/BrowserProfilesSettingsPane.tsx)、[列表投影](../apps/desktop/src/renderer/src/lib/browser-profiles.ts) |
-| Profile 创建与删除 | 新建、从本机浏览器导入、设为默认，查看已打开与已保存的使用者。只允许可信的人或设备删除确认未被使用的非默认 Profile。用量未知也拒绝删除。 | `amux browser profile create`、`amux browser profile set-default`、`amux browser profile delete`。 | [Main owner](../apps/desktop/src/main/browser-profile-manager.ts)、[删除用量](../apps/desktop/src/main/browser-profile-usage.ts) |
-| Profile 代理登录 | 仅可信的人或设备可改登录。凭据写入和连接的 `reconnected` 回执分开，密码不回读。网络检查失败保持未知。 | `amux browser profile proxy-sign-in set` 从文件或 stdin 设置，`amux browser profile proxy-sign-in clear` 清除，`amux browser profile network check` 沿原 session 观察已配置的检测地址。参数、路由和错误码见 `amux browser profile --help`。 | [公共控制分派](../apps/desktop/src/main/browser-profile-control.ts) |
-| Browser：资源目录 | 查看原 Browser 的冷描述、存活页面、释放或未知状态和保留原因；安全释放原页面或恢复原身份，不关闭 Region、不清除网站数据。部分观察不冒充完整资源结果。 | `amux browser targets`、`amux browser release`、`amux browser restore`，使用准确 Browser／navigation 身份及原操作回执。 | [目录 UI](../apps/desktop/src/renderer/src/components/browser/BrowserResources.tsx)、[资源 owner](../apps/desktop/src/main/browser-resource-directory.ts)、[公共能力](specs/public-capabilities.md) |
-| Browser：连接与文件管理 | 连接外部浏览器扩展、停止共享准确页面；查看与丢弃保留的上传文件快照。这些是管理动作，不是偏好开关。 | `amux browser targets` 可发现已明确共享的目标；扩展配对及设置页的文件快照回收为 GUI 操作。 | [外部连接](../apps/desktop/src/renderer/src/components/settings/ExternalBrowserConnections.tsx)、[文件快照](../apps/desktop/src/renderer/src/components/settings/RetainedBrowserUploads.tsx)、[Browser 合同](design/behavior/browser-workface.md) |
-| Agent Takeover Feedback | 鼠标、头像标题、讨论框显示；tween 与点击波纹；内发光颜色、叠加、动画、宽度、强度、柔化及动画时长。内嵌模拟即时消费未保存草稿，明确保存后持久化；外观不授予或撤销操作资格。 | `amux settings inspect browser.agentControl`；声明的效果字段不接受任意 CSS／脚本。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/browser-agent-control.tsx)、[默认与范围／共用效果](../apps/desktop/src/shared/browser-agent-control.ts)、[scalar](../apps/desktop/src/main/settings/modules/browser-agent-control.ts) |
-
-Agent Takeover Feedback 的默认与合法值沿原共用字段源码和实际 inspect 回执，旧配置缺席不触发重置。讨论框开关控制自动显示，手动消息入口与原草稿保留；实时模拟不连接真实 Browser／Agent／Run。
-
-Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/desktop/src/renderer/src/components/BrowserToolbarPreferences.tsx)调整，不在 Settings Browser 页；使用 `amux settings inspect browser.toolbar` 查询当前可写项。名称和顺序归 [Browser 工具栏字段表](../apps/desktop/src/shared/browser-toolbar.ts)，Main 声明归上表的 Browser scalar。
-
 ### Capsule
 
 Page Hosting、Runtime & Isolation 和 Page Library 分别定位同一页的服务、运行默认值与页面库。打开这些入口不会启动服务。
@@ -126,7 +110,7 @@ Runtime 中的 Providers 展示能力与可用性，Executors 管理执行配置
 | --- | --- | --- | --- |
 | Motes | 全局目录视图与头像尺寸。打开准确 Mote 管理其名称、头像、角色、Profile 与 SOUL。 | `amux settings inspect moteDirectoryView`、`amux settings inspect moteDirectoryAvatarSize` 查询全局目录偏好。具体 Mote 的内容沿原对象管理。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/general.ts)、[Mote 身份与协作合同](design/behavior/motes-and-coordination.md) |
 | Threads | 内部、Club、外部与 Handson 的创建方式和原关系。每种类型可以直接打开当前 Mote 的主对话设置、Club、外部交互或 Handson。 | 原 Mote 主角色、外部连接、Club 与工作 Thread 各自的公共入口管理对应配置和关系。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote-threads.tsx)、[Thread 类型与设置](design/behavior/motes-and-coordination.md#thread-类型与设置) |
-| Promotion | 允许新的 Topic 晋升与 Agent Promotion。路径及已受理请求的续办见[开关合同](design/behavior/companions-from-work.md#promotion-配置与允许开关)。 | `amux settings inspect promotion.enabled`、`amux settings set promotion.enabled`。对象操作与公开入口见[公共能力](specs/public-capabilities.md)。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Agent 新晋升准入](../apps/host/src/promotion-policy.ts)、[Topic 晋升](../apps/host/src/topic-promotion.ts) |
+| Promotion | 允许新的 Topic 晋升与 Agent Promotion。Topic 路径可打开原目录。路径及已受理请求的续办见[开关合同](design/behavior/companions-from-work.md#promotion-配置与允许开关)。 | `amux settings inspect promotion.enabled`、`amux settings set promotion.enabled`。对象操作与公开入口见[公共能力](specs/public-capabilities.md)。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Agent 新晋升准入](../apps/host/src/promotion-policy.ts)、[Topic 晋升](../apps/host/src/topic-promotion.ts) |
 
 #### Agent Context
 
@@ -168,7 +152,6 @@ Runtime 中的 Providers 展示能力与可用性，Executors 管理执行配置
 | Survey 浏览 | 首屏设置已保存网页的复用与分组，浏览、探索和来源仍由原工作面管理。 | `amux settings inspect browser.surveyBrowsing`。用 `amux settings set browser.surveyBrowsing.reuseOpenPages true\|false`、`browser.surveyBrowsing.pageGrouping none\|site\|time`、`browser.surveyBrowsing.groupGapMinutes N` 设置。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/survey.tsx)、[Browser 工作面](design/behavior/browser-workface.md) |
 | Survey 缩略图 | 展开调整研究缩略图高度、每行上限并预览草稿。 | `amux settings inspect browser.surveyThumbnails`、`amux settings set browser.surveyThumbnails.height N`、`amux settings set browser.surveyThumbnails.maxColumns N`。 | [默认与范围](../apps/desktop/src/shared/survey-thumbnail-layout.ts)、[原配置合并](../apps/desktop/src/shared/config-edit.ts) |
 | Survey 起始页 | 标题、副标题、图标、本地／URL 背景图、交互背景、历史显隐与首屏卡片数量。数量只影响首屏，可继续展开原记录。 | `amux settings inspect browser.startPage`。 | [字段](../apps/desktop/src/main/settings/modules/browser.ts) |
-| Survey 系统默认浏览器 | 查看当前 HTTP(S) 处理应用，明确请求系统设置后由用户选择 AgentMux。 | `amux settings browser-default inspect`、`amux settings browser-default open-settings`。不提供自动切换默认应用的 setter。 | [系统事实与动作](../apps/desktop/src/main/browser-default.ts) |
 | Goals | 新打开工作面的默认列表/看板、已完成目标显隐；常用操作默认折叠；新需求首次让准确提需 Agent 担任 Supervisor（默认开启，保存不开始 Loop）。已打开工作面仍保留自己的临时视图选择。 | `amux settings inspect goals`、`amux settings inspect goalsCommonActions.collapsed`；Goal 内容与执行另走 `goal` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/goals.tsx)、[字段](../apps/host/src/goals-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/goals.ts)、[Goals 合同](design/behavior/goals.md) |
 
 Goals → Workflows 设置计划模板、评审者和派发限制。Goals 的常用操作引用、顺序与显隐在原 Goals 面管理，正文复用 Prompts 库，不另建指令副本。它们由 `goalsCommonActions.items` 持有，当前没有 scalar 或独立 CLI 目录 setter；[原配置写入](../apps/desktop/src/renderer/src/lib/goals-common-actions-config.ts) 与[常用操作界面](../apps/desktop/src/renderer/src/components/GoalsCommonActions.tsx)是入口。
@@ -177,7 +160,7 @@ Goals → Workflows 设置计划模板、评审者和派发限制。Goals 的常
 
 | 页面 | 可修改的偏好与管理入口 | CLI 范围 | 字段与原 owner |
 | --- | --- | --- | --- |
-| Note | Note 正文字号、阅读宽度与 Notes 存储目录；保留打开 Notes 的入口。目录变更由 NotesStorageOwner 完成原存储事务；Notebook、页面、来源与历史是另一领域，继续由原目录管理。 | `amux settings inspect notes` 包含阅读偏好与独立 owner 的目录条目；`amux settings inspect notes.directory` 精确读取目录，`amux settings set notes.directory <PATH> --operation-id <ID>` 沿原目录变更操作。Notebook 内容另走 `amux notebook ls`、`amux notebook inspect`、`amux notebook apply`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/notes.tsx)、[字段](../apps/desktop/src/shared/notes-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/notes.ts)、[目录 owner](../apps/desktop/src/main/notes-storage-owner.ts)、[阅读偏好合同](design/behavior/settings-and-observation.md#设置页的信息架构) |
+| Note | 阅读字号、宽度和移动文件的恢复偏好一起保存。笔记库迁移是独立即时操作。Open Recall 回到原工作面，Recall guide 提供 Daily、ThoughtCard 和 BiLink 指引。目录变更由 NotesStorageOwner 完成原存储事务；Notebook、页面、来源与历史是另一领域，继续由原目录管理。 | `amux settings inspect notes` 包含阅读偏好与独立 owner 的目录条目；`amux settings inspect notes.directory` 精确读取目录，`amux settings set notes.directory <PATH> --operation-id <ID>` 沿原目录变更操作。Notebook 内容另走 `amux notebook ls`、`amux notebook inspect`、`amux notebook apply`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/notes.tsx)、[字段](../apps/desktop/src/shared/notes-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/notes.ts)、[目录 owner](../apps/desktop/src/main/notes-storage-owner.ts)、[阅读偏好合同](design/behavior/settings-and-observation.md#设置页的信息架构) |
 | Markdown 文件预览 | Markdown 文件预览的阅读宽度、字体与字号；对所有 Markdown 文件预览生效，不写入文件，也不改变对话、Note 或源码编辑器的排版。入口是预览右上角与 Contents 同组的 Aa 浮层，没有单独的设置页。 | `amux settings inspect markdown`；缺席保留默认，不回填。 | [UI](../packages/client-ui/src/components/MarkdownReadingLayout.tsx)、[字段](../apps/desktop/src/shared/markdown-preferences.ts)、[Main](../apps/desktop/src/main/settings/modules/markdown.ts)、[阅读版式合同](design/behavior/files-and-git.md#markdown-文档的阅读版式) |
 
 ## Infra
@@ -186,8 +169,25 @@ Goals → Workflows 设置计划模板、评审者和派发限制。Goals 的常
 
 | 页面 | 可修改的偏好与管理入口 | CLI 范围 | 字段与原 owner |
 | --- | --- | --- | --- |
-| Project | 项目栏密度、Git History 提交行时间（默认显示）；Open Topic directory 进入原目录。目录未确认时，Open Space 返回原工作面。Find projects by Host 打开 Infra → Cluster → Node → Connections，选择 Host 后进入 [Projects](#在-connections-中管理一个-host) 管理已登记目录与工作树。View Mesh 查看网络路径与设备。Topic/Project 内容仍就地管理。 | `amux settings inspect projectRailDensity`、`amux settings inspect gitHistoryShowTime`；Topic 管理另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/space.tsx)、[Main](../apps/desktop/src/main/settings/modules/general.ts)、[空间合同](design/behavior/spaces-and-layout.md) |
+| Project | 项目栏密度和 Git History 提交行时间一起保存。Project guide 说明工作树与项目知识。Open Topic directory 进入原目录。目录未确认时，Open Space 返回原工作面。Find projects by Host 打开 Infra → Cluster → Node → Connections，选择 Host 后进入 [Projects](#在-connections-中管理一个-host) 管理已登记目录与工作树。View Mesh 查看网络路径与设备。Topic/Project 内容仍就地管理。 | `amux settings inspect projectRailDensity`、`amux settings inspect gitHistoryShowTime`；Topic 管理另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/space.tsx)、[Main](../apps/desktop/src/main/settings/modules/general.ts)、[空间合同](design/behavior/spaces-and-layout.md) |
 | Topic | 新目录面板初次显示 Topics 或 Knowledge，默认 Topics；保存不切换已打开面板、分类或 Topic。分类、Wiki、知识和讨论继续在原对象中管理。 | `amux settings inspect topicDirectoryInitialView`、`amux settings set topicDirectoryInitialView`；Topic 内容另走 `topic` 命令。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/topic.ts)、[真实目录消费者](../apps/desktop/src/renderer/src/components/TopicNavigationPanel.tsx) |
+
+### Browser
+
+| 页面 | 可修改的内容或其他能力 | CLI 范围 | 字段与编辑入口 |
+| --- | --- | --- | --- |
+| Pages & Resources | 网页自身的新页可按 Space／Focus／Survey 独立选择 Window、Tab 或 Region，默认 Region／Region／Tab；普通同页导航及消息／终端链接选择保持原样。Browser Use 定位 Agent 页面自动化总开关。同页还能设置安全自动释放后台页面、查看并忘记应用链接选择。「Network check」配置 Profile 出口检查地址，使用不含账号密码的 HTTPS，空地址关闭检查。「Browser management」按需查看网页资源、外部连接和所选文件。 | `amux settings inspect browser.newPagePlacement` and `amux settings set browser.newPagePlacement.survey tab`; `amux settings inspect browser`；`amux settings browser-links ls`、`amux settings browser-links forget` 只查看或忘记应用链接选择，没有 allow/deny setter。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/browser.tsx)、[scalar](../apps/desktop/src/main/settings/modules/browser.ts)、[链接 owner](../apps/desktop/src/main/settings-browser-control.ts) |
+| 系统默认浏览器 | 查看当前 HTTP(S) 处理应用，明确请求系统设置后由用户选择 AgentMux。 | `amux settings browser-default inspect`、`amux settings browser-default open-settings`。不提供自动切换默认应用的 setter。 | [系统事实与动作](../apps/desktop/src/main/browser-default.ts) |
+| Browser Profiles | 就地编辑名称、身份色相和备注。网站数据与登录态按 Profile 隔离。Environment 可设 UA、Client Hints、语言、时区、定位、屏幕、CPU 线程与指定网页接口的指纹种子，见 [Profile 环境行为](design/behavior/browser-workface.md#profile-管理环境与指纹编辑)。 | `amux browser profile ls`、`amux browser profile inspect`、`amux browser profile update`（带已读 revision）。`amux browser open --profile ID` 使用指定 Profile。 | [UI](../apps/desktop/src/renderer/src/components/settings/BrowserProfilesSettingsPane.tsx)、[列表投影](../apps/desktop/src/renderer/src/lib/browser-profiles.ts) |
+| Profile 创建与删除 | 新建、从本机浏览器导入、设为默认，查看已打开与已保存的使用者。只允许可信的人或设备删除确认未被使用的非默认 Profile。用量未知也拒绝删除。 | `amux browser profile create`、`amux browser profile set-default`、`amux browser profile delete`。 | [Main owner](../apps/desktop/src/main/browser-profile-manager.ts)、[删除用量](../apps/desktop/src/main/browser-profile-usage.ts) |
+| Profile 代理登录 | 仅可信的人或设备可改登录。凭据写入和连接的 `reconnected` 回执分开，密码不回读。网络检查失败保持未知。 | `amux browser profile proxy-sign-in set` 从文件或 stdin 设置，`amux browser profile proxy-sign-in clear` 清除，`amux browser profile network check` 沿原 session 观察已配置的检测地址。参数、路由和错误码见 `amux browser profile --help`。 | [公共控制分派](../apps/desktop/src/main/browser-profile-control.ts) |
+| Browser：资源目录 | 查看原 Browser 的冷描述、存活页面、释放或未知状态和保留原因；安全释放原页面或恢复原身份，不关闭 Region、不清除网站数据。部分观察不冒充完整资源结果。 | `amux browser targets`、`amux browser release`、`amux browser restore`，使用准确 Browser／navigation 身份及原操作回执。 | [目录 UI](../apps/desktop/src/renderer/src/components/browser/BrowserResources.tsx)、[资源 owner](../apps/desktop/src/main/browser-resource-directory.ts)、[公共能力](specs/public-capabilities.md) |
+| Browser：连接与文件管理 | 连接外部浏览器扩展、停止共享准确页面；查看与丢弃保留的上传文件快照。这些是管理动作，不是偏好开关。 | `amux browser targets` 可发现已明确共享的目标；扩展配对及设置页的文件快照回收为 GUI 操作。 | [外部连接](../apps/desktop/src/renderer/src/components/settings/ExternalBrowserConnections.tsx)、[文件快照](../apps/desktop/src/renderer/src/components/settings/RetainedBrowserUploads.tsx)、[Browser 合同](design/behavior/browser-workface.md) |
+| Agent Takeover Feedback | 鼠标、头像标题、讨论框显示；tween 与点击波纹；内发光颜色、叠加、动画、宽度、强度、柔化及动画时长。内嵌模拟即时消费未保存草稿，明确保存后持久化；外观不授予或撤销操作资格。 | `amux settings inspect browser.agentControl`；声明的效果字段不接受任意 CSS／脚本。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/browser-agent-control.tsx)、[默认与范围／共用效果](../apps/desktop/src/shared/browser-agent-control.ts)、[scalar](../apps/desktop/src/main/settings/modules/browser-agent-control.ts) |
+
+Agent Takeover Feedback 的默认与合法值沿原共用字段源码和实际 inspect 回执，旧配置缺席不触发重置。讨论框开关控制自动显示，手动消息入口与原草稿保留；实时模拟不连接真实 Browser／Agent／Run。
+
+Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/desktop/src/renderer/src/components/BrowserToolbarPreferences.tsx)调整，不在 Settings Browser 页；使用 `amux settings inspect browser.toolbar` 查询当前可写项。名称和顺序归 [Browser 工具栏字段表](../apps/desktop/src/shared/browser-toolbar.ts)，Main 声明归上表的 Browser scalar。
 
 ### Automation
 
@@ -199,7 +199,7 @@ Goals → Workflows 设置计划模板、评审者和派发限制。Goals 的常
 | Hooks | 按 Mote 和已授权会话分别设置[仅记入日历](design/behavior/motes-and-coordination.md#mote-安排日历)和自动执行。群消息、群中原生 @ 本人和收到私聊可单独启停，分别配置提示词、静默时间、最长等待和共享或专属 Thread。允许 Main 管理的权限独立，关闭会暂停由 Main 管理的规则。 | 本机用户使用 `amux automation hooks`、`amux automation hook`、`amux automation history`，参数见[命令手册](../packages/core/guides/modules/automation.md)。 | [事件规则与记录](../apps/host/src/automation-hooks.ts)、[设置页](../apps/desktop/src/renderer/src/components/settings/automation/AutomationHooksPane.tsx) |
 | Continuous Progress | 持续推进新任务的默认周期和 Prompt。 | `amux settings inspect automation`，时长用毫秒。 | [Main](../apps/desktop/src/main/settings/modules/automation.ts)、[默认值编辑](../apps/desktop/src/renderer/src/components/settings/automation/TaskDefaults.tsx) |
 | Continuation | 恢复后续行与 Provider 不支持中断识别时的 active 兜底。 | `amux settings inspect continuity.continuationEnabled`、`amux settings inspect continuity.activeInterruptionFallback` | [续行](../apps/desktop/src/renderer/src/components/settings/ContinuationSettingsPane.tsx)、[恢复政策](../packages/core/src/agent-session-recovery.ts) |
-| Check-in | 新安排的 quiet follow-up 默认策略。 | `amux settings inspect automation` | [默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Core quiet policy](../packages/core/src/agent-schedule.ts) |
+| Check-in | 新安排的 quiet follow-up 默认策略。Quiet hours 与 Follow-up limits 分组显示，沿用同一份草稿和安排时区。 | `amux settings inspect automation` | [默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Core quiet policy](../packages/core/src/agent-schedule.ts) |
 
 ### Cluster
 
@@ -207,7 +207,7 @@ Goals → Workflows 设置计划模板、评审者和派发限制。Goals 的常
 
 | Cluster 页面 | 从这里开始 | CLI 与源码 |
 | --- | --- | --- |
-| Quick（`remote-execution`） | 从[任务列表](../apps/desktop/src/renderer/src/components/settings/quick/ClusterQuickSettingsPane.tsx)接入网关、添加网络、共享或打开设备、开始或继续工作。连接和浏览无需先登记项目。 | [模块](../apps/desktop/src/renderer/src/components/settings/modules/remote-execution.tsx)沿用原 ID。工作方式与级联路径见[使用指南](../packages/core/guides/actions/remote-execution.md)。 |
+| Quick（`remote-execution`） | 从[任务列表](../apps/desktop/src/renderer/src/components/settings/quick/ClusterQuickSettingsPane.tsx)接入网关、添加网络、共享或打开设备、开始或继续工作。搜索 Add a Mesh network 进入邀请表单。连接和浏览无需先登记项目。 | [模块](../apps/desktop/src/renderer/src/components/settings/modules/remote-execution.tsx)沿用原 ID。工作方式与级联路径见[使用指南](../packages/core/guides/actions/remote-execution.md)。 |
 | Mesh（`hosts`） | 看本机参与的网络、拓扑、网关和路径。编辑网关转到 Node。 | `amux mesh networks` 枚举域，`amux mesh inspect` 查网络。见[页面](../apps/desktop/src/renderer/src/components/settings/modules/hosts.tsx)和 [Mesh 公共合同](design/behavior/mesh.md#公共能力与当前基线)。 |
 | Devices（`devices`） | 选已保存设备，打开 Remote View，查看该 Host 可观察的 CPU、内存和存储。 | `amux app inspect` 查注册页，`amux app focus --settings-section devices` 打开[设备目录](../apps/desktop/src/renderer/src/components/settings/modules/devices.tsx)。 |
 | Node（`network-node`） | 管理发布与共享、Gateway、Tailcat 接收和已保存连接。 | [模块与搜索目标](../apps/desktop/src/renderer/src/components/settings/modules/network-node.tsx)由[节点页](../apps/desktop/src/renderer/src/components/settings/ClusterNodeSettingsPane.tsx)分派。 |
