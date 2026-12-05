@@ -85,6 +85,36 @@ describe('parseProcessTable', () => {
 describe('rollUpSubtrees', () => {
   const rows = parseProcessTable(TABLE)
 
+  it('宽进程树不为每个新后代重新展开已有的同级 PID', ({ task }) => {
+    const width = 2048
+    const family = Array.from({ length: width + 1 }, (_, i) => ({
+      pid: 100 + i, ppid: i ? 100 : 1, rssKib: 2, cpuPercent: 0
+    }))
+    // 只在同步归并期间计数。允许不同的线性遍历方式，不约束机器速度。
+    let pidVisits = 0
+    const iterator = Array.prototype[Symbol.iterator]
+    const observation = vi.spyOn(Array.prototype, Symbol.iterator).mockImplementation(function (this: unknown[]) {
+      const original = iterator.call(this)
+      return {
+        next() {
+          const item = original.next()
+          if (!item.done && typeof item.value === 'number') pidVisits++
+          return item
+        },
+        [Symbol.iterator]() { return this }
+      }
+    })
+    let usage
+    try {
+      usage = rollUpSubtrees(family, [{ key: 'root', pid: 100 }]).get('root')
+    } finally {
+      observation.mockRestore()
+    }
+    expect(usage).toMatchObject({ descendantProcessCount: width, descendantsRssKib: width * 2 })
+    expect(pidVisits).toBeLessThanOrEqual(width * 3)
+    Object.assign(task.meta, { benchmark: { siblings: { width, pidVisits } } })
+  })
+
   it('把整棵子树归到 run 上，含根进程自己', () => {
     const usage = rollUpSubtrees(rows, [{ key: 'run-a', pid: 100 }])
     // 100 + 101 + 102 + 103 = 4 个进程，15500 KiB，8.5%
@@ -233,6 +263,56 @@ describe('ProcessResourceSampler', () => {
     const latest = () => seen.at(-1) ?? null
     return { readTable, sampler, seen, watch, latest, advance: (ms: number) => { now += ms } }
   }
+
+  it.for([1, 25])('反复启动和退出工具后，%i 个后台 Run 的用量回到原值', async (idle, { task }) => {
+    vi.useFakeTimers()
+    const retained = Array.from({ length: idle }, (_, i) => 100 + i)
+    const baseline = ['1 0 800 0', '10 1 400 20', ...retained.map(pid => `${pid} 1 200 0`)]
+    const { sampler, readTable, latest, watch } = harness()
+    try {
+      sampler.trackRun('foreground', 10, 'local')
+      for (const pid of retained) sampler.trackRun(String(pid), pid, 'local')
+      readTable.mockResolvedValue(baseline.join('\n'))
+      const stop = watch()
+      await vi.advanceTimersByTimeAsync(0)
+      // 每次发布展示上一批已完成的 ps 结果。根进程始终保留，只替换工具和它的后代。
+      const sample = async (rows: string[]) => {
+        readTable.mockResolvedValue(rows.join('\n'))
+        await vi.advanceTimersByTimeAsync(USAGE_SAMPLE_INTERVAL_MS)
+        return latest()!
+      }
+      const tools = (offset: number, workerKib: number) => baseline.concat(retained.flatMap(pid => [
+        `${offset + pid} ${pid} 40 0`, `${offset + pid + 100} ${offset + pid} ${workerKib} 0`,
+        `${offset + pid + 200} ${pid} 20 0`
+      ]))
+      const original = await sample(tools(1000, 40))
+      expect(original.runTotals).toMatchObject({ processCount: 1 + idle, rssKib: 400 + idle * 200 })
+      let peak = 0
+      for (const [descendants, next] of [[100, tools(2000, 90)], [150, baseline]] as const) {
+        const busy = await sample(baseline)
+        expect(busy.runs[0]).toEqual(original.runs[0])
+        expect(busy.runTotals).toMatchObject({ processCount: 1 + idle * 4, rssKib: 400 + idle * (200 + descendants) })
+        for (const run of busy.runs.slice(1)) {
+          expect(run).toMatchObject({ rootRssKib: 200, descendantProcessCount: 3, descendantsRssKib: descendants })
+        }
+        peak = Math.max(peak, busy.runTotals!.rssKib!)
+        const released = await sample(next)
+        expect(released.runs).toEqual(original.runs)
+        expect(released.runTotals).toEqual(original.runTotals)
+      }
+      const final = latest()!
+      expect(final.runs.every(run => run.descendantProcessCount === 0)).toBe(true)
+      stop()
+      expect(readTable).toHaveBeenCalledTimes(6)
+      Object.assign(task.meta, { benchmark: { [`idle-${idle}`]: {
+        retainedRuns: idle, reads: readTable.mock.calls.length, peakKib: peak,
+        retainedKib: final.runTotals!.rssKib, descendantsAfterExit: final.runs.reduce((n, r) => n + r.descendantProcessCount!, 0)
+      } } })
+    } finally {
+      sampler.dispose()
+      vi.useRealTimers()
+    }
+  })
 
   it('没有订阅者时一次采样都不发生——折叠态零开销', async () => {
     // 首要约束。一个常驻的全主机 ps 轮询不会让任何测试变红，只会让空闲窗口持续耗电，
