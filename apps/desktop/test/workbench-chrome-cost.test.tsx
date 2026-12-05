@@ -339,7 +339,7 @@ it.each([1, 64])('keeps %i restored pages addressable without building their por
   useAppStore.setState({ tabs, layouts: { [active.id]: layout } })
   const registrations = vi.spyOn(HTMLElement.prototype, 'addEventListener')
   const portalListeners = () => registrations.mock.contexts.filter(node =>
-    node.matches('.retained-workbench-view, .retained-workbench-region')).length
+    node instanceof HTMLElement && node.matches('.retained-workbench-view, .retained-workbench-region')).length
   const restore = vi.spyOn(api.browser, 'restore')
   await dom.render(<WorkspaceWorkbench workspaceId={active.id} visible={false} />)
   const page = pages.at(-1)!
