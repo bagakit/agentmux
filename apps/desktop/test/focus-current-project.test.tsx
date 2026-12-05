@@ -6,6 +6,8 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {createClientUiRoot as createRoot} from './helpers/client-ui-render'
 import {seedMoteWorkface,moteAgent,moteConfig,moteTopics,moteTopic,scratchWorkspace} from './fixtures/mote-workface'
 import {createWorkspaceLayout} from '@agentmux/layout'
+import {initializeSpatialControlFixture} from './helpers/spatial-control-owner-fixture'
+import {desktopSpatialGraph} from '../src/renderer/src/lib/desktop-spatial-state'
 import {api} from '../src/renderer/src/lib/api'
 import {useAppStore} from '../src/renderer/src/store'
 import {createWorkbenchTab} from '../src/renderer/src/lib/workbench-tabs'
@@ -24,6 +26,7 @@ const initial=useAppStore.getState()
 let root:Root,container:HTMLDivElement,input:HTMLInputElement
 const refs:Record<string,WorkbenchProjectionSelection>={}
 const currentRows=()=>[...container.querySelectorAll<HTMLElement>('.focus-project-lanes__row[data-focus-current="true"]')]
+const currentProjectCards=()=>[...container.querySelectorAll<HTMLElement>('.focus-project-lanes__row .focus-context')].map(row=>row.dataset.sessionId)
 const ids=(bucket='working')=>[...container.querySelectorAll<HTMLElement>(`.focus-project-lanes__groups [data-bucket="${bucket}"] .focus-context`)].map(n=>n.dataset.sessionId)
 const render=(ref:WorkbenchProjectionSelection|null,visible=true)=>act(async()=>root.render(<GlobalFocusSurface currentReference={ref} workspaceOpen={false} visible={visible}/>))
 beforeEach(async()=>{
@@ -41,20 +44,24 @@ beforeEach(async()=>{
  useAppStore.setState({loading:false,config:{...moteConfig,workspaces},sessions,tabs,layouts:Object.fromEntries(workspaces.map(w=>[w.id,createWorkspaceLayout('group-'+w.id,Object.values(tabs).filter(t=>t.workspaceId===w.id).map(t=>t.id))])),timelines:{},mainSurface:'agents',agentNames:{},agentFocus:{execution:{sessionId:'remote',history:[]},pmo:{sessionId:null}},scratchTopicSnapshots:{[scratchWorkspace.id]:{scope:scratchTopicsScope(scratchWorkspace),revision:0,topics,error:null,reading:false}}})
  vi.spyOn(api.workspaces,'listBranches').mockImplementation(async(workspaceId:string)=>({kind:'not-a-git-repository' as const,hostId:'local',workspacePath:workspaces.find(w=>w.id===workspaceId)?.path??_hygiene_fixturePath("unconfirmed")}))
  vi.spyOn(api.workspaces,'appearance').mockResolvedValue({kind:'repository',icon:null})
- vi.spyOn(api.scratch,'listTopics').mockResolvedValue(topics)
+ vi.spyOn(api.spatial,'read').mockResolvedValue({schemaVersion:1,revision:1,graph:desktopSpatialGraph(useAppStore.getState(),[])})
+ await initializeSpatialControlFixture(topics)
  container=document.createElement('div');input=document.createElement('input');input.value='Original input and selection';document.body.append(container,input);input.focus();input.setSelectionRange(2,8);root=createRoot(container)
 })
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();input.remove();document.getElementById('agentmux-window-overlay-host')?.remove();useAppStore.setState(initial,true);vi.restoreAllMocks();vi.unstubAllGlobals()})
 it('marks only the exact worktree/Host/Topic row and keeps the project filter independent',async()=>{
  const before=useAppStore.getState();await render(refs.checkout!);expect(currentRows()).toHaveLength(1)
- const marked=currentRows()[0]!,button=marked.querySelector('button')!
+ const marked=currentRows()[0]!,button=marked.querySelector('[data-focus-project-scope-control][aria-current="location"]')!
  expect(marked.querySelector('[data-session-id="checkout"]')).not.toBeNull();expect(button.getAttribute('aria-current')).toBe('location');expect(button.getAttribute('aria-pressed')).toBe('false')
- expect(container.querySelectorAll('.focus-project-lanes__row')).toHaveLength(5)
+ expect(container.querySelectorAll('.focus-project-lanes__row')).toHaveLength(3)
+ expect(marked.querySelector('[data-session-id="home"]')).not.toBeNull()
+ expect(marked.querySelector('[data-session-id="remote"]')).toBeNull()
  for(const id of ['home','remote','topic-a','topic-b']){await render(refs[id]!);expect(currentRows()).toHaveLength(1);expect(currentRows()[0]!.querySelector(`[data-session-id="${id}"]`)).not.toBeNull()}
  expect(useAppStore.getState().agentFocus).toBe(before.agentFocus);expect(useAppStore.getState().tabs).toBe(before.tabs);expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
  expect(document.activeElement).toBe(input);expect([input.selectionStart,input.selectionEnd]).toEqual([2,8])
- await chooseFocusFilter(container,'project',focusProjectKey('local','project'));expect(container.querySelectorAll('.focus-project-lanes__row')).toHaveLength(2);expect(currentRows()).toHaveLength(0)
- await render(refs.checkout!);expect(currentRows()).toHaveLength(1);expect(currentRows()[0]!.querySelector('button')!.getAttribute('aria-pressed')).toBe('true')
+ await chooseFocusFilter(container,'project',focusProjectKey('local','project'));expect(container.querySelectorAll('.focus-project-lanes__row')).toHaveLength(1);expect(currentRows()).toHaveLength(0)
+ expect(currentProjectCards().sort()).toEqual(['checkout','home'])
+ await render(refs.checkout!);expect(currentRows()).toHaveLength(1);expect(currentRows()[0]!.querySelector('[data-focus-project-scope-control][aria-current="location"]')!.getAttribute('aria-pressed')).toBe('true')
 })
 it('uses the confirmed resource for a foreign File; missing Region and unknown resource never borrow MRU',async()=>{
  await render(refs.file!);expect(currentRows()).toHaveLength(1);expect(currentRows()[0]!.querySelector('[data-session-id="checkout"]')).not.toBeNull()
@@ -64,7 +71,7 @@ it('uses the confirmed resource for a foreign File; missing Region and unknown r
  const lost={...moteAgent('unknown',null),workspacePath:_hygiene_fixturePath("unregistered")}
  const retained=createWorkbenchTab('unknown-tab',{kind:'agent',phase:'attached',workspaceId:'checkout',regionId:'unknown-region',sessionId:lost.id})
  await act(async()=>useAppStore.setState(s=>({sessions:[lost],tabs:{...s.tabs,[retained.id]:retained}})))
- await render(refs.file!);expect(container.querySelector('.focus-project-lanes__row[data-recovery="unknown"]')).not.toBeNull();expect(currentRows()).toHaveLength(0)
+ await render(refs.file!);expect(container.querySelector('[data-session-id="unknown"]')?.closest('.focus-project-lanes__row')?.textContent).toContain('Project location unconfirmed');expect(currentRows()).toHaveLength(0)
 })
 it('keeps the established time order and original DOM when same-group activity changes',async()=>{
  const base={...moteAgent('older',null),status:{state:'working' as const,source:'native-hook' as const,observedAt:Date.now()}},now=Date.now()-10000
@@ -92,11 +99,11 @@ it('reuses grouped activity ordering in the actual Space Agents tool without a s
  const timelines=Object.fromEntries(sessions.map((s,i)=>[s.id,{agentSessionId:s.id,revision:1,items:[{id:s.id+'-event',agentSessionId:s.id,kind:'user_message' as const,source:'native-hook' as const,status:'complete' as const,title:'Input',content:'Original request',createdAt:now+i*1000,updatedAt:now+i*1000}]}]))
  await act(async()=>useAppStore.setState({sessions,timelines}));const onOpen=vi.fn(),before=useAppStore.getState()
  await act(async()=>root.render(<WorkspaceAgentsTool workspace={moteConfig.workspaces[1]!} sessions={sessions} onOpen={onOpen}/>))
- const rows=[...container.querySelectorAll<HTMLButtonElement>('.workspace-agent-row')];expect(rows.map(row=>row.dataset.sessionId)).toEqual(['newer','older'])
- await act(async()=>rows[0]!.click());expect(onOpen).toHaveBeenCalledWith('newer');expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
+ const rows=[...container.querySelectorAll<HTMLButtonElement>('.workspace-agent-row button[data-session-id]')];expect(rows.map(row=>row.dataset.sessionId)).toEqual(['newer','older'])
+ await act(async()=>rows[0]!.click());expect(onOpen.mock.calls.map(([id])=>id)).toEqual(['newer']);expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
 })
 
-it('search, source-array order, rename and status changes retain held card ranks',async()=>{
+it('search and renaming retain ranks while a real bucket arrival leads the destination',async()=>{
  let now=Date.now();vi.spyOn(Date,'now').mockImplementation(()=>now)
  const session=(id:string,state:'working'|'starting'|'waiting',enteredAt:number)=>({...moteAgent(id,null),status:{state,source:'native-hook' as const,observedAt:now},semanticStatus:{state,source:'native-hook' as const,observedAt:now,stateEnteredAt:enteredAt}})
  await act(async()=>useAppStore.setState({sessions:[session('first','working',now-1000),session('second','working',now-2000)],timelines:{}}));await render(null)
@@ -111,7 +118,7 @@ it('search, source-array order, rename and status changes retain held card ranks
  now+=100
  await act(async()=>useAppStore.setState({sessions:[session('first','working',now-1000),session('second','waiting',now)]}));expect(ids()).toEqual(['first']);expect(ids('attention')).toEqual(['second'])
  now+=100
- await act(async()=>useAppStore.setState({sessions:[session('first','working',now-1000),session('second','working',now)]}));expect(ids()).toEqual(['first','second'])
+ await act(async()=>useAppStore.setState({sessions:[session('first','working',now-1000),session('second','working',now)]}));expect(ids()).toEqual(['second','first'])
  expect(document.activeElement).toBe(input);expect([input.selectionStart,input.selectionEnd]).toEqual([2,8])
 })
 it('Attention membership follows the original request while order follows real task activity',async()=>{
@@ -155,4 +162,27 @@ it('late first discovery uses its known task time and leaves unknown times last'
  expect(ids()).toEqual(['first','second','late','unknown'])
  for(const[id,node]of nodes)expect(container.querySelector(`[data-session-id="${id}"]`)).toBe(node)
  expect(document.activeElement).toBe(input);expect([input.selectionStart,input.selectionEnd]).toEqual([2,8])
+})
+
+it.each(['cards', 'list'] as const)('uses the first reliable activity once for a newly arrived %s row', async layout => {
+  const now = Date.now()
+  const session = (id: string, at?: number) => ({
+    ...moteAgent(id, null), status: { state: 'working' as const, source: 'native-hook' as const, observedAt: now },
+    ...(at === undefined ? {} : { semanticStatus: { state: 'working' as const, source: 'native-hook' as const, observedAt: now, stateEnteredAt: at } })
+  })
+  const older = session('original', now - 5000), missing = session('unknown')
+  useAppStore.setState({ sessions: [older], timelines: {}, focusTaskLayout: layout })
+  await render(null)
+  const kept = container.querySelector('[data-session-id="original"]')
+  expect(kept).not.toBeNull()
+  const publish = (time?: number) => act(async () => useAppStore.setState({ sessions: [missing, session('new', time), older] }))
+  await publish()
+  expect(ids()).toEqual(['original', 'unknown', 'new'])
+  await publish(now - 1000)
+  expect(ids()).toEqual(['new', 'original', 'unknown'])
+  await publish(now - 9000)
+  expect(ids()).toEqual(['new', 'original', 'unknown'])
+  expect(container.querySelector('[data-session-id="original"]')).toBe(kept)
+  expect(document.activeElement).toBe(input)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 8])
 })
