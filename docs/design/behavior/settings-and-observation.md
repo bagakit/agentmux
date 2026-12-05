@@ -41,7 +41,7 @@ Settings 的诊断入口沿原公共服务读取准确目标、支持范围、�
 
 ### Messages 设置分组
 
-Messages 依次提供 User Input、Conversation、A2A、Prompts。Conversation 管理应用内对话的阅读与发送记录，保留前往原输入、外观与快捷键的入口。amux Protocols 的只读参考归[独立文档阅读入口](#amux-协议参考目录)。导航、搜索、Overview 和窄窗分类沿同一设置目录，不因归组复制配置、输入队列、资源库或协议解析器。User Input 持有初始一行／两行、快捷输入符与关键词建议，并就近展示同源发送／编辑快捷键；保留原配置键、默认、生效范围和单字段保存。
+Messages 依次提供 User Input、Conversation 和 Prompts。A2A 来信通知在 Agent 的 Communication 中管理。Conversation 管理应用内对话的阅读与发送记录，保留前往原输入、外观与快捷键的入口。amux Protocols 的只读参考归[独立文档阅读入口](#amux-协议参考目录)。导航、搜索、Overview 和窄窗分类沿同一设置目录，不因归组复制配置、输入队列、资源库或协议解析器。User Input 持有初始一行／两行、快捷输入符与关键词建议，并就近展示同源发送／编辑快捷键；保留原配置键、默认、生效范围和单字段保存。
 
 A2A 设置持有面向用户的后台来信提醒偏好：跟随全局遵从 Notifications 的关闭、停留时长和声音；静默不弹用户提醒；提示在全局关闭时仍用 Standard 时长，其余沿全局时长，声音始终沿全局。三种偏好都不对前台可见收件 Agent 重复弹窗，初始化、观察补读和重连不补弹旧信，同 MID 的后续回执不算新来信。它不改变接收 Agent 的入箱、确认空闲时引用通知与按原 MID 主动取信合同，不代表已读、任务接受或授权。消息与原投递事实仍在准确 Agent 的 Inbox／Outbox，不在 Settings 另建收发箱。全局通知呈现仍归 Notifications。
 
@@ -65,7 +65,7 @@ Hooks 允许按已保存配置预演群消息、原生群提及或私聊，说�
 
 ### Automation 设置分组
 
-Automation 与 Messages 平级。Schedules 配置新安排的默认时区，具体时间规则由原目标的安排入口管理。Hooks 按本机 Mote Home 展示已授权来源和对应的事件开关，只改变这个来源的触发规则。授权或撤销访问仍在 Human Context，已有订阅沿 Mote Context 查看。未授权时提供授权入口，读取失败时允许原地重试。事件含义与记录范围见[Mote 安排日历](motes-and-coordination.md#mote-安排日历)。Agent CLI 的[受管 Hooks](agent-hooks.md)仍由 Provider 配置。
+Automation 归入 Infra。Schedules 配置新安排的默认时区，具体时间规则由原目标的安排入口管理。Hooks 按本机 Mote Home 展示已授权来源和对应的事件开关，只改变这个来源的触发规则。授权或撤销访问仍在 Human Context，已有订阅沿 Mote 下的 Agent Context 查看。未授权时提供授权入口，读取失败时允许原地重试。事件含义与记录范围见[Mote 安排日历](motes-and-coordination.md#mote-安排日历)。Agent CLI 的[受管 Hooks](agent-hooks.md)仍由 Provider 配置。
 
 Continuous Progress 设置新任务的默认周期和 Prompt。Continuation 管理恢复后的自动续行。Check-in 设置 quiet follow-up 的静默时段、沉默时长、最小间隔和每日预算。恢复续行复用原 continuity 字段及固定续行正文；恢复方式、时机、失败重试和同操作复查仍归 Session recovery，两页各自只保存所编辑字段，不能用陈旧整份 policy 覆盖另一页。新建任务默认值只在新表单／新目标初始化时消费，不重写已编辑草稿或既有任务；保存不创建、启用、暂停、停止任务，也不发送输入。准确 Agent 的任务创建、周期／Prompt、日历、来源绑定和生命周期动作仍归 Progress。A2A 引用通知继续归 A2A，不收入 Automation；Browser 等其他领域的自动化也不归本组。
 
@@ -397,7 +397,7 @@ Goals 的 **Workflows** 子菜单直接进入 [Goal 工作流模板与计划修�
 
 当前字段的可编辑性、必要输入与生效范围应清楚可辨；本次保存所需条件未满足时，在相关字段或原保存区说明准确原因和补齐方式，不能只以灰色按钮让用户猜测。一个页面含多个保存 owner 时，每项动作标明所保存的对象或字段范围，原事务边界、expected 与保存期间后续输入保持，不为了界面简化合并提交。选择、编辑与校验反馈邻近原控件；已有外观或用途预览跟随同一草稿，明确区分示意、未保存效果与已确认结果。可视反馈不隐式保存，不执行预览所描述的真实业务，也不创建第二份配置或运行事实。
 
-Agent CLIs 的 Providers 与 Executors 均可直达。Provider 声明协议适配，Executor 是绑定一个 Provider 的独立启动配置。多个 Executor 可以引用同一 Provider。Provider 上下文、所属列表与详情相互可达，导航、分组与参考界面的同名对象不改变已保存的身份或运行时能力。
+Runtime 的 Providers 与 Executors 均可直达。Provider 声明协议适配，Executor 是绑定一个 Provider 的独立启动配置。多个 Executor 可以引用同一 Provider。Provider 上下文、所属列表与详情相互可达，导航、分组与参考界面的同名对象不改变已保存的身份或运行时能力。
 
 - 在全局模板中可按 Provider 名称、标识或默认命令查找。输入、浏览与清空均保留选择和未保存内容。确认具体匹配项才切换 Provider，清空后仍能在全目录找到当前项。
 - 全局模板与准确接收 Host 的配置清单各自保存，区分 Host 默认与显式注册，不把本机声明当远端事实。目录读取、检查和编辑状态分开。
@@ -431,7 +431,7 @@ Providers 概览分开读取三种事实。沿所选 Host 的路由在打开、�
 
 Browser Profile 的名称和备注草稿按该 Profile 的原身份与编辑基线保全，保存被拒或结果未知后切换 Profile、关闭 Settings 或重启仍可回到原输入。重新读取当前版本不覆盖草稿。恢复草稿不重放保存，原编辑仍沿 Browser Profile 的准确修订与确认结果。
 
-Settings 为 Browser 提供独立的 **Browser use** 组，收拢 Browser 基础设置、Browser Profiles、Capsule 与 Agent 操作呈现（设置页标题 Agent takeover）。原自动化、应用链接选择、页面资源和外部连接等能力保留准确对象、配置键与作用范围；导航、搜索、Overview 和窄窗分类消费同一模块目录。分组不新建 Browser、配置或权限 owner，也不把管理动作变成外观开关。
+User Interface 的 Browser 组包含浏览器基础设置、Browser Profiles 与 Agent Takeover Feedback。Browser Use 定位到原页的访问控制。Capsule 为同域独立分组。原自动化、应用链接选择、页面资源和外部连接等能力保留准确对象、配置键与作用范围；导航、搜索、Overview 和窄窗分类消费同一模块目录。分组不新建 Browser、配置或权限 owner，也不把管理动作变成外观开关。
 
 Browser 基础设置先提供网站开页落点、闲置页处理和 Agent 访问；Profile 出口检查地址在同一偏好保存范围内按需展开，GUI、公共设置与执行检查共用地址规则。已记下的外部应用链接选择与即时管理动作各有自己的结果；网页资源、外部连接和所选文件在打开管理区时开始观察，收起释放观测并保留当前编辑与结果。资源读数由自己的管理区消费，偏好表单只消费配置、草稿和保存反馈。Survey 则先提供已保存网页的复用与分组，再按需调整研究缩略图与起始页预览；系统默认浏览器直接观察和交接给系统。搜索结果进入原字段并展开所在设置区，公共设置、权限和操作继续由其原入口持有。
 
@@ -444,7 +444,7 @@ Browser 基础设置先提供网站开页落点、闲置页处理和 Agent 访�
 
 ### 会话连续性设置
 
-Agents 中的 Session recovery 模块编辑全局恢复偏好，侧栏、Overview、搜索和窄窗分类使用同一模块目录。恢复时机、等待、自动恢复活动时间窗、确证退出后原生 resume、同一操作的复查次数与间隔沿同一配置 owner 编辑；默认值与合法政策由 Core 的 [continuity policy](../../../packages/core/src/agent-session-recovery/continuity-contract.ts) 持有，恢复资格与执行语义仍归[Session 恢复](session-recovery.md)，设置页不另判 Run 或 Provider 状态。
+Agent 中的 Session recovery 模块编辑全局恢复偏好，侧栏、Overview、搜索和窄窗分类使用同一模块目录。恢复时机、等待、自动恢复活动时间窗、确证退出后原生 resume、同一操作的复查次数与间隔沿同一配置 owner 编辑；默认值与合法政策由 Core 的 [continuity policy](../../../packages/core/src/agent-session-recovery/continuity-contract.ts) 持有，恢复资格与执行语义仍归[Session 恢复](session-recovery.md)，设置页不另判 Run 或 Provider 状态。
 
 Automation 下的 Continuation 提供“Provider 不支持中断识别时，使用退出前 active 状态”的独立开关，默认关闭，与恢复后续行同组。页面明确 Provider 已支持但本次 unknown 不使用该兜底，并展示准确中断的原生恢复成功后只发送一次固定 `<amux:continue />`；正常结束回合、健康接回和 unknown 不主动发送。该标记可能开启一个普通 User 回合，投递不代表模型已经完成任务。技术恢复信息留在操作回执与服务窗，不提供新的恢复提醒或自定义续行正文编辑；历史已冻结正文和未知输入受据保留。Session recovery 保留自动原生恢复的活动时间窗，覆盖退出前活动与已确认闲置，不能只将旧 working 作为不限时恢复资格。
 
@@ -498,25 +498,22 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 
 **设置分组要在实际页面生效。** 当前顺序和成员由 Renderer 的 [`SETTINGS_GROUPS`](../../../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts) 和[模块目录](../../../apps/desktop/src/renderer/src/components/settings/settings-modules.ts) 给出。查各页和命令入口用[设置目录](../../settings-catalog.md)。调整导航时保留全部原有能力、分区身份和保存责任。
 
-| 分组 | 入口与边界 |
+六个域依次作为阅读和检索路径。域内的组可以折叠，域本身不增加一层必经页面。独立编辑器、页内可定位的字段和只读指引各自保留原有能力。没有配置项的概念只给出准确去向。按完整页名查询优先显示该页，搜索命中后展示所属域、组和具体分支。
+
+| 域 | 入口与边界 |
 | --- | --- |
-| Preferences | 日常偏好在前，包含 Mobile、Appearance、Notifications、General 和 Keyboard shortcuts。Mobile 仍由原设备模块管理。Copied paths 放在 General 内，与本地数据和诊断分层，保留单字段草稿、`expected` 和保存范围。 |
-| Cluster | 具体节点发布、Host 连接、工作安排和设备接入各自核对目标和保存方。页面顺序、职责与稳定入口见 [Mesh 工作面与配置](mesh.md#mesh-工作面与配置)。 |
-| Agents | 排在 Preferences 之后，依次提供 Agent CLIs（安装与启动配置）、[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作)（官方与用户动作）、Session recovery（恢复、复查与重试）。Agent 配置入口须有明确标题。 |
-| Mote | 依次提供 Motes、[Threads](motes-and-coordination.md#thread-类型与设置) 和 Promotion。Motes 表示伙伴名册，使用独立集合符号。父分组保留伙伴 IP。 |
-| Work | 依次提供 Space、Topic、Focus 和 Goals。[Topic 属于 Space](spaces-and-layout.md#统一概念与空间寻址)，目录偏好仍使用 `topic` 分区。 |
-| Know | 只含 Survey 和 Recall。Recall 设置页标题为 Note。 |
-| Browser use | [浏览器设置与 Agent 操作](#browser-use-与-agent-操作呈现)。 |
-| Messages | [输入、对话、来信与指令](#messages-设置分组)。 |
-| Automation | [时间与事件触发、持续推进、恢复后续行与跟进](#automation-设置分组)。 |
-| Connectors | Agent Connectors 下的 Lark、Discord、Telegram 和 Slack 沿用各自的应用与机器人接入。Human Connectors 下的 Lark 和 Slack 分别核验本机用户账号。 |
-| Human Context | My Profile 沿用原资料和共享开关。Sources 可在核验账号后按需浏览会话或手填标识。本人可选择按需、后台或停用采集。仅保留元数据限制同源的个人、共享和事件新写入，既有历史仍保留。Access & Permissions 按准确的 Mote Home 管理阅读范围、披露和单次代发批准。 |
-| Mote Context | Subscriptions 按 Mote Home 查看该伙伴获准阅读的来源和各自进度。 |
-| Mods | 提供 Toolkit Library。 |
+| Preferences | General、Appearance、Notifications、Keyboard shortcuts 和诊断恢复。Copied paths 在 General 内保留单字段草稿、`expected` 和保存范围。 |
+| User Interface | [Messages](#messages-设置分组) 管理输入、对话和 Prompts。[Browser](#browser-use-与-agent-操作呈现) 管理浏览器、Profiles、Browser Use 和 Agent 接管反馈。Capsule 独立管理托管、运行与隔离、页面库。Extensions 提供 Toolkit Library。Mobile 是移动端入口，和 Cluster 的设备组网分开。 |
+| Agent | Runtime 下保留 Providers 与 Executors。Session recovery 管理恢复活动与策略。Communication 中 A2A 编辑来信通知，H2A 和 Mailbox 提供定位说明。[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作) 管理官方与用户动作。 |
+| Organization | Human 管理 About Me、Human Context、Access & Permissions。Mote 包含伙伴名册、[Threads](motes-and-coordination.md#thread-类型与设置)、Promotion 和 Agent Context。Connectors 按 Agent 与 Human 两种身份分库，只有已支持的平台有详情入口。 |
+| Attention Operations | Focus、Survey、Goals 与 Recall。Recall 的 Note 页保留阅读与存储编辑，Daily、ThoughtCard 和 BiLink 定位到相应说明和原工作面。 |
+| Infra | Space 并列提供 Project 与 [Topic](spaces-and-layout.md#统一概念与空间寻址)，分别保留 `space` 和 `topic` 身份。Project 说明工作树、分支与项目知识。Topic 依 Category 组织讨论与知识视图，不要求先选 Project。[Automation](#automation-设置分组) 管理时间与事件触发、持续推进、恢复后续行与跟进。[Cluster](mesh.md#mesh-工作面与配置) 提供 Quick、Mesh、Devices 和 Node。 |
+
+Human Context 的 Sources 可在核验账号后按需浏览会话或手填标识。本人可选择按需、后台或停用采集。仅保留元数据限制同源的个人、共享和事件新写入，既有历史仍保留。Sharing Overview 汇总共享，Access & Permissions 按准确的 Mote Home 管理阅读范围、披露和单次代发批准。Agent Context 的 Subscriptions 查看该伙伴获准阅读的来源和各自进度。Agent Connectors 保留 Lark、Discord、Telegram 和 Slack 的应用与机器人接入。Human Connectors 下的 Lark 和 Slack 分别核验本机用户账号。
 
 从统一底栏进入 Overview，项目管理仍从原 Host 的项目入口进入。显式分区和 Executor ID 仍指向原对象。不增加第二个齿轮、独立 Copy Paths 页面或兼容路由。搜索须能定位路径、`~`／absolute、字号、通知、日志、恢复、Provider 和设备接入。诊断和只读说明不写入偏好，不自动触发资源检测或改变健康 Run。
 
-Mote、Work、Know 依次排在 Agents 后。侧栏、Overview、窄窗菜单和搜索使用同一编译期目录。移动分组时，保留原分区直达入口、草稿与选择反馈。
+侧栏、Overview、窄窗菜单和搜索使用同一编译期目录。移动分组时，保留原分区直达入口、草稿与选择反馈。
 
 - Motes 和 Note 沿用伙伴名册与 Notes 各自的分区身份和保存方。Promotion 沿用 `mote-promotion` 分区。导航只打开对象或设置。普通 Agent 与 Topic 的晋升仍须[显式确认](companions-from-work.md#promotion-配置与允许开关)。
 - Topic 管理沿原对象流程。Space 与 Topic 设置共用「Open Topic directory」打开原目录。目录未确认时，可用「Open Space」回到原工作面。
@@ -549,7 +546,7 @@ Mote、Work、Know 依次排在 Agents 后。侧栏、Overview、窄窗菜单和
 - Executor 是启动模板，Session/Run 是独立对象。仍被 retained Session 或已准入启动引用的模板不能删除，界面与 CLI 都具名说明引用，配置不变且不停止、暂停或重建 Agent；引用范围不能只数可见格子或 connected 会话。引用事实读失败，只拒绝这一次危险删除或重绑并说明未知，普通设置和健康输入继续。已缺模板的同 ID 显式重建必须与现 Session 的 Provider 事实一致，只修改配置而不自动执行；冲突事实不能猜一个。已准入启动在完成前同样受引用完整性保护，不因尚未出现 Session 就被删掉依赖；不保存第二份模板或永久删除身份表来掩盖原 context 缺失。
 
 - Conversation 作为[App 内对话模式](conversation-mode.md#范围与唯一归属)的配置入口，说明原 Agent 输入工具栏的 Show Activity／Show Terminal 逐会话切换，并可进入原 User Input、Appearance 与 Keyboard shortcuts。现有切换保持原 Session 的显示偏好与作用范围，不引入全局模式开关；共享输入、外观、快捷键、Prompts 与 Continuity 保留原配置和保存 owner，不复制表单或因归组整体迁入。快捷键沿原只读 registry；amux Protocols 沿[独立文档阅读入口](#amux-协议参考目录)打开，不再借设置分区承载参考正文。
-- Preferences 的 Mobile 沿原设备模块管理手机／浏览器接入与设备授权，仅在可见时读取；离开后结束界面观察，返回再读取当前事实。不以移动入口状态推断 Agent 或整体 App 是否可用。设备模块管理原 Host 的接入与授权，不冒充每个 SSH Host 的授权端点，也不因导航自动邀请、批准、撤销或扩大权限；撤销明确针对该设备原访问权限，范围不限于聊天。连接链接、设备身份与操作归属沿[《手机版 Relay 连接》](public-control.md#手机版-relay-连接)。
+- User Interface 的 Mobile 沿原设备模块管理手机／浏览器接入与设备授权，仅在可见时读取；离开后结束界面观察，返回再读取当前事实。不以移动入口状态推断 Agent 或整体 App 是否可用。设备模块管理原 Host 的接入与授权，不冒充每个 SSH Host 的授权端点，也不因导航自动邀请、批准、撤销或扩大权限；撤销明确针对该设备原访问权限，范围不限于聊天。连接链接、设备身份与操作归属沿[《手机版 Relay 连接》](public-control.md#手机版-relay-连接)。
 - 外部对话应用的首次接入、已有机器人配置与扫码原操作恢复见[外部对话应用接入](#外部对话应用接入)；环境、手机与机器人应用继续各有准确对象与授权边界。
 
 - Survey 设置提供默认浏览器的系统选择入口；Survey 是 AgentMux 内的工作面，系统选择目标是具备真实 HTTP(S) 接收资格的 AgentMux 应用。当前默认处理程序由 Desktop 向操作系统分别读取 HTTP 与 HTTPS，区分已确认、部分匹配与未知；名字只用于展示，不推断默认资格。明确动作只请求系统选择，交接请求已发出与系统实际已选定分别表达，不保存应用内布尔值冒充系统事实，也不在启动、升级、进入设置或保存其他偏好时自动改默认。查询失败不拿走仍可用的设置入口，失败与未知保原工作面并可刷新观察。公开查询与打开系统设置沿同一 owner，不提供自动更改系统默认的 setter。 交付包的 HTTP(S) URL 声明、HTML/XHTML 查看声明、相应文件接收消费者、系统协议／内容类型候选与实际默认浏览器菜单分别核对；其中任何一项不能代签其他项。正式声明的本地网页查看沿原文件／Browser owner，从准确 OS open-file 输入接入，不混入仅接受 HTTP(S) 的原入口。候选修复不能自动改变当前系统默认，也不清理全库注册。
@@ -604,7 +601,7 @@ Agent Connectors 覆盖主流国内与国际对话渠道，持续补齐已有渠
 
 Access & Permissions 选定本机 Mote Home，明确账号、会话、阅读级别及是否只共享指定历史。撤销前核对原关系和受影响的批准。披露时另核对同一伙伴的原件与目的地，代发按确切正文单独批准，界面不发送消息。回执不确定时，原样使用订阅 ID 和操作 ID 查询，保留首尾空格。Subscriptions 展示同一伙伴的获授权范围、已阅位置与共享采集状态，允许按需同步实时订阅。浏览各页不推进已阅，也不改变 Automation 规则。授权和采集语义沿[用户上下文与渠道订阅](motes-and-coordination.md#用户上下文与渠道订阅)。
 
-Conversation 沿 Messages 定位，Mobile 沿 Preferences 定位。各外部渠道管理对应平台的应用、机器人身份与群关系，页内保留准确平台及实际适配器能力。分组不建立统一 Channel Runtime 或第二份配置库：设备继续由原 Host Authority 持有，应用与凭据继续由原 Connection owner 持有。共用本地存储、各 Channel 自有资料缓存与共同 amux 声明沿[《统一 timeline 的外部接入方》](conversation-channels.md#统一-timeline-的外部接入方)与[《平台资料与头像》](conversation-channels.md#平台资料与头像)，设置不另存业务事实。产品入口变化保全已保存身份、原请求、现有接收与群绑定；打开设置或发现适配器不自动注册、建群、授权或启动 Agent。
+Conversation 沿 Messages 定位，Mobile 沿 User Interface 定位。各外部渠道管理对应平台的应用、机器人身份与群关系，页内保留准确平台及实际适配器能力。分组不建立统一 Channel Runtime 或第二份配置库：设备继续由原 Host Authority 持有，应用与凭据继续由原 Connection owner 持有。共用本地存储、各 Channel 自有资料缓存与共同 amux 声明沿[《统一 timeline 的外部接入方》](conversation-channels.md#统一-timeline-的外部接入方)与[《平台资料与头像》](conversation-channels.md#平台资料与头像)，设置不另存业务事实。产品入口变化保全已保存身份、原请求、现有接收与群绑定；打开设置或发现适配器不自动注册、建群、授权或启动 Agent。
 
 外部对话自动同步总开关由准确托管 Host 的原 Connection 服务持有，与每个机器人应用的启用偏好分开。关闭后在原准入边界停止新的自动收发，Agent 菜单仍保留连接入口、已有群详情与设置路径，明确说明自动同步已关闭；进入或查看不自动开启服务，也不批量改写各应用配置。已保存机器人、凭据、群绑定、共享起点、成员授权、投递进度与未决原请求保留，已在途施效和回执按原操作核实，不能冒作已取消或未发送。重开只恢复仍满足原应用、Binding 与授权条件的能力，不误启原本暂停的机器人，不重建群或换 ID 重放未知操作。
 
