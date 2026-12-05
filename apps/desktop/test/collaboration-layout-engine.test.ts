@@ -700,6 +700,23 @@ describe('finite collaboration Worker engine', () => {
     }
   })
 
+  it('keeps path and direct relation ports distinct and on both visible faces in either direction', async () => {
+    const boxes = [box('left', 0, 0), box('right', 520, 0)]
+    const connections = (['communication', 'creation', 'derivation', 'supervision', 'path'] as const).flatMap(kind => [
+      edge(`${kind}-right`, 'left', 'right', kind), edge(`${kind}-left`, 'right', 'left', kind)])
+    const routes = await successfulRoutes(boxes, connections)
+    expect(routes).toHaveLength(connections.length)
+    for (const [box, right] of [[boxes[0]!, true], [boxes[1]!, false]] as const) {
+      const ports = routes.map(route => route.id.endsWith('-right') === right ? route.points[0]! : route.points.at(-1)!)
+      expect(new Set(ports.map(point => point.y)).size).toBe(connections.length)
+      for (const point of ports) {
+        expect(point.x).toBe(right ? box.x + box.width : box.x)
+        expect(point.y).toBeGreaterThan(box.y)
+        expect(point.y).toBeLessThan(box.y + box.height)
+      }
+    }
+  })
+
   it('separates reciprocal roles across facing top and bottom ports for vertical neighbors', async () => {
     const boxes = [box('lower', 0, 190), box('upper', 280, 0)]
     const connections = (['communication', 'creation', 'supervision'] as const).flatMap(kind => [
