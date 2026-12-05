@@ -62,15 +62,25 @@ export class BrowserRefLedgerStore {
   }
 
   async write(browserId: string, ledger: BrowserRefLedger): Promise<void> {
-    const all = await this.all()
-    // 先删再插：对象的字符串键按插入序遍历，删掉重插就是把这个 Browser 挪到队尾。
-    // 少了 delete，一个反复被驱动的 Browser 会永远停在它第一次出现的位置，于是裁剪会把
-    // **最常用的那个**当成最老的删掉。
-    delete all[browserId]
-    all[browserId] = ledger
-    const ids = Object.keys(all)
-    for (const stale of ids.slice(0, Math.max(0, ids.length - MAX_TRACKED_BROWSERS))) delete all[stale]
-    await this.flush(all)
+    // Build each candidate on the last acknowledged write. An unconfirmed publication
+    // must not be visible to another program or leak into an unrelated Browser's flush.
+    const operation = this.saveTail.then(async () => {
+      const previous = await this.all()
+      const current = previous[browserId]
+      if (current?.entries.length === 0 && ledger.entries.length === 0 && current.url === ledger.url &&
+          Object.keys(previous).at(-1) === browserId) return
+      // Reinsert so the most recently used Browser keeps its place under eviction.
+      const all = { ...previous }
+      delete all[browserId]
+      all[browserId] = ledger
+      const ids = Object.keys(all)
+      for (const stale of ids.slice(0, Math.max(0, ids.length - MAX_TRACKED_BROWSERS))) delete all[stale]
+      await mkdir(dirname(this.path), { recursive: true })
+      await durableWriteFile(this.path, `${JSON.stringify({ version: LEDGER_VERSION, byBrowserId: all }, null, 2)}\n`)
+      this.loaded = Promise.resolve(all)
+    })
+    this.saveTail = operation.catch(() => {})
+    await operation
   }
 
   private async all(): Promise<Record<string, BrowserRefLedger>> {
@@ -83,14 +93,5 @@ export class BrowserRefLedgerStore {
       }
     })()
     return await this.loaded
-  }
-
-  private async flush(byBrowserId: Record<string, BrowserRefLedger>): Promise<void> {
-    const operation = this.saveTail.catch(() => {}).then(async () => {
-      await mkdir(dirname(this.path), { recursive: true })
-      await durableWriteFile(this.path, `${JSON.stringify({ version: LEDGER_VERSION, byBrowserId }, null, 2)}\n`)
-    })
-    this.saveTail = operation.then(() => {}, () => {})
-    await operation
   }
 }

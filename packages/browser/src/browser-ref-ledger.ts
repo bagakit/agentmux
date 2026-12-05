@@ -66,11 +66,12 @@ function ordinals(snapshot: BrowserPageSnapshot): { node: BrowserPageNode; nth: 
   })
 }
 
-/** 把一张快照压成账本。只收发过 ref 的节点——没发出去的把手没人会拿回来。 */
-export function ledgerFromSnapshot(snapshot: BrowserPageSnapshot): BrowserRefLedger {
+/** Filter only after computing ordinals on the entire graph, including unissued neighbours. */
+export function ledgerFromSnapshot(snapshot: BrowserPageSnapshot, issued?: ReadonlySet<string>): BrowserRefLedger {
   const entries: BrowserRefLedgerEntry[] = []
+  if (issued?.size === 0) return { url: snapshot.url, entries }
   for (const { node, nth } of ordinals(snapshot)) {
-    if (node.ref !== '') entries.push({ ref: node.ref, role: node.role, name: node.name, nth })
+    if (node.ref !== '' && (!issued || issued.has(node.ref))) entries.push({ ref: node.ref, role: node.role, name: node.name, nth })
   }
   return { url: snapshot.url, entries }
 }
