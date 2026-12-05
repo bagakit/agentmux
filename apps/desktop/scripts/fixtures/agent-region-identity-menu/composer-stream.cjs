@@ -135,6 +135,21 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await press('w', 'KeyW', 87)
     await painted()
     await verify(image + 'pinw')
+    result.stage = 'model'
+    const trigger = `${surface}.querySelector('.composer-model-picker')`
+    const picker = "document.querySelector('.model-picker[data-choice-placed]')"
+    await evaluate('identityMenu.toolbarModel(); identityMenu.toolbarFacts()')
+    await waitFor(`${trigger}?.textContent.includes('Atlas Model Pro')`)
+    await painted()
+    await verify(image + 'pinw')
+    await snapshot('model')
+    await click(trigger)
+    await waitFor(visible(picker))
+    await painted()
+    assert.ok(await evaluate(`${picker}.getBoundingClientRect().bottom <= ${field}.getBoundingClientRect().top`))
+    await press('Escape', 'Escape', 27)
+    await waitFor(`!${picker} && document.activeElement === ${trigger}`)
+    assert.equal(await evaluate('identityMenu.draft()'), image + 'pinw')
     assert.equal(await evaluate('identityMenu.terminal().id'), before)
     assert.deepEqual(await evaluate('identityMenu.facts().menuInputs'), [])
     assert.deepEqual(await evaluate('identityMenu.facts().queues'), {})
