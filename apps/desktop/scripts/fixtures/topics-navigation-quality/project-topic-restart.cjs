@@ -8,6 +8,10 @@ module.exports = async ({ phase, result, win, spatial, evidence, temporary, read
     await settle()
     await fs.writeFile(path.join(evidence, 'topics-restart-' + name + '.png'), (await win.webContents.capturePage()).toPNG())
   }
+  const reveal = async selector => {
+    await read('document.querySelector(' + JSON.stringify(selector) + ').scrollIntoView({ block:"nearest" })')
+    await click(selector)
+  }
   const toggle = '.project-zone-views button'
   const selected = '[data-zone-id][aria-pressed="true"]'
   const facts = () => read('topicsRestartFacts()')
@@ -28,7 +32,7 @@ module.exports = async ({ phase, result, win, spatial, evidence, temporary, read
     }
     const original = (await facts()).selection
     await click(toggle + ':first-child')
-    await until('three saved directories', 'document.querySelectorAll("[data-zone-id]").length===3')
+    await until('four saved views', 'document.querySelectorAll("[data-zone-id]").length===4')
     assert.deepEqual((await facts()).selection, original)
     await capture('directories')
     await click(toggle + ':nth-child(2)')
@@ -36,9 +40,12 @@ module.exports = async ({ phase, result, win, spatial, evidence, temporary, read
     await click('.workspace-zone-item:first-child button')
     await until('return to Ranking', 'document.querySelector(\'' + selected + ' .workspace-zone-entry__name\')?.textContent === "Ranking"')
   }
+  if (phase === 'seed') await click(toggle + ':first-child')
+  await until('saved directory preference overrides the current Topic', 'document.querySelector(".project-zone-views button:first-child").getAttribute("aria-pressed")==="true"')
   await until('selected original Topic launcher', 'topicsRestartFacts().selection?.regionId && topicsRestartFacts().regions.includes(topicsRestartFacts().selection.regionId)')
   await capture(phase)
   result.state = await facts()
+  assert.equal(result.state.projectTopicViews[result.state.selection.spaceId],false)
   const saved = await spatial.readForLayout()
   result.topics = saved.graph.zones.filter(zone => zone.projectTopic)
   assert.equal(result.topics.length, 2)
@@ -56,6 +63,26 @@ module.exports = async ({ phase, result, win, spatial, evidence, temporary, read
   if (phase === 'seed') await fs.writeFile(expectedPath, JSON.stringify(snapshot))
   else assert.deepEqual(snapshot, JSON.parse(await fs.readFile(expectedPath, 'utf8')))
   if (phase === 'restore') {
+    const links = '[aria-label="Linked views"]'
+    await click(links)
+    await until('worktree candidate', 'document.querySelector(".project-link-list")?.textContent.includes("Trial")')
+    const add = await read(`Array.from(document.querySelectorAll('.project-linked-view')).findIndex(node=>node.textContent.includes("Trial"))`)
+    await reveal('.project-linked-view:nth-of-type(' + (add+1) + ') button:last-child')
+    await until('linked', 'document.querySelector("button.project-link-target")?.textContent.includes("Trial")')
+    await capture('linked')
+    await reveal('button.project-link-target')
+    await until('linked view selected', 'document.querySelector(".project-view-back")?.textContent.includes("Ranking")')
+    assert.notEqual((await facts()).selection.zoneId,result.state.selection.zoneId)
+    await capture('jump')
+    await click('.project-view-back')
+    await until('original selection', 'topicsRestartFacts().selection?.regionId===' + JSON.stringify(result.state.selection.regionId))
+    assert.deepEqual((await facts()).selection,result.state.selection)
+    await click(links)
+    await until('reopened link', 'document.querySelector("button.project-link-target")')
+    await reveal('.project-linked-view > button:last-child')
+    await until('unlinked', 'document.querySelector(".project-link-list")?.textContent.includes("Link removed")')
+    await capture('unlinked')
+    await click(links)
     await click('button[aria-label="Project knowledge"]')
     await until('knowledge', 'document.querySelector(".project-knowledge details")')
     await capture('knowledge')
@@ -67,6 +94,12 @@ module.exports = async ({ phase, result, win, spatial, evidence, temporary, read
     await click('button[aria-label="Refresh sources"]')
     await until('Markdown result', 'document.querySelector(\'button[aria-label="Copy reference docs/ranking.md"]\')')
     await capture('markdown')
+    await reveal('[aria-label="Markdown sections docs/ranking.md"]')
+    await until('sections', 'document.querySelector(\'[aria-label="Link section Heading"]\')')
+    await capture('sections')
+    await reveal('[aria-label="Link section Heading"]')
+    await until('section linked', 'document.querySelector(\'[aria-label="Unlink section Heading"]\')')
+    await capture('section-linked')
     await click('button[aria-label="Back to project"]')
     await until('back', 'document.querySelector(".project-zone-views")')
     assert.deepEqual((await facts()).selection, result.state.selection)

@@ -15,7 +15,8 @@ const request=window.topicsRestartBoundary.request, {phase,scope,project}=await 
 const originalPath='topic--view--quality-0/research.md',foreignFileId=fileTabId(topicWorkspace.id,originalPath)
 const content='# Original research workface\n\nThe original file, layout and unsent work survive a real process restart.\n'
 const repo = { ...topicWorkspace, id: 'search', name: 'Search', path: topicWorkspace.path + '/search' }
-const projectConfig = { ...topicConfig, workspaces: [repo] }
+const trial = { ...repo, id: 'trial', path: topicWorkspace.path + '/trial', name: 'Trial', kind: 'worktree', repoPath: repo.path }
+const projectConfig = { ...topicConfig, workspaces: [repo,trial] }
 api.config.get=async()=>project ? projectConfig : topicConfig
 if (project) api.git.worktrees=async()=>({kind:'not-a-git-repository',hostId:repo.hostId,workspacePath:repo.path,
   checkedAt:Date.now(),directories:[{kind:'directory',path:repo.path,canonicalPath:repo.path}]})
@@ -51,7 +52,26 @@ if (project) {
   api.files.readDirectory = async () => []
   const topics = api.topics.call
   let previewed = false
+  const references = new Map()
+  api.files.readPublic = async ({spaceId,zoneId,path}) => {
+    const selection = useAppStore.getState().workbenchSpaceSelection
+    if (selection.spaceId !== spaceId || selection.zoneId !== zoneId || path !== 'docs/ranking.md') throw Error('Unexpected Markdown file')
+    return {resource:{hostId:repo.hostId,workspaceId:repo.id,workspacePath:repo.path,zonePath:repo.path,zoneId,path},
+      result:{status:'read',document:{path,content:'# Title\n\n## Heading\nDetails\n',revision:'rev'}}}
+  }
   api.topics.call = async (method,params) => {
+    if (method === 'topic.project.links' || method === 'topic.project.link') {
+      const { spaceId, topicZoneId, action, expectedRevision, link } = params
+      const selection = useAppStore.getState().workbenchSpaceSelection
+      if (spaceId !== selection.spaceId || topicZoneId !== selection.zoneId) throw Error('Another Topic')
+      const previous = references.get(topicZoneId) ?? {spaceId,topicZoneId,revision:0,links:[]}
+      if (method === 'topic.project.links') return previous
+      if (previous.revision !== expectedRevision) throw Error('Stale link revision')
+      const links = action==='add' ? [...previous.links,link] : previous.links.filter(value=>JSON.stringify(value)!==JSON.stringify(link))
+      const next = {...previous,revision:previous.revision+1,links}
+      references.set(topicZoneId,next)
+      return {...next,diskDurability:'confirmed'}
+    }
     if (method==='topic.knowledge.project') {
       const state=useAppStore.getState(), selection=state.workbenchSpaceSelection
       if (params.spaceId!==selection.spaceId) throw Error('Another project')
@@ -124,7 +144,7 @@ useAppStore.setState({initialize:async()=>{
 }})
 window.topicsRestartFacts=()=>{
   const state=useAppStore.getState(),workbench=projectPersistedWorkbench(state)
-  return {phase,scope,controls,fileOpens,foreignFileId,originalPath,seeded:phase==='seed',tabs:workbench.tabs,layouts:workbench.layouts,selection:state.workbenchSpaceSelection,
+  return {phase,scope,controls,projectTopicViews:state.projectTopicViews,fileOpens,foreignFileId,originalPath,seeded:phase==='seed',tabs:workbench.tabs,layouts:workbench.layouts,selection:state.workbenchSpaceSelection,
     drafts:state.agentComposerDrafts,documents:Object.fromEntries(Object.entries(state.documents).filter(([key])=>state.dirtyDocuments[key])),
     dirtyDocuments:Object.fromEntries(Object.entries(state.dirtyDocuments).filter(([,dirty])=>dirty)),collapsed:state.explorerCollapsed,activeWorkspaceId:state.activeWorkspaceId,
     mainSurface:state.mainSurface,focus:state.agentFocus,error:state.error,workbenchSave:state.workbenchSave,
