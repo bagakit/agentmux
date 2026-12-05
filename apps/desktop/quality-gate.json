@@ -1,5 +1,23 @@
 {
   "benchmarks": {
+    "survey-page-location": {
+      "config": "apps/desktop/test/vitest.new-arrivals.config.mts",
+      "scenario": "Group saved webpages around the current local day while unrelated admission records grow.",
+      "invariant": "Read each displayed reference once and never enumerate the admission history.",
+      "adversary": "Keep the same page references while adding unrelated timestamps.",
+      "samples": {
+        "unrelated-0": [
+          "unrelated",
+          "reads",
+          "scans"
+        ],
+        "unrelated-4096": [
+          "unrelated",
+          "reads",
+          "scans"
+        ]
+      }
+    },
     "focus-ticket-reading": {
       "config": "apps/desktop/scripts/fixtures/focus-goal-access/vitest.owning.config.mts",
       "scenario": "Update progress for one Session with increasing unrelated Goal identities.",
@@ -303,6 +321,7 @@
     "desktop-delivery-retry-logid": "apps/desktop/test/message-delivery-retry-logid.integration.test.tsx",
     "composer-original-input-retry": "apps/desktop/test/workbench-input-archive.test.tsx",
     "survey-page-location": "apps/desktop/test/survey-browser-preferences.test.tsx",
+    "focus-first-activity": "apps/desktop/test/focus-current-project.test.tsx",
     "recall-author-visibility": "apps/desktop/test/note-file-surface.test.tsx",
     "recall-card-receipts": "apps/desktop/test/recall-knowledge-cards.test.tsx",
     "recall-reading-points": "apps/desktop/test/conversation-landmarks.test.tsx",
@@ -354,6 +373,7 @@
   },
   "coverage": {
     "performance": [
+      "survey-page-location",
       "native-permission-card",
       "visible-conversation-latest",
       "local-render-work",
@@ -573,6 +593,7 @@
       "survey-opening-latency",
       "survey-page-rendering",
       "survey-page-location",
+      "focus-first-activity",
       "background-tab-rendering",
       "survey-agent-input",
       "composer-image-preparation-frames",
@@ -800,5 +821,5 @@
       "focus-source-isolation"
     ]
   },
-  "revision": "2866551925ac5215a073f41f9a0a909b5cb99d81c82fee44314edd689cb5b45d"
+  "revision": "84b7eeca9967c87e892086b49efbbe325f5235756f772a405db435f18234be4d"
 }
