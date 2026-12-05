@@ -221,8 +221,9 @@ export function initializeMoteFloatingPreferences(): Promise<void> {
 export const moteFloatingUnreadEditsPending = () => unreadPreferences.some(edit => edit.persist)
 function captureFocus(onReturnFocus?: () => void): void {
   const active = document.activeElement
-  if (!returnFocus || onReturnFocus) returnFocus = {
-    primary: active instanceof HTMLElement && !active.closest('[data-pmo-teams-topic-floating]') ? active : returnFocus?.primary ?? null,
+  const inside = active instanceof HTMLElement && active.closest('[data-pmo-teams-topic-floating]')
+  if (!returnFocus || onReturnFocus && !inside) returnFocus = {
+    primary: active instanceof HTMLElement && !inside ? active : returnFocus?.primary ?? null,
     onReturnFocus
   }
 }
@@ -544,9 +545,14 @@ export function requestPmoTeamsTopicFloatingClose(options?: { restoreFocus?: boo
     const active = document.activeElement
     if (active instanceof HTMLElement && active !== document.body &&
       !active.closest('[data-pmo-teams-topic-floating], [data-pmo-teams-topic-launcher]')) return
-    if (target?.primary && target.primary !== document.body && document.contains(target.primary)) target.primary.focus({ preventScroll: true })
+    const available = (element: HTMLElement | null) => element && element !== document.body && element.isConnected &&
+      !element.closest('[hidden], [aria-hidden="true"], [inert], :disabled')
+    if (target?.primary && available(target.primary)) target.primary.focus({ preventScroll: true })
     else if (target?.onReturnFocus) target.onReturnFocus()
-    else document.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-launcher] button')?.focus({ preventScroll: true })
+    else {
+      const entry = document.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-launcher] button[aria-controls="pmo-teams-topic-floating-panel"]')
+      if (entry && available(entry)) entry.focus({ preventScroll: true })
+    }
   })
 }
 
