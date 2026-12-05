@@ -106,6 +106,28 @@ it.each([lark, slack])('guides the original $adapterId user through file setup, 
   expect(verify.mock.calls).toEqual([[{ adapterId }], [{ adapterId }]])
 })
 
+it('groups identical directory failures without hiding adapter identity or healthy profiles', async () => {
+  const { call, verify } = setup()
+  call.mockResolvedValueOnce(inventory('feishu-cli', { accountIds: ['local-profile'] }))
+    .mockRejectedValueOnce(new Error('Directory unavailable'))
+    .mockRejectedValueOnce(new Error('Directory unavailable'))
+  await dom.render(<SettingsPanel initialSection="human-connectors" onClose={() => {}} />)
+  const notices = dom.container.querySelectorAll('[role=alert]')
+  expect(notices).toHaveLength(1)
+  expect(notices[0]?.textContent).toContain('Lark OpenAPI')
+  expect(notices[0]?.textContent).toContain('Slack OpenAPI')
+  expect(notices[0]?.textContent?.match(/Directory unavailable/g)).toHaveLength(1)
+  expect(dom.container.querySelector('[data-connector-instance="feishu-cli:local-profile"]')).not.toBeNull()
+  expect(dom.container.querySelectorAll('[data-connector-type]')).toHaveLength(3)
+  call.mockResolvedValueOnce(inventory('feishu-cli'))
+    .mockRejectedValueOnce(new Error('Lark lookup failed'))
+    .mockRejectedValueOnce(new Error('Slack lookup failed'))
+  await click('Refresh accounts')
+  expect([...dom.container.querySelectorAll('[role=alert]')].map(alert => alert.textContent))
+    .toEqual([expect.stringContaining('Lark lookup failed'), expect.stringContaining('Slack lookup failed')])
+  expect(verify).not.toHaveBeenCalled()
+})
+
 it('keeps verification available after discovery fails and retries only the local capability lookup', async () => {
   const { verify, connectors } = setup()
   connectors.mockRejectedValueOnce(new Error('Local discovery unavailable'))

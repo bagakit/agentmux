@@ -188,7 +188,7 @@ it('pending Save keeps later input dirty and uses the original expected value', 
   const write = vi.spyOn(api.config, 'configureGoalsCommonActions').mockImplementation(() => new Promise(resolve => { finish = resolve }))
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="goals" />)
   await dom.click('[aria-label="Collapse common actions"]'); await save('goals')
-  expect(pane('goals').textContent).toContain('Saving changes')
+  expect(pane('goals').querySelector('.settings-goals-actions__save')?.textContent).toContain('Saving Common actions')
   await dom.click('[aria-label="Collapse common actions"]')
   const [request] = write.mock.calls[0]!
   expect(request.directory?.collapsed).toBe(true)
@@ -197,5 +197,5 @@ it('pending Save keeps later input dirty and uses the original expected value', 
   const saved = await configureGoalsCommonActions(owner, request)
   await act(async () => finish(saved))
   expect(checkbox().checked).toBe(false)
-  expect(pane('goals').textContent).toContain('Unsaved changes')
+  expect(pane('goals').querySelector('.settings-goals-actions__save')?.textContent).toContain('Common actions: unsaved changes')
 })

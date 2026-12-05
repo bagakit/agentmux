@@ -201,7 +201,7 @@ it('returns from Subscriptions to the same Mote, even when Access kept another m
   await act(async () => { chooser.selectedIndex = 2; chooser.dispatchEvent(new Event('change', { bubbles: true })) })
   const second = calls.at(-1)
   expect(second?.[1]).not.toEqual(calls[0]![1])
-  await dom.click('[data-settings-pane=context-subscriptions] .context-settings > div:last-child button')
+  await dom.click('[data-settings-pane=context-subscriptions] [aria-label="Reading permissions"] button')
   expect(calls.filter(([method]) => method === 'context.ls').at(-1)).toEqual(second)
   const pane = dom.container.querySelector('[data-settings-pane=context-access]:not([hidden])')!
   expect(pane.querySelector('select')?.selectedIndex).toBe(2)
@@ -572,6 +572,8 @@ it('keeps sharing observable without a local Home, filters exactly and retries u
   context.mockClear().mockRejectedValueOnce(new Error('Private account failure'))
   await render(<Sharing {...props} />)
   expect(dom.container.textContent).toContain('Sharing status unknown')
+  expect(dom.container.textContent).not.toContain('This snapshot shows')
+  expect(dom.container.querySelector('[aria-label="Sharing rules"]')?.textContent).toContain('Retention')
   expect(dom.container.textContent).not.toContain('Private account')
   context.mockResolvedValueOnce({ items: [item], next: null })
   await click('Refresh')

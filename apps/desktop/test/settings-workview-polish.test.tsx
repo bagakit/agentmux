@@ -45,12 +45,15 @@ it('Survey previews the original unsaved title and history choice without loadin
 it('Survey still submits the original full draft and expected baseline, while Open Survey leaves it unsaved', async () => {
   const write = transaction(), close = vi.fn()
   await dom.render(<SettingsPanel onClose={close} initialSection="survey" />)
+  const startPage = dom.container.querySelector('[aria-label="Start page title"]')!.closest('details')!
+  await act(async () => startPage.querySelector('summary')!.click())
+  expect(startPage.open).toBe(true)
   await input('[aria-label="Start page title"]', 'Saved research')
-  await dom.click('[data-settings-pane="survey"] [data-settings-save-bar] button')
+  await dom.click('.settings-survey [data-settings-save-bar] button')
   expect(write.mock.calls[0]?.[0].browser.startPage?.title).toBe('Saved research')
   expect(write.mock.calls[0]?.[1]?.browser.startPage?.title).toBe('AMUX - Survey')
   await input('[aria-label="Start page title"]', 'Keep later draft')
-  await dom.click('.settings-survey > section > header button')
+  await dom.click('[aria-label="Start page draft preview"] footer button')
   expect(close).toHaveBeenCalledOnce()
   expect(useAppStore.getState().mainSurface).toBe('survey')
   expect(write).toHaveBeenCalledTimes(1)
