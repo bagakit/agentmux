@@ -474,14 +474,14 @@ describe('one operative Mote hover surface', () => {
     expect(JSON.parse(saved()!).open).toBe(false)
   })
 
-  it.each(['bound', 'missing', 'unknown'] as const)('uses the actual Focus attention Topic when its Tab is $case', async state => {
+  it.each(['bound', 'missing', 'unknown'] as const)('uses the actual Mote attention Topic when its Tab is $case', async state => {
     const { [customTab.id]: _tab, ...withoutCustom } = useAppStore.getState().tabs
     useAppStore.setState({ sessions: useAppStore.getState().sessions.filter(session => session.id !== neighborAgent.id),
       ...(state !== 'bound' ? { tabs: withoutCustom } : {}), mainSurface: 'agents' })
     await mount(true)
-    const attention = container.querySelector<HTMLButtonElement>('.focus-pmo-attention')!
-    expect(attention?.textContent).toContain(moteTopics.find(topic => topic.id === customMoteId)!.title)
-    expect(attention?.textContent).toContain('1 to review')
+    const attention = container.querySelector<HTMLButtonElement>('[data-mote-attention]')!
+    expect(attention?.getAttribute('aria-label')).toContain(moteTopics.find(topic => topic.id === customMoteId)!.title)
+    expect(attention?.getAttribute('aria-label')).toContain('1 to review')
     const original = useAppStore.getState().agentFocus.execution
     await act(async () => {
       if (state === 'unknown') useAppStore.setState({ sessions: useAppStore.getState().sessions.filter(session => session.id !== customAgent.id) })

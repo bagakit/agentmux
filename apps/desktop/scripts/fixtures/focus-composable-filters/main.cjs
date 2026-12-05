@@ -48,7 +48,7 @@ app.whenReady().then(async () => { try {
   await read('window.filterProof.remember()'); await pause(300); result.before = await read('window.filterProof.facts()'); result.sources = await read('window.filterProof.sources()')
   assert.deepEqual(result.sources.memberships['alpha-working'], ['project']); assert.deepEqual(result.sources.memberships['alpha-survey'], ['project', 'survey'])
   assert.deepEqual(result.sources.memberships['topic-working'], ['topic', 'survey']); assert.deepEqual(result.sources.memberships['unknown-source'], ['unknown'])
-  assert.deepEqual(result.sources.pmoAttention, ['mote-coordinator']); assert.deepEqual(result.sources.memberships['mote-coordinator'], ['mote', 'survey']); assert.deepEqual(result.sources.memberships['mote-writer'], ['mote'])
+  assert.deepEqual(result.sources.memberships['mote-coordinator'], ['mote', 'survey']); assert.deepEqual(result.sources.memberships['mote-writer'], ['mote'])
   assert.deepEqual(result.sources.coordination.map(row => row.id), ['mote-coordinator', 'mote-writer']); assert.ok(result.sources.coordination.every(row => row.recap === null), 'Coordination metadata has explicit no-body recap')
   const all = ['alpha-working', 'alpha-survey', 'alpha-attention', 'alpha-results', 'beta-working', 'topic-working', 'unknown-source']
   await expectIds('nonempty original execution set', all)

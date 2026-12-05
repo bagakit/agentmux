@@ -1,3 +1,4 @@
+import { PmoTeamsTopicEntry } from '../src/renderer/src/components/PmoTeamsTopicEntry'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, createElement, Fragment } from 'react'
@@ -17,7 +18,7 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 // The production floating window, target selection and Store remain mounted.
 // This bounded flow does not qualify its workbench contents or a native Provider.
 vi.mock('../src/renderer/src/components/WorkspaceWorkbench', () => ({
-  WorkspaceWorkbench: ({ projectionTabId }: { projectionTabId?: string }) => createElement('output', { 'data-pmo-workbench-target': projectionTabId })
+  WorkspaceWorkbench: ({ retainedTabId }: { retainedTabId?: string }) => createElement('output', { 'data-pmo-workbench-target': retainedTabId })
 }))
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { PmoTeamsTopicFloatingPanel } from '../src/renderer/src/components/PmoTeamsTopicFloatingPanel'
@@ -83,11 +84,11 @@ async function floatingFixture() {
   const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(undefined)
   const launch = vi.spyOn(useAppStore.getState(), 'launchAgent')
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
-  await act(async () => root.render(createElement(Fragment, null, createElement(GlobalFocusSurface), createElement(Floating))))
+  await act(async () => root.render(createElement(Fragment, null, createElement(PmoTeamsTopicEntry), createElement(GlobalFocusSurface), createElement(Floating))))
   const original = useAppStore.getState()
-  const entry = container.querySelector<HTMLButtonElement>('.focus-pmo-attention')!
+  const entry = container.querySelector<HTMLButtonElement>('[data-mote-attention]')!
   const search = container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
-  expect(entry?.textContent).toContain('Mote · 1 to review'); expect(search).toBeTruthy()
+  expect(entry?.getAttribute('aria-label')).toContain('Mote · 1 to review'); expect(search).toBeTruthy()
   entry.focus(); await act(async () => entry.click())
   const dialog = container.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]')!
   expect(dialog.getAttribute('aria-hidden')).toBe('false'); expect(document.activeElement).toBe(dialog)
@@ -114,7 +115,7 @@ async function confirmPending(h: Fixture) {
   expect(projected.kind).toBe('agent')
   if (projected.kind !== 'agent') throw new Error('Actual confirmed Agent projection missing')
   expect(projected.agentSessionUpdatedAt).toBe(4); expect(projected.pendingInteraction).toBeUndefined()
-  expect(container.querySelector('.focus-pmo-attention')).toBeNull(); expect(document.contains(h.entry)).toBe(false)
+  expect(container.querySelector('[data-mote-attention]')).toBeNull(); expect(document.contains(h.entry)).toBe(false)
   expect(h.dialog.getAttribute('aria-hidden')).toBe('false')
 }
 async function closeAndSettle(h: Fixture, laterFocus?: HTMLElement) {
@@ -134,12 +135,12 @@ it('positive control: an unchanged pending opener remains connected and Close re
   const h = await floatingFixture(); await closeAndSettle(h)
   expect(document.contains(h.entry)).toBe(true); expect(document.activeElement).toBe(h.entry)
 })
-it('typed confirmation removes the opener and Close returns DOM focus to a visible Focus control', async () => {
+it('typed confirmation removes the opener and Close returns DOM focus to the permanent Mote shortcut', async () => {
   const h = await floatingFixture(); await confirmPending(h); await closeAndSettle(h)
   const active = document.activeElement
   expect(active, 'After the original opener unmounts, focus must leave the hidden Mote and return to connected visible Focus controls').toBeInstanceOf(HTMLElement)
-  expect(active).toBe(h.search)
-  expect(active!.closest('.global-focus-surface')).not.toBeNull()
+  expect(active).toBe(container.querySelector('[data-pmo-teams-topic-launcher] button'))
+  expect(active!.closest('[data-pmo-teams-topic-launcher]')).not.toBeNull()
   expect(active!.closest('[aria-hidden="true"]')).toBeNull()
 })
 it('adjacent existing-opener branch: a later explicit Focus control selection wins over deferred Close restore', async () => {
@@ -157,7 +158,7 @@ it('does not return to a stale Focus search after the main surface has changed',
   expect(useAppStore.getState().mainSurface).toBe('board')
   const searchFocus = vi.spyOn(h.search, 'focus')
   await closeAndSettle(h)
-  expect(searchFocus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(document.body)
+  expect(searchFocus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(container.querySelector('[data-pmo-teams-topic-launcher] button'))
 })
 it('restoreFocus false does not invoke the removed-opener fallback', async () => {
   const h = await floatingFixture(); await confirmPending(h)

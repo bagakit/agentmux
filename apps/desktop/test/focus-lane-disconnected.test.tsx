@@ -1,3 +1,4 @@
+import { PmoTeamsTopicEntry } from '../src/renderer/src/components/PmoTeamsTopicEntry'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { chooseFocusFilter, focusFilterOptions } from './fixtures/focus-filter-menu'
 // @vitest-environment happy-dom
@@ -73,17 +74,19 @@ it('keeps unknown Scratch identity visible without guessing Topic or Mote glyph'
  vi.mocked(api.scratch.listTopics).mockResolvedValue([])
  await act(async()=>useAppStore.setState({sessions:[agent('unknown-topic','working','running',ordinary.directoryPath)]}));await mount()
  expect(row('unknown-topic').textContent).toContain('Mote identity is not confirmed');expect(container.querySelector('.focus-project-lanes__axis svg.lucide-notebook-text')).toBeNull()
- expect(container.querySelector('.focus-pmo-attention')).toBeNull()
+ expect(container.querySelector('[data-mote-attention]')).toBeNull()
 })
 it('retains actual Mote name and dedicated icon while keeping execution history isolated',async()=>{
  await act(async()=>useAppStore.setState({sessions:[agent('mote-agent','waiting','running',mote.directoryPath)],scratchTopicSnapshots:{[SCRATCH_WORKSPACE_ID]:{scope:scratchTopicsScope(scratch),revision:0,topics:[ordinary,mote],error:null,reading:false}}}));await mount()
- const button=container.querySelector('.focus-pmo-attention');expect(button).not.toBeNull();expect(button!.textContent).toContain('Research Mote');expect(button!.querySelector('[title="Mote"] svg')).not.toBeNull()
+ expect(container.querySelector('[data-mote-attention]')).toBeNull()
+ await act(async()=>root.render(createElement(PmoTeamsTopicEntry)))
+ const button=container.querySelector('[data-mote-attention]');expect(button?.getAttribute('aria-label')).toContain('Research Mote')
  expect(container.querySelectorAll('.focus-context')).toHaveLength(0);expect(useAppStore.getState().agentFocus.execution.history).toEqual([])
 })
 it('retains Mote manual identity and ordinary Project names through the same icon owner',async()=>{
  const key=topicSpaceIconTarget(scratch,mote).key
  await act(async()=>useAppStore.setState({sessions:[agent('mote-agent','waiting','running',mote.directoryPath),agent('working','working')],spaceObjectIcons:{[key]:'brain'},scratchTopicSnapshots:{[SCRATCH_WORKSPACE_ID]:{scope:scratchTopicsScope(scratch),revision:0,topics:[ordinary,mote],error:null,reading:false}}}));await mount()
- expect(container.querySelector('.focus-pmo-attention [data-space-icon="brain"]')).not.toBeNull();expect(lane().querySelector('.focus-project-lanes__axis strong')!.textContent).toBe('Product')
+ expect(container.querySelector('[data-mote-attention]')).toBeNull();expect(lane().querySelector('.focus-project-lanes__axis strong')!.textContent).toBe('Product')
  expect(vi.mocked(api.workspaces.appearance).mock.calls.map(args=>args[0])).toEqual(['repo'])
 })
 it('does not amplify hierarchy/icon/history work for unrelated bytes and same-state observations',async()=>{

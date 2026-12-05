@@ -136,7 +136,7 @@ describe('shared filesystem Mote identity', () => {
     expect(unknown).toEqual(expect.objectContaining({ id: customAgent.id, workspacePath: customAgent.workspacePath,
       topicId: customMoteId, processState: 'running', state: 'waiting', actionable: true }))
     expect(unknown!.detail).toContain('Mote identity is not confirmed')
-    expect(projection.pmoAttention).not.toContain(customAgent.id)
+    expect(projection.coordinationContexts.map(row => row.id)).not.toContain(customAgent.id)
     useAppStore.getState().focusExecutionSession(customAgent.id)
     expect(useAppStore.getState().agentFocus).toEqual(original)
     expect(useAppStore.getState().sessions).toBe(state.sessions)

@@ -1,3 +1,4 @@
+import { PmoTeamsTopicEntry } from '../src/renderer/src/components/PmoTeamsTopicEntry'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
@@ -78,23 +79,24 @@ afterEach(async () => {
   vi.restoreAllMocks(); useAppStore.setState(baseline, true)
 })
 
-it('publishes PMO request changes in the mounted Focus without any execution change', async () => {
-  await act(async () => root.render(<GlobalFocusSurface />))
+it('publishes PMO request changes only at the Mote entry without any execution change', async () => {
+  await act(async () => root.render(<><PmoTeamsTopicEntry /><GlobalFocusSurface /></>))
   const original = useAppStore.getState()
   const card = container.querySelector('.focus-context[data-session-id="execution"]')
   expect(card).not.toBeNull()
-  expect(container.querySelector('.focus-pmo-attention')).toBeNull()
+  expect(container.querySelector('[data-mote-attention]')).toBeNull()
   const cases: Array<[string[], string | null]> = [
-    [['mote-one'], 'Mote· 1 to review'],
-    [['mote-one', 'mote-two'], 'Mote· 2 to review'],
-    [['mote-two'], 'Mote· 1 to review'],
+    [['mote-one'], 'Mote · 1 to review'],
+    [['mote-one', 'mote-two'], 'Mote · 2 to review'],
+    [['mote-two'], 'Mote · 1 to review'],
     [[], null]
   ]
   for (const [pending, label] of cases) {
     // Typed Core publication fixture; no new output, tab, focus or timeline event.
     await act(async () => useAppStore.setState({ sessions: [execution, mote('mote-one', pending.includes('mote-one')), mote('mote-two', pending.includes('mote-two'))] }))
-    const attention = container.querySelector('.focus-pmo-attention')
-    if (label) expect(attention?.textContent).toContain(label)
+    expect(container.querySelector('.global-focus-surface [data-mote-attention]')).toBeNull()
+    const attention = container.querySelector('[data-mote-attention]')
+    if (label) expect(attention?.getAttribute('aria-label')).toContain(label)
     else expect(attention).toBeNull()
     expect(container.querySelector('.focus-context[data-session-id="execution"]')).toBe(card)
     const state = useAppStore.getState()
@@ -104,7 +106,7 @@ it('publishes PMO request changes in the mounted Focus without any execution cha
   }
 })
 
-it.each([2, 128, 512])('keeps the mounted Focus reminder independent of %i other Sessions', async count => {
+it.each([2, 128, 512])('keeps the Mote shortcut count independent of %i other Sessions', async count => {
   let reads = 0
   const others = Array.from({ length: count }, (_, index) => {
     const other = mote(`other-${index}`)
@@ -113,8 +115,8 @@ it.each([2, 128, 512])('keeps the mounted Focus reminder independent of %i other
   const background = mote('background'), recipient = mote('recipient')
   const sessions = [execution, background, ...others, recipient]
   useAppStore.setState({ sessions })
-  const show = (visible: boolean) => act(async () => root.render(<GlobalFocusSurface visible={visible} />))
-  const attention = () => container.querySelector('.focus-pmo-attention')
+  const show = (visible: boolean) => act(async () => root.render(<><PmoTeamsTopicEntry /><GlobalFocusSurface visible={visible} /></>))
+  const attention = () => container.querySelector('[data-mote-attention]')
   const publishDraft = async (text: string) => {
     reads = 0
     await act(async () => useAppStore.setState(state => ({ agentComposerDrafts: { ...state.agentComposerDrafts, background: text } })))
@@ -129,7 +131,7 @@ it.each([2, 128, 512])('keeps the mounted Focus reminder independent of %i other
     get hostId() { locationReads++; return recipient.hostId },
     get workspacePath() { locationReads++; return recipient.workspacePath } }
   await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, recipient, pending) }))
-  expect(attention()?.textContent).toContain('1 to review')
+  expect(attention()?.getAttribute('aria-label')).toContain('1 to review')
   expect(locationReads).toBeGreaterThan(0)
   const visible = await publishDraft('visible')
   await show(false)
@@ -155,11 +157,11 @@ it('shows the indexed Mote title for a repeated presentation ID', async () => {
   useAppStore.setState({ sessions: [execution, other, pending], scratchTopicSnapshots: {
     [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: [topic, ...moteTopics.slice(1)], error: null, reading: false }
   } })
-  await act(async () => root.render(<GlobalFocusSurface />))
-  expect(container.querySelector('.focus-pmo-attention strong')?.textContent).toBe(topic.title)
+  await act(async () => root.render(<><PmoTeamsTopicEntry /><GlobalFocusSurface /></>))
+  expect(container.querySelector('[data-mote-attention]')?.getAttribute('aria-label')).toContain(topic.title)
 })
 
-it.each([false, true])('opens the original pending Mote tab and closes back to its Focus entry (split=%s)', async (split) => {
+it.each([false, true])('opens the original pending Mote tab and closes back to its Mote entry (split=%s)', async (split) => {
   const selectedMote = mote('mote-one', true), otherMote = mote('mote-two')
   const work = createWorkbenchTab('work-tab', { kind: 'agent', phase: 'attached', workspaceId: 'project', regionId: 'work-region', sessionId: execution.id })
   let target: WorkbenchTab = { ...createWorkbenchTab('pending-mote-tab', { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, regionId: 'pending-region', sessionId: selectedMote.id }), topicId: PMO_TEAMS_TOPIC_ID }
@@ -182,15 +184,15 @@ it.each([false, true])('opens the original pending Mote tab and closes back to i
   const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(true)
   const launch = vi.spyOn(useAppStore.getState(), 'launchAgent')
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
-  const show = (visible: boolean) => act(async () => root.render(<><GlobalFocusSurface visible={visible} /><Floating /></>))
+  const show = (visible: boolean) => act(async () => root.render(<><PmoTeamsTopicEntry /><GlobalFocusSurface visible={visible} /><Floating /></>))
   await show(false)
   const iconKey = topicSpaceIconTarget(scratchWorkspace, topic)!.key
   await act(async () => useAppStore.setState({ sessions: [execution, selectedMote, otherMote], spaceObjectIcons: { [iconKey]: 'brain' } }))
   await show(true)
   const original = useAppStore.getState()
-  const entry = container.querySelector<HTMLButtonElement>('.focus-pmo-attention')!
-  expect(entry?.textContent).toContain('Review desk· 1 to review')
-  expect(entry.querySelector('[data-space-icon="brain"]')).not.toBeNull()
+  const entry = container.querySelector<HTMLButtonElement>('[data-mote-attention]')!
+  expect(entry?.getAttribute('aria-label')).toContain('Review desk · 1 to review')
+  expect(entry.closest('[data-pmo-teams-topic-launcher]')).not.toBeNull()
   await act(async () => { entry.focus(); entry.click() })
   const dialog = container.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]')!
   expect(dialog.getAttribute('data-state')).toBe('open')
@@ -242,16 +244,13 @@ it('changes only the PMO projection with no execution Tab reads at both input si
     const input = { config, sessions: [...terminals, mote('mote-one')], tabs, timelines: {}, agentNames: {}, scratchTopicSnapshots: {} }
     const initial = select(input)
     expect(initial.contexts).toEqual([])
-    expect(initial.pmoAttention).toEqual([])
     expect(tabReads).toBe(0)
     tabReads = 0
     const pending = select({ ...input, sessions: [...terminals, mote('mote-one', true)] })
-    expect(pending.pmoAttention).toEqual(['mote-one'])
     expect(pending.contexts).toBe(initial.contexts)
     expect(pending.laneContexts).toBe(initial.laneContexts)
     expect(tabReads).toBe(0)
     const resolved = select(input)
-    expect(resolved.pmoAttention).toEqual([])
     expect(resolved.contexts).toBe(initial.contexts)
     expect(resolved.laneContexts).toBe(initial.laneContexts)
     expect(tabReads).toBe(0)

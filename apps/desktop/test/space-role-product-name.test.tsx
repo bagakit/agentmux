@@ -1,3 +1,4 @@
+import { PmoTeamsTopicEntry } from '../src/renderer/src/components/PmoTeamsTopicEntry'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
@@ -7,7 +8,6 @@ import { SpaceCreateMenu } from '../src/renderer/src/components/SpaceCreateMenu'
 import { SpaceTopicsTree } from '../src/renderer/src/components/SpaceTopicsTree'
 import { SurfaceSwitch } from '../src/renderer/src/components/TopRowChrome'
 import type { SessionSnapshot } from '../src/shared/contracts'
-import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -100,12 +100,12 @@ it('names the existing coordination attention shortcut Mote while retaining its 
     capabilities: {}, control: { kind: 'agent', hostId: 'local', agentSessionId: 'existing-mote-session', run: { runId: 'existing-mote-run' } }
   } as SessionSnapshot
   useAppStore.setState({ config: { ...initial.config!, workspaces: [workspace] }, sessions: [session], tabs: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, focusPmoSession })
-  await act(async () => root.render(createElement(GlobalFocusSurface)))
-  const attention = container.querySelector<HTMLButtonElement>('.focus-pmo-attention')
+  await act(async () => root.render(createElement(PmoTeamsTopicEntry)))
+  const attention = container.querySelector<HTMLButtonElement>('[data-mote-attention]')
   expect(attention).not.toBeNull()
-  expect(attention!.textContent).toBe('Mote · 1 to review Open context')
+  expect(attention!.getAttribute('aria-label')).toContain('Mote · 1 to review')
   expect(attention!.querySelector('[data-semantic-icon="action.open-external"]')).toBeNull()
   await act(async () => attention!.click())
-  expect(focusPmoSession).toHaveBeenCalledExactlyOnceWith('existing-mote-session')
+  expect(focusPmoSession).not.toHaveBeenCalled()
   expect(useAppStore.getState().sessions).toEqual([session])
 })

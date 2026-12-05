@@ -364,7 +364,7 @@ it('actual App Attention opens Mote, selects another discussion locally, then cl
   try {
     await act(async () => root.render(createElement(App)))
     const before = useAppStore.getState(), execution = before.agentFocus.execution, choice = before.workbenchSpaceSelection
-    const attention = container.querySelector<HTMLButtonElement>('.focus-pmo-attention'); expect(attention).not.toBeNull()
+    const attention = container.querySelector<HTMLButtonElement>('[data-mote-attention]'); expect(attention).not.toBeNull()
     await act(async () => attention!.click())
     const panel = document.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]'); expect(panel).not.toBeNull()
     // The entire SessionPane is a local probe in this test; original secondary

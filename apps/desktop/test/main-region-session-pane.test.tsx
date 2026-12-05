@@ -159,7 +159,7 @@ it.each(['immediate', 'immediate-source', 'later-region', 'later-tab'] as const)
   try {
     await act(async () => { root.render(createElement(App)); await flush() })
     const before = useAppStore.getState()
-    const attention = container.querySelector<HTMLButtonElement>('.focus-pmo-attention'); expect(attention).not.toBeNull()
+    const attention = container.querySelector<HTMLButtonElement>('[data-mote-attention]'); expect(attention).not.toBeNull()
     await act(async () => { attention!.click(); await flush() })
     const panel = document.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]'); expect(panel).not.toBeNull()
     const disclosure = panel!.querySelector<HTMLDetailsElement>('details.activity-feed__observations')

@@ -17,7 +17,7 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 // The production floating window, target selection and Store remain mounted.
 // This bounded flow does not qualify its workbench contents or a native Provider.
 vi.mock('../src/renderer/src/components/WorkspaceWorkbench', () => ({
-  WorkspaceWorkbench: ({ projectionTabId }: { projectionTabId?: string }) => createElement('output', { 'data-pmo-workbench-target': projectionTabId })
+  WorkspaceWorkbench: ({ retainedTabId }: { retainedTabId?: string }) => createElement('output', { 'data-pmo-workbench-target': retainedTabId })
 }))
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { PmoTeamsTopicFloatingPanel } from '../src/renderer/src/components/PmoTeamsTopicFloatingPanel'
@@ -75,9 +75,9 @@ afterEach(async () => {
 
 import { PmoTeamsTopicEntry } from '../src/renderer/src/components/PmoTeamsTopicEntry'
 
-type OpenMode = 'restored' | 'normal' | 'closed' | 'focus-reminder'
+type OpenMode = 'restored' | 'normal' | 'closed' | 'mote-reminder'
 async function fixture(mode: OpenMode = 'restored') {
-  const selectedMote = mote('mote-one', mode === 'focus-reminder'), otherMote = mote('mote-two')
+  const selectedMote = mote('mote-one', mode === 'mote-reminder'), otherMote = mote('mote-two')
   const work = createWorkbenchTab('work-tab', { kind: 'agent', phase: 'attached', workspaceId: 'project', regionId: 'work-region', sessionId: execution.id })
   const target: WorkbenchTab = { ...createWorkbenchTab('existing-mote-tab', { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, regionId: 'existing-region', sessionId: selectedMote.id }), topicId: PMO_TEAMS_TOPIC_ID }
   const tabs = { [work.id]: work, [target.id]: target }
@@ -101,8 +101,8 @@ async function fixture(mode: OpenMode = 'restored') {
   expect(launcher).toBeTruthy(); expect(search).toBeTruthy(); expect(dialog).toBeTruthy()
   expect(launcher.closest('[aria-hidden="true"]')).toBeNull(); expect(search.closest('[aria-hidden="true"]')).toBeNull()
   if (mode !== 'restored') expect(dialog.getAttribute('aria-hidden')).toBe('true')
-  if (mode === 'normal' || mode === 'focus-reminder') {
-    const trigger = mode === 'normal' ? launcher : container.querySelector<HTMLButtonElement>('.focus-pmo-attention')!
+  if (mode === 'normal' || mode === 'mote-reminder') {
+    const trigger = mode === 'normal' ? launcher : container.querySelector<HTMLButtonElement>('[data-mote-attention]')!
     expect(trigger).toBeTruthy(); trigger.focus(); expect(document.activeElement).toBe(trigger)
     await act(async () => trigger.click())
   }
@@ -188,8 +188,8 @@ it('a launcher button without its existing aria-controls relationship is not a r
   await settle(h)
   expect(focus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(document.body)
 })
-it('an existing Focus callback which yields to the current main surface is not replaced by the default launcher', async () => {
-  const h = await fixture('focus-reminder')
+it('a confirmed reminder returns to the permanent Mote shortcut after a surface change', async () => {
+  const h = await fixture('mote-reminder')
   const coreFact: AgentMuxAgentSession = {
     kind: 'agent', agentSessionId: h.selectedMote.id, providerId: h.selectedMote.providerId, executorId: h.selectedMote.executorId,
     hostId: h.selectedMote.hostId, workspacePath: h.selectedMote.workspacePath, run: h.selectedMote.control.run,
@@ -197,14 +197,12 @@ it('an existing Focus callback which yields to the current main surface is not r
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: 4 }
   }
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: coreFact } }))
-  expect(container.querySelector('.focus-pmo-attention')).toBeNull()
-  // Stale mounted Global deliberately remains; this qualifies the callback's
-  // execution-time surface guard, not real App unmount or a between-frame switch.
+  expect(container.querySelector('[data-mote-attention]')).toBeNull()
   await act(async () => useAppStore.setState({ mainSurface: 'board' }))
   const launcherFocus = vi.spyOn(h.launcher, 'focus'), searchFocus = vi.spyOn(h.search, 'focus')
   await settle(h)
-  expect(launcherFocus).not.toHaveBeenCalled(); expect(searchFocus).not.toHaveBeenCalled()
-  expect(document.activeElement).toBe(document.body)
+  expect(launcherFocus).toHaveBeenCalled(); expect(searchFocus).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(h.launcher)
 })
 it('a Close frame yields to the actual same floating after it has reopened', async () => {
   const h = await fixture(); const focus = vi.spyOn(h.launcher, 'focus')

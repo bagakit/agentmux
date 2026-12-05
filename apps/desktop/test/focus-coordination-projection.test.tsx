@@ -67,16 +67,16 @@ function poisonTimeline(id: string) {
   return { timeline, reads }
 }
 
-it('requests coordination metadata explicitly without changing execution membership, reminder or original history', () => {
+it('requests coordination metadata explicitly without changing execution membership or original history', () => {
   const { input, session, execution } = scene(), select = createFocusProjectionSelector()
   const history = { sessionId: execution.id, history: [{ sessionId: execution.id, focusedAt: fixtureEpoch(0, 0, 1) }] }
   const originalFocus = { execution: history, pmo: { sessionId: session.id } }, state = { ...input, agentFocus: originalFocus }
   const compact = select(state)
   expect(compact.contexts.map(context => context.id)).toEqual([execution.id]); expect(compact.laneContexts.map(context => context.id)).toEqual([execution.id])
-  expect(compact.pmoAttention).toEqual([session.id]); expect(compact.coordinationContexts).toEqual([])
+  expect(compact.coordinationContexts).toEqual([])
   const expanded = select(state, true, undefined, true)
   expect(expanded.coordinationContexts.map(context => [context.id, context.topicId, context.bucket, context.recap])).toEqual([[session.id, 'launcher:coordinator', 'attention', null]])
-  expect(expanded.contexts).toBe(compact.contexts); expect(expanded.laneContexts).toBe(compact.laneContexts); expect(expanded.pmoAttention).toBe(compact.pmoAttention)
+  expect(expanded.contexts).toBe(compact.contexts); expect(expanded.laneContexts).toBe(compact.laneContexts)
   expect(select({ ...state }, true, undefined, true)).toBe(expanded)
   const hidden = select(state, true)
   expect(hidden.coordinationContexts).toEqual([]); expect(hidden.contexts).toBe(compact.contexts)
@@ -86,34 +86,38 @@ it('requests coordination metadata explicitly without changing execution members
   expect(input.sessions).toEqual([session, execution]); expect(expanded.coordinationContexts[0]!.control).toBe(session.control)
 })
 
-it('retires only the compact reminder when the original Mote is archived and restores it after unarchive', () => {
+it('keeps archived and unconfirmed coordination discoverable only on demand', () => {
   const { input, session, mote, scratch } = scene(), select = createFocusProjectionSelector()
   const snapshot = input.scratchTopicSnapshots[scratch.id]!
   const update = (state: 'archived' | 'active' | 'unknown') => ({ ...input, scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [{ ...mote,
     moteArchive: state === 'unknown' ? { state, issue: 'Archive source unavailable' } : { state, version: 'archive-revision' } }] } } })
-  expect(select(input).pmoAttention).toEqual([session.id])
-  const archived = update('archived')
-  expect(select(archived).pmoAttention).toEqual([])
-  const cached = select({ ...archived, sessions: [...archived.sessions] })
-  expect(cached.pmoAttention).toEqual([])
-  expect(select(archived, true, 'metadata', true).coordinationContexts).toMatchObject([{ id: session.id, bucket: 'attention', control: session.control }])
-  expect(select(update('unknown')).pmoAttention).toEqual([session.id])
-  expect(select(update('active')).pmoAttention).toEqual([session.id])
+  for (const state of ['archived', 'unknown', 'active'] as const) {
+    const current = update(state)
+    expect(select(current).coordinationContexts).toEqual([])
+    expect(select(current, true, 'metadata', true).coordinationContexts).toMatchObject([{ id: session.id, bucket: 'attention', control: session.control }])
+  }
 })
 
-it('updates the mounted Focus reminder when the retained Mote archive fact changes', async () => {
-  const { input, session, mote, scratch } = scene()
-  const snapshot = input.scratchTopicSnapshots[scratch.id]!
-  useAppStore.setState({ ...input, mainSurface: 'agents', focusView: 'list' })
+it.each(['list', 'cards'] as const)('keeps pending Mote out of %s and discoverable through search', async focusView => {
+  const { input, session } = scene()
+  useAppStore.setState({ ...input, mainSurface: 'agents', focusView })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => root!.render(<GlobalFocusSurface />))
-  const reminder = () => host!.querySelector('.focus-pmo-attention')
-  expect(reminder()?.textContent).toContain('1 to review')
-  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [{ ...mote, moteArchive: { state: 'archived', version: 'archive-revision' } }] } } }))
-  expect(reminder()).toBeNull()
-  expect(useAppStore.getState().sessions.find(item => item.id === session.id)).toBe(session)
-  await act(async () => useAppStore.setState({ scratchTopicSnapshots: input.scratchTopicSnapshots }))
-  expect(reminder()?.textContent).toContain('1 to review')
+  const search = host!.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+  async function query(value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const card = () => host!.querySelector('[data-session-id="' + session.id + '"]')
+  expect(host!.textContent).not.toContain('to review')
+  expect(card()).toBeNull()
+  await query('Original coordination')
+  expect(card()?.textContent).toContain('Original coordination Agent')
+  await query('')
+  expect(card()).toBeNull()
+  expect(useAppStore.getState().sessions[0]).toBe(session)
 })
 
 it.each(['metadata', 'full'] as const)('does not iterate retained Mote records or read body/name text in %s mode', mode => {
@@ -157,7 +161,7 @@ it('invalidates requested metadata for original name, Run/control and Mote ident
   expect(changed.coordinationContexts[0]!.nativeSessionId).toBe('new-native-identity'); expect(changed.contexts).toBe(initial.contexts)
   const snapshot = input.scratchTopicSnapshots.__scratch__!
   const asTopic = select({ ...input, scratchTopicSnapshots: { __scratch__: { ...snapshot, topics: [{ ...mote, kind: 'topic' as const }] } } }, true, 'metadata', true)
-  expect(asTopic.coordinationContexts).toEqual([]); expect(asTopic.contexts.map(context => context.id)).toEqual([session.id, execution.id]); expect(asTopic.pmoAttention).toEqual([])
+  expect(asTopic.coordinationContexts).toEqual([]); expect(asTopic.contexts.map(context => context.id)).toEqual([session.id, execution.id])
   const { kind: _knownKind, ...originalAddress } = mote
   const unknown = select({ ...input, scratchTopicSnapshots: { __scratch__: { ...snapshot, topics: [{ ...originalAddress, readError: 'Original content classification unavailable' }] } } }, true, 'metadata', true)
   expect(unknown.coordinationContexts).toEqual([]); expect(unknown.contexts.map(context => context.id)).toEqual([session.id, execution.id])
@@ -165,7 +169,7 @@ it('invalidates requested metadata for original name, Run/control and Mote ident
   const restored = select(input, true, 'metadata', true)
   expect(restored.coordinationContexts.map(context => context.id)).toEqual([session.id]); expect(restored.contexts.map(context => context.id)).toEqual([execution.id])
   const removed = select({ ...input, sessions: [execution] }, true, 'metadata', true)
-  expect(removed.coordinationContexts).toEqual([]); expect(removed.contexts).toBe(restored.contexts); expect(removed.pmoAttention).toEqual([])
+  expect(removed.coordinationContexts).toEqual([]); expect(removed.contexts).toBe(restored.contexts)
 })
 
 it.each([14, 112])('keeps related metadata recomputation bounded with %i unrelated Agent Sessions', count => {
