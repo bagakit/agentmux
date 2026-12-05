@@ -162,7 +162,7 @@ export function createHostGoals(options: HostAutomationOptions & {
     return result.agentSessionId === target.agentSessionId && result.occupation?.runId === target.runId && result.occupation.state === 'clear'
   }
   delegations.inputClear = inputClear
-  delegations.workflowBudget = async (goalId, intent, heldInput) => {
+  delegations.authorizeWorkflow = async (goalId, intent, heldInput) => {
     const loop = (await progress.listGoals(goalId)).find(item => item.loopId === intent.workflowLoopId)
     const authorized = loop && (heldInput === undefined ? loop.status === 'active'
       : heldGoalInput(loop) === heldInput && intent.operationId !== heldInput && intent.workerAgentSessionId !== loop.agentSessionId)
@@ -173,11 +173,11 @@ export function createHostGoals(options: HostAutomationOptions & {
     const destination = resolveGoalLoopExecution(loop, observed.session)
     if (destination.state !== 'ready' || destination.destination.runId !== intent.ownerRunId)
       throw new AgentMuxError('This workflow attempt does not name the current Run of the original Goal Supervisor.', 'CONTROL_REQUEST_CONFLICT')
-    const budget = await readGoalWorkflowBudget(options.configurationPath).catch(() => {
-      throw new AgentMuxError('The saved Workflow budget is unconfirmed. Inspect Goals → Workflows before a new automatic dispatch; original work remains available.', 'CONTROL_UNAVAILABLE')
-    })
-    return heldInput === undefined ? budget : { ...budget, heldWorkRound: loop.taskSource.workRound ?? 0 }
+    return heldInput === undefined ? {} : { heldWorkRound: loop.taskSource.workRound ?? 0 }
   }
+  delegations.workflowBudget = () => readGoalWorkflowBudget(options.configurationPath).catch(() => {
+    throw new AgentMuxError('The saved Workflow budget is unconfirmed. Inspect Goals → Workflows before a new automatic dispatch; original work remains available.', 'CONTROL_UNAVAILABLE')
+  })
   const readDelegations = (goalId: string, context: AgentMuxRpcCallContext) => delegations.call('goal.delegations', { goalId }, context, { actor: person })
   const reportInbox = createGoalReportInbox(runtime)
   attention = new GoalDelegationAttentionOwner(demands, runtime, delegations, changed, reportInbox)

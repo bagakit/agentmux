@@ -1,4 +1,4 @@
-import { assertGoalDecisionNotices, parseGoalDecisionAction, parseGoalDecisionRequests, latestGoalDecisionFacts, type GoalDecisionAction } from './goal-decision.js'
+import { assertGoalDecisionNotices, pendingGoalDecision, parseGoalDecisionAction, parseGoalDecisionRequests, latestGoalDecisionFacts, type GoalDecisionAction } from './goal-decision.js'
 import { applyGoalDecision, decisionNoticeTarget, invalidateGoalDecision } from './goal-decision-owner.js'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDemandAgentReference, parseDemandAgentReferences, demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from './agent-reference.js'
@@ -1051,8 +1051,7 @@ export class DemandStore {
         if (issue) this.rejectDelegation(issue)
         if (intent.workflowLoopId) {
           if (!workflowBudget) this.rejectDelegation('The original Goal workflow budget is unavailable for this new attempt. Inspect the Goal continuation before dispatch.')
-          if (alignment.confirmedAt === null || demand.status === 'blocked' || demand.status === 'done' || demand.status === 'cancelled')
-            this.rejectDelegation('This Goal no longer qualifies for a new automatic Ticket dispatch. Read its current status and confirmed scope.')
+          this.assertWorkflowOpen(demand)
           if (workflowBudget.heldWorkRound !== undefined && (workflowBudget.heldWorkRound !== (demand.workRound ?? 0) ||
               workflowBudget.expectedRevision === undefined || target?.state !== 'ready' || target.attempts ||
               goalScopeReview(demand, projection)?.nodeIds.has(intent.planNodeId)))
@@ -1365,6 +1364,14 @@ export class DemandStore {
     }, undefined, review.operationId)
   }
 
+  // Called under the writer lock both when reserving work and before its first submission.
+  private assertWorkflowOpen(demand: Demand): void {
+    if (pendingGoalDecision(demand))
+      this.rejectDelegation('This Goal is waiting for a decision. Keep the original operation and check again after the question is resolved.')
+    if (demand.alignment?.confirmedAt == null || demand.status === 'blocked' || goalWorkEnded(demand.status))
+      this.rejectDelegation('This Goal no longer qualifies for a new automatic Ticket dispatch. Read its current status and confirmed scope.')
+  }
+
   /** Confirm a saved intent can still be submitted for the first time. Original message reconciliation reads remain independent. */
   async confirmDelegationSubmission(id: string, original: Pick<DemandDelegation, 'operationId' | 'planNodeId'>): Promise<{
     workerRuntimeId?: string
@@ -1378,6 +1385,13 @@ export class DemandStore {
       if (entry.planNodeId !== planNodeId)
         this.rejectDelegation('The prepared attempt no longer matches its original Ticket association')
       if (!entry.planNodeId) return {}
+      if (entry.workflowLoopId) {
+        this.assertWorkflowOpen(demand)
+        if (entry.alignmentRevision !== demand.alignment?.revision ||
+            !goalAllowsDelegation(demand, { hostId: entry.hostId, agentSessionId: entry.ownerAgentSessionId },
+              { hostId: delegationWorkerHostId(entry), agentSessionId: entry.workerAgentSessionId }))
+          this.rejectDelegation('The original Supervisor, worker or confirmed scope changed. Keep the prepared attempt and read the current Goal.')
+      }
       const target = demand.plan && projectGoalPlan(demand.plan, demand.delegations ?? [], demand.alignment?.criteria ?? [])
         .nodes.find(item => item.node.id === entry.planNodeId)
       if (!target || target.delegation?.operationId !== operationId || target.node.cancelled || target.staleCriteria.length ||

@@ -37,7 +37,8 @@ export interface GoalDelegationCorePort {
 export class GoalDelegationOwner implements GoalDelegationsOwner {
   private readonly pendingInboxSettlements = new Set<string>()
   inputClear?: import('./goal-advance-observer.js').GoalAdvancePort['inputClear']
-  workflowBudget?: (goalId: string, intent: DemandDelegationIntent, heldInput?: string) => Promise<{ maxConcurrent: number; maxAttempts: number; heldWorkRound?: number }>
+  authorizeWorkflow?: (goalId: string, intent: DemandDelegationIntent, heldInput?: string) => Promise<{ heldWorkRound?: number }>
+  workflowBudget?: () => Promise<{ maxConcurrent: number; maxAttempts: number }>
   closeout?: ReturnType<typeof import('./goal-worker-closeout.js').createGoalWorkerCloseout>
   constructor(private readonly demands: DemandStore,
     private readonly runtime: Pick<GoalRuntimePort, 'agentCreation'> & Partial<Pick<GoalRuntimePort, 'resolveGoalAgent' | 'locateGoalAgentHost' | 'goalHostRuntimeId'>>,
@@ -245,10 +246,11 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
         participants = { ownerRuntimeId: authority.runtimeId, workerRuntimeId }
       }
       let budget: { maxConcurrent: number; maxAttempts: number; heldWorkRound?: number } | undefined
-      if ((!original || dispatch && !alreadyLinked) && intent.workflowLoopId) {
-        if (method === 'goal.delegation.bind' || !this.workflowBudget) throw new AgentMuxError(
+      if (!original && intent.workflowLoopId) {
+        if (method === 'goal.delegation.bind' || !this.authorizeWorkflow || !this.workflowBudget) throw new AgentMuxError(
           'A new workflow attempt requires the original Goal continuation to budget its first dispatch. Keep an existing message under its original operation.', 'CONTROL_REQUEST_CONFLICT')
-        budget = await this.workflowBudget(input.goalId, intent, dispatch?.heldInput)
+        const scope = await this.authorizeWorkflow(input.goalId, intent, dispatch?.heldInput)
+        budget = { ...scope, ...await this.workflowBudget() }
       }
       if (dispatch) await context.assertCurrent?.()
       await this.demands.prepareDelegation(input.goalId, intent, authority.actor.id, participants,
@@ -269,7 +271,12 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
         if (!existing.message || reconcileRemote) {
           if (method === 'goal.delegation.bind') throw new AgentMuxError('The original message became unavailable before binding. Keep its original source and body.', 'CONTROL_UNAVAILABLE')
           if (!existing.message && authority.runId !== saved.ownerRunId) throw new AgentMuxError('The saved task owner Run changed before its first submission. Read the original delegation and explicitly continue its responsibility.', 'CONTROL_REQUEST_CONFLICT')
-          if (dispatch && original && !existing.message) await checkUnsubmittedWorker(saved, this.runtime, this.inputClear, context.signal)
+          // A reservation consumes budget once. A retry without a journaled message is still a first send.
+          if (original && saved.workflowLoopId && !existing.message) {
+            if (!this.authorizeWorkflow) throw new AgentMuxError('The original workflow is unavailable. Keep the prepared attempt.', 'CONTROL_UNAVAILABLE')
+            await this.authorizeWorkflow(input.goalId, saved, dispatch?.heldInput)
+            await checkUnsubmittedWorker(saved, this.runtime, this.inputClear, context.signal)
+          }
           const submission = existing.message ? undefined : await this.demands.confirmDelegationSubmission(input.goalId, saved)
           const owner = submission && saved.planNodeId ? await this.planOwner?.().catch(() => undefined) : undefined
           const ticketLink = owner && submission && saved.planNodeId ? formatGoalTicketLink(input.goalId,
