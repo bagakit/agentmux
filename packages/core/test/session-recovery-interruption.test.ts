@@ -12,7 +12,7 @@ const now = _lateFixtureEpoch(2)
 const policy = { ...DEFAULT_AGENT_CONTINUITY_POLICY }
 function session(providerId = 'claude'): AgentMuxStoredAgentSession {
   return { kind: 'agent', agentSessionId: 'original', providerId, executorId: providerId, hostId: 'local', workspacePath: _lateFixturePath("original"),
-    run: { runId: 'original-run' }, retiredRuns: [], createdAt: now - 1000, updatedAt: now,
+    run: { runId: 'original-run' }, retiredRuns: [], hookBindingId: 'fixture', hookToken: 'fixture', createdAt: now - 1000, updatedAt: now,
     nativeHandle: { kind: 'provider', providerId, sessionId: 'original-native' },
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: now - 1000 },
     recoveryActivity: { run: { runId: 'original-run' }, nativeSessionId: 'original-native', nativeTurnId: 'original-turn',
@@ -43,7 +43,7 @@ describe('frozen original native interruption', () => {
   })
   it.each(['interrupted', 'completed', 'failed', 'working', 'unavailable', 'failed-read'] as const)('consumes Codex %s protocol independently of display activity', async outcome => {
     const provider = new AgentProviderRegistry().get('codex')
-    vi.spyOn(provider, 'readPromptExecutionEvidence').mockImplementation(async () => {
+    vi.spyOn(provider as Required<Pick<typeof provider, 'readPromptExecutionEvidence'>>, 'readPromptExecutionEvidence').mockImplementation(async () => {
       if (outcome === 'failed-read') throw new Error('source unavailable')
       if (outcome === 'unavailable') return null
       return { sourceId: 'exact-source', id: 'exact-record', nativeTurnId: 'exact-turn',
@@ -61,7 +61,7 @@ describe('frozen original native interruption', () => {
     expect(await inspectAgentSessionInterruption(original, provider, { ...policy, activeInterruptionFallback: true }, [], now))
       .toMatchObject({ support: 'unsupported', state: 'interrupted', source: 'active-fallback' })
     original.semanticStatus!.observedAt = now - policy.confirmedIdleWindowMs - 1
-    original.semanticStatus!.aggregateActivityAt = now
+    original.updatedAt = now
     expect((await inspectAgentSessionInterruption(original, provider, { ...policy, activeInterruptionFallback: true }, [], now)).state).toBe('unknown')
   })
 })
