@@ -2909,6 +2909,24 @@ describe('RuntimeController configuration transaction', () => {
     }
   )
 
+  it('projects the native source conflict on first load and retains the original failure for history', async () => {
+    const controller = await configuredController()
+    const client = runtimeFixture.FakeClient.instances[0]!
+    const { session, run: { exitCode: _exitCode, ...run } } = agentStatusFixture()
+    const failure = { state: 'error' as const, source: 'native-transcript' as const, detail: 'Previous failure', observedAt: run.observedAt }
+    const handle = { kind: 'provider' as const, providerId: 'codex', sessionId: 'old-main' }
+    client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [{
+      subjectId: 'agent:local:agent-1', kind: 'agent', hostId: 'local', workspacePath: session.workspacePath,
+      providerId: 'codex', executorId: 'review', run: { ...run, state: 'running', nativeService: null },
+      agentSession: { ...session, semanticStatus: failure, nativeHandle: handle, nativeSourceObservation: {
+        state: 'ambiguous', run: session.run, observedAt: run.observedAt + 1, reason: 'multiple-main',
+        candidates: [handle, { ...handle, sessionId: 'forked-main' }] } },
+    }] })
+    const [snapshot] = (await controller.snapshot(localConfig)).sessions
+    expect(snapshot).toMatchObject({ semanticStatus: failure, status: { state: 'running', source: 'run-process' } })
+    expect(snapshot?.status.detail).toBeUndefined()
+  })
+
   it('每个 Session 的能力声明按它自己的 providerId 取，两家不同的 Provider 不共用一份', async () => {
     // 这条守的是「能力声明从哪来」这条规则本身，而不是某几个取值。
     //

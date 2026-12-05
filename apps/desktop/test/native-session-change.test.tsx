@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxAgentSession, AgentSessionHistoryPage } from '@agentmux/core'
 import { AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
 import { RuntimeController } from '../src/main/runtime-controller'
+import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import type { SessionSnapshot, AgentSessionControl, AppConfig } from '../src/shared/contracts'
 import { nativeBindingKey, projectNativeSourceFacts } from '../src/shared/agent-native-source'
 import { reduceRuntimeEvent, runtimeDiagnosticNotice, type SessionProjectionState } from '../src/renderer/src/lib/session-state'
@@ -43,6 +44,46 @@ it('mirrors exact changed/unknown facts and clears candidate and confirmation on
  const quiet=project(unknown,core({updatedAt:103}));expect(quiet.nativeSourceObservation).toBeUndefined();expect(quiet.nativeHandle).toEqual(old)
  expect(projectNativeSourceFacts(core({nativeConfirmation:confirmation})).nativeConfirmation).toEqual(confirmation)
 })
+it('retains a current failure through a missing probe or a verified target choice', () => {
+  const failure = { state: 'error', source: 'native-hook', observedAt: 40 }
+  const pending = { ...observation, state: 'ambiguous', candidates: [old, candidate] }
+  for (const facts of [
+    { nativeSourceObservation: { ...observation, state: 'unknown' } },
+    { nativeSourceObservation: { ...pending, run: { runId: 'retired' } } },
+    { nativeSourceObservation: pending, nativeBinding: { source: 'user-selected', run: control.run, observedAt: 40 } },
+  ]) {
+    const next = project(session(), core({ semanticStatus: failure, ...facts }))
+    expect(agentContextForSession(next, undefined, undefined, undefined, null).bucket).toBe('attention')
+  }
+})
+
+it.each(['changed','ambiguous'] as const)('retires the old Focus failure on a %s native source without a new activity timestamp', state => {
+  const failure = { state: 'error', source: 'native-transcript', observedAt: 40, detail: 'Earlier failed turn', currentActivityRevision: 3 }
+  const previous = session({ status: failure, semanticStatus: failure })
+  const focus = (item: ReturnType<typeof session>) => agentContextForSession(item, undefined, undefined, undefined, null)
+  const facts = { ...observation, state, ...(state === 'ambiguous' ? { candidates: [old, candidate] } : {}) }
+  expect(focus(previous).bucket).toBe('attention')
+  const next = project(previous, core({ semanticStatus: failure, nativeSourceObservation: facts }))
+  expect(next.semanticStatus).toEqual(failure)
+  expect(focus(next)).toMatchObject({ bucket: 'idle', actionable: false, activitySemantic: 'unknown' })
+  expect(focus(next).detail).not.toContain(failure.detail)
+  const late = reduceRuntimeEvent({ sessions: [next], timelines: {} } as SessionProjectionState, { type: 'core', hostId: 'local',
+    event: { type: 'agent-status', agentSessionId: previous.id, state: 'error', detail: failure.detail,
+      evidence: { source: 'native-transcript', observedAt: 120, run: control.run } } })
+  expect(late.sessions[0]).toBe(next)
+  const verified = project(next, core({ updatedAt: 150, semanticStatus: failure }))
+  expect(focus(verified).bucket).toBe('attention')
+  expect(verified.status.detail).toBe(failure.detail)
+  expect(project(verified, core({ semanticStatus: failure, nativeSourceObservation: facts }))).toBe(verified)
+  const pending = session({ ...next, pendingInteraction: { id: 'independent-request', kind: 'permission', title: 'Confirm action' } })
+  expect(focus(pending)).toMatchObject({ bucket: 'attention', actionable: true })
+  const chosen = project(next, core({ nativeHandle: candidate, nativeConfirmation: confirmation, updatedAt: 200,
+    nativeBinding: { source: 'user-selected', run: control.run, observedAt: 200 },
+    nativeSourceObservation: { ...facts, state: 'ambiguous', candidates: [old, candidate] },
+    semanticStatus: { state: 'working', source: 'native-hook', observedAt: Date.now(), currentActivityRevision: 1 } }))
+  expect(focus(chosen)).toMatchObject({ bucket: 'working', actionable: false })
+})
+
 it('accepts same-Run confirmed source with cleared semantic revision, preserves disconnected and rejects stale authority',()=>{
  const previous=session({semanticStatus:{state:'waiting',source:'native-hook',observedAt:40,currentActivityRevision:19},status:{state:'waiting',source:'native-hook',observedAt:40}})
  const incoming=core({nativeHandle:candidate,nativeConfirmation:confirmation,updatedAt:200})
