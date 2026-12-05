@@ -347,6 +347,7 @@
     "background-tab-rendering": "apps/desktop/test/workbench-retained-tab-cost.fixture.tsx",
     "survey-opening-latency": "apps/desktop/scripts/verify-browser-profile-survey-workface.mjs",
     "composer-image-preparation": "apps/desktop/test/composer-image-preparation.test.tsx",
+    "composer-stream": "apps/desktop/scripts/fixtures/agent-region-identity-menu/composer-stream.cjs",
     "composer-image-preparation-frames": "apps/desktop/scripts/fixtures/composer-image-preparation/capture.mjs",
     "timeline-return-cost": "apps/desktop/test/conversation-ruler-place.test.ts",
     "timeline-return-reader": "apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs",
@@ -670,6 +671,7 @@
       "background-tab-rendering",
       "survey-agent-input",
       "composer-image-preparation",
+      "composer-stream",
       "timeline-return-cost",
       "conversation-block-png",
       "annotation-recipient-selection",
@@ -872,6 +874,7 @@
       "background-tab-rendering",
       "survey-agent-input",
       "composer-image-preparation-frames",
+      "composer-stream",
       "timeline-return-reader",
       "conversation-block-png",
       "session-composer-adapter",
@@ -1093,6 +1096,7 @@
       "resource-lifetime",
       "focus-history-window",
       "composer-image-preparation",
+      "composer-stream",
       "timeline-return-cost",
       "terminal-history-batches",
       "original-source-reopen",
@@ -1138,5 +1142,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "561b481a3d5f82540773fc1c92a0982f98c6f475e8cb01237636657960aab8a3"
+  "revision": "ac60090bacf24a02e92820e1c6e89fc6c263760d53f983646919b43fac0e7b90"
 }
