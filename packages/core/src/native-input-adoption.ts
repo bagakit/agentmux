@@ -71,16 +71,19 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       claim?.agentSessionId === ref.agentSessionId && claim.run.runId === key.expectedRun.runId && !admission?.notApplied &&
       (admission?.transport !== 'native' || admission.native.outcome !== 'not-applied') &&
       authorMatches && intent?.prompt === text && sameSource
+    // The durable dispatch link was validated against the delivery key when
+    // reading the claim. A resumed Run or retry still adopts the saved input.
+    const originalKey = admission?.inputDispatch?.ref.key ?? key
     const recordedImages = native?.images ?? []
     // PTY admission records text bytes. Selected uploads remain the original
     // submission's attachments even when the Provider records only that wire.
     const ptyText = admission && (admission.transport === 'pty' || admission.transport === undefined) && recordedImages.length === 0
-    if (adopted && item.contentParts.length === 1 + recordedImages.length &&
+    if (adopted && originalKey && item.contentParts.length === 1 + recordedImages.length &&
         item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
-        (ptyText || sameInputImages(message, recordedImages, admission?.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery))) {
+        (ptyText || sameInputImages(message, recordedImages, originalKey, ref.hostId, intent.imageDelivery))) {
       return { ...original, conversation: { ...conversation,
         nativeInput: { source, semanticItemId: item.id, messageId, textMessage: true,
-          ...(recordedImages.length ? { images: recordedImages } : {}) }, adoptedInput: { key } } }
+          ...(recordedImages.length ? { images: recordedImages } : {}) }, adoptedInput: { key: originalKey } } }
     }
   }
   if (!native || native.textMessage) return original
@@ -111,7 +114,8 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     // An editable native queue entry adopts the frozen answer only while its
     // actual content still matches. A retained correlation alone is insufficient.
     const expectedImages = intent.message?.inputImages ?? [], recordedImages = native.images ?? []
-    const completeImages = sameInputImages(intent.message, recordedImages, claim.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery)
+    const originalKey = claim.inputDispatch?.ref.key ?? key
+    const completeImages = sameInputImages(intent.message, recordedImages, originalKey, ref.hostId, intent.imageDelivery)
     const frozenContent = completeImages && item.contentParts.length === (observation ? 1 : 1 + recordedImages.length) &&
       item.contentParts[0]?.kind === 'text' && item.contentParts[0].text === intent.prompt
     // Authored messages from a non-editable native dispatch retain their
@@ -126,7 +130,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     if (contentDiffers && !claim.notApplied && !queued && item.kind === 'user-message' && !item.questionAnswers?.length && plan.operation === 'start-or-steer' &&
         authoredInput && !authored?.questionReply && !authored?.a2aNotificationId && !authored?.declaredTrigger && !claim.futureIntent &&
         (addressed || directSessionInput || key.kind === 'message' && defaultCondition)) {
-      return { ...original, conversation: { ...conversation, inputContentDifference: key } }
+      return { ...original, conversation: { ...conversation, inputContentDifference: originalKey } }
     }
     // Identified text contributes through its original user record. Separate
     // native image evidence can still qualify the matching attachment bytes.
@@ -164,7 +168,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       !message.authorAgentSessionId && !message.authorExternal
       ? threadTrigger ?? (future && message.systemContext ? readAmuxTriggerNote(message.systemContext)?.kind : undefined)
       : undefined
-    const adoptedInput = { key, ...(notification ? { purpose: 'a2a-notification' as const } : {}), ...(trigger ? { trigger } : {}) }
+    const adoptedInput = { key: originalKey, ...(notification ? { purpose: 'a2a-notification' as const } : {}), ...(trigger ? { trigger } : {}) }
     if (observation && (!notification || native.userMessageRecordId !== undefined)) {
       const originalId = native.userMessageRecordId
       if (!originalId) return intent.message?.a2aNotificationId === undefined ? original : unconfirmed()

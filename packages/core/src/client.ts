@@ -5093,8 +5093,11 @@ export class AgentMuxClient {
     items: readonly AgentSessionHistoryItem[], signal: AbortSignal, assertCurrent: () => Promise<void>): Promise<void> {
     const keys = new Map<string, AgentPromptInputKey>()
     for (const item of items) {
-      if (item.conversation?.nativeInput?.textMessage) continue
-      const key = item.conversation?.adoptedInput?.key
+      const native = item.conversation?.nativeInput
+      if (!item.conversation?.adoptedInput || !native || native.textMessage) continue
+      // Adoption belongs to the journal input. Settlement belongs to the
+      // exact delivery encoded in the already qualified native correlation.
+      const key = nativeInputCorrelationKey(native.clientCorrelation)
       if (key?.agentSessionId === agentSessionId) keys.set(JSON.stringify(key), key)
     }
     for (const key of keys.values()) {
