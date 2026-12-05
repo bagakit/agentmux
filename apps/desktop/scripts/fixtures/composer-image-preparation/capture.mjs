@@ -56,6 +56,7 @@ try {
     const selector = '.composer-image-preparation'
     await page.waitForFunction(selector => document.querySelectorAll(selector + '[data-preview]').length === 3, {}, selector)
     const snap = async suffix => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       await page.screenshot({ path: join(output, scene + '-' + suffix + '.png') })
       await (await page.$('.composer')).screenshot({ path: join(output, scene + '-' + suffix + '-input.png') })
     }
@@ -98,6 +99,25 @@ try {
     await page.waitForFunction(() => !document.querySelector('.composer-image-preparation') && [...document.querySelectorAll('.composer-image img')].filter(i => i.naturalWidth).length === 2)
     await snap('finished')
     receipt.scenes.push({ scene, width, reduced, frame, glyphs, facts: await page.evaluate(() => window.imagePreparationScene.facts()) })
+    // Check the browser's actual insertion point, not just the editor's reported selection.
+    await page.evaluate(() => {
+      const editor = document.querySelector('.tiptap').editor
+      editor.view.focus()
+      const first = editor.state.doc.firstChild.firstChild
+      editor.commands.setTextSelection(1 + first.nodeSize)
+    })
+    await page.keyboard.down('Shift')
+    await page.keyboard.press('Enter')
+    await page.keyboard.up('Shift')
+    await page.keyboard.type('Compare: ')
+    const lines = await page.evaluate(() => Array.from(document.querySelectorAll('.tiptap p'), line => ({
+      prefix: line.firstChild?.textContent, images: line.querySelectorAll('.composer-image').length
+    })))
+    assert.equal(lines.length, 2)
+    assert.equal(lines[0].images, 0)
+    assert.equal(lines[1].prefix, 'Compare: ')
+    assert.equal(lines[1].images, 2)
+    await snap('newline')
     await page.close()
   }
   // Vite folds this imported stylesheet into its parent before the source transform hook.

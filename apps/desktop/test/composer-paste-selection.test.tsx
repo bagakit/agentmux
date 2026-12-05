@@ -160,3 +160,25 @@ it.each([false, true])('screenshot success preserves existing attachments and ed
   expect(dom.draft(launcher ? 'region' : 'agent-1')).toBe(("new alpha @" + (path) + (" ega @" + _hygiene_fixturePath("repo/existing.png") + " ")))
   expect(editor().state.selection.from).toBe(1)
 })
+
+const image = '@' + _hygiene_fixturePath('home/.agentmux/pasted/shot.png')
+it.each([
+  { seed: '前文后文', from: 3, to: 3, left: '前文', right: '后文' },
+  { seed: 'a😀b\ncde', from: 4, to: 8, left: 'a😀', right: 'de' },
+  { seed: `${image} tail`, from: 2, to: 2, left: image, right: ' tail' },
+  { seed: `left ${image}`, from: 6, to: 6, left: 'left ', right: image },
+])('opens an editable line at the exact selection in "$seed"', async ({ seed, from, to, left, right }) => {
+  vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
+  useAppStore.setState({ agentComposerDrafts: { 'agent-1': seed } })
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  if (seed.includes(image)) expect(dom.container.querySelectorAll('.composer-image')).toHaveLength(1)
+  await select(from, to)
+  await dom.press('Enter', { shiftKey: true })
+  expect(dom.draft()).toBe(left + '\n' + right)
+  expect(editor().state.selection.$head.parentOffset).toBe(0)
+  await dom.press('Enter', { shiftKey: true })
+  await act(async () => editor().commands.insertContent('新'))
+  expect(dom.draft()).toBe(left + '\n\n新' + right)
+  await act(async () => editor().commands.undo())
+  expect(dom.draft()).toBe(seed)
+})
