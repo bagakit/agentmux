@@ -28,13 +28,13 @@ export function composerFollowUpReading(target: FollowUpTarget, original?: Compo
         const page = await (original ? original.readHistory(options, signal) : api.sessions.readHistory(reference, options, { signal }))
         if (page.hostId !== reference.hostId || page.agentSessionId !== agentSessionId || !sameSource(page.nativeSource)) {
           unavailable(sourceChanged, signal)
-          return
+          return null
         }
-        if (page.kind !== options.kind) { unavailable({ code: 'CONTROL_PROTOCOL_ERROR' }, signal); return }
+        if (page.kind !== options.kind) { unavailable({ code: 'CONTROL_PROTOCOL_ERROR' }, signal); return null }
         const reply = page.followUpReply
         if (reply && (!turnId || !reply.turnId || turnId === reply.turnId))
           return { ...reply, revision: page.revision }
-      } catch (error) { unavailable(error, signal) }
+      } catch (error) { unavailable(error, signal); return null }
     },
     ...(settled ? {} : { async observe(onChange, signal) {
       try {

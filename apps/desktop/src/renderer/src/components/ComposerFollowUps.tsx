@@ -4,12 +4,15 @@ import type { AgentSessionHistoryReadPage } from '@agentmux/core'
 
 const InsertIcon = semanticIconComponent('editor.accept-suggestion')
 const IncludedIcon = semanticIconComponent('action.confirm')
+const WaitingIcon = semanticIconComponent('status.waiting')
 const MoreIcon = semanticIconComponent('navigation.disclosure')
 
 export type ComposerFollowUpSource = {
   scope: string
-  read(signal: AbortSignal): Promise<FollowUpReply | undefined>
+  /** A successful empty page withdraws the choices. A failed check can be retried. */
+  read(signal: AbortSignal): Promise<FollowUpReply | undefined | null>
   observe?(onChange: (available: boolean) => void, signal: AbortSignal): Promise<{ dispose(): void }>
+  report(message: string, retry?: () => Promise<void>): void
   insert(text: string, isCurrent: () => boolean): Promise<void>
 }
 type FollowUpReply = NonNullable<AgentSessionHistoryReadPage['followUpReply']> & { revision: string }
@@ -24,59 +27,89 @@ export function followUpInsertion(draft: string, suggestion: string): string | n
 
 export function ComposerFollowUps({ source, draft }: { source: ComposerFollowUpSource; draft: string }) {
   const [reply, setReply] = useState<FollowUpReply>()
-  const current = useRef<{ signal: AbortSignal; generation: number } | null>(null)
+  const [checking, setChecking] = useState<string>()
+  const [changed, setChanged] = useState(false)
+  type Reading = { reply: FollowUpReply | undefined | null; isCurrent(): boolean }
+  const current = useRef<{ signal: AbortSignal; interruptions: number; refresh(): Promise<Reading | undefined> } | null>(null)
   const selections = useRef(Promise.resolve())
   const port = useEffectEvent(() => source)
   useEffect(() => {
     const controller = new AbortController()
-    const lifetime = { signal: controller.signal, generation: 0 }
-    current.current = lifetime
+    const { signal } = controller
     const { read, observe } = port()
-    let handle: { dispose(): void } | undefined, reading = false, available = true
-    const refresh = () => {
-      if (controller.signal.aborted || reading || !available) return
-      reading = true
-      const original = lifetime.generation
-      void read(controller.signal).then(value => {
-        reading = false
-        if (controller.signal.aborted) return
-        if (lifetime.generation === original) setReply(value)
-        else refresh()
-      })
+    let handle: { dispose(): void } | undefined, available = true, generation = 0
+    let reading: Promise<Reading | undefined> | undefined
+    // A tail notification asks for a newer check. Only its result can say that
+    // the original reply has changed. Share one read and coalesce bursts.
+    async function readLatest(): Promise<Reading | undefined> {
+      try {
+        while (!signal.aborted && available) {
+          const original = generation
+          const reply = await read(signal)
+          const isCurrent = () => !signal.aborted && available && generation === original
+          if (!isCurrent()) continue
+          setReply(reply ?? undefined)
+          return { reply, isCurrent }
+        }
+      } finally { reading = undefined }
     }
+    function refresh() {
+      generation++
+      if (signal.aborted || !available) return Promise.resolve(undefined)
+      return reading ??= readLatest()
+    }
+    const lifetime = { signal, interruptions: 0, refresh }
+    current.current = lifetime
     if (observe) void observe(observable => {
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
       available = observable
-      lifetime.generation++
-      setReply(undefined)
-      if (handle) refresh()
-    }, controller.signal).then(opened => {
-      if (controller.signal.aborted) opened.dispose()
-      else { handle = opened; refresh() }
+      if (!available) {
+        lifetime.interruptions++
+        setChanged(false)
+        setReply(undefined)
+      } else if (handle) void refresh()
+    }, signal).then(opened => {
+      if (signal.aborted) opened.dispose()
+      else { handle = opened; void refresh() }
     }).catch(() => { /* The exact reader reports observation failure before declining suggestions. */ })
-    else refresh()
+    else void refresh()
     return () => { controller.abort(); handle?.dispose() }
   }, [source.scope])
 
   if (!reply) return null
-  return <FollowUpChoices key={reply.recordId} prompts={reply.prompts} draft={draft}
+  return <FollowUpChoices key={reply.recordId} prompts={reply.prompts} draft={draft} checking={checking} changed={changed}
     onChoose={text => {
       const original = current.current
       if (!original || original.signal.aborted) return
-      const generation = original.generation
-      const isCurrent = () => !original.signal.aborted && original.generation === generation
+      const interruptions = original.interruptions
+      const active = () => !original.signal.aborted && original.interruptions === interruptions
       selections.current = selections.current.then(async () => {
-        if (!isCurrent()) return
-        const latest = await source.read(original.signal)
-        if (!isCurrent()) return
-        if (latest?.recordId !== reply.recordId || latest.revision !== reply.revision) { setReply(latest); return }
-        await source.insert(text, isCurrent)
+        if (!active()) return
+        setChecking(text)
+        setChanged(false)
+        try {
+          const latest = await original.refresh()
+          if (!active() || !latest?.isCurrent()) return
+          if (latest.reply === null) {
+            const message = 'Could not confirm this suggestion. Retry checks for suggestions without editing your draft.'
+            source.report(message, async () => {
+              const refreshed = await original.refresh()
+              if (active() && refreshed?.reply === null) throw new Error(message)
+            })
+            return
+          }
+          if (latest.reply?.recordId !== reply.recordId || latest.reply.revision !== reply.revision) {
+            setChanged(Boolean(latest.reply))
+            return
+          }
+          await source.insert(text, latest.isCurrent)
+        } finally { setChecking(undefined) }
       })
     }} />
 }
 
-function FollowUpChoices({ prompts, draft, onChoose }: {
-  prompts: readonly string[]; draft: string; onChoose(text: string): void
+function FollowUpChoices({ prompts, draft, checking, changed, onChoose }: {
+  prompts: readonly string[]; draft: string; checking: string | undefined; changed: boolean; onChoose(text: string): void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [preview, setPreview] = useState(false)
@@ -90,9 +123,10 @@ function FollowUpChoices({ prompts, draft, onChoose }: {
   const choice = (text: string) => {
     const line = singleLine(text)
     const included = normalized.includes(line)
-    const label = included ? 'Already in draft' : 'Add to draft'
-    const Icon = included ? IncludedIcon : InsertIcon
-    return <button type="button" className="composer-follow-ups__choice" data-in-draft={included}
+    const busy = checking === text && !included
+    const label = included ? 'Already in draft' : busy ? 'Checking suggestion' : 'Add to draft'
+    const Icon = included ? IncludedIcon : busy ? WaitingIcon : InsertIcon
+    return <button type="button" className="composer-follow-ups__choice" data-in-draft={included} aria-busy={busy}
       aria-label={`${label}: ${line}`} title={label} onClick={() => {
         if (open) setExpanded(true)
         onChoose(text)
@@ -120,6 +154,7 @@ function FollowUpChoices({ prompts, draft, onChoose }: {
           rows[(index + (event.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length]?.focus()
         }
       }}>
+      {changed ? <div role="status" className="composer-follow-ups__status">Reply changed. Choose again.</div> : null}
       <div className="composer-follow-ups__row">
         {choice(first)}
         {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label={expanded ? 'Collapse follow-up suggestions' : `${extra.length} more follow-up suggestions`}

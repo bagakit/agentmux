@@ -460,6 +460,7 @@ export function AgentSessionComposer({
   const followUps: ComposerFollowUpSource | undefined = followUp && followUpScope ? {
     scope: followUpScope,
     ...composerFollowUpReading(followUp, originalHistory),
+    report: feedback.report,
     async insert(prompt, isCurrent) {
       const editor = insertionRef.current
       if (!editor) return
