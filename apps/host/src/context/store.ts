@@ -217,6 +217,15 @@ export class ContextStore {
       ...(row.origin ? { origin:{subscriptionId:String(row.origin),sequence:Number(row.seq)} } : {}),
       status: row.status as ContextActionReceipt['status'], messageId: row.message as string | null }
   }
+  /** A destination grant alone cannot reveal a draft after its origin changes or is revoked. */
+  receipt(sub: ContextSubscription, operationId: string, agent: boolean) {
+    const action = this.action(sub,operationId)
+    if (agent && action.origin && action.status !== 'sent' && action.status !== 'unknown') {
+      if (action.status === 'revoked') denied()
+      this.checkOrigin(sub,action.origin)
+    }
+    return action
+  }
   claim(sub: ContextSubscription, operationId: string) {
     return this.transaction(db => {
       const receipt = this.action(sub,operationId)

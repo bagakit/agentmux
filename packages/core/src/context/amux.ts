@@ -144,7 +144,8 @@ export function parseUserContextResult<M extends UserContextMethod>(method: M, v
     checkContextPreviews(p.events,p.next,request.after ?? sub.reviewed,request.limit,sub.scope?.range)
     if (sub.scope && sub.scope.read !== 'full') {
       for (const event of p.events as ContextSignal[]) {
-        if (event.mentions || event.resources || sub.scope.read === 'metadata' && event.text) invalid()
+        if (event.mentions || event.resources || event.threadId || event.parentId ||
+          (sub.scope.read === 'metadata' || event.kind !== 'text') && event.text) invalid()
       }
     }
   } else if (method === 'context.disclose' || method === 'context.approve' || method === 'context.send' || method === 'context.inspect') {

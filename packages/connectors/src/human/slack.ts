@@ -34,6 +34,9 @@ function project(item: unknown, channel: string) {
     id, at: Math.floor(micros(id) / 1000), senderId: row.user === undefined ? slackId(row.bot_id, /^B[A-Z0-9]+$/u) : userId(row.user),
     kind: 'text', text: typeof row.text === 'string' ? row.text : ''
   }
+  // Native mrkdwn references only. A display name or a plain @word is not a user ID.
+  const mentions = new Set(Array.from(event.text.matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>\n]+)?>/gu), match => match[1]!))
+  if (mentions.size) event.mentions = [...mentions]
   if (row.edited !== undefined) {
     event.updatedAtUs = micros(messageTs(object(row.edited).ts))
     event.updatedAt = Math.floor(event.updatedAtUs / 1000)

@@ -90,10 +90,10 @@ export class ContextMux implements UserContextPort {
       case 'context.approve':
         if (!this.adapters.channel(sub.source.adapterId).send) denied()
         return this.store.approve(sub,input as UserContextParamsMap['context.approve'],method === 'context.disclose')
-      case 'context.inspect': return this.store.action(sub,(input as UserContextParamsMap['context.inspect']).operationId)
+      case 'context.inspect': return this.store.receipt(sub,(input as UserContextParamsMap['context.inspect']).operationId,!!caller.agent)
       case 'context.send': {
         const { operationId } = input as UserContextParamsMap['context.send']
-        const receipt = this.store.action(sub,operationId)
+        const receipt = this.store.receipt(sub,operationId,!!caller.agent)
         if (receipt.status !== 'approved') return receipt
         const channel = this.adapters.channel(sub.source.adapterId)
         if (!channel.send) denied()
@@ -121,7 +121,7 @@ export class ContextMux implements UserContextPort {
           // Once admitted only a platform receipt may replace unknown.
         }
         await current()
-        return this.store.action(sub,operationId)
+        return this.store.receipt(sub,operationId,!!caller.agent)
       }
       default: return denied()
     }

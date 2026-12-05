@@ -33,11 +33,12 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
     IFNULL((SELECT MAX(seq) FROM personal_signals),0)) AS seq`).get()!
   let next = Number(head.seq)
   for (const item of events) {
-    const event = personal && access.retention === 'metadata' && !item.deleted ? metadata(item) : item
-    const data = JSON.stringify(event)
+    let event = personal && access.retention === 'metadata' && !item.deleted ? metadata(item) : item
     const prior = current.get(key,event.id,key,event.id)
     if (prior) {
       const saved: ContextSignal = JSON.parse(String(prior.data))
+      // The first verified creation time is the immutable boundary of an archive grant.
+      if (saved.at !== event.at) event = { ...event, at: saved.at }
       // Only the shared adapter's own observation may promote a private version.
       const share = !personal && prior.personal && !!saved.deleted === !!event.deleted
       if (saved.deleted) {
@@ -47,10 +48,10 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
         const restore = saved.retained === 'metadata' && !event.retained
         if (delta < 0 || delta === 0 && !share && !restore) continue
       }
-      if (prior.data !== data) archive.run(prior.seq!,key,prior.data!)
+      if (prior.data !== JSON.stringify(event)) archive.run(prior.seq!,key,prior.data!)
       remove[Number(prior.personal)]!.run(prior.seq!)
     }
-    insert.run(++next,key,event.id,data)
+    insert.run(++next,key,event.id,JSON.stringify(event))
   }
 }
 
@@ -69,10 +70,14 @@ export function historyPage(db: DatabaseSync, key: string, after: number, limit:
   const rows = db.prepare(`SELECT seq,data FROM ${table} WHERE source=? AND seq>?${condition} ORDER BY seq LIMIT ?`)
     .all(key,after,...args,limit+1)
   const events = rows.slice(0,limit).map(row => {
-    let event = JSON.parse(String(row.data)) as ContextSignal
-    if (scope?.read === 'metadata' && !event.deleted) event = metadata(event)
-    if (scope && scope.read !== 'full') { delete event.resources; delete event.mentions }
-    return { ...event, text: event.text.slice(0,240), truncated: event.text.length > 240, sequence: Number(row.seq) }
+    const event = JSON.parse(String(row.data)) as ContextSignal
+    if (!scope || scope.read === 'full')
+      return { ...event, text: event.text.slice(0,240), truncated: event.text.length > 240, sequence: row.seq }
+    // A media or rich-text body can itself contain native attachment keys and user references.
+    const plain = scope.read === 'summary' && event.kind === 'text' && !event.mentions?.length && !event.resources?.length
+    const { id, kind, at, senderId } = event
+    return { id, kind, at, senderId, sequence: row.seq, text: plain ? event.text.slice(0,240) : '',
+      truncated: plain && event.text.length > 240, ...(event.deleted && { deleted:true }), ...(event.retained && { retained:event.retained }) }
   })
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
 }
