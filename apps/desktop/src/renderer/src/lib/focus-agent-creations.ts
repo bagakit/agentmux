@@ -1,6 +1,7 @@
 import { agentCreationIndex, agentRelationKey, type AgentCreationPath, type AgentCreationSource, type AgentMuxAgentParent } from '@agentmux/core/agent-derived-actions'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { HostConfig } from '../../../shared/contracts'
+import { COLLABORATION_LABELS, collaborationPathTitle } from './collaboration-relation-presentation'
 import { FOCUS_BUCKETS, type FocusContext } from './focus-context'
 import { focusContextIdentityKey } from './focus-context-identity'
 
@@ -9,13 +10,33 @@ const contextKey = (context: FocusContext) => focusContextIdentityKey(context.ho
 type Creation = {
   creator: string | null
   creatorContext: FocusContext | null
-  creatorName: string
+  incoming: FocusCreationPort
   kind: AgentMuxAgentParent['kind']
   parent: AgentMuxAgentParent
   child: FocusContext
 }
 
-export type FocusCreationPath = { hops: number; labels: () => string }
+type ParentKind = AgentMuxAgentParent['kind']
+type DirectKind = 'creation' | 'derivation'
+const directKind = (source: ParentKind): DirectKind => source === 'spawn' ? 'creation' : 'derivation'
+type CreationStep = { from: string; to: string; kind: DirectKind; source: ParentKind }
+
+export type FocusCreationPath = {
+  kind: DirectKind | 'path'
+  hops: number
+  labels(): string
+  steps(): readonly CreationStep[]
+}
+export function focusCreationStepLabel({ kind, source }: CreationStep, chinese = false) {
+  if (chinese) return kind === 'creation' ? '创建' : `派生（${source}）`
+  return kind === 'creation' ? COLLABORATION_LABELS.creation : `${COLLABORATION_LABELS.derivation} (${source})`
+}
+
+export function focusPathDetail(path: FocusCreationPath, chinese = false) {
+  return path.steps().map(step => `${step.from} → ${step.to} · ${focusCreationStepLabel(step, chinese)}`).join('\n')
+}
+
+export type FocusCreationPort = { kind: FocusCreationPath['kind']; title: string }
 type Connection = { child: FocusContext; creator: FocusContext; path: FocusCreationPath }
 type Projection = { parents: Map<string, Connection>; children: Map<string, Connection[]> }
 export type FocusAgentCreations = {
@@ -29,17 +50,26 @@ export type FocusAgentCreations = {
   describe(edge: AgentCreationPath): FocusCreationPath
 }
 
-export type FocusCreationEdge = { from: string; to: string; creator: string; child: string; via?: FocusCreationPath }
+export type FocusCreationEdge = { from: string; to: string; creator: string; child: string } & (
+  | { kind: DirectKind; via?: never }
+  | { kind: 'path'; via: FocusCreationPath }
+)
 
 export function focusSelectedCreations(creation: FocusAgentCreations, selected: string, visible?: ReadonlySet<string>) {
   const { parents, children } = creation.project(visible)
   const parent = parents.get(selected)
-  const edges: FocusCreationEdge[] = [...(parent ? [parent] : []), ...(children.get(selected) ?? [])].map(({ child, creator, path }) => ({
-    from: contextKey(creator), to: contextKey(child), creator: creator.name, child: child.name,
-    ...(path.hops > 1 ? { via: path } : {})
-  }))
+  const incomingPaths = new Map<string, FocusCreationPort>()
+  const edges: FocusCreationEdge[] = [...(parent ? [parent] : []), ...(children.get(selected) ?? [])].map(({ child, creator, path }) => {
+    const edge = { from: contextKey(creator), to: contextKey(child), creator: creator.name, child: child.name }
+    if (path.kind !== 'path') return { ...edge, kind: path.kind }
+    // The path ends on the same port. Keep the direct source available even
+    // when the nearest visible ancestor is several steps away.
+    const original = creation.parents.get(edge.to)!.incoming
+    incomingPaths.set(edge.to, { kind: 'path', title: `${collaborationPathTitle(path.hops)} · ${original.title}` })
+    return { ...edge, kind: 'path', via: path }
+  })
   const relatedKeys = new Set(edges.map(edge => edge.from === selected ? edge.to : edge.from))
-  return { edges, relatedKeys }
+  return { edges, relatedKeys, incomingPaths }
 }
 
 /** A projection of the same durable metadata used by the collaboration map. */
@@ -80,9 +110,29 @@ export function focusAgentCreations(sources: readonly AgentCreationSource[], con
 
   const ambiguous = new Set<string>()
   for (const key of endpoints) if (endpoint(key) === null) ambiguous.add(key)
-  function describe(edge: AgentCreationPath) {
-    let names: string | undefined
-    return { hops: edge.hops, labels: () => names ??= edge.path().map(label).join(' → ') }
+  function describe(edge: AgentCreationPath): FocusCreationPath {
+    const kind = edge.hops > 1 ? 'path' : directKind(index.direct.get(edge.child)!.relation.kind)
+    let details: CreationStep[] | undefined, names: string | undefined
+    function steps() {
+      if (details) return details
+      const keys = edge.path()
+      details = []
+      let from = label(keys[0]!)
+      for (let i = 1; i < keys.length; i++) {
+        const child = keys[i]!
+        const source = index.direct.get(child)!.relation.kind, to = label(child)
+        details.push({ from, to, source, kind: directKind(source) })
+        from = to
+      }
+      return details
+    }
+    function labels() {
+      if (names !== undefined) return names
+      const parts = steps()
+      names = [parts[0]!.from, ...parts.map(part => part.to)].join(' → ')
+      return names
+    }
+    return { kind, hops: edge.hops, labels, steps }
   }
 
   const parents = new Map<string, Creation>(), children = new Map<string, AgentMuxAgentParent[]>()
@@ -90,8 +140,11 @@ export function focusAgentCreations(sources: readonly AgentCreationSource[], con
     const child = endpoint(edge.child), creatorContext = endpoint(edge.parent) ?? null
     const creator = creatorContext && contextKey(creatorContext)
     if (child === null || child && contextKey(child) === creator) continue
-    if (child) parents.set(contextKey(child), { creator, creatorContext, creatorName: label(edge.parent),
-      child, kind: edge.relation.kind, parent: edge.relation })
+    if (child) {
+      const kind = directKind(edge.relation.kind)
+      const incoming = { kind, title: `${kind === 'creation' ? 'Created by' : 'Derived from'} ${label(edge.parent)}` }
+      parents.set(contextKey(child), { creator, creatorContext, incoming, child, kind: edge.relation.kind, parent: edge.relation })
+    }
     if (creator) {
       const entries = children.get(creator) ?? []
       entries.push(edge.relation)
@@ -134,6 +187,7 @@ export type FocusCreationRow = {
   guides: readonly number[]
   depth: number
   childCount: number
+  creationOnly: boolean
   path?: FocusCreationPath | undefined
   references: readonly { context: FocusContext; label: string | undefined; path: FocusCreationPath }[]
   expanded: boolean
@@ -178,13 +232,16 @@ export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentC
       const { context, depth, guides } = stack.pop()!
       const key = contextKey(context)
       const descendants = children.get(key) ?? []
-      const references = (projected.children.get(key) ?? []).flatMap(({ child, path }) => {
+      const branches = projected.children.get(key) ?? []
+      const references = branches.flatMap(({ child, path }) => {
         const childKey = contextKey(child)
         return needsReference(key, childKey) && visible.has(childKey)
           ? [{ context: child, path, label: local.has(childKey) ? section?.get(childKey)?.name : child.workspaceName }] : []
       })
       const expanded = !collapsed.has(key) || revealAncestors.has(key)
-      rows.set(key, { depth, guides, path: depth ? projected.parents.get(key)?.path : undefined, childCount: descendants.length + references.length, references: expanded ? references : [], expanded })
+      rows.set(key, { depth, guides, path: depth ? projected.parents.get(key)?.path : undefined,
+        creationOnly: branches.every(branch => branch.path.kind === 'creation'),
+        childCount: descendants.length + references.length, references: expanded ? references : [], expanded })
       displayed[bucket].push(context)
       if (expanded && descendants.length) {
         const through = depth < focusCreationIndentLimit && descendants.length > 1 ? [...guides, depth] : guides

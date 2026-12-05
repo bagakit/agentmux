@@ -92,8 +92,8 @@ export const FocusCardRelations = memo(function FocusCardRelations({ creations, 
     const result: FocusMessageConnection[] = []
     for (const [card, counts] of peers) {
       const peerCard = focusContextIdentityKey(card.hostId, card.id)
-      if (counts.outgoing) result.push({ kind: 'message', from: ownCard, to: peerCard, sender: selected.name, recipient: card.name, sent: counts.outgoing, received: counts.incoming, coverage })
-      else result.push({ kind: 'message', from: peerCard, to: ownCard, sender: card.name, recipient: selected.name, sent: counts.incoming, received: 0, coverage })
+      if (counts.outgoing) result.push({ kind: 'communication', from: ownCard, to: peerCard, sender: selected.name, recipient: card.name, sent: counts.outgoing, received: counts.incoming, coverage })
+      else result.push({ kind: 'communication', from: peerCard, to: ownCard, sender: card.name, recipient: selected.name, sent: counts.incoming, received: 0, coverage })
     }
     return result
   }, [subject, selected, source?.history, source?.issues.events, source?.observationIssue, relations, originalCards, confirmedRuntimes])

@@ -20,7 +20,7 @@ import { FocusTopicLabel } from './FocusTopicLabel'
 import { FocusZoneFooter } from './FocusZoneFooter'
 import { FocusPlacementCard } from './FocusPlacementCard'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
+import type { FocusAgentCreations, FocusCreationRow, focusSelectedCreations } from '../lib/focus-agent-creations'
 import { FocusContextStatus } from './FocusContextState'
 import { FocusCreationBranch, focusCreationRowAttributes } from './FocusCreationBranch'
 import { FocusCreationMarks } from './FocusCardConnections'
@@ -97,12 +97,12 @@ type PinActions = {
 }
 
 export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, interactionTimes,
-  creation, creationRelatedKeys, creationRows, onToggleCreation, onOpenRelated, deriveSelection, onToggleDerive, groupChanges }: {
+  creation, selectedCreations, creationRows, onToggleCreation, onOpenRelated, deriveSelection, onToggleDerive, groupChanges }: {
   groupChanges?: { forCard(context: FocusContext): FocusGroupChange | undefined; acknowledge(change: FocusGroupChange): void }
   deriveSelection?: ReadonlyMap<string, AgentMuxFocusContextReference>
   onToggleDerive?: (context: FocusContext) => void
   creation?: FocusAgentCreations | undefined
-  creationRelatedKeys?: ReadonlySet<string> | undefined
+  selectedCreations?: ReturnType<typeof focusSelectedCreations> | undefined
   creationRows?: ReadonlyMap<string, FocusCreationRow> | undefined
   onToggleCreation?: ((key: string) => void) | undefined
   onOpenRelated?: ((context: FocusContext) => void) | undefined
@@ -261,15 +261,16 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const isSearchActive = Boolean(primary && activeSearchKey && activeSearchKey === sourceKey)
     const interactionAt = interactionTimes?.get(sourceKey)
     const branch = creationRows?.get(key)
-    const parent = creation?.parents.get(key), children = creation?.children.get(key)
-    const createdBy = parent && `${parent.kind === 'spawn' ? 'Created by' : 'Derived from'} ${parent.creatorName}`
+    const creationRelatedKeys = selectedCreations?.relatedKeys
+    const children = creation?.children.get(key)
+    const incoming = selectedCreations?.incomingPaths.get(key) ?? creation?.parents.get(key)?.incoming
     const createdAgents = children?.length
       ? children.every(child => child.kind === 'spawn')
         ? `Created ${children.length} ${children.length === 1 ? 'Agent' : 'Agents'}`
         : `${children.length} child ${children.length === 1 ? 'Agent' : 'Agents'}`
       : undefined
     const listCreationPorts = list && Boolean(creationRelatedKeys?.has(key) || (selected && creationRelatedKeys?.size))
-    const listCreationMark = listCreationPorts || Boolean(createdBy && !branch?.depth && !branch?.childCount)
+    const listCreationMark = listCreationPorts || Boolean(incoming && !branch?.depth && !branch?.childCount)
     return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
     <FocusCardSlot cardKey={key} register={register} requested={Boolean(requested)} visible={visible}
       context={context} list={list} pinGroup={pinGroup} pinKey={pin?.key} pinMode={pin?.mode}
@@ -277,7 +278,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       cardHeight={cardHeight} heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
       selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined}
       identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} topic={topic} goalLinks={goals} interactionAt={interactionAt}
-      createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
+      incoming={incoming} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
       branch={branch} hasTree={hasTree} related={!selected && Boolean(creationRelatedKeys?.has(key))}
       onToggleCreation={branch ? onToggleCreation : undefined} onOpenRelated={branch ? onOpenRelated : undefined}
       checked={deriveSelection?.has(key)} onToggleDerive={onToggleDerive}
@@ -288,7 +289,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
 
 type CardProps = Pick<ComponentProps<typeof FocusContextCardBody>,
   'context' | 'selected' | 'searchActive' | 'searchOptionId' | 'list' | 'pinGroup' | 'onUnpin' |
-  'identity' | 'topic' | 'goalLinks' | 'interactionAt' | 'createdBy' | 'createdAgents' | 'listCreationMark' |
+  'identity' | 'topic' | 'goalLinks' | 'interactionAt' | 'incoming' | 'createdAgents' | 'listCreationMark' |
   'listCreationPorts' | 'menuSelection' | 'onSelect'> & {
   cardKey: string
   register: RegisterCardSlot
@@ -318,7 +319,7 @@ const FocusCardSlot = memo(function FocusCardSlot({
   change, showGroupChanges, onToggleCreation, onOpenRelated, onToggleDerive, ...body
 }: CardProps) {
   const { context, selected, searchActive: isSearchActive, searchOptionId: activeSearchId, list,
-    topic, goalLinks: goals, interactionAt, createdBy, createdAgents, listCreationMark, onSelect } = body
+    topic, goalLinks: goals, interactionAt, incoming, createdAgents, listCreationMark, onSelect } = body
   const pinControl = pinMode && renderPin?.(pinMode, context)
   const select = onOpenPin ? (_id: string, click?: WorkfaceClickTiming) => onOpenPin(context, click) : onSelect
   const shortcut = pinMode === 'both'
@@ -366,7 +367,7 @@ const FocusCardSlot = memo(function FocusCardSlot({
       changedGroup={changedGroup} groupChangeSlot={groupChangeSlot} />
       : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${shortcut ? ' focus-context--compact' : ''}${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
         data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
-        data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, changedGroup, createdBy, createdAgents].filter(Boolean).join(' · ') || undefined}
+        data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, changedGroup, incoming?.title, createdAgents].filter(Boolean).join(' · ') || undefined}
         onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
         onClick={event => select(context.id, workfaceClickTiming(event.nativeEvent))}
         onFocus={event => { reveal(event.currentTarget.parentElement as HTMLDivElement) }}
@@ -376,7 +377,7 @@ const FocusCardSlot = memo(function FocusCardSlot({
           button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
         }}>
           {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} interactionAt={interactionAt} visible={false} placeholder
-            creationLabel={listCreationMark ? createdBy : undefined} groupChangeSlot={groupChangeSlot} /> : <span className="focus-context__copy">
+            incoming={listCreationMark ? incoming : undefined} createdAgents={body.listCreationPorts ? createdAgents : undefined} groupChangeSlot={groupChangeSlot} /> : <span className="focus-context__copy">
               <span className="focus-context__pending-heading"><AgentContextAvatar context={context} placeholder /><strong title={context.name}>{context.name}</strong>
                 <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={false} />{groupChangeSlot}</span>
               </span>
@@ -385,9 +386,9 @@ const FocusCardSlot = memo(function FocusCardSlot({
     {branch ? <FocusCreationBranch branch={branch} name={context.name} guides={hasTree}
       onToggle={onToggleCreation ? () => onToggleCreation(cardKey) : undefined} onOpenRelated={onOpenRelated} /> : null}
     {!shortcut && topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}
-    {shortcut ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : list || !full ? <FocusZoneFooter zone={topic} card={!list}
+    {shortcut ? <>{pinControl}<FocusCreationMarks incoming={incoming} createdAgents={createdAgents} /></> : list || !full ? <FocusZoneFooter zone={topic} card={!list}
       status={!list ? <FocusContextStatus context={context} /> : null}
       metadata={!list && context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}
-      actions={!list && (pinControl || createdBy || createdAgents) ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : null} /> : null}
+      actions={!list && (pinControl || incoming || createdAgents) ? <>{pinControl}<FocusCreationMarks incoming={incoming} createdAgents={createdAgents} /></> : null} /> : null}
   </FocusPlacementCard>
 })

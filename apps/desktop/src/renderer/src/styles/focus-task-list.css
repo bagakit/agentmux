@@ -334,6 +334,7 @@
 [data-focus-card-key]:has(> [data-local-children]) > .focus-creation-references > button::after { content: none; }
 .focus-creation-references > button:hover { background: var(--surface-2); }
 .focus-creation-references :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-creation-references svg { flex: none; }
 .focus-creation-references strong { font-weight: 500; }
 .focus-creation-references small { color: var(--text-3); }
 
@@ -353,7 +354,10 @@
   border-radius: var(--radius-sm);
   cursor: help;
 }
-[data-focus-path-hops]:not([data-focus-path-hops="1"]) > .focus-creation-path,
+[data-focus-path-hops]:not([data-focus-path-hops="1"]) > .focus-creation-path {
+  color: var(--text-2);
+  background: color-mix(in srgb, currentColor 9%, var(--surface-1));
+}
 .focus-creation-path:is(:hover,:focus-visible) {
   color: var(--accent);
   background: color-mix(in srgb, currentColor 9%, var(--surface-1));

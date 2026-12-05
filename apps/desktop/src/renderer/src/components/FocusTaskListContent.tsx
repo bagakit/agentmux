@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { FocusContext } from '../lib/focus-context'
 import { AgentContextAvatar, mandatoryAgentContextDetails } from './AgentContextContent'
+import type { FocusCreationPort } from '../lib/focus-agent-creations'
 import { FocusCreationMarks } from './FocusCardConnections'
 import { FocusCardAge } from './FocusInteractionAge'
 import { FocusContextStateMark, FocusRecoveryMark } from './FocusContextState'
@@ -28,9 +29,9 @@ export function focusTaskListDescription(context: FocusContext): string | undefi
 }
 
 /** The same presentation in a lightweight slot and in the original task button. */
-export function FocusTaskListContent({ context, identity, title, detailAction, device, placeholder = false, interactionAt, creationLabel, createdAgents, visible = true, groupChangeSlot }: {
+export function FocusTaskListContent({ context, identity, title, detailAction, device, placeholder = false, interactionAt, incoming, createdAgents, visible = true, groupChangeSlot }: {
   createdAgents?: string | undefined
-  creationLabel?: string | undefined
+  incoming?: FocusCreationPort | undefined
   interactionAt?: number | undefined
   context: FocusContext
   title?: ReactNode
@@ -59,7 +60,7 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
   const metadata = <>
     {!explanation && !detailAction ? state : null}
     {context.recovery === 'pending' ? <FocusRecoveryMark context={context} /> : null}
-    <FocusCreationMarks createdBy={creationLabel} createdAgents={createdAgents} />
+    <FocusCreationMarks incoming={incoming} createdAgents={createdAgents} />
     {subagents ? <span className="focus-task-list__subagents" title={`Subagents · ${subagents.summary}`} aria-hidden="true">
       <TeamIcon size={13} /><span className="focus-task-list__subagent-count">{subagents.rows.length || '?'}{subagents.rows.length && subagents.coverageUnknown ? '+' : ''}</span>
       <span className="focus-task-list__subagent-states">{subagents.summary}</span>

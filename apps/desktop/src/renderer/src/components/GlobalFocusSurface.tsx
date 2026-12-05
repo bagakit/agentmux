@@ -1030,7 +1030,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       viewport: cardViewport, scrollRef: boardRowsRef, visible: !compact && boardActive,
       identities: contextIdentities, goalLinks, interactionTimes, visits: focusVisits,
       selectedKey, selectedId, activeSearchKey: searchKey, activeSearchId: activeSearchOptionId,
-      creation, creationRelatedKeys: cardRelations?.relatedKeys, revealRequest, onRevealed: finishReveal,
+      creation, selectedCreations: cardRelations, revealRequest, onRevealed: finishReveal,
       replyLines, pinGroup, onSelect: selectCardExecutionSession, deriveSelection, onToggleDerive: toggleDeriveSelection
     }
     const alignCards = entries.some(entry => entry.mode === 'pinned-only')
