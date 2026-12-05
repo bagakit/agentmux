@@ -388,11 +388,19 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   await capture('filtered-path-cards.png', 'The Cards path connects only visible endpoints and discloses its two original edges')
   await key('Escape', 27)
   await controls.choose('map')
-  const bridge = '[role="button"][aria-label*="2 跳"]'
-  await until('Map reads the same two-hop relationship', () => read(`document.querySelector(${JSON.stringify(bridge)})?.getAttribute('aria-label').includes('补齐周报的渠道覆盖率')`))
+  const bridge = '[role="button"][aria-label*="Relation path · 2 跳"]'
+  const bridgeLabel = () => read(`document.querySelector(${JSON.stringify(bridge)})?.getAttribute('aria-label')`)
+  await until('Map names the visible endpoints in order', async () =>
+    (await bridgeLabel())?.includes('核对发布版本与业务数据 → 整理退款原因和核验材料'))
+  assert.ok(!(await bridgeLabel()).includes('补齐周报的渠道覆盖率'))
   await read(`document.querySelector(${JSON.stringify(bridge)}).focus()`)
+  await until('Map focus reads the intermediate Agent', () => read(`document.querySelector('[role="tooltip"]')?.textContent.includes('补齐周报的渠道覆盖率')`))
   await key('Enter', 13)
   await until('Map inspector opens the original path', () => read("document.querySelector('.collaboration-creation-path')?.textContent.includes('补齐周报的渠道覆盖率')"))
+  await click('.collaboration-creation-path')
+  const steps = () => read(`[...document.querySelectorAll('ol[aria-label="Path steps"] li')].map(item => item.textContent)`)
+  await until('Map discloses the two original edges', async () => (await steps()).length === 2)
+  assert.deepEqual(await steps(), ['核对发布版本与业务数据 → 补齐周报的渠道覆盖率 · Creation', '补齐周报的渠道覆盖率 → 整理退款原因和核验材料 · Creation'])
   await capture('filtered-path-map.png', 'Map and the inspector keep the original path through the filtered Agent')
   await controls.choose('list')
   await click(search)
