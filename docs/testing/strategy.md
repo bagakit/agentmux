@@ -314,7 +314,7 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 
 ### 装机输入与可读帧
 
-1. **形成真实负载。** [打包装机探针](../../apps/desktop/scripts/verify-terminal-product-response.mjs) 接受 App bundle 和回执文件，按空载、持续后台 PTY、四个独立客户端经公共 RPC 并发读取 Provider 历史分页运行。传入同机 Codex 可执行文件时，后台 PTY 场同时经真实 Provider 流式响应。[负载判据](../../apps/desktop/scripts/verify-terminal-product-response.node-test.mjs)只统计首键完成后、末键发出前的进展。终端核对原 Run 和进程的输出增量，聊天还需在两次采样之间实际刷出流式片段，历史读取则逐个核对客户端收到的分页和原始记录增量，游标不得停在原页。
+1. **形成真实负载。** [打包装机探针](../../apps/desktop/scripts/verify-terminal-product-response.mjs) 接受 App bundle 和回执文件，按空载、持续后台 PTY、四个独立客户端经公共 RPC 并发读取 Provider 历史分页运行。传入同机 Codex 可执行文件时，后台 PTY 场同时经真实 Provider 流式响应。仅探针的私有执行器关闭可选 Hook，避免原生审批阻塞此负载。此场不验证 Hook 审批或回调。[负载判据](../../apps/desktop/scripts/verify-terminal-product-response.node-test.mjs)只统计首键完成后、末键发出前的进展。终端核对原 Run 和进程的输出增量，聊天还需在两次采样之间实际刷出流式片段，历史读取则逐个核对客户端收到的分页和原始记录增量，游标不得停在原页。
 2. **首开与重访。** 在持续 PTY 输出下，首轮点击 Space Tab、Focus 卡片前不预读回复。流式服务写完不证明原回复已可读。首轮结束后通过原 Host 的 `agent.history` 分别核对采集记录与原生记录，单列查询耗时及缺测，再反序重访 Focus、Space。重访用已核对的原回复身份验证可见内容。两轮保持同一 Session、Run、进程、Region 和未提交草稿。
 3. **区分预览和正文。** 分别记录首个可见回复片段、折叠预览、正文和编辑器可用的帧。若首轮 Focus 或重访先出现预览，正文在按下鼠标前自行可读时计入导航耗时。仍需展开时，另测在原控件点击到正文可读，标明重访前的展开操作，导航到正文的时间保留缺测。鼠标按下后未命中原按钮，后到的正文或诊断用的键盘展开都不能抵销这次失败。
 4. **区分输入和绘制。** 可信按键到输入事件和到草稿更新帧分别记录。导航点击到首键更新含脚本操作时间，跨包对照保持入口顺序。对同一准确 App、隔离 profile 和原 Run，终端分别记录真实 Chromium 键入到 PTY 回显、xterm 解析和对应行绘制回调、首次匹配像素的被动采集回调。[回显探针测试](../../apps/desktop/scripts/verify-terminal-product-response.node-test.mjs)随快速验证运行。向上阅读时，只有绘制范围包含回显在当前视口中的行，才记为绘制。历史重绘和解析成功都不能代替可见回显。跨进程时钟给出区间，缺测保留。报告各场成功分母、回显及采集回调 p50/p95/p99、后台实际进展、Renderer 忙时与慢帧。
