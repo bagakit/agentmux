@@ -31,7 +31,11 @@ export const conversationSettingsModule = {
     { id: 'appearance-preferences', title: 'Appearance', keywords: 'theme application typography', kind: 'action' },
     { id: 'references', title: 'Keyboard shortcuts and amux Protocols', keywords: 'read-only reference message format', kind: 'action' },
   ],
-  savedSummary: config => `Conversation detail · ${CONVERSATION_DETAIL_LABELS[resolveConversationDetailLevel(config.appearance.conversationDetailLevel)].title}`,
+  savedSummary: config => {
+    const level = resolveConversationDetailLevel(config.appearance.conversationDetailLevel)
+    const label = CONVERSATION_DETAIL_LABELS[level]
+    return level === 'simple' ? label.description : label.title
+  },
   Pane({ config, onNavigate, active }) {
     const documentation = useContext(DocumentationNavigation)!
     const host = useClientUiPlatform()

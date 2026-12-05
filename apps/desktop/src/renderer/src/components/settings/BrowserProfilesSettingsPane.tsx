@@ -260,7 +260,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
   run: Run
   error: string | null
   errorCode: string | null
-  /** Settings › Browser › Agent browser automation. */
+  /** Settings › Infra › Browser › Browser Use. */
   automation: boolean
   /** Settings › Browser › Exit check address; empty means no check is offered. */
   exitCheckUrl: string
@@ -397,7 +397,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
             }} />
           <span>
             <strong>Let agents use Browsers in this Profile</strong>
-            <small>{!automation ? 'Agent browser automation is off in Settings › Browser, so no agent uses any Profile right now.'
+            <small>{!automation ? 'Agent browser automation is off in Settings › Infra › Browser › Browser Use. This blocks Agent access for every Profile.'
               : profile.agentAccess === false ? 'Agents are refused here. You can still run your own steps.'
               : 'Agents may read and act on pages in this Profile’s Browsers, with its sign-ins.'}</small>
           </span>
