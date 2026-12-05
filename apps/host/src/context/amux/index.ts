@@ -1,49 +1,34 @@
-import { AgentMuxError, parseContextSignal, parseUserContextParams, parseUserContextResult,
-  type UserContextCaller, type UserContextChannel, type UserContextMethod, type UserContextParamsMap,
-  type UserContextPort, type UserContextResultMap, type ContextSubscription } from '@agentmux/core'
+import { AgentMuxError, parseUserContextParams, parseUserContextResult,
+  type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
+  type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { resolveUserProfile, type UserProfile } from './mote-user-profile.js'
-import { denied, sourceKey, UserContextStore } from './user-context-store.js'
+import { HumanContext, type HumanContextOptions } from '../human/index.js'
+import { userChannelLookup } from '../connectors/human.js'
+import { denied, ContextStore } from '../store.js'
 
 type Options = {
+  channels?: readonly UserContextChannel[]
+  profile: HumanContextOptions['profile']
   path: string
-  channels: readonly UserContextChannel[]
-  profile(): Promise<Partial<UserProfile> | undefined>
-  /** Exact current Mote identity. Also check private membership when an Agent is calling. */
   authorize(target: MotePreferencesTarget, caller: UserContextCaller): Promise<string>
 }
 
-export class UserContext implements UserContextPort {
-  private readonly store: UserContextStore
-  private readonly collecting = new Map<string, Promise<void>>()
-  constructor(private readonly options: Options) { this.store = new UserContextStore(options.path) }
+/** AMUX owns cross-identity grants, review positions and single-use action claims. */
+export class ContextMux implements UserContextPort {
+  private readonly store: ContextStore
+  private readonly human: HumanContext
+  private readonly channel: HumanContextOptions['channel']
+
+  constructor(private readonly options: Options) {
+    this.store = new ContextStore(options.path)
+    this.channel = userChannelLookup(options.path, options.channels)
+    this.human = new HumanContext({ profile: options.profile, channel: this.channel }, this.store)
+  }
+
   close() { this.store.close() }
+  isRevoked(id: string) { return !this.store.get(id).subscription.active }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
-  private channel(adapterId: string) {
-    const matches = this.options.channels.filter(channel => channel.adapterId === adapterId)
-    if (matches.length !== 1) throw new AgentMuxError('Check the user channel adapter on the original Host. Saved events are retained.', 'CONTROL_UNAVAILABLE')
-    return matches[0]!
-  }
-  private async collect(sub: ContextSubscription, cursor: string | null, current: () => Promise<void>, signal?: AbortSignal) {
-    const key = sourceKey(sub.source), existing = this.collecting.get(key)
-    if (existing) return existing
-    const next = (async () => {
-      try {
-        const page = await this.channel(sub.source.adapterId).collect({ ...sub.source }, cursor, signal)
-        if (!page.cursor || typeof page.cursor !== 'string' || typeof page.more !== 'boolean' ||
-          (page.more && page.cursor === cursor) || !Array.isArray(page.events) || page.events.length > 50)
-          throw new AgentMuxError('Invalid channel page. The previous cursor is retained.', 'CONTROL_PROTOCOL_ERROR')
-        const events = page.events.map(parseContextSignal)
-        await current()
-        this.store.append(sub,cursor,{ cursor: page.cursor, more: page.more, events })
-      } catch {
-        // A failed source must not hide already committed events or leak provider errors to readers.
-        this.store.fail(sub.source,cursor)
-      }
-    })()
-    this.collecting.set(key,next)
-    try { await next } finally { this.collecting.delete(key) }
-  }
+
   private async execute(method: UserContextMethod, input: UserContextParamsMap[UserContextMethod], caller: UserContextCaller) {
     await caller.assertCurrent()
     if (caller.agent && (method === 'context.subscribe' || method === 'context.approve' || method === 'context.revoke')) denied()
@@ -57,22 +42,22 @@ export class UserContext implements UserContextPort {
       return this.store.list(input.target,mote,input.after)
     }
     if (method === 'context.revoke') return this.store.revoke(input.subscriptionId)
-    const { subscription: sub, mote, cursor } = this.store.get(input.subscriptionId)
+    const { subscription: sub, mote } = this.store.get(input.subscriptionId)
     if (!caller.agent && method === 'context.inspect' && 'operationId' in input) return this.store.action(sub,input.operationId)
     const current = async () => {
       if (!sub.active || await this.options.authorize(sub.target,caller) !== mote) denied()
       await caller.assertCurrent()
-      if (!this.store.get(sub.subscriptionId).subscription.active) denied()
+      if (this.isRevoked(sub.subscriptionId)) denied()
     }
     await current()
     switch (method) {
       case 'context.profile': {
-        const { displayName, about, shareWithAgents } = resolveUserProfile(await this.options.profile())
+        const profile = await this.human.profile(Boolean(caller.agent))
         await current()
-        return { userId: 'local', profile: caller.agent && shareWithAgents !== true ? null : { displayName, about } }
+        return { userId: 'local', profile }
       }
       case 'context.sync':
-        await this.collect(sub,cursor,current,caller.signal)
+        await this.human.collect(sub,'restartWindow' in input,current,caller.signal)
         await current()
         return this.store.get(sub.subscriptionId).subscription
       case 'context.events': {
@@ -91,8 +76,10 @@ export class UserContext implements UserContextPort {
         // The adapter authenticates its account first, then calls this exactly once at
         // the external write boundary. The durable claim prevents concurrent replays.
         let admitted = false
+        let authorityFailure: { error: unknown } | undefined
         const beforeSend = async () => {
-          await current()
+          try { await current() }
+          catch (error) { authorityFailure = { error }; throw error }
           if (!this.store.claim(sub,operationId)) denied()
           admitted = true
         }
@@ -101,6 +88,7 @@ export class UserContext implements UserContextPort {
           if (admitted && typeof result.messageId === 'string' && result.messageId.trim() && !/[\0-\x1f\x7f]/u.test(result.messageId))
             this.store.sent(sub,operationId,result.messageId)
         } catch {
+          if (authorityFailure) throw authorityFailure.error
           if (!admitted && this.store.action(sub,operationId).status === 'approved')
             throw new AgentMuxError('No message was submitted. Check the original user credential and approval, then inspect this operation.', 'CONTROL_UNAVAILABLE')
           // Once admitted only a platform receipt may replace unknown.

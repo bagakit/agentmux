@@ -1,4 +1,4 @@
-import { createHostUserContext } from './user-context-host.js'
+import { createHostContext } from './context/index.js'
 import { homeZoneId } from './mote-model.js'
 import { createAutomationAgentOwner, createHostAutomation } from './automation-owner.js'
 import { createMoteScheduleThreads, type InternalScheduleThread } from './mote-schedule-threads.js'
@@ -117,7 +117,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   let local: Awaited<ReturnType<typeof startLocalRelay>> | undefined
   let automation: ReturnType<typeof createHostAutomation> | undefined
   let goals: ReturnType<typeof createHostGoals> | undefined
-  let userContext: ReturnType<typeof createHostUserContext> | undefined
+  let userContext: ReturnType<typeof createHostContext> | undefined
   let motePresence: ReturnType<typeof createHostMotePresence> | undefined
   let mobileIncidents: ReturnType<typeof createHostMobileIncidents> | undefined
   let tailcat: ReturnType<typeof configuredTailcatListener> | undefined
@@ -215,9 +215,11 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     } }, automation)
   }
   moteMain = configurationPath && content?.files ? createHostMoteMainReader({ configurationPath, spatial: spatialState, files: content.files }) : undefined
-  if (moteMain && configurationPath && connectionOwner && options.store instanceof AgentMuxFileAgentSessionStore) {
-    userContext = createHostUserContext({ path: join(dirname(options.store.path),'user-context.sqlite'),
-      configurationPath, main: moteMain, services: connectionOwner.services })
+  if (moteMain && configurationPath && options.store instanceof AgentMuxFileAgentSessionStore) {
+    userContext = createHostContext({ path: join(dirname(options.store.path),'user-context.sqlite'),
+      configurationPath, main: moteMain,
+      agentAudience: async () => connectionOwner?.services()
+    })
   }
   const moteDialogue = moteMain && options.store instanceof AgentMuxFileAgentSessionStore ? createHostMoteDialogue({
     main: moteMain, spatial: spatialState, store: new MoteDialogueStore(join(dirname(options.store.path), 'mote-dialogue.sqlite')),

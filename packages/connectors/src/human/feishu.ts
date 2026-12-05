@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
-import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from './message.js'
+import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 
 const origin = 'https://open.feishu.cn/open-apis'
 const messages = '/im/v1/messages'
@@ -13,8 +13,8 @@ const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : invalid()
 
 /** Resolve once per operation. Rotation applies to the next operation, never between identity and I/O. */
-async function userToken(): Promise<string> {
-  const path = process.env.AGENTMUX_FEISHU_USER_TOKEN_FILE
+async function userToken(directory?: string): Promise<string> {
+  const path = process.env.AGENTMUX_FEISHU_USER_TOKEN_FILE ?? (directory && join(directory, 'feishu-user-token'))
   if (path && isAbsolute(path)) {
     try {
       const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -28,7 +28,7 @@ async function userToken(): Promise<string> {
       } finally { await file.close() }
     } catch { /* Do not expose the Host path or credentials in public errors. */ }
   }
-  throw new AgentMuxError('Set AGENTMUX_FEISHU_USER_TOKEN_FILE to an absolute, owner-only file containing a Feishu user access token.', 'FEISHU_CONTEXT_CREDENTIAL_UNAVAILABLE')
+  throw new AgentMuxError('Check the Host’s private feishu-user-token file or AGENTMUX_FEISHU_USER_TOKEN_FILE path.', 'FEISHU_CONTEXT_CREDENTIAL_UNAVAILABLE')
 }
 
 async function request(path: string, token: string, signal?: AbortSignal, body?: string): Promise<Record<string, unknown>> {
@@ -58,30 +58,49 @@ async function request(path: string, token: string, signal?: AbortSignal, body?:
   }
 }
 
-async function authenticate(source: ContextSource, signal?: AbortSignal) {
+async function authenticate(source: ContextSource, directory?: string, signal?: AbortSignal) {
   signal?.throwIfAborted()
   if (source.adapterId !== 'feishu' || !/^ou_[\w-]+$/u.test(source.accountId) || !/^oc_[\w-]+$/u.test(source.channelId))
     throw new AgentMuxError('Select a Feishu user open ID and a chat ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
-  const token = await userToken()
+  const token = await userToken(directory)
   const identity = await request('/authen/v1/user_info', token, signal)
   if (identity.open_id !== source.accountId)
     throw new AgentMuxError('The authorized Feishu user differs from the subscription. Restore the original account.', 'FEISHU_CONTEXT_ACCOUNT_MISMATCH')
   return token
 }
 
-type Window = { start: number; end: number; page?: string }
+// A null page is the first, still uncommitted page. An absent page marks a completed window.
+type Window = { start: number; end: number; page?: string | null; probe?: string; count?: number }
+function encode(source: ContextSource, window: Window) {
+  return JSON.stringify({ accountId: source.accountId, channelId: source.channelId, ...window })
+}
 function windowFor(source: ContextSource, cursor: string | null): Window {
   const now = Math.floor(Date.now() / 1000)
-  if (cursor === null) return { start: now - 86400, end: now }
+  if (cursor === null) return { start: now - 86400, end: now, page: null }
   let saved: Record<string, unknown>
   try { saved = record(JSON.parse(cursor)) } catch { return invalid() }
   const { accountId, channelId, start, end, page } = saved
   if (accountId !== source.accountId || channelId !== source.channelId || typeof start !== 'number' || !Number.isSafeInteger(start) ||
       typeof end !== 'number' || !Number.isSafeInteger(end) || start < 0 || start >= end) return invalid()
-  if (page !== undefined) return { start, end, page: feishuIdentity(page) }
+  if (page === null) return { start, end, page }
+  if (page !== undefined) {
+    const { probe, count } = saved
+    if (count !== undefined && (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1)) return invalid()
+    return { start, end, page: feishuIdentity(page), probe: feishuIdentity(probe ?? page), count: count ?? 1 }
+  }
   // Revisit the boundary second. The Host deduplicates by the exact source and message ID.
   if (now < end) return invalid()
   return { start: end - 1, end: now }
+}
+
+function advance(window: Window, next: string | undefined): Window {
+  const { start, end, page, probe } = window
+  if (!next) return { start, end }
+  // Compare against one checkpoint per doubling interval. Even long token cycles
+  // are detected without growing a token list across pages or process restarts.
+  if (next === page || next === probe) return invalid()
+  const count = (window.count ?? 0) + 1
+  return { start, end, page: next, count, probe: !probe || (count & (count - 1)) === 0 ? next : probe }
 }
 
 function project(item: unknown, chat: string): ContextSignal {
@@ -122,26 +141,39 @@ function project(item: unknown, chat: string): ContextSignal {
   return parseContextSignal(event)
 }
 
+function matchesText(body: unknown, expected: string) {
+  try {
+    const { content } = record(body)
+    return typeof content === 'string' && feishuTextBody(content) === expected
+  } catch { return false }
+}
+
 /** Host-only user channel. Never consult a Bot binding, application token or the CLI's active profile. */
-export function createFeishuContextChannel(): UserContextChannel {
+export function createFeishuContextChannel(directory?: string): UserContextChannel {
   return {
     adapterId: 'feishu',
-    async collect(input, cursor, signal) {
+    openWindow(source, cursor) {
+      const { start, end } = windowFor(source, cursor)
+      return encode(source, { start, end, page: null })
+    },
+    async collect(input, cursor, assertCurrent, signal) {
       const source = { ...input }
-      const { start, end, page } = windowFor(source, cursor)
-      const token = await authenticate(source, signal)
+      const window = windowFor(source, cursor)
+      const { start, end, page } = window
+      const token = await authenticate(source, directory, signal)
       const query = new URLSearchParams({
         container_id_type: 'chat', container_id: source.channelId, sort_type: 'ByCreateTimeAsc',
         page_size: String(pageSize), start_time: String(start), end_time: String(end), card_msg_content_type: 'user_card_content'
       })
       if (page) query.set('page_token', page)
+      await assertCurrent()
       signal?.throwIfAborted()
       const data = await request(messages + '?' + query, token, signal)
       if (!Array.isArray(data.items) || data.items.length > pageSize || typeof data.has_more !== 'boolean') return invalid()
       const next = data.has_more ? feishuIdentity(data.page_token) : undefined
-      if (next && next === page) return invalid()
+      const continuation = advance(window, next)
       const events = data.items.map(item => project(item, source.channelId))
-      return { events, cursor: JSON.stringify({ accountId: source.accountId, channelId: source.channelId, start, end, page: next }), more: data.has_more }
+      return { events, cursor: encode(source, continuation), more: data.has_more }
     },
     async send(input, { operationId, text }, assertCurrent, signal) {
       const source = { ...input }
@@ -149,12 +181,14 @@ export function createFeishuContextChannel(): UserContextChannel {
       const body = JSON.stringify({ receive_id: source.channelId, msg_type: 'text', content: JSON.stringify({ text }), uuid })
       if (!operationId.trim() || !text.trim() || Buffer.byteLength(body) > FEISHU_MESSAGE_BODY_BYTES)
         throw new AgentMuxError('Check the approved operation and encoded Feishu message size.', 'FEISHU_CONTEXT_SEND_INVALID')
-      const token = await authenticate(source, signal)
+      const token = await authenticate(source, directory, signal)
       await assertCurrent()
       signal?.throwIfAborted()
       const data = await request(messages + '?receive_id_type=chat_id', token, signal, body)
       const sender = data.sender as Record<string, unknown> | undefined
-      if (data.chat_id !== source.channelId || sender?.sender_type !== 'user' || sender.id !== source.accountId ||
+      if (data.msg_type !== undefined && data.msg_type !== 'text' ||
+          data.body !== undefined && !matchesText(data.body, text) ||
+          data.chat_id !== source.channelId || sender?.sender_type !== 'user' || sender.id !== source.accountId ||
           sender.id_type !== 'open_id' || typeof data.message_id !== 'string' || !/^om_[\w-]+$/u.test(data.message_id))
         throw new AgentMuxError('Feishu receipt does not confirm the user, chat and message. Inspect the original operation.', 'FEISHU_CONTEXT_SEND_UNCONFIRMED')
       return { messageId: data.message_id }

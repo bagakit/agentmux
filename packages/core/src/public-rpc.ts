@@ -27,7 +27,7 @@ import { MOTE_DIALOGUE_METHODS, type MoteDialogueParamsMap, type MoteDialogueRes
 import { AGENT_PROGRESS_METHODS, type AgentProgressParams, type AgentProgressResults } from './agent-progress.js'
 import { MOTE_DIRECT_METHODS, type MoteDirectMethod, type MoteDirectParamsMap, type MoteDirectResultMap } from './mote/direct.js'
 import { MOTE_GROUP_METHODS, type MoteGroupMethod, type MoteGroupParamsMap, type MoteGroupResultMap } from './mote/group.js'
-import { USER_CONTEXT_METHODS, type UserContextMethod, type UserContextParamsMap, type UserContextResultMap } from './user-context.js'
+import { USER_CONTEXT_METHODS, type UserContextMethod, type UserContextParamsMap, type UserContextResultMap } from './context/amux.js'
 import { MOTE_CHAT_RPC_METHODS } from './mote/chat-codec.js'
 import { AGENT_LEARNING_METHODS, type AgentLearningMethod, type AgentLearningParamsMap, type AgentLearningResultMap } from './agent-learning.js'
 import { CAPSULE_METHODS, type CapsuleParamsMap, type CapsuleResultMap } from '@agentmux/capsule'

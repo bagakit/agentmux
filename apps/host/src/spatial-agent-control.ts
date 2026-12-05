@@ -13,7 +13,7 @@ import { parseAgentOpenLaunchFields } from '@agentmux/core/agent-open-contract'
 import { isLocalTakeoverResource, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { readOriginalMoteConfiguration, ScratchTopics } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
-import { configuredProfileAgentContext } from './mote-user-profile.js'
+import { configuredProfileAgentContext } from './context/human/profile.js'
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const canReadSourceExecution = (context: AgentMuxRpcCallContext) => Boolean(context.caller ||

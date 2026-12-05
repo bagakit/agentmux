@@ -889,7 +889,7 @@ export async function readMoteResourceConfiguration(path: string, resource: Pick
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.workspaces)) return fail()
   const found = raw.workspaces.filter((value): value is ScratchWorkspace => !!value && typeof value === 'object' && value.id === resource.workspaceId)
   if (found.length !== 1 || typeof found[0]!.path !== 'string' || typeof found[0]!.hostId !== 'string') return fail()
-  const { configuredProfileAgentContext } = await import('./mote-user-profile.js')
+  const { configuredProfileAgentContext } = await import('./context/human/profile.js')
   const context = configuredProfileAgentContext(raw.profile)
   return { workspace: { id: found[0]!.id, hostId: found[0]!.hostId, path: found[0]!.path }, ...(context ? { profileContext: context } : {}) }
 }

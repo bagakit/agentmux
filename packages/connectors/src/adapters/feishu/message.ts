@@ -1,10 +1,8 @@
-/** Native message request body limit, measured after JSON encoding. */
-export const FEISHU_MESSAGE_BODY_BYTES = 30 * 1024
-
 import { isDeepStrictEqual } from 'node:util'
-import { AgentMuxError } from '@agentmux/core'
 import type { ConnectionApplication } from '@agentmux/core/connections'
 import type { VerifiedIngressEvent } from '../../durable-ingress.js'
+import { feishuFailure, feishuIdentity, feishuObject as object, feishuTextBody } from './protocol.js'
+export { FEISHU_MESSAGE_BODY_BYTES, feishuFailure, feishuIdentity, feishuTextBody } from './protocol.js'
 
 export const FEISHU_MESSAGE_EVENT = 'im.message.receive_v1'
 
@@ -21,17 +19,6 @@ export type FeishuMessageEvent = {
   }
 }
 
-export function feishuFailure(code: string): never {
-  throw new AgentMuxError('The original Feishu operation could not be confirmed. Existing Agents are retained.', code)
-}
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) feishuFailure('FEISHU_EVENT_INVALID')
-  return value as Record<string, unknown>
-}
-export function feishuIdentity(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > 16_384 || /[\u0000-\u001f\u007f]/u.test(value)) feishuFailure('FEISHU_IDENTITY_INVALID')
-  return value
-}
 /** Read only the original typed platform envelope. Unknown extension fields stay in the durable raw payload. */
 export function readFeishuMessage(raw: string, application: ConnectionApplication): FeishuMessageEvent {
   let parsed: unknown
@@ -51,15 +38,6 @@ export function readFeishuMessage(raw: string, application: ConnectionApplicatio
   }
   if (sender.sender_type === 'user') feishuIdentity(object(sender.sender_id).open_id)
   return parsed as FeishuMessageEvent
-}
-
-/** Decode text only. The authenticated caller records unsupported projection separately from transport validity. */
-export function feishuTextBody(content: string): string {
-  let decoded: unknown
-  try { decoded = JSON.parse(content) } catch { return feishuFailure('FEISHU_CONTENT_INVALID') }
-  const value = object(decoded)
-  if (typeof value.text !== 'string') feishuFailure('FEISHU_CONTENT_INVALID')
-  return value.text
 }
 
 /** A shared group is a reference in the original conversation, not a new binding. */

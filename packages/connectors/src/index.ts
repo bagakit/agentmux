@@ -17,7 +17,8 @@ export * from './core-conversation-port.js'
 export * from './durable-ingress.js'
 export * from './connection-receivers.js'
 export * from './core-ingress-port.js'
-export * from './platform-adapters.js'
+export * from './agent/index.js'
+export * from './human/index.js'
 
 export * from './connection-enrollment-adapter.js'
 export * from './connection-enrollment.js'
@@ -32,4 +33,3 @@ export { MoteChatHost, composeMoteChatBindings, type MoteChatAgentPort, type Mot
 
 export * from './connection-services.js'
 export * from './mote-connection-operations.js'
-export { createFeishuContextChannel } from './adapters/feishu/context-channel.js'

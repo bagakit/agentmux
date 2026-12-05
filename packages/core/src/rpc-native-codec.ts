@@ -60,7 +60,7 @@ import { parseAgentAutomationTarget, parseAgentAutomationInspection } from './ag
 import { isMobileAssetsMethod, parseMobileAssetsParams, parseMobileAssetsResult, parseMobileWebReportParams, parseMobileWebReportReceipt } from './mobile-web-codec.js'
 import { parseExternalConversationReceipt } from './external-conversation.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult } from './agent-learning.js'
-import { isUserContextMethod, parseUserContextParams, parseUserContextResult } from './user-context.js'
+import { isUserContextMethod, parseUserContextParams, parseUserContextResult } from './context/amux.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
 import { parseCapsuleInputRequest, parseCapsuleInputResult } from './capsule-input.js'
 import { isCapsuleMethod, parseCapsuleRpcParams, parseCapsuleRpcResult } from './capsule.js'

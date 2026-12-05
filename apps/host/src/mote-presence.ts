@@ -53,7 +53,7 @@ function originalRoleMappings(graph: AgentMuxSpatialGraph) {
 export function createHostMotePresence(options: {
   configurationPath: string; spatial: AgentMuxSpatialStateStore; files: AgentMuxRpcFilesOwner
   main: MoteMainReader; schedules: ContinuousProgressLoopManager
-  contextHeartbeat?(target: MotePreferencesTarget, loop: ContinuousProgressLoop): Promise<void>
+  contextHeartbeat?(target: MotePreferencesTarget, loop: ContinuousProgressLoop): Promise<boolean>
   roles?: ReturnType<typeof createMoteMainObservation>
   clients(): readonly { hostId: string; client: GoalExecutionClient }[]
   subscribeClients?(listener: () => void): () => void
@@ -149,6 +149,8 @@ export function createHostMotePresence(options: {
       targets.delete(id)
       dirty.delete(id)
       readings.delete(id)
+      contextIssues.delete(id)
+      contextChecks.delete(id)
       retries.delete(id)
     }
     if (retired.size) for (const [source, owner] of sourceTargets) if (retired.has(owner)) sourceTargets.delete(source)
@@ -326,16 +328,19 @@ export function createHostMotePresence(options: {
     await Promise.all(jobs)
   } })
   const contextIssues = new Map<string,string>()
+  const contextChecks = new Map<string,Promise<boolean>>()
   const releaseScheduleEvents = options.schedules.subscribe(loop => {
     const id = loop.managedSource && sourceTargets.get(loop.managedSource.sourceId)
     if (id) {
       dirty.add(id)
       const target = targets.get(id)
       if (target && options.contextHeartbeat && loop.lastOutcome === 'sent' && !loop.pendingCompletion) {
-        void options.contextHeartbeat(target,loop).then(() => {
-          contextIssues.delete(id)
+        const check = options.contextHeartbeat(target,loop)
+        contextChecks.set(id,check)
+        void check.then(checked => {
+          if (checked && contextChecks.get(id) === check) contextIssues.delete(id)
         }, () => {
-          if (!closed) contextIssues.set(id,'User Context could not check this heartbeat. Inspect context ls and retry context sync. Other heartbeat work is unchanged.')
+          if (!closed && contextChecks.get(id) === check) contextIssues.set(id,'User Context could not check this heartbeat. Inspect context ls and retry context sync. Other heartbeat work is unchanged.')
         })
       }
     }

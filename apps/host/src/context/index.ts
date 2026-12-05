@@ -1,0 +1,32 @@
+import { AgentMuxError, type ContinuousProgressLoop, type UserContextChannel } from '@agentmux/core'
+import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { privateAgentCheck, type AgentAudience } from './connectors/agent.js'
+import { readOriginalMoteConfiguration } from '../mote-resources.js'
+import type { UserProfile } from './human/profile.js'
+import { createMoteContext, type MoteContextOptions } from './mote/index.js'
+import { ContextMux } from './amux/index.js'
+
+export function createHostContext(options: {
+  main: MoteContextOptions['main']
+  agentAudience: AgentAudience
+  path: string
+  configurationPath: string
+  channels?: readonly UserContextChannel[]
+}) {
+  const mote = createMoteContext({ main: options.main, assertPrivateAgent: privateAgentCheck(options.agentAudience) })
+  const owner = new ContextMux({
+    path: options.path,
+    ...(options.channels ? { channels: options.channels } : {}),
+    async profile() {
+      const config = await readOriginalMoteConfiguration(options.configurationPath)
+      if (!config || typeof config !== 'object') throw new AgentMuxError('Check the original user profile settings.', 'CONTROL_UNAVAILABLE')
+      return (config as { profile?: Partial<UserProfile> }).profile
+    },
+    authorize: mote.authorize
+  })
+  return {
+    owner,
+    heartbeat: (target: MotePreferencesTarget, loop: ContinuousProgressLoop) => mote.heartbeat(owner, target, loop),
+    close() { mote.close(); owner.close() }
+  }
+}

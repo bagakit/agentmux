@@ -1,21 +1,9 @@
-import { AgentMuxError } from './errors.js'
-import { rpcRecord } from './rpc-data.js'
-import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
+import { rpcRecord } from '../rpc-data.js'
+import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from '../mote/preferences.js'
+import { id, integer, invalid, parseContextSource, parseContextSignal, protocol, sameSource,
+  type Code, type ContextSignal, type ContextSource } from './human.js'
 
-/** User-account channels have no bot binding, raw credentials or caller-selected API path. */
-export type ContextSource = { adapterId: string; accountId: string; channelId: string }
-const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'other'] as const
-export type ContextSignal = {
-  id: string; kind: typeof kinds[number]; senderId: string; at: number; text: string
-  parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
-}
-export type UserContextChannel = {
-  adapterId: string
-  collect(source: ContextSource, cursor: string | null, signal?: AbortSignal): Promise<{ events: ContextSignal[]; cursor: string; more: boolean }>
-  /** Authenticate the source account first. Await assertCurrent exactly once just before the external write.
-   * Rejection prohibits the write. Never retry after admission. Verify the destination, sender and receipt. */
-  send(source: ContextSource, input: { operationId: string; text: string }, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<{ messageId: string }>
-}
+/** Only this contract joins a human source to a specific Mote and its independent review position. */
 type Ref = { subscriptionId: string }
 type Action = Ref & { operationId: string }
 type Grant = Ref & { userId: 'local'; source: ContextSource; target: MotePreferencesTarget }
@@ -26,7 +14,7 @@ export type UserContextParamsMap = {
   'context.revoke': Ref
   'context.ls': { target: MotePreferencesTarget; after?: string }
   'context.profile': Ref
-  'context.sync': Ref
+  'context.sync': Ref & { restartWindow?: true }
   'context.events': Ref & { after?: number; limit?: number }
   'context.read': Ref & { sequence: number }
   'context.review': Ref & { sequence: number }
@@ -59,34 +47,7 @@ export const USER_CONTEXT_METHODS = {
 } as const satisfies Record<UserContextMethod, 'short' | 'long'>
 export const isUserContextMethod = (value: unknown): value is UserContextMethod =>
   typeof value === 'string' && Object.hasOwn(USER_CONTEXT_METHODS, value)
-type Code = 'CONTROL_PROTOCOL_ERROR' | 'INVALID_CONTROL_REQUEST'
-const protocol = 'CONTROL_PROTOCOL_ERROR'
-function invalid(code: Code = protocol): never { throw new AgentMuxError('Expected exact User Context identities, bounds and receipt.', code) }
-function id(v: unknown, code: Code = protocol): string {
-  if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[\0-\x1f\x7f]/u.test(v)) invalid(code)
-  return v
-}
-function integer(v: unknown, code: Code = protocol, min = 0): number {
-  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < min) invalid(code)
-  return v
-}
-export function parseContextSource(value: unknown, code: Code = protocol): ContextSource {
-  const p = rpcRecord(value, ['adapterId','accountId','channelId'], code)
-  return { adapterId: id(p.adapterId, code), accountId: id(p.accountId, code), channelId: id(p.channelId, code) }
-}
-const sameSource = (a: ContextSource, b: ContextSource) => a.adapterId === b.adapterId && a.channelId === b.channelId && a.accountId === b.accountId
-export function parseContextSignal(value: unknown): ContextSignal {
-  const p = rpcRecord(value, ['id','kind','senderId','at','text','parentId','threadId','mentions','resources'], protocol)
-  if (!kinds.includes(p.kind as ContextSignal['kind']) || typeof p.text !== 'string' || p.text.length > 65536) invalid()
-  id(p.id); id(p.senderId); integer(p.at)
-  for (const field of ['parentId','threadId']) if (field in p) id(p[field])
-  for (const list of [p.mentions,p.resources]) if (list !== undefined) {
-    if (!Array.isArray(list) || list.length > 256) invalid()
-    for (const item of list) id(item)
-  }
-  if (JSON.stringify(p).length > 131072) invalid()
-  return p as ContextSignal
-}
+
 function body(v: unknown, code: Code): string {
   if (typeof v !== 'string' || !v.trim() || v.length > 4096 || v.includes('\0')) invalid(code)
   return v
@@ -95,7 +56,7 @@ export function parseUserContextParams<M extends UserContextMethod>(method: M, v
   const code = 'INVALID_CONTROL_REQUEST'
   const keys = {
     'context.subscribe': ['userId','source','target'], 'context.revoke': [], 'context.ls': ['target','after'],
-    'context.profile': [], 'context.sync': [], 'context.events': ['after','limit'], 'context.read': ['sequence'],
+    'context.profile': [], 'context.sync': ['restartWindow'], 'context.events': ['after','limit'], 'context.read': ['sequence'],
     'context.review': ['sequence'], 'context.approve': ['operationId','source','text'], 'context.send': ['operationId'], 'context.inspect': ['operationId']
   } as const
   if (!isUserContextMethod(method)) invalid(code)
@@ -107,6 +68,7 @@ export function parseUserContextParams<M extends UserContextMethod>(method: M, v
   if (method === 'context.approve') body(p.text, code)
   if (method === 'context.approve' || method === 'context.send' || method === 'context.inspect') id(p.operationId, code)
   if (method === 'context.read' || method === 'context.review') integer(p.sequence, code, 1)
+  if ('restartWindow' in p && p.restartWindow !== true) invalid(code)
   if ('after' in p) method === 'context.ls' ? id(p.after, code) : integer(p.after, code)
   if ('limit' in p && integer(p.limit, code, 1) > 20) invalid(code)
   return structuredClone(p) as UserContextParamsMap[M]

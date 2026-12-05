@@ -15,7 +15,7 @@ export function denied(): never {
 }
 
 /** One local owner. Channel checkpoints and consumer marks have different keys and commit boundaries. */
-export class UserContextStore {
+export class ContextStore {
   private database?: DatabaseSync
   private closed = false
   constructor(private readonly path: string) {}
@@ -94,11 +94,16 @@ export class UserContextStore {
     const subscriptions = ids.slice(0,50).map(row => this.get(String(row.id)).subscription)
     return { subscriptions, next: ids.length > 50 ? subscriptions.at(-1)!.subscriptionId : null }
   }
+  /** Save an uncommitted first window before I/O. Reopening cannot slide it past missed messages. */
+  begin(source: ContextSource, cursor: string) {
+    if (!this.db.prepare('UPDATE channels SET cursor=? WHERE source=? AND cursor IS NULL')
+      .run(cursor,sourceKey(source)).changes) conflict()
+  }
   fail(source: ContextSource, cursor: string | null) {
     this.db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
       .run('Collection unconfirmed. Check the original account and channel permissions, then retry context sync.',sourceKey(source),cursor)
   }
-  append(sub: ContextSubscription, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
+  append(sub: Pick<ContextSubscription, 'source' | 'subscriptionId'>, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
     const key = sourceKey(sub.source)
     this.transaction(db => {
       if (!this.get(sub.subscriptionId).subscription.active) denied()

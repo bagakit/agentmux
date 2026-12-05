@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { parsePreparedAuthorProfile, readSessionHistoryImageBytes as imageBytes, type AgentPreparedAuthorProfile } from '@agentmux/core'
-import { resolveUserProfile, validProfileAvatar, type UserProfile } from './mote-user-profile.js'
+import { resolveUserProfile, validProfileAvatar, type UserProfile } from './context/human/profile.js'
 
 /** The original human producer prepares display data; receivers never substitute their own profile. */
 export function preparePublicUserProfile(input?: Partial<UserProfile>): AgentPreparedAuthorProfile | undefined {
