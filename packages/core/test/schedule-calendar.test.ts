@@ -1,7 +1,7 @@
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
 import { liveScheduleIntents, scheduleIntentPrompt, scheduleDefinitionPrompt } from '../src/continuous-progress-definition.js'
-import { editedScheduleOccurrence, latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
+import { pinSchedulePromptTarget, schedulePromptSelection, editedScheduleOccurrence, latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
 import type { ContinuousProgressLoop } from '../src/continuous-progress-scheduler.js'
 import type { AgentScheduleCalendar } from '../src/agent-schedule.js'
 
@@ -172,4 +172,18 @@ it('reads sparse direct edits once across a lifecycle change and stops at a matc
   const bodies = Array.from(liveScheduleIntents(record, base.nextCheckAt - 1), scheduleIntentPrompt)
   expect(bodies).toEqual([...entries.map(entry => entry.prompt).reverse(), base.prompt])
   expect(reads).toBeLessThanOrEqual(entries.length + 1)
+})
+
+it('pins a moved default before a concurrent tick without redirecting a late edit', () => {
+  const { calendar: _, ...base } = saved()
+  const originalAt = base.nextCheckAt, nextCheckAt = originalAt + 5000
+  const record = { ...base, everyMs: 60000, nextCheckAt,
+    occurrenceOverrides: { anchorAt: originalAt, entries: [{ originalAt, at: nextCheckAt }] } }
+  const request = Object.freeze({})
+  const target = pinSchedulePromptTarget(record, request)
+  expect(request).toEqual({})
+  expect(schedulePromptSelection(record, target, nextCheckAt - 1)).toEqual({ scope: 'single', originalAt })
+  const advanced = { ...record, nextCheckAt: originalAt + 60000, lastOccurrenceAt: nextCheckAt }
+  expect(() => schedulePromptSelection(advanced, target, nextCheckAt)).toThrowError(/read-only/)
+  expect(schedulePromptSelection(advanced, pinSchedulePromptTarget(advanced, { scope: 'all' }), nextCheckAt)).toEqual({ scope: 'all' })
 })
