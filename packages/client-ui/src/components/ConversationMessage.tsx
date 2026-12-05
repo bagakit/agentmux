@@ -368,8 +368,14 @@ export function ConversationMessage({
   const recordedUnknown = recordedIdentity && recordedSpeaker?.role === 'unknown'
   const declaredDirect = unverifiedEnvelope && envelopeDetails?.declaredAgentSessionId != null
   const missingAuthor = recordedUnknown && !isDeclaredSender && !declaredChannelSender
+  const speechAgent = recordedSpeaker?.role === 'agent' && agentReference && !agentReference.declared &&
+    !compact && !embeddedContent && !nativeCollaboration && !isTraceOnly && !continuation &&
+    (messagePhase !== 'progress' || !isPeerAgent && !recordedIdentity)
+  const replyByline = speechAgent && recordedSpeaker.id === conversationSessionId && !recordedIdentity &&
+    recordRole === 'message' && messagePhase !== 'progress' && status === 'complete'
+  const avatarSize = replyByline ? 18 : undefined
   const described = speaker?.role === 'external' ? describeSpeaker?.(speaker)
-    : agentReference && !recordedUnknown && !unverifiedEnvelope ? describeSpeaker?.(agentReference.speaker, undefined, agentReference.declared ? 'declared' : undefined) : undefined
+    : agentReference && !recordedUnknown && !unverifiedEnvelope ? describeSpeaker?.(agentReference.speaker, avatarSize, agentReference.declared ? 'declared' : undefined) : undefined
   const channelRoomLabel = described?.channelConversationLabel
   const referenceName = described?.name && described.name !== agentReference?.speaker.id ? described.name : undefined
   const senderName = referenceName ?? (agentReference?.declared ? prefix?.packet?.name : name) ?? 'Agent'
@@ -383,9 +389,6 @@ export function ConversationMessage({
     : speaker?.role === 'external' ? described?.name ?? externalSpeakerLabel(speaker)
     : speaker?.role === 'human' ? conversationHumanName(speaker, selfLabel)
     : described?.name ?? name ?? (isPeerAgent ? speaker.id : isSystemContext ? 'AgentMux' : speaker ? 'Assistant' : 'Activity')
-  const speechAgent = recordedSpeaker?.role === 'agent' && agentReference && !agentReference.declared &&
-    !compact && !embeddedContent && !nativeCollaboration && !isTraceOnly && !continuation &&
-    (messagePhase !== 'progress' || !isPeerAgent && !recordedIdentity)
   const person = speechAgent
     ? { name: senderName, identified: true, sessionId: recordedSpeaker.id, key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker.id]) }
     : !bodyFirst && !agentReference && !isDeclaredSender && (cardRole === 'human' || cardRole === 'external')
@@ -531,7 +534,11 @@ export function ConversationMessage({
     : channelApplication ? <ChannelProfileAvatar key={described?.channelProfile?.checkedAt} url={described?.channelProfile?.profile?.avatarUrl}>
       <span className="conversation-channel-avatar">{Array.from(displayName)[0]?.toUpperCase()}</span>
     </ChannelProfileAvatar>
-      : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({ speaker: avatarSpeaker, name: recordedUnknown || unverifiedEnvelope ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName, project: described?.project, providerId: displayProvider }) : platform.renderIcon('neutral', 12)
+      : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({
+        speaker: avatarSpeaker, ...(avatarSize ? { size: avatarSize } : {}),
+        name: recordedUnknown || unverifiedEnvelope ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName,
+        project: described?.project, providerId: displayProvider,
+      }) : platform.renderIcon('neutral', 12)
   const card = {
     avatar,
     badges: <>
@@ -630,7 +637,8 @@ export function ConversationMessage({
       data-status={status}
       data-trace-only={isTraceOnly ? 'true' : undefined}
       bubble={!unverifiedEnvelope && messagePhase !== 'progress' && !compact && !isTraceOnly && (cardRole === 'agent' || cardRole === 'human' || cardRole === 'external')}
-      data-message-layout={!unverifiedEnvelope && messageLayout === 'stacked' && messagePhase !== 'progress' && !compact && !isTraceOnly && (cardRole === 'human' || cardRole === 'external') ? 'stacked' : undefined}
+      data-message-layout={replyByline || (!unverifiedEnvelope && messageLayout === 'stacked' && messagePhase !== 'progress' &&
+        !compact && !isTraceOnly && (cardRole === 'human' || cardRole === 'external')) ? 'stacked' : undefined}
     >
       {referenceEvidence && firstText !== undefined ? <div className="log-turn__head">
         <div className="log-turn__identity"><div className="log-turn__title">
