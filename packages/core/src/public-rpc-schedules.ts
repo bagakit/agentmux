@@ -9,7 +9,7 @@ import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import { parseAgentScheduleCheckIn, parseAgentScheduleTiming, type AgentScheduleTiming } from './agent-schedule.js'
 import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } from './agent-prompt-condition.js'
 import { continuousProgressRequestDigest, isAgentSchedule, matchesAutomationTarget, sameContinuousProgressTarget, validateContinuousProgressPause, type AutomationAgentScope, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
-import { supportsScheduleOccurrenceOverrides } from './schedule-calendar.js'
+import { supportsScheduleOccurrenceOverrides, type SchedulePromptTarget } from './schedule-calendar.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { isMoteScheduleThreadPolicy, moteScheduleInputOperationId, parseMoteScheduledWork, type MoteScheduledWork, type MoteWorkPublication } from './mote/scheduled-work.js'
 import { parseScheduleCatalogEntry, parseScheduleDefinitionReference, parseSchedulePluginTiming, parseSavedScheduleSubscription, type RecurringScheduleTiming, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
@@ -22,6 +22,7 @@ export { moteScheduleInputOperationId } from './mote/scheduled-work.js'
 export type { MoteWorkOccurrence, MoteWorkPublication, MoteScheduleThreadPolicy, MoteInternalSchedule } from './mote/scheduled-work.js'
 
 export type ScheduleMutation = { scheduleId: string; expectedRevision: number; operationId: string }
+export type SchedulePromptUpdate = ScheduleMutation & SchedulePromptTarget & { prompt: string; everyMs?: never }
 export type ScheduleThreadMigration = {
   operationId: string
   expectedRevision: number
@@ -182,7 +183,7 @@ export type ScheduleParamsMap = {
   'schedule.create': ScheduleCreate
   'schedule.occurrence.edit': ScheduleOccurrenceEdit
   'schedule.migrate': ScheduleMutation & ScheduleMigrationDestination & { prompt?: string }
-  'schedule.update': ScheduleMutation & ({ everyMs: number; prompt?: never; scope: 'future' | 'all'; originalAt?: never } | { prompt: string; everyMs?: never; scope?: 'single' | 'future' | 'all'; originalAt?: number })
+  'schedule.update': SchedulePromptUpdate | ScheduleMutation & { everyMs: number; prompt?: never; scope: 'future' | 'all'; originalAt?: never }
   'schedule.pause': ScheduleMutation
   'schedule.resume': ScheduleMutation
   'schedule.cancel': ScheduleMutation

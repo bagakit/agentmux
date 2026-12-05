@@ -1,4 +1,4 @@
-import type { SchedulePromptSelection } from './continuous-progress-definition.js'
+import { scheduleOriginalAt, type SchedulePromptSelection } from './continuous-progress-definition.js'
 import { AgentMuxError } from './errors.js'
 import { DateTime } from 'luxon'
 import { nextIntervalOccurrence } from '@agentmux/cadence'
@@ -90,13 +90,20 @@ export function isRegularScheduleOccurrence(record: Readonly<ContinuousProgressL
   return regularScheduleAt(record, at, 1) === at
 }
 
-/** Resolve the edit once at the original scheduler, before publishing any new body. */
-export function schedulePromptSelection(record: ContinuousProgressLoop,
-  request: { scope?: 'single' | 'future' | 'all'; originalAt?: number }, now: number): SchedulePromptSelection {
+export type SchedulePromptTarget = { scope?: SchedulePromptSelection['scope']; originalAt?: number }
+
+/** Capture the implicit slot before asynchronous work, without changing the caller's operation digest. */
+export function pinSchedulePromptTarget(record: ContinuousProgressLoop, request: SchedulePromptTarget): SchedulePromptTarget {
+  if (request.scope === 'future' || request.scope === 'all' || request.originalAt !== undefined) return request
+  return { scope: 'single', originalAt: scheduleOriginalAt(record, record.nextCheckAt) }
+}
+
+/** Validate at preparation and again at publication against the current clock and claim. */
+export function schedulePromptSelection(record: ContinuousProgressLoop, request: SchedulePromptTarget, now: number): SchedulePromptSelection {
   const { scope = 'single' } = request
   const cutoff = Math.max(now, record.lastOccurrenceAt ?? -1)
   const edits = record.occurrenceOverrides?.entries
-  const originalAt = request.originalAt ?? edits?.find(edit => edit.at === record.nextCheckAt)?.originalAt ?? record.nextCheckAt
+  const originalAt = request.originalAt ?? scheduleOriginalAt(record, record.nextCheckAt)
   const moved = edits?.find(edit => edit.originalAt === originalAt)
   const effective = moved ? moved.at : originalAt
   const repeating = supportsScheduleOccurrenceOverrides(record)
@@ -189,8 +196,8 @@ export function projectScheduleOccurrences(records: readonly Readonly<Continuous
   for (const record of records) {
     if (!isAgentSchedule(record)) continue
     const edits = record.occurrenceOverrides?.entries ?? []
-    const moved = edits.find(change => change.at === record.nextCheckAt && change.originalAt !== change.at)
-    add(record, record.nextCheckAt, 'next-due', undefined, moved?.originalAt)
+    const original = scheduleOriginalAt(record, record.nextCheckAt)
+    add(record, record.nextCheckAt, 'next-due', undefined, original === record.nextCheckAt ? undefined : original)
     for (const edit of edits) if (edit.at === null) add(record, edit.originalAt, 'skipped')
     // This is the plan's timestamp of the last Host-accepted input, not its actual
     // delivery wall clock, a completed Agent task or a replay of all past occurrences.

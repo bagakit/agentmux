@@ -11,7 +11,7 @@ import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideFutureProgress, matchesAutomationTarget, mintObjectId, isOriginalProgressCreation, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
 import type { createAutomationAgentOwner } from './automation-owner.js'
 import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
-import { schedulePromptSelection, nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, nextRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
+import { pinSchedulePromptTarget, schedulePromptSelection, type SchedulePromptTarget, nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, nextRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
 import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE, parseAgentScheduleTiming, type AgentScheduleTiming } from '@agentmux/core/schedule'
@@ -21,7 +21,7 @@ import { agentPromptInputId, projectContinuousProgressInput, type ContinuousProg
 import { readMigratedScheduleHistory } from './schedule-migration-history.js'
 import { scheduledDefinitionOperation } from './scheduled-input-source.js'
 import { motePresenceSourceId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, liveScheduleIntents, scheduleDefinitionPrompt, scheduleOccurrenceIntent, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
+import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, type SchedulePromptUpdate, liveScheduleIntents, scheduleDefinitionPrompt, scheduleOccurrenceIntent, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
 import type { createMoteScheduleThreads, InternalScheduleThread, WorkspaceScheduleThread } from './mote-schedule-threads.js'
 import type { createHostMoteMainReader } from './mote-dialogue.js'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
@@ -70,7 +70,7 @@ type DefinitionChange = {
   loopId: string; expectedRevision: number; expectedDefinition: ContinuousProgressDefinitionReference
   operationId: string; requestDigest: string; actor: ContinuousProgressGuidanceAdoption['actor']
   guidanceRevision: string; publishedOnly?: true
-} & ({ guidance: string; prompt?: never } | { prompt: string; guidance?: never; request: Extract<ScheduleParamsMap['schedule.update'], { prompt: string }> })
+} & ({ guidance: string; prompt?: never } | { prompt: string; guidance?: never; request: SchedulePromptTarget })
 type LoopMutationFence = { prepare(): Promise<void>; assertCurrent(): void }
 
 // These are original execution/scheduler facts. Human-facing explanations and
@@ -1255,13 +1255,9 @@ export class ContinuousProgressLoopManager {
         const actor = context?.principal
         if (context?.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device')
           throw new AgentMuxError('Editing the original schedule prompt requires an authenticated user or device at its Host.', 'CONTROL_PERMISSION_DENIED')
-        // Pin the implicit target before awaiting a concurrent check. The digest
-        // still identifies the caller's original request on a later retry.
-        const target = (p.scope ?? 'single') === 'single' && p.originalAt === undefined
-          ? { ...p, originalAt: loop.occurrenceOverrides?.entries.find(entry => entry.at === loop.nextCheckAt)?.originalAt ?? loop.nextCheckAt }
-          : p
+        const target = pinSchedulePromptTarget(loop, p)
         if (loop.threadSpace || loop.moteWork?.kind === 'internal') {
-          const schedule = await this.updateThreadPrompt(target, digest, { kind: actor.kind, id: actor.id }, context)
+          const schedule = await this.updateThreadPrompt(p, target, digest, { kind: actor.kind, id: actor.id }, context)
           return { ...scope, schedule, diskDurability: 'confirmed' } as ScheduleResultMap[M]
         }
         const qualify = async (current: ContinuousProgressLoop) => {
@@ -1365,7 +1361,7 @@ export class ContinuousProgressLoopManager {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
-  private async updateThreadPrompt(request: Extract<ScheduleParamsMap['schedule.update'], { prompt: string }>, requestDigest: string,
+  private async updateThreadPrompt(request: SchedulePromptUpdate, target: SchedulePromptTarget, requestDigest: string,
     actor: { kind: 'user' | 'device'; id: string }, context?: ScheduleOwnerContext): Promise<ContinuousProgressLoop> {
     const { scheduleId, expectedRevision, operationId, prompt } = request
     this.adoptingDefinitions.add(scheduleId)
@@ -1390,7 +1386,7 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError('The operation is already recorded for this schedule.', 'SCHEDULE_OPERATION_CONFLICT')
       const pending = loop.pendingCompletion
       const recordedAt = this.now()
-      const selection = schedulePromptSelection(loop, request, recordedAt)
+      const selection = schedulePromptSelection(loop, target, recordedAt)
       return await this.commitThreadChange({ ...loop, revision: expectedRevision + 1,
         threadPromptRevisions: [...revisions, { operationId, expectedRevision, requestDigest, actor, prompt, selection, recordedAt }],
         ...(pending && pending.prompt === undefined ? { pendingCompletion: { ...pending, prompt: scheduleDefinitionPrompt(loop) } } : {}) }, operationId)
