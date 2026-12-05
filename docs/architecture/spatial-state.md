@@ -64,7 +64,11 @@ Desktop 从同一 Core 图投影 Zone 的实际绑定，并共享该图已观察
 
 ### 创建即确认位置与后台保存的停滞
 
-Launcher 内创建的 Agent 由 Main 在 Core 创建回执确认后，经 [`AgentMuxSpatialStateStore.attachLauncherAgent`](../../packages/core/src/spatial-state.ts) 在同一把锁内把原 Launcher Region 改为该 Agent 的 Region，执行目录取创建出的 Session 实际所在目录，不等 Renderer 后台补存。它自行读取当前 revision，已挂好的相同 Region 不产生新 revision。Goal 讨论 Launcher 的位置由 Host 经 `commitOwnedResource` 的 `agentRegion` 与讨论绑定一起提交；两条路径共用同一条 Region 准入规则：只接受空 Launcher，或同一 Session 且 Run 与执行位置未定或相同的 Region，较新的 Run 不会被较早的创建回执改回。原 Region 已变化时只报告位置问题，不影响已创建的 Agent 与 Run。
+直接占用当前 Launcher Region 的 Agent 由 Main 在 Core 创建回执确认后，经 [`AgentMuxSpatialStateStore.attachLauncherAgent`](../../packages/core/src/spatial-state.ts) 在同一把锁内把原 Launcher Region 改为该 Agent 的 Region，执行目录取创建出的 Session 实际所在目录，不等 Renderer 后台补存。它自行读取当前 revision，已挂好的相同 Region 不产生新 revision。Goal 讨论 Launcher 的位置由 Host 经 `commitOwnedResource` 的 `agentRegion` 与讨论绑定一起提交；两条路径共用同一条 Region 准入规则：只接受空 Launcher，或同一 Session 且 Run 与执行位置未定或相同的 Region，较新的 Run 不会被较早的创建回执改回。原 Region 已变化时只报告位置问题，不影响已创建的 Agent 与 Run。
+
+通过原 Space 后台创建时，[工作起点](../../apps/desktop/src/renderer/src/components/NewTabSurface.tsx)把用户核对的执行端、Executor 与配置版本随 `agent.open` 一起提交。原端负责首次接纳和新 Tab 的位置。窗口按原 Runtime、Space 与操作 ID 保留[创建请求](../../apps/desktop/src/renderer/src/lib/space-mount-launch.ts)，同一输入快照中的起点按归属查找自己的请求。检查只读原操作，继续沿原请求，原工作面与后来编辑的草稿各自保留。
+
+仅有项目投影时，[打开 Terminal](../../apps/desktop/src/renderer/src/lib/launcher-project-tools.ts)先保存操作、Tab 和 Region 的身份。[Main](../../apps/desktop/src/main/project-terminal.ts)核对原项目目录和已有位置，沿同一个创建操作取得 Run，再以原 Space 的 revision 提交位置。回执丢失时重查原位置，已确认的同一 Run 可直接接回。[终端视图](../../apps/desktop/src/renderer/src/components/ProjectTerminalView.tsx)按原 Run 附着，释放读者时保留 Shell。工具可用性与预热规则见[工作起点](../design/behavior/workface-launcher.md#工具开合与-browsernote)。
 
 `DesktopSpatialPersistence` 记录未确认结构首次出现的时间与最后一次确认保存。同一计时器在未确认满 15 秒时告示一次，之后后台按倍增的间隔重试（上限 2 分钟），直到确认；仍在等待的读取或提交应答超过同一时限即按回执丢失处理，下一次尝试重新读取并合并，Core 的 revision 校验保证迟到的写入不会覆盖更新的内容。停滞恢复只清除停滞自己报出的告示。`app.inspect` 的 `persistence.spatial` 报告同一事实，安装器读同一来源。停滞与其恢复经 Main 的客户端事件档案各留一条有界记录（阶段、错误码、持有的 revision、未保存时长、冲突数），不含正文或路径，重启后可读。
 
