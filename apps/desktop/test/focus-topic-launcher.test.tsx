@@ -168,6 +168,24 @@ it.each(['collection', 'folder'] as const)('keeps an unavailable selected Home o
   expect(useAppStore.getState().agentComposerDrafts[regionId]).toBe('Keep active draft')
 })
 
+it('keeps a Home displayed in another project when its folder relation is locally unconfirmed', async () => {
+  const original = useAppStore.getState().spaceZoneBindings
+  const selected = original[selectedHome.zoneId]!
+  useAppStore.setState({ workbenchSpaceSelection: selectedHome,
+    spaceZoneBindings: { ...original, [selectedHome.zoneId]: { ...selected, relations: { [category.spaceId]: true } } } })
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  await dom.render(<Heading project={folderProject} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.container.querySelector('.launcher-launch-button')).toBeNull()
+  expect(dom.container.textContent).toContain('selected Topic location is unconfirmed')
+  expect(launch).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ spaceZoneBindings: original }))
+  await dom.click('.focus-project-launcher__notice button')
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(target.physicalDirectoryPath)
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selectedHome)
+  expect(useAppStore.getState().tabs).toEqual({ [active.id]: active })
+})
+
 it('requires both the saved project membership and the current binding for a same-name managed Home', async () => {
   const selected = { ...selectedHome, spaceId: folderProject.key }
   const original = useAppStore.getState().spaceZoneBindings
