@@ -13,7 +13,7 @@ export function readSurveyProfileView(value: unknown): { view: SurveyProfileView
 }
 
 type Match = 'match' | 'other' | 'unknown' | 'independent'
-function browserMatch(view: SurveyProfileView, surface: WorkbenchTab['regions'][string], defaultProfileId: string | undefined): Match {
+export function surveyBrowserProfileMatch(view: SurveyProfileView, surface: WorkbenchTab['regions'][string], defaultProfileId: string | undefined): Match {
   if (surface.kind !== 'browser') return 'independent'
   if (surface.mode === 'private' || surface.capsuleId) return 'independent'
   if (!surface.profileId) return 'unknown'
@@ -25,13 +25,13 @@ export function surveySelectionProfileMatch(view: SurveyProfileView, selection: 
   if (!selection) return 'independent'
   if (isSurveyPage(selection)) {
     const owner = surveyPageOwner(tabs, selection)
-    return owner ? browserMatch(view, owner.surface, defaultProfileId) : 'unknown'
+    return owner ? surveyBrowserProfileMatch(view, owner.surface, defaultProfileId) : 'unknown'
   }
   const scope = catalog && surveyCatalogScope(catalog)
   if (!scope?.zonesById.has(selection.zoneId)) return 'unknown'
   const originals = scope.tabsByZone.get(selection.zoneId) ?? []
   const matches = originals.flatMap(tabId => tabs[tabId]
-    ? Object.values(tabs[tabId]!.regions).filter(surface => surface.kind === 'browser').map(surface => browserMatch(view, surface, defaultProfileId))
+    ? Object.values(tabs[tabId]!.regions).filter(surface => surface.kind === 'browser').map(surface => surveyBrowserProfileMatch(view, surface, defaultProfileId))
     : ['unknown' as const])
   if (matches.includes('match')) return 'match'
   if (matches.includes('unknown')) return 'unknown'
@@ -50,7 +50,7 @@ export function surveyProfileReferences(view: SurveyProfileView, pages: readonly
     for (const tabId of scope.tabsByZone.get(zoneId) ?? []) {
       const tab = tabs[tabId]
       if (!tab) matches.push('unknown')
-      else for (const surface of Object.values(tab.regions)) if (surface.kind === 'browser') matches.push(browserMatch(view, surface, defaultProfileId))
+      else for (const surface of Object.values(tab.regions)) if (surface.kind === 'browser') matches.push(surveyBrowserProfileMatch(view, surface, defaultProfileId))
     }
     zoneMatches.set(zoneId, matches)
   }
@@ -59,7 +59,7 @@ export function surveyProfileReferences(view: SurveyProfileView, pages: readonly
       const regions = scope.regionsById.get(page.regionId)
       const tabId = regions?.length === 1 ? regions[0]!.tabId : undefined
       const surface = tabId ? tabs[tabId]?.regions[page.regionId] : undefined
-      return !surface || surface.kind !== 'browser' || surface.browserId !== page.browserId || browserMatch(view, surface, defaultProfileId) !== 'other'
+      return !surface || surface.kind !== 'browser' || surface.browserId !== page.browserId || surveyBrowserProfileMatch(view, surface, defaultProfileId) !== 'other'
     }),
     zoneIds: new Set(zoneIds.filter(zoneId => {
       if (!scope.zonesById.has(zoneId)) return true

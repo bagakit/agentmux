@@ -13,3 +13,13 @@
 .survey-profile-picker__observation { margin: var(--sp-2) var(--sp-3); max-width: 45ch; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
 .survey-profile-picker__manage { cursor: pointer; }
 .survey-profile-picker__manage > svg { flex: none; color: var(--text-3); }
+
+.survey-browsing-controls { display: flex; align-items: center; gap: var(--sp-2); }
+.survey-browsing-controls .survey-profile-picker { flex: 1; }
+.survey-navigation[data-collapsed="true"] .survey-browsing-controls { flex-direction: column; }
+.survey-page-finder { flex: none; display: grid; place-items: center; }
+.survey-page-finder > * { grid-area: 1 / 1; }
+.survey-page-finder > svg { color: var(--text-2); pointer-events: none; }
+.survey-page-finder .selection-field { width: 28px; padding: 0; border: 0; background: transparent; }
+.survey-page-finder .selection-field:is(:hover, [data-state="open"]) { background: var(--wash-2); }
+.survey-page-finder .selection-field > * { display: none; }

@@ -1,0 +1,71 @@
+import { useEffect, useState } from 'react'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import type { AgentMuxSurveyPageReference as Page } from '@agentmux/core/control'
+import { surveyPageHints, surveyPageSite, surveyPageTitle } from '../lib/survey-page-labels'
+import { surveyPageKey } from '../lib/survey-page-organization'
+import { surveyBrowserProfileMatch } from '../lib/survey-profile-view'
+import type { BrowserWorkbenchSurface, WorkbenchTab } from '../lib/workbench-tabs'
+import { SelectionField, type SelectionOption } from './SelectionField'
+
+const SearchIcon = semanticIconComponent('action.search')
+const BrowserIcon = semanticIconComponent('object.browser')
+
+type Props = {
+  active: boolean
+  profileId: string | undefined
+  pages: ReadonlyMap<Page, BrowserWorkbenchSurface | undefined>
+  titles: ReadonlyMap<string, string>
+  hints: ReadonlyMap<string, string>
+  tabsByZone: ReadonlyMap<string, readonly string[]>
+  tabs: Readonly<Record<string, WorkbenchTab>>
+  onPage(page: Page): void
+  onResearch(zoneId: string, tabId: string, page: Page): void
+}
+
+/** Materialize only while looking. A mixed research can include pages from other Profiles. */
+function openPages(props: Props) {
+  const choices = new Map<string, SelectionOption & { select(): void }>()
+  if (!props.profileId) return choices
+  const view = { kind: 'profile', profileId: props.profileId } as const
+  const matches = (browser: BrowserWorkbenchSurface) => surveyBrowserProfileMatch(view, browser, undefined) === 'match'
+  function add(page: Page, browser: BrowserWorkbenchSurface, select: () => void, research?: string, hints = props.hints) {
+    const value = surveyPageKey(page)
+    if (choices.has(value)) return
+    const label = surveyPageTitle(browser)
+    const description = [hints.get(value) ?? surveyPageSite(browser), research?.includes('://') ? '' : research].filter(Boolean).join(' · ')
+    choices.set(value, { value, label, description, select, icon: <BrowserIcon size={14} /> })
+  }
+  for (const [page, browser] of props.pages) {
+    if (browser && matches(browser)) add(page, browser, () => props.onPage(page))
+  }
+  for (const [zoneId, name] of props.titles) {
+    const members = new Map<Page, { browser: BrowserWorkbenchSurface; tabId: string }>()
+    for (const tabId of props.tabsByZone.get(zoneId) ?? []) {
+      const tab = props.tabs[tabId]
+      if (!tab) continue
+      for (const browser of Object.values(tab.regions)) {
+        if (browser.kind !== 'browser' || !matches(browser)) continue
+        members.set({ regionId: browser.regionId, browserId: browser.browserId }, { browser, tabId })
+      }
+    }
+    const hints = surveyPageHints([...members.keys()], page => members.get(page)?.browser)
+    for (const [page, { browser, tabId }] of members) {
+      add(page, browser, () => props.onResearch(zoneId, tabId, page), name, hints)
+    }
+  }
+  return choices
+}
+
+export function SurveyPageFinder(props: Props) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => { if (!props.active) setOpen(false) }, [props.active])
+  const choices = open && props.active ? openPages(props) : null
+  return <div className="survey-page-finder">
+    <SelectionField label="Switch to an open page" placeholder="Switch to an open page" value={null} searchable
+      open={open && props.active} onOpenChange={setOpen} options={choices ? [...choices.values()] : []}
+      onValueChange={key => choices?.get(key)?.select()} menuClassName="survey-profile-picker__menu"
+      searchPlaceholder="Find by title, site or research"
+      emptyMessage={props.profileId ? 'No matching open pages in this environment.' : 'Choose a confirmed environment to find open pages.'} />
+    <SearchIcon size={15} aria-hidden="true" />
+  </div>
+}
