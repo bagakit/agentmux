@@ -191,9 +191,8 @@ export class ContinuousProgressLoopManager {
       if (!resolveAgent) throw new AgentMuxError('The original Automation Agent owner is unavailable.', 'CONTROL_UNAVAILABLE')
       const [source, recipient] = await Promise.all([resolveAgent({ sessionId: input.sourceSessionId }), resolveAgent({ sessionId: input.recipientSessionId })])
       if (source.agentId === recipient.agentId || recipient.retired || recipient.target.agentSessionId !== input.recipientSessionId ||
-          source.target.hostId !== recipient.target.hostId ||
-          source.target.workspacePath !== recipient.target.workspacePath)
-        throw new AgentMuxError('Transfer requires two confirmed Agents in the original authorized execution directory.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
+          source.target.hostId !== recipient.target.hostId)
+        throw new AgentMuxError('Automation requires distinct confirmed Agents on the original Host and a current recipient.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
       await advance.assertCurrent()
       if (this.incomingAutomationTransfers.has(source.agentId) || this.incomingAutomationTransfers.has(recipient.agentId))
         throw new AgentMuxError('An incoming Automation transfer is unconfirmed. Inspect that handoff before starting another.', 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED')
@@ -203,6 +202,10 @@ export class ContinuousProgressLoopManager {
         loop.workspacePath === source.target.workspacePath && loop.status !== 'stopped' && !loop.managedSource && !loop.subscription &&
         (!loop.moteWork || loop.threadMigration) && loop.taskSource?.kind !== 'goal' &&
         (loop.targetAgentId ? loop.targetAgentId === source.agentId : loop.agentSessionId === input.sourceSessionId))
+      // The directory authorizes execution of an arrangement. An empty
+      // selection still needs a durable receipt for this exact handoff.
+      if (owned.length && source.target.workspacePath !== recipient.target.workspacePath)
+        throw new AgentMuxError('The receiving Agent has a different execution directory. The original Automation stays with its source.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
       if (owned.some(loop => loop.checkIn))
         throw new AgentMuxError('An original Check-in uses its Session-specific quiet boundary and cannot be transferred.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
       if (owned.some(loop => !loop.threadSpace && !loop.threadMigration && isAgentSchedule(loop)))
