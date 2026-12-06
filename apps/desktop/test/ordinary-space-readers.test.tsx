@@ -146,7 +146,7 @@ it('the original Region stays mounted without refreshing for another member of i
   await act(async () => useAppStore.getState().setAgentComposerDraft('original', 'Keep the updated draft'))
   expect(partialize).toHaveBeenCalledOnce()
   expect(write).toHaveBeenCalledOnce()
-  expect(write.mock.calls[0]?.[1].state.agentComposerDrafts.original).toBe('Keep the updated draft')
+  expect(write.mock.calls[0]?.[1].state.agentComposerDrafts?.original).toBe('Keep the updated draft')
 })
 it('ordinary source readers share the existing real Main/Core scope and only the last visible consumer releases it', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -191,7 +191,7 @@ async function recoveryFixture() {
   const emit = async (hostId = 'original-B', restored = false) => act(async () => {
     const evidence = { source: 'agentmux' as const, observedAt: Date.now() }
     for (const listener of listeners) listener({ type: 'core', hostId, event: restored
-      ? { type: 'connection-state', state: 'restored', evidence }
+      ? { type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence }
       : { type: 'session-observation-state', observation: { state: 'ready', hasSnapshot: true }, evidence } })
   })
   const watch = vi.spyOn(api.spaceMounts, 'watch').mockImplementation(main.api.watch)
@@ -316,7 +316,7 @@ it('source connection consumers receive only their exact Host observations, inde
   expect(source).toHaveBeenCalledOnce(); expect(other).not.toHaveBeenCalled(); expect(semantic).toHaveBeenCalledOnce(); expect(terminal).not.toHaveBeenCalled()
   for (let i = 0; i < 200; i++) dispatch({ type: 'core', hostId: 'original-B', event: { type: 'agent-error', agentSessionId: 'unrelated-' + i, message: 'Native observation only', evidence } } as Parameters<typeof dispatch>[0])
   expect(source).toHaveBeenCalledOnce(); expect(other).not.toHaveBeenCalled()
-  dispatch({ type: 'core', hostId: 'original-B', event: { type: 'connection-state', state: 'restored', evidence } })
+  dispatch({ type: 'core', hostId: 'original-B', event: { type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence } })
   expect(source).toHaveBeenCalledTimes(2); expect(terminal).toHaveBeenCalledOnce()
   off.forEach(dispose => dispose()); expect(release).toHaveBeenCalledOnce(); expect(subscribe).toHaveBeenCalledOnce()
 })
