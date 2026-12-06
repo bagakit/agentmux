@@ -4,6 +4,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxSpatialStateStore } from '@agentmux/core'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { categoryResource, categorySpaceFact } from '@agentmux/host/topic-categories'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
+import { desktopProjectCatalog } from '../src/renderer/src/lib/project-topic-navigation'
+import { seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from './fixtures/topics-navigation-quality'
 import { ProjectTopicLifecycleDialog } from '../src/renderer/src/components/ProjectTopicLifecycleDialog'
 import { ProjectTopicLifecycleMenu } from '../src/renderer/src/components/ProjectTopicLifecycleMenu'
 import { WorkspaceZonesPanel } from '../src/renderer/src/components/WorkspaceZonesPanel'
@@ -60,7 +65,7 @@ beforeEach(() => {
     while (saved.revision < 7) saved = await spatialStore.commit({ expectedRevision: saved.revision, graph: saved.graph })
     api.spatial.read = () => spatialStore.read()
     api.spatial.commit = input => spatialStore.commit(input)
-    api.topics.call = ((method, params) => server.callRpc(method, params, {
+    api.topics.call = ((...args: Parameters<typeof api.topics.call>) => server.callRpc(...args, {
       transport: 'unix',
       principal: { kind: 'user', id: 'local-user:test' }
     })) as typeof api.topics.call
@@ -142,9 +147,16 @@ it('re-reads a changed lifecycle target before enabling its action', async () =>
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('[data-confirm-label="Archive Topic"]')?.disabled).toBe(false))
 })
 
-it('transfers to a confirmed same-host Project Space and preserves the selected Topic', async () => {
+it.each([false, true])('transfers on the same Host without undoing a selection change (%s)', async changed => {
   const close = vi.fn()
-  useAppStore.setState({ workbenchSpaceSelection: { spaceId, zoneId, workspaceId: workspace.id, displayWorkspaceId: workspace.id, groupId: 'group', tabId: '', regionId: '' } })
+  useAppStore.setState({ workbenchSpaceSelection: { spaceId, zoneId, workspaceId: workspace.id, topicId: null, groupId: 'group', tabId: null, regionId: null } })
+  if (changed) {
+    const refresh = useAppStore.getState().refreshSpatialState
+    useAppStore.setState({ refreshSpatialState: async () => {
+      await refresh()
+      useAppStore.setState({ workbenchSpaceSelection: null })
+    } })
+  }
   await act(async () => root.render(<ProjectTopicLifecycleDialog target={{ spaceId, zoneId, topicId, title: 'Research' }} action="transfer" onClose={close} />))
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
   await vi.waitFor(() => expect(document.querySelector<HTMLSelectElement>('[aria-label="Destination Project"]')?.options.length).toBeGreaterThan(1))
@@ -156,11 +168,72 @@ it('transfers to a confirmed same-host Project Space and preserves the selected 
   await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Transfer Topic"]')!.click())
   await vi.waitFor(async () => expect((await spatialStore.read())?.graph.bindings).toContainEqual({ spaceId: otherSpace.spaceId, zoneId }))
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
-  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: otherSpace.spaceId, zoneId })
+  const selection = useAppStore.getState().workbenchSpaceSelection
+  if (changed) expect(selection).toBeNull()
+  else expect(selection).toMatchObject({ spaceId: otherSpace.spaceId, zoneId })
+})
+
+it('transfers to a category Project and reopens the same directory from its Topic row', async () => {
+  const close = vi.fn()
+  const current = (await spatialStore.read())!
+  const { graph } = current
+  const remote = { ...topicCategory, categoryId: 'remote', spaceId: 'remote', hostId: 'remote' }
+  for (const category of [topicCategory, remote]) {
+    graph.spaces.push(categorySpaceFact(category))
+    graph.resources['space:' + category.spaceId] = categoryResource(category)
+  }
+  graph.bindings.push({ spaceId: otherSpace.spaceId, zoneId })
+  await spatialStore.commit({ expectedRevision: current.revision, graph })
+  seedTopicNavigation()
+  const config = { ...topicConfig, workspaces: [topicWorkspace, workspace] }
+  useAppStore.setState({ config, activeWorkspaceId: workspace.id, spaceZoneBindings: desktopBindingsFromSpatial(graph, config),
+    layouts: { ...useAppStore.getState().layouts, [workspace.id]: createWorkspaceLayout('group') },
+    workbenchSpaceSelection: { spaceId, zoneId, workspaceId: workspace.id, groupId: 'group', tabId: null, regionId: null, topicId: null } })
+  await act(async () => root.render(<ProjectTopicLifecycleDialog target={{ spaceId, zoneId, topicId, title: 'Research' }} action="transfer" onClose={close} />))
+  const destination = () => document.querySelector<HTMLSelectElement>('[aria-label="Destination Project"]')!
+  await vi.waitFor(() => expect(Array.from(destination().options, option => option.value)).toEqual(['', topicCategory.spaceId]))
+  await act(async () => {
+    destination().value = topicCategory.spaceId
+    destination().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Transfer Topic"]')!.click())
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, zoneId })
+  expect(desktopProjectCatalog(useAppStore.getState()).byZone.get(zoneId)).toMatchObject({
+    ownerSpaceId: topicCategory.spaceId, workspaceId: workspace.id, topicId, directoryPath: workspace.path
+  })
+  expect((await spatialStore.read())?.graph.bindings).toContainEqual({ spaceId: otherSpace.spaceId, zoneId })
+  useAppStore.setState({ workbenchSpaceSelection: null })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  await act(async () => root.render(<WorkspaceTopicsPanel workspace={topicWorkspace} onRevealDirectory={vi.fn()} categorySpaceId={topicCategory.spaceId} />))
+  await act(async () => host.querySelector<HTMLButtonElement>('.workspace-topic-entry[data-zone-id]')!.click())
+  await vi.waitFor(() => expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({
+    spaceId: topicCategory.spaceId, zoneId, workspaceId: workspace.id
+  }))
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Actions for project Topic Research"]')!
+  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(item => item.textContent === 'Archive project Topic')!.click())
+  const archive = () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Archive Topic"]')!
+  await vi.waitFor(() => expect(archive().disabled).toBe(false))
+  await act(async () => archive().click())
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+  expect((await spatialStore.read())?.graph.zones.find(zone => zone.zoneId === zoneId)?.projectTopic?.archived).toBe(true)
+})
+
+it('does not grant management to a Project that only displays the Topic', async () => {
+  const current = (await spatialStore.read())!
+  current.graph.bindings.push({ spaceId: otherSpace.spaceId, zoneId })
+  await spatialStore.commit({ expectedRevision: current.revision, graph: current.graph })
+  await act(async () => root.render(<ProjectTopicLifecycleDialog target={{ spaceId: otherSpace.spaceId, zoneId, topicId, title: 'Research' }} action="archive" onClose={vi.fn()} />))
+  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('owner is unavailable'))
+  expect(document.querySelector<HTMLButtonElement>('[data-confirm-label="Archive Topic"]')!.disabled).toBe(true)
 })
 
 it('keeps the original selection when a dangerous lifecycle mutation fails', async () => {
-  const selection = { spaceId, zoneId, workspaceId: workspace.id, displayWorkspaceId: workspace.id, groupId: 'group', tabId: '', regionId: '' }
+  const selection = { spaceId, zoneId, workspaceId: workspace.id, topicId: null, groupId: 'group', tabId: null, regionId: null }
   useAppStore.setState({ workbenchSpaceSelection: selection })
   await act(async () => root.render(<ProjectTopicLifecycleDialog target={{ spaceId, zoneId, topicId, title: 'Research' }} action="delete" onClose={vi.fn()} />))
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
@@ -188,7 +261,7 @@ it('opens the lifecycle Dialog from a real WorkspaceZonesPanel Topic row', async
   const current = (await spatialStore.read())!
   useAppStore.setState({
     spaceZoneBindings: desktopBindingsFromSpatial(current.graph, useAppStore.getState().config!),
-    workbenchSpaceSelection: { spaceId, zoneId, workspaceId: workspace.id, displayWorkspaceId: workspace.id, groupId: 'group', tabId: '', regionId: '' }
+    workbenchSpaceSelection: { spaceId, zoneId, workspaceId: workspace.id, topicId: null, groupId: 'group', tabId: null, regionId: null }
   })
   await act(async () => root.render(<WorkspaceZonesPanel workspace={workspace} onManageWorktrees={vi.fn()} />))
   const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Actions for project Topic Research"]')
