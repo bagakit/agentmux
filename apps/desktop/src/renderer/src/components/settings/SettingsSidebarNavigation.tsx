@@ -41,16 +41,29 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
   useLayoutEffect(() => { pendingScroll.current = Boolean(visible && selected) }, [visible, selected, searching, navigationKey])
   useLayoutEffect(() => {
     const container = nav.current
-    if (!pendingScroll.current || !container?.clientHeight) return
-    const target = container.querySelector<HTMLElement>('[aria-current="page"]')
-    if (!target || target.closest('[hidden]')) return
-    pendingScroll.current = false
-    const bounds = container.getBoundingClientRect()
-    const row = target.getBoundingClientRect()
-    // The workbench launcher floats over the bottom-left of the last row.
-    const bottom = bounds.bottom - (parseFloat(getComputedStyle(container).paddingBottom) || 0)
-    if (row.top < bounds.top) container.scrollTop += row.top - bounds.top
-    else if (row.bottom > bottom) container.scrollTop += row.bottom - bottom
+    if (!visible || !selected || !container) return
+    let compact = !container.clientHeight
+    const reveal = () => {
+      const target = container.querySelector<HTMLElement>('[aria-current="page"]')
+      if (!target || target.closest('[hidden]')) return
+      pendingScroll.current = false
+      const bounds = container.getBoundingClientRect()
+      const row = target.getBoundingClientRect()
+      // The workbench launcher floats over the bottom-left of the last row.
+      const bottom = bounds.bottom - (parseFloat(getComputedStyle(container).paddingBottom) || 0)
+      if (row.top < bounds.top) container.scrollTop += row.top - bounds.top
+      else if (row.bottom > bottom) container.scrollTop += row.bottom - bottom
+    }
+    if (pendingScroll.current && !compact) reveal()
+    // The compact picker hides this nav without unmounting it. Reveal once on
+    // return, leaving manual scroll alone throughout ordinary desktop resizes.
+    const resize = new ResizeObserver(() => {
+      const hidden = !container.clientHeight
+      if (compact && !hidden) reveal()
+      compact = hidden
+    })
+    resize.observe(container)
+    return () => resize.disconnect()
   }, [visible, selected, searching, navigationKey, expanded, collapsedDomains])
 
   return <nav ref={nav} aria-label="Settings sections">
