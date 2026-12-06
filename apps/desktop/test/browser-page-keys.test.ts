@@ -204,27 +204,6 @@ describe('BrowserPane acts on the page keys of its own page', () => {
   beforeEach(() => { useAppStore.setState({ config: structuredClone(config) }) })
   afterEach(() => vi.restoreAllMocks())
 
-  it('focuses and selects the address, reloads, or opens find for exactly its Browser', async () => {
-    const listeners = new Set<(event: BrowserPageKeyEvent) => void>()
-    vi.spyOn(api.browser, 'onPageKey').mockImplementation(listener => { listeners.add(listener); return () => { listeners.delete(listener) } })
-    const reload = vi.spyOn(api.browser, 'reload').mockReturnValue(new Promise(() => {}))
-    const pane = await mountPane()
-    const emit = (event: BrowserPageKeyEvent) => act(async () => { for (const listener of listeners) listener(event) })
-    try {
-      await emit({ browserId: 'other-browser', leaseId: null, action: 'focus-address' })
-      await emit({ browserId: 'browser-1', leaseId: 'a-presentation-lease', action: 'focus-address' })
-      expect(document.activeElement, 'another Browser or presentation is not this pane').not.toBe(pane.address())
-      await emit({ browserId: 'browser-1', leaseId: null, action: 'focus-address' })
-      expect(document.activeElement).toBe(pane.address())
-      expect([pane.address().selectionStart, pane.address().selectionEnd]).toEqual([0, pane.address().value.length])
-      await emit({ browserId: 'browser-1', leaseId: null, action: 'reload' })
-      expect(reload).toHaveBeenCalledExactlyOnceWith('browser-1')
-      await emit({ browserId: 'browser-1', leaseId: null, action: 'find' })
-      expect(document.activeElement).toBe(pane.container.querySelector('.browser-find input'))
-    } finally { await pane.cleanup() }
-    expect(listeners.size, 'the pane stops listening when it goes away').toBe(0)
-  })
-
   it('takes the same chords from its own toolbar and does not repeat a reload in flight', async () => {
     const reload = vi.spyOn(api.browser, 'reload').mockReturnValue(new Promise(() => {}))
     const pane = await mountPane()
@@ -269,8 +248,16 @@ describe('BrowserPane acts on the page keys of its own page', () => {
 })
 
 describe('a presentation acts only on the page keys of the lease that holds the page', () => {
-  beforeEach(() => { useAppStore.setState({ config: structuredClone(config) }) })
-  afterEach(() => vi.restoreAllMocks())
+  beforeEach(() => {
+    vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+    useAppStore.setState({ config: structuredClone(config) })
+    // Main grants a lease only to a placed, positive-area stage. happy-dom has no layout.
+    const rect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-native-browser-stage') ? new DOMRect(12, 34, 640, 320) : rect.call(this)
+    })
+  })
+  afterEach(() => { vi.restoreAllMocks(); vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 
   const presentation = (id: string): WorkbenchBrowserPresentation => ({
     occurrence: { presentationId: id, location: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: id } },
@@ -299,6 +286,28 @@ describe('a presentation acts only on the page keys of the lease that holds the 
     return { container, cleanup: async () => { await act(async () => root.unmount()); container.remove() } }
   }
 
+  it('focuses and selects the address, reloads, or opens find for exactly its Browser', async () => {
+    const { emit, listeners } = presentationBridge()
+    const reload = vi.spyOn(api.browser, 'reload').mockReturnValue(new Promise(() => {}))
+    const pane = await mountRegistered(createElement(BrowserPane, { tab, visible: true, primaryStage: presentation('primary') }))
+    const address = () => pane.container.querySelector<HTMLInputElement>('[aria-label="Browser address"]')!
+    try {
+      expect(listeners.size).toBe(1)
+      await emit({ browserId: 'other-browser', leaseId: 'lease-primary', action: 'focus-address' })
+      await emit({ browserId: 'browser-1', leaseId: 'a-presentation-lease', action: 'focus-address' })
+      await emit({ browserId: 'browser-1', leaseId: null, action: 'focus-address' })
+      expect(document.activeElement, 'another Browser or presentation is not this pane').not.toBe(address())
+      await emit({ browserId: 'browser-1', leaseId: 'lease-primary', action: 'focus-address' })
+      expect(document.activeElement).toBe(address())
+      expect([address().selectionStart, address().selectionEnd]).toEqual([0, address().value.length])
+      await emit({ browserId: 'browser-1', leaseId: 'lease-primary', action: 'reload' })
+      expect(reload).toHaveBeenCalledExactlyOnceWith('browser-1')
+      await emit({ browserId: 'browser-1', leaseId: 'lease-primary', action: 'find' })
+      expect(document.activeElement).toBe(pane.container.querySelector('.browser-find input'))
+    } finally { await pane.cleanup() }
+    expect(listeners.size, 'the pane stops listening when it goes away').toBe(0)
+  })
+
   it('reaches the presentation whose lease Main named, and one without page actions never listens', async () => {
     const bridge = presentationBridge()
     const actions = { a: vi.fn(), b: vi.fn() }
@@ -326,22 +335,19 @@ describe('a presentation acts only on the page keys of the lease that holds the 
   it('BrowserPane shown through a presentation acts in that presentation, not as a directly placed page', async () => {
     const bridge = presentationBridge()
     const reload = vi.spyOn(api.browser, 'reload').mockReturnValue(new Promise(() => {}))
-    vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+    const pane = await mountRegistered(createElement(BrowserPane, { tab, visible: true, presentations: [presentation('a')], presentationTargetId: 'a' }))
+    const address = () => pane.container.querySelector<HTMLInputElement>('[aria-label="Browser address"]')
     try {
-      const pane = await mountRegistered(createElement(BrowserPane, { tab, visible: true, presentations: [presentation('a')], presentationTargetId: 'a' }))
-      const address = () => pane.container.querySelector<HTMLInputElement>('[aria-label="Browser address"]')
-      try {
-        await bridge.emit({ browserId: 'browser-1', leaseId: null, action: 'focus-address' })
-        await bridge.emit({ browserId: 'browser-1', leaseId: null, action: 'reload' })
-        expect(document.activeElement, 'a page placed directly is not this presentation').not.toBe(address())
-        expect(reload).not.toHaveBeenCalled()
-        await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-a', action: 'reload' })
-        expect(reload).toHaveBeenCalledExactlyOnceWith('browser-1')
-        await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-a', action: 'focus-address' })
-        expect(document.activeElement).toBe(address())
-        await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-a', action: 'find' })
-        expect(document.activeElement).toBe(pane.container.querySelector('.browser-find input'))
-      } finally { await pane.cleanup() }
-    } finally { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) }
+      await bridge.emit({ browserId: 'browser-1', leaseId: null, action: 'focus-address' })
+      await bridge.emit({ browserId: 'browser-1', leaseId: null, action: 'reload' })
+      expect(document.activeElement, 'a page placed directly is not this presentation').not.toBe(address())
+      expect(reload).not.toHaveBeenCalled()
+      await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-a', action: 'reload' })
+      expect(reload).toHaveBeenCalledExactlyOnceWith('browser-1')
+      await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-a', action: 'focus-address' })
+      expect(document.activeElement).toBe(address())
+      await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-a', action: 'find' })
+      expect(document.activeElement).toBe(pane.container.querySelector('.browser-find input'))
+    } finally { await pane.cleanup() }
   })
 })
