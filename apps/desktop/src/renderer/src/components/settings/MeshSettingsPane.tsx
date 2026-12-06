@@ -45,12 +45,12 @@ export function MeshSettingsPane({ config, active, onNavigate }: SettingsPanePro
     requestAnimationFrame(() => detail.current?.scrollIntoView({ block: 'start' }))
   }
   const activeCount = domains.filter(domain => !domain.issue && domain.summary.apply.state === 'active').length
-  return <div className="cluster-workspace cluster-overview" data-cluster-page="mesh">
+  return <div className="cluster-workspace cluster-overview" data-cluster-page="mesh" data-settings-target-pending={pending ? '' : undefined}>
     <header className="mesh-overview-intro">
       <img src={meshArt} alt="" width="1100" height="619" draggable={false} />
       {domains.length ? <div className="mesh-overview-title">
         <strong>{domains.length} {domains.length === 1 ? 'network' : 'networks'}</strong>
-        <span>{activeCount} active</span>
+        <span>{issue ? 'Last confirmed · ' : ''}{activeCount} active</span>
       </div> : null}
       <div className="cluster-actions cluster-overview-header">
         <Button type="button" variant="primary" className="mesh-gateway-join-action" onClick={() => onNavigate('remote-execution', domains.length ? meshAddNetworkField : 'mesh-join')}>
@@ -84,7 +84,7 @@ export function MeshSettingsPane({ config, active, onNavigate }: SettingsPanePro
     {/* Read only the selected domain. The default network remains reachable during directory loading and on failure. */}
     {!pending && (!multiple || inspected) ? <div ref={detail}>
       <MeshPathsPane key={JSON.stringify([inspected?.summary.domain, selected?.peerId, separateRuntimeId])} separateRuntimeId={separateRuntimeId} active={active}
-        observed={inspected} initialPeerId={inspected?.summary.domain === selected?.domain ? selected?.peerId : undefined}
+        observed={inspected} directoryStale={Boolean(issue)} initialPeerId={inspected?.summary.domain === selected?.domain ? selected?.peerId : undefined}
         onRefreshDirectory={inspected ? refresh : undefined} directoryReading={Boolean(inspected) && reading}
         hosts={config.hosts} locations={config.meshMapLocations} onDevice={hostId => onNavigate('network-node', 'connection', hostId)}
         onSavedDevice={id => onNavigate('devices', savedDeviceSettingsField(id))} onGateway={() => configure(inspected?.summary.domain)} />

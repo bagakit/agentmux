@@ -37,16 +37,19 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
 
   // A directory or deep link can open an editor far outside the visible sidebar.
   // Move only this scroller, once per selection. Manual reading and input stay put.
+  const pendingScroll = useRef(false)
+  useLayoutEffect(() => { pendingScroll.current = Boolean(visible && selected) }, [visible, selected, searching, navigationKey])
   useLayoutEffect(() => {
     const container = nav.current
-    if (!visible || !selected || !container?.clientHeight) return
+    if (!pendingScroll.current || !container?.clientHeight) return
     const target = container.querySelector<HTMLElement>('[aria-current="page"]')
     if (!target || target.closest('[hidden]')) return
+    pendingScroll.current = false
     const bounds = container.getBoundingClientRect()
     const row = target.getBoundingClientRect()
     if (row.top < bounds.top) container.scrollTop += row.top - bounds.top
     else if (row.bottom > bounds.bottom) container.scrollTop += row.bottom - bounds.bottom
-  }, [visible, selected, searching])
+  }, [visible, selected, searching, navigationKey, expanded, collapsedDomains])
 
   return <nav ref={nav} aria-label="Settings sections">
     {/* Disclosure moves later rows without resizing them. Rebind this local decoration to its new geometry. */}

@@ -58,6 +58,15 @@
   justify-content: flex-end;
 }
 
+/* Keep the last fields of a form readable above the sticky footer. On a
+   compact screen or when resolving a conflict, use the bar's natural height. */
+.settings-content__scroll:has([data-settings-save-bar]) { scroll-padding-block-end: 5rem; }
+.settings-page [data-settings-save-bar]:has(.settings-conflict-actions) { position: static; }
+@media (max-width: 560px), (max-height: 480px) {
+  .settings-page .settings-pane-actions[data-settings-save-bar] { position: static; }
+  .settings-content__scroll:has([data-settings-save-bar]) { scroll-padding-block-end: var(--sp-4); }
+}
+
 /* These are browser-reported signals. Their presence does not imply an OS bridge.
    The normal material is already 92% opaque when a signal is unavailable. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

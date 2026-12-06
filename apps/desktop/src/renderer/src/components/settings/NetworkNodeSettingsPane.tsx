@@ -71,7 +71,9 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest, onN
   }, [route, active, refresh, publication])
   const target = identity?.route === route ? identity.target : undefined
   const showIdentityHint = !target && !recovery.issue
-  return <div className="settings-pane-stack network-node-settings" data-settings-host={presentedHostId} data-settings-field={navigationRequest?.field?.startsWith(separateNodePublicationPrefix) ? navigationRequest.field : undefined}>
+  return <div className="settings-pane-stack network-node-settings" data-settings-host={presentedHostId}
+    data-settings-target-pending={host && !target && !recovery.issue && !(identity?.route === route && identity.error) ? '' : undefined}
+    data-settings-field={navigationRequest?.field?.startsWith(separateNodePublicationPrefix) ? navigationRequest.field : undefined}>
     <label className="network-node-field"><span id={labelId}>Node to manage</span><SelectionField label="Node to manage" labelledBy={labelId} describedBy={showIdentityHint ? hintId : undefined} value={selected} missingOptionLabel="Original Node unavailable" missingOptionDescription="Select an original Node." options={[...config.hosts.map(item => ({ value: item.id, label: item.kind === 'local' ? item.label : `${item.label} · ${item.hostname}` })), ...(separateChoice ? [{ value: separateChoice, label: separateLabel }] : [])]} onValueChange={value => {
       setSelection({ request: navigationRequest, initialTarget, value })
       if (value === separateChoice) onNavigate('network-node', separateNodePublicationPrefix + separateRuntimeId)

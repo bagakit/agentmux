@@ -134,6 +134,7 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
     if (!normalized) return [...orderedModules]
     return orderedModules.filter((module) =>
       `${category(module)} ${module.title} ${module.description} ${module.keywords}`.toLowerCase().includes(normalized)
+      || module.subpages?.some(page => page.title.toLowerCase().includes(normalized))
       || (module as SettingsModule).searchTargets?.some(target => targetText(target).includes(normalized))
     )
   }
@@ -146,14 +147,14 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
   function searchResults(query: string) {
     const normalized = query.trim().toLowerCase()
     if (!normalized) return []
-    return matchingPages(query).sort((left, right) =>
-      Number(right.title.toLowerCase() === normalized) - Number(left.title.toLowerCase() === normalized)
-    ).map(module => ({
-      category: category(module),
-      module,
-      targets: ((module as SettingsModule).searchTargets ?? []).filter(target =>
-        module.title.toLowerCase().includes(normalized) || targetText(target).includes(normalized))
-    }))
+    // Subpages switch views. They need not have a matching field in the DOM.
+    return matchingPages(query).map(module => {
+      const subpage = module.subpages?.find(page => page.title.toLowerCase() === normalized)
+      const targets = (module.searchTargets ?? []).filter(target => target.id !== subpage?.field &&
+        (module.title.toLowerCase().includes(normalized) || targetText(target).includes(normalized)))
+      return { category: category(module), module, subpage, targets }
+    }).sort((left, right) => Number(!!right.subpage || right.module.title.toLowerCase() === normalized)
+      - Number(!!left.subpage || left.module.title.toLowerCase() === normalized))
   }
 
   function navGroups(query: string): SettingsNavGroup<Modules[number]>[] {

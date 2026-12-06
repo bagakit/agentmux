@@ -42,7 +42,8 @@ function unmatchedChannel(request: SettingsNavigationRequest | undefined): strin
 
 function sameNormalizedNavigationRequest(a: SettingsNavigationRequest | undefined, b: SettingsNavigationRequest | undefined): boolean {
   return a === b || Boolean(a && b && a.section === b.section && a.field === b.field && a.executorId === b.executorId
-    && a.toolId === b.toolId && a.hostId === b.hostId && a.publicSectionId === b.publicSectionId && a.humanAccountId === b.humanAccountId && a.botOrigin === b.botOrigin && a.channelOrigin === b.channelOrigin && a.moteConnectionOrigin === b.moteConnectionOrigin)
+    && a.toolId === b.toolId && a.hostId === b.hostId && a.publicSectionId === b.publicSectionId && a.humanAccountId === b.humanAccountId
+    && a.humanAccountFile === b.humanAccountFile && a.botOrigin === b.botOrigin && a.channelOrigin === b.channelOrigin && a.moteConnectionOrigin === b.moteConnectionOrigin)
 }
 
 function SettingsPanelView({ onClose, visible = true, initialSection = 'overview', executorId, toolId, navigationRequest, observationRef, inputPolicy = 'target' }: {
@@ -67,6 +68,8 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const normalizedInitialSection = normalizedNavigationRequest?.section ?? initialSection
   const [active, setActive] = useState<SettingsPageId>(normalizedInitialSection)
   const [activeSubpage, setActiveSubpage] = useState<string>()
+  const currentSection: SettingsModule | undefined = settingsModules.find(candidate => candidate.id === active)
+  const subpage = currentSection?.subpages?.find(item => item.field === activeSubpage)
   const [presentedDetail, setPresentedDetail] = useState<{ section: SettingsPageId; heading: SettingsDetailHeading } | null>(null)
   const reportDetail = useCallback((heading: SettingsDetailHeading | null) => {
     setPresentedDetail(current => heading ? { section: active, heading } : current?.section === active ? null : current)
@@ -147,7 +150,10 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
 
   function updateQuery(value: string): void {
     if (!value.trim()) { clearSearch(); setQuery(value); return }
-    if (!searchOrigin.current) searchOrigin.current = { section: active, scrollTop: originalScroll(active)?.scrollTop ?? 0, route, request: destination?.request }
+    if (!searchOrigin.current) {
+      const request = destination?.request ?? (currentSection?.subpages ? { section: active, field: subpage?.field } : undefined)
+      searchOrigin.current = { section: active, scrollTop: originalScroll(active)?.scrollTop ?? 0, route, request }
+    }
     searchResultOrigin.current = null
     setQuery(value)
     setShowResults(true)
@@ -164,16 +170,16 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     setShowResults(false)
     setTargetIssue('')
     const hasSubpages = settingsModules.some(module => module.id === request.section && Boolean((module as SettingsModule).subpages?.length))
-    const hasRequest = typeof destination !== 'string' || searching || target || hostId !== undefined || fromSidebar && hasSubpages
+    const hasRequest = typeof destination !== 'string' || searching || target || hostId !== undefined || hasSubpages
       || section === 'hosts' || section === 'agents' || section === 'network-node' || section === 'remote-execution'
     setDestination(hasRequest ? { section: request.section,
       ...(request.field && revealTarget ? { target: request.field } : {}), route, request } : null)
   }
 
-  function chooseSearchResult(section: SettingsPageId, target?: string): void {
+  function chooseSearchResult(section: SettingsPageId, target?: string, subpage = false): void {
     const results = page.current?.querySelector<HTMLElement>('[data-settings-search-results]')
     searchResultOrigin.current = { section, target, scrollTop: results?.scrollTop ?? 0 }
-    chooseSection(section, target, false, undefined, true)
+    chooseSection(section, target, false, undefined, !subpage)
   }
 
   function returnToSearchResults(): void {
@@ -243,14 +249,20 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
       if (event.target instanceof Element && pane.contains(event.target) && event.target.closest(pendingEditor)) return
       laterEditorFocus.current = destination
     }
+    // Editors may need data after their module loads. Only wait for a missing
+    // target, never delay a field already visible in an independent section.
+    const findTarget = () => Array.from(pane.querySelectorAll<HTMLElement>('[data-settings-field]'))
+      .find(node => node.dataset.settingsField === fieldId && !node.closest('[hidden], [inert]'))
+    const waiting = () => pane.querySelector(pendingEditor) ||
+      (pane.querySelector('[data-settings-target-pending]') && !findTarget())
     const reveal = () => {
-      if (pane.querySelector(pendingEditor)) return
+      if (waiting()) return
       observer?.disconnect()
       observer = undefined
       document.removeEventListener('focusin', changedFocus)
       if (laterEditorFocus.current === destination) return
-      const target = Array.from(pane.querySelectorAll<HTMLElement>('[data-settings-field]')).find(node => node.dataset.settingsField === fieldId)
-      if (!target || !target.isConnected || target.closest('[hidden], [inert]')) {
+      const target = findTarget()
+      if (!target?.isConnected) {
         setTargetIssue('This setting is not shown in the current view. Your edits are kept.')
         return
       }
@@ -276,9 +288,9 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
         if (temporaryTabIndex) focusTarget.removeAttribute('tabindex')
       }
     }
-    if (pane.querySelector(pendingEditor)) {
+    if (waiting()) {
       observer = new MutationObserver(reveal)
-      observer.observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-settings-editor-state'] })
+      observer.observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-settings-editor-state', 'data-settings-target-pending', 'hidden', 'inert'] })
       // The shell's initial search focus commits first; subsequent input wins over a late editor.
       queueMicrotask(() => { if (!disposed && observer) document.addEventListener('focusin', changedFocus) })
     } else reveal()
@@ -321,11 +333,9 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   }, [onClose, query, visible])
 
   if (!config) return null
-  const currentSection: SettingsModule | undefined = settingsModules.find(candidate => candidate.id === active)
-  const subpage = currentSection?.subpages?.find(item => item.field === activeSubpage)
   const pageLinks = settingsCatalog.pageLinks.get(active)
   const library = currentSection && settingsCatalog.connectorLibrary(currentSection)
-  const navigationSelection = subpage ? `${active}:${subpage.field}` : library?.id ?? active
+  const navigationSelection = subpage && !searching ? `${active}:${subpage.field}` : library?.id ?? active
   const openNavigation = (id: string, field?: string) => {
     chooseSection(id as SettingsPageId, field, true)
   }
@@ -342,8 +352,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
       : normalizedNavigationRequest?.section === pane ? normalizedNavigationRequest : undefined
     const origin = pane === 'diagnostics-recovery' ? recoveryOrigin.current : null
     return <div key={pane} className="settings-content__scroll" data-settings-pane={pane} hidden={!paneVisible} inert={!paneVisible}>
-      {paneVisible && searching ? <div className="settings-search-return"><Button type="button" onClick={returnToSearchResults}>Search results</Button><span>“{query}”</span>{targetIssue ? <span role="status">{targetIssue}</span> : null}</div>
-        : paneVisible && targetIssue ? <p className="settings-target-issue" role="status" data-settings-target-issue>{targetIssue}</p> : null}
+      {paneVisible && !searching && targetIssue ? <p className="settings-target-issue" role="status" data-settings-target-issue>{targetIssue}</p> : null}
       {paneVisible && pageLinks?.length ? <nav className="settings-page-links" aria-label="On this page">
         {pageLinks.map(link => <button type="button" key={link.id} data-settings-jump={link.id}
           onClick={() => chooseSection(pane, link.id, false, undefined, true)}>
@@ -357,7 +366,9 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
               ...paneNavigationRequest, section: pane, field: field ?? paneNavigationRequest?.field,
             }
             const target = section === 'diagnostics-recovery' ? undefined : field
-            const reveal = typeof section === 'string' && settingsCatalog.pageLinks.get(section)?.some(item => item.id === target)
+            const reveal = typeof section === 'string' && target !== undefined &&
+              settingsModules.some(module => module.id === section && 'searchTargets' in module &&
+                module.searchTargets.some(item => item.id === target))
             chooseSection(section, target, false, hostId, reveal)
           }} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} preserveInput={preserveInput} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} />
       </SettingsDetailHeadingContext.Provider>
@@ -422,7 +433,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           searching={searching} visible={visible} navigationKey={route} onOpen={openNavigation} />
       </aside>
       <main className="settings-content" data-settings-active={showResults ? undefined : active} data-wide-content={wideContent ? '' : undefined}>
-        <header className="settings-content__header" data-picker-title={description && !detail && !library && !showResults && !currentSection?.connectorIdentity ? '' : undefined}>
+        <header className="settings-content__header" data-picker-title={!detail && !library && !showResults && !currentSection?.connectorIdentity ? '' : undefined}>
           {detail ? <Button type="button" className="settings-content__back" aria-label={`Back to ${detail.backLabel}`} onClick={detail.onBack}>
             <ThemeNavigationBackIcon size={14} />{detail.backLabel}
           </Button> : library && !showResults ? <Button type="button" className="settings-content__back"
@@ -435,6 +446,10 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
             <IconButton className="settings-content__close" type="button" onClick={onClose} aria-label="Close settings" title="Close settings"><ThemeActionCloseIcon size={15} /></IconButton>
           </div>
           {description ? <p className="settings-content__description">{description}</p> : null}
+          {searching && !showResults && <div className="settings-search-return">
+            <Button type="button" onClick={returnToSearchResults}><ThemeNavigationBackIcon size={14} />Search results</Button>
+            {targetIssue ? <span role="status">{targetIssue}</span> : <span title={query}>“{query}”</span>}
+          </div>}
         </header>
         {searching && showResults ? <SettingsSearchResults results={searchResults} query={query} onChoose={chooseSearchResult} /> : null}
         {active === 'overview' && !(searching && showResults) ? <SettingsOverviewPane config={config} groups={navGroups} onOpen={chooseSection} active={visible} notice={unmatchedChannel(navigationRequest)} /> : null}

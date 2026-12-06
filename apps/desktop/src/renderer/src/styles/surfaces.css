@@ -235,6 +235,10 @@
   .settings-content__header[data-picker-title] h2 {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
+  .settings-content__header[data-picker-title]:not(:has(.settings-content__description)) { padding-block: 0; }
+  .settings-content__header[data-picker-title]:not(:has(.settings-content__description)) .settings-content__actions {
+    position: absolute; inset-block-start: 34px; inset-inline-end: var(--sp-4);
+  }
   .settings-content__breadcrumb:not([data-connector-identity]) { display: none; }
   .settings-detection-tools { margin-left: auto; }
   .settings-content__hint { display: none; }

@@ -13,9 +13,14 @@ export function useSettingsPreviewReturn(initialLabel: string) {
   const origin = useRef<ReadingPosition | null>(null)
   const [returnLabel, setReturnLabel] = useState(initialLabel)
 
+  function usable(control: HTMLElement) {
+    return control.isConnected && !control.closest('[hidden], [inert]') && !control.matches(':disabled') &&
+      (!control.checkVisibility || control.checkVisibility({ visibilityProperty: true }))
+  }
+
   function remember(event: SyntheticEvent) {
     const control = event.target
-    if (!(control instanceof HTMLElement) || !control.matches('input, select, textarea')) return
+    if (!(control instanceof HTMLElement) || !control.matches('input, select, textarea, button[aria-haspopup]')) return
     const field = control.closest<HTMLElement>('[data-settings-preview-label]')
     const group = field?.closest<HTMLElement>('[data-settings-preview-group]')?.dataset.settingsPreviewGroup
     const pane = rootRef.current?.closest<HTMLElement>('[data-settings-pane]')
@@ -26,7 +31,7 @@ export function useSettingsPreviewReturn(initialLabel: string) {
     const pane = rootRef.current?.closest<HTMLElement>('[data-settings-pane]'), preview = previewRef.current
     if (!pane || !preview) return
     const previous = positions.current.get(trigger.dataset.settingsPreviewOpen!)
-    origin.current = previous?.control.isConnected ? previous : { control: trigger, pane, scrollTop: pane.scrollTop, label: trigger.dataset.settingsPreviewTitle! }
+    origin.current = previous && usable(previous.control) ? previous : { control: trigger, pane, scrollTop: pane.scrollTop, label: trigger.dataset.settingsPreviewTitle! }
     setReturnLabel(origin.current.label)
     preview.focus({ preventScroll: true })
     pane.scrollTop += preview.getBoundingClientRect().top - pane.getBoundingClientRect().top - 8
@@ -34,12 +39,12 @@ export function useSettingsPreviewReturn(initialLabel: string) {
 
   function restore() {
     const previous = origin.current
-    if (previous?.control.isConnected) {
+    if (previous && usable(previous.control)) {
       previous.pane.scrollTop = previous.scrollTop
       previous.control.focus({ preventScroll: true })
       return
     }
-    const control = rootRef.current?.querySelector<HTMLElement>('[data-settings-preview-label] input')
+    const control = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('[data-settings-preview-label] :is(input, select, textarea, button[aria-haspopup])') ?? []).find(usable)
     const pane = rootRef.current?.closest<HTMLElement>('[data-settings-pane]')
     if (control && pane) {
       pane.scrollTop += control.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16
