@@ -43,6 +43,19 @@ function button(selector: string): HTMLButtonElement {
   expect(node, selector).not.toBeNull()
   return node!
 }
+async function openSpaceCreateMenu(): Promise<void> {
+  const trigger = button('[aria-label="Add Space"]')
+  trigger.focus()
+  await act(async () => trigger
+    .dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
+}
+async function selectMenuItem(item: HTMLElement): Promise<void> {
+  await act(async () => {
+    item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+    item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }))
+    item.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+  })
+}
 function heat(selector: string) { return button(selector).closest('.project-rail-entry')!.querySelector<HTMLButtonElement>('.project-activity') }
 afterEach(async () => {
   if (root) await act(async () => root!.unmount())
@@ -56,13 +69,72 @@ it('creates each category through its existing owner without toggling or selecti
   const select = vi.fn(async () => {})
   await act(async () => useAppStore.setState({ createScratchTopic: create, openProjectFolder: openFolder, selectWorkspace: select }))
   expect([...container.querySelectorAll('.space-section-label')].map((node) => node.textContent)).toEqual(['Motes2', 'Topics1', 'Folders2'])
-  for (const label of ['Create Mote', 'Create Topic', 'Open Folder']) await act(async () => button(`[aria-label="${label}"]`).click())
+  await act(async () => button('[aria-label="Create Mote"]').click())
+  await act(async () => button('[aria-label="Open Folder"]').click())
+  await openSpaceCreateMenu()
+  const createTopic = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(node => node.textContent?.trim() === 'Create Another Topic')
+  expect(createTopic).not.toBeUndefined()
+  await selectMenuItem(createTopic!)
   expect(create.mock.calls).toEqual([['mote'], [undefined]])
   expect(openFolder).toHaveBeenCalledOnce()
   expect(select).not.toHaveBeenCalled()
   expect(useAppStore.getState().collapsedProjectGroups).toEqual({})
   expect(container.querySelector('.sidebar__section-heading')).toBeNull()
   expect(container.querySelector('.space-tree-search [aria-label="Use compact project spacing"]')).not.toBeNull()
+})
+
+it('keeps project creation in the global Space menu without a duplicate Topics action', async () => {
+  await mount([topic('view:a', 'A')])
+  expect(container.querySelector('[aria-label="Create project"]')).toBeNull()
+
+  await openSpaceCreateMenu()
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(node => node.textContent?.trim() === 'Create project')
+  expect(item).not.toBeUndefined()
+})
+
+it('opens, saves and returns focus from the global Create project entry', async () => {
+  await mount([topic('view:a', 'A')])
+  const category = {
+    categoryId: 'category:new-project',
+    hostId: 'local',
+    spaceId: 'space:new-project',
+    directoryPath: _hygiene_fixturePath('projects/new-project'),
+    title: 'New project',
+    revision: 'one'
+  }
+  vi.spyOn(api.topics, 'call').mockImplementation((async (method) => {
+    if (method === 'topic.category.create') return { category }
+    throw new Error(`Unexpected topic method ${method}`)
+  }) as typeof api.topics.call)
+  const refreshSpatialState = vi.fn(async () => {
+    useAppStore.setState({ topicCategories: [category] })
+  })
+  await act(async () => useAppStore.setState({ topicCategories: [], refreshSpatialState }))
+
+  const trigger = button('[aria-label="Add Space"]')
+  await openSpaceCreateMenu()
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(node => node.textContent?.trim() === 'Create project')
+  expect(item).not.toBeUndefined()
+  await selectMenuItem(item!)
+
+  const dialog = document.querySelector('[role="dialog"]')
+  expect(dialog).not.toBeNull()
+  expect(dialog!.textContent).toContain('New project')
+  const input = dialog!.querySelector<HTMLInputElement>('input')
+  expect(input).not.toBeNull()
+  expect(document.activeElement).toBe(input)
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Research project')
+  await act(async () => input!.dispatchEvent(new Event('input', { bubbles: true })))
+  await act(async () => [...dialog!.querySelectorAll<HTMLButtonElement>('button')]
+    .find(node => node.textContent?.trim() === 'Save project')!.click())
+
+  expect(api.topics.call).toHaveBeenCalledWith('topic.category.create', expect.objectContaining({ title: 'Research project' }))
+  expect(refreshSpatialState).toHaveBeenCalledOnce()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
 })
 
 it('projects relative Topic directories onto exact same-host absolute Session paths and keeps order independent of heat', async () => {
