@@ -252,12 +252,11 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "original": "Original Agent Session reference: {{source}}\n\nUse amux agent history with --host from hostId, --session from agentSessionId and --source from historySource above. See amux agent history --help for paging. Follow nextCursor at the same owner. Preserve provenance, unavailable sources and gaps. For a large fragment, use its documented continuation.\n\nTie each material finding to the person's original request and a source they can revisit. If an outcome is unknown, say what evidence is missing. This task ends with the analysis.\n\nObserved recovery diagnostic: {{diagnostic}}"
   },
   "agent-runtime": {
-    "request": "The user request follows.",
     "await": "No request yet. Complete any read-only initialization below, then wait for the user.",
-    "task": "An explicit AgentMux task follows. Begin that task within its stated scope; there is no separate human request body.",
-    "bootstrap": "AgentMux runtime guide:\nRun \"$AGENTMUX_CLI\" {{self}} once for your exact identity, capabilities and unavailable facts.\n{{space}}\nWhen attached, read space --skill and inspect your exact Region for its Zone/Tab/Region and display bindings. Inspect the Tab and neighbors as needed. Neither cwd nor human focus locates your presentation. Keep unknowns explicit and preserve the original Session, Run and healthy capabilities.\n\"$AGENTMUX_CLI\" --skill lists modules. Load only the relevant MODULE --skill. For arguments use --help MODULE ACTION. Trailing --help can be an ID.\n{{naming}}\n{{messaging}}\nFor web work, read browser --skill first, prefer AgentMux's Browser, reuse the confirmed Browser and honor the user's tool choice. Inspect your Tab and prefer a readable Region there for related pages. See space --skill for Focus discoverability and exceptions. Preserve content, input and focus. Confirm returned identities/receipts.\nReply in the person's language with a label or receipt for lookup.\nFor decisions, lead with options, advice and impact. Goal Supervisors use goal decision.\nUse exact amux:// addresses and modules. For Goals read {{goal}} and follow the given role and source.",
+    "task": "An explicit AgentMux task follows. Begin that task within its stated scope.",
+    "bootstrap": "AgentMux runtime guide:\nRun \"$AGENTMUX_CLI\" {{self}} once for exact identity, capabilities and unavailable facts.\nWhen attached, read space --skill and inspect your exact Region for its Zone, Tab and display bindings.\n{{naming}}\n\nLoad only the relevant MODULE --skill. \"$AGENTMUX_CLI\" --skill lists modules. See --help MODULE ACTION.\n{{messaging}}\nFor web work, read browser --skill first. For Goals, read {{goal}}.\nReply in the person's language with a label or receipt. Keep unknowns explicit.",
     "resume": "This is the same conversation restored after its previous process ended. Preserve the existing task, decisions and user constraints. Previous input with an unknown outcome has not been replayed. Review the retained conversation before taking further action.",
-    "naming": "Early in conversation, understand your task and role. Read amux name --skill to give your own Session a concise derived task name. Continue the task if naming is unavailable.",
+    "naming": "Once you understand your task and role, use amux name --skill to name your own Session. Continue if naming is unavailable.",
     "local-owner": "this original Core owner",
     "runtime-owner": "Runtime {{runtimeId}}",
     "spawn": "AgentMux Session {{sessionId}}, Run {{runId}}, created this Session at {{owner}}.\nUse your own Session ID from amux whoami. Inspect the creation record and creator link. For arguments use amux --help agent inspect and amux --help agent spawn ls."
@@ -345,7 +344,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "follow-ups": {
     "wire": "<amux:follow-ups version=\"1\">\n{{json}}\n</amux:follow-ups>",
     "example-questions": "[\"Would checking the last edit also catch a partially restored backup?\"]",
-    "guidance": "After a complete answer, suggest a next question only if it could change a decision or action. Name the specific change or comparison. Skip settled questions, simple definitions, unfinished work and questions awaiting a reply. Avoid asking for rankings or rereading.\nAppend at most one block after a blank line outside code fences. Use a single-line JSON array of one to three short prompts the person could send in their language, within scope.\n\n{{example}}"
+    "guidance": "Only after a complete answer, if it could change a decision or action, append one block after a blank line outside code fences. JSON_ARRAY is a single-line JSON array of 1-3 short prompts in the user's language.\n{{format}}"
   },
   "generic": {
     "wire": "<amux:{{name}}{{attributes}}>{{body}}</amux:{{name}}>"
@@ -563,12 +562,10 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ]
   },
   "agent-runtime": {
-    "request": [],
     "await": [],
     "task": [],
     "bootstrap": [
       "self",
-      "space",
       "naming",
       "messaging",
       "goal"
@@ -754,7 +751,7 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "example-questions": [],
     "guidance": [
-      "example"
+      "format"
     ]
   },
   "generic": {
@@ -1196,8 +1193,8 @@ export const AMUX_PROTOCOL_EXAMPLES = {
   ],
   "agent-runtime": [
     {
-      "label": "Agent startup and resume",
-      "template": "request",
+      "label": "Waiting for a first request",
+      "template": "await",
       "parameters": {}
     }
   ],

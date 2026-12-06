@@ -1,5 +1,3 @@
-import { guideSharedSpatialTerms } from './generated/agentmux-guides.js'
-import { guideText } from './guide-text.js'
 import { AGENTMUX_GOAL_SKILL_ENTRY } from './goal-role-guidance.js'
 import { AMUX_REFERENCE_TAG, readAmuxSourceReference, readAmuxTriggerNote } from './amux-protocol-definition.js'
 import { encodeAmuxText, getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
@@ -42,13 +40,12 @@ export type AgentMuxOptionalContext = { text: string; omittedText: string }
 // detailed contracts; reading a guide grants no permission and is not an input gate.
 const runtimeGuide = () => renderAmuxProtocol('agent-runtime', 'bootstrap', {
   self: AGENTMUX_SELF_CONTEXT_VERB,
-  space: guideText(guideSharedSpatialTerms),
   naming: AGENTMUX_SESSION_NAMING_ENTRY,
   messaging: AGENTMUX_AGENT_MESSAGING_ENTRY,
   goal: AGENTMUX_GOAL_SKILL_ENTRY
 })
 const FOLLOW_UP_GUIDANCE = /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'guidance', {
-  example: /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'wire', { json: getAmuxProtocolTemplate('follow-ups', 'example-questions') })
+  format: /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'wire', { json: 'JSON_ARRAY' })
 })
 
 /**
@@ -120,8 +117,7 @@ export function composeAgentResumePrompt(prompt: string | undefined, agentMuxNot
 
 /**
  * 启动 Prompt：把 AgentMux 要说的话（运行时引导 + 可选的 `agentMuxNote`，如 Scratch Topic 说明）
- * 署名进信封，用户的原始请求原样透传进 `user` 段。Agent 首条消息也走这里——其经过 Core 核验的来源头与原正文
- * 作为独立 `user` 段送达。
+ * 署名进平台信封。独立的首条输入由调用方按已核来源生成，H2A、A2A 或普通原文在这里逐字节透传。
  *
  * `agentMuxNote` 是 AgentMux 自己的话，因此即便运行时引导关闭也照样署名进信封——`injectAgentMuxGuide`
  * 只管那段引导语，不代表 "这次不署任何名"。
@@ -139,26 +135,27 @@ export function composeAgentLaunchPrompt(
   followUpPrompts = false
 ): { text: string; systemContext?: string } {
   // trim 只用来判断 "有没有内容"；一旦有，透传/署名的是**未修剪的原文**，保住每一个字节。
-  const userRequest = prompt?.trim() ? prompt : undefined
+  const request = prompt?.trim() ? prompt : undefined
   const note = agentMuxNote?.trim() ? agentMuxNote : undefined
   const task = agentMuxTask?.trim() ? agentMuxTask : undefined
   const source = note ? splitSourceReference(note) : undefined
   const guidance = source?.guidance ?? note
   const amuxParts: string[] = []
   if (injectAgentMuxGuide) amuxParts.push(runtimeGuide())
-  if (task) amuxParts.push(task)
+  if (task) amuxParts.push(getAmuxProtocolTemplate('agent-runtime', 'task'), task)
   if (guidance) amuxParts.push(guidance)
   // All omission notes participate from the start. Prefer complete earlier sources,
   // without estimating XML/UTF-8 overhead outside the actual outbound composer.
   const selected = optionalContext.map(part => part.omittedText)
-  // 只有当 AgentMux 确实要说话时，才引出用户段——否则一个空信封只会徒增噪音。
+  // A request already carries its own attribution. Never infer its sender from text
+  // or announce a second author. Only a platform-only launch needs a waiting state.
   const compose = () => {
     const parts = [...amuxParts, ...selected].filter(part => part.trim())
     // Reuse an existing creation packet; an empty disabled-guide launch stays empty.
-    if (!injectAgentMuxGuide && (userRequest || source || parts.length > 0) && !parts.includes(AGENTMUX_SESSION_NAMING_ENTRY)) parts.unshift(AGENTMUX_SESSION_NAMING_ENTRY)
-    if (source || parts.length > 0) parts.unshift(getAmuxProtocolTemplate('agent-runtime', userRequest ? 'request' : task ? 'task' : 'await'))
+    if (!injectAgentMuxGuide && (request || source || parts.length > 0) && !parts.includes(AGENTMUX_SESSION_NAMING_ENTRY)) parts.unshift(AGENTMUX_SESSION_NAMING_ENTRY)
+    if (!request && !task && (source || parts.length > 0)) parts.unshift(getAmuxProtocolTemplate('agent-runtime', 'await'))
     const context = parts.join('\n\n')
-    const text = serializeMessage(context, source?.reference, userRequest)
+    const text = serializeMessage(context, source?.reference, request)
     const systemContext = source ? context + '\n\n' + source.reference : context
     return systemContext ? { text, systemContext } : { text }
   }

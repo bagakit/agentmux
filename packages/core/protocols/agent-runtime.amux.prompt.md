@@ -4,19 +4,13 @@ form: prompt
 title: Agent startup and resume
 description: Bootstrap, naming and the first input boundary for a new Agent.
 examples:
-- label: Agent startup and resume
-  template: request
+- label: Waiting for a first request
+  template: await
 ---
 
 # Agent startup and resume
 
 The `goal` parameter points to the [Goal module](../guides/modules/goal.md).
-
-## request
-
-~~~text
-The user request follows.
-~~~
 
 ## await
 
@@ -27,23 +21,21 @@ No request yet. Complete any read-only initialization below, then wait for the u
 ## task
 
 ~~~text
-An explicit AgentMux task follows. Begin that task within its stated scope; there is no separate human request body.
+An explicit AgentMux task follows. Begin that task within its stated scope.
 ~~~
 
 ## bootstrap
 
 ~~~text
 AgentMux runtime guide:
-Run "$AGENTMUX_CLI" {{self}} once for your exact identity, capabilities and unavailable facts.
-{{space}}
-When attached, read [space](../guides/modules/space.md "amux:ref args") and inspect your exact Region for its Zone/Tab/Region and display bindings. Inspect the Tab and neighbors as needed. Neither cwd nor human focus locates your presentation. Keep unknowns explicit and preserve the original Session, Run and healthy capabilities.
-"$AGENTMUX_CLI" [index](../guides/index.md "amux:ref args") lists modules. Load only the relevant MODULE --skill. For arguments use --help MODULE ACTION. Trailing --help can be an ID.
+Run "$AGENTMUX_CLI" {{self}} once for exact identity, capabilities and unavailable facts.
+When attached, read [space](../guides/modules/space.md "amux:ref args") and inspect your exact Region for its Zone, Tab and display bindings.
 {{naming}}
+
+Load only the relevant MODULE --skill. "$AGENTMUX_CLI" [index](../guides/index.md "amux:ref args") lists modules. See --help MODULE ACTION.
 {{messaging}}
-For web work, read [browser](../guides/modules/browser.md "amux:ref args") first, prefer AgentMux's Browser, reuse the confirmed Browser and honor the user's tool choice. Inspect your Tab and prefer a readable Region there for related pages. See [space](../guides/modules/space.md "amux:ref args") for Focus discoverability and exceptions. Preserve content, input and focus. Confirm returned identities/receipts.
-Reply in the person's language with a label or receipt for lookup.
-For decisions, lead with options, advice and impact. Goal Supervisors use goal decision.
-Use exact amux:// addresses and modules. For Goals read {{goal}} and follow the given role and source.
+For web work, read [browser](../guides/modules/browser.md "amux:ref args") first. For Goals, read {{goal}}.
+Reply in the person's language with a label or receipt. Keep unknowns explicit.
 ~~~
 
 ## resume
@@ -55,7 +47,7 @@ This is the same conversation restored after its previous process ended. Preserv
 ## naming
 
 ~~~text
-Early in conversation, understand your task and role. Read [name](../guides/modules/name.md "amux:ref") to give your own Session a concise derived task name. Continue the task if naming is unavailable.
+Once you understand your task and role, use [name](../guides/modules/name.md "amux:ref") to name your own Session. Continue if naming is unavailable.
 ~~~
 
 ## local-owner

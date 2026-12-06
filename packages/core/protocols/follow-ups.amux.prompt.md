@@ -30,8 +30,6 @@ examples:
 ## guidance
 
 ~~~text
-After a complete answer, suggest a next question only if it could change a decision or action. Name the specific change or comparison. Skip settled questions, simple definitions, unfinished work and questions awaiting a reply. Avoid asking for rankings or rereading.
-Append at most one block after a blank line outside code fences. Use a single-line JSON array of one to three short prompts the person could send in their language, within scope.
-
-{{example}}
+Only after a complete answer, if it could change a decision or action, append one block after a blank line outside code fences. JSON_ARRAY is a single-line JSON array of 1-3 short prompts in the user's language.
+{{format}}
 ~~~
