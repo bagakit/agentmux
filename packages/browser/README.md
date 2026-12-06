@@ -41,7 +41,9 @@ Keep each lifecycle operation id. A lost acknowledgement or an unconfirmed durab
 
 Library hosts can compose `StandaloneBrowserHost` or `serveStandaloneBrowser`. Importing either starts no engine. Platform-specific input, file access, visible feedback and native connections remain host ports; the shared kernel does not create an Agent Runtime.
 
-Each page program has one observation owner. It publishes snapshots in order, resolves issued refs and keeps the last bounded projection for comparison. Capture reads the original host transport. Projection and comparison are pure functions. Wait probes share the transport and leave published refs intact. Program owners retain native control, cleanup and history obligations.
+Each page program has one observation owner. It publishes snapshots in order, resolves issued refs and keeps the last bounded projection for comparison. Capture reads the original host transport. Projection and comparison are pure functions. A wait publishes its matching observation once, including a usable match inside the node budget. Misses leave published refs intact. An unreadable ref ledger is retried on the original storage. The host warns when only local refs are available and preserves the unreadable file.
+
+The input owner resolves each target and checks the current dispatch authority after asynchronous preparation. Both hosts use the same step receipts for waiting, replay targets, evidence retention and completion. A failed history write or activity update leaves the acknowledged result in place. Platform owners still decide control, native transport, protected task parameters and cleanup.
 
 Use `snapshot({changes:true})` or `snapshotText({changes:true})` to reduce repeated output. Capture still reads the page. Only refs returned by the newest observation are current. In a program, `snapshot.after(click(ref))` awaits the action and requests one comparison. Both calls go through their ordinary host checks and produce separate steps. See the [program guide](../core/guides/actions/browser-run.md) for failure handling.
 
