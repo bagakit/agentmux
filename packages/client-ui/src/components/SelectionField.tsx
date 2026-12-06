@@ -6,7 +6,7 @@ import { SemanticIcon } from '../theme/semantic-icon.js'
 import { AnchoredChoice, type ChoiceAnchorGap } from './AnchoredChoice.js'
 
 export type SelectionOption = { value: string; label: string; disabled?: boolean; icon?: ReactNode; description?: string; group?: { id: string; label: string; title?: string } }
-export type SelectionFieldProps = ({ multiple?: false; value: string | null; onValueChange(value: string): void }
+export type SelectionFieldProps = ({ multiple?: false; confirmSoleMatch?: boolean; value: string | null; onValueChange(value: string): void }
   | { multiple: true; value: readonly string[]; onValueChange(value: string[]): void }) & {
   id?: string | undefined; label: string; options: readonly SelectionOption[]
   disabled?: boolean; className?: string; menuClassName?: string
@@ -137,7 +137,12 @@ export function SelectionField(props: SelectionFieldProps) {
       onEscapeKeyDown: event => { if (isImeOwnedKeyboardEvent(event)) event.preventDefault() },
       onKeyDown: event => {
         if (isImeOwnedKeyboardEvent(event)) { event.stopPropagation(); return }
-        if (event.target === search.current && event.key === 'Enter') { event.preventDefault(); return }
+        if (event.target === search.current && event.key === 'Enter') {
+          event.preventDefault()
+          if (!props.multiple && props.confirmSoleMatch && needle && visible.length === 1 &&
+              !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) available()[0]?.click()
+          return
+        }
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
         const current = event.target as HTMLButtonElement
         if ((event.key === 'Enter' || event.key === ' ') && event.target !== search.current && available().includes(current)) {
