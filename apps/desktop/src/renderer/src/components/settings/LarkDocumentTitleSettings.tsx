@@ -12,7 +12,13 @@ export function LarkDocumentTitleSettings({ active }: { active: boolean }) {
   const [appId, setAppId] = useState('')
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
+  const [confirmed, setConfirmed] = useState(false)
   const request = useRef(false)
+  async function check() {
+    setConfirmed(false)
+    await managePersonalLinkPreview({ action: 'status' })
+    setConfirmed(true)
+  }
   async function run(action: () => Promise<unknown>) {
     if (request.current) return
     request.current = true
@@ -22,7 +28,7 @@ export function LarkDocumentTitleSettings({ active }: { active: boolean }) {
     finally { setBusy(false); request.current = false }
   }
   useEffect(() => {
-    if (active) void run(() => managePersonalLinkPreview({ action: 'status' }))
+    if (active) void run(check)
   }, [active])
 
   const original = apps?.find(app => app.config.connectionId === appId)
@@ -30,15 +36,15 @@ export function LarkDocumentTitleSettings({ active }: { active: boolean }) {
   return <section className="connector-service-control" aria-label="Document title previews" data-settings-field="document-title-previews">
     <div className="connector-service-control__heading">
       <div><h3>Document title previews</h3><p className="settings-group-note">Read titles on request with your personal account and a saved app on this device. Preview authorization is separate from bot access.</p></div>
-      <div className="connector-service-control__setting"><span role="status">{status.state === 'enabled' ? 'On' : status.state === 'off' ? 'Off' : 'Authorizing'}</span></div>
+      <div className="connector-service-control__setting"><span role="status">{!confirmed ? busy ? 'Checking…' : 'State unconfirmed' : status.state === 'enabled' ? 'On' : status.state === 'off' ? 'Off' : 'Authorizing'}</span></div>
     </div>
-    {status.state === 'off' && !apps ? <div className="connector-editor-actions">
+    {confirmed && status.state === 'off' && !apps ? <div className="connector-editor-actions">
       <Button type="button" disabled={busy} onClick={() => void run(async () => {
         setApps(await listLinkPreviewApplications(CHANNEL_PRESENTATIONS.lark.adapterId))
         setAppId('')
       })}>Turn on previews</Button>
     </div> : null}
-    {status.state === 'off' && apps ? <div className="connector-editor-actions">
+    {confirmed && status.state === 'off' && apps ? <div className="connector-editor-actions">
       {apps.length ? <>
         <NativeSelect aria-label="Preview application" value={appId} onChange={event => setAppId(event.target.value)}>
           <option value="">Choose an application</option>
@@ -69,6 +75,6 @@ export function LarkDocumentTitleSettings({ active }: { active: boolean }) {
       })}>{status.state === 'enabled' ? 'Turn off previews' : 'Cancel authorization'}</Button>
     </div> : null}
     {issueText ? <p className="connector-issue" role="status">{issueText} <button className="small-button" type="button"
-      disabled={busy} onClick={() => void run(() => managePersonalLinkPreview({ action: 'status' }))}>Check state</button></p> : null}
+      disabled={busy} onClick={() => void run(check)}>Check state</button></p> : null}
   </section>
 }

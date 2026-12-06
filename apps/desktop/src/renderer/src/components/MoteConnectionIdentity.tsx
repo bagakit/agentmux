@@ -191,7 +191,8 @@ function MoteConnectionPanelBody({ active = true, hostingTarget, target, topicId
               <Button type="button" variant="primary" onClick={() => void save()} disabled={busy || pending || snapshot.saved.status !== 'ready' || !selection && !current}>
                 {busy ? 'Saving choice…' : selection ? 'Use this bot' : 'Remove default bot'}
               </Button>
-              {currentChoice?.record && onManageConnection ? <Button type="button" onClick={() => onManageConnection(currentChoice.record!, snapshot.hostingTarget)}>Manage bot application</Button> : null}
+              {currentChoice?.record && onManageConnection ? <Button type="button" onClick={() => onManageConnection(currentChoice.record!, snapshot.hostingTarget)}>{selection === choiceKey(currentChoice.record.config) ? 'Manage bot application' :
+                `Manage saved bot · ${currentChoice.record.config.label} · ${currentChoice.record.config.application.domain} · ${currentChoice.record.config.application.appId}`}</Button> : null}
               {!inSettings && settings && currentChoice?.record ? <Button type="button" onClick={() => {
                 const { connectionId, adapterId, application } = currentChoice.record!.config
                 const channel = settings.channelPresentation(application, adapterId)

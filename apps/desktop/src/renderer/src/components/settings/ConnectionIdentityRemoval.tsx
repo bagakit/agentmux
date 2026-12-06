@@ -55,7 +55,7 @@ export function ConnectionIdentityRemoval({ record, readings, active, hostingTar
       if (retained) {
         const current = (await api.connections.call('connection.inspect', { connectionId: request.scope.connectionId }, originalHost)).connection
         const originalApplication = { domain: request.scope.domain, appId: request.scope.appId, ...(request.scope.issuer === undefined ? {} : { issuer: request.scope.issuer }) }
-        if (!current || current.revision !== request.scope.expectedRevision || !sameConnectionApplication(current.config.application, originalApplication))
+        if (!current || current.config.adapterId !== request.scope.adapterId || current.revision !== request.scope.expectedRevision || !sameConnectionApplication(current.config.application, originalApplication))
           throw new Error('The original removal target is not confirmed. The original request is kept.')
       }
       const savedLocator = await retainBotTaskSelection(request.scope, { operationId: request.operationId, hostingTarget: originalHost })
@@ -90,9 +90,9 @@ export function ConnectionIdentityRemoval({ record, readings, active, hostingTar
 }
 
 /** A missing list row cannot hide an original removal whose reply was lost. */
-export function RetainedIdentityRemovals({ readings, active, hostingTarget, onDeleted }: { readings: MoteIdentityReadings; active: boolean; hostingTarget: ConnectionHostingTarget | null; onDeleted(receipt: ConnectionDeleteOperation): void }) {
+export function RetainedIdentityRemovals({ adapterId, readings, active, hostingTarget, onDeleted }: { adapterId?: string; readings: MoteIdentityReadings; active: boolean; hostingTarget: ConnectionHostingTarget | null; onDeleted(receipt: ConnectionDeleteOperation): void }) {
   const selections = useAppStore(state => state.botTaskSelections)
-  const requests = retainedIdentityRemovalTasks(selections).filter(request => !request.hostingTarget || JSON.stringify(request.hostingTarget) === JSON.stringify(hostingTarget))
+  const requests = retainedIdentityRemovalTasks(selections).filter(request => (!adapterId || request.scope.adapterId === adapterId) && (!request.hostingTarget || JSON.stringify(request.hostingTarget) === JSON.stringify(hostingTarget)))
   if (!requests.length) return null
   return <section className="connector-identity-removals" aria-label="Original identity removals"><h3>Original identity removals</h3>
     {requests.map(({ scope, operationId, hostingTarget }) => <div key={operationId} data-identity-removal-request={operationId}>

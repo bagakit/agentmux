@@ -4,7 +4,8 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { ConnectionHostingTarget } from '../../../../shared/contracts'
+import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
+import type { ConnectionHostingTarget, HostConfig } from '../../../../shared/contracts'
 import { api } from '../../lib/api'
 import { connectionSettingsPort } from '../../lib/connection-settings-port'
 import { connectionSummary } from './ConnectionSetupResult'
@@ -14,28 +15,30 @@ import type { SettingsPaneProps } from './settings-catalog'
 
 const Bot = semanticIconComponent('object.agent')
 const Refresh = semanticIconComponent('action.refresh')
-type Library = { target: ConnectionHostingTarget; records: ConnectionRecord[] }
+type Library = { owner: HostConfig; target: ConnectionHostingTarget; records: ConnectionRecord[] }
 
 /** One list per selected Host. Platform discovery never starts a bot or reads credentials. */
 export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPaneProps) {
   const [host, setHost] = useState('local')
-  const [library, setLibrary] = useState<Library>()
+  const [snapshot, setLibrary] = useState<Library>()
+  const owner = config.hosts.find(item => item.id === host)
+  const library = snapshot && sameHostConnectionConfiguration(snapshot.owner, owner) ? snapshot : undefined
   const [issue, setIssue] = useState('')
   const [reading, setReading] = useState(true)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
-    if (!active) return
+    if (!active || !owner) return
     let current = true
     setReading(true)
     setIssue('')
     void api.connections.hostingTarget(host).then(async target => {
       if (!current) return
       const { connections } = await connectionSettingsPort(target).call('connection.ls', {})
-      if (current) setLibrary({ target, records: connections })
+      if (current) setLibrary({ owner, target, records: connections })
     }).catch(error => { if (current) setIssue(presentError(error)) })
       .finally(() => { if (current) setReading(false) })
     return () => { current = false }
-  }, [active, host, revision])
+  }, [active, host, owner, revision])
 
   const instances = library?.records.map(record => {
     const { application, adapterId, connectionId, label } = record.config
@@ -49,7 +52,7 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
     }
   }) ?? []
   const types = settingsCatalog.agentPlatforms.map(({ id, icon, title, description, keywords }) =>
-    ({ id, icon, title, description, keywords, onOpen: () => onNavigate(id) }))
+    ({ id, icon, title, description, keywords, onOpen: () => onNavigate({ section: id, hostId: host }) }))
   return <div className="settings-pane-stack agent-connector-library">
     <section className="settings-group" aria-label="Saved bots">
       <header className="settings-pane-toolbar">
@@ -58,19 +61,21 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
           setLibrary(undefined)
           setHost(event.target.value)
         }}>
+          {!owner && host !== 'local' && <option value={host}>{host} · unavailable</option>}
           <option value="local">Background Host on this device</option>
           {config.hosts.filter(host => host.id !== 'local').map(host => <option key={host.id} value={host.id}>{host.label}</option>)}
         </NativeSelect>
         <Button type="button" onClick={() => setRevision(value => value + 1)}><Refresh size={14} />Refresh</Button>
       </header>
-      {reading && <p className="settings-group-note" role="status">Reading saved bots…</p>}
-      {issue && <p className="settings-inline-error" role="status">Could not refresh saved bots. {library ? 'Showing the last saved list. ' : ''}{issue}</p>}
-      {!reading && !issue && !instances.length && <p className="settings-group-note">No saved bots on this Host. Choose a platform below to get started.</p>}
+      {!owner && <p className="settings-inline-error" role="status">Host {host} is unavailable. Choose another Host or restore its configuration.</p>}
+      {owner && reading && <p className="settings-group-note" role="status">Reading saved bots…</p>}
+      {owner && issue && <p className="settings-inline-error" role="status">Could not refresh saved bots. {library ? 'Showing the last saved list. ' : ''}{issue}</p>}
+      {owner && !reading && !issue && !instances.length && <p className="settings-group-note">No saved bots on this Host. Choose a platform below to get started.</p>}
       <ConnectorInstanceList items={instances} />
     </section>
     <section className="settings-group" aria-label="Platforms">
       <header><h3>Platforms</h3></header>
-      <p className="settings-group-note">Choose a platform, then check Bot hosting before setting up a connection.</p>
+      <p className="settings-group-note">Platforms open on {owner?.label ?? host}. Check Bot hosting before setting up a connection.</p>
       <ConnectorTypeGrid items={types} />
     </section>
   </div>
