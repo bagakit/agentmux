@@ -1,8 +1,9 @@
 import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createBrowserPageDispatch, type BrowserPageContext, type BrowserRefLedger } from '../src/page.js'
+import { BrowserRefLedgerUnavailableError } from '../src/browser-ref-ledger.js'
 import { BrowserRefLedgerStore } from '../src/browser-ref-ledger-store.js'
 import type { BrowserScopedSnapshot } from '../src/model/browser-snapshot-query.js'
 import type { BrowserReplayTarget } from '../src/model/browser-operation.js'
@@ -18,9 +19,10 @@ function barrier() {
 }
 
 /** The CDP peer can pause individual protocol replies. All authorization and publication goes through dispatch. */
-function page(ledgerPort?: Pick<BrowserPageContext, 'readLedger' | 'writeLedger'>) {
+function page(ports?: Partial<Pick<BrowserPageContext, 'readLedger' | 'writeLedger' | 'signal'>>) {
   const state = {
     navigationId: 'n1',
+    label: (_id: number) => 'Pin', warnings: [] as string[],
     buttons: [{ id: 11, pressed: false }, { id: 22, pressed: false }],
     commands: [] as string[], actions: [] as string[], targets: [] as BrowserReplayTarget[], notes: [] as string[],
     ledgers: [] as BrowserRefLedger[], reads: 0, controlled: true,
@@ -31,7 +33,8 @@ function page(ledgerPort?: Pick<BrowserPageContext, 'readLedger' | 'writeLedger'
     gotoUrl: async () => { state.navigationId = 'n2' }, captureScreenshot: async () => ({}),
     readLedger: async () => { state.reads++; return state.ledgers.at(-1) ?? null },
     writeLedger: async next => { await state.write(); state.ledgers.push(next) },
-    ...ledgerPort,
+    ledgerWarning: message => state.warnings.push(message),
+    ...ports,
     beforeAction() { if (!state.controlled) throw new Error('Human control') },
     recordTarget: target => state.targets.push(target), note: text => state.notes.push(text),
     uploads: { upload: async target => { state.actions.push('upload ' + target.objectId) } },
@@ -51,7 +54,7 @@ function page(ledgerPort?: Pick<BrowserPageContext, 'readLedger' | 'writeLedger'
             return { nodes: [
               { nodeId: 'root', role: { value: 'RootWebArea' }, childIds: state.buttons.map(item => String(item.id)) },
               ...state.buttons.map(({ id, pressed }) => ({ nodeId: String(id), backendDOMNodeId: id,
-                role: { value: 'button' }, name: { value: 'Pin' }, properties: [{ name: 'pressed', value: { value: String(pressed) } }] }))
+                role: { value: 'button' }, name: { value: state.label(id) }, properties: [{ name: 'pressed', value: { value: String(pressed) } }] }))
             ] }
           case 'Runtime.evaluate': return { result: { value: params?.expression === 'document.URL' ? url : '[]' } }
           case 'DOM.resolveNode':
@@ -82,7 +85,8 @@ function page(ledgerPort?: Pick<BrowserPageContext, 'readLedger' | 'writeLedger'
   }
   const dispatch = createBrowserPageDispatch(context)
   const snapshot = (query?: unknown) => dispatch('snapshot', [query]) as Promise<BrowserScopedSnapshot>
-  return { state, dispatch, snapshot }
+  const wait = (name: string, timeout = 0) => dispatch('waitForElement', [name, timeout]) as Promise<BrowserScopedSnapshot>
+  return { state, dispatch, snapshot, wait }
 }
 
 describe('page observation publication', () => {
@@ -239,6 +243,88 @@ describe('page observation publication', () => {
   })
 })
 
+describe('waitForElement publication', () => {
+  it('publishes a short-lived target from the only matching read and refreshes the comparison baseline', async () => {
+    const { state, wait, snapshot, dispatch } = page()
+    let reads = 0
+    state.read = async () => { if (++reads > 1) state.buttons = [] }
+    const hit = await wait('Pin')
+    expect(hit.nodes.map(node => node.ref)).toEqual(['@e1', '@e2'])
+    expect(reads).toBe(1)
+    expect(hit.observation.work).toMatchObject({ axTrees: 1, axNodes: 3, cdpCommands: state.commands.length })
+    expect(state.ledgers).toHaveLength(1)
+    await dispatch('scroll', ['@e2'])
+    expect(state.actions).toEqual(['scroll object-22'])
+    expect((await snapshot(changes)).changes).toEqual({ kind: 'delta', added: 0, updated: 0, removed: 2 })
+  })
+
+  it.each([200, 201, 2048])('returns the match at position %i within the normal budget and issues only visible refs', async position => {
+    const { state, wait, dispatch } = page()
+    state.buttons = Array.from({ length: position + 1 }, (_, i) => ({ id: i + 1, pressed: false }))
+    state.label = id => id >= position ? 'Target' : 'Other'
+    const hit = await wait('Target')
+    expect(hit.nodes).toHaveLength(200)
+    expect(hit.nodes.at(-2)?.backendNodeId).toBe(199)
+    expect(hit.nodes.at(-1)).toMatchObject({ backendNodeId: position, name: 'Target', ref: '@e' + position })
+    expect(hit.observation).toMatchObject({ fullObserved: position + 1, matched: position + 1, returned: 200,
+      truncated: true, work: { axTrees: 1, axNodes: position + 2, cdpCommands: state.commands.length } })
+    expect(state.ledgers[0]?.entries.map(entry => entry.ref)).toEqual(hit.nodes.map(node => node.ref))
+    const hidden = position === 200 ? '@e201' : '@e200'
+    await expect(dispatch('uploadFiles', [hidden, []])).rejects.toThrow(/latest snapshot/)
+    await expect(dispatch('scroll', [hidden])).rejects.toThrow(/snapshot/)
+    expect(state.actions).toEqual([])
+    const target = hit.nodes.at(-1)!.ref
+    await dispatch('scroll', [target])
+    expect(state.targets).toEqual([{ role: 'button', name: 'Target', ordinal: 1, count: 2 }])
+    await dispatch('uploadFiles', [target, []])
+    expect(state.actions).toEqual(['scroll object-' + position, 'upload object-' + position])
+  })
+
+  it('releases the queue between polls and counts all its own reads without consuming refs on misses', async () => {
+    vi.useFakeTimers()
+    try {
+      const { state, wait, snapshot, dispatch } = page()
+      const pending = wait('Target', 500)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(state.commands.filter(method => method === 'Accessibility.getFullAXTree')).toHaveLength(2)
+      expect(state.reads).toBe(0)
+      expect(state.ledgers).toEqual([])
+      const independent = await snapshot(changes)
+      expect(independent.changes).toEqual({ kind: 'full', reason: 'no-baseline' })
+      expect(independent.nodes.map(node => node.ref)).toEqual(['@e1', '@e2'])
+      state.label = () => 'Target'
+      await vi.advanceTimersByTimeAsync(100)
+      const found = await pending
+      expect(found.nodes.map(node => node.ref)).toEqual(['@e3', '@e4'])
+      expect(found.observation.work).toEqual({ axTrees: 3, axNodes: 9, layoutTrees: 0,
+        cdpCommands: state.commands.length - independent.observation.work.cdpCommands })
+      expect(state.reads).toBe(1)
+      expect(state.ledgers).toHaveLength(2)
+      await expect(dispatch('scroll', ['@e1'])).rejects.toThrow(/superseded/)
+      await dispatch('scroll', ['@e3'])
+      expect(state.actions).toEqual(['scroll object-11'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not authorize an observation that outlived cancellation during capture', async () => {
+    const controller = new AbortController()
+    const { state, wait, dispatch } = page({ signal: controller.signal })
+    const gate = barrier()
+    state.read = gate.pause
+    const pending = wait('Pin', 500)
+    await gate.started
+    try {
+      controller.abort(new Error('Program stopped'))
+      await expect(pending).rejects.toThrow('Program stopped')
+    } finally { gate.release() }
+    // This unsupported old handle waits behind any remaining work on the observation queue.
+    await expect(dispatch('scroll', ['@e99'])).rejects.toThrow(/snapshot/)
+    await expect(dispatch('uploadFiles', ['@e1', []])).rejects.toThrow(/latest snapshot/)
+    expect(state.ledgers).toEqual([])
+    expect(state.actions).toEqual([])
+  })
+})
+
 describe('observation history and cost', () => {
   it('recovers prior refs only on supported paths, counts the private capture, and never treats it as a baseline', async () => {
     const ledger = { url, entries: [
@@ -279,6 +365,48 @@ describe('observation history and cost', () => {
       expect(state.actions).toEqual(['scroll object-11', 'scroll object-22', 'scroll object-22'])
       expect(state.notes).toHaveLength(1)
     }
+  })
+
+  it('retries a rejected read in the same program while propagating ordinary authorization failures', async () => {
+    let reads = 0
+    const { state, snapshot, dispatch } = page({ readLedger: async () => {
+      if (++reads === 1) throw new Error('History access denied')
+      return { url, entries: [{ ref: '@e8', role: 'button', name: 'Pin', nth: 2 }] }
+    } })
+    await expect(snapshot()).rejects.toThrow('History access denied')
+    expect(state.ledgers).toEqual([])
+    expect(state.warnings).toEqual([])
+    await expect(dispatch('scroll', ['@e8'])).resolves.toBeNull()
+    expect(state.actions).toEqual(['scroll object-22'])
+    expect((await snapshot()).nodes.map(node => node.ref)).toEqual(['@e9', '@e10'])
+    expect(reads).toBe(2)
+  })
+
+  it('publishes local waits during unknown history and skips recovered numbers without reviving stale refs', async () => {
+    let restored: BrowserRefLedger | undefined
+    const { state, snapshot, dispatch, wait } = page({ readLedger: async () => {
+      if (!restored) throw new BrowserRefLedgerUnavailableError()
+      return restored
+    } })
+    const hit = await wait('Pin')
+    const [first, second] = hit.nodes.map(node => node.ref)
+    expect(Number(first!.slice(2))).toBeGreaterThan(1)
+    expect(state.warnings).toEqual([expect.stringContaining('ledger')])
+    expect(state.ledgers).toEqual([])
+    expect(state.notes).toEqual([])
+    await dispatch('uploadFiles', [first, []])
+    await expect(dispatch('scroll', ['@e8'])).rejects.toBeInstanceOf(BrowserRefLedgerUnavailableError)
+    expect(state.actions).toEqual(['upload object-11'])
+    const reserved = Number(second!.slice(2)) + 1
+    restored = { url, entries: [first!, '@e8', '@e' + reserved].map(ref => ({ ref, role: 'button', name: 'Pin', nth: 2 })) }
+    const fresh = await snapshot()
+    expect(fresh.nodes.map(node => node.ref)).toEqual(['@e' + (reserved + 1), '@e' + (reserved + 2)])
+    expect(state.ledgers).toHaveLength(1)
+    await expect(dispatch('scroll', [first])).rejects.toThrow(/superseded/)
+    await expect(dispatch('uploadFiles', ['@e8', []])).rejects.toThrow(/latest snapshot/)
+    await dispatch('scroll', ['@e8'])
+    expect(state.actions).toEqual(['upload object-11', 'scroll object-22'])
+    expect(state.notes).toHaveLength(1)
   })
 
   it('can probe a wait independently of unavailable historical identity', async () => {

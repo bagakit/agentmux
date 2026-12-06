@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createBrowserPageDispatch } from '../src/browser-page-dispatch.js'
+import type { BrowserPageContext } from '../src/browser-page-context.js'
 import type { BrowserPageTransport } from '../src/browser-page-transport.js'
 
 /** A page whose accessibility tree and URL the test changes between polls. */
 function page(state: { url: string; navigationId: string; nodes: { role: string; name: string }[] },
-    readyState?: () => string, network?: Pick<BrowserPageTransport, 'sendCommand' | 'observe'>) {
+    readyState?: () => string, network?: Pick<BrowserPageTransport, 'sendCommand' | 'observe'>,
+    budget?: Pick<BrowserPageContext, 'remainingMillis' | 'signal'>) {
   const session: BrowserPageTransport = {
     sendCommand: async (method, params) => {
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 }
@@ -20,7 +22,7 @@ function page(state: { url: string; navigationId: string; nodes: { role: string;
     ...network
   }
   return createBrowserPageDispatch({
-    session, pageInfo: () => ({ url: state.url, title: 't', navigationId: state.navigationId }),
+    ...budget, session, pageInfo: () => ({ url: state.url, title: 't', navigationId: state.navigationId }),
     gotoUrl: async () => {}, captureScreenshot: async () => ({}), readLedger: async () => null, writeLedger: async () => {}, note: () => {}
   })
 }
@@ -114,6 +116,32 @@ describe('waiting for the page', () => {
     // A full URL means that page, not every page under it: /start is not /start/deeper.
     const deeper = page({ url: 'https://example.test/start/deeper', navigationId: 'nav-1', nodes: [] })
     await expect(deeper('waitForUrl', ['https://example.test/start', 200])).rejects.toThrow('Timed out')
+  })
+
+  it('checks for a current hit once even at the return margin and explains an unfinished wait', async () => {
+    const dispatch = page({ url: 'https://example.test/', navigationId: 'nav', nodes: [
+      { role: 'heading', name: 'Pin' }, { role: 'link', name: 'Other' }
+    ] }, undefined, undefined, { remainingMillis: () => 100 })
+    await expect(dispatch('waitForElement', ['Pin', 1000])).rejects.toThrow(/Stopped waiting.*Pin.*after 0ms/)
+    await expect(dispatch('waitForElement', ['Other', 1000])).resolves.toMatchObject({
+      navigationId: 'nav', nodes: [{ ref: '' }, { ref: '@e1' }], observation: { work: { axTrees: 1 } }
+    })
+  })
+
+  it('ends a cancelled wait between polls without another page read', async () => {
+    vi.useFakeTimers()
+    try {
+      const controller = new AbortController()
+      const ready = vi.fn(() => 'loading')
+      const dispatch = page({ url: 'https://example.test/', navigationId: 'nav', nodes: [] },
+        ready, undefined, { signal: controller.signal })
+      const waiting = dispatch('waitForLoad', [1000])
+      await vi.advanceTimersByTimeAsync(1)
+      controller.abort(new Error('Stopped waiting'))
+      await expect(waiting).rejects.toThrow('Stopped waiting')
+      await vi.advanceTimersByTimeAsync(150)
+      expect(ready).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
   })
 
   it('waitForElement matches a name part by default, and one name exactly with a role when asked', async () => {
