@@ -226,6 +226,13 @@ app.whenReady().then(async () => { try {
   await until('original project overview', `topicsQuality.facts().selection?.spaceId === ${JSON.stringify(projectId)} && document.querySelector('.workspace-topic-index-header strong')?.textContent === 'Product research'`)
   assert.match(await read(`document.querySelector('[data-workspace-id="project-folder"] small')?.textContent`), /product$/)
   assert.match(await read(`document.querySelector('[data-workspace-id="research-notes"] small')?.textContent`), /notes$/)
+  for (const id of ['project-folder', 'research-notes']) {
+    const readable = await read(`(() => {
+      const hint = document.querySelector('[data-workspace-id="${id}"] small')
+      return hint.clientWidth > 0 && hint.scrollWidth <= hint.clientWidth
+    })()`)
+    assert.ok(readable, 'Show the distinguishing directory suffix for ' + id)
+  }
   await capture('topics-registered-folder', 'A Project keeps both actions and a visible path beside its namesake', null)
   const overview = await read('topicsQuality.facts()')
   assert.deepEqual(overview.drafts, report.before.drafts)
