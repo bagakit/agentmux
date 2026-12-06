@@ -99,3 +99,25 @@ it('keeps waiting through an overlapping short wait and a read until the last wa
     await cleanup()
   }
 }, 30_000)
+
+it('retains the acknowledged result once if its step history cannot be confirmed', async () => {
+  const sent: string[] = []
+  const { target, owner, journal, cleanup } = await program(async method => {
+    if (method === 'Input.insertText') sent.push(method)
+    return {}
+  })
+  const finish = vi.spyOn(journal, 'finishStep').mockRejectedValueOnce(new Error('History unavailable'))
+  try {
+    const report = await owner.runScript(target.id, "await cdp('Input.insertText', {text:'local fixture'}); return 7")
+    expect(sent).toEqual(['Input.insertText'])
+    expect(report).toMatchObject({
+      result: 7, outcome: { kind: 'completed' },
+      runOperation: { warning: expect.stringContaining('step history write'), steps: [{ method: 'cdp', status: 'completed' }] }
+    })
+    expect(finish).toHaveBeenCalledTimes(1)
+    expect(finish.mock.calls[0]?.[2]).toMatchObject({ status: 'completed' })
+    const history = await journal.get(report.runOperation.id)
+    expect(history?.warning).toContain('step history write')
+    expect(JSON.stringify(history)).not.toContain('local fixture')
+  } finally { await cleanup() }
+}, 30_000)
