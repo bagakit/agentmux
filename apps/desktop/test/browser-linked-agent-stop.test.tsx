@@ -31,7 +31,7 @@ beforeEach(async () => {
   vi.spyOn(api.browser, 'setAnnotationMarkers').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'listTargets').mockResolvedValue({ targets: [{ id: page.id, url: page.url, title: page.title,
-    workspaceId: 'workspace', source: 'embedded', status: 'ready', capabilities: [], control }], warnings: [] })
+    workspaceId: 'workspace', source: 'embedded', status: 'ready', capabilities: [], control }], coverage: 'complete' })
   host = document.createElement('div'); document.body.append(host); root = createClientUiRoot(host)
 })
 afterEach(async () => {
