@@ -160,7 +160,8 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, on
               sidebars?.revealTools?.()
             }) }
           }, moteArchive: {
-          archived, disabled: archive.pending === id || id === PMO_TEAMS_TOPIC_ID || !topic.moteArchive || topic.moteArchive.state === 'unknown',
+          archived, name, confirm: true,
+          disabled: archive.pending === id || id === PMO_TEAMS_TOPIC_ID || !topic.moteArchive || topic.moteArchive.state === 'unknown',
           ...(id === PMO_TEAMS_TOPIC_ID ? { reason: 'Primary Mote cannot be archived' } : {}),
           onChange: () => archive.change(topic, !archived),
           returnFocus: () => {

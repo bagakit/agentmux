@@ -5,6 +5,7 @@ import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { copyMoteAddress } from '../lib/mote-address-copy'
 import { useAppStore } from '../store'
+import { ConfirmationDialog } from './ConfirmationDialog'
 
 const ThemeActionEditIcon = semanticIconComponent('action.edit')
 const ThemeObjectShapesIcon = semanticIconComponent('object.shapes')
@@ -70,7 +71,7 @@ export function useSpaceObjectActionsMenu() {
 /** A real object menu for Space Motes/Topics; registered Folder menus reuse the same entry. */
 export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuOpen, moteArchive, moteActions, extraActions, container, language }: {
   target: SpaceIconTarget | null; onChangeIcon?(target: SpaceIconTarget): void; children: ReactNode; onMenuOpen?(): void
-  moteArchive?: { archived: boolean; disabled?: boolean; reason?: string; onChange(): Promise<boolean>; returnFocus?(): HTMLElement | null }
+  moteArchive?: { archived: boolean; name?: string; confirm?: boolean; disabled?: boolean; reason?: string; onChange(): Promise<boolean>; returnFocus?(): HTMLElement | null }
   moteActions?: { pinned?: boolean; onTogglePin?(): void; onEdit(): void; onRename?(): void; onNewDiscussion?(): void; onMaterials?(): void; onOpenSpace?(): void } | undefined
   extraActions?: ReactNode
   container?: () => HTMLElement | null
@@ -80,10 +81,64 @@ export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuO
   const menu = useSpaceObjectMenu()
   const archiveReturnFocus = useRef<(() => void) | null>(null)
   const archived = useRef(moteArchive?.archived); archived.current = moteArchive?.archived
+  const [archiveRequest, setArchiveRequest] = useState<boolean | null>(null)
   // IPC acknowledgement can precede the React commit that filters this row.
   useLayoutEffect(() => () => archiveReturnFocus.current?.(), [])
   useLayoutEffect(() => { archiveReturnFocus.current?.() }, [moteArchive?.archived])
   const [, setOpen] = useState(false)
+  function applyArchive(): void {
+    if (!moteArchive) return
+    const original = menu.triggerProps.ref.current
+    const content = document.activeElement?.closest('[role="menu"]'), scope = container?.() ?? null
+    let acknowledged = false, relinquished = false
+    let frame: number | null = null
+    let readiness: MutationObserver | null = null
+    const relinquish = () => {
+      relinquished = true
+      if (frame !== null) cancelAnimationFrame(frame)
+      readiness?.disconnect()
+      document.removeEventListener('focusin', onFocus, true)
+      document.removeEventListener('pointerdown', relinquish, true)
+      document.removeEventListener('keydown', relinquish, true)
+      if (archiveReturnFocus.current === recover) archiveReturnFocus.current = null
+    }
+    const onFocus = (event: FocusEvent) => {
+      const node = event.target
+      if (node === original || node === scope || node === document.body || node instanceof Node && content?.contains(node)) return
+      relinquish()
+    }
+    const recover = () => {
+      if (frame !== null || relinquished) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        if (!acknowledged || relinquished) return
+        if (!original || original.isConnected) {
+          if (!original || archived.current !== moteArchive.archived) relinquish()
+          return
+        }
+        if (document.activeElement === document.body || document.activeElement === scope) {
+          const next = moteArchive.returnFocus?.()
+          if (next instanceof HTMLButtonElement && next.disabled) {
+            if (!readiness) {
+              readiness = new MutationObserver(recover)
+              readiness.observe(next, { attributes: true, attributeFilter: ['disabled'] })
+            }
+            return
+          }
+          next?.focus({ preventScroll: true })
+        }
+        relinquish()
+      })
+    }
+    archiveReturnFocus.current = recover
+    document.addEventListener('focusin', onFocus, true)
+    document.addEventListener('pointerdown', relinquish, true)
+    document.addEventListener('keydown', relinquish, true)
+    void moteArchive.onChange().then(confirmed => {
+      if (!confirmed) { relinquish(); return }
+      acknowledged = true; recover()
+    }, relinquish)
+  }
   return <ContextMenu.Root onOpenChange={open => { setOpen(open); if (open) onMenuOpen?.(); menu.onOpenChange(open) }}>
     <ContextMenu.Trigger asChild {...menu.triggerProps}>{children}</ContextMenu.Trigger>
     <DocumentOverlayPortal component={ContextMenu.Portal} container={container?.()}>
@@ -113,67 +168,26 @@ export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuO
         {extraActions ? <>{moteActions || target ? <ContextMenu.Separator className="tab-context-menu__separator" /> : null}{extraActions}</> : null}
         {moteArchive ? <ContextMenu.Item className="tab-context-menu__item" disabled={moteArchive.disabled ?? false}
           {...(moteArchive.reason ? { title: moteArchive.reason } : {})} onSelect={() => {
-            const original = menu.triggerProps.ref.current
-            const content = document.activeElement?.closest('[role="menu"]'), scope = container?.() ?? null
-            let acknowledged = false, relinquished = false
-            let frame: number | null = null
-            let readiness: MutationObserver | null = null
-            const relinquish = () => {
-              relinquished = true
-              if (frame !== null) cancelAnimationFrame(frame)
-              readiness?.disconnect()
-              document.removeEventListener('focusin', onFocus, true)
-              document.removeEventListener('pointerdown', relinquish, true)
-              document.removeEventListener('keydown', relinquish, true)
-              if (archiveReturnFocus.current === recover) archiveReturnFocus.current = null
+            if (moteArchive.confirm) {
+              setArchiveRequest(moteArchive.archived)
+              return
             }
-            const onFocus = (event: FocusEvent) => {
-              const node = event.target
-              if (node === original || node === scope || node === document.body || node instanceof Node && content?.contains(node)) return
-              relinquish()
-            }
-            const recover = () => {
-              if (frame !== null || relinquished) return
-              frame = requestAnimationFrame(() => {
-                frame = null
-                if (!acknowledged || relinquished) return
-                if (!original || original.isConnected) {
-                  // Show archived keeps the same row. Its confirmed commit
-                  // completes the action without transferring focus.
-                  if (!original || archived.current !== moteArchive.archived) relinquish()
-                  return
-                }
-                // Chromium can hand lost popover focus to its own container. A
-                // newer input or navigation has already cancelled this return.
-                if (document.activeElement === document.body || document.activeElement === scope) {
-                  const next = moteArchive.returnFocus?.()
-                  if (next instanceof HTMLButtonElement && next.disabled) {
-                    // The action's pending flag can commit after the filtered
-                    // row. Observe this one control, then recheck all guards.
-                    if (!readiness) {
-                      readiness = new MutationObserver(recover)
-                      readiness.observe(next, { attributes: true, attributeFilter: ['disabled'] })
-                    }
-                    return
-                  }
-                  next?.focus({ preventScroll: true })
-                }
-                relinquish()
-              })
-            }
-            archiveReturnFocus.current = recover
-            document.addEventListener('focusin', onFocus, true)
-            document.addEventListener('pointerdown', relinquish, true)
-            document.addEventListener('keydown', relinquish, true)
-            void moteArchive.onChange().then(confirmed => {
-              if (!confirmed) { relinquish(); return }
-              acknowledged = true; recover()
-            }, relinquish)
+            applyArchive()
           }}>
           {moteArchive.archived ? <ThemeActionRestoreIcon size={14} /> : <ThemeActionArchiveIcon size={14} />}
           <span>{moteArchive.reason ?? (moteArchive.archived ? (chinese ? '恢复 Mote' : 'Restore Mote') : (chinese ? '归档 Mote' : 'Archive Mote'))}</span>
         </ContextMenu.Item> : null}
       </ContextMenu.Content>
     </DocumentOverlayPortal>
+    {moteArchive ? <ConfirmationDialog open={archiveRequest !== null}
+      title={archiveRequest ? 'Restore Mote?' : 'Archive Mote?'}
+      subject={moteArchive.name}
+      intent="danger"
+      description={archiveRequest
+        ? 'Restore this Mote to the active list. Its original files, identity, Zone and Sessions stay unchanged.'
+        : 'Archive this Mote from the active list. Its original files, identity, Zone and Sessions stay unchanged.'}
+      confirmLabel={archiveRequest ? 'Restore Mote' : 'Archive Mote'}
+      onCancel={() => setArchiveRequest(null)}
+      onConfirm={() => { setArchiveRequest(null); applyArchive() }} /> : null}
   </ContextMenu.Root>
 }
