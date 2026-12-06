@@ -60,12 +60,10 @@ import {
   type BrowserOperationStep,
   type BrowserReplayPlan,
   type BrowserReplayStep,
-  type BrowserStepEvidenceContent,
   type BrowserStepEvidenceRead,
   type BrowserResultContext,
   type BrowserResultReadOptions,
   type BrowserResultArtifactChunk,
-  type BrowserStructuredOutputReceipt,
   type BrowserScopedSnapshot
 } from '@agentmux/browser/model'
 
@@ -129,15 +127,12 @@ import {
   finishBrowserProgramStep,
   safeBrowserUrl,
   startBrowserOperationStep,
+  openBrowserStepReceipt,
   recordBrowserOperationTarget,
-  summarizeBrowserValue,
   BrowserRefLedgerStore,
   runBrowserScript,
   type BrowserOperationJournal,
   BrowserStepEvidenceStore,
-  pageStepEvidence,
-  recordBrowserStepEvidence,
-  screenshotStepEvidence,
   BrowserResultArtifactStore
 } from '@agentmux/browser/operations'
 import { BrowserCertificateDecision, type BrowserCertificateAnswer } from './browser-certificates.js'
@@ -4381,14 +4376,11 @@ export class BrowserViewManager {
         if (caused) step.effects = caused
       }
       this.emit(entry)
-      if (this.operationJournal) {
-        await this.operationJournal.startStep(operation.id, {
-          method: step.method,
-          label: step.label,
-          ...(step.ref ? { ref: step.ref } : {}),
-          ...(step.replay ? { replay: step.replay } : {})
-        })
-      }
+      const receipt = await openBrowserStepReceipt(operation, step, {
+        journal: this.operationJournal, evidence: this.stepEvidence, privateParameters: privateTaskParameters,
+        savedExtraction: taskPage?.step?.kind === 'extract',
+        onWarning: warning => this.addCurrentOperationWarning(entry, observingView, operation, warning)
+      })
       if (BROWSER_WAIT_PAGE_CALLS.has(name) && (operation.phase === 'running' || operation.phase === 'waiting')) {
         if (waitingSteps.size === 0) beforeWaiting = { phase: operation.phase, summary: operation.summary }
         waitingSteps.add(step.sequence)
@@ -4396,25 +4388,6 @@ export class BrowserViewManager {
         operation.summary = `Waiting: ${step.label}`
         void this.operationJournal?.setPhase(operation.id, 'waiting', { summary: operation.summary })
         this.emit(entry)
-      }
-      const saveEvidence = async (content: BrowserStepEvidenceContent, navigationId: string, first = false): Promise<boolean> => {
-        if (!this.stepEvidence) return false
-        if ((content.kind === 'page' || content.kind === 'structured-output' && taskPage?.step?.kind !== 'extract') && privateTaskParameters) {
-          step.evidenceWarning = 'Automatic page observations were not retained because this task uses private invocation parameters. Inspect the live page for its current state.'
-          return false
-        }
-        try {
-          const reference = await recordBrowserStepEvidence(this.stepEvidence, {
-            operationId: operation.id, sequence: step.sequence, browserId: entry.id, navigationId
-          }, content)
-          step.evidence = first ? [reference, ...(step.evidence ?? [])] : [...(step.evidence ?? []), reference]
-          return true
-        } catch {
-          step.evidenceWarning = 'Step evidence could not be saved. The action result is retained; inspect the page and check local storage before recording again.'
-          operation.warning = appendWarning(operation.warning, step.evidenceWarning)
-          this.addCurrentOperationWarning(entry, observingView, operation, step.evidenceWarning)
-          return false
-        }
       }
       try {
         // A call that needs the document would hang on an open dialog: refuse it before sending.
@@ -4500,9 +4473,9 @@ export class BrowserViewManager {
               try { return await dispatch(method, callArgs, { recordTarget: (target, endpoint) => recordBrowserOperationTarget(step, target, endpoint) }) } finally { activeRecoveryMayDispatch = undefined }
             },
             verify: () => this.verifyOutcome(entry.id, operation.id),
-            record: report => saveEvidence({ kind: 'diagnostic', code: 'page-call-failed',
+            record: report => receipt.recordDiagnostic({ kind: 'diagnostic', code: 'page-call-failed',
               message: `Local recovery for ${report.goal.kind} in saved version ${report.identity.version}: ${report.status}. Goal: ${report.goal.target ? `${report.goal.target.role} "${report.goal.target.name.slice(0, 256)}" (${report.goal.target.ordinal}/${report.goal.target.count})` : 'navigation'}; page: ${report.goal.page?.slice(0, 512) ?? 'unknown'}. Failure: ${report.failure.kind}; effects: ${report.failure.effects}. ${report.attempts.length}/${report.budget.attempts} attempts, ${report.elapsedMs}/${report.budget.timeMs} ms, ${report.outputBytes}/${report.budget.outputBytes} bytes. ${report.attempts.map(attempt => `Attempt ${attempt.number}: ${attempt.mode}, ${attempt.status}.`).join(' ')} Outcome evidence: ${report.outcome?.status ?? 'unavailable'}.`,
-              nextAction: report.notice }, entry.navigationId, true)
+              nextAction: report.notice }, entry.navigationId)
           })
           // A proven pre-dispatch recovery keeps its explicit notice without relabeling
           // it as appearance-based historical ref healing in the script outcome owner.
@@ -4511,56 +4484,23 @@ export class BrowserViewManager {
           if (recovered.status !== 'action-completed' && recovered.status !== 'observed') throw error
           value = recovered.value
         }
-        step.status = 'completed'
-        step.finishedAt = Date.now()
-        step.summary = summarizeBrowserValue(value)
         finishEffects()
-        if (this.stepEvidence && name === 'snapshot') {
-          const snapshot = value as BrowserPageSnapshot
-          await saveEvidence(pageStepEvidence(snapshot), snapshot.navigationId)
-        } else if (this.stepEvidence && name === 'captureScreenshot') {
-          const capture = value as BrowserScreenshotCapture
-          await saveEvidence(screenshotStepEvidence(capture), capture.navigationId)
-        } else if (this.stepEvidence && name === 'extractStructured') {
-          const original = value as BrowserStructuredOutputReceipt
-          const receipt = taskPage?.step?.kind === 'extract' ? { ...original, fields: original.fields.map(({ value: _value, actual: _actual, preview: _preview, detail: _detail, ...field }) => ({ ...field, inline: false, ...(field.status === 'observed' ? {} : { detail: `Recorded field status: ${field.status}. Read the original result for details.` }) })) } : original
-          await saveEvidence({ kind: 'structured-output', receipt }, receipt.source.navigationId)
-        }
-        if (this.operationJournal) await this.operationJournal.finishStep(operation.id, step.sequence, {
-          status: 'completed',
-          summary: step.summary,
-          ...(step.evidence ? { evidence: step.evidence } : {}),
-          ...(step.evidenceWarning ? { evidenceWarning: step.evidenceWarning } : {}),
-          ...(step.target ? { target: step.target } : {}),
-          ...(step.replay ? { replay: step.replay } : {}),
-          ...(step.effects ? { effects: step.effects } : {})
-        })
+        await receipt.finish({ status: 'completed', value })
         this.emit(entry)
         return value
       } catch (error) {
-        step.status = signal?.aborted ? 'stopped' : 'failed'
-        step.finishedAt = Date.now()
-        // A failed call can still have opened a page or moved this one; say so instead of hiding it.
+        // A failed call can still have opened a page or moved this one.
         finishEffects()
-        step.summary = privateTaskParameters
-          ? 'Browser task page call did not report completion. Raw error text is withheld because this invocation contains private parameters; inspect the page before retrying.'
-          : (error instanceof Error ? error.message : String(error)).slice(0, 240)
-        await saveEvidence({
-          kind: 'diagnostic', code: 'page-call-failed',
-          message: `Step ${step.sequence} (${name}) did not report completion. Side effects may already have occurred.`,
-          nextAction: entry.humanControl
-            ? 'Human control is active. Wait for the user to return control before continuing.'
-            : 'Inspect the page and take a fresh snapshot before deciding whether this action can be retried.'
-        }, entry.navigationId)
-        if (this.operationJournal) await this.operationJournal.finishStep(operation.id, step.sequence, {
-          status: step.status,
-          summary: step.summary,
-          ...(step.evidence ? { evidence: step.evidence } : {}),
-          ...(step.evidenceWarning ? { evidenceWarning: step.evidenceWarning } : {}),
-          ...(step.target ? { target: step.target } : {}),
-          ...(step.replay ? { replay: step.replay } : {}),
-          ...(step.effects ? { effects: step.effects } : {})
-        })
+        await receipt.finish({ status: signal?.aborted ? 'stopped' : 'failed', error, diagnostic: {
+          navigationId: entry.navigationId,
+          content: {
+            kind: 'diagnostic', code: 'page-call-failed',
+            message: `Step ${step.sequence} (${name}) did not report completion. Side effects may already have occurred.`,
+            nextAction: entry.humanControl
+              ? 'Human control is active. Wait for the user to return control before continuing.'
+              : 'Inspect the page and take a fresh snapshot before deciding whether this action can be retried.'
+          }
+        } })
         this.emit(entry)
         throw error
       } finally {

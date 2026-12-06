@@ -3,17 +3,17 @@ import { browserPageCapabilityNames } from '@agentmux/core/browser-page-capabili
 import { capturePageImage, PNG_MAX_BASE64_CHARS } from '@agentmux/native-desktop/image'
 import { readScreenshotObservation, readScreenshotViewport, screenshotSource } from './browser-screenshot-source.js'
 import { prepareBrowserScreenshot } from './browser-screenshot-options.js'
-import type { BrowserPng, BrowserScriptRunReport, BrowserPageSnapshot, BrowserScreenshotCapture } from './model/page.js'
+import type { BrowserPng, BrowserScriptRunReport } from './model/page.js'
 import type { BrowserResultReadOptions, BrowserResultArtifactChunk } from './model/browser-result-artifact.js'
-import type { BrowserStructuredOutputReceipt } from './model/browser-structured-output.js'
-import { BrowserStepEvidenceStore, pageStepEvidence, screenshotStepEvidence } from './browser-step-evidence.js'
-import type { BrowserOperation, BrowserOperator, BrowserOperationStep } from './model/browser-operation.js'
+import type { BrowserStepEvidenceStore } from './browser-step-evidence.js'
+import type { BrowserOperation, BrowserOperator } from './model/browser-operation.js'
 import { BrowserRequestFailure, type BrowserProgramPort, type BrowserProgramTarget, type BrowserProgramSession, type BrowserProgramFeedback } from './browser-program-port.js'
 import { createBrowserPageDispatch } from './browser-page-dispatch.js'
 import { runBrowserScript } from './browser-script-runner.js'
 import { browserOperationPhaseFromOutcome, browserRunOutcomeFromFailure } from './browser-run-outcome.js'
 import { appendBrowserWarning, finishBrowserProgramReceipt, finishBrowserProgramStep } from './browser-program-completion.js'
-import { recordBrowserOperationTarget, startBrowserOperationStep, summarizeBrowserValue } from './browser-operation-step.js'
+import { openBrowserStepReceipt } from './browser-step-receipt.js'
+import { recordBrowserOperationTarget, startBrowserOperationStep } from './browser-operation-step.js'
 import type { BrowserOperationJournal } from './browser-operation-journal.js'
 import type { BrowserRefLedgerStore } from './browser-ref-ledger-store.js'
 import type { BrowserResultArtifactStore } from './browser-result-artifact.js'
@@ -177,8 +177,7 @@ export class BrowserProgramOwner {
           runBudget = budget
           requireCurrent()
           const currentStep = startBrowserOperationStep(operation, method, args)
-          await this.stores.journal.startStep(operation.id, { method, label: currentStep.label,
-            ...(currentStep.ref ? { ref: currentStep.ref } : {}), ...(currentStep.replay ? { replay: currentStep.replay } : {}) })
+          const receipt = await openBrowserStepReceipt(operation, currentStep, this.stores)
           if (waits.has(method)) await this.stores.journal.setPhase(operation.id, 'waiting', { summary: `Waiting: ${method}` })
           let cue: number | undefined
           try {
@@ -190,24 +189,11 @@ export class BrowserProgramOwner {
             const value = interrupts && !isBrowserPageDialogAnswer(method, args) && !BROWSER_PAGE_MAIN_READS.has(method)
               ? await interrupts.race(call, () => actions.has(method)) : await call()
             if (cue !== undefined) await ownedFeedback.completeAction(cue)
-            currentStep.status = 'completed'; currentStep.summary = summarizeBrowserValue(value); currentStep.finishedAt = Date.now()
-            const content = method === 'snapshot' ? pageStepEvidence(value as BrowserPageSnapshot) :
-              method === 'captureScreenshot' ? screenshotStepEvidence(value as BrowserScreenshotCapture) :
-              method === 'extractStructured' ? { kind: 'structured-output' as const, receipt: value as BrowserStructuredOutputReceipt } : null
-            if (content) {
-              const navigationId = content.kind === 'structured-output' ? content.receipt.source.navigationId : (value as BrowserPageSnapshot | BrowserScreenshotCapture).navigationId
-              try { currentStep.evidence = [await this.stores.evidence.write({ operationId: operation.id, sequence: currentStep.sequence, browserId: id, navigationId }, content)] }
-              catch { currentStep.evidenceWarning = 'Step evidence could not be saved. The action result remains; inspect the original page and local storage.'; operation.warning ??= currentStep.evidenceWarning }
-            }
-            await this.stores.journal.finishStep(operation.id, currentStep.sequence, { status: 'completed', summary: currentStep.summary,
-              ...(currentStep.evidence ? { evidence: currentStep.evidence } : {}), ...(currentStep.evidenceWarning ? { evidenceWarning: currentStep.evidenceWarning } : {}),
-              ...(currentStep.target ? { target: currentStep.target } : {}) })
+            await receipt.finish({ status: 'completed', value })
             return value
           } catch (error) {
             if (error instanceof BrowserRequestFailure && error.uncertain) notes.push(error.message)
-            currentStep.status = active.stopped ? 'stopped' : 'failed'; currentStep.finishedAt = Date.now()
-            currentStep.summary = error instanceof Error ? error.message.slice(0, 240) : String(error).slice(0, 240)
-            await this.stores.journal.finishStep(operation.id, currentStep.sequence, { status: currentStep.status, summary: currentStep.summary })
+            await receipt.finish({ status: active.stopped ? 'stopped' : 'failed', error })
             throw error
           } finally {
             if (waits.has(method) && !active.controller.signal.aborted) await this.stores.journal.setPhase(operation.id, 'running', { summary: 'Agent is operating the Browser' })
