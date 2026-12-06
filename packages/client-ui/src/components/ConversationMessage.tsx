@@ -57,6 +57,7 @@ import type { ConversationSources } from '../lib/conversation-sources.js'
 export type ConversationContentBoundary = 'wire' | 'body'
 
 export type ConversationMessageProps = {
+  language?: 'en' | 'zh' | undefined
   active?: boolean
   /** A captured input receipt keeps this exact message reader with quieter chrome. */
   sendReceipt?: boolean
@@ -234,7 +235,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 /** A readable message, shared by Activity, native history and Gallery. The host owns identity
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
-  active = true, sendReceipt = false, primarySubmission, capturedAgentSubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyOnly = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, revealDetailsSourceKey, messageDetails, messageStatus, renderSubmissionOriginal, receiptOriginals, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
+  language, active = true, sendReceipt = false, primarySubmission, capturedAgentSubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyOnly = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, revealDetailsSourceKey, messageDetails, messageStatus, renderSubmissionOriginal, receiptOriginals, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', referenceEvidence, a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, adoptedImageRecords, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
@@ -648,7 +649,7 @@ export function ConversationMessage({
         {parts.length > 1 ? renderBody() : null}
         </div>
         {status === 'streaming' || status === 'failed' || status === 'unverified' ? <div className="conversation-a2a-originals__pending" role="status">通知 · {card.badges}</div> : null}
-      </> : nativeCollaboration ? <SubagentReportCard {...card} identity={readingIdentity} collaboration={nativeCollaboration} located={located}
+      </> : nativeCollaboration ? <SubagentReportCard {...card} language={language} identity={readingIdentity} collaboration={nativeCollaboration} located={located}
         preview={collaborationPreview} hasResources={collaborationHasResources} emptyText={!collaborationPreview && parts.every(part => part.kind === 'text')} />
         : eventFace ? <ConversationEventCard {...card} {...eventFace} identity={readingIdentity} summary={eventPreview} fold={foldEvent} reveal={located} receipt={bubbleSubmissions}
           renderBody={continuationMarker ? undefined : card.renderBody} />

@@ -16,7 +16,7 @@ import { useClientUiPlatform } from '../platform.js'
 import { conversationSendReceiptState, resolveConversationShowSendReceipts } from '../lib/conversation-send-receipts.js'
 import { conversationInputTextBoundary } from '../lib/conversation-input-source.js'
 import { ConversationReplyObservationDisclosure } from './ConversationReplyObservationRows.js'
-export type CapturedMessagePresentation = Pick<ConversationMessageProps, 'detailsOnlyMetadata' | 'sourceLabelsInDetails' | 'showInputSource' | 'nativeResourceRecord' | 'readHistoryResource'> & {
+export type CapturedMessagePresentation = Pick<ConversationMessageProps, 'language' | 'detailsOnlyMetadata' | 'sourceLabelsInDetails' | 'showInputSource' | 'nativeResourceRecord' | 'readHistoryResource'> & {
   expandedContent: boolean
   inputReadPending: boolean
   renderSubmissionOriginal: NonNullable<ConversationMessageProps['renderSubmissionOriginal']>
@@ -76,11 +76,12 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
     {...(props.onBodyExpandedChange ? { onOpenChange: props.onBodyExpandedChange } : {})}>{message}</ConversationSendReceipt> : message
   // A source already contained by its original-record disclosure can show its body directly.
   return observation && record.event
-    ? <ReplyObservation key={JSON.stringify([item.agentSessionId, item.source, item.id])} item={item} active={props.active !== false} reveal={props.located === true} sources={record.sources} sourceLabelsInDetails={props.sourceLabelsInDetails}>{presented}</ReplyObservation>
+    ? <ReplyObservation language={props.language} key={JSON.stringify([item.agentSessionId, item.source, item.id])} item={item} active={props.active !== false} reveal={props.located === true} sources={record.sources} sourceLabelsInDetails={props.sourceLabelsInDetails}>{presented}</ReplyObservation>
     : presented
 }
 
-function ReplyObservation({ item, active, reveal, children, sources, sourceLabelsInDetails }: { item: AgentTimelineItem; active: boolean; reveal: boolean; children: ReactNode; sources?: import('../lib/conversation-sources.js').ConversationSources | undefined; sourceLabelsInDetails?: boolean | undefined }) {
+function ReplyObservation({ language, item, active, reveal, children, sources, sourceLabelsInDetails }: { language?: ConversationMessageProps['language']; item: AgentTimelineItem; active: boolean; reveal: boolean; children: ReactNode; sources?: import('../lib/conversation-sources.js').ConversationSources | undefined; sourceLabelsInDetails?: boolean | undefined }) {
+  const english = language === 'en'
   const disclosure = useContext(ConversationReplyObservationDisclosure)
   const position = disclosure?.position
   const [choice, setChoice] = useState<boolean>()
@@ -111,7 +112,7 @@ function ReplyObservation({ item, active, reveal, children, sources, sourceLabel
     data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })}>
     <div className="conversation-reply-observation__controls">
       <button type="button" className="conversation-reply-observation__toggle" aria-expanded={expanded} aria-controls={bodyId}
-        aria-label={position ? `${expanded ? '收起' : '展开'}第 ${position} 条快照` : expanded ? '收起采集内容' : '展开采集内容'}
+        aria-label={english ? `${expanded ? 'Collapse' : 'Expand'} reply snapshot${position ? ' ' + position : ''}` : position ? `${expanded ? '收起' : '展开'}第 ${position} 条快照` : expanded ? '收起采集内容' : '展开采集内容'}
         onClick={event => {
           const open = !expanded
           setChoice(open)
@@ -121,13 +122,13 @@ function ReplyObservation({ item, active, reveal, children, sources, sourceLabel
           }
         }} onBlur={() => { if (!expanded) disclosure?.onOriginalToggle(false) }}>
         <span className="conversation-reply-observation__node"><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></span>
-        {position ? <span>原记录 {position}</span>
-          : <ConversationSourceLabels sources={sourceLabelsInDetails && sources?.main ? { ...sources.main, labels: [] } : sources?.main} observation={sources?.collectedReply ?? COLLECTED_REPLY_TITLE} />}
+        {position ? <span>{english ? 'Original' : '原记录'} {position}</span>
+          : <ConversationSourceLabels language={language} sources={sourceLabelsInDetails && sources?.main ? { ...sources.main, labels: [] } : sources?.main} observation={sources?.collectedReply ?? COLLECTED_REPLY_TITLE} />}
         <time>{formatClock(item.createdAt)}</time>
         {!position && !expanded && preview.text ? <span className="conversation-reply-observation__preview">{preview.text}</span> : null}
-        {!expanded && preview.hasOriginal ? <span className="conversation-reply-observation__expand">展开原文</span> : null}
+        {!expanded && preview.hasOriginal ? <span className="conversation-reply-observation__expand">{english ? 'Show original' : '展开原文'}</span> : null}
       </button>
-      {!expanded && item.status !== 'complete' ? <span role="status" data-status={item.status}>{item.status === 'failed' ? '记录失败' : '记录中'}</span> : null}
+      {!expanded && item.status !== 'complete' ? <span role="status" data-status={item.status}>{english ? (item.status === 'failed' ? 'Recording failed' : 'Recording') : item.status === 'failed' ? '记录失败' : '记录中'}</span> : null}
     </div>
     <div ref={body} id={bodyId} className="conversation-reply-observation__body" hidden={!expanded} inert={!expanded}>{expanded || readOnce ? children : null}</div>
   </div>

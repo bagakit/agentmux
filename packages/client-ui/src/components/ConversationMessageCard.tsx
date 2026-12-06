@@ -99,8 +99,9 @@ export function ConversationEventCard({ identity, title, icon, summary, fold, re
   </>
 }
 
-export function SubagentReportCard({ identity, collaboration, located, preview, hasResources, emptyText, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {
+export function SubagentReportCard({ language, identity, collaboration, located, preview, hasResources, emptyText, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {
   identity: object
+  language?: 'en' | 'zh' | undefined
   collaboration: Extract<AgentSessionHistoryCollaboration, { kind: 'message' }>
   located: boolean
   preview: string
@@ -110,6 +111,9 @@ export function SubagentReportCard({ identity, collaboration, located, preview, 
   const [disclosure, setDisclosure] = useState({ identity, open: located, presented: located })
   const current = disclosure.identity === identity ? disclosure : { identity, open: located, presented: located }
   const open = current.open
+  const english = language === 'en'
+  const sender = collaboration.sender ?? (english ? 'Path not recorded' : '路径未记录')
+  const disclosureLabel = english ? (open ? 'Collapse' : 'Expand') : (open ? '收起' : '展开')
   const contentId = useId()
   useEffect(() => { setDisclosure({ identity, open: located, presented: located }) }, [identity])
   useEffect(() => { if (located) setDisclosure({ identity, open: true, presented: true }) }, [located])
@@ -117,14 +121,14 @@ export function SubagentReportCard({ identity, collaboration, located, preview, 
   return <>
     <div className="log-turn__head log-turn__collaboration-head">
       <button type="button" className="log-turn__collaboration-toggle"
-        aria-label={`${open ? '收起' : '展开'} Subagent ${collaboration.sender ?? '路径未记录'}`}
+        aria-label={`${disclosureLabel} Subagent ${sender}`}
         aria-expanded={open} aria-controls={contentId} onClick={() => show(!open)}>
         <span className="log-turn__collaboration-node"><SemanticIcon name="navigation.disclosure" className="log-turn__collaboration-chevron" size={12} aria-hidden="true" /></span>
         <span className="log-turn__collaboration-label"><SemanticIcon name="object.subagent" size={12} aria-hidden="true" />Subagent</span>
         {slots.time}
-        <code className="log-turn__collaboration-path" title={collaboration.sender}>{collaboration.sender ?? '路径未记录'}</code>
+        <code className="log-turn__collaboration-path" title={collaboration.sender}>{sender}</code>
         {!open && (preview || hasResources) ? <span className="log-turn__collaboration-preview">
-          {preview || '包含按需读取的内容 · 展开查看'}
+          {preview || (english ? 'Expand to load content' : '包含按需读取的内容 · 展开查看')}
         </span> : null}
         {slots.badges}
       </button>
@@ -134,10 +138,10 @@ export function SubagentReportCard({ identity, collaboration, located, preview, 
     <div id={contentId} className="log-turn__collaboration-content" hidden={!open} inert={!open}>
       {current.presented || open ? <>
         <dl className="log-turn__collaboration-participants">
-          <div><dt>发送者</dt><dd><code>{collaboration.sender ?? '路径未记录'}</code></dd></div>
-          {collaboration.recipient ? <div><dt>接收者</dt><dd><code>{collaboration.recipient}</code></dd></div> : null}
+          <div><dt>{english ? 'Sender' : '发送者'}</dt><dd><code>{sender}</code></dd></div>
+          {collaboration.recipient ? <div><dt>{english ? 'Recipient' : '接收者'}</dt><dd><code>{collaboration.recipient}</code></dd></div> : null}
         </dl>
-        {emptyText ? <p className="log-turn__collaboration-empty">原生记录未提供可读正文，可在消息详情中查看原始内容。</p> : null}
+        {emptyText ? <p className="log-turn__collaboration-empty">{english ? 'No readable message text. Open message details to view the original record.' : '原生记录未提供可读正文，可在消息详情中查看原始内容。'}</p> : null}
         {renderBody()}
       </> : null}
     </div>

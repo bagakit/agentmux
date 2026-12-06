@@ -230,6 +230,7 @@ export const ConversationView = memo(function ConversationView({
     const sourceId = record.records?.find(source => source.original.item === record.original.item)?.id ?? record.id
     const bodyExpanded = choices.get(sourceId)
     const presentation: CapturedMessagePresentation = {
+      language,
       ...(nativeResourceRecord ? { nativeResourceRecord, ...(reading.readHistoryResource ? { readHistoryResource: reading.readHistoryResource } : {}) } : {}),
       ...(reading.detailsOnlyMetadata === undefined ? {} : { detailsOnlyMetadata: reading.detailsOnlyMetadata }),
       ...(reading.sourceLabelsInDetails === undefined ? {} : { sourceLabelsInDetails: reading.sourceLabelsInDetails }),
@@ -360,7 +361,7 @@ export const ConversationView = memo(function ConversationView({
       const observations = !hasReceipt && item.kind === 'user-message' ? contributors.filter(source => source.original.kind === 'native' &&
         source.original.item.kind === 'activity' && source.original.item.conversation?.adoptedInput) : []
       const revealObservation = locatedMessageKey && observations.some(source => conversationMessageSourceKey(sessionId, source.source) === locatedMessageKey)
-      const body = <ConversationMessage {...conversationMessageEvidence(record)}
+      const body = <ConversationMessage {...conversationMessageEvidence(record)} language={language}
           receiptOriginals={receiptOriginals(receiptRecords)}
           {...(observations.length ? { messageDetails: renderOriginals(observations),
             ...(revealObservation ? { revealDetailsSourceKey: locatedMessageKey! } : {}) } : {})}
