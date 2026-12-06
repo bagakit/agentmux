@@ -48,6 +48,7 @@ import { SelectorListHeader, SelectorRow } from './SelectorList'
 import { topicSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { SpaceIconPicker } from './SpaceIconPicker'
+import { topicCreationIssue } from '../lib/topic-creation-authorization'
 
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 const ThemeActionCreateTopicIcon = semanticIconComponent('action.create-topic')
@@ -192,13 +193,9 @@ export function WorkspaceTopicsPanel({
   async function createTopic(): Promise<void> {
     if (isPending('create')) return
     setOperationError('create', null)
-    // The Topic writer has no Host parameter. Never submit another device's same-ID project.
-    if (category && (category.hostId !== 'local' || category.hostId !== workspace.hostId)) {
-      setOperationError('create', 'Open this project on its original device to create a Topic. Existing discussions are still available.')
-      return
-    }
-    if (categorySpaceId && (!category || category.readError)) {
-      setOperationError('create', 'The selected project description is not confirmed. Reopen this project after refreshing Topics; its existing discussions remain available.')
+    const issue = topicCreationIssue(category, workspace, useAppStore.getState().config, Boolean(categorySpaceId), readError)
+    if (issue) {
+      setOperationError('create', issue)
       return
     }
     setOperationPending('create', true)
