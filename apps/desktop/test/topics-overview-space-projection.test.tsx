@@ -239,6 +239,7 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     await render()
     expect(treeTitles()).toEqual([])
     expect(overviewTitles()).toEqual(['Edited title'])
+    expect(element('.workspace-topic-index-header').textContent).toBe('All Topics')
     expect([...container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent))
       .toEqual([
         'Topics could not be refreshed: Directory read unavailable. Existing work surfaces remain available. Retry Topics'

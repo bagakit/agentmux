@@ -314,6 +314,81 @@ it('keeps the first-read failure unknown and offers retry without creating', asy
   expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
 })
 
+it('keeps a partial scan unknown when its known Topic belongs to another project', async () => {
+  const other = { ...topic, id: 'view:other-project', title: 'Other project Topic' }
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [other], error: 'scan incomplete', discoveryError: 'scan incomplete', reading: false } },
+    spaceZoneBindings: {},
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  expect(dom.container.textContent).toContain('Topic count unavailable')
+  expect(dom.container.textContent).toContain('scan incomplete')
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
+})
+
+it('keeps a discovered Topic openable while its project count remains unconfirmed', async () => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const projectB = { ...category, categoryId: '00000000-0000-4000-8000-000000000012',
+    spaceId: JSON.stringify(['local', fixturePath('projects/other')]),
+    directoryPath: fixturePath('projects/other'), title: 'Other research' }
+  const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
+  const open = vi.fn(async () => {})
+  const create = vi.fn(async () => {})
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [projectB],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: 'scan incomplete', discoveryError: 'scan incomplete', reading: false } },
+    spaceZoneBindings: { [zoneId]: { spaceId: projectB.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [projectB.spaceId]: true } } },
+    createScratchTopic: create,
+    openScratchTopic: open,
+    reportError: vi.fn(),
+    workbenchSpaceSelection: { spaceId: projectB.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={projectB} scratchWorkspace={scratch} />)
+
+  expect(dom.container.textContent).toContain('Design direction')
+  expect(dom.container.textContent).toContain('Topic count unavailable')
+  expect(dom.container.textContent).toContain('scan incomplete')
+  expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
+  expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Open Design direction"]')).not.toBeNull()
+  const newTopic = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('New Topic'))
+  expect(newTopic?.disabled).toBe(true)
+  await dom.click('[aria-label="Open Design direction"]')
+  expect(open).toHaveBeenCalledWith(topic.id, scratch.id)
+})
+
+it('surfaces a Topic directory read error without discarding the project entry', async () => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
+  const unreadable = { ...topic, readError: 'Topic directory unavailable' }
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [unreadable], error: null, discoveryError: null, reading: false } },
+    spaceZoneBindings: { [zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    reportError: vi.fn(),
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+
+  expect(dom.container.textContent).toContain('A Topic directory could not be confirmed: Topic directory unavailable')
+  expect(dom.container.querySelector('[aria-label="Open Design direction"]')).not.toBeNull()
+})
+
 it('opens an existing Topic when there is no recent or recoverable session', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
