@@ -81,7 +81,7 @@ function MainFocusFixture({ navigate, regionOnly = false }: { navigate: (id: str
 /** Real original Core/Space and scoped Unix→Main→IPC→Preload→Renderer.
  * Native process state is the existing source fixture leaf. No unified hook,
  * Context, lane, card, filter, menu or preview implementation is mocked. */
-async function fixture(options: { pairedOnly?: boolean; foreign?: boolean; unavailable?: boolean; nativeUnavailable?: boolean; metadataUnknown?: boolean; sourceOnly?: boolean; legacyNoAdmission?: boolean; multiple?: boolean; missing?: boolean; unconfirmed?: boolean; staleRun?: boolean; unobservedRun?: boolean; largeHistory?: boolean; historyImage?: boolean; originalSkills?: boolean; unmountedKind?: 'folder' | 'topic' | 'mote'; occurrence?: 'none' | 'two'; separateLocalRuntime?: boolean } = {}) {
+async function fixture(options: { focusView?: 'list' | 'map'; pairedOnly?: boolean; foreign?: boolean; unavailable?: boolean; nativeUnavailable?: boolean; metadataUnknown?: boolean; sourceOnly?: boolean; legacyNoAdmission?: boolean; multiple?: boolean; missing?: boolean; unconfirmed?: boolean; staleRun?: boolean; unobservedRun?: boolean; largeHistory?: boolean; historyImage?: boolean; originalSkills?: boolean; unmountedKind?: 'folder' | 'topic' | 'mote'; occurrence?: 'none' | 'two'; separateLocalRuntime?: boolean } = {}) {
   // Happy DOM has no layout. This source scene shows all its cards. Deliver
   // actual intersections at the browser boundary, after the placement commits.
   const originalObserver = window.IntersectionObserver
@@ -263,7 +263,7 @@ async function fixture(options: { pairedOnly?: boolean; foreign?: boolean; unava
   const local = { ...composerSession(SID), workspacePath: '/b/project', label: 'Local fallback should not override real name', status: { state: 'working' as const, source: 'native-hook' as const, observedAt: now }, semanticStatus: { state: 'working' as const, source: 'native-hook' as const, observedAt: now, stateEnteredAt: now } }
   const tab = createWorkbenchTab('ordinary-tab', { regionId: 'ordinary-region', workspaceId: 'original-b-project', kind: 'agent', phase: 'attached', sessionId: SID })
   useAppStore.setState({ config, sessions: options.sourceOnly ? [] : [local], agentNames: { [SID]: localName }, timelines: { [SID]: timeline(SID, localRecap) }, tabs: { [tab.id]: tab }, layouts: { 'original-b-project': createWorkspaceLayout('ordinary-group', [tab.id]) },
-    mainSurface: 'agents', focusView: 'list', loading: false, mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, scratchTopicSnapshots: {}, agentComposerDrafts: { [SID]: 'Keep this original local draft' } })
+    mainSurface: 'agents', focusView: options.focusView ?? 'list', loading: false, mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, scratchTopicSnapshots: {}, agentComposerDrafts: { [SID]: 'Keep this original local draft' } })
   const target = { hostId: 'source-route', reference: original.reference, zoneId: admitted.address.zoneId!, workspaceId: admitted.address.workspaceId! }
   const remote = { ...local, id: 'remote-original-context', hostId: target.hostId, workspacePath: session.workspacePath,
     control: { ...local.control, hostId: target.hostId, run: session.run } }
@@ -484,6 +484,15 @@ it('explains an unavailable Host lookup and refreshes only the original route wh
     ['agentLocations', { hostId: f.target.hostId, agentSessionIds: [SID] }, expect.any(AbortSignal)]
   ])
   expect(useAppStore.getState().sessions.find(value => value.id === f.remote.id)!.control).toEqual(f.remote.control)
+})
+
+it('finds an unmounted original project when Focus opens directly on the Map', async () => {
+  const f = await fixture({ unmountedKind: 'mote', focusView: 'map' })
+  await vi.waitFor(() => expect(sourceProjectionObservation.value?.aliases.has(JSON.stringify([f.target.hostId, f.remote.id]))).toBe(true))
+  await openFilters()
+  await vi.waitFor(() => expect([...document.querySelectorAll('.focus-filter-menu [data-focus-project]')]
+    .some(option => option.textContent?.includes('Original Mote'))).toBe(true))
+  expect(useAppStore.getState().mountedSpaceInputs).toEqual({})
 })
 
 it('does not focus a late original location after the user changes Focus view', async () => {
