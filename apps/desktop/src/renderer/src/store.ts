@@ -298,6 +298,7 @@ import type {
   ProviderCatalogObservation,
   RuntimeEndpointWarning,
   ScratchTopicSnapshot,
+  TopicDirectoryInitialView,
   SessionControl,
   SessionRecoveryResult,
   SessionSnapshot,
@@ -1453,6 +1454,8 @@ export type AppState = GitReadingActions & {
   /** Default CLI navigation suppresses automatic caret until explicit human/keyboard navigation. */
   /** Ephemeral explicit Mote navigation; never persisted or an execution authority. */
   moteDiscussionEntry: { workspaceId: string; topicId: string; token: string; memberReference?: WorkbenchProjectionSelection; eventId?: string } | null
+  /** Ephemeral request for the Topic directory's secondary view. */
+  topicDirectoryViewRequest: { workspaceId: string; view: TopicDirectoryInitialView; nonce: number } | null
   workbenchNavigationInputPolicy: 'preserve' | 'target' | null
   desktopNavigationNotice: AgentMuxSpatialIssue | null
   config: AppConfig | null
@@ -8216,6 +8219,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   observeFilesSource: observeSourceFilesWorkspace,
   workbenchSpaceSelection: null,
   moteDiscussionEntry: null,
+  topicDirectoryViewRequest: null,
   workbenchNavigationInputPolicy: null,
   desktopNavigationNotice: null,
   projectGroups: [],

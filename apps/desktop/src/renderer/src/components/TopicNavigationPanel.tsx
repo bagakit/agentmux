@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT, type ScratchTopicSnapshot, type TopicDirectoryInitialView, type WorkspaceRecord } from '../../../shared/contracts'
 import { topicKnowledgeScope, useTopicKnowledgeDrafts, type TopicKnowledgeDrafts } from './TopicKnowledgeDrafts'
 import { TopicKnowledgePanel } from './TopicKnowledgePanel'
@@ -6,7 +6,7 @@ import { WorkspaceTopicsPanel } from './WorkspaceTopicsPanel'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 
 /** Category directory and knowledge share the secondary surface; Chats live in the right Tab strip. */
-export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics, categorySpaceId, visible, onRevealDirectory, drafts, initialView = TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT }: {
+export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics, categorySpaceId, visible, onRevealDirectory, drafts, initialView = TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT, requestedView, requestNonce }: {
   workspace: WorkspaceRecord
   topic?: ScratchTopicSnapshot | undefined
   selectedTopicId?: string | null | undefined
@@ -16,9 +16,18 @@ export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics
   drafts?: TopicKnowledgeDrafts | undefined
   onRevealDirectory(path: string): void
   initialView?: TopicDirectoryInitialView | undefined
+  requestedView?: TopicDirectoryInitialView | undefined
+  requestNonce?: number | undefined
 }) {
   const [view, setView] = useState<TopicDirectoryInitialView>(initialView)
   const [knowledgeOpened, setKnowledgeOpened] = useState(initialView === 'knowledge')
+  const lastRequestNonce = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (requestedView === undefined || requestNonce === undefined || lastRequestNonce.current === requestNonce) return
+    lastRequestNonce.current = requestNonce
+    if (requestedView === 'knowledge') setKnowledgeOpened(true)
+    setView(requestedView)
+  }, [requestNonce, requestedView])
   const restoringTopic = Boolean(selectedTopicId && !topic)
   const active = visible && view === 'knowledge'
   const scope = topicKnowledgeScope(workspace, selectedTopicId ?? topic?.id, topic)

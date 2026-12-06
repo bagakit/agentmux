@@ -27,6 +27,7 @@ export function TopicFilesTool({ workspace, visible, isScratch, topicId, onOpenP
   const { topics } = useScratchTopics(scratch?.id ?? null, visible)
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const initialView = useAppStore(state => state.config?.topicDirectoryInitialView ?? TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT)
+  const viewRequest = useAppStore(state => state.topicDirectoryViewRequest?.workspaceId === workspace.id ? state.topicDirectoryViewRequest : null)
   const selectedTopicId = topicId ?? choice?.topicId
   const topic = selectedTopicId ? topics?.find(item => item.id === selectedTopicId && (isKnowledgeTopicInBindings(item, bindings) || Object.values(bindings).some(binding => binding.topicId === item.id && (binding.contentKind === 'topic' || binding.contentKind === 'mote')))) : undefined
   const categorySpaceId = choice?.spaceId && choice.spaceId !== directoryIdentity(workspace.hostId, workspace.path) ? choice.spaceId : undefined
@@ -51,6 +52,7 @@ export function TopicFilesTool({ workspace, visible, isScratch, topicId, onOpenP
     {content}
   </WorkspaceFilesFrame>
   return presentation.showTopics ? frame(<TopicNavigationPanel workspace={workspace} topic={topic} selectedTopicId={selectedTopicId} initialView={initialView}
+    requestedView={viewRequest?.view} requestNonce={viewRequest?.nonce}
     topics={topics ?? []} drafts={drafts} categorySpaceId={categorySpaceId} visible={visible} onRevealDirectory={path => {
       setReveal({ selection: selectedTopicId ?? null, categorySpaceId, request: { workspaceId: workspace.id, path, requestId: ++requestId.current } })
       useAppStore.getState().setExplorerCollapsed(workspace.id, false)
