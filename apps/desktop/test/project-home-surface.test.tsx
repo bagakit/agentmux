@@ -386,6 +386,7 @@ it('surfaces a Topic directory read error without discarding the project entry',
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
 
   expect(dom.container.textContent).toContain('A Topic directory could not be confirmed: Topic directory unavailable')
+  expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
   expect(dom.container.querySelector('[aria-label="Open Design direction"]')).not.toBeNull()
 })
 

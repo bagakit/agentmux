@@ -34,6 +34,7 @@ const fixture = vi.hoisted(() => ({
     scratchTopicOrder: [] as string[],
     pinnedItems: {} as Record<string, string[]>,
     spaceObjectIcons: {},
+    spacePathStyles: new Map(),
     topicCategories: [],
     spaceZoneBindings: {},
     workbenchSpaceSelection: null,
@@ -337,6 +338,17 @@ describe('Topic live Agent presence', () => {
       .toEqual(['left · working', 'right · working', 'background · working', 'unknown · disconnected'])
   })
 
+})
+
+it('keeps readable Topics visible and offers one retry for unreadable directories', async () => {
+  fixture.snapshot = [{ ...topic('view:read-error', 'Unreadable Topic'), readError: 'Topic directory unavailable' }]
+  await mount()
+
+  expect(container.querySelector('.workspace-topic-entry')).not.toBeNull()
+  expect([...container.querySelectorAll<HTMLElement>('[role="alert"]')].some(alert =>
+    alert.textContent?.includes('A Topic directory could not be confirmed. Existing work surfaces remain available. Retry Topics')))
+    .toBe(true)
+  expect(container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
 })
 
 /**

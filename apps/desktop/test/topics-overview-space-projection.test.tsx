@@ -244,6 +244,7 @@ describe('Topics tree and polished overview share filesystem and workface facts'
       .toEqual([
         'Topics could not be refreshed: Directory read unavailable. Existing work surfaces remain available. Retry Topics'
       ])
+
   })
 
   it('opens the existing Topics overview even after another workspace tool was selected', async () => {
