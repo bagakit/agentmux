@@ -87,6 +87,52 @@ it('a late real BrowserPane navigation update preserves a newer human draft and 
 
 })
 
+it('selects the current address on the first plain click only, preserving drag and composing selections', async () => {
+  await act(async () => root.render(<BrowserPane tab={tab} visible />))
+  const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
+  async function click(start: number, end: number, detail = 1) {
+    await act(async () => {
+      input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, detail }))
+      input.focus()
+      input.setSelectionRange(start, end)
+      input.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail }))
+    })
+    return [input.selectionStart, input.selectionEnd]
+  }
+  expect(await click(7, 7)).toEqual([0, tab.url.length])
+  expect(await click(5, 5)).toEqual([5, 5])
+  await act(async () => input.blur())
+  expect(await click(4, 9)).toEqual([4, 9])
+  await act(async () => input.blur())
+  expect(await click(2, 8, 2)).toEqual([2, 8])
+  await act(async () => { input.blur(); input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+  expect(await click(1, 1)).toEqual([1, 1])
+  expect(api.browser.navigate).not.toHaveBeenCalled()
+})
+
+it('shows the current page outside editing and returns the exact draft selection after history navigation', async () => {
+  const previous = { ...tab, url: 'https://previous.test/', navigationId: 'previous' }
+  const back = vi.spyOn(api.browser, 'back').mockResolvedValue(previous)
+  await act(async () => root.render(<BrowserPane tab={{ ...tab, canGoBack: true }} visible />))
+  const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
+  await act(async () => input.focus())
+  await fill('new unused address')
+  input.setSelectionRange(2, 8, 'backward')
+  await act(async () => input.blur())
+  expect(input.value).toBe(tab.url)
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Back"]')!.click())
+  expect(back).toHaveBeenCalledExactlyOnceWith(tab.browserId)
+  await act(async () => root.render(<BrowserPane tab={previous} visible />))
+  expect(input.value).toBe(previous.url)
+  await act(async () => input.focus())
+  expect(input.value).toBe('new unused address')
+  expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([2, 8, 'backward'])
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  expect(input.value).toBe(previous.url)
+  expect(api.browser.recordInputHistory).not.toHaveBeenCalled()
+  expect(api.browser.navigate).not.toHaveBeenCalled()
+})
+
 it('the actual Launcher input shares resource history and right-click without waiting for a history save', async () => {
   const create = vi.fn(async () => {}); useAppStore.setState({ createBrowser: create })
   vi.mocked(api.browser.recordInputHistory).mockRejectedValueOnce(new Error('history unavailable'))

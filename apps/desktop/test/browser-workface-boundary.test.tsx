@@ -81,7 +81,10 @@ it('retains the original address draft across a render fault and uses the edited
     expect(f.survey.querySelector<HTMLInputElement>('input')?.value).toBe('original unsent query')
     await edit(f.survey, 'preserved fallback query')
     f.clearFault(); await click(button(f.survey, 'Retry Browser view'))
-    expect(f.survey.querySelector<HTMLInputElement>('input')?.value).toBe('preserved fallback query')
+    const address = f.survey.querySelector<HTMLInputElement>('[aria-label="Browser address"]')!
+    expect(address.value).toBe(f.browser.url)
+    await act(async () => address.focus())
+    expect(address.value).toBe('preserved fallback query')
     expect(useAppStore.getState().tabs['original-tab']?.regions['original-region']).toBe(f.browser)
     expect(f.survey.textContent).not.toContain('Browser view could not display')
     f.assertNoPageOperation()

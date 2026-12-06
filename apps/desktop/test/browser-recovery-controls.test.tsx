@@ -34,7 +34,10 @@ it('keeps the original address and real leave controls while restore remains unc
   const waiting = deferred<BrowserSnapshot>(), restore = vi.spyOn(api.browser, 'restore').mockReturnValue(waiting.promise)
   const external = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined), navigate = vi.spyOn(api.browser, 'navigate'), reload = vi.spyOn(api.browser, 'reload')
   await render(true); await render(false)
-  expect(container.textContent).toContain('Restoring browser'); expect(container.textContent).toContain('Waiting for the original page connection')
+  expect(container.textContent).toContain('Restoring browser')
+  const retry = container.querySelector<HTMLButtonElement>('[aria-label="Retry browser connection"]')!
+  expect(retry.title).toBe('Waiting for the original page connection')
+  expect(retry.disabled).toBe(true)
   expect(address().value).toBe(page.url); expect(address().disabled).toBe(false)
   await fill('keep this human draft'); expect(address().value).toBe('keep this human draft')
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open in external browser"]')!.click())
@@ -114,7 +117,9 @@ it('keeps a pending Main connection through a child render fault and local view 
   fault = false
   const localRetry = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Retry Browser view')!
   await act(async () => localRetry.click())
-  expect(container.textContent).toContain('Restoring browser'); expect(address().value).toBe('draft survives both failures')
+  expect(container.textContent).toContain('Restoring browser'); expect(address().value).toBe(page.url)
+  await act(async () => address().focus())
+  expect(address().value).toBe('draft survives both failures')
   expect(restore).toHaveBeenCalledTimes(1); expect(release).not.toHaveBeenCalled(); expect(reload).not.toHaveBeenCalled()
   await act(async () => waiting.reject(new Error('Original Profile remains unavailable')))
   expect(container.textContent).toContain('Original Profile remains unavailable')
@@ -141,7 +146,10 @@ it.each(['retained','unknown'] as const)('keeps real controls and drafts when th
 it('does not rebuild a hidden released page merely because the policy stopped requesting release',async()=>{
   const restore=vi.spyOn(api.browser,'restore')
   await act(async()=>root.render(<BrowserPane tab={{...page,nativeOwnerReleased:true,kind:'browser',browserId:page.id,regionId:'original-region',workspaceId:'original-workspace'}} visible={false} released={false}/>))
-  expect(restore).not.toHaveBeenCalled();expect(container.textContent).toContain('Browser parked')
+  expect(restore).not.toHaveBeenCalled()
+  expect(container.querySelector('.browser-recovery')).toBeNull()
+  expect(address().value).toBe(page.url)
+  expect(container.querySelector('[aria-label="Retry browser connection"]')).not.toBeNull()
 })
 it('does not let an old restore overwrite a newer source that was released again',async()=>{
   const older=deferred<BrowserSnapshot>(),newer=deferred<BrowserSnapshot>()
@@ -190,5 +198,7 @@ it('does not describe an unconfirmed cold or confirmed released Browser as an av
     retention: { status: 'unknown', reasons: ['close-unconfirmed'] }, kind: 'browser', browserId: page.id,
     regionId: 'original-region', workspaceId: 'original-workspace' }} visible={false} />))
   expect(container.textContent).not.toContain('Browser close unconfirmed')
-  expect(container.textContent).toContain('Browser parked')
+  expect(container.querySelector('.browser-recovery')).toBeNull()
+  expect(address().value).toBe(page.url)
+  expect(container.querySelector('[aria-label="Retry browser connection"]')).not.toBeNull()
 })
