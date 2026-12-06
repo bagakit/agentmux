@@ -67,6 +67,7 @@ const ThemeActionPinIcon = semanticIconComponent('action.pin')
 const NO_PINNED_TOPICS: readonly string[] = []
 const NO_TOPICS: readonly ScratchTopicSnapshot[] = []
 const NO_SURFACES: readonly import('../lib/scratch-topic-layout').TopicTabSurface[] = []
+type PendingOperation = 'create' | `open:${string}` | `rename:${string}` | `wiki:${string}`
 
 export function WorkspaceTopicsPanel({
   workspace,
@@ -93,11 +94,12 @@ export function WorkspaceTopicsPanel({
   const openFile = useAppStore((state) => state.openFile)
   const reportError = useAppStore((state) => state.reportError)
   const { topics, error: readError, reading } = useScratchTopics(workspace.id, visible)
-  const [pending, setPending] = useState<string | null>(null)
+  const pendingOperations = useRef<Set<PendingOperation>>(new Set())
+  const [, setPending] = useState<ReadonlySet<PendingOperation>>(() => pendingOperations.current)
   const [editingTopicId, setEditingTopicId] = useState<string | null>(null)
+  const editingTopicIdRef = useRef<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
-  const [renameError, setRenameError] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [operationErrors, setOperationErrors] = useState<Readonly<Record<string, string>>>({})
   const [categoryRefresh, setCategoryRefresh] = useState<{ spaceId: string; busy: boolean; error: string | null } | null>(null)
   const categoryRefreshState = categoryRefresh?.spaceId === categorySpaceId ? categoryRefresh : null
   const [iconTarget, setIconTarget] = useState<SpaceIconTarget | null>(null)
@@ -144,6 +146,29 @@ export function WorkspaceTopicsPanel({
   const currentTopic = projected?.find(topic => topic.id === topicId)
   const paths = useTopicSessionPaths(workspace, topics ?? NO_TOPICS)
   const openWorkSurfaces = useMemo(() => openTopicWorkSurfaces(layout, tabs), [layout, tabs])
+  const isPending = (operation: PendingOperation): boolean => pendingOperations.current.has(operation)
+  const setOperationPending = (operation: PendingOperation, value: boolean): void => {
+    const current = pendingOperations.current
+    if (value === current.has(operation)) return
+    const next = new Set(current)
+    if (value) next.add(operation)
+    else next.delete(operation)
+    pendingOperations.current = next
+    setPending(next)
+  }
+  const operationError = (operation: PendingOperation): string | undefined => operationErrors[operation]
+  const setOperationError = (operation: PendingOperation, error: string | null): void => {
+    setOperationErrors(current => {
+      if (error === null) {
+        if (!Object.hasOwn(current, operation)) return current
+        const next = { ...current }
+        delete next[operation]
+        return next
+      }
+      if (current[operation] === error) return current
+      return { ...current, [operation]: error }
+    })
+  }
 
   async function refreshCategoryDescription(): Promise<void> {
     const spaceId = categorySpaceId!
@@ -165,85 +190,96 @@ export function WorkspaceTopicsPanel({
   }
 
   async function createTopic(): Promise<void> {
-    if (pending) return
+    if (isPending('create')) return
+    setOperationError('create', null)
     // The Topic writer has no Host parameter. Never submit another device's same-ID project.
     if (category && (category.hostId !== 'local' || category.hostId !== workspace.hostId)) {
-      setError('Open this project on its original device to create a Topic. Existing discussions are still available.')
+      setOperationError('create', 'Open this project on its original device to create a Topic. Existing discussions are still available.')
       return
     }
     if (categorySpaceId && (!category || category.readError)) {
-      setError('The selected project description is not confirmed. Reopen this project after refreshing Topics; its existing discussions remain available.')
+      setOperationError('create', 'The selected project description is not confirmed. Reopen this project after refreshing Topics; its existing discussions remain available.')
       return
     }
-    setPending('create')
-    setError(null)
+    setOperationPending('create', true)
     try {
       await createScratchTopic(undefined, undefined, category ? { categoryId: category.categoryId } : undefined)
     } catch (cause) {
-      setError(presentError(cause))
+      setOperationError('create', presentError(cause))
     } finally {
-      setPending(null)
+      setOperationPending('create', false)
     }
   }
 
   async function openTopic(nextTopicId: string): Promise<void> {
-    if (pending) return
-    setPending(nextTopicId)
-    setError(null)
+    const operation = `open:${nextTopicId}` as const
+    if (isPending(operation)) return
+    setOperationPending(operation, true)
+    setOperationError(operation, null)
     try {
       // The panel is rendered only for Scratch, so pass the workspace identity explicitly. This
       // keeps the click independent from the currently selected Project while the workbench is
       // being revealed.
       await openScratchTopic(nextTopicId, SCRATCH_WORKSPACE_ID)
     } catch (cause) {
-      setError(presentError(cause))
+      setOperationError(operation, presentError(cause))
     } finally {
-      setPending(null)
+      setOperationPending(operation, false)
     }
   }
 
   const selectTopicTab = useCallback(async (nextTopicId: string, tabId: string, groupId?: string): Promise<void> => {
+    const operation = `open:${nextTopicId}` as const
+    if (isPending(operation)) return
+    setOperationPending(operation, true)
+    setOperationError(operation, null)
     try {
       await openScratchTopic(nextTopicId, workspace.id, { tabId, ...(groupId === undefined ? {} : { groupId }) })
     } catch (cause) {
-      setError(presentError(cause))
+      setOperationError(operation, presentError(cause))
+    } finally {
+      setOperationPending(operation, false)
     }
   }, [openScratchTopic, workspace.id])
 
   function beginRename(topic: ScratchTopicSnapshot): void {
-    if (pending) return
-    setRenameError(null)
+    const operation = `rename:${topic.id}` as const
+    if (isPending(operation)) return
+    setOperationError(operation, null)
+    editingTopicIdRef.current = topic.id
     setEditingTopicId(topic.id)
     setEditTitle(topic.title)
   }
 
-  function cancelRename(): void {
+  function cancelRename(topicId: string | null = editingTopicIdRef.current): void {
+    if (!topicId || editingTopicIdRef.current !== topicId) return
+    editingTopicIdRef.current = null
+    setOperationError(`rename:${topicId}`, null)
     setEditingTopicId(null)
     setEditTitle('')
-    setRenameError(null)
   }
 
   async function commitRename(topic: ScratchTopicSnapshot, draft: string): Promise<void> {
-    if (pending) return
+    const operation = `rename:${topic.id}` as const
+    if (isPending(operation)) return
     const title = draft.trim()
     if (!title) {
-      setRenameError('Topic title cannot be empty')
+      setOperationError(operation, 'Topic title cannot be empty')
       return
     }
     if (title === topic.title) {
-      cancelRename()
+      cancelRename(topic.id)
       return
     }
-    const pendingId = `rename:${topic.id}`
-    setPending(pendingId)
-    setRenameError(null)
+    setOperationPending(operation, true)
+    setOperationError(operation, null)
     try {
       await renameScratchTopic(topic.id, title, workspace.id)
-      cancelRename()
+      cancelRename(topic.id)
     } catch (cause) {
-      setRenameError(presentError(cause))
+      setOperationError(operation, presentError(cause))
     } finally {
-      setPending(null)
+      setOperationPending(operation, false)
     }
   }
 
@@ -254,30 +290,32 @@ export function WorkspaceTopicsPanel({
   }
 
   async function setTopicWikiEnabled(topic: ScratchTopicSnapshot, enabled: boolean): Promise<void> {
-    if (pending) return
-    setPending(`wiki:${topic.id}`)
-    setError(null)
+    const operation = `wiki:${topic.id}` as const
+    if (isPending(operation)) return
+    setOperationPending(operation, true)
+    setOperationError(operation, null)
     try {
       await api.scratch.setWikiEnabled(workspace.id, topic.id, enabled)
       invalidateTopics()
     } catch (cause) {
-      setError(presentError(cause))
+      setOperationError(operation, presentError(cause))
     } finally {
-      setPending(null)
+      setOperationPending(operation, false)
     }
   }
 
   async function resetTopicWiki(topic: ScratchTopicSnapshot): Promise<void> {
-    if (pending) return
-    setPending(`wiki-reset:${topic.id}`)
-    setError(null)
+    const operation = `wiki:${topic.id}` as const
+    if (isPending(operation)) return
+    setOperationPending(operation, true)
+    setOperationError(operation, null)
     try {
       await api.scratch.resetWiki(workspace.id, topic.id)
       invalidateTopics()
     } catch (cause) {
-      setError(presentError(cause))
+      setOperationError(operation, presentError(cause))
     } finally {
-      setPending(null)
+      setOperationPending(operation, false)
     }
   }
 
@@ -292,15 +330,16 @@ export function WorkspaceTopicsPanel({
             type="button"
             aria-label="Create new Topic"
             title="Create new Topic"
-            disabled={pending !== null || topics === null}
+            disabled={isPending('create') || topics === null}
             onClick={() => void createTopic()}
           >
-            {reading || pending === 'create'
+            {reading || isPending('create')
               ? <ThemeStatusLoadingIcon animation="spin" size={13} />
               : <ThemeActionCreateTopicIcon size={14} />}
           </IconButton>
         }
       />
+      {operationError('create') ? <div className="surface-inline-error" role="alert" data-topic-operation="create">{operationError('create')}</div> : null}
       {categorySpaceId && (!category || category.readError) ? <div className="workspace-topic-category-status" role="status">
         <ThemeStatusInfoIcon size={14} aria-hidden="true" />
         <span>{categoryRefreshState?.error ?? category?.readError ?? 'The selected project description is still restoring.'} Existing Topics and discussions remain available.</span>
@@ -318,9 +357,9 @@ export function WorkspaceTopicsPanel({
         <div className="workspace-topic-state workspace-topic-state--empty">
           <span className="workspace-topic-state__icon" aria-hidden="true"><ThemeObjectTopicIcon size={16} /></span>
           <span><strong>{category ? 'No Topics in this project' : 'No Topics yet'}</strong><small>Create a Topic to keep its knowledge and discussions together.</small></span>
-          <Button type="button" disabled={pending !== null} onClick={() => void createTopic()}>
-            {pending === 'create' ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : <ThemeActionCreateTopicIcon size={12} />}
-            {pending === 'create' ? 'Creating…' : 'Create Topic'}
+          <Button type="button" disabled={isPending('create')} onClick={() => void createTopic()}>
+            {isPending('create') ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : <ThemeActionCreateTopicIcon size={12} />}
+            {isPending('create') ? 'Creating…' : 'Create Topic'}
           </Button>
         </div>
       ) : null}
@@ -342,6 +381,9 @@ export function WorkspaceTopicsPanel({
           {projected.map((topic) => {
             const isCurrent = topic.id === currentTopic?.id
             const editing = editingTopicId === topic.id
+            const openError = operationError(`open:${topic.id}`)
+            const renameError = operationError(`rename:${topic.id}`)
+            const wikiError = operationError(`wiki:${topic.id}`)
             const pinned = pinnedTopics.includes(topic.id)
             const target = topicSpaceIconTarget(workspace, topic, bindings)
             const address = originalTopicAddress(workspace, topic, bindings)
@@ -392,12 +434,12 @@ export function WorkspaceTopicsPanel({
                       label={`Rename ${topic.title}`}
                       value={editTitle}
                       maxLength={SCRATCH_TOPIC_TITLE_MAX_LENGTH}
-                      pending={pending === `rename:${topic.id}`}
-                      error={renameError}
+                      pending={isPending(`rename:${topic.id}`)}
+                      error={renameError ?? null}
                       invalid={Boolean(renameError && !editTitle.trim())}
-                      onValueChange={value => { setEditTitle(value); setRenameError(null) }}
+                      onValueChange={value => { setEditTitle(value); setOperationError(`rename:${topic.id}`, null) }}
                       onCommit={draft => commitRename(topic, draft)}
-                      onCancel={cancelRename}
+                      onCancel={() => cancelRename(topic.id)}
                     />
                   </div>
                 ) : (
@@ -408,10 +450,10 @@ export function WorkspaceTopicsPanel({
                     {...(isCurrent ? { 'data-current': 'true' } : {})}
                     role="button"
                     aria-current={isCurrent ? 'page' : undefined}
-                    tabIndex={pending !== null ? -1 : 0}
-                    aria-disabled={pending !== null}
-                    onClick={() => { if (pending === null) void openTopic(topic.id) }}
-                    onKeyDown={(event) => { if (isImeCompositionKeyDown(event)) return; if (event.target === event.currentTarget && pending === null && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); void openTopic(topic.id) } }}
+                    tabIndex={isPending(`open:${topic.id}`) ? -1 : 0}
+                    aria-disabled={isPending(`open:${topic.id}`)}
+                    onClick={() => { if (!isPending(`open:${topic.id}`)) void openTopic(topic.id) }}
+                    onKeyDown={(event) => { if (isImeCompositionKeyDown(event)) return; if (event.target === event.currentTarget && !isPending(`open:${topic.id}`) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); void openTopic(topic.id) } }}
                   >
                     {/* 已 pin 的静息态标记：一枚小 Pin，扫一眼列表就分辨得出哪些被钉住了，不必 hover。
                         它**不是**第二个常驻图标按钮（那会跟标题抢宽度、也会撞 surface-tool-dock 那条
@@ -419,7 +461,7 @@ export function WorkspaceTopicsPanel({
                         同一处。这里只画一个 aria-hidden 的状态记号，且只在 pinned 时占位，同 leading
                         spinner「只在有话说时才占用」的规矩。 */}
                     <SelectorRow
-                      leading={pending === topic.id ? <span className="workspace-topic-glyph" aria-hidden="true"><ThemeStatusLoadingIcon animation="spin" size={14} /></span>
+                    leading={isPending(`open:${topic.id}`) ? <span className="workspace-topic-glyph" aria-hidden="true"><ThemeStatusLoadingIcon animation="spin" size={14} /></span>
                         : <SpaceObjectIcon kind={target?.kind ?? 'topic'} name={target?.name ?? topic.title} manualIcon={target ? manualIcons[target.key] ?? null : null} imageTarget={target?.imageTarget} avatarObjectKey={target?.key} avatarWorkspaceId={target?.avatarTarget?.workspaceId} avatarTopicId={target?.avatarTarget?.topicId} />}
                       title={<><span title={topic.title}>{topic.title}</span>{isPromoted ? <span className="workspace-topic-entry__promoted">Mote</span> : null}{pinned ? <ThemeActionPinIcon className="workspace-topic-entry__pin" size={11} aria-hidden="true" /> : null}</>}
                       subtitle={<><span>{topic.summary || displayPath(physicalPath, workspace.hostId)}</span>{topic.wiki ? <span className={`workspace-topic-entry__wiki workspace-topic-entry__wiki--${topic.wiki.enabled ? 'on' : 'off'}`} title={`${topic.wiki.source === 'default' ? 'Default' : 'User'} Wiki · ${topic.wiki.version}`}>{topic.wiki.enabled ? 'Wiki' : 'Wiki off'} · {topic.wiki.version}{topic.wiki.updatedAt ? ` · ${new Date(topic.wiki.updatedAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ' · default'}</span> : null}</>}
@@ -436,6 +478,9 @@ export function WorkspaceTopicsPanel({
                   <TopicActionsMenu title={topic.title} {...menuActions} />
                 </span>
                 {topic.readError ? <div className="surface-inline-error" role="alert">{topic.title}: {topic.readError}. Its work surface is retained.</div> : null}
+                {openError ? <div className="surface-inline-error" role="alert" data-topic-operation={`open:${topic.id}`}>{topic.title}: {openError}</div> : null}
+                {renameError && !editing ? <div className="surface-inline-error" role="alert" data-topic-operation={`rename:${topic.id}`}>{topic.title}: {renameError}</div> : null}
+                {wikiError ? <div className="surface-inline-error" role="alert" data-topic-operation={`wiki:${topic.id}`}>{topic.title}: {wikiError}</div> : null}
               </SortableTopicItem>
               {promoted?.topicId === topic.id && promoted.categorySpaceId === categorySpaceId ?
                 <div className="topic-promotion-notice" role="status" data-topic-id={topic.id} data-category-space-id={categorySpaceId}>
@@ -451,7 +496,6 @@ export function WorkspaceTopicsPanel({
         </DndContext>
       ) : null}
       {readError ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {readError}. Existing work surfaces remain available.</div> : null}
-      {error ? <div className="surface-inline-error" role="alert">{error}</div> : null}
       <TopicPromotionDialog target={promotionTarget} onClose={() => setPromotionTarget(null)} onPromoted={receipt => setPromoted({ topicId: receipt.topicId, categorySpaceId: promotionTarget?.categorySpaceId })} />
       <TopicMoveDialog target={moveTarget} onClose={() => setMoveTarget(null)} />
       <SpaceIconPicker target={iconTarget} onClose={() => setIconTarget(null)} returnFocus={() =>
