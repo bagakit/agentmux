@@ -147,7 +147,7 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
       <button type="button" aria-pressed={!topics} onClick={() => chooseView(false)}>{navigationView === 'directories' ? navigationLabel : 'Directories'}</button>
       <button type="button" aria-pressed={topics} onClick={() => chooseView(true)}>{navigationView === 'topics' ? navigationLabel : 'Topics'}</button>
       <button type="button" aria-label="New project Topic" disabled={pending} title="New project Topic" onClick={() => {
-        if (!source?.directoryPath || !source.hostId || source.kind === 'home' || source.kind === 'unknown') {
+        if (!source?.directoryPath || !source.hostId || source.kind === 'home' || source.kind === 'unknown' || source.projectTopic) {
           useAppStore.getState().reportError(new Error('Select a saved project directory to start a Topic. Your current work is kept.'))
           return
         }
