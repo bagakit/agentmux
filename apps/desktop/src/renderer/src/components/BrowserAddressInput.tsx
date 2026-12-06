@@ -14,6 +14,10 @@ const SearchIcon = semanticIconComponent('action.search')
 const HistoryIcon = semanticIconComponent('object.history')
 const BrowserIcon = semanticIconComponent('object.browser')
 
+function revealSelectedAddress(panel: HTMLElement) {
+  // aria-activedescendant keeps focus in the input, so Chromium won't scroll the option.
+  panel.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+}
 
 export type BrowserAddressInputHandle = { submit(text?: string): void; focus(): void }
 type Props = Omit<ComponentPropsWithoutRef<typeof TextInput>, 'value' | 'onChange' | 'onSubmit' | 'onCompositionStart' | 'onCompositionUpdate' | 'onCompositionEnd'> & {
@@ -120,6 +124,13 @@ export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryN
   }
 
   useLayoutEffect(() => {
+    const floating = panel.current
+    if (!open || !floating) return
+    if (selected < 0) floating.scrollTop = 0
+    else revealSelectedAddress(floating)
+  }, [open, selected, entries])
+
+  useLayoutEffect(() => {
     const anchor = input.current, floating = panel.current
     if (!open || !anchor || !floating) return
     let disposed = false
@@ -127,7 +138,9 @@ export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryN
       const result = await computePosition(anchor, floating, { strategy: 'fixed', placement: 'bottom-start', middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 }), size({ padding: 8, apply({ availableWidth, availableHeight }) {
         Object.assign(floating.style, { width: `${Math.min(Math.max(anchor.getBoundingClientRect().width, 240), availableWidth)}px`, maxHeight: `${Math.min(280, availableHeight)}px` })
       } })] })
-      if (!disposed) Object.assign(floating.style, { left: `${result.x}px`, top: `${result.y}px`, visibility: 'visible' })
+      if (disposed) return
+      Object.assign(floating.style, { left: `${result.x}px`, top: `${result.y}px`, visibility: 'visible' })
+      revealSelectedAddress(floating)
     }
     const stop = autoUpdate(anchor, floating, () => { void position() })
     const outside = (event: Event) => { if (!anchor.contains(event.target as Node) && !floating.contains(event.target as Node)) dismiss() }

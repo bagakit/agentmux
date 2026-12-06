@@ -21,7 +21,8 @@ export function browserAddressSuggestions(history: BrowserInputHistorySnapshot |
       ...(appearance?.faviconDataUrl ? { faviconDataUrl: appearance.faviconDataUrl } : {}) }
     return { row, url: resolved.url }
   })
-  if (!filtering || !query) return rows.slice(0, 8).map(({ row }) => row)
+  const limit = 8
+  if (!filtering || !query) return rows.slice(0, limit).map(({ row }) => row)
   const matches = rows.filter(({ row }) => [row.text, row.title, row.kind === 'address' ? row.detail : ''].some(text => folded(text).includes(query)))
   if (!matches.some(({ row }) => row.text === value)) {
     const { kind, url } = classify(value)
@@ -37,5 +38,8 @@ export function browserAddressSuggestions(history: BrowserInputHistorySnapshot |
     return folded(row.text).startsWith(query) ? 3 : 4
   }
   const prioritized = matches.map(candidate => ({ row: candidate.row, rank: rank(candidate) })).sort((a, b) => a.rank - b.rank)
-  return prioritized.slice(0, 8).map(({ row }) => row)
+  // Keep the strongest site match first, with the person's exact input beside it.
+  const direct = prioritized.findIndex(({ row }) => row.text === value)
+  if (direct > 1) prioritized.splice(1, 0, ...prioritized.splice(direct, 1))
+  return prioritized.slice(0, limit).map(({ row }) => row)
 }
