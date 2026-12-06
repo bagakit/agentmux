@@ -5,8 +5,6 @@ import { act, createElement } from 'react'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
 import { renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { AgentComposerTools, nextToolDockPhase } from '../src/renderer/src/components/AgentComposerTools.js'
 import { allStyleRules } from './helpers/styles.js'
 
@@ -125,25 +123,6 @@ describe('Message Tools three-state interaction', () => {
     expect([...rules.matchAll(/\[data-mode='expanded'\]/g)].length).toBeGreaterThan(0)
   })
 
-  it('has one reachable layout control even when Agent input is unavailable', () => {
-    const markup = renderToStaticMarkup(createElement(AgentComposerTools, {
-      disabled: true, commands: [], skillDirectory: null, loadSkills: async () => [],
-      onChooseSkill: vi.fn(), onCommand: vi.fn(), runAction: async (action: () => void | Promise<void>) => { await action() }
-    }))
-    expect(markup.match(/composer-tool--mode/g)).toHaveLength(1)
-    expect(markup).toContain('aria-label="Show the message tool row"')
-    expect(markup).toContain('object.composer-details')
-    expect(markup).not.toContain('disabled=""')
-    const composer = readFileSync(resolve(import.meta.dirname, '../../../packages/client-ui/src/components/AgentComposer.tsx'), 'utf8')
-    const toolbar = composer.indexOf('<div className="composer__toolbar">')
-    const tools = composer.indexOf('tools(referenceTools)', toolbar)
-    const fileButton = composer.indexOf('<button', toolbar)
-    expect(toolbar).toBeGreaterThan(-1)
-    expect(tools).toBeGreaterThan(toolbar)
-    expect(fileButton).toBeGreaterThan(tools)
-    expect(composer.slice(toolbar, fileButton)).toContain('tools(referenceTools)')
-  })
-
   it('keeps the trigger group before the editor and the primary action after it in one-line mode', () => {
     for (const [selector, column] of [
       [".composer__tool-strip", 1],
@@ -178,7 +157,7 @@ describe('Message Tools three-state interaction', () => {
 })
 
 
-it('cycles the real Composer without replacing its editor or draft, with a distinct next-action icon', async () => {
+it.each([false, true])('cycles the layout before the file control without replacing the editor or draft (disabled=%s)', async disabled => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const container = document.createElement('div')
   document.body.append(container)
@@ -187,8 +166,9 @@ it('cycles the real Composer without replacing its editor or draft, with a disti
   try {
     await act(async () => root.render(createElement(AgentComposer, {
       value: 'Keep [review](agentmux-skill:%40%2Fskills%2Freview%2FSKILL.md)',
-      disabled: false, placeholder: 'Message', onChange,
-      tools: createElement(AgentComposerTools, { disabled: false, commands: [], skillDirectory: null, loadSkills: async () => [],
+      disabled, placeholder: 'Message', onChange, onAttach: vi.fn(),
+      tools: referenceTools => createElement(AgentComposerTools, {
+        disabled, referenceTools, commands: [], skillDirectory: null, loadSkills: async () => [],
         onChooseSkill: vi.fn(), onCommand: vi.fn(), runAction: async (action: () => void | Promise<void>) => { await action() } })
     })))
     const editor = container.querySelector('.tiptap')
@@ -205,6 +185,12 @@ it('cycles the real Composer without replacing its editor or draft, with a disti
     for (const [mode, label, icon] of expected) {
       const buttons = container.querySelectorAll<HTMLButtonElement>('.composer-tool--mode')
       expect(buttons).toHaveLength(1)
+      expect(buttons[0]!.disabled).toBe(false)
+      const strip = container.querySelector('.composer__toolbar .composer__tool-strip')!
+      expect(strip.querySelector('button')).toBe(buttons[0])
+      const file = strip.querySelector<HTMLButtonElement>('[aria-label="Reference files for the Agent to read"]')
+      if (mode === 'collapsed') expect(file).toBeNull()
+      else expect(file?.disabled).toBe(disabled)
       expect(container.querySelector('.composer-tools')?.getAttribute('data-mode')).toBe(mode)
       expect(buttons[0]!.getAttribute('aria-label')).toBe(label)
       expect(buttons[0]!.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe(icon)
