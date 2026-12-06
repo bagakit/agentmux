@@ -242,16 +242,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
     this.leases.add(lease); signal.addEventListener('abort', lease.release, { once: true })
     if (signal.aborted) lease.release()
     try {
-      await this.quiesce('observe')
-      if (!this.hasUnconfirmedAdmission()) {
-        try { await this.ensure(options?.captureFailure === true) }
-        catch (error) {
-          // A recorded execution failure is observable state, not a failed reader.
-          // Never infer a negative creation receipt or retry the original admission.
-          if (released || !this.hasUnconfirmedAdmission() || !this.execution?.ended ||
-            this.failure?.executionId !== this.execution.id) throw error
-        }
-      }
+      await this.observe(options?.captureFailure === true, lease)
       if (this.hasUnconfirmedAdmission()) {
         this.allowed(signal)
         if (released) throw new AgentMuxError('Toolkit observation ended before establishment.', 'CONTROL_UNAVAILABLE')
@@ -261,10 +252,46 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
       return { dispose: lease.release }
     } catch (error) { lease.release(); throw error }
   }
-  private async ensure(captureFailure = false, recovery?: ToolkitPerformanceRecoveryInput, signal?: AbortSignal): Promise<void> {
-    if (this.starting) {
-      try { await this.starting } catch (error) { if (!recovery) throw error }
+  private async observe(captureFailure: boolean, reader?: Lease) {
+    await this.quiesce('observe')
+    if (this.hasUnconfirmedAdmission()) return
+    try { await this.ensure(captureFailure) }
+    catch (error) {
+      // A recorded creation failure is observable, never permission to retry.
+      if ((reader && !this.leases.has(reader)) || !this.hasUnconfirmedAdmission() || !this.execution?.ended ||
+        this.failure?.executionId !== this.execution.id) throw error
     }
+  }
+  private pendingPort() {
+    const execution = this.execution
+    return execution?.stage === 'run-port' && !execution.ended && !execution.admissionSaved &&
+      !execution.receiptUnconfirmed && !execution.port ? execution : null
+  }
+  async runtimeRestored(): Promise<void> {
+    const original = this.execution
+    if (!original || !this.leases.size || this.closed) return
+    // A restoration can race the rejected port promise. Let that attempt publish
+    // first, then resume only the same reader's unfinished connection check.
+    if (this.starting && this.pendingPort()) await this.starting.catch(() => {})
+    if (this.stopping?.intent === 'observe') await this.stopping.done
+    if (this.execution !== original || this.starting || !this.leases.size || !this.args.enabled()) return
+    if (this.pendingPort() || (original.ref && this.value.diagnostics.cleanupIssue?.operation === 'open-run-port'))
+      await this.observe(original.captureFailure)
+  }
+  private beginObservation(captureFailure: boolean, invocationId?: string) {
+    let id: string
+    if (invocationId) id = invocationId
+    else do { id = mintObjectId() } while (id === this.value.executionId || this.recoveries.some(entry => entry.invocationId === id || entry.admission.executionId === id))
+    const execution = this.newExecution(id)
+    execution.captureFailure = captureFailure
+    this.execution = execution
+    this.value = { ...this.value, executionId: id, run: null, state: 'starting', reason: null,
+      startedAt: (this.args.now ?? Date.now)(), observation: null, document: null, observedAt: null, sequence: 0, trend: [],
+      diagnostics: { ...this.value.diagnostics, captureEnabled: captureFailure, cleanupIssue: null,
+        output: { executionId: id, run: null, terminalBytes: 0, stderrBytes: 0, terminalGap: false, terminal: null, stderr: null } } }
+    return execution
+  }
+  private async ensure(captureFailure = false, recovery?: ToolkitPerformanceRecoveryInput, signal?: AbortSignal): Promise<void> {
     if (this.stopping) await this.stopping.done
     if (!this.wanted() && !recovery) return
     if (this.starting) {
@@ -290,16 +317,8 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
       this.manual = true
     } else if (this.value.state === 'unknown') throw new AgentMuxError('Previous tool cleanup is unconfirmed: ' + this.value.reason, 'CONTROL_UNAVAILABLE')
     if (this.execution?.ref && !this.execution.ended) return
-    let id: string
-    if (recovery) id = recovery.invocationId
-    else do { id = mintObjectId() } while (id === this.value.executionId || this.recoveries.some(entry => entry.invocationId === id || entry.admission.executionId === id))
-    const execution = this.newExecution(id)
-    execution.captureFailure = captureFailure
-    this.execution = execution
-    this.value = { ...this.value, executionId: execution.id, run: null, state: 'starting', reason: null,
-      startedAt: (this.args.now ?? Date.now)(), observation: null, document: null, observedAt: null, sequence: 0, trend: [],
-      diagnostics: { ...this.value.diagnostics, captureEnabled: captureFailure, cleanupIssue: null,
-        output: { executionId: execution.id, run: null, terminalBytes: 0, stderrBytes: 0, terminalGap: false, terminal: null, stderr: null } } }
+    const execution = this.pendingPort() ?? this.beginObservation(captureFailure, recovery?.invocationId)
+    this.value.reason = null
     this.publish()
     const work = async () => {
       if (recovery) { execution.stage = 'admission'; await this.save(execution); this.allowed(signal!) }
@@ -307,12 +326,22 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
       execution.stage = 'launch'
       await readPerformanceScript(launch)
       if (!this.wanted() || execution.ended) return
-      // Admit durably before acquiring or dispatching the native creation port.
+      // Opening the port only observes the transport. Do not persist a possible
+      // creation until we have a port, and never replay a dispatched operation.
+      execution.stage = 'run-port'
+      let port: ToolkitRunPort
+      try { port = await this.args.openRunPort() }
+      catch (error) {
+        if (recovery || this.manual || execution.ended || !this.leases.size) throw error
+        this.recordFailure(execution, error)
+        this.value.reason = 'Waiting for the local Runtime. Sampling will start when it reconnects.'
+        this.publish()
+        return
+      }
+      execution.port = port
+      if (!this.wanted() || execution.ended) return
       execution.stage = 'admission'
       if (!execution.admissionSaved) await this.save(execution)
-      execution.stage = 'run-port'
-      const port = await this.args.openRunPort()
-      execution.port = port
       if (!this.wanted() || execution.ended) return
       execution.stage = 'result-channel'
       execution.channel = await openToolkitResultChannel({
@@ -333,7 +362,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
       execution.stage = 'create'
       let run: Awaited<ReturnType<ToolkitRunPort['create']>>
       try { run = await port.create({ createOperationId: execution.id, workspacePath: launch.cwd,
-        command: launch.runner, args: [launch.script, launch.cli], env: { ...launch.env, ...execution.channel.env, AGENTMUX_PERFORMANCE_CAPTURE_FAILURE: captureFailure ? '1' : '0' }, cols: 80, rows: 24 },
+        command: launch.runner, args: [launch.script, launch.cli], env: { ...launch.env, ...execution.channel.env, AGENTMUX_PERFORMANCE_CAPTURE_FAILURE: execution.captureFailure ? '1' : '0' }, cols: 80, rows: 24 },
       event => this.accept(execution, event)) }
       catch (error) {
         if (error instanceof AgentMuxError && error.creationFailure?.operationId === execution.id &&
@@ -610,7 +639,12 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
               if (wasUnknown) {
                 const run = await port.status(ref)
                 execution.terminalConfirmed = run?.state === 'exited' || run?.state === 'interrupted'
-                if (intent === 'observe' && !execution.terminalConfirmed) return
+                if (intent === 'observe' && !execution.terminalConfirmed) {
+                  this.value.diagnostics.cleanupIssue = null
+                  this.value.reason = run?.state === 'running'
+                    ? 'The previous sampling Run is still running.' : 'The previous sampling Run is unconfirmed.'
+                  return
+                }
               }
               if (!execution.terminalConfirmed) {
                 try { await port.stop(ref) }
@@ -694,7 +728,9 @@ export class ToolkitOwner implements AgentMuxToolkitPort {
   configurationChanged() { this.custom.configurationChanged() }
   /** Load enabled tools once; passive list/get/watch remain observations. */
   async load(): Promise<void> { await this.custom.loadConfigured() }
-  async runtimeRestored(): Promise<void> { await this.custom.runtimeRestored() }
+  async runtimeRestored(): Promise<void> {
+    await Promise.all([this.performance.runtimeRestored(), this.custom.runtimeRestored()])
+  }
   async execute(request: ToolkitRequest, signal: AbortSignal, context?: AgentMuxNameContext): Promise<ToolkitResult> {
     if (request.operation === 'toolkit.list') return { operation: request.operation, tools: [
       { kind: 'metrics', toolId: 'performance', name: 'Performance', readonly: true },
