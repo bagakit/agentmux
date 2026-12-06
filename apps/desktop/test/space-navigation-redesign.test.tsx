@@ -1,8 +1,16 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
-import { act, createElement } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import { act } from 'react'
+import type { Root } from 'react-dom/client'
+import { createWorkspaceLayout } from '@agentmux/layout'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
+import { composerConfig } from './helpers/composer-dom-fixture'
+import { topicCategory } from './fixtures/topics-navigation-quality'
+import { originalTopicAddress } from '../src/shared/space-addresses'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { sessionPresentationsAtPath } from '../src/renderer/src/lib/session-presentation'
+import { TopicFilesTool } from '../src/renderer/src/components/TopicFilesTool'
 import type { ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts'
 import { SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
@@ -20,22 +28,38 @@ function topic(id: string, title: string, mote = false): ScratchTopicSnapshot {
   return { id, title, summary: 'Shared knowledge', directoryPath: path, topicPath: `${path}/topic.md`, collaborators: [],
     ...(mote ? { soul: { path: `${path}/SOUL.md`, content: 'Identity', version: '1' } } : {}) }
 }
-function agent(id: string, path: string, state: SessionSnapshot['status']['state'], hostId = 'local'): SessionSnapshot {
+function agent(id: string, path: string, state: SessionSnapshot['status']['state'], hostId = 'local'): Extract<SessionSnapshot, { kind: 'agent' }> {
   return { id, kind: 'agent', providerId: 'codex', executorId: 'codex', hostId, workspacePath: path,
     label: id, createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, processState: 'running', latestOutputBytes: 0,
-    status: { state, source: 'native-hook', observedAt: 1 },
+    status: { state, source: 'native-hook', observedAt: Date.now() },
     capabilities: { terminal: true, timeline: 'complete-events', permission: 'respond', providerResume: true, replyCorrelation: 'none' },
-    control: { kind: 'agent', hostId, agentSessionId: id, run: { runId: `run-${id}` } } } as SessionSnapshot
+    control: { kind: 'agent', hostId, agentSessionId: id, run: { runId: `run-${id}` } } }
+}
+function membership(topics: ScratchTopicSnapshot[]) {
+  return Object.fromEntries(topics.filter(item => !item.soul).map(item => [originalTopicAddress(scratch, item, {})!.zoneId,
+    { spaceId: topicCategory.spaceId, topicId: item.id, workspaceId: scratch.id, contentKind: 'topic' as const,
+      relations: { [topicCategory.spaceId]: true } }]))
+}
+function Navigation() {
+  const selected = useAppStore(state => state.activeWorkspaceId === scratch.id)
+  return <><WorkspaceSidebar />{selected && <TopicFilesTool workspace={scratch} isScratch visible actions={null} />}</>
+}
+async function openProject() {
+  await act(async () => button('[data-project-entry-space]').click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, topicId: null, zoneId: null })
+  expect(container.querySelector('.workspace-topic-list')?.getAttribute('data-category-space-id')).toBe(topicCategory.spaceId)
 }
 async function mount(topics: ScratchTopicSnapshot[], sessions: SessionSnapshot[] = []) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   const list = vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(topics)
-  useAppStore.setState({ config: { ...initial.config!, version: 9, hosts: [], executors: {}, workspaces: [scratch, alpha, child] },
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [scratch, alpha, child] },
+    topicCategories: [topicCategory], spaceZoneBindings: membership(topics), scratchTopicSnapshots: {},
     sessions, tabs: {}, layouts: {}, activeWorkspaceId: 'alpha', mainSurface: 'workbench', pinnedItems: {},
     scratchTopicOrder: [], collapsedProjectGroups: {}, workspaceFileRevisions: {}, timelines: {}, agentNames: {}, providerCatalog: [] })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
-  await act(async () => root!.render(createElement(WorkspaceSidebar)))
+  await act(async () => root!.render(<Navigation />))
   return list
 }
 function button(selector: string): HTMLButtonElement {
@@ -57,6 +81,17 @@ async function selectMenuItem(item: HTMLElement): Promise<void> {
   })
 }
 function heat(selector: string) { return button(selector).closest('.project-rail-entry')!.querySelector<HTMLButtonElement>('.project-activity') }
+function topicRow(id: string) {
+  const row = container.querySelector<HTMLElement>(`.workspace-topic-entry[data-topic-id="${id}"]`)
+  expect(row, id).not.toBeNull()
+  return row!
+}
+async function choosePin(row: HTMLElement, name: string) {
+  await act(async () => row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === name)
+  expect(action, name).toBeDefined()
+  await selectMenuItem(action!)
+}
 afterEach(async () => {
   if (root) await act(async () => root!.unmount())
   root = undefined; container?.remove(); vi.restoreAllMocks(); useAppStore.setState(initial, true)
@@ -68,7 +103,8 @@ it('creates each category through its existing owner without toggling or selecti
   const openFolder = vi.fn(async () => {})
   const select = vi.fn(async () => {})
   await act(async () => useAppStore.setState({ createScratchTopic: create, openProjectFolder: openFolder, selectWorkspace: select }))
-  expect([...container.querySelectorAll('.space-section-label')].map((node) => node.textContent)).toEqual(['Motes2', 'Topics1', 'Folders2'])
+  expect([...container.querySelectorAll('.space-section-label')].map((node) => node.textContent)).toEqual(['Motes2', 'All Topics1', 'This Mac~3'])
+  expect(button('[data-project-entry-space]').getAttribute('aria-label')).toBe(`${topicCategory.title} overview · 1 Topic`)
   await act(async () => button('[aria-label="Create Mote"]').click())
   await act(async () => button('[aria-label="Open Folder"]').click())
   await openSpaceCreateMenu()
@@ -76,9 +112,10 @@ it('creates each category through its existing owner without toggling or selecti
     .find(node => node.textContent?.trim() === 'Create Another Topic')
   expect(createTopic).not.toBeUndefined()
   await selectMenuItem(createTopic!)
-  expect(create.mock.calls).toEqual([['mote'], [undefined]])
+  expect(create.mock.calls).toEqual([['mote'], []])
   expect(openFolder).toHaveBeenCalledOnce()
   expect(select).not.toHaveBeenCalled()
+  expect(useAppStore.getState().activeWorkspaceId).toBe(alpha.id)
   expect(useAppStore.getState().collapsedProjectGroups).toEqual({})
   expect(container.querySelector('.sidebar__section-heading')).toBeNull()
   expect(container.querySelector('.space-tree-search [aria-label="Use compact project spacing"]')).not.toBeNull()
@@ -144,35 +181,46 @@ it('projects relative Topic directories onto exact same-host absolute Session pa
     agent('different-host', path, 'waiting', 'studio'), agent('nearby', `${path}-neighbor`, 'waiting'),
     agent('mote', `${scratch.path}/${scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID)}`, 'working')]
   await mount([b, a], sessions)
-  const labels = () => [...container.querySelectorAll('.space-topic-row .project-rail-row__identity strong')].map((node) => node.textContent)
+  await openProject()
+  const labels = () => [...container.querySelectorAll('.workspace-topic-entry .selector-row__identity strong')].map(node => node.textContent)
+  const agents = () => [...topicRow(a.id).querySelectorAll('.agent-avatar')].map(node => node.getAttribute('aria-label')).sort()
   expect(labels()).toEqual(['Beta notes', 'Alpha notes'])
-  expect(heat('[data-space-nav="topic:view:b"]')).toBeNull()
-  const activity = heat('[data-space-nav="topic:view:a"]')!
-  expect(activity).not.toBeNull()
-  expect(activity.getAttribute('aria-label')).toContain('1 Needs you · 1 Error · 1 Working')
-  expect(activity.getAttribute('aria-label')).toContain('Topic · Alpha notes')
-  expect([...activity.querySelectorAll('.project-activity__metric')].map((node) => node.textContent)).toEqual(['1', '1'])
+  expect(topicRow(b.id).querySelector('.selector-presence')).toBeNull()
+  expect(agents()).toEqual(['error · error', 'waiting · waiting', 'working · working'])
+  expect(topicRow(a.id).querySelectorAll('[data-attention="needs-you"]')).toHaveLength(1)
+  expect(topicRow(a.id).querySelectorAll('[data-attention="error"]')).toHaveLength(1)
   expect(heat('.space-mote-row')!.getAttribute('aria-label')).toContain('1 Working')
   await act(async () => useAppStore.setState({ sessions: sessions.map((session) => ({ ...session, status: { ...session.status, state: 'working' } })) }))
   expect(labels()).toEqual(['Beta notes', 'Alpha notes'])
-  expect(heat('[data-space-nav="topic:view:a"]')!.getAttribute('aria-label')).toContain('3 Working')
-  await act(async () => button('[aria-label="Collapse Topics"]').click())
-  expect(container.querySelectorAll('.space-topic-row')).toHaveLength(0)
-  expect(container.querySelector('.space-topics-heading .project-activity')!.getAttribute('aria-label')).toContain('3 Working')
+  expect(agents()).toEqual(['error · working', 'waiting · working', 'working · working'])
+  expect(topicRow(a.id).querySelectorAll('[data-attention]')).toHaveLength(0)
+  await act(async () => button('[aria-label="Collapse Motes"]').click())
+  expect(container.querySelectorAll('.space-mote-row')).toHaveLength(0)
+  expect(container.querySelector('.space-motes-section .project-activity')!.getAttribute('aria-label')).toBe('1 Working. Agent activity')
+  expect(labels()).toEqual(['Beta notes', 'Alpha notes'])
 })
 
 it('pins and unpins Topics and Motes with the same durable owner used by the overview', async () => {
   await mount([topic('view:a', 'Alpha notes'), topic('view:mote', 'Researcher', true)])
-  const original = useAppStore.getState().sessions
-  await act(async () => button('[aria-label="Pin Alpha notes"]').click())
+  await openProject()
+  const original = useAppStore.getState()
+  const pinnedSelector = '[data-space-nav="topic:view:a"]'
+  expect(container.querySelector(pinnedSelector)).toBeNull()
+  await choosePin(topicRow('view:a'), 'Pin Topic')
   await act(async () => button('[aria-label="Pin Researcher"]').click())
   expect(useAppStore.getState().pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual(['view:a', 'view:mote'])
-  expect(button('[aria-label="Unpin Alpha notes"]').getAttribute('aria-pressed')).toBe('true')
+  expect(topicRow('view:a').querySelector('.workspace-topic-entry__pin')).not.toBeNull()
+  expect(button(pinnedSelector).getAttribute('aria-label')).toBe('Open pinned Topic · Alpha notes')
   expect(button('[aria-label="Unpin Researcher"]').classList.contains('space-pin--pinned')).toBe(true)
-  await act(async () => button('[aria-label="Unpin Alpha notes"]').click())
+  await choosePin(button(pinnedSelector), 'Unpin Topic')
   expect(useAppStore.getState().pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual(['view:mote'])
-  expect(button('[aria-label="Pin Alpha notes"]').getAttribute('aria-pressed')).toBe('false')
-  expect(useAppStore.getState().sessions).toEqual(original)
+  expect(container.querySelector(pinnedSelector)).toBeNull()
+  expect(topicRow('view:a').querySelector('.workspace-topic-entry__pin')).toBeNull()
+  await act(async () => button('[aria-label="Unpin Researcher"]').click())
+  expect(button('[aria-label="Pin Researcher"]').getAttribute('aria-pressed')).toBe('false')
+  expect(useAppStore.getState().pinnedItems).toEqual({})
+  expect(useAppStore.getState().sessions).toBe(original.sessions)
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(original.workbenchSpaceSelection)
 })
 
 it('rolls hidden descendant attention into the real collapsed Folder without duplicate Sessions', async () => {
@@ -183,8 +231,11 @@ it('rolls hidden descendant attention into the real collapsed Folder without dup
   await act(async () => button('[aria-label="Collapse Alpha"]').click())
   expect(container.querySelector('[data-workspace-id="child"]')).toBeNull()
   expect(heat('[data-workspace-id="alpha"]')!.getAttribute('aria-label')).toContain('1 Needs you · 1 Error · 1 Working')
-  await act(async () => button('[aria-label="Collapse Folders"]').click())
-  expect(container.querySelector('.space-folders-heading .project-activity')!.getAttribute('aria-label')).toContain('1 Needs you · 1 Error · 1 Working')
+  await act(async () => button('[aria-label="Collapse This Mac"]').click())
+  expect(container.querySelector('[data-workspace-id="alpha"]')).toBeNull()
+  const rollup = container.querySelector('[data-folder-host="local"] .project-activity')!
+  expect(rollup.getAttribute('aria-label')).toBe('1 Needs you · 1 Error · 1 Working. Agent activity')
+  expect([...rollup.querySelectorAll('.project-activity__metric')].map(node => node.textContent)).toEqual(['1', '1'])
   expect(useAppStore.getState().sessions).toEqual(sessions)
 })
 
@@ -197,15 +248,28 @@ it('does not rescan unrelated Sessions as the number of Topic consumers grows', 
     Object.defineProperty(session, 'workspacePath', { enumerable: false, get: () => { reads += 1; return _hygiene_fixturePath("elsewhere") } })
     return session
   })
+  // A cold mount may build one shared location index. Measure its cost independently.
+  sessionPresentationsAtPath([...unrelated], scratch.hostId, alpha.path)
+  const indexReads = reads
+  expect(indexReads).toBeGreaterThanOrEqual(unrelated.length)
+  reads = 0
   const list = await mount([topic('view:a', 'A')], unrelated)
+  await openProject()
   expect(unrelated).toHaveLength(120)
-  expect(reads).toBe(240) // One location index in Folders and one shared Topic owner index.
+  expect(container.querySelectorAll('.workspace-topic-entry')).toHaveLength(1)
+  expect(reads).toBe(indexReads)
   expect(container.querySelectorAll('.project-activity')).toHaveLength(0)
   expect(activityConsumers).not.toHaveBeenCalled()
-  list.mockResolvedValue(Array.from({ length: 80 }, (_, index) => topic(`view:t${index}`, `Topic ${index}`)))
-  await act(async () => useAppStore.setState({ workspaceFileRevisions: { [SCRATCH_WORKSPACE_ID]: 1 } }))
-  expect(container.querySelectorAll('.space-topic-row')).toHaveLength(80)
-  expect(reads).toBe(240)
+  const expanded = Array.from({ length: 80 }, (_, index) => topic(`view:t${index}`, `Topic ${index}`))
+  list.mockResolvedValue(expanded)
+  await act(async () => {
+    useAppStore.setState({ spaceZoneBindings: membership(expanded), workspaceFileRevisions: { [SCRATCH_WORKSPACE_ID]: 1 } })
+    await useAppStore.getState().invalidateScratchTopicPaths(scratch.id, [expanded[0]!.directoryPath], true)
+  })
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(container.querySelectorAll('.workspace-topic-entry')).toHaveLength(80)
+  expect(reads).toBe(indexReads)
+  expect(container.querySelectorAll('.selector-presence')).toHaveLength(0)
   expect(container.querySelectorAll('.project-activity')).toHaveLength(0)
   expect(activityConsumers).not.toHaveBeenCalled() // Empty rows mount no fact consumers.
 })
@@ -217,9 +281,17 @@ it('a real Topic activity consumer ignores unrelated timelines but updates from 
   const status = owned.status
   Object.defineProperty(owned, 'status', { enumerable: false, get: () => { statusReads += 1; return status } })
   await mount([a], [owned])
-  const activity = heat('[data-space-nav="topic:view:a"]')!
+  const tab = { ...createWorkbenchTab('owned-tab', { kind: 'agent', phase: 'attached',
+    workspaceId: scratch.id, sessionId: owned.id, regionId: 'owned-region' }), topicId: a.id }
+  await act(async () => useAppStore.setState({ tabs: { [tab.id]: tab }, layouts: { [scratch.id]: createWorkspaceLayout('owned-group', [tab.id]) } }))
+  await openProject()
+  const chip = button('[data-topic-tab-id="owned-tab"]')
+  expect(chip.querySelector('.agent-avatar')?.getAttribute('aria-label')).toBe('owned · working')
+  await act(async () => chip.focus())
+  const activity = document.querySelector<HTMLElement>('[role="tooltip"] [data-region-id="owned-region"]')!
   expect(activity).not.toBeNull()
-  expect(activity.getAttribute('aria-label')).toContain('1 Working')
+  expect(activity.title).toContain('No recent activity')
+  expect(topicRow(a.id).querySelectorAll('.agent-avatar')).toHaveLength(1)
   const originalTitle = activity.title
   statusReads = 0
   await act(async () => useAppStore.setState({ timelines: {
@@ -229,7 +301,7 @@ it('a real Topic activity consumer ignores unrelated timelines but updates from 
   expect(activity.title).toBe(originalTitle)
   await act(async () => useAppStore.setState({ timelines: {
     ...useAppStore.getState().timelines,
-    owned: { agentSessionId: 'owned', revision: 1, items: [{ id: 'step', kind: 'tool_call', title: 'Review Space navigation',
+    owned: { agentSessionId: 'owned', revision: 1, items: [{ id: 'step', agentSessionId: owned.id, source: 'native-hook', kind: 'tool_call', title: 'Review Space navigation',
       status: 'streaming', createdAt: 1, updatedAt: 1 }] }
   } }))
   expect(statusReads).toBeGreaterThan(0)
