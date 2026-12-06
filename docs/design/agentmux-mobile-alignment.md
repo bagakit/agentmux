@@ -51,8 +51,10 @@
 | 子能力 | 对齐情况与准确边界 | 当前消费来源 |
 | --- | --- | --- |
 | Provider 命令与自定义 Commands | **基本一致（候选与插入）：**Provider 命令与原 Desktop 保存的自定义 Prompt 共用候选、Provider 绑定、来源分组和语义正文，显式选择只填原草稿。手机按需读取原配置，不另存提示词；手机编辑配置不在本项范围。 | [手机工具](../../apps/mobile/src/conversation/MobileMessageTools.tsx)、[手机候选接线](../../apps/mobile/src/conversation/MobileConversationSurface.tsx)、[Desktop 候选来源](../../apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx) |
+| 共享输入与附件 | **已接入：**手机对话消费共享 Composer 的正文、图片和普通文件入口，保留原目标、插入位置、附件顺序、取消和失败恢复语义。共享消费者测试覆盖右侧已有空格的普通文件引用、混合文件、历史回填和撤销；实际设备文件选择与网络上传仍需按设备环境单独确认。 | [手机对话 Composer](../../apps/mobile/src/conversation/MobileConversationSurface.tsx)、[附件控制](../../apps/mobile/src/conversation/MobileAttachments.tsx)、[共享插入](../../packages/client-ui/src/lib/composer-insertion.ts) |
 | 历史发送／输入记录 | **部分对齐：**现有通信记录内已接原 Agent 输入历史、搜索、复制与回填；这不是 A2A 已发信箱的同义词。入口已具名标识“历史”，与通信记录共用一处；桌面输入框的方向键历史快捷召回尚未接入手机。回填消费原记录，不代表重新发送，也不能把本机待确认项说成已送达历史。 | [MobileMailbox](../../apps/mobile/src/conversation/MobileMailbox.tsx)、[历史回填](../../apps/mobile/src/conversation/MobileConversationSurface.tsx)、[共享历史列表](../../packages/client-ui/src/components/InputHistoryList.tsx)、[Desktop 召回](../../apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx) |
 | 图片与待上传附件 | **部分对齐：**发送时会提交本次捕获的待上传附件，沿原目标、正文与操作回执保留未知结果。**待验证：**当前手机／Host 版本、浏览器文件选择与网络环境的实机上传结果。 | [附件](../../apps/mobile/src/conversation/MobileAttachments.tsx)、[输入控制器](../../apps/mobile/src/conversation/use-mobile-prompt-controller.ts)、[附件事务](../../apps/mobile/src/conversation/attachments.ts) |
+| 模型选择与推荐追问 | **不适用：**当前手机没有对应的模型选择或原回复推荐追问消费入口。本轮不为覆盖率新增手机入口，也不把 Desktop 的 Main/Core/Provider 证据迁移为手机能力。 | Desktop 模型和推荐追问仍由 [AgentSessionComposer](../../apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx) 及 [ComposerFollowUps](../../apps/desktop/src/renderer/src/components/ComposerFollowUps.tsx) 负责 |
 | Warning 的退出与恢复入口 | 呈现要求见[手机状态与提醒](presentation/mobile-client.md#状态提醒与未知)。**基本一致：**手机提醒组件提供收起，固定菜单入口恢复显示。这里只改变提醒呈现，不取消原操作、不改写健康状态或重试结果；是否每个新提醒都实际接入仍需从消费者核对。 | [提醒组件与恢复](../../apps/mobile/src/notices/MobileNotice.tsx)、[菜单消费](../../apps/mobile/src/MobileApp.tsx) |
 
 ## 相邻协议与诊断来源
