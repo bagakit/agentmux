@@ -40,7 +40,7 @@ async function click(label: string) {
   expect(button, label).toBeDefined(); await act(async () => button!.click())
 }
 async function type(value: string) {
-  await act(async () => { const input = document.querySelector<HTMLTextAreaElement>('[aria-label="Opinion for Browser operator"]')!
+  await act(async () => { const input = document.querySelector<HTMLTextAreaElement>('[aria-label="Browser message"]')!
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true })) })
 }
@@ -164,7 +164,11 @@ it.each([['accepted', false], ['refused', true]] as const)('closes a marked imag
   await escape(); await escape()
   expect(document.querySelector('[aria-label="Captured image"] .image-annotation-editor__discard'), 'a refused attachment keeps the discard confirmation').not.toBeNull()
   await escape()
-  expect(editor(), 'the second Escape on the discard bar confirms').toBeNull()
+  expect(editor(), 'Escape keeps the rejected attachment editable').not.toBeNull()
+  expect(editor()!.querySelector('.image-annotation-editor__discard')).toBeNull()
+  await escape()
+  await click('Discard & close')
+  expect(editor()).toBeNull()
   expect(useAppStore.getState().browserOpinionDrafts[operation.browserId]!.original!.selection).toBeUndefined()
 })
 

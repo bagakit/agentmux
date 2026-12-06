@@ -141,6 +141,7 @@ async function run() {
       type, x: found.x, y: found.y, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) })
     receipt.cases.push({ action: label, target: found }); await settled()
   }
+  const openMessage = async () => click(await until(() => evaluate('document.querySelector(".browser-toolbar__discussion")?.getAttribute("aria-label")'), 'message recipient'))
   const selectByTyping = async (label: string, text: string) => {
     await evaluate(`(()=>{const select=[...document.querySelectorAll('.confirmation-dialog__field')].find(node=>node.textContent.startsWith(${JSON.stringify(label)}))?.querySelector('select');if(!select)throw Error('Original select absent');select.focus();globalThis.handoffSelectChanges??=[];select.addEventListener('change',event=>globalThis.handoffSelectChanges.push({label:${JSON.stringify(label)},value:select.value,trusted:event.isTrusted}),{once:true})})()`)
     for (const key of text) await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'char', key, text: key, unmodifiedText: key })
@@ -202,7 +203,7 @@ async function run() {
     assert.equal(receipt.recoveredIdentity.creationDraft?.prompt, 'Keep this unsent Browser task')
     assert.equal(receipt.recoveredIdentity.creationDraft?.browserAgent?.split, 'down')
     await captureNativePage()
-    await click('Message Browser operator')
+    await openMessage()
     await until(() => evaluate('document.querySelector(".browser-contextual-composer textarea")?.value === "Keep this original opinion"'), 'original A draft visibly restored')
     await capture('original-restored')
     receipt.discovery = await cli(['browser', 'targets', '--workspace', 'handoff-workspace'])
@@ -283,7 +284,7 @@ async function run() {
   await until(async () => (await facts()).browser?.control?.agent?.agentSessionId === 'handoff-agent-a', 'real Main association with Agent A')
   receipt.givenA = await facts()
   assert.equal(core.agentSessions().length, 2, 'Giving control to an existing Agent must not create another process')
-  await click('Message Browser operator')
+  await openMessage()
   await until(() => evaluate('Boolean(document.querySelector(".browser-contextual-composer textarea"))'), 'real original-recipient message draft')
   await evaluate('document.querySelector(".browser-contextual-composer textarea").focus()')
   await contents.debugger.sendCommand('Input.insertText', { text: 'Keep this original opinion' }); await settled()

@@ -23,7 +23,7 @@ function Harness({ current = operation, agent = originalAgent, visible = true, c
   const opinion = useBrowserContextualComposer('browser-original', agent, current, visible, undefined, inspect)
   return <><button ref={opinion.buttonRef} onClick={event => opinion.open(event.currentTarget, comment)}>Discuss</button>{opinion.dialog}</>
 }
-const editor = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Opinion for Browser operator"]')!
+const editor = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Browser message"]')!
 async function type(value: string) {
   await act(async () => {
     const input = editor(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value)

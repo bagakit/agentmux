@@ -73,11 +73,11 @@ export async function reviewCollaboration(ctx) {
     const observed = await probe.cdp.evaluate(`window.agentmux.browser.runScript(${q(bid)},'return await snapshot({scope:"page",maxNodes:30});',${q(operator)},${q(op)})`)
     assert.equal(observed.report.outcome.kind, 'completed')
     const pane = `[data-workbench-region-id="${initial.surface.regionId}"]`
-    await click(probe.cdp, selectors(pane + ' [aria-label="Message Browser operator"]'))
+    await click(probe.cdp, selectors(pane + ' .browser-toolbar__discussion'))
     await waitFor('real captured scene in the original discussion', () => probe.cdp.evaluate('Boolean(document.querySelector(".browser-contextual-composer__source"))'))
     const text = 'Original queued Browser opinion\n  Preserve these authored bytes and the processed image.'
     const draftText = 'Unsent original draft survives the ordinary App restart.'
-    await click(probe.cdp, selectors('textarea[aria-label="Opinion for Browser operator"]'))
+    await click(probe.cdp, selectors('textarea[aria-label="Browser message"]'))
     await probe.cdp.call('Input.insertText', { text })
     await click(probe.cdp, selectors('.browser-opinion-selection__actions > button:first-child'))
     const editor = '[aria-label="Captured Browser image"]'
@@ -97,7 +97,7 @@ export async function reviewCollaboration(ctx) {
     const queued = await waitFor('same frozen opinion owned by the actual queue', async () => (await saved(probe)).agentSteerQueues?.[sid]?.find(entry => entry.text === text && entry.browserInput))
     assert.equal(queued.browserInput.capture.record.inputContext.selection.attachment.sha256, image.sha256)
     assert.equal(queued.browserRecipient.agentSessionId, sid)
-    await click(probe.cdp, selectors('textarea[aria-label="Opinion for Browser operator"]'))
+    await click(probe.cdp, selectors('textarea[aria-label="Browser message"]'))
     await probe.cdp.call('Input.insertText', { text: draftText })
     const firstSaved = await waitFor('natural final draft and queue persistence', async () => {
       const state = await saved(probe)
@@ -127,8 +127,8 @@ export async function reviewCollaboration(ctx) {
     })
     const graphAfter = await probe.cdp.evaluate('window.agentmux.spatial.read()')
     for (const field of ['tabs', 'regions', 'tabLayouts', 'layouts']) assert.deepEqual(graphAfter.graph[field], graph.graph[field], 'Ordinary restart retains original ' + field)
-    await click(probe.cdp, selectors(pane + ' [aria-label="Message Browser operator"]'))
-    const restoredEditor = 'textarea[aria-label="Opinion for Browser operator"]'
+    await click(probe.cdp, selectors(pane + ' .browser-toolbar__discussion'))
+    const restoredEditor = 'textarea[aria-label="Browser message"]'
     const restoredText = await waitFor('actual restored opinion editor', () => probe.cdp.evaluate(
       `(() => { const editor = document.querySelector(${q(restoredEditor)}); return editor?.getClientRects().length ? { text: editor.value } : null })()`))
     assert.equal(restoredText.text, draftText, 'Original draft and exact processed image survive normal quit')

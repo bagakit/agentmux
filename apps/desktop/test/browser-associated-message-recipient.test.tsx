@@ -58,7 +58,7 @@ async function click(label: string) {
   const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => item.getAttribute('aria-label') === label || item.textContent?.trim() === label)
   expect(button, label).toBeDefined(); await act(async () => button!.click())
 }
-const editor = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Opinion for Browser operator"]')!
+const editor = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Browser message"]')!
 async function queue() {
   const send = document.querySelector<HTMLButtonElement>('.browser-contextual-composer footer .primary-button')
   expect(send).not.toBeNull(); await act(async () => send!.click())
@@ -88,7 +88,7 @@ function expectOnlyQueue(session: ReturnType<typeof agentA>, text: string) {
 
 it.each(['absent', 'earlier-agent'] as const)('queues a fresh Pane Message to current associated B when operation is %s', async history => {
   await render(association(agentB()), history === 'absent' ? null : earlier)
-  await click('Message Browser operator'); await type('Message the associated Agent'); await queue()
+  await click('Message Associated Agent'); await type('Message the associated Agent'); await queue()
   expectOnlyQueue(agentB(), 'Message the associated Agent')
   expect(api.browser.captureInputContext).toHaveBeenCalledExactlyOnceWith(page.id)
 })
@@ -98,13 +98,13 @@ it('selects the exact remote Host among two presentations of the same canonical 
   const remote = agentB(); remote.hostId = 'remote-host'; remote.control.hostId = 'remote-host'
   useAppStore.setState({ sessions: [local, remote, agentA()] })
   await render(association(remote), earlier)
-  await click('Message Browser operator'); await type('Remote original recipient'); await queue()
+  await click('Message Associated Agent'); await type('Remote original recipient'); await queue()
   expectOnlyQueue(remote, 'Remote original recipient')
 })
 
 it.each(['unknown', 'none'] as const)('keeps the Pane usable but does not borrow historical A as recipient when association is %s', async state => {
   await render(state === 'none' ? null : undefined, earlier)
-  await click('Message Browser operator'); await type('Retained without a guessed recipient')
+  await click('Message linked Agent'); await type('Retained without a guessed recipient')
   expect(editor().value).toBe('Retained without a guessed recipient')
   const notice = document.querySelector('[role="alert"]')
   expect(notice).not.toBeNull(); expect(notice!.textContent!.trim().length).toBeGreaterThan(0)
@@ -119,7 +119,7 @@ it('does not send through an inconsistent Session snapshot Host even when canoni
   const inconsistent = agentB(); inconsistent.control.hostId = 'remote-host'
   useAppStore.setState({ sessions: [agentA(), inconsistent] })
   await render({ hostId: 'remote-host', agentSessionId: 'agent-b' }, earlier)
-  await click('Message Browser operator'); await type('Keep the original words')
+  await click('Message linked Agent'); await type('Keep the original words')
   const notice = document.querySelector('[role="alert"]')
   expect(notice).not.toBeNull(); expect(notice!.textContent!.trim().length).toBeGreaterThan(0)
   expect(editor().value).toBe('Keep the original words')
@@ -128,8 +128,10 @@ it('does not send through an inconsistent Session snapshot Host even when canoni
 
 it('keeps an existing A draft on its original Run when only the Pane association becomes B', async () => {
   await render(association(agentA()), earlier)
-  await click('Message Browser operator'); await type('Existing A opinion')
+  await click('Message Earlier Agent'); await type('Existing A opinion')
   await render(association(agentB()), earlier)
+  expect(document.querySelector('.browser-toolbar__discussion')?.getAttribute('title')).toBe('Message Earlier Agent')
+  expect(document.querySelector('.browser-contextual-composer')?.getAttribute('aria-label')).toBe('Message Earlier Agent')
   await queue()
   expectOnlyQueue(agentA(), 'Existing A opinion')
   expect(api.browser.captureInputContext).toHaveBeenCalledTimes(1)
@@ -139,7 +141,7 @@ it('restores an original A draft without retargeting it to current B or reading 
   useAppStore.setState({ browserOpinionDrafts: { [page.id]: { original: { control: agentA().control, name: 'Earlier Agent', browserId: page.id,
     operationId: earlier.id, scene: structuredClone(scene) }, text: 'Restored original A opinion', includeContext: true, pending: null } } })
   await render(association(agentB()))
-  await click('Message Browser operator')
+  await click('Message Earlier Agent')
   expect(editor().value).toBe('Restored original A opinion')
   expect(useAppStore.getState().agentSteerQueues).toEqual({})
   expect(api.browser.captureInputContext).not.toHaveBeenCalled(); expect(api.browser.freezeInputContext).not.toHaveBeenCalled()

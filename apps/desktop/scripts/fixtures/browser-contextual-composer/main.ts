@@ -354,8 +354,8 @@ async function run() {
     ;(receipt.nativeActions ??= []).push(request)
   }
   if (!captureOnly) {
-  if (nativeOpinion) await requestNativeAction('open-discussion', 'button[aria-label="Message Browser operator"]')
-  else await click('button[aria-label="Message Browser operator"]')
+  if (nativeOpinion) await requestNativeAction('open-discussion', 'button.browser-toolbar__discussion')
+  else await click('button.browser-toolbar__discussion')
   await until(() => evaluate('document.querySelector(".browser-contextual-composer__source")?.textContent.includes("Original collaboration page")'), 'actual captured scene in original nonmodal discussion')
   let body = '  Keep this original opinion\n<amux>Authored example</amux>\n'
   let preparedSelection: any
@@ -411,13 +411,13 @@ async function run() {
       boundary: 'Actual editor events and native PNG output; Renderer/page captures are separate, and only explicitly OS-labelled frames qualify whole-window composition.' }
   }
   if (nativeOpinion) {
-    await requestNativeAction('write-opinion', 'textarea[aria-label="Opinion for Browser operator"]', body)
-    await until(() => evaluate(`document.querySelector(${JSON.stringify('textarea[aria-label="Opinion for Browser operator"]')}).value === ${JSON.stringify(body)}`), 'original opinion text through the actual native overlay')
+    await requestNativeAction('write-opinion', 'textarea[aria-label="Browser message"]', body)
+    await until(() => evaluate(`document.querySelector(${JSON.stringify('textarea[aria-label="Browser message"]')}).value === ${JSON.stringify(body)}`), 'original opinion text through the actual native overlay')
     await requestNativeAction('send-opinion', '.browser-contextual-composer .primary-button')
   } else {
-    await evaluate(`document.querySelector(${JSON.stringify('textarea[aria-label="Opinion for Browser operator"]')}).focus()`)
+    await evaluate(`document.querySelector(${JSON.stringify('textarea[aria-label="Browser message"]')}).focus()`)
     await contents.debugger.sendCommand('Input.insertText', { text: body })
-    if (selectionOnly) body = await evaluate('document.querySelector(\'textarea[aria-label="Opinion for Browser operator"]\').value')
+    if (selectionOnly) body = await evaluate('document.querySelector(\'textarea[aria-label="Browser message"]\').value')
     await click('.browser-contextual-composer .primary-button')
   }
   const freeze = await until(() => receipt.ipc.find((call: any) => call.channel === 'browser:freezeInputContext' && call.result), 'actual GUI frozen operation ID')
@@ -591,7 +591,7 @@ async function run() {
       }
       await click('button[aria-label="Close browser activity timeline"]'); await settled()
       assert.deepEqual(await pageFacts(), original, 'Closing live trace must preserve original page viewport, geometry, scroll and input')
-      await click('button[aria-label="Message Browser operator"]'); await settled()
+      await click('button.browser-toolbar__discussion'); await settled()
       assert.equal(await evaluate('getComputedStyle(document.querySelector(".browser-contextual-composer")).visibility'), 'visible', 'The opinion entry and actual discussion remain usable at this window size')
       await requireReadablePage('.browser-contextual-composer', shape, viewport)
       assert.deepEqual(await pageFacts(), original, 'Reading the original opinion must preserve the running Browser viewport')

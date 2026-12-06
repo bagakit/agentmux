@@ -102,7 +102,7 @@ it('uses the exact Pane for a Portal comment without treating the invoker as the
   const button = host.querySelector('button')!; rectangle(button, 120, 30, 20, 80)
   expect(button.closest('.browser-surface')).toBeNull()
   await act(async () => button.click())
-  const panel = document.querySelector<HTMLElement>('[aria-label="Message Browser operator"]')!
+  const panel = document.querySelector<HTMLElement>('.browser-contextual-composer[role="dialog"]')!
   const editor = panel.querySelector('textarea')!
   expect(panel.dataset.compactReader).toBe('true')
   expect(panel.style.width).toBe('344px')
