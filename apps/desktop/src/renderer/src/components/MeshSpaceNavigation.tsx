@@ -3,6 +3,7 @@ import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { originalPathHost, usePathDisplay } from '../hooks/usePathDisplay'
 import { useSpaceDevicePaths } from '../hooks/useSpaceDevicePaths'
+import { observeDeviceRead, transientDeviceRead } from '../lib/space-device-read'
 import { matchesProjectQuery } from '../lib/space-tree-navigation'
 import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import type { SpaceDevice } from './space-device-directory'
@@ -34,7 +35,10 @@ export function useSpaceMesh(visible: boolean) {
   const [attempt, setAttempt] = useState(0)
   const [observation, setObservation] = useState<{ directory: MeshDomainDirectory; devices: MeshSpaceDevice[] }>()
   const [reading, setReading] = useState(false)
-  const refresh = () => { if (!reading) setAttempt(value => value + 1) }
+  // Rechecking a failed route must not re-read homes and icons on every Host.
+  const [revision, setRevision] = useState(0)
+  const recheck = () => { if (!reading) setAttempt(value => value + 1) }
+  const refresh = () => { if (!reading) { setRevision(value => value + 1); recheck() } }
   const [error, setError] = useState<string>()
   useEffect(() => {
     if (!active) return
@@ -77,7 +81,7 @@ export function useSpaceMesh(visible: boolean) {
       useAppStore.getState().openOriginalSpaceLocation(folder)
     }
   }
-  return { opening, selectFolder, openRetained, active, revision: attempt, devices: observation?.devices, hasDomains: Boolean(observation?.directory.domains.length), issue, stale: Boolean(error), reading, refresh }
+  return { opening, selectFolder, openRetained, active, revision, recheck, devices: observation?.devices, hasDomains: Boolean(observation?.directory.domains.length), issue, stale: Boolean(error), reading, refresh }
 }
 
 type Observation = ReturnType<typeof useSpaceMesh>
@@ -106,7 +110,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode,
     linked?: { catalog: DirectoryCatalog | undefined; opened: string[]; runtimeId?: string | undefined; open(folder: OriginalFolderSpace): void }): ReactNode
 }) {
-  const { active, refresh, stale, reading } = observation
+  const { active, refresh, recheck, stale, reading } = observation
   const { mesh, hostIds, opened, label, context } = device
   const [chosen, setChosen] = useState<string>()
   const paths = mesh?.paths ?? []
@@ -133,20 +137,17 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
         return { hostId, folders, directoryIssue: describeError(cause) }
       }
     }
-    void load().then(result => {
-      if (!signal.aborted) setRead(result)
-    }, cause => {
-      if (signal.aborted) return
-      const code = cause?.code
-      setRead(previous => ({ ...(previous?.hostId === hostId ? previous : {}), hostId, error: { message: describeError(cause), code } }))
-      if (code === 'CONTROL_UNAVAILABLE' || code === 'MESH_LINK_UNAVAILABLE') refresh()
+    observeDeviceRead(signal, load, setRead, (cause, code, retrying) => {
+      const error = { message: describeError(cause), ...(code ? { code } : {}) }
+      setRead(previous => ({ ...(previous?.hostId === hostId ? previous : {}), hostId, error }))
+      if (retrying) recheck()
     })
     return () => controller.abort()
   }, [attempt, hostId])
 
   const current = hostId && read?.hostId === hostId ? read : undefined
   const displayPath = usePathDisplay()
-  const retryPaths = useSpaceDevicePaths(device, active, configured, current?.folders?.length ? hostId : undefined, observation.revision)
+  const pathIssue = useSpaceDevicePaths(device, active, configured, current?.folders?.length ? hostId : undefined, observation.revision)
   const pathFor = ({ target, resource }: FolderEntry) => displayPath(resource.path, originalPathHost(target.reference.runtimeId, resource.hostId))
   const [choices, setChoices] = useState<{ entry: FolderEntry; folders: OriginalFolderSpace[] }>()
   const entries = useMemo(() => {
@@ -266,7 +267,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
       {selected.route ? hostId && <MeshFolderStatus deviceLabel={mesh.label} domain={selected.domain}
         reading={!current?.folders} empty={current?.folders?.length === 0} readError={current?.error}
         directoryIssue={current?.directoryIssue}
-        retry={() => { setRead(undefined); setAttempt(value => value + 1) }} />
+        retry={() => setAttempt(value => value + 1)} />
         : <MeshNotice summary="Details" action={reading ? 'Checking…' : 'Check again'} busy={reading} onClick={refresh}>
           {read?.hostId === selected.id && read.error ? <span>{read.error.message}</span> : null}
           <span>{unconfirmed ? 'Check the current path again.' : 'Still a member. Check AgentMux and the network on the other device.'}</span>
@@ -277,8 +278,11 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
 
   const sources = <>
     {qualifier}
-    {retryPaths ? <MeshNotice summary="Path format unavailable" action="Retry" label={'Retry path format on ' + label} onClick={retryPaths}>
+    {pathIssue ? <MeshNotice summary={pathIssue.code === 'CONTROL_PERMISSION_DENIED' ? 'Access denied'
+      : transientDeviceRead(pathIssue.code) ? 'Host disconnected' : 'Home unconfirmed'}
+      action="Retry" label={'Retry path format on ' + label} onClick={pathIssue.retry}>
       Could not confirm the home directory on {label}. Original paths remain available.
+      {pathIssue.message ? <span>{pathIssue.message}</span> : null}
     </MeshNotice> : null}
     {meshEntry}
     {opened.length && !mesh ? <small className="mesh-saved-status">Saved Spaces · Path unconfirmed</small> : null}
@@ -341,11 +345,15 @@ function MeshFolderStatus({ deviceLabel, domain, reading, empty, readError, dire
   deviceLabel: string; domain: string; reading: boolean
   empty: boolean; readError: ReadFailure | undefined; directoryIssue: string | undefined; retry(): void
 }) {
+  const denied = readError?.code === 'CONTROL_PERMISSION_DENIED'
   if (!readError && !directoryIssue && !reading && !empty) return null
   return <div className="mesh-space-folders" aria-label={`Spaces on ${deviceLabel}`}>
-      {readError ? <MeshNotice summary="Read failed" action="Retry"
+      {readError ? <MeshNotice summary={denied ? 'Access denied' : 'Read failed'} action="Retry"
         label={`Refresh Spaces on ${deviceLabel}`} onClick={retry}>
-        <span>{domain} · {readError.message}</span>
+        {denied ? <><span>Check Mesh device access on {deviceLabel} in {domain}.</span><span>{readError.message}</span></> : <>
+          <span>{domain} · {readError.message}</span>
+          {transientDeviceRead(readError.code) ? <span>Check the connection and Mesh device access on {deviceLabel}.</span> : null}
+        </>}
       </MeshNotice> : null}
       {directoryIssue && !readError ? <details className="mesh-space-status mesh-space-origin">
         <summary>Space list details</summary>
