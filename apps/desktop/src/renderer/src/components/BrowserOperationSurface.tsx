@@ -304,7 +304,7 @@ export function BrowserOperationStatus({
               : phaseGlyph}
             {presenceName ? <span className="browser-operation-status__agent" title={presenceName}>{presenceName}</span> : null}
             {cue ? <span className="browser-operation-status__state">
-              {terminalOwner ? <span className="browser-operation-status__owner">{control?.owner === 'agent' ? 'Agent input' : 'Your input'}</span> : null}
+              {terminalOwner ? <span className="browser-operation-status__owner">{control?.owner === 'agent' ? 'Agent controls' : 'You control'}</span> : null}
               <span className="browser-operation-status__cue">{cue}</span>
             </span> : null}
           </button>
