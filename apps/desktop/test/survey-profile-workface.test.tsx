@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { surveyProfileReferences, surveySelectionProfileMatch, readSurveyProfileView } from '../src/renderer/src/lib/survey-profile-view'
 import { SurveyPageFinder } from '../src/renderer/src/components/SurveyPageFinder'
@@ -15,7 +15,9 @@ import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { chooseField } from './helpers/selection-field'
 const initial = useAppStore.getState(), a = 'profile-a', b = 'profile-b'
-afterEach(() => { browserProfiles.reset(); vi.restoreAllMocks(); useAppStore.setState(initial, true) })
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true) })
+afterEach(() => { vi.unstubAllGlobals(); browserProfiles.reset(); vi.restoreAllMocks(); useAppStore.setState(initial, true) })
+function profile(id: string) { return { id, label: 'Same name', createdAt: 1, revision: id, isDefault: false, source: null } }
 function fixture() {
   const surface = (regionId: string, browserId: string, profileId: string) => ({ regionId, browserId, id: browserId, kind: 'browser' as const,
     workspaceId: 'resource', mode: 'normal' as const, profileId, url: 'https://generic.invalid/', title: 'Page', navigationId: browserId + '-document',
@@ -48,7 +50,7 @@ it('Profile filtering keeps the same complete mixed research in both environment
 it('an unread environment preference retains its original source and cannot abort other workface recovery', () => {
   const raw = { kind: 'future-original', source: 'retained' }, f = fixture()
   useAppStore.setState({ config, tabs: f.tabs, layouts: { resource: f.layout } })
-  const restored = restorePersistedUiState(config, { surveyProfileView: raw, surveyPageReferences: f.pages })
+  const restored = restorePersistedUiState(config, { workbenchSpaceSelection: null, surveyProfileView: raw, surveyPageReferences: f.pages })
   expect(restored.surveyProfileViewReadRecovery?.source).toBe(raw)
   expect(restored.surveyPageReferences).toEqual(f.pages)
   useAppStore.setState(restored)
@@ -58,7 +60,6 @@ it('an unread environment preference retains its original source and cannot abor
   expect(readSurveyProfileView(undefined).view).toEqual({ kind: 'default' })
 })
 it('the actual picker always offers default without directory IO and preserves an empty or unavailable explicit ID', async () => {
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const element = document.createElement('div'); document.body.append(element); const root = createRoot(element)
   const onChange = vi.fn(), refresh = vi.fn()
   const profiles = { revision: null, sequence: null, profiles: null, folders: null, views: null, error: 'Directory ACK unavailable', reading: false }
@@ -76,9 +77,8 @@ it('the actual picker always offers default without directory IO and preserves a
   } finally { await act(async () => root.unmount()); element.remove() }
 })
 it('the one-default picker does not duplicate that environment or silently rewrite an explicit default ID', async () => {
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const element = document.createElement('div'); document.body.append(element); const root = createRoot(element), changed = vi.fn()
-  const profiles = { revision: 1, sequence: 1, profiles: [{ id: a, label: 'Personal', isDefault: true, createdAt: 1, source: null }], folders: [], views: [], error: null, reading: false }
+  const profiles = { revision: 1, sequence: 1, profiles: [{ id: a, label: 'Personal', isDefault: true, createdAt: 1, revision: 'personal', source: null }], folders: [], views: [], error: null, reading: false }
   try {
     await act(async () => root.render(<SurveyProfilePicker value={{ kind: 'profile', profileId: a }} profiles={profiles} collapsed={false} onExpand={() => {}} onChange={changed} onRefresh={() => {}} />))
     const select = element.querySelector<HTMLButtonElement>('button[aria-label="Survey environment"]')!
@@ -89,10 +89,9 @@ it('the one-default picker does not duplicate that environment or silently rewri
 })
 
 it('the actual Survey requires an explicit choice for unread view while its default option stays reachable', async () => {
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true
   browserProfiles.reset()
   vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1, profiles: [], folders: [], views: [] })
-  const create = vi.fn(async () => { throw Error('Stop after the exact original creation port was reached') })
+  const create = vi.fn<typeof initial.createSurveyBrowser>(async () => { throw Error('Stop after the exact original creation port was reached') })
   useAppStore.setState({ config, surveyProfileView: { kind: 'default' }, surveyProfileViewReadRecovery: { source: { future: true }, issue: 'Original environment view unknown' },
     surveyPageReferences: [], surveyCollectedZones: {}, surveyZoneSelection: null, mainSurface: 'survey', createSurveyBrowser: create })
   const element = document.createElement('div'); document.body.append(element); const root = createRoot(element)
@@ -114,9 +113,7 @@ it('the actual Survey requires an explicit choice for unread view while its defa
   } finally { await act(async () => root.unmount()); element.remove() }
 })
 it('the actual Survey freezes A at New browser and a later B choice wins over its delayed creation result', async () => {
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true
   browserProfiles.reset()
-  const profile = (id: string) => ({ id, label: 'Same name', createdAt: 1, isDefault: false, source: null })
   vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1, profiles: [profile(a), profile(b)], folders: [], views: [] })
   let finish!: () => void
   const create = vi.fn(async (input: { profileId?: string }) => {
@@ -145,7 +142,6 @@ it('the actual Survey freezes A at New browser and a later B choice wins over it
 })
 
 it.each([false, true])('Show original page uses the frozen exact binding without replay or reviving membership (replacement=%s)', async replacement => {
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true
   browserProfiles.reset()
   vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1, profiles: [], folders: [], views: [] })
   const createNative = vi.spyOn(api.browser, 'create'), switchNative = vi.spyOn(api.browser, 'switchProfile')
@@ -195,10 +191,8 @@ it.each([false, true])('Show original page uses the frozen exact binding without
 })
 
 it('clearing an incompatible Survey page keeps the environment select focused for continued keyboard input', async () => {
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true
   browserProfiles.reset()
   const f = fixture()
-  const profile = (id: string) => ({ id, label: 'Same name', createdAt: 1, isDefault: false, source: null })
   vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1, profiles: [profile(a), profile(b)], folders: [], views: [] })
   const create = vi.spyOn(api.browser, 'create'), switchProfile = vi.spyOn(api.browser, 'switchProfile')
   useAppStore.setState({ config, tabs: f.tabs, layouts: { resource: f.layout }, surveyProfileView: { kind: 'profile', profileId: a }, surveyProfileViewReadRecovery: null,
@@ -228,7 +222,6 @@ it('clearing an incompatible Survey page keeps the environment select focused fo
 })
 
 it('switches to an open page by site in the chosen Profile without recording a search or opening another page', async () => {
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const f = fixture(), original = f.tab.regions['region-a']!
   if (original.kind !== 'browser') throw new Error('Expected the original Browser')
   original.url = 'https://reading.example.test/notes?draft=private#anchor'
@@ -264,7 +257,6 @@ it('switches to an open page by site in the chosen Profile without recording a s
 })
 
 it('only looks inside the current research list on demand and targets the exact inactive Browser of a mixed Tab', async () => {
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const f = fixture(), onResearch = vi.fn(), onPage = vi.fn()
   const members = vi.fn(() => f.tab.regions)
   const unrelated = vi.fn(() => f.tab.regions)
