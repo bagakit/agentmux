@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { relative, join } from 'node:path'
 import { defaultExclude, defineConfig } from 'vitest/config'
-import { workspaceBuildIdentityPlugin } from './vitest.dist-freshness'
+import { workspaceBuildIdentityPlugin } from './vitest.dist-freshness.ts'
 import { browserSourceAliases } from './packages/browser/scripts/source-build.mjs'
-import { radixOverlayAliases } from './packages/client-ui/scripts/radix-overlay-aliases'
+import { radixOverlayAliases } from './packages/client-ui/scripts/radix-overlay-aliases.ts'
 
 /**
  * 嵌套 worktree 里的测试**不属于**本次运行。

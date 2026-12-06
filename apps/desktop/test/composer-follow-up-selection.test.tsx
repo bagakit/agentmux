@@ -251,6 +251,7 @@ it('confirms a focused recommendation from the keyboard without sending, then se
   const { available, read, send } = await open()
   send.mockImplementation(() => true)
   const suggestion = choice()!
+  expect(suggestion.tagName).toBe('BUTTON')
   suggestion.focus()
   const keyboard = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
   await act(async () => {
@@ -265,4 +266,22 @@ it('confirms a focused recommendation from the keyboard without sending, then se
   await dom.click('button[aria-label="Send"]')
   expect(send).toHaveBeenCalledOnce()
   expect(send.mock.calls[0]?.[1]).toBe(prompt)
+})
+
+it.each([
+  ['ArrowDown', 'isComposing', true],
+  ['ArrowDown', 'keyCode', 229],
+  ['Escape', 'isComposing', true],
+  ['Escape', 'keyCode', 229],
+] as const)('leaves expanded follow-up navigation to the IME for %s via %s', async (key, marker, value) => {
+  await open()
+  const more = dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups__more')!
+  await dom.click('.composer-follow-ups__more')
+  more.focus()
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  Object.defineProperty(event, marker, { value })
+  await act(async () => { more.dispatchEvent(event) })
+  expect(event.defaultPrevented).toBe(false)
+  expect(document.activeElement).toBe(more)
+  expect(more.getAttribute('aria-expanded')).toBe('true')
 })

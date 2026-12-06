@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import type { Alias } from 'vite'
-import original from '../../../vitest.config'
+import original from '../../../vitest.config.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const dependencyRepository = resolve(realpathSync(resolve(root, 'node_modules')), '..')
