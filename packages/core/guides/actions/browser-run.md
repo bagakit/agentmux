@@ -86,7 +86,8 @@ original storage before relying on earlier refs. A new observation retries the l
 Use `changes:true` to compare with the preceding published snapshot in this program. A
 `changes.kind` of `"delta"` returns only new and updated nodes with added, updated and removed
 counts. A `"full"` result explains why comparison was unavailable. Both forms capture the page
-again and replace **all** previous refs, even for an empty delta. Call `snapshot()` for fresh refs.
+again and replace **all** previous refs, even for an empty delta. The Browser rejects superseded
+refs from the same run. Call `snapshot()` for fresh refs.
 
 `return snapshot.after(click(ref))` awaits the action and then calls `snapshot({changes:true})`.
 Pass the same explicit options as your baseline to repeat a scoped read, including `changes:true`.
