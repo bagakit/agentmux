@@ -826,7 +826,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
                 throw new Error('附件已上传，但编辑器已切换，草稿没有改变。')
               }
               return appendNamedFileReference('', path, original.identity.name)
-            }, { separate: true })
+            }, { separate: 'attachment' })
           }} />}
           active={visible} onCompletionQuery={onCompletionQuery}
           commands={commandSuggestions} promptKeywords={mobileCommands.promptKeywords} references={agentReferences.references}
