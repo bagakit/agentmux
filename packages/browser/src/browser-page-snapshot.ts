@@ -276,7 +276,8 @@ async function findClickableElements(
   send: BrowserCdpSender,
   known: Set<number>,
   executionContextId: number,
-  within?: { objectId: string; backendNodes: Set<number> }
+  within?: { objectId: string; backendNodes: Set<number> },
+  signal?: AbortSignal
 ): Promise<{ nodes: BrowserPageNode[]; incomplete: boolean }> {
   const found: BrowserPageNode[] = []
   let incomplete = false
@@ -299,6 +300,7 @@ async function findClickableElements(
     if (within && !Array.isArray(membership?.result?.value)) throw new Error('The observation region could not be checked against clickable elements; retry snapshot().')
 
     for (let index = 0; index < labels.length; index += 1) {
+      signal?.throwIfAborted()
       const handle = (await send('Runtime.evaluate', {
         expression: `window.__agentmuxClickable[${index}]`, contextId: executionContextId
       })) as { result?: { objectId?: string } }
@@ -337,6 +339,8 @@ function indexById(nodes: AxNode[]): Map<string, AxNode> {
 }
 
 export type BrowserPageSnapshotInput = {
+  /** Stop further document work at safe boundaries. Outstanding handles still need their cleanup. */
+  signal?: AbortSignal
   send: BrowserCdpSender
   url: string
   title: string
@@ -445,6 +449,7 @@ export async function captureBrowserPageObservation(
   const mainSend = counted(input.send)
   const frames = new Map([...input.frames ?? []].map(([id, sender]) => [id, counted(sender)]))
   const discovery = await discoverBrowserFrameDocuments(mainSend, frames)
+  input.signal?.throwIfAborted()
   const mainDocument = discovery.documents.find((document) => document.depth === 0 && !document.sessionId)
   const scopedDocument = input.withinTarget
     ? discovery.documents.find((document) => document.frameId !== null && document.frameId === input.withinTarget!.frameId && document.sessionId === input.withinTarget!.sessionId)
@@ -476,6 +481,7 @@ export async function captureBrowserPageObservation(
       try {
         work.axTrees += 1
         const tree = await collectAxNodes(document.sendCommand, document.frameId)
+        input.signal?.throwIfAborted()
         work.axNodes += tree.length
         const root = tree[0]
         if (!root) throw new Error('The accessibility tree returned no document root. Retry snapshot().')
@@ -498,7 +504,7 @@ export async function captureBrowserPageObservation(
               }
               const known = new Set(observed.map((node) => node.backendNodeId))
               const supplement = await findClickableElements(document.sendCommand, known, executionContextId,
-                isolatedRegion && regionNodes ? { objectId: isolatedRegion, backendNodes: regionNodes } : undefined)
+                isolatedRegion && regionNodes ? { objectId: isolatedRegion, backendNodes: regionNodes } : undefined, input.signal)
               supplementIncomplete = supplement.incomplete
               for (const clickable of supplement.nodes) {
                 observed.push({ ...clickable, ref: nextRef() })
@@ -516,6 +522,7 @@ export async function captureBrowserPageObservation(
         if (document === mainDocument) throw error
         recordFailure(document.frameId!, error instanceof Error ? error.message : String(error))
       }
+      input.signal?.throwIfAborted()
     }
     const changed = await changedBrowserFrameDocuments(discovery)
     for (const [frameId, reason] of changed) recordFailure(frameId, reason)

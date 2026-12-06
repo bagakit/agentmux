@@ -175,11 +175,11 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     }
   }
 
-  async function capture(query?: NormalizedBrowserSnapshotQuery, withinTarget?: BrowserPageSnapshotInput['withinTarget'], work?: Work) {
+  async function capture(query?: NormalizedBrowserSnapshotQuery, withinTarget?: BrowserPageSnapshotInput['withinTarget'], work?: Work, signal = context.signal) {
     const { url, title, navigationId } = context.pageInfo()
     const { capture: snapshot, identity } = await captureBrowserPageObservation({
       send: session.sendCommand, frames: session.frames, url, title, navigationId,
-      ...(query ? { query, nextRef } : {}), ...(withinTarget ? { withinTarget } : {})
+      ...(signal ? { signal } : {}), ...(query ? { query, nextRef } : {}), ...(withinTarget ? { withinTarget } : {})
     })
     checkNavigation(navigationId)
     const discovery = session.frameDiscoveryFailure
@@ -265,13 +265,13 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
       (!target.node.sessionId || session.frames.get(target.node.sessionId) === target.send) }
   }
 
-  async function captureWithin(query: NormalizedBrowserSnapshotQuery, within: Awaited<ReturnType<typeof handleIn>>, work: Work) {
+  async function captureWithin(query: NormalizedBrowserSnapshotQuery, within: Awaited<ReturnType<typeof handleIn>>, work: Work, signal?: AbortSignal) {
     const { objectId, node, send, navigationId } = within
     try {
       checkNavigation(navigationId)
       return await capture(query, { objectId,
         ...(node.frameId ? { frameId: node.frameId } : {}),
-        ...(node.sessionId ? { sessionId: node.sessionId } : {}) }, work)
+        ...(node.sessionId ? { sessionId: node.sessionId } : {}) }, work, signal)
     } finally {
       await send('Runtime.releaseObject', { objectId }).catch(() => {})
       work.cdpCommands += 2 // DOM.resolveNode and release of the authorized handle.
@@ -335,7 +335,8 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
       read?.signal.throwIfAborted()
       const within = ref ? await (current ? handleIn(current.graph, ref) : recover(ref, work)) : undefined
       const start = counter + 1
-      const observed = within ? await captureWithin(query, within, work) : await capture(query, undefined, work)
+      const observed = within ? await captureWithin(query, within, work, read?.signal)
+        : await capture(query, undefined, work, read?.signal)
       return await publishCapture(observed, query, start, asText, read)
     })
   }
@@ -347,7 +348,7 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     // comparison state. Promote the private graph only after it actually matches.
     return (read: BrowserPageRead) => ordered(async () => {
       read.signal.throwIfAborted()
-      const observed = await capture(undefined, undefined, work)
+      const observed = await capture(undefined, undefined, work, read.signal)
       read.signal.throwIfAborted()
       const { nodes } = observed.graph
       const hit = nodes.findIndex(node => node.ref !== '' && (exact ? node.name === name : node.name.includes(name)) &&
