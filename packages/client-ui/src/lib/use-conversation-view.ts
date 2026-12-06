@@ -289,7 +289,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (takeover) queueChanges()
       void read('changes', liveSource ? { liveSource } : {}, false, takeover)
     }
-    const schedule = (source?: LiveSource) => {
+    const schedule = (source?: LiveSource, openingView?: string) => {
       if (!alive()) return
       const changed = source && scopeHasCut(source) ? source : undefined
       if (source) queueChanges(changed)
@@ -309,10 +309,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (canYieldBackfill()) { void read('changes'); return }
       const reason = current.inFlight && !overlap ? 'in-flight' : current.timer ? 'coalesced' : current.held ? 'held' : current.historical && !latest ? 'historical' : null
       if (reason) { deferred('changes', reason); return }
+      // Joining the other first page is a single handoff, not a burst of writes.
+      // Keep the next task boundary, without delaying it behind a live batch.
+      const joinOpening = openingView && pendingCatchUp && !current.inFlight && !current.historical && !pendingLiveSources.size &&
+        current.snapshot?.window.id === openingView && current.snapshot.window.itemCount && sourceOpeningCursor(current.snapshot)
       current.timer = setTimeout(() => {
         current.timer = null
         if (!current.held) readQueuedChanges(overlap)
-      }, 50)
+      }, joinOpening ? 0 : 50)
     }
     const cancelReconnect = () => {
       if (current.retryTimer) { clearTimeout(current.retryTimer); current.retryTimer = null }
@@ -383,7 +387,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           } else if (observation.code === CONVERSATION_SOURCE_OPENING_READY) {
             // The existing view owns this first page. Its next catch-up can join
             // it after the current read; only a live source change preempts backfill.
-            if (!opening) { queueChanges(); schedule() }
+            if (!opening) { queueChanges(); schedule(undefined, frame.windowId) }
           } else {
             note({ phase: 'invalidation-received', watchId, ...frame, sourceHostId: observation.sourceHostId,
               ...conversationDiagnosticSource(observation.source) })
@@ -544,7 +548,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // notification. Sample that cut without waiting for the other page.
           const emptyOpening = current.attempt?.wholeRead === 'ordinary' && current.snapshot === snapshot &&
             firstContentCursor(snapshot) && hasObservation(snapshot, false)
-          schedule(emptyOpening ? scope.sources.find(scopeHasCut) : undefined)
+          schedule(emptyOpening ? scope.sources.find(scopeHasCut) : undefined, snapshot.window.id)
         }
       })
       return source ? qualifyFirstSource({ hostId, sourceHostId, agentSessionId, scope, view: snapshot.window.id, frontier: snapshot.window.checkpoint.frontier }, source, watch) : watch
@@ -1061,7 +1065,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // reply or a refresh that was overtaken by observer installation.
           else if ((liveSource || attempt.wholeRead === 'refresh' && jointRefreshWindow === prior?.window.id) &&
               pendingCatchUp && !current.historical && !current.held) void read('changes')
-          else if (current.dirty) schedule()
+          // An installed watch can owe the same handoff behind automatic Earlier.
+          else if (current.dirty) schedule(undefined, attempt.background && !attempt.error ? prior?.window.id : undefined)
         }
       })()
       // A prepared latest frame can finish synchronously. Its finally block

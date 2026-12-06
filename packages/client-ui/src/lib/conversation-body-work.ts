@@ -35,7 +35,8 @@ export function useConversationBodyWork(root: RefObject<HTMLElement | null>, act
   const [work] = useState(() => new ConversationBodyWork())
   const ownerDocument = useClientUiOwnerDocument()
   useLayoutEffect(() => { work.connect(root.current, active, geometry) })
-  useLayoutEffect(() => { work.updateShells() }, [work, revision, active, ownerDocument])
+  const delegated = Boolean(geometry?.captureAnchor)
+  useLayoutEffect(() => { work.updateShells() }, [work, revision, active, ownerDocument, delegated])
   useLayoutEffect(() => () => work.disconnect(), [work])
   return work
 }
@@ -60,10 +61,12 @@ export class ConversationBodyWork {
   private cleanup: (() => void) | undefined
 
   connect(root: HTMLElement | null, active: boolean, geometry?: ConversationReadingGeometry): void {
+    const changedOwner = Boolean(this.geometry?.captureAnchor) !== Boolean(geometry?.captureAnchor)
     this.geometry = geometry
     const viewport = active && root ? conversationScrollParent(root, geometry) : null
-    if (root === this.root && root?.ownerDocument === this.owner && viewport === this.viewport && active === this.active) return
+    if (!changedOwner && root === this.root && root?.ownerDocument === this.owner && viewport === this.viewport && active === this.active) return
     this.disconnect()
+    if (changedOwner) this.shells.clear()
     this.root = root; this.owner = root?.ownerDocument ?? null; this.viewport = viewport; this.active = active
     if (!root || !active) return
     const owner = root.ownerDocument, view = owner.defaultView, generation = this.generation
@@ -120,14 +123,17 @@ export class ConversationBodyWork {
     this.near.clear(); this.mounting = null; this.anchor = null; this.anchorCaptured = false; this.active = false
   }
   updateShells(): void {
-    const next = new Set(this.root?.querySelectorAll<HTMLElement>('[data-conversation-layout-key]') ?? [])
+    // A host that captures its own anchor already tracks the rows. The root
+    // still supplies the first visible layout, even for a page of short text.
+    const next = new Set<HTMLElement>(!this.root ? [] : this.geometry?.captureAnchor
+      ? [this.root] : this.root.querySelectorAll<HTMLElement>('[data-conversation-layout-key]'))
     for (const node of this.shells) if (!next.has(node)) { this.observer?.unobserve(node); this.near.delete(node) }
     for (const node of next) if (!this.shells.has(node)) this.observer?.observe(node)
     this.shells = next
   }
   register(node: HTMLElement, mount: () => void, primaryMessageBody = false): () => void {
     this.bodies.set(node, { node, mount, primaryMessageBody }); this.observer?.observe(node)
-    const shell = node.closest<HTMLElement>('[data-conversation-layout-key]')
+    const shell = this.observer && !this.geometry?.captureAnchor && node.closest<HTMLElement>('[data-conversation-layout-key]')
     if (shell && !this.shells.has(shell)) { this.shells.add(shell); this.observer?.observe(shell) }
     this.schedule()
     return () => {
