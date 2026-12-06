@@ -9,6 +9,7 @@ const mutant = process.env.AGENTMUX_MESH_UI_MUTANT
 process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 process.env.AGENTMUX_FOCUS_IDENTITY_SLICE = 'mote-avatar'
 const edits: Record<string, [string, string, string]> = {
+  'space-icons-stale-folder': ['spatial-presentation.ts', 'witness.device === directory.device && witness.inode === directory.inode', 'true'],
   'space-icons-wrong-home': ['renderer/src/components/SpaceFolderIcon.tsx', "local ? 'object.home-directory-local' : 'object.home-directory-remote'", "'object.home-directory-local'"],
   'space-icons-no-image': ['renderer/src/lib/space-folder-images.ts', 'receive({ appearance })', 'receive({ appearance: { ...appearance, icon: null } })'],
   'space-icons-no-budget': ['renderer/src/lib/space-folder-images.ts', 'if (running >= 3) break', 'if (false) break'],
@@ -70,6 +71,7 @@ const edits: Record<string, [string, string, string]> = {
 }
 if (mutant && !edits[mutant]) throw Error('Unknown Mesh UI mutant')
 const targetedIncludes: Record<string, string[]> = {
+  'space-icons-stale-folder': ['apps/desktop/test/mesh-native-space.test.ts'],
   'space-icons-wrong-home': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
   'space-icons-no-image': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
   'space-icons-no-budget': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],

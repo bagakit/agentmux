@@ -2,7 +2,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxMemoryAgentSessionStore, connectAgentMuxRpc, readSpaceSnapshot } from '@agentmux/core'
 import { loadNativeRelayClientKeyPair } from '@agentmux/core/relay-identity'
@@ -15,6 +15,13 @@ import { headlessFixture, until } from '../../../packages/core/test/helpers/head
 import { RuntimeController } from '../src/main/runtime-controller.js'
 import { configOwnerFixture } from './helpers/config-owner-fixture.js'
 import { executeSettingsControl } from '../src/main/settings-control.js'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
+import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state.js'
+import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands.js'
+import { parseRpcControlResult, rpcControlRequest } from '../../../packages/core/src/rpc-business-codec.js'
+import { createHostSpatialPresentation } from '../../host/src/spatial-presentation.js'
+import { createHostWorkspaceResources } from '../../host/src/workspace-resources.js'
+import { createHostFolderDirectoryOwner } from '../../host/src/folder-directory-owner.js'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
 import { readSpacePathStyle } from '../src/main/space-path-style.js'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
@@ -309,4 +316,99 @@ it.each([false, true])('reads the original Desktop setting (%s) under the home o
   expect(methods).toEqual(['settings.hosts.home', 'settings.inspect'])
   expect(result).toEqual({ runtimeId: fence.runtimeId, home: '/studio', copyPathsAsAbsolute })
   expect(await original.bytes()).toEqual(bytes)
+})
+
+it('reads only original Folder artwork through an already connected SSH carrier and rejects unconfirmed resources', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-icon-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const project = join(root, 'project'), configurationPath = join(root, 'config.json')
+  await mkdir(project)
+  const workspace = { id: 'original', hostId: 'local', name: 'Original device', path: project }
+  const configure = async (spaceObjectIcons = {}, workspaces = [workspace]) =>
+    writeFile(configurationPath, JSON.stringify({ workspaces, appearance: { spaceObjectIcons } }))
+  await configure()
+  const spatialState = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  const { spaceId, zoneId } = await spatialState.registerFolder(workspace)
+  await spatialState.registerFolder({ ...workspace, id: 'unused', path: join(root, 'unused') })
+  const runtimeId = 'original-runtime', hostId = 'original-ssh'
+  const identity = { runtimeId, ownerInstanceId: 'original-instance', protocolVersion: 2, processId: process.pid, ctxmux: null, availability: 'connected' }
+  const resources = createHostWorkspaceResources(configurationPath, spatialState, () => runtimeId)
+  const clients = vi.fn(() => { throw Error('An image request must not enumerate Agent clients.') })
+  const spatialPresentation = createHostSpatialPresentation({ configurationPath, resources, clients })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'image.sock'), spatialState, spatialPresentation, coreClients: () => [],
+    hostedRuntime: () => ({ call: async () => ({ owner: identity }), assertFence: () => {} }) as never })
+  cleanup.push(() => server.stop())
+  await server.start()
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanup.push(() => rpc.dispose())
+  const calls = vi.spyOn(rpc, 'call')
+  let connected = true
+  const forwardRpc: import('../../../packages/core/src/hosted-client-contract.js').AgentMuxHostedForwardRpc = (method, params, context, fence) =>
+    rpc.call(method, params, { ...context, ...(fence ? { runtimeFence: fence } : {}) })
+  const carrier = { forwardRpc, subscribeRpc: rpc.subscribe.bind(rpc), runtimeOwnerIdentity: () => identity,
+    remoteTransportObservation: () => ({ state: connected ? 'connected' : 'disconnected' }) }
+  const selected = { ...workspace, id: 'selected', hostId, kind: 'folder' as const }
+  const config = { ...DEFAULT_CONFIG, workspaces: [selected], hosts: [{ id: hostId, kind: 'ssh' as const, label: 'Private', hostname: 'private.invalid', runtimeId }] }
+  const { api } = spaceMountTransport(cleanup, [{ id: hostId, carrier }], config)
+  const request = { hostId, workspaceId: selected.id, repoPath: project, expectedRuntimeId: runtimeId }
+  const target = { spaceId }, reference = { runtimeId, spaceId }
+  const params = { target, presentation: 'appearance' as const }
+  const exact = await parseAgentMuxCliInvocation(['space', 'inspect', '--space', spaceId, '--presentation-appearance'])
+  expect(exact.params).toEqual(params)
+  const metadata = await rpc.call('space.inspect', params)
+  expect(metadata.catalog).toMatchObject({ tabs: [], regions: [], locations: [], bindings: [{ spaceId, zoneId }],
+    appearance: [{ spaceId, preset: 'directory', image: { dataUrl: null } }] })
+  expect(metadata.catalog.agentPresentation).toBeUndefined()
+  expect(calls).toHaveBeenCalledOnce()
+  const artwork = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="9"/></svg>'
+  await writeFile(join(project, 'icon.svg'), artwork)
+  const icon = 'data:image/svg+xml;base64,' + Buffer.from(artwork).toString('base64')
+  expect(await api.call('folderAppearance', request)).toEqual({ kind: 'directory', icon })
+  expect(calls.mock.calls.at(-1)).toMatchObject(['space.inspect', params, { runtimeFence: { runtimeId, ownerInstanceId: identity.ownerInstanceId } }])
+  await configure({ [spaceId]: 'rocket' })
+  expect(await api.call('folderAppearance', request)).toEqual({ kind: 'directory', glyph: 'rocket', icon: null })
+  await configure({}, [])
+  await expect(api.call('folderAppearance', request)).rejects.toBeDefined()
+  const source = { hostId, reference, resourceHostId: 'local', repoPath: project }
+  await configure()
+  await expect(api.call('folderAppearance', { ...source, repoPath: root })).rejects.toBeDefined()
+  calls.mockClear()
+  await expect(api.call('folderAppearance', { ...source, resourceHostId: 'other' })).rejects.toBeDefined()
+  await expect(api.call('folderAppearance', { ...request, repoPath: root })).rejects.toBeDefined()
+  await expect(api.call('folderAppearance', { ...request, expectedRuntimeId: 'another' })).rejects.toBeDefined()
+  connected = false
+  await expect(api.call('folderAppearance', request)).rejects.toBeDefined()
+  expect(calls).not.toHaveBeenCalled()
+  expect(clients).not.toHaveBeenCalled()
+
+  // A Core-only directory is read under its original physical witness. A
+  // replacement at the same path is unknown and cannot supply another image.
+  const independent = join(root, 'independent')
+  await mkdir(independent)
+  await writeFile(join(independent, 'icon.svg'), artwork)
+  const directories = createHostFolderDirectoryOwner(resources, spatialState)
+  const authority = { runtimeId, ownerInstanceId: identity.ownerInstanceId }
+  const inspected = await directories.inspect({ runtimeId, path: independent }, authority)
+  const registered = await directories.register({ runtimeId, directory: inspected.resource! }, authority)
+  connected = true
+  const original = { ...source, reference: registered.reference, repoPath: independent }
+  expect(await api.call('folderAppearance', original)).toMatchObject({ icon })
+  await rename(independent, independent + '-prior')
+  await mkdir(independent)
+  await writeFile(join(independent, 'icon.svg'), artwork)
+  await expect(api.call('folderAppearance', original)).rejects.toBeDefined()
+  expect(clients).not.toHaveBeenCalled()
+
+  const owner = new AgentMuxRpcService({ spatialState })
+  const user = { principal: { kind: 'user' as const, id: 'local-user:' + process.getuid?.() }, transport: 'unix' as const }
+  const unsupported = await owner.call('space.inspect', params, user)
+  expect(unsupported.catalog.appearance?.[0]?.issue).toBeTruthy()
+  await expect(owner.call('space.inspect', params, { ...user, caller: { agentSessionId: 'managed', capability: 'no-image-authority' } })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  for (const invalid of [{ zoneId }, { spaceId, zoneId }, { spaceId, path: root }, { operationId: 'previous' }])
+    expect(() => rpcControlRequest('space.inspect', { ...params, target: invalid })).toThrow()
+  expect(() => rpcControlRequest('space.ls', params)).toThrow()
+  for (const invalid of [['--zone', zoneId], ['--space', spaceId, '--presentation-status'], ['--operation-id', 'previous']])
+    await expect(parseAgentMuxCliInvocation(['space', 'inspect', ...invalid, '--presentation-appearance'])).rejects.toBeDefined()
+  expect(() => parseRpcControlResult('space.inspect', metadata, { ...params, target: { spaceId: 'other' } })).toThrow()
+  expect(() => parseRpcControlResult('space.inspect', { catalog: { ...metadata.catalog, bindings: [] } }, params)).toThrow()
 })
