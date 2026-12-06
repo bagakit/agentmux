@@ -33,6 +33,18 @@ Keep the allocated Topic identity. Check the original project after a lost reply
 Opening an existing Zone needs no creation. This action does not allocate a checkout
 or move a running Agent.
 
+Project Topic lifecycle commands use the same exact spatial revision and preserve the
+original files, workface, links and identity. Rename with
+`space project-topic rename --space SPACE --topic TOPIC --title TITLE --revision N`.
+Archive or restore with
+`space project-topic archive --space SPACE --topic TOPIC --archived true|false --confirm archive --revision N`.
+Transfer with
+`space project-topic transfer --space SPACE --topic TOPIC --target-space TARGET --confirm transfer --revision N`.
+The target Project must be on the same Host. Remove the classification with
+`space project-topic delete --space SPACE --topic TOPIC --confirm delete --revision N`.
+Read the current `space state` before each mutation. A stale revision, missing
+confirmation or unavailable owner leaves the original workface and links unchanged.
+
 Run `topic project links --space SPACE --zone TOPIC_ZONE` for a project's
 Topic links and revision. To change one, use `topic project link --input FILE`
 with spaceId, topicZoneId, expectedRevision, action ("add" or "remove") and
