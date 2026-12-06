@@ -131,7 +131,7 @@ async function timeline(): Promise<AgentTimelineSnapshot> {
 }
 function operationId(): string { return start.mock.calls[0]![1] }
 function expectedSystemId(): string { return `system-context:${operationId()}` }
-const namingContext = 'The user request follows.\n\n' + AGENTMUX_SESSION_NAMING_ENTRY
+const namingContext = AGENTMUX_SESSION_NAMING_ENTRY
 function expectedLaunch(user?: string, note?: string) {
   const request = user === undefined ? undefined : renderHumanMessage(initialHumanMessageId(sessionId, operationId()), user)
   return composeAgentLaunchPrompt(request, true, note, [], undefined, true)
@@ -143,7 +143,7 @@ describe('Core-owned system context has one durable source, separate from user a
     const composed = composeAgentLaunchPrompt(user, true, note)
     expect(composed.systemContext).toContain('AgentMux runtime guide:')
     expect(composed.systemContext).toContain(note)
-    expect(composed.systemContext).toContain('The user request follows.')
+    expect(composed.systemContext).not.toContain('The user request follows.')
     expect(composed.systemContext).not.toContain('user supplied text')
     const parsed = parseAgentMuxMessagePrefix(composed.text)
     expect(parsed).not.toBeNull()
@@ -187,7 +187,7 @@ describe('Core-owned system context has one durable source, separate from user a
     const records = (await timeline()).items
     expect(records).toHaveLength(2)
     expect(records[0]!.content).toContain('AgentMux runtime guide:')
-    expect(records[0]!.content).toMatch(/^The user request follows\.\n\n/u)
+    expect(records[0]!.content).toMatch(/^AgentMux runtime guide:/u)
     expect(records[0]!.content).toContain(note)
     expect(records[0]!.content).not.toContain(user)
     expect(records.map(i => [i.id,i.kind,i.source,i.content])).toEqual([

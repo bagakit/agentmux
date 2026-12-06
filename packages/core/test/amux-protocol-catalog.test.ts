@@ -15,7 +15,7 @@ describe('source-owned amux reading catalog', () => {
   it('keeps the public Goal entry parameters on both bootstrap and role templates', () => {
     const entry = 'read-goal {{role}} [literal](guide.md "amux:ref")'
     const bootstrap = renderAmuxProtocol('agent-runtime', 'bootstrap', {
-      self: 'whoami', space: 'space', naming: 'name', messaging: 'message', goal: entry
+      self: 'whoami', naming: 'name', messaging: 'message', goal: entry
     })
     const role = renderAmuxProtocol('goal-task', 'role', {
       role: 'manager', identity: '{}', task: 'review', entry

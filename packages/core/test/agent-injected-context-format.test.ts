@@ -33,9 +33,9 @@ function readPlatform(composed: ReturnType<typeof composeAgentLaunchPrompt>, exp
 }
 
 describe('actual injected context producer and shared reader agree', () => {
-  it('reads the real runtime guide and phase, leaving the entire original tail intact', () => {
+  it('reads the real runtime guide, leaving the entire original tail intact', () => {
     const composed = composeAgentLaunchPrompt(user, true)
-    expect(composed.systemContext?.startsWith('The user request follows.\n\nAgentMux runtime guide:')).toBe(true)
+    expect(composed.systemContext?.startsWith('AgentMux runtime guide:')).toBe(true)
     expect(composed.systemContext).toContain('"$AGENTMUX_CLI" whoami')
     const raw = readPlatform(composed, '\n\n' + user)
     expect(raw).toContain('AgentMux runtime guide:')

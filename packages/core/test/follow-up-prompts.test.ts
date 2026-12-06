@@ -133,7 +133,8 @@ it('ships original suggestions through the existing public CLI history and Provi
 
 it('asks for optional same-turn suggestions only on guided launches with a reply source', () => {
   const guided = composeAgentLaunchPrompt('Check the settings.', true, undefined, [], undefined, true)
-  expect(guided.systemContext).toContain(AGENTMUX_PROTOCOL_CATALOG.find(entry => entry.id === 'follow-ups')!.examples[0]!.wire)
+  expect(guided.systemContext).toContain(renderAmuxProtocol('follow-ups', 'wire', { json: 'JSON_ARRAY' }))
+  expect(guided.systemContext).not.toContain(AGENTMUX_PROTOCOL_CATALOG.find(entry => entry.id === 'follow-ups')!.examples[0]!.wire)
   expect(guided.text).toMatch(/Check the settings\.$/u)
   expect(composeAgentLaunchPrompt('Check the settings.', true).systemContext).not.toContain('<amux:follow-ups')
   expect(composeAgentLaunchPrompt('Check the settings.', false, undefined, [], undefined, true).systemContext)

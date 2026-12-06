@@ -452,7 +452,7 @@ async function mutationProof(root, original) {
   const checkedCases = [
     { label: 'required-prompt-variant-missing', change: async destination => {
       const path = join(destination, 'protocols/agent-runtime.amux.prompt.md')
-      await writeFile(path, replaceOnce(await readFile(path, 'utf8'), '## await', '## omitted'))
+      await writeFile(path, replaceOnce(await readFile(path, 'utf8'), '## task', '## omitted'))
     } },
     { label: 'unregistered-playbook-command', registryDiagnostic: /Missing code-owned guide fact: actions\/mote-pmo: command:does\.not\.exist/u,
       change: async destination => {
@@ -519,12 +519,11 @@ async function mutationProof(root, original) {
       before: 'messaging: AGENTMUX_AGENT_MESSAGING_ENTRY', after: "messaging: 'No messaging discovery.'",
       read: output => output.launch.withRequest.systemContext,
       verify: text => assert(text.includes(original.messaging.AGENTMUX_AGENT_MESSAGING_ENTRY), 'The bootstrap must provide the messaging discovery entry') },
-    { label: 'startup-phase-after-rules', file: 'src/agent-outbound-message.ts',
-      before: "parts.unshift(getAmuxProtocolTemplate('agent-runtime', userRequest ? 'request' : task ? 'task' : 'await'))",
-      after: "parts.push(getAmuxProtocolTemplate('agent-runtime', userRequest ? 'request' : task ? 'task' : 'await'))",
+    { label: 'startup-invents-author', file: 'protocols/agent-runtime.amux.prompt.md',
+      before: 'AgentMux runtime guide:', after: 'The user request follows.\n\nAgentMux runtime guide:',
       read: output => output.launch.withRequest.systemContext,
-      verify: text => assert(text.startsWith('The user request follows.\n\nAgentMux runtime guide:'),
-        'The current request phase must precede the runtime rules') },
+      verify: text => assert(text.startsWith('AgentMux runtime guide:'),
+        'The bootstrap must leave attribution to the original message') },
     { label: 'startup-wait-before-initialization', file: 'protocols/agent-runtime.amux.prompt.md',
       before: 'No request yet. Complete any read-only initialization below, then wait for the user.',
       after: 'No request yet. Wait for the user.',
@@ -537,12 +536,12 @@ async function mutationProof(root, original) {
       read: output => output.launch.withRequest.systemContext,
       verify: text => assert(text.includes('When attached, read space --skill and inspect your exact Region'),
         'Startup must route attached spatial discovery to its original module') },
-    { label: 'startup-zone-confused-with-cwd', file: 'guides/shared/spatial-terms.md',
+    { label: 'directory-zone-confused-with-cwd', file: 'guides/shared/spatial-terms.md',
       before: 'A Zone is a work partition containing Tabs;', after: 'A Zone is the execution cwd;',
-      read: output => output.launch.withRequest.systemContext,
+      read: output => output.base, cli: ['--skill'],
       verify: text => assert(text.includes('A Zone is a work partition containing Tabs;') &&
         text.includes('a Tab is a complete workface split into Regions') && text.includes('not a Session identity'),
-        'Startup must distinguish the spatial work partition, Tab, Region and execution identity') },
+        'The module directory must distinguish the spatial work partition, Tab, Region and execution identity') },
     { label: 'whoami-invents-zone', file: 'guides/modules/whoami.md',
       before: 'whoami does not supply a Zone or all display bindings.',
       after: 'whoami supplies the Zone and all display bindings.',

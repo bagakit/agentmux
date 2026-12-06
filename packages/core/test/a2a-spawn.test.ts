@@ -38,7 +38,7 @@ it('no-prompt creation freezes the authenticated creator and discloses it throug
   cleanups.push(() => childRpc.dispose())
   expect((await childRpc.call('whoami', {})).session.creation?.createdBy).toEqual(creator)
   const wire = h.launches[0]!.args.join('\n')
-  expect(wire).toContain('created by AgentMux Session creator, Run run-creator')
+  expect(wire).toContain('AgentMux Session creator, Run run-creator, created this Session')
   expect(wire).toContain('No request yet. Complete any read-only initialization below, then wait for the user.')
   expect(wire).not.toContain(h.capability)
   expect(await h.store.loadCreationSessionId('original-spawn')).toBe('child')

@@ -153,6 +153,7 @@
     "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
     "passive-hook-load": "packages/core/test/launch-scoped-hook.test.ts",
     "input-correlation": "packages/core/test/performance-input-correlation.test.ts",
+    "native-startup-handshake": "packages/core/test/native-startup-handshake.test.ts",
     "local-guide-isolation": "packages/core/test/agentmux-guide-isolation.test.ts",
     "knowledge-playbook": "packages/core/test/knowledge-playbook.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
@@ -248,6 +249,7 @@
       "native-read-policy",
       "passive-hook-load",
       "input-correlation",
+      "native-startup-handshake",
       "local-guide-isolation",
       "knowledge-playbook",
       "knowledge-consolidation",
@@ -381,5 +383,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "4e7eb44e6a38753fd4f23c46791858ff4fa9ebdbf08f900a73f413aeabb664d1"
+  "revision": "77d8adea71089f10f563b507bb4ab6033b8d67fb163816917352ad2b4efc20fd"
 }

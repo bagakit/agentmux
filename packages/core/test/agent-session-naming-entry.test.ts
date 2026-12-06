@@ -22,7 +22,7 @@ it('the actual bootstrap includes one naming entry with the full guide enabled o
   expect(launched.text.endsWith('</amux>\n\n' + body)).toBe(true)
   expect(launched.systemContext).not.toContain(body)
   const disabled = composeAgentLaunchPrompt(body, false)
-  expect(disabled.systemContext).toBe('The user request follows.\n\n' + originalRule)
+  expect(disabled.systemContext).toBe(originalRule)
   expect(disabled.text.endsWith('</amux>\n\n' + body)).toBe(true)
   expect(disabled.systemContext).not.toContain('AgentMux runtime guide:')
   expect(composeAgentLaunchPrompt(undefined, false)).toEqual({ text: '' })
@@ -31,7 +31,7 @@ it('the actual bootstrap includes one naming entry with the full guide enabled o
 it('a required discovery note reaches the canonical guide-disabled launch without enabling the full runtime guide', () => {
   const body = 'Original separately supplied task.'
   const launched = composeAgentLaunchPrompt(body, false, AGENTMUX_SESSION_NAMING_ENTRY)
-  expect(launched.systemContext).toBe('The user request follows.\n\n' + originalRule)
+  expect(launched.systemContext).toBe(originalRule)
   expect(launched.text.endsWith('</amux>\n\n' + body)).toBe(true)
   expect(launched.systemContext).not.toContain('AgentMux runtime guide:')
   expect(launched.systemContext).not.toContain('Run "$AGENTMUX_CLI" whoami')

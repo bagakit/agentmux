@@ -33,6 +33,17 @@ it.each(['task', 'optional context'] as const)('keeps source examples in %s sepa
   }
 })
 
+it('drops only optional reply guidance when the original launch fills its UTF-8 budget', () => {
+  const prefix = '保留原文 & <amux>\r\n'
+  const launch = (body: string) => composeAgentLaunchPrompt(body, true, undefined, [], undefined, true)
+  const body = prefix + 'x'.repeat(AGENT_LAUNCH_CONTEXT_BUDGET_BYTES - Buffer.byteLength(launch(prefix).text))
+  const full = launch(body)
+  expect(Buffer.byteLength(full.text)).toBe(AGENT_LAUNCH_CONTEXT_BUDGET_BYTES)
+  expect(full.systemContext).toContain('amux:follow-ups')
+  expect(launch(body + 'y')).toEqual(composeAgentLaunchPrompt(body + 'y', true))
+  expect(launch(body + 'y').text.endsWith(body + 'y')).toBe(true)
+})
+
 it('budgets whole optional sources against escaped final wire including all omission notes', () => {
   const optional = [
     { text: 'First original source: ' + '甲'.repeat(9000), omittedText: 'Read original /first.md; not loaded.' },
@@ -109,7 +120,7 @@ describe('启动提示路径经同一出口', () => {
     expect(out).toContain('Read message --skill first. Keep the original body, operation ID and MID on retries.')
     // 用户原文作为独立一段、逐字节保留在信封之外。
     expect(out.endsWith(`</amux>\n\n${NASTY_USER}`)).toBe(true)
-    expect(composed.systemContext?.startsWith('The user request follows.\n\nAgentMux runtime guide:')).toBe(true)
+    expect(composed.systemContext?.startsWith('AgentMux runtime guide:')).toBe(true)
     expect(out.split(NASTY_USER)).toHaveLength(2)
   })
 
@@ -117,7 +128,7 @@ describe('启动提示路径经同一出口', () => {
     // 守 SSOT「不把完整 CLI 语法抄进提示」——语法的唯一真相在 skill，抄进来会在语法演进时过期。
     // 这条负向断言此前在旧 agent-launch-prompt.test.ts 里，随模块删除一并搬来。
     const guide = composeAgentLaunchPrompt('do the work', true).text
-    expect(guide).toContain('prefer a readable Region')
+    expect(guide).toContain('--help MODULE ACTION')
     for (const flag of ['--left-of', '--right-of', '--above', '--below', 'open terminal', 'agent open', 'space mv']) {
       expect(guide).not.toContain(flag)
     }
@@ -126,13 +137,10 @@ describe('启动提示路径经同一出口', () => {
   it('网页和开面先发现对应合同，启动不展开整个布局手册', () => {
     const guide = composeAgentLaunchPrompt(NASTY_USER, true).text
     expect(guide).toContain('browser --skill first')
-    expect(guide).toContain("prefer AgentMux's Browser")
-    expect(guide).toContain("reuse the confirmed Browser and honor the user's tool choice")
-    expect(guide).toContain('Inspect your Tab and prefer a readable Region there for related pages')
-    expect(guide).toContain('Focus discoverability and exceptions')
     expect(guide).toContain('read space --skill')
-    expect(guide).toContain('Preserve content, input and focus')
-    expect(guide).toContain('Confirm returned identities/receipts')
+    expect(guide).toContain('amux goal --skill')
+    expect(guide).not.toContain('prefer a readable Region')
+    expect(guide).not.toContain('Focus discoverability and exceptions')
     expect(guide).not.toContain('crowded layout')
     expect(guide.endsWith(`</amux>\n\n${NASTY_USER}`)).toBe(true)
   })
@@ -160,7 +168,7 @@ describe('启动提示路径经同一出口', () => {
 // 从引导里摘掉、或把它挪出信封落进用户段、或把动词抄错成一个 CLI 并不分发的名字，都会让某一条变红。
 describe('启动定向握手：启动提示携带 whoami 指令并署名进信封', () => {
   it('keeps the actual waiting bootstrap inside the initial disclosure budget', () => {
-    expect(composeAgentLaunchPrompt(undefined, true).systemContext!.length).toBeLessThan(1800)
+    expect(composeAgentLaunchPrompt(undefined, true).systemContext!.length).toBeLessThan(1024)
   })
 
   it('启动提示指示 Agent 先运行 whoami 拿到自己的坐标与能力', () => {
@@ -173,18 +181,23 @@ describe('启动定向握手：启动提示携带 whoami 指令并署名进信�
     }
   })
 
-  it('从准确 attached Region 发现 Zone 与展示绑定，邻居在任务需要时读取', () => {
+  it('启动只指向准确 Region 和相关模块，空间术语与邻居发现按需读取', () => {
     const context = composeAgentLaunchPrompt('Inspect the related workface', true).systemContext!
-    expect(context).toContain('A Zone is a work partition containing Tabs')
-    expect(context).toContain('a Tab is a complete workface split into Regions')
-    expect(context).toContain('not a Session identity')
-    expect(context).toContain('When attached, read space --skill')
-    expect(context).toContain('inspect your exact Region for its Zone/Tab/Region and display bindings')
-    expect(context).toContain('Inspect the Tab and neighbors as needed')
-    expect(context).toContain('Neither cwd nor human focus locates your presentation')
+    expect(context).toContain('When attached, read space --skill and inspect your exact Region')
+    expect(context).toContain('Zone, Tab and display bindings')
     expect(context).toContain('Keep unknowns explicit')
-    expect(context).toContain('preserve the original Session, Run and healthy capabilities')
     expect(context).toContain('If the task needs collaboration, choose')
+    expect(context).not.toContain('A Zone is a work partition')
+    expect(context).not.toContain('Inspect the Tab and neighbors')
+  })
+
+  it('keeps an explicit task next to its scope even when a separate message is present', () => {
+    const task = 'Check the local copy.'
+    const { text, systemContext } = composeAgentLaunchPrompt(NASTY_USER, true, undefined, [], task)
+    expect(systemContext).toContain('Begin that task within its stated scope.\n\n' + task)
+    expect(systemContext).not.toContain('no separate human request')
+    expect(systemContext).not.toContain('No request yet.')
+    expect(text.endsWith('</amux>\n\n' + NASTY_USER)).toBe(true)
   })
 
   it('握手指令是 AgentMux 的话：署名在 amux 信封内，不落进用户段', () => {

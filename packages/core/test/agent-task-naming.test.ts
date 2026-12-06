@@ -59,12 +59,12 @@ const rename = (rpc: AgentMuxRpcClient, revision: number, name: string, operatio
 it('launch bootstrap reveals early self-naming without swallowing the original user request or loading its handbook', () => {
   const request = '  Understand <A2A> & keep </amux> in my original request.\r\n'
   const launch = composeAgentLaunchPrompt(request, true)
-  expect(launch.systemContext).toMatch(/early.*conversation/iu)
+  expect(launch.systemContext).toMatch(/once you understand/iu)
   expect(launch.systemContext).toMatch(/understand.*task.*role/iu)
   expect(launch.systemContext).toContain('name --skill')
   expect(launch.systemContext!.split('name --skill')).toHaveLength(2)
-  expect(launch.systemContext).toMatch(/own Session.*derived task name/u)
-  expect(launch.systemContext).toMatch(/continue the task if naming is unavailable/iu)
+  expect(launch.systemContext).toMatch(/name --skill to name your own Session/u)
+  expect(launch.systemContext).toMatch(/continue if naming is unavailable/iu)
   expect(launch.systemContext).not.toContain(agentMuxModuleSkill('name')!)
   expect(launch.systemContext).not.toContain('--name-revision')
   expect(launch.text.endsWith('</amux>\n\n' + request)).toBe(true)
