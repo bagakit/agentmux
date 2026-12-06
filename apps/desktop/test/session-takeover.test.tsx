@@ -11,6 +11,7 @@ import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
+import { promptCarrierUnknown } from './helpers/prompt-carrier-receipt'
 import { useAppStore, executorDetectionKey, prepareRendererUpdate } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { inspectTakeoverOperation, takeOverSession, takeoverExecution, takeoverInput, takeoverRequestId, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
@@ -766,11 +767,43 @@ it.each(['lost reply', 'missing input proof'])('hands over to a selected existin
   await act(async () => actionNamed('Continue handoff').click())
   await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(2))
   expect(deliver.mock.calls[1]![0]).toEqual(request)
-  expect(document.querySelector('.derive-recipient')?.textContent).toContain('Handoff confirmed')
+  await vi.waitFor(() => expect(document.querySelector('.derive-recipient')?.textContent).toContain('Handoff accepted.'))
   expect(useAppStore.getState().agentComposerDrafts).toMatchObject({ original: 'Unsent draft stays with the original.', review: 'Retain recipient draft' })
   expect(launch).not.toHaveBeenCalled()
   expect(open).not.toHaveBeenCalled()
   expect(stop).not.toHaveBeenCalled()
+})
+
+it('distinguishes native queue admission from adoption and rechecks the same completed handoff without a send', async () => {
+  const accepted = (input: Parameters<typeof api.sessions.takeoverDeliver>[0]) => ({ ...input,
+    handoff: 'confirmed' as const, inputStatus: 'admitted' as const, issues: [], inputKey: {
+      kind: 'prompt' as const, agentSessionId: input.recipient.agentSessionId,
+      expectedRun: input.recipient.expectedRun, submissionId: input.operationId } })
+  const deliver = vi.spyOn(api.sessions, 'takeoverDeliver').mockImplementation(async input => accepted(input))
+  const inspect = vi.spyOn(api.sessions, 'takeoverDeliverInspect').mockImplementation(async input => accepted(input))
+  const plan = { kind: 'native-rpc', sourceId: 'original', actorId: 'recipient', protocolId: 'native', threadId: 'thread', operation: 'queue-idle' } as const
+  const status = vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async (_, key, check) => {
+    if (key.kind !== 'prompt') throw new Error('Unexpected message')
+    const { agentSessionId, expectedRun: run, submissionId } = key
+    return { ...promptCarrierUnknown(agentSessionId, run.runId, submissionId), status: 'admitted',
+      admission: { agentSessionId, run, admission: { submissionId, operationId: submissionId, inputKey: key, acknowledged: true,
+        transport: 'native', native: { plan, outcome: 'admitted', queuedSubmissionId: 'original-item' } } },
+      ...(check ? { nativeAdoption: { state: 'observed' as const, recordId: 'original-record' } } : {}) }
+  })
+  await chooseExistingAgent()
+  const text = () => document.querySelector('.derive-recipient')?.textContent
+  await act(async () => actionNamed('Hand over').click())
+  await vi.waitFor(() => expect(text()).toContain('Queued until the Agent is idle'))
+  const request = deliver.mock.calls[0]![0]
+  expect(actionNamed('Continue handoff')).toBeUndefined()
+  expect(text()).not.toContain('Handoff confirmed')
+  await act(async () => actionNamed('Check handoff').click())
+  await vi.waitFor(() => expect(text()).toContain('reached the receiving conversation'))
+  expect(inspect).toHaveBeenCalledWith(request)
+  expect(status).toHaveBeenLastCalledWith({ kind: 'agent', hostId: 'local', agentSessionId: 'review', run: request.recipient.expectedRun },
+    accepted(request).inputKey, true)
+  expect(deliver).toHaveBeenCalledOnce()
+  expect(actionNamed('Continue handoff')).toBeUndefined()
 })
 
 it('freezes the exact existing recipient and both selected source operations without performing a local Stop', async () => {
