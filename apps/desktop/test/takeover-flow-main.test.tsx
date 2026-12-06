@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdir, readFile, readdir, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentMuxHostedForwardRpc } from '@agentmux/core/hosted'
+import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { ScratchTopics } from '@agentmux/host/mote-resources'
 import { homeZoneId, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -66,7 +66,7 @@ beforeEach(async () => {
     agentPresentation: { sessionId: f.source.agentSessionId, agentSessionId: f.source.agentSessionId, hostId: 'local' } }
   await f.spatial.commit({ expectedRevision: spatial.revision, graph })
   // Only the Main frame adapter is proxied. The semantic Host still owns its original client.
-  const forwardRpc: AgentMuxHostedForwardRpc = (method, params, context = {}, fence) => f.rpc.call(method, params,
+  const forwardRpc: NonNullable<AgentMuxHostedClient['forwardRpc']> = (method, params, context = {}, fence) => f.rpc.call(method, params,
     { ...(context.signal ? { signal: context.signal } : {}), ...(fence ? { runtimeFence: fence } : {}) })
   const client = new Proxy(f.client, { get(target, key) {
     if (key === 'forwardRpc') return forwardRpc
@@ -81,7 +81,7 @@ beforeEach(async () => {
   // Native image decoding is outside this content-only fixture; files use the real Host owner.
   contents = new ScratchTopics()
   main = await owningBridge({ client, store: f.store, config,
-    scratchTopics: contents as unknown as NonNullable<Parameters<typeof owningBridge>[0]>['scratchTopics'],
+    scratchTopics: contents as unknown as Required<NonNullable<Parameters<typeof owningBridge>[0]>>['scratchTopics'],
     publicCoreEndpointPath: f.endpointPath, spatialStatePath: f.spatial.path })
   cleanup.push(() => main.dispose())
   // Each case opens a fresh Main database while this worker retains its Renderer storage adapter.
@@ -250,7 +250,9 @@ it.each([0, 64])('settles the original Automation transfer on inspection with %i
   const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
   const createProgress = { target, intervalMs: 10_800_000, prompt: 'Original progress', operationId: 'progress-before-uncertain-ack' }
   const { schedule } = await f.rpc.call('schedule.create', { operationId: 'schedule-before-uncertain-ack', target, everyMs: 10_800_000, prompt: 'Original schedule' })
-  const { loop: progress } = await f.rpc.call('agent.progress.create', createProgress)
+  const created = await f.rpc.call('agent.progress.create', createProgress)
+  if (!('loop' in created)) throw Error('The source must own the initial progress loop')
+  const progress = created.loop
   const unrelatedRecords = Array.from({ length: unrelated }, (_, index) => ({
     ...progress, loopId: 'unrelated-progress-' + index, creationOperationId: 'unrelated-create-' + index,
     agentSessionId: 'unrelated-session-' + index, targetAgentId: 'unrelated-agent-' + index,
@@ -284,8 +286,11 @@ it.each([0, 64])('settles the original Automation transfer on inspection with %i
     await expect(f.rpc.call('agent.progress.create', { ...createProgress, target: recipient,
       operationId: 'competing-recipient-progress' })).rejects.toMatchObject({ code: 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED' })
   }
-  const { loop: replay } = await f.rpc.call('agent.progress.create', createProgress)
-  expect(replay).toMatchObject({ loopId: progress.loopId, agentSessionId: recipient.agentSessionId })
+  // The original caller can confirm creation. Only the recipient can read its live loop.
+  expect(await f.rpc.call('agent.progress.create', createProgress)).toEqual({
+    creationReceipt: { target, operationId: createProgress.operationId, requestDigest: progress.creationRequestDigest },
+    diskDurability: 'confirmed'
+  })
   const sql = [] as string[]
   const prepare = DatabaseSync.prototype.prepare
   const queries = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, query: string) {
@@ -562,7 +567,7 @@ it('pins the original admission Runtime and fences open and inspection across a 
   // Change the Host incarnation after it answers the qualification read, before the Unix business RPC arrives.
   let restart = true
   const original = AgentMuxHostedRuntimeService.prototype.call
-  const server = vi.spyOn(AgentMuxHostedRuntimeService.prototype, 'call').mockImplementation(async function (method, params, context) {
+  const server = vi.spyOn(AgentMuxHostedRuntimeService.prototype, 'call').mockImplementation(async function (this: AgentMuxHostedRuntimeService, method, params, context) {
     const result = await original.call(this, method, params, context)
     if (restart && method === 'runtime.owner.identity' && params && typeof params === 'object' &&
       'expectedRuntimeId' in params && params.expectedRuntimeId === runtimeId) {
