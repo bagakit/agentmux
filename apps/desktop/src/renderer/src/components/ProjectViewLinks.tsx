@@ -19,7 +19,7 @@ import { useAppStore } from '../store'
 const Refresh = semanticIconComponent('action.refresh')
 type Resource = LinkTarget
 
-type Props = { workspace: WorkspaceRecord; context: WorkspaceZoneContext; source: AgentMuxZoneFact }
+type Props = { workspace: WorkspaceRecord; context: WorkspaceZoneContext; source: AgentMuxZoneFact; observedRepoPath: string | null }
 type LinkTarget = TopicKnowledgeResource & { targetSpaceId: string }
 type StoredLink = ProjectLinks['links'][number]
 function isLinkTarget(value: Resource | StoredLink): value is Resource {
@@ -29,6 +29,7 @@ function isStoredLink(value: Resource | StoredLink): value is StoredLink {
   return !isLinkTarget(value)
 }
 type TrialState = {
+  repoPath: string
   branch: string
   title: string
   intent?: {
@@ -92,7 +93,7 @@ function assertTrialWorkspace(workspace: WorkspaceRecord | null, expected: Trial
 function assertTrialSource(config: AppConfig | null, source: WorkspaceRecord, expected: TrialResourceExpectation): void {
   const current = config?.workspaces.find(item => item.id === source.id)
   if (!current || current.hostId !== expected.hostId || current.path !== source.path ||
-      (current.repoPath ?? current.path) !== expected.repoPath) {
+      workspaceProjectId(current) !== expected.projectId) {
     throw new Error('The original Worktree source Workspace changed. Its Topic and resource are retained.')
   }
 }
@@ -110,7 +111,7 @@ function describe(target: Resource) {
 }
 
 // Only the expanded selector reads references. All focus changes go through the existing navigation owner.
-export function ProjectViewLinks({ workspace, context, source }: Props) {
+export function ProjectViewLinks({ workspace, context, source, observedRepoPath }: Props) {
   const { spaceId, zones } = context
   const trail = useAppStore(state => state.projectViewTrail)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
@@ -439,7 +440,7 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
   const sessionLinks = listing?.links.filter(link => link.kind === 'session') ?? []
   const linked = new Set(listing?.links.map(link => projectLinkKeyForSpace(link, spaceId)))
   const sourceWorkspace = resources?.find(item => item.id === source.workspaceId)
-  const canTrial = Boolean(source.projectTopic && sourceWorkspace?.kind === 'worktree' || source.projectTopic && sourceWorkspace?.repoPath)
+  const trialRoot = sourceWorkspace?.repoPath ?? (sourceWorkspace?.kind === 'worktree' ? sourceWorkspace.path : observedRepoPath)
   const trialBranch = trial?.branch.trim() ?? ''
   const trialTitle = trial?.title.trim() ?? ''
   async function createTrial() {
@@ -449,7 +450,9 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
     setIssue(undefined)
     try {
       const current = useAppStore.getState()
-      const expectedRepoPath = sourceWorkspace.repoPath ?? sourceWorkspace.path
+      const expectedRepoPath = draft.repoPath
+      if (!draft.resource && trialRoot !== expectedRepoPath)
+        throw new Error('The Git checkout is unconfirmed. Refresh directories and worktrees before creating the trial.')
       const intent = draft.intent ?? {
         branch: trialBranch,
         title: trialTitle,
@@ -568,7 +571,8 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
       {expanded && <div className="project-link-list" aria-busy={saving || trialSaving}>
       {issue ? <p role="status" className="project-link-issue">{issue}</p> :
         <p role="status">{saving || trialSaving ? 'Checking links…' : notice ?? 'Choose shared files, a saved workface, or a separate Worktree trial.'}</p>}
-      {canTrial && !trial && <button type="button" disabled={saving || trialSaving} onClick={() => setTrial({
+      {source.projectTopic && trialRoot && !trial && <button type="button" disabled={saving || trialSaving} onClick={() => setTrial({
+        repoPath: trialRoot,
         branch: `trial/${source.projectTopic!.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'topic'}`,
         title: `${source.projectTopic!.title} trial`
       })}>Start independent Worktree trial</button>}

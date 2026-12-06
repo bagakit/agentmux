@@ -47,6 +47,13 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
   const [pending, setPending] = useState(false)
   const [lifecycle, setLifecycle] = useState<{ target: ProjectTopicLifecycleTarget; action: ProjectTopicLifecycleAction } | null>(null)
   const source = context.zones.find(zone => zone.zoneId === context.selectedZoneId)
+  // A newly registered Folder has no repoPath. Only the actual checkout (or its
+  // confirmed alias) can supply a trial root, never a subdirectory of a repository.
+  const checkout = ready && worktrees.get(ready.workspacePath)
+  const observedRepoPath = ready && !git.stale && checkout && checkout.kind !== 'bare' &&
+    worktrees.get(ready.repoPath) === checkout && context.resource?.id === inventoryWorkspace?.id &&
+    source?.workspaceId === inventoryWorkspace?.id && source?.hostId === ready.hostId && source.directoryPath === ready.workspacePath
+    ? ready.repoPath : null
   const navigationView = projectNavigationView(view, git.snapshot)
   const topics = navigationView === 'topics'
   const navigationLabel = projectNavigationLabel(navigationView, git.snapshot)
@@ -159,7 +166,7 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
       }}>＋</button>
     </div>
     {source && !editingHere && <ProjectViewLinks key={JSON.stringify([context.spaceId, source.zoneId])}
-      workspace={workspace} context={context} source={source} />}
+      workspace={workspace} context={context} source={source} observedRepoPath={observedRepoPath} />}
     {editingHere && <form className="project-topic-create" aria-label="Create project Topic"
       onSubmit={event => { event.preventDefault(); void saveTopic() }}>
       <input autoFocus aria-label="Topic title" placeholder="Topic title" value={titleDraft} readOnly={pending || editing.submitted}
