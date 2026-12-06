@@ -1,5 +1,7 @@
 {
   "checks": {
+    "ref-ledger-recovery": "packages/browser/test/browser-ref-ledger-recovery.test.ts",
+    "program-receipts": "packages/browser/test/browser-program-owner.test.ts",
     "page-waits": "packages/browser/test/browser-page-waits.test.ts",
     "orchestrated-release": "apps/desktop/test/browser-resource-release-routing.test.ts",
     "page-memory": "apps/desktop/test/browser-page-memory.test.ts",
@@ -11,6 +13,8 @@
   },
   "coverage": {
     "performance": [
+      "page-waits",
+      "ref-ledger-recovery",
       "snapshot-changes",
       "observation-lifecycle",
       "page-observation-native"
@@ -25,5 +29,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "eedddcd1f78d05aa53952c98b7d5f2b139deb001bb155004503b985cd26f0df8"
+  "revision": "bd94aea06a7fd2e1ae5525e8609956fe565d453e86fcb7d9c76e2362f7f3da6e"
 }
