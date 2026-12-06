@@ -8,6 +8,9 @@ button.project-topic-overview {
 }
 .project-topic-overview:focus:not(:focus-visible) { outline: none; }
 .project-topic-overview:is(:hover, :focus-visible, [aria-current="page"]) { color: var(--text); background: var(--surface-2); }
+.topic-project-entry__content .project-rail-row__identity > small.project-rail-row__path {
+  flex: none; max-width: 52%;
+}
 .topic-project-entry__content { flex: 1; min-width: 0; display: grid; align-content: start; gap: var(--sp-1); }
 .project-rail-entry:is(:hover, :focus-within) > .space-row-action[aria-haspopup="menu"],
 .project-rail-entry > .space-row-action[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
