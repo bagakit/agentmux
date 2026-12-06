@@ -109,6 +109,28 @@ it('marks the pasted range for a long single paragraph without treating a seeded
   expect(dom.container.querySelectorAll('.composer-long-paste-hidden').length).toBeGreaterThan(0)
 })
 
+it('uses the documented six-line and 320-position disclosure boundaries', async () => {
+  await mount()
+  await select(7)
+  await paste('a\nb\nc\nd\ne')
+  expect(dom.container.querySelector('[aria-label="View full text"]')).toBeNull()
+
+  await mount()
+  await select(7)
+  await paste('a\nb\nc\nd\ne\nf')
+  expect(dom.container.querySelector('[aria-label="View full text"]')).not.toBeNull()
+
+  await mount()
+  await select(7)
+  await paste('x'.repeat(319))
+  expect(dom.container.querySelector('[aria-label="View full text"]')).toBeNull()
+
+  await mount()
+  await select(7)
+  await paste('x'.repeat(320))
+  expect(dom.container.querySelector('[aria-label="View full text"]')).not.toBeNull()
+})
+
 it('does not add long-text disclosure to a single uploaded image reference', async () => {
   let saved!: (path: string) => void
   vi.spyOn(api.ui, 'savePastedImage').mockImplementation(() => new Promise(resolve => { saved = resolve }))
@@ -126,7 +148,7 @@ it('HTML without an image continues through the original editor paste transactio
   const event = new Event('paste', { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'clipboardData', { value: { items: [], getData: (kind: string) => kind === 'text/html' ? '<p>new </p>' : '' } })
   await act(async () => { dom.container.querySelector('.tiptap')!.dispatchEvent(event) })
-  expect(dom.draft()).toMatch(/^alpha new ?omega$/u)
+  expect(dom.draft()).toBe('alpha newomega')
   expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toBe('')
   await act(async () => editor().commands.undo())
   expect(dom.draft()).toBe('alpha omega')
