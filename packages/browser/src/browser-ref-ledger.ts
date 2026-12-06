@@ -42,10 +42,18 @@ export type BrowserRefLedger = {
   entries: BrowserRefLedgerEntry[]
 }
 
-/** The original ledger is unknown. No shared record was replaced. */
+const ledgerFailure = {
+  read: 'The Browser ref ledger could not be read or validated. Previous refs are unknown.',
+  'before-replace': 'The Browser ref ledger could not be saved. The previous ledger was not replaced.',
+  'after-replace': 'The Browser ref ledger was replaced, but its durability after restart is unconfirmed.',
+  unknown: 'The Browser ref ledger write could not be confirmed. Its current contents are unknown.'
+}
+
+/** Only storage failures permit local publication. Keep paths and page content out of program warnings. */
 export class BrowserRefLedgerUnavailableError extends Error {
-  constructor() {
-    super('The Browser ref ledger could not be read or validated. Previous refs are unknown. New snapshot refs work only in this program. Restore access to the original ledger and retry snapshot().')
+  constructor(readonly phase: keyof typeof ledgerFailure = 'read') {
+    super(ledgerFailure[phase] + (phase === 'after-replace' ? ' The new refs are current.' : ' New snapshot refs work only in this program.') +
+      ' Restore access to the original ledger and retry snapshot() before relying on recovery.')
     this.name = 'BrowserRefLedgerUnavailableError'
   }
 }

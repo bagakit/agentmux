@@ -1,6 +1,6 @@
 import { lstat, mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { durableWriteFile } from '@agentmux/core'
+import { DurableWriteError, durableWriteFile } from '@agentmux/core'
 import { z } from 'zod'
 import { BrowserRefLedgerUnavailableError, type BrowserRefLedger } from './browser-ref-ledger.js'
 
@@ -52,6 +52,7 @@ function isMissing(error: unknown): boolean {
 export class BrowserRefLedgerStore {
   private loaded: Promise<Record<string, BrowserRefLedger>> | null = null
   private saveTail: Promise<void> = Promise.resolve()
+  private needsSync = false
 
   constructor(private readonly path: string) {}
 
@@ -60,13 +61,13 @@ export class BrowserRefLedgerStore {
     return (await this.all())[browserId] ?? null
   }
 
-  async write(browserId: string, ledger: BrowserRefLedger): Promise<void> {
-    // Build each candidate on the last acknowledged write. An unconfirmed publication
-    // must not be visible to another program or leak into an unrelated Browser's flush.
+  async write(browserId: string, ledger: BrowserRefLedger, onWarning?: (message: string) => void): Promise<void> {
+    // Serialize the merge as well as the write. A lost directory ACK cannot
+    // make the next Browser replace an installed candidate with a stale cache.
     const operation = this.saveTail.then(async () => {
       const previous = await this.all()
       const current = previous[browserId]
-      if (current?.entries.length === 0 && ledger.entries.length === 0 && current.url === ledger.url &&
+      if (!this.needsSync && current?.entries.length === 0 && ledger.entries.length === 0 && current.url === ledger.url &&
           Object.keys(previous).at(-1) === browserId) return
       // Reinsert so the most recently used Browser keeps its place under eviction.
       const all = { ...previous }
@@ -74,8 +75,25 @@ export class BrowserRefLedgerStore {
       all[browserId] = ledger
       const ids = Object.keys(all)
       for (const stale of ids.slice(0, Math.max(0, ids.length - MAX_TRACKED_BROWSERS))) delete all[stale]
-      await mkdir(dirname(this.path), { recursive: true })
-      await durableWriteFile(this.path, `${JSON.stringify({ version: LEDGER_VERSION, byBrowserId: all }, null, 2)}\n`)
+      const content = `${JSON.stringify({ version: LEDGER_VERSION, byBrowserId: all }, null, 2)}\n`
+      try { await mkdir(dirname(this.path), { recursive: true }) }
+      catch { throw new BrowserRefLedgerUnavailableError('before-replace') }
+      try {
+        await durableWriteFile(this.path, content, { requireDirectorySync: true })
+      } catch (error) {
+        const phase = error instanceof DurableWriteError ? error.phase : 'unknown'
+        if (phase !== 'before-replace') {
+          this.loaded = null
+          // A successful reread can identify the installed file but cannot prove durability.
+          this.needsSync = true
+        }
+        const failure = new BrowserRefLedgerUnavailableError(phase)
+        // The candidate is installed. Let a host that can report the missing
+        // durability receipt record that exact generation without renumbering.
+        if (phase === 'after-replace' && onWarning) return onWarning(failure.message)
+        throw failure
+      }
+      this.needsSync = false
       this.loaded = Promise.resolve(all)
     })
     this.saveTail = operation.catch(() => {})
