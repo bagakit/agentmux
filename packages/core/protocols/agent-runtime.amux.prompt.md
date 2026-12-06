@@ -66,5 +66,26 @@ Runtime {{runtimeId}}
 
 ~~~text
 AgentMux Session {{sessionId}}, Run {{runId}}, created this Session at {{owner}}.
-Use your own Session ID from amux whoami. Inspect the creation record and creator link. For arguments use amux --help agent inspect and amux --help agent spawn ls.
+Inspect your creation record and creator link with amux agent inspect and amux agent spawn ls.
+~~~
+
+## fork
+
+~~~text
+This fork has its own AgentMux Session {{session}}. Source Session {{source}} and native conversation {{native}} identify its history. Use your current Run, Region and Session for actions. Addresses in inherited history belong to the source.
+~~~
+
+## recovery
+
+~~~text
+Session recovery context:
+Agent Session: {{session}}
+Previous Run: {{run}}
+Recovery operation: {{operation}}
+Provider native Session: {{native}}
+Interrupted activity: working.
+Recovery evidence: {{evidence}}
+Previous typed input: {{previous}}. Do not retry an input with an unknown outcome.
+
+{{reminder}}
 ~~~

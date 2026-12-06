@@ -18,6 +18,7 @@ import type { AgentProviderRegistry } from '../agent-provider.js'
 import type { CtxmuxAdapterRun } from '../ctxmux-run-adapter.js'
 import { normalizeMessageChannel } from '../message-origin.js'
 import { normalizeOperationDevice } from '../operation-device.js'
+import { renderAmuxProtocol } from '../amux-protocol.js'
 import { composeAgentPrompt, composeAgentResumePrompt } from '../agent-outbound-message.js'
 import { parseBrowserInputContext, type BrowserInputContextSource } from '../browser-input-context.js'
 import { observePromptInput } from '../prompt-submission.js'
@@ -29,7 +30,11 @@ function recoveryReminder(operation: AgentMuxContinuityOperation): string {
   const text = operation.recoveryInputs?.reminder ?? ''
   if (!text.trim() || !operation.nativeTarget) return ''
   const previous = operation.previousInput ?? { scope: 'typed-prompt' as const, outcome: 'unknown' as const }
-  return `Session recovery context:\nAgent Session: ${operation.agentSessionId}\nPrevious Run: ${operation.previousRun.runId}\nRecovery operation: ${operation.operationId}\nProvider native Session: ${operation.nativeTarget.providerId}/${operation.nativeTarget.sessionId}\nInterrupted activity: working.\nRecovery evidence: ${operation.evidence.kind}\nPrevious typed input: ${previous.outcome}${previous.key ? ' (' + JSON.stringify(previous.key) + ')' : ''}. Unknown earlier input is not replayed.\n\n${text}`
+  return renderAmuxProtocol('agent-runtime', 'recovery', {
+    session: operation.agentSessionId, run: operation.previousRun.runId, operation: operation.operationId,
+    native: operation.nativeTarget.providerId + '/' + operation.nativeTarget.sessionId, evidence: operation.evidence.kind,
+    previous: previous.outcome + (previous.key ? ' (' + JSON.stringify(previous.key) + ')' : ''), reminder: text
+  })
 }
 
 /** Freeze the original text before starting. A not-yet-created Run is never named in its body. */

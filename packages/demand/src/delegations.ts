@@ -101,10 +101,15 @@ export function parseGoalWorkflowReviewer(value: unknown): GoalWorkflowReviewer 
     agentSessionId: identity(target.agentSessionId, 'reviewer Session') }
 }
 
+function frozenPlatformNote(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) throw new Error(label + ' must be a nonempty frozen platform note')
+  return value
+}
+
 export function parseGoalWorkflowReviewInput(value: unknown): GoalWorkflowReviewInput {
   const input = record(value, 'workflow review input', ['runId', 'inputEpoch', 'agentMuxNote'], ['inputEpoch'])
   return { runId: identity(input.runId, 'reviewer Run'), ...optionalDemandInputEpoch(input.inputEpoch),
-    agentMuxNote: identity(input.agentMuxNote, 'workflow review system context') }
+    agentMuxNote: frozenPlatformNote(input.agentMuxNote, 'workflow review system context') }
 }
 
 function parseGoalWorkflowReviewRequest(value: unknown): GoalWorkflowReviewRequest {
@@ -290,10 +295,10 @@ export function parseDemandDelegationCollectionInput(value: unknown): DemandDele
 const attentionKeys = ['inputEpoch', 'operationId', 'intentId', 'hostId', 'supervisorAgentSessionId', 'supervisorRunId', 'occurrenceAt', 'agentMuxNote']
 export function parseDemandDelegationAttentionInput(value: unknown): DemandDelegationAttentionInput {
   const data = record(value, 'delegation.attention', attentionKeys, ['inputEpoch'])
-  if (typeof data.agentMuxNote !== 'string' || !data.agentMuxNote.trim() || data.agentMuxNote.includes('\0')) throw new Error('attention.agentMuxNote must be a nonempty frozen platform note')
+  const agentMuxNote = frozenPlatformNote(data.agentMuxNote, 'attention.agentMuxNote')
   return { ...optionalDemandInputEpoch(data.inputEpoch), operationId: identity(data.operationId, 'attention.operationId'), intentId: identity(data.intentId, 'attention.intentId'), hostId: identity(data.hostId, 'attention.hostId'),
     supervisorAgentSessionId: identity(data.supervisorAgentSessionId, 'attention.supervisorAgentSessionId'), supervisorRunId: identity(data.supervisorRunId, 'attention.supervisorRunId'),
-    occurrenceAt: positive(data.occurrenceAt, 'attention.occurrenceAt'), agentMuxNote: data.agentMuxNote }
+    occurrenceAt: positive(data.occurrenceAt, 'attention.occurrenceAt'), agentMuxNote }
 }
 export function sameDemandDelegationAttention(left: DemandDelegationAttentionInput, right: DemandDelegationAttentionInput): boolean {
   return attentionKeys.every(key => left[key as keyof DemandDelegationAttentionInput] === right[key as keyof DemandDelegationAttentionInput])

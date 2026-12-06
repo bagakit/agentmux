@@ -1,3 +1,4 @@
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { parseFileReadResult, type FileReadResult } from '@agentmux/core/files'
 import type { FileDocument } from '@agentmux/core'
 import { topicContentSpaceId } from '@agentmux/host/topic-categories'
@@ -86,10 +87,10 @@ export async function prepareMoteCooperationDraft(scope: MoteWorkfaceScope,
   const behaviorResult = behavior.observation.result
   const hasBehaviorAuthority = behaviorResult.status !== 'deleted'
   const parsedBehavior = behaviorResult.status === 'read' ? parseMoteBehaviorDocument(behaviorResult.document.content) : null
-  const agentMuxNote = [
-    'Original Mote context: ' + JSON.stringify({ hostId: scope.workspace.hostId, workspaceId: scope.workspace.id,
+  const agentMuxNote = renderAmuxProtocol('mote-task', 'question', {
+    resource: JSON.stringify({ hostId: scope.workspace.hostId, workspaceId: scope.workspace.id,
       workspacePath: scope.workspace.path, moteId: scope.topic.id, directory: scope.rootPath }),
-    'Saved materials read while preparing this question (not a claim that an Agent used them):\n' + sources.map(({ path, observation }) => {
+    sources: sources.map(({ path, observation }) => {
       const result = observation.result
       return JSON.stringify(result.status === 'read'
         ? (() => {
@@ -102,9 +103,8 @@ export async function prepareMoteCooperationDraft(scope: MoteWorkfaceScope,
               excerpt: content.length <= 6000 ? content : content.slice(0, 6000) + '\n[Excerpt; read the original file for the rest.]' }
           })()
         : { path, status: result.status, ...('message' in result ? { message: result.message } : {}) })
-    }).join('\n'),
-    'Use relevant saved facts within their recorded scope, with my current question and instructions first. Read the original files when needed; say what is unknown. This is a new discussion, not inherited unseen conversation. BEHAVIOR.md is the behavior authority when present; unconfirmed settings must not be inferred from an old SOUL behavior block. Saved file changes apply to a new Session; an existing Session keeps its context.'
-  ].join('\n\n')
+    }).join('\n')
+  })
   const selection = openMoteDiscussionDraft(scope, input.question, { reference, agentMuxNote })
   if (!selection) throw new Error('The exact new Launcher is unconfirmed. Your question and existing work are kept.')
   return { selection, sources }

@@ -180,11 +180,11 @@ export class GoalWorkflowReviewOwner {
     if (!input) {
       const owner = await this.planOwner()
       const ticket = formatGoalTicketLink(goalId, hostGoalAddress(goal, owner), node.id)
-      const agentMuxNote = JSON.stringify({ schema: 'agentmux.goal-workflow-review.v1', goalId, ticket,
+      const record = JSON.stringify({ schema: 'agentmux.goal-workflow-review.v1', goalId, ticket,
         goalOwner: owner, nodeId: node.id, delegationOperationId, deliveryHash: request.deliveryHash,
         reviewOperationId: operationId + '-verdict', check: node.check,
-        reviewRequest: { expectedOwner: owner, goalId, nodeId: node.id, delegationOperationId, deliveryHash: request.deliveryHash, operationId },
-        next: renderAmuxProtocol('goal-task', 'workflow-review') })
+        reviewRequest: { expectedOwner: owner, goalId, nodeId: node.id, delegationOperationId, deliveryHash: request.deliveryHash, operationId } })
+      const agentMuxNote = renderAmuxProtocol('goal-task', 'workflow-review', { record })
       const inputEpoch = await this.runtime.readInputEpoch(reviewer.hostId)
       signal.throwIfAborted()
       const saved = await this.demands.saveWorkflowReviewInput(goalId, delegationOperationId, operationId, {

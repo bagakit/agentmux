@@ -18,7 +18,7 @@ export type MoteIdeaSchedulePreparation = {
   target?: ContinuousProgressTarget; mote?: MotePreferencesTarget; message: string; frozenContext: string; sources: readonly MoteCooperationSource[]
 }
 export type MoteIdeaSources = {
-  scope: MoteWorkfaceScope; direction: string; soul: FileDocument | null; material: FileDocument | null
+  scope: MoteWorkfaceScope; soul: FileDocument | null; material: FileDocument | null
   discussion: { rendererSessionId: string; hostId: string; agentSessionId: string; page: AgentSessionHistoryPage | null; goals: Demand[] } | null
   unknown: string[]
 }
@@ -26,21 +26,30 @@ const excerpt = (text: string, limit = 6000) => text.length <= limit ? text : te
 const sourceDocument = (document: FileDocument) => JSON.stringify({ path: document.path, revision: document.revision, excerpt: excerpt(document.content) })
 const ideaKnowledgeGuidance = getAmuxProtocolTemplate('mote-task', 'idea-knowledge')
 
-/** A request to a real Agent, never an authored suggestion or completed result. */
+// Manual and scheduled requests use the same observed discussion. The editable
+// direction lives only in the submitted body, never in a frozen platform note.
+function ideaContext({ scope, discussion, unknown }: MoteIdeaSources) {
+  return {
+    knowledge: ideaKnowledgeGuidance,
+    resource: renderAmuxProtocol('mote-task', 'idea-resource', { id: scope.topic.id, host: scope.workspace.hostId,
+      workspace: scope.workspace.id, workspacePath: scope.workspace.path, directory: scope.rootPath }),
+    discussion: discussion ? renderAmuxProtocol('mote-task', 'idea-discussion', {
+      source: JSON.stringify({ rendererSessionId: discussion.rendererSessionId, hostId: discussion.hostId,
+        agentSessionId: discussion.agentSessionId, nativeSource: discussion.page?.source ?? null }),
+      entries: JSON.stringify((discussion.page?.items ?? []).filter(item => item.kind !== 'activity').slice(-8)
+        .map(item => ({ id: item.id, kind: item.kind, text: excerpt(item.contentParts.filter(part => part.kind === 'text').map(part => part.text).join('\n'), 1000) }))),
+      goals: JSON.stringify(discussion.goals.map(goal => ({ id: goal.id, title: goal.title,
+        description: excerpt(goal.description, 1000), status: goal.status, updatedAt: goal.updatedAt })))
+    }) : getAmuxProtocolTemplate('mote-task', 'idea-no-discussion'),
+    gaps: unknown.length ? '\n' + unknown.join('\n') : ''
+  }
+}
+
 export function moteIdeaRequestText(sources: MoteIdeaSources): string {
-  const { scope, discussion } = sources
-  const context = [
-    'Original Mote resource: ' + JSON.stringify({ hostId: scope.workspace.hostId, workspaceId: scope.workspace.id, workspacePath: scope.workspace.path, moteId: scope.topic.id, directory: scope.rootPath }),
-    'Saved SOUL: ' + (sources.soul ? sourceDocument(sources.soul) : 'unconfirmed; do not invent saved preferences.'),
-    'Explicitly selected saved material: ' + (sources.material ? sourceDocument(sources.material) : 'none confirmed for this request.'),
-    ...(discussion ? [
-      'Explicit discussion source: ' + JSON.stringify({ rendererSessionId: discussion.rendererSessionId, hostId: discussion.hostId, agentSessionId: discussion.agentSessionId, nativeSource: discussion.page?.source ?? null }),
-      'Newest returned conversation entries (up to 8; text excerpts): ' + JSON.stringify((discussion.page?.items ?? []).filter(item => item.kind !== 'activity').slice(-8).map(item => ({ id: item.id, kind: item.kind, text: excerpt(item.contentParts.filter(part => part.kind === 'text').map(part => part.text).join('\n'), 1000) }))),
-      'Original linked Goals (Renderer Session association, up to 3): ' + JSON.stringify(discussion.goals.map(goal => ({ id: goal.id, title: goal.title, description: excerpt(goal.description, 1000), status: goal.status, updatedAt: goal.updatedAt })))
-    ] : ['Discussion history and linked Goals: not included.']),
-    'Unknown or omitted context: ' + (sources.unknown.length ? sources.unknown.join(' ') : 'No additional observation failure in these reads. Source statements still require judgment.'),
-  ].join('\n\n')
-  return renderAmuxProtocol('mote-task', 'idea', { knowledge: ideaKnowledgeGuidance, direction: sources.direction.trim(), sources: context })
+  return renderAmuxProtocol('mote-task', 'idea', {
+    ...ideaContext(sources), soul: sources.soul ? sourceDocument(sources.soul) : 'unconfirmed',
+    material: sources.material ? sourceDocument(sources.material) : 'none confirmed'
+  })
 }
 
 /** One read-only source preparation for both manual questions and explicit calendar opt-in. */
@@ -72,7 +81,7 @@ async function readMoteIdeaSources(scope: MoteWorkfaceScope, reference: Workbenc
           currentSession.providerId !== session.providerId || currentSession.workspacePath !== session.workspacePath ||
           input.includeDiscussion && currentSession.nativeSessionId !== session.nativeSessionId))) changed = true
   })
-  const sources: MoteIdeaSources = { scope, direction: input.direction, soul: null, material: null, discussion: null, unknown: [] }
+  const sources: MoteIdeaSources = { scope, soul: null, material: null, discussion: null, unknown: [] }
   const observations: MoteCooperationSource[] = []
   try {
     const reads: Promise<void>[] = paths.map(async path => {
@@ -118,26 +127,19 @@ export async function prepareMoteIdeaSchedule(scope: MoteWorkfaceScope, referenc
   input: MoteIdeaInput, material: FileDocument | null, stillCurrent: () => boolean): Promise<MoteIdeaSchedulePreparation> {
   const prepared = await readMoteIdeaSources(scope, reference, input, material, stillCurrent, true)
   if (!prepared.mote) throw new Error('The original Mote is unconfirmed. Your direction is kept.')
-  const context = [
-    'Original Mote: ' + scope.topic.id + '\nSource Host: ' + scope.workspace.hostId + '\nSource Workspace: ' + scope.workspace.id + '\nSource Workspace path: ' + scope.workspace.path + '\nOriginal Mote folder: ' + scope.rootPath,
-    'Source observations made while preparing this arrangement (not a claim that an Agent used them):',
-    ...prepared.observations.map(({ path, observation }) => {
-      const resource = observation.resource, result = observation.result
-      return ['Original file: ' + path, ...(resource ? ['Host: ' + resource.hostId, 'Workspace: ' + resource.workspaceId,
-        'Workspace path: ' + resource.workspacePath, 'Zone: ' + resource.zoneId, 'Zone path: ' + resource.zonePath,
-        'File path in this Workspace: ' + resource.path, 'File path in this Zone: ' + path.slice(scope.rootPath.length + 1)] : ['Original resource is unconfirmed; do not guess another file.']),
-        result.status === 'read' || result.status === 'binary' ? 'Revision observed at preparation: ' + (result.status === 'read' ? result.document.revision : result.revision)
-          : 'Observed status: ' + result.status + ('message' in result ? ' — ' + result.message : '')].join('\n')
-    }),
-    ...(prepared.sources.discussion ? [
-      'Explicit discussion source: Renderer Session ' + prepared.sources.discussion.rendererSessionId + '; Host ' + prepared.sources.discussion.hostId + '; Core AgentSession ' + prepared.sources.discussion.agentSessionId,
-      'Conversation observations at preparation:\n' + (prepared.sources.discussion.page?.items ?? []).filter(item => item.kind !== 'activity').slice(-8)
-        .map(item => item.id + ' (' + item.kind + '): ' + excerpt(item.contentParts.filter(part => part.kind === 'text').map(part => part.text).join('\n'), 1000)).join('\n'),
-      'Original linked Goals observed at preparation:\n' + prepared.sources.discussion.goals.map(goal => goal.id + ': ' + goal.title + ' — ' + goal.status + '\n' + excerpt(goal.description, 1000)).join('\n')
-    ] : ['Discussion history and linked Goals are not included.']),
-    ...(prepared.sources.unknown.length ? ['Unconfirmed observations: ' + prepared.sources.unknown.join(' ')] : []),
-  ].join('\n\n')
-  return { mote: prepared.mote, message: input.direction, frozenContext: renderAmuxProtocol('mote-task', 'idea-schedule', { knowledge: ideaKnowledgeGuidance, sources: context }), sources: prepared.observations }
+  const files = prepared.observations.map(({ path, observation: { resource, result } }) =>
+    renderAmuxProtocol('mote-task', 'idea-file', {
+      path,
+      address: resource ? renderAmuxProtocol('mote-task', 'idea-file-address', {
+        host: resource.hostId, workspace: resource.workspaceId, workspacePath: resource.workspacePath, zone: resource.zoneId,
+        zonePath: resource.zonePath, path: resource.path, relative: path.slice(scope.rootPath.length + 1)
+      }) : 'Original resource is unconfirmed.',
+      observation: result.status === 'read' || result.status === 'binary'
+        ? 'Revision observed at preparation: ' + (result.status === 'read' ? result.document.revision : result.revision)
+        : 'Observed status: ' + result.status
+    })).join('\n\n')
+  const frozenContext = renderAmuxProtocol('mote-task', 'idea-schedule', { ...ideaContext(prepared.sources), files })
+  return { mote: prepared.mote, message: input.direction, frozenContext, sources: prepared.observations }
 }
 
 export function moteIdeaFeedbackText(material: FileDocument, feedback: MoteIdeaFeedback): string {

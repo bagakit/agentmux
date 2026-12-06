@@ -7441,9 +7441,9 @@ export class AgentMuxClient {
       // Provider 根本起不来。分流由 splitLaunchPromptByDelivery 唯一决定，两条生命周期路径共用；
       // 它同时交出 deferred 的那一半，下面必须真的送出去（见 deliverPostLaunchPrompt）。
       const composed = nativeResumeSource && !originalPrompt?.trim() && !input.agentMuxTask?.trim() ? { text: '', systemContext: undefined } : composeAgentLaunchPrompt(launchRequest, forkSource ? true : input.injectAgentMuxGuide,
+        input.agentMuxNote, input.optionalContext, input.agentMuxTask, provider.catalog.capabilities.followUpPrompts === 'assistant-reply',
         [forkSource ? agentForkIdentityReminder(agentSessionId, forkSource) : undefined,
-          createdBy ? agentSpawnContext(createdBy) : undefined, input.sourceAgentMuxNote, input.agentMuxNote].filter(Boolean).join('\n\n') || undefined, input.optionalContext, input.agentMuxTask,
-        provider.catalog.capabilities.followUpPrompts === 'assistant-reply')
+          createdBy ? agentSpawnContext(createdBy) : undefined, input.sourceAgentMuxNote])
       const { atLaunch: launchPrompt, deferred: deferredPrompt } = splitLaunchPromptByDelivery(
         provider.catalog, composed.text
       )

@@ -1,3 +1,4 @@
+import { renderAmuxProtocol } from './amux-protocol.js'
 import { AgentMuxError } from './errors.js'
 import { parseNativeConfirmationHandle } from './agent-native-session-confirmation.js'
 import type { AgentMuxAgentSession, AgentMuxRunRef, AgentNativeSessionHandle } from './types.js'
@@ -37,7 +38,7 @@ export function assertAgentForkSource(source: AgentMuxAgentForkSource, current: 
 
 /** Parent addresses may be present in copied native history; the new identity takes precedence. */
 export function agentForkIdentityReminder(agentSessionId: string, source: AgentMuxAgentForkSource): string {
-  return `This is a new AgentMux fork. Your current AgentMux Session ID is ${agentSessionId}.\n` +
-    `The source AgentMux Session ${source.agentSessionId} and native conversation ${source.expectedNativeHandle.sessionId} are ancestry only.\n` +
-    'Use amux whoami for your current Run and Region. Addresses in inherited history belong to the source; use your new identity for current actions.'
+  return renderAmuxProtocol('agent-runtime', 'fork', {
+    session: agentSessionId, source: source.agentSessionId, native: source.expectedNativeHandle.sessionId
+  })
 }

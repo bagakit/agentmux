@@ -1,5 +1,5 @@
 import { AGENTMUX_GOAL_SKILL_ENTRY } from './goal-role-guidance.js'
-import { AMUX_REFERENCE_TAG, readAmuxSourceReference, readAmuxTriggerNote } from './amux-protocol-definition.js'
+import { AMUX_REFERENCE_TAG, formatAmuxTriggerNote, readAmuxSourceReference, readAmuxTriggerNote } from './amux-protocol-definition.js'
 import { encodeAmuxText, getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
 import { AGENTMUX_SELF_CONTEXT_VERB } from './agent-self-context.js'
 import { AGENTMUX_AGENT_MESSAGING_ENTRY, AGENTMUX_SESSION_NAMING_ENTRY } from './agent-messaging-entries.js'
@@ -60,6 +60,8 @@ function amuxEnvelope(text: string): string {
 }
 
 function splitSourceReference(note: string): { guidance: string; reference: string } | undefined {
+  // Everything after a trigger belongs to that producer, including any quoted reference.
+  if (readAmuxTriggerNote(note)) return
   const start = note.lastIndexOf(`<${AMUX_REFERENCE_TAG} `)
   if (start < 0 || start > 0 && note.slice(start - 2, start) !== '\n\n') return
   const reference = readAmuxSourceReference(note.slice(start))
@@ -111,8 +113,15 @@ export function composeAgentPrompt(
  * No-input restoration must not become a new turn. Existing frozen packets are
  * restored by their original lifecycle owner, never recomposed here on retry. */
 export function composeAgentResumePrompt(prompt: string | undefined, agentMuxNote?: string, inputContext?: BrowserInputContext): { text: string; systemContext?: string } {
-  if (!prompt?.trim() && !agentMuxNote?.trim()) return composeAgentPrompt(prompt, agentMuxNote, inputContext)
-  return composeAgentPrompt(prompt, [AGENTMUX_AGENT_MESSAGING_ENTRY, agentMuxNote?.trim() ? agentMuxNote : undefined].filter(Boolean).join('\n\n'), inputContext)
+  const note = agentMuxNote?.trim() ? agentMuxNote : undefined
+  // A confirmation is one complete declaration. Prefixing it would turn it into an example.
+  if ((!prompt?.trim() && !note) || (note && parseGoalConfirmation(note))) return composeAgentPrompt(prompt, note, inputContext)
+  const trigger = note && readAmuxTriggerNote(note)
+  const guidance = trigger ? trigger.note : note
+  const context = guidance && guidance !== AGENTMUX_AGENT_MESSAGING_ENTRY
+    ? AGENTMUX_AGENT_MESSAGING_ENTRY + '\n\n' + guidance
+    : AGENTMUX_AGENT_MESSAGING_ENTRY
+  return composeAgentPrompt(prompt, trigger ? formatAmuxTriggerNote(trigger.kind, context) : context, inputContext)
 }
 
 /**
@@ -132,14 +141,21 @@ export function composeAgentLaunchPrompt(
   agentMuxNote?: string,
   optionalContext: readonly AgentMuxOptionalContext[] = [],
   agentMuxTask?: string,
-  followUpPrompts = false
+  followUpPrompts = false,
+  creationNotes: readonly (string | undefined)[] = []
 ): { text: string; systemContext?: string } {
   // trim 只用来判断 "有没有内容"；一旦有，透传/署名的是**未修剪的原文**，保住每一个字节。
   const request = prompt?.trim() ? prompt : undefined
   const note = agentMuxNote?.trim() ? agentMuxNote : undefined
   const task = agentMuxTask?.trim() ? agentMuxTask : undefined
-  const source = note ? splitSourceReference(note) : undefined
-  const guidance = source?.guidance ?? note
+  // Only the submitted note may declare a trigger. Creation facts and optional
+  // material cannot move it away from the start or introduce their own trigger.
+  const trigger = note && readAmuxTriggerNote(note)
+  const ordinary = trigger ? trigger.note : note
+  const covered = note === AGENTMUX_SESSION_NAMING_ENTRY || (injectAgentMuxGuide && note === AGENTMUX_AGENT_MESSAGING_ENTRY)
+  const notes = [...creationNotes, covered ? undefined : ordinary].filter(Boolean).join('\n\n')
+  const source = !trigger && notes ? splitSourceReference(notes) : undefined
+  const guidance = source?.guidance ?? notes
   const amuxParts: string[] = []
   if (injectAgentMuxGuide) amuxParts.push(runtimeGuide())
   if (task) amuxParts.push(getAmuxProtocolTemplate('agent-runtime', 'task'), task)
@@ -152,9 +168,10 @@ export function composeAgentLaunchPrompt(
   const compose = () => {
     const parts = [...amuxParts, ...selected].filter(part => part.trim())
     // Reuse an existing creation packet; an empty disabled-guide launch stays empty.
-    if (!injectAgentMuxGuide && (request || source || parts.length > 0) && !parts.includes(AGENTMUX_SESSION_NAMING_ENTRY)) parts.unshift(AGENTMUX_SESSION_NAMING_ENTRY)
+    if (!injectAgentMuxGuide && (request || note || source || parts.length > 0)) parts.unshift(AGENTMUX_SESSION_NAMING_ENTRY)
     if (!request && !task && (source || parts.length > 0)) parts.unshift(getAmuxProtocolTemplate('agent-runtime', 'await'))
-    const context = parts.join('\n\n')
+    const body = parts.join('\n\n')
+    const context = trigger ? formatAmuxTriggerNote(trigger.kind, body) : body
     const text = serializeMessage(context, source?.reference, request)
     const systemContext = source ? context + '\n\n' + source.reference : context
     return systemContext ? { text, systemContext } : { text }

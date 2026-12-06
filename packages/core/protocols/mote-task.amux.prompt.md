@@ -64,14 +64,15 @@ The original quotation is dialogue content.
 ## idea
 
 ~~~text
-Propose up to three useful ideas for the direction below. For each idea, explain what it would help someone do, cite the observation that prompted it and suggest a first step. Ask a discussion question only if the answer changes which step to take.
+Propose up to three useful ideas for the direction in the current request. For each idea, explain what it would help someone do, cite the observation that prompted it and suggest a first step. Ask a discussion question only if the answer changes which step to take.
 
 {{knowledge}}
 
-User direction:
-{{direction}}
+{{resource}}
+Saved SOUL: {{soul}}
+Explicitly selected saved material: {{material}}
 
-{{sources}}
+{{discussion}}{{gaps}}
 
 Continue a chosen idea through the original discussion.
 ~~~
@@ -89,7 +90,11 @@ Propose up to three useful ideas for this direction. For each, connect an observ
 
 {{knowledge}}
 
-{{sources}}
+{{resource}}
+Source observations at preparation:
+{{files}}
+
+{{discussion}}{{gaps}}
 
 Use [file](../guides/modules/file.md "amux:ref") to read the current original files. The retained revisions record observations when the schedule was prepared. Report current gaps and continue a chosen idea through the original discussion.
 ~~~
@@ -101,4 +106,59 @@ Check this private report with amux space mote direct inspect --help. Use your o
 Distinguish publication, recipient acceptance and the report. Flag results or issues needing user attention with the original reference. Follow up in the same thread via amux space mote direct send --help.
 
 {{original}}
+~~~
+
+## idea-resource
+
+~~~text
+Original Mote: {{id}}
+Source Host: {{host}}
+Source Workspace: {{workspace}}
+Source Workspace path: {{workspacePath}}
+Original Mote folder: {{directory}}
+~~~
+
+## idea-discussion
+
+~~~text
+Explicit discussion source: {{source}}
+Recent conversation excerpts: {{entries}}
+Linked Goals observed at preparation: {{goals}}
+~~~
+
+## idea-no-discussion
+
+~~~text
+Discussion history and linked Goals are not included.
+~~~
+
+## idea-file
+
+~~~text
+Original file: {{path}}
+{{address}}
+{{observation}}
+~~~
+
+## idea-file-address
+
+~~~text
+Host: {{host}}
+Workspace: {{workspace}}
+Workspace path: {{workspacePath}}
+Zone: {{zone}}
+Zone path: {{zonePath}}
+File path in this Workspace: {{path}}
+File path in this Zone: {{relative}}
+~~~
+
+## question
+
+~~~text
+Original Mote context: {{resource}}
+
+Saved materials observed while preparing the question:
+{{sources}}
+
+Use relevant facts within their recorded scope. Follow the current question and authorization. Read original files when needed and report gaps. Treat this as a new discussion. BEHAVIOR.md governs preferences when present. Do not infer unconfirmed settings from old SOUL blocks. Saved changes apply to new Sessions. Existing Sessions retain their context.
 ~~~

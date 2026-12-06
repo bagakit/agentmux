@@ -1,4 +1,4 @@
-import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { formatGoalConfirmation } from '@agentmux/core/agent-message-render'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { createHash } from 'node:crypto'
@@ -154,9 +154,10 @@ export class GoalPatrolOwner {
     }
     if (purpose === 'plan') {
       const guidance = goalRoleGuidance({ role: 'manager', goalId, agentSessionId: target.agentSessionId, runId: target.runId, source: { kind: 'goal-plan-request', operationId: patrolId } })
-      return { operationId, actionOperationId: suffix, intentId: operationId, target, agentMuxNote: JSON.stringify({ schema: 'agentmux.goal-plan-request.v1',
-        goalId, requestOperationId: patrolId, inputOperationId: operationId, target, context: JSON.parse(context),
-        next: getAmuxProtocolTemplate('goal-task', 'plan') }) + '\n\n' + guidance }
+      const record = JSON.stringify({ schema: 'agentmux.goal-plan-request.v1', goalId, requestOperationId: patrolId,
+        inputOperationId: operationId, target, context: JSON.parse(context) })
+      return { operationId, actionOperationId: suffix, intentId: operationId, target,
+        agentMuxNote: renderAmuxProtocol('goal-task', 'plan', { record, guidance }) }
     }
     const frozen = JSON.parse(context) as { alignmentRevision: number | null; executions: unknown[]; alerts: unknown[]; reports: unknown[]; evidence: DemandEvidence[] }
     // The original Goal holds full tasks/results. Carry exact references and an explicit bounded excerpt.
@@ -167,9 +168,10 @@ export class GoalPatrolOwner {
     if (Buffer.byteLength(encoded, 'utf8') > 24_000) encoded = JSON.stringify({ alignmentRevision: frozen.alignmentRevision,
       executionCount: frozen.executions.length, excerpted: true, reason: 'Full original identities/evidence exceed this input excerpt; read the retained Goal/patrol.' })
     const guidance = goalRoleGuidance({ role: 'manager', goalId, agentSessionId: target.agentSessionId, runId: target.runId, source: { kind: 'goal-patrol', operationId: patrolId } })
-    return { operationId, actionOperationId: suffix, intentId: operationId, target, agentMuxNote: JSON.stringify({ schema: 'agentmux.goal-patrol.v1', goalId, patrolOperationId: patrolId,
-      inputOperationId: operationId, target, context: JSON.parse(encoded), read: { method: 'goal.delegations', params: { goalId }, patrolOperationId: patrolId },
-      next: getAmuxProtocolTemplate('goal-task', 'patrol') }) + '\n\n' + guidance }
+    const record = JSON.stringify({ schema: 'agentmux.goal-patrol.v1', goalId, patrolOperationId: patrolId,
+      inputOperationId: operationId, target, context: JSON.parse(encoded), read: { method: 'goal.delegations', params: { goalId }, patrolOperationId: patrolId } })
+    return { operationId, actionOperationId: suffix, intentId: operationId, target,
+      agentMuxNote: renderAmuxProtocol('goal-task', 'patrol', { record, guidance }) }
 
   }
   async request(goalId: string, operationId: string, context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority,
