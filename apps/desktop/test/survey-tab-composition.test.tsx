@@ -2450,7 +2450,7 @@ async function showSurveyCliApp() {
   return page
 }
 
-it('[survey-cli] source CLI opens one default page with explicit registration without choosing it or collecting mixed task siblings', async () => {
+it('[survey-cli] source CLI registers a page first in the default day view without selecting it or collecting mixed task siblings', async () => {
   await showSurveyCliApp()
   const before = useAppStore.getState(), create = vi.spyOn(api.browser, 'create'), close = vi.spyOn(api.browser, 'close')
   await withSurveyPageCli(async command => {
@@ -2462,7 +2462,7 @@ it('[survey-cli] source CLI opens one default page with explicit registration wi
     expect(result.region.tabId).toBe('target-tab'); expect(result.region.regionId).toBe('target-region')
     const current = useAppStore.getState()
     expect(current.surveyCollectedZones).toEqual(before.surveyCollectedZones)
-    expect(current.surveyPageReferences).toEqual([...before.surveyPageReferences, result.survey.reference])
+    expect(current.surveyPageReferences).toEqual([result.survey.reference, ...before.surveyPageReferences])
     expect(current.surveyZoneSelection).toEqual(before.surveyZoneSelection)
     expect(current.mainSurface).toBe(before.mainSurface); expect(current.workbenchSpaceSelection).toEqual(before.workbenchSpaceSelection)
     expect(source().regions['composition-file']).toBe(before.tabs[source().id]!.regions['composition-file'])
