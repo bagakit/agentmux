@@ -5,15 +5,18 @@ import { projectLinkKey, projectLinkKeyForSpace, sameTopicKnowledgeResource, typ
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { zoneFileResource } from '@agentmux/host/file-resource-model'
-import { workspaceTopicReferences } from '@agentmux/host/workspace-projects'
-import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
+import { scratchTopicDirectoryName, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { desktopBindingsFromSpatial } from '../lib/desktop-spatial-state'
 import { defaultWorktreePath, workspaceProjectId } from '../lib/workspace-projects'
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { projectWorkfaceLocations, type ProjectLocationChoice } from '../lib/project-navigation'
 import { workspaceZoneContext, type WorkspaceZoneContext } from '../lib/workspace-zone-context'
-import { spatialSources, workspaceZoneId } from '../../../shared/space-addresses'
+import { workspaceZoneId } from '../../../shared/space-addresses'
+import { desktopProjectCatalog, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
+import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
+import { workbenchNavigationSources } from '../lib/workbench-navigation-catalog'
 import { selectedAgentSession, uniqueSessionPresentation } from '../lib/session-presentation'
 import { useAppStore } from '../store'
 
@@ -99,12 +102,41 @@ function assertTrialSource(config: AppConfig | null, source: WorkspaceRecord, ex
   }
 }
 
-function address(zone: AgentMuxZoneFact, workspace: WorkspaceRecord | undefined, targetSpaceId: string): LinkTarget | null {
-  if (!workspace || zone.kind !== 'directory' && zone.kind !== 'worktree') return null
-  try {
-    const { directoryPath } = zoneFileResource(workspace, zone)
-    return { zoneId: zone.zoneId, zonePath: directoryPath, workspaceId: workspace.id, hostId: workspace.hostId, workspacePath: workspace.path, targetSpaceId }
-  } catch { return null }
+type State = ReturnType<typeof useAppStore.getState>
+
+/** Index only the observed project memberships and confirmed Files addresses, never Session state. */
+function linkTargets(state: State) {
+  const catalog = desktopProjectCatalog(state)
+  const snapshots = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)
+  const sources = workbenchNavigationSources(state, snapshots)
+  const zones = new Map(sources.zones.map(zone => [zone.zoneId, zone]))
+  const workspaces = new Map(state.config?.workspaces.map(item => [item.id, item]))
+  const members = new Map(catalog.projects.map(item => [item.spaceId, new Set(item.zoneIds)]))
+  const homes = new Map<string, ScratchTopicSnapshot[]>()
+  for (const snapshot of snapshots ?? []) {
+    for (const path of snapshot.confirmedDirectoryPaths ?? []) {
+      const entries = homes.get(path)
+      if (entries) entries.push(snapshot)
+      else homes.set(path, [snapshot])
+    }
+  }
+  function address(targetSpaceId: string, zoneId: string): LinkTarget | null {
+    const zone = zones.get(zoneId)
+    if (!zone?.directoryPath || !members.get(targetSpaceId)?.has(zoneId) ||
+        catalog.projectsById.get(targetSpaceId)?.hostId !== zone.hostId) return null
+    const workspace = workspaces.get(zone.workspaceId)
+    if (!workspace) return null
+    const topic = catalog.byZone.get(zoneId)
+    if (zone.kind === 'home') {
+      if (topic?.source !== 'managed' || workspace.id !== SCRATCH_WORKSPACE_ID) return null
+    } else if (zone.kind !== 'directory' && zone.kind !== 'worktree') return null
+    try {
+      const { directoryPath, relativeDirectory } = zoneFileResource(workspace, zone, '', homes.get(zone.directoryPath))
+      if (topic?.source === 'managed' && relativeDirectory !== scratchTopicDirectoryName(topic.topicId)) return null
+      return { zoneId, zonePath: directoryPath, workspaceId: workspace.id, hostId: workspace.hostId, workspacePath: workspace.path, targetSpaceId }
+    } catch { return null }
+  }
+  return { address, workspaces, members }
 }
 
 function describe(target: Resource) {
@@ -113,6 +145,9 @@ function describe(target: Resource) {
 
 function sharedSession(state: ReturnType<typeof useAppStore.getState>, link: ProjectSessionLink, spaceId: string) {
   const target = link.target
+  const catalog = desktopProjectCatalog(state)
+  const project = catalog.projectsById.get(link.targetSpaceId ?? spaceId)
+  if (!project?.zoneIds.includes(target.zoneId) || project.hostId !== catalog.projectsById.get(spaceId)?.hostId) return
   const surface = state.tabs[target.tabId]?.regions[target.regionId]
   if (surface?.kind !== 'agent' || surface.phase !== 'attached') return
   const session = selectedAgentSession(state.sessions, {
@@ -128,13 +163,16 @@ function sharedSession(state: ReturnType<typeof useAppStore.getState>, link: Pro
 
 // Only the expanded selector reads references. All focus changes go through the existing navigation owner.
 export function ProjectViewLinks({ workspace, context, source, observedRepoPath }: Props) {
-  const { spaceId, zones } = context
+  const { spaceId } = context
   const trail = useAppStore(state => state.projectViewTrail)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
   const back = trail.at(-1)
   const returning = back && selection?.spaceId === back.spaceId && selection.zoneId === back.to ? back : null
   const resources = useAppStore(state => state.config?.workspaces)
-  const spatialBindings = useAppStore(state => state.spaceZoneBindings)
+  const catalog = useDesktopProjectCatalog()
+  const sourceTopic = catalog.byZone.get(source.zoneId)
+  const owned = sourceTopic?.ownerSpaceId === spaceId
+  const topicTitle = sourceTopic?.title ?? sourceTopic?.topicId ?? workspace.name
   const [expanded, setExpanded] = useState(false)
   const [listing, setListing] = useState<ProjectLinks>()
   const [issue, setIssue] = useState<string>()
@@ -160,30 +198,20 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
     }
   }, [listing, pendingLocation])
   const scope = { spaceId, topicZoneId: source.zoneId }
-  const currentState = useAppStore.getState()
-  const currentSources = spatialSources(currentState.config, [], spatialBindings)
-  const currentWorkspaces = new Map(resources?.map(item => [item.id, item]))
-  const reverseTopics = workspaceTopicReferences(currentSources.zones, currentSources.bindings)
-    .filter(reference => reference.workspaceId === source.workspaceId && reference.zoneId !== source.zoneId)
-    .flatMap(reference => {
-      const zone = currentSources.zones.find(value => value.zoneId === reference.zoneId)
-      const target = zone && address(zone, currentWorkspaces.get(zone.workspaceId), reference.spaceId)
-      return target ? [{ target, title: reference.title, spaceId: reference.spaceId }] : []
-    })
-
-  function verify(target?: Resource) {
+  function verify(target?: Resource, back = false) {
     const state = useAppStore.getState()
     const current = workspaceZoneContext(state, workspace)
     const canReturn = returning && state.workbenchSpaceSelection?.spaceId === returning.spaceId &&
       state.workbenchSpaceSelection.zoneId === returning.to
     if (!canReturn && (current.spaceId !== spaceId || current.selectedZoneId !== source.zoneId))
       throw new Error('Selection changed. Return to the original view to continue.')
+    const live = desktopProjectCatalog(state)
+    const topic = live.byZone.get(source.zoneId)
+    if (!back && owned && (topic?.ownerSpaceId !== spaceId || topic.topicId !== sourceTopic.topicId))
+      throw new Error('The original Topic owner changed. Refresh the Project before continuing.')
     if (target) {
-      const sources = spatialSources(state.config, [], state.spaceZoneBindings)
-      const binding = sources.bindings.find(value => value.zoneId === target.zoneId && value.spaceId === target.targetSpaceId)
-      const zone = binding && sources.zones.find(value => value.zoneId === binding.zoneId)
-      const original = zone && address(zone, state.config?.workspaces.find(value => value.id === zone.workspaceId), target.targetSpaceId)
-      if (!original || original.targetSpaceId !== target.targetSpaceId || !sameTopicKnowledgeResource(original, target))
+      const original = linkTargets(state).address(target.targetSpaceId, target.zoneId)
+      if (!original || source.hostId !== original.hostId || !sameTopicKnowledgeResource(original, target))
         throw new Error('The original directory is unconfirmed. Check its saved location in Directories.')
     }
     return state
@@ -217,7 +245,7 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
       const targetText = target && isStoredLink(target)
         ? target.kind === 'session' ? target.target.agentSessionId : describe({ ...target.target, targetSpaceId: target.targetSpaceId ?? spaceId })
         : target && isLinkTarget(target) ? describe(target) : undefined
-      const message = [source.projectTopic?.title, action, targetText, presentError(cause),
+      const message = [topicTitle, action, targetText, presentError(cause),
         'Refresh links to check what was saved.'].filter(Boolean).join(' · ')
       if (active.current) setIssue(message)
       else if (action) useAppStore.getState().reportError(new Error(message))
@@ -244,7 +272,7 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
     exactLocation?: ProjectLocationChoice, linkKey?: string, expectedRevision?: number): Promise<boolean> {
     try {
       const navigationId = ++navigationSequence.current
-      const state = verify(destination)
+      const state = verify(destination, !destination)
       const from = state.workbenchSpaceSelection
       const origin = destination ? null : returning?.from
       const zoneId = destination?.zoneId ?? origin?.zoneId
@@ -275,9 +303,9 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
       }
       const currentTrail = useAppStore.getState().projectViewTrail
       const history = returning ? currentTrail : []
-      const resource = address(source, state.config?.workspaces.find(value => value.id === source.workspaceId), spaceId)
+      const resource = linkTargets(state).address(spaceId, source.zoneId)
       const next = destination ? [...history, {
-        spaceId: destinationSpaceId, from, to: zoneId, title: source.projectTopic?.title ?? workspace.name, resource
+        spaceId: destinationSpaceId, from, to: zoneId, title: topicTitle, resource
       }] : history.slice(0, -1)
       // The exact selection can change before the renderer confirms its presentation.
       // Expose the way back as soon as the target is selected, even if observation fails.
@@ -369,8 +397,8 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
           spaceId: destinationSpaceId,
           from,
           to: link.target.zoneId,
-          title: source.projectTopic?.title ?? workspace.name,
-          resource: address(source, state.config?.workspaces.find(value => value.id === source.workspaceId), spaceId)
+          title: topicTitle,
+          resource: linkTargets(state).address(spaceId, source.zoneId)
         }]
       })
     } catch (error) { useAppStore.getState().reportError(error) }
@@ -392,10 +420,11 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
         const current = useAppStore.getState()
         const selected = current.workbenchSpaceSelection
         const zone = workspaceZoneContext(current, workspace).zones.find(item => item.zoneId === source.zoneId)
+        const topic = desktopProjectCatalog(current).byZone.get(source.zoneId)
         return active.current && selected?.spaceId === spaceId && selected.zoneId === source.zoneId && !selected.sourceRuntimeId &&
           selected.workspaceId === from.workspaceId && selected.tabId === from.tabId && selected.regionId === from.regionId &&
           (selected.groupId ?? current.layouts[from.workspaceId]?.activeGroupId) === groupId &&
-          zone?.projectTopic?.topicId === source.projectTopic?.topicId && zone?.workspaceId === source.workspaceId &&
+          topic?.ownerSpaceId === spaceId && topic.topicId === sourceTopic?.topicId && zone?.workspaceId === source.workspaceId &&
           zone.hostId === source.hostId && zone.directoryPath === source.directoryPath &&
           Boolean(sharedSession(current, link, spaceId))
       }
@@ -435,10 +464,18 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
     </button>)}
   </div>
 
-  if (!source.projectTopic && !returning) {
+  if (!owned && !returning) {
+    if (sourceTopic || source.kind === 'home' ||
+        !catalog.directories.some(topic => topic.workspaceId === source.workspaceId && topic.ownerSpaceId)) return null
+    const { address } = linkTargets(useAppStore.getState())
+    const reverseTopics = catalog.directories.flatMap(topic => {
+      if (topic.workspaceId !== source.workspaceId || !topic.ownerSpaceId) return []
+      const target = address(topic.ownerSpaceId, topic.zoneId)
+      return target ? [{ target, title: topic.title, spaceId: topic.ownerSpaceId }] : []
+    })
     if (!reverseTopics.length) return null
     return <div className="project-view-links">
-      <div className="project-link-heading"><span>Topics using this Worktree</span></div>
+      <div className="project-link-heading"><span>Topics using this {source.kind === 'worktree' ? 'Worktree' : 'directory'}</span></div>
       <div className="project-link-list">
         {locationPicker}
         {reverseTopics.map(({ target, title, spaceId: targetSpaceId }) =>
@@ -455,38 +492,38 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
 
   const candidates = new Map<string, { target: Resource; name: string }>()
   const sessionCandidates = new Map<string, { link: ProjectSessionLink; name: string }>()
-  if (expanded) {
+  if (expanded && owned) {
     const state = useAppStore.getState()
-    const sources = spatialSources(state.config, [], spatialBindings)
-    const byId = new Map(resources?.map(item => [item.id, item]))
-    const topicRefs = workspaceTopicReferences(sources.zones, sources.bindings)
-    const topicsByWorkspace = new Map<string, string[]>()
-    for (const reference of topicRefs) {
-      const values = topicsByWorkspace.get(reference.workspaceId)
-      if (values) values.push(reference.title)
-      else topicsByWorkspace.set(reference.workspaceId, [reference.title])
-    }
+    const { address, workspaces, members } = linkTargets(state)
     const occurrences = new Map<string, number>()
-    for (const binding of sources.bindings) {
-      const zone = sources.zones.find(value => value.zoneId === binding.zoneId)
-      if (!zone || binding.spaceId !== spaceId && !sources.spaces.some(value => value.spaceId === binding.spaceId && value.kind === 'folder')) continue
-      const title = zone.projectTopic?.title
-      const index = title ? (occurrences.get(title) ?? 0) + 1 : 0
-      if (title) occurrences.set(title, index)
-      if (zone.zoneId === source.zoneId) continue
-      const original = byId.get(zone.workspaceId)
-      const target = address(zone, original, binding.spaceId)
-      if (target && original) {
-        const topics = topicsByWorkspace.get(original.id) ?? []
-        const name = title ? title + (index > 1 ? ' (' + index + ')' : '') :
-          topics.length ? `${original.name} · ${[...new Set(topics)].join(', ')}` : original.name
-        candidates.set(JSON.stringify([binding.spaceId, zone.zoneId]), { target, name })
+    for (const project of catalog.projects) {
+      if (project.hostId !== source.hostId) continue
+      for (const zoneId of project.zoneIds) {
+        if (zoneId === source.zoneId) continue
+        const target = address(project.spaceId, zoneId)
+        if (!target) continue
+        const topic = catalog.byZone.get(zoneId)
+        const label = topic?.title ?? topic?.topicId ?? workspaces.get(target.workspaceId)!.name
+        const title = project.spaceId === spaceId || project.name === label ? label : project.name + ' · ' + label
+        const index = (occurrences.get(title) ?? 0) + 1
+        occurrences.set(title, index)
+        const name = index === 1 ? title : title + ' (' + index + ')'
+        candidates.set(JSON.stringify([project.spaceId, zoneId]), { target, name })
       }
     }
     for (const location of workbenchSelectionCatalog(state).locations) {
       const { spaceId: targetSpaceId, zoneId, tabId, regionId, groupId, displayWorkspaceId } = location
-      if (!zoneId || !targetSpaceId || zoneId === source.zoneId || state.tabs[tabId]?.space?.spaceId !== targetSpaceId) continue
-      const surface = state.tabs[tabId]?.regions[regionId]
+      if (!zoneId || !targetSpaceId || zoneId === source.zoneId) continue
+      const project = catalog.projectsById.get(targetSpaceId)
+      if (!project || project.hostId !== source.hostId || !members.get(targetSpaceId)?.has(zoneId)) continue
+      const tab = state.tabs[tabId]
+      const topic = catalog.byZone.get(zoneId)
+      // A managed Tab can retain its content address or only its Topic ID.
+      // The exact displayed Zone and its owner come from the spatial catalog.
+      const managed = topic?.source === 'managed' && topic.ownerSpaceId === targetSpaceId &&
+        (tab?.space?.zoneId === zoneId || !tab?.space && tab?.topicId === topic.topicId)
+      if (!managed && (tab?.space?.zoneId !== zoneId || tab.space.spaceId !== targetSpaceId)) continue
+      const surface = tab?.regions[regionId]
       if (surface?.kind !== 'agent' || surface.phase !== 'attached') continue
       const session = uniqueSessionPresentation(state.sessions, surface.sessionId)
       if (session?.kind !== 'agent' || session.hostId !== session.control.hostId) continue
@@ -500,16 +537,18 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
   const sessionLinks = listing?.links.filter(link => link.kind === 'session') ?? []
   const linked = new Set(listing?.links.map(link => projectLinkKeyForSpace(link, spaceId)))
   const sourceWorkspace = resources?.find(item => item.id === source.workspaceId)
-  const trialRoot = sourceWorkspace?.repoPath ?? (sourceWorkspace?.kind === 'worktree' ? sourceWorkspace.path : observedRepoPath)
+  const trialRoot = owned && sourceTopic.source === 'directory' && sourceWorkspace &&
+    sourceWorkspace.hostId === source.hostId && sourceWorkspace.path === source.directoryPath
+    ? sourceWorkspace.repoPath ?? observedRepoPath : null
   const trialBranch = trial?.branch.trim() ?? ''
   const trialTitle = trial?.title.trim() ?? ''
   async function createTrial() {
     const draft = trial
-    if (!source.projectTopic || !sourceWorkspace || !draft || trialSaving || !trialBranch || !trialTitle) return
+    if (!owned || sourceTopic.source !== 'directory' || !sourceWorkspace || !draft || trialSaving || !trialBranch || !trialTitle) return
     setTrialSaving(true)
     setIssue(undefined)
     try {
-      const current = useAppStore.getState()
+      const current = verify()
       const expectedRepoPath = draft.repoPath
       if (!draft.resource && trialRoot !== expectedRepoPath)
         throw new Error('The Git checkout is unconfirmed. Refresh directories and worktrees before creating the trial.')
@@ -613,7 +652,7 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
         setNotice('Independent Worktree trial created. Its files are shared, its workface is separate.')
       }
     } catch (cause) {
-      const message = [source.projectTopic.title, 'trial', presentError(cause), 'The original Topic and any created Worktree are kept. Inspect links before retrying.'].join(' · ')
+      const message = [topicTitle, 'trial', presentError(cause), 'The original Topic and any created Worktree are kept. Inspect links before retrying.'].join(' · ')
       setIssue(message)
     } finally {
       setTrialSaving(false)
@@ -621,20 +660,20 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
   }
   return <div className="project-view-links">
     {returning && <button type="button" className="project-view-back" onClick={() => void jump()}>← Back to {returning.title}</button>}
-    {source.projectTopic && <div className="project-link-heading">
+    {owned && <div className="project-link-heading">
       <button type="button" aria-expanded={expanded} aria-label="Linked views" onClick={() => {
         setExpanded(!expanded)
         if (!expanded) void request()
-      }}>{expanded ? '▾' : '▸'} Linked views · {source.projectTopic.title}</button>
+      }}>{expanded ? '▾' : '▸'} Linked views · {topicTitle}</button>
       {expanded && <button type="button" aria-label="Refresh links" title="Refresh links" disabled={saving} onClick={() => void request()}><Refresh size={13}/></button>}
     </div>}
-      {expanded && <div className="project-link-list" aria-busy={saving || trialSaving}>
+      {expanded && owned && <div className="project-link-list" aria-busy={saving || trialSaving}>
       {issue ? <p role="status" className="project-link-issue">{issue}</p> :
-        <p role="status">{saving || trialSaving ? 'Checking links…' : notice ?? 'Choose shared files, a saved workface, or a separate Worktree trial.'}</p>}
-      {source.projectTopic && trialRoot && !trial && <button type="button" disabled={saving || trialSaving} onClick={() => setTrial({
+        <p role="status">{saving || trialSaving ? 'Checking links…' : notice ?? 'Share files, reuse a workface, or link an existing Session.'}</p>}
+      {trialRoot && !trial && <button type="button" disabled={saving || trialSaving} onClick={() => setTrial({
         repoPath: trialRoot,
-        branch: `trial/${source.projectTopic!.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'topic'}`,
-        title: `${source.projectTopic!.title} trial`
+        branch: `trial/${topicTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'topic'}`,
+        title: `${topicTitle} trial`
       })}>Start independent Worktree trial</button>}
       {trial && <form className="project-worktree-trial" onSubmit={event => { event.preventDefault(); void createTrial() }}>
         <label>Branch<input aria-label="Trial branch" value={trial.branch} onChange={event => setTrial({ ...trial, branch: event.target.value })} /></label>
