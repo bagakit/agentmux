@@ -1,0 +1,100 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { SpaceTopicsTree } from '../src/renderer/src/components/SpaceTopicsTree'
+import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
+import { WorkspaceZonesPanel } from '../src/renderer/src/components/WorkspaceZonesPanel'
+import { api } from '../src/renderer/src/lib/api'
+import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { desktopProjectCatalog, openDirectoryTopic } from '../src/renderer/src/lib/project-topic-navigation'
+import { useAppStore } from '../src/renderer/src/store'
+import { directoryIdentity, originalTopicAddress, workspaceZoneId } from '../src/shared/space-addresses'
+import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { qualityTopics, seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from './fixtures/topics-navigation-quality'
+import { composerDOM } from './helpers/composer-dom-fixture'
+
+const dom = composerDOM()
+const folder = { ...topicWorkspace, id: 'index', name: 'Indexing', path: fixturePath('project/index') }
+const spaceId = directoryIdentity(folder.hostId, folder.path)
+const topicId = '23456789ABCD', zoneId = projectTopicZoneId(topicId)
+const original = qualityTopics[0]!
+const home = originalTopicAddress(topicWorkspace, original, {})!
+
+beforeEach(() => {
+  seedTopicNavigation()
+  const state = useAppStore.getState()
+  const config = { ...topicConfig, workspaces: [topicWorkspace, folder] }
+  const layouts = { ...state.layouts, [folder.id]: createWorkspaceLayout('index-group') }
+  const bindings = { [home.zoneId]: { ...state.spaceZoneBindings[home.zoneId]!, spaceId: home.spaceId } }
+  const graph = addProjectTopic(desktopSpatialGraph({ ...state, config, layouts, spaceZoneBindings: bindings }, [original]),
+    { spaceId, sourceZoneId: workspaceZoneId(spaceId, folder.id), topicId, title: original.title, expectedRevision: 1 })
+  graph.bindings.push({ spaceId, zoneId: home.zoneId })
+  useAppStore.setState({ config, layouts, spaceZoneBindings: desktopBindingsFromSpatial(graph, config),
+    scratchTopicSnapshots: { [topicWorkspace.id]: { ...state.scratchTopicSnapshots[topicWorkspace.id]!, topics: [original] } } })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([original])
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+})
+
+it('finds distinct Topics with the same name, deduplicates shared Zones and navigates from the Space filter', async () => {
+  const before = useAppStore.getState()
+  const projects = desktopProjectCatalog(before)
+  expect(projects.bySpace.get(spaceId)?.map(item => item.source)).toEqual(['managed', 'directory'])
+  expect(projects.bySpace.get(topicCategory.spaceId)?.map(item => item.zoneId)).toEqual([home.zoneId])
+  expect(projects.topics).toHaveLength(2)
+  expect(desktopProjectCatalog({ ...before, sessions: [], workbenchSpaceSelection: null })).toBe(projects)
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  const open = vi.spyOn(before, 'openScratchTopic').mockResolvedValue(undefined)
+  await dom.render(<SpaceTopicsTree workspace={topicWorkspace} query="Design system" icons={{}} onChangeIcon={vi.fn()} />)
+  const rows = dom.container.querySelectorAll<HTMLButtonElement>('.space-topic-row')
+  expect(Array.from(rows, row => row.querySelector('strong')?.textContent)).toEqual([original.title, original.title])
+  await act(async () => rows[0]!.click())
+  expect(open).toHaveBeenCalledWith(original.id, topicWorkspace.id)
+  await act(async () => rows[1]!.click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ workspaceId: folder.id, spaceId, zoneId, topicId: null })
+  expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
+  expect(launch).not.toHaveBeenCalled()
+})
+
+it('keeps readable directory Topics available when managed discovery fails, without leaking into another project', async () => {
+  const before = useAppStore.getState()
+  const problem = 'Directory unavailable'
+  useAppStore.setState({ scratchTopicSnapshots: { [topicWorkspace.id]: { ...before.scratchTopicSnapshots[topicWorkspace.id]!,
+    topics: null, discoveryError: problem, error: problem } }, refreshScratchTopics: vi.fn() })
+  await dom.render(<WorkspaceTopicsPanel workspace={topicWorkspace} onRevealDirectory={vi.fn()} categorySpaceId={topicCategory.spaceId} />)
+  expect(dom.container.querySelector('[data-zone-id]')).toBeNull()
+  await dom.render(<WorkspaceTopicsPanel workspace={topicWorkspace} onRevealDirectory={vi.fn()} />)
+  expect(dom.container.textContent).toContain(problem)
+  expect(dom.container.textContent).not.toContain('No Topics yet')
+  await dom.click('.workspace-topic-entry[data-zone-id]')
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId })
+})
+
+it('includes a linked managed home in the folder Topics list without granting directory lifecycle actions', async () => {
+  useAppStore.setState({ workbenchSpaceSelection: { spaceId, zoneId, workspaceId: folder.id, tabId: null, topicId: null, groupId: null, regionId: null },
+    activeWorkspaceId: folder.id, projectTopicViews: { [spaceId]: true } })
+  vi.spyOn(api.git, 'worktrees').mockResolvedValue({ kind: 'not-a-git-repository', hostId: folder.hostId,
+    workspacePath: folder.path, checkedAt: 1, warnings: [], directories: [], worktrees: [] })
+  await dom.render(<WorkspaceZonesPanel workspace={folder} onManageWorktrees={vi.fn()} />)
+  const rows = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('[data-zone-id]'))
+  expect(rows.map(row => row.dataset.zoneId)).toEqual([home.zoneId, zoneId])
+  expect(rows[0]?.textContent).toContain(original.title)
+  expect(rows[0]?.closest('.workspace-zone-item')?.querySelectorAll('button')).toHaveLength(1)
+  await act(async () => rows[0]!.click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: home.zoneId, topicId: original.id })
+})
+
+it('keeps the selected workface and unsent draft when the original binding changes before the click', async () => {
+  const before = useAppStore.getState()
+  const topic = desktopProjectCatalog(before).byZone.get(zoneId)!
+  const focus = vi.spyOn(before, 'executeControl')
+  const issue = vi.spyOn(before, 'reportError')
+  useAppStore.setState({ spaceZoneBindings: { ...before.spaceZoneBindings,
+    [zoneId]: { ...before.spaceZoneBindings[zoneId]!, relations: { [spaceId]: false } } } })
+  await openDirectoryTopic(topic)
+  expect(focus).not.toHaveBeenCalled()
+  expect(issue).toHaveBeenCalled()
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before.workbenchSpaceSelection)
+  expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
+})
