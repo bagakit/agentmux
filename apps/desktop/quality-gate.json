@@ -639,7 +639,8 @@
     "project-topic-management": "apps/desktop/test/project-topic-lifecycle.test.tsx",
     "project-work-context": "apps/desktop/test/work-context.test.tsx",
     "project-actions": "apps/desktop/test/topic-object-menu.test.tsx",
-    "workspace-directory-retry": "apps/desktop/test/remote-workspace-read-resilience.test.tsx"
+    "workspace-directory-retry": "apps/desktop/test/remote-workspace-read-resilience.test.tsx",
+    "topic-project-ownership": "apps/desktop/test/space-create-topic.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1109,7 +1110,8 @@
       "project-topic-management",
       "project-work-context",
       "project-actions",
-      "workspace-directory-retry"
+      "workspace-directory-retry",
+      "topic-project-ownership"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1168,5 +1170,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "932461aef622a241c13172edda8031f5fd892356553e6def4464b83f840e740c"
+  "revision": "964a040df4efa515c204c155f5576741dbf6a31a0e8eed3f4c4d2fd73ed123c6"
 }
