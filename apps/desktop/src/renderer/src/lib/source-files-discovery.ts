@@ -4,9 +4,10 @@ import { api } from './api'
 import { sourceFilesQuery, sourceFilesMappingMatches } from '../../../shared/source-files'
 import { sourceFilesWorkspaceMatches } from './source-files-workbench'
 import type { SourceFilesInput, SourceFilesInputs } from './source-files-workbench'
-import { originalSpaceWorkspace } from './original-space-navigation'
+import { isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, originalSourceEntryForSelection, originalSpaceWorkspace } from './original-space-navigation'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
 import type { WorkspaceRecord } from '../../../shared/contracts'
+import type { SourceFilesResolution } from '../../../shared/source-files'
 
 type State = Pick<AppState, 'config' | 'sourceFilesInputs' | 'documents' | 'mountedSpaceInputs' | 'mountedSpaceObservations' | 'activeWorkspaceId' | 'workbenchSpaceSelection'>
 /** Error/status updates invalidate an in-flight reader but do not change its cached namespace. */
@@ -26,6 +27,32 @@ function hasOriginalSource(state: State, workspaceId: string): boolean {
     Object.values(state.sourceFilesInputs.readSources ?? {}).some(pointer => pointer.workspaceId === workspaceId) ||
     Object.entries(state.documents).some(([key, document]) => key.startsWith(workspaceId + '\0') && document.readSource))
 }
+
+/** An ordinary SSH directory already has a reader. Source discovery must not delay its retry. */
+export function independentDirectoryReader(state: State, workspace: WorkspaceRecord): boolean {
+  const configured = state.config?.workspaces.find(item => item.id === workspace.id)
+  return sourceFilesWorkspaceMatches(workspace, configured) &&
+    state.config?.hosts.some(host => host.id === workspace.hostId && host.kind === 'ssh') === true &&
+    !(state.workbenchSpaceSelection?.workspaceId === workspace.id && state.workbenchSpaceSelection.sourceRuntimeId) &&
+    !isOriginalSourceWorkspaceProjection(workspace.id) && !isOriginalSourceFileWorkspace(workspace.id) &&
+    !originalSourceEntryForSelection(state, workspace.id) &&
+    !hasOriginalSource(state, workspace.id)
+}
+
+export async function retryWorkspaceDirectory(state: State & Pick<AppState, 'resolveFilesSource'>,
+  workspaceId: string, workspace: WorkspaceRecord | undefined, refresh: () => Promise<void>, onSource?: (result: SourceFilesResolution) => void) {
+  const independent = workspace?.id === workspaceId && independentDirectoryReader(state, workspace)
+  const check = state.resolveFilesSource(workspaceId).then(onSource)
+  if (independent) {
+    const [source, directory] = await Promise.allSettled([check, refresh()])
+    if (source.status === 'rejected') throw source.reason
+    if (directory.status === 'rejected') throw directory.reason
+  } else {
+    await check
+    await refresh()
+  }
+}
+
 async function sourceListing(workspaceId: string, path: string, mode: 'directory' | undefined, get: () => State) {
   const before = get(), input = before.sourceFilesInputs.selections[workspaceId]
   if (!input) { if (hasOriginalSource(before, workspaceId)) throw sourceUnavailable(); return null }

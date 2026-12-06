@@ -25,6 +25,7 @@ import { fileActionLocation, originalNativeFileResource, sourceFileNativeHost, s
 import { isFolderWorkspace, isScratchWorkspaceId } from '../../../shared/contracts'
 import { scratchTopicIdFromDirectoryName, scratchWorkspaceFilePath } from '@agentmux/host/mote-model'
 import { api } from '../lib/api'
+import { retryWorkspaceDirectory } from '../lib/source-files-discovery'
 import { getFileTypeIcon } from '../lib/file-type-icons'
 import { documentKey } from '../lib/workbench-tabs'
 import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
@@ -1282,8 +1283,10 @@ export function FileExplorer({
               <span>{tree.rootError}</span>
               <div className="tree-empty__actions">
                 <button className="small-button" onClick={() => {
-                  const check = workspaceId && !objectDirectory ? useAppStore.getState().resolveFilesSource(workspaceId) : Promise.resolve()
-                  void check.then(() => refreshExplorer()).catch(reportError)
+                  const retry = workspaceId && !objectDirectory
+                    ? retryWorkspaceDirectory(useAppStore.getState(), workspaceId, workspace, refreshExplorer)
+                    : refreshExplorer()
+                  void retry.catch(reportError)
                 }}>Retry</button>
                 {workspace?.hostId === 'local' && !isScratchWorkspaceId(workspace.id) && isFolderWorkspace(workspace) ? (
                   <button className="small-button" disabled={relinking} onClick={() => void rebindWorkspacePath()}>

@@ -3,6 +3,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { isFolderWorkspace, isScratchWorkspaceId, type WorkspaceRecord } from '../../../shared/contracts'
 import type { FileReadResource } from '@agentmux/core/files'
 import { fileExplorerContains } from '../lib/file-explorer-scope'
+import { independentDirectoryReader, retryWorkspaceDirectory } from '../lib/source-files-discovery'
 import type { SourceFilesResolution } from '../../../shared/source-files'
 import { openSourceDirectoryProject, registeringSourceProject, sourceProjectKey } from '../lib/source-directory-project'
 import type { SourceFolderRequest } from '../lib/source-files-workbench'
@@ -35,12 +36,21 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
   const folderRequests = useAppStore(state => state.sourceFilesInputs.folderRequests)
   const [result, setResult] = useState<SourceFilesResolution | null>(null)
   const [issue, setIssue] = useState<string | null>(null), [busy, setBusy] = useState(false)
+  const directoryBusy = busy && (!externalRetry || !!objectDirectory || !independentDirectoryReader(useAppStore.getState(), workspace))
   const check = async () => {
+    // The directory can have failed again while its independent Source observation is still pending.
+    if (busy) {
+      if (externalRetry && !objectDirectory && independentDirectoryReader(useAppStore.getState(), workspace)) {
+        await externalRetry().catch(cause => setIssue(cause instanceof Error ? cause.message : String(cause)))
+      }
+      return
+    }
     setBusy(true)
     try {
-      if (!objectDirectory) setResult(await useAppStore.getState().resolveFilesSource(workspace.id))
+      if (objectDirectory) await externalRetry?.()
+      else if (externalRetry) await retryWorkspaceDirectory(useAppStore.getState(), workspace.id, workspace, externalRetry, setResult)
+      else setResult(await useAppStore.getState().resolveFilesSource(workspace.id))
       setIssue(null)
-      await externalRetry?.()
     }
     catch (cause) { setIssue(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
@@ -80,8 +90,8 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
       description={externalIssue ? 'The directory read failed. Open editors stay available.'
         : registration ? 'Connect to create, move or delete files. Open editors stay available.'
         : registrationUnknown ? 'The original registration is saved for checking.' : 'Open editors stay available.'}
-      actions={externalIssue ? <button type="button" className="small-button" disabled={busy} onClick={() => void check()}>
-        {busy ? 'Retrying…' : 'Retry Files'}
+      actions={externalIssue ? <button type="button" className="small-button" disabled={directoryBusy} onClick={() => void check()}>
+        {directoryBusy ? 'Retrying…' : 'Retry Files'}
       </button> : registration ? <button type="button" className="small-button" disabled={busy} onClick={() => {
         setBusy(true)
         void useAppStore.getState().useFilesSourceFolder(workspace.id, registration).then(value => { setResult(value); setIssue(null) }, cause => { setIssue(cause instanceof Error ? cause.message : String(cause)) }).finally(() => setBusy(false))
