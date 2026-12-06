@@ -185,6 +185,8 @@ Codex 保存的 rollout 由首条 `session_meta` 中的 `history_mode` 声明格
 - 异步 `AgentMessage` 的 `delivery` 表达交付方式。普通通知按原 `content` 呈现并保留消息阶段，问答控件需要经 Provider 核验的原 `questions` 数据。
 - 有界的 app-server indexed history（[app-server-native-history.ts](../../packages/providers/src/app-server/native-history.ts)）要求 `thread/read` 返回的 `historyMode` 为 `paginated`，否则页读取报告 `AGENT_SESSION_HISTORY_UNSUPPORTED`，精确记录读取报告记录不受支持；保存的 JSONL 读取不依赖这个 helper。
 
+[Codex 保存历史](../../packages/providers/src/codex/saved-history.ts)中，`multi_agent_v1` 工具会用 user 角色承载回报。适配器核对非客户端写入标记、单个输入项对应的 `multi_agent.subagent_notification` 类型和工具来源后，按原生格式取发送者与可读正文的[阅读区间](../specs/conversation-protocol.md)。未知封装保留原文与诊断。用户粘贴的同形文本不建立协作身份，回报中的状态不判定主回合结果。
+
 原生协作回报由 Provider 的历史适配解释，沿 `collaboration.kind = message` 保留 source、发送者、接收者、记录与回合；[`session-history`](../../packages/core/src/session-history.ts) 核对其原生命名空间，[对话语义流](../../packages/conversation/src/conversation-stream.ts) 把它当作真实的消息边界，不借用父 Session 的作者。共同的 `ConversationView` 显示原生参与者与正文，不以 actor 字符串查询 AgentMux 身份或补头像。没有消息关联的 Hook 快照仍是独立的观察；[`conversation-reply-preview`](../../packages/client-ui/src/lib/conversation-reply-preview.ts) 只生成有界的阅读摘要，不持有关联或正文事实。
 
 ### 原生结果的接线与能力边界
