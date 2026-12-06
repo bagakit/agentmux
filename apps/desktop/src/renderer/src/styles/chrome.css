@@ -91,29 +91,29 @@
   opacity: .78;
 }
 .sidebar__heading-actions { display: flex; align-items: center; gap:1px; }
-.project-rail-group { display: grid; align-content: start; gap: var(--sp-1); }
-.project-rail-group + .project-rail-group { margin-top: var(--sp-2); }
+.project-rail-group { display: grid; align-content: start; gap: 0; }
+.project-rail-group + .project-rail-group { margin-top: var(--sp-1); }
 /* Path grouping is a real level, with no decorative tree spine. */
 .project-rail-group__header {
   --rail-depth: 1;
-  width: 100%; min-width: 0; min-height: var(--rail-row-min);
+  width: 100%; min-width: 0; min-height: calc(var(--rail-row-min) - 2px);
   display: flex; align-items: center;
   padding: 0 var(--sp-2); padding-left: calc(var(--sp-2) + var(--rail-depth) * var(--rail-indent));
   border: 0; border-radius: var(--radius-sm);
   color: var(--text-3); background: transparent; font-size: var(--fs-micro);
-  text-align: left; cursor: pointer;
-  transition: color .12s ease;
+  text-align: left; cursor: pointer; opacity: .72;
+  transition: color .12s ease, opacity .12s ease;
 }
 /* 只提亮文字，**不上填充**：填充是项目行表达 hover 与选中的手段，分组头借了它就又变回"一行条目"。 */
-.project-rail-group__header:hover { color: var(--text-2); }
+.project-rail-group__header:hover, .project-rail-group__header:focus-visible { color: var(--text-2); opacity: 1; }
 .project-rail-group__identity { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--rail-icon) minmax(2em, 1fr) minmax(0, auto); align-items: center; gap: var(--sp-3); }
 /* 大写 + 字距是"分类标签"的写法，与 .sidebar__section-heading 同族。字重压在 560：它比项目名的
    620 轻，密度合同要的就是这个次序。 */
 .project-rail-group__label {
   min-width: 0;
   overflow: hidden;
-  font-size: var(--fs-micro); font-weight: 500;
-  letter-spacing: .04em; text-transform: none;
+  font-size: var(--fs-micro); font-weight: 450;
+  letter-spacing: .02em; text-transform: none;
   text-overflow: ellipsis; white-space: nowrap;
 }
 /* 折叠后的角标与项目行的角标同形，因为它答的是同一个问题（里面有没有人在等你）。它复用

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type CSSProperties } from 'react'
 import type { TopicCategory } from '@agentmux/core/control'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
@@ -69,7 +69,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
     onCopyLink: () => void copyTextToClipboard(formatSpaceAddress({ spaceId: category.spaceId }), useAppStore.getState().reportError) }
   return <TopicCategoryContextMenu {...actions}>
     <div className="project-rail-entry" data-space-entry>
-      <div className="project-rail-row-shell space-category-heading">
+      <div className="project-rail-row-shell space-category-heading" style={{ '--rail-depth': 1 } as CSSProperties}>
         <ProjectPathButton name={category.title} detail={category.hostId + ' · ' + category.directoryPath} type="button"
           className={'project-rail-row' + (active ? ' project-rail-row--active' : '')}
           aria-label={category.title + ' overview'} aria-current={active ? 'page' : undefined}
