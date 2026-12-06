@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { projectWorkspaces } from '../lib/workspace-projects'
-import { goalNextStepFact, type GoalNextStepFact, type GoalStage } from '../lib/goal-presentation'
+import { goalNextStepFact, goalReadingTarget, type GoalNextStepFact, type GoalStage } from '../lib/goal-presentation'
 import { GOAL_GROUP_LABELS, goalGroupSummary, groupGoals } from '../lib/goal-groups'
 import { adjacentGoalId, createGoalRetainedStartsSelector, goalQueuePosition, stageIndex, stageTransitions } from '../lib/goal-navigation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -183,7 +183,7 @@ export function GlobalBoardSurface() {
   }
   function closeoutAction(demand: DemandProjection, action: GoalNextStepFact['action'] = goalNextStepFact(demand, retainedStarts[demand.id]).action, compact = false, tone?: 'you' | 'attention') {
     if (acknowledgementFailed(demand.id) || !demand.closureBasis ||
-        action !== 'handoff') return null
+        action !== 'handoff' && action !== 'assign') return null
     return <GoalCloseoutHandoff goalId={demand.id} delivery={demand.closeoutHandoff?.delivery} pending={Boolean(motePending[demand.id])}
       error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined} compact={compact} {...(tone ? { tone } : {})}
       onHandoff={() => void openMote(demand.id, 'closeout')} onOpen={() => void openMote(demand.id)} />
@@ -191,27 +191,35 @@ export function GlobalBoardSurface() {
   function rowAction(demand: DemandProjection, fact: GoalNextStepFact, compact = false) {
     const action = fact.action
     const tone = fact.stage === 'you' ? 'you' : fact.stage === 'attention' ? 'attention' : undefined
-    const entry = (label: string, compactLabel: string, icon: 'review' | 'tickets' | 'refresh', section?: 'plan' | 'results') => {
+    const entry = (label: string, compactLabel: string, icon: 'review' | 'tickets' | 'refresh') => {
       const Icon = icon === 'review' ? ReviewActionIcon : icon === 'tickets' ? ThemeObjectListIcon : RefreshActionIcon
       return <div className="goal-next-action" data-goal-action-tone={tone}>
         <Button type="button" data-goal-next-entry={demand.id} title={compact ? label : undefined} aria-label={compact ? label : undefined} onClick={event => {
           selectedRowRef.current = event.currentTarget
-          setSelectedDemand(demand.id, section)
+          setSelectedDemand(demand.id, acknowledgementFailed(demand.id) ? undefined : goalReadingTarget(action))
         }}>{compact ? <><Icon size={12} aria-hidden="true" /><span className="goal-next-action__label">{compactLabel}</span></> : label}</Button>
       </div>
     }
     if (acknowledgementFailed(demand.id)) return entry('Check acknowledgement', 'Check', 'refresh')
     if (action === 'answer') return entry('Decide', 'Decide', 'review')
+    if (action === 'assign') return entry('Review assignment', 'Assign', 'tickets')
+    if (action === 'handoff' && compact && !demand.closeoutHandoff && !moteErrors[demand.id] && !motePending[demand.id])
+      return entry('Review handoff', 'Handoff', 'review')
     if (action === 'handoff') return closeoutAction(demand, action, compact, tone)
+    if (action === 'clarify') return entry('Clarify goal', 'Clarify', 'review')
+    if (action === 'inspect-loop') return entry('Review delivery', 'Delivery', 'refresh')
+    if (action === 'inspect-work') return entry('View original work', 'View work', 'tickets')
+    if (action === 'verify-scope') return entry('Check coverage', 'Coverage', 'review')
+    if (action === 'review-results' && fact.mark === 'unknown') return entry('Review missing evidence', 'Evidence', 'review')
     if (action === 'review-results' || action === 'review-proposal')
-      return entry(action === 'review-results' ? 'Review results' : 'Review proposal', action === 'review-results' ? 'Review' : 'Proposal', 'review', 'results')
-    if (action === 'view-ready') return entry('View ready Tickets', 'Tickets', 'tickets', 'plan')
+      return entry(action === 'review-results' ? 'Review results' : 'Review proposal', action === 'review-results' ? 'Review' : 'Proposal', 'review')
+    if (action === 'view-ready') return entry('View ready Tickets', 'Tickets', 'tickets')
     return null
   }
   function renderRow(demand: DemandProjection) {
     const fact = goalNextStepFact(demand, retainedStarts[demand.id])
-    return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} fact={fact}
-      nextAction={!selectedDemandId ? rowAction(demand, fact, compactGoals) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={compactGoals || Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} />
+    return <GoalRow key={demand.id} board={view === 'board'} demand={demand} fact={fact}
+      nextAction={rowAction(demand, fact, compactGoals)} showAction={!selectedDemandId} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={compactGoals || Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} />
   }
 
   const search = <SearchInput className="goals-search" ref={searchRef} aria-label={tickets ? 'Search tickets' : 'Search goals'} placeholder={tickets ? 'Search…' : 'Search goals…'}
@@ -225,7 +233,7 @@ export function GlobalBoardSurface() {
       if (step) { event.preventDefault(); moveFocus(row, step); return }
     }
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
-    if ((event.target as HTMLElement).closest('[role="menu"], [role="dialog"]')) return
+    if ((event.target as HTMLElement).closest('[role="menu"], [role="listbox"], [role="dialog"]')) return
     if (!tickets && filtersOpen) { setFiltersOpen(false); queueMicrotask(() => filterRef.current?.focus()) }
     else if (selectedDemand && !['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)) closeDetail()
   }}>

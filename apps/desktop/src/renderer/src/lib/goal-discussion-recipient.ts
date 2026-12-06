@@ -56,17 +56,30 @@ export function useGoalDiscussionRecipient(goalId: string) {
 
 /** Presentation for one exact canonical recipient; absence never selects a replacement. */
 export function useGoalAgentPresentation(agentSessionId: DemandAgentReference | null | undefined, hostId?: string) {
-  const presentation = useAppStore(useShallow(state => {
-    if (typeof agentSessionId !== 'string' || !agentSessionId || hostId === undefined) return null
-    const matches = (agentSessionPresentationIndex(state.sessions).get(agentSessionId) ?? []).filter(session => session.control.agentSessionId === agentSessionId &&
-      session.control.hostId === session.hostId && session.control.hostId === hostId)
-    const session = matches.length === 1 ? matches[0] : undefined
-    return session ? { id: session.id, label: session.label, providerId: session.providerId, hostId: session.control.hostId, toolExecution: session.toolExecution ?? null, workPlacement: session.workPlacement, workspacePath: session.workspacePath } : null
-  }))
+  const select = useMemo(() => {
+    type Sessions = ReturnType<typeof useAppStore.getState>['sessions']
+    const read = (sessions: Sessions) => {
+      if (typeof agentSessionId !== 'string' || !agentSessionId || !hostId) return null
+      const matches = agentSessionPresentationIndex(sessions).forAgent(hostId, agentSessionId)
+        .filter(session => session.hostId === hostId)
+      const session = matches.length === 1 ? matches[0] : undefined
+      return session ? { id: session.id, label: session.label, providerId: session.providerId, hostId,
+        runId: session.control.run.runId, toolExecution: session.toolExecution ?? null,
+        workPlacement: session.workPlacement, workspacePath: session.workspacePath } : null
+    }
+    // Only the immutable Session inventory can change the target. Prompt and name
+    // revisions below remain independent of the inventory and of each other.
+    let previous: Sessions | undefined, result: ReturnType<typeof read> = null
+    return ({ sessions }: { sessions: Sessions }) => {
+      if (sessions !== previous) { result = read(sessions); previous = sessions }
+      return result
+    }
+  }, [agentSessionId, hostId])
+  const presentation = useAppStore(useShallow(select))
   const userName = useAppStore(state => presentation ? state.agentNames[presentation.id] : undefined)
   const firstPrompt = useAppStore(useMemo(() => presentation ? createFirstPromptSelector(presentation.id) : () => null, [presentation?.id]))
   return { name: agentSessionId && typeof agentSessionId !== 'string' ? demandAgentReferenceLabel(agentSessionId) : presentation ? agentDisplayName({ userName, firstPrompt, fallbackLabel: presentation.label, providerLabel: presentation.providerId }) : null,
-    hostId: presentation?.hostId ?? null, toolExecution: presentation?.toolExecution ?? null, workPlacement: presentation?.workPlacement, workspacePath: presentation?.workspacePath }
+    hostId: presentation?.hostId ?? null, runId: presentation?.runId ?? null, toolExecution: presentation?.toolExecution ?? null, workPlacement: presentation?.workPlacement, workspacePath: presentation?.workspacePath }
 }
 
 export function useGoalAgentName(agentSessionId: string | null | undefined, hostId?: string): string | null {

@@ -32,9 +32,10 @@ import { parseGoalApprovalObservation } from './goal-approval.js'
 import { parseDemandParticipations, parseDemandCreationOrigin, parseGoalCloseoutHandoff, parseGoalDecisionAction, parseGoalDecisionRequests, assertGoalDecisionNotices } from '@agentmux/demand/goals'
 import type { GoalDiscussionMode } from '@agentmux/demand'
 import { parseDemandContentReferences } from '@agentmux/demand/content-references'
-import { parseGoalContinuationLoop } from './continuous-progress-scheduler.js'
+import { parseGoalResult } from '@agentmux/demand/goal-grounding'
+import { parseGoalContinuationLoop, readGoalLoopSummary } from './continuous-progress-scheduler.js'
 import { isPendingMessageOperation, parsePendingMessage } from './pending-message-control.js'
-import { parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, currentGoalClosure, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGoalWorkRound, parseGrounding, parseGroundingProposal, parseUnknownGoalResults } from '@agentmux/demand/goals'
+import { parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, currentGoalClosure, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGoalWorkRound, parseGroundingProposal, parseUnknownGoalResults } from '@agentmux/demand/goals'
 import { validateAgentPromptCondition } from './agent-prompt-condition.js'
 import { parseBrowserResultReadInput, parseBrowserResultReadProjection } from './browser-result-read.js'
 import { BROWSER_COMPLETION_UNAVAILABLE_WARNING, parseBrowserCompletionFacts } from './browser-completion-facts.js'
@@ -1190,7 +1191,7 @@ function parseDemand(value: unknown): AgentMuxDemand {
   const relatedKeys = new Set(sessionIds.map(demandAgentReferenceKey)), assignedKeys = new Set(assigneeSessionIds.map(demandAgentReferenceKey))
   if (assigneeSessionIds.some(ref => !relatedKeys.has(demandAgentReferenceKey(ref))) || supervisorSessionId !== null && !assignedKeys.has(demandAgentReferenceKey(supervisorSessionId))) throw new AgentMuxError('Control Goal collaboration relations are inconsistent.', 'CONTROL_PROTOCOL_ERROR')
   let participations: AgentMuxDemand['participations'], creationOrigin: AgentMuxDemand['creationOrigin']
-  let goalFacts: Pick<AgentMuxDemand, 'alignment' | 'grounding' | 'acceptedResults' | 'closures' | 'workRound' | 'cancelledAt' | 'decisionRequests' | 'closureBasis' | 'closeoutHandoff' | 'dispatches' | 'delegations' | 'progressUpdates' | 'patrols' | 'plan'> = {}
+  let goalFacts: Pick<AgentMuxDemand, 'alignment' | 'grounding' | 'resultScope' | 'acceptedResults' | 'closures' | 'workRound' | 'cancelledAt' | 'decisionRequests' | 'closureBasis' | 'closeoutHandoff' | 'dispatches' | 'delegations' | 'progressUpdates' | 'patrols' | 'plan'> = {}
   try {
     participations = parseDemandParticipations(source.participations)
     creationOrigin = source.creationOrigin === undefined ? undefined : parseDemandCreationOrigin(source.creationOrigin)
@@ -1202,7 +1203,7 @@ function parseDemand(value: unknown): AgentMuxDemand {
       ...(source.patrols === undefined ? {} : { patrols: parseDemandPatrols(source.patrols) }),
       ...(source.plan === undefined ? {} : { plan: parseGoalPlan(source.plan) }),
       ...(source.alignment === undefined ? {} : { alignment: parseAlignment(source.alignment) }),
-      ...(source.grounding === undefined ? {} : { grounding: parseGrounding(source.grounding) }),
+      ...parseGoalResult(source.grounding, source.resultScope),
       ...(source.acceptedResults === undefined ? {} : { acceptedResults: parseAcceptedGoalResults(source.acceptedResults) }),
       ...(source.closures === undefined ? {} : { closures: parseGoalClosures(source.closures) }),
       ...(source.closeoutHandoff === undefined ? {} : { closeoutHandoff: parseGoalCloseoutHandoff(source.closeoutHandoff) }),
@@ -1217,9 +1218,7 @@ function parseDemand(value: unknown): AgentMuxDemand {
     throw new AgentMuxError(error instanceof Error ? error.message : 'Control Goal facts are invalid.', 'CONTROL_PROTOCOL_ERROR')
   }
   const planStateRead = parseOwnerGoalPlanState(source.planState, goalFacts.plan, goalFacts.delegations ?? [], source.planStateIssue)
-  const loop = source.goalLoop as AgentMuxDemand['goalLoop']
-  const goalLoop = loop && typeof loop.loopId === 'string' && loop.loopId.length > 0 && Number.isSafeInteger(loop.revision) && loop.revision >= 1 &&
-    ['running', 'paused', 'waiting'].includes(loop.state) ? { loopId: loop.loopId, revision: loop.revision, state: loop.state } : undefined
+  const goalLoop = readGoalLoopSummary(source.goalLoop)
   let addressRead: Pick<AgentMuxDemand, 'address' | 'addressIssue'> = {}
   try {
     if (source.address !== undefined) {

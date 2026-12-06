@@ -493,6 +493,7 @@ export type AgentMuxDemand = {
   planState?: import('@agentmux/demand/goal-plan').GoalPlanState
   /** Transient read diagnostic for this Goal's unavailable derivation; it does not change saved facts. */
   planStateIssue?: string
+  resultScope?: import('@agentmux/demand/goal-grounding').GoalResultScope
   goalLoop?: import('./continuous-progress-scheduler.js').GoalLoopSummary
   activities?: AgentMuxDemandActivity[]
   decisions?: import('@agentmux/demand').DemandDecision[]

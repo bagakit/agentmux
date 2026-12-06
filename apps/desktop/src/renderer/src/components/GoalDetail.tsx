@@ -31,7 +31,7 @@ import { useGoalDiscussionRecipient } from '../lib/goal-discussion-recipient'
 import { editGoalDraft, saveGoalDrafts } from '../lib/goal-edit-drafts'
 import { GoalActivity } from './GoalActivity'
 import { GoalAcknowledgementRecovery, GoalAlignment, type GoalAcknowledgementFeedback } from './GoalAlignment'
-import { goalHasOriginalWork, goalNextStepFact, goalReadyTickets } from '../lib/goal-presentation'
+import { goalHasOriginalWork, goalNextStepFact, goalReadingTarget, goalReadyTickets } from '../lib/goal-presentation'
 import { GOAL_GROUP_LABELS, GoalStageMark } from '../lib/goal-groups'
 import type { GoalQueuePosition } from '../lib/goal-navigation'
 import type { GoalStage } from '../lib/goal-presentation'
@@ -80,7 +80,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const [timelineReading, setTimelineReading] = useState<{
     kind: 'confirmation'; restoreFocus: () => void
   } | { kind: 'coordination'; reveal: GoalCoordinationReveal; restoreFocus: () => void } | null>(null)
-  const jumpedToScrollTop = useRef<number | null>(null)
+  const readingJump = useRef<{ top: number; target: HTMLElement } | null>(null)
   const [readingSection, setReadingSection] = useState<GoalReadingSection>('plan')
   const refreshDemand = useAppStore(state => state.refreshDemand)
   const [activityIssue, setActivityIssue] = useState<string>()
@@ -98,7 +98,8 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const hasActivity = Boolean(demand.activities?.length || demand.decisions?.length)
   const hasExecution = (!goalConclusion(demand).closed && !goalWorkEnded(demand.status)) || retainedStart !== undefined || goalHasOriginalWork(demand)
     || Boolean(demand.delegationObservationIssue || demand.delegationReadCut && demand.delegationReadCut.goalUpdatedAt < demand.updatedAt)
-  const visibleSection = (readingSection === 'activity' && !hasActivity || readingSection === 'execution' && !hasExecution) ? 'plan' : readingSection
+  const reportId = demand.grounding?.submissionId
+  const visibleSection = (readingSection === 'results' && !reportId || readingSection === 'activity' && !hasActivity || readingSection === 'execution' && !hasExecution) ? 'plan' : readingSection
   const toolbarRef = useRef<HTMLElement>(null)
   const supervisorToggle = useRef<HTMLButtonElement>(null)
   const previousReadingTop = useRef<number | null>(null)
@@ -135,7 +136,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     if (focus) useAppStore.setState({ goalReadingEntry: null })
     const margin = Number.parseFloat(getComputedStyle(section).scrollMarginTop) || 0
     detail.scrollTop = Math.max(0, detail.scrollTop + section.getBoundingClientRect().top - detail.getBoundingClientRect().top - margin)
-    if (destination) jumpedToScrollTop.current = detail.scrollTop
+    readingJump.current = destination ? { top: detail.scrollTop, target: section } : null
     if (focus) section.focus({ preventScroll: true })
   }
   function revealWork(section: HTMLElement | null, focus = true) {
@@ -144,11 +145,16 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     setShowSupervisor(false)
     requestAnimationFrame(() => revealSection(section, focus))
   }
+  function currentReport() {
+    return resultsRef.current?.querySelector<HTMLElement>('[data-goal-grounding-submission]') ?? null
+  }
   function revealGoalReview(definition: boolean) {
     const section = resultsRef.current
+    const clarification = definition && section?.querySelector<HTMLElement>('[data-goal-clarification]')
+    if (clarification) { revealWork(clarification); return }
     const details = definition ? section?.querySelector<HTMLDetailsElement>('.goal-review__disclosure') : null
     if (details) details.open = true
-    const report = !definition ? section?.querySelector<HTMLElement>('[data-goal-grounding-submission]') : null
+    const report = definition ? null : currentReport()
     revealWork(report ?? section)
   }
   function revealOriginalWork(source: { kind: 'start' | 'delegation' | 'patrol'; operationId: string }, readRecord = false) {
@@ -183,7 +189,9 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
         detail.scrollTop = target === side ? 0 : Math.max(0, detail.scrollTop + target.getBoundingClientRect().top
           - detail.getBoundingClientRect().top - (toolbarRef.current?.offsetHeight ?? 0) - 12)
       } else if (target !== side) {
-        side.scrollTop += target.getBoundingClientRect().top - side.getBoundingClientRect().top
+        const bounds = target.getBoundingClientRect(), viewport = side.getBoundingClientRect()
+        if (bounds.top < viewport.top || bounds.bottom > viewport.bottom)
+          side.scrollTop += bounds.top - viewport.top - 12
       }
       if (focus) target.focus({ preventScroll: true })
     }
@@ -220,7 +228,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   function revealAttempt(nodeId: string, operationId: string, trigger: HTMLButtonElement, reviewDelivery = false) {
     previousReadingTop.current = null
     setShowSupervisor(false)
-    jumpedToScrollTop.current = null
+    readingJump.current = null
     setReadingSection('plan')
     setPlanReveal({ target: { nodeId, attemptId: operationId }, trigger, reviewDelivery,
       ...(showSupervisor ? { restore: () => revealSupervisor(false) } : {}) })
@@ -229,14 +237,22 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     const detail = detailRef.current
     if (!detail || showSupervisor) return
     let frame: number | null = null
-    const roots = [planRef.current, overviewRef.current, executionRef.current, activityRef.current]
+    const roots = [planRef.current, overviewRef.current, currentReport(), executionRef.current, activityRef.current]
     function updateReadingSection() {
       frame = null
-      if (jumpedToScrollTop.current === detail!.scrollTop) return
-      jumpedToScrollTop.current = null
-      const sections = roots.filter((section): section is HTMLElement => Boolean(section))
+      const jump = readingJump.current
+      if (jump?.top === detail!.scrollTop && jump.target.isConnected) return
       const viewport = detail!.getBoundingClientRect()
-      if (!viewport.height || !sections.length) return
+      if (!viewport.height) return
+      // A late layout change can shift the scroll offset, especially near the end
+      // of a short report. Keep the reader's focused heading while it is visible.
+      if (jump && jump.target === detail!.ownerDocument.activeElement) {
+        const { top } = jump.target.getBoundingClientRect()
+        if (top >= viewport.top && top < viewport.bottom) return
+      }
+      readingJump.current = null
+      const sections = roots.filter((section): section is HTMLElement => Boolean(section))
+      if (!sections.length) return
       const margin = Number.parseFloat(getComputedStyle(sections[0]!).scrollMarginTop) || 0
       const readingLine = viewport.top + margin + 2
       const positions = sections.map(section => ({ id: section.dataset.goalReadingSection as GoalReadingSection, top: section.getBoundingClientRect().top }))
@@ -255,18 +271,21 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     observer.observe(detail)
     for (const section of roots) if (section) observer.observe(section)
     return () => { detail.removeEventListener('scroll', scheduleReadingSection); observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame) }
-  }, [demand.id, showSupervisor, hasActivity, hasExecution])
+  }, [demand.id, showSupervisor, hasActivity, hasExecution, reportId])
   useLayoutEffect(() => {
     if (!readingEntry || readingEntry.phase !== 'ready' || !readingEntry.section || readingEntry.goalId !== demand.id || revealedEntry.current === readingEntry.token) return
     const state = useAppStore.getState()
     if (state.mainSurface !== 'board' || state.selectedDemandId !== demand.id || state.goalReadingEntry?.token !== readingEntry.token) return
     if (readingEntry.runtimeId !== undefined && readingEntry.runtimeId !== demand.address?.runtimeId || readingEntry.namespace !== undefined && readingEntry.namespace !== demand.address?.namespace) return
-    if (readingEntry.section === 'results') {
+    if (readingEntry.section !== 'plan') {
       const current = goalNextStepFact(demand, retainedStart)
-      if (!acknowledgementFeedback.failure && (current.action === 'review-results' || current.action === 'review-proposal')) {
-        revealedEntry.current = readingEntry.token
-        revealGoalReview(current.action === 'review-proposal')
-      }
+      if (acknowledgementFeedback.failure || goalReadingTarget(current.action) !== readingEntry.section) return
+      revealedEntry.current = readingEntry.token
+      const { source } = current
+      if (readingEntry.section === 'loop') revealSupervisor(true, teamRef.current?.querySelector<HTMLElement>('.goals-continuation'))
+      else if (readingEntry.section === 'work') {
+        if (source.kind === 'start' || source.kind === 'delegation' || source.kind === 'patrol') revealOriginalWork(source)
+      } else revealGoalReview(readingEntry.section === 'definition')
       return
     }
     if (!planRef.current) return
@@ -299,7 +318,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   }
   const finished = demand.status === 'done' || demand.status === 'cancelled'
   const fact = useMemo(() => goalNextStepFact(demand, retainedStart), [demand, retainedStart])
-  const chooseSupervisor = Boolean(closeoutAction && !demand.closeoutHandoff && demand.status !== 'done')
+  const chooseSupervisor = !acknowledgementFeedback.failure && (fact.action === 'assign' || Boolean(closeoutAction && !demand.closeoutHandoff && !finished))
   const supervisorAction = demandExecutionReferences(demand).length ? 'inspect' : 'advance'
   async function assignAndRequest(patch: Parameters<typeof updateDemand>[1], expectedUpdatedAt: number) {
     const selected = patch.supervisorSessionId
@@ -343,7 +362,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const missingDoneReport = demand.status === 'done' && !demand.grounding
   const readReport = Boolean(demand.grounding) && (fact.source.kind === 'results' || fact.source.kind === 'definition' && !demand.alignment)
   const reviewResults = fact.action === 'review-results'
-  const readDefinition = Boolean(demand.alignment) && (fact.source.kind === 'definition' || missingDoneReport && !demand.alignment?.confirmedAt)
+  const readDefinition = fact.action === 'clarify' || Boolean(demand.alignment) && (fact.source.kind === 'definition' || missingDoneReport && !demand.alignment?.confirmedAt)
   const reviewFromPlan = readDefinition && fact.stage === 'you' && projection.revision !== null && visibleSection === 'plan' && !showSupervisor && !acknowledgementFeedback.failure
   const requestFeedback = moteError ? <div className="goals-service" role="status">
     {moteError.mode === 'open' ? 'Goal saved. The discussion could not be opened.' : `${moteError.mode === 'plan' ? 'Planning' : moteError.mode === 'grill' ? 'Goal' : 'Check'} request delivery is unconfirmed. Your goal and current work are kept.`}
@@ -359,8 +378,8 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
         <button type="button" className="goal-outline__back" onClick={onClose} aria-label="Back to goals"><ThemeNavigationBackIcon size={13} aria-hidden="true" />Goals</button>
         {demand.projectName ? <span className="goal-outline__project" title={demand.projectName}><i aria-hidden="true">/</i><span>{demand.projectName}</span></span> : null}
         <i aria-hidden="true">/</i>
-        <GoalReadingOutline current={visibleSection} supervisor={showSupervisor} hasActivity={hasActivity} hasExecution={hasExecution}
-          onNavigate={id => revealWork(readingTargets[id].current)} />
+        <GoalReadingOutline current={visibleSection} supervisor={showSupervisor} hasActivity={hasActivity} hasExecution={hasExecution} hasResults={Boolean(reportId)}
+          onNavigate={id => id === 'results' ? revealGoalReview(false) : revealWork(readingTargets[id].current)} />
       </nav>
       <div className="goal-outline__tools">
         {reviewFromPlan ? <Button type="button" aria-label="Review goal criteria before confirming" onClick={() => revealGoalReview(true)}>Review to confirm</Button> : null}
@@ -413,15 +432,19 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
               {!acknowledgementFeedback.failure && (fact.source.kind === 'plan' || parallelReady > 0) ? <Button type="button" onClick={() => revealWork(planRef.current)}>
                 {parallelReady ? `View ${parallelReady} ready ${parallelReady === 1 ? 'Ticket' : 'Tickets'}` : fact.action === 'view-ready' ? 'View ready Tickets' : 'View plan'}<ThemeNavigationForwardIcon size={13} aria-hidden="true" />
               </Button> : null}
+              {fact.action === 'inspect-loop' && !acknowledgementFeedback.failure ? <Button type="button" onClick={() => revealSupervisor(true, teamRef.current?.querySelector<HTMLElement>('.goals-continuation'))}>Review delivery</Button> : null}
+              {readReport && fact.action === 'clarify' && !acknowledgementFeedback.failure ? <Button type="button" onClick={() => revealGoalReview(false)}>Read results</Button> : null}
               {(readReport || readDefinition && !reviewFromPlan) && !acknowledgementFeedback.failure
-                ? <Button type="button" variant="secondary" onClick={() => revealGoalReview(readDefinition)}>{reviewResults ? 'Review results' : readReport ? 'Read results' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
+                ? <Button type="button" variant="secondary" onClick={() => revealGoalReview(readDefinition)}>{fact.action === 'clarify' ? 'Clarify goal' : fact.action === 'verify-scope' ? 'Check coverage' : reviewResults ? 'Review results' : readReport ? 'Read results' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
               {queue && queue.total > 1 ? <span className="goals-detail__queue" data-goal-queue><span>{GOAL_GROUP_LABELS[queue.stage]} · {queue.index} of {queue.total}</span>{queue.nextId ? <Button type="button" data-goal-queue-next aria-label={`Next goal that ${QUEUE_NAMES[queue.stage]}`} onClick={() => onOpenGoal?.(queue.nextId!)}>Next<ThemeNavigationForwardIcon size={13} /></Button> : null}</span> : null}
             </div>
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
           {decision && <GoalDecision key={JSON.stringify([demand.id, decision.id])} demand={demand} request={decision} />}
-          {chooseSupervisor ? <div className="goal-handoff-options">{closeoutAction}
-            <button type="button" className="goals-detail__current-work" onClick={() => setInspectorRole('assign-and-request')}>{supervisorAction === 'inspect' ? 'Choose Supervisor to inspect' : 'Choose Supervisor to advance'}</button>
+          {chooseSupervisor ? <div className="goal-handoff-options" data-assignment={fact.action === 'assign' || undefined}>
+            <Button type="button" variant={fact.action === 'assign' ? 'primary' : 'secondary'} className="goals-detail__current-work" onClick={() => setInspectorRole('assign-and-request')}>{supervisorAction === 'inspect' ? 'Choose Supervisor to inspect' : 'Choose Supervisor to advance'}</Button>
+            {fact.action === 'assign' ? <span className="goals-caption">The selected Supervisor checks existing work and coordinates the remaining tasks.</span> : null}
+            {closeoutAction}
           </div> : closeoutAction}
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}

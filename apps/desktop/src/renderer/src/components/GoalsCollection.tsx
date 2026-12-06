@@ -10,7 +10,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { currentDemandIndex, currentDemandKey } from '../lib/goal-current-work'
-import type { GoalNextStepFact, GoalNextStepSource, GoalStage } from '../lib/goal-presentation'
+import { goalReadingTarget, type GoalReadingTarget, type GoalNextStepFact, type GoalNextStepSource, type GoalStage } from '../lib/goal-presentation'
 import type { GoalFreshness } from '../lib/goal-freshness'
 import { GOAL_GROUP_LABELS, GoalStageMark, type GoalGroup } from '../lib/goal-groups'
 import { goalNeedsCloseout, type DemandProjection, type GoalBoardColumn } from '../lib/global-demand-board'
@@ -88,15 +88,15 @@ function BoardNextOwner({ row, demand }: { row: GoalResponsibilityRow; demand: D
 }
 
 /** One Goal reading unit shared by the list and board. */
-export function GoalRow({ demand, fact, nextAction, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; fact: GoalNextStepFact; nextAction?: ReactNode; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: (row: HTMLDivElement, section?: 'results') => void; compact?: boolean }) {
+export function GoalRow({ demand, fact, nextAction, showAction = true, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; fact: GoalNextStepFact; nextAction?: ReactNode; showAction?: boolean; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: (row: HTMLDivElement, section?: GoalReadingTarget) => void; compact?: boolean }) {
   const teamDescriptionId = useId(), freshnessId = useId()
-  const inHistory = freshness?.stage === 'history'
+  const inHistory = fact.stage === 'finished' || freshness?.stage === 'history'
   const descriptions = [freshness ? freshnessId : undefined, demand.supervisorSessionId || demand.assigneeSessionIds?.length ? teamDescriptionId : undefined].filter(Boolean).join(' ') || undefined
   const anchor = useRef<HTMLDivElement>(null)
   const [copiedLink, setCopiedLink] = useState<string>()
   const link = demand.address?.goalUrl
   const execution = useAppStore(useShallow((state) => {
-    if (!demand.sessionIds.length && !selectedSessionId) return { unconfirmed: 0, context: null }
+    if (inHistory || !demand.sessionIds.length && !selectedSessionId) return { unconfirmed: 0, context: null }
     const byId = agentSessionPresentationIndex(state.sessions)
     let unconfirmed = 0
     for (const id of demand.sessionIds) {
@@ -112,20 +112,23 @@ export function GoalRow({ demand, fact, nextAction, freshness, selected, selecte
       : fact.confirmed ? work?.state === 'ambiguous' ? fact.attributionAmbiguous ? 'Multiple original executions' : 'Multiple confirmed Goals' : 'Last confirmed input · input unconfirmed' : 'Input unconfirmed'
     return { unconfirmed, context }
   }))
+  const missingLinks = execution.unconfirmed
+    ? `${execution.unconfirmed} linked ${execution.unconfirmed === 1 ? 'Session' : 'Sessions'} unconfirmed` : null
   const nextStep = acknowledgementFailed ? 'Acknowledgement unconfirmed' : fact.text
   const stage = acknowledgementFailed ? 'you' : fact.stage
-  const review = !acknowledgementFailed && (fact.action === 'review-results' || fact.action === 'review-proposal')
-  const select = () => { if (anchor.current) onSelect(anchor.current, review ? 'results' : undefined) }
+  const target = acknowledgementFailed ? undefined : goalReadingTarget(fact.action)
+  const review = target === 'results' || fact.action === 'review-proposal' && !acknowledgementFailed
+  const select = () => { if (anchor.current) onSelect(anchor.current, target) }
   const original = board && !acknowledgementFailed ? boardExecution(fact.source) : undefined
   const responsibility = fact.action !== 'handoff' && original && demand.responsibility?.executions.find(row => sameDemandExecution(original, row.execution))
-  const responsibilityAlert = compact ? goalResponsibilityAlert(demand) : null
+  const responsibilityAlert = compact && !inHistory ? goalResponsibilityAlert(demand) : null
   const hasPlanRing = Boolean(demand.plan && demand.planState?.total)
   const hasLoop = Boolean((board || compact) && demand.goalLoop)
   const hasSignals = hasPlanRing || hasLoop || Boolean(responsibilityAlert)
   const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`}
     data-demand-id={demand.id} data-demand-status={demand.status} data-goal-row-stage={stage}
     data-goal-freshness={freshness?.stage} data-goal-age-muted={demand.status === 'done' || goalNeedsCloseout(demand) || fact.action ? true : undefined}
-    {...(stageChanged ? { 'data-goal-stage-changed': true } : {})} {...(execution.context === 'Current execution' ? { 'data-session-context': true } : {})} aria-pressed={selected} aria-describedby={descriptions} aria-label={review ? `Review ${fact.action === 'review-proposal' ? 'proposal' : 'results'} for ${demand.title}. ${nextStep}` : `Open goal ${demand.title}. ${nextStep}`} onClick={select} onKeyDown={(event) => {
+    {...(stageChanged ? { 'data-goal-stage-changed': true } : {})} {...(execution.context === 'Current execution' ? { 'data-session-context': true } : {})} aria-pressed={selected} aria-describedby={descriptions} aria-label={review ? `Review ${target === 'definition' ? 'proposal' : 'results'} for ${demand.title}. ${nextStep}` : `Open goal ${demand.title}. ${nextStep}`} onClick={select} onKeyDown={(event) => {
     if (event.target !== event.currentTarget) return
     if (board && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
       event.preventDefault()
@@ -152,11 +155,14 @@ export function GoalRow({ demand, fact, nextAction, freshness, selected, selecte
           </span> : null}
           {!compact && responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
           {execution.context ? <span>{execution.context}</span> : null}
-          {execution.unconfirmed ? <span>{execution.unconfirmed} linked {execution.unconfirmed === 1 ? 'Session' : 'Sessions'} unconfirmed</span> : null}
+          {missingLinks && (compact ? <span className="goals-row__missing" title={missingLinks}>
+            <UnknownIcon size={11} aria-hidden="true" /><span aria-hidden="true">{execution.unconfirmed}</span>
+            <span className="goals-visually-hidden">{missingLinks}</span>
+          </span> : <span>{missingLinks}</span>)}
         </div>
         <GoalAgentGroup demand={demand} descriptionId={teamDescriptionId} board={board} compact={compact} />
       </div>
-      {!compact ? <GoalResponsibilitySummary demand={demand} compact /> : null}
+      {!compact && !inHistory ? <GoalResponsibilitySummary demand={demand} compact /> : null}
     </div>
     {selected ? <ThemeStatusSelectedIcon className="goals-row__selected" size={13} aria-label="Selected goal" />
       : board && link && copiedLink === link ? <CopiedIcon className="goals-row__open" size={14} aria-hidden="true" />
@@ -174,7 +180,7 @@ export function GoalRow({ demand, fact, nextAction, freshness, selected, selecte
       </ContextMenu.Content>
     </DocumentOverlayPortal>
   </ContextMenu.Root> : row
-  return nextAction ? <div className="goals-row-with-action">{openCard}{nextAction}</div> : openCard
+  return nextAction ? <div className="goals-row-with-action">{openCard}{showAction ? nextAction : null}</div> : openCard
 }
 
 /** The grouped list, the work-status board and the empty states of the same filtered collection. */

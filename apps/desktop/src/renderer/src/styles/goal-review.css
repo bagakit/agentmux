@@ -21,7 +21,11 @@
 .goal-review--report:has(> .goal-review__disclosure[open]) .goal-review__summary { display: block; overflow: visible; white-space: pre-wrap; }
 .goal-review__counts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
 .goal-review__reported-gaps { margin-block: var(--sp-3); padding-inline: var(--sp-4); border: 1px solid var(--line-soft); border-radius: var(--radius-md); }
-.goal-review__counts > span { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.goal-review__counts > button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.goal-review__counts > button:hover { color: var(--text); }
+.goal-review .goals-result-check { scroll-margin-top: var(--goal-detail-reading-offset); }
+.goal-review .goals-result-check:focus { outline: 2px solid var(--green-text); outline-offset: 2px; }
+.goal-review__counts > :is(span, button) { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .goal-review--report > .goals-inline-actions { margin-block: var(--sp-3); }
 .goal-review--report > .goals-inline-actions:empty { display: none; }
 .goal-review__next { margin-block: var(--sp-4); padding-inline-start: var(--sp-4); border-inline-start: 2px solid var(--line); }
@@ -48,3 +52,11 @@
 .goals-detail__closure p { margin-block: var(--sp-2); overflow-wrap: anywhere; }
 .goal-review__evidence { color: var(--text-3); font-size: var(--fs-meta); }
 .goal-review__evidence > .goals-evidence { padding-inline-start: var(--sp-3); border-inline-start: 1px solid var(--line); }
+
+.goal-review__clarify { margin-block: var(--sp-3); display: grid; gap: var(--sp-3); scroll-margin-top: var(--goal-detail-reading-offset); }
+.goal-review__clarify .goals-open-questions { margin: 0; }
+.goal-review__clarify .goals-open-questions li { line-height: 1.55; overflow-wrap: anywhere; }
+.goals-continuation__history { color: var(--text-2); font-size: var(--fs-meta); }
+.goals-continuation__history summary { cursor: pointer; padding-block: var(--sp-2); }
+
+.goal-review__notes > summary { width: fit-content; max-width: 100%; padding-block: var(--sp-2); cursor: pointer; color: var(--text-2); font-size: var(--fs-meta); }

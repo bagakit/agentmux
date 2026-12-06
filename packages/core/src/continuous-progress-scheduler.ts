@@ -73,8 +73,8 @@ export type ContinuousProgressGoalSource = { kind: 'goal'; goalId: string; align
 export type ContinuousProgressTaskSource = { kind?: 'feature'; root: string; ownerId: string; readerPath: string } | ContinuousProgressGoalSource
 
 /** Facts recorded by the original arrangement owner, never inferred from its explanation. */
-export type ContinuousProgressPauseReason = 'manual' | 'source-disabled' | 'source-changed' | 'goal-wait' | 'execution-ended' |
-  'preparation' | 'input-unconfirmed' | 'persistence-unconfirmed' | 'timing-unrepresentable'
+const pauseReasons = ['manual', 'source-disabled', 'source-changed', 'goal-wait', 'execution-ended', 'preparation', 'input-unconfirmed', 'persistence-unconfirmed', 'timing-unrepresentable'] as const
+export type ContinuousProgressPauseReason = typeof pauseReasons[number]
 export type ContinuousProgressPause = {
   reason: ContinuousProgressPauseReason
   /** Missing on older, already-paused records whose original transition is unknown. */
@@ -85,7 +85,7 @@ export function validateContinuousProgressPause(value: unknown): asserts value i
   const p = value as ContinuousProgressPause | null
   if (!p || typeof p !== 'object' || Array.isArray(p) ||
     Object.keys(p).some(key => !['reason', 'episodeId', 'pausedAt'].includes(key)) ||
-    !['manual', 'source-disabled', 'source-changed', 'goal-wait', 'execution-ended', 'preparation', 'input-unconfirmed', 'persistence-unconfirmed', 'timing-unrepresentable'].includes(p.reason) ||
+    !pauseReasons.includes(p.reason) ||
     (p.episodeId === undefined) !== (p.pausedAt === undefined) ||
     p.episodeId !== undefined && (typeof p.episodeId !== 'string' || !p.episodeId.trim() || /[\0\r\n]/u.test(p.episodeId)) ||
     p.pausedAt !== undefined && (!Number.isSafeInteger(p.pausedAt) || p.pausedAt < 0 || p.episodeId === undefined)) {
@@ -175,13 +175,37 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   lastDecision?: string
 }
 
+/** The original scheduler and the read model use the same frozen delivery predicate. */
+export function hasHeldLoopInput(loop: Readonly<ContinuousProgressLoop>): boolean {
+  return loop.lastOutcome === 'unknown' && loop.pendingCompletion?.condition !== undefined &&
+    (loop.pendingCompletion.restoredFrom !== undefined || loop.taskSource?.kind === 'goal' && loop.initialDelivery?.state === 'confirmed')
+}
+
+export function heldGoalInput(loop: Readonly<ContinuousProgressLoop>): string | undefined {
+  if (loop.taskSource?.kind === 'goal' && loop.status === 'paused' && loop.pause?.reason === 'input-unconfirmed' &&
+      loop.initialDelivery?.state === 'confirmed' && hasHeldLoopInput(loop)) return loop.pendingCompletion?.operationId
+}
+
 /** Compact Goal projection. The exact Loop record remains on its original scheduler. */
 export function goalLoopSummary(loop: ContinuousProgressLoop) {
   if (loop.taskSource?.kind !== 'goal' || loop.status === 'stopped' || loop.revision === undefined) return
   const state = loop.status === 'active' ? 'running' : loop.pause?.reason === 'manual' ? 'paused' : 'waiting'
-  return { loopId: loop.loopId, revision: loop.revision, state } as const
+  return { loopId: loop.loopId, revision: loop.revision, state,
+    ...(loop.status === 'paused' && loop.pause ? { pauseReason: loop.pause.reason } : {}),
+    ...(heldGoalInput(loop) !== undefined ? { canCheckDelivery: true as const } : {}) } as const
 }
 export type GoalLoopSummary = NonNullable<ReturnType<typeof goalLoopSummary>>
+
+export function readGoalLoopSummary(value: unknown): GoalLoopSummary | undefined {
+  const loop = value as GoalLoopSummary | undefined
+  if (!loop || typeof loop.loopId !== 'string' || !loop.loopId.length || !Number.isSafeInteger(loop.revision) ||
+      loop.revision < 1 || !['running', 'paused', 'waiting'].includes(loop.state)) return
+  const reason = loop.pauseReason
+  const valid = reason && pauseReasons.includes(reason) && (reason === 'manual' ? loop.state === 'paused' : loop.state === 'waiting')
+  return { loopId: loop.loopId, revision: loop.revision, state: loop.state,
+    ...(valid ? { pauseReason: reason } : {}),
+    ...(valid && reason === 'input-unconfirmed' && loop.canCheckDelivery === true ? { canCheckDelivery: true } : {}) }
+}
 
 /** Distinguish saved future messages from completion-driven Goal/interval loops. */
 export function isAgentSchedule(loop: Pick<ContinuousProgressLoop, 'calendar' | 'afterMs' | 'everyMs'>): boolean {

@@ -12,7 +12,7 @@ import { DEFAULT_GOAL_LOOP, isGoalLoopDefaults, resolveGoalsPreferences, type Go
 import { readGoalWorkflowBudget, readGoalWorkflowPlan } from './goal-workflow-settings.js'
 import { goalPmoOperation } from './goal-pmo-origin.js'
 import { dirname, join } from 'node:path'
-import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, goalLoopSummary, type AgentMuxRpcCallContext,
+import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, goalLoopSummary, heldGoalInput, type AgentMuxRpcCallContext,
   type AgentMuxSpatialStateStore, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type ContinuousProgressLoop } from '@agentmux/core'
 import type { AgentMuxControlDemandStartRequest, AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
 import type { AgentMuxNameContext } from '@agentmux/core/spatial-graph'
@@ -31,7 +31,7 @@ import { resolveGoalLoopExecution } from './goal-loop-execution.js'
 import { isGoalSupervisor } from './goal-supervisor-identity.js'
 import type { DemandAlignmentConfirmer } from '@agentmux/demand/goals'
 import { createHostAutomation, type HostAutomationOptions } from './automation-owner.js'
-import { heldGoalInput, unsubmittedGoalInitial, waitingGoalInitial } from './continuous-progress-loop-manager.js'
+import { unsubmittedGoalInitial, waitingGoalInitial } from './continuous-progress-loop-manager.js'
 import { createGoalParticipationOwner } from './goal-participation-owner.js'
 import { createGoalApprovalOwner } from './goal-approval-owner.js'
 import { admittedDemandParticipation } from './demand-participation.js'

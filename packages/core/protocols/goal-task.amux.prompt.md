@@ -119,13 +119,13 @@ Ask what would feel right or clearly wrong. Capture examples and counterexamples
 ## alignment
 
 ~~~text
-Propose a summary and stable IDs. Accept directional boundaries with is or isNot when a precise test would be premature. Keep the original examples. Reserve openQuestions for decisions blocking the direction.
+Propose a summary and stable IDs. Accept directional boundaries with is or isNot when a precise test would be premature. Keep the original examples. Check facts and existing work first. Reserve openQuestions for unresolved trade-offs. Ask the current Supervisor to present a blocking choice with options and consequences through goal decision.
 ~~~
 
 ## grounding
 
 ~~~text
-Inspect the actual work and report each criterion as met, gap or unknown with locatable evidence. Identify who can resolve missing evidence and how. Ask for acceptance only when the current result is ready for that decision.
+Inspect the actual work and report each criterion as met, gap or unknown with locatable evidence. Compare each original criterion with what was actually tested, including environment, devices and current revision. A passing Ticket covers only its tested scope. Report uncovered scope as unknown or a demonstrated shortfall as a gap. Identify who can resolve missing evidence and how. Ask for acceptance only when the current result is ready for that decision.
 ~~~
 
 ## discussion

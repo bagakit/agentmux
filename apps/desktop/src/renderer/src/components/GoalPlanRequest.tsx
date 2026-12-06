@@ -9,7 +9,6 @@ import { applyGoalDelegationResult, beginGoalDelegationRead, refreshGoalDelegati
 import { bindAgentConversationFloatingTarget, readPmoTeamsTopicFloatingState, requestAgentConversationFloatingOpen, setAgentConversationFloatingMessage } from '../lib/pmo-teams-topic-floating'
 import { deriveObjectId, mintObjectId } from '@agentmux/core/object-id'
 import { GoalAgentPicker, type GoalRelationSave } from './GoalAgentPicker'
-import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { goalSupervisorHostWitnesses } from '@agentmux/demand/relations'
 
 type Goal = DemandProjection
@@ -36,11 +35,7 @@ export function GoalPlanRequest({ demand, onRequest, onChooseSupervisor, pending
   const firstDestination = goalRequestFirstDestination(demand, original)
   const firstPresentation = useGoalAgentPresentation(firstDestination?.agentSessionId, firstDestination?.hostId)
   const firstHostName = useAppStore(state => firstDestination ? state.config?.hosts.find(host => host.id === firstDestination.hostId)?.label ?? firstDestination.hostId : null)
-  const currentRun = useAppStore(state => {
-    const matches = (typeof target === 'string' && targetHostId ? agentSessionPresentationIndex(state.sessions).get(target) ?? [] : []).filter(item => item.control.agentSessionId === target &&
-      item.control.hostId === targetHostId && item.hostId === targetHostId)
-    return matches.length === 1 && matches[0]?.kind === 'agent' ? matches[0].control.run.runId : null
-  })
+  const currentRun = presentation.runId
   useEffect(() => {
     if (!original) return
     void refreshGoalDelegations(demand.id)

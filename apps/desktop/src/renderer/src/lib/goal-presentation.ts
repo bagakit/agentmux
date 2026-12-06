@@ -35,10 +35,43 @@ export type GoalNextStepSource =
   | { kind: 'patrol'; operationId: string }
   | { kind: 'closeout'; operationId: string }
   | { kind: 'decision'; decisionId: string }
+  | { kind: 'loop'; loopId: string; revision: number }
   | { kind: 'plan' }
   | { kind: 'goal' }
-export type GoalNextStepFact = { stage: GoalStage; text: string; source: GoalNextStepSource; action?: 'answer' | 'handoff' | 'review-results' | 'review-proposal' | 'view-ready'; mark?: 'unknown' }
-type GoalNextStepInput = Pick<DemandRecord, 'id' | 'decisionRequests' | 'alignment' | 'grounding' | 'closures' | 'status' | 'supervisorSessionId' | 'delegations' | 'delegationObservations' | 'delegationObservationIssue' | 'dispatches' | 'startObservations' | 'patrols' | 'patrolObservations' | 'plan' | 'planState' | 'closeoutHandoff' | 'responsibility'>
+export type GoalNextStepFact = { stage: GoalStage; text: string; source: GoalNextStepSource; action?: 'answer' | 'assign' | 'handoff' | 'review-results' | 'review-proposal' | 'view-ready' | 'clarify' | 'inspect-work' | 'inspect-loop' | 'verify-scope'; mark?: 'unknown' }
+type GoalNextStepInput = Pick<DemandRecord, 'id' | 'decisionRequests' | 'alignment' | 'grounding' | 'closures' | 'status' | 'supervisorSessionId' | 'delegations' | 'delegationObservations' | 'delegationObservationIssue' | 'dispatches' | 'startObservations' | 'patrols' | 'patrolObservations' | 'plan' | 'planState' | 'closeoutHandoff' | 'responsibility' | 'resultScope' | 'goalLoop' | 'planStateIssue'>
+
+/** Navigation only. Neither opening the next step nor reading a report authorizes a write. */
+export function goalReadingTarget(action: GoalNextStepFact['action']) {
+  switch (action) {
+    case 'clarify': case 'review-proposal': return 'definition'
+    case 'review-results': case 'verify-scope': return 'results'
+    case 'inspect-loop': return 'loop'
+    case 'inspect-work': return 'work'
+    case 'view-ready': return 'plan'
+  }
+}
+
+export type GoalReadingTarget = NonNullable<ReturnType<typeof goalReadingTarget>>
+
+/** Provenance follows a single submission. Never infer coverage from the wording of a report. */
+function goalTicketOnlyChecks({ grounding, resultScope, alignment }: Pick<DemandRecord, 'grounding' | 'resultScope' | 'alignment'>) {
+  return grounding && grounding.acceptedAt === null && grounding.alignmentRevision === alignment?.revision &&
+    resultScope?.submissionId === grounding.submissionId ? resultScope.ticketOnly : []
+}
+
+/** The report, not the delivery count, determines the review path in every view. */
+export function goalReviewFacts(goal: Pick<GoalNextStepInput, 'alignment' | 'grounding' | 'status' | 'resultScope' | 'closeoutHandoff'>) {
+  const { alignment, grounding, status, closeoutHandoff } = goal
+  const gaps = grounding?.checks.reduce((count, check) => count + Number(check.outcome === 'gap'), 0) ?? 0
+  const unknown = goalUnknownResultsForClosure(goal)
+  const ticketOnly = goalTicketOnlyChecks(goal)
+  const planReview = goalPlanReviewState(status, alignment, grounding)
+  const ready = planReview ? planReview === 'awaiting-acceptance'
+    : Boolean(status !== 'done' && grounding && groundingAcceptanceIssue(alignment, grounding, true) === null)
+  const checkScope = planReview === 'awaiting-acceptance' && !gaps && ticketOnly.length > 0 && !closeoutHandoff
+  return { gaps, unknown, ticketOnly, planReview, ready, checkScope }
+}
 
 const DELEGATION_STAGE: Record<GoalDelegationRow['state'], GoalStage> = {
   // A worker report is collected and verified by the Supervisor Agent before a person reviews it.
@@ -79,8 +112,10 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   const conclusion = goalConclusion(demand)
   const handoff = demand.closeoutHandoff
   const supervisor = demand.responsibility?.supervisor
-  const supervisorUnavailable = !demand.supervisorSessionId || supervisor?.state === 'unknown' || supervisor?.state === 'missing' || supervisor?.state === 'ended'
-  const hasGaps = grounding?.checks.some(check => check.outcome === 'gap') === true
+  const supervisorUnavailable = !demand.supervisorSessionId || !supervisor ||
+    supervisor.state === 'unknown' || supervisor.state === 'missing' || supervisor.state === 'ended'
+  const ownerIssue = !demand.supervisorSessionId || supervisor?.state === 'missing' ? 'No Supervisor'
+    : supervisor?.state === 'ended' ? 'Supervisor stopped' : 'Supervisor unconfirmed'
   const handoffVerification: GoalNextStepFact | undefined = handoff?.delivery === 'confirmed'
     ? { stage: 'agents', text: 'Awaiting Mote verification', source: { kind: 'closeout', operationId: handoff.operationId }, action: 'handoff' }
     : undefined
@@ -92,11 +127,11 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   }
   const decision = pendingGoalDecision(demand)
   if (decision) return { stage: 'you', text: decision.question, action: 'answer', source: { kind: 'decision', decisionId: decision.id } }
+  const { gaps, unknown: unverified, planReview, ready: resultReady, checkScope } = goalReviewFacts(demand)
+  const hasGaps = gaps > 0
   if (conclusion.kind === 'accepted-open') return { stage: 'agents',
     text: hasGaps ? 'Accepted with gaps · Goal open' : 'Accepted · Goal open', source: resultSource }
-  const planReview = goalPlanReviewState(demand.status, alignment, grounding)
-  const resultReady = planReview ? planReview === 'awaiting-acceptance' : Boolean(demand.status !== 'done' && grounding && groundingAcceptanceIssue(alignment, grounding, true) === null)
-  const unknown = goalUnknownResultsForClosure(demand).length
+  const unknown = unverified.length
   const reportDecision = demand.status === 'in_review' && (unknown > 0 || resultReady && (!handoff || hasGaps))
   if (handoff?.delivery === 'unconfirmed' && !reportDecision) return { stage: 'attention', text: 'Mote handoff unconfirmed', source: { kind: 'closeout', operationId: handoff.operationId }, action: 'handoff' }
   if (conclusion.kind === 'marked-done') return handoffVerification ??
@@ -118,6 +153,12 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
       return { stage: retainedStart.phase === 'not-attempted' ? 'attention' : 'unknown',
         text: retainedStart.phase === 'not-attempted' ? 'Original task retained · Not submitted' : 'Original task input unconfirmed',
         source: { kind: 'start', operationId: retainedStart.operationId, ...(retainedStart.agentReference ? { agentReference: retainedStart.agentReference } : { agentSessionId: retainedStart.sessionId }) } }
+    const loop = demand.goalLoop
+    if (loop?.state === 'waiting' && loop.pauseReason === 'input-unconfirmed') {
+      return { stage: 'unknown', text: loop.canCheckDelivery
+        ? 'Delivery uncertain · Check before sending again' : 'Automatic progress paused · Check the original request',
+        source: { kind: 'loop', loopId: loop.loopId, revision: loop.revision }, action: 'inspect-loop' }
+    }
     const patrols = demand.patrols ?? []
     let patrol: (typeof patrols)[number] | undefined
     for (let index = patrols.length - 1; index >= 0; index--) {
@@ -135,21 +176,46 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
         source: { kind: 'patrol', operationId: patrol.operationId } }
     }
     const delegated = goalDelegationNextRow(demand)
-    if (delegated) return { stage: DELEGATION_STAGE[delegated.state], text: delegated.next, source: { kind: 'delegation', operationId: delegated.delegation.operationId, sourceMessageId: delegated.delegation.sourceMessageId, hostId: delegationWorkerHostId(delegated.delegation), agentSessionId: delegated.delegation.workerAgentSessionId, runId: delegated.delegation.workerRunId, ...(delegated.replyMessageId ? { replyMessageId: delegated.replyMessageId } : {}) } }
+    if (delegated) {
+      const { delegation, state, replyMessageId } = delegated
+      const source: GoalNextStepSource = { kind: 'delegation', operationId: delegation.operationId,
+        sourceMessageId: delegation.sourceMessageId, hostId: delegationWorkerHostId(delegation),
+        agentSessionId: delegation.workerAgentSessionId, runId: delegation.workerRunId, ...(replyMessageId ? { replyMessageId } : {}) }
+      if (state === 'changes') return {
+        stage: supervisorUnavailable ? 'attention' : 'agents', source, action: 'inspect-work',
+        text: supervisorUnavailable ? `Changes requested · ${ownerIssue}` : delegated.next
+      }
+      return { stage: DELEGATION_STAGE[state], text: delegated.next, source,
+        ...(['question', 'unknown', 'exited'].includes(state) ? { action: 'inspect-work' as const } : {}) }
+    }
     const start = currentStart
     if (start) {
       const source: GoalNextStepSource = { kind: 'start', operationId: start.start.operationId, ...('target' in start.start ? { agentReference: start.start.target } : { hostId: start.start.hostId, agentSessionId: start.start.agentSessionId }), ...(start.start.runId === undefined ? {} : { runId: start.start.runId }) }
-      if ((start.state === 'unknown' || start.state === 'continuation') && start.observation && start.start.stage === 'confirmed' && supervisorUnavailable) {
-        return handoffVerification ?? { stage: START_STAGE[start.state], text: start.state === 'unknown' ? 'Original execution unconfirmed · Needs verification' : start.next, source, action: 'handoff' }
+      if (start.state === 'unknown' && start.observation && start.start.stage === 'confirmed' && supervisorUnavailable) {
+        return handoffVerification ?? { stage: START_STAGE[start.state], text: 'Original execution unconfirmed · Needs verification', source, action: 'handoff' }
       }
-      return { stage: START_STAGE[start.state], text: start.next, source }
+      return { stage: START_STAGE[start.state], text: start.next, source,
+        ...(start.state === 'working' ? {} : { action: 'inspect-work' as const }) }
     }
   }
-  if (!alignment) return handoffVerification ?? { stage: 'define', text: 'Goal needs an outline', source: definitionSource }
-  if (alignmentConfirmationIssue(alignment)) return { stage: 'define', text: alignment.openQuestions.length ? 'Decision needed' : 'Success criteria needed', source: definitionSource }
-  if (alignment.confirmedAt === null) return demand.supervisorSessionId
-    ? { stage: 'agents', text: 'Supervisor can confirm the goal', source: definitionSource }
-    : handoffVerification ?? { stage: 'you', text: 'Goal ready for confirmation', source: definitionSource, action: 'review-proposal' }
+  if (!alignment || alignmentConfirmationIssue(alignment)) return handoffVerification ?? {
+    stage: 'define', text: !alignment ? 'Goal needs an outline'
+      : alignment.openQuestions.length ? 'Open questions · Clarify the goal' : 'Success criteria needed',
+    source: definitionSource, action: 'clarify'
+  }
+  if (alignment.confirmedAt === null) {
+    if (handoffVerification) return handoffVerification
+    if (!demand.supervisorSessionId) return { stage: 'you', text: 'Goal ready for confirmation', source: definitionSource, action: 'review-proposal' }
+    return { stage: supervisorUnavailable || supervisor?.state === 'blocked' ? 'attention' : 'agents',
+      text: supervisorUnavailable ? `${ownerIssue} · Review the proposal` :
+        supervisor?.state === 'blocked' ? 'Supervisor blocked · Review the proposal' :
+        supervisor?.state === 'busy' ? 'Supervisor busy · Proposal ready' : 'Supervisor can confirm the goal',
+      source: definitionSource, action: 'review-proposal' }
+  }
+  if (!planReview && demand.planStateIssue) return { stage: 'unknown', text: 'Plan progress unavailable · Check the original plan', source: { kind: 'plan' } }
+  if (!planReview && demand.status === 'blocked') return handoffVerification ?? {
+    stage: 'attention', text: supervisorUnavailable ? `Work blocked · ${ownerIssue}` : 'Work blocked · Review with Supervisor',
+    source: { kind: 'goal' }, ...(supervisorUnavailable ? { action: 'handoff' as const } : {}) }
   const { planState } = demand
   if (planState && demand.status !== 'blocked' && !planReview) {
     const ready = goalReadyTickets(planState)
@@ -157,30 +223,38 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
     const nextTicket = first && demand.plan?.nodes.find(node => node.id === first.id)
     if (nextTicket) {
       const unrecorded = planState.nodes.every(node => node.attempts === 0) ? ' · No attempts recorded' : ''
-      const needsOwner = !nextTicket.claimOpen && supervisorUnavailable
+      const blocked = supervisor?.state === 'blocked'
+      const needsOwner = !nextTicket.claimOpen && (supervisorUnavailable || blocked)
       const next = nextTicket.claimOpen ? 'Open for Agent claim'
-        : needsOwner ? 'Needs a verified owner' : nextTicket.executor ? 'Supervisor to dispatch' : 'Supervisor to assign'
+        : nextTicket.executor ? 'Supervisor to dispatch' : 'Supervisor to assign'
       if (needsOwner && handoffVerification) return handoffVerification
       return { stage: needsOwner ? 'attention' : 'agents',
-        text: `${ready.length} ${ready.length === 1 ? 'Ticket' : 'Tickets'} ready${unrecorded} · ${next}`,
-        source: { kind: 'plan' }, action: needsOwner ? 'handoff' : 'view-ready' }
+        text: needsOwner ? `${blocked ? 'Supervisor blocked' : ownerIssue} · ${ready.length} ready${unrecorded}`
+          : `${ready.length} ${ready.length === 1 ? 'Ticket' : 'Tickets'} ready${unrecorded} · ${next}`,
+        source: { kind: 'plan' }, action: needsOwner && (supervisor || !demand.supervisorSessionId) ? 'assign' : 'view-ready' }
     }
   }
   if (!grounding) {
     const needsReport = supervisorUnavailable && (demand.status === 'in_progress' || planReview === 'awaiting-report')
     return handoffVerification ?? { stage: needsReport ? 'attention' : 'agents',
       text: planReview === 'awaiting-report' ? 'Plan complete · Awaiting result report' : needsReport
-        ? demand.supervisorSessionId ? 'Goal confirmed · Supervisor unconfirmed' : 'Goal confirmed · No Supervisor'
+        ? `Goal confirmed · ${ownerIssue}`
         : 'Goal agreed · No result report',
       source: { kind: 'goal' }, ...(needsReport ? { action: 'handoff' as const } : {}) }
   }
   if (grounding.alignmentRevision !== alignment.revision) return handoffVerification ?? {
     stage: 'attention', text: 'Results need updating', source: resultSource, ...(supervisorUnavailable ? { action: 'handoff' as const } : {})
   }
-  if (resultReady) return handoff?.delivery === 'confirmed' && (!hasGaps || demand.status !== 'in_review')
-    ? { stage: 'agents', text: hasGaps ? 'Mote to check the reported gaps' : 'Mote to finish the verified result', source: resultSource, action: 'handoff' }
-    : { stage: 'you', text: hasGaps ? 'Your turn · Review reported gaps' : 'Your turn · Review results', source: resultSource, action: 'review-results' }
-  if (unknown) return { stage: 'attention', mark: 'unknown', text: `${unknown} ${unknown === 1 ? 'result needs' : 'results need'} verification`, source: resultSource, action: 'review-results' }
+  if (resultReady) {
+    if (handoffVerification && (!hasGaps || demand.status !== 'in_review'))
+      return { ...handoffVerification, text: hasGaps ? 'Mote to check the reported gaps' : 'Mote to finish the verified result', source: resultSource }
+    if (checkScope) return { stage: 'attention', text: 'Tickets passed · Check the full goal',
+      source: resultSource, action: 'verify-scope' }
+    return { stage: 'you', text: hasGaps ? 'Your turn · Review reported gaps' : 'Your turn · Review results', source: resultSource, action: 'review-results' }
+  }
+  if (unknown) return { stage: 'attention', mark: 'unknown',
+    text: hasGaps ? `${gaps} ${gaps === 1 ? 'gap' : 'gaps'} · ${unknown} unverified` : `${unknown} ${unknown === 1 ? 'result needs' : 'results need'} verification`,
+    source: resultSource, action: 'review-results' }
   return handoffVerification ?? { stage: 'attention', text: 'Results need checking', source: resultSource,
     ...(supervisorUnavailable && demand.status === 'in_review' ? { action: 'handoff' as const } : {}) }
 }

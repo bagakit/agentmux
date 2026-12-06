@@ -1,7 +1,7 @@
 import { deriveObjectId } from '@agentmux/identity'
 import type { Demand } from './demand-types.js'
 import { projectGoalPlan, type GoalPlanProjection } from './goal-plan.js'
-import { goalWorkEnded, isDemandEvidenceReference, type DemandEvidence, type DemandGrounding, type DemandGroundingCheck } from './goals.js'
+import { parseGrounding, goalWorkEnded, isDemandEvidenceReference, type DemandEvidence, type DemandGrounding, type DemandGroundingCheck } from './goals.js'
 
 /** Freeze the Goal facts a person reviews for a closure decision. Activity and link edits are independent. */
 export function goalClosureBasis(goal: Demand, grounding: DemandGrounding | null | undefined = currentGoalGrounding(goal)): string {
@@ -24,6 +24,38 @@ export function independentGoalGrounding(goal: GoalGroundingFacts): DemandGround
   const { alignmentRevision, summary, checks } = grounding
   return patrols?.some(({ report }) => report?.applied &&
     JSON.stringify(report.grounding) === JSON.stringify({ alignmentRevision, summary, checks })) ? grounding : undefined
+}
+
+function independentlyCoveredCriteria(report: DemandGrounding | undefined) {
+  return new Set(report?.checks.filter(check => check.outcome === 'met' && check.evidence.length &&
+    check.evidence.every(isDemandEvidenceReference)).map(check => check.criterionId))
+}
+
+export type GoalResultScope = { submissionId: string; ticketOnly: string[] }
+
+/** The optional provenance travels with its report across full and incremental reads.
+ * An unrelated observation must never annotate a different report. */
+export function parseGoalResult(value: unknown, scope: unknown): { grounding?: DemandGrounding; resultScope?: GoalResultScope } {
+  if (value === undefined) return {}
+  const grounding = parseGrounding(value)
+  if (grounding.acceptedAt !== null || !scope || typeof scope !== 'object' ||
+      !('submissionId' in scope) || scope.submissionId !== grounding.submissionId ||
+      !('ticketOnly' in scope) || !Array.isArray(scope.ticketOnly) || !scope.ticketOnly.length ||
+      scope.ticketOnly.length > grounding.checks.length) return { grounding }
+  const met = new Set(grounding.checks.filter(check => check.outcome === 'met').map(check => check.criterionId))
+  if (!scope.ticketOnly.every(id => met.delete(id))) return { grounding }
+  return { grounding, resultScope: { submissionId: grounding.submissionId, ticketOnly: [...scope.ticketOnly] } }
+}
+
+/** Read-only provenance, bound to the reported result. A signed Ticket verifies
+ * its own delivery. It cannot attest to the scope of an independent Goal check. */
+export function goalResultScope(goal: GoalGroundingFacts, result: DemandGrounding | undefined): GoalResultScope | undefined {
+  if (!goal.plan?.nodes.length || !result || result.acceptedAt !== null ||
+      result.alignmentRevision !== goal.alignment?.revision) return
+  const covered = independentlyCoveredCriteria(independentGoalGrounding(goal))
+  const ticketOnly = result.checks.filter(check => check.outcome === 'met' && !covered.has(check.criterionId))
+    .map(check => check.criterionId)
+  if (ticketOnly.length) return { submissionId: result.submissionId, ticketOnly }
 }
 
 /** Reuse the Demand owner's current attempts and receipts without rewriting original reports. */
@@ -95,8 +127,7 @@ export function goalScopeReview(goal: GoalGroundingFacts & Pick<Demand, 'status'
   if (!plan || !alignment?.confirmedAt || plan.alignmentRevision !== alignment.revision || goalWorkEnded(goal.status)) return
   const report = independentGoalGrounding(goal)
   if (!report) return
-  const covered = new Set(report.checks.filter(check => check.outcome === 'met' && check.evidence.length &&
-    check.evidence.every(isDemandEvidenceReference)).map(check => check.criterionId))
+  const covered = independentlyCoveredCriteria(report)
   if (!covered.size) return
   const claimed = new Set<string>()
   for (const { change } of plan.history) {

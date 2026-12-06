@@ -1,5 +1,5 @@
 import { formatGoalAddress, type AmuxGoalAddress } from '@agentmux/core/sharing'
-import { goalScopeReview, currentGoalGrounding, goalClosureBasis } from '@agentmux/demand/goal-grounding'
+import { goalScopeReview, goalResultScope, currentGoalGrounding, goalClosureBasis } from '@agentmux/demand/goal-grounding'
 import { currentGoalWorkStatus } from '@agentmux/demand/responsibility'
 import { goalPlanState, projectGoalPlan, type GoalPlanOwner } from '@agentmux/demand/goal-plan'
 import { latestGoalDecisionFacts } from '@agentmux/demand/goals'
@@ -18,14 +18,15 @@ function hostPlanProjection(goal: Pick<Demand, 'id' | 'delegations' | 'alignment
     owner ? { ...owner, goalId: goal.id } : undefined, goal.alignment?.revision)
 }
 
-export function hostGoalResult(goal: Demand, owner?: Pick<AmuxGoalAddress, 'runtimeId' | 'namespace'>): Pick<AgentMuxDemand, 'status' | 'plan' | 'planState' | 'grounding'> {
+export function hostGoalResult(goal: Demand, owner?: Pick<AmuxGoalAddress, 'runtimeId' | 'namespace'>): Pick<AgentMuxDemand, 'status' | 'plan' | 'planState' | 'grounding' | 'resultScope'> {
   const { plan } = goal
   const projection = plan ? hostPlanProjection(goal, plan, owner) : undefined
   const grounding = currentGoalGrounding(goal, projection)
+  const resultScope = goalResultScope(goal, grounding)
   const planState = projection && goalPlanState(projection)
   const scope = projection && goalScopeReview(goal, projection)
   if (planState && scope) planState.scopeReview = { submissionId: scope.submissionId, workRound: scope.workRound, nodeIds: [...scope.nodeIds] }
-  return { status: currentGoalWorkStatus(goal, planState), ...(plan && planState ? { plan, planState } : {}), ...(grounding ? { grounding } : {}) }
+  return { status: currentGoalWorkStatus(goal, planState), ...(plan && planState ? { plan, planState } : {}), ...(grounding ? { grounding } : {}), ...(resultScope ? { resultScope } : {}) }
 }
 
 /** Project the original durable record; no Renderer selection or cached board facts. */
@@ -58,7 +59,7 @@ export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, include
 }
 
 /** Original board facts; private Host launch context is not a client-owned fact. */
-export function hostGoalRecord(goal: AgentMuxDemand): Demand & Pick<AgentMuxDemand, 'planState' | 'planStateIssue' | 'goalLoop' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'> {
+export function hostGoalRecord(goal: AgentMuxDemand): Demand & Pick<AgentMuxDemand, 'planState' | 'planStateIssue' | 'resultScope' | 'goalLoop' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'> {
   if (!goal.activities || !goal.decisions || !goal.tags || goal.executorId === undefined || goal.plannedStartAt === undefined ||
       goal.targetAt === undefined || goal.parentDemandId === undefined)
     throw new Error('The original Host did not return the complete Goal record. Its retained view remains available.')

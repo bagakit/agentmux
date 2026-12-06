@@ -1,14 +1,12 @@
 import { civilClock } from "../lib/civil-clock"
 import { TextInput } from '@agentmux/client-ui/input'
 import { useMemo, useState } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import type { DemandProjection, DemandPriority, DemandStatus } from '../lib/global-demand-board'
 import { DEMAND_STATUS_IDS, DEMAND_STATUS_LABELS } from '../lib/global-demand-board'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { useAppStore } from '../store'
 import { projectWorkspaces } from '../lib/workspace-projects'
-import { agentDisplayName } from '../lib/workbench-tabs'
-import { agentSessionPresentationIndex, createFirstPromptSelector } from '../lib/session-presentation'
+import { useGoalAgentName } from '../lib/goal-discussion-recipient'
 import { SelectionField } from './SelectionField'
 import { editGoalDraft, saveGoalDrafts } from '../lib/goal-edit-drafts'
 
@@ -61,15 +59,7 @@ function GoalMoreProperties({ demand, onUpdate }: Props) {
 }
 
 function GoalParticipation({ source }: { source: NonNullable<DemandProjection['participations']>[number] }) {
-  const presentation = useAppStore(useShallow(state => {
-    const candidates = (agentSessionPresentationIndex(state.sessions).get(source.agentSessionId) ?? []).filter(session =>
-      session.hostId === source.hostId && session.control.hostId === source.hostId)
-    const session = candidates.length === 1 ? candidates[0] : undefined
-    return session ? { id: session.id, label: session.label, providerId: session.providerId } : null
-  }))
-  const userName = useAppStore(state => presentation ? state.agentNames[presentation.id] : undefined)
-  const firstPrompt = useAppStore(useMemo(() => presentation ? createFirstPromptSelector(presentation.id) : () => null, [presentation?.id]))
-  const name = presentation ? agentDisplayName({ userName, firstPrompt, fallbackLabel: presentation.label, providerLabel: presentation.providerId })
-    : `${source.agentSessionId} · ${source.hostId} · Presentation unavailable`
+  const name = useGoalAgentName(source.agentSessionId, source.hostId)
+    ?? `${source.agentSessionId} · ${source.hostId} · Presentation unavailable`
   return <div><strong>{name}</strong><span>{source.kind} · {source.entryPoint} · {source.hostId}</span><span>{source.agentSessionId}</span>{source.mote ? <span>Mote · {source.mote.topicId} · {source.mote.identityDirectoryPath}</span> : null}<time dateTime={new Date(source.recordedAt).toISOString()}>{new Date(source.recordedAt).toLocaleString()}</time></div>
 }

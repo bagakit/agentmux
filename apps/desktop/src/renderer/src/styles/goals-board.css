@@ -136,6 +136,8 @@
 .goals-detail .goal-closeout-handoff { margin-bottom: var(--sp-2); }
 .goal-handoff-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); margin-block: var(--sp-1) var(--sp-2); }
 .goal-handoff-options > .goal-closeout-handoff { margin: 0; }
+.goal-handoff-options[data-assignment] > .goal-closeout-handoff { flex-basis: 100%; }
+.goals-row__missing { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .goal-handoff-options > .goals-detail__current-work { min-height: 28px; }
 .goals-board-column .goals-row + .goals-row::before { content: none; }
 .goals-board-column .goals-row__copy { display: contents; }

@@ -7,17 +7,19 @@ const Check = semanticIconComponent('control.checkbox-checked')
 const sections = [
   { id: 'plan', label: 'Execution plan', Icon: semanticIconComponent('object.tree') },
   { id: 'overview', label: 'Goal overview', Icon: semanticIconComponent('object.document') },
+  { id: 'results', label: 'Goal result', Icon: semanticIconComponent('control.checkbox-checked') },
   { id: 'execution', label: 'Execution records', Icon: semanticIconComponent('object.workflow') },
   { id: 'activity', label: 'Activity', Icon: semanticIconComponent('object.activity') },
 ] as const
 
 export type GoalReadingSection = typeof sections[number]['id']
 
-export function GoalReadingOutline({ current, supervisor, hasActivity, hasExecution, onNavigate }: {
+export function GoalReadingOutline({ current, supervisor, hasActivity, hasExecution, hasResults, onNavigate }: {
   current: GoalReadingSection
   supervisor: boolean
   hasActivity: boolean
   hasExecution: boolean
+  hasResults: boolean
   onNavigate(section: GoalReadingSection): void
 }) {
   const chosen = useRef(false)
@@ -32,7 +34,7 @@ export function GoalReadingOutline({ current, supervisor, hasActivity, hasExecut
       <div className="window-overlay-host__entry" data-overlay-layer="popover">
         <Menu.Content className="tab-context-menu goal-outline__menu" aria-label="Goal reading sections" align="start" sideOffset={5} collisionPadding={8}
           onCloseAutoFocus={event => { if (chosen.current) event.preventDefault() }}>
-          {sections.filter(section => (section.id !== 'activity' || hasActivity) && (section.id !== 'execution' || hasExecution)).map(({ id, label, Icon }) => {
+          {sections.filter(section => (section.id !== 'results' || hasResults) && (section.id !== 'activity' || hasActivity) && (section.id !== 'execution' || hasExecution)).map(({ id, label, Icon }) => {
             const here = !supervisor && current === id
             return <Menu.Item key={id} data-goal-destination={id} aria-current={here ? 'location' : undefined}
               className="tab-context-menu__item goal-outline__item" onSelect={() => {

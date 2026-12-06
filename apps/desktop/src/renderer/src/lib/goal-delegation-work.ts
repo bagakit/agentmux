@@ -26,6 +26,14 @@ function delegationReadCut(previous: DemandRecord['delegationReadCut'], goalUpda
   return { goalUpdatedAt, request, ...(responsibilityRequest !== undefined ? { responsibilityRequest } : {}) }
 }
 
+/** A partial observation can repeat the same report without its provenance.
+ * Callers first match the Goal owner. Only the exact unaccepted submission can keep it. */
+export function goalScopeForRead(report: DemandRecord['grounding'], scope: DemandRecord['resultScope'], previous: DemandRecord['resultScope']) {
+  if (!report || report.acceptedAt !== null) return {}
+  const current = scope?.submissionId === report.submissionId ? scope : previous
+  return current?.submissionId === report.submissionId ? { resultScope: current } : {}
+}
+
 export function applyGoalDelegationResult(result: GoalDelegationResult, request = beginGoalDelegationRead(), owner?: DemandRecord['address']): void {
   useAppStore.setState(state => {
     const original = state.demands[result.goalId]
@@ -33,7 +41,8 @@ export function applyGoalDelegationResult(result: GoalDelegationResult, request 
     const retainedCut = original.delegationReadCut
     if (result.goalUpdatedAt < Math.max(original.updatedAt, retainedCut?.goalUpdatedAt ?? 0) ||
       result.goalUpdatedAt === retainedCut?.goalUpdatedAt && request < retainedCut.request) return state
-    const { delegationObservationIssue, planState: _previousDerivation, planStateIssue: _previousStateIssue, ...retained } = original
+    const { delegationObservationIssue, planState: _previousDerivation, planStateIssue: _previousStateIssue, resultScope: previousScope, ...retained } = original
+    const grounding = result.grounding ?? original.grounding
     const demands = { ...state.demands, [result.goalId]: { ...retained, ...(result.goalState ? result.goalState : {}), updatedAt: Math.max(original.updatedAt, result.goalUpdatedAt), delegations: result.delegations,
       delegationReadCut: delegationReadCut(retainedCut, result.goalUpdatedAt, request, result.responsibility),
       ...(result.observations ? { delegationObservations: result.observations } : {}),
@@ -41,7 +50,8 @@ export function applyGoalDelegationResult(result: GoalDelegationResult, request 
       ...(result.dispatches ? { dispatches: result.dispatches } : {}),
       ...(result.progressUpdates ? { progressUpdates: result.progressUpdates } : {}),
       ...(result.plan ? { plan: result.plan, ...(result.planState ? { planState: result.planState } : {}) } : {}), ...(result.planStateIssue ? { planStateIssue: result.planStateIssue } : {}), ...(result.patrols ? { patrols: result.patrols } : {}), ...(result.patrolObservations ? { patrolObservations: result.patrolObservations } : {}), ...(result.responsibility ? { responsibility: result.responsibility } : {}),
-      ...(result.startObservations ? { startObservations: result.startObservations } : {}), ...(result.grounding ? { grounding: result.grounding } : {}) } }
+      ...(result.startObservations ? { startObservations: result.startObservations } : {}), ...(result.grounding ? { grounding: result.grounding } : {}),
+      ...goalScopeForRead(grounding, result.resultScope, previousScope) } }
     updateCurrentDemandIndex(state.demands, demands, [result.goalId])
     return { demands }
   })

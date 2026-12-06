@@ -92,8 +92,14 @@ export function GoalDelegationWork({ demand, active = true, compact = false, emb
         ? supervisorHost ? <span><GoalContinuationAgent agentSessionId={current.supervisorSessionId} hostId={supervisorHost} active={active} size={14} /></span>
           : <span title={demandAgentReferenceLabel(current.supervisorSessionId)}>Supervisor reference · {typeof current.supervisorSessionId === 'string' ? 'Host unconfirmed' : demandAgentReferenceLabel(current.supervisorSessionId)}</span> : 'needs an assigned Supervisor'}</p>
       {embedded ? <GoalExecutionResponsibility row={responsibilities.get(`delegation:${row.delegation.operationId}`)} /> : null}
-      {row.report ? <p className="goal-delegation__summary">{row.report.grounding.summary}</p> : null}
-      {row.issue && row.issue !== current.delegationObservationIssue ? <p className="goals-service" role="status">{row.issue}</p> : null}
+      {row.state === 'changes' ? <>
+        <p>The original Agent needs to revise this task. Open its conversation to review the feedback. Opening it sends nothing.</p>
+        {row.report ? <details className="goal-delegation__notice"><summary>Previous report</summary><p className="goal-delegation__summary">{row.report.grounding.summary}</p></details> : null}
+      </> : row.report ? <p className="goal-delegation__summary">{row.report.grounding.summary}</p> : null}
+      {row.issue && row.issue !== current.delegationObservationIssue ? <details className="goal-delegation__notice">
+        <summary>Task update unavailable · Check with the original Agent or task owner</summary>
+        <p className="goals-service" role="status">{row.issue}</p>
+      </details> : null}
       {row.attention?.state === 'confirmed' ? <details className="goal-delegation__notice"><summary>Supervisor reminder received</summary><p>{row.attention.reason} The report and human review remain separate.</p></details> : row.attention ? <p className="goals-service" role="status">Supervisor reminder {row.attention.state === 'prepared' ? 'prepared' : 'unknown'}. {row.attention.reason} Reminder receipt does not accept this Goal.
         {row.delegation.attention ? <Button type="button" onClick={() => void openAgent(row.delegation.attention!.supervisorAgentSessionId, row.delegation.attention!.hostId)}>Open original Supervisor</Button> : null}
       </p> : null}

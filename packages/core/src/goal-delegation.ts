@@ -10,6 +10,7 @@ import { validateAgentPromptInputKey } from './agent-prompt-condition.js'
 import { parseDemandDispatch, parseDemandDispatches, runBoundDemandDispatch, type DemandDispatch, type GoalStartObservation } from '@agentmux/demand/dispatch'
 import { parseFileReadParams, type FileReadParams } from './public-rpc-files.js'
 import { parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseGoalCloseoutContext, parseGoalPlanPredecessors, sameGoalPlanPredecessors, validateDemandDelegationReport } from '@agentmux/demand/delegations'
+import { parseGoalResult } from '@agentmux/demand/goal-grounding'
 import { parseAlignment, parseGoalDecisionRequests, parseGrounding, type GoalDecisionRequest } from '@agentmux/demand/goals'
 import { GOAL_PLAN_UNKNOWN_REASONS, matchesGoalPlanReviewInput, parseGoalPlanAssignment, type GoalPlanAssignment, parseGoalPlan, parseGoalPlanReviewInput, parseGoalPlanRevisionInput, type GoalPlan, type GoalPlanReviewInput, type GoalPlanRevisionInput, type GoalPlanState } from '@agentmux/demand/goal-plan'
 import { parseOwnerGoalPlanState } from './goal-plan-state.js'
@@ -120,7 +121,7 @@ type GoalDelegationState = {
   decisionRequests?: GoalDecisionRequest[]
 }
 /** `planState` is the Goal owner's derivation of `plan`; a reader keeps the owner's rules and checks only that it describes this plan and these delegations. */
-export type GoalDelegationResult = { goalId: string; goalUpdatedAt: number; delegations: DemandDelegation[]; address?: AmuxGoalAddress; ticketLinks?: string[]; plan?: GoalPlan; planState?: GoalPlanState; planStateIssue?: string; passRecorded?: true; grounding?: DemandGrounding; diskDurability: 'confirmed'; observations?: GoalDelegationObservation[]; dispatches?: DemandDispatch[]; startObservations?: GoalStartObservation[]; progressUpdates?: DemandProgress[]; responsibility?: GoalResponsibilityObservation; patrols?: DemandPatrol[]; patrolObservations?: GoalPatrolObservation[]; goalState?: GoalDelegationState; notificationSettlement?: { messageId: string; operationId: string } & ({ state: 'confirmed' } | { state: 'unconfirmed'; issue: string }) }
+export type GoalDelegationResult = { goalId: string; goalUpdatedAt: number; delegations: DemandDelegation[]; address?: AmuxGoalAddress; ticketLinks?: string[]; plan?: GoalPlan; planState?: GoalPlanState; planStateIssue?: string; passRecorded?: true; grounding?: DemandGrounding; resultScope?: import('@agentmux/demand/goal-grounding').GoalResultScope; diskDurability: 'confirmed'; observations?: GoalDelegationObservation[]; dispatches?: DemandDispatch[]; startObservations?: GoalStartObservation[]; progressUpdates?: DemandProgress[]; responsibility?: GoalResponsibilityObservation; patrols?: DemandPatrol[]; patrolObservations?: GoalPatrolObservation[]; goalState?: GoalDelegationState; notificationSettlement?: { messageId: string; operationId: string } & ({ state: 'confirmed' } | { state: 'unconfirmed'; issue: string }) }
 /** The worker submits a message at its own Core; it does not attest an update to the owner Goal. */
 export type GoalReportSubmissionResult = { kind: 'report-submission'; goalId: string; delegationOperationId: string;
   sourceMessageId: string; submission: AgentMuxRpcResult<'agent.send'> }
@@ -406,7 +407,7 @@ function parseGoalActivePlanResult(value: unknown, input: GoalActivePlanQuery): 
 }
 
 export function parseGoalDelegationResult(value: unknown, input: { goalId: string }): GoalDelegationResult {
-  const p = record(value, ['goalId', 'goalUpdatedAt', 'delegations', 'address', 'ticketLinks', 'plan', 'planState', 'planStateIssue', 'passRecorded', 'grounding', 'diskDurability', 'observations', 'dispatches', 'startObservations', 'progressUpdates', 'responsibility', 'patrols', 'patrolObservations', 'goalState', 'notificationSettlement'])
+  const p = record(value, ['goalId', 'goalUpdatedAt', 'delegations', 'address', 'ticketLinks', 'plan', 'planState', 'planStateIssue', 'passRecorded', 'grounding', 'resultScope', 'diskDurability', 'observations', 'dispatches', 'startObservations', 'progressUpdates', 'responsibility', 'patrols', 'patrolObservations', 'goalState', 'notificationSettlement'])
   if (p.goalId !== input.goalId || p.diskDurability !== 'confirmed' || typeof p.goalUpdatedAt !== 'number' || !Number.isSafeInteger(p.goalUpdatedAt) || p.goalUpdatedAt <= 0) throw new AgentMuxError('The Goal delegation read belongs to another object or is unconfirmed.', 'CONTROL_PROTOCOL_ERROR')
   const goalState = p.goalState === undefined ? undefined : (() => {
     const state = record(p.goalState, ['status', 'supervisorSessionId', 'alignment', 'decisionRequests'])
@@ -502,7 +503,7 @@ export function parseGoalDelegationResult(value: unknown, input: { goalId: strin
     ...(dispatches ? { dispatches } : {}), ...(startObservations ? { startObservations } : {}),
     ...(goalState ? { goalState } : {}), ...(patrols ? { patrols } : {}), ...(patrolObservations ? { patrolObservations } : {}),
     ...(progressUpdates ? { progressUpdates } : {}), ...(responsibility ? { responsibility } : {}),
-    ...(p.grounding === undefined ? {} : { grounding: parseGrounding(p.grounding) }), ...(observations === undefined ? {} : { observations }) }
+    ...parseGoalResult(p.grounding, p.resultScope), ...(observations === undefined ? {} : { observations }) }
 }
 
 export function assertGoalDelegationSource(saved: DemandDelegationIntent & Partial<Pick<DemandDelegation, 'capturedCriteria' | 'runtimeIdentity' | 'predecessors'>>, message: DurableAgentMuxMessage, goalId?: string): void {

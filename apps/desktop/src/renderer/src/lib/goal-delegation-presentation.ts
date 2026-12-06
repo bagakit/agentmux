@@ -35,7 +35,7 @@ export function goalDelegationRows(goal: Pick<DemandRecord, 'delegations' | 'del
       ...(ticketState === 'done' || ticketState === 'cancelled' ? { closedTicket: ticketState } : {}),
       ...(observation?.attention ? { attention: observation.attention } : {}),
       ...(observation?.workflowReview ? { workflowReview: observation.workflowReview } : {}) }
-    if (ticketState === 'changes') return { ...original, state: 'changes', next: 'Changes requested · Continue this Ticket', ...(report ? { replyMessageId: report.replyMessageId } : {}) }
+    if (ticketState === 'changes') return { ...original, state: 'changes', next: 'Changes requested · Agent to revise', ...(report ? { replyMessageId: report.replyMessageId } : {}) }
     if (delegation.collection) {
       if (ticketState === 'unknown') return { ...original, state: 'unknown', next: 'Ticket state unconfirmed', replyMessageId: delegation.collection.replyMessageId }
       const accepted = goal.grounding?.acceptedAt != null && goal.grounding.submissionId === delegation.collection.groundingSubmissionId

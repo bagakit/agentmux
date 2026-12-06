@@ -117,7 +117,7 @@ import { firstMoteAgentScope, establishFirstMoteAgent } from './lib/mote-primary
 import { showMoteConversation } from './lib/mote-conversation-mode'
 import { goalPmoOperation, type GoalPmoIntent, type GoalPmoReceipt } from '@agentmux/host/goal-pmo-origin'
 import { executeGlobalGoalPatrol } from './lib/goal-global-patrol'
-import { beginGoalDelegationRead, initializeGoalResponsibilityObservation, refreshKnownGoalResponsibilities, sameGoalOwner } from './lib/goal-delegation-work'
+import { beginGoalDelegationRead, goalScopeForRead, initializeGoalResponsibilityObservation, refreshKnownGoalResponsibilities, sameGoalOwner } from './lib/goal-delegation-work'
 import { goalCreationDraftKey, restoredGoalAgentCreationDrafts, restoredGoalAgentSelectionDrafts, type GoalAgentSelectionDraft, type GoalAgentCreationDraft } from './lib/goal-agent-selection'
 import { nodePublicationDraftRecord, nodePublicationDraftForRuntime, restoredNodePublicationDrafts, type NodePublicationDraft } from './lib/node-publication-draft'
 import { meshDraftRecord, meshDraftKey, meshDraftForRuntime, restoredMeshDrafts, type MeshSettingsDraft } from './lib/mesh-settings-draft'
@@ -1672,11 +1672,11 @@ export type AppState = GitReadingActions & {
   focusPmoSession(id: string | null): void
   selectedDemandId: string | null
   /** One transient reading intent; neither business state nor a persisted navigation queue. */
-  goalReadingEntry: { goalId: string; runtimeId?: string; namespace?: string; section?: 'plan' | 'results'; ticketNodeId?: string; phase: 'pending' | 'ready'; token: string } | null
+  goalReadingEntry: { goalId: string; runtimeId?: string; namespace?: string; section?: import('./lib/goal-presentation').GoalReadingTarget; ticketNodeId?: string; phase: 'pending' | 'ready'; token: string } | null
   demandArrangement: DemandArrangement
   compactGoals: boolean
   toggleCompactGoals(): void
-  setSelectedDemand(id: string | null, section?: 'plan' | 'results'): void
+  setSelectedDemand(id: string | null, section?: import('./lib/goal-presentation').GoalReadingTarget): void
   setDemandArrangement(arrangement: DemandArrangement): void
   openDemandPmo(demandId: string, onReceipt?: (receipt: GoalPmoReceipt) => void): Promise<string>
   requestDemandPmoTask(demandId: string, mode: GoalDiscussionTaskMode, options?: { newRequest?: boolean; creationOperationId?: string | undefined; onReceipt?: ((receipt: GoalPmoReceipt) => void) | undefined }): Promise<string | null>
@@ -2389,7 +2389,7 @@ function isGoalBusinessRequest(request: AgentMuxControlRequest): request is Extr
   return request.operation.startsWith('demand.')
 }
 
-function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'goalLoop' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'>, retained?: DemandRecord): DemandRecord {
+function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'goalLoop' | 'resultScope' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'>, retained?: DemandRecord): DemandRecord {
   const sameOwner = sameGoalOwner(demand.address, retained?.address)
   if (retained && sameOwner && demand.updatedAt < Math.max(retained.updatedAt, retained.delegationReadCut?.goalUpdatedAt ?? 0)) return retained
   const approvalObservations = demand.approvalObservations ?? (sameOwner ? retained?.approvalObservations : undefined)
@@ -2426,6 +2426,7 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     ...(demand.plan ? { plan: demand.plan, ...(demand.planState ? { planState: demand.planState } : {}) } : {}),
     ...(demand.planStateIssue ? { planStateIssue: demand.planStateIssue } : {}),
     ...(demand.goalLoop ? { goalLoop: demand.goalLoop } : {}),
+    ...goalScopeForRead(demand.grounding, demand.resultScope, sameOwner ? retained?.resultScope : undefined),
     ...(retained?.patrolObservations ? { patrolObservations: retained.patrolObservations } : {}),
     dispatches: [...(demand.dispatches ?? [])],
     ...(sameOwner && retained?.updatedAt === demand.updatedAt && retained.startObservations ? { startObservations: retained.startObservations } : {}),

@@ -8,7 +8,7 @@ import { awaitUntilCancelled } from './await-until-cancelled.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { isDeepStrictEqual } from 'node:util'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
-import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideFutureProgress, matchesAutomationTarget, mintObjectId, isOriginalProgressCreation, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
+import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, heldGoalInput, hasHeldLoopInput, agentPromptCondition, decideFutureProgress, matchesAutomationTarget, mintObjectId, isOriginalProgressCreation, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
 import type { createAutomationAgentOwner } from './automation-owner.js'
 import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { pinSchedulePromptTarget, schedulePromptSelection, type SchedulePromptTarget, nextCalendarOccurrence, latestScheduleOccurrence, nextScheduleOccurrence, nextIntervalOccurrence, scheduleIntervalChange, editedScheduleOccurrence, isRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
@@ -97,16 +97,6 @@ function hasHeldScheduledInput(loop: Readonly<ContinuousProgressLoop>): boolean 
   return !!input && !!pending?.futureIntent && input.inputKey.agentSessionId === loop.agentSessionId &&
     input.inputKey.submissionId === pending.operationId && input.inputKey.expectedRun.runId === pending.condition?.expectedRun.runId &&
     isDeepStrictEqual(input.futureIntent, pending.futureIntent)
-}
-
-function hasHeldLoopInput(loop: Readonly<ContinuousProgressLoop>): boolean {
-  return loop.lastOutcome === 'unknown' && loop.pendingCompletion?.condition !== undefined &&
-    (loop.pendingCompletion.restoredFrom !== undefined || loop.taskSource?.kind === 'goal' && loop.initialDelivery?.state === 'confirmed')
-}
-
-export function heldGoalInput(loop: Readonly<ContinuousProgressLoop>): string | undefined {
-  if (loop.taskSource?.kind === 'goal' && loop.status === 'paused' && loop.pause?.reason === 'input-unconfirmed' &&
-      loop.initialDelivery?.state === 'confirmed' && hasHeldLoopInput(loop)) return loop.pendingCompletion?.operationId
 }
 
 /** A maintenance source's answer for one due occurrence. Only a confirmed change pauses; a gap only defers. */
