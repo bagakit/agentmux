@@ -9,7 +9,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
-import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
 const dom = composerDOM()
@@ -137,6 +137,83 @@ describe('Project continuity', () => {
     await dom.click('.project-view-back')
     await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({ ...choice }))
     expect(state().agentComposerDrafts).toEqual({ [choice.regionId!]: 'Original unsent input' })
+  })
+
+  it('opens the saved Session occurrence with expected identity and rejects a changed Run', async () => {
+    const { call, choice } = await mount()
+    const linkedSession = composerSession('linked-session')
+    const linkedTab = createWorkbenchTab('linked-tab', {
+      kind: 'agent', phase: 'attached', regionId: 'linked-region', workspaceId: tree.id, sessionId: linkedSession.id
+    })
+    linkedTab.space = { spaceId, zoneId: target.zoneId }
+    await act(async () => useAppStore.setState(current => ({
+      sessions: [...current.sessions, linkedSession],
+      tabs: { ...current.tabs, [linkedTab.id]: linkedTab },
+      layouts: { ...current.layouts, [tree.id]: createWorkspaceLayout('linked-group', [linkedTab.id]) }
+    })))
+    await dom.render(panel)
+    const link = {
+      kind: 'session' as const,
+      targetSpaceId: spaceId,
+      share: 'session' as const,
+      target: {
+        hostId: linkedSession.control.hostId, agentSessionId: linkedSession.id, runId: linkedSession.control.run.runId,
+        zoneId: target.zoneId, tabId: linkedTab.id, regionId: 'linked-region', displayWorkspaceId: tree.id, groupId: 'linked-group'
+      }
+    }
+    call.mockResolvedValue({ ...scope, revision: 1, links: [link] })
+    await dom.click(show)
+    await dom.click('button.project-link-target')
+    await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({
+      spaceId, zoneId: target.zoneId, workspaceId: tree.id, tabId: linkedTab.id, regionId: 'linked-region'
+    }))
+    await vi.waitFor(() => expect(state().projectViewTrail).toHaveLength(1))
+    await dom.click('.project-view-back')
+    await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({ ...choice }))
+    await dom.click(show)
+
+    const report = vi.spyOn(state(), 'reportError').mockImplementation(() => {})
+    await act(async () => useAppStore.setState(current => ({
+      sessions: current.sessions.map(session => session.id === linkedSession.id
+        ? { ...session, control: { ...session.control, run: { runId: 'changed-run' } } }
+        : session)
+    })))
+    await dom.click('button.project-link-target')
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('shared Session occurrence changed')
+    }))
+  })
+
+  it('rejects a Session link when its Run rotates during focus application', async () => {
+    await mount()
+    const linkedSession = composerSession('rotating-session')
+    const linkedTab = createWorkbenchTab('rotating-tab', {
+      kind: 'agent', phase: 'attached', regionId: 'rotating-region', workspaceId: tree.id, sessionId: linkedSession.id
+    })
+    linkedTab.space = { spaceId, zoneId: target.zoneId }
+    await act(async () => useAppStore.setState(current => ({
+      sessions: [...current.sessions, linkedSession],
+      tabs: { ...current.tabs, [linkedTab.id]: linkedTab },
+      layouts: { ...current.layouts, [tree.id]: createWorkspaceLayout('rotating-group', [linkedTab.id]) }
+    })))
+    const originalFocusRegion = state().focusRegion
+    const rotate = vi.spyOn(state(), 'focusRegion').mockImplementation((workspaceId, tabId, regionId, cause, groupId) => {
+      originalFocusRegion(workspaceId, tabId, regionId, cause, groupId)
+      act(() => useAppStore.setState(current => ({ sessions: current.sessions.map(session => session.id === linkedSession.id
+        ? { ...session, control: { ...session.control, run: { runId: 'rotated-run' } } } : session) })))
+    })
+    await act(async () => {
+      const result = await state().executeControl({
+        schemaVersion: 5, requestId: 'project-continuity-run-rotation', operation: 'focus', inputPolicy: 'preserve',
+        target: { kind: 'space', spaceId, zoneId: target.zoneId, tabId: linkedTab.id, regionId: 'rotating-region',
+          displayWorkspaceId: tree.id, groupId: 'rotating-group' },
+        expectedAgentSessionId: linkedSession.id, expectedAgentHostId: linkedSession.control.hostId
+      }, undefined, { expectedAgentRunId: linkedSession.control.run.runId })
+      expect(result.operation).toBe('focus')
+      expect(result.navigation.state).toBe('unconfirmed')
+      expect(result.issues.some(issue => issue.code === 'AGENT_LOCATION_CHANGED')).toBe(true)
+      expect(rotate).toHaveBeenCalledOnce()
+    })
   })
 
   it('finds Topics from an ordinary Worktree and returns to its exact workface', async () => {
