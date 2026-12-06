@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT, type ScratchTopicSnapshot, type TopicDirectoryInitialView, type WorkspaceRecord } from '../../../shared/contracts'
 import { topicKnowledgeScope, useTopicKnowledgeDrafts, type TopicKnowledgeDrafts } from './TopicKnowledgeDrafts'
 import { TopicKnowledgePanel } from './TopicKnowledgePanel'
@@ -6,12 +6,13 @@ import { WorkspaceTopicsPanel } from './WorkspaceTopicsPanel'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 
 /** Category directory and knowledge share the secondary surface; Chats live in the right Tab strip. */
-export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics, categorySpaceId, visible, onRevealDirectory, drafts, initialView = TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT, requestedView, requestNonce }: {
+export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics, categorySpaceId, linkedViews, visible, onRevealDirectory, drafts, initialView = TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT, requestedView, requestNonce }: {
   workspace: WorkspaceRecord
   topic?: ScratchTopicSnapshot | undefined
   selectedTopicId?: string | null | undefined
   topics: readonly ScratchTopicSnapshot[]
   categorySpaceId?: string | undefined
+  linkedViews?: ReactNode
   visible: boolean
   drafts?: TopicKnowledgeDrafts | undefined
   onRevealDirectory(path: string): void
@@ -38,6 +39,7 @@ export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics
       options={[{ value: 'topics', label: 'Topics', ariaLabel: 'Show Topics' }, { value: 'knowledge', label: 'Knowledge', ariaLabel: 'Show Knowledge' }]}
       onChange={next => { if (next === 'knowledge') setKnowledgeOpened(true); setView(next) }} />
     <div className="topic-navigation-panel__topics" hidden={view !== 'topics'}>
+      {linkedViews}
       <WorkspaceTopicsPanel workspace={workspace} categorySpaceId={categorySpaceId} visible={visible && view === 'topics'} onRevealDirectory={onRevealDirectory} />
     </div>
     {localDrafts.editors}

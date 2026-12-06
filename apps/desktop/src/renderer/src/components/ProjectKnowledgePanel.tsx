@@ -10,9 +10,11 @@ import type { WorkspaceRecord } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
-import { useWorkspaceZoneContext, workspaceZoneContext } from '../lib/workspace-zone-context'
+import { workspaceZoneContext } from '../lib/workspace-zone-context'
 import { openWorkspaceZoneFile } from '../lib/workspace-zone-file-actions'
-import { spatialSources } from '../../../shared/space-addresses'
+import { desktopProjectCatalog, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
+import { workbenchNavigationSources } from '../lib/workbench-navigation-catalog'
+import { scratchTopicsForConfig, scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { ProjectKnowledgeTemplate } from './ProjectKnowledgeTemplate'
 import { ProjectSections, type SectionFile } from './ProjectSections'
 import './project-knowledge.css'
@@ -36,15 +38,16 @@ function sameDirectory(a: TopicKnowledgeResource, b: TopicKnowledgeResource) {
 
 function mappedPath(spaceId: string, reference: TopicKnowledgeResource, path: string) {
   const state = useAppStore.getState()
-  const sources = spatialSources(state.config, [], state.spaceZoneBindings)
+  const sources = workbenchNavigationSources(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
+  const project = desktopProjectCatalog(state).projectsById.get(spaceId)
   const zone = sources.zones.find(zone => zone.zoneId === reference.zoneId)
   const target = state.config?.workspaces.find(value => value.id === reference.workspaceId)
-  if (!sources.bindings.some(binding => binding.spaceId === spaceId && binding.zoneId === reference.zoneId) ||
+  if (!project?.zoneIds.includes(reference.zoneId) || project.hostId !== reference.hostId ||
       !zone || !target || target.hostId !== reference.hostId ||
       target.path !== reference.workspacePath || zone.directoryPath !== reference.zonePath) {
     throw new Error('Check the original working directory before retrying: ' + resourceLabel(reference, path))
   }
-  return zoneFileResource(target, zone, path).path
+  return zoneFileResource(target, zone, path, scratchTopicsForWorkspace(state.scratchTopicSnapshots, target) ?? []).path
 }
 
 function originalWorkspace(reference: TopicKnowledgeResource): WorkspaceRecord {
@@ -58,16 +61,13 @@ type Props = { workspace: WorkspaceRecord; spaceId: string; resource: TopicKnowl
   onClear(): void; onClose(): void }
 
 export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate, onClear, onClose }: Props) {
-  const context = useWorkspaceZoneContext(workspace)
-  const selected = context.zones.find(zone => zone.zoneId === resource.zoneId)
-  const topic = selected?.projectTopic ? { id: selected.zoneId, title: selected.projectTopic.title } : null
-  const config = useAppStore(state => state.config)
-  const spaceZoneBindings = useAppStore(state => state.spaceZoneBindings)
-  const knowledgeSpaces = useMemo(() => {
-    return spatialSources(config, [], spaceZoneBindings).spaces
-      .filter(value => value.kind === 'folder' && value.projectId && value.hostId === resource.hostId && !value.issue)
-      .sort((a, b) => a.name.localeCompare(b.name) || a.spaceId.localeCompare(b.spaceId))
-  }, [config, resource.hostId, spaceZoneBindings])
+  const catalog = useDesktopProjectCatalog()
+  const selected = catalog.byZone.get(resource.zoneId)
+  const topic = selected?.ownerSpaceId === spaceId ? { id: selected.zoneId, title: selected.title ?? 'Original Topic' } : null
+  const knowledgeSpaces = useMemo(() => catalog.projects
+    .filter(value => value.hostId === resource.hostId)
+    .sort((a, b) => a.name.localeCompare(b.name) || a.spaceId.localeCompare(b.spaceId)),
+    [catalog.projects, resource.hostId])
   const resolveSection = useCallback((file: SectionFile) => mappedPath(file.targetSpaceId ?? spaceId, file.target, file.path), [spaceId])
   const [knowledgeSpaceId, setKnowledgeSpaceId] = useState(spaceId)
   const [selection,setSelection] = useState<{ zoneId: string; file: SectionFile }>()
@@ -85,9 +85,10 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
     if (knowledgeSpaces.some(value => value.spaceId === knowledgeSpaceId) || knowledgeSpaceId === spaceId) return
     setKnowledgeSpaceId(spaceId)
   }, [knowledgeSpaceId, knowledgeSpaces, spaceId])
+  const knowledgeSpace = knowledgeSpaces.find(value => value.spaceId === knowledgeSpaceId)
+  const available = Boolean(knowledgeSpace)
   useEffect(() => {
-    const knowledgeSpace = knowledgeSpaces.find(value => value.spaceId === knowledgeSpaceId)
-    if (!knowledgeSpace) {
+    if (!available) {
       setListing(undefined)
       setIssue('The selected project is unavailable. Refresh the original project before reading its Markdown.')
       setReading(false)
@@ -107,8 +108,7 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
       }
     }).catch(error => { if (live) setIssue(presentError(error)) }).finally(() => { if (live) setReading(false) })
     return () => { live = false }
-  },[knowledgeSpaceId,knowledgeSpaces,request])
-  const knowledgeSpace = knowledgeSpaces.find(value => value.spaceId === knowledgeSpaceId)
+  }, [knowledgeSpaceId, available, knowledgeSpace?.hostId, knowledgeSpace?.directoryPath, request])
   const canEditKnowledge = knowledgeSpaceId === spaceId && Boolean(knowledgeSpace)
   const refresh = () => setRequest(current => ({ query: current.query }))
   const continueSearch = () => {
