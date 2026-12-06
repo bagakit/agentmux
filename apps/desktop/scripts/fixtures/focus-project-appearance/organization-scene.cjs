@@ -17,6 +17,8 @@ async function captureContainerOrder({ win, read, click, frame, until, settle, r
   }
   const change = async (container, label, mode) => {
     const name = label.slice(label.indexOf(' · ') + 3)
+    await click(`[aria-label="${label}"]`)
+    await until('original organization preferences opened', () => read('Boolean(document.querySelector("[data-focus-project-preferences]"))'))
     await click(`[aria-label="${mode === 'cards' ? 'Tags' : 'Sections'} · ${name}"]`)
     await until('authored original organization saved', () => read(`${container}.dataset.focusZonePresentation === ${JSON.stringify(mode)}`))
     const authored = await read(`(()=>{const e=${container},key=e.dataset.focusContainerKey??JSON.stringify(['project','local','alpha']);return window.appearanceProof.facts().organizationPreferences.find(p=>p.key===key)})()`)
@@ -69,6 +71,8 @@ module.exports = async function captureOrganization(options) {
   await read(`(()=>{window.organizationCards=new Map([...${group}.querySelectorAll('button.focus-context[data-session-id]')].map(e=>[e.dataset.sessionId,e]));return true})()`)
   const change = async (trigger, mode, _save, container) => {
     const name = trigger.includes('Project preferences') ? 'AgentMux' : 'Research'
+    await click(trigger)
+    await until('original organization preferences opened', () => read('Boolean(document.querySelector("[data-focus-project-preferences]"))'))
     await click(`[aria-label="${mode === 'cards' ? 'Tags' : 'Sections'} · ${name}"]`)
     await until('original organization saved', () => read(`${container}.dataset.focusZonePresentation === ${JSON.stringify(mode)}`))
   }

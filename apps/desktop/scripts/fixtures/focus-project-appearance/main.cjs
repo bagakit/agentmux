@@ -123,10 +123,15 @@ app.whenReady().then(async () => { try {
     await click('[aria-label="Project preferences · AgentMux"]')
     await until('compact original preferences', () => read('Boolean(document.querySelector("[data-focus-project-preferences]"))'))
     const box = await read("(()=>{const r=document.querySelector('[data-focus-project-preferences]').getBoundingClientRect();return{width:r.width,height:r.height,left:r.left,right:r.right,top:r.top,bottom:r.bottom}})()")
-    assert.ok(box.width <= 260 && box.height <= 884, 'Compact menu fits the original viewport with its lazy discussion slot')
+    const discussionSlot = await read("Boolean(document.querySelector('[data-focus-group-discussion-host]'))")
+    const expectedWidth = discussionSlot ? 304 : 248
+    assert.ok(box.width <= expectedWidth + 1 && box.height <= 884,
+      `Project preferences fit the current viewport contract with its lazy discussion slot: ${JSON.stringify({ box, expectedWidth })}`)
     assert.ok(box.left >= 0 && box.right <= 1440 && box.top >= 0 && box.bottom <= 900)
     result.scenarios.push({ label: 'Compact original editor ' + theme, box })
     await frame(`${theme}-preferences.png`, `${theme} compact preferences in the full Focus surface`, 'menu')
+    await click('[aria-label="Project appearance"]')
+    await until('original project appearance editor', () => read('Boolean(document.querySelector("[data-focus-project-appearance]"))'))
     await click('[aria-label="Project note"]')
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 4, commands: ['selectAll'] })
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 0 })

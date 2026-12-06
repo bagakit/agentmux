@@ -5,7 +5,7 @@ import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
 import { api } from '../../../src/renderer/src/lib/api'
-import { useAppStore, agentRegionLocationsKnown, agentRegionLocationBindings, agentRegionExecution } from '../../../src/renderer/src/store'
+import { useAppStore, agentRegionLocationsKnown, agentRegionLocationBindings, agentRegionExecution, currentCoreSpatialGraph } from '../../../src/renderer/src/store'
 import { addWorkbenchRegion, createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { SCRATCH_WORKSPACE_ID } from '../../../src/shared/contracts'
 import { directoryIdentity, homeZoneId } from '../../../src/shared/space-addresses'
@@ -343,7 +343,7 @@ window.appearanceProof = {
     sameDrafts: state.agentComposerDrafts === preserved.agentComposerDrafts, sameQueues: state.agentSteerQueues === preserved.agentSteerQueues,
     sameRuns: state.sessions.every(session => session.control.run === preserved.sessions.find(original => original.id === session.id)?.control.run),
     controls: window.filterProof.facts().calls } },
-  debug() { const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state), contexts = createFocusProjectionSelector()(state, true, 'metadata', true).contexts; return { contexts: contexts.map(context => ({ id: context.id, hostId: context.hostId, control: context.control })), identities: [...createFocusContextIdentitySelector()(catalog, state.tabs, contexts, state.config, state.layouts, agentRegionExecution, agentRegionLocationsKnown(), agentRegionLocationBindings())], known: agentRegionLocationsKnown(), bindings: agentRegionLocationBindings(), catalog: workbenchSelectionCatalog(state), error: state.error, warning: state.workbenchSaveWarning } },
+  debug() { const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state), contexts = createFocusProjectionSelector()(state, true, 'metadata', true).contexts; return { contexts: contexts.map(context => ({ id: context.id, hostId: context.hostId, control: context.control })), identities: [...createFocusContextIdentitySelector()(catalog, state.tabs, contexts, state.config, state.layouts, agentRegionExecution, agentRegionLocationsKnown(), currentCoreSpatialGraph())], known: agentRegionLocationsKnown(), bindings: agentRegionLocationBindings(), catalog: workbenchSelectionCatalog(state), error: state.error, warning: state.workbenchSaveWarning } },
   calls, enter: () => useAppStore.setState({ mainSurface: 'agents', focusView: 'list' }),
   theme: appAppearance => useAppStore.setState(state => ({ config: { ...state.config, appearance: { ...state.config.appearance, appAppearance } } })),
   failSave(value) { saveFailure = value },
