@@ -978,6 +978,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
             onCreateTab={(displayWorkspaceId, groupId) => void newBrowserTab(displayWorkspaceId, groupId)}
             onStartBrowsing={() => void openBrowser('about:blank', true)} leadingChrome={windowControlsInset} visible={visible && !controlsCoverPage} />
         </>}
+        {list.error ? <div className="survey-relation-notice" role="alert">{list.error}</div> : null}
       </div>
       {workspace && (toolsVisited || toolsOpen) ? <aside ref={managementRef} id="survey-management" className="survey-management" aria-label="Browser management controls" hidden={!toolsOpen} inert={!toolsOpen || !visible} aria-hidden={!toolsOpen || !visible}>
         <header data-knowledge-window-tools={returnInTools ? '' : undefined} data-native-controls={windowChrome?.nativeControls}>

@@ -59,6 +59,7 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { :is(.global-survey-surface, .global-recall-surface), .survey-topic-menu { --survey-glass: var(--surface-1); --survey-edge: var(--line); } }
 
 .survey-page-content > .survey-relation-notice { flex: none; padding: var(--sp-3) var(--sp-5); }
+.survey-page-content > .survey-relation-notice[role="alert"] { max-height: 25%; overflow: auto; border-top: 1px solid var(--survey-edge); background: var(--surface-1); }
 @media (max-height: 480px) { .survey-navigation { gap: var(--sp-2); } .survey-start { gap: var(--sp-4); padding: var(--sp-5); } }
 
 .survey-start-heading { max-width: 520px; text-align: center; }

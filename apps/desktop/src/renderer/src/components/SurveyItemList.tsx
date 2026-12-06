@@ -259,7 +259,6 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
       {dragging && contentLabel.current ? createPortal(<SurveyDragOverlay label={contentLabel.current}
         presentation={contentPresentation.current} bounds={previewBounds.current} viewportHeight={ownerDocument.defaultView?.innerHeight ?? 0} />, ownerDocument.body) : null}
     </DndContext>
-    {model.error ? <p className="survey-relation-notice" role="alert">{model.error}</p> : null}
   </div>
 }
 
