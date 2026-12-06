@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentMuxBrowserControl } from '@agentmux/core'
 import type { BrowserActivityState, BrowserOperation, BrowserOperationPhase } from '@agentmux/browser/model'
 import { BrowserTaskAssets, type BrowserTaskAssetStore } from '../src/main/browser-task-assets'
-import type { BrowserTaskAssetDocument } from '../src/shared/browser-task-assets'
+import type { BrowserTaskAssetDocument, BrowserTaskAssetState, BrowserTaskContent } from '../src/shared/browser-task-assets'
 import { importTaskRecording } from './helpers/import-task-recording.js'
 import { BrowserOperationStatus, BrowserOperationTimeline, BrowserOperationWarning } from '../src/renderer/src/components/BrowserOperationSurface'
 
@@ -37,6 +37,51 @@ async function renderStatus(activity: BrowserActivityState, control: AgentMuxBro
 }
 
 describe('Browser operation status in existing controls', () => {
+  const draft: BrowserTaskContent = { name: 'Review settings', url: operation.url, parameters: [],
+    steps: [{ id: 'person', kind: 'checkpoint', url: operation.url, reviewed: true },
+      { id: 'next', kind: 'navigate', url: operation.url, reviewed: true }],
+    completion: { criteria: [{ kind: 'human-checkpoint', checkpointId: 'person' }] } }
+  const finished: BrowserTaskAssetState = { selectedRunId: 'selected', runs: [{ id: 'selected', browserId: operation.browserId,
+    assetId: 'asset', version: 1, nextStep: 2, status: 'completed', operationIds: [operation.id], startedAt: 1, updatedAt: 2 }],
+    assets: [{ id: 'asset', browserId: operation.browserId, revision: 1, createdAt: 1, updatedAt: 2,
+      draft, versions: [{ ...draft, version: 1, savedAt: 1 }] }] }
+  const receipt = { browserId: operation.browserId, assetId: 'asset', runId: 'selected', version: 1, conditions: [] }
+  const activity = { operation: { ...operation, phase: 'completed' }, control: 'agent' } as const
+
+  it.each(['not-met', 'unavailable', 'passed'] as const)('shows %s checks independently of a completed operation', async status => {
+    const review = vi.fn()
+    const view = await renderStatus(activity, currentControl('agent'), { onOpenTaskRun: review,
+      taskAssets: { ...finished, completion: { ...receipt, status } } })
+    try {
+      expect(view.trigger.title).toContain('Completed')
+      expect(view.trigger.querySelector('.browser-operation-status__cue')?.textContent)
+        .toBe(status === 'passed' ? 'Checks passed' : status === 'not-met' ? 'Not satisfied' : 'Unconfirmed')
+      expect(Boolean(view.trigger.querySelector('[data-semantic-icon="status.warning"]'))).toBe(status !== 'passed')
+      await act(async () => { view.trigger.focus(); view.trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === 'View task checks · v1')
+      await act(async () => item!.click())
+      expect(review).toHaveBeenCalledExactlyOnceWith('asset', 1)
+    } finally { await view.close() }
+  })
+
+  it.each([null, { runId: 'other' }, { browserId: 'other' }, { assetId: 'other' }, { version: 2 }])('keeps absent or mismatched checks unconfirmed (%j)', async mismatch => {
+    const taskAssets: BrowserTaskAssetState = mismatch ? { ...finished, completion: { ...receipt, status: 'passed', ...mismatch } } : finished
+    const view = await renderStatus(activity, currentControl('agent'), { taskAssets })
+    try {
+      expect(view.trigger.title).toContain('Task checks · Unconfirmed')
+      expect(view.trigger.textContent).not.toContain('Done')
+    } finally { await view.close() }
+  })
+
+  it('does not borrow the selected run’s checks for a different operation', async () => {
+    const view = await renderStatus({ ...activity, operation: { ...activity.operation, id: 'other' } }, currentControl('human'),
+      { taskAssets: { ...finished, completion: { ...receipt, status: 'not-met' } } })
+    try {
+      expect(view.trigger.title).not.toContain('Task checks')
+      expect(view.trigger.textContent).toContain('Done')
+    } finally { await view.close() }
+  })
+
   it('renders four nonempty observed states with distinct glyphs and accessible facts', async () => {
     const cases: [BrowserOperationPhase, AgentMuxBrowserControl['owner'], string, string, string][] = [
       ['running', 'agent', 'Operating page', '[data-semantic-icon="status.browser-running"]', 'Operating'],
@@ -92,6 +137,7 @@ describe('Browser operation status in existing controls', () => {
       await act(async () => view.root.render(<BrowserOperationStatus browserId={browserId} {...options}
         activity={{ operation: null, control: 'agent' }} control={currentControl('agent')} />))
       expect(view.host.querySelector('[data-human-checkpoint]')?.getAttribute('data-task-run-id')).toBe(run.id)
+      expect(view.trigger.querySelector('[data-semantic-icon="status.waiting"]')).not.toBeNull()
       await act(async () => direct().click())
       expect(review).toHaveBeenCalledExactlyOnceWith(published.id, run.version)
       expect(take).not.toHaveBeenCalled()
@@ -151,7 +197,8 @@ describe('Browser operation status in existing controls', () => {
       expect(menu).not.toBeNull()
       expect(view.trigger.getAttribute('aria-expanded')).toBe('true')
       expect(menu.textContent).toContain('Navigator')
-      expect(menu.textContent).toContain('Take control')
+      expect(menu.textContent).toContain('Take control stops this operation')
+      expect(menu.textContent).toContain('Stop operation leaves the Agent in control.')
       expect(menu.textContent).toContain('button “Settings”')
       const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'))
       expect(items.map(item => item.textContent)).toEqual(['Take control', 'Stop operation', 'Activity'])
@@ -190,6 +237,7 @@ describe('Browser operation status in existing controls', () => {
       const items = Array.from(document.querySelectorAll<HTMLElement>('.browser-operation-menu [role="menuitem"]'))
       expect(items.map(item => item.textContent)).toEqual(['Return to Agent', 'Activity'])
       expect(view.host.querySelector('.browser-operation-status')!.getAttribute('data-phase')).toBe(phase ?? 'idle')
+      if (phase) expect(view.trigger.querySelector('.browser-operation-status__owner')?.textContent).toBe('Your input')
       const label = phase === null ? 'You have control' : phase === 'completed' ? 'Completed' : phase === 'failed' ? 'Failed' : phase === 'stopped' ? 'Stopped' : 'Needs review'
       expect(view.trigger.getAttribute('aria-label')).toContain(label)
       await act(async () => { items[0]!.focus(); items[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
@@ -209,6 +257,7 @@ describe('Browser operation status in existing controls', () => {
       const items = Array.from(document.querySelectorAll<HTMLElement>('.browser-operation-menu [role="menuitem"]'))
       expect(items.map(item => item.textContent)).toEqual(['Take control', 'Activity'])
       expect(view.trigger.getAttribute('aria-label')).toContain(phase ? 'Agent retains control' : 'Agent has control')
+      if (phase) expect(view.trigger.querySelector('.browser-operation-status__owner')?.textContent).toBe('Agent input')
       await act(async () => items[0]!.click())
       expect(resume).not.toHaveBeenCalled()
       expect(stop).not.toHaveBeenCalled()
