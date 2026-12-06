@@ -45,7 +45,12 @@ async function fixture() {
   const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {}, workspaces: [workspace], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
   const chat = { ...createWorkbenchTab('original-chat', { regionId: 'original-thread', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: 'healthy-session' }), topicId: topic.id,
     space: { spaceId: directoryIdentity(workspace.hostId, topicPath), zoneId: topicContentZoneId(workspace, topic) } }
-  const global = createWorkbenchTab('global-browser', { regionId: 'global-region', kind: 'browser', workspaceId: workspace.id, browserId: 'healthy-browser', url: 'about:blank', viewport: 'responsive' })
+  const global = createWorkbenchTab('global-browser', {
+    regionId: 'global-region', kind: 'browser', workspaceId: workspace.id, browserId: 'healthy-browser',
+    id: 'healthy-browser', mode: 'normal', navigationId: 'original-navigation', profileId: null,
+    url: 'about:blank', title: 'Original', viewport: 'responsive', loading: false, canGoBack: false,
+    canGoForward: false, driving: false, appLinkPrompt: null, error: null
+  })
   const workbench = { config, sessions: [], tabs: { [chat.id]: chat, [global.id]: global }, layouts: { [workspace.id]: createWorkspaceLayout('original-group', [chat.id, global.id]) },
     spaceZoneBindings: { [topicContentZoneId(workspace, mote)]: { spaceId: directoryIdentity(workspace.hostId, motePath), workspaceId: workspace.id, topicId: mote.id, contentKind: 'mote' as const, directoryPath: motePath } }, spatialRequests: {} }
   const graph = desktopSpatialGraph(workbench, [topic, mote])
