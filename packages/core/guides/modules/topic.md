@@ -24,8 +24,10 @@ explicit; do not replace a user's SOUL/Wiki or invent a parallel registry.
 
 ## Project topics and existing Markdown
 
-For a Folder project, use `space inspect --space SPACE` to find the exact source
-directory Zone and its project Topics. A project Topic has its own Zone and workface.
+Use `project ls --space SPACE` to distinguish managed and directory Topics.
+Both keep their original Zone and workface. A link to another Project does not
+transfer management rights. Use the original content commands for managed Topics.
+For a directory Topic, inspect its bound directory with `space inspect --space SPACE`.
 Its files share the selected directory, including uncommitted edits. To create one,
 read the original revision with `space state`, then use
 `space project-topic create --space SPACE --from-zone ZONE --topic ID --title TITLE --revision N`.
@@ -33,7 +35,7 @@ Keep the allocated Topic identity. Check the original project after a lost reply
 Opening an existing Zone needs no creation. This action does not allocate a checkout
 or move a running Agent.
 
-Project Topic lifecycle commands use the same exact spatial revision and preserve the
+Directory Topic lifecycle commands use the same exact spatial revision and preserve the
 original files, workface, links and identity. Rename with
 `space project-topic rename --space SPACE --topic TOPIC --title TITLE --revision N`.
 Archive or restore with
@@ -45,8 +47,8 @@ The target Project must be on the same Host. Remove the classification with
 Read the current `space state` before each mutation. A stale revision, missing
 confirmation or unavailable owner leaves the original workface and links unchanged.
 
-Run `topic project links --space SPACE --zone TOPIC_ZONE` for a project's
-Topic links and revision. To change one, use `topic project link --input FILE`
+Run `topic project links --space SPACE --zone TOPIC_ZONE` in the owning Project
+for either kind of Topic to read its links and revision. To change one, use `topic project link --input FILE`
 with spaceId, topicZoneId, expectedRevision, action ("add" or "remove") and
 link. A link contains kind ("workface", "section" or "session"), an optional
 targetSpaceId on the same Host, and an explicit share mode. `files` keeps a
