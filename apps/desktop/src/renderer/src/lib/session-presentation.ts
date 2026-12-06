@@ -10,7 +10,6 @@ import { publishedScratchTopicPaths, publishedTopicDirectory, scratchTopicsForCo
 import { workspaceTopicForSession } from './workbench-tabs'
 import { timelineInputVersion } from './session-timeline-patch'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
-import { shallow } from 'zustand/shallow'
 import type { AgentTimelineSnapshot } from '../../../shared/contracts'
 import type { SessionViewMode } from './session-state'
 
@@ -121,29 +120,26 @@ function sameWorkingSource(before: AgentStatus['source'] | undefined, after: Age
     before === 'native-transcript' && after === 'native-hook'))
 }
 
-// A diagnostic string never establishes turn identity. Short events can
-// omit that identity even when only the display text changed.
-function workingDisplayFacts({ observedAt, evidenceRevision, currentActivityRevision, stateEnteredAt, detail, nativeTurnId, source, ...facts }: AgentStatus,
-  retainedTurn: string | undefined) {
-  return { ...facts, nativeTurnId: nativeTurnId ?? retainedTurn }
+// Store rows share immutable values. A new field is live unless explicitly
+// deferred or compared separately, even if another field disappears with it.
+function sameFieldsExcept<T extends object>(before: T, after: T, except: (key: keyof T) => boolean): boolean {
+  for (const key of Object.keys(before) as (keyof T)[]) {
+    if ((!Object.hasOwn(after, key) || !Object.is(before[key], after[key])) && !except(key)) return false
+  }
+  for (const key of Object.keys(after) as (keyof T)[]) {
+    if (!Object.hasOwn(before, key) && !except(key)) return false
+  }
+  return true
 }
 
+// Short status events can omit the turn. Diagnostic text never establishes its identity.
 function sameWorkingDisplay(before: AgentStatus, after: AgentStatus, retainedTurn: string | undefined, deferDetail: boolean): boolean {
   return before.state === 'working' && after.state === 'working' && !before.failure && !after.failure &&
     (deferDetail || before.detail === after.detail) &&
     sameWorkingSource(before.source, after.source, retainedTurn) &&
-    shallow(workingDisplayFacts(before, retainedTurn), workingDisplayFacts(after, retainedTurn))
-}
-
-// The Store retains each Hook receipt. Compare the rest of the original
-// activity here, then let Core resolve evidence ordering and freshness below.
-function activityTurnFacts({ observedAt, evidenceRevision, sequence, hookReceiptId, run, ...facts }:
-  NonNullable<AgentSessionSnapshot['currentActivity']>) {
-  return { ...facts, runId: run.runId }
-}
-
-function usageFieldCount(session: AgentSessionSnapshot): number {
-  return Number(Object.hasOwn(session, 'turnUsage')) + Number(Object.hasOwn(session, 'contextWindowUsage'))
+    (before.nativeTurnId ?? retainedTurn) === (after.nativeTurnId ?? retainedTurn) &&
+    sameFieldsExcept(before, after, key => key === 'observedAt' || key === 'evidenceRevision' || key === 'currentActivityRevision' ||
+      key === 'stateEnteredAt' || key === 'detail' || key === 'nativeTurnId' || key === 'source')
 }
 
 // The caller already compared child rosters by identity. Let Core decide whether
@@ -173,7 +169,7 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
   // A Hook can advance the binding clock without reporting a turn ID. The
   // handle and confirmation still compare below. Activity requires a known turn.
   if (previous.nativeBinding !== next.nativeBinding && (!workingDisplayContinues || !previous.nativeBinding || !next.nativeBinding ||
-    previous.nativeBinding.source !== next.nativeBinding.source ||
+    !sameFieldsExcept(previous.nativeBinding, next.nativeBinding, key => key === 'observedAt' || key === 'run') ||
     previous.nativeBinding.run.runId !== next.control.run.runId || next.nativeBinding.run.runId !== next.control.run.runId)) return false
   const activityChanged = previous.currentActivity !== next.currentActivity || previous.mainSessionActivity !== next.mainSessionActivity
   if (activityChanged) {
@@ -184,16 +180,16 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
       if (!prior && !current) continue
       if (!prior || !current || current.state !== 'active' || current.nativeTurnId !== retainedTurn ||
         current.run.runId !== next.control.run.runId || current.nativeSessionId !== handle.sessionId ||
-        !shallow(activityTurnFacts(prior), activityTurnFacts(current))) return false
+        prior.run.runId !== current.run.runId || !sameFieldsExcept(prior, current, field =>
+          field === 'observedAt' || field === 'evidenceRevision' || field === 'sequence' || field === 'hookReceiptId' || field === 'run')) return false
     }
   }
-  const keys = Object.keys(previous) as (keyof AgentSessionSnapshot)[]
-  // Removing usage must not mask a newly added control or other live field.
-  if (keys.length - usageFieldCount(previous) !== Object.keys(next).length - usageFieldCount(next) || !keys.every(key =>
+  // Model and account observations feed the toolbar and avatar. Actual
+  // configuration, input authority and receipts remain live in every view.
+  if (!sameFieldsExcept(previous, next, key =>
     key === 'updatedAt' || key === 'agentSessionUpdatedAt' || key === 'status' || key === 'semanticStatus' ||
-    key === 'turnUsage' || key === 'contextWindowUsage' || key === 'nativeBinding' ||
-    key === 'currentActivity' || key === 'mainSessionActivity' ||
-    Object.hasOwn(next, key) && Object.is(previous[key], next[key]))) return false
+    key === 'turnUsage' || key === 'contextWindowUsage' || key === 'nativeInformation' || key === 'nativeTurnModel' ||
+    key === 'nativeBinding' || key === 'currentActivity' || key === 'mainSessionActivity')) return false
   if (!activityChanged && previous.status === next.status && before === after) return true
   // Activity notices also include the time of the last known observation.
   const now = Date.now()
