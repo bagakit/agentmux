@@ -98,3 +98,18 @@ it('keeps the selected workface and unsent draft when the original binding chang
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before.workbenchSpaceSelection)
   expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
 })
+
+it('exposes directory Topic actions in the global list and only within the owning project', async () => {
+  const state = useAppStore.getState()
+  const directory = state.spaceZoneBindings[zoneId]!
+  useAppStore.setState({ spaceZoneBindings: { ...state.spaceZoneBindings, [zoneId]: { ...directory,
+    relations: { [spaceId]: true, [topicCategory.spaceId]: true } } } })
+  const actions = () => dom.container.querySelectorAll('[aria-label^="Actions for project Topic"]')
+  await dom.render(<WorkspaceTopicsPanel workspace={topicWorkspace} onRevealDirectory={vi.fn()} />)
+  expect(actions()).toHaveLength(1)
+  await dom.render(<WorkspaceTopicsPanel workspace={topicWorkspace} onRevealDirectory={vi.fn()} categorySpaceId={topicCategory.spaceId} />)
+  expect(dom.container.querySelector('[data-zone-id]')?.getAttribute('data-zone-id')).toBe(zoneId)
+  expect(actions()).toHaveLength(0)
+  await dom.render(<WorkspaceTopicsPanel workspace={topicWorkspace} onRevealDirectory={vi.fn()} categorySpaceId={spaceId} />)
+  expect(actions()).toHaveLength(1)
+})
