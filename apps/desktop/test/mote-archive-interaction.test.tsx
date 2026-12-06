@@ -231,7 +231,8 @@ it('keyboard menu cancellation returns the original row and late Archive does no
   content = await menu(original, true)
   const item = [...content.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === '归档 Mote')
   expect(item).toBeDefined(); await moteClick(item!)
-  const input = app.panel().querySelector<HTMLElement>('[aria-label="Message Agent"]')
+  const input = [...app.panel().querySelectorAll<HTMLElement>('[aria-label="Message Agent"]')]
+    .find(node => !node.closest('[inert]'))
   expect(input).not.toBeNull(); await act(async () => input!.focus())
   await act(async () => { release() }); await settleMoteApp()
   expect(choice(customMoteId)).toBeNull(); expect(document.activeElement).toBe(input)
@@ -243,6 +244,7 @@ it('Space keyboard Archive returns to the same visible Motes disclosure after it
   expect(original).not.toBeNull(); await act(async () => original!.focus())
   const content = await menu(original!, true), item = [...content.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Archive Mote')
   expect(item).toBeDefined(); await moteClick(item!)
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Archive Mote"]')?.click()); await settleMoteApp()
   expect(document.querySelector(`[data-space-nav="topic:${customMoteId}"]`)).toBeNull()
   expect(document.activeElement).toBe(button('Show archived Motes in Space'))
 })
