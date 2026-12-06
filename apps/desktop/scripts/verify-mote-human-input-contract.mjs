@@ -36,7 +36,12 @@ async function run(name, extra = {}, pattern) {
 let failure
 try {
   const baseline = await run('baseline')
-  assert.equal(baseline.code, 0); assert.equal(baseline.failed, 0); assert.equal(baseline.passed, 6)
+  assert.equal(baseline.code, 0); assert.equal(baseline.failed, 0); assert.equal(baseline.passed, baseline.result.numTotalTests)
+  const cases = baseline.result.testResults.flatMap(file => file.assertionResults)
+  for (const title of ['ordinary idle TUI', 'ordinary working TUI', 'changed original role', 'changed original Run',
+    'original waiting directed input', 'original unknown directed input', 'same generation', 'changed generation']) {
+    assert.ok(cases.some(test => test.status === 'passed' && test.title.includes(title)), 'Missing input scenario ' + title)
+  }
   for (const file of owners) {
     const facts = baseline.sources.filter(row => row.file === file)
     assert.ok(facts.length, 'Real product consumer evaluated: ' + file)
@@ -44,7 +49,7 @@ try {
     assert.ok(facts.every(row => row.fileSHA256 === current && row.sourceSHA256 === current && row.loadedSHA256 === current && row.mutation === null), 'Exact source identity: ' + file)
   }
   const adjacent = await run('adjacent', { AGENTMUX_TEST_MOTE_HUMAN_ADJACENT: '1' },
-    'actual App keeps one editor|explicit member Send|passes only the original reference through direct manual input|keeps a lost direct intake reply|captures an exact native target only for a new draft|fresh Send uses the exact native queue|Send while a request is pending keeps the message unbound|carries the first fresh recovery input once|rechecks the exact original recovery')
+    'actual App keeps one editor|explicit member and Main sends are independent operations|passes only the original reference through direct manual input|keeps a lost direct intake reply|keeps the same managed conversation intent before and after terminal attachment|fresh Send uses the exact native queue|Send while a request is pending keeps the message unbound|carries the first fresh recovery input once|rechecks the exact original recovery')
   assert.equal(adjacent.code, 0); assert.equal(adjacent.failed, 0); assert.equal(adjacent.passed, 9)
   const mutant = await run('native-only-main', { AGENTMUX_MOTE_HUMAN_MUTATION: 'restore-native-only-main' }, 'ordinary working TUI')
   assert.notEqual(mutant.code, 0); assert.equal(mutant.passed, 0); assert.equal(mutant.failed, 1)
@@ -52,6 +57,15 @@ try {
   assert.ok(failures[0].failureMessages.some(message => message.includes('Fresh manual Main input must not require an optional native actor')), 'Mutation must fail at the actual native-only routing regression')
   const changed = mutant.sources.filter(row => row.mutation)
   assert.ok(changed.length > 0 && changed.every(row => row.file === owners[0] && row.loadedSHA256 !== row.sourceSHA256), 'Only evaluated producer is mutated')
+  for (const [mutation, generation] of [['thread-inspect-only', 'same'], ['thread-ignore-generation', 'changed']]) {
+    const probe = await run(mutation, { AGENTMUX_MOTE_HUMAN_MUTATION: mutation }, 'rejoins only the explicitly selected.*' + generation + ' generation')
+    assert.notEqual(probe.code, 0)
+    assert.equal(probe.failed, 1)
+    const failed = probe.result.testResults.flatMap(file => file.assertionResults).find(test => test.status === 'failed')
+    const expected = generation === 'changed' ? 'AGENT_INPUT_WAIT_GENERATION_STALE' : 'rejoinInputWaiting'
+    assert.ok(failed.failureMessages.some(message => message.includes(expected)), 'Expected the original wait check to fail at ' + expected)
+    assert.ok(probe.sources.some(row => row.file === owners[0] && row.mutation === mutation && row.loadedSHA256 !== row.sourceSHA256))
+  }
   for (const row of baseline.sources) assert.equal(hash(await readFile(join(root, row.file))), row.fileSHA256, 'Source preserved after mutation: ' + row.file)
 } catch (error) { failure = { message: error.message, stack: error.stack } }
 await writeFile(join(evidence, 'receipt.json'), JSON.stringify({ passed: !failure,

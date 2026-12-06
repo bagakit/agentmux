@@ -86,21 +86,23 @@ async function originalMain(state: 'idle' | 'working', thread = false, observeNa
   const renderVisit = (visible: boolean) => render(<MoteWorkface workspaceId={workspace.id} topicId={topic.id} floating visible={visible} recoverOnOpen={false} reference={f.snapshot.current!}
     {...(observeNavigation ? { onReferenceSelect: navigate } : {})}>
     {observeNavigation && <DialogueObservation />}
-    <AgentSessionComposer sessionId="primary" visible {...(thread ? { mailboxOrigin: { workspaceId: occurrence.displayWorkspaceId,
-      tabGroupId: occurrence.groupId, tabId: occurrence.tabId, regionId: occurrence.regionId } } : {})} />
+    <div data-original-agent=""><AgentSessionComposer sessionId="primary" visible {...(thread ? { mailboxOrigin: { workspaceId: occurrence.displayWorkspaceId,
+      tabGroupId: occurrence.groupId, tabId: occurrence.tabId, regionId: occurrence.regionId } } : {})} /></div>
   </MoteWorkface>)
   await renderVisit(true)
-  await wait(() => expect(view.querySelector('.mote-composer-surface [data-placeholder]')?.getAttribute('data-placeholder')).toBe('Ask, steer, or paste a command…'))
+  // The direct Agent editor and the logical Thread composer can coexist.
+  const surface = () => view.querySelector(thread ? '.mote-composer-surface' : '[data-original-agent]')!
+  await wait(() => expect(surface().querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toBe('Ask, steer, or paste a command…'))
   const type = async (text: string) => {
-    const editor = view.querySelector<HTMLElement>('.mote-composer-surface .tiptap')!
+    const editor = surface().querySelector<HTMLElement>('.tiptap')!
     await act(async () => { editor.focus(); editor.replaceChildren(Object.assign(document.createElement('p'), { textContent: text }));
       editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text })) })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
   }
   const pressSend = () => {
     // A working turn keeps Stop as its button; Cmd+Enter is the product's immediate human Send.
-    if (state === 'idle') view.querySelector<HTMLButtonElement>('button[aria-label=Send]')!.click()
-    else view.querySelector<HTMLElement>('.mote-composer-surface .tiptap')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
+    if (state === 'idle') surface().querySelector<HTMLButtonElement>('button[aria-label=Send]')!.click()
+    else surface().querySelector<HTMLElement>('.tiptap')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
   }
   const send = async (text: string) => {
     await type(text)
@@ -168,7 +170,10 @@ it.each(['waiting', 'unknown'] as const)('a new mounted manual Send cannot retyp
     execution: 'immediate' as const, sourceChannel: 'message-tool' as const } }
   await f.mainRpc.call('space.mote.dialogue.input.submit', request)
   const read = () => f.mainRpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: request.input.operationId })
-  await wait(async () => expect((await read()).input?.status).toBe(outcome))
+  // Intake can report waiting before the failed preparation has released its observer.
+  await wait(async () => expect((await read()).input).toMatchObject({
+    status: outcome, observation: outcome === 'waiting' ? 'rejoin-needed' : 'closed'
+  }))
   const original = await read(), calls = directedPreparation.mock.calls.length, nativeWrites = f.writes.length
   if (outcome === 'unknown') expect(original.record?.admission?.intent?.admissionIntent).toMatchObject({ kind: 'session-conversation' })
   await expect(f.mainRpc.call('space.mote.dialogue.input.submit', { ...request, input: { ...request.input,
@@ -446,4 +451,39 @@ it.each(['late receipt', 'reopening', 'receipt before the submit failure'])('Mai
   expect(f.threadSubmit).toHaveBeenCalledOnce()
   expect(f.byteWrites).toEqual(writes)
   expect((await f.native.status(f.run.runId)).pid).toBe(f.run.pid)
+}, 40_000)
+
+it.each(['same', 'changed'] as const)('rejoins only the explicitly selected original Thread wait through Core after input service returns (%s generation)', async generation => {
+  const f = await originalMain('working', true)
+  f.threadSubmit.mockImplementationOnce(async input => {
+    if (!('thread' in input)) throw Error('Expected a Main Thread question')
+    return f.mainRpc.call('space.mote.dialogue.input.submit', { target: input.target, thread: input.thread })
+  })
+  vi.spyOn(api.moteDialogue, 'inspectInput').mockImplementation(input => f.mainRpc.call('space.mote.dialogue.input.inspect', input))
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation((_control, ref) =>
+    f.mainRpc.call('agent.input.rejoin', { ref }))
+  const operationId = await f.send('Resume my pending question')
+  const row = () => useAppStore.getState().agentSteerQueues.primary?.find(item => item.operationId === operationId)
+  await wait(async () => expect((await f.client.inspectAgentInput({ key: f.inputKey(operationId) }))?.observation).toBe('rejoin-needed'))
+  const receipt = (await f.client.inspectAgentInput({ key: f.inputKey(operationId) }))!
+  const selected = structuredClone(receipt)
+  if (generation === 'changed') selected.ref.waitGeneration++
+  await act(async () => {
+    useAppStore.setState({ agentSteerQueues: { primary: [{ ...row()!, inputReceipt: selected }] } })
+    await useAppStore.getState().flushAgentSteerQueue('primary')
+  })
+  expect(rejoin).not.toHaveBeenCalled()
+  f.client.providers.replace({ ...f.client.providers.get('codex'), prepareNativeInput: f.originalNativePreparation })
+  await act(async () => { await useAppStore.getState().sendQueuedAgentSteer('primary', operationId) })
+  if (generation === 'changed') {
+    expect(rejoin).not.toHaveBeenCalled()
+    expect(row()?.inputReceipt?.ref).toEqual(receipt.ref)
+    expect(f.writes).toHaveLength(0)
+    return
+  }
+  expect(rejoin).toHaveBeenCalledExactlyOnceWith(f.session.control, receipt.ref)
+  await wait(async () => expect((await f.client.inspectAgentInput({ key: receipt.key }))?.status).toBe('admitted'))
+  expect(f.threadSubmit).toHaveBeenCalledOnce()
+  expect(f.writes).toHaveLength(1)
+  expect(f.byteWrites).toEqual([])
 }, 40_000)
