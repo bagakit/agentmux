@@ -9,7 +9,7 @@ import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-inser
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { TERMINAL_FONT_SIZE_DEFAULT, isScratchWorkspaceId } from '../../../shared/contracts'
-import { lifecycleNotification, notificationEventIdentity, useAppStore, warmTerminalKey, currentCoreSpatialGraph } from '../store'
+import { launcherWorkspacePath, lifecycleNotification, notificationEventIdentity, useAppStore, warmTerminalKey, currentCoreSpatialGraph } from '../store'
 import { originalSourceEntryForSelection, originalSourceLauncherExecution, originalSpaceWorkspace, originalRawSourceOccurrenceConfirmed, isOriginalSourceWorkspaceProjection } from '../lib/original-space-navigation'
 import { useWorkbenchBrowserPresentation, useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { mainRegionReference } from '../lib/desktop-focus-navigation'
@@ -49,7 +49,7 @@ import { ComposerFileReferences } from './ComposerFileReferences'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { LauncherAvailabilityNotice } from './LauncherAvailabilityNotice'
 import { DEFAULT_LAUNCHER_SECTIONS, initializeLauncherState, useLauncherInputReady, useLauncherState, type LauncherSection, type LauncherSectionMode } from '../lib/launcher-state'
-import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
+import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { primaryMoteExecutorId, primaryMoteHasBot } from '../lib/primary-mote-executor'
 import { SettingsNavigation } from './SettingsNavigation'
@@ -270,15 +270,27 @@ export function NewTabSurface({
   // Runtime prepares a bound Topic in its own directory. Keep the original
   // Workspace as the launch request identity, and show the effective location.
   const focusTopic = focusProject?.target.topicId ? focusProject.target : undefined
+  const focusTopicSnapshot = useAppStore(state => focusTopic ? state.scratchTopicSnapshots[focusTopic.workspaceId] : undefined)
+  // A Focus Topic remains visible while its original directory is being reread,
+  // but its retained path is presentation-only until the exact target is valid again.
+  const focusTopicConfirmed = focusTopic === undefined || Boolean(focusTopicSnapshot?.topics && focusProject?.valid())
   const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : undefined)
   const topics = useAppStore(state => topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) : null)
+  const topic = topics?.find(item => item.id === topicId)
+  const effectiveWorkspacePath = focusTopic
+    ? focusTopicConfirmed ? focusTopic.path : null
+    : workspace ? launcherWorkspacePath(useAppStore.getState(), workspace, topicId) : null
+  const topicDirectory = focusTopic?.topicId ? scratchTopicDirectoryName(focusTopic.topicId)
+    : workspace && topic ? scratchTopicLogicalPath(workspace, topic) ?? undefined : undefined
+  const executionTopicDirectory = focusTopicConfirmed ? topicDirectory : undefined
+  const executionWorkspace = workspace && effectiveWorkspacePath ? { ...workspace, path: effectiveWorkspacePath } : workspace
+  const composerResourceWorkspace = focusTopic && !focusTopicConfirmed ? undefined : executionWorkspace
   const location = useMemo(() => {
     // A virtual Launcher has no Tab. Keep its confirmed location until the
     // user reselects it, and recheck that exact Topic and Zone before acting.
     if (workspace && focusTopic) return { ...workspace, name: focusTopic.context.label, path: focusTopic.path }
-    const topic = topics?.find(item => item.id === topicId)
-    return workspace && topic ? { ...workspace, name: topic.title || topic.id, path: scratchTopicPhysicalPath(workspace, topic) } : workspace
-  }, [workspace, topics, topicId, focusTopic])
+    return workspace && topic && effectiveWorkspacePath ? { ...workspace, name: topic.title || topic.id, path: effectiveWorkspacePath } : workspace
+  }, [workspace, topic, effectiveWorkspacePath, focusTopic])
   const displayPath = location ? formatPathForDisplay(location.path, {
     home: host?.kind === 'local' ? localHome : '', copyPathsAsAbsolute: config?.copyPathsAsAbsolute
   }) : ''
@@ -286,7 +298,7 @@ export function NewTabSurface({
   const hostCheck = host ? currentHostCheck(storedHostCheck, host) : undefined
   // Only show a warm shell created for this exact host and working directory.
   // It remains outside the ordinary Session list until the user claims it.
-  const warmKey = workspace ? warmTerminalKey(workspace.hostId, workspace.path) : null
+  const warmKey = workspace && effectiveWorkspacePath ? warmTerminalKey(workspace.hostId, effectiveWorkspacePath) : null
   const projectTools = launcherProjectTools(workspace, config, sourceMode, sourceExecution)
   const warmTerminal = useAppStore(state => !projectTools.warmTerminal || focusProject ? null : warmTerminalForLauncher(
     warmKey === null ? undefined : state.warmTerminals[warmKey], launcherId))
@@ -373,7 +385,7 @@ export function NewTabSurface({
   const executionRuntimeId = usesHostInventory ? inventory?.result?.runtimeId : undefined
   const executorRevision = selectedExecutor?.executorRevision
   const projectMount = !sourceMode ? undefined : sourceExecution && launcherSourceMatches(sourceExecution, workspace) ? sourceExecution.target : null
-  const resourceScope = JSON.stringify([launcherId, workspace?.id, workspace?.hostId, workspace?.path, projectMount])
+  const resourceScope = JSON.stringify([launcherId, workspace?.id, workspace?.hostId, workspace?.path, effectiveWorkspacePath, executionTopicDirectory, projectMount])
   const toolsScope = JSON.stringify([resourceScope, selectedProviderId,
     displayedExecutorId, executorRevision, executionRuntimeId, sourceExecution])
   useEffect(() => { setFileReferencesScope(null) }, [resourceScope, motionActive])
@@ -386,7 +398,7 @@ export function NewTabSurface({
       executorId: displayedExecutorId, providerId: selectedProviderId, ...(executorRevision ? { executorRevision } : {}),
       ...(executionRuntimeId ? { expectedRuntimeId: executionRuntimeId } : {}) })
   }, [agentWorkspace, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
-  const completion = useComposerCandidates({ scope: toolsScope, active: motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: workspace, runtimeWorkspace: agentWorkspace,
+  const completion = useComposerCandidates({ scope: toolsScope, active: motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: composerResourceWorkspace, runtimeWorkspace: agentWorkspace, resourceDirectory: executionTopicDirectory,
     originalSkills: readLaunchSkills, projectMount,
     providerId: selectedProviderId, commands: sourceMode ? undefined : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands, insertion: insertionRef })
   const onCompletionQuery = completion.onCompletionQuery
@@ -409,17 +421,17 @@ export function NewTabSurface({
   useEffect(() => {
     // Acquisition is idempotent for this Launcher. Retaining its original candidate
     // also keeps an unknown request from being retried by ordinary rendering.
-    if (autoWarmTerminal && projectTools.warmTerminal && workspace && visible && presentationActive && inputRegionActive && !controlNavigation && sections.terminal === 'expanded') {
-      prewarmTerminal(workspace.id, launcherId)
+    if (autoWarmTerminal && projectTools.warmTerminal && workspace && effectiveWorkspacePath && visible && presentationActive && inputRegionActive && !controlNavigation && sections.terminal === 'expanded') {
+      prewarmTerminal(workspace.id, launcherId, effectiveWorkspacePath)
     }
-  }, [prewarmTerminal, autoWarmTerminal, projectTools.warmTerminal, visible, presentationActive, inputRegionActive, controlNavigation, workspace?.id, launcherId, warmSlotHeld, warmTerminal?.session?.id, warmKey, sections.terminal])
+  }, [prewarmTerminal, autoWarmTerminal, projectTools.warmTerminal, visible, presentationActive, inputRegionActive, controlNavigation, workspace?.id, launcherId, effectiveWorkspacePath, warmSlotHeld, warmTerminal?.session?.id, warmKey, sections.terminal])
 
   useEffect(() => {
-    if (!autoWarmTerminal || !projectTools.warmTerminal || !workspace || !visible || !presentationActive || sections.terminal !== 'expanded') return
+    if (!autoWarmTerminal || !projectTools.warmTerminal || !workspace || !effectiveWorkspacePath || !visible || !presentationActive || sections.terminal !== 'expanded') return
     // Losing input focus leaves the visible preview intact. Only removing its
     // presentation makes this still-unused candidate available to another Launcher.
-    return () => releaseWarmTerminal(workspace.id, launcherId)
-  }, [releaseWarmTerminal, autoWarmTerminal, projectTools.warmTerminal, workspace?.id, warmKey, launcherId, visible, presentationActive, sections.terminal])
+    return () => releaseWarmTerminal(workspace.id, launcherId, effectiveWorkspacePath)
+  }, [releaseWarmTerminal, autoWarmTerminal, projectTools.warmTerminal, workspace?.id, effectiveWorkspacePath, warmKey, launcherId, visible, presentationActive, sections.terminal])
 
   useEffect(() => {
     if (sourceMode || sections.agents === 'hidden') return
@@ -471,8 +483,11 @@ export function NewTabSurface({
   }
 
   const dialogDocument = useWorkbenchWindowDocument() ?? undefined
-  const attachments = useComposerAttachments({ scope: toolsScope, hostId: workspace?.hostId, workspacePath: workspace?.path,
-    ...(projectMount === null ? { fileResource: null } : {}), disabled: false, insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: visible && presentationActive && sections.agents === 'expanded',
+  const attachmentFileResource = projectMount === null || focusTopic && !focusTopicConfirmed ? null : undefined
+  const attachmentResourceProps = attachmentFileResource === undefined ? {} : { fileResource: attachmentFileResource }
+  const attachments = useComposerAttachments({ scope: toolsScope, hostId: workspace?.hostId, workspacePath: effectiveWorkspacePath ?? undefined, defaultPath: effectiveWorkspacePath ?? undefined,
+    logicalDirectory: executionTopicDirectory, referenceWorkspacePath: effectiveWorkspacePath ?? undefined, ...attachmentResourceProps,
+    disabled: false, insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: visible && presentationActive && sections.agents === 'expanded',
     onRemoteFiles: () => setFileReferencesScope(resourceScope) })
 
   // 「现在能不能启动」判一次，主按钮的 disabled 与 Cmd/Ctrl+Enter 那条路共用它。手抄两份时两条路会对
@@ -481,7 +496,8 @@ export function NewTabSurface({
     (splitExecution ? agentTarget?.agentExecutor : explicitSavedExecutor))
   const canLaunchDraft = launcherCanLaunch({
     hasWorkspace: sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
-      launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && agentWorkspace && (!splitExecution || splitWorkspaceSupported)),
+      launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && effectiveWorkspacePath &&
+        (!focusTopic || focusTopicConfirmed) && agentWorkspace && (!splitExecution || splitWorkspaceSupported)),
     busy: !launchInputReady || busyKind !== null || executionPreparing || attachments.preparingImage,
     selectedExecutor
   })
@@ -757,11 +773,11 @@ export function NewTabSurface({
       } }} actions={<Button type="button" disabled={inventory.state === 'checking'}
         onClick={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }}>{inventory.state === 'checking' ? 'Checking…' : 'Check again'}</Button>} /> : sections.agents !== 'hidden' ? <LauncherAvailabilityNotice executor={selectedExecutor}
         checking={selectedExecutor?.detection?.state === 'checking'} retrying={retryingAvailability} onCheck={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }} /> : null}
-      {fileReferencesScope === resourceScope && workspace && motionActive ? <ComposerFileReferences key={resourceScope} workspace={workspace} mount={projectMount} hostLabel={projectDeviceName ?? host?.label}
+      {fileReferencesScope === resourceScope && workspace && motionActive ? <ComposerFileReferences key={resourceScope} workspace={workspace} initialDirectory={executionTopicDirectory} mount={projectMount} hostLabel={projectDeviceName ?? host?.label}
         onSelect={path => { void attachments.referencePaths([path]) }} onClose={() => setFileReferencesScope(null)} /> : null}
       {regionId ? <AgentLifecycleFeedback owner={{ regionId }} visible={visible} busy={busyKind !== null} retry={launchFromLauncher} /> : null}
       {error ? <div className="surface-inline-error" role="alert">{error}</div> : null}
-      <LauncherSecondarySurfaces workspace={workspace} tabGroupId={tabGroupId} launcherRef={launcherRef} launcherId={launcherId}
+      <LauncherSecondarySurfaces workspace={workspace} workspacePath={effectiveWorkspacePath ?? undefined} tabGroupId={tabGroupId} launcherRef={launcherRef} launcherId={launcherId}
         materializeLauncher={creationTarget || focusProject ? materializeLauncher : undefined}
         sections={sections} onSectionChange={setSection} warmPreview={warmPreview}
         terminalThemeId={terminalThemeId} terminalFontSize={terminalFontSize} visible={visible} busy={busyKind}

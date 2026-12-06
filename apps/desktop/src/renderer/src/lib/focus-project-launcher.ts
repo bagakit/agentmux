@@ -1,6 +1,6 @@
 import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
-import { scratchTopicPhysicalPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
+import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { focusWorkspaceProject } from './focus-project-lanes'
@@ -8,7 +8,7 @@ import type { FocusScanLane } from './focus-collection-lanes'
 import { boundTopicZone, workspaceZoneId } from '../../../shared/space-addresses'
 import { useLauncherState } from './launcher-state'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
-import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
+import { confirmedScratchTopicPhysicalPath, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 import { sessionPresentationById } from './session-presentation'
 import { nameMetadataForTab } from './workbench-session-subscriptions'
 import { workbenchTabDisplayName } from './workbench-tab-presentation'
@@ -55,7 +55,7 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
       const original = snapshots.get(topic.topicId)
       if (!original) continue
       const bound = boundTopicZone(workspace, original, state.spaceZoneBindings)
-      if (bound) topics.set(bound.zoneId, original)
+      if (bound && confirmedScratchTopicPhysicalPath(workspace, original)) topics.set(bound.zoneId, original)
     }
   }
   if (project.collection && !project.collection.confirmed) return []
@@ -72,7 +72,7 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
     const workspace = workspaces.get(zone.workspaceId)
     const topic = topics.get(zone.zoneId)
     if (!workspace || workspace.closeout || zone.hostId !== workspace.hostId || !zone.directoryPath || zone.kind === 'unknown' || zone.issue) continue
-    if (topic && (zone.kind !== 'home' || scratchTopicPhysicalPath(workspace, topic) !== zone.directoryPath)) continue
+    if (topic && (zone.kind !== 'home' || confirmedScratchTopicPhysicalPath(workspace, topic) !== zone.directoryPath)) continue
     if (project.collection ? !topic : zone.kind === 'home' || zone.directoryPath !== workspace.path ||
       workspaceProjectId(workspace) !== project.key && focusWorkspaceProject(workspace, state.config).id !== project.key) continue
     const host = state.config.hosts.find(candidate => candidate.id === zone.hostId)

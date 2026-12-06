@@ -16,14 +16,15 @@ const ThemeObjectFileIcon = semanticIconComponent('object.file')
 
 
 /** Reads this selected Workspace's existing file owner; no local picker or attachment transfer. */
-export function ComposerFileReferences({ workspace, mount, hostLabel, onSelect, onClose }: {
+export function ComposerFileReferences({ workspace, initialDirectory = '', mount, hostLabel, onSelect, onClose }: {
   workspace: WorkspaceRecord
+  initialDirectory?: string | undefined
   mount?: SpaceMountRecord | null | undefined
   hostLabel?: string | undefined
   onSelect(path: string): void
   onClose(): void
 }) {
-  const [directory, setDirectory] = useState('')
+  const [directory, setDirectory] = useState(initialDirectory)
   const resourceKey = JSON.stringify([workspace.id, workspace.hostId, workspace.path, mount, directory])
   const [observation, setObservation] = useState<{
     resourceKey: string; entries: WorkspaceDirectoryEntry[] | null; issue: string | null; loading: boolean
@@ -54,7 +55,7 @@ export function ComposerFileReferences({ workspace, mount, hostLabel, onSelect, 
         <header className="confirmation-dialog__heading"><Dialog.Title className="confirmation-dialog__title">Reference a project file</Dialog.Title>
           <Dialog.Close className="icon-button" aria-label="Close project file picker"><ThemeActionCloseIcon size={14} /></Dialog.Close></header>
         <Dialog.Description className="confirmation-dialog__description">{workspace.name} · {hostLabel ?? workspace.hostId}</Dialog.Description>
-        <div className="launcher-file-references__directory"><button type="button" className="icon-button" disabled={!directory}
+        <div className="launcher-file-references__directory"><button type="button" className="icon-button" disabled={!directory || directory === initialDirectory}
           aria-label="Parent directory" onClick={() => setDirectory(directory.split('/').slice(0, -1).join('/'))}><ThemeNavigationBackIcon size={14} /></button>
           <span title={fullPath(directory)}>{directory || workspace.path}</span>
           <button type="button" className="icon-button" aria-label="Refresh project files" onClick={() => setRevision(value => value + 1)}>

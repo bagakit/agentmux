@@ -35,10 +35,10 @@ export function skillComposerSuggestion(skill: AgentSkill): ComposerSuggestion {
 }
 
 /** Data from existing owners, read only for the actual open completion or explicit tool action. */
-export function useComposerCandidates({ scope: callerScope, active, config, resourceWorkspace, runtimeWorkspace, resourceIssue, projectMount, providerId, sessionId, sessionHostId, originalSkills, commands = EMPTY, insertion }: {
+export function useComposerCandidates({ scope: callerScope, active, config, resourceWorkspace, runtimeWorkspace, resourceIssue, resourceDirectory, projectMount, providerId, sessionId, sessionHostId, originalSkills, commands = EMPTY, insertion }: {
   scope: string; active: boolean; config: Pick<AppConfig, 'composerShortcuts' | 'messageToolCompletion'> | null
   resourceWorkspace: WorkspaceRecord | undefined; runtimeWorkspace: WorkspaceRecord | undefined
-  resourceIssue?: string | undefined
+  resourceIssue?: string | undefined; resourceDirectory?: string | undefined
   projectMount?: SpaceMountRecord | null | undefined
   providerId?: string | undefined; sessionId?: string | undefined; sessionHostId?: string | undefined
   originalSkills?: (() => Promise<AgentSkill[]>) | undefined
@@ -46,7 +46,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   insertion: RefObject<ComposerInsertionHandle | null>
 }) {
   const workspace = resourceWorkspace
-  const scope = JSON.stringify([callerScope, sessionId, sessionHostId, providerId, workspace?.id, workspace?.hostId, workspace?.path,
+  const scope = JSON.stringify([callerScope, sessionId, sessionHostId, providerId, workspace?.id, workspace?.hostId, workspace?.path, resourceDirectory,
     runtimeWorkspace?.id, runtimeWorkspace?.hostId, runtimeWorkspace?.path])
   const inputConfig = resolveComposerInputConfig(config?.messageToolCompletion)
   const [request, setRequest] = useState<{ scope: string; query: ComposerCandidateQuery | null } | null>(null)
@@ -76,7 +76,10 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
     if (kind === 'skill') void loadSkills().catch(() => {})
   }, [kind, loadSkills, revision])
   // Path completion reads just the named directory. It does not recursively walk the project.
-  const directory = kind === 'reference' && query?.query.includes('/') ? query.query.slice(0, query.query.lastIndexOf('/')) : ''
+  const requestedDirectory = kind === 'reference' && query?.query.includes('/') ? query.query.slice(0, query.query.lastIndexOf('/')) : ''
+  const directory = resourceDirectory && (!requestedDirectory || requestedDirectory === resourceDirectory || requestedDirectory.startsWith(resourceDirectory + '/'))
+    ? requestedDirectory || resourceDirectory
+    : resourceDirectory && requestedDirectory ? `${resourceDirectory}/${requestedDirectory}` : requestedDirectory
   const fileScope = JSON.stringify([scope, workspace?.id, projectMount, directory])
   useEffect(() => {
     if (kind !== 'reference' || !workspace) return
@@ -130,10 +133,12 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   const references = useMemo<ComposerSuggestion[]>(() => {
     if (!referenceOpen) return []
     const entries = files?.scope === fileScope ? files.value : EMPTY
-    return [...agents, ...entries.map(entry => ({ id: `file:${workspace?.id}:${entry.path}`, text: `@${entry.path}`, label: entry.name,
+    const relative = (path: string) => resourceDirectory && (path === resourceDirectory || path.startsWith(resourceDirectory + '/'))
+      ? path.slice(resourceDirectory.length + 1) : path
+    return [...agents, ...entries.map(entry => ({ id: `file:${workspace?.id}:${entry.path}`, text: `@${relative(entry.path)}`, label: entry.name,
       description: entry.path, group: 'Files / Folders', searchText: entry.path,
-      insertText: entry.isDirectory ? `${inputConfig.reference ?? '@'}${entry.path}/`
-        : appendSelectedFileReferences('', [entry.path], workspace?.path).trim(),
+      insertText: entry.isDirectory ? `${inputConfig.reference ?? '@'}${relative(entry.path)}/`
+        : appendSelectedFileReferences('', [relative(entry.path)], workspace?.path).trim(),
       keepOpen: entry.isDirectory,
       icon: <SemanticIcon name={entry.isDirectory ? 'object.folder' : 'object.file'} size={15} /> }))]
   }, [referenceOpen, agents, files, fileScope, workspace?.id, workspace?.path, inputConfig.reference])
