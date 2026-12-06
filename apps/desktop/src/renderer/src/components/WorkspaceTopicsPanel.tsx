@@ -147,6 +147,7 @@ export function WorkspaceTopicsPanel({
     return partitionPinned(orderTopics([...byId.keys()], topicOrder), pinnedTopics).flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
   }, [userTopics, topicOrder, pinnedTopics])
   const currentTopic = projected?.find(topic => topic.id === topicId)
+  const topicsComplete = topics !== null && !discoveryError
   const paths = useTopicSessionPaths(workspace, topics ?? NO_TOPICS)
   const openWorkSurfaces = useMemo(() => openTopicWorkSurfaces(layout, tabs), [layout, tabs])
   const isPending = (operation: PendingOperation): boolean => pendingOperations.current.has(operation)
@@ -323,7 +324,7 @@ export function WorkspaceTopicsPanel({
       <SelectorListHeader
         className="workspace-topic-index-header"
         title={category?.title ?? 'All Topics'}
-        count={userTopics?.length ?? null}
+        count={topicsComplete ? projected?.length ?? null : null}
         actions={
           <IconButton
             type="button"
@@ -347,7 +348,7 @@ export function WorkspaceTopicsPanel({
           <ThemeActionRefreshIcon size={13} animation={categoryRefreshState?.busy ? 'spin' : 'none'} />
         </IconButton>
       </div> : null}
-      {topics === null || discoveryError && topics.length === 0 ? (
+      {topics === null || discoveryError && (projected?.length ?? 0) === 0 ? (
         <div className="workspace-topic-state" role="status">
           {reading ? <ThemeStatusLoadingIcon animation="spin" size={16} aria-hidden="true" /> : <ThemeStatusInfoIcon size={16} aria-hidden="true" />}
           <span><strong>{discoveryError ? 'Topics could not be refreshed' : reading ? 'Loading Topics' : 'Topics not confirmed'}</strong>
@@ -496,7 +497,7 @@ export function WorkspaceTopicsPanel({
         </SortableContext>
         </DndContext>
       ) : null}
-      {discoveryError && topics?.length ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {discoveryError}. Existing work surfaces remain available. <Button type="button" aria-label="Retry Topics" onClick={retryDiscovery}>Retry Topics</Button></div> : null}
+      {discoveryError && (projected?.length ?? 0) > 0 ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {discoveryError}. Existing work surfaces remain available. <Button type="button" aria-label="Retry Topics" onClick={retryDiscovery}>Retry Topics</Button></div> : null}
       <TopicPromotionDialog target={promotionTarget} onClose={() => setPromotionTarget(null)} onPromoted={receipt => setPromoted({ topicId: receipt.topicId, categorySpaceId: promotionTarget?.categorySpaceId })} />
       <TopicMoveDialog target={moveTarget} onClose={() => setMoveTarget(null)} />
       <SpaceIconPicker target={iconTarget} onClose={() => setIconTarget(null)} returnFocus={() =>

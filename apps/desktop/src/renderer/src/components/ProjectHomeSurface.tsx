@@ -56,10 +56,11 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const recoverSession = useAppStore(state => state.recoverSession)
   const reportError = useAppStore(state => state.reportError)
   const topicList = categoryTopics(topicsSnapshot, category, bindings, scratchWorkspace)
-  const topicsKnown = topicSnapshot?.scope === JSON.stringify([scratchWorkspace.hostId, scratchWorkspace.path]) &&
-    topicSnapshot.topics !== null
   const topicsReading = Boolean(topicSnapshot?.reading)
   const topicDiscoveryError = topicSnapshot?.discoveryError ?? null
+  const topicScopeMatches = topicSnapshot?.scope === JSON.stringify([scratchWorkspace.hostId, scratchWorkspace.path])
+  const topicsKnown = topicScopeMatches && topicSnapshot?.topics !== null && topicSnapshot?.topics !== undefined && !topicDiscoveryError
+  const topicReadError = topicList.find(topic => topic.readError)?.readError ?? null
   const creationIssue = topicCreationIssue(category, scratchWorkspace, config, true) ??
     (topicDiscoveryError ? 'Topics could not be refreshed. Retry Topics before creating a Topic.' :
       topicsReading ? 'Topics are being refreshed. Existing Topics remain available.' :
@@ -199,6 +200,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     </header>
     {category.readError ? <p className="project-home__notice" role="status">Project description is temporarily unavailable. Existing Topics and drafts remain available.</p> : null}
     {topicDiscoveryError ? <p className="project-home__notice" role="status">Topics could not be refreshed: {topicDiscoveryError}. Existing Topics and drafts remain available. <Button type="button" aria-label="Retry Topics" onClick={() => void retryTopicDiscovery()}>Retry Topics</Button></p> : null}
+    {topicReadError ? <p className="project-home__notice" role="status">A Topic directory could not be confirmed: {topicReadError}. Existing Topics and drafts remain available.</p> : null}
     {!topicsKnown && !topicDiscoveryError && !category.readError ? <p className="project-home__notice" role="status">Topics are still being checked. Existing work remains available.</p> : null}
     {creationIssue && !topicDiscoveryError && !topicsReading ? <p className="project-home__notice" role="status">{creationIssue}</p> : null}
 
@@ -216,7 +218,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         {currentResumeState === 'failed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery needs another review.</p> : null}
       </div>
       <div className="project-home__lead-action">
-        {!topicsKnown
+        {!topicsKnown && !leadTopic
           ? <p className="project-home__lead-status" role="status">{topicDiscoveryError ? 'Topic discovery failed. Retry above to inspect the original directory.' : 'Topic discovery is still in progress.'}</p>
           : recoveryCandidate
           ? <Button type="button" variant="primary" aria-label={`Resume ${recoveryCandidate.label || 'your previous work'}`} disabled={currentResumeState === 'resuming'} onClick={() => void resumeCandidate()}><ResumeIcon size={15} />{currentResumeState === 'resuming' ? 'Restoring…' : 'Resume'}</Button>
