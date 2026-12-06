@@ -151,6 +151,7 @@ async function restored(providerId: 'codex' | 'grok' = 'codex', options: { missi
 
 it.each(['active', 'source-paused'] as const)('the original Goal Loop uses the proved restored idle boundary from %s without manual resume', async state => {
   const f = await restored('codex', { goalLoop: true })
+  if (!f.reopenManager) throw new Error('The original Goal Run must have resumed')
   const manager = state === 'active' ? f.manager : await f.reopenManager([{ ...f.loop, status: 'paused', lastOutcome: 'skipped',
     lastTickId: 'original-skipped-tick', lastTickAt: f.loop.nextCheckAt - f.loop.intervalMs,
     pause: { reason: 'source-changed', episodeId: 'original-source-pause', pausedAt: f.loop.nextCheckAt - 1 },
@@ -285,6 +286,18 @@ it('a genuine Grok SessionStart qualifies only original main initialization and 
   expect(f.manager.inspectLoop(f.loop.loopId), JSON.stringify(f.manager.inspectLoop(f.loop.loopId))).toMatchObject({ status: 'active', lastOutcome: 'sent' })
   expect(f.inner.kernel.input).toHaveBeenCalledTimes(1); expect(f.send).not.toHaveBeenCalled()
 })
+it.each(['codex', 'grok'] as const)('a changed restored %s input position leaves the occurrence due without repeated claims', async provider => {
+  const f = await restored(provider), activity = vi.spyOn(f.core, 'readAgentInputActivity')
+  const submit = vi.spyOn(f.runtime, 'submitPrompt')
+  f.changeByte()
+  const due = f.advance()
+  for (const at of [due, due + 1]) await f.manager.check(at, f.loop.loopId)
+  expect(submit).not.toHaveBeenCalled()
+  expect(activity).not.toHaveBeenCalled()
+  expect(f.send).not.toHaveBeenCalled()
+  expect(f.manager.inspectLoop(f.loop.loopId)).toMatchObject({ status: 'active', lastOutcome: 'skipped', nextCheckAt: due })
+})
+
 it.each(['bytes', 'source', 'working', 'disabled', 'recovery-delivery', 'permission'] as const)('a changed %s between Host observation and Core claim sends nothing and keeps future checks active', async change => {
   const f = await restored(), original = f.runtime.submitPrompt
   f.runtime.submitPrompt = async (...args) => {
