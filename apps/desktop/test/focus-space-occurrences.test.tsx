@@ -209,7 +209,7 @@ const shared = addWorkbenchRegion(tab, reference.regionId, 'right', {
 const workingEvent = () => ({ type: 'core', hostId: original.hostId, event: { type: 'agent-status', agentSessionId: original.control.agentSessionId,
   state: 'working', evidence: { source: 'native-hook', observedAt: Date.now(), run: original.control.run } } } as const)
 
-it.each([8, 192])('updates a shared Tab on one status without reading %i idle placements', count => {
+it.for([8, 192])('updates a shared Tab on one status without reading %i idle placements', (count, { task }) => {
   const idle = Array.from({ length: count }, (_, i) => ({ ...composerSession('idle-' + i), workspacePath: home.path, processState: 'interrupted' as const }))
   let idleTabReads = 0, idleRowReads = 0
   const tabs = new Proxy({ ...Object.fromEntries(idle.map(session => {
@@ -247,7 +247,9 @@ it.each([8, 192])('updates a shared Tab on one status without reading %i idle pl
     expect(next.get(key)!.locations).toBe(initial.get(key)!.locations)
   }
   expect(next.get(idleKey)).toBe(initial.get(idleKey))
-  expect({ idleRowReads, idleTabReads, qualifications: executionFor.mock.calls.length }).toEqual({ idleRowReads: 0, idleTabReads: 0, qualifications: 0 })
+  const cost = { idleRowReads, idleTabReads, qualifications: executionFor.mock.calls.length }
+  expect(cost).toEqual({ idleRowReads: 0, idleTabReads: 0, qualifications: 0 })
+  Object.assign(task.meta, { benchmark: { ['idle-' + count]: cost } })
 })
 
 it('updates the neighbour card from the original Store event in a split Tab', async () => {
