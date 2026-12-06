@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { surveyProfileReferences, surveySelectionProfileMatch, readSurveyProfileView } from '../src/renderer/src/lib/survey-profile-view'
+import { createSurveyBrowser } from '../src/renderer/src/lib/survey-browser-creation'
 import { SurveyPageFinder } from '../src/renderer/src/components/SurveyPageFinder'
 import { SurveyProfilePicker } from '../src/renderer/src/components/SurveyProfilePicker'
 import { useAppStore, restorePersistedUiState } from '../src/renderer/src/store'
@@ -112,16 +113,20 @@ it('the actual Survey requires an explicit choice for unread view while its defa
     expect(create.mock.calls[0]![0]).not.toHaveProperty('profileId')
   } finally { await act(async () => root.unmount()); element.remove() }
 })
-it('the actual Survey freezes A at New browser and a later B choice wins over its delayed creation result', async () => {
+it.each(['profile', 'surface', 'replacement'] as const)('the actual Survey freezes A at New browser and respects later changes before attachment (%s)', async change => {
   browserProfiles.reset()
   vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1, profiles: [profile(a), profile(b)], folders: [], views: [] })
   let finish!: () => void
-  const create = vi.fn(async (input: { profileId?: string }) => {
+  const create = vi.fn(async (input: { profileId?: string; onPrepared(value: unknown): void }) => {
     await new Promise<void>(resolve => { finish = resolve })
     const state = useAppStore.getState(), f = fixture()
-    useAppStore.setState({ tabs: f.tabs })
-    return { zone: { zoneId: 'whole-research' }, reference: { displayWorkspaceId: 'resource', groupId: 'original-group', tabId: f.tab.id, regionId: 'region-a' },
-      admission: { outcome: 'registered', issues: [] }, profileId: input.profileId, membership: state.surveyPageReferences }
+    const tab = { ...f.tab, space: { spaceId: 'original-space', zoneId: 'whole-research' } }
+    const prepared = { zone: { zoneId: tab.space.zoneId }, reference: { displayWorkspaceId: 'resource', groupId: 'original-group', tabId: tab.id, regionId: 'region-a' },
+      createdBrowser: { id: change === 'replacement' ? 'original-browser' : 'browser-a', mode: 'normal', profileId: input.profileId },
+      profileId: input.profileId, membership: state.surveyPageReferences }
+    useAppStore.setState({ tabs: { [tab.id]: tab } })
+    input.onPrepared(prepared)
+    return { ...prepared, admission: { outcome: 'registered', issues: [] } }
   })
   useAppStore.setState({ config, surveyProfileView: { kind: 'profile', profileId: a }, surveyProfileViewReadRecovery: null,
     surveyPageReferences: [], surveyCollectedZones: {}, surveyZoneSelection: null, mainSurface: 'survey', createSurveyBrowser: create as never })
@@ -132,10 +137,10 @@ it('the actual Survey freezes A at New browser and a later B choice wins over it
     await act(async () => button.click())
     expect(create).toHaveBeenCalledTimes(1)
     expect(create.mock.calls[0]![0]).toMatchObject({ profileId: a })
-    const select = element.querySelector<HTMLButtonElement>('button[aria-label="Survey environment"]')!
-    await chooseField(select, 'profile:' + b)
+    if (change === 'profile') await chooseField(element.querySelector<HTMLButtonElement>('button[aria-label="Survey environment"]')!, 'profile:' + b)
+    if (change === 'surface') await act(async () => useAppStore.setState({ mainSurface: 'workbench' }))
     await act(async () => finish())
-    expect(useAppStore.getState().surveyProfileView).toEqual({ kind: 'profile', profileId: b })
+    expect(useAppStore.getState().surveyProfileView).toEqual({ kind: 'profile', profileId: change === 'profile' ? b : a })
     expect(useAppStore.getState().surveyZoneSelection).toBeNull()
     expect(create).toHaveBeenCalledTimes(1)
   } finally { await act(async () => root.unmount()); element.remove() }
@@ -290,4 +295,46 @@ it('only looks inside the current research list on demand and targets the exact 
     expect(document.querySelector('[role="dialog"] [role="option"]')).toBeNull()
     expect(members).not.toHaveBeenCalled()
   } finally { await act(async () => root.unmount()); element.remove() }
+})
+
+it.each(['saved', 'failed', 'moved'] as const)('reveals an attached Browser before its position receipt and respects later navigation (%s)', async result => {
+  const f = fixture(), page = f.pages[0]!
+  const tab = { ...f.tab, space: { spaceId: 'original-space', zoneId: 'whole-research' } }
+  const zone = { ...f.catalog.zones[0]!, workspaceId: 'resource' }
+  let finish!: () => void, fail!: (error: Error) => void
+  const checkpoint = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject })
+  const register = vi.fn<typeof initial.registerSurveyBrowserPage>(async reference => ({ reference, outcome: 'registered', issues: [], save: null }))
+  const create = vi.fn<typeof initial.createSurveyBrowser>(input => createSurveyBrowser({
+    get: useAppStore.getState, prepareZone: () => zone, checkpointPreparation: () => checkpoint
+  }, { ...input, workspaceId: 'resource', preparation: {
+    zone, entry: 'page', mode: 'normal', profileId: a, url: input.url, membership: [],
+    reference: { displayWorkspaceId: 'resource', groupId: 'original-group', tabId: tab.id, regionId: page.regionId },
+    surface: tab.regions[page.regionId]!, createdBrowser: { id: page.browserId, profileId: a, mode: 'normal', navigationId: 'original' }
+  } }))
+  useAppStore.setState({ config, tabs: { [tab.id]: tab }, layouts: { resource: f.layout }, mainSurface: 'survey',
+    surveyPageReferences: [], surveyCollectedZones: {}, surveyProfileView: { kind: 'profile', profileId: a },
+    surveyProfileViewReadRecovery: null, surveyZoneSelection: null, createSurveyBrowser: create, registerSurveyBrowserPage: register })
+  const element = document.createElement('div')
+  document.body.append(element)
+  const root = createRoot(element)
+  try {
+    await act(async () => root.render(<GlobalSurveySurface visible catalog={f.catalog} projection={null} selection={null} />))
+    await act(async () => element.querySelector<HTMLButtonElement>('[aria-label="New webpage"]')!.click())
+    expect(register).not.toHaveBeenCalled()
+    expect(useAppStore.getState().surveyZoneSelection).toEqual({ kind: 'page', ...page })
+    expect(useAppStore.getState().surveyPageReferences).toEqual([])
+    const later = { kind: 'page' as const, ...f.pages[1]! }
+    if (result === 'moved') await act(async () => useAppStore.getState().setSurveyZoneSelection(later))
+    await act(async () => {
+      if (result === 'failed') fail(new Error('Position write unavailable'))
+      else finish()
+    })
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(register).toHaveBeenCalledTimes(result === 'failed' ? 0 : 1)
+    expect(useAppStore.getState().surveyZoneSelection).toEqual(result === 'moved' ? later : { kind: 'page', ...page })
+    if (result === 'failed') {
+      expect(element.textContent).toContain('Position write unavailable')
+      expect(element.textContent).not.toContain('Browser could not open')
+    }
+  } finally { await act(async () => { finish(); root.unmount() }); element.remove() }
 })
