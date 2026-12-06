@@ -47,6 +47,9 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const connector = connectors?.find(item => item.adapterId === adapterId)
   const archiveOnly = connector?.capabilities.includes('on-demand')
   const history = archiveOnly || form.history
+  const receivingHint = history ? 'Allow reading during the selected dates only.' :
+    connector?.capabilities.includes('automation') ? 'Allow reading, subscription sync and enabled hooks.' :
+      'Allow reading within this grant.'
   useLayoutEffect(() => { drafts.set(key, form) }, [drafts, key, form])
   const action = useSettingsSave()
   const picker = useConversationPicker(active ? account : undefined)
@@ -98,15 +101,14 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
           {history && <ContextRange value={draft} onChange={draft => edit({ draft })} />}
           <div className="context-line">
             <div><h3>Start receiving now</h3>
-              <p>{receiving ? history ? 'Allow reading during the selected dates only.' : 'Allow reading, subscription sync and enabled hooks.' :
-                'Save the grant paused. Turn it on later in Subscriptions.'}</p></div>
+              <p>{receiving ? receivingHint : 'Save the grant paused. Turn it on later in Subscriptions.'}</p></div>
             <Switch aria-label="Start receiving now" checked={receiving} onChange={() => edit({ receiving: !receiving })} />
           </div>
           <div className="context-line">
             <div>
               <p><strong>{home.name}</strong> · {limits[read]}</p>
-              <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync.'
-                : 'Includes shared history. New live collections start with the last 24 hours.'}</p>
+              {connector && <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync or Hook runs.'
+                : 'Includes shared history. New live collections start with the last 24 hours.'}</p>}
             </div>
             <Button variant="primary" disabled={!connector || !source || (history && !range)} onClick={() => void action.run(async () => {
               const item = await api.userContext.call('context.subscribe', {

@@ -57,7 +57,11 @@ export function PolicyFields({ adapterId, value, onChange }: { adapterId: string
           manual ? 'Use Collect now or the CLI. Background collection is unavailable.' :
             'Choose Collect now when you’re ready.'}</small>
     </div>
-    <small className="source-policy__scope">Applies to new records for you, Motes and Hooks. Saved history stays unchanged.</small>
+    <small className="source-policy__scope">
+      {manual ? 'Share saved history by date only. No live sync or Hook runs.' :
+        connector?.capabilities.includes('automation') ? 'Applies to new records for you, Motes and Hooks.' : 'Applies to new records only.'}
+      {' '}Saved history stays unchanged.
+    </small>
     {error && <p role="alert">{error} <Button onClick={reload}>Retry connectors</Button></p>}
   </div>
 }
