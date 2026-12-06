@@ -83,8 +83,14 @@ result on stdout. Read `space inspect --operation-id ID` with the opening ID.
 Its `result.request.report` shows the original Agent, issues and available receipts
 without starting either action. With `TAKEOVER_HANDOFF_UNCONFIRMED`, check the
 recipient and keep the source available. With `TAKEOVER_SOURCE_ACTION_PENDING`,
-the recipient is ready. Explicitly continue the identical original `agent open`
-request to advance pending actions. Never send the handoff prompt again.
+the recipient is ready and a selected action still lacks its receipt.
+Desktop automatically rechecks retained requests, including after reopening.
+For other clients, use `amux agent takeover advance --input FILE|-` with JSON
+`{expectedRuntimeId,request}`. Supply the original admission Runtime and the
+complete unchanged public opening request, including its operation ID.
+Core only advances the selected actions for that admission. It rechecks the
+recipient before each step, reuses existing receipts and respects cancellation.
+This command cannot create another Agent or send the handoff prompt again.
 
 Read `automationTransfer` and `sourceStop` separately. A `source-stop` issue leaves
 the new Agent available. On the original source Host, use

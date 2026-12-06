@@ -292,6 +292,13 @@ creation relations. A managed Agent can read its own incoming relations with its
 execution Runtime and Session. Consult the original user or device for private
 source evidence or diagnostics according to their existing authorization.
 
+To advance the selected source actions after late confirmation, read
+`amux --help agent takeover advance`. Use `agent takeover advance --input FILE|-`
+with `{expectedRuntimeId,request}` and the unchanged original `agent open` input.
+The original admission Core checks the creation Run again before any transfer
+or Stop. Desktop does this automatically for its retained requests.
+Use `space inspect --operation-id ID` for read-only observation.
+
 To cancel remaining steps of a Takeover submitted through `agent open`,
 read `amux --help agent takeover cancel` and submit
 its complete original request with a distinct cancellation operation. The input is
