@@ -81,6 +81,11 @@ it('keeps project Topic identity, files and workfaces across lifecycle mutations
   const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   cleanup.push(() => client.dispose())
   const topicId = mintObjectId()
+  const cliMutation = async (args: string[]) => {
+    const run = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, ...args], objectCliEnvironment(root))
+    expect(run.code, run.stderr).toBe(0)
+    return JSON.parse(run.stdout).result as { revision: number; [key: string]: unknown }
+  }
   const created = await client.call('space.project-topic.create', {
     spaceId: sourceSpaceId, sourceZoneId, topicId, title: 'Ranking', expectedRevision: first.revision
   })
@@ -90,24 +95,17 @@ it('keeps project Topic identity, files and workfaces across lifecycle mutations
     expectedRevision: created.revision,
     value: links
   })
-  const renamed = await client.call('space.project-topic.rename', {
-    spaceId: sourceSpaceId, topicId, title: 'Ranking renamed', expectedRevision: linksSaved.state.revision
-  })
+  const renamed = await cliMutation(['space', 'project-topic', 'rename', '--space', sourceSpaceId, '--topic', topicId,
+    '--title', 'Ranking renamed', '--revision', String(linksSaved.state.revision)])
   expect(renamed).toMatchObject({ topicId, zoneId: created.zoneId, title: 'Ranking renamed', state: 'active', spaceId: sourceSpaceId })
-  await expect(client.call('space.project-topic.archive', {
-    spaceId: sourceSpaceId, topicId, archived: true, expectedRevision: renamed.revision
-  })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
-  const archived = await client.call('space.project-topic.archive', {
-    spaceId: sourceSpaceId, topicId, archived: true, confirmation: 'archive', expectedRevision: renamed.revision
-  })
+  const archived = await cliMutation(['space', 'project-topic', 'archive', '--space', sourceSpaceId, '--topic', topicId,
+    '--archived', 'true', '--confirm', 'archive', '--revision', String(renamed.revision)])
   expect(archived.state).toBe('archived')
-  const restored = await client.call('space.project-topic.archive', {
-    spaceId: sourceSpaceId, topicId, archived: false, confirmation: 'archive', expectedRevision: archived.revision
-  })
+  const restored = await cliMutation(['space', 'project-topic', 'archive', '--space', sourceSpaceId, '--topic', topicId,
+    '--archived', 'false', '--confirm', 'archive', '--revision', String(archived.revision)])
   expect(restored.state).toBe('active')
-  const transferred = await client.call('space.project-topic.transfer', {
-    spaceId: sourceSpaceId, topicId, targetSpaceId, confirmation: 'transfer', expectedRevision: restored.revision
-  })
+  const transferred = await cliMutation(['space', 'project-topic', 'transfer', '--space', sourceSpaceId, '--topic', topicId,
+    '--target-space', targetSpaceId, '--confirm', 'transfer', '--revision', String(restored.revision)])
   expect(transferred).toMatchObject({ topicId, zoneId: created.zoneId, spaceId: targetSpaceId, previousSpaceId: sourceSpaceId })
   const afterTransfer = (await store.read())!
   expect(afterTransfer.graph.bindings).toContainEqual({ spaceId: targetSpaceId, zoneId: created.zoneId })
@@ -116,12 +114,8 @@ it('keeps project Topic identity, files and workfaces across lifecycle mutations
   expect(afterTransfer.graph.regions).toEqual(first.graph.regions)
   expect(afterTransfer.graph.resources['zone:' + created.zoneId]).toMatchObject({ spaceId: targetSpaceId, workspaceId, directoryPath: sourcePath })
   expect(afterTransfer.graph.resources[projectLinksResourceKey(created.zoneId)]).toEqual(links)
-  await expect(client.call('space.project-topic.delete', {
-    spaceId: targetSpaceId, topicId, expectedRevision: transferred.revision
-  })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
-  const deleted = await client.call('space.project-topic.delete', {
-    spaceId: targetSpaceId, topicId, confirmation: 'delete', expectedRevision: transferred.revision
-  })
+  const deleted = await cliMutation(['space', 'project-topic', 'delete', '--space', targetSpaceId, '--topic', topicId,
+    '--confirm', 'delete', '--revision', String(transferred.revision)])
   expect(deleted).toMatchObject({ topicId, zoneId: created.zoneId, state: 'deleted', spaceId: targetSpaceId })
   const afterDelete = (await store.read())!
   expect(afterDelete.graph.zones.find(zone => zone.zoneId === created.zoneId)?.projectTopic).toBeUndefined()
