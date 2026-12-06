@@ -199,6 +199,10 @@ it('reuses the topology join across activity updates at independent Session and 
     expect(updated.tabs.map(tab => tab.regions[0]!.activity)).toEqual(Array(copies).fill(changed[1]!.detail))
     const clock = changed.map((context, index) => index === 1 ? { ...context, lastActivityAt: Date.now() } : context)
     expect(select(catalog, tabs, clock, state.config, layouts, executionFor, true)).toBe(next)
+    const other = clock.map((context, index) => index === 0 ? { ...context, name: 'Other project' } : context)
+    const later = select(catalog, tabs, other, state.config, layouts, executionFor, true)
+    expect(later.get(focusContextIdentityKey(other[1]!.hostId, other[1]!.id))).toBe(updated)
+    expect(later.get(subject)!.tabs[0]!.regions[0]!.agent?.label).toBe('Other project')
   }
 })
 
@@ -225,10 +229,11 @@ it.for([8, 192])('updates a shared Tab on one status without reading %i idle pla
   const executionFor = vi.fn(({ agentSessionId }: { agentSessionId: string }) => ({ hostId: agentSessionId === original.control.agentSessionId ? 'farm' : 'local' }))
   const projectRows = createFocusProjectionSelector(), select = createFocusContextIdentitySelector()
   const before = projectRows(input, true, 'metadata')
-  before.contexts = new Proxy(before.contexts, { get(target, key, receiver) {
+  const track = (contexts: typeof before.contexts) => new Proxy(contexts, { get(target, key, receiver) {
     if (typeof key === 'string' && Number(key) < count) idleRowReads++
     return Reflect.get(target, key, receiver)
   } })
+  before.contexts = track(before.contexts)
   idleTabReads = 0
   const initial = select(catalog, tabs, before, input.config, input.layouts, executionFor, true)
   expect(idleTabReads).toBeGreaterThanOrEqual(count)
@@ -238,6 +243,7 @@ it.for([8, 192])('updates a shared Tab on one status without reading %i idle pla
   expect(initial.get(idleKey)?.occurrenceCount).toBe(1)
   const updated = projectRows({ ...input, ...reduceRuntimeEvent(input, workingEvent()) }, true, 'metadata')
   expect(updated.contexts.at(-1)?.state).toBe('working')
+  updated.contexts = track(updated.contexts)
   idleTabReads = idleRowReads = 0
   executionFor.mockClear()
   const next = select(catalog, tabs, updated, input.config, input.layouts, executionFor, true)
@@ -246,9 +252,11 @@ it.for([8, 192])('updates a shared Tab on one status without reading %i idle pla
     expect(initial.get(key)!.tabs[0]!.regions.find(cell => cell.regionId === reference.regionId)?.agent?.state).not.toBe('working')
     expect(next.get(key)!.locations).toBe(initial.get(key)!.locations)
   }
+  expect(next.placements.size).toBe(count + 2)
+  const cost = { idleRowReads, idleTabReads, qualifications: executionFor.mock.calls.length,
+    republishedPlacements: next.placements === initial.placements ? 0 : next.placements.size }
+  expect(cost).toEqual({ idleRowReads: 0, idleTabReads: 0, qualifications: 0, republishedPlacements: 0 })
   expect(next.get(idleKey)).toBe(initial.get(idleKey))
-  const cost = { idleRowReads, idleTabReads, qualifications: executionFor.mock.calls.length }
-  expect(cost).toEqual({ idleRowReads: 0, idleTabReads: 0, qualifications: 0 })
   Object.assign(task.meta, { benchmark: { ['idle-' + count]: cost } })
 })
 
@@ -262,6 +270,16 @@ it('updates the neighbour card from the original Store event in a split Tab', as
   await act(async () => useAppStore.getState().applyEvent(workingEvent()))
   expect(status()).toContain('working')
   expect(useAppStore.getState().agentComposerDrafts[original.id]).toBe('Original unsent task')
+})
+
+it('keeps a repeated ambiguous snapshot stable without inventing a position', () => {
+  const state = useAppStore.getState(), context = createFocusProjectionSelector()(state).contexts[0]!
+  const catalog = workbenchSelectionCatalog(state), select = createFocusContextIdentitySelector()
+  const rows = [context, { ...context }]
+  const read = () => select(catalog, state.tabs, rows, state.config, state.layouts, agentRegionExecution, true)
+  const before = read()
+  expect(before.get(focusContextIdentityKey(context.hostId, context.id))?.locations.status).toBe('unconfirmed')
+  expect(read()).toBe(before)
 })
 
 it('includes both changes after a skipped projection and ignores activity with no placement', () => {
