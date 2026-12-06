@@ -2,7 +2,7 @@ import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 // @vitest-environment happy-dom
 import { fixtureFileUrl as _tailFixtureFileUrl, fixturePath as _tailFixturePath } from "../../../test/fixture-values.mjs"
 import { EventEmitter } from 'node:events'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { act } from 'react'
@@ -20,7 +20,7 @@ const bridge = vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', fals
 }) })
 vi.mock('electron', () => ({
   nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
-  app: { getPath: () => bridge.directory || tmpdir(), getAppPath: () => process.cwd(), isPackaged: false, once: vi.fn() },
+  app: { getPath: () => bridge.directory || tmpdir(), getAppPath: () => process.cwd(), isPackaged: false, once: vi.fn(), on: vi.fn(), off: vi.fn() },
   ipcMain: { handle: (channel: string, handler: (event: IpcMainInvokeEvent, ...values: unknown[]) => unknown) => bridge.handlers.set(channel, handler),
     removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
   contextBridge: { exposeInMainWorld: (_key: string, api: AgentMuxPreloadApi) => { bridge.api = api; Object.assign(window, { agentmux: api }) } },
@@ -130,14 +130,14 @@ async function fixture() {
   const dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: () => ({ current: { mode: 'prod', filePath: _tailFixturePath('private/index.html') }, loading: null }), initialConfig: config, window: main as unknown as BrowserWindow, workbenchWindows: owner,
     runtime, configStore: { get: async () => config, validate: (value: unknown) => value, save: saveConfig } as never,
     progressLoops: { subscribe: () => () => {} } as never, scratchTopics: new ScratchTopics(),
-    workspaceFiles: { listFiles: async () => [], dispose: async () => {} } as never })
+    workspaceFiles: { listFiles: async () => [], readDirectory: async () => [], dispose: async () => {} } as never })
   const invoke = async (channel: string, values: unknown[], sender: unknown = main.webContents) => {
     const handler = bridge.handlers.get(channel)
     expect(handler, `Actual Main channel missing: ${channel}`).toBeTypeOf('function')
     return await handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), ...event, sender } as IpcMainInvokeEvent, ...values)
   }
   bridge.invoke.mockImplementation(async (channel: string, ...values: unknown[]) => structuredClone(await invoke(channel, values)))
-  cleanups.push(async () => { try { await dispose() } finally { owner.dispose(); await rm(directory, { recursive: true, force: true }) } })
+  cleanups.push(async () => { try { await dispose(); await owner.prepareQuit() } finally { owner.dispose(); await rm(directory, { recursive: true, force: true }) } })
   const openChild = async (operationId: string) => {
     const page = await owner.call('app.window.open', { operationId, target }, actor)
     expect(page.recordedOperation?.state).toBe('confirmed')
@@ -237,6 +237,20 @@ describe('native dialogs use their actual workface Window through the original s
     expect(draft.value).toBe('edited original draft and selection')
     expect([draft.selectionStart, draft.selectionEnd]).toEqual([7, 15])
     expect(onSave).not.toHaveBeenCalled(); expect(f.saveConfig).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
+  })
+
+  it('commits the selected folder through the original window and returns the same Workspace on recheck', async () => {
+    const f = await fixture()
+    const folder = join(await realpath(f.directory), 'selected')
+    await mkdir(folder)
+    bridge.open.mockResolvedValueOnce({ canceled: false, filePaths: [folder] })
+    const workspace = await f.api.workspaces.rebindLocalFolder('original-resource', f.childScope)
+    expect(bridge.open).toHaveBeenCalledWith(f.children[0], expect.objectContaining({ properties: ['openDirectory'] }))
+    expect(workspace).toMatchObject({ id: 'original-resource', name: 'Original', path: folder })
+    expect(f.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ workspaces: expect.arrayContaining([workspace]) }))
+    expect(await f.api.workspaces.checkLocalFolder('original-resource')).toEqual({ status: 'current', workspace })
+    expect(f.saveConfig).toHaveBeenCalledOnce()
+    expect(f.stop).not.toHaveBeenCalled()
   })
 
   it('routes all existing native dialog methods to the real child owner and preserves cancellation and retained files', async () => {

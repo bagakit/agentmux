@@ -1,6 +1,5 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { rebindLocalFolder, type RebindPorts } from '../src/main/workspace-rebind.js'
 import type { AppConfig, WorkspaceRecord } from '../src/shared/contracts.js'
 
@@ -171,27 +170,5 @@ describe('重绑一个本地文件夹 Workspace', () => {
     const result = await rebindLocalFolder('moved', CONFIG, p)
     expect(result.workspace?.id).toBe('moved')
     expect(p.recorded.saved).toHaveLength(1)
-  })
-})
-
-describe('handler 那层壳没有可以插早退的地方', () => {
-  const ipc = readFileSync(new URL('../src/main/ipc.ts', import.meta.url), 'utf8')
-  const code = ipc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-
-  it('自检：真的截到了那个 handler', () => {
-    expect(code).toContain("handle('workspaces:rebindLocalFolder'")
-  })
-
-  it('编排不许回到 ipc.ts —— 那里没有任何测试够得着', () => {
-    // 判据是 **import 关系**，不是调用点的字面形状：把函数作为裸标识符提回去（不带括号）就能
-    // 绕过 `not.toContain('rebindLocalFolder(')`，而它照旧可以被调用。能被 import 就能被调用。
-    expect(code).toContain('./workspace-rebind.js')
-    // 那段编排唯一需要的两样外界能力都由 handler 注入；handler 自己不再算路径、不再改 workspaces。
-    const at = code.indexOf("handle('workspaces:rebindLocalFolder'")
-    const head = code.slice(at, at + 600)
-    expect(
-      head,
-      'rebind handler 又自己动 workspaces 了——那一段没人跑得到'
-    ).not.toMatch(/workspaces:\s*config\.workspaces\.map/)
   })
 })
