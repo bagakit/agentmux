@@ -640,7 +640,8 @@
     "project-work-context": "apps/desktop/test/work-context.test.tsx",
     "project-actions": "apps/desktop/test/topic-object-menu.test.tsx",
     "workspace-directory-retry": "apps/desktop/test/remote-workspace-read-resilience.test.tsx",
-    "topic-project-ownership": "apps/desktop/test/space-create-topic.test.tsx"
+    "topic-project-ownership": "apps/desktop/test/space-create-topic.test.tsx",
+    "project-icon-discovery": "apps/desktop/test/project-appearance.test.ts"
   },
   "coverage": {
     "performance": [
@@ -830,7 +831,8 @@
       "goal-guidance-cost",
       "goal-workflow-navigation",
       "project-topic-membership",
-      "topic-activity-cost"
+      "topic-activity-cost",
+      "project-icon-discovery"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1167,8 +1169,10 @@
       "focus-source-isolation",
       "recall-reading-points",
       "idle-run-residency",
-      "session-history-reconnect"
+      "session-history-reconnect",
+      "project-icon-discovery",
+      "native-mesh-space-workface"
     ]
   },
-  "revision": "8fc3ce8d94f9ff776ab1d1b61b29a89f6430e08712ee5d4082d56246f930b68c"
+  "revision": "812ba3cb3356ffa3add039d72e29bf7b072db656fc4e46c88188528e966d7754"
 }

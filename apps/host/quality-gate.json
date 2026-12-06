@@ -45,7 +45,9 @@
     "project-knowledge-scan": "apps/host/test/project-knowledge.test.ts",
     "project-template-creation": "apps/host/test/project-knowledge-template.test.ts",
     "project-links": "apps/host/test/project-continuity.test.ts",
-    "goal-delivery-inspection": "apps/host/test/continuous-progress-manual-check.test.ts"
+    "goal-delivery-inspection": "apps/host/test/continuous-progress-manual-check.test.ts",
+    "project-icon-discovery": "apps/desktop/test/project-appearance.test.ts",
+    "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts"
   },
   "coverage": {
     "performance": [
@@ -81,7 +83,9 @@
       "note-capture-merge",
       "context-delivery",
       "project-knowledge-scan",
-      "project-links"
+      "project-links",
+      "project-icon-discovery",
+      "native-mesh-space-directory"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -93,5 +97,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "02568cf54283bbc95dd5c5870d2f8e39b5d2af485c4a19ed92606a0cbd0a2c77"
+  "revision": "1466e983fa894cf6bcc6770b9b50714da2e7c53ebf36b6d16ad82341e6f97278"
 }
