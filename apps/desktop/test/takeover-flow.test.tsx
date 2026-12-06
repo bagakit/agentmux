@@ -1125,6 +1125,22 @@ it.each(['both', 'transfer', 'stop'] as const)('explains the remaining handoff a
   expect(summary()?.includes('转移 Automation')).toBe(transfer)
   expect(summary()?.includes('关闭原会话')).toBe(close)
   expect(dom.container.textContent).toContain('待继续交接')
+  // A restored receipt from a different Run cannot confirm this delivery.
+  const saved = JSON.parse(JSON.stringify(persistedAgentOperations(useAppStore.getState().agentOperations)))
+  const stale = restoredAgentOperations(structuredClone(saved))
+  const earlier = Object.values(stale).find(item => item.operationId === operation.operationId)!
+  earlier.report!.agent!.takeoverRecipient!.run.runId = 'unrelated-run'
+  await act(async () => useAppStore.setState({ agentOperations: stale }))
+  expect(dom.container.textContent).not.toContain('交接已送达')
+  // Restoring the exact original receipt neither transfers nor stops anything.
+  await act(async () => useAppStore.setState({ agentOperations: restoredAgentOperations(saved) }))
+  expect(retained().phase).toBe('unconfirmed')
+  expect(dom.container.textContent).toContain('交接已送达 · 后续待核对')
+  expect(action('cancel').textContent).toBe('取消后续操作')
+  expect(action('details').getAttribute('aria-label')).toContain('交接已送达')
+  expect(summary()).toContain('新 Agent 已收到交接')
+  expect(summary()?.includes('转移 Automation')).toBe(transfer)
+  expect(summary()?.includes('关闭原会话')).toBe(close)
   expect(stop).not.toHaveBeenCalled()
   expect(transfers).toHaveLength(0)
   expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
