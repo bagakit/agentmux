@@ -37,6 +37,9 @@ vi.mock('electron', async () => {
     })
     isDestroyed() { return this.destroyed }
     isLoading() { return false }
+    backgroundThrottling = true
+    setBackgroundThrottling(value: boolean) { this.backgroundThrottling = value }
+    getBackgroundThrottling() { return this.backgroundThrottling }
     isBeingCaptured() { return false }
     isCurrentlyAudible() { return false }
     getURL() { return this.url }
@@ -56,8 +59,10 @@ vi.mock('electron', async () => {
   }
   class View {
     webContents = new Contents()
+    visible = false
     constructor() { native.views.push(this) }
-    setVisible() {}
+    setVisible(value: boolean) { this.visible = value }
+    getVisible() { return this.visible }
     setBounds() {}
   }
   return { WebContentsView: View, app: { getPath: () => tmpdir() } }
