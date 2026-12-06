@@ -74,16 +74,17 @@ async function publicOwner(h: ReturnType<typeof harness>) {
 }
 
 describe('actual sampler and Renderer bridge first-frame source', () => {
-  it('keeps a process-first frame pending until the actual same-window answer, preserving source times', async () => {
+  it('publishes App first and keeps the original process sample time when Renderer answers', async () => {
     vi.useFakeTimers()
     const h = harness(), watch = await h.watch()
     expect(h.requests).toHaveLength(1)
-    expect(watch.latest().process).toMatchObject({ state: 'available', observedAt: 1000, data: [{ runId: 'preserved-run' }] })
+    expect(watch.values[0]!.app).toMatchObject({ state: 'available', observedAt: 1000 })
+    expect(watch.values[0]!.process).toEqual(pending)
     expect(watch.latest().renderer).toEqual(pending)
     h.advance(200); expect(h.answer(undefined, 1190)).toBe(true); await flush()
     expect(watch.latest().renderer).toMatchObject({ state: 'available', observedAt: 1190, lastSuccessAt: 1190, reason: null,
       data: { window: { windowId: 7, webContentsId: 919, generation: 0 } } })
-    expect(watch.latest().process.observedAt).toBe(1000)
+    expect(watch.latest().process).toMatchObject({ state: 'available', observedAt: 1000, data: [{ runId: 'preserved-run' }] })
     evidence({ case: 'process-first-renderer-later', first: watch.values[0], final: watch.latest() })
     watch.subscription.dispose()
   })
@@ -188,14 +189,15 @@ describe('actual Unix and compiled CLI consumers of the sampler port', () => {
     const h = harness(), f = await publicOwner(h)
     const result = await f.rpc.call('system.metrics.get', {})
     expect(result.observation.renderer).toEqual(pending)
-    expect(result.observation.process.data).toHaveLength(1)
+    expect(result.observation.app.state).toBe('available')
+    expect(result.observation.process).toEqual(pending)
     await flush()
     expect(state(h.sampler)).toEqual({ consumers: 0, timer: false })
     expect(h.cancel).toHaveBeenCalledTimes(1)
     expect(h.answer(h.requests[0])).toBe(false)
     const cli = await runCompiledObjectCli(['--endpoint', 'unix://' + f.path, 'system', 'metrics', 'get'], objectCliEnvironment(f.directory))
     expect(cli.code).toBe(0); expect(cli.stderr).toBe('')
-    expect(JSON.parse(cli.stdout).result.observation.renderer).toEqual(pending)
+    expect(JSON.parse(cli.stdout).result.observation).toMatchObject({ app: { state: 'available' }, process: pending, renderer: pending })
     await flush()
     expect(state(h.sampler)).toEqual({ consumers: 0, timer: false })
     expect(h.cancel).toHaveBeenCalledTimes(2)
@@ -213,7 +215,7 @@ describe('actual Unix and compiled CLI consumers of the sampler port', () => {
     expect(values.at(-1)!.renderer).toEqual(pending)
     const cli = await runCompiledObjectCli(['--endpoint', 'unix://' + f.path, 'system', 'metrics', 'get'], objectCliEnvironment(f.directory))
     expect(cli.code).toBe(0); expect(cli.stderr).toBe('')
-    expect(JSON.parse(cli.stdout).result.observation.renderer).toEqual(pending)
+    expect(JSON.parse(cli.stdout).result.observation).toMatchObject({ app: { state: 'available' }, process: { state: 'available', data: [{ runId: 'preserved-run' }] }, renderer: pending })
     expect(state(h.sampler)).toEqual({ consumers: 2, timer: true })
     expect(h.requests).toHaveLength(1); expect(h.cancel).not.toHaveBeenCalled()
     const appTime = values.at(-1)!.app.observedAt
