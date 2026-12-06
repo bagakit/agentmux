@@ -195,7 +195,7 @@ it('preserves existing Topics through a read failure and restores creation after
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
   const create = vi.fn(async () => {})
   const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
-  const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: 'Directory read unavailable', reading: false }
+  const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, discoveryError: 'Directory read unavailable', reading: false }
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [scratch] },
     topicCategories: [category],
@@ -210,17 +210,108 @@ it('preserves existing Topics through a read failure and restores creation after
   })
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
   expect(dom.container.textContent).toContain('Design direction')
-  expect(dom.container.textContent).toContain('Topics are not confirmed yet')
+  expect(dom.container.textContent).toContain('Topics could not be refreshed: Directory read unavailable')
   expect([...dom.container.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent?.includes('New Topic'))[0]?.disabled).toBe(true)
 
   await act(async () => useAppStore.setState({
-    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [], error: null, revision: 2 } }
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [], discoveryError: null, revision: 2 } }
   }))
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
   const createButton = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create first Topic"]')!
   expect(createButton.disabled).toBe(false)
   await act(async () => createButton.click())
   expect(create).toHaveBeenCalledWith(undefined, undefined, { categoryId: category.categoryId })
+})
+
+it('keeps the existing Open action focused while the real directory refresh is pending', async () => {
+  const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [{ id: 'active-topic', kind: 'agent', hostId: 'local', workspacePath: topic.physicalDirectoryPath,
+      updatedAt: 1, processState: 'running', status: { state: 'working' } } as never],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
+    spaceZoneBindings: { [zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  let resolveList!: (topics: typeof topic[]) => void
+  vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => new Promise(resolve => { resolveList = resolve }))
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  const before = dom.container.querySelector<HTMLButtonElement>('[aria-label="Continue Design direction"]')!
+  before.focus()
+  let refreshPromise!: Promise<void>
+  await act(async () => {
+    refreshPromise = useAppStore.getState().refreshScratchTopics(scratch.id, true)
+    await Promise.resolve()
+  })
+  expect(dom.container.querySelector('[aria-label="Continue Design direction"]')).toBe(before)
+  expect(document.activeElement).toBe(before)
+  await act(async () => {
+    resolveList([topic])
+    await refreshPromise
+  })
+  expect(dom.container.querySelector('[aria-label="Continue Design direction"]')).toBe(before)
+  expect(document.activeElement).toBe(before)
+})
+
+it('keeps existing work and reports a retryable directory failure after refresh', async () => {
+  const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
+    spaceZoneBindings: { [zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  let rejectList!: (cause: Error) => void
+  vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => new Promise((_, reject) => { rejectList = reject }))
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  const before = dom.container.querySelector<HTMLButtonElement>('[aria-label="Open Design direction"]')!
+  before.focus()
+  let refreshPromise!: Promise<void>
+  await act(async () => {
+    refreshPromise = useAppStore.getState().refreshScratchTopics(scratch.id, true)
+    await Promise.resolve()
+  })
+  await act(async () => {
+    rejectList(new Error('Directory read unavailable'))
+    await refreshPromise
+  })
+  expect(dom.container.textContent).toContain('Topics could not be refreshed: Directory read unavailable')
+  expect(dom.container.querySelector('[aria-label="Open Design direction"]')).toBe(before)
+  expect(document.activeElement).toBe(before)
+  expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
+})
+
+it('keeps the first-read failure unknown and offers retry without creating', async () => {
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: null, error: null, discoveryError: null, reading: true } },
+    spaceZoneBindings: {},
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  let rejectList!: (cause: Error) => void
+  vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => new Promise((_, reject) => { rejectList = reject }))
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
+  let refreshPromise!: Promise<void>
+  await act(async () => {
+    refreshPromise = useAppStore.getState().refreshScratchTopics(scratch.id, true)
+    await Promise.resolve()
+  })
+  await act(async () => {
+    rejectList(new Error('Topics directory unavailable'))
+    await refreshPromise
+  })
+  expect(dom.container.textContent).toContain('Topics could not be refreshed: Topics directory unavailable')
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
 })
 
 it('opens an existing Topic when there is no recent or recoverable session', async () => {

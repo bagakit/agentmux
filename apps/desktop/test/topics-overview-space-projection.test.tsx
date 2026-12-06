@@ -104,6 +104,7 @@ function prepareTopicSnapshot(): void {
       scope: scratchTopicsScope(workspace),
       revision: fixture.state.workspaceFileRevisions[workspace.id] ?? 0,
       topics: fixture.failure ? previousTopics : fixture.snapshots,
+      discoveryError: fixture.failure?.message ?? null,
       error: fixture.failure?.message ?? null,
       reading: false
     }
@@ -240,8 +241,7 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     expect(overviewTitles()).toEqual(['Edited title'])
     expect([...container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent))
       .toEqual([
-        'Topics could not be refreshed: Directory read unavailable. Existing work surfaces remain available.',
-        'Topics could not be refreshed: Directory read unavailable. Existing work surfaces remain available.'
+        'Topics could not be refreshed: Directory read unavailable. Existing work surfaces remain available. Retry Topics'
       ])
   })
 
