@@ -264,7 +264,7 @@ describe('Goals common actions through the mounted product and durable config ow
     await act(async () => pending.resolve()); await settled()
     expect(name.value).toBe('新操作')
     expect((await f.disk()).composerShortcuts!.find(prompt => prompt.id === id)!.label).toBe('Original helper body')
-    expect(dom.container.querySelector('[data-settings-save-bar]')!.textContent).toContain('Unsaved changes')
+    expect(dom.container.querySelector('[data-settings-pane="prompts"] [data-settings-save-bar]')!.textContent).toContain('Unsaved changes')
     await save()
     expect((await f.disk()).composerShortcuts!.find(prompt => prompt.id === id)!.label).toBe('新操作')
     expect((await f.disk()).composerShortcuts!.filter(prompt => prompt.id === id)).toHaveLength(1)
@@ -281,13 +281,17 @@ describe('Goals common actions through the mounted product and durable config ow
     const next = action('builtin:next')!
     expect(next.querySelector('.goals-entry__request')!.textContent).toBe('根据当前项目的情况，建议我下一步应该做什么')
     expect(next.textContent).toContain('Migration Project'); expect(next.textContent).toContain('Other Claude')
-    await act(async () => next.click()); await manage()
-    expect(openTopic).toHaveBeenCalledExactlyOnceWith(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, {
-      newTab: true, reveal: false, initialRequest: { prompt: '根据当前项目的情况，建议我下一步应该做什么', executorId: 'otherClaude',
-        agentMuxNote: `Project: Migration Project\nProject ID: ${JSON.stringify(['local', path])}\nHost: local\nRepository root: ${path}\nWorkspace ID: migration-project\nWorkspace path: ${path}\nThese are the project paths for this request. The PMO working directory is separate; do not substitute it or assume a host home.` }
-    })
-    expect(useAppStore.getState().sessions[0]!.control).toEqual(original.control)
-    await act(async () => request.resolve('original-request-tab')); await closeSettings()
+    try {
+      await act(async () => next.click()); await manage()
+      expect(openTopic).toHaveBeenCalledExactlyOnceWith(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, {
+        newTab: true, reveal: false, initialRequest: { prompt: '根据当前项目的情况，建议我下一步应该做什么', executorId: 'otherClaude',
+          agentMuxNote: `Project: Migration Project\nProject ID: ${JSON.stringify(['local', path])}\nHost: local\nRepository root: ${path}\nWorkspace ID: migration-project\nWorkspace path: ${path}\nUse this exact Project resource. The PMO’s execution directory is separate.` }
+      })
+      expect(useAppStore.getState().sessions[0]!.control).toEqual(original.control)
+    } finally {
+      await act(async () => request.resolve('original-request-tab'))
+    }
+    await closeSettings()
     expect(openTopic).toHaveBeenCalledTimes(1); expect(createTopic).not.toHaveBeenCalled()
   })
 
@@ -402,7 +406,7 @@ describe('Goals common actions through the mounted product and durable config ow
     await act(async () => pending.resolve()); await settled()
     expect(body().value).toBe('Later exact body\n  still unsaved  ')
     expect((await f.disk()).composerShortcuts!.find(prompt => prompt.id === id)!.body).toBe('First original request')
-    expect(dom.container.querySelector('[data-settings-save-bar]')!.textContent).toContain('Unsaved changes')
+    expect(dom.container.querySelector('[data-settings-pane="prompts"] [data-settings-save-bar]')!.textContent).toContain('Unsaved changes')
     await save()
     expect((await f.disk()).composerShortcuts!.filter(prompt => prompt.id === id)).toHaveLength(1)
     expect((await f.disk()).goalsCommonActions!.items.filter(ref => ref.kind === 'prompt' && ref.id === id)).toHaveLength(1)
