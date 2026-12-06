@@ -73,6 +73,35 @@ function editorText(element, id) {
   return id === 'agent' ? Array.from(element.querySelectorAll('p'), paragraph => paragraph.innerText).join('\n') : element.innerText
 }
 
+function contentEditableTextBefore(element, selection) {
+  let text = ''
+  let reached = false
+  const append = node => {
+    if (reached) return
+    if (node === selection.focusNode) {
+      if (node.nodeType === Node.TEXT_NODE) text += node.textContent.slice(0, selection.focusOffset)
+      else for (let index = 0; index < selection.focusOffset; index++) append(node.childNodes[index])
+      reached = true
+      return
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      text += node.textContent
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    if (node.tagName === 'BR') {
+      text += '\n'
+      return
+    }
+    for (const child of node.childNodes) {
+      append(child)
+      if (reached) return
+    }
+  }
+  append(element)
+  return text
+}
+
 function assertCaret(element, expected, caret) {
   if (element instanceof HTMLTextAreaElement) {
     if (element.selectionStart !== element.selectionEnd || element.selectionStart !== caret) throw new Error('Wrong textarea caret')
@@ -80,6 +109,14 @@ function assertCaret(element, expected, caret) {
   }
   const selection = getSelection()
   if (!selection.isCollapsed || !element.contains(selection.focusNode)) throw new Error('Lost caret in composer')
+  if (!element.editor) {
+    const actual = contentEditableTextBefore(element, selection)
+    const expectedPrefix = expected.slice(0, caret)
+    if (actual !== expectedPrefix) throw new Error('Exact contenteditable caret mismatch ' + JSON.stringify({
+      actual, expected: expectedPrefix, html: element.innerHTML, focusNode: selection.focusNode?.nodeName, focusOffset: selection.focusOffset
+    }))
+    return
+  }
   const paragraphs = Array.from(element.querySelectorAll('p'))
   const row = paragraphs.findIndex(paragraph => paragraph.contains(selection.focusNode))
   if (row < 0) throw new Error('Caret is outside a composer paragraph')
