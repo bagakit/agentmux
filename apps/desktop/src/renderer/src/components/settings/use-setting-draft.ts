@@ -42,6 +42,12 @@ export function useSettingDraftFields<T extends object>(
     useSaved: () => setDraft((current) => current.saving ? current : { ...current, value: saved, expected: saved }),
     /** After a conflict: keep this draft and save it over the saved value on the next Save. */
     keepMine: () => setDraft((current) => current.saving ? current : { ...current, expected: saved }),
+    // A nested editor committed this field. Keep edits made since its submission.
+    acknowledgeField: <K extends keyof T>(key: K, value: T[K]) => setDraft(current => ({
+      ...current,
+      value: equal(current.value[key], draft.value[key]) ? { ...current.value, [key]: value } : current.value,
+      expected: { ...current.expected, [key]: value }
+    })),
     setField: <K extends keyof T>(key: K, value: T[K]) => setDraft((current) => ({
       ...current, value: { ...current.value, [key]: value }
     })),
@@ -65,6 +71,7 @@ export function useSettingDraft<T extends Scalar>(saved: T) {
     value: draft.value.value,
     expected: draft.expected.value,
     dirty: draft.dirty,
+    acknowledge: (value: T) => draft.acknowledgeField('value', value),
     setValue: (value: T) => draft.setField('value', value),
     useSaved: draft.useSaved,
     keepMine: draft.keepMine,

@@ -32,13 +32,20 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
   const [linkAction, setLinkAction] = useState<'scan' | 'copy' | null>(null)
   const [copyFeedback, setCopyFeedback] = useState<{ deviceId: string; text: string } | null>(null)
   const [refreshing, setRefreshing] = useState(false), [observedAt, setObservedAt] = useState<number | null>(null)
+  const [revocations, setRevocations] = useState(new Map<string, { name: string; message: string }>())
+  const reading = useRef<number | null>(null)
   const generation = useRef(0), pending = useRef(false), readSequence = useRef(0)
-  const read = async (epoch = generation.current) => {
+  const read = async (epoch = generation.current, afterRevocation = false) => {
+    if (!afterRevocation && reading.current === epoch) return
+    reading.current = epoch
     const sequence = ++readSequence.current
     setRefreshing(true)
-    try { const facts = await api.deviceManagement.ls({}); if (epoch === generation.current && sequence === readSequence.current) { setList(facts); setReadIssue(''); setObservedAt(Date.now()) } }
-    catch (error) { if (epoch === generation.current && sequence === readSequence.current) setReadIssue(`Device status is unavailable. Previous records are kept. ${presentError(error)}`) }
-    finally { if (epoch === generation.current && sequence === readSequence.current) setRefreshing(false) }
+    try {
+      const facts = await api.deviceManagement.ls({})
+      if (epoch !== generation.current || sequence !== readSequence.current) return
+      setList(facts); setReadIssue(''); setObservedAt(Date.now())
+    } catch (error) { if (epoch === generation.current && sequence === readSequence.current) setReadIssue(`Device status is unavailable. Previous records are kept. ${presentError(error)}`) }
+    finally { if (epoch === generation.current && sequence === readSequence.current) { reading.current = null; setRefreshing(false) } }
   }
   useEffect(() => {
     const epoch = ++generation.current
@@ -83,13 +90,21 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
     } catch (error) { if (epoch === generation.current) setLinkIssue(`Could not read the connection link. Try again. ${presentError(error)}`) }
     finally { pending.current = false; setBusy(false); setLinkAction(null) }
   }
-  const revoke = async (deviceId: string) => {
+  const revoke = async (deviceId: string, name: string) => {
     if (pending.current) return
     pending.current = true; setBusy(true)
     const epoch = ++generation.current
-    try { await api.deviceManagement.revoke({ deviceId }); if (epoch === generation.current) { setNotice('Device access revoked. Agent sessions are preserved.'); await read(epoch) } }
-    catch (error) { if (epoch === generation.current) { setNotice(`Revocation is unconfirmed. Check the refreshed device status. ${presentError(error)}`); await read(epoch) } }
-    finally { pending.current = false; setBusy(false) }
+    const report = (message: string) => setRevocations(previous => new Map(previous).set(deviceId, { name, message }))
+    try {
+      await api.deviceManagement.revoke({ deviceId })
+      report('Device access revoked. Agent sessions are preserved.')
+    } catch (error) {
+      report(`Revocation is unconfirmed. Refresh to check this device. ${presentError(error)}`)
+    }
+    finally {
+      pending.current = false; setBusy(false)
+      if (epoch === generation.current) void read(epoch, true)
+    }
   }
   const copyFingerprint = async (deviceId: string, fingerprint: string) => {
     try { await api.ui.writeClipboardText(fingerprint); setCopyFeedback({ deviceId, text: 'Key fingerprint copied.' }) }
@@ -138,7 +153,11 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
         <strong>Device status unavailable</strong><p>Previous records are kept. Refresh to check again.</p>
         <details><summary>Observation details</summary><p>{readIssue}</p></details>
       </div>}
-      <details className="device-management__records" data-device-records>
+      {[...revocations].map(([id, { name, message }]) => <p key={id} role="status" className="device-management__feedback">
+        {name} <code>{id}</code> · {list?.devices.some(device => device.deviceId === id && device.revokedAt !== undefined) ? 'Device access revoked. Agent sessions are preserved.' : message}
+        <Button type="button" onClick={() => setRevocations(current => { const next = new Map(current); next.delete(id); return next })}>Dismiss</Button>
+      </p>)}
+      {list && <details className="device-management__records" data-device-records>
         <summary>Device records{list ? ` · ${devices.length} authorized` : ''}</summary>
         {devices.map(device => <details className="device-management__record" data-device-record={device.deviceId} key={device.deviceId}>
           <summary><span className="phone-device-avatar"><ThemeObjectPhoneIcon size={16} aria-hidden="true" /><DevicePresence online={device.online} /></span><strong>{device.name}</strong><span>{device.online === true ? 'Connected' : device.online === false ? 'Disconnected' : 'Connection unconfirmed'}</span></summary>
@@ -158,11 +177,11 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
             {device.connectionIssue && <p className="settings-group-note" role="status">{device.connectionIssue}</p>}
             {device.operationIssue && <p className="settings-group-note" role="status">{device.operationIssue}</p>}
             {copyFeedback?.deviceId === device.deviceId && <p className="device-management__feedback" role="status">{copyFeedback.text}</p>}
-            <button className="danger-button" disabled={busy} onClick={() => { void revoke(device.deviceId) }}>Revoke access</button>
+            <button className="danger-button" disabled={busy} onClick={() => { void revoke(device.deviceId, device.name) }}>Revoke access</button>
           </div>
         </details>)}
         {list && !devices.length && <p className="settings-group-note">No devices paired yet. Open the connection link on your phone to get started.</p>}
-      </details>
+      </details>}
     </div>
   </section>
 }

@@ -1,3 +1,4 @@
+import { isObjectId } from '@agentmux/core/object-id'
 import { z } from 'zod'
 import { ICON_GLYPH_IDS, SEMANTIC_ICON_IDS } from './icon-catalog.js'
 import { validIconPath } from './icon-assets.js'
@@ -47,7 +48,8 @@ export const themeValueSchema = z.object({
   icons: z.partialRecord(semanticIconIdSchema, iconAssetSchema),
   iconStyle: z.object({ strokeWidth: z.number().min(1).max(2.5), linecap: z.enum(['round', 'square', 'butt']), linejoin: z.enum(['round', 'miter', 'bevel']) }).strict()
 }).strict()
-export const themeIdSchema = z.union([z.enum(BUILTIN_THEME_IDS), z.string().max(100).regex(/^custom\.[a-z0-9][a-z0-9.-]*$/)])
+export const themeIdSchema = z.union([z.enum(BUILTIN_THEME_IDS), z.string().max(100).refine(id =>
+  id.startsWith('custom.') && (isObjectId(id.slice('custom.'.length)) || /^custom\.[a-z0-9][a-z0-9.-]*$/.test(id)))])
 export const themeDocumentSchema = themeValueSchema.extend({ id: themeIdSchema }).strict()
 export type ThemeVariant = z.infer<typeof themeVariantSchema>
 export type ThemeValue = z.infer<typeof themeValueSchema>

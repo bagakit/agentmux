@@ -59,6 +59,12 @@ export function AppearanceSettingsPane({ appearance, onSave, active = true }: {
   const dirty = theme.dirty || app.dirty || appIcon.dirty || terminal.dirty || font.dirty || editorFont.dirty
   const setAppAppearance = app.setValue, setTerminalTheme = terminal.setValue, setFontSize = font.setValue
 
+  async function saveTheme(next: AppearanceConfig, expected: AppearanceConfig) {
+    const removing = Object.keys(expected.customThemes ?? {}).find(id => !Object.hasOwn(next.customThemes ?? {}, id))
+    await onSave(next, expected)
+    if (!removing || removing === theme.value) theme.acknowledge(next.themeId ?? DEFAULT_THEME_ID)
+  }
+
   async function save(): Promise<void> {
     if (!validFontSize) {
       await saveState.run(async () => {
@@ -128,14 +134,14 @@ export function AppearanceSettingsPane({ appearance, onSave, active = true }: {
         {selectedTheme ? <div className="settings-appearance__selection" data-theme-description={selectedTheme.id}><p>{selectedTheme.value.description}</p><code>{selectedTheme.id}</code></div> : null}
         {catalog.issues.map(issue => <p className="settings-error" key={issue.id}><strong>{issue.id}</strong> — {issue.message}</p>)}
         {!catalog.items.some(item => item.id === theme.value) ? <p className="settings-error">Selected theme “{theme.value}” is unavailable. Its data is retained; choose a theme to restore the selection.</p> : null}
-        <ThemeLibrary selected={selectedTheme} appearance={appearance} active={active} editing={editingTheme !== null} onSave={onSave} onCustomize={() => {
+        <ThemeLibrary selected={selectedTheme} appearance={appearance} active={active} editing={editingTheme !== null} onSave={saveTheme} onCustomize={() => {
           if (editingTheme) { document.querySelector<HTMLElement>('.theme-editor')?.scrollIntoView({ block: 'start' }); return }
           const selected = catalog.items.find(item => item.id === theme.value)
           if (selected) setEditingTheme(selected)
         }} />
         <details className="settings-appearance__help"><summary>Theme editing and previews</summary><p className="settings-hint">Customize selected theme to edit colors, typography, and semantic icons. Enable “Preview in this window” in the editor to try changes on actual controls before saving. Each theme includes dark and light surfaces; application appearance chooses the brightness, and your terminal palette stays independent.</p></details>
       </section>
-      {editingTheme ? <ThemeEditor key={editingTheme.id} item={editingTheme} appearance={appearance} active={active} onSave={onSave} onClose={() => setEditingTheme(null)} /> : null}
+      {editingTheme ? <ThemeEditor key={editingTheme.id} item={editingTheme} appearance={appearance} active={active} onSave={saveTheme} onClose={() => setEditingTheme(null)} /> : null}
       <section className="settings-group" data-settings-field="app-appearance">
         <header><span>Application appearance</span></header>
         <div className="settings-appearance-modes" role="radiogroup" aria-label="Application appearance">

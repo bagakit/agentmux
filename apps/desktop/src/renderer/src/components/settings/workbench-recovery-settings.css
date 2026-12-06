@@ -20,6 +20,7 @@
 .workbench-recovery-points ul { list-style: none; margin: 0; padding: 0; }
 .workbench-recovery-points li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
 .workbench-recovery-points li + li { border-top: 1px solid var(--line-soft); }
+.workbench-recovery-operation code, .workbench-recovery-points code { overflow-wrap: anywhere; }
 .workbench-recovery-points li > div { display: grid; gap: 2px; }
 .workbench-recovery-points li span { font-size: 0.88em; }
 .workbench-recovery-operation > p, .workbench-recovery-points > p { margin: 8px 0; }

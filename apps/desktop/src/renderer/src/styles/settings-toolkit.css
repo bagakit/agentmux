@@ -107,7 +107,7 @@
 .toolkit-workbench__empty { padding: var(--sp-5) var(--sp-6); color: var(--text-3); }
 .toolkit-workbench__empty > svg { box-sizing: content-box; padding: var(--sp-3); border: 1px solid var(--green-line); border-radius: var(--radius); color: var(--green); background: var(--green-bg); }
 .toolkit-workbench__empty h3 { margin-block: var(--sp-4) var(--sp-3); color: var(--text); font: 600 var(--fs-title)/1.4 var(--font-sans); letter-spacing: -.02em; }
-.toolkit-workbench__empty p { max-width: 40ch; margin-bottom: var(--sp-6); color: var(--text-2); font-size: var(--fs-body); line-height: 1.6; }
+.toolkit-workbench__empty p { overflow-wrap: anywhere; max-width: 40ch; margin-bottom: var(--sp-6); color: var(--text-2); font-size: var(--fs-body); line-height: 1.6; }
 @container toolkit-settings (max-width: 660px) {
   .toolkit-workbench__body { grid-template-columns: minmax(0, 1fr); }
   .toolkit-workbench[data-view='editor'] .toolkit-library { display: none; }

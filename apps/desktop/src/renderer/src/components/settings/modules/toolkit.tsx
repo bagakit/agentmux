@@ -44,11 +44,14 @@ export const toolkitSettingsModule = {
   }
 } as const satisfies SettingsModule
 
-async function runSavedTool(id: string): Promise<string> {
+async function runSavedTool(id: string, inlineRevision?: string): Promise<string> {
   const snapshot = await api.toolkit.get(id)
   if (snapshot.kind !== 'script') throw new Error(snapshot.kind === 'package-unavailable' ? snapshot.reason : 'This tool is not a user script.')
+  if (inlineRevision === undefined ? !snapshot.definition.package : snapshot.definition.package || snapshot.definition.revision !== inlineRevision) {
+    throw new Error('The saved tool changed. Review the updated tool in the library before running it again.')
+  }
   if (snapshot.admission) throw new Error(snapshot.admission.state === 'unknown' ? 'Execution unconfirmed. Check this tool’s status before running again.' : 'This tool already has an execution in progress.')
-  const result = await api.toolkit.run(id, { invocationId: mintObjectId(), expectedRevision: snapshot.definition.revision, expectedLatestExecutionId: snapshot.latestConfirmed?.executionId ?? null })
+  const result = await api.toolkit.run(id, { invocationId: mintObjectId(), expectedRevision: inlineRevision ?? snapshot.definition.revision, expectedLatestExecutionId: snapshot.latestConfirmed?.executionId ?? null })
   if (result.kind !== 'script') throw new Error('The execution result could not be confirmed.')
   return result.state === 'unknown' ? 'Execution unconfirmed. Open this tool in the status bar to check its status.' : 'Execution admitted. View its actual result in the status bar.'
 }

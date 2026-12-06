@@ -23,7 +23,9 @@ function canApply(result: WorkbenchRecoveryResult | undefined): boolean {
 
 export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit, navigationRequest }: SettingsPaneProps) {
   const [diagnostic, setDiagnostic] = useState<WorkbenchRecoveryDiagnostic>()
-  const [inspectionUnconfirmed, setInspectionUnconfirmed] = useState(false)
+  const [inspectionIssue, setInspectionIssue] = useState('')
+  const inspectionUnconfirmed = Boolean(inspectionIssue)
+  const [applySent, setApplySent] = useState(false)
   const [issue, setIssue] = useState('')
   const [action, setAction] = useState<RecoveryAction>()
   const [operation, setOperation] = useState<WorkbenchRecoveryRequest>()
@@ -42,14 +44,15 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
   async function inspect() {
     try {
       setDiagnostic(await api.workbenchRecovery.inspect())
-      setInspectionUnconfirmed(false)
+      setInspectionIssue('')
+      return true
     } catch (error) {
-      setInspectionUnconfirmed(true)
-      throw error
+      setInspectionIssue(describe(error) || 'The inspection did not return a result.')
+      return false
     }
   }
 
-  async function run(activity: RecoveryAction, operation: () => Promise<void>) {
+  async function run(activity: RecoveryAction, operation: () => Promise<unknown>) {
     if (running.current) return
     running.current = true
     setAction(activity)
@@ -84,6 +87,7 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
   }
 
   async function preview(request: WorkbenchRecoveryRequest) {
+    setApplySent(false)
     setOperation(request)
     setReceipt(undefined)
     setCreation(undefined)
@@ -97,6 +101,7 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
     if (!operation || !canApply(receipt)) return
     setConfirming(undefined)
     setReceipt(undefined)
+    setApplySent(true)
     await finish(await api.workbenchRecovery.apply(operation))
   }
 
@@ -133,18 +138,19 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
   return <div className="workbench-recovery-settings" data-settings-field="original-workbench-recovery">
     <section className="workbench-recovery-header" aria-label="This Mac’s workbench">
       <div>
-        <div className="workbench-recovery-device"><SemanticIcon name="object.session-recovery" size={18} aria-hidden="true" />This Mac</div>
+        <div className="workbench-recovery-device"><SemanticIcon name="object.disk" size={18} aria-hidden="true" />This Mac</div>
         <h3>{title}</h3>
         <p>{scope}</p>
         <div className="workbench-recovery-actions">
           {ready ? <Button type="button" variant="primary" onClick={onReturnToEdit ?? onClose}>Return to your work</Button> : null}
-          <Button type="button" disabled={busy || Boolean(pending)} onClick={() => void run('inspect', inspect)}>{action === 'inspect' ? 'Checking…' : 'Check again'}</Button>
+          <Button type="button" disabled={busy} onClick={() => void run('inspect', inspect)}>{action === 'inspect' ? 'Checking…' : 'Check again'}</Button>
           {!inspectionUnconfirmed && source?.availability === 'present' && !ready && !pending ? <Button type="button" disabled={busy} onClick={() => void run('adopt', adopt)}>Read saved workbench again</Button> : null}
         </div>
       </div>
       <img src={workbenchArt} alt="" draggable={false} />
     </section>
 
+    {inspectionIssue ? <p className="workbench-recovery-issue" role="alert">{inspectionIssue} {source ? `Showing the last check from ${pointTime(source.checkedAt)}.` : 'Choose Check again to retry.'}</p> : null}
     {issue ? <p className="workbench-recovery-issue" role="alert">{issue}</p> : null}
     {action === 'rebuild' ? <p role="status">Creating the new workbench…</p> : creation?.state === 'unavailable' ? <p role="status">
       {creation.issue === 'DESKTOP_REBUILD_RECOVERY_POINT_AVAILABLE' ? 'A recovery point became available. Review it below.' :
@@ -155,6 +161,7 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
       creation?.state === 'created' && !ready ? <p role="status">The new workbench was created. This window still needs to read it.</p> : null}
     {operation ? <section className="settings-group workbench-recovery-operation" aria-label="Original recovery operation">
       <header><span>Original recovery operation</span></header>
+      <p>Recovery point <code>{operation.generationId}</code></p>
       <p role="status">{ready ? 'The workbench was read back. Current edits are ready to save.' : adopted ? 'The recovery finished. The latest check could not confirm the workbench.' : action === 'preview' ? 'Checking this recovery point…' :
         action === 'apply' && !receipt ? 'Restoring the original workbench…' : action === 'check' ? 'Checking the original recovery result…' :
         receipt?.issue === 'RUNTIME_OWNER_CHANGED' ? 'The local backup service restarted. Check a recovery point again.' :
@@ -162,10 +169,11 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
         receipt?.state === 'complete' ? receipt.readback.state === 'confirmed' ? 'The original file was read back. This window still needs to adopt it.' : 'The operation completed. The original workbench readback is unconfirmed.' :
         receipt?.state === 'unavailable' || receipt?.item?.state === 'retained-current' ? 'This recovery point is unavailable for the current document.' : 'The result of the original request is unconfirmed.'}</p>
       <div className="workbench-recovery-actions">
+        {!applySent && (!receipt || receipt.state === 'unknown') ? <Button type="button" disabled={busy} onClick={() => void run('preview', () => preview(operation))}>Retry original check</Button> : null}
         {prepared ? <Button ref={confirmButton} type="button" variant="primary" disabled={busy} onClick={() => setConfirming('restore')}>Review restore</Button> : null}
         {!adopted && action !== 'apply' && action !== 'preview' ? <Button type="button" disabled={busy} onClick={() => void run('check', async () => finish(await api.workbenchRecovery.check(operation)))}>Check original result</Button> : null}
-        {receipt?.state === 'prepared' || receipt?.state === 'unavailable' ? <Button type="button" disabled={busy} onClick={() => void run('inspect', async () => {
-          await inspect()
+        {!applySent && (!receipt || receipt.state === 'unknown') || receipt?.state === 'prepared' || receipt?.state === 'unavailable' ? <Button type="button" disabled={busy} onClick={() => void run('inspect', async () => {
+          if (!await inspect()) return
           setOperation(undefined)
           setReceipt(undefined)
         })}>Choose another point</Button> : null}
@@ -174,6 +182,7 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
 
     <section className="settings-group workbench-recovery-points" aria-label="Recovery points">
       <header><span>Workbench recovery points</span></header>
+      {inspectionUnconfirmed && source ? <p>Last checked {pointTime(source.checkedAt)}. Current coverage is unknown.</p> : null}
       {inventory?.state === 'unavailable' ? <p role="status">Couldn’t check this Mac’s backups. Choose Check again to retry.</p> : inventory?.state === 'available' && !inventory.complete ?
         <p role="status">Some recovery points could not be checked.</p> : inventory?.state === 'available' && !candidates.length ?
         <p role="status">No retained recovery point covers this workbench.</p> : !inventory && busy ? <p role="status">Checking backup coverage…</p> : null}
@@ -181,17 +190,19 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
       {source?.issue === 'DESKTOP_REBUILD_JOURNAL_RETAINED' ? <p role="status">Work in the original document’s journal could not be checked. The journal is kept on this Mac.</p> : null}
       {inventory?.state === 'available' && candidates.length ? <ul>
         {candidates.map(candidate => <li key={candidate.generationId}>
-          <div><strong>{pointTime(candidate.createdAt)}</strong><span>{candidate.verification === 'members' ? 'Workbench copy verified' : 'Workbench copy listed in this recovery point'}</span></div>
+          <div><strong>{pointTime(candidate.createdAt)}</strong><code>{candidate.generationId}</code><span>{candidate.verification === 'members' ? 'Workbench copy verified' : 'Workbench copy listed in this recovery point'}</span></div>
           {recoverable && !operation ? <Button type="button" disabled={busy} onClick={() => void run('preview', () => preview({ owner: inventory.owner,
             generationId: candidate.generationId, manifestHash: candidate.manifestHash, operationId: crypto.randomUUID() }))}>Check recovery point</Button> : null}
         </li>)}
       </ul> : null}
     </section>
 
-    {diagnostic ? <details className="workbench-recovery-details">
+    {diagnostic || inspectionUnconfirmed ? <details className="workbench-recovery-details">
       <summary>Technical details</summary>
       <dl>
-        <div><dt>Original document</dt><dd>{source?.fileName ? <><code>{source.fileName}</code> · </> : null}{source?.availability}</dd></div>
+        {source ? <div><dt>Last checked</dt><dd>{pointTime(source.checkedAt)}</dd></div> : null}
+        {operation ? <div><dt>Manifest hash</dt><dd><code>{operation.manifestHash}</code></dd></div> : null}
+        <div><dt>Original document</dt><dd>{source?.fileName ? <><code>{source.fileName}</code> · </> : null}{source?.availability ?? 'Unconfirmed'}</dd></div>
         {source?.issue ? <div><dt>Read result</dt><dd><code>{source.issue}</code></dd></div> : null}
         {inventory?.state === 'unavailable' ? <div><dt>Backup owner</dt><dd><code>{inventory.issue}</code></dd></div> : null}
         {operation ? <div><dt>Operation</dt><dd><code>{operation.operationId}</code></dd></div> : null}
@@ -199,9 +210,11 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
         {creation && creation.state !== 'created' ? <div><dt>Creation result</dt><dd><code>{creation.issue}</code></dd></div> : null}
       </dl>
       <Button type="button" disabled={busy} onClick={() => void run('copy', async () => {
-        await api.ui.writeClipboardText(JSON.stringify({ document: diagnostic.document, backup: inventory?.state === 'available' ? {
+        await api.ui.writeClipboardText(JSON.stringify({
+          inspection: { state: inspectionUnconfirmed ? 'unconfirmed' : 'observed', issue: inspectionIssue || null, lastCheckedAt: source?.checkedAt ?? null },
+          document: source, backup: inventory?.state === 'available' ? {
           owner: inventory.owner, generationIds: candidates.map(candidate => candidate.generationId), complete: inventory.complete
-        } : inventory, receipt, creation }, null, 2))
+        } : inventory, operation, receipt, creation }, null, 2))
         setCopied(true)
       })}>{copied ? 'Diagnostics copied' : 'Copy diagnostics'}</Button>
     </details> : null}
@@ -213,7 +226,7 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
     <AgentSigningRecoverySettings active={active} />
     <ConfirmationDialog open={active && confirming !== undefined} title={rebuilding ? 'Create a new workbench on this Mac?' : 'Restore the original workbench?'}
       returnFocusRef={rebuilding ? rebuildButton : confirmButton} intent="neutral"
-      subject={!rebuilding && selectedPoint ? pointTime(selectedPoint.createdAt) : undefined}
+      subject={!rebuilding && operation ? [selectedPoint && pointTime(selectedPoint.createdAt), operation.generationId].filter(Boolean).join(' · ') : undefined}
       description={rebuilding ? 'Saved workbench preferences, Launcher input and Agent bookmarks start fresh. Your Agent sessions, running work and current edits are kept.' :
         'Recover the missing workbench from the checked point. Your current edits stay in this window.'}
       confirmLabel={rebuilding ? 'Create new workbench' : 'Restore original workbench'} cancelLabel="Cancel" busy={busy}

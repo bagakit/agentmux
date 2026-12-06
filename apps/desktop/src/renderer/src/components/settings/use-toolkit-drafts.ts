@@ -16,7 +16,7 @@ function assignField(value: ToolkitConfigurationFields, key: string, source: Too
   else Object.assign(value, { [key]: fieldValue(source, key) })
 }
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
-export type ToolkitDraft<F extends ToolkitConfigurationFields = ToolkitConfigurationFields, C extends ToolkitToolConfiguration = ToolkitToolConfiguration> = { value: F; expected: C | null; saving: boolean; state: SaveState; error: string; errorField: 'workspacePath' | null; missing: boolean }
+export type ToolkitDraft<F extends ToolkitConfigurationFields = ToolkitConfigurationFields, C extends ToolkitToolConfiguration = ToolkitToolConfiguration> = { pausedDisplay?: ToolkitToolFields['display']; value: F; expected: C | null; saving: boolean; state: SaveState; error: string; errorField: 'workspacePath' | null; missing: boolean }
 export type ToolkitDraftWriter = {
   add(id: string, value: ToolkitConfigurationFields): Promise<ToolkitToolConfiguration>
   update(id: string, changes: ToolkitConfigurationChanges, expected: ToolkitConfigurationChanges): Promise<ToolkitToolConfiguration>
@@ -68,7 +68,10 @@ export function useToolkitDrafts(saved: readonly ToolkitToolConfiguration[]) {
       const entry = current[id]
       if (!Object.hasOwn(current, id) || !entry) return current
       const value = Object.assign(toolkitFields(entry.value), patch)
-      const changed = { ...entry, value, state: entry.saving ? 'saving' as const : 'idle' as const }
+      const pausedDisplay = 'mode' in patch && patch.mode === 'tui' ? null
+        : 'display' in patch && patch.display === null && !('kind' in entry.value) ? entry.value.display
+        : entry.pausedDisplay
+      const changed = { ...entry, value, pausedDisplay, state: entry.saving ? 'saving' as const : 'idle' as const }
       const source = committed.get(id)
       // A durable reply can precede its React publication. Do not undo it with older props.
       return { ...current, [id]: source && source.revision === entry.expected?.revision ? reconcile(changed, source) ?? changed : changed }

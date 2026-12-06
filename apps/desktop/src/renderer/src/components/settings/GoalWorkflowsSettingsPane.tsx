@@ -19,6 +19,24 @@ import './goal-workflows-settings.css'
 const edit = (value: ResolvedGoalWorkflowPreferences) =>
   ({ ...value, maxConcurrent: String(value.maxConcurrent), maxAttempts: String(value.maxAttempts) })
 type WorkflowDraft = ReturnType<typeof edit>
+function reapplyWorkflow(edited: WorkflowDraft, original: WorkflowDraft, latest: WorkflowDraft) {
+  const { reviewerHostId, reviewerRuntimeId, reviewerSessionId } =
+    edited.reviewerHostId !== original.reviewerHostId || edited.reviewerRuntimeId !== original.reviewerRuntimeId ||
+    edited.reviewerSessionId !== original.reviewerSessionId ? edited : latest
+  return {
+    reviewerHostId, reviewerRuntimeId, reviewerSessionId,
+    template: edited.template === original.template ? latest.template : edited.template,
+    maxConcurrent: edited.maxConcurrent === original.maxConcurrent ? latest.maxConcurrent : edited.maxConcurrent,
+    maxAttempts: edited.maxAttempts === original.maxAttempts ? latest.maxAttempts : edited.maxAttempts
+  }
+}
+
+function workflowSummary(value: WorkflowDraft) {
+  const reviewer = value.reviewerRuntimeId || value.reviewerSessionId
+    ? [value.reviewerHostId, value.reviewerRuntimeId, value.reviewerSessionId].join(' / ') : 'Manual review'
+  return `${GOAL_WORKFLOW_TEMPLATES[value.template].title} · ${reviewer} · ${value.maxConcurrent} concurrent · ${value.maxAttempts} new attempts`
+}
+
 const count = (value: string) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined
 const setting = (draft: WorkflowDraft, maxConcurrent: number, maxAttempts: number): ResolvedGoalWorkflowPreferences =>
   ({ ...draft, maxConcurrent, maxAttempts })
@@ -141,6 +159,11 @@ export function GoalWorkflowsSettingsPane({ config, onSave }: {
   const draft = useSettingDraftRecord({ workflow: edit(saved) }, configValuesEqual), saveState = useSettingsSave()
   const value = draft.value.workflow
   const patch = (fields: Partial<WorkflowDraft>) => draft.setField('workflow', { ...value, ...fields })
+  const reapplied = reapplyWorkflow(value, draft.expected.workflow, edit(saved))
+  function keepMine() {
+    draft.keepMine()
+    draft.setField('workflow', reapplied)
+  }
   const hosts = config.hosts
   const { picker, checking } = useReviewerPicker({ hosts, value, patch })
   const savedReviewer = resolveGoalWorkflowReviewer(saved)
@@ -206,7 +229,12 @@ export function GoalWorkflowsSettingsPane({ config, onSave }: {
           onChange={event => patch({ maxAttempts: event.target.value })} />
       </label>
     </section>
-    <SettingsSaveBar save={saveState} dirty={draft.dirty} blocked={blocked} resolution={draft}
+    {saveState.conflict && <div className="settings-workflows__note" style={{ overflowWrap: 'anywhere' }}>
+      <p>Saved: {workflowSummary(edit(saved))}</p>
+      <p>Draft: {workflowSummary(value)}</p>
+      <p>Keep mine reapplies only your edits. Check before saving: {workflowSummary(reapplied)}</p>
+    </div>}
+    <SettingsSaveBar save={saveState} dirty={draft.dirty} blocked={blocked} resolution={{ useSaved: draft.useSaved, keepMine }}
       scopeLabel="Workflow settings" label="Save workflow settings" onSave={() => void save()} />
   </div>
 }

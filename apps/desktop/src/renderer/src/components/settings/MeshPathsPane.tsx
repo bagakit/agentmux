@@ -15,13 +15,14 @@ import type { MeshDomainObservation } from './mesh-domain-observation'
 import './mesh-paths.css'
 
 /** The mesh-paths discovery address opens the continuous Mesh overview, never a second network owner. */
-export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, observed, initialPeerId, directoryReading, onRefreshDirectory, onGateway, onDevice, onSavedDevice }: {
+export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, observed, initialPeerId, directoryReading, directoryStale, onRefreshDirectory, onGateway, onDevice, onSavedDevice }: {
   active: boolean
   hosts: readonly HostConfig[]
   locations?: MeshMapLocations | undefined
   separateRuntimeId?: string | undefined
   observed?: MeshDomainObservation | undefined
   initialPeerId?: string | undefined
+  directoryStale?: boolean | undefined
   directoryReading?: boolean | undefined
   onRefreshDirectory?: (() => void) | undefined
   onGateway: () => void
@@ -42,7 +43,7 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, obs
   const observing = useSettingsObservationActive(active)
   const [originalIssue, setIssue] = useState(''), [revision, setRevision] = useState(0)
   const snapshot = observed ? observed.snapshot : originalSnapshot
-  const issue = observed ? observed.issue : originalIssue
+  const issue = directoryStale ? 'The network directory could not be refreshed.' : observed ? observed.issue : originalIssue
   const domain = observed?.summary.domain
   const observe = useCallback(async (signal: AbortSignal) => {
     const options = { signal, ...(separateRuntimeId ? { separateRuntimeId } : {}) }

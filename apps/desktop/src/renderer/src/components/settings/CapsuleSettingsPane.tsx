@@ -85,12 +85,20 @@ function CapsuleDefaults({ config, onConfirmed, refresh }: { config: CapsuleConf
 }
 
 function CapsuleImport({ config, created }: { config: CapsuleConfig; created(page: CapsuleInspection): void }) {
-  const [value, setValue] = useState({ title: '', sourcePath: '', storageMode: config.defaultStorageMode, mode: config.defaultMode, theme: config.defaultTheme, entry: 'index.html', routing: 'file' as 'file' | 'spa' })
+  const [draft, setValue] = useState<{
+    title: string; sourcePath: string; entry: string; routing: 'file' | 'spa'
+    storageMode?: CapsuleConfig['defaultStorageMode']; mode?: CapsuleConfig['defaultMode']; theme?: CapsuleConfig['defaultTheme']
+  }>({ title: '', sourcePath: '', entry: 'index.html', routing: 'file' })
+  const value = { storageMode: config.defaultStorageMode, mode: config.defaultMode, theme: config.defaultTheme, ...draft }
   const sourceDirectoryId = useId()
   const [directoryIssue, setDirectoryIssue] = useState(''), generation = useRef(0)
   const mutation = useCapsuleMutation('capsule.create', (result, input) => {
     created(result)
-    setValue(current => ({ ...current, title: current.title === (input.title ?? '') ? '' : current.title, sourcePath: current.sourcePath === input.sourcePath ? '' : current.sourcePath }))
+    setValue(current => {
+      const next = { ...current, title: current.title === (input.title ?? '') ? '' : current.title, sourcePath: current.sourcePath === input.sourcePath ? '' : current.sourcePath }
+      for (const key of ['storageMode', 'mode', 'theme'] as const) if (current[key] === input[key]) delete next[key]
+      return next
+    })
   })
   async function choose() {
     const token = ++generation.current
@@ -197,7 +205,7 @@ export function CapsuleSettingsPane({ active = true }: { active?: boolean }) {
   return <div className="settings-pane-stack capsule-settings">
     <CapsuleIntroduction />
     <CapsuleRuntimeSettings active={active} observed={setRuntime} />
-    <div data-settings-field="capsule-runtime" className={config ? undefined : 'settings-group'}>
+    <div data-settings-target-pending={!config && !configIssue && runtime?.phase === 'running' ? '' : undefined} data-settings-field="capsule-runtime" className={config ? undefined : 'settings-group'}>
       {!config && <header><span>Runtime &amp; Isolation</span></header>}
       {configIssue ? <p role="alert" className="capsule-settings__issue">Defaults could not be confirmed: {configIssue} <Button type="button" onClick={() => void loadConfig()}>Read defaults</Button></p> : null}
       {config ? <CapsuleDefaults config={config} onConfirmed={confirmedConfig} refresh={() => void loadConfig()} /> : !configIssue ? <p role="status">{runtime?.phase === 'running' ? 'Reading Capsule defaults…' : runtime?.desired === 'stopped' || runtime?.desired === 'unconfigured' ? 'Start the service to read page defaults and content.' : 'Page defaults remain with the original service. Read service status to reconnect.'}</p> : null}
