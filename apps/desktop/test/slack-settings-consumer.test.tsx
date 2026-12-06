@@ -169,3 +169,36 @@ it('Slack library isolates its exact native adapter from Feishu and preserves th
   expect((await f.services.connections.inspect({ connectionId: 'exact-slack' })).connection!.config).toMatchObject({ label: 'Renamed Slack team', credentialRef: saved.credentialRef, adapterId: 'slack', application: { domain: 'slack.com', appId: 'T123:A123:B123' } })
   expect(f.store).not.toHaveBeenCalled(); expect(f.wire.calls).toHaveLength(0)
 }, 20_000)
+
+it('checks a lost manual bot removal receipt on the original Host without deleting another identity', async () => {
+  const f = await fixture()
+  const { credentialRef } = await f.services.secrets.store({ operationId: 'slack-delete-secret', secret: slackCredential })
+  const { connection } = await f.services.connections.configure({ operationId: 'slack-delete-seed', expectedRevision: null, connection: {
+    connectionId: 'remove-slack', adapterId: 'slack', application: { domain: 'slack.com', appId: 'T123:A123:B123' }, label: 'Slack to remove', enabled: false, credentialRef
+  } })
+  await f.services.connections.configure({ operationId: 'feishu-keep-seed', expectedRevision: null, connection: { ...feishuConfig, enabled: false, credentialRef } })
+  const call = vi.mocked(api.connections.call)
+  const forward = call.getMockImplementation()!
+  call.mockImplementation(async (method, input, target) => {
+    const result = await forward(method, input, target)
+    if (method === 'connection.delete') throw new Error('Removal reply unavailable')
+    return result
+  })
+  await mount(f)
+  await dom.click('[data-connection="remove-slack"] button')
+  await dom.click('[data-identity-remove]')
+  const confirm = (label: string) => act(async () => document.querySelector<HTMLButtonElement>(`[data-confirm-label="${label}"]`)!.click())
+  expect(document.querySelector('.connector-identity-removal__review')?.textContent).toContain('T123:A123:B123')
+  expect(f.calls.filter(call => call.method === 'connection.delete')).toHaveLength(0)
+  await confirm('Remove identity')
+  await vi.waitFor(async () => { await act(async () => {}); expect(document.body.textContent).toContain('Removal result not confirmed') })
+  await confirm('Check original removal')
+  await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Identity removed from AgentMux') })
+  const deletion = f.calls.filter(call => call.method === 'connection.delete')
+  expect(deletion).toEqual([{ method: 'connection.delete', target: f.hostingTarget, params: {
+    connectionId: connection.config.connectionId, expectedRevision: connection.revision, operationId: expect.any(String)
+  } }])
+  expect(f.calls.filter(call => call.method === 'connection.delete.inspect')).toEqual([{ method: 'connection.delete.inspect', target: f.hostingTarget,
+    params: { operationId: (deletion[0]!.params as { operationId: string }).operationId } }])
+  expect((await f.services.connections.list()).connections.map(record => record.config.connectionId)).toEqual([feishuConfig.connectionId])
+}, 20_000)
