@@ -5,6 +5,7 @@ import type { CapsuleRuntimeObservation } from '@agentmux/core'
 import type { CapsuleConfig, CapsuleMethod, CapsulePort } from '@agentmux/core/capsule'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import type { SettingsModule, SettingsPaneProps } from '../src/renderer/src/components/settings/settings-catalog'
+const keywordRead = vi.hoisted(() => vi.fn(() => 'unique-field-needle'))
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 
 // Extend the actual compile-time composition. The original shell/catalog/visited-editor path
@@ -21,7 +22,7 @@ vi.mock('../src/renderer/src/components/settings/settings-modules', async import
   }
   const fixture = { id: 'fixture', group: 'preferences', title: 'Contributed page', description: 'An independent contributor.',
     keywords: 'page-needle', icon: semanticIconComponent('object.settings'), savedSummary: () => 'Saved', Pane: ContributedPane,
-    searchTargets: [{ id: 'fixture-field', title: 'Contributor field', keywords: 'unique-field-needle' },
+    searchTargets: [{ id: 'fixture-field', title: 'Contributor field', get keywords() { return keywordRead() } },
       { id: 'absent-field', archetype: 'preference', title: 'Unavailable original field', keywords: 'absent-needle' }]
   } satisfies SettingsModule
   const modules = [...original.settingsModules, fixture] as const
@@ -69,7 +70,9 @@ it('discovers a field-only contribution through the original search without moun
   const save = vi.spyOn(api.config, 'save'), reveal = vi.spyOn(api.ui, 'revealCrashLog')
   await dom.render(<SettingsPanel onClose={() => {}} />)
   expect(connected('.settings-content__hint').textContent).toBe('EscClose')
+  keywordRead.mockClear()
   await fill('[aria-label="Search settings"]', 'unique-field-needle')
+  expect(keywordRead, 'One field match serves the sidebar and result actions').toHaveBeenCalledTimes(1)
   expect(connected('.settings-content__hint').textContent).toBe('EscClear search')
   expect(settingsCatalog.visibleSections('unique-field-needle').map(module => module.id)).toEqual(['fixture'])
   expect(connected(result('fixture:fixture-field')).textContent).toContain('Contributor field')
