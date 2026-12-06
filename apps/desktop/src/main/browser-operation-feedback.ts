@@ -477,8 +477,12 @@ export class BrowserOperationFeedback {
     await this.bounded(this.document(this.target, this.payload('click', 'target', Date.now() + DISPLAY_BUDGET_MS)), action)
   }
   async end(completed: boolean): Promise<void> {
-    if (completed) await this.completeAction()
-    else await this.clear()
+    if (!completed) return this.clear()
+    // The program releases its debugger after end. The page keeps its own display
+    // and registered child clear bridge, but later refreshes cannot use this sender.
+    const target = this.target
+    try { await this.completeAction() }
+    finally { if (this.target === target) this.target = undefined }
   }
   /** Readonly calls revalidate the original cue, without stealing an in-flight action's generation. */
   async observe(): Promise<void> {
