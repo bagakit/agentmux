@@ -37,8 +37,16 @@ function trialAddButton() {
     .find(button => button.parentElement?.textContent?.includes('Trial'))
 }
 
-async function mount() {
-  vi.spyOn(api.git, 'worktrees').mockRejectedValue(new Error('Git observation unavailable'))
+const gitFolder = {
+  kind: 'ready' as const, hostId: repo.hostId, workspacePath: repo.path, repoPath: repo.path,
+  checkedAt: 1, warnings: [], directories: [{ kind: 'directory' as const, path: repo.path, canonicalPath: repo.path }],
+  worktrees: [{ kind: 'main' as const, path: repo.path, branch: 'main', detached: false, aliases: [] }]
+}
+
+async function mount(git?: Awaited<ReturnType<typeof api.git.worktrees>>) {
+  const observation = vi.spyOn(api.git, 'worktrees')
+  if (git) observation.mockResolvedValue(git)
+  else observation.mockRejectedValue(new Error('Git observation unavailable'))
   const config = { ...composerConfig, workspaces: [repo, tree, other] }
   useAppStore.setState({ config, activeWorkspaceId: repo.id, layouts: { repo: createWorkspaceLayout('root'), tree: createWorkspaceLayout('trial') },
     tabs: {}, spaceZoneBindings: {}, workbenchSpaceSelection: null, projectViewTrail: [], scratchTopicSnapshots: {}, topicCategories: [], projectGroups: [] })
@@ -398,14 +406,44 @@ describe('Project continuity', () => {
     expect(Object.keys(state().tabs)).toEqual(tabs)
   })
 
-  it('opens the new trial once and returns to its saved Worktree Tab, Region and draft on every revisit', async () => {
-    const { call, choice } = await mount()
-    await act(async () => useAppStore.setState({
-      config: { ...composerConfig, workspaces: [{ ...repo, repoPath: repo.path }, tree, other] }
-    }))
-    const createdPath = defaultWorktreePath(repo.path, 'trial/ranking')
-    const createdWorkspace = { ...tree, id: 'created-tree', name: 'Created trial', path: createdPath, branch: 'trial/ranking' }
-    const createdConfig = { ...composerConfig, workspaces: [{ ...repo, repoPath: repo.path }, tree, other, createdWorkspace] }
+  it.each([
+    ['ordinary folder', { ...gitFolder, kind: 'not-a-git-repository' as const }],
+    ['foreign Host', { ...gitFolder, hostId: 'foreign' }],
+    ['other Workspace', { ...gitFolder, workspacePath: other.path }],
+    ['nested folder', { ...gitFolder, repoPath: other.path, worktrees: [{ ...gitFolder.worktrees[0]!, path: other.path }] }],
+    ['bare repository', { ...gitFolder, worktrees: [{ ...gitFolder.worktrees[0]!, kind: 'bare' as const, branch: null }] }]
+  ] as const)('does not offer a Worktree trial for the %s observation', async (_, observation) => {
+    const { call } = await mount(observation)
+    call.mockResolvedValue(original)
+    await dom.click(show)
+    expect(dom.container.querySelector('.project-link-list')!.textContent).not.toContain('Start independent Worktree trial')
+  })
+
+  it('keeps a trial draft without dispatching to a folder after it leaves the Git inventory', async () => {
+    const { call } = await mount(gitFolder)
+    call.mockResolvedValue(original)
+    const create = vi.spyOn(api.workspaces, 'createZoneResource')
+    await dom.click(show)
+    await dom.click('.project-link-list > button')
+    vi.mocked(api.git.worktrees).mockResolvedValueOnce({ ...gitFolder, kind: 'not-a-git-repository' })
+    await dom.click('[aria-label="Refresh Zone Git metadata"]')
+    await dom.click('.project-worktree-trial button[type="submit"]')
+    expect(create).not.toHaveBeenCalled()
+    expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Trial branch"]')!.value).toBe('trial/ranking')
+    expect(dom.container.querySelector('.project-link-issue')!.textContent).toContain('Refresh directories and worktrees')
+  })
+
+  it.each([repo.path, fixturePath('views/physical-search')])('opens a trial once from a registered Git folder without repoPath at %s and returns to the saved Worktree Tab, Region and draft', async repoPath => {
+    const { call, choice } = await mount({
+      ...gitFolder, repoPath, directories: [{ ...gitFolder.directories[0]!, canonicalPath: repoPath }],
+      worktrees: [{ ...gitFolder.worktrees[0]!, path: repoPath, aliases: repoPath === repo.path ? [] : [repo.path] }]
+    })
+    expect(api.git.worktrees).toHaveBeenCalledWith({
+      workspaceId: repo.id, expectedResource: { hostId: repo.hostId, workspacePath: repo.path }
+    })
+    const createdPath = defaultWorktreePath(repoPath, 'trial/ranking')
+    const createdWorkspace = { ...tree, id: 'created-tree', name: 'Created trial', repoPath, path: createdPath, branch: 'trial/ranking' }
+    const createdConfig = { ...composerConfig, workspaces: [repo, tree, other, createdWorkspace] }
     const graph = desktopSpatialGraph(state(), [])
     vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph })
     vi.spyOn(api.spatial, 'commit').mockImplementation(async input => ({
@@ -414,7 +452,7 @@ describe('Project continuity', () => {
     const create = vi.spyOn(api.workspaces, 'createZoneResource').mockResolvedValue({
       config: createdConfig,
       workspace: createdWorkspace,
-      resource: { projectId: workspaceProjectId({ ...repo, repoPath: repo.path }), sourceWorkspaceId: repo.id, hostId: repo.hostId,
+      resource: { projectId: workspaceProjectId(repo), sourceWorkspaceId: repo.id, hostId: repo.hostId,
         path: createdPath, workspaceId: createdWorkspace.id, kind: 'worktree', branch: createdWorkspace.branch }
     })
     let saved: ProjectLinks = original
@@ -437,7 +475,7 @@ describe('Project continuity', () => {
       spaceId,
       resource: {
         kind: 'worktree',
-        projectId: workspaceProjectId({ ...repo, repoPath: repo.path }),
+        projectId: workspaceProjectId(repo),
         sourceWorkspaceId: repo.id,
         path: createdPath,
         branch: 'trial/ranking',
