@@ -597,6 +597,14 @@ it('keeps the real foreign Source projection through unrelated file metadata and
   expect(before).toBeDefined()
   expect(before!.contexts).toHaveLength(1)
   expect(before!.contexts[0]!.access?.rename).toBeDefined()
+  for (const state of ['waiting', 'working'] as const) {
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: f.local.hostId, event: {
+      type: 'agent-status', agentSessionId: SID, state,
+      evidence: { source: 'native-hook', observedAt: Date.now(), run: f.local.control.run }
+    } }))
+    expect(useAppStore.getState().sessions.find(session => session.id === SID)?.status.state).toBe(state)
+    expect(sourceProjectionObservation.value === before, 'A local status must leave the foreign Source projection intact').toBe(true)
+  }
   for (let index = 0; index < 3; index++) await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs,
     unrelated: createWorkbenchTab('unrelated', { kind: 'file', regionId: 'unrelated-region', workspaceId: 'original-b-project', path: `other-${index}.txt` }) } })))
   expect(sourceProjectionObservation.value, 'Unrelated metadata must keep the original facts, readers and routing projection').toBe(before)
