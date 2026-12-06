@@ -12,6 +12,7 @@ import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { checkpointAgentOperations, useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { originalTopicAddress } from '../src/shared/space-addresses'
 import { agentOperationKey, beginAgentOperation, type AgentOperationFeedback } from '../src/renderer/src/lib/agent-operation-feedback'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 const initial = useAppStore.getState()
@@ -71,9 +72,12 @@ it('registers a retryable categorized Topic without creating a workface, Termina
   useAppStore.setState({ promoteWarmTerminal, launchAgent })
   const register = (categorySpaceId: string) => useAppStore.getState().createScratchTopic(undefined, undefined,
     { categoryId: category.categoryId }, { resourceOnly: { topicId, categorySpaceId } })
+  await expect(useAppStore.getState().createScratchTopic(undefined, undefined, undefined,
+    { resourceOnly: { topicId, categorySpaceId: category.spaceId } })).rejects.toThrow('Choose the original Project')
+  expect(await owner.list(workspace)).toHaveLength(0)
   const created = await register(category.spaceId)
   expect((await register(category.spaceId)).id).toBe(topicId)
-  await expect(register('another-space')).rejects.toThrow('original Topic category')
+  await expect(register('another-space')).rejects.toThrow('belongs to the original Project')
   expect((await owner.list(workspace)).map(topic => topic.id)).toEqual([topicId])
   const saved = await new AgentMuxSpatialStateStore(join(root, 'spatial.json')).read()
   expect(saved?.graph.bindings.some(binding => binding.spaceId === category.spaceId)).toBe(true)
@@ -84,6 +88,24 @@ it('registers a retryable categorized Topic without creating a workface, Termina
   expect(state.activeWorkspaceId).toBe(original.activeWorkspaceId)
   expect(promoteWarmTerminal).not.toHaveBeenCalled()
   expect(launchAgent).not.toHaveBeenCalled()
+})
+
+it('keeps the current workface when a Topic has no confirmed Project for navigation or a new Tab', async () => {
+  const { content, workspace } = await topicOwnerFixture()
+  const { category } = await content.call('topic.category.create', { categoryId: mintObjectId(), title: 'Research' })
+  const topic = await useAppStore.getState().createScratchTopic()
+  const address = originalTopicAddress(workspace, topic, {})!
+  useAppStore.setState({ topicCategories: [category], spaceZoneBindings: { [address.zoneId]: {
+    workspaceId: workspace.id, spaceId: address.spaceId, topicId: topic.id, contentKind: 'topic', relations: {}
+  } } })
+  const before = useAppStore.getState()
+  for (const newTab of [false, true]) {
+    await expect(before.openScratchTopic(topic.id, workspace.id, { newTab })).rejects.toThrow('Check its original Project or All Topics')
+    const current = useAppStore.getState()
+    expect(current.tabs).toBe(before.tabs)
+    expect(current.layouts).toBe(before.layouts)
+    expect(current.workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+  }
 })
 
 it('continues a retained Club preparation after a lost ensure receipt without minting a second Topic or replacing its original draft', async () => {
