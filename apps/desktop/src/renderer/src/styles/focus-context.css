@@ -28,7 +28,9 @@
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
-@media (prefers-reduced-motion: reduce) { .focus-context-hover { animation: none; } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .focus-context-hover { animation: none; }
+}
 .focus-project-lanes__empty { margin: var(--sp-2); color: var(--text-3); font-size: var(--fs-meta); }
 .focus-project-lanes__clear { margin-inline-start: var(--sp-3); padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
 .focus-project-lanes__clear:hover { background: var(--surface-2); color: var(--text); }
