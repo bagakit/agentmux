@@ -1,7 +1,7 @@
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
-import { AgentMuxControlServer } from '@agentmux/core'
+import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { AgentMuxSpatialStateStore, parseTopicParams, parseTopicResult, type ProjectKnowledgeSource } from '@agentmux/core'
 import { createHostContent } from '../src/content-owner.js'
 import { OrdinaryWorkspaceFiles } from '../src/ordinary-files.js'
+import { changeProjectSource, projectKnowledge } from '../src/project-knowledge.js'
 
 const roots: string[] = []
 afterEach(async () => { vi.restoreAllMocks(); for (const root of roots.splice(0)) await rm(root, { recursive:true, force:true }) })
@@ -38,6 +39,7 @@ async function fixture(git = false) {
     zones, bindings:zones.map(({ zoneId })=>({ spaceId, zoneId })), tabs:[],regions:[],layouts:{},tabLayouts:{},resources:{}
   }})
   const ordinary = new OrdinaryWorkspaceFiles()
+  const content = createHostContent({configurationPath,spatial:new AgentMuxSpatialStateStore(statePath),files:ordinary})
   const open = () => createHostContent({configurationPath,spatial:new AgentMuxSpatialStateStore(statePath),files:ordinary}).topics!
   const source = (zoneId: string, file=false):ProjectKnowledgeSource => ({
     kind:file?'markdown':'directory',path:file?'docs/search.md':'docs',
@@ -46,8 +48,9 @@ async function fixture(git = false) {
   const owner = open()
   const change = (source: ProjectKnowledgeSource,expectedRevision: number,action:'add'|'remove'='add') =>
     owner.call('topic.knowledge.source',{spaceId,source,expectedRevision,action})
-  return { root,workspacePath,spaceId,spatial,source,change,open,ordinary }
+  return { root,workspacePath,spaceId,spatial,source,change,open,ordinary,files:content.files }
 }
+describe('work-knowledge', () => {
 it.each([false,true])('retains the original subdirectory across reopen and never copies Markdown (git %s)',async git => {
   const {spaceId,source,change,open,workspacePath,ordinary}=await fixture(git)
   expect(await change(source('first'),0)).toMatchObject({revision:1,diskDurability:'confirmed'})
@@ -93,6 +96,41 @@ it('keeps the saved reference when the original Zone is repointed',async()=>{
   expect(()=>parseTopicParams('topic.knowledge.source',{spaceId,action:'add',source:{...source('first'),path:'../docs'},expectedRevision:1})).toThrow()
   expect(()=>parseTopicResult('topic.knowledge.project',{...stale,documents:[{path:'private.md',sourceIndex:0,snippet:null}]},{spaceId})).toThrow()
 })
+it('preserves the source set on stale changes and rejects an exact duplicate add',async()=>{
+  const {spaceId,source,change,open}=await fixture()
+  const first=source('first')
+  await change(first,0)
+  await expect(change(first,1)).rejects.toThrow(/already included/i)
+  await expect(change(source('second'),0)).rejects.toThrow()
+  expect(await open().call('topic.knowledge.project',{spaceId})).toMatchObject({revision:1,sources:[first]})
+})
+it('keeps a standalone Markdown source discoverable and removable without touching its file',async()=>{
+  const {spaceId,source,change,open,workspacePath}=await fixture()
+  const file=source('first',true)
+  await change(file,0)
+  const listed=await open().call('topic.knowledge.project',{spaceId,query:''})
+  expect(listed.documents).toEqual([{sourceIndex:0,path:'docs/search.md',snippet:null}])
+  const found=await open().call('topic.knowledge.project',{spaceId,query:'evidence first'})
+  expect(found.documents).toEqual([{sourceIndex:0,path:'docs/search.md',snippet:'# Evidence first'}])
+  await change(file,1,'remove')
+  expect(await readFile(join(workspacePath,'first','docs','search.md'),'utf8')).toBe('# Evidence first')
+})
+it('rejects an incorrect Files resource during project discovery',async()=>{
+  const f=await fixture(), source=f.source('first')
+  await f.change(source,0)
+  const wrong={...source.resource,zonePath:join(f.workspacePath,'second'),path:'second/docs'}
+  const files={
+    list:async()=>({resource:wrong,result:{status:'listed',files:['search.md'],complete:true,omitted:'none',partialReason:null}}),
+    stat:async()=>({resource:wrong,result:{status:'observed',observation:{entry:{kind:'directory'}}}}),
+    read:async()=>({resource:wrong,result:{status:'read',document:{path:'second/docs/search.md',content:'# Wrong',revision:'sha256:'+'0'.repeat(64)}}})
+  }
+  const result=await projectKnowledge({spaceId:f.spaceId,query:'search'},files as never,f.spatial)
+  expect(result.documents).toEqual([])
+  expect(result.unavailable.join(' ')).toContain('changed')
+  expect(await f.open().call('topic.knowledge.project',{spaceId:f.spaceId})).toMatchObject({revision:1,sources:[source]})
+  await expect(changeProjectSource({spaceId:f.spaceId,source:f.source('second'),action:'add',expectedRevision:1},
+    { stat:async()=>({resource:wrong,result:{status:'observed',observation:{entry:{kind:'directory'}}}}) } as never,f.spatial)).rejects.toThrow(/changed/)
+})
 it('serves add, search and removal through the compiled CLI and original Host', async () => {
   const f = await fixture()
   const server = new AgentMuxControlServer({socketPath:join(f.root,'control.sock'),coreClients:()=>[],topics:f.open()})
@@ -117,7 +155,7 @@ it('serves add, search and removal through the compiled CLI and original Host', 
 },60000)
 
 it('bounds body reads across sources and keeps filename discovery usable after truncation',async()=>{
-  const {spaceId,source,change,open,ordinary,workspacePath}=await fixture()
+  const f=await fixture(), {spaceId,source,change,open,ordinary,workspacePath}=f
   const payload='x'.repeat(128 * 1024)
   for (const zone of ['first','second']) {
     await writeFile(join(workspacePath,zone,'docs','search.md'),payload)
@@ -125,15 +163,73 @@ it('bounds body reads across sources and keeps filename discovery usable after t
     await change(source(zone),zone === 'first'?0:1)
   }
   const owner=open(), read=vi.spyOn(ordinary,'read')
-  const results=await owner.call('topic.knowledge.project',{spaceId,query:'xxx'})
+  const results=await projectKnowledge({spaceId,query:'xxx'},f.files as never,f.spatial)
   expect(results.documents).toHaveLength(32)
   expect(results.unavailable.join(' ')).toContain('Content scan limit')
+  expect(results.nextCursor).toEqual(expect.any(String))
   expect(read).toHaveBeenCalledTimes(32)
+  const continued=await projectKnowledge({spaceId,query:'xxx',cursor:results.nextCursor!},f.files as never,f.spatial)
+  expect(continued.documents).toHaveLength(4)
+  expect(continued.nextCursor ?? null).toBeNull()
   read.mockClear()
   const names=await owner.call('topic.knowledge.project',{spaceId,query:''})
   expect(names.documents).toHaveLength(36)
   expect(read).not.toHaveBeenCalled()
 },30000)
+
+it('finds Markdown after a large non-Markdown prefix without reading irrelevant bodies',async()=>{
+  const {spaceId,source,change,open,ordinary,workspacePath}=await fixture()
+  const directory=join(workspacePath,'first','docs')
+  await rm(join(directory,'search.md'))
+  for (let index=0;index<700;index++) await writeFile(join(directory,`${String(index).padStart(4,'0')}.txt`),'irrelevant')
+  await writeFile(join(directory,'target.md'),'# Incremental evidence')
+  await change(source('first'),0)
+  const read=vi.spyOn(ordinary,'read')
+  const result=await open().call('topic.knowledge.project',{spaceId,query:'target'})
+  expect(result.documents).toEqual([{sourceIndex:0,path:'docs/target.md',snippet:null}])
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('rejects a concurrent source mutation after its original observation and keeps the winner',async()=>{
+  const f=await fixture(), first=f.source('first'), second=f.source('second')
+  let entered!:()=>void, release!:()=>void
+  const enteredPromise=new Promise<void>(resolve=>{entered=resolve}), releasePromise=new Promise<void>(resolve=>{release=resolve})
+  const stat=vi.spyOn(f.ordinary,'statPath')
+  let blocked=false
+  stat.mockImplementation(async(...args)=>{
+    if (!blocked) { blocked=true; entered(); await releasePromise }
+    return await OrdinaryWorkspaceFiles.prototype.statPath.apply(f.ordinary,args)
+  })
+  const pending=f.change(first,0)
+  await enteredPromise
+  await f.change(second,0)
+  release()
+  await expect(pending).rejects.toThrow()
+  expect(await f.open().call('topic.knowledge.project',{spaceId:f.spaceId})).toMatchObject({revision:1,sources:[second]})
+})
+
+it('returns the exact original file through RPC and preserves later bytes on a stale write',async()=>{
+  const f=await fixture(), source=f.source('first')
+  await f.change(source,0)
+  const server=new AgentMuxControlServer({socketPath:join(f.root,'file-write.sock'),coreClients:[],topics:f.open(),files:f.files})
+  await server.start()
+  const client=await connectAgentMuxRpc({endpoint:{transport:'unix',path:join(f.root,'file-write.sock')}})
+  try {
+    const listing=await client.call('topic.knowledge.project',{spaceId:f.spaceId,query:'evidence'})
+    const document=listing.documents[0]!, originalSource=listing.sources[document.sourceIndex]!
+    const target={zoneId:originalSource.resource.zoneId,spaceId:f.spaceId,path:document.path,
+      expectedResource:{hostId:originalSource.resource.hostId,workspaceId:originalSource.resource.workspaceId,workspacePath:originalSource.resource.workspacePath}}
+    const original=await client.call('file.read',target)
+    expect(original.result).toMatchObject({status:'read',document:{path:'first/docs/search.md',content:'# Evidence first'}})
+    if (original.result.status!=='read' || !original.resource) throw new Error('The original Markdown read was not confirmed.')
+    const saved=await client.call('file.write',{...target,expectedResource:original.resource,expectedRevision:original.result.document.revision,content:'# External edit'})
+    expect(saved.result).toMatchObject({status:'written'})
+    const stale=await client.call('file.write',{...target,expectedResource:original.resource,expectedRevision:original.result.document.revision,content:'# Stale Agent edit'})
+    expect(stale.result).toMatchObject({status:'conflict'})
+    const current=await client.call('file.read',target)
+    expect(current.result).toMatchObject({status:'read',document:{content:'# External edit'}})
+  } finally { await client.dispose(); await server.stop() }
+},60000)
 
 it('shares a source across sibling Topics without changing its original Zone or reading overlapping Markdown twice',async()=>{
   const {spaceId,source,change,open,ordinary,spatial}=await fixture()
@@ -162,4 +258,5 @@ it('shares a source across sibling Topics without changing its original Zone or 
   const remaining=await owner.call('topic.knowledge.project',{spaceId,query:''})
   expect(remaining.sources).toEqual([file,source('second')])
   expect(remaining.documents).toHaveLength(2)
+})
 })
