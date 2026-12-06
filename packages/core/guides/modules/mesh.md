@@ -70,6 +70,11 @@ Each candidate binds the original Runtime, an admitted peer, and the public key 
 uses. The display name follows the Node publication policy. Discovery is read-only, and the
 receiving device's existing authorization still applies to the requested direction.
 
+When the receiving Mesh endpoint refuses this device before dispatch, its encrypted
+reply carries `CONTROL_PERMISSION_DENIED` and `not_applied`. Check device access in
+the receiving domain. A Relay disconnect alone, including code 4001 from an older
+endpoint, leaves the cause unknown. Preserve the original request and grants.
+
 To approve one candidate, read `settings mesh inspect` on the receiving Core in the same
 domain. Submit its current revision and an original operation ID to `settings mesh configure`.
 Include `deviceApproval` with the selected `authorityPublicKey`, `peerId`, `runtimeId`,
