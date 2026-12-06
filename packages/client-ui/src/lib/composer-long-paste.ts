@@ -52,7 +52,7 @@ function present(doc: Node, range: Range, expanded: boolean, locked: boolean): F
   const { from, to } = range
   const blocks = doc.resolve(from).depth === 0
   const decorations = [Decoration.widget(blocks ? from - 1 : from, view => toggle(view, expanded, locked), {
-    key: `paste-${expanded}-${locked}`, side: -1, ignoreSelection: true, stopEvent: () => true
+    key: `paste-${expanded}-${locked}`, side: 1, ignoreSelection: true, stopEvent: () => true
   })]
   if (!expanded) {
     const attrs = { class: 'composer-long-paste-hidden' }
@@ -73,14 +73,20 @@ function update(tr: Transaction, previous: Fold | null, pasteStart: number): Fol
     if (range) return present(tr.doc, range, false, false)
   }
   if (!previous) return null
-  const from = tr.mapping.map(previous.from, 1), to = tr.mapping.map(previous.to, -1)
-  if (from >= to) return null
+  // A join through either boundary invalidates the fold. Hiding an entire
+  // joined paragraph would hide text that was never part of the middle.
+  const left = tr.mapping.mapResult(previous.from, 1), right = tr.mapping.mapResult(previous.to, -1)
+  if (left.deleted || right.deleted || left.pos >= right.pos) return null
+  const from = left.pos, to = right.pos
   const locked = tr.selection.from < to && tr.selection.to > from
   const expanded = locked || (tr.getMeta(key) === 'toggle' ? !previous.expanded : previous.expanded)
   if (locked !== previous.locked || expanded !== previous.expanded)
     return present(tr.doc, { from, to }, expanded, locked)
   if (!tr.docChanged) return previous
-  return { ...previous, from, to, decorations: previous.decorations.map(tr.mapping, tr.doc) }
+  // A partial projection can leave hidden text without a reachable toggle.
+  let removed = false
+  const decorations = previous.decorations.map(tr.mapping, tr.doc, { onRemove: () => { removed = true } })
+  return removed ? null : { ...previous, from, to, decorations }
 }
 
 export const composerLongPastePlugin = Extension.create({
