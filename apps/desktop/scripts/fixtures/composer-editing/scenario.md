@@ -4,6 +4,10 @@
 
 ## 运行
 
+同目录的 `profile.json` 固定样本、视口、操作顺序和预热轮次。`--config` 可指定另一份配置，`--rounds` 和 `--presentation` 可覆盖轮次与呈现计时。对照前核对回执中的 `profileSHA256`、实际轮次、呈现开关和依赖版本。`frame95` 记录首次动画帧回调，包含呈现等待的 P95 见 `presentation95`。
+
+共享组件另用 `pnpm --silent benchmark:run packages/client-ui:composer-editing` 检查长粘贴。在 500 行折叠片段后移动选区并续打 12 次，`foldedPaste.rebuilt` 应为零，表示未为未变的中段重新创建隐藏装饰。
+
 离线模式以 React 受控原生 textarea 为参照。命令打印留存目录，省略 `--output` 时创建临时结果目录。
 
 ```sh
