@@ -84,6 +84,14 @@ window.topicsQuality = {
   unconfirmed() { useAppStore.setState(state=>({ workbenchSpaceSelection:originalSelection,
     scratchTopicSnapshots:{[topicWorkspace.id]:{...state.scratchTopicSnapshots[topicWorkspace.id],topics:qualityTopics}},
     topicCategories: [{ ...topicCategory, readError: 'Project description is temporarily unavailable.' }] })) },
+  registerProjectFolder() {
+    const folder = { ...topicWorkspace, id: 'project-folder', path: topicCategory.directoryPath, name: 'Research folder' }
+    useAppStore.setState(state => ({
+      config: { ...state.config, workspaces: [...state.config.workspaces, folder] },
+      layouts: { ...state.layouts, [folder.id]: createWorkspaceLayout('research-pane') }
+    }))
+    return topicCategory.spaceId
+  },
   mixed() {
     const folder = { ...topicWorkspace, id: 'search', path: fixturePath('private/search'), name: 'Search engine' }
     const spaceId = directoryIdentity(folder.hostId, folder.path)

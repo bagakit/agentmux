@@ -30,6 +30,6 @@ try {
   await writeFile(join(evidence,'process.log'),logs.join('\n')); receipt.actual=JSON.parse(await readFile(join(evidence,'actual.json'),'utf8'))
   assert.equal(receipt.process.exitCode,0,receipt.actual.failure?.message); assert.equal(receipt.actual.passed,true)
   receipt.frames=await Promise.all(receipt.actual.frames.map(async frame=>({...frame,sha256:hash(await readFile(join(evidence,frame.path)))})))
-  assert.equal(receipt.frames.length,11); receipt.passed=true
+  assert.equal(receipt.frames.length,12); receipt.passed=true
 }catch(error){receipt.failure={message:error.message,stack:error.stack};process.exitCode=1}
 finally{receipt.cleanup={remaining:await listProbeProcesses(-1,temporary)};if(!receipt.cleanup.remaining.length){await rm(temporary,{recursive:true,force:true});receipt.cleanup.removed=true}await writeFile(join(evidence,'receipt.json'),JSON.stringify(receipt,null,2));console.log(JSON.stringify({passed:receipt.passed,evidence,failure:receipt.failure?.message}))}

@@ -219,6 +219,15 @@ app.whenReady().then(async () => { try {
   assert.deepEqual(selected.drafts, report.before.drafts)
   assert.equal(selected.selection.workspaceId, 'search')
   report.assertions.push({name:'mixed-topics-direct-navigation',zoneId})
+  const projectId = await read('topicsQuality.registerProjectFolder()')
+  await until('one original Project row', `document.querySelector('[data-workspace-id="project-folder"]')?.closest('[data-space-entry]')?.querySelector('[data-project-entry-space]')?.dataset.projectEntrySpace === ${JSON.stringify(projectId)}`)
+  assert.equal(await read('document.querySelectorAll("[data-project-entry-space]").length'), 1)
+  await click('[data-project-entry-space]')
+  await until('original project overview', `topicsQuality.facts().selection?.spaceId === ${JSON.stringify(projectId)} && document.querySelector('.workspace-topic-index-header strong')?.textContent === 'Product research'`)
+  await capture('topics-registered-folder', 'One Project offers its registered folder and its original Topics together', null)
+  const overview = await read('topicsQuality.facts()')
+  assert.deepEqual(overview.drafts, report.before.drafts)
+  assert.deepEqual(overview.controls, [])
   report.passed = true
 } catch (error) { report.failure = { name:error.name, message:error.message, stack:error.stack }; if (win && !win.isDestroyed()) await fs.writeFile(path.join(evidence, 'failure.png'), (await win.webContents.capturePage()).toPNG()) }
 finally { await fs.writeFile(path.join(evidence,'actual.json'),JSON.stringify(report,null,2)); if(win && !win.isDestroyed()) win.destroy(); app.exit(report.passed?0:1) } })
