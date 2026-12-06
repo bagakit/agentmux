@@ -146,6 +146,8 @@ export function WorkspaceTopicsPanel({
     : catalog.bySpace.get(categorySpaceId)?.filter(topic => topic.source === 'directory') ?? [], [catalog, categorySpaceId])
   const count = (projected?.length ?? 0) + directories.length
   const currentTopic = projected?.find(topic => topic.id === topicId)
+  const projectHome = category && selection?.workspaceId === workspace.id && selection.spaceId === category.spaceId &&
+    selection.zoneId === null && selection.topicId === null
   const topicsComplete = topics !== null && !discoveryError
   const topicReadErrorCount = projected?.filter(topic => topic.readError).length ?? 0
   const paths = useTopicSessionPaths(workspace, topics ?? NO_TOPICS)
@@ -359,10 +361,10 @@ export function WorkspaceTopicsPanel({
         <div className="workspace-topic-state workspace-topic-state--empty">
           <span className="workspace-topic-state__icon" aria-hidden="true"><ThemeObjectTopicIcon size={16} /></span>
           <span><strong>{category ? 'No Topics in this project' : 'No Topics yet'}</strong><small>Create a Topic to keep its knowledge and discussions together.</small></span>
-          <Button type="button" disabled={isPending('create')} onClick={() => void createTopic()}>
+          {!projectHome ? <Button type="button" disabled={isPending('create')} onClick={() => void createTopic()}>
             {isPending('create') ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : <ThemeActionCreateTopicIcon size={12} />}
             {isPending('create') ? 'Creating…' : 'Create Topic'}
-          </Button>
+          </Button> : null}
         </div>
       ) : null}
       {count > 0 ? (
