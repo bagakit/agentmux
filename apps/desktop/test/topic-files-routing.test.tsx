@@ -141,12 +141,13 @@ it('retries a Scratch Topic directory through one Files owner without parsing Sc
   const rootPath = scratchTopicDirectoryName('view:retry')
   await mkdir(join(topic.physicalDirectoryPath!, 'notes'))
   await writeFile(join(topic.physicalDirectoryPath!, 'notes', 'recovered.md'), 'recovered')
-  let reads = 0
-  vi.spyOn(api.files, 'readDirectory').mockImplementation(async (_id, requestedPath) => {
-    reads++
-    if (reads === 1) throw new Error('Directory observation failed')
-    return await files.readDirectory(workspace, requestedPath)
-  })
+  const readDirectory = vi.spyOn(api.files, 'readDirectory')
+    .mockRejectedValueOnce(new Error('Directory observation failed'))
+    .mockImplementation((_id, path) => files.readDirectory(workspace, path))
+  async function awaitListing(call: number, path: string) {
+    await vi.waitFor(() => expect(readDirectory).toHaveBeenNthCalledWith(call, workspace.id, path))
+    await act(async () => { await readDirectory.mock.results[call - 1]!.value })
+  }
   const resolve = vi.fn(async () => ({ status: 'unconfirmed' as const, issue: { code: 'UNKNOWN', message: 'Scratch root must stay untouched' } }))
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [workspace] },
@@ -163,10 +164,12 @@ it('retries a Scratch Topic directory through one Files owner without parsing Sc
   expect(dom.container.querySelector('.tree-empty')).toBeNull()
   expect(dom.container.textContent).toContain('Retry Files')
   await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Retry Files')!.click())
-  await vi.waitFor(() => expect(reads).toBe(2))
+  await awaitListing(2, rootPath)
+  expect(readDirectory).toHaveBeenCalledTimes(2)
   expect(resolve).not.toHaveBeenCalled()
   expect(dom.container.querySelector('.tree-empty')).toBeNull()
   await vi.waitFor(() => expect(dom.container.querySelector(`[data-tree-path="${rootPath}/notes"]`)).not.toBeNull())
   await act(async () => dom.container.querySelector<HTMLElement>(`[data-tree-path="${rootPath}/notes"] .tree-row__label`)!.click())
+  await awaitListing(3, rootPath + '/notes')
   await vi.waitFor(() => expect(dom.container.querySelector(`[data-tree-path="${rootPath}/notes/recovered.md"]`)).not.toBeNull())
 })
