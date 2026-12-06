@@ -20,7 +20,8 @@ module.exports = async ({ phase, result, win, spatial, evidence, temporary, read
   if (phase === 'seed') {
     for (const title of ['Ranking', 'Indexing']) {
       await click('[aria-label="New project Topic"]')
-      await until('title input', 'document.activeElement?.getAttribute("aria-label")==="Topic title"')
+      await until('title input', 'document.querySelector(\'[aria-label="Topic title"]\')')
+      await click('[aria-label="Topic title"]')
       await win.webContents.debugger.sendCommand('Input.insertText', { text: title })
       if (title === 'Ranking') await capture('new-topic')
       await click('.project-topic-create button[type="submit"]')
@@ -29,6 +30,12 @@ module.exports = async ({ phase, result, win, spatial, evidence, temporary, read
       await click('[aria-label="New Tab"]')
       await until('Topic tab', 'topicsRestartFacts().selection?.tabId')
       await read('projectTopicLauncher()')
+      if (title === 'Ranking') {
+        await click(toggle + ':first-child')
+        await until('directory view', 'document.querySelector(".project-zone-views button:first-child")?.getAttribute("aria-pressed")==="true"')
+        await click('.workspace-zone-item:first-child .workspace-zone-entry')
+        await until('project directory selected', 'document.querySelector(\'' + selected + ' .workspace-zone-entry__name\')?.textContent === "Search"')
+      }
     }
     const original = (await facts()).selection
     await click(toggle + ':first-child')
@@ -89,7 +96,7 @@ module.exports = async ({ phase, result, win, spatial, evidence, temporary, read
     await click('.project-knowledge-template button')
     await until('template preview', 'document.querySelectorAll(".project-knowledge-template li").length === 3')
     await capture('template')
-    await click('.project-knowledge-template-actions button:last-child')
+    await reveal('.project-knowledge-template-actions button:last-child')
     await until('cancel preview', '!document.querySelector(".project-knowledge-template li")')
     await click('button[aria-label="Refresh sources"]')
     await until('Markdown result', 'document.querySelector(\'button[aria-label="Copy reference docs/ranking.md"]\')')

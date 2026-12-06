@@ -91,7 +91,7 @@ try {
     transform(code, id) { if (id.startsWith(root + '/apps/desktop/src/') || id.startsWith(root + '/packages/core/src/') || id.startsWith(root + '/packages/client-ui/src/')) consumed.set(path.relative(root, id.split('?')[0]), hash(code)) }
   }
   const renderer = path.join(evidence, 'renderer')
-  await buildRenderer({ configFile: false, root: fixture, base: './', logLevel: 'error', define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
+  await buildRenderer({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' }, define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
     resolve: { alias: aliases }, plugins: [guardPlugin], build: { outDir: renderer, emptyOutDir: true, minify: false } })
   for (const file of [...ownedFiles.filter(file => file.endsWith('.ts') || file.endsWith('.tsx')),
     'apps/desktop/src/renderer/src/App.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/components/NewTabSurface.tsx'])
