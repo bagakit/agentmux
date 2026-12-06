@@ -5,7 +5,7 @@ import '../styles/recall-source-markers.css'
 const markerOwner = 'agentmux.recall-card'
 
 /** Mark the active Source model with the same boundaries as the Note reader. */
-export function attachRecallSourceMarkers(editor: editor.IStandaloneCodeEditor, monaco: typeof import('monaco-editor'),
+export function attachRecallSourceMarkers(editor: editor.IStandaloneCodeEditor, monaco: Pick<typeof import('monaco-editor'), 'editor' | 'MarkerSeverity'>,
   original: () => string | undefined, visible: () => boolean) {
   const activeModel = editor.getModel()
   if (!activeModel) return null
