@@ -1,6 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { TopicCategory } from '@agentmux/core/control'
 import { isKnowledgeTopicInBindings } from '@agentmux/host/topic-categories'
 import { SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
@@ -81,7 +81,16 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const existingTopic = topicList[0]
   const hasTopics = topicList.length > 0
   const leadState = recoveryCandidate ? 'recovery' : activeTopic ? 'active' : latestTopic ? 'recent' : existingTopic ? 'existing' : 'empty'
-  const [resumeState, setResumeState] = useState<'idle' | 'resuming' | 'unconfirmed' | 'failed'>('idle')
+  const [resumeOperation, setResumeOperation] = useState<{ sessionId: string; generation: number; state: 'resuming' | 'unconfirmed' | 'failed' } | null>(null)
+  const resumeGenerationRef = useRef(0)
+  const recoveryCandidateIdRef = useRef<string | undefined>(undefined)
+  recoveryCandidateIdRef.current = recoveryCandidate?.agentSessionId
+  useEffect(() => {
+    if (resumeOperation && resumeOperation.sessionId !== recoveryCandidate?.agentSessionId) {
+      resumeGenerationRef.current += 1
+      setResumeOperation(null)
+    }
+  }, [recoveryCandidate?.agentSessionId, resumeOperation])
 
   async function createTopic(): Promise<void> {
     try {
@@ -105,13 +114,19 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
 
   async function resumeCandidate(): Promise<void> {
     if (!recoveryCandidate) return
-    setResumeState('resuming')
+    const sessionId = recoveryCandidate.agentSessionId
+    const generation = resumeGenerationRef.current + 1
+    resumeGenerationRef.current = generation
+    setResumeOperation({ sessionId, generation, state: 'resuming' })
     try {
-      const recovered = await recoverSession(recoveryCandidate.agentSessionId)
-      setResumeState(recovered ? 'idle' : 'unconfirmed')
+      const recovered = await recoverSession(sessionId)
+      if (recoveryCandidateIdRef.current === sessionId && resumeGenerationRef.current === generation)
+        setResumeOperation(recovered ? null : { sessionId, generation, state: 'unconfirmed' })
     } catch (cause) {
-      reportError(cause)
-      setResumeState('failed')
+      if (recoveryCandidateIdRef.current === sessionId && resumeGenerationRef.current === generation) {
+        reportError(cause)
+        setResumeOperation({ sessionId, generation, state: 'failed' })
+      }
     }
   }
 
@@ -128,7 +143,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
           ? `Open ${existingTopic.title}`
         : 'Start with one clear next step'
   const leadDescription = recoveryCandidate
-    ? 'Your original session is waiting with its saved project context.'
+    ? 'Your original session is available for an explicit recovery attempt.'
     : activeTopic
       ? 'An active session is already moving this project forward.'
       : latestTopic
@@ -136,6 +151,8 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         : existingTopic
           ? 'Open the existing Topic and continue from its saved discussion and files.'
         : 'Create one durable Topic for the next decision, question or piece of work.'
+  const currentResumeState = resumeOperation && recoveryCandidate && resumeOperation.sessionId === recoveryCandidate.agentSessionId
+    ? resumeOperation.state : null
 
   return <section className="project-home-surface" data-project-home data-project-home-space={category.spaceId}>
     <header className="project-home__hero">
@@ -159,7 +176,8 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     </header>
     {category.readError ? <p className="project-home__notice" role="status">Project description is temporarily unavailable. Existing Topics and drafts remain available.</p> : null}
 
-    <section className={`project-home__lead project-home__lead--${leadState}`} aria-label="Next step" data-home-state={leadState} aria-busy={resumeState === 'resuming' || undefined}>
+    <section className={`project-home__lead project-home__lead--${leadState}`} aria-label="Next step" data-home-state={leadState}
+      aria-busy={currentResumeState === 'resuming' || undefined}>
       <div className="project-home__lead-copy">
         <span className="project-home__lead-kicker">
           {recoveryCandidate ? <ResumeIcon size={14} /> : activeTopic ? <TopicIcon size={14} /> : existingTopic ? <TopicIcon size={14} /> : <ArrowIcon size={14} />}
@@ -167,13 +185,13 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         </span>
         <h2>{leadTitle}</h2>
         <p>{leadDescription}</p>
-        {resumeState === 'resuming' ? <p className="project-home__lead-status" role="status">Restoring the original workface…</p> : null}
-        {resumeState === 'unconfirmed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery is not confirmed yet.</p> : null}
-        {resumeState === 'failed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery needs another review.</p> : null}
+        {currentResumeState === 'resuming' ? <p className="project-home__lead-status" role="status">Restoring the original workface…</p> : null}
+        {currentResumeState === 'unconfirmed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery is not confirmed yet.</p> : null}
+        {currentResumeState === 'failed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery needs another review.</p> : null}
       </div>
       <div className="project-home__lead-action">
         {recoveryCandidate
-          ? <Button type="button" variant="primary" aria-label={`Resume ${recoveryCandidate.label || 'your previous work'}`} disabled={resumeState === 'resuming'} onClick={() => void resumeCandidate()}><ResumeIcon size={15} />{resumeState === 'resuming' ? 'Restoring…' : 'Resume'}</Button>
+          ? <Button type="button" variant="primary" aria-label={`Resume ${recoveryCandidate.label || 'your previous work'}`} disabled={currentResumeState === 'resuming'} onClick={() => void resumeCandidate()}><ResumeIcon size={15} />{currentResumeState === 'resuming' ? 'Restoring…' : 'Resume'}</Button>
           : leadTopic
             ? <Button type="button" variant="primary" aria-label={`${leadAction === 'Open Topic' ? 'Open' : leadAction} ${leadTopic.title}`} onClick={() => void openScratchTopic(leadTopic.id, SCRATCH_WORKSPACE_ID)}><ArrowIcon size={15} />{leadButtonLabel}</Button>
             : <Button type="button" variant="primary" aria-label="Create first Topic" onClick={() => void createTopic()}><AddIcon size={15} />New Topic</Button>}
