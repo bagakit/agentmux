@@ -31,6 +31,17 @@ const file = (name: string, type = '') => new File([new Uint8Array([1, 2, 3])], 
 function transfer(files: File[] = [], plain = '') {
   return { files, types: files.length ? ['Files'] : ['text/plain'], getData: (kind: string) => kind === 'text/plain' ? plain : '', items: [] }
 }
+async function paste(files: File[], plain = '', position = 7, target: Element = element()) {
+  await act(async () => editor().commands.setTextSelection(position))
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: {
+    items: files.map(file => ({ kind: 'file', type: file.type, getAsFile: () => file })),
+    getData: (kind: string) => kind === 'text/plain' ? plain : ''
+  } })
+  await act(async () => target.dispatchEvent(event))
+  await act(async () => { for (let n = 0; n < 8; n++) await Promise.resolve() })
+  return event
+}
 async function drop(files: File[], position = 7, plain = '', target: Element = element()) {
   vi.spyOn(editor().view, 'posAtCoords').mockReturnValue({ pos: position, inside: 0 })
   const event = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 30, clientY: 20 })
@@ -90,6 +101,34 @@ it.each([false, true])('actual Session/Launcher %s drops files, directories and 
   expect(send).not.toHaveBeenCalled(); expect(launch).not.toHaveBeenCalled()
   await act(async () => { expect(editor().commands.undo()).toBe(true) })
   expect(text(launcher ? 'region' : 'agent-1')).toBe('alpha omega')
+})
+
+it.each([
+  { label: 'a single ordinary file', files: [file('one.txt')], plain: 'same-source text', expected: 'alpha @one.txt omega', pathCalls: 1, imageCalls: 0 },
+  { label: 'a single image', files: [file('photo.png', 'image/png')], plain: '', expected: `alpha @${imagePath} omega`, pathCalls: 0, imageCalls: 1 },
+  { label: 'a mixed file batch', files: [file('one.txt'), file('photo.png', 'image/png')], plain: 'same-source text', expected: `alpha @one.txt @${imagePath} omega`, pathCalls: 1, imageCalls: 1 },
+  { label: 'plain text', files: [], plain: 'same-source text', expected: 'alpha same-source textomega', pathCalls: 0, imageCalls: 0 }
+])('actual Session paste preserves %s priority and selection', async ({ files, plain, expected, pathCalls, imageCalls }) => {
+  await mount()
+  const event = await paste(files, plain)
+  await vi.waitFor(() => expect(text()).toBe(expected))
+  expect(event.defaultPrevented).toBe(files.length > 0 || plain.length > 0)
+  expect(api.ui.pathForFile).toHaveBeenCalledTimes(pathCalls)
+  expect(api.ui.savePastedImage).toHaveBeenCalledTimes(imageCalls)
+  if (files.length) expect(text()).not.toContain('same-source text')
+  else expect(text()).toContain('same-source text')
+})
+
+it('ordinary file paste reuses the right-side space and keeps later typing outside the reference', async () => {
+  await mount()
+  await paste([file('one.txt')], '', 6)
+  await vi.waitFor(() => expect(text()).toBe('alpha @one.txt omega'))
+  await act(async () => { expect(editor().commands.insertContent('next')).toBe(true) })
+  expect(text()).toBe('alpha @one.txt nextomega')
+  await act(async () => { expect(editor().commands.undo()).toBe(true) })
+  expect(text()).toBe('alpha @one.txt omega')
+  await act(async () => { expect(editor().commands.undo()).toBe(true) })
+  expect(text()).toBe('alpha omega')
 })
 
 it('an async drop maps through edits and does not replace the newer selection or focus', async () => {
@@ -198,6 +237,11 @@ it('uses the execution cwd for chooser, drop and file-panel references', async (
   vi.mocked(api.ui.pathForFile).mockImplementation(value => `${topicRoot}/${value.name}`)
   const choose = vi.spyOn(api.ui, 'chooseFiles').mockResolvedValue([`${topicRoot}/chosen.md`])
   await dom.render(<Surface />)
+  await act(async () => editor().commands.setTextSelection(6))
+  await act(async () => attachments.referencePaths([`${topicLogical}/via-list.md`]))
+  expect(expandSemanticReferences(dom.editorText())).toBe('alpha @via-list.md omega')
+  await act(async () => { editor().commands.insertContent('x') })
+  expect(expandSemanticReferences(dom.editorText())).toBe('alpha @via-list.md xomega')
   await act(async () => attachments.chooseFiles())
   expect(choose).toHaveBeenCalledWith({ defaultPath: topicRoot }, undefined)
   expect(expandSemanticReferences(dom.editorText())).toContain('@chosen.md')
