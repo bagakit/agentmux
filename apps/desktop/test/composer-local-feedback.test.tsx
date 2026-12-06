@@ -286,10 +286,10 @@ it.each([false, true])('Session/Launcher long paste keeps the exact mixed body t
   expect(expected).not.toContain('agentmux-image:')
   const selection = editor.state.selection.toJSON()
   await dom.click('[aria-label="View full text"]')
-  expect(editor.view.dom.style.height).toBe('240px')
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden')).toHaveLength(0)
   expect(editor.state.selection.toJSON()).toEqual(selection)
   await dom.click('[aria-label="Collapse full text"]')
-  expect(editor.view.dom.style.height).toBe('')
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden').length).toBeGreaterThan(0)
   expect(editor.state.selection.toJSON()).toEqual(selection)
   if (launcherMode) {
     await dom.click('.launcher-launch-button')

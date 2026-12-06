@@ -21,8 +21,8 @@ function editor(): Editor {
   expect(element!.editor).toBeDefined()
   return element!.editor
 }
-async function mount(launcher = false) {
-  useAppStore.setState({ agentComposerDrafts: { 'agent-1': 'alpha omega', region: 'alpha omega' } })
+async function mount(launcher = false, draft = 'alpha omega') {
+  await act(async () => { useAppStore.setState({ agentComposerDrafts: { 'agent-1': draft, region: draft } }) })
   if (launcher) {
     useAppStore.setState({ tabs: { launcher: createWorkbenchTab('launcher', { regionId: 'region', kind: 'launcher', workspaceId: 'workspace' }) }, activeWorkspaceId: 'workspace' })
     await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
@@ -68,18 +68,55 @@ it.each([false, true])('long paste exposes the shared readable draft marker and 
   const id = launcher ? 'region' : 'agent-1'
   expect(dom.draft(id)).toBe(`alpha ${long}omega`)
   const selection = editor().state.selection.toJSON()
-  const input = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
-  expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="View full text"]')).not.toBeNull()
-  expect(input.style.height).toBe('')
+  const pasteCaret = editor().state.selection.from
+  const viewButton = dom.container.querySelector<HTMLButtonElement>('[aria-label="View full text"]')
+  expect(viewButton).not.toBeNull()
+  expect(viewButton?.closest('.composer-long-paste-hidden')).toBeNull()
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden').length).toBeGreaterThan(0)
   await dom.click('[aria-label="View full text"]')
   expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Collapse full text"]')?.getAttribute('aria-expanded')).toBe('true')
-  expect(input.style.height).toBe('240px')
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden')).toHaveLength(0)
   expect(editor().state.selection.toJSON()).toEqual(selection)
   await dom.click('[aria-label="Collapse full text"]')
-  expect(input.style.height).toBe('')
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden').length).toBeGreaterThan(0)
   expect(editor().state.selection.toJSON()).toEqual(selection)
+  await act(async () => { editor().commands.setTextSelection({ from: pasteCaret - 20, to: pasteCaret - 10 }) })
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden')).toHaveLength(0)
+  await act(async () => { editor().commands.setTextSelection(pasteCaret) })
+  expect(dom.container.querySelector('[aria-label="Collapse full text"]')).not.toBeNull()
+  await dom.click('[aria-label="Collapse full text"]')
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden').length).toBeGreaterThan(0)
+  await act(async () => { editor().commands.insertContent(' tail') })
+  expect(dom.draft(id)).toBe(`alpha ${long} tailomega`)
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden').length).toBeGreaterThan(0)
   await act(async () => { expect(editor().commands.undo()).toBe(true) })
+  expect(dom.draft(id)).toBe(`alpha ${long}omega`)
+  await act(async () => { expect(editor().commands.redo()).toBe(true) })
+  expect(dom.draft(id)).toBe(`alpha ${long} tailomega`)
+  await act(async () => { expect(editor().commands.undo()).toBe(true); expect(editor().commands.undo()).toBe(true) })
   expect(dom.draft(id)).toBe('alpha omega')
+  expect(dom.container.querySelector('[aria-label="View full text"]')).toBeNull()
+})
+
+it('marks the pasted range for a long single paragraph without treating a seeded draft as pasted', async () => {
+  const seeded = 'seeded draft '.repeat(40)
+  await mount(false, seeded)
+  expect(dom.container.querySelector('[aria-label="View full text"]')).toBeNull()
+  await mount()
+  await select(7)
+  await paste('x'.repeat(320))
+  expect(dom.container.querySelector('[aria-label="View full text"]')).not.toBeNull()
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden').length).toBeGreaterThan(0)
+})
+
+it('does not add long-text disclosure to a single uploaded image reference', async () => {
+  let saved!: (path: string) => void
+  vi.spyOn(api.ui, 'savePastedImage').mockImplementation(() => new Promise(resolve => { saved = resolve }))
+  await mount()
+  await select(7)
+  await paste('', true)
+  await vi.waitFor(() => expect(saved).toBeTypeOf('function'))
+  await act(async () => saved(`home/.agentmux/${'x'.repeat(320)}.png`))
   expect(dom.container.querySelector('[aria-label="View full text"]')).toBeNull()
 })
 
