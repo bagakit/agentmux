@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
-import { AgentMuxControlServer, AgentMuxSpatialStateStore } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxSpatialStateStore, type AgentMuxRpcParams } from '@agentmux/core'
+import type { ProjectLinks } from '@agentmux/core/control'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { createHostContent } from '../../host/src/content-owner'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -199,7 +200,7 @@ it('selects another project owner before reading and linking its Markdown sectio
   const emptyLinks = { spaceId, topicZoneId, revision: 0, links: [] }
   const section = { kind: 'section' as const, target: otherResource, targetSpaceId: otherSpaceId,
     path: 'docs/search.md', heading: 'Evidence' }
-  let links = emptyLinks
+  let links: ProjectLinks = emptyLinks
   const call = vi.spyOn(api.topics, 'call').mockImplementation(async (method, params) => {
     if (method === 'topic.knowledge.project') return (params as { spaceId: string }).spaceId === otherSpaceId ? otherListing : listing
     if (method === 'topic.project.links') return links
@@ -275,13 +276,14 @@ it('uses the real Core and Host knowledge owners and keeps the reference after a
   }
   await spatial.commit({ expectedRevision: 0, graph })
   const content = createHostContent({ configurationPath, spatial })
+  if (!content.topics) throw new Error('The original test Host did not register its Topics owner.')
   const server = new AgentMuxControlServer({ spatialState: spatial, topics: content.topics, coreClients: () => [] })
   const context = { transport: 'unix' as const, principal: { kind: 'user' as const, id: 'local-user:test' } }
   const previous = { topicCall: api.topics.call, spatialRead: api.spatial.read, fileRead: api.files.readPublic }
   const previousExecute = useAppStore.getState().executeControl
   const fileReads: Array<Parameters<typeof api.files.readPublic>[0]> = []
   const focusRequests: unknown[] = []
-  const call = ((method, params) => server.callRpc(method, params, context)) as typeof api.topics.call
+  const call = ((method, params) => server.callRpc(method, params as AgentMuxRpcParams<typeof method>, context)) as typeof api.topics.call
   api.topics.call = call
   api.spatial.read = () => spatial.read()
   api.files.readPublic = input => {
@@ -292,11 +294,12 @@ it('uses the real Core and Host knowledge owners and keeps the reference after a
   useAppStore.setState({
     executeControl: async request => {
       focusRequests.push(request)
+      if (request.operation !== 'focus') throw new Error('Only a focus request can change the selected Zone.')
       const target = request.target
       if (target.kind !== 'space' || !target.zoneId) throw new Error('The test navigation target was not a Space Zone.')
       const selected = target.zoneId === realOtherResource.zoneId
-        ? { spaceId: realOtherSpaceId, zoneId: realOtherResource.zoneId, workspaceId: realOtherWorkspace.id, tabId: null, groupId: 'other-group', regionId: null }
-        : { spaceId: realSpaceId, zoneId: realResource.zoneId, workspaceId: realWorkspace.id, tabId: null, groupId: 'real-group', regionId: null }
+        ? { spaceId: realOtherSpaceId, zoneId: realOtherResource.zoneId, workspaceId: realOtherWorkspace.id, topicId: null, tabId: null, groupId: 'other-group', regionId: null }
+        : { spaceId: realSpaceId, zoneId: realResource.zoneId, workspaceId: realWorkspace.id, topicId: null, tabId: null, groupId: 'real-group', regionId: null }
       useAppStore.setState({ workbenchSpaceSelection: selected })
       return { operation: 'focus', navigation: { state: 'applied', selection: { space: selected, mainSurface: useAppStore.getState().mainSurface } } } as never
     }
@@ -310,7 +313,7 @@ it('uses the real Core and Host knowledge owners and keeps the reference after a
       tabs: {},
       spaceZoneBindings: desktopBindingsFromSpatial(graph, realConfig),
       workbenchSpaceSelection: { spaceId: realSpaceId, zoneId: realResource.zoneId, workspaceId: realWorkspace.id,
-        tabId: null, groupId: 'real-group', regionId: null },
+        topicId: null, tabId: null, groupId: 'real-group', regionId: null },
       scratchTopicSnapshots: {}, topicCategories: [], projectGroups: [], explorerCollapsed: { [realWorkspace.id]: true }
     })
     const realSource = { resource: realResource, path: 'docs', kind: 'directory' as const }
