@@ -5,6 +5,7 @@ import { AgentMuxError, parseAutomationConversationTarget, type AutomationHook, 
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { appendSignals } from './context/human/signals.js'
 import { sourceKey } from './context/human/sources.js'
+import type { ContextQuotaAdmission } from './context/store.js'
 
 export const liveIntervalMs = 15000
 type Settings = AutomationHookParamsMap['automation.hook']
@@ -55,7 +56,8 @@ export const ruleSchema = `
 
 export class AutomationRules {
   constructor(private readonly db: DatabaseSync,
-    private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T) {}
+    private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
+    private readonly quotaAdmission?: (db: DatabaseSync, events: ContextSignal[]) => ContextQuotaAdmission) {}
 
   // A page can include grants from before observation existed. Inspecting them
   // must neither migrate the database nor infer a scope from saved rules.
@@ -257,14 +259,19 @@ export class AutomationRules {
   }
 
   page(sub:ContextSubscription, scope:string, prior:string|null, cursor:string, more:boolean, events:ContextSignal[]) {
-    this.transaction(db => {
+    return this.transaction(db => {
       const key = sourceKey(sub.source), id = sub.subscriptionId
       this.current(id,prior)
       const now = Date.now()
-      db.prepare('UPDATE hook_watches SET cursor=?,more=?,due=?,issue=NULL WHERE subscription=?').run(cursor,Number(more),now+(more?0:liveIntervalMs),id)
+      const admission = this.quotaAdmission?.(db,events) ?? { events, advance:true }
+      appendSignals(db,key,sub,admission.events.map(({automationEvent:_,...signal}) => signal))
+      if (!admission.advance) {
+        db.prepare('UPDATE hook_watches SET issue=?,due=? WHERE subscription=? AND cursor IS ?')
+          .run(admission.issue ?? 'Context page was not admitted. Retain the original cursor and retry.',now+liveIntervalMs,id,prior)
+        return admission
+      }
       // Only the native live adapter can classify. Store normal Human Context
       // records, never persist a reusable trigger flag on history items.
-      appendSignals(db,key,sub,events.map(({automationEvent:_,...signal}) => signal))
       const rules = this.rows(id).filter(row => decodeRule(row.body).enabled)
       this.ensurePeriods()
       const past = db.prepare(`SELECT end FROM hook_mention_periods
@@ -276,7 +283,7 @@ export class AutomationRules {
         UNION ALL SELECT 1 FROM past_signals CROSS JOIN hook_hits USING(seq)
         WHERE source=? AND json_extract(data,'$.id')=? AND json_extract(data,'$.retained')='metadata'
           AND subscription=? LIMIT 1`)
-      for (const event of events) {
+      for (const event of admission.events) {
         if (!event.automationEvent || event.edited || event.deleted || event.senderId === sub.source.accountId ||
             event.at > now || (event.updatedAt ?? event.at) > event.at) continue
         let row = rules.find(r => event.at >= r.start && r.event === event.automationEvent)
@@ -292,6 +299,8 @@ export class AutomationRules {
             saved.updatedAt !== event.updatedAt || saved.updatedAtUs !== event.updatedAtUs) continue
         this.match(row,scope,Number(signal.seq),now)
       }
+      db.prepare('UPDATE hook_watches SET cursor=?,more=?,due=?,issue=NULL WHERE subscription=?').run(cursor,Number(more),now+(more?0:liveIntervalMs),id)
+      return admission
     })
   }
 

@@ -13,7 +13,7 @@ import { appendSignals, publicSignal, signalSchema, visibility, historyPage } fr
 
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
-const quotaIssue = 'Context storage quota reached. New facts remain pending until the configured quota is reviewed.'
+export const contextQuotaIssue = 'Context storage quota reached. New facts remain pending until the configured quota is reviewed.'
 
 export const CONTEXT_STORAGE_APPLICATION_ID = 0x414d5543
 export const CONTEXT_STORAGE_SCHEMA_VERSION = 1
@@ -27,6 +27,12 @@ export type ContextStorageInspection = {
   overQuota: boolean
   retention: 'all-context-facts'
   facts: { signals: number; personalSignals: number; pastSignals: number; subscriptions: number; actions: number; deliveries: number }
+}
+
+export type ContextQuotaAdmission = {
+  events: ContextSignal[]
+  advance: boolean
+  issue?: string
 }
 
 const conflict = () => { throw new AgentMuxError('Keep the original subscription, user channel and operation. Inspect its original receipt.', 'INVALID_CONTROL_REQUEST') }
@@ -84,7 +90,7 @@ export class ContextStore {
   get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this)) }
   private journal?: AutomationJournal
   get hooks() {
-    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this))
+    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.admitContextPage.bind(this))
   }
   constructor(private readonly path: string, private readonly quotaBytes?: number) {}
   close() { this.closed = true; this.database?.close() }
@@ -162,11 +168,18 @@ export class ContextStore {
     try { const result = write(db); db.exec('COMMIT'); return result }
     catch (error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error }
   }
-  private storageBytes() {
-    const db = this.db
+  private storageBytes(db = this.db) {
     const pageSize = Number(db.prepare('PRAGMA page_size').get()?.page_size ?? 0)
     const pageCount = Number(db.prepare('PRAGMA page_count').get()?.page_count ?? 0)
     return pageSize * pageCount
+  }
+  admitContextPage(db: DatabaseSync, events: ContextSignal[]): ContextQuotaAdmission {
+    const overQuota = this.quotaBytes !== undefined && this.storageBytes(db) > this.quotaBytes
+    if (!overQuota) return { events, advance: true }
+    const retractions = events.filter(event => event.deleted)
+    return retractions.length === events.length
+      ? { events: retractions, advance: true }
+      : { events: retractions, advance: false, issue: contextQuotaIssue }
   }
   inspectStorage(quotaBytes = this.quotaBytes): ContextStorageInspection {
     const db = this.db
@@ -318,10 +331,8 @@ export class ContextStore {
   append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
     const key = sourceKey(access.source)
     this.transaction(db => {
-      const overQuota = this.quotaBytes !== undefined && this.storageBytes() > this.quotaBytes
-      const retractions = page.events.filter(event => event.deleted)
-      const events = overQuota && retractions.length !== page.events.length ? retractions : page.events
-      const advance = !overQuota || retractions.length === page.events.length
+      const admission = this.admitContextPage(db, page.events)
+      const { events, advance } = admission
       if ('generation' in access) {
         this.sources.access(access.source, access.generation)
         if (this.sources.checkpoint(access.source).cursor !== prior) conflict()
@@ -332,13 +343,13 @@ export class ContextStore {
       if (events.length) appendSignals(db,key,access,events)
       if ('generation' in access) {
         if (advance) this.sources.commit(access.source,prior,page)
-        else this.sources.issue(access.source,prior,quotaIssue)
+        else this.sources.issue(access.source,prior,admission.issue ?? contextQuotaIssue)
       } else if (advance) {
         if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
           .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
       } else {
         if (!db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
-          .run(quotaIssue,key,prior).changes) conflict()
+          .run(admission.issue ?? contextQuotaIssue,key,prior).changes) conflict()
       }
     })
   }

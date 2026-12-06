@@ -1,11 +1,11 @@
 import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
-import { denied } from './context/store.js'
+import { denied, type ContextQuotaAdmission } from './context/store.js'
 import type { UserContextCaller } from '@agentmux/core'
 import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap,
-  ContextSource, ContextSubscription } from '@agentmux/core'
+  ContextSignal, ContextSource, ContextSubscription } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey } from './mote-main-observation.js'
 import type { HookOccurrence } from './automation-hooks.js'
@@ -34,7 +34,8 @@ export class AutomationJournal {
   constructor(private readonly db: DatabaseSync,
     private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
     private readonly position: (target: MotePreferencesTarget, mote: string, id: string) =>
-      { source: ContextSource; reviewed: number; through: number }) {
+      { source: ContextSource; reviewed: number; through: number },
+    private readonly quotaAdmission?: (db: DatabaseSync, events: ContextSignal[]) => ContextQuotaAdmission) {
     // Existing journals can be read before the next rule change.
     if (this.installed()) db.exec(latestIndex)
   }
@@ -61,7 +62,7 @@ export class AutomationJournal {
 
   get rules() {
     return this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_rules'").get()
-      ? new AutomationRules(this.db,this.transaction) : undefined
+      ? new AutomationRules(this.db,this.transaction,this.quotaAdmission) : undefined
   }
 
   latest(subscriptionId: string): AutomationHookReceipt | undefined {
