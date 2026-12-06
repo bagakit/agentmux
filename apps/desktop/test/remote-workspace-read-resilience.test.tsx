@@ -6,8 +6,10 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FileExplorer } from '../src/renderer/src/components/FileExplorer'
 import { ComposerFileReferences } from '../src/renderer/src/components/ComposerFileReferences'
+import { WorkspaceFilesFrame } from '../src/renderer/src/components/WorkspaceFilesFrame'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { contentSlotPresentation } from '../src/renderer/src/lib/surface-tool-dock'
 import { AgentMuxError } from '../../../packages/core/src/errors'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { remoteDirectoryFixture } from './helpers/remote-directory-fixture'
@@ -102,3 +104,25 @@ it('Explorer rejects an older observation after the same Workspace changes execu
   await act(async () => complete([{ name: 'old.md', path: 'old.md', isDirectory: false, isSymlink: false }]))
   expect(document.querySelector('[data-tree-path="old.md"]'), 'Old execution facts must not enter the replacement resource').toBeNull()
   expect(document.querySelector('[data-tree-path="new.md"]')).not.toBeNull()}, 15000)
+
+it('WorkspaceFilesFrame presents one compact directory failure with retry and location recovery', async () => {
+  vi.mocked(api.files.readDirectory).mockRejectedValueOnce(new AgentMuxError('Directory read timed out.', 'COMMAND_TIMEOUT'))
+  dom.container.style.width = '220px'
+  await dom.render(<WorkspaceFilesFrame workspace={f.workspace} visible presentation={{ ...contentSlotPresentation(false), fileTreeDefaultSize: 45 }}
+    title={f.workspace.name} explorer={{ rootLabel: f.workspace.name, rootPath: '' }}>{null}</WorkspaceFilesFrame>)
+  await waitForRead(() => expect(document.querySelector('.file-operation-service__source')).not.toBeNull())
+  const notice = document.querySelector('.file-operation-service')!
+  expect(document.querySelector('.tree-empty--error')).toBeNull()
+  expect(notice.textContent).toContain(f.workspace.path)
+  expect(notice.textContent).toContain('Shared Spaces require their original authenticated Core.')
+  expect(notice.querySelector<HTMLButtonElement>('button')?.textContent).toContain('Retry Files')
+  const details = notice.querySelector('details')!
+  details.open = true
+  expect(details.textContent).toContain('Choose current folder')
+  const resolveFilesSource = vi.spyOn(useAppStore.getState(), 'resolveFilesSource')
+  resolveFilesSource.mockClear()
+  await act(async () => notice.querySelector<HTMLButtonElement>('button')!.click())
+  await waitForRead(() => expect(resolveFilesSource).toHaveBeenCalledWith(f.workspace.id))
+  expect(document.querySelectorAll('.file-operation-service').length).toBe(1)
+  expect(document.querySelector('.tree-empty--error')).toBeNull()
+}, 15000)

@@ -94,7 +94,7 @@ it('opens same-name documents in their original Motes while Scratch retains a se
   expect(resolve).not.toHaveBeenCalled()
   await show('')
   expect(resolve).toHaveBeenCalledWith(workspace.id)
-  expect(dom.container.textContent).toContain('Folder registration needs checking')
+  expect(dom.container.textContent).toContain('Files directory needs checking')
   expect(useAppStore.getState().sourceFilesInputs.selections).toBe(selections)
 })
 
@@ -127,4 +127,46 @@ it('expands a same-named directory from a mounted Source using the Source that l
     [mount, 'file.list', root], [mount, 'file.list', root + '/nested']
   ])
   expect(main).not.toHaveBeenCalled()
+})
+
+it('retries a Scratch Topic directory through one Files owner without parsing Scratch or showing an empty success', async () => {
+  installFileTreeGeometry()
+  temporaryRoot = await realpath(await mkdtemp(join(tmpdir(), 'topic-file-retry-')))
+  const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', kind: 'folder' as const, name: 'Scratch', path: join(temporaryRoot, 'scratch') }
+  await mkdir(workspace.path)
+  const topics = new ScratchTopics(controlledNativeImage)
+  const host = new LocalExecutionHost()
+  const files = new WorkspaceFiles(() => host)
+  const topic = await topics.ensureMote(workspace, 'view:retry')
+  const rootPath = scratchTopicDirectoryName('view:retry')
+  await mkdir(join(topic.physicalDirectoryPath!, 'notes'))
+  await writeFile(join(topic.physicalDirectoryPath!, 'notes', 'recovered.md'), 'recovered')
+  let reads = 0
+  vi.spyOn(api.files, 'readDirectory').mockImplementation(async (_id, requestedPath) => {
+    reads++
+    if (reads === 1) throw new Error('Directory observation failed')
+    return await files.readDirectory(workspace, requestedPath)
+  })
+  const resolve = vi.fn(async () => ({ status: 'unconfirmed' as const, issue: { code: 'UNKNOWN', message: 'Scratch root must stay untouched' } }))
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [workspace] },
+    activeWorkspaceId: workspace.id,
+    layouts: { [workspace.id]: createWorkspaceLayout('files', []) },
+    tabs: {}, documents: {}, explorerCollapsed: { [workspace.id]: false },
+    resolveFilesSource: resolve, observeFilesSource: async () => () => {},
+    sourceFilesInputs: { selections: {}, pending: {}, creations: {}, folderRequests: {} }
+  })
+  await dom.render(<WorkspaceFilesFrame workspace={workspace} title={topic.title} fileTopic={topic} visible
+    presentation={contentSlotPresentation(false)} explorerKey={rootPath} explorer={{ rootPath }}><div /></WorkspaceFilesFrame>)
+  await vi.waitFor(() => expect(dom.container.querySelector('.file-operation-service__source')).not.toBeNull())
+  expect(dom.container.textContent).toContain('Directory observation failed')
+  expect(dom.container.querySelector('.tree-empty')).toBeNull()
+  expect(dom.container.textContent).toContain('Retry Files')
+  await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Retry Files')!.click())
+  await vi.waitFor(() => expect(reads).toBe(2))
+  expect(resolve).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.tree-empty')).toBeNull()
+  await vi.waitFor(() => expect(dom.container.querySelector(`[data-tree-path="${rootPath}/notes"]`)).not.toBeNull())
+  await act(async () => dom.container.querySelector<HTMLElement>(`[data-tree-path="${rootPath}/notes"] .tree-row__label`)!.click())
+  await vi.waitFor(() => expect(dom.container.querySelector(`[data-tree-path="${rootPath}/notes/recovered.md"]`)).not.toBeNull())
 })
