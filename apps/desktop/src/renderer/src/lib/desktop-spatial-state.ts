@@ -52,13 +52,17 @@ function preserveDirectoryTopics(graph: AgentMuxSpatialGraph, previous: AgentMux
   const directoryIds = new Set(topics.filter(topic => topic.source === 'directory').map(topic => topic.topicId));
   const registered = new Map(topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic.topicId]));
   const resources = { ...graph.resources };
+  const unresolved = new Set<string>();
   for (const [spaceId, topicId] of candidates) {
     const zoneId = homeZoneId(spaceId), key = zoneKey(zoneId), origin = resources[key];
     if (!directoryIds.has(topicId) || registered.get(zoneId) === topicId) { candidates.delete(spaceId); continue; }
     if (origin && typeof origin === 'object' && !Array.isArray(origin) && origin.spaceId === spaceId && origin.contentKind === 'topic') {
       const { contentKind: _, topicId: __, ...retained } = origin;
       // Combining a prior identity with a newly observed workspace could manufacture a match.
-      resources[key] = Object.hasOwn(previous.resources, key) ? previous.resources[key]! : retained;
+      const prior = previous.resources[key];
+      resources[key] = prior === undefined ? retained : prior;
+      if (prior && typeof prior === 'object' && !Array.isArray(prior) && prior.contentKind === 'topic' && prior.topicId === topicId)
+        unresolved.add(spaceId);
     }
   }
   if (!candidates.size) return graph;
@@ -68,7 +72,14 @@ function preserveDirectoryTopics(graph: AgentMuxSpatialGraph, previous: AgentMux
     return { ...content, kind: 'container' as const,
       issue: `A directory Topic already holds ID ${topicId}. Inspect its Project and the retained files before registering this content.` };
   });
-  return { ...graph, spaces, resources };
+  if (!unresolved.size) return { ...graph, spaces, resources };
+  // A dangling descriptor or a contradictory Space must not become a new registration
+  // by combining old and discovered fields. Retain the exact prior facts, including gaps.
+  const homes = new Set([...unresolved].map(homeZoneId));
+  return { ...graph, resources,
+    spaces: spaces.filter(space => !unresolved.has(space.spaceId)).concat(previous.spaces.filter(space => unresolved.has(space.spaceId))),
+    zones: graph.zones.filter(zone => !homes.has(zone.zoneId)).concat(previous.zones.filter(zone => homes.has(zone.zoneId))),
+    bindings: graph.bindings.filter(binding => !homes.has(binding.zoneId)).concat(previous.bindings.filter(binding => homes.has(binding.zoneId))) };
 }
 
 export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly ScratchTopicSnapshot[], previous: AgentMuxSpatialGraph | null = null, removed: ReadonlySet<string> = new Set()): AgentMuxSpatialGraph {
