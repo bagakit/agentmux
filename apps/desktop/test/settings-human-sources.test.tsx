@@ -62,7 +62,7 @@ beforeEach(() => {
     let value: unknown
     if (method === 'context.sources') value = 'after' in input ? { sources: [], next: null } : { sources: items, next: null }
     else if (method === 'context.connectors') value = { connectors: ['feishu','slack'].map(adapterId =>
-      ({ adapterId, identity: 'human', capabilities: ['account','history','range'] })) }
+      ({ adapterId, identity: 'human', capabilities: ['account','history','range','automation'] })) }
     else if (method === 'context.accounts') value = { ...input, accountIds: [], hasDefault: true, custom: false }
     else if (method === 'context.account') value = { adapterId: source.adapterId, accountId: source.accountId }
     else if (method === 'context.discover') value = { adapterId: source.adapterId, accountId: source.accountId,
@@ -383,6 +383,8 @@ it('keeps on-demand collection available while capabilities load, fail and recov
   await click('Edit source')
   const policy = () => [...dom.container.querySelectorAll<HTMLOptionElement>('.context-policy select:first-of-type option')]
     .map(item => item.value)
+  const scope = () => dom.container.querySelector('.source-policy__scope')!.textContent
+  expect(scope()).not.toContain('Hooks')
   expect(policy()).toContain('on')
   expect(policy()).not.toContain('background')
   await act(async () => held.reject(new Error('Offline connector catalog')))
@@ -390,6 +392,8 @@ it('keeps on-demand collection available while capabilities load, fail and recov
   expect(policy()).not.toContain('background')
   await click('Retry connectors')
   expect(dom.container.textContent).toContain('Use Collect now or the CLI')
+  expect(scope()).toContain('Share saved history by date only.')
+  expect(scope()).toContain('No live sync or Hook runs.')
   expect(policy()).not.toContain('background')
   await change(dom.container.querySelector('.context-policy select')!, 'off')
   await click('Save changes')
@@ -597,6 +601,7 @@ it('edits collection independently before choosing a conversation and while chan
   const setup = dom.container.querySelector('.source-setup')!
   const heading = setup.querySelector('h3')
   expect(heading?.textContent).toBe('Add a source')
+  expect(setup.textContent).toContain('for you, Motes and Hooks')
   expect(setup.querySelector('[aria-current=step]')).toBeNull()
   expect(setup.querySelector('[role=radiogroup] [data-option=metadata][aria-checked=true]')).not.toBeNull()
   const timing = setup.querySelector<HTMLSelectElement>('.source-policy select')!

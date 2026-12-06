@@ -236,11 +236,19 @@ app.whenReady().then(async () => {
         if (page === 'context-access') {
           await click(button(page, 'Use a saved source'))
           const picker = panel + ' select[aria-label="Saved source"]'
-          await until('!!document.querySelector(`' + picker + '`)')
-          await read('document.querySelector(`' + picker + '`).focus()')
-          for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? 's' : 'S' })
-          await until('!!document.querySelector("' + panel + ' fieldset [role=switch]")')
-          await read('document.querySelector("' + panel + ' fieldset").scrollIntoView({block:"center"})')
+          const selectSource = async key => {
+            await until('!!document.querySelector(`' + picker + '`)')
+            await read('document.querySelector(`' + picker + '`).focus()')
+            for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? key : key.toUpperCase() })
+            await until('!!document.querySelector("' + panel + ' fieldset [role=switch]")')
+            await read('document.querySelector("' + panel + ' fieldset").scrollIntoView({block:"center"})')
+          }
+          await selectSource('l')
+          await until('document.querySelector("' + panel + ' fieldset").textContent.includes("oc_design_history")')
+          assert.equal(await read('document.querySelectorAll("' + panel + ' fieldset input[type=datetime-local]").length'), 2)
+          await capture('context-grant-cli-' + suffix)
+          await click(button(page, 'Change source'))
+          await selectSource('s')
           await capture('context-grant-' + suffix)
           await click(panel + ' fieldset [role=switch]')
           await until('document.querySelector("' + panel + ' fieldset [role=switch]").checked')

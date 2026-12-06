@@ -37,6 +37,7 @@ async function chooseAccount(adapterId = 'feishu') {
   expect(inventories).toEqual(['feishu-cli', 'feishu', 'slack', adapterId])
   await click('Check account')
 }
+let pendingCatalog: Promise<UserContextResultMap['context.connectors']> | undefined
 let fixtures: (target: ContextSubscription['target'], after?: string) => ContextSubscription[]
 function directory(count: number, archived = false) {
   useAppStore.setState({ config: moteConfig, refreshScratchTopics: vi.fn(), scratchTopicSnapshots: {
@@ -71,6 +72,7 @@ async function select(index: number) {
 }
 beforeEach(() => {
   directory(1)
+  pendingCatalog = undefined
   calls.length = 0
   inventories.length = 0
   fixtures = (target, after) => after ? [] : [row(target)]
@@ -87,10 +89,10 @@ beforeEach(() => {
     }
     calls.push([method, input])
     let result: unknown
-    if (method === 'context.connectors') result = { connectors: [
+    if (method === 'context.connectors') result = pendingCatalog ?? { connectors: [
       { adapterId: profile.adapterId, identity: 'human', capabilities: ['account', 'history', 'range', 'on-demand'] },
-      { adapterId: 'feishu', identity: 'human', capabilities: ['send', 'account', 'history', 'range'] },
-      { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range'] },
+      { adapterId: 'feishu', identity: 'human', capabilities: ['send', 'account', 'history', 'range', 'automation'] },
+      { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'automation'] },
       { adapterId: 'slack', identity: 'agent', capabilities: ['send'] }
     ] }
     else if (method === 'context.account' && 'adapterId' in input && input.adapterId === profile.adapterId) result = profile
@@ -499,6 +501,7 @@ it('grants a saved source from its exact page, opting in separately, and restore
   expect(dom.container.textContent).toContain('Only metadata is kept')
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Start receiving now"]')?.checked).toBe(false)
   await dom.click('[aria-label="Start receiving now"]')
+  expect(dom.container.textContent).toContain('Allow reading, subscription sync and enabled hooks.')
   await click('Grant read access')
   expect(calls[3]).toEqual(['context.subscribe', { target: (calls[0]![1] as UserContextParamsMap['context.ls']).target,
     subscriptionId: expect.any(String), source: slack, scope: { read: 'metadata' }, receiving: true, userId: 'local' }])
@@ -660,6 +663,27 @@ it('fetches one overview page regardless of the number of unrelated Homes, and k
   expect(dom.container.textContent).toContain('No conversations shared yet.')
 })
 
+it('makes no live sync or Hook promise before the connector confirms its capabilities', async () => {
+  const catalog = deferred<UserContextResultMap['context.connectors']>()
+  pendingCatalog = catalog.promise
+  await render(<Access {...props} />)
+  await dom.click('[data-connector-type="human-lark-cli"]')
+  await click('Check account')
+  await click('Enter ID')
+  await type('oc_work')
+  await dom.click('[aria-label="Start receiving now"]')
+  expect(dom.container.textContent).toContain('Confirm connector capabilities')
+  expect(dom.container.textContent).not.toContain('New live collections')
+  expect(dom.container.textContent).not.toContain('enabled hooks')
+  await click('Grant read access')
+  expect(calls.some(([name]) => name === 'context.subscribe')).toBe(false)
+  await act(async () => catalog.resolve({ connectors: [
+    { adapterId: profile.adapterId, identity: 'human', capabilities: ['on-demand', 'history', 'range'] }
+  ] }))
+  expect(dom.container.textContent).toContain('No live sync or Hook runs.')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe('oc_work')
+})
+
 it('keeps the exact CLI account after returning from saved sources and offers only dated archive grants', async () => {
   await render(<Access {...props} />)
   await dom.click('[data-connector-type="human-lark-cli"]')
@@ -671,6 +695,7 @@ it('keeps the exact CLI account after returning from saved sources and offers on
   await click('Check again')
   expect(calls.filter(([name]) => name === 'context.account')).toEqual([['context.account', profile], ['context.account', profile]])
   expect(dom.container.querySelector('select[aria-label="History access"]')).toBeNull()
+  expect(dom.container.textContent).toContain('No live sync or Hook runs.')
   await click('Enter ID')
   await type('oc_team')
   await click('Grant read access')
