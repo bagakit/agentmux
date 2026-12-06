@@ -323,7 +323,7 @@ Space 是共同的外层产品概念，Project 表达可选项目来源，不能
 - Space 树保留用特殊图标识别的 Topics 总入口与已 polish 的总览列表；树与分类页的导航范围沿知识库合同，使用同一分类、Topic 集合、选中与工作面事实。分类层不改变 Topic 的自动发现，不把每个 Topic 的二级内容恢复成全局列表。总览页的视觉与控件约束只定义在 surface-density[《Project Rail 与 Topic 行密度》](../presentation/spaces-and-layout.md#project-rail-与-topic-行密度)。
 - Space 左侧树负责工作上下文导航。Mote、Topics 与 Folders 在同一导航滚动区内保持可达，顶部创建与侧栏动作共用一层固定控制行，密度动作紧邻就地查找；展开与收起只改变树的显示，不启动、停止或替换 Session。长标题可通过 hover 信息和可访问名称读全；名称打开对象，折叠动作与 Mote 人格编辑各自有完整命中区，键盘操作能清楚看到当前焦点。窄栏与短窗口继续保留原对象、选中、折叠和工作面事实。对齐、缩进及视觉节奏只定义在 surface-density[《Project Rail 与 Topic 行密度》](../presentation/spaces-and-layout.md#project-rail-与-topic-行密度)。
 - 树需要承担快速找 Space、辨认当前位置和继续操作的完整导航职责。就地查找只筛选已知的 Mote、Category、Topic 和 Folder 名称、摘要、路径及 Host，不扫描磁盘、不启动 Agent；命中具体 Topic 时定位其分类与分类页内结果，不重新把 Topic 叶项铺回 Space 树。匹配项的导航上下文临时可见，清除查找后还原用户原有折叠与滚动位置。无结果必须明确可恢复，不能表现为对象被删除。键盘可沿当前可见对象连续移动、到达首尾、展开或收起分组，Enter 打开明确聚焦的对象；移动焦点本身不改变工作面。Topic 的 pin 等既有事实、原总览入口和 Folder 导航身份继续共用原 owner。状态摘要优先展示需要用户处理的情况，完整分类与准确数量仍在同一入口的提示、无障碍名称与展开面中可读；收敛常驻信息不能把未知当作正常，或隐藏待回答与错误。视觉层级与信息预算只定义在密度 SSOT 同节。
-- Topics 分区原创建槽位只建 Category，不再并列文字按钮。分类页新建 Topic 时形成持久目录、Wiki、资料、产出和 Agent 铭牌，在准确分类可见可进入。从任意 Space 创建 Topic 或 Mote 都进入原持久目录，无须先切到默认 Topics。工作面绑定用内容 owner 确认的 Topic／Zone 身份，不从容器路径预造。内容已保存但呈现未知时，只查原对象并继续打开，不再创建。见[知识库导航层级](../presentation/spaces-and-layout.md#topics-知识库的导航与内容层级)。
+- 从树头的「＋」选择「Create project」创建知识项目。项目页新建 Topic 时形成持久目录、Wiki、资料、产出和 Agent 铭牌，在准确分类可见可进入。从任意 Space 创建 Topic 或 Mote 都进入原持久目录，无须先切到默认 Topics。工作面绑定用内容 owner 确认的 Topic／Zone 身份，不从容器路径预造。内容已保存但呈现未知时，只查原对象并继续打开，不再创建。见[知识库导航层级](../presentation/spaces-and-layout.md#topics-知识库的导航与内容层级)。
 - 显示信息读取失败属于流程状态：保留已有 Space 与工作面，在对应条目或服务窗明确说明问题。一个 Topic 的读取失败不能隐藏其他健康 Topic，也不能清空其已有 Tab/Region 或停止健康 Agent。
 
 ### Folder 与项目树
@@ -385,8 +385,8 @@ Branch／worktree 与 Topic 的列表沿各自现有资源入口读取，不另�
 
 Space 导航必须同时回答「这是什么、在哪里、是否需要我、怎样继续」，顶栏、分区和对象动作各有明确作用域。
 
-- 导航按 Motes、Topics 与 Folders 分区。Mote 是持久人格对象，Topic 是围绕事情的知识空间，Folder 是已打开的目录；这些类别只投影既有对象，不能为视觉分组新增注册表或改变对象归属。Topics 总入口继续打开现有总览，Category 入口显示自身二级 Topic 目录，目录内具体 Topic 打开右侧自己的完整工作面。
-- 各分区就地提供明确的 `+`：Motes 创建 Mote，Topics 创建 Category，Folders 打开已有目录作为 Project；Category 页的新建动作创建该分类中的 Topic。顶部通用创建保留跨类型菜单。分区的 `+` 不折叠分区、不切换到其他对象、不要求用户先进入默认 Topics；路径派生分组不是可创建、重命名或删除的实体，不给它伪造管理动作。
+- 左栏从 Motes、All Topics 和各设备的项目进入工作。All Topics 打开跨项目总览。已有 Category 以原身份出现在所属设备的项目列表中，打开后中栏列出该项目的 Topic，选中一项后右侧恢复它的工作面。置顶的 Topic 可从项目行下直接进入。导航分组只投影已有对象，不改变归属。
+- 树头「＋」提供跨类型创建菜单。All Topics 只打开总览。Motes 旁的「＋」创建 Mote，设备旁的「＋」打开该设备上的目录，项目 Topic 列表旁的「＋」在原项目中创建话题。打开创建入口保留原折叠状态、当前选择和工作面。路径派生的分组没有独立的创建、改名或删除动作。
 **热度按准确成员汇总。** 使用原 Session 的 working、needs-you、error、idle 与 completed 事实。无真实活动不显示热度，读取失败不推断空闲。
 
 1. **确定成员。** Topic／Mote 依据 Core 的 Zone、Tab、Region 关系，保留全部合法外来绑定。后台协作者核对原 Host 和持久内容来源，不从 cwd 或共享 Scratch 推断。相对目录以准确内容根解析，不直接与 Session 绝对路径比较。Folder 沿 Workspace／Project 归属。同名、相邻目录或另一 Host 都不能串状态。
