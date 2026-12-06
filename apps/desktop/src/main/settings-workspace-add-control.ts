@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import type {
@@ -9,7 +10,7 @@ import { sameHostConnectionConfiguration } from '@agentmux/host/host-configurati
 import { createWorkspaceInputSchema } from './config-store.js'
 import type { ConfigOwner } from './config-owner.js'
 import { findWorkspaceByLocation, insertOrGetWorkspace } from './workspace-location.js'
-import { localFolderLocation, observeLocalFolder } from './workspace-folder-location.js'
+import { localFolderLocation, observeLocalFolder, sameLocalFolder } from './workspace-folder-location.js'
 import { configValuesEqual } from '../shared/config-edit.js'
 
 function invalid(message: string): never {
@@ -20,7 +21,8 @@ function invalid(message: string): never {
 export async function registerWorkspace(
   value: unknown,
   owner: ConfigOwner,
-  executionHost: (hostId: string) => unknown
+  executionHost: (hostId: string) => unknown,
+  purpose: 'project' | 'survey' = 'project'
 ): Promise<{ workspace: WorkspaceRecord; changed: boolean }> {
   const parsed = createWorkspaceInputSchema.safeParse(value)
   if (!parsed.success) {
@@ -29,6 +31,10 @@ export async function registerWorkspace(
   }
   const input = parsed.data
   const location = input.hostId === 'local' ? await observeLocalFolder(input.path) : undefined
+  const fixedAddress = purpose === 'survey' && input.hostId === 'local'
+  if (fixedAddress && (location?.path ?? await realpath(input.path)) !== input.path) {
+    invalid('The Survey directory resolves to a different address. Restore its original location and check Agent setup again.')
+  }
   let selectedId: string | undefined
   let changed = false
   const saved = await owner.update(current => {
@@ -42,11 +48,11 @@ export async function registerWorkspace(
     }
     if (location) {
       const atPath = findWorkspaceByLocation(current.workspaces, input.hostId, location.path)
-      if (atPath?.folderIdentity && !configValuesEqual(atPath.folderIdentity, location.folderIdentity)) {
+      if (atPath?.folderIdentity && !sameLocalFolder(atPath.folderIdentity, location.folderIdentity, fixedAddress && atPath.path === input.path)) {
         invalid('This registered path now points to a different folder. Choose a new folder from the original Workspace to change its directory.')
       }
       const original = atPath ?? current.workspaces.find(workspace => workspace.hostId === input.hostId && !workspace.closeout &&
-        configValuesEqual(workspace.folderIdentity, location.folderIdentity))
+        workspace.folderIdentity && sameLocalFolder(workspace.folderIdentity, location.folderIdentity))
       if (original && isFolderWorkspace(original) && !isScratchWorkspaceId(original.id) && original.id !== NOTES_WORKSPACE_ID) {
         const updated = localFolderLocation(original, location.path, location)
         selectedId = updated.id

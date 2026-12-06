@@ -139,6 +139,7 @@ const workspaceSchema = z
     branch: z.string().min(1).optional(),
     folderIdentity: z.object({
       volume: z.tuple([z.number().int().min(-2147483648).max(2147483647), z.number().int().min(-2147483648).max(2147483647)]),
+      volumeUuid: z.string().uuid().optional(),
       inode: z.string().regex(/^\d{1,20}$/u),
       birthTime: z.string().regex(/^-?\d{1,20}\.\d{9}$/u)
     }).strict().optional(),

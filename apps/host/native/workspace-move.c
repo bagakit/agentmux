@@ -13,7 +13,9 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
+#include <sys/attr.h>
 #include <sys/fsgetpath.h>
+#include <uuid/uuid.h>
 #include <sys/mount.h>
 #include <sys/param.h>
 #include <sys/stdio.h>
@@ -69,8 +71,17 @@ static void directory_location(int argc, char **argv) {
   if (fstat(fd, &info) || fstatfs(fd, &volume) || fcntl(fd, F_GETPATH, path) < 0) {
     fail_with_errno("observe-directory-location");
   }
-  printf("%d %d %llu %lld.%09ld\n%s", volume.f_fsid.val[0], volume.f_fsid.val[1],
-    (unsigned long long)info.st_ino, (long long)info.st_birthtimespec.tv_sec, info.st_birthtimespec.tv_nsec, path);
+  // f_fsid addresses a mounted volume for fsgetpath. Only the UUID can identify
+  // that volume across mounts. Some filesystems do not provide one.
+  struct attrlist attrs = { .bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_UUID };
+  struct { uint32_t length; uuid_t uuid; } identity = {0};
+  uuid_string_t uuid = "-";
+  if (fgetattrlist(fd, &attrs, &identity, sizeof(identity), 0) == 0 &&
+      identity.length == sizeof(identity) && !uuid_is_null(identity.uuid)) {
+    uuid_unparse_lower(identity.uuid, uuid);
+  }
+  printf("%d %d %llu %lld.%09ld %s\n%s", volume.f_fsid.val[0], volume.f_fsid.val[1],
+    (unsigned long long)info.st_ino, (long long)info.st_birthtimespec.tv_sec, info.st_birthtimespec.tv_nsec, uuid, path);
   close(fd);
 }
 #endif

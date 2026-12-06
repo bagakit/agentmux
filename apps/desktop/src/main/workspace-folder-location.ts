@@ -18,13 +18,27 @@ export async function observeLocalFolder(address: string | LocalFolderIdentity):
   try {
     const { stdout } = await run(nativeHelper, ['--directory-location', ...args], { maxBuffer: 16_384 })
     const separator = stdout.indexOf('\n')
-    const fields = /^(-?\d+) (-?\d+) (\d+) (-?\d+\.\d{9})$/u.exec(stdout.slice(0, separator))
+    const fields = /^(-?\d+) (-?\d+) (\d+) (-?\d+\.\d{9}) (-|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/u.exec(stdout.slice(0, separator))
     const path = stdout.slice(separator + 1)
     if (separator < 0 || !fields || !isAbsolute(path) || fields[4] === '0.000000000') return
-    return { path, folderIdentity: { volume: [Number(fields[1]), Number(fields[2])], inode: fields[3]!, birthTime: fields[4]! } }
+    return { path, folderIdentity: {
+      volume: [Number(fields[1]), Number(fields[2])], inode: fields[3]!, birthTime: fields[4]!,
+      ...(fields[5] !== '-' ? { volumeUuid: fields[5]! } : {})
+    } }
   } catch {
     return undefined
   }
+}
+
+/** A mount locator can change. A different known volume never inherits a Workspace. */
+export function sameLocalFolder(saved: LocalFolderIdentity, observed: LocalFolderIdentity | undefined,
+    fixedSurveyAddress = false): boolean {
+  if (!observed || saved.inode !== observed.inode || saved.birthTime !== observed.birthTime) return false
+  if (saved.volumeUuid) return saved.volumeUuid === observed.volumeUuid
+  // A dedicated Survey directory is selected by the original Host and exact canonical
+  // address. Without a saved UUID, this permits refreshing only its mount device.
+  return saved.volume[1] === observed.volume[1] && (saved.volume[0] === observed.volume[0] ||
+    fixedSurveyAddress && observed.volumeUuid !== undefined)
 }
 
 export function localFolderLocation(workspace: WorkspaceRecord, path: string, observation: FolderLocation | undefined): WorkspaceRecord {
@@ -44,9 +58,9 @@ export async function checkLocalFolder(workspaceId: string, owner: ConfigOwner):
     return workspace ? { status: 'current', workspace } : { status: 'current' }
   }
   const observed = await observeLocalFolder(original.path)
-  const location = !saved || configValuesEqual(observed?.folderIdentity, saved) ? observed : await observeLocalFolder(saved)
+  const location = !saved || sameLocalFolder(saved, observed?.folderIdentity) ? observed : await observeLocalFolder(saved)
   if (!configValuesEqual(owner.current.workspaces.find(item => item.id === workspaceId), original)) return current()
-  if (!location || saved && !configValuesEqual(location.folderIdentity, saved)) {
+  if (!location || saved && !sameLocalFolder(saved, location.folderIdentity)) {
     return saved && observed ? { status: 'unconfirmed', message: 'The registered path now points to a different folder. Choose a new folder for the original Workspace.' }
       : current()
   }

@@ -164,7 +164,7 @@ export function assertUnreachableWorkspaceKind(kind: never): never {
   throw new Error(`Unhandled workspace kind: ${JSON.stringify(kind)}`)
 }
 
-export type LocalFolderIdentity = { volume: [number, number]; inode: string; birthTime: string }
+export type LocalFolderIdentity = { volume: [number, number]; volumeUuid?: string; inode: string; birthTime: string }
 export type WorkspaceFolderCheck =
   | { status: 'current'; workspace?: WorkspaceRecord }
   | { status: 'updated'; workspace: WorkspaceRecord }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdir, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { ExecutionHost } from '@agentmux/core'
@@ -58,8 +58,11 @@ export async function prepareBrowserAgentWorkspace(input: BrowserAgentWorkspaceP
   try {
     const home = await ports.home(resource.hostId)
     if (!home || !(host.kind === 'local' ? /^(?:\/|[A-Za-z]:[\\/])/u : /^\//u).test(home)) throw new Error('The original execution Host home is unconfirmed; no local home was substituted.')
-    path = source.mode === 'private' ? paths.join(home, '.agentmux', 'survey', 'private', createHash('sha256').update(source.browserId).digest('hex'))
-      : paths.join(home, '.agentmux', 'survey', encodeURIComponent(source.profileId!))
+    // Resolve the Host home once. macOS can expose it through an alias, while
+    // redirection below it must not select another Profile's execution directory.
+    const root = host.kind === 'local' ? await realpath(home) : home
+    path = source.mode === 'private' ? paths.join(root, '.agentmux', 'survey', 'private', createHash('sha256').update(source.browserId).digest('hex'))
+      : paths.join(root, '.agentmux', 'survey', encodeURIComponent(source.profileId!))
     await prepareSurveyDirectory(host, path)
     directory = 'confirmed'
     step = 'source'
@@ -68,7 +71,7 @@ export async function prepareBrowserAgentWorkspace(input: BrowserAgentWorkspaceP
       throw new Error('The Browser or its resource changed while the directory was being prepared. The directory is retained; inspect the current Browser before creating its Agent.')
     }
     step = 'registration'; registration = 'unconfirmed'
-    const saved = await registerWorkspace({ hostId: resource.hostId, path }, ports.config, ports.host)
+    const saved = await registerWorkspace({ hostId: resource.hostId, path }, ports.config, ports.host, 'survey')
     workspace = selected(saved.workspace); registration = 'confirmed'
     step = 'source'
     const after = ports.browser(input.browserId), afterResource = ports.config.current.workspaces.find(item => item.id === source.workspaceId)
