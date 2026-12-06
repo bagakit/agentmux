@@ -12,7 +12,7 @@ import { FocusProjectLauncherButton, useFocusProjectLauncher } from '../src/rend
 import { api } from '../src/renderer/src/lib/api'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
-import { deriveFocusCollectionLanes } from '../src/renderer/src/lib/focus-collection-lanes'
+import { deriveFocusCollectionLanes, filterFocusScanLanes, focusTopicContextKey } from '../src/renderer/src/lib/focus-collection-lanes'
 import { focusLauncherId, focusLauncherTargets, type FocusLauncherProject } from '../src/renderer/src/lib/focus-project-launcher'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
@@ -27,6 +27,7 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 afterEach(() => vi.unstubAllGlobals())
 const dom = composerDOM()
 const folder = composerConfig.workspaces[0]!
+const folderProject = { key: workspaceProjectId(folder), name: folder.name }
 const library = { ...folder, id: 'library', name: 'Library', path: folder.path + '/library' }
 const librarySpace = workspaceProjectId(library), libraryTopic = '23456789ABCD', libraryZone = projectTopicZoneId(libraryTopic)
 const nestedTopic = '23456789ABCE', nestedZone = projectTopicZoneId(nestedTopic)
@@ -46,7 +47,7 @@ const content = (topic: typeof target) => directoryIdentity(scratch.hostId, topi
 const address = (topic: typeof target) => ({ spaceId: category.spaceId, zoneId: homeZoneId(content(topic)) })
 const bindings: SpaceZoneBindings = Object.fromEntries([target, other].map(topic => [address(topic).zoneId, {
   spaceId: content(topic), workspaceId: scratch.id, topicId: topic.id, contentKind: topic.kind,
-  directoryPath: topic.physicalDirectoryPath, relations: { [category.spaceId]: true }
+  directoryPath: topic.physicalDirectoryPath, relations: { [category.spaceId]: true, ...(topic === target ? { [folderProject.key]: true } : {}) }
 }]))
 const groupId = 'scratch-pane', regionId = 'active-input'
 const active = { ...createWorkbenchTab('active-tab', { kind: 'launcher', regionId, workspaceId: scratch.id }),
@@ -57,21 +58,26 @@ function Heading({ project }: { project: FocusLauncherProject }) {
   const launcher = useFocusProjectLauncher(() => true)
   return <><FocusProjectLauncherButton project={project} onOpen={launcher.open} />{launcher.panel}</>
 }
-function topicProject(items = [target]) {
+function topicProject(items = [target], match?: typeof target) {
   const [lane] = deriveFocusCollectionLanes(items.map(topic => ({ id: topic.id, workspaceId: scratch.id, hostId: scratch.hostId,
     projectId: '', projectWorkspaceId: null, objectKind: 'topic', topicId: topic.id, name: 'Earlier label',
-    summary: null, recovery: null, path: topic.identityDirectoryPath, labels: [], activeAgentRefs: [], contextRefs: [] })),
+    summary: null, recovery: null, path: topic.identityDirectoryPath, labels: [], activeAgentRefs: [], contextRefs: [{ hostId: scratch.hostId, id: topic.id }] })),
   workbenchSelectionCatalog(useAppStore.getState()), { bindings, categories: [category] })
   expect(lane?.collection?.confirmed).toBe(true)
-  return { key: lane!.id, name: lane!.name, collection: lane!.collection! }
+  const shown = match ? filterFocusScanLanes([lane!], () => true, new Set([focusTopicContextKey(scratch.hostId, match.id)]))[0]! : lane!
+  return { key: shown.id, name: shown.name, collection: shown.collection! }
 }
 async function open(project: FocusLauncherProject) {
   const targets = focusLauncherTargets(project)
-  expect(targets).toHaveLength(1)
-  const key = focusLauncherId(targets[0]!)
+  expect(targets.map(item => item.topicId)).toEqual([target.id, other.id])
+  const key = focusLauncherId(targets.find(item => item.topicId === target.id)!)
   useLauncherState.getState().setDraft(key, 'prompt', request)
   await dom.render(<Heading project={project} />)
   await dom.click('.focus-project-launcher-button')
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(other.title)
+  await dom.click('[aria-label="New tab location"]')
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(item => item.dataset.value === key)
+  await act(async () => option!.click())
   expect(dom.editorText()).toBe(request)
   return key
 }
@@ -104,6 +110,88 @@ beforeEach(async () => {
   vi.spyOn(api.spatial, 'retainLabels').mockImplementation(input => owner.retainDisplayLabels(input))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => owner.subscribe(listener))
   await initializeSpatialControlFixture(topics)
+})
+
+it('preserves a selected Topic after a Focus search hides its card', async () => {
+  const project = topicProject([other, target], target)
+  expect(project.collection.topics.map(item => item.topicId)).toEqual([target.id])
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  await dom.render(<Heading project={project} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(other.title)
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(other.physicalDirectoryPath)
+  await dom.click('[aria-label="New tab location"]')
+  expect([...document.querySelectorAll('[role=option]')].map(option => option.textContent)).toEqual([target.title, other.title])
+  expect(launch).not.toHaveBeenCalled()
+})
+
+const selectedHome = { ...address(target), topicId: target.id, workspaceId: scratch.id, groupId: null, tabId: null, regionId: null }
+
+it.each(['collection', 'folder'] as const)('starts a Topic without a card or Tab from its %s project in the exact original Home', async kind => {
+  const project = kind === 'folder' ? folderProject : topicProject([other])
+  const selection = { ...selectedHome, spaceId: kind === 'folder' ? folderProject.key : category.spaceId }
+  useAppStore.setState({ workbenchSpaceSelection: selection })
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise(() => {}))
+  await dom.render(<Heading project={project} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(target.physicalDirectoryPath)
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selection)
+  expect(useAppStore.getState().tabs).toEqual({ [active.id]: active })
+  if (kind === 'folder') {
+    const positions = focusLauncherTargets(project)
+    expect(positions.map(item => item.zoneId)).toEqual([workspaceZoneId(folderProject.key, folder.id), selectedHome.zoneId])
+  }
+  await dom.click('.launcher-launch-button')
+  await act(async () => vi.waitFor(() => expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()))
+  const input = launch.mock.calls[0]![0]
+  expect(input).toMatchObject({ scratchTopicId: target.id, executionWorkspaceId: scratch.id, workspacePath: scratch.path })
+  expect(useAppStore.getState().tabs[input.launcher!.tabId]?.space).toEqual({ spaceId: content(target), zoneId: selectedHome.zoneId })
+  expect(useAppStore.getState().agentComposerDrafts[regionId]).toBe('Keep active draft')
+})
+
+it.each(['collection', 'folder'] as const)('keeps an unavailable selected Home outside the card list until rechecked from the %s project', async kind => {
+  const project = kind === 'folder' ? folderProject : topicProject([other])
+  const selection = { ...selectedHome, spaceId: kind === 'folder' ? folderProject.key : category.spaceId }
+  useAppStore.setState({ workbenchSpaceSelection: selection, scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [other] } } })
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  await dom.render(<Heading project={project} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.container.querySelector('.launcher-launch-button')).toBeNull()
+  expect(dom.container.textContent).toContain('selected Topic location is unconfirmed')
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selection)
+  expect(useAppStore.getState().tabs).toEqual({ [active.id]: active })
+  expect(launch).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratch.id]: snapshot } }))
+  await dom.click('.focus-project-launcher__notice button')
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(target.physicalDirectoryPath)
+  expect(useAppStore.getState().agentComposerDrafts[regionId]).toBe('Keep active draft')
+})
+
+it('requires both the saved project membership and the current binding for a same-name managed Home', async () => {
+  const selected = { ...selectedHome, spaceId: folderProject.key }
+  const original = useAppStore.getState().spaceZoneBindings
+  const hidden = address(other).zoneId
+  const local = { ...original, [hidden]: { ...original[hidden]!, relations: { [folderProject.key]: true } } }
+  useAppStore.setState({ workbenchSpaceSelection: selected, spaceZoneBindings: local,
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [target, { ...other, title: target.title }] } } })
+  const targets = focusLauncherTargets(folderProject)
+  expect(targets.map(item => item.zoneId)).toEqual([workspaceZoneId(folderProject.key, folder.id), selected.zoneId])
+  const key = focusLauncherId(targets.find(item => item.zoneId === selected.zoneId)!)
+  useLauncherState.getState().setDraft(key, 'prompt', request)
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  await dom.render(<Heading project={folderProject} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.editorText()).toBe(request)
+  const changed = { ...local, [selected.zoneId]: { ...original[selected.zoneId]!, relations: { [category.spaceId]: true } } }
+  await act(async () => useAppStore.setState({ spaceZoneBindings: changed }))
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(true)
+  expect(useLauncherState.getState().drafts[key]?.prompt).toBe(request)
+  expect(useAppStore.getState().tabs).toEqual({ [active.id]: active })
+  expect(launch).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ spaceZoneBindings: original }))
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(false)
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(target.physicalDirectoryPath)
 })
 
 it('Focus project + shows the original Topic before a Tab exists and sends the exact Topic through the real Store', async () => {
@@ -152,7 +240,11 @@ it('disables Agent launch and file access while the original Topic directory is 
 })
 
 it('keeps the ordinary project location independent of the active Topic', async () => {
-  await open({ key: workspaceProjectId(folder), name: folder.name })
+  const root = focusLauncherTargets(folderProject).find(item => item.zoneId === workspaceZoneId(folderProject.key, folder.id))!
+  useLauncherState.getState().setDraft(focusLauncherId(root), 'prompt', request)
+  await dom.render(<Heading project={folderProject} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.editorText()).toBe(request)
   expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(folder.name)
   expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(folder.path)
 })
@@ -232,6 +324,16 @@ it('a replacement Topic at the same address cannot assume an open handoff', asyn
     spaceZoneBindings: { ...bindings, [zoneId]: { ...bindings[zoneId]!, topicId: target.id } },
     scratchTopicSnapshots: { [scratch.id]: { ...snapshot, revision: 2, topics: [{ ...other, id: target.id }] } }
   }))
+  // A local replacement is unconfirmed until the original Core descriptor changes too.
+  expect(focusLauncherTargets(project)).toEqual([])
+  await useAppStore.getState().refreshSpatialState()
+  const current = (await api.spatial.read())!
+  current.graph.resources['zone:' + zoneId] = { spaceId: content(other), workspaceId: scratch.id,
+    contentKind: 'topic', topicId: target.id, directoryPath: other.physicalDirectoryPath }
+  await act(async () => {
+    await api.spatial.commit({ expectedRevision: current.revision, graph: current.graph })
+    await useAppStore.getState().refreshSpatialState()
+  })
   const replacements = focusLauncherTargets(project)
   expect(replacements.map(focusLauncherId)).toEqual([key])
   expect(replacements[0]!.topicId).toBe(target.id)
@@ -254,9 +356,8 @@ it('looks up Collection members without rescanning unrelated Topic snapshots for
   })
   useAppStore.setState({ scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: observed } } })
   const targets = focusLauncherTargets({ ...project, collection: { ...project.collection, topics: [...missing, ...project.collection.topics] } })
-  expect(targets.map(item => item.topicId)).toEqual([target.id])
-  expect(visits).toBeGreaterThanOrEqual(observed.length)
-  expect(visits).toBeLessThanOrEqual(8 * observed.length)
+  expect(targets.map(item => item.topicId)).toEqual([target.id, other.id])
+  expect(visits).toBe(observed.length)
 })
 
 async function chooseLibraryTopic() {
