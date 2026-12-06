@@ -1,4 +1,5 @@
 import { createHostContext } from './context/index.js'
+import { createHostContextStorageRecoverySource, hostContextStorageDirectory } from './context/storage-recovery.js'
 import { homeZoneId } from './mote-model.js'
 import { createAutomationAgentOwner, createHostAutomation } from './automation-owner.js'
 import { createMoteScheduleThreads, type InternalScheduleThread } from './mote-schedule-threads.js'
@@ -521,7 +522,12 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     const externalInputAuthority = options.externalInputAuthority ?? connectionOwner?.authority
     runtime = await startHeadlessAgentMux({ inputResources: { inspect: identity => fileUploads.inspect(identity), read: (identity, maxBytes) => fileUploads.read?.(identity, maxBytes) ?? Promise.resolve(null) }, ...(options.prepareExecutionEnvironment ? { prepareExecutionEnvironment: options.prepareExecutionEnvironment } : {}), store: options.store, socketPath: path, shutdown: options.shutdown ?? closeResources,
       terminalReplyProfile: 'xterm_sixel_identity',
-      recoverySources: [createDesktopStorageRecoverySource(() => desktopClient({ transport: 'unix' }))],
+      recoverySources: [
+        createDesktopStorageRecoverySource(() => desktopClient({ transport: 'unix' })),
+        ...(options.store instanceof AgentMuxFileAgentSessionStore
+          ? [createHostContextStorageRecoverySource(hostContextStorageDirectory(options.store.path))]
+          : [])
+      ],
       ...(options.relayGateway === undefined ? {} : { relayGateway: options.relayGateway }),
       meshEndpoint: deviceAccess.endpoint,
       ...(configurationPath ? { sessionExecutorConfiguration: (executorId: string) => readConfiguredExecutor(configurationPath, executorId) } : {}),

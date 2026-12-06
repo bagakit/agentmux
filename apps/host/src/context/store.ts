@@ -1,6 +1,8 @@
 import { query, around, type NativeAccount } from './human/query.js'
 import { DatabaseSync } from 'node:sqlite'
-import { chmodSync, statSync } from 'node:fs'
+import { chmodSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type ContextSource,
   type ContextSubscription, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -12,9 +14,66 @@ import { appendSignals, publicSignal, signalSchema, visibility, historyPage } fr
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
 
+export const CONTEXT_STORAGE_APPLICATION_ID = 0x414d5543
+export const CONTEXT_STORAGE_SCHEMA_VERSION = 1
+export const CONTEXT_STORAGE_QUOTA_BYTES = 256 * 1024 * 1024
+
+export type ContextStorageInspection = {
+  pageCount: number
+  pageSize: number
+  freelistPages: number
+  bytes: number
+  quotaBytes: number
+  overQuota: boolean
+  retention: 'all-context-facts'
+  facts: { signals: number; personalSignals: number; pastSignals: number; subscriptions: number; actions: number; deliveries: number }
+}
+
 const conflict = () => { throw new AgentMuxError('Keep the original subscription, user channel and operation. Inspect its original receipt.', 'INVALID_CONTROL_REQUEST') }
 export function denied(): never {
   throw new AgentMuxError('Use an active subscription for this exact Mote. Grants and action approvals require the local user.', 'CONTROL_PERMISSION_DENIED')
+}
+
+function identityPath(path: string) {
+  return path + '.sqlite-identity'
+}
+
+function readIdentity(path: string) {
+  try {
+    const value = readFileSync(identityPath(path), 'utf8').trim()
+    if (!/^[A-Za-z0-9_-]+$/u.test(value)) throw new AgentMuxError('The original User Context identity is unreadable. Preserve the database and restore its identity file.', 'CONTROL_UNAVAILABLE')
+    return value
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+function writeIdentity(path: string, value: string) {
+  const target = identityPath(path)
+  const existing = readIdentity(path)
+  if (existing !== null) {
+    if (existing !== value) throw new AgentMuxError('The User Context database and identity file disagree. Preserve both sources and restore the original owner.', 'CONTROL_UNAVAILABLE')
+    return
+  }
+  const temporary = `${target}.${randomUUID()}.tmp`
+  let handle: number | undefined
+  let directory: number | undefined
+  try {
+    writeFileSync(temporary, value + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    handle = openSync(temporary, 'r')
+    fsyncSync(handle)
+    closeSync(handle)
+    handle = undefined
+    renameSync(temporary, target)
+    directory = openSync(dirname(target), 'r')
+    fsyncSync(directory)
+    closeSync(directory)
+    directory = undefined
+  } finally {
+    if (handle !== undefined) closeSync(handle)
+    if (directory !== undefined) closeSync(directory)
+  }
 }
 
 /** One local owner. Channel checkpoints and consumer marks have different keys and commit boundaries. */
@@ -27,16 +86,35 @@ export class ContextStore {
   get hooks() {
     return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this))
   }
-  constructor(private readonly path: string) {}
+  constructor(private readonly path: string, private readonly quotaBytes = CONTEXT_STORAGE_QUOTA_BYTES) {}
   close() { this.closed = true; this.database?.close() }
-  get exists() { return !!this.database || !!statSync(this.path,{throwIfNoEntry:false}) }
+  get exists() { return !!this.database || !!statSync(this.path,{throwIfNoEntry:false}) || !!statSync(identityPath(this.path),{throwIfNoEntry:false}) }
   private get db() {
     if (this.closed) throw new AgentMuxError('Reopen the original User Context owner.', 'CONTROL_UNAVAILABLE')
     if (this.database) return this.database
+    const savedIdentity = this.path === ':memory:' ? null : readIdentity(this.path)
     const db = new DatabaseSync(this.path)
     try {
-      if (this.path !== ':memory:') chmodSync(this.path, 0o600)
+      if (this.path !== ':memory:') {
+        chmodSync(this.path, 0o600)
+        db.exec('PRAGMA busy_timeout = 0; PRAGMA journal_mode = DELETE; PRAGMA synchronous = EXTRA; PRAGMA foreign_keys = ON')
+      }
+      const applicationId = Number(db.prepare('PRAGMA application_id').get()?.application_id ?? 0)
+      const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+      const legacy = Number(db.prepare(`SELECT count(*) AS count FROM sqlite_master
+        WHERE type='table' AND name IN ('channels','subscriptions')`).get()?.count ?? 0) === 2
+      const hasIdentity = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_identity'").get()
+      if (applicationId !== 0 && applicationId !== CONTEXT_STORAGE_APPLICATION_ID ||
+          version > CONTEXT_STORAGE_SCHEMA_VERSION ||
+          savedIdentity !== null && !legacy && !hasIdentity ||
+          savedIdentity !== null && applicationId === 0 && !legacy ||
+          applicationId === CONTEXT_STORAGE_APPLICATION_ID && !hasIdentity)
+        throw new AgentMuxError('The original User Context database is unconfirmed. Preserve its identity and restore the original owner.', 'CONTROL_UNAVAILABLE')
       db.exec(`
+        PRAGMA application_id = ${CONTEXT_STORAGE_APPLICATION_ID};
+        PRAGMA user_version = ${CONTEXT_STORAGE_SCHEMA_VERSION};
+        CREATE TABLE IF NOT EXISTS context_identity (
+          incarnation TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS channels (
           source TEXT PRIMARY KEY, cursor TEXT, collected INTEGER, more INTEGER NOT NULL DEFAULT 0, issue TEXT);
         CREATE TABLE IF NOT EXISTS subscriptions (
@@ -64,6 +142,14 @@ export class ContextStore {
       `)
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_ready'").get())
         db.exec('CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id)')
+      let incarnation = db.prepare('SELECT incarnation FROM context_identity LIMIT 1').get()?.incarnation
+      if (typeof incarnation !== 'string') {
+        incarnation = randomUUID().replaceAll('-', '')
+        db.prepare('INSERT INTO context_identity(incarnation) VALUES (?)').run(incarnation)
+      }
+      if (savedIdentity !== null && savedIdentity !== incarnation)
+        throw new AgentMuxError('The User Context database and identity file disagree. Preserve both sources and restore the original owner.', 'CONTROL_UNAVAILABLE')
+      if (this.path !== ':memory:') writeIdentity(this.path, incarnation)
     } catch (error) { db.close(); throw error }
     this.database = db
     return db
@@ -73,6 +159,32 @@ export class ContextStore {
     db.exec('BEGIN IMMEDIATE')
     try { const result = write(db); db.exec('COMMIT'); return result }
     catch (error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error }
+  }
+  inspectStorage(quotaBytes = this.quotaBytes): ContextStorageInspection {
+    const db = this.db
+    const pageSize = Number(db.prepare('PRAGMA page_size').get()?.page_size ?? 0)
+    const pageCount = Number(db.prepare('PRAGMA page_count').get()?.page_count ?? 0)
+    const freelistPages = Number(db.prepare('PRAGMA freelist_count').get()?.freelist_count ?? 0)
+    const count = (table: string) => Number(db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count ?? 0)
+    const bytes = pageSize * pageCount
+    return {
+      pageCount, pageSize, freelistPages, bytes, quotaBytes, overQuota: bytes > quotaBytes, retention: 'all-context-facts',
+      facts: {
+        signals: count('signals'), personalSignals: count('personal_signals'), pastSignals: count('past_signals'),
+        subscriptions: count('subscriptions'), actions: count('actions'), deliveries: count('context_delivery')
+      }
+    }
+  }
+  ensureStorageQuota(quotaBytes = this.quotaBytes) {
+    const inspection = this.inspectStorage(quotaBytes)
+    if (inspection.overQuota)
+      throw new AgentMuxError('Human Context storage is over quota. Keep the original facts and perform an explicit retention review before collecting more data.', 'CONTEXT_STORAGE_QUOTA_EXCEEDED')
+    return inspection
+  }
+  compactStorage() {
+    const before = this.inspectStorage()
+    this.db.exec('VACUUM')
+    return { before, after: this.inspectStorage() }
   }
   grant({ expectedRetention, ...input }: Grant, mote: string) {
     const source = sourceKey(input.source), target = targetKey(input.target)
@@ -196,6 +308,7 @@ export class ContextStore {
       .run(issue ?? 'Collection unconfirmed. Check the original account and channel permissions, then retry context sync.',sourceKey(source),cursor)
   }
   append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
+    this.ensureStorageQuota()
     const key = sourceKey(access.source)
     this.transaction(db => {
       if ('generation' in access) {
