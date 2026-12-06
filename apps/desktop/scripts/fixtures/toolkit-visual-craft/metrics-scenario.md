@@ -18,4 +18,4 @@ console.log(evidence)
 JS
 ```
 
-依次观察宽窗数值、缩窄后的首批绘制、窄窗稳态、显式打开 Performance 与更多工具后的可读性，以及稳定后的明暗设置。采集核对原入口边界和打开浮窗时的焦点转移，PNG 仍需独立 Agent 查看。 [底栏指标呈现](../../../../../docs/design/presentation/settings-and-observation.md#toolkit-底栏指标) · [独立看图评审](../../../../../docs/guides/agent-visual-e2e-review.md)
+依次观察原宽窗数值、同时选择整机与 App、Runs 内存后的宽窗数值、缩窄后的首批绘制、窄窗稳态、显式打开 Performance 与更多工具后的可读性，以及稳定后的明暗设置。采集核对原入口边界和打开浮窗时的焦点转移，PNG 仍需独立 Agent 查看。 [底栏指标呈现](../../../../../docs/design/presentation/settings-and-observation.md#toolkit-底栏指标) · [独立看图评审](../../../../../docs/guides/agent-visual-e2e-review.md)
