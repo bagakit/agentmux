@@ -6224,7 +6224,8 @@ export class AgentMuxClient {
     return await this.kernel.observePreparedStartRetirement(prepared.createOperationId, runtime)
   }
 
-  private async assertRawTerminal(ref: AgentMuxRunRef, diagnostic?: InputPerformanceHandle): Promise<void> {
+  private async assertRawTerminal(run: AgentMuxRunRef, diagnostic?: InputPerformanceHandle): Promise<void> {
+    const ref = runRef(run.runId)
     let owned = !!this.registry.findByRun(ref) || this.registry.isRetiredRun(ref)
     if (!owned) {
       const start = diagnostic ? performance.now() : 0
@@ -6235,7 +6236,8 @@ export class AgentMuxClient {
       throw new AgentMuxError('This Run belongs to an Agent Session. Use its original semantic owner.', 'RUN_KIND_MISMATCH')
   }
 
-  private async runObservationSession(ref: AgentMuxRunRef): Promise<AgentMuxStoredAgentSession | undefined> {
+  private async runObservationSession(run: AgentMuxRunRef): Promise<AgentMuxStoredAgentSession | undefined> {
+    const ref = runRef(run.runId)
     if (!this.store.readAgentRunOwner) {
       if (this.registry.isRetiredRun(ref)) throw new AgentMuxError('The original Agent Run retired.', 'STALE_AGENT_SESSION_BINDING')
       const local = this.registry.findByRun(ref)
