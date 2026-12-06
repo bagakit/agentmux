@@ -751,6 +751,7 @@ const api: AgentMuxPreloadApi = {
     takeovers: input => ipcRenderer.invoke('sessions:takeovers', input),
     takeoverDeliver: input => ipcRenderer.invoke('sessions:takeoverDeliver', input),
     takeoverDeliverInspect: input => ipcRenderer.invoke('sessions:takeoverDeliverInspect', input),
+    takeoverAdvance: input => ipcRenderer.invoke('sessions:takeoverAdvance', input),
     takeoverCancel: input => ipcRenderer.invoke('sessions:takeoverCancel', input),
     takeoverCancelInspect: input => ipcRenderer.invoke('sessions:takeoverCancelInspect', input),
     continueCreation: input => ipcRenderer.invoke('sessions:continueCreation', input),

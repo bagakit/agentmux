@@ -1135,6 +1135,7 @@ const mockApi: AgentMuxDesktopApi = {
     takeovers: async () => { throw new Error('Recorded Takeover destinations require the original desktop Core. The Agent and its source remain available.') },
     takeoverDeliver: async () => { throw new Error('Delivering an existing-Agent Takeover requires its original desktop Core. The request and original work remain available.') },
     takeoverDeliverInspect: async () => { throw new Error('Checking an existing-Agent Takeover requires its original desktop Core. The request and original work remain available.') },
+    takeoverAdvance: async () => { throw new Error('The original Takeover owner is unavailable in this web preview.') },
     takeoverCancel: async () => { throw new Error('Cancelling this Takeover requires its original desktop Core. The request and original work remain available.') },
     takeoverCancelInspect: async () => { throw new Error('Checking this Takeover cancellation requires its original desktop Core. Its original request is retained.') },
     dispatches: async () => { throw new Error('Original supervised collaboration records require the connected desktop Host. The Session and existing records remain available.') },

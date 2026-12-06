@@ -11,6 +11,7 @@ import { agentOperationKey, checkRetainedFork, continueSessionRestart, dismissAg
 import { observedForkChild } from '../lib/agent-current-fork'
 import { stopSessionInBackground } from '../lib/session-stop-background'
 import { canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetainedTakeoverRecord } from '../lib/agent-operation'
+import { sourceActions } from '../lib/takeover-actions'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
@@ -74,12 +75,13 @@ function remainingHandoff(operation: Operation) {
   if (historical && !ready) return
   const actions = transfer ? close ? '转移 Automation 和关闭原会话' : '转移 Automation' : '关闭原会话'
   const next = transfer && close ? '待转移并关闭' : '待' + actions
-  const delivered = historical ? '新 Agent 已收到交接。请核对' : '新 Agent 已就绪。还需'
+  const delivered = historical ? '新 Agent 已收到交接。' : '新 Agent 已就绪。'
+  const automatic = sourceActions(operation)
   return {
     ready,
     status: !ready ? '交接待确认' : historical ? '交接已送达 · 后续待核对' : '交接已送达 · ' + next,
-    summary: !ready ? '新 Agent 已创建，尚未确认就绪。' + actions + '仍待确认。'
-      : delivered + actions + '。继续时不会重发交接消息。',
+    summary: !ready ? '新 Agent 已创建，尚未确认就绪。' + (automatic ? '确认后将自动' + actions + '。' : actions + '仍待确认。')
+      : delivered + (automatic ? '系统会自动核对状态，按原选择' : '请核对') + actions + '，不会重发交接消息。',
     action: transfer && close ? '继续转移并关闭原会话' : '继续' + actions
   }
 }

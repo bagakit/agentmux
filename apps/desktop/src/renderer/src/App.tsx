@@ -4,6 +4,7 @@ import { useWorkbenchWindows, WorkbenchWindowNotices, focusWorkbenchWindow } fro
 import { GitHistoryProvider } from './features/git/history/GitHistoryContext'
 import { workspaceZoneContext } from './lib/workspace-zone-context'
 import { verifySavedDeviceIdentity } from './lib/saved-mesh-devices'
+import { observeTakeoverActions } from './lib/takeover-actions'
 import { observeNotebookLibrary } from './lib/notebook-library'
 import { observeLastSeenBrowserFavicons } from './lib/browser-last-seen-favicons'
 import { ExecutorIdentityContext } from './components/AgentAvatar'
@@ -120,6 +121,7 @@ function useStableWorkbenchViewTargets(current: WorkbenchViewTargets): Workbench
 export function App() { return <SpaceSourceReaders><AppBody /><BrowserPageContextMenuHost /></SpaceSourceReaders> }
 
 function AppBody() {
+  useEffect(() => observeTakeoverActions(), [])
   useEffect(() => observeNotebookLibrary(), [])
   useEffect(() => {
     const controller = new AbortController()

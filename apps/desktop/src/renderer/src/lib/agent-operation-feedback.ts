@@ -99,7 +99,7 @@ export function settleAgentCreation(operation: AgentOperationFeedback, report: A
   }
   const closeOperation = report.agent?.takeover?.source.closeOperationId
   const transferOperation = report.agent?.takeover?.source.automationOperationId
-  if (closeOperation && !report.sourceStop && current?.report?.sourceStop && current.report.requestId === report.requestId)
+  if (closeOperation && !report.sourceStop && current?.report?.sourceStop?.operationId === closeOperation && current.report.requestId === report.requestId)
     report = { ...report, sourceStop: current.report.sourceStop }
   if (transferOperation && !report.automationTransfer && current?.report?.automationTransfer?.operationId === transferOperation && current.report.requestId === report.requestId)
     report = { ...report, automationTransfer: current.report.automationTransfer }
