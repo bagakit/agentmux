@@ -632,7 +632,14 @@
     "note-link-navigation": "apps/desktop/test/note-attachment-navigation.test.tsx",
     "goal-guidance-cost": "apps/desktop/test/goal-related-consumer-cost.test.tsx",
     "goal-workflow-navigation": "apps/desktop/test/goals-page-maturity.test.tsx",
-    "goal-scope-reading": "apps/desktop/test/goal-review-reading.test.tsx"
+    "goal-scope-reading": "apps/desktop/test/goal-review-reading.test.tsx",
+    "project-topic-membership": "apps/desktop/test/project-rail-hierarchy.test.tsx",
+    "topic-activity-cost": "apps/desktop/test/space-navigation-redesign.test.tsx",
+    "project-home-recovery": "apps/desktop/test/project-home-surface.test.tsx",
+    "project-topic-management": "apps/desktop/test/project-topic-lifecycle.test.tsx",
+    "project-work-context": "apps/desktop/test/work-context.test.tsx",
+    "project-actions": "apps/desktop/test/topic-object-menu.test.tsx",
+    "workspace-directory-retry": "apps/desktop/test/remote-workspace-read-resilience.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -820,7 +827,9 @@
       "session-history-reconnect",
       "note-draft-encoding",
       "goal-guidance-cost",
-      "goal-workflow-navigation"
+      "goal-workflow-navigation",
+      "project-topic-membership",
+      "topic-activity-cost"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1093,7 +1102,14 @@
       "focus-topic-device",
       "focus-topic-appearance",
       "note-link-navigation",
-      "goal-scope-reading"
+      "goal-scope-reading",
+      "project-topic-membership",
+      "topic-activity-cost",
+      "project-home-recovery",
+      "project-topic-management",
+      "project-work-context",
+      "project-actions",
+      "workspace-directory-retry"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1152,5 +1168,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "ce44c93cf1a9dcd22f180b4160b500cade140657cf5ff01de0609a6242a4de1a"
+  "revision": "932461aef622a241c13172edda8031f5fd892356553e6def4464b83f840e740c"
 }
