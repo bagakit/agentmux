@@ -79,7 +79,8 @@ workflows and proof verification with `goal plan verify`.
 Read `planState.scopeReview` before assigning more work. Check each candidate
 against the current artifact and original criteria. Use an evidenced `retire`
 decision for redundant work only. See `goal plan revise --help`.
-For a Loop paused on unconfirmed subsequent input, use `goal continuation-action`
+On a waiting Loop, read `goalLoop.pauseReason`. When `canCheckDelivery` is true,
+first inspect the original Loop and revision. Use `goal continuation-action`
 with `--action check` to inspect the frozen operation. Keep working on independent
 reports and plan decisions without resending that input.
 
@@ -100,6 +101,9 @@ Read the original Goal after Ticket review. Compare each current criterion with 
 reported checks and evidence. If a report or proof is missing, verify the original
 delivery and record new evidence there. For an unresolved check, name the missing fact,
 responsible party and condition for resuming. Avoid repeated reminders and duplicate Tickets.
+Match `resultScope.submissionId` to the current report. For each criterion in
+`resultScope.ticketOnly`, check the whole outcome against the original Goal.
+A signed delivery can cover a narrower change. Record any missing check or counterexample.
 Request acceptance only for a current, verifiable report. Identify any remaining gaps
 and the specific decision they require.
 
