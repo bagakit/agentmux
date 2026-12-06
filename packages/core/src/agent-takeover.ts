@@ -1,5 +1,6 @@
 export { takeoverCancellationRecord } from './agent-takeover-cancellation-record.js'
 export * from './agent-takeover-cancellation.js'
+import { sameAgentInputKey } from './agent-input-identity.js'
 import { matchesTakeoverInputStatus } from './agent-takeover-input-status.js'
 import { parseAgentNativeResumeSource } from './agent-native-sessions.js'
 import type { AgentNativeResumeSource } from './types.js'
@@ -200,6 +201,27 @@ export type AgentTakeoverDeliveryResult = AgentTakeoverDelivery & {
   automationTransfer?: TakeoverAutomationReceipt
   sourceStop?: AgentMuxAgentStopReceipt
   issues: string[]
+}
+
+/** An input read can explain an existing delivery. It cannot confirm the handoff,
+ * authorize source actions or establish completion of the transferred work. */
+export function takeoverConversationProgress(result: AgentTakeoverDeliveryResult,
+  input: import('./agent-input-wait.js').AgentInputSubmissionReceipt | null) {
+  const key = result.inputKey
+  if (!key || result.handoff !== 'confirmed' || !input || input.persistence !== 'confirmed' ||
+      !sameAgentInputKey(input.key, key) || !sameAgentInputKey(input.ref.key, key) ||
+      input.status !== result.inputStatus) return 'unconfirmed'
+  if (input.nativeAdoption?.state === 'observed') return 'observed'
+  const record = input.admission, claim = record?.admission
+  if (input.status === 'admitted' && record?.agentSessionId === key.agentSessionId && record.run.runId === key.expectedRun.runId &&
+      claim?.submissionId === key.submissionId && claim.transport === 'native' && claim.acknowledged &&
+      claim.native.outcome === 'admitted' && claim.native.queuedSubmissionId && claim.native.plan.operation === 'queue-idle') {
+    const native = record.nativeResult
+    if (native && 'correlation' in native && native.correlation.kind === 'native-adoption' &&
+        native.correlation.queuedSubmissionId === claim.native.queuedSubmissionId) return 'observed'
+    return 'queued-for-idle'
+  }
+  return 'unconfirmed'
 }
 
 export function parseAgentTakeoverDelivery(value: unknown): AgentTakeoverDelivery {
