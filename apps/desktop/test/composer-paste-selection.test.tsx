@@ -139,9 +139,29 @@ it('a paste during IME composition leaves the active edit and original image han
   await act(async () => { input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '正在输入' })) })
   expect(editor().view.composing).toBe(true)
   await paste('', true)
+  await act(async () => new Promise(resolve => queueMicrotask(resolve)))
   expect(dom.draft()).toBe('alpha omega')
   expect(save).not.toHaveBeenCalled()
   expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toBe('')
+  await act(async () => { input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })) })
+})
+
+it.each([false, true])('IME candidate confirmation never submits the current Session or Launcher draft', async launcher => {
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  await mount(launcher)
+  const input = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  const before = dom.draft(launcher ? 'region' : 'agent-1')
+  await act(async () => {
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: 'zh' }))
+    input.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: 'zhong' }))
+    input.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true
+    }))
+  })
+  expect(submit).not.toHaveBeenCalled()
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.draft(launcher ? 'region' : 'agent-1')).toBe(before)
   await act(async () => { input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })) })
 })
 
@@ -195,6 +215,30 @@ it.each([false, true])('file picker preserves its captured insertion and newer e
   expect(expandComposerInput(dom.draft(launcher ? 'region' : 'agent-1')!).text).toBe('new alpha @a.ts @b.ts omega')
 })
 
+it.each([false, true])('file drag inserts at the drop caret and remains undoable in Agent/Launcher %s', async launcher => {
+  const first = _hygiene_fixturePath('repo/a.ts')
+  const second = _hygiene_fixturePath('repo/b.ts')
+  vi.spyOn(api.ui, 'pathForFile').mockImplementation(file => _hygiene_fixturePath(`repo/${file.name}`))
+  await mount(launcher)
+  const area = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  await select(7)
+  vi.spyOn(area.editor.view, 'posAtCoords').mockReturnValue({ pos: area.editor.state.selection.from, inside: 0 })
+  const files = [
+    new File(['a'], 'a.ts', { type: 'text/plain' }),
+    new File(['b'], 'b.ts', { type: 'text/plain' })
+  ]
+  const event = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 30, clientY: 20 })
+  Object.defineProperty(event, 'dataTransfer', { value: { files, types: ['Files'], getData: () => '' } })
+  await act(async () => { area.dispatchEvent(event) })
+  expect(event.defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(expandComposerInput(dom.draft(launcher ? 'region' : 'agent-1')!).text).toBe('alpha @a.ts @b.ts omega'))
+  expect(area.editor.state.selection.from).toBeGreaterThan(7)
+  await act(async () => { expect(area.editor.commands.undo()).toBe(true) })
+  expect(dom.draft(launcher ? 'region' : 'agent-1')).toBe('alpha omega')
+  expect(first.split('/').slice(-2)).toEqual(['repo', 'a.ts'])
+  expect(second.split('/').slice(-2)).toEqual(['repo', 'b.ts'])
+})
+
 it('capture inserts into the selection rather than appending after the whole draft', async () => {
   vi.spyOn(api.ui, 'captureScreenshot').mockResolvedValue(path)
   vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
@@ -241,4 +285,32 @@ it.each([
   expect(dom.draft()).toBe(left + '\n\n新' + right)
   await act(async () => editor().commands.undo())
   expect(dom.draft()).toBe(seed)
+})
+
+it.each([false, true])('cross-paragraph replacement keeps an image boundary, caret and undo/redo in Agent/Launcher %s', async launcher => {
+  const image = '@' + _hygiene_fixturePath('home/.agentmux/pasted/shot.png')
+  vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
+  const seed = `${image}\none two\nthree tail`
+  await mount(launcher, seed)
+  const area = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  const start = { value: -1 }, end = { value: -1 }
+  area.editor.state.doc.descendants((node, position) => {
+    if (!node.isText) return
+    if (node.text === 'one two') start.value = position
+    if (node.text === 'three tail') end.value = position + 'three'.length
+  })
+  expect(start.value).toBeGreaterThan(0)
+  expect(end.value).toBeGreaterThan(start.value)
+  await act(async () => {
+    area.editor.commands.setTextSelection({ from: start.value, to: end.value })
+    area.editor.commands.focus()
+    area.editor.commands.insertContent('替换\n新')
+  })
+  const owner = launcher ? 'region' : 'agent-1'
+  expect(dom.draft(owner)).toBe(`${image}\n替换\n新 tail`)
+  expect(document.activeElement).toBe(area)
+  await act(async () => { expect(area.editor.commands.undo()).toBe(true) })
+  expect(dom.draft(owner)).toBe(seed)
+  await act(async () => { expect(area.editor.commands.redo()).toBe(true) })
+  expect(dom.draft(owner)).toBe(`${image}\n替换\n新 tail`)
 })
