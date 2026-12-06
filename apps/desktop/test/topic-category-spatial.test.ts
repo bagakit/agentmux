@@ -185,6 +185,45 @@ describe('Topic Category uses original Core identities through local migration',
     await expect(f.owner.migrateApply(preview.spatialRevision)).rejects.toMatchObject({ code: 'TOPIC_MIGRATION_UNCONFIRMED' })
     expect(await f.state.read()).toEqual(original)
   })
+  it('classifies a Topic once and preserves a foreign Category display when replacing its original owner', async () => {
+    const f = await fixture()
+    const { zoneId } = await f.owner.ensureTopic(f.topic)
+    const directoryPath = join(f.root, 'research')
+    const destination = { ...f.category, categoryId: '11111111-1111-4111-8111-111111111111', directoryPath,
+      spaceId: directoryIdentity('local', directoryPath) }
+    const reference = { ...destination, hostId: 'another', spaceId: directoryIdentity('another', directoryPath) }
+    f.categories.push(destination)
+    await f.owner.ensureCategory(destination)
+    await f.owner.ensureCategory(reference)
+    const before = await f.state.bind({ kind: 'zone-space', zoneId, spaceId: reference.spaceId }, false)
+    const previousCategorySpaceIds = [f.category.spaceId, reference.spaceId]
+    expect((await f.owner.ensureTopic(f.topic, destination.categoryId)).categorySpaceIds).toEqual(previousCategorySpaceIds)
+    expect(await f.state.read()).toEqual(before)
+    const moved = await f.owner.moveTopic(f.topic.id, destination.categoryId, before.revision)
+    expect(moved.previousCategorySpaceIds).toEqual(previousCategorySpaceIds)
+    expect(moved.categorySpaceIds).toEqual([reference.spaceId, destination.spaceId])
+    expect((await f.owner.inspect(f.topic)).categorySpaceIds).toEqual(moved.categorySpaceIds)
+    const restored = await restartRead(f.state.path)
+    expect(restored.graph.bindings).toContainEqual({ spaceId: reference.spaceId, zoneId })
+    expect(restored.graph.tabs).toEqual(before.graph.tabs)
+    expect(restored.graph.regions).toEqual(before.graph.regions)
+    expect(restored.graph.resources['tab:original-chat']).toEqual(before.graph.resources['tab:original-chat'])
+  })
+  it('does not discard a second local Category binding while its Core description is unavailable', async () => {
+    const f = await fixture()
+    const { zoneId } = await f.owner.ensureTopic(f.topic)
+    const directoryPath = join(f.root, 'second')
+    const second = { ...f.category, categoryId: '11111111-1111-4111-8111-111111111111', directoryPath,
+      spaceId: directoryIdentity('local', directoryPath) }
+    f.categories.push(second)
+    const current = (await f.state.read())!
+    current.graph.bindings.push({ zoneId, spaceId: second.spaceId })
+    const before = await f.state.commit({ expectedRevision: current.revision, graph: current.graph })
+    const unknown = { code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }
+    await expect(f.owner.moveTopic(f.topic.id, second.categoryId, before.revision)).rejects.toMatchObject(unknown)
+    await expect(f.owner.ensureTopic(f.topic, second.categoryId)).rejects.toMatchObject(unknown)
+    expect(await f.state.read()).toEqual(before)
+  })
   it('transfers only the exact Topic classification while retaining legal Mote references and sibling Zones', async () => {
     const f = await fixture(); await f.owner.migrateApply(1)
     const directoryPath = join(scratchTopicStorageRoots(f.workspace.path).topics, 'category--11111111-1111-4111-8111-111111111111')

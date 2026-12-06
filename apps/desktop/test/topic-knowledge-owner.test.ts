@@ -270,6 +270,40 @@ describe('Topic knowledge content owner uses original files and Core membership'
     expect(result.category).toMatchObject({ title, spaceId: first.category.spaceId, directoryPath: first.category.directoryPath })
     expect(await readFile(join(first.category.directoryPath, 'category.md'), 'utf8')).toBe('# ' + title + '\n\nKeep original context and references.\n')
   })
+  it('keeps every binding on an ambiguous move and retries the same Topic after resolving the reference', async () => {
+    const f = await fixture(), socketPath = join(f.root, 'control.sock')
+    const server = new AgentMuxControlServer({ socketPath, spatialState: f.state, coreClients: () => [], topics: f.owner })
+    servers.push(server); await server.start()
+    const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+    try {
+      const { topic } = await client.call('topic.create', { topicId: 'view:shared', title: 'Shared' })
+      const { category } = await client.call('topic.category.create', { categoryId: CATEGORY, title: 'Additional' })
+      const { category: target } = await client.call('topic.category.create', {
+        categoryId: '22222222-2222-4222-8222-222222222222', title: 'Destination'
+      })
+      const { topicId, zoneId } = topic
+      const binding = { kind: 'zone-space' as const, spaceId: category.spaceId, zoneId }
+      await client.call('space.bind', { operationId: 'add-reference', binding })
+      const before = (await f.state.read())!
+      const bytes = await readFile(join(topic.directoryPath, 'topic.md'))
+      expect((await client.call('project.ls', {})).topics).toMatchObject([{ topicId, ownerSpaceId: null }])
+      const move = { topicId, categoryId: target.categoryId, expectedRevision: before.revision }
+      const code = 'PROJECT_TOPIC_OWNER_UNKNOWN'
+      await expect(client.call('topic.move', move)).rejects.toMatchObject({ code })
+      const cli = await runCompiledObjectCli(['topic', 'move', '--topic', topicId, '--category', category.categoryId,
+        '--revision', String(before.revision)], objectCliEnvironment(f.root))
+      expect(cli.code).toBe(1)
+      expect(JSON.parse(cli.stderr)).toMatchObject({ error: { code } })
+      expect(await f.state.read()).toEqual(before)
+      expect(await readFile(join(topic.directoryPath, 'topic.md'))).toEqual(bytes)
+      await client.call('space.unbind', { operationId: 'remove-reference', binding })
+      const original = (await client.call('topic.inspect', { topicId })).topic!
+      expect(original.categorySpaceIds).toEqual(topic.categorySpaceIds)
+      const moved = await client.call('topic.move', { ...move, expectedRevision: original.spatialRevision })
+      expect(moved.topic).toMatchObject({ topicId, zoneId, categorySpaceIds: [target.spaceId] })
+      expect((await client.call('project.ls', {})).topics).toMatchObject([{ topicId, zoneId, ownerSpaceId: target.spaceId }])
+    } finally { await client.dispose() }
+  })
   it('creates a Topic in 未分类, discovers only ordinary Topics and moves its original Zone', async () => {
     const f = await fixture()
     await f.scratch.ensureMote(f.workspace, 'view:actual-mote')
