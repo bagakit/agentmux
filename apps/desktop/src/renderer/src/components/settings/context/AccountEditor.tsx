@@ -1,3 +1,4 @@
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
@@ -88,7 +89,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
       <summary><strong>{adapter.name}</strong> <span>Verified</span></summary>
       <div role="status">Verified user <code>{verified.accountId}</code> {checkButton}</div>
     </details>
-    <Button onClick={changeAccount}>Change account</Button>
+    <Button onClick={changeAccount}><SemanticIcon name="action.edit" size={13} aria-hidden="true" />Change account</Button>
   </div>
   return <div className="context-account-picker" data-account-editor={adapter.id}>
     <div className="context-line">

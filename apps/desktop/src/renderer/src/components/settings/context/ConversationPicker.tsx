@@ -120,7 +120,7 @@ export function useConversationPicker(account: Account | undefined) {
 }
 
 export function ConversationPicker({ picker, choice, onSelect, children }: {
-  picker: ReturnType<typeof useConversationPicker>; choice: ConversationChoice; onSelect(value: ConversationChoice): void; children: ReactNode
+  picker: ReturnType<typeof useConversationPicker>; choice: ConversationChoice; onSelect(value: ConversationChoice): void; children?: ReactNode
 }) {
   const { account, open, show } = picker
   const focusManual = useRef(false)
@@ -137,14 +137,14 @@ export function ConversationPicker({ picker, choice, onSelect, children }: {
         {choice && !manual && <div className="conversation-choice" role="status"><ConversationLabel item={choice} /></div>}
         <Button ref={trigger} aria-expanded={open} variant={choice === undefined && !open ? 'primary' : 'secondary'}
           onClick={() => open ? close() : show(true)}>
-          {!open && !choice && <SemanticIcon name="action.search" size={15} aria-hidden="true" />}
+          {!open && <SemanticIcon name={choice && !manual ? 'action.edit' : 'action.search'} size={13} aria-hidden="true" />}
           {open ? 'Close list' : choice && !manual ? 'Change conversation' : 'Browse conversations'}
         </Button>
-        {(choice === undefined || open) && <button className="conversation-picker__manual" type="button" onClick={() => {
+        {(choice === undefined || open) && <Button onClick={() => {
           show(false)
           focusManual.current = true
           onSelect(channelId)
-        }}>Enter ID</button>}
+        }}>Enter ID</Button>}
       </div>
       {open ? <ConversationList account={account} selected={channelId} close={close} choose={item => { onSelect(item); close() }} /> :
         manual && <div>
@@ -157,7 +157,7 @@ export function ConversationPicker({ picker, choice, onSelect, children }: {
           <ConversationIdHelp adapterId={account.adapterId} />
         </div>}
     </div>}
-    <div hidden={open} className="conversation-picker__next">{children}</div>
+    {children && <div hidden={open} className="conversation-picker__next">{children}</div>}
   </>
 }
 
