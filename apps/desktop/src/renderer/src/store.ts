@@ -12961,9 +12961,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const previous = state.scratchTopicSnapshots[workspaceId]
     const targetId = previous?.scope === scope && previous.topics !== null ? topicId : undefined
     const pending = scratchTopicReads.get(workspaceId)
-    if (pending?.scope === scope) return force
-      ? pending.promise.then(() => get().refreshScratchTopics(workspaceId, true, topicId))
-      : pending.promise
+    if (pending?.scope === scope && !force) return pending.promise
     if (!force && previous?.scope === scope && previous.topics !== null && !previous.reading) return Promise.resolve()
     set(current => ({ scratchTopicSnapshots: { ...current.scratchTopicSnapshots, [workspaceId]: {
       scope, revision, topics: previous?.scope === scope ? previous.topics : null,
@@ -12992,7 +12990,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             ...(topic.kind === 'topic' ? {} : observeMoteArchive(topic.moteArchive, previousTopic, topic.readError)) }
         }
         // Archive read failure is advisory; it neither erases SOUL nor revives an archived Mote.
-        return topic.moteArchive?.state === 'unknown' ? { ...topic, ...observeMoteArchive(topic.moteArchive, previousTopic) } : topic
+        if (topic.moteArchive?.state === 'unknown') return { ...topic, ...observeMoteArchive(topic.moteArchive, previousTopic) }
+        if (topic.moteArchive === undefined && topic.kind !== 'topic' && previousTopic?.moteArchive) {
+          return { ...topic, moteArchive: previousTopic.moteArchive, ...(previousTopic.moteArchiveIssue ? { moteArchiveIssue: previousTopic.moteArchiveIssue } : {}) }
+        }
+        return topic
       })
       if (targetId) {
         const updated = facts.find(topic => topic.id === targetId)
@@ -13074,7 +13076,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           } } } : {}) }
       })
       if (get().config?.workspaces.some(item => item.id === workspaceId && scratchTopicsScope(item) === scope))
-        await get().refreshScratchTopics(workspaceId, true, topicId)
+        await get().refreshScratchTopics(workspaceId, true)
     } catch (error) { get().reportError(error); throw error }
   },
   async createScratchTopic(preset, initialRequest, knowledge, options) {
@@ -13241,10 +13243,24 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const remember = (snapshot: ScratchTopicSnapshot) => set(current => {
       const scope = scratchTopicsScope(workspace), previous = current.scratchTopicSnapshots[workspace.id]
       const topics = previous?.scope === scope ? previous.topics ?? [] : []
+      const previousTopic = topics.find(topic => topic.id === snapshot.id)
+      const observed = snapshot.kind === 'topic'
+        ? snapshot
+        : snapshot.moteArchive?.state === 'unknown'
+          ? { ...snapshot, ...observeMoteArchive(snapshot.moteArchive, previousTopic, snapshot.readError) }
+          : snapshot.moteArchive === undefined && previousTopic?.moteArchive
+            ? { ...snapshot, moteArchive: previousTopic.moteArchive, ...(previousTopic.moteArchiveIssue ? { moteArchiveIssue: previousTopic.moteArchiveIssue } : {}) }
+            : snapshot
+      const retainedIdentity = previousTopic?.identityDirectoryPath && !observed.identityDirectoryPath
+        ? { ...observed, directoryPath: previousTopic.directoryPath, topicPath: previousTopic.topicPath,
+            identityDirectoryPath: previousTopic.identityDirectoryPath,
+            ...(previousTopic.physicalDirectoryPath ? { physicalDirectoryPath: previousTopic.physicalDirectoryPath } : {}),
+            ...(previousTopic.confirmedDirectoryPaths ? { confirmedDirectoryPaths: previousTopic.confirmedDirectoryPaths } : {}) }
+        : observed
       return { scratchTopicSnapshots: { ...current.scratchTopicSnapshots, [workspace.id]: {
         scope, revision: previous?.revision ?? 0, reading: previous?.reading ?? false, discoveryError: previous?.discoveryError ?? null, error: previous?.error ?? null,
-        topics: topics.some(topic => topic.id === snapshot.id)
-            ? topics.map(topic => topic.id === snapshot.id ? snapshot : topic) : [...topics, snapshot] } } }
+        topics: topics.some(topic => topic.id === retainedIdentity.id)
+            ? topics.map(topic => topic.id === retainedIdentity.id ? retainedIdentity : topic) : [...topics, retainedIdentity] } } }
     })
     const selectObject = (current: AppState, snapshot: ScratchTopicSnapshot, targetTabId?: string): AgentMuxDesktopSpaceSelection => {
       const address = topicSpatialAddress(current.config, snapshot, current.spaceZoneBindings, current.topicCategories)
