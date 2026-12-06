@@ -321,20 +321,22 @@ it('retains unmatched opening brackets typed before a file in the saved draft, r
 it('measures the caret once for a whole batch of mounted references and releases the observer', async ({ task }) => {
   const batches = new Set<ResizeObserverCallback>()
   const targets = new Set<Element>()
+  const observed = new Set<Element>()
   vi.stubGlobal('ResizeObserver', class {
     constructor(private notify: ResizeObserverCallback) {}
     observe(target: Element) {
-      if (!target.classList.contains('composer-file')) return
-      targets.add(target)
+      observed.add(target)
+      if (target.classList.contains('composer-file')) targets.add(target)
       batches.add(this.notify)
     }
-    unobserve(target: Element) { targets.delete(target) }
-    disconnect() { batches.delete(this.notify) }
+    unobserve(target: Element) { targets.delete(target); observed.delete(target) }
+    disconnect() { batches.delete(this.notify); observed.clear() }
   })
   try {
     const file = semantic.encodeSemanticReference({ kind: 'file', token: '', label: 'index', reference: 'index.ts' })
     const { field, editor } = await mount((file + ' ').repeat(64) + 'end')
     expect(targets.size).toBe(64)
+    expect(observed.has(field)).toBe(true)
     expect(batches.size).toBe(1)
     Object.defineProperties(field, { scrollHeight: { value: 800 }, clientHeight: { value: 80 } })
     vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 80))
@@ -347,7 +349,21 @@ it('measures the caret once for a whole batch of mounted references and releases
     expect(layout.measurements).toBe(1)
     await act(async () => { editor.commands.clearContent() })
     expect(targets.size).toBe(0)
+    expect(observed.size).toBe(0)
     expect(batches.size).toBe(0)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('does not mount reference layout observation for a draft without references', async () => {
+  const observed = new Set<Element>()
+  vi.stubGlobal('ResizeObserver', class {
+    observe(target: Element) { observed.add(target) }
+    unobserve(target: Element) { observed.delete(target) }
+    disconnect() { observed.clear() }
+  })
+  try {
+    await mount('plain draft')
+    expect(observed.size).toBe(0)
   } finally { vi.unstubAllGlobals() }
 })
 
