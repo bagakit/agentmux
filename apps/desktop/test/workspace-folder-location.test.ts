@@ -78,3 +78,25 @@ it.skipIf(process.platform !== 'darwin')('an explicit folder choice establishes 
   expect(workspace?.folderIdentity).not.toEqual(f.workspace.folderIdentity)
   expect(await checkLocalFolder(f.workspace.id, owner)).toEqual({ status: 'current', workspace })
 })
+
+it.skipIf(process.platform !== 'darwin')('refreshes a remounted volume once and refuses a different UUID at the same address', async () => {
+  const f = await fixture()
+  const owner = f.owner()
+  const original = f.workspace.folderIdentity!
+  expect(original.volumeUuid).toBeTruthy()
+  const replace = async (folderIdentity: typeof original) => {
+    await owner.update(current => ({ ...current, workspaces: current.workspaces.map(item =>
+      item.id === f.workspace.id ? { ...item, folderIdentity } : item) }))
+    await f.reload()
+    f.save.mockClear()
+  }
+  await replace({ ...original, volume: [original.volume[0] ^ 1, original.volume[1]] })
+  expect(await checkLocalFolder(f.workspace.id, owner)).toEqual({ status: 'updated', workspace: f.workspace })
+  expect(await checkLocalFolder(f.workspace.id, owner)).toEqual({ status: 'current', workspace: f.workspace })
+  expect(f.save).toHaveBeenCalledOnce()
+
+  await replace({ ...original, volumeUuid: '11111111-1111-4111-8111-111111111111' })
+  expect(await checkLocalFolder(f.workspace.id, owner)).toMatchObject({ status: 'unconfirmed' })
+  await expect(registerWorkspace({ hostId: 'local', path: f.original }, owner, () => true)).rejects.toThrow(/different folder/)
+  expect(f.save).not.toHaveBeenCalled()
+})

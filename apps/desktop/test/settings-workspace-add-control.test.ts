@@ -55,7 +55,7 @@ import { configOwnerFixture, deferred } from './helpers/config-owner-fixture.js'
 const directories: string[] = []
 const envelope = { requestId: 'owned-workspace-add', schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION } as const
 async function fixture(files = settingsWorkspaceFiles()) {
-  const root = await mkdtemp(join(tmpdir(), 'amux-workspace-add-'));directories.push(root);ipc.root=root
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-workspace-add-')));directories.push(root);ipc.root=root
   await prepareSettingsIpcDirectory(root)
   const store = new ConfigStore(join(root, 'config.json'))
   const initial = await store.save({ ...structuredClone(DEFAULT_CONFIG), workspaces: [
@@ -161,8 +161,14 @@ describe('Workspace registration owns current Main facts for UI and public CLI',
    expect(b.item.id).toBe(a.id);expect(b.changed).toBe(false)
    expect(f.save).toHaveBeenCalledTimes(1);expect(f.prepare).toHaveBeenCalledTimes(1);expect(f.publications).toHaveLength(1)
    const [c,d]=await Promise.all([f.cli({hostId:'local',path:join(f.root,'one')}),f.invoke<WorkspaceRecord>('workspaces:add',{hostId:'local',path:join(f.root,'two')})])
-   expect((await f.current()).workspaces.map(item=>item.id)).toEqual(['__scratch__',a.id,c.item.id,d.id])
-   expect(f.publications).toHaveLength(3)
+   // Independent Host observations can finish in either order. Publication order
+   // must still match the committed queue and retain both distinct registrations.
+   const current=(await f.current()).workspaces.map(item=>item.id)
+   expect(current.slice(0,2)).toEqual(['__scratch__',a.id])
+   expect(current.slice(2).sort()).toEqual([c.item.id,d.id].sort())
+   expect(f.publications.map(config=>config.workspaces.map(item=>item.id))).toEqual([
+    current.slice(0,2),current.slice(0,3),current
+   ])
   }finally{await f.dispose()}
  })
  it('shares native folder registration, leaves cancelled/duplicate selections unchanged and keeps the dialog outside the owner queue',async()=>{

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import '../scripts/fixtures/mote-navigation-footer/atomic-move.setup'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -47,7 +47,7 @@ describe('survey-directory: actual GUI creation consumer', () => {
     const f = await seed()
     useAppStore.setState({ surveyProfileView: { kind: 'profile', profileId: '22222222-2222-4222-8222-222222222222' } })
     const context = await prepareBrowserAgentCreationContext(f.browser, 'survey')
-    expect(context.profileLabel).toBe('Actual Profile'); expect(context.workspace?.path).toBe(join(f.home, '.agentmux/survey', P1))
+    expect(context.profileLabel).toBe('Actual Profile'); expect(context.workspace?.path).toBe(join(await realpath(f.home), '.agentmux/survey', P1))
     await createBrowserAgent('page', source, 'survey', { expectedExecution: { hostId: 'local', path: context.workspace!.path }, split: 'down' })
     expect(f.execute).toHaveBeenCalledOnce()
     const [request, , options] = f.execute.mock.calls[0]!
@@ -74,7 +74,7 @@ describe('survey-directory: actual GUI creation consumer', () => {
       await act(async()=>vi.waitFor(()=>expect(f.execute).toHaveBeenCalledOnce()))
       const [request]=f.execute.mock.calls[0]!
       const resource=useAppStore.getState().config!.workspaces.find(item=>item.id===request.content.executionWorkspaceId)
-      expect(resource?.path).toBe(join(f.home,'.agentmux/survey',P1))
+      expect(resource?.path).toBe(join(await realpath(f.home),'.agentmux/survey',P1))
       expect(f.native).toHaveBeenCalledWith({browserId:'page',expected:{workspaceId:'__scratch__',mode:'normal',profileId:P1}})
       expect((await f.disk()).workspaces.some(item=>item.id===resource!.id)).toBe(true)
     } finally {await act(async()=>root.unmount());host.remove()}
