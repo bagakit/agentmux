@@ -129,7 +129,20 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
   }
   process.on('SIGTERM', stop); process.on('SIGINT', stop)
   try {
-    let backendListener: { processId: number; endpoint: string; birth: Promise<string | undefined> } | undefined
+    const retainListener = (candidate: { processId: number; endpoint: string }) => {
+      // Only the directly spawned child has continuous lifecycle evidence before
+      // the first kernel receipt. A launcher descendant's PID alone is insufficient.
+      let witness: Promise<string | undefined> | undefined
+      const readBirth = () => witness ??= nativeProcessBirth(candidate.processId, lifetime.signal).catch(() => {
+        if (candidate.processId === server.pid) witness = undefined
+        return undefined
+      })
+      // Start alongside native initialization. Share in-flight reads and pin the
+      // first success. A miss is retried only on demand, never by a timer.
+      void readBirth()
+      return { ...candidate, readBirth }
+    }
+    let backendListener: ReturnType<typeof retainListener> | undefined
     const live = (): boolean => !stopping && !backendEnded
     const exact = (expectedId: string): boolean => frontend.frontendId === expectedId
     const detached = (expectedId: string): boolean => exact(expectedId) && frontend.state === 'detached'
@@ -145,11 +158,8 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
         if (candidates.length > 1) throw new ManagedNativeLaunchError('The original native actor listener is ambiguous.')
         if (candidates[0]) {
           const candidate = candidates[0]
-          // Listener identity is auxiliary to the actor's own established backend.
-          // An unavailable kernel witness must not prevent its original startup.
-          const birth = nativeProcessBirth(candidate.processId, lifetime.signal).catch(() => undefined)
           if (!live() || server.exitCode !== null || server.signalCode !== null) throw new ManagedNativeLaunchError('The original backend ended.')
-          backendListener = { ...candidate, birth }
+          backendListener = retainListener(candidate)
           return candidate.endpoint
         }
         await new Promise(resolve => setTimeout(resolve, 60))
@@ -318,7 +328,7 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
       listener: async () => {
         const listener = backendListener
         if (!listener || !live()) return
-        const birth = await listener.birth
+        const birth = await listener.readBirth()
         if (birth && live()) return { processId: listener.processId, endpoint: listener.endpoint, birth }
       },
       current: () => ({ ...frontend, initialization }),
