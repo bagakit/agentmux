@@ -758,7 +758,8 @@
     "settings-host-drafts": "apps/desktop/test/settings-host-registration-drafts.test.tsx",
     "reviewed-toolkit-package": "apps/desktop/test/toolkit-package-ui.test.tsx",
     "focus-placement-update": "apps/desktop/test/focus-space-occurrences.test.tsx",
-    "toolkit-status-metrics": "apps/desktop/test/toolkit-status-metrics.test.tsx"
+    "toolkit-status-metrics": "apps/desktop/test/toolkit-status-metrics.test.tsx",
+    "browser-profile-usage-cost": "apps/desktop/test/browser-profile-usage-cost.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -952,7 +953,8 @@
       "project-topic-membership",
       "topic-activity-cost",
       "project-icon-discovery",
-      "focus-placement-update"
+      "focus-placement-update",
+      "browser-profile-usage-cost"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1307,5 +1309,5 @@
       "toolkit-status-metrics"
     ]
   },
-  "revision": "9de89e52373a2834aadb25db0f9cc12b5e12b10daf0305da8765f0b0bef47798"
+  "revision": "5b05441889d27cc95b5c0c3b50100f6d54d3df47798a341046abeb808570d88d"
 }
