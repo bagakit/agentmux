@@ -31,7 +31,7 @@ export function createBrowserPageDispatch(
   let routes: ReturnType<typeof createBrowserNetworkRouting> | undefined
   const networkRouting = () => routes ??= createBrowserNetworkRouting(context)
   const observation = createBrowserPageObservation(context)
-  const { nativeClick, nativeKey, nativeTouch, nativeDrag, nativeText, callOn, beginNativeInput } =
+  const { nativeClick, nativeKey, nativeTouch, nativeDrag, nativeText, callOn, nativeCommand } =
     createBrowserPageInput(context, observation.resolve)
 
   /**
@@ -329,7 +329,10 @@ export function createBrowserPageDispatch(
 
       // ── 导航 ──────────────────────────────────────────────────────────
       case 'gotoUrl': {
-        await context.gotoUrl(requireString(args[0], 'url'))
+        const url = requireString(args[0], 'url')
+        const authorize = scope?.beforeAction ?? context.beforeAction
+        authorize?.()
+        await context.gotoUrl(url)
         observation.navigated()
         return null
       }
@@ -384,10 +387,7 @@ export function createBrowserPageDispatch(
             'cdp-scope', 'not-dispatched')
         }
         if (!isBrowserCdpNativeInput(method)) return await session.sendCommand(method, params)
-        // Raw native input is the Agent's own input too: send it under Main's receipt so it never
-        // reads as a person taking over, exactly like click() and typeText().
-        const native = await beginNativeInput()
-        try { return await native.input(() => session.sendCommand(method, params)) } finally { native.end() }
+        return await nativeCommand(scope, method, params)
       }
 
       default:

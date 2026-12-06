@@ -662,5 +662,15 @@ export function createBrowserPageInput(context: InputContext, resolve: ReturnTyp
     return response.result?.value
   }
 
-  return { nativeClick, nativeTouch, nativeDrag, nativeKey, nativeText, callOn, beginNativeInput }
+  async function nativeCommand(scope: BrowserPageActionScope | undefined, method: string, params: Record<string, unknown>) {
+    const native = await beginNativeInput()
+    try {
+      // Acquiring the host receipt may yield to stop, takeover or a new document.
+      const authorize = scope?.beforeAction ?? context.beforeAction
+      authorize?.()
+      return await native.input(() => session.sendCommand(method, params))
+    } finally { native.end() }
+  }
+
+  return { nativeClick, nativeTouch, nativeDrag, nativeKey, nativeText, callOn, nativeCommand }
 }

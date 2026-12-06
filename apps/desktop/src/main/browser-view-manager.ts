@@ -4257,7 +4257,6 @@ export class BrowserViewManager {
     authorizeDispatch?: () => Promise<void>
   ): (name: string, args: unknown[]) => Promise<unknown> {
     const controlRevision = entry.controlRevision
-    let activeStep: BrowserOperationStep | null = null
     const waitingSteps = new Set<number>()
     let attemptedPolicyNavigation: string | null = null
     let beforeWaiting: { phase: BrowserOperation['phase']; summary: string } | null = null
@@ -4266,7 +4265,6 @@ export class BrowserViewManager {
       signal?.throwIfAborted()
       if (performance.now() >= deadlineMillis) throw new Error('The Browser program budget ended before document dispatch.')
     }
-    let activeRecoveryMayDispatch: (() => boolean) | undefined
     const requireLive = (): WebContentsView => {
       const view = entry.view
       if (this.entries.get(entry.id) !== entry || view.webContents.isDestroyed()) {
@@ -4274,13 +4272,12 @@ export class BrowserViewManager {
       }
       return view
     }
-    const beforeAction = (step = activeStep): void => {
+    const beforeAction = (step?: BrowserOperationStep): void => {
       if (requireLive() !== observingView || entry.activeRun?.operationId !== operation.id) throw new Error('The original Browser operation changed before dispatch.')
       // Only the Main control owner or this operation's cancellation can revoke dispatch.
-      if (!step || !BROWSER_ACTION_PAGE_CALLS.has(step.method)) return
+      if (step && !BROWSER_ACTION_PAGE_CALLS.has(step.method)) return
       if (signal?.aborted) throw new Error('This Browser operation stopped before dispatch.')
       if (entry.humanControl || entry.controlRevision !== controlRevision) throw new Error('Browser control changed. Return control explicitly before running a fresh program; the old program cannot resume.')
-      if (activeRecoveryMayDispatch && !activeRecoveryMayDispatch()) throw new Error('This recovery attempt no longer has dispatch authority.')
       if (taskPage?.cursor.expectedNavigationId && entry.navigationId !== taskPage.cursor.expectedNavigationId) throw new Error('The selected condition document changed before dispatch.')
       if (taskPage?.cursor.deadlineMillis !== undefined && performance.now() >= taskPage.cursor.deadlineMillis) throw new Error('Task execution budget reached before page dispatch.')
       if (taskPage && !this.taskAssets?.isExecutionCurrent(taskPage.cursor, operation.id)) throw new Error('The original task cursor changed before dispatch.')
@@ -4342,12 +4339,11 @@ export class BrowserViewManager {
         }
       },
       gotoUrl: async (url) => {
-        beforeAction()
         await runBrowserTaskNavigation(() => this.startNavigation(entry, url))
       },
       captureScreenshot: async (options) => await this.captureScreenshot(entry.id, { view: observingView, sendCommand: session.sendCommand, get frames() { return session.frames }, remainingMillis: () => Math.max(0, deadlineMillis - performance.now()) }, options),
       setViewport: async (viewport, authorize) => {
-        const applied = await this.updateViewport(entry, viewport, authorize ?? (() => beforeAction()))
+        const applied = await this.updateViewport(entry, viewport, authorize ?? beforeAction)
         return { browserId: applied.id, navigationId: applied.navigationId, viewport: applied.viewport }
       },
       readLedger: async () => await this.refLedgers.read(entry.id),
@@ -4360,15 +4356,13 @@ export class BrowserViewManager {
         requireCurrentDocumentOperation()
         warn(text)
       },
-      note: text => { notes.push(text); warn(text) },
-      recordTarget: (target, endpoint) => { if (activeStep) recordBrowserOperationTarget(activeStep, target, endpoint) }
+      note: text => { notes.push(text); warn(text) }
     })
     return async (name, args) => {
       requireLive()
       const step = startBrowserOperationStep(operation, name, args)
       if (name === 'click' && taskPage?.step?.dialog && step.replay) step.replay.blockedReason =
         'This click belongs to a reviewed task dialog decision. Run its immutable task version with fresh parameters; do not replay the trigger alone.'
-      activeStep = step
       const effects = entry.activeRun?.operationId === operation.id ? entry.activeRun.effects : undefined
       effects?.begin(step.sequence, entry.navigationId)
       const finishEffects = (): void => {
@@ -4427,7 +4421,8 @@ export class BrowserViewManager {
           const changesPage = BROWSER_ACTION_PAGE_CALLS.has(name)
           const call = async () => {
             await taskPage?.authorize?.()
-            if (authorizeDispatch) { await authorizeDispatch(); beforeAction(step) }
+            if (authorizeDispatch) await authorizeDispatch()
+            beforeAction(step)
             return dispatch(name, args, { beforeAction: () => beforeAction(step),
             recordTarget: (target, endpoint) => recordBrowserOperationTarget(step, target, endpoint),
             ...(feedback && action !== undefined && (name === 'click' || name === 'download') ? {
@@ -4468,10 +4463,13 @@ export class BrowserViewManager {
               if (entry.error) throw new Error('The original page reports a navigation or renderer error.')
               return await dispatch('snapshot', [{ maxNodes: 1000 }]) as BrowserScopedSnapshot
             },
-            dispatch: async (method, callArgs, mayDispatch) => {
-              activeRecoveryMayDispatch = mayDispatch
-              try { return await dispatch(method, callArgs, { recordTarget: (target, endpoint) => recordBrowserOperationTarget(step, target, endpoint) }) } finally { activeRecoveryMayDispatch = undefined }
-            },
+            dispatch: (method, callArgs, mayDispatch) => dispatch(method, callArgs, {
+              beforeAction: () => {
+                beforeAction()
+                if (!mayDispatch()) throw new Error('This recovery attempt no longer has dispatch authority.')
+              },
+              recordTarget: (target, endpoint) => recordBrowserOperationTarget(step, target, endpoint)
+            }),
             verify: () => this.verifyOutcome(entry.id, operation.id),
             record: report => receipt.recordDiagnostic({ kind: 'diagnostic', code: 'page-call-failed',
               message: `Local recovery for ${report.goal.kind} in saved version ${report.identity.version}: ${report.status}. Goal: ${report.goal.target ? `${report.goal.target.role} "${report.goal.target.name.slice(0, 256)}" (${report.goal.target.ordinal}/${report.goal.target.count})` : 'navigation'}; page: ${report.goal.page?.slice(0, 512) ?? 'unknown'}. Failure: ${report.failure.kind}; effects: ${report.failure.effects}. ${report.attempts.length}/${report.budget.attempts} attempts, ${report.elapsedMs}/${report.budget.timeMs} ms, ${report.outputBytes}/${report.budget.outputBytes} bytes. ${report.attempts.map(attempt => `Attempt ${attempt.number}: ${attempt.mode}, ${attempt.status}.`).join(' ')} Outcome evidence: ${report.outcome?.status ?? 'unavailable'}.`,
@@ -4504,7 +4502,6 @@ export class BrowserViewManager {
         this.emit(entry)
         throw error
       } finally {
-        activeStep = null
         if (waitingSteps.delete(step.sequence) && waitingSteps.size === 0) {
           // Explicit Stop owns the newer phase; finishing a wait must never overwrite it.
           if (operation.phase === 'waiting' && beforeWaiting) {
