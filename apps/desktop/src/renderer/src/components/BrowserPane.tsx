@@ -1221,6 +1221,7 @@ function BrowserPaneContent({
           <BrowserAddressInput
             onHistoryChange={() => setHistoryRevision(value => value + 1)}
             ref={addressInput} aria-label="Browser address" value={address} placeholder="Search or enter an address"
+            pageAddress={tab.url === 'about:blank' ? undefined : tab.objectLink ?? tab.url}
             historyTarget={{ kind: 'browser', browserId: tab.browserId, profileId: tab.profileId }}
             onValueChange={value => { addressDraftEdited.current = true; addressDraft.current.value = value; addressDraft.current.edited = true; setAddress(value); setAddressError(null) }}
             onSubmit={value => navigateAddress(value, presentation?.target)} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })}

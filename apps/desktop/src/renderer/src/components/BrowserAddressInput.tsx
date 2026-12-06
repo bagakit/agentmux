@@ -22,6 +22,8 @@ function revealSelectedAddress(panel: HTMLElement) {
 export type BrowserAddressInputHandle = { submit(text?: string): void; focus(): void }
 type Props = Omit<ComponentPropsWithoutRef<typeof TextInput>, 'value' | 'onChange' | 'onSubmit' | 'onCompositionStart' | 'onCompositionUpdate' | 'onCompositionEnd'> & {
   value: string
+  /** Only an address bar over a live page has a location distinct from its draft. */
+  pageAddress?: string | undefined
   onValueChange(value: string): void
   onSubmit(value: string): void
   onHistoryNotice(notice: string | null): void
@@ -33,7 +35,7 @@ type Props = Omit<ComponentPropsWithoutRef<typeof TextInput>, 'value' | 'onChang
 }
 
 /** One human-input consumer; navigation, Profile and durable history remain Main-owned. */
-export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryNotice, onDeferredHistoryFailure, onHistoryChange, historyTarget, submitDisabled = false, ref, onFocus, onBlur, onKeyDown, onContextMenu, onClick, onSelect, ...props }: Props) {
+export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmit, onHistoryNotice, onDeferredHistoryFailure, onHistoryChange, historyTarget, submitDisabled = false, ref, onFocus, onBlur, onKeyDown, onContextMenu, onClick, onMouseDown, onSelect, ...props }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const request = useRef(0)
@@ -42,6 +44,9 @@ export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryN
   targetKey.current = currentTarget
   const [composition, setComposition] = useState<ComposerCompositionState>(null)
   const composing = useRef(false)
+  const [editing, setEditing] = useState(false)
+  const firstClick = useRef(false)
+  const draftSelection = useRef<{ key: string; value: string; start: number; end: number; direction: HTMLInputElement['selectionDirection'] } | null>(null)
   const withdrawnSelection = useRef<{ key: string; value: string; start: number; end: number } | null>(null)
   const ime = composerCompositionHandlers({ state: composition, setState: setComposition, writeValue: onValueChange })
   const [loadedHistory, setLoadedHistory] = useState<{ key: string; snapshot: BrowserInputHistorySnapshot } | null>(null)
@@ -59,6 +64,14 @@ export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryN
   const entries = useMemo(() => browserAddressSuggestions(history, value, filtering), [history, value, filtering])
   const selected = entries.findIndex(entry => entry.text === selectedText)
   const live = (key: string, token: number) => targetKey.current === key && request.current === token
+  function restoreDraftSelection(node: HTMLInputElement): void {
+    const saved = draftSelection.current
+    if (saved?.key === currentTarget && saved.value === node.value) node.setSelectionRange(saved.start, saved.end, saved.direction ?? undefined)
+  }
+  useLayoutEffect(() => {
+    const node = input.current
+    if (editing && node && node === node.ownerDocument.activeElement) restoreDraftSelection(node)
+  }, [editing])
   useLayoutEffect(() => {
     const node = input.current
     if (preview && node && node === node.ownerDocument.activeElement) node.setSelectionRange(preview.prefix.length, preview.text.length)
@@ -108,7 +121,10 @@ export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryN
     } else setNotice('Input history cannot be saved until its Workspace and Profile are confirmed. Browsing continues.')
     onSubmit(text)
   }
-  useImperativeHandle(ref, () => ({ submit, focus() { input.current?.focus(); input.current?.select() } }))
+  useImperativeHandle(ref, () => ({ submit, focus() {
+    draftSelection.current = { key: currentTarget, value, start: 0, end: value.length, direction: null }
+    input.current?.focus(); input.current?.select()
+  } }))
 
   useEffect(() => {
     ++request.current; setLoadedHistory(null); setOpen(false); setFiltering(false); setSelectedText(null); setLoading(false); setNotice(null); setCompletion(null)
@@ -165,8 +181,9 @@ export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryN
 
   return <>
     <TextInput {...props} ref={input} role="combobox" aria-autocomplete="both" aria-description={open ? "Use arrow keys to choose. Shift+Delete removes the selected recent input." : undefined} aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && selected >= 0 && entries[selected] ? `${id}-${selected}` : undefined}
-      value={composerRenderValue(preview?.text ?? value, composition)} autoComplete="off"
+      value={composerRenderValue(!editing && pageAddress ? pageAddress : preview?.text ?? value, composition)} autoComplete="off"
       onChange={event => {
+        setEditing(true)
         const next = event.currentTarget.value, native = event.nativeEvent as InputEvent
         setCompletion(null); setSelectedText(null); setFiltering(true); ime.change(next)
         const candidates = native.inputType === 'insertText' && !composing.current && !native.isComposing && next.length > value.length && next.startsWith(value) &&
@@ -182,9 +199,30 @@ export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryN
       onCompositionStart={event => { composing.current = true; dismiss(); ime.compositionStart(preview ? value : event.currentTarget.value) }}
       onCompositionUpdate={event => ime.compositionUpdate(event.currentTarget.value)}
       onCompositionEnd={event => { composing.current = false; setFiltering(true); ime.compositionEnd(event.currentTarget.value) }}
-      onFocus={onFocus}
-      onClick={event => { onClick?.(event); if (!open) showSuggestions() }}
-      onBlur={event => { onBlur?.(event); if (!panel.current?.contains(event.relatedTarget as Node)) dismiss() }}
+      onMouseDown={event => {
+        onMouseDown?.(event)
+        const node = event.currentTarget
+        firstClick.current = !!pageAddress && node !== node.ownerDocument.activeElement && event.detail === 1 &&
+          event.button === 0 && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !composing.current
+      }}
+      onFocus={event => { setEditing(true); onFocus?.(event) }}
+      onClick={event => {
+        const node = event.currentTarget
+        // Wait for release. A drag, a second click or IME input owns its native selection.
+        if (firstClick.current && event.detail === 1 && !composing.current && node.selectionStart === node.selectionEnd) {
+          if (value === pageAddress) node.select()
+          else restoreDraftSelection(node)
+        }
+        firstClick.current = false
+        onClick?.(event); if (!open) showSuggestions()
+      }}
+      onBlur={event => {
+        const node = event.currentTarget
+        draftSelection.current = pageAddress && pageAddress !== value ? { key: currentTarget, value,
+          start: Math.min(node.selectionStart ?? 0, value.length), end: Math.min(node.selectionEnd ?? 0, value.length), direction: node.selectionDirection } : null
+        setEditing(false)
+        onBlur?.(event); if (!panel.current?.contains(event.relatedTarget as Node)) dismiss()
+      }}
       onSelect={event => {
         onSelect?.(event)
         if (preview && (event.currentTarget.selectionStart !== preview.prefix.length || event.currentTarget.selectionEnd !== preview.text.length)) {
@@ -198,7 +236,13 @@ export function BrowserAddressInput({ value, onValueChange, onSubmit, onHistoryN
         onKeyDown?.(event)
         if (event.defaultPrevented) return
         if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) { if (event.key === 'Enter') event.preventDefault(); return }
-        if (event.key === 'Escape') { if (open) { event.preventDefault(); event.stopPropagation() }; dismiss(); return }
+        if (event.key === 'Escape') {
+          if (open || pageAddress && value !== pageAddress) {
+            event.preventDefault(); event.stopPropagation()
+            if (!open) event.currentTarget.blur()
+          }
+          dismiss(); return
+        }
         if (event.key === 'Tab') { dismiss(); return }
         if (event.key === 'Delete' && event.shiftKey && open && selected >= 0 && entries[selected]?.source === 'history') {
           event.preventDefault(); void remove(entries[selected]!.text); return
