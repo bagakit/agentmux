@@ -6,7 +6,9 @@ import { mintObjectId } from './object-id.js'
 import { observeRead } from './observation-read.js'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, promisify } from 'node:util'
@@ -579,16 +581,56 @@ type ArtifactActivation = {
 }
 const artifactActivations = new Map<string, ArtifactActivation>()
 
-function activateArtifact(artifacts: VerifiedArtifacts, socketPath: string, stateDirectory: string,
-  signal: AbortSignal): ArtifactActivation {
-  const entry: ArtifactActivation = {
-    artifacts, stateDirectory,
-    handle: activateRuntime({ executable: artifacts.daemonPath, socketPath, stateDir: stateDirectory,
+/** Serialize only the gap between an absent endpoint and SDK readiness. The
+ * daemon owns its state lock. This empty Core lock never proves ownership. */
+async function startActivation(artifacts: VerifiedArtifacts, socketPath: string, stateDirectory: string,
+  signal: AbortSignal): Promise<ActivationHandle> {
+  const launchLock = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
+  const lease = await open(join(dirname(stateDirectory), 'ctxmux-activation.lock'), 'a+', 0o600)
+  let retained = false
+  try {
+    for (let backoff = 10; !launchLock.tryLock(lease.fd); backoff = Math.min(200, backoff * 2)) {
+      signal.throwIfAborted()
+      // Another launcher may be unable to publish its receipt even though the
+      // listener is already serving. Return to the caller's original Hello.
+      if (await probeSocketLiveness(socketPath, signal) !== 'dead')
+        throw new AgentMuxError('A peer is starting this Runtime. Check the original listener.', 'CTXMUX_STARTUP_PENDING')
+      await delay(backoff, undefined, { signal })
+    }
+    signal.throwIfAborted()
+    // The SDK rechecks the endpoint after acquisition, before spawning.
+    const handle = await activateRuntime({ executable: artifacts.daemonPath, socketPath, stateDir: stateDirectory,
       env: localProcessEnvironment(), timeoutMs: DAEMON_CONNECT_OBSERVATION_MS, signal,
       childDisposition: { mode: 'detached', stderr: 'pipe' },
       expectedBuildId: CTXMUX_RUNTIME_BUILD_ID, requiredCapabilities: REQUIRED_RUNTIME_CAPABILITIES
     }).catch((error: unknown) => {
       if (error instanceof CtxmuxActivationError && error.pending) return error.pending
+      throw error
+    })
+    // A cancelled reader does not end the child. Release on the SDK fact even
+    // if the initiating client has already disconnected.
+    const unfinished = (value: RuntimeActivationObservation) =>
+      !value.childExit && (value.readiness === 'pending' || value.readiness === 'rejected')
+    if (unfinished(handle.observation)) {
+      const unsubscribe = handle.onObservation(value => {
+        if (!retained || unfinished(value)) return
+        retained = false
+        unsubscribe()
+        void lease.close().catch(() => { /* The original listener remains independently usable. */ })
+      })
+      // onObservation delivers the current snapshot synchronously.
+      retained = unfinished(handle.observation)
+      if (!retained) unsubscribe()
+    }
+    return handle
+  } finally { if (!retained) await lease.close() }
+}
+
+function activateArtifact(artifacts: VerifiedArtifacts, socketPath: string, stateDirectory: string,
+  signal: AbortSignal): ArtifactActivation {
+  const entry: ArtifactActivation = {
+    artifacts, stateDirectory,
+    handle: startActivation(artifacts, socketPath, stateDirectory, signal).catch((error: unknown) => {
       if (artifactActivations.get(socketPath) === entry) artifactActivations.delete(socketPath)
       throw error
     })
