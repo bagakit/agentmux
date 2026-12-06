@@ -447,6 +447,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
   }
   private async collectKnowledge(topicId: string | undefined, query: string | null, limit: number,
     entries: TopicKnowledgeItem[], documents: TopicKnowledgeDocument[], unavailable: TopicUnavailable[], budget: KnowledgeReadBudget,
+    categorySpaceId?: string,
     context?: AgentMuxRpcCallContext, entryResources?: TopicKnowledgeEntryResource[]): Promise<void> {
     context?.signal?.throwIfAborted()
     const discovery = topicId ? null : await this.listTopicSnapshots()
@@ -467,11 +468,12 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
       try {
         const original = await this.confirmKnowledgeTopic(topic)
         originalConfirmed = true
+        if (categorySpaceId && !original.categorySpaceIds.includes(categorySpaceId)) continue
         const resource = entryResources && this.knowledgeResource(topic, original)
         const directory = resource && await confirmDirectory(resource.zonePath)
-        const start = entries.length
+        const startEntries = entries.length
         await this.knowledgeEntries(topic, query, limit - documents.length, entries, unavailable, budget)
-        if (resource && directory && entries.slice(start).some(entry => !('readError' in entry))) {
+        if (resource && directory && entries.slice(startEntries).some(entry => !('readError' in entry))) {
           await this.retainKnowledgeResource(topic, directory, resource)
           entryResources!.push({ topicId: topic.id, resource })
         }
@@ -488,7 +490,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
   private async listKnowledge(params: TopicParams<'topic.knowledge.ls'>, context?: AgentMuxRpcCallContext): Promise<TopicResult<'topic.knowledge.ls'>> {
     const entries: TopicKnowledgeItem[] = [], documents: TopicKnowledgeDocument[] = [], unavailable: TopicUnavailable[] = []
     const entryResources: TopicKnowledgeEntryResource[] | undefined = params.includeEntryResources ? [] : undefined
-    await this.collectKnowledge(params.topicId, null, params.limit ?? 32, entries, documents, unavailable, this.readBudget(context), context, entryResources)
+    await this.collectKnowledge(params.topicId, null, params.limit ?? 32, entries, documents, unavailable, this.readBudget(context), undefined, context, entryResources)
     return { entries, documents, unavailable, ...(entryResources ? { entryResources } : {}) }
   }
   private async searchKnowledge(params: TopicParams<'topic.knowledge.search'>, context?: AgentMuxRpcCallContext): Promise<TopicResult<'topic.knowledge.search'>> {
@@ -496,7 +498,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     const entries: TopicKnowledgeItem[] = [], documents: TopicKnowledgeDocument[] = [], unavailable: TopicUnavailable[] = [], limit = params.limit ?? 32
     let failed = false, failure: unknown
     const entryResources: TopicKnowledgeEntryResource[] | undefined = params.includeEntryResources ? [] : undefined
-    try { await this.collectKnowledge(params.topicId, params.query.toLocaleLowerCase(), limit, entries, documents, unavailable, budget, context, entryResources) }
+    try { await this.collectKnowledge(params.topicId, params.query.toLocaleLowerCase(), limit, entries, documents, unavailable, budget, params.categorySpaceId, context, entryResources) }
     catch (error) { failed = true; failure = error; unavailable.push(issue(error, params.topicId)) }
     const cancelled = context?.signal?.aborted === true
     if (cancelled) { budget.stopReason = 'cancelled'; unavailable.push(issue(new AgentMuxError('The caller cancelled this search.', 'TOPIC_SEARCH_CANCELLED'), params.topicId)) }

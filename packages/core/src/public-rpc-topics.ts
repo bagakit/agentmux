@@ -8,6 +8,7 @@ export * from './public-rpc-project-template.js'
 import { isObjectId } from './object-id.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
+import { spaceIdentityString } from './space-reference.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { parseFileReadParams, type FileReadParams, type FileReadResource } from './public-rpc-files.js'
 import type {
@@ -114,7 +115,7 @@ export type TopicParameterMap = {
   'topic.migrate.preview': Record<string, never>
   'topic.migrate.apply': { expectedRevision: number }
   'topic.knowledge.ls': { topicId: string; limit?: number; includeEntryResources?: true }
-  'topic.knowledge.search': { topicId?: string; query: string; limit?: number; includeEntryResources?: true }
+  'topic.knowledge.search': { topicId?: string; query: string; limit?: number; includeEntryResources?: true; categorySpaceId?: string }
   'topic.knowledge.history': { topicId?: string; query?: string; searchId?: string; limit?: number }
   'topic.knowledge.read': TopicKnowledgeRead
   'topic.knowledge.write': TopicKnowledgeWrite
@@ -327,7 +328,7 @@ const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.inspect': ['topicId'], 'topic.create': ['topicId','title','categoryId'],
   'topic.promote.apply': ['topicId','operationId'], 'topic.promote.inspect': ['topicId','operationId'],
   'topic.move': ['topicId','categoryId','expectedRevision'], 'topic.migrate.preview': [], 'topic.migrate.apply': ['expectedRevision'],
-  'topic.knowledge.ls': ['topicId','limit','includeEntryResources'], 'topic.knowledge.search': ['topicId','query','limit','includeEntryResources'],
+  'topic.knowledge.ls': ['topicId','limit','includeEntryResources'], 'topic.knowledge.search': ['topicId','query','limit','includeEntryResources','categorySpaceId'],
   'topic.knowledge.history': ['topicId','query','searchId','limit'],
   'topic.knowledge.read': ['topicId','entryId','expectedResource'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource']
 }
@@ -356,6 +357,8 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
   const p = rpcRecord(value, PARAM_FIELDS[method]), code = 'INVALID_CONTROL_REQUEST'
   if (method !== 'topic.ls' && method !== 'topic.knowledge.search' && method !== 'topic.knowledge.history' && PARAM_FIELDS[method].includes('topicId')) topicId(p.topicId, code)
   if ((method === 'topic.ls' || method === 'topic.knowledge.search' || method === 'topic.knowledge.history') && p.topicId !== undefined) topicId(p.topicId, code)
+  if (method === 'topic.knowledge.search' && p.categorySpaceId !== undefined)
+    spaceIdentityString(p.categorySpaceId, 'Original Topic Category Space', code)
   if (method === 'topic.ls' && p.motes !== undefined && p.motes !== 'all' && p.motes !== 'new-targets') invalid('Choose all or new-targets for the Mote directory.', code)
   if (p.categoryId !== undefined || method === 'topic.category.create' || method === 'topic.category.rename' || method === 'topic.move') categoryId(p.categoryId, code)
   if (PARAM_FIELDS[method].includes('title')) title(p.title, code)
