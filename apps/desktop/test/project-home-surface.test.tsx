@@ -127,7 +127,7 @@ it('gives an empty Project one creation action without repeating the Topic entry
   })
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
 
-  expect(dom.container.textContent).toContain('Start with one clear next step')
+  expect(dom.container.textContent).toContain('Start your first Topic')
   expect(dom.container.querySelector('[aria-label="Create first Topic"]')).not.toBeNull()
   expect(dom.container.querySelector('[aria-label="Start a Topic"]')).toBeNull()
   await dom.click('[aria-label="Create first Topic"]')

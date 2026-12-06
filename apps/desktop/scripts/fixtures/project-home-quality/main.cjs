@@ -56,7 +56,7 @@ app.whenReady().then(async () => {
     await win.loadFile(html)
     await until('Topics fixture ready', 'window.topicsQuality?.ready')
     await read('topicsQuality.theme("light"); topicsQuality.empty()')
-    await until('empty Project Home', 'document.querySelector(".project-home__lead h2")?.textContent.includes("Start with one clear next step")')
+    await until('empty Project Home', 'document.querySelector(".project-home__lead h2")?.textContent.includes("Start your first Topic")')
     await capture('project-home-empty-light', 'Empty Project Home has one clear creation step')
 
     await read('topicsQuality.theme("dark"); topicsQuality.projectHomeActive()')
