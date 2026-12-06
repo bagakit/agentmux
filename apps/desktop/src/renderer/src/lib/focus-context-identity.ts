@@ -28,10 +28,8 @@ export type FocusPlacement = {
   locations: { status: 'confirmed' | 'unconfirmed'; occurrences: readonly FocusContextOccurrence[] }
 }
 export type FocusContextIdentity = FocusPlacement & { tabs: readonly WorkbenchTabDetail[] }
-type FocusIndex = {
-  placements: ReadonlyMap<string, FocusPlacement>
-  get(key: string): FocusContextIdentity | undefined
-}
+export type FocusCardLookup = Pick<ReadonlyMap<string, FocusContextIdentity>, 'get'>
+type FocusIndex = FocusCardLookup & { placements: ReadonlyMap<string, FocusPlacement> }
 export type FocusSourceObject = { id: string; kind: 'topic' | 'mote'; name: string; hostId: string; workspaceId: string; path: string; topicId: string }
 const NO_OCCURRENCES: readonly FocusContextOccurrence[] = []
 const same = (left: readonly unknown[], right: readonly unknown[]) => left.length === right.length && left.every((value, index) => value === right[index])

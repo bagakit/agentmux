@@ -5,7 +5,7 @@ import { createContext, Fragment, memo, use, useCallback, useLayoutEffect, useRe
 import { flushSync } from 'react-dom'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup, FocusLanePinEntry } from '../lib/focus-agent-pins'
-import { focusContextIdentityKey, type FocusContextIdentity } from '../lib/focus-context-identity'
+import { focusContextIdentityKey, type FocusCardLookup } from '../lib/focus-context-identity'
 import { focusGoalCardKey, type FocusGoalLinks } from '../lib/focus-goal-links'
 import { AgentContextAvatar, FocusShortcutHeading } from './AgentContextContent'
 import { FocusContextCardBody } from './FocusContextCardBody'
@@ -29,7 +29,6 @@ import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListC
 
 const SelectedIcon = semanticIconComponent('control.checkbox-checked')
 const contextKey = (context: FocusContext) => focusContextIdentityKey(context.hostId, context.id)
-type FocusCardLookup = Pick<ReadonlyMap<string, FocusContextIdentity>, 'get'>
 const CardIdentities = createContext<FocusCardLookup>(new Map())
 
 type CardState = 'pending' | 'unmeasured' | 'retained' | 'active'
