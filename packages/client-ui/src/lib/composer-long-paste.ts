@@ -8,6 +8,7 @@ type Fold = Range & { anchor: number; expanded: boolean; locked: boolean; decora
 
 const key = new PluginKey<Fold | null>('composerLongPaste')
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const maxInlinePreviewEdge = 10
 
 // Positions refer to the actual inserted slice. A selected image counts as one atom,
 // regardless of the length of its serialized upload metadata.
@@ -23,7 +24,7 @@ function middle(doc: Node, from: number, to: number): Range | null {
     else from = end.start()
   }
   const text = doc.textBetween(from, to, '', '\ufffc')
-  const edge = Math.min(80, Math.floor(text.length / 4))
+  const edge = Math.min(maxInlinePreviewEdge, Math.floor(text.length / 4))
   const segments = graphemes.segment(text)
   const left = segments.containing(edge - 1)!
   const right = segments.containing(text.length - edge)!
@@ -37,7 +38,7 @@ function toggle(view: EditorView, expanded: boolean, locked: boolean) {
   button.className = 'composer-long-paste-toggle'
   button.setAttribute('aria-expanded', String(expanded))
   button.setAttribute('aria-label', expanded ? 'Collapse full text' : 'View full text')
-  button.textContent = expanded ? 'Collapse' : 'View full text'
+  button.textContent = expanded ? 'Collapse' : '… View full text'
   button.disabled = locked
   if (locked) button.title = 'Move the selection outside the middle of this paste to collapse it'
   button.addEventListener('mousedown', event => event.preventDefault())
@@ -48,16 +49,10 @@ function toggle(view: EditorView, expanded: boolean, locked: boolean) {
   return button
 }
 
-function anchorFor(range: Range, selection: { from: number; to: number }, fallback: number): number {
-  if (selection.to <= range.from) return range.from
-  if (selection.from >= range.to) return selection.to
-  return fallback
-}
-
-function present(doc: Node, range: Range, expanded: boolean, locked: boolean, selection: { from: number; to: number }): Fold {
+function present(doc: Node, range: Range, expanded: boolean, locked: boolean): Fold {
   const { from, to } = range
-  const anchor = anchorFor(range, selection, from)
   const blocks = doc.resolve(from).depth === 0
+  const anchor = blocks ? Math.max(1, from - 1) : from
   const decorations = [Decoration.widget(anchor, view => toggle(view, expanded, locked), {
     key: `paste-${anchor}-${expanded}-${locked}`, side: 1, ignoreSelection: true, stopEvent: () => true
   })]
@@ -78,7 +73,7 @@ function update(tr: Transaction, previous: Fold | null, pasteStart: number): Fol
     // A whole-document selection starts before the first paragraph.
     const range = middle(tr.doc, Math.max(1, pasteStart), tr.selection.from)
     if (range) {
-      return present(tr.doc, range, false, false, tr.selection)
+      return present(tr.doc, range, false, false)
     }
   }
   if (!previous) return null
@@ -90,16 +85,13 @@ function update(tr: Transaction, previous: Fold | null, pasteStart: number): Fol
   const locked = tr.selection.from < to && tr.selection.to > from
   const expanded = locked || (tr.getMeta(key) === 'toggle' ? !previous.expanded : previous.expanded)
   const mappedAnchor = tr.mapping.map(previous.anchor, 1)
-  const anchor = tr.selection.to <= from ? from
-    : !tr.docChanged && tr.selection.from >= to ? tr.selection.to
-      : mappedAnchor
-  if (locked !== previous.locked || expanded !== previous.expanded || anchor !== mappedAnchor)
-    return present(tr.doc, { from, to }, expanded, locked, tr.selection)
+  if (locked !== previous.locked || expanded !== previous.expanded)
+    return present(tr.doc, { from, to }, expanded, locked)
   if (!tr.docChanged) return previous
   // A partial projection can leave hidden text without a reachable toggle.
   let removed = false
   const decorations = previous.decorations.map(tr.mapping, tr.doc, { onRemove: () => { removed = true } })
-  return removed ? null : { ...previous, from, to, anchor, decorations }
+  return removed ? null : { ...previous, from, to, anchor: mappedAnchor, decorations }
 }
 
 export const composerLongPastePlugin = Extension.create({

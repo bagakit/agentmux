@@ -62,7 +62,7 @@
 .composer-long-paste-toggle {
   display: inline-flex; align-items: center; margin: var(--sp-2) var(--sp-5); padding: 2px var(--sp-2);
   border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: var(--surface-2);
-  font: inherit; font-size: var(--fs-micro); cursor: pointer;
+  font: inherit; font-size: var(--fs-micro); white-space: nowrap; cursor: pointer;
 }
 .composer-long-paste-toggle:disabled { opacity: .6; cursor: default; }
 .composer-long-paste-toggle:enabled:hover { color: var(--text); background: var(--surface-3); }
