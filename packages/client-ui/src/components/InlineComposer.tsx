@@ -20,15 +20,10 @@ import { SemanticIcon } from '../theme/icons.js'
 import { composerWordBefore, type ComposerCaret } from '../lib/composer-completion.js'
 import { resolveComposerInputConfig, type ComposerInputConfig } from '../lib/composer-input-config.js'
 import { parseHttpLinkUrl } from '../lib/link-url.js'
+import { composerLongPastePlugin, isLongComposerText, setComposerLongPaste } from '../lib/composer-long-paste.js'
 
 export { draftDocument, documentDraft, keywordUnderlineExtension }
 const COMPOSER_LINK_CLICK_SLOP = 4
-const COMPOSER_LONG_DRAFT_LENGTH = 320
-const COMPOSER_LONG_DRAFT_LINES = 6
-
-function isLongComposerDraft(value: string): boolean {
-  return value.length >= COMPOSER_LONG_DRAFT_LENGTH || value.split('\n').length >= COMPOSER_LONG_DRAFT_LINES
-}
 
 /** ProseMirror owns selection, composition and undo. Only our draft codec and reference node are custom. */
 export function composerExtensions(
@@ -42,7 +37,7 @@ export function composerExtensions(
     dropcursor: false, gapcursor: false, heading: false, horizontalRule: false,
     italic: false, link: false, listItem: false, listKeymap: false, orderedList: false,
     strike: false, underline: false, trailingNode: false
-  }), ...composerReferenceNodes(onActivate, readPastedImage), keywordUnderlineExtension(keywords, config), composerMarkdownExtension, composerPendingInsertion]
+  }), ...composerReferenceNodes(onActivate, readPastedImage), keywordUnderlineExtension(keywords, config), composerMarkdownExtension, composerPendingInsertion, composerLongPastePlugin]
 }
 
 export type InlineComposerProps = {
@@ -101,13 +96,11 @@ function UnpresentedInlineComposer(props: InlineComposerProps) {
 function PresentedInlineComposer(props: InlineComposerProps) {
   const platform = useClientUiPlatform()
   const [imageReferences, setImageReferences] = useState<readonly ConversationImageReference[]>([])
-  const [longDraftExpanded, setLongDraftExpanded] = useState(false)
   const editorRef = useRef<Editor | null>(null)
   const composition = useRef<ComposerPreedit | null>(null)
   const historyOrigin = useRef<{ editor: Editor; state: EditorState; draft: string } | null>(null)
   const latest = useRef(props)
   latest.current = props
-  const longDraft = isLongComposerDraft(props.value)
   const history = useMemo(() => ({
     state: () => historyOrigin.current?.state,
     update(state: EditorState) {
@@ -261,7 +254,12 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       const text = event.clipboardData?.getData('text/plain')
       if (text) {
         event.preventDefault()
+        const start = editor.state.selection.from
         replaceComposerRange(editor, draftDocument(text.replace(/\r\n?/g, '\n')))
+        if (isLongComposerText(text)) setComposerLongPaste(editor, {
+          from: start,
+          to: editor.state.selection.from
+        })
         return true
       }
       return false
@@ -347,25 +345,6 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     editor.on('mount', updateRoot)
     return () => { editor.off('mount', updateRoot) }
   }, [editor, platform.ownerDocument])
-  useEffect(() => {
-    if (longDraft) return
-    setLongDraftExpanded(false)
-  }, [longDraft])
-  useLayoutEffect(() => {
-    if (!editor || editor.isDestroyed) return
-    const input = editor.view.dom
-    if (longDraft && longDraftExpanded) {
-      input.style.height = '240px'
-      input.style.maxHeight = '40vh'
-    } else {
-      input.style.removeProperty('height')
-      input.style.removeProperty('max-height')
-    }
-    return () => {
-      input.style.removeProperty('height')
-      input.style.removeProperty('max-height')
-    }
-  }, [editor, longDraft, longDraftExpanded])
   useEffect(() => {
     if (editor && !editor.isDestroyed) { editor.setEditable(!props.disabled, false); if (props.disabled || props.active === false) delete editor.view.dom.dataset.fileDropTarget }
   }, [editor, props.disabled, props.active])
@@ -477,11 +456,6 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     <ComposerReferenceProvider activate={props.onActivateReference} editable={!props.disabled} readImage={props.readPastedImage} images={imageReferences}>
       <EditorContent editor={editor} />
     </ComposerReferenceProvider>
-    {longDraft ? <button type="button" className="composer-long-draft-toggle" aria-expanded={longDraftExpanded}
-      aria-label={longDraftExpanded ? 'Collapse full text' : 'View full text'}
-      onMouseDown={event => event.preventDefault()} onClick={() => setLongDraftExpanded(value => !value)}>
-      {longDraftExpanded ? 'Collapse' : 'View full text'}
-    </button> : null}
     {props.onPasteImage ? <div className="composer-paste-progress" role="status">{props.active !== false && props.preparingImage ? 'Preparing image attachment…' : ''}</div> : null}
     {linkPreview.reading ? <div className="composer-link-title" role="status">
       <span title={linkPreview.reading.url}>{'pending' in linkPreview.reading ? 'Reading document title…' : 'title' in linkPreview.reading ? linkPreview.reading.title : linkPreview.reading.issue}</span>
