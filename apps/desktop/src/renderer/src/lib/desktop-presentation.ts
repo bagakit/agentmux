@@ -95,7 +95,7 @@ export function readFocusAgentPresentation(target: FocusAgentTarget | null): Age
     presentationSessionId: slot.dataset.focusPresentationSession ?? null, state: visible ? 'visible' : 'hidden' }
 }
 function queryIdentity(attribute: string, id: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[${attribute}=${CSS.escape(id)}]`)
+  return document.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(id)}"]`)
 }
 
 function matchesPrimaryRegion(region: HTMLElement, tab: WorkbenchTab, reference: {
@@ -116,7 +116,7 @@ function primaryRegion(selection: AgentMuxDesktopSelection['space'], tabs: Reado
   const reference = { displayWorkspaceId: selection.workspaceId, groupId: selection.groupId,
     tabId: selection.tabId, regionId: selection.regionId }
   const selectedRegionId = selection.regionId
-  const matches = [...new Set([document, ...workbenchDocuments()])].flatMap(doc => Array.from(doc.querySelectorAll<HTMLElement>(`[data-workbench-region-id=${CSS.escape(selectedRegionId)}]`)))
+  const matches = [...new Set([document, ...workbenchDocuments()])].flatMap(doc => Array.from(doc.querySelectorAll<HTMLElement>(`[data-workbench-region-id="${CSS.escape(selectedRegionId)}"]`)))
     .filter(region => matchesPrimaryRegion(region, tab, reference))
   return matches.length === 1 ? matches[0]! : null
 }
