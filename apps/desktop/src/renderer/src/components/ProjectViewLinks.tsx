@@ -577,8 +577,8 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
         title: `${source.projectTopic!.title} trial`
       })}>Start independent Worktree trial</button>}
       {trial && <form className="project-worktree-trial" onSubmit={event => { event.preventDefault(); void createTrial() }}>
-        <input aria-label="Trial branch" value={trial.branch} onChange={event => setTrial({ ...trial, branch: event.target.value })} />
-        <input aria-label="Trial Topic title" value={trial.title} onChange={event => setTrial({ ...trial, title: event.target.value })} />
+        <label>Branch<input aria-label="Trial branch" value={trial.branch} onChange={event => setTrial({ ...trial, branch: event.target.value })} /></label>
+        <label>Topic title<input aria-label="Trial Topic title" value={trial.title} onChange={event => setTrial({ ...trial, title: event.target.value })} /></label>
         <button type="submit" disabled={saving || trialSaving || !trialBranch || !trialTitle}>{trialSaving ? 'Continuing…' : trial.resource && !trial.workspace ? 'Continue registration' : 'Create trial'}</button>
         <button type="button" disabled={trialSaving} onClick={() => setTrial(undefined)}>Cancel</button>
       </form>}
