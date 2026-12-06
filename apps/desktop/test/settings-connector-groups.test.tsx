@@ -352,3 +352,58 @@ it.each(['slack', 'lark'] as const)('opens the saved Mote bot from %s in its own
   await click('Back to Mote bot')
   expect(dom.container.querySelector('[data-mote-identity-panel]')).not.toBeNull()
 })
+
+function agentChannelRequest(record: ConnectionRecord): SettingsNavigationRequest {
+  const { connectionId, adapterId, application } = record.config
+  return { section: 'lark', channelOrigin: { sessionId: 'agent-1', agentSessionId: 'agent-1', hostId: 'local',
+    hostingTarget: { hostId: 'remote', runtimeId: 'original-runtime' }, connection: { connectionId, adapterId, application } } }
+}
+
+it.each(['local', 'remote'])('does not reopen an Agent application on a replacement hosting target %s', async hostId => {
+  const remote = { kind: 'ssh' as const, id: 'remote', hostname: 'remote.invalid', label: 'Remote' }
+  const config = { ...moteConfig, hosts: [...moteConfig.hosts, remote] }
+  useAppStore.setState({ config, manualConnectionIntents: {} })
+  const record = bot('shared-id')
+  const route = agentChannelRequest(record)
+  const replacement = { hostId, runtimeId: hostId === 'local' ? 'original-runtime' : 'replacement-runtime' }
+  vi.spyOn(api.connections, 'hostingTarget').mockResolvedValue(replacement)
+  const calls = vi.spyOn(api.connections, 'call').mockImplementation(async (method, _, target) => {
+    if (method === 'connection.ls') return { connections: [{ ...record, config: { ...record.config, label: target!.hostId + ' / ' + target!.runtimeId } }] }
+    throw new Error('Details unavailable')
+  })
+  const Pane = larkSettingsModule.Pane
+  await dom.render(<Pane active config={config} navigationRequest={route} onClose={() => {}} onNavigate={() => {}} />)
+  expect(dom.container.querySelector('[data-connection-editor]')?.textContent).toContain('original-runtime')
+  const select = dom.container.querySelector<HTMLSelectElement>('[aria-label="Connector hosting Host"]')!
+  await act(async () => { select.value = hostId === 'local' ? 'local' : 'host:remote'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(dom.container.querySelector('[data-connection-editor]')).toBeNull()
+  const label = replacement.hostId + ' / ' + replacement.runtimeId
+  expect(dom.container.querySelector('[data-connection="shared-id"]')?.textContent).toContain(label)
+  await dom.click('[data-connection="shared-id"] button')
+  expect(dom.container.querySelector('[data-connection-editor]')?.textContent).toContain(label)
+  expect(calls.mock.calls.some(([method]) => method === 'connection.configure')).toBe(false)
+})
+
+it.each(['new', 'edit'])('keeps the %s draft when an Agent requests another application on the same Host', async mode => {
+  const record = bot('requested')
+  const route = agentChannelRequest(record)
+  const target = route.channelOrigin!.hostingTarget!
+  useAppStore.setState({ manualConnectionIntents: {} })
+  vi.spyOn(api.connections, 'call').mockImplementation(async method => {
+    if (method === 'connection.ls') return { connections: [record, bot('other')] }
+    throw new Error('Details unavailable')
+  })
+  const show = (navigationRequest?: SettingsNavigationRequest) => dom.render(
+    <ExternalConnectionsSettings active channel="lark" hostingTarget={target} navigationRequest={navigationRequest} />)
+  await show()
+  if (mode === 'new') await dom.click('[data-enrollment-existing]')
+  else {
+    await dom.click('[data-connection="other"] button')
+    await dom.click('[data-connection-editor] .connector-editor-actions .small-button')
+  }
+  await searchFor('Connection name', 'Unsubmitted label')
+  await show(route)
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Connection name"]')?.value).toBe('Unsubmitted label')
+  expect(dom.container.querySelector('[data-channel-target-issue]')?.textContent).toContain('Your draft is kept')
+  expect(dom.container.querySelector('[data-connection-editor]')?.textContent).not.toContain('cli_requested')
+})

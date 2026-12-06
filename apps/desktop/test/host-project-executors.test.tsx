@@ -4,6 +4,7 @@ import { chooseField } from './helpers/selection-field'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
+import { HostExecutorSettings } from '../src/renderer/src/components/settings/HostExecutorSettings'
 import { HostProjectsPane } from '../src/renderer/src/components/settings/HostProjectsPane'
 import { useAppStore, type HostExecutorInventoryState } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -132,9 +133,9 @@ it.each([false, true])('accepts an in-flight discovery across a display rename b
   const changed: HostConfig = replace ? { ...remote, hostname: 'replacement.invalid' } : { ...remote, label: 'Renamed display' }
   await act(async () => { const config = useAppStore.getState().config!; useAppStore.setState({ config: { ...config, hosts: [config.hosts[0]!, changed] } }) })
   await act(async () => { complete(inventory().result!); await pending })
-  const observation = useAppStore.getState().hostExecutorInventories.remote!
-  expect(observation.state).toBe(replace ? 'checking' : 'ready')
-  expect(observation.result?.runtimeId).toBe(replace ? undefined : 'target-runtime')
+  const observation = useAppStore.getState().hostExecutorInventories.remote
+  expect(observation?.state).toBe(replace ? undefined : 'ready')
+  expect(observation?.result?.runtimeId).toBe(replace ? undefined : 'target-runtime')
 })
 it('keeps the original Agent when the Host display name changes during folder registration', async () => {
   await show(); await choose()
@@ -186,4 +187,34 @@ it('keeps local template choices without a remote discovery', async () => {
   await show({ hostId: 'local' })
   expect((await options()).map(item => item.dataset.value)).toEqual(['', 'codex', 'shared'])
   expect(useAppStore.getState().discoverHostExecutors).not.toHaveBeenCalled()
+})
+
+it.each(['first', 'last'])('refreshes a same-ID replacement when the previous Host discovery settles %s', async order => {
+  const original = Promise.withResolvers<NonNullable<HostExecutorInventoryState['result']>>()
+  const current = Promise.withResolvers<NonNullable<HostExecutorInventoryState['result']>>()
+  const read = vi.spyOn(api.executors, 'discover').mockReturnValueOnce(original.promise).mockReturnValueOnce(current.promise)
+    .mockResolvedValue({ ...inventory().result!, runtimeId: 'refreshed' })
+  useAppStore.setState({ discoverHostExecutors, hostExecutorInventories: {} })
+  function Settings() {
+    const config = useAppStore(state => state.config)!
+    return <HostExecutorSettings config={config} active destination={{ hostId: remote.id }} />
+  }
+  const refresh = () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Refresh Host executors"]')!
+  await dom.render(<Settings />)
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(refresh().disabled).toBe(true)
+  const replacement = { ...remote, hostname: 'replacement.invalid' }
+  await act(async () => { useAppStore.setState(state => ({ config: { ...state.config!, hosts: [replacement] } })) })
+  expect(read).toHaveBeenCalledTimes(2)
+  if (order === 'first') await act(async () => { original.resolve(inventory().result!) })
+  expect(refresh().disabled).toBe(true)
+  expect(useAppStore.getState().hostExecutorInventories.remote).toMatchObject({ state: 'checking', input: replacement })
+  await act(async () => { current.resolve({ ...inventory().result!, runtimeId: 'replacement' }) })
+  if (order === 'last') await act(async () => { original.reject(new Error('Previous route is unavailable')) })
+  expect(dom.container.textContent).not.toContain('Previous route is unavailable')
+  expect(refresh().disabled).toBe(false)
+  expect(useAppStore.getState().hostExecutorInventories.remote?.result?.runtimeId).toBe('replacement')
+  await act(async () => refresh().click())
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(useAppStore.getState().hostExecutorInventories.remote?.result?.runtimeId).toBe('refreshed')
 })
