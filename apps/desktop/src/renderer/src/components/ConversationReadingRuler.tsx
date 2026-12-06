@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type RefObject, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState, type RefObject, type ReactNode } from 'react'
 import { Ruler } from './ConversationRuler'
 import { ConversationRulerControls } from './ConversationRulerControls'
 import { ConversationAxis, type DescribeSpeaker } from './ConversationAxis'
@@ -44,14 +44,12 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
     return { from, to }
   }, [ruler.items, visible])
   const band = rulerBand(scale, visibleRange)
-  // Retain confirmed DOM visibility through observation handoff, never message bodies.
-  // Register committed shells once. Disclosure registers only added descendants, never a scroll-frame scan.
-  useEffect(() => {
-    if (!readingEnabled || !feedEl) return
+  const bindings = useMemo(() => {
     const expected = new Map<string, string[]>()
     const outline = new Map<string, Map<string, string>>()
-    const recordIds = new Set(rulerRecords.map(record => record.id))
+    const recordIds = new Set<string>()
     for (const record of rulerRecords) {
+      recordIds.add(record.id)
       const target = record.target
       if (target.kind === 'outline') {
         const members = outline.get(target.groupId) ?? new Map<string, string>()
@@ -62,16 +60,42 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
       const key = target.kind === 'native' ? JSON.stringify([target.source, target.recordId]) : capturedKeys[target.index]
       if (key) { const ids = expected.get(key) ?? []; ids.push(record.id); expected.set(key, ids) }
     }
-    const mapping = new Map<Element, readonly string[]>()
+    return { expected, outline, recordIds }
+  }, [rulerRecords, capturedKeys])
+  // The viewport owns shells. Only visible shells need resolving against the current reading frame.
+  const recompute = useEffectEvent(() => {
+    const observed = visibleShells.current
+    if (!readingEnabled || observed?.feed !== feedEl || observed.sessionId !== sessionId) return
+    const { expected, outline, recordIds } = bindings
+    const next = new Set<string>()
+    for (const shell of observed.shells) {
+      const node = shell as HTMLElement
+      const groupId = outline.size && node.closest<HTMLElement>('[data-conversation-process-group]')?.dataset.conversationProcessGroup
+      const children = groupId ? outline.get(groupId) : undefined
+      if (node.matches('.wf-head')) {
+        const group = node.closest<HTMLElement>('[data-conversation-process-members]')
+        const members = JSON.parse(group?.dataset.conversationProcessMembers ?? '[]') as ConversationProcessMember[]
+        for (const member of members) if (recordIds.has(member.id)) next.add(member.id)
+        children?.forEach(id => next.add(id))
+        continue
+      }
+      const step = node.dataset.deferredProcessId && node.dataset.messageSourceKey ? children?.get(node.dataset.messageSourceKey) : undefined
+      if (step) { next.add(step); continue }
+      const id = node.dataset.nativeRecordId ?? node.dataset.nativeStepId
+      const source = id && node.closest<HTMLElement>('[data-native-source]')?.dataset.nativeSource
+      const key = id && source ? JSON.stringify([source, id]) : node.dataset.segmentKey
+      if (key) expected.get(key)?.forEach(id => next.add(id))
+    }
+    setVisible(current => current.size === next.size && [...current].every(id => next.has(id)) ? current : next)
+  })
+  const owner = feedEl?.ownerDocument
+  useEffect(() => {
+    if (!readingEnabled || !feedEl) return
+    const registered = new Set<Element>()
     const previous = visibleShells.current
     const onscreen = previous?.feed === feedEl && previous.sessionId === sessionId ? previous.shells : new Set<Element>()
     visibleShells.current = { feed: feedEl, sessionId, shells: onscreen }
     let active = true
-    const recompute = (): void => {
-      if (!active) return
-      const next = new Set([...onscreen].flatMap(el => mapping.get(el) ?? []))
-      setVisible(current => current.size === next.size && [...current].every(id => next.has(id)) ? current : next)
-    }
     const ruler = feedEl.querySelector<HTMLElement>('.activity-ruler')
     let headerHeight = -1
     let observer: IntersectionObserver | undefined
@@ -83,11 +107,14 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
       observer?.disconnect()
       const current = new IntersectionObserver(entries => {
         if (!active || observer !== current) return
-        for (const entry of entries) entry.isIntersecting ? onscreen.add(entry.target) : onscreen.delete(entry.target)
+        for (const entry of entries) {
+          if (entry.isIntersecting && registered.has(entry.target)) onscreen.add(entry.target)
+          else onscreen.delete(entry.target)
+        }
         recompute()
       }, { root: feedEl, rootMargin: `-${height}px 0px 0px 0px`, threshold: 0 })
       observer = current
-      for (const node of mapping.keys()) observer.observe(node)
+      for (const node of registered) observer.observe(node)
     }
     const resize = ruler ? new ResizeObserver(([entry]) => {
       if (!active || entry?.target !== ruler) return
@@ -100,55 +127,51 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
     if (typeof previousSize === 'number') observeViewport(previousSize)
     // A closed disclosure may not deliver a size, even though its conversation is visible.
     else if (!ruler || ruler.closest('details:not([open])')) observeViewport(0)
-    function unregister(node: Element): void {
-      observer?.unobserve(node)
-      mapping.delete(node)
-      onscreen.delete(node)
+    const selector = '[data-native-record-id], [data-native-step-id], [data-segment-key], [data-deferred-process-id], .wf-head'
+    const sync = (node: Element): void => {
+      // Only a folded header with loaded members represents the group.
+      const head = node.matches('.wf-head')
+      const group = head && node.getAttribute('aria-expanded') === 'false'
+        && node.closest('[data-conversation-process-members]:not([data-conversation-process-members="[]"])')
+      if (feedEl.contains(node) && (!head || group)) {
+        if (registered.has(node)) return
+        registered.add(node)
+        observer?.observe(node)
+      } else if (registered.delete(node)) {
+        observer?.unobserve(node)
+        onscreen.delete(node)
+      }
     }
-    function register(node: HTMLElement): void {
-      const id = node.dataset.nativeRecordId ?? node.dataset.nativeStepId
-      const source = node.closest<HTMLElement>('[data-native-source]')?.dataset.nativeSource
-      const key = id && source ? JSON.stringify([source, id]) : node.dataset.segmentKey
-      // Only a folded header represents the group's records. Expanded steps keep their own visibility.
-      const group = node.matches('.wf-head[aria-expanded="false"]') ? node.closest<HTMLElement>('[data-conversation-process-members]') : null
-      const groupId = outline.size && node.closest<HTMLElement>('[data-conversation-process-group]')?.dataset.conversationProcessGroup
-      const children = groupId ? outline.get(groupId) : undefined
-      const step = node.dataset.deferredProcessId && node.dataset.messageSourceKey ? children?.get(node.dataset.messageSourceKey) : undefined
-      const records = group
-        ? (JSON.parse(group.dataset.conversationProcessMembers!) as ConversationProcessMember[]).flatMap(member => recordIds.has(member.id) ? [member.id] : [])
-        : step ? [step] : key ? expected.get(key) : undefined
-      if (group && children) records?.push(...children.values())
-      if (!records?.length) { unregister(node); return }
-      mapping.set(node, records)
-      observer?.observe(node)
-    }
-    const selector = '[data-native-record-id], [data-native-step-id], [data-segment-key], [data-conversation-process-members] .wf-head'
-      + (outline.size ? ', [data-deferred-process-id]' : '')
-    feedEl.querySelectorAll<HTMLElement>(selector).forEach(register)
-    for (const node of onscreen) if (!mapping.has(node) || !node.isConnected) onscreen.delete(node)
-    recompute()
+    feedEl.querySelectorAll(selector).forEach(sync)
+    for (const node of onscreen) if (!registered.has(node)) onscreen.delete(node)
     const mutations = new MutationObserver(entries => {
       if (!active) return
+      const before = onscreen.size
+      let membersChanged = false
       for (const entry of entries) {
-        if (entry.type === 'attributes' && entry.target instanceof HTMLElement && entry.target.matches('[data-conversation-process-members] .wf-head')) register(entry.target)
-        for (const added of entry.addedNodes) if (added instanceof HTMLElement) {
-          if (added.matches(selector)) register(added)
-          added.querySelectorAll<HTMLElement>(selector).forEach(register)
+        if (entry.type === 'attributes') {
+          const target = entry.target as Element
+          if (entry.attributeName === 'data-conversation-process-members') {
+            membersChanged = true
+            target.querySelectorAll('.wf-head').forEach(sync)
+          } else if (target.matches('.wf-head')) sync(target)
         }
-        for (const removed of entry.removedNodes) if (removed instanceof HTMLElement) {
-          if (removed.matches(selector)) unregister(removed)
-          removed.querySelectorAll(selector).forEach(unregister)
+        for (const node of [...entry.removedNodes, ...entry.addedNodes]) if (node.nodeType === 1) {
+          const element = node as Element
+          if (element.matches(selector)) sync(element)
+          element.querySelectorAll(selector).forEach(sync)
         }
       }
-      recompute()
+      if (membersChanged || before !== onscreen.size) recompute()
     })
-    mutations.observe(feedEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded'] })
+    mutations.observe(feedEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'data-conversation-process-members'] })
     return () => {
       active = false
       mutations.disconnect(); resize?.disconnect(); observer?.disconnect()
       feedEl.style.removeProperty('--activity-ruler-height')
     }
-  }, [rulerRecords, capturedKeys, feedEl, sessionId, readingEnabled])
+  }, [feedEl, owner, sessionId, readingEnabled])
+  useEffect(() => { recompute() }, [feedEl, owner, sessionId, readingEnabled, bindings])
   return <Ruler visible={readingEnabled}
         items={ruler.items}
         scale={scale}
