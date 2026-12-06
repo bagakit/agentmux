@@ -1,3 +1,4 @@
+import { completeJsonStringEnd } from './native-history-source.js'
 import { mintObjectId } from './object-id.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import parser from 'stream-json/parser.js'
@@ -110,8 +111,9 @@ function feed(matcher: LiteralMatcher, chunk: string): void {
   matcher.tail = matcher.query.length > 1 ? text.slice(-(matcher.query.length - 1)) : ''
 }
 
+type ReadingSpan = NonNullable<Extract<AgentSessionHistoryContentPart, { kind: 'text' }>['readingRange']>
 async function streamResourceText(owner: Reader, input: AgentSessionHistoryReadInput, message: TextRecord,
-  partIndex: number, matcher: LiteralMatcher, signal?: AbortSignal, span?: { start: number; end: number }): Promise<{ span?: { start: number; end: number }; length: number }> {
+  partIndex: number, matcher: LiteralMatcher, signal?: AbortSignal, span?: ReadingSpan): Promise<{ span?: ReadingSpan; length: number; invalidLiteral?: boolean }> {
   const part = message.contentParts[partIndex]!
   if (part.kind !== 'resource' || part.resourceType !== 'text' || !part.content || !owner.sessionHistoryResource || !message.native || part.content.kind === 'resource')
     return fail('The original text resource reader is unavailable; this query has not skipped its record.', 'AGENT_SESSION_HISTORY_RESOURCE_UNAVAILABLE')
@@ -119,6 +121,7 @@ async function streamResourceText(owner: Reader, input: AgentSessionHistoryReadI
   const textField = part.content.kind === 'tool-call' ? 'input' : part.content.kind === 'tool-result' ? 'output' : 'text'
   const stream = parser.asStream({ packKeys: true, streamKeys: false, packStrings: false, packNumbers: true, streamStrings: true, streamNumbers: false })
   let textValue = false, kindValue = false, semanticKind = '', redacted = false, textSeen = false, textLength = 0, depth = 0, topKey = '', rangeKey = '', inRange = false, rangePresent = false, streamError: unknown
+  let jsonString = false, pending = '', invalidLiteral = false
   let rangeStart: number | undefined, rangeEnd: number | undefined
   const hash = createHash('sha256'), decoder = new TextDecoder('utf-8', { fatal: true })
   stream.on('data', (token: Token) => {
@@ -138,11 +141,24 @@ async function streamResourceText(owner: Reader, input: AgentSessionHistoryReadI
     if (token.name === 'stringChunk' && textValue) {
       const chunk = token.value, start = textLength
       textLength += chunk.length
-      if (span) feed(matcher, chunk.slice(Math.max(0, span.start - start), Math.max(0, Math.min(chunk.length, span.end - start))))
-      else feed(matcher, chunk)
+      if (!span) feed(matcher, chunk)
+      else if (textLength > span.start && start < span.end) {
+        const raw = chunk.slice(Math.max(0, span.start - start), span.end - start)
+        if (!span.jsonString) feed(matcher, raw)
+        else if (!invalidLiteral) {
+          // JSON escapes can straddle both resource fragments and parser tokens.
+          const last = textLength >= span.end
+          const value = pending + raw.slice(start <= span.start ? 1 : 0, last ? -1 : undefined)
+          const end = last ? value.length : completeJsonStringEnd(value)
+          pending = value.slice(end)
+          try { feed(matcher, JSON.parse('"' + value.slice(0, end) + '"')) }
+          catch { invalidLiteral = true }
+        }
+      }
     }
     if (token.name === 'endString') { textValue = false; kindValue = false }
     if (depth === 1 && topKey === 'redacted' && token.name === 'trueValue') redacted = true
+    if (token.name === 'trueValue' && depth === 2 && inRange && rangeKey === 'jsonString') jsonString = true
     if (token.name === 'numberValue' && depth === 2 && inRange) {
       if (rangeKey === 'start') rangeStart = Number(token.value)
       if (rangeKey === 'end') rangeEnd = Number(token.value)
@@ -180,7 +196,7 @@ async function streamResourceText(owner: Reader, input: AgentSessionHistoryReadI
     if (redacted) return fail('Original reasoning is redacted; this query has not skipped its record.', 'AGENT_SESSION_HISTORY_RESOURCE_UNAVAILABLE')
     if (semanticKind !== part.content.kind || !textSeen || rangePresent && (part.content.kind !== 'text' || !Number.isSafeInteger(rangeStart) || !Number.isSafeInteger(rangeEnd) || rangeStart! < 0 || rangeEnd! < rangeStart! || rangeEnd! > textLength))
       return fail('Original queried text has an invalid semantic reading span.', 'CONTROL_PROTOCOL_ERROR')
-    return { length: textLength, ...(rangePresent ? { span: { start: rangeStart!, end: rangeEnd! } } : {}) }
+    return { length: textLength, invalidLiteral, ...(rangePresent ? { span: { start: rangeStart!, end: rangeEnd!, ...(jsonString ? { jsonString: true as const } : {}) } } : {}) }
   } finally { stream.destroy() }
 }
 async function matches(owner: Reader, input: AgentSessionHistoryReadInput, message: TextRecord, signal?: AbortSignal): Promise<boolean> {
@@ -211,9 +227,9 @@ async function matches(owner: Reader, input: AgentSessionHistoryReadInput, messa
       const original = await streamResourceText(owner, input, message, index, matcher, signal)
       // readingRange can follow text in the original serialized part. A second
       // bounded pass applies that exact span; the usual unwrapped part needs one.
-      if (original.span && (original.span.start !== 0 || original.span.end !== original.length)) {
-        Object.assign(matcher, before)
-        await streamResourceText(owner, input, message, index, matcher, signal, original.span)
+      if (original.span && (original.span.jsonString || original.span.start !== 0 || original.span.end !== original.length)) {
+        const reading = await streamResourceText(owner, input, message, index, before, signal, original.span)
+        if (!reading.invalidLiteral) Object.assign(matcher, before)
       }
     }
     if (matcher.matched) return true

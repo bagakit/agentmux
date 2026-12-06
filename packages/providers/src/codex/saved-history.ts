@@ -50,6 +50,8 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       NativeJsonlHistoryReader: { open(context: NativeHistoryReaderContext<Context> & { recordProjection?: NativeHistoryArrayProjection }): Promise<Reader> }
       nativeConversationProvenance(parts: readonly NativeHistoryPart<Text>[], source: NativeHistoryTarget['source']): object | undefined
       normalizeSessionHistoryMetrics(value: { metrics: unknown; turnId?: unknown }): object
+      nativeTextHead(value: NativeHistoryText<Text>): string
+      nativeTextEndsWith(value: NativeHistoryText<Text>, suffix: string): boolean
       nativeTextStartsWith(value: NativeHistoryText<Text>, prefix: string): boolean
       SESSION_HISTORY_MAX_PAGE_BYTES: number
       NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES: number
@@ -243,6 +245,42 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     })
   }
 
+  const validActor = (value: unknown): value is string => typeof value === 'string' && value.length > 0 &&
+    value.length <= 16_384 && !/[\u0000-\u001f\u007f]/u.test(value)
+
+  // Codex multi_agent_v1 delivers this tool result on the user carrier. Only
+  // the original, aligned per-part provenance qualifies it, never pasted XML.
+  function isSubagentNotification(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string) {
+    if (payload.role !== 'user' || !sameSource(payload, nativeSessionId) || object(record.metadata).client_authored !== false ||
+      !Array.isArray(payload.content) || payload.content.length !== 1 || object(payload.content[0]).type !== 'input_text') return false
+    const metadata = object(payload.internal_chat_message_metadata_passthrough)
+    const kinds = metadata.content_item_kinds, entries = metadata.content_item_metadata
+    if (!Array.isArray(kinds) || kinds.length !== 1 || kinds[0] !== 'multi_agent.subagent_notification' ||
+      !Array.isArray(entries) || entries.length !== 1) return false
+    const origin = object(object(entries[0]).provenance)
+    return origin.type === 'tool' && origin.namespace === 'multi_agent_v1'
+  }
+
+  // The recorded v1 envelope has a fixed field order. Preserve the wire for
+  // Copy, including JSON escapes. Large bodies stay in their source resource.
+  function notificationReport(value: NativeHistoryText<Text>) {
+    const head = services.nativeTextHead(value)
+    const prefix = '<subagent_notification>\n{"agent_path":'
+    const separator = ',"status":{"completed":'
+    const suffix = '}}\n</subagent_notification>'
+    if (!head.startsWith(prefix) || !services.nativeTextEndsWith(value, '"' + suffix)) return
+    const boundary = head.indexOf(separator, prefix.length)
+    if (boundary < 0) return
+    const start = boundary + separator.length, end = value.length - suffix.length
+    if (head[start] !== '"' || end < start + 2) return
+    try {
+      const sender: unknown = JSON.parse(head.slice(prefix.length, boundary))
+      if (!validActor(sender)) return
+      if (typeof value === 'string' && typeof JSON.parse(value.slice(start, end)) !== 'string') return
+      return { sender, readingRange: { start, end, jsonString: true as const } }
+    } catch { return }
+  }
+
   function mcpFileParts(payload: Record<string, unknown>, nativeItem: Record<string, unknown>): NativeHistoryPart<Text>[] | undefined {
     const result = object(nativeItem.result)
     if (!Array.isArray(result.content)) return undefined
@@ -321,8 +359,6 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     } else if (record.type === 'response_item' && type === 'agent_message') {
       // The native actor paths belong to this source, not to AgentMux's Session registry.
       contentEligibility = 'public'
-      const validActor = (value: unknown): value is string => typeof value === 'string' && value.length > 0 &&
-        value.length <= 16_384 && !/[\u0000-\u001f\u007f]/u.test(value)
       collaboration = { kind: 'message', source: { providerId: 'codex', nativeSessionId },
         ...(validActor(payload.author) ? { sender: payload.author } : {}),
         ...(validActor(payload.recipient) ? { recipient: payload.recipient } : {}) }
@@ -334,6 +370,16 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
         // bounded content/resource materializer rather than serializing metadata eagerly.
         parts.push({ kind: 'text', text: nativeJsonStringify({ author: payload.author, recipient: payload.recipient }), contentEligibility: 'unconfirmed' })
       }
+    } else if (record.type === 'response_item' && type === 'message' && isSubagentNotification(record, payload, nativeSessionId)) {
+      contentEligibility = 'private'
+      parts = contentParts(payload.content)
+      const part = parts[0]
+      const report = part?.kind === 'text' ? notificationReport(part.text) : undefined
+      collaboration = { kind: 'message', source: { providerId: 'codex', nativeSessionId },
+        ...(report ? { sender: report.sender } : {}) }
+      if (report && part?.kind === 'text') part.readingRange = report.readingRange
+      else conversationDiagnostic = { code: 'NATIVE_COLLABORATION_ATTRIBUTION_UNCONFIRMED',
+        message: 'Unrecognized native report format. The original notification remains readable.' }
     } else if (record.type === 'response_item' && type === 'message') {
       const system = systemMessage(payload)
       const modelContext = retainedContext || paginated && payload.role === 'user'

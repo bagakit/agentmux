@@ -12,7 +12,7 @@ export type NativeHistoryArrayProjection = {
 export type NativeHistoryText<Text> = string | Text
 
 export type NativeHistoryPart<Text> = (
-  | { kind: 'text'; text: NativeHistoryText<Text>; readingRange?: { start: number; end: number } }
+  | { kind: 'text'; text: NativeHistoryText<Text>; readingRange?: { start: number; end: number; jsonString?: true } }
   | { kind: 'resource'; resourceType: 'image' | 'audio' | 'file' | 'other' | 'text'; reference: NativeHistoryText<Text>; label?: string }
   | { kind: 'reasoning'; text: NativeHistoryText<Text>; signature?: NativeHistoryText<Text>; redacted?: boolean }
   | { kind: 'tool-call'; name: string; input: NativeHistoryText<Text>; callId?: string }

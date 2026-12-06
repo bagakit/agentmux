@@ -17,8 +17,8 @@ export type ConversationItemRef = ConversationRef & { source: AgentConversationR
 export type AgentSessionHistoryContentEligibility = 'public' | 'private' | 'unconfirmed'
 export type AgentSessionHistoryContentPart = (
   | { kind: 'text'; text: string;
-      /** Provider-owned reading span in the original text, using UTF-16 indices. Copy keeps text complete. */
-      readingRange?: { start: number; end: number } }
+      /** Provider-owned reading span in the original text, using UTF-16 indices. jsonString spans include both quotes. Copy keeps text complete. */
+      readingRange?: { start: number; end: number; jsonString?: true } }
   | { kind: 'resource'; resourceType: 'image' | 'audio' | 'file' | 'other' | 'text'; reference: string; label?: string;
       /** Exact serialized semantic part, retained at the original source and read in bounded fragments. */
       content?: { encoding: 'json-utf8'; kind: 'text' | 'reasoning' | 'tool-call' | 'tool-result' | 'resource'; byteLength: number; sha256: string } }

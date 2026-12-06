@@ -29,3 +29,13 @@ function first(blocks: readonly BlockNode[]): string {
 export function conversationReplyPreview(source: string): string {
   return first(parseAgentMarkdown(source.slice(0, 2048))).replace(/\s+/gu, ' ').trim()
 }
+
+/** A report often starts with a heading followed by its first finding. */
+export function conversationReportPreview(source: string): string {
+  const blocks = parseAgentMarkdown(source.slice(0, 2048))
+  const lead = blocks[0]
+  const titled = lead?.kind === 'heading' ||
+    lead?.kind === 'paragraph' && lead.children.length === 1 && lead.children[0]?.kind === 'strong'
+  const preview = titled ? [text(lead), first(blocks.slice(1))].filter(Boolean).join(' · ') : first(blocks)
+  return preview.replace(/\s+/gu, ' ').trim()
+}

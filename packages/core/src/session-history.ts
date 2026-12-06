@@ -262,9 +262,11 @@ export function normalizeSessionHistoryPage(
         const readingRange = part.readingRange === undefined ? undefined : object(part.readingRange)
         if (readingRange && (!Number.isSafeInteger(readingRange.start) || !Number.isSafeInteger(readingRange.end) ||
           (readingRange.start as number) < 0 || (readingRange.end as number) < (readingRange.start as number) ||
-          (readingRange.end as number) > part.text.length)) return invalid()
+          (readingRange.end as number) > part.text.length ||
+          readingRange.jsonString !== undefined && readingRange.jsonString !== true)) return invalid()
         return { kind: 'text', text: part.text, ...eligibility, ...(readingRange === undefined ? {} : {
-          readingRange: { start: readingRange.start as number, end: readingRange.end as number }
+          readingRange: { start: readingRange.start as number, end: readingRange.end as number,
+            ...(readingRange.jsonString ? { jsonString: true as const } : {}) }
         }) }
       }
       if (part.kind === 'reasoning' && typeof part.text === 'string') {

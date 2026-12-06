@@ -44,7 +44,16 @@ function buildNativeMessageStableId(
 
 /** Providers interpret native wrappers once; clients read the exact span and copy the original text. */
 export function sessionHistoryTextForReading(part: Extract<AgentSessionHistoryContentPart, { kind: 'text' }>): string {
-  return part.readingRange === undefined ? part.text : part.text.slice(part.readingRange.start, part.readingRange.end)
+  const range = part.readingRange
+  if (!range) return part.text
+  const visible = part.text.slice(range.start, range.end)
+  if (!range.jsonString) return visible
+  // A deferred resource may be the first full read of the literal. Never lose
+  // the only original if its declared string cannot be decoded.
+  try {
+    const decoded: unknown = JSON.parse(visible)
+    return typeof decoded === 'string' ? decoded : part.text
+  } catch { return part.text }
 }
 
 export function sessionUserMessageText(contentParts: readonly AgentSessionHistoryContentPart[], questionAnswers?: readonly AgentSessionHistoryQuestionAnswer[]): string {

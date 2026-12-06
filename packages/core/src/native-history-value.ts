@@ -96,10 +96,13 @@ export function nativeTextBase64(value: NativeTextValue): NativeTextValue {
   if (value.segments.length !== 1 || 'literal' in value.segments[0]!) throw new TypeError('Base64 requires an original native string.')
   return new NativeText(value.segments.map(segment => ({ ...segment, base64: true })))
 }
-export function nativeTextStartsWith(value: NativeTextValue, prefix: string): boolean {
-  if (typeof value === 'string') return value.startsWith(prefix)
+export function nativeTextHead(value: NativeTextValue): string {
+  if (typeof value === 'string') return value
   const first = value.segments[0]
-  return !!first && !('literal' in first) && first.start === 0 && first.metadata.head.startsWith(prefix)
+  return first && !('literal' in first) && first.start === 0 ? first.metadata.head : ''
+}
+export function nativeTextStartsWith(value: NativeTextValue, prefix: string): boolean {
+  return nativeTextHead(value).startsWith(prefix)
 }
 export function nativeTextEndsWith(value: NativeTextValue, suffix: string): boolean {
   if (typeof value === 'string') return value.endsWith(suffix)

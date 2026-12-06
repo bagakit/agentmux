@@ -39,7 +39,7 @@ import { conversationMessageSourceKey } from '../lib/conversation-message-locati
 import { conversationFiles } from '../lib/conversation-files.js'
 import { ConversationFiles } from './ConversationFiles.js'
 import { ConversationQuestionReply } from './ConversationQuestionReply.js'
-import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
+import { conversationReplyPreview, conversationReportPreview } from '../lib/conversation-reply-preview.js'
 import { ConversationToolPayload } from './ConversationToolPayload.js'
 import { ConversationMessageSurface, ConversationMessageBody, ConversationMessageText, ConversationSpeechCard, ConversationEventCard, ConversationRecordContent, SubagentReportCard } from './ConversationMessageCard.js'
 import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.js'
@@ -252,7 +252,7 @@ export function ConversationMessage({
   const recordSourceKey = conversationMessageSourceKey(itemRef?.agentSessionId ?? conversationSessionId, itemRef?.source ?? inputSource)
     ?? JSON.stringify([conversationSessionId, nativeResourceRecord?.source.providerId, nativeResourceRecord?.source.nativeSessionId, nativeResourceRecord?.recordId, nativeResourceRecord?.turnId])
   const readingIdentity = useMemo(() => ({}), [messageId, recordSourceKey])
-  const collaborationPreview = useMemo(() => nativeCollaboration ? conversationReplyPreview(parts.flatMap(part => part.kind === 'text'
+  const collaborationPreview = useMemo(() => nativeCollaboration ? conversationReportPreview(parts.flatMap(part => part.kind === 'text'
     ? [sessionHistoryTextForReading(part)] : []).join('\n\n')).slice(0, 180) : '', [content, Boolean(nativeCollaboration)])
   const collaborationHasResources = nativeCollaboration ? parts.some(part => part.kind === 'resource') : false
   const collaborationOriginal = nativeCollaboration ? <ConversationCollaborationOriginal parts={parts} identity={readingIdentity} hasResources={collaborationHasResources} /> : null

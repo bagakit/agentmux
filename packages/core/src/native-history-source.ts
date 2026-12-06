@@ -53,6 +53,26 @@ async function* nativeRangeBlocks(range: NativeContentRange, signal: AbortSignal
   } finally { await file.close() }
 }
 
+/** Last safe split in the interior of a JSON string, excluding its quotes. */
+export function completeJsonStringEnd(raw: string): number {
+  let end = raw.length
+  const slash = raw.lastIndexOf('\\')
+  if (slash !== -1) {
+    let run = 1
+    while (raw[slash - run] === '\\') run++
+    if (run % 2 && (slash === raw.length - 1 || raw[slash + 1] === 'u' && raw.length - slash < 6)) end = slash
+  }
+  // Keep an escaped high surrogate with the following code unit. JSON formatting
+  // and UTF-8/Base64 encoding then see the same pair as JSON.parse of the full value.
+  const high = raw.slice(0, end).match(/\\u[dD][89aAbB][a-fA-F0-9]{2}$/u)
+  if (high) {
+    let slashes = 1
+    while (raw[end - 6 - slashes] === '\\') slashes++
+    if (slashes % 2) end -= 6
+  }
+  return end
+}
+
 /** Decode bounded, complete string lexemes using JSON.parse; retain at most one split escape. */
 export async function* nativeStringChunks(range: NativeContentRange, signal: AbortSignal): AsyncGenerator<{ range: NativeContentRange; raw: string; text: string }> {
   const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -61,21 +81,7 @@ export async function* nativeStringChunks(range: NativeContentRange, signal: Abo
     physicalEnd += block.byteLength
     const last = physicalEnd === range.end
     let raw = pending + decoder.decode(block, { stream: !last })
-    let end = raw.length
-    const slash = raw.lastIndexOf('\\')
-    if (!last && slash !== -1) {
-      let run = 1
-      while (raw[slash - run] === '\\') run++
-      if (run % 2 && (slash === raw.length - 1 || raw[slash + 1] === 'u' && raw.length - slash < 6)) end = slash
-    }
-    // Keep an escaped high surrogate with the following code unit. JSON formatting
-    // and UTF-8/Base64 encoding then see the same pair as JSON.parse of the full value.
-    const high = raw.slice(0, end).match(/\\u[dD][89aAbB][a-fA-F0-9]{2}$/u)
-    if (!last && high) {
-      let slashes = 1
-      while (raw[end - 6 - slashes] === '\\') slashes++
-      if (slashes % 2) end -= 6
-    }
+    const end = last ? raw.length : completeJsonStringEnd(raw)
     pending = raw.slice(end); raw = raw.slice(0, end)
     if (!raw) continue
     const bytes = Buffer.byteLength(raw)
