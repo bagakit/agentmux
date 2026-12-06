@@ -1,6 +1,7 @@
 import { act, createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Blob as NodeBlob } from 'node:buffer'
+import type { Editor } from '@tiptap/core'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -359,6 +360,19 @@ describe('actual Mobile picker, attachment chip, shared Composer and original se
     expect(f.submit.mock.calls[0]![0].prompt).toContain('阅读所选图片')
     expect(f.submit.mock.calls[0]![0].prompt).toContain('@' + receipt.path)
     expect(editor(ui.element).textContent).toBe('')
+  })
+
+  it('uses the shared attachment spacing contract for a plain file beside an existing space', async () => {
+    const f = boundFixture()
+    pickFiles([{ name: 'notes.md', mimeType: 'text/markdown', size: 4, blob: new NodeBlob(['file'], { type: 'text/markdown' }) as Blob }])
+    const ui = await mount(<MobileConversationSurface client={f.client} agentSessionId="session-original" connection={connected} platform={platform} />)
+    await paste(ui.element, 'alpha  omega')
+    const field = editor(ui.element) as HTMLElement & { editor: Editor }
+    field.editor.commands.setTextSelection(7)
+    await click(button(ui.element, 'Reference files for the Agent to read'))
+    await click(button(ui.element, '上传并加入 notes.md'))
+    await vi.waitFor(() => expect(field.textContent).toBe('alpha notes.md omega'))
+    expect(f.calls.filter(call => call.method === 'file.upload')).toHaveLength(1)
   })
 
   it('keeps an unknown selected upload out of input, then a new Send only inspects the same operation before submitting', async () => {
