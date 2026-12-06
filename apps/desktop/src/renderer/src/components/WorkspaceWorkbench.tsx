@@ -86,6 +86,7 @@ import { tabRenameTargets, useWorkbenchTabRename, WorkbenchTabRenameFeedback } f
 import { WorkbenchTabMarks } from './WorkbenchTabMarks'
 import { WorkbenchTabStrip } from './WorkbenchTabStrip'
 import { WorkbenchEmptyState } from './WorkbenchEmptyState'
+import { ProjectHomeSurface } from './ProjectHomeSurface'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { topicSpaceIconTarget } from '../lib/space-object-appearance'
 import { MoteWorkfaceContext } from '../lib/mote-workface'
@@ -1877,6 +1878,9 @@ export function WorkspaceWorkbench({
   const sourceWorkspace = source && isOriginalSourceWorkspaceProjection(workspaceId)
   const objectLayout = sourceWorkspace ? { layout: ordinaryLayout ?? null, choice: null, confirmed: true, issues: [] } : ordinaryObjectLayout
   const categoryWorkspace = useAppStore(state => viewOwnership === 'owner' && workspaceId === SCRATCH_WORKSPACE_ID && state.workbenchSpaceSelection?.workspaceId === workspaceId && state.workbenchSpaceSelection.zoneId === null && state.workbenchSpaceSelection.topicId === null ? state.config?.workspaces.find(workspace => workspace.id === workspaceId) : undefined)
+  const selectedCategory = useAppStore(state => categoryWorkspace
+    ? state.topicCategories.find(item => item.spaceId === state.workbenchSpaceSelection?.spaceId)
+    : undefined)
   const projectedMemberIds = useMemo(() => projection ? workbenchProjectionTabIds(projection) : null, [projection?.entity, projection?.catalog])
   const tabs = useAppStore(useShallow((state) => projection && viewOwnership !== 'owner'
     ? Object.fromEntries([...projectedMemberIds ?? []].flatMap(id => state.tabs[id] ? [[id, state.tabs[id]!]] : []))
@@ -2141,7 +2145,8 @@ export function WorkspaceWorkbench({
 
   if (categoryWorkspace) return <div ref={workbenchRef} className="workspace-workbench topic-category-overview">
     {leadingChrome ? <header className="pane-tabbar pane-tabbar--root">{leadingChrome}</header> : null}
-    <SurfaceState title="Select a Topic" description="Choose a Topic from the directory to open its discussions." />
+    {selectedCategory ? <ProjectHomeSurface category={selectedCategory} scratchWorkspace={categoryWorkspace} visible={requestedVisible} />
+      : <SurfaceState title="Project unavailable" description="The selected Project description is still restoring. Existing Topics and drafts remain available." />}
   </div>
   if (source && !residentLayout) {
     return <div ref={workbenchRef} className="workspace-workbench workspace-workbench--merged" hidden={!visible}
