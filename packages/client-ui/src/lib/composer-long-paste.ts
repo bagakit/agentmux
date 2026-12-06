@@ -34,15 +34,31 @@ function middle(doc: Node, from: number, to: number): Range | null {
   return cut < right.index ? { from: from + cut, to: from + right.index } : null
 }
 
-function toggle(view: EditorView, expanded: boolean, locked: boolean) {
+function toggle(view: EditorView, expanded: boolean, locked: boolean, hiddenLines: number) {
   const button = view.dom.ownerDocument.createElement('button')
   button.type = 'button'
   button.className = 'composer-long-paste-toggle'
   button.setAttribute('aria-expanded', String(expanded))
   const action = expanded ? 'Collapse full text' : 'View full text'
   button.setAttribute('aria-label', action)
-  button.title = locked ? 'Move the selection outside the middle of this paste to collapse it' : action
   button.append(createSemanticIconElement(expanded ? 'layout.collapse-all' : 'layout.expand-all', button.ownerDocument))
+  if (expanded) {
+    button.title = locked ? 'Move the selection outside the middle of this paste to collapse it' : action
+  } else {
+    const summary = button.ownerDocument.createElement('span')
+    let description = 'Middle of this line hidden'
+    if (hiddenLines) {
+      const label = hiddenLines === 1 ? 'line' : 'lines'
+      const unit = button.ownerDocument.createElement('span')
+      unit.className = 'composer-long-paste-unit'
+      unit.textContent = ' ' + label
+      summary.append(`+${hiddenLines}`, unit)
+      description = `${hiddenLines} ${label} hidden`
+    } else summary.textContent = '…'
+    button.append(summary)
+    button.setAttribute('aria-description', description)
+    button.title = `${action} · ${description}`
+  }
   button.disabled = locked
   button.addEventListener('mousedown', event => event.preventDefault())
   button.addEventListener('click', () => {
@@ -57,9 +73,7 @@ function present(doc: Node, range: Range, expanded: boolean, locked: boolean): F
   const { from, to } = range
   const blocks = doc.resolve(from).depth === 0
   const anchor = blocks ? Math.max(1, from - 1) : from
-  const decorations = [Decoration.widget(anchor, view => toggle(view, expanded, locked), {
-    key: `paste-${anchor}-${expanded}-${locked}`, side: 1, ignoreSelection: true, stopEvent: () => true
-  })]
+  const decorations: Decoration[] = []
   if (!expanded) {
     const attrs = { class: 'composer-long-paste-hidden' }
     if (blocks) {
@@ -69,6 +83,10 @@ function present(doc: Node, range: Range, expanded: boolean, locked: boolean): F
       })
     } else decorations.push(Decoration.inline(from, to, attrs))
   }
+  const hiddenLines = blocks ? decorations.length : 0
+  decorations.push(Decoration.widget(anchor, view => toggle(view, expanded, locked, hiddenLines), {
+    key: `paste-${anchor}-${expanded}-${locked}-${hiddenLines}`, side: 1, ignoreSelection: true, stopEvent: () => true
+  }))
   return { from, to, anchor, expanded, locked, decorations: DecorationSet.create(doc, decorations) }
 }
 

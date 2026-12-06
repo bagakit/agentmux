@@ -59,11 +59,24 @@
 .composer-link-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-paste-progress { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .composer-long-paste-hidden { display: none; }
+/* Join the two visible ends in the gutter, even when either paragraph wraps. */
+.composer__editor .tiptap p:not(.composer-long-paste-hidden) {
+  &:has(+ p.composer-long-paste-hidden), p.composer-long-paste-hidden + & {
+    position: relative;
+    &::before {
+      content: ''; position: absolute; inset-block: 0; inset-inline-start: -8px; inline-size: 3px;
+      border-inline-start: 1px solid; color: color-mix(in srgb, var(--blue) 60%, transparent); pointer-events: none;
+    }
+  }
+  &:has(+ p.composer-long-paste-hidden)::before { inset-block-start: 0.3em; border-block-start: 1px solid; border-start-start-radius: 3px; }
+  p.composer-long-paste-hidden + &::before { inset-block-end: 0.3em; border-block-end: 1px solid; border-end-start-radius: 3px; }
+}
 .composer-long-paste-toggle {
-  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
-  font: inherit; inline-size: 24px; block-size: 1.2em; margin: 0 var(--sp-2); padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; gap: 2px;
+  font: inherit; min-inline-size: 24px; block-size: 1.2em; margin: 0 var(--sp-2); padding: 0;
   border: 0; border-radius: var(--radius-sm); color: var(--blue); background: transparent; cursor: pointer;
 }
+.composer-long-paste-toggle > span { font-size: var(--fs-micro); white-space: nowrap; user-select: none; }
 .composer-long-paste-toggle:disabled { color: var(--text-3); cursor: default; }
 @media (hover: hover) {
   .composer-long-paste-toggle:enabled:hover:not(:active) > svg { scale: 1.14; }
@@ -182,6 +195,7 @@
 .composer:has(.composer-tools[data-mode='collapsed']) .composer-tool--session-settings .composer-tool__label { display: none; }
 /* A narrow one-line editor keeps its full line; expanded tools stay on one scrollable row. */
 @container composer (max-width: 400px) {
+  .composer-long-paste-unit { display: none; }
   .composer:has(.composer-tools[data-mode='collapsed']) .composer-completion-editor { grid-column: 1 / -1; grid-row: 1; }
   .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > :is(.composer__tool-strip, .composer__session-strip) { grid-row: 2; }
   .composer:has(.composer-tools[data-mode='collapsed']) .composer__session-strip { grid-column: 2 / -1; justify-self: end; }
