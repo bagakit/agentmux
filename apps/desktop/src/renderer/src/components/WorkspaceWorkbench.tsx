@@ -86,7 +86,8 @@ import { tabRenameTargets, useWorkbenchTabRename, WorkbenchTabRenameFeedback } f
 import { WorkbenchTabMarks } from './WorkbenchTabMarks'
 import { WorkbenchTabStrip } from './WorkbenchTabStrip'
 import { WorkbenchEmptyState } from './WorkbenchEmptyState'
-import { ProjectHomeSurface } from './ProjectHomeSurface'
+import { AllTopicsHome, ProjectHomeSurface } from './ProjectHomeSurface'
+import { directoryIdentity } from '../../../shared/space-addresses'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { topicSpaceIconTarget } from '../lib/space-object-appearance'
 import { MoteWorkfaceContext } from '../lib/mote-workface'
@@ -2150,7 +2151,9 @@ export function WorkspaceWorkbench({
 
   if (categoryWorkspace) return <div ref={workbenchRef} className="workspace-workbench topic-category-overview">
     {leadingChrome ? <header className="pane-tabbar pane-tabbar--root">{leadingChrome}</header> : null}
-    {selectedCategory ? <ProjectHomeSurface category={selectedCategory} scratchWorkspace={categoryWorkspace} visible={requestedVisible} />
+    {mainSelection?.spaceId === directoryIdentity(categoryWorkspace.hostId, categoryWorkspace.path)
+      ? <AllTopicsHome scratchWorkspace={categoryWorkspace} />
+      : selectedCategory ? <ProjectHomeSurface category={selectedCategory} scratchWorkspace={categoryWorkspace} visible={requestedVisible} />
       : <SurfaceState title="Project unavailable" description="The selected Project description is still restoring. Existing Topics and drafts remain available." />}
   </div>
   if (source && !residentLayout) {

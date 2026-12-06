@@ -1,12 +1,14 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { projectWorkspaces } from '../lib/workspace-projects'
+import { focusProjectZone, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import type { TopicCategory } from '@agentmux/core/control'
 import { isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
-import { SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
+import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { categorySpaceIconTarget } from '../lib/space-object-appearance'
-import { originalTopicAddress } from '../../../shared/space-addresses'
+import { originalTopicAddress, workspaceZoneId } from '../../../shared/space-addresses'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { useTopicSessionPaths } from '../lib/topic-session-subscriptions'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
@@ -24,6 +26,46 @@ const ArrowIcon = semanticIconComponent('navigation.forward')
 const AddIcon = semanticIconComponent('action.create-topic')
 const ResumeIcon = semanticIconComponent('action.resume-session')
 const ACTIVE_SESSION_STATES = new Set(['starting', 'running', 'working'])
+
+// The global directory has no selected Project and no implicit write target.
+export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: WorkspaceRecord }) {
+  const catalog = useDesktopProjectCatalog()
+  const config = useAppStore(state => state.config)
+  const reportError = useAppStore(state => state.reportError)
+  const folders = new Map(projectWorkspaces(config?.workspaces ?? []).map(project => [project.id, project]))
+  const projects = catalog.projects.filter(project => project.topicZoneIds.length)
+  return <section className="project-home-surface" aria-label="Projects with Topics">
+    <header className="project-home__hero">
+      <div className="project-home__hero-copy">
+        <span className="project-home__eyebrow">Topic overview</span>
+        <h1>Projects</h1>
+        <div className="project-home__hero-meta">Choose a project to explore its work and knowledge.</div>
+      </div>
+    </header>
+    {projects.length ? <div className="project-home__grid">
+      {projects.map(project => {
+        const { spaceId, name, topicZoneIds } = project
+        const workspaceId = folders.get(spaceId)?.preferredWorkspaceId
+        const zoneId = workspaceId && workspaceZoneId(spaceId, workspaceId)
+        const open = () => {
+          if (project.categoryId) void openTopicDirectory(scratchWorkspace, 'topics', spaceId).catch(reportError)
+          else if (zoneId && project.zoneIds.includes(zoneId)) void focusProjectZone(spaceId, zoneId)
+          else reportError(new Error('The original project directory is unavailable. Choose a confirmed Topic from the directory.'))
+        }
+        return <section className="project-home__card" key={spaceId} aria-label={name}>
+          <div className="project-home__card-heading"><span><FolderIcon size={14} />{project.hostId}</span>
+            <small>{topicZoneIds.length} {topicZoneIds.length === 1 ? 'Topic' : 'Topics'}</small>
+          </div>
+          <button type="button" className="project-home__recent-item" onClick={open} title={project.directoryPath}>
+            <span className="project-home__recent-icon"><TopicIcon size={13} /></span>
+            <span><strong>{name}</strong><small>{project.directoryPath}</small></span>
+            <ArrowIcon size={13} aria-hidden="true" />
+          </button>
+        </section>
+      })}
+    </div> : <p className="project-home__notice">Choose a Topic in the directory or start one from its Project.</p>}
+  </section>
+}
 
 type ProjectHomeSurfaceProps = {
   category: TopicCategory
@@ -54,7 +96,10 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const openScratchTopic = useAppStore(state => state.openScratchTopic)
   const recoverSession = useAppStore(state => state.recoverSession)
   const reportError = useAppStore(state => state.reportError)
-  const topicList = categoryTopics(topicsSnapshot, category, bindings, scratchWorkspace)
+  const catalog = useDesktopProjectCatalog()
+  const directories = (catalog.bySpace.get(category.spaceId) ?? []).filter(topic => topic.source === 'directory')
+  const topicList = useMemo(() => categoryTopics(topicsSnapshot, category, bindings, scratchWorkspace),
+    [topicsSnapshot, category, bindings, scratchWorkspace])
   const topicScopeMatches = topicSnapshot?.scope === JSON.stringify([scratchWorkspace.hostId, scratchWorkspace.path])
   const topicsReading = topicScopeMatches && Boolean(topicSnapshot?.reading)
   const topicDiscoveryError = topicScopeMatches ? topicSnapshot?.discoveryError ?? null : null
@@ -68,30 +113,46 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const projectWorkspace = config?.workspaces.find(item => item.hostId === category.hostId && item.path === category.directoryPath)
   const target = categorySpaceIconTarget(category)
   const manualIcon = useAppStore(state => state.spaceObjectIcons[target.key] ?? null)
-  const recent = topicList.map(topic => {
-    const paths = new Set(topicPaths.get(topic.id) ?? [scratchTopicPhysicalPath(scratchWorkspace, topic)])
-    const latest = sessions
-      .filter(session => session.hostId === category.hostId && paths.has(session.workspacePath))
-      .reduce((value, session) => Math.max(value, session.updatedAt), 0)
-    return { topic, latest }
-  }).filter(item => item.latest > 0).sort((a, b) => b.latest - a.latest || a.topic.title.localeCompare(b.topic.title)).slice(0, 3)
-  const activeSessions = sessions.filter(session => session.hostId === category.hostId && session.processState === 'running' &&
-    ACTIVE_SESSION_STATES.has(session.status.state) &&
-    topicList.some(topic => (topicPaths.get(topic.id) ?? []).includes(session.workspacePath))).length
-  const activeTopic = topicList
-    .map(topic => ({ topic, active: sessions.some(session => session.hostId === category.hostId && session.processState === 'running' &&
-      ACTIVE_SESSION_STATES.has(session.status.state) && (topicPaths.get(topic.id) ?? []).includes(session.workspacePath)) }))
-    .find(item => item.active)?.topic
+  // Multiple directory Topics may share a cwd. Only confirmed managed aliases identify work here.
+  const activity = useMemo(() => {
+    const byPath = new Map<string, { latest: number; active: boolean }>()
+    let activeSessions = 0
+    for (const paths of topicPaths.values()) for (const path of paths) byPath.set(path, { latest: 0, active: false })
+    for (const session of sessions) {
+      if (session.hostId !== category.hostId) continue
+      const item = byPath.get(session.workspacePath)
+      if (!item) continue
+      item.latest = Math.max(item.latest, session.updatedAt)
+      if (session.processState === 'running' && ACTIVE_SESSION_STATES.has(session.status.state)) {
+        item.active = true
+        activeSessions++
+      }
+    }
+    const work = topicList.map(topic => {
+      let latest = 0, active = false
+      for (const path of topicPaths.get(topic.id) ?? []) {
+        const item = byPath.get(path)!
+        latest = Math.max(latest, item.latest)
+        active ||= item.active
+      }
+      return { topic, active, latest }
+    })
+    return { activeSessions, activeTopic: work.find(item => item.active)?.topic, byPath,
+      recent: work.filter(item => item.latest > 0).sort((a, b) => b.latest - a.latest || a.topic.title.localeCompare(b.topic.title)).slice(0, 3) }
+  }, [category.hostId, sessions, topicList, topicPaths])
+  const { recent, activeSessions, activeTopic } = activity
   const recoveryCandidate = recoveryCandidates
-    .filter(candidate => candidate.hostId === category.hostId && topicList.some(topic => (topicPaths.get(topic.id) ?? []).includes(candidate.workspacePath)))
+    .filter(candidate => candidate.hostId === category.hostId && activity.byPath.has(candidate.workspacePath))
     .sort((left, right) => right.updatedAt - left.updatedAt)[0]
   const { snapshot: branchSnapshot } = useWorkspaceBranches(projectWorkspace?.id ?? null, visible)
   const hasGit = branchSnapshot?.kind === 'git-repository'
   const latestTopic = recent[0]?.topic
   const existingTopic = topicList[0]
-  const hasTopics = topicList.length > 0
+  const firstDirectory = directories.find(topic => !topic.archived) ?? directories[0]
+  const count = topicList.length + directories.length
+  const hasTopics = count > 0
   const leadState = !topicsKnown ? (topicDiscoveryError ? 'error' : 'unknown') :
-    recoveryCandidate ? 'recovery' : activeTopic ? 'active' : latestTopic ? 'recent' : existingTopic ? 'existing' : 'empty'
+    recoveryCandidate ? 'recovery' : activeTopic ? 'active' : latestTopic ? 'recent' : hasTopics ? 'existing' : 'empty'
   const recoveryKey = recoveryCandidate && JSON.stringify([recoveryCandidate.hostId, recoveryCandidate.workspacePath,
     recoveryCandidate.agentSessionId, recoveryCandidate.run.runId])
   const [resumeOperation, setResumeOperation] = useState<{ key: string; state: 'resuming' | 'unconfirmed' | 'failed' } | null>(null)
@@ -154,6 +215,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   }
 
   const leadTopic = activeTopic ?? latestTopic ?? existingTopic
+  const existing = existingTopic ?? firstDirectory
   const leadAction = activeTopic || latestTopic ? 'Continue' : 'Open Topic'
   const leadButtonLabel = leadAction === 'Continue' ? 'Continue' : 'Open Topic'
   const leadTitle = recoveryCandidate
@@ -162,16 +224,16 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       ? `Continue ${activeTopic.title}`
       : latestTopic
         ? `Return to ${latestTopic.title}`
-        : existingTopic
-          ? `Open ${existingTopic.title}`
-        : 'Start with one clear next step'
+        : existing
+          ? `Open ${existing.title}`
+        : 'Start your first Topic'
   const leadDescription = recoveryCandidate
     ? 'Your original session is available for an explicit recovery attempt.'
     : activeTopic
       ? 'An active session is already moving this project forward.'
       : latestTopic
         ? 'Pick up the latest thread with its files and notes close by.'
-        : existingTopic
+        : existing
           ? 'Open the existing Topic and continue from its saved discussion and files.'
         : 'Create one durable Topic for the next decision, question or piece of work.'
   const currentResumeState = resumeOperation && resumeOperation.key === recoveryKey
@@ -192,7 +254,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <div className="project-home__hero-meta">
           <span>{category.hostId}</span>
           <span title={category.directoryPath}>{category.directoryPath}</span>
-          <span>{topicsKnown ? `${topicList.length} ${topicList.length === 1 ? 'Topic' : 'Topics'}` : 'Topic count unavailable'}</span>
+          <span>{topicsKnown ? `${count} ${count === 1 ? 'Topic' : 'Topics'}` : 'Topic count unavailable'}</span>
           {activeSessions ? <span>{activeSessions} active</span> : null}
         </div>
       </div>
@@ -210,8 +272,8 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       aria-busy={currentResumeState === 'resuming' || undefined}>
       <div className="project-home__lead-copy">
         <span className="project-home__lead-kicker">
-          {recoveryCandidate ? <ResumeIcon size={14} /> : activeTopic ? <TopicIcon size={14} /> : existingTopic ? <TopicIcon size={14} /> : <ArrowIcon size={14} />}
-          {recoveryCandidate ? 'Resume your work' : activeTopic ? 'In progress' : latestTopic ? 'Continue working' : existingTopic ? 'Existing Topic' : 'Next step'}
+          {recoveryCandidate ? <ResumeIcon size={14} /> : activeTopic ? <TopicIcon size={14} /> : existing ? <TopicIcon size={14} /> : <ArrowIcon size={14} />}
+          {recoveryCandidate ? 'Resume your work' : activeTopic ? 'In progress' : latestTopic ? 'Continue working' : existing ? 'Existing Topic' : 'Next step'}
         </span>
         <h2>{leadTitle}</h2>
         <p>{leadDescription}</p>
@@ -220,12 +282,15 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         {currentResumeState === 'failed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery needs another review.</p> : null}
       </div>
       <div className="project-home__lead-action">
-        {!topicsKnown && !leadTopic
+        {!topicsKnown && !leadTopic && !firstDirectory
           ? <p className="project-home__lead-status" role="status">{topicDiscoveryError ? 'Topic discovery failed. Retry above to inspect the original directory.' : 'Topic discovery is still in progress.'}</p>
           : recoveryCandidate
           ? <Button type="button" variant="primary" aria-label={`Resume ${recoveryCandidate.label || 'your previous work'}`} disabled={currentResumeState === 'resuming'} onClick={() => void resumeCandidate()}><ResumeIcon size={15} />{currentResumeState === 'resuming' ? 'Restoring…' : 'Resume'}</Button>
           : leadTopic
-            ? <Button type="button" variant="primary" aria-label={`${leadAction === 'Open Topic' ? 'Open' : leadAction} ${leadTopic.title}`} onClick={() => void openScratchTopic(leadTopic.id, SCRATCH_WORKSPACE_ID)}><ArrowIcon size={15} />{leadButtonLabel}</Button>
+            ? <Button type="button" variant="primary" aria-label={`${leadAction === 'Open Topic' ? 'Open' : leadAction} ${leadTopic.title}`} onClick={() => void openScratchTopic(leadTopic.id, SCRATCH_WORKSPACE_ID).catch(reportError)}><ArrowIcon size={15} />{leadButtonLabel}</Button>
+            : firstDirectory
+            ? <Button type="button" variant="primary" aria-label={`Open ${firstDirectory.title}`}
+                onClick={() => void openDirectoryTopic(firstDirectory, category.spaceId)}><ArrowIcon size={15} />Open Topic</Button>
             : <Button type="button" variant="primary" aria-label="Create first Topic" disabled={Boolean(creationIssue)} onClick={() => void createTopic()}><AddIcon size={15} />New Topic</Button>}
       </div>
     </section>
@@ -235,7 +300,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <div className="project-home__card-heading"><span><TopicIcon size={14} />Recent work</span><small>{activeSessions ? `${activeSessions} active` : 'Start anywhere'}</small></div>
         <div className="project-home__recent-list">
           {recent.map(({ topic }) => <button type="button" className="project-home__recent-item" key={topic.id}
-            aria-label={`Open ${topic.title}`} onClick={() => void openScratchTopic(topic.id, SCRATCH_WORKSPACE_ID)}>
+            aria-label={`Open ${topic.title}`} onClick={() => void openScratchTopic(topic.id, SCRATCH_WORKSPACE_ID).catch(reportError)}>
             <span className="project-home__recent-icon"><TopicIcon size={13} /></span>
             <span><strong>{topic.title}</strong><small>{topic.summary || 'Open its discussion and files'}</small></span>
             <ArrowIcon size={13} aria-hidden="true" />
