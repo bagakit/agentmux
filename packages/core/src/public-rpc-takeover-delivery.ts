@@ -23,6 +23,7 @@ import type { AgentInputSubmit, AgentInputSubmitResult } from './agent-input-sub
 
 type DeliveryKey = AgentInputSubmitResult['key']
 type DeliveryPorts = {
+  signal?: AbortSignal | undefined
   assertCurrent(): Promise<void>
   journal: Pick<DurableAgentMuxMessageQueue, 'takeoverDeliveryRoute' | 'pendingTakeoverPrompt' | 'releaseTakeoverPrompt'>
   schedules: AgentMuxRpcSchedulesOwner | undefined
@@ -234,6 +235,44 @@ async function withSourceReceipts(report: AgentTakeoverDeliveryResult, ports: De
   return report
 }
 
+/**
+ * The intake ACK can precede dispatch. Follow only the currently authorized
+ * submission, never a past operation or an inspection. Events are wakeups,
+ * not authority to act on a source. Stop observing when this call returns.
+ */
+async function submitAndObserve(ports: DeliveryPorts, target: AgentMuxRpcCoreClient, key: DeliveryKey, input: AgentInputSubmit) {
+  let release: (() => void) | undefined
+  let wake!: () => void
+  const changed = new Promise<void>(resolve => { wake = resolve })
+  const { signal } = ports
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    // Register before submission so even a dispatch racing its ACK is visible.
+    try {
+      release = target.client.onAgentInputReceipt?.(key, receipt => {
+        if (receipt.status !== 'waiting' && receipt.status !== 'unknown') wake()
+      })
+    } catch { /* Supplemental observation cannot block intake. */ }
+    const submitted = await ports.submit(target, input)
+    if (!isDeepStrictEqual(submitted.key, key)) throw mismatch()
+    const first = submitted.input
+    if (!release || !first || first.status !== 'waiting' || first.observation !== 'owned' ||
+      first.persistence !== 'confirmed' || !isDeepStrictEqual(first.ref.key, key) || signal?.aborted) return first
+    // Bound only the interactive observation. No timer owns, cancels or
+    // resubmits the original input. A late result stays available to inspect.
+    signal?.addEventListener('abort', wake, { once: true })
+    timer = setTimeout(wake, 5000)
+    await changed
+    await ports.assertCurrent()
+    const current = (await ports.inspect(target, key)).input
+    return current && isDeepStrictEqual(current.ref, first.ref) ? current : first
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', wake)
+    try { release?.() } catch { /* Releasing the observer cannot undo delivery. */ }
+  }
+}
+
 export async function deliverAgentTakeover(
   original: AgentTakeoverDelivery,
   inspectOnly: boolean,
@@ -308,7 +347,7 @@ export async function deliverAgentTakeover(
     } else if (!retained.restored && prompt !== null) {
       await ports.assertCurrent()
       try {
-        const submitted = await ports.submit(target, {
+        observation = await submitAndObserve(ports, target, key, {
           agentSessionId: recipient.agentSessionId,
           operationId,
           prompt,
@@ -317,8 +356,6 @@ export async function deliverAgentTakeover(
           admissionIntent: { kind: 'session-conversation' },
           ...(recipient.inputEpoch === undefined ? {} : { inputEpoch: recipient.inputEpoch })
         })
-        if (!isDeepStrictEqual(submitted.key, key)) throw mismatch()
-        observation = submitted.input
         submitAcknowledged = true
       } catch (cause) {
         report.issues.push('Check the original delivery before continuing. ' + describe(cause))

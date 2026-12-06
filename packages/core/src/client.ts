@@ -2913,6 +2913,14 @@ export class AgentMuxClient {
    * required. Promise-returning callbacks are detached with a diagnostic; fix and explicitly
    * subscribe again. Other Consumers and Run capabilities remain available.
    */
+  /** Observe future original receipts without attaching to terminal output or opening the Inbox. */
+  onAgentInputReceipt(key: AgentPromptInputKey, listener: (receipt: AgentInputSubmissionReceipt) => void): () => void {
+    const original = validateAgentPromptInputKey(key)
+    return this.publisher.onConversationSourceEvent(original.agentSessionId, event => {
+      if (event.type === 'agent-input' && isDeepStrictEqual(event.receipt.key, original)) listener(event.receipt)
+    })
+  }
+
   /** Observe only existing events for this original Run; use attachTerminal for its byte lease. */
   onRunEvent<Result>(runId: string, listener: AgentMuxClientEventListener<Result>, options?: AgentMuxClientEventListenerOptions): () => void {
     return this.publisher.onRunEvent(runId, listener, options)

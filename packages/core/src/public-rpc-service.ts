@@ -245,6 +245,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
   'ackDeliveryBatch' | 'markInboxHandled' | 'inspectInboxHandled' | 'openDispatch' | 'showDispatch' | 'readMessage' | 'listMessages' | 'listMessageEvents' | 'inspectMessageBroadcast' | 'readDispatch' | 'listDispatches' | 'recordDispatchEvent' |
   'catalog' | 'connect' | 'inspectManagedHooks' | 'probeAgent' | 'probeExecutorAvailability' | 'listHostNativeAgentSessions' | 'readHostNativeAgentHistory' | 'readHostNativeAgentHistoryResource' |
   'readDeliveryAttempt' | 'readReadingDiagnostic' | 'findReadingDiagnostics' | 'readAgentStartupDiagnostic' | 'findAgentStartupDiagnostics' | 'observeRunStorage' | 'runtimeDiagnostics' | 'runtimeResourceSnapshot' | 'runtimeIdentity' | 'agentCreationAuthority' | 'listTrustedCreationSources' | 'trustCreationSource' | 'agentMessageAuthority' | 'listTrustedMessageSources' | 'trustMessageSource' | 'prepareFederatedMessage' | 'intakeFederatedMessage' | 'prepareFederatedRead' | 'exportFederatedThread' | 'readFederatedOutbox' | 'recordFederatedDispatchEvent' | 'intakeFederatedDispatchEvent' | 'recordFederatedInboxReceipt' | 'listHostExecutors' | 'configureHostExecutor' | 'removeHostExecutor' | 'hostEnvironment'> & {
+    onAgentInputReceipt?: AgentMuxClient['onAgentInputReceipt']
     replyToMessage?: AgentMuxClient['replyToMessage']
     maintainHostExecutorHooks?: AgentMuxClient['maintainHostExecutorHooks']
   approveFederatedMessage?: AgentMuxClient['approveFederatedMessage']
@@ -2550,7 +2551,7 @@ export class AgentMuxRpcService {
         return parseAgentTakeoverDeliveryResult(result, original) as AgentMuxRpcResult<M>
       }
       const result = await deliverAgentTakeover(original, method === 'agent.takeover.deliver.inspect', {
-        assertCurrent, endpoint, inspect,
+        assertCurrent, endpoint, inspect, signal: context.signal,
         journal: await this.messageRouteJournal(await this.clients('local')),
         schedules: this.ports.schedules,
         readContext: (source, scope) => this.takeoverContextAt(scope, source, context),
