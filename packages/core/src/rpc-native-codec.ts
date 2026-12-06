@@ -1,6 +1,6 @@
 import { parseRecoveryActivityQuery, parseRecoveryActivitySnapshot } from './agent-session-recovery/activity.js'
 import { parseAgentInformationInspect, parseAgentInformationInspection } from './agent-information.js'
-import { parseAgentTakeoverCancellation, parseAgentTakeoverCancellationResult } from './agent-takeover-cancellation.js'
+import { parseAgentTakeoverAdvance, parseAgentTakeoverCancellation, parseAgentTakeoverCancellationResult } from './agent-takeover-cancellation.js'
 import { parseRpcAgentSession, normalizeAgentInteractionRequest } from './agent-session-codec.js'
 import { agentInteractionRequestTarget } from './agent-interaction-state.js'
 import { parseGoalInputEpoch, parseGoalInputEpochInput } from './goal-input-epoch.js'
@@ -395,6 +395,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
     }
     if (Object.hasOwn(HOST_ROUTE_METHODS, method)) return parseHostRouteResult(method as keyof typeof HOST_ROUTE_METHODS, value) as Record<string, unknown>
     if (method === 'agent.takeover.deliver' || method === 'agent.takeover.deliver.inspect') return parseAgentTakeoverDeliveryResult(value, parseAgentTakeoverDelivery(params)) as unknown as Record<string, unknown>
+    if (method === 'agent.takeover.advance') return parseRpcControlResult('agent.open', value, parseAgentTakeoverAdvance(params).request)
     if (method === 'agent.takeover.cancel' || method === 'agent.takeover.cancel.inspect') return parseAgentTakeoverCancellationResult(value, parseAgentTakeoverCancellation(params)) as unknown as Record<string, unknown>
     if (method === 'agent.creation.path') return parseAgentCreationPathResult(value, parseAgentCreationPathQuery(params), credentials?.agentSessionId) as unknown as Record<string, unknown>
     if (method === 'agent.creation.inspect' || method === 'agent.creation.resolve') return parseCreationInspectionResult(value, method === 'agent.creation.resolve' ? parseCreationResolveParams(params) : parseCreationInspectParams(params)) as unknown as Record<string, unknown>

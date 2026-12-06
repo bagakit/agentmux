@@ -4,7 +4,7 @@ import { parseAgentSkillPreviewInput } from './agent-skills.js'
 import { parseMessageReplySelector } from './agent-message-query.js'
 import { parseAgentConfigurationInspect, parseAgentConfigurationSet } from './agent-configuration.js'
 import { parseProviderProbeQuery } from './public-rpc-provider-catalog.js'
-import { parseAgentTakeoverCancellation } from './agent-takeover-cancellation.js'
+import { parseAgentTakeoverAdvance, parseAgentTakeoverCancellation } from './agent-takeover-cancellation.js'
 import { parseGoalInputEpochInput } from './goal-input-epoch.js'
 import { parseBrowserProfileStoragePayload } from './browser-profile-storage.js'
 import { parseAgentCreationPathQuery } from './agent-creation-path.js'
@@ -1072,6 +1072,9 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
   command('agent.takeover.deliver.inspect', '--input FILE|-', 'Inspect the exact existing-Agent handoff without sending input, moving Automation or closing the original.',
     { '--input': 'data' }, async f => parseAgentTakeoverDelivery(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover delivery')),
     'Pass the complete original agent takeover deliver request, including the same operationId. Check handoff, automationTransfer, sourceStop and issues separately. This input does not change creation history or appear in agent takeover ls.'),
+  command('agent.takeover.advance', '--input FILE|-', 'Recheck a retained Takeover and finish only its selected source actions.',
+    { '--input': 'data' }, async f => parseAgentTakeoverAdvance(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover')),
+    'JSON {expectedRuntimeId,request}. An authenticated person or device supplies the original admission Runtime and the complete unchanged agent.open request with its operationId. This can transfer Automation and stop the original Run. It cannot create an Agent or send input. Use space inspect for a read-only check.'),
   command('agent.takeover.cancel', '--input FILE|-', 'Cancel future execution of the exact original Takeover without stopping an existing Agent.', { '--input': 'data' }, async f => parseAgentTakeoverCancellation(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover cancellation')),
     'JSON: {expectedRuntimeId,operationId,request}. expectedRuntimeId names the original spatial admission Core. request is the complete original agent.open takeover-agent input. Use a distinct cancellation operationId. Retain all original IDs after a lost reply; read cancel inspect before an explicitly chosen continuation of the same cancellation. Created results preserve the exact new Agent; stopping it requires its existing explicit Stop operation. This never stops the source Agent or replays unknown input.'),
   command('agent.takeover.cancel.inspect', '--input FILE|-', 'Read the exact original Takeover cancellation without dispatching cancellation, creation or input.', { '--input': 'data' }, async f => parseAgentTakeoverCancellation(await readControlJsonInput(value(f, '--input', true)!, 'Original Takeover cancellation')),

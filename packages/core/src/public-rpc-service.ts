@@ -9,7 +9,7 @@ import { verifyMoteGroupThreadProof } from './agent-creation-authority.js'
 import { parseAgentInformationInspect, parseAgentInformationInspection } from './agent-information.js'
 import { originalConnectorRuntime } from './original-connector-runtime.js'
 import { parseGoalApprovalSelection } from './goal-approval.js'
-import { parseAgentTakeoverCancellation, parseAgentTakeoverCancellationResult } from './agent-takeover-cancellation.js'
+import { parseAgentTakeoverAdvance, parseAgentTakeoverCancellation, parseAgentTakeoverCancellationResult } from './agent-takeover-cancellation.js'
 import { takeoverCancellationRecord } from './agent-takeover-cancellation-record.js'
 import { parseGoalInputEpochInput, parseGoalInputEpoch } from './goal-input-epoch.js'
 import { parseAgentCreationPathQuery, parseAgentCreationPathResult, readAgentCreationPath } from './agent-creation-path.js'
@@ -563,6 +563,7 @@ const NATIVE_FIELDS = {
   'agent.creation.path': ['hostId', 'expectedRuntimeId', 'agentSessionId', 'ancestorSessionId', 'limit'],
   'agent.creation.inspect': ['hostId', 'createOperationId', 'agentSessionId'],
   'agent.creation.resolve': ['hostId', 'createOperationId', 'agentSessionId', 'operationId'],
+  'agent.takeover.advance': ['expectedRuntimeId', 'request'],
   'agent.takeover.cancel': ['expectedRuntimeId', 'operationId', 'request'],
   'agent.takeover.cancel.inspect': ['expectedRuntimeId', 'operationId', 'request'],
   'agent.creation.continue': ['hostId', 'createOperationId', 'agentSessionId'],
@@ -706,6 +707,12 @@ function validateFilters(p: Record<string, unknown>): void {
 function isOriginalLocalUser(context: AgentMuxRpcCallContext) {
   return context.transport === 'unix' && !context.routeDelegation && context.caller === undefined &&
     context.principal?.kind === 'user' && context.principal.id === `local-user:${process.getuid?.() ?? 'current'}`
+}
+
+function confirmedRecipient(agent: import('./space-control.js').AgentMuxSpaceAgentFact | null,
+  receipt: import('./agent-takeover.js').AgentTakeoverRecipientObservation | undefined) {
+  return receipt?.handoff === 'confirmed' && receipt.run.state === 'running' &&
+    receipt.run.runId === agent?.runId && receipt.run.runId === agent.createdRun?.runId
 }
 
 function assertExecutionBindingAuthority(context: AgentMuxRpcCallContext): void {
@@ -853,14 +860,60 @@ export class AgentMuxRpcService {
       destination: { owner: { runtimeId: current.runtimeId }, organization: destination }, nature } }
   }
 
+  /** Reconcile an already admitted handoff. Never enter the creation or first-input path. */
+  private async advanceTakeover(input: import('./agent-takeover-cancellation.js').AgentTakeoverAdvanceInput, context: AgentMuxRpcCallContext) {
+    const original = rpcControlRequest('agent.open', input.request)
+    if (original.operation !== 'agent.open' || original.content.kind !== 'takeover-agent' ||
+        !(original.content.source.closeOperationId || original.content.source.automationOperationId))
+      throw new AgentMuxError('The original Takeover must select a source action.', 'INVALID_CONTROL_REQUEST')
+    context.signal?.throwIfAborted()
+    await context.assertCurrent?.()
+    const state = await this.spatial.read(), id = original.requestId
+    const record = state && spatialAgentOpenRecord(state.graph, id)
+    if (!record?.takeover) throw new AgentMuxError('The original Takeover admission is unconfirmed.', 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED')
+    const { spatialAgentOpenDigest } = await import('./spatial-agent-open.js')
+    if (record.takeoverRequestDigest !== spatialAgentOpenDigest(original))
+      throw new AgentMuxError('The retained Takeover has a different original request.', 'SPACE_REQUEST_CONFLICT')
+    const identity = await this.hosted('runtime.owner.identity', {}, context)
+    const { owner } = await identity.owner.call('runtime.owner.identity', {}, context)
+    if (owner.runtimeId !== input.expectedRuntimeId || record.takeover.destination.owner.runtimeId !== owner.runtimeId)
+      throw new AgentMuxError('Check the original Takeover Runtime.', 'RUNTIME_OWNER_MISMATCH')
+    if (takeoverCancellationRecord(state!.graph, id))
+      throw new AgentMuxError('The original handoff was cancelled.', 'AGENT_TAKEOVER_CANCELLED')
+    const report = await this.inspectTakeoverRecipient(id, record.agentSessionId, context)
+    context.signal?.throwIfAborted()
+    await context.assertCurrent?.()
+    const checked = await this.settleTakeoverMain(report, false, context)
+    const settled = await this.settleTakeoverHandoff(checked, original.content.source, context)
+    const source = original.content.source
+    const pending = source.closeOperationId && !settled.sourceStop || source.automationOperationId && !settled.automationTransfer
+    return rpcControlResult('agent.open', { operation: 'agent.open', ...settled,
+      outcome: pending && settled.outcome === 'opened' ? 'partial' : settled.outcome })
+  }
+
+  private async inspectTakeoverRecipient(id: string, recipientSessionId: string, context: AgentMuxRpcCallContext) {
+    const result = await this.ports.spatialAgentControl?.(rpcControlRequest('space.inspect', { target: { operationId: id } }), context)
+    const report = result?.operation === 'space.inspect' && result.request?.requestId === id ? result.request.report : null
+    if (!report || report.requestId !== id || report.agent && (report.agent.agentSessionId !== recipientSessionId || report.agent.createOperationId !== id))
+      throw new AgentMuxError('Check the original recipient and its creation receipt.', 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED')
+    return report
+  }
+
+  private async checkTakeoverRecipient(agent: import('./space-control.js').AgentMuxSpaceAgentFact, requestId: string,
+    context: AgentMuxRpcCallContext) {
+    const fresh = await this.inspectTakeoverRecipient(requestId, agent.agentSessionId, context)
+    if (!fresh.agent || fresh.agent.hostId !== agent.hostId || fresh.agent.runId !== agent.runId ||
+        !confirmedRecipient(fresh.agent, fresh.agent.takeoverRecipient))
+      throw new AgentMuxError('The original recipient Run is no longer confirmed ready.', 'AGENT_TAKEOVER_RECIPIENT_UNCONFIRMED')
+  }
+
   /** Follow-up effects use the frozen handoff; inspection can read each receipt without advancing it. */
   private async settleTakeoverHandoff(report: import('./space-control.js').AgentMuxSpaceMutationReport,
     request: import('./agent-takeover.js').AgentTakeoverSource | undefined, context: AgentMuxRpcCallContext) {
     const agent = report.agent, source = agent?.takeover?.source
     if (!source?.closeOperationId && !source?.automationOperationId) return report
     const observation = agent?.takeoverRecipient
-    const ready = observation?.handoff === 'confirmed' && observation.run.state === 'running' &&
-      observation.run.runId === agent?.runId && observation.run.runId === agent?.createdRun?.runId
+    const ready = confirmedRecipient(agent, observation)
     // An early, missing or late observation can only inspect existing receipts.
     const advance = ready ? request : undefined
     const transferred = await this.transferTakeoverAutomation(report, advance !== undefined, context)
@@ -890,11 +943,24 @@ export class AgentMuxRpcService {
       if (!schedules?.takeoverAutomation || source.hostId !== 'local' || agent.hostId !== 'local' || source.runtimeId !== owner.runtimeId ||
           takeover.destination.owner.runtimeId !== owner.runtimeId || report.execution)
         throw new AgentMuxError('The original Automation owner cannot confirm both Agents on this Host.', 'CONTROL_UNAVAILABLE')
-      const admit = async () => await this.spatial.admitTakeoverAutomationTransfer(report.requestId, input, async () => {
-        context.signal?.throwIfAborted()
-        await context.assertCurrent?.()
-      })
-      const canTransfer = advance && report.outcome === 'opened' && report.to && report.save.diskDurability === 'confirmed' &&
+      const admit = async () => {
+        // A saved transfer can still be read after retirement. Only a new effect
+        // needs the original source Run and the exact, still active recipient.
+        const matches = (await this.clients(source.hostId)).filter(scope => scope.hostId === source.hostId)
+        const client = matches.length === 1 ? matches[0]!.client : undefined
+        if (!client || this.endpointUnverified(client) || (await client.agentCreationAuthority()).runtimeId !== source.runtimeId)
+          throw new AgentMuxError('The original Automation Runtime is unavailable.', 'CONTROL_UNAVAILABLE')
+        if (source.run) await readOriginalTakeoverSource(client, { hostId: source.hostId, agentSessionId: input.sourceSessionId,
+          expectedRun: source.run, organization: null })
+        await this.checkTakeoverRecipient(agent, report.requestId, context)
+        await this.spatial.admitTakeoverAutomationTransfer(report.requestId, input, async () => {
+          context.signal?.throwIfAborted()
+          await context.assertCurrent?.()
+        })
+      }
+      // Admission reads the persisted original under the cancellation lock.
+      // A later inspection cannot acknowledge the earlier layout write.
+      const canTransfer = advance && report.outcome === 'opened' && report.to &&
         agent.initialPrompt === 'confirmed' && !agent.creationFailure && !agent.creationPersistence && !agent.retirement &&
         !takeoverRecipientExited(agent.takeoverRecipient)
       const transfer = await schedules.takeoverAutomation(input, canTransfer ? { assertCurrent: admit } : undefined)
@@ -906,7 +972,7 @@ export class AgentMuxRpcService {
     }
   }
 
-  /** Only an explicit continuation can dispatch Stop. An inspection reads its durable receipt. */
+  /** Only the original selected action can dispatch Stop. An inspection reads its durable receipt. */
   private async closeTakeoverSource(report: import('./space-control.js').AgentMuxSpaceMutationReport,
     request: import('./agent-takeover.js').AgentTakeoverSource | undefined, context: AgentMuxRpcCallContext): Promise<import('./space-control.js').AgentMuxSpaceMutationReport> {
     const agent = report.agent, source = agent?.takeover?.source
@@ -939,6 +1005,7 @@ export class AgentMuxRpcService {
       if (!request || !canStopSource) return report
       if (!client.stopAgent) throw new AgentMuxError('The original Stop owner is unavailable.', 'CONTROL_UNAVAILABLE')
       context.signal?.throwIfAborted()
+      await this.checkTakeoverRecipient(agent, report.requestId, context)
       await this.spatial.admitTakeoverSourceStop({ requestId: report.requestId, recipientSessionId: agent.agentSessionId,
         hostId: source.hostId, runtimeId: source.runtimeId, ...target }, async () => {
         await context.assertCurrent?.()
@@ -2586,6 +2653,15 @@ export class AgentMuxRpcService {
         submit: (scope,input) => this.submitInputAt(scope,input,context)
       })
       return parseAgentTakeoverDeliveryResult(result, original) as AgentMuxRpcResult<M>
+    }
+    if (method === 'agent.takeover.advance') {
+      const actor = delegatedHostRouteActor(context) ?? context.principal
+      if (context.caller || !context.principal || !['user','device'].includes(context.principal.kind) || !actor || !['user','device'].includes(actor.kind))
+        throw new AgentMuxError('Takeover requires the original person or device.', 'CONTROL_PERMISSION_DENIED')
+      const input = parseAgentTakeoverAdvance(params)
+      if (!this.ports.spatialAgentControl && this.ports.callOriginalCore)
+        return await this.ports.callOriginalCore<'agent.takeover.advance'>('local', 'agent.takeover.advance', input, context) as AgentMuxRpcResult<M>
+      return await this.advanceTakeover(input, context) as AgentMuxRpcResult<M>
     }
     if (method === 'agent.takeover.cancel' || method === 'agent.takeover.cancel.inspect') {
       if (context.caller || !context.principal || !['user','device'].includes(context.principal.kind)) throw new AgentMuxError('Takeover cancellation requires the original person or device.', 'CONTROL_PERMISSION_DENIED')

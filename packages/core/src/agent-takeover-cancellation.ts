@@ -5,11 +5,11 @@ import type { AgentMuxRunRef } from './types.js'
 import type { AgentMuxSpaceAddress } from './space-control.js'
 
 /** expectedRuntimeId is the original spatial admission Core, never the source Agent Runtime. */
-export type AgentTakeoverCancellationInput = {
+export type AgentTakeoverAdvanceInput = {
   expectedRuntimeId: string
-  operationId: string
   request: AgentMuxRpcParams<'agent.open'> & { operationId: string }
 }
+export type AgentTakeoverCancellationInput = AgentTakeoverAdvanceInput & { operationId: string }
 export type AgentTakeoverCancellationResult = {
   owner: { runtimeId: string; ownerInstanceId: string }
   operationId: string
@@ -25,16 +25,22 @@ export type AgentTakeoverCancellationResult = {
   issue: string | null
 }
 export * from './agent-creation-cancellation.js'
-export function parseAgentTakeoverCancellation(value: unknown): AgentTakeoverCancellationInput {
-  const p = rpcRecord(value, ['expectedRuntimeId', 'operationId', 'request'])
+export function parseAgentTakeoverAdvance(value: unknown): AgentTakeoverAdvanceInput {
+  const p = rpcRecord(value, ['expectedRuntimeId', 'request'])
   const request = rpcRecord(p.request, ['operationId','destination','content','focus','moteMain'])
   rpcRecord(request.destination)
   const content = rpcRecord(request.content)
-  if (request.focus !== undefined && typeof request.focus !== 'boolean' || content.kind !== 'takeover-agent') throw new AgentMuxError('Cancel the exact original Takeover request.', 'INVALID_CONTROL_REQUEST')
-  const operationId = rpcString(p.operationId, 'Original cancellation')
-  if (operationId === rpcString(request.operationId, 'Original Takeover')) throw new AgentMuxError('Cancellation needs a distinct original operation.', 'INVALID_CONTROL_REQUEST')
-  return { expectedRuntimeId: rpcString(p.expectedRuntimeId, 'Original spatial Runtime'), operationId,
-    request: structuredClone(p.request) as AgentMuxRpcParams<'agent.open'> & { operationId: string } }
+  if (request.focus !== undefined && typeof request.focus !== 'boolean' || content.kind !== 'takeover-agent') throw new AgentMuxError('Use the exact original Takeover request.', 'INVALID_CONTROL_REQUEST')
+  rpcString(request.operationId, 'Original Takeover')
+  return { expectedRuntimeId: rpcString(p.expectedRuntimeId, 'Original spatial Runtime'),
+    request: structuredClone(p.request) as AgentTakeoverAdvanceInput['request'] }
+}
+export function parseAgentTakeoverCancellation(value: unknown): AgentTakeoverCancellationInput {
+  const { operationId: id, ...rest } = rpcRecord(value, ['expectedRuntimeId', 'operationId', 'request'])
+  const original = parseAgentTakeoverAdvance(rest)
+  const operationId = rpcString(id, 'Original cancellation')
+  if (operationId === original.request.operationId) throw new AgentMuxError('Cancellation needs a distinct original operation.', 'INVALID_CONTROL_REQUEST')
+  return { ...original, operationId }
 }
 export function parseAgentTakeoverCancellationResult(value: unknown, input: AgentTakeoverCancellationInput): AgentTakeoverCancellationResult {
   const p = rpcRecord(value, ['owner','operationId','createOperationId','cancellationAdmission','outcome','agent','to','initialInput','diskDurability','issue'], 'CONTROL_PROTOCOL_ERROR')
