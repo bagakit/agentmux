@@ -128,14 +128,19 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     const graph = state?.graph
     const requested = new Set(topics.map(topic => topic.id))
     const zoneIds = new Set(topics.map(topic => topicContentZoneId(workspace, topic)))
+    let legacyIds: Map<string, string> | undefined
     const zones = groupByKey(graph?.zones ?? [], zone => {
       const origin = graph?.resources['zone:' + zone.zoneId]
-      if (zone.workspaceId === workspace.id && origin && typeof origin === 'object' && !Array.isArray(origin) &&
-        typeof origin.topicId === 'string' && requested.has(origin.topicId)) {
-        zoneIds.add(zone.zoneId)
-        return origin.topicId
+      if (!graph || zone.workspaceId !== workspace.id || !origin || typeof origin !== 'object' || Array.isArray(origin)) return null
+      // An original Desktop Home may carry its ID only on the matching Topic Space.
+      let topicId = origin.topicId
+      if (topicId === undefined && origin.contentKind === 'topic' && zone.hostId === workspace.hostId) {
+        legacyIds ??= new Map(projectCatalog(graph).topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic.topicId]))
+        topicId = legacyIds.get(zone.zoneId)
       }
-      return null
+      if (typeof topicId !== 'string' || !requested.has(topicId)) return null
+      zoneIds.add(zone.zoneId)
+      return topicId
     })
     const motes = new Map(graph?.spaces.filter(space => space.kind === 'mote' && space.hostId === workspace.hostId && space.topicId && requested.has(space.topicId))
       .map(space => [space.spaceId, space]))
@@ -160,7 +165,8 @@ export class TopicSpatialOwner implements TopicSpatialPort {
         categorySpaceIds: members.filter(binding => categories.has(binding.spaceId)).map(binding => binding.spaceId),
         chatIds: (tabs.get(zoneId) ?? []).map(tab => tab.tabId), spatialRevision: state?.revision ?? 0,
         ...(origin && typeof origin === 'object' && !Array.isArray(origin) && (origin.contentKind === 'topic' || origin.contentKind === 'mote') &&
-          origin.topicId === topic.id && origin.workspaceId === workspace.id && zone
+          (origin.topicId === topic.id || origin.topicId === undefined && resourceConfirmed && legacyIds?.get(zoneId) === topic.id) &&
+          origin.workspaceId === workspace.id && zone
           ? { contentKind: origin.contentKind, contentIdentity: contentId } : {}) }
     }
   }
