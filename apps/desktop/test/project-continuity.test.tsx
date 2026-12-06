@@ -9,6 +9,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
+import { defaultWorktreePath, workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
@@ -243,5 +244,118 @@ describe('Project continuity', () => {
     expect(state().projectViewTrail).toHaveLength(1)
     await dom.click('.project-view-back')
     await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: target.zoneId, workspaceId: tree.id }))
+  })
+
+  it('creates a Worktree from the latest config and opens its actual files target with a return entry', async () => {
+    const { call } = await mount()
+    await act(async () => useAppStore.setState({
+      config: { ...composerConfig, workspaces: [{ ...repo, repoPath: repo.path }, tree, other] }
+    }))
+    const createdPath = defaultWorktreePath(repo.path, 'trial/ranking')
+    const createdWorkspace = { ...tree, id: 'created-tree', name: 'Created trial', path: createdPath, branch: 'trial/ranking' }
+    const createdConfig = { ...composerConfig, workspaces: [{ ...repo, repoPath: repo.path }, tree, other, createdWorkspace] }
+    const graph = desktopSpatialGraph(state(), [])
+    vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph })
+    vi.spyOn(api.spatial, 'commit').mockImplementation(async input => ({
+      schemaVersion: 1, revision: input.expectedRevision + 1, graph: input.graph
+    }))
+    const create = vi.spyOn(api.workspaces, 'createZoneResource').mockResolvedValue({
+      config: createdConfig,
+      workspace: createdWorkspace,
+      resource: { projectId: workspaceProjectId({ ...repo, repoPath: repo.path }), sourceWorkspaceId: repo.id, hostId: repo.hostId,
+        path: createdPath, workspaceId: createdWorkspace.id, kind: 'worktree', branch: createdWorkspace.branch }
+    })
+    call.mockImplementation(async (method, params) => method === 'topic.project.links'
+      ? original
+      : { ...scope, revision: (params as { expectedRevision: number }).expectedRevision + 1,
+        links: [(params as { link: unknown }).link as never], diskDurability: 'confirmed' as const })
+
+    await dom.click(show)
+    const start = [...dom.container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === 'Start independent Worktree trial')
+    expect(start).toBeDefined()
+    await act(async () => start!.click())
+    const submit = () => dom.container.querySelector<HTMLButtonElement>('.project-worktree-trial button[type="submit"]')!
+    await act(async () => submit().click())
+
+    expect(create).toHaveBeenCalledWith({
+      spaceId,
+      resource: {
+        kind: 'worktree',
+        projectId: workspaceProjectId({ ...repo, repoPath: repo.path }),
+        sourceWorkspaceId: repo.id,
+        path: createdPath,
+        branch: 'trial/ranking',
+        createBranch: true
+      }
+    })
+    expect(state().config?.workspaces).toContainEqual(createdWorkspace)
+    expect(state().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: expect.any(String) })
+    expect(state().workbenchSpaceSelection?.zoneId).not.toBe(topicZoneId)
+    expect(state().projectViewTrail).toHaveLength(1)
+  })
+
+  it('continues a retained Worktree registration without creating a second Worktree', async () => {
+    await mount()
+    await act(async () => useAppStore.setState({
+      config: { ...composerConfig, workspaces: [{ ...repo, repoPath: repo.path }, tree, other] }
+    }))
+    const retainedPath = defaultWorktreePath(repo.path, 'trial/ranking')
+    const createdWorkspace = { ...tree, id: 'created-tree', name: 'Created trial', path: retainedPath, branch: 'trial/ranking' }
+    const createdConfig = { ...composerConfig, workspaces: [{ ...repo, repoPath: repo.path }, tree, other, createdWorkspace] }
+    const graph = desktopSpatialGraph(state(), [])
+    vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph })
+    vi.spyOn(api.spatial, 'commit').mockImplementation(async input => ({
+      schemaVersion: 1, revision: input.expectedRevision + 1, graph: input.graph
+    }))
+    const create = vi.spyOn(api.workspaces, 'createZoneResource').mockResolvedValueOnce({
+      config: composerConfig,
+      workspace: null,
+      resource: { projectId: workspaceProjectId({ ...repo, repoPath: repo.path }), sourceWorkspaceId: repo.id, hostId: repo.hostId, path: createdWorkspace.path,
+        workspaceId: null, kind: 'worktree', branch: createdWorkspace.branch ?? null },
+      issue: { code: 'WORKTREE_REGISTRATION_UNCONFIRMED', message: 'Workspace registration unavailable' }
+    }).mockResolvedValueOnce({
+      config: createdConfig,
+      workspace: createdWorkspace,
+      resource: { projectId: workspaceProjectId({ ...repo, repoPath: repo.path }), sourceWorkspaceId: repo.id, hostId: repo.hostId, path: createdWorkspace.path,
+        workspaceId: createdWorkspace.id, kind: 'worktree', branch: createdWorkspace.branch ?? null }
+    })
+    const call = vi.spyOn(api.topics, 'call').mockImplementation(async (method, params) => method === 'topic.project.links'
+      ? original
+      : { ...scope, revision: (params as { expectedRevision: number }).expectedRevision + 1,
+        links: [(params as { link: unknown }).link as never], diskDurability: 'confirmed' as const })
+    await dom.click(show)
+    const start = [...dom.container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === 'Start independent Worktree trial')
+    expect(start).toBeDefined()
+    await act(async () => start!.click())
+    const submit = () => dom.container.querySelector<HTMLButtonElement>('.project-worktree-trial button[type="submit"]')!
+    await act(async () => submit().click())
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(dom.container.textContent).toContain('Workspace registration unavailable')
+    await act(async () => submit().click())
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.calls[1]![0]).toEqual({
+      spaceId,
+      resource: {
+        kind: 'worktree',
+        projectId: workspaceProjectId({ ...repo, repoPath: repo.path }),
+        sourceWorkspaceId: repo.id,
+        path: retainedPath,
+        branch: 'trial/ranking',
+        createBranch: false,
+        registerExisting: true
+      }
+    })
+    expect(call).toHaveBeenCalledWith('topic.project.link', expect.objectContaining({
+      action: 'add', link: expect.objectContaining({ kind: 'workface', share: 'files' })
+    }))
+    expect(state().config?.workspaces).toContainEqual(createdWorkspace)
+    expect(state().projectViewTrail).toHaveLength(1)
+    expect(state().workbenchSpaceSelection).toMatchObject({
+      spaceId,
+      zoneId: expect.any(String)
+    })
+    expect(state().workbenchSpaceSelection?.zoneId).not.toBe(topicZoneId)
   })
 })
