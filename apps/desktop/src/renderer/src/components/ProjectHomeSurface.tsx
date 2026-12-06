@@ -1,5 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { useState } from 'react'
 import type { TopicCategory } from '@agentmux/core/control'
 import { isKnowledgeTopicInBindings } from '@agentmux/host/topic-categories'
 import { SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
@@ -20,6 +21,7 @@ const GitIcon = semanticIconComponent('object.repository')
 const FolderIcon = semanticIconComponent('object.folder')
 const ArrowIcon = semanticIconComponent('navigation.forward')
 const AddIcon = semanticIconComponent('action.create-topic')
+const ResumeIcon = semanticIconComponent('action.resume-session')
 const ACTIVE_SESSION_STATES = new Set(['starting', 'running', 'working'])
 
 type ProjectHomeSurfaceProps = {
@@ -46,8 +48,10 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const topicsSnapshot = useAppStore(state => scratchTopicsForWorkspace(state.scratchTopicSnapshots, scratchWorkspace))
   const sessions = useAppStore(state => state.sessions)
+  const recoveryCandidates = useAppStore(state => state.recoveryCandidates)
   const createScratchTopic = useAppStore(state => state.createScratchTopic)
   const openScratchTopic = useAppStore(state => state.openScratchTopic)
+  const recoverSession = useAppStore(state => state.recoverSession)
   const reportError = useAppStore(state => state.reportError)
   const topicList = categoryTopics(topicsSnapshot, category, bindings, scratchWorkspace)
   const topicPaths = useTopicSessionPaths(scratchWorkspace, topicList)
@@ -64,8 +68,20 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const activeSessions = sessions.filter(session => session.hostId === category.hostId && session.processState === 'running' &&
     ACTIVE_SESSION_STATES.has(session.status.state) &&
     topicList.some(topic => (topicPaths.get(topic.id) ?? []).includes(session.workspacePath))).length
+  const activeTopic = topicList
+    .map(topic => ({ topic, active: sessions.some(session => session.hostId === category.hostId && session.processState === 'running' &&
+      ACTIVE_SESSION_STATES.has(session.status.state) && (topicPaths.get(topic.id) ?? []).includes(session.workspacePath)) }))
+    .find(item => item.active)?.topic
+  const recoveryCandidate = recoveryCandidates
+    .filter(candidate => candidate.hostId === category.hostId && topicList.some(topic => (topicPaths.get(topic.id) ?? []).includes(candidate.workspacePath)))
+    .sort((left, right) => right.updatedAt - left.updatedAt)[0]
   const { snapshot: branchSnapshot } = useWorkspaceBranches(projectWorkspace?.id ?? null, visible)
   const hasGit = branchSnapshot?.kind === 'git-repository'
+  const latestTopic = recent[0]?.topic
+  const existingTopic = topicList[0]
+  const hasTopics = topicList.length > 0
+  const leadState = recoveryCandidate ? 'recovery' : activeTopic ? 'active' : latestTopic ? 'recent' : existingTopic ? 'existing' : 'empty'
+  const [resumeState, setResumeState] = useState<'idle' | 'resuming' | 'unconfirmed' | 'failed'>('idle')
 
   async function createTopic(): Promise<void> {
     try {
@@ -87,6 +103,40 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     if (view === 'git') state.setWorkspaceGitView('branches')
   }
 
+  async function resumeCandidate(): Promise<void> {
+    if (!recoveryCandidate) return
+    setResumeState('resuming')
+    try {
+      const recovered = await recoverSession(recoveryCandidate.agentSessionId)
+      setResumeState(recovered ? 'idle' : 'unconfirmed')
+    } catch (cause) {
+      reportError(cause)
+      setResumeState('failed')
+    }
+  }
+
+  const leadTopic = activeTopic ?? latestTopic ?? existingTopic
+  const leadAction = activeTopic || latestTopic ? 'Continue' : 'Open Topic'
+  const leadButtonLabel = leadAction === 'Continue' ? 'Continue' : 'Open Topic'
+  const leadTitle = recoveryCandidate
+    ? recoveryCandidate.label || 'Resume your previous work'
+    : activeTopic
+      ? `Continue ${activeTopic.title}`
+      : latestTopic
+        ? `Return to ${latestTopic.title}`
+        : existingTopic
+          ? `Open ${existingTopic.title}`
+        : 'Start with one clear next step'
+  const leadDescription = recoveryCandidate
+    ? 'Your original session is waiting with its saved project context.'
+    : activeTopic
+      ? 'An active session is already moving this project forward.'
+      : latestTopic
+        ? 'Pick up the latest thread with its files and notes close by.'
+        : existingTopic
+          ? 'Open the existing Topic and continue from its saved discussion and files.'
+        : 'Create one durable Topic for the next decision, question or piece of work.'
+
   return <section className="project-home-surface" data-project-home data-project-home-space={category.spaceId}>
     <header className="project-home__hero">
       <div className="project-home__mark" aria-hidden="true">
@@ -97,12 +147,38 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         </span>
       </div>
       <div className="project-home__hero-copy">
-        <span className="project-home__eyebrow">Project</span>
+        <span className="project-home__eyebrow">Project home</span>
         <h1>{category.title}</h1>
-        <p>{category.hostId} · {category.directoryPath} · {topicList.length} Topics</p>
+        <div className="project-home__hero-meta">
+          <span>{category.hostId}</span>
+          <span title={category.directoryPath}>{category.directoryPath}</span>
+          <span>{topicList.length} {topicList.length === 1 ? 'Topic' : 'Topics'}</span>
+          {activeSessions ? <span>{activeSessions} active</span> : null}
+        </div>
       </div>
     </header>
     {category.readError ? <p className="project-home__notice" role="status">Project description is temporarily unavailable. Existing Topics and drafts remain available.</p> : null}
+
+    <section className={`project-home__lead project-home__lead--${leadState}`} aria-label="Next step" data-home-state={leadState} aria-busy={resumeState === 'resuming' || undefined}>
+      <div className="project-home__lead-copy">
+        <span className="project-home__lead-kicker">
+          {recoveryCandidate ? <ResumeIcon size={14} /> : activeTopic ? <TopicIcon size={14} /> : existingTopic ? <TopicIcon size={14} /> : <ArrowIcon size={14} />}
+          {recoveryCandidate ? 'Resume your work' : activeTopic ? 'In progress' : latestTopic ? 'Continue working' : existingTopic ? 'Existing Topic' : 'Next step'}
+        </span>
+        <h2>{leadTitle}</h2>
+        <p>{leadDescription}</p>
+        {resumeState === 'resuming' ? <p className="project-home__lead-status" role="status">Restoring the original workface…</p> : null}
+        {resumeState === 'unconfirmed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery is not confirmed yet.</p> : null}
+        {resumeState === 'failed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery needs another review.</p> : null}
+      </div>
+      <div className="project-home__lead-action">
+        {recoveryCandidate
+          ? <Button type="button" variant="primary" aria-label={`Resume ${recoveryCandidate.label || 'your previous work'}`} disabled={resumeState === 'resuming'} onClick={() => void resumeCandidate()}><ResumeIcon size={15} />{resumeState === 'resuming' ? 'Restoring…' : 'Resume'}</Button>
+          : leadTopic
+            ? <Button type="button" variant="primary" aria-label={`${leadAction === 'Open Topic' ? 'Open' : leadAction} ${leadTopic.title}`} onClick={() => void openScratchTopic(leadTopic.id, SCRATCH_WORKSPACE_ID)}><ArrowIcon size={15} />{leadButtonLabel}</Button>
+            : <Button type="button" variant="primary" aria-label="Create first Topic" onClick={() => void createTopic()}><AddIcon size={15} />New Topic</Button>}
+      </div>
+    </section>
 
     <div className="project-home__grid">
       {recent.length ? <section className="project-home__card project-home__card--recent" aria-label="Recent work">
@@ -118,14 +194,14 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       </section>
       : null}
 
-      <section className="project-home__card" aria-label="Start a Topic">
+      {hasTopics ? <section className="project-home__card" aria-label="Start a Topic">
         <div className="project-home__card-heading"><span><AddIcon size={14} />Start a Topic</span></div>
-        <p>Create a durable discussion with its own drafts, files and knowledge references.</p>
+        <p>Turn the next decision into a durable discussion with its own files and knowledge.</p>
         <div className="project-home__actions">
           <Button type="button" variant="primary" onClick={() => void createTopic()}><AddIcon size={14} />New Topic</Button>
           <Button type="button" onClick={() => void openTopicDirectory(scratchWorkspace, 'topics', category.spaceId)}>Browse Topics</Button>
         </div>
-      </section>
+      </section> : null}
 
       <section className="project-home__card" aria-label="Project knowledge">
         <div className="project-home__card-heading"><span><KnowledgeIcon size={14} />Knowledge</span></div>
