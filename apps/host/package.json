@@ -34,6 +34,10 @@
     "@types/luxon": "3.7.6"
   },
   "exports": {
+    "./project-appearance": {
+      "types": "./dist/project-appearance.d.ts",
+      "import": "./dist/project-appearance.js"
+    },
     "./object-avatars": {
       "types": "./dist/object-avatars.d.ts",
       "import": "./dist/object-avatars.js"
