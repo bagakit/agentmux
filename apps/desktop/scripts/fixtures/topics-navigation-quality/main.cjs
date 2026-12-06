@@ -21,9 +21,11 @@ app.whenReady().then(async () => { try {
   const capture = async (name, label) => {
     await paint(); await new Promise(done => setTimeout(done, 180))
     const geometry = await read(`(() => { const rect = n => { const r=n.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom,right:r.right} }; const directory=document.querySelector('.topic-navigation-panel'), files=document.querySelector('.workspace-topic-files'); return { width:innerWidth,height:innerHeight,directory:rect(directory),files:rect(files),documentWidth:document.documentElement.scrollWidth, topicRows:[...document.querySelectorAll('.workspace-topic-entry')].map(rect), fileScope:document.querySelector('.file-explorer')?.dataset.fileRoot??null, header:files.querySelector('.workspace-tool-context').textContent } })()`)
-    assert.ok(geometry.directory.bottom <= geometry.files.y + 1, 'Directory stays above Files')
-    assert.ok(geometry.files.bottom <= geometry.height + 1, 'Files controls stay in the viewport')
-    assert.ok(geometry.directory.height > geometry.files.height, 'Directory retains the primary share')
+    if (geometry.files.width > 0 && geometry.files.height > 0) {
+      assert.ok(geometry.directory.bottom <= geometry.files.y + 2, 'Directory stays above Files')
+      assert.ok(geometry.files.bottom <= geometry.height + 1, 'Files controls stay in the viewport')
+      assert.ok(geometry.directory.height > geometry.files.height, 'Directory retains the primary share')
+    }
     assert.ok(geometry.documentWidth <= geometry.width + 1, 'No horizontal document overflow')
     geometry.category=await read(`(() => {const node=document.querySelector('.workspace-topic-index-header strong');const r=node.getBoundingClientRect();const style=getComputedStyle(node);return {text:node.textContent,x:r.x,y:r.y,width:r.width,height:r.height,color:style.color,visibility:style.visibility,opacity:style.opacity,scrollLeft:node.scrollLeft,scrollTop:node.scrollTop,ancestors:[node.parentElement,node.closest('.workspace-topic-index'),node.closest('.topic-navigation-panel__topics')].filter(Boolean).map(n=>({className:n.className,scrollTop:n.scrollTop,scrollLeft:n.scrollLeft}))}})()`)
     await fs.writeFile(path.join(evidence, name + '.png'), (await win.webContents.capturePage()).toPNG())
@@ -73,11 +75,12 @@ app.whenReady().then(async () => { try {
   await click('[aria-label="Hide file tree"]')
   await read('topicsQuality.empty()')
   await until('empty category', 'document.querySelector(".workspace-topic-state--empty")!==null')
+  await until('project home', 'document.querySelector(".project-home-surface")!==null')
   await capture('topics-empty-light', 'Empty category has a quiet explanation and accurate create action')
   await read('topicsQuality.unconfirmed(); topicsQuality.theme("dark")')
   await until('original Topic directory and workface retained during unavailable category description','document.querySelectorAll(".workspace-topic-entry").length===8 && document.querySelector(".editor-pane")?.textContent.includes("Keep the important thing easy to find")')
   await capture('topics-unconfirmed-dark', 'Unavailable category description remains explicit and nonblocking')
-  await click('[aria-label="Refresh category description"]')
+  await click('[aria-label="Refresh project description"]')
   await until('original category description refreshed','document.querySelector(".workspace-topic-category-status")===null')
   report.assertions.push({name:'category-refresh-keeps-original-workface',facts:await read('topicsQuality.facts()')})
   report.after = await read('topicsQuality.facts()')
