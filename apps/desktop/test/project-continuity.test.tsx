@@ -12,6 +12,8 @@ import { useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { defaultWorktreePath, workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
 const dom = composerDOM()
@@ -70,12 +72,48 @@ async function mountWithMultipleTargetLocations() {
   first.space = { spaceId, zoneId: target.zoneId }
   const second = createWorkbenchTab('linked-second', { kind: 'launcher', workspaceId: tree.id, regionId: 'linked-second-region' })
   second.space = { spaceId, zoneId: target.zoneId }
-  useAppStore.setState(current => ({
+  await act(async () => useAppStore.setState(current => ({
     tabs: { ...current.tabs, [first.id]: first, [second.id]: second },
     layouts: { ...current.layouts, [tree.id]: createWorkspaceLayout('linked-group', [first.id, second.id]) }
-  }))
+  })))
   await dom.render(panel)
   return { ...mounted, first, second }
+}
+
+async function mountSharedSession() {
+  await initializeSpatialControlFixture()
+  const mounted = await mount()
+  // A presentation key can differ from the Session ID sent to the Core owner.
+  const session = { ...composerSession('search-agent'), id: 'search-display', workspacePath: tree.path }
+  const sourceId = '3456789ABCDE'
+  const zoneId = projectTopicZoneId(sourceId)
+  const graph = addProjectTopic(desktopSpatialGraph(state(), []), {
+    spaceId, sourceZoneId: target.zoneId, title: 'Indexing', topicId: sourceId, expectedRevision: 1
+  })
+  const tab = createWorkbenchTab('index-tab', {
+    kind: 'agent', phase: 'attached', regionId: 'index-region', workspaceId: tree.id, sessionId: session.id
+  })
+  tab.space = { spaceId, zoneId }
+  await act(async () => useAppStore.setState(current => ({
+    spaceZoneBindings: desktopBindingsFromSpatial(graph, current.config!),
+    sessions: [...current.sessions, session],
+    tabs: { ...current.tabs, [tab.id]: tab },
+    layouts: { ...current.layouts, [tree.id]: createWorkspaceLayout('index-group', [tab.id]) }
+  })))
+  const linked = {
+    kind: 'session' as const, targetSpaceId: spaceId, share: 'session' as const,
+    target: {
+      hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, runId: session.control.run.runId,
+      zoneId, tabId: tab.id, regionId: 'index-region', displayWorkspaceId: tree.id, groupId: 'index-group'
+    }
+  }
+  const saved = { ...scope, revision: 2, links: [linked], diskDurability: 'confirmed' as const }
+  mounted.call.mockResolvedValueOnce(original).mockResolvedValue(saved)
+  await dom.click(show)
+  const share = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Share Session')!
+  await act(async () => share.click())
+  expect(mounted.call).toHaveBeenCalledWith('topic.project.link', { ...scope, action: 'add', expectedRevision: 1, link: linked })
+  return { ...mounted, session, linked, tab }
 }
 
 describe('Project continuity', () => {
@@ -185,10 +223,12 @@ describe('Project continuity', () => {
     expect(choices).toHaveLength(2)
     await act(async () => choices[1]!.click())
     await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce())
-    expect(focus.mock.calls[0]![0].target).toMatchObject({
+    const request = focus.mock.calls[0]![0]
+    if (request.operation !== 'focus' || request.target.kind !== 'space') throw new Error('Expected a Space focus')
+    expect(request.target).toMatchObject({
       tabId: second.id, groupId: 'linked-group', regionId: 'linked-second-region', displayWorkspaceId: tree.id
     })
-    expect(focus.mock.calls[0]![0].target.tabId).not.toBe(first.id)
+    expect(request.target.tabId).not.toBe(first.id)
   })
 
   it('invalidates an open exact-location picker when its link is removed before selection', async () => {
@@ -262,6 +302,94 @@ describe('Project continuity', () => {
     expect(state().projectViewTrail[0]!.to).toBe(order[1] === 0 ? target.zoneId : secondTarget.zoneId)
   })
 
+  it('shows one original Session in a new Topic Tab and closes just that view', async () => {
+    const { choice, session, linked, tab } = await mountSharedSession()
+    const start = vi.spyOn(api.sessions, 'launchAgent')
+    const stop = vi.spyOn(api.sessions, 'stop')
+    const control = vi.spyOn(state(), 'executeControl')
+    const before = state()
+    await dom.click('.project-session-add')
+    await act(async () => { await control.mock.results[0]!.value })
+    expect(control).toHaveBeenCalledOnce()
+    expect(control.mock.calls[0]![0]).toMatchObject({
+      operation: 'agent.open', content: { kind: 'agent-session', agentSessionId: session.control.agentSessionId },
+      destination: { spaceId, zoneId: topicZoneId, displayWorkspaceId: choice.workspaceId, groupId: choice.groupId, newTab: true },
+      focus: true
+    })
+    const here = state().workbenchSpaceSelection!
+    expect(here).toMatchObject({ ...choice, tabId: expect.any(String), regionId: expect.any(String) })
+    expect(here.tabId).not.toBe(choice.tabId)
+    expect(here.regionId).not.toBe(linked.target.regionId)
+    expect(state().tabs[tab.id]).toEqual(tab)
+    expect(state().tabs[here.tabId!]!.regions[here.regionId!]).toMatchObject({ kind: 'agent', phase: 'attached', sessionId: session.id })
+    const occurrences = () => desktopSpatialGraph(state(), []).regions.filter(region => region.agentSessionId === session.control.agentSessionId)
+    expect(occurrences().map(region => region.regionId).sort()).toEqual([linked.target.regionId, here.regionId!].sort())
+    for (const region of occurrences()) expect(region).toMatchObject({
+      runId: session.control.run.runId, execution: { hostId: session.hostId, cwd: session.workspacePath }
+    })
+    const owner = await connectWorkbenchCloseApiOwner()
+    try {
+      await act(async () => {
+        const approved = await state().prepareWorkbenchClose({
+          target: { kind: 'tab-occurrence', displayWorkspaceId: here.workspaceId, groupId: here.groupId!, tabId: here.tabId! },
+          keepAgentSessions: true
+        })
+        expect(approved.plan.projection.resources).toEqual([])
+        await state().closeTab(here.workspaceId, here.groupId!, here.tabId!, { keepAgentSessions: true, approved })
+        // The preview client cannot acknowledge Desktop user-state durability.
+        const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: approved.operationId })
+        expect(operation?.clientProjection).toMatchObject({ applied: true, removedRegions: [here.regionId], retainedRegions: [] })
+        expect(operation?.spatialContribution.save?.diskDurability).toBe('confirmed')
+      })
+    } finally { await owner.dispose() }
+    expect(occurrences()).toEqual([expect.objectContaining({ regionId: linked.target.regionId, runId: session.control.run.runId })])
+    expect(state().sessions).toEqual(before.sessions)
+    expect(state().tabs[tab.id]).toEqual(tab)
+    expect(state().agentComposerDrafts[choice.regionId!]).toBe('Original unsent input')
+    expect(start).not.toHaveBeenCalled()
+    expect(stop).not.toHaveBeenCalled()
+  })
+
+  it.each(['Host', 'Run', 'Session', 'location', 'link'])('keeps both workfaces unchanged after the saved %s changes', async changed => {
+    const { session, call } = await mountSharedSession()
+    const control = vi.spyOn(state(), 'executeControl')
+    if (changed === 'link') call.mockResolvedValue({ ...original, revision: 3 })
+    else if (changed === 'location') await act(async () => useAppStore.setState(current => ({
+      layouts: { ...current.layouts, [tree.id]: createWorkspaceLayout('other-group', ['index-tab']) }
+    })))
+    else await act(async () => useAppStore.setState(current => ({
+      sessions: current.sessions.map(item => item !== session ? item : { ...session, control: { ...session.control,
+        ...(changed === 'Host' ? { hostId: 'foreign' } : changed === 'Run' ? { run: { runId: 'later' } } : { agentSessionId: 'another' }) } })
+    })))
+    const before = state()
+    await dom.click('.project-session-add')
+    expect(control).not.toHaveBeenCalled()
+    expect(state().tabs).toBe(before.tabs)
+    expect(state().workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+    expect(dom.container.querySelector('.project-link-list [role=status]')!.textContent).toContain('Refresh links')
+  })
+
+  it('refuses a Run rotation while saving the shared view intent before any new Region is persisted', async () => {
+    const { session } = await mountSharedSession()
+    const before = state()
+    const control = vi.spyOn(state(), 'executeControl')
+    let rotated = false
+    vi.mocked(api.ui.requestStorageFlush).mockImplementation(async () => {
+      if (rotated || before.spatialRequests === state().spatialRequests) return
+      rotated = true
+      useAppStore.setState(current => ({ sessions: current.sessions.map(item => item !== session ? item :
+        { ...session, control: { ...session.control, run: { runId: 'replacement' } } }) }))
+    })
+    await dom.click('.project-session-add')
+    await act(async () => { await control.mock.results[0]!.value })
+    expect(rotated).toBe(true)
+    expect(state().tabs).toBe(before.tabs)
+    expect(state().layouts).toBe(before.layouts)
+    expect(state().workbenchSpaceSelection).toEqual(before.workbenchSpaceSelection)
+    expect(desktopSpatialGraph(state(), []).regions.filter(region => region.agentSessionId === session.control.agentSessionId)).toHaveLength(1)
+    expect(dom.container.querySelector('.project-link-list [role=status]')!.textContent).toContain('Refresh links')
+  })
+
   it('opens the saved Session occurrence with expected identity and rejects a changed Run', async () => {
     const { call, choice } = await mount()
     const linkedSession = composerSession('linked-session')
@@ -297,7 +425,7 @@ describe('Project continuity', () => {
 
     const report = vi.spyOn(state(), 'reportError').mockImplementation(() => {})
     await act(async () => useAppStore.setState(current => ({
-      sessions: current.sessions.map(session => session.id === linkedSession.id
+      sessions: current.sessions.map(session => session.kind === 'agent' && session.id === linkedSession.id
         ? { ...session, control: { ...session.control, run: { runId: 'changed-run' } } }
         : session)
     })))
@@ -322,7 +450,7 @@ describe('Project continuity', () => {
     const originalFocusRegion = state().focusRegion
     const rotate = vi.spyOn(state(), 'focusRegion').mockImplementation((workspaceId, tabId, regionId, cause, groupId) => {
       originalFocusRegion(workspaceId, tabId, regionId, cause, groupId)
-      act(() => useAppStore.setState(current => ({ sessions: current.sessions.map(session => session.id === linkedSession.id
+      act(() => useAppStore.setState(current => ({ sessions: current.sessions.map(session => session.kind === 'agent' && session.id === linkedSession.id
         ? { ...session, control: { ...session.control, run: { runId: 'rotated-run' } } } : session) })))
     })
     await act(async () => {
@@ -332,7 +460,7 @@ describe('Project continuity', () => {
           displayWorkspaceId: tree.id, groupId: 'rotating-group' },
         expectedAgentSessionId: linkedSession.id, expectedAgentHostId: linkedSession.control.hostId
       }, undefined, { expectedAgentRunId: linkedSession.control.run.runId })
-      expect(result.operation).toBe('focus')
+      if (result.operation !== 'focus') throw new Error('Expected a focus receipt')
       expect(result.navigation.state).toBe('unconfirmed')
       expect(result.issues.some(issue => issue.code === 'AGENT_LOCATION_CHANGED')).toBe(true)
       expect(rotate).toHaveBeenCalledOnce()
@@ -412,7 +540,7 @@ describe('Project continuity', () => {
     ['other Workspace', { ...gitFolder, workspacePath: other.path }],
     ['nested folder', { ...gitFolder, repoPath: other.path, worktrees: [{ ...gitFolder.worktrees[0]!, path: other.path }] }],
     ['bare repository', { ...gitFolder, worktrees: [{ ...gitFolder.worktrees[0]!, kind: 'bare' as const, branch: null }] }]
-  ] as const)('does not offer a Worktree trial for the %s observation', async (_, observation) => {
+  ] satisfies [string, Awaited<ReturnType<typeof api.git.worktrees>>][])('does not offer a Worktree trial for the %s observation', async (_, observation) => {
     const { call } = await mount(observation)
     call.mockResolvedValue(original)
     await dom.click(show)
