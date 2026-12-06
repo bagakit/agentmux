@@ -22,13 +22,27 @@ export function validateComposerInputConfig(value: unknown): string | null {
   const keys = ['command', 'skill', 'reference', 'keywords']
   if (Object.keys(config).some(key => !keys.includes(key)) || keys.some(key => !(key in config))) return 'Shortcut input preferences require command, skill, reference and keywords.'
   if (typeof config.keywords !== 'boolean') return 'Keyword suggestions must be enabled or disabled.'
-  const prefixes: string[] = []
-  for (const key of ['command', 'skill', 'reference']) {
+  return Object.values(composerPrefixErrors(config))[0] ?? null
+}
+
+type PrefixKey = 'command' | 'skill' | 'reference'
+
+export function composerPrefixErrors(config: Partial<Record<PrefixKey, unknown>>) {
+  const errors: Partial<Record<PrefixKey, string>> = {}
+  const prefixes = new Map<PrefixKey, string>()
+  for (const key of ['command', 'skill', 'reference'] as const) {
     const prefix = config[key]
     if (prefix === null) continue
-    if (typeof prefix !== 'string' || !/^[\p{P}\p{S}]+$/u.test(prefix)) return 'Each enabled shortcut must contain symbols only, without spaces or control characters.'
-    if (prefixes.some(other => other.startsWith(prefix) || prefix.startsWith(other))) return 'Shortcut prefixes must be different and cannot begin with one another.'
-    prefixes.push(prefix)
+    if (typeof prefix !== 'string' || !/^[\p{P}\p{S}]+$/u.test(prefix)) {
+      errors[key] = 'Each enabled shortcut must contain symbols only, without spaces or control characters.'
+      continue
+    }
+    for (const [otherKey, other] of prefixes) {
+      if (other.startsWith(prefix) || prefix.startsWith(other)) {
+        errors[key] = errors[otherKey] = 'Shortcut prefixes must be different and cannot begin with one another.'
+      }
+    }
+    prefixes.set(key, prefix)
   }
-  return null
+  return errors
 }

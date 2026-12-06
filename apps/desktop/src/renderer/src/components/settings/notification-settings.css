@@ -8,7 +8,8 @@
 .settings-notifications .notification-dwell { padding: var(--sp-4) 0; gap: var(--sp-3); }
 .settings-notifications .notification-dwell__slider { width: calc(100% - 100% / var(--notification-stops)); margin-inline: auto; }
 .settings-notifications .notification-dwell__ticks { display: grid; grid-template-columns: repeat(var(--notification-stops), minmax(0, 1fr)); gap: var(--sp-2); }
-.settings-notifications .notification-dwell__tick { padding: var(--sp-2); border-radius: var(--radius-sm); line-height: 1.4; }
+.settings-notifications .notification-dwell__tick button { width: 100%; padding: var(--sp-2); font: inherit; color: inherit; border: 0; background: transparent; cursor: pointer; overflow-wrap: anywhere; }
+.settings-notifications .notification-dwell__tick { border-radius: var(--radius-sm); line-height: 1.4; }
 .settings-notifications .notification-dwell__tick[data-selected] { background: var(--green-bg); color: var(--green); box-shadow: inset 0 0 0 1px var(--line-soft); }
 .settings-notifications .notification-sound-toggle { padding-inline: 0; }
 .notification-settings__about { color: var(--text-2); font-size: var(--fs-body); }

@@ -74,6 +74,7 @@ type Props = ReadingProps & {
   timeline?: AgentTimelineSnapshot | undefined
   records: readonly ConversationRecord[]
   originalRecords?: readonly ConversationRecord[]
+  language?: 'en' | 'zh'
   coverageSummary?: string
   coverageNotice?: ConversationCoverageNotice | undefined
   coverage?: import('@agentmux/core/conversation').ConversationTimeline['coverage']
@@ -101,7 +102,7 @@ export type ConversationReadingSequence = { sequence: ConversationSequence; reco
 
 /** Continuous source-order reading over the committed page; no reader or independent body cache. */
 export const ConversationView = memo(function ConversationView({
-  presentation, readingGeometry, outline, openProcessGroup, groupTargets, registerGroup, onReadingSequence, groupPinned, readProcessDetail, page: acceptedPage, timeline, records: acceptedRecords, originalRecords: acceptedOriginals, coverage, coverageSummary, coverageNotice, onLocateRecord, renderCapturedRecord, readActivity, questionAnswerContext, sessionId, describeSpeaker: describeCurrentSpeaker, onContinue, locatedMessageKey: highlightedSource, locateRequest, renderProcess, recordBoundary: acceptedBoundary, renderMessageActions, renderRecordActions, messageIdForRecord, showSource = false, insertions: acceptedInsertions, questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply, renderQuestionNotice, ...reading
+  presentation, readingGeometry, outline, openProcessGroup, groupTargets, registerGroup, onReadingSequence, groupPinned, readProcessDetail, page: acceptedPage, timeline, records: acceptedRecords, originalRecords: acceptedOriginals, coverage, coverageSummary, language, coverageNotice, onLocateRecord, renderCapturedRecord, readActivity, questionAnswerContext, sessionId, describeSpeaker: describeCurrentSpeaker, onContinue, locatedMessageKey: highlightedSource, locateRequest, renderProcess, recordBoundary: acceptedBoundary, renderMessageActions, renderRecordActions, messageIdForRecord, showSource = false, insertions: acceptedInsertions, questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply, renderQuestionNotice, ...reading
 }: Props) {
   const locatedMessageKey = locateRequest?.sourceKey ?? highlightedSource
   const scopedSpeaker = useContext(ConversationSpeakerScope)
@@ -430,9 +431,10 @@ export const ConversationView = memo(function ConversationView({
     <ConversationCoverage coverage={projection.coverage} summary={coverageSummary} notice={coverageNotice} {...(onLocateRecord ? { onLocate: onLocateRecord } : {})}
       original={readProcessDetail && reading.active !== false ? { read: readProcessDetail, render: renderProcessDetail } : undefined} />
     {(showAdditional ? additionalKeys.size : additionalCount) > 0 ? <div className="conversation-detail-summary">
-      <button type="button" aria-expanded={showAdditional} title="仅当前已加载窗口，不改变保存的详情档位"
+      <button type="button" aria-expanded={showAdditional} title={language === 'en' ? 'Applies to loaded messages only. Your saved detail setting stays the same.' : '仅当前已加载窗口，不改变保存的详情档位'}
         onClick={() => setExtraDetails({ scope: detailScope, expanded: !showAdditional })}>
-        {showAdditional ? '收起附加内容' : `显示 ${additionalCount} 条已加载附加内容`}
+        {language === 'en' ? showAdditional ? 'Collapse additional details' : `Show additional details (${additionalCount} loaded)`
+          : showAdditional ? '收起附加内容' : `显示 ${additionalCount} 条已加载附加内容`}
       </button>
     </div> : null}
     {heldNotice ? <p className="conversation-metrics__notice" role="status">{heldNotice}</p> : null}

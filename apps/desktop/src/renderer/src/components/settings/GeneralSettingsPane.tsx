@@ -1,3 +1,4 @@
+import { formatPathForDisplay } from '../../lib/copy-path-display'
 import { Switch } from '@agentmux/client-ui/input'
 import { useState } from 'react'
 import { FormRow } from '@agentmux/client-ui/components/FormRow'
@@ -57,7 +58,7 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
         </FormRow>
         <figure className="general-settings__path-preview" aria-label="Project path draft preview" data-path-format={draft.value.copyPathsAsAbsolute ? 'absolute' : 'abbreviated'}>
           <figcaption>{draft.value.copyPathsAsAbsolute ? 'Full path' : 'Abbreviated path'}<small>Example</small></figcaption>
-          <div className="general-settings__path-object"><SemanticIcon name="object.folder" size={20} aria-hidden="true" /><code><span>{draft.value.copyPathsAsAbsolute ? 'your home folder' : '~'}</span><b aria-hidden="true"> / </b>project</code></div>
+          <div className="general-settings__path-object"><SemanticIcon name="object.folder" size={20} aria-hidden="true" /><code>{formatPathForDisplay('/Users/example/project', { home: '/Users/example', ...draft.value })}</code></div>
           <small>Shown in paths, tooltips and Copy Path.</small>
         </figure></div>
         <p className="general-settings__scope">Remote paths and paths belonging to another user stay complete.</p>

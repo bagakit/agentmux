@@ -72,6 +72,8 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
   const documentation = useContext(DocumentationNavigation)
   const { view, narrow, host, rememberFocus, openEditor, returnToLibrary } = useSettingsLibraryView(active)
   const [recentDelete, setRecentDelete] = useState<{ prompt: ComposerShortcut } | null>(null)
+  const keywordInput = useRef<HTMLInputElement>(null)
+  const [problemTarget, setProblemTarget] = useState<{ id: string; field: 'Keyword' | 'Prompt' }>()
   const nameInput = useRef<HTMLInputElement>(null)
   const instructionInput = useRef<HTMLTextAreaElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
@@ -126,6 +128,20 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
     focusNewName.current = false
   }, [selectedId, view, scope])
 
+  function focusProblem(id: string, field: 'Keyword' | 'Prompt') {
+    focusNewName.current = false
+    focusCommonBody.current = false
+    setSelectedId(id)
+    openEditor()
+    setProblemTarget({ id, field })
+  }
+  useEffect(() => {
+    if (!problemTarget || problemTarget.id !== selectedId) return
+    const target = problemTarget.field === 'Keyword' ? keywordInput.current : instructionInput.current
+    target?.focus()
+    setProblemTarget(undefined)
+  }, [problemTarget, selectedId])
+
   function bindProvider(id: string, providerId: string): void {
     resource.setValue((current) => {
       const { providerId: _dropped, ...rest } = current[id]!
@@ -161,7 +177,10 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
   }
   useEffect(() => {
     if (!owner.editRequest) return
-    setScope({ kind: 'all' }); setQuery(''); open(owner.editRequest.id)
+    setScope({ kind: 'all' }); setQuery('')
+    const request: { id: string; field?: 'Keyword' | 'Prompt' | undefined } = owner.editRequest
+    if (request.field) focusProblem(request.id, request.field)
+    else open(request.id)
   }, [owner.editRequest])
   function remove(id: string): void {
     owner.forgetAutoLabel(id)
@@ -274,7 +293,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
               </small>
             </div>
             <div className="prompt-editor__reach">
-              <label><span>Keyword</span><TextInput aria-describedby={`${descriptionId}-keyword`} aria-invalid={errors.some((error) => error.field === 'Keyword')} value={prompt.keyword} onChange={(event) => update(prompt.id, { keyword: event.target.value })} placeholder="eli5" /><small id={`${descriptionId}-keyword`} className={errors.some((error) => error.field === 'Keyword') ? 'settings-inline-error' : ''}>{errors.find((error) => error.field === 'Keyword')?.message ?? usageDescription}</small></label>
+              <label><span>Keyword</span><TextInput ref={keywordInput} aria-describedby={`${descriptionId}-keyword`} aria-invalid={errors.some((error) => error.field === 'Keyword')} value={prompt.keyword} onChange={(event) => update(prompt.id, { keyword: event.target.value })} placeholder="eli5" /><small id={`${descriptionId}-keyword`} className={errors.some((error) => error.field === 'Keyword') ? 'settings-inline-error' : ''}>{errors.find((error) => error.field === 'Keyword')?.message ?? usageDescription}</small></label>
               <label><span>Provider scope</span><SelectionField label="Prompt Provider scope" describedBy={`${descriptionId}-provider`} appearance="compact"
                 value={prompt.providerId ?? ''} options={providerScopeOptions(prompt.providerId)} onValueChange={id => bindProvider(prompt.id, id)} />
                 <small id={`${descriptionId}-provider`}>Shared, or available to one Provider.</small></label>
@@ -301,7 +320,9 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
                 return <div key={state}><dt>{meaning.label} <code>{state}</code></dt><dd id={`${descriptionId}-state-${state}`}>{meaning.description}</dd></div>
               })}</dl></details>
             </fieldset>
-            <section className="prompt-usage" aria-label="Usage preview"><header>Usage preview <small>Read only</small></header><div><code>{usageExamples.length ? usageExamples.join(' · ') : 'Input toolbar'}</code><span>{usageDescription}</span></div>{prompt.states?.length ? <div><span className="prompt-usage__example">{promptName(prompt)}</span><span>Open the receiving Agent avatar at {prompt.states.map(stateName).join(', ')} to choose this user prompt. Click sends this instruction only; pending permission or question requests queue it. Your draft is kept.</span></div> : <p>Draft shortcut only. Select states to make this instruction available in the receiving Agent avatar. Pending permission or question requests queue it.</p>}</section>
+            <section className="prompt-usage" aria-label="Usage preview"><header>Usage preview <small>Read only</small></header><div><code>{usageExamples.length ? usageExamples.join(' · ') : 'Input toolbar'}</code><span>{usageDescription}</span></div>
+              {prompt.reactionIcon ? <div><span>Quick reply</span><span>Sends this instruction with a reference to the original reply.</span></div> : null}
+              {prompt.states?.length ? <div><span className="prompt-usage__example">{promptName(prompt)}</span><span>Open the receiving Agent avatar at {prompt.states.map(stateName).join(', ')} to choose this user prompt. Click sends this instruction only; pending permission or question requests queue it. Your draft is kept.</span></div> : prompt.reactionIcon ? null : <p>Draft shortcut only. Select states to make this instruction available in the receiving Agent avatar. Pending permission or question requests queue it.</p>}</section>
               </div>
             </details>
             <div className="prompt-editor__remove"><Button type="button" onClick={() => remove(prompt.id)}>{Object.hasOwn(resource.expected, prompt.id) ? <><ThemeActionRemoveIcon size={13} /> Delete prompt</> : <><ThemeActionCancelIcon size={13} /> Cancel new prompt</>}</Button></div>
@@ -317,7 +338,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
           <p className="settings-starting-points__note">Examples open as unsaved drafts. You choose when to save or send them.</p>
         </section> : <div className="prompt-editor__empty">Choose a prompt to edit its instruction and where it appears.</div>}
       </div>
-      {problems.length ? <div className="prompt-validation" role="status"><strong>Check {problemsById.size} {problemsById.size === 1 ? 'prompt' : 'prompts'} before saving</strong>{problems.map((problem) => <button type="button" key={`${problem.id}-${problem.field}`} onClick={() => open(problem.id)}>{promptName(resource.value[problem.id]!)} · {problem.field}: {problem.message}</button>)}</div> : null}
+      {problems.length ? <div className="prompt-validation" role="status"><strong>Check {problemsById.size} {problemsById.size === 1 ? 'prompt' : 'prompts'} before saving</strong>{problems.map((problem) => <button type="button" key={`${problem.id}-${problem.field}-${problem.message}`} onClick={() => focusProblem(problem.id, problem.field)}>{promptName(resource.value[problem.id]!)} · {problem.field}: {problem.message}</button>)}</div> : null}
       {recentDelete ? <div className="prompt-pending-delete" role="status"><span>Recently removed “{promptName(recentDelete.prompt)}”.</span><Button type="button" onClick={undoDelete}>Undo</Button></div> : null}
       <footer className="prompt-save-footer">
         <p className="prompt-save-summary" role="status">Saves the whole prompt library.{resource.dirty ? <> {changedCount} changed{deletedCount ? ` · ${deletedCount} pending ${deletedCount === 1 ? 'deletion' : 'deletions'}` : ''}.</> : null}{directory.dirty ? ' Also saves Goals common actions.' : null}</p>

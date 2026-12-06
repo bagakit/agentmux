@@ -22,6 +22,7 @@ type ObservationProps = {
   observation: RecordedProcessObservation
   actions?: ReactNode
   compact?: boolean
+  chinese?: boolean
   subordinate?: boolean | undefined
   /** Anchored originals stay mounted; their owner hides individual process entries. */
   keepContentVisible?: boolean
@@ -70,7 +71,7 @@ export function WorkflowStatusGlyph({ status, size = 12, recorded = false }: { s
     size={size} animation={status === 'running' && !recorded ? 'work' : 'none'} className={`wf-ico wf-ico--${status}`} />
 }
 
-export function RecordedStepsCard({ observation, compact = false, subordinate, keepContentVisible = false, expanded, onExpandedChange, notice, actions, children }: ObservationProps) {
+export function RecordedStepsCard({ observation, compact = false, chinese = compact, subordinate, keepContentVisible = false, expanded, onExpandedChange, notice, actions, children }: ObservationProps) {
   const contentId = useId()
   const body = useRef<HTMLDivElement>(null)
   const [readOnce, setReadOnce] = useState(expanded)
@@ -82,10 +83,10 @@ export function RecordedStepsCard({ observation, compact = false, subordinate, k
   }, [userDisclosure, expanded])
   if (observation.stepCount === 0) return null
   const { recordedTime, status } = observation
-  const count = `${observation.stepCount} ${compact ? observation.countUnit === 'records' || observation.metrics ? subordinate ? '条记录' : '条已加载记录' : '步'
+  const count = `${observation.stepCount} ${chinese ? observation.countUnit === 'records' || observation.metrics ? subordinate ? '条记录' : '条已加载记录' : '步'
     : observation.countUnit === 'records' || observation.metrics ? 'loaded records' : 'steps'}`
   const description = [recordedTime ? `${recordedTime.from} – ${recordedTime.to} · ${recordedTime.offset}` : '',
-    status === undefined && !observation.metrics ? compact ? '状态未记录' : 'Status not recorded' : ''].filter(Boolean).join(' · ')
+    status === undefined && !observation.metrics ? chinese ? '状态未记录' : 'Status not recorded' : ''].filter(Boolean).join(' · ')
   return <article className="wf-card wf-card--observation" data-observation-id={observation.id} data-status={status}
     data-user-disclosure={userDisclosure === true && expanded || undefined} data-content-anchored={keepContentVisible || undefined}>
     <div className="wf-observation__header">

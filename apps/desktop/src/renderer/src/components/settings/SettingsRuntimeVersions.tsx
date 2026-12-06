@@ -1,12 +1,31 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import type { DesktopLoadedIdentity } from '../../../../shared/client-observation'
 import type { RuntimeVersion } from '../../../../shared/native-runtime-repair'
 import { api } from '../../lib/api'
 
-type RuntimeOwner = Awaited<ReturnType<typeof api.spatial.owner>>['owner']
+const readDesktop = () => api.ui.readLoadedIdentity()
+const readRuntime = async () => (await api.spatial.owner()).owner
+const readVersion = () => api.ui.readRuntimeVersion()
 
-function LocalRuntime({ version }: { version: RuntimeVersion }) {
+function useVersionSource<T>(active: boolean, refresh: number, read: () => Promise<T>) {
+  const [observation, setObservation] = useState<{ value?: T; status: 'checking' | 'observed' | 'failed' }>({ status: 'checking' })
+  useEffect(() => {
+    if (!active) return
+    let current = true
+    setObservation(previous => ({ ...previous, status: 'checking' }))
+    void read().then(value => {
+      if (current) setObservation({ value, status: 'observed' })
+    }, () => {
+      if (current) setObservation(previous => ({ ...previous, status: 'failed' }))
+    })
+    return () => { current = false }
+  }, [active, refresh, read])
+  const status = observation.status === 'checking' ? 'Checking…' : 'Unconfirmed'
+  const stale = observation.value && observation.status !== 'observed' ? <small>Last observed · {status}</small> : null
+  return { value: observation.value, status, stale }
+}
+
+function LocalRuntime({ version, note }: { version: RuntimeVersion; note: React.ReactNode }) {
   const { image, startup, bundled } = version
   const detail = image === 'current' ? 'Matches this app'
     : image === 'different' ? 'A different build is running'
@@ -20,7 +39,7 @@ function LocalRuntime({ version }: { version: RuntimeVersion }) {
     : null
   return <div>
     <dt>Local service</dt>
-    <dd><span>{detail}</span>
+    <dd><span>{detail}</span>{note}
       {bundled && <small>Bundled source <code>{bundled.slice(0, 12)}</code></small>}
       {result && <small>{result}</small>}
     </dd>
@@ -29,54 +48,37 @@ function LocalRuntime({ version }: { version: RuntimeVersion }) {
 
 /** This window and the original local Runtime are independent read-only sources. */
 export function SettingsRuntimeVersions({ active }: { active: boolean }) {
-  const [desktop, setDesktop] = useState<DesktopLoadedIdentity | null | undefined>()
-  const [runtime, setRuntime] = useState<RuntimeOwner | null | undefined>()
-  const [version, setVersion] = useState<RuntimeVersion | null>(null)
   const [refresh, setRefresh] = useState(0)
-
-  useEffect(() => {
-    if (!active) return
-    let current = true
-    setDesktop(undefined)
-    setRuntime(undefined)
-    setVersion(null)
-    void api.ui.readRuntimeVersion().then(value => { if (current) setVersion(value) }, () => {
-      if (current) setVersion({ image: 'unknown', bundled: null, startup: 'unknown' })
-    })
-    void api.ui.readLoadedIdentity().then(result => { if (current) setDesktop(result) }, () => { if (current) setDesktop(null) })
-    void api.spatial.owner().then(({ owner }) => { if (current) setRuntime(owner) }, () => { if (current) setRuntime(null) })
-    return () => { current = false }
-  }, [active, refresh])
-
+  const { value: desktop, status: desktopStatus, stale: desktopNote } = useVersionSource(active, refresh, readDesktop)
+  const { value: runtime, status: runtimeStatus, stale: runtimeNote } = useVersionSource(active, refresh, readRuntime)
+  const version = useVersionSource(active, refresh, readVersion)
   const appVersion = desktop?.appVersion ?? desktop?.package?.appVersion
   const source = desktop?.package?.appVersion === appVersion ? desktop?.package?.sourceCommit : undefined
   const renderer = desktop?.renderer
   const kernel = runtime?.ctxmux
   const core = runtime?.availability === 'connected' ? runtime : undefined
-  const desktopStatus = desktop === undefined && active ? 'Checking…' : 'Unconfirmed'
-  const runtimeStatus = runtime === undefined && active ? 'Checking…' : 'Unconfirmed'
 
   return <section className="settings-group general-settings__versions" aria-label="App and kernel versions" data-settings-field="runtime-versions">
-    <header><span>Versions</span><Button type="button" className="general-settings__version-refresh" aria-label="Refresh versions" disabled={active && desktop === undefined && runtime === undefined}
+    <header><span>Versions</span><Button type="button" className="general-settings__version-refresh" aria-label="Refresh versions"
       onClick={() => setRefresh(value => value + 1)}>Refresh</Button></header>
     <dl>
       <div>
         <dt>App</dt>
-        <dd>{appVersion ? <code>{appVersion}</code> : desktopStatus}
+        <dd>{appVersion ? <code>{appVersion}</code> : desktopStatus}{desktopNote}
           {source ? <small>Source commit<code className="general-settings__version-digest">{source.slice(0, 20)}<wbr />{source.slice(20)}</code></small> : null}</dd>
       </div>
       <div>
         <dt>Kernel (ctxmux)</dt>
-        <dd>{kernel ? <><code>{kernel.buildIdentity}</code><small>Protocol {kernel.protocolVersion}</small></> : runtimeStatus}</dd>
+        <dd>{kernel ? <><code>{kernel.buildIdentity}</code><small>Protocol {kernel.protocolVersion}</small></> : runtimeStatus}{runtimeNote}</dd>
       </div>
-      {version && <LocalRuntime version={version} />}
+      {version.value ? <LocalRuntime version={version.value} note={version.stale} /> : <div><dt>Local service</dt><dd>{version.status}</dd></div>}
       <div>
         <dt>Renderer build</dt>
-        <dd>{renderer ? <><small>{renderer.kind === 'staged' ? 'Staged' : 'Bundled'}</small><code className="general-settings__version-digest">{renderer.id.slice(0, 32)}<wbr />{renderer.id.slice(32)}</code></> : desktopStatus}</dd>
+        <dd>{renderer ? <><small>{renderer.kind === 'staged' ? 'Staged' : 'Bundled'}</small><code className="general-settings__version-digest">{renderer.id.slice(0, 32)}<wbr />{renderer.id.slice(32)}</code></> : desktopStatus}{desktopNote}</dd>
       </div>
       <div>
         <dt>Core protocol</dt>
-        <dd>{core ? <><code>{core.protocolVersion}</code><small>Instance <code>{core.ownerInstanceId}</code></small></> : runtimeStatus}</dd>
+        <dd>{core ? <><code>{core.protocolVersion}</code><small>Instance <code>{core.ownerInstanceId}</code></small></> : runtimeStatus}{runtimeNote}</dd>
       </div>
     </dl>
   </section>

@@ -44,6 +44,11 @@ export function ConversationPreview({ level, showReceipts, confirmedReceipt, kin
 }) {
   const host = useClientUiPlatform()
   const [phase, setPhase] = useState<'pending' | 'confirmed'>('pending')
+  const [lastChoice, setLastChoice] = useState(confirmedReceipt)
+  if (kind === 'receipts' && lastChoice !== confirmedReceipt) {
+    setLastChoice(confirmedReceipt)
+    setPhase('confirmed')
+  }
   const platform = useMemo(() => ({ ...host, conversationDetailLevel: level, conversationShowSendReceipts: showReceipts, conversationConfirmedSendReceipt: confirmedReceipt,
     renderMessageAvatar: ({ speaker }: Parameters<typeof host.renderMessageAvatar>[0]) => <SemanticIcon name={speaker.role === 'human' ? 'object.user' : 'object.agent'} size={16} />
   }), [host, level, showReceipts, confirmedReceipt])
@@ -52,9 +57,9 @@ export function ConversationPreview({ level, showReceipts, confirmedReceipt, kin
     <figcaption><span><SemanticIcon name="action.preview" size={14} />Preview</span><span>Illustrative conversation</span></figcaption>
     {kind === 'receipts' ? <SurfaceModeSwitch value={phase} options={[{ value: 'pending', label: 'Before confirmation' }, { value: 'confirmed', label: 'After confirmation' }]} onChange={setPhase} active={active} ariaLabel="Send receipt example" /> : null}
     <div className="conversation-reading-preview__body" data-workbench-reading-scroll><ClientUiProvider platform={platform}>
-      <ConversationView key={kind === 'receipts' ? phase : kind} sessionId={sessionId} executionHostId={hostId} page={value.page} records={value.records} originalRecords={value.originalRecords} coverage={value.timeline.coverage} active={active} detailsOnlyMetadata sourceLabelsInDetails coverageSummary="Example sources"
+      <ConversationView key={kind === 'receipts' ? phase : kind} sessionId={sessionId} executionHostId={hostId} page={value.page} records={value.records} originalRecords={value.originalRecords} coverage={value.timeline.coverage} active={active} detailsOnlyMetadata sourceLabelsInDetails coverageSummary="Example sources" language="en"
         describeSpeaker={speaker => ({ name: speaker.role === 'human' ? 'You' : 'Agent' })}
-        renderProcess={process => <NativeProcessObservation {...process} compact />} />
+        renderProcess={process => <NativeProcessObservation {...process} compact language="en" />} />
     </ClientUiProvider></div>
     <p className="conversation-reading-preview__note">{kind === 'reading' ? 'The same example, with the detail you choose.' : 'A sample receipt — no message is sent.'}</p>
   </figure>

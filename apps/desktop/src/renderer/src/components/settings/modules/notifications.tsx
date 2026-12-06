@@ -1,7 +1,7 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { NOTIFICATION_TIERS, resolveNotificationModeId, resolveNotificationSound } from '../../../../../shared/notification-presentation'
 import type { AppConfig } from '../../../../../shared/contracts'
-import { NotificationSettingsPane } from '../NotificationSettingsPane'
+import { NotificationSettingsPane, offBannerSummary } from '../NotificationSettingsPane'
 import type { SettingsModule } from '../settings-catalog'
 import { saveConfigSlice } from '../save-config-slice'
 
@@ -26,9 +26,9 @@ export const notificationsSettingsModule = {
   savedSummary(config) {
     const mode = resolveNotificationModeId(config)
     const tier = NOTIFICATION_TIERS.find((candidate) => candidate.id === mode)!
-    return mode === 'off' ? tier.label : `${tier.label} · ${resolveNotificationSound(config) ? 'Sound on' : 'Silent'}`
+    return mode === 'off' ? offBannerSummary(config.a2a, resolveNotificationSound(config)) : `${tier.label} · ${resolveNotificationSound(config) ? 'Sound on' : 'Silent'}`
   },
-  Pane({ config }) {
-    return <NotificationSettingsPane notifications={config.notifications} onSave={saveNotifications} />
+  Pane({ config, onNavigate }) {
+    return <NotificationSettingsPane a2a={config.a2a} onOpenA2A={() => onNavigate('a2a', 'a2a-notifications')} notifications={config.notifications} onSave={saveNotifications} />
   }
 } as const satisfies SettingsModule

@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { Switch, TextInput } from '@agentmux/client-ui/input'
-import { resolveComposerInputConfig, validateComposerInputConfig, type ComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
+import { resolveComposerInputConfig, composerPrefixErrors, type ComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
 import './message-tool-settings.css'
 import { MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT, MESSAGE_TOOL_INITIAL_LAYOUT_IDS, type MessageToolInitialLayout } from '../../../../shared/contracts'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
@@ -28,7 +28,8 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
   const completionSave = useSettingsSave()
   const errorId = useId()
   const toConfig = (fields: typeof inputDraft.value): ComposerInputConfig => ({ command: fields.command || null, skill: fields.skill || null, reference: fields.reference || null, keywords: fields.keywords })
-  const inputError = validateComposerInputConfig(toConfig(inputDraft.value))
+  const errors = composerPrefixErrors(toConfig(inputDraft.value))
+  const inputError = Object.keys(errors).length > 0
 
   async function saveCompletion(): Promise<void> {
     if (inputError) return
@@ -75,16 +76,15 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
       <div className="message-tool-prefixes">
         {completionFields.map(field => <label key={field.key} data-settings-field={`completion-${field.key}`}>
           <span>{field.label}</span>
-          <TextInput aria-label={`${field.label} prefix`} aria-describedby={inputError ? errorId : undefined} aria-invalid={!!inputError}
+          <TextInput aria-label={`${field.label} prefix`} aria-describedby={errors[field.key] ? `${errorId}-${field.key}` : undefined} aria-invalid={Boolean(errors[field.key])}
             value={inputDraft.value[field.key]} placeholder="Off" spellCheck={false} autoComplete="off"
             onChange={event => inputDraft.setField(field.key, event.target.value)} />
-          <small>{field.detail}</small>
+          <small id={`${errorId}-${field.key}`} className={errors[field.key] ? 'settings-inline-error' : undefined}>{errors[field.key] ?? field.detail}</small>
         </label>)}
       </div>
       <label className="message-tool-keywords" data-settings-field="completion-keywords"><Switch checked={inputDraft.value.keywords}
         onChange={event => inputDraft.setField('keywords', event.target.checked)} />Suggest saved prompts by keyword</label>
-      {inputError && <p id={errorId} className="settings-inline-error" role="alert">{inputError}</p>}
-      <SettingsSaveBar save={completionSave} dirty={inputDraft.dirty} resolution={inputDraft} blocked={inputError || undefined} label="Save shortcut input" scopeLabel="Shortcut input" onSave={() => void saveCompletion()} />
+      <SettingsSaveBar save={completionSave} dirty={inputDraft.dirty} resolution={inputDraft} blocked={inputError ? 'review the highlighted prefixes.' : undefined} label="Save shortcut input" scopeLabel="Shortcut input" onSave={() => void saveCompletion()} />
     </section>
     <details className="message-tool-shortcuts" data-settings-field="message-shortcuts">
       <summary>Message Tool keyboard shortcuts <span>Sending, steering and suggestions</span></summary>

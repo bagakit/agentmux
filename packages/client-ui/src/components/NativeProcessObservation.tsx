@@ -56,7 +56,8 @@ function groupRecordTime(records: ConversationProcessProps['records']): Workflow
 }
 
 /** Read-only observations over Core records. A native reference is never a Desktop Session. */
-export function NativeProcessObservation({ id, group, indexMember, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, location, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
+export function NativeProcessObservation({ id, group, indexMember, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, location, compact = false, language, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; language?: 'en' | 'zh'; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
+  const chinese = language ? language === 'zh' : compact
   const processId = useId()
   const [localExpanded, setExpanded] = useState(initiallyExpanded ?? !compact)
   const expanded = disclosure?.expanded ?? localExpanded
@@ -114,16 +115,16 @@ export function NativeProcessObservation({ id, group, indexMember, hideGroupSumm
   const firstTool = header?.kind === 'native' ? ('parts' in header ? header.parts : header.item.contentParts).find(part => part.kind === 'tool-call') : undefined
   const title = header?.kind === 'captured' ? header.item.toolName ?? header.item.title
     : firstTool?.kind === 'tool-call' ? firstTool.name : header?.item.title
-  const observation: RecordedProcessObservation = { id, label: metrics ? conversationMetricsLabel(metrics) : compact ? '执行过程' : 'Process', stepCount: group?.count ?? records.length, ...(!group ? { countUnit: 'records' as const } : {}),
+  const observation: RecordedProcessObservation = { id, label: metrics ? conversationMetricsLabel(metrics) : chinese ? '执行过程' : 'Process', stepCount: group?.count ?? records.length, ...(!group ? { countUnit: 'records' as const } : {}),
     ...(title ? { title } : {}),
     ...(metrics ? { metrics: <ConversationMetricsInline observation={metrics} compact={indexMember === true} /> } : {}),
     ...(status ? { status } : {}), ...(recordedTime ? { recordedTime } : {}) }
-  return <div className={compact ? 'native-process-observation native-process-observation--compact' : 'native-process-observation'} data-no-visible-process={noVisibleProcess || undefined}><WorkflowCard compact={compact} observation={observation} actions={actions}
+  return <div className={compact ? 'native-process-observation native-process-observation--compact' : 'native-process-observation'} data-no-visible-process={noVisibleProcess || undefined}><WorkflowCard compact={compact} chinese={chinese} observation={observation} actions={actions}
     subordinate={indexMember}
     keepContentVisible={anchored} expanded={expanded} onExpandedChange={open => { if (open) setReadOnce(true); setExpanded(open); disclosure?.onExpandedChange(open) }}
     notice={failureCount > 0 ? <p className="native-process-observation__issue" role="status">
       <SemanticIcon name="status.failed" size={12} />
-      <span>{group ? (compact ? `${failureCount} 个步骤标记为失败，展开可查看原结果。` : `${failureCount} steps marked failed. Expand for original details.`) : compact ? `${failureCount} 条已加载记录标记为失败；展开查看原结果。` : `${failureCount} loaded records marked failed. Expand for original details.`}</span>
+      <span>{group ? (chinese ? `${failureCount} 个步骤标记为失败，展开可查看原结果。` : `${failureCount} steps marked failed. Expand for original details.`) : chinese ? `${failureCount} 条已加载记录标记为失败；展开查看原结果。` : `${failureCount} loaded records marked failed. Expand for original details.`}</span>
     </p> : null}>
     {metrics ? <div className="native-process-observation__metrics" hidden={!expanded}><ConversationMetricsDetails observation={metrics} /></div> : null}
     {controls}

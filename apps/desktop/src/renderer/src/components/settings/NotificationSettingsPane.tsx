@@ -1,3 +1,5 @@
+import { Button } from '@agentmux/client-ui/components/Button'
+import { a2aNotificationPresentation } from '../../../../shared/a2a-preferences'
 import { Switch } from '@agentmux/client-ui/input'
 import './notification-settings.css'
 import { FormRow } from '@agentmux/client-ui/components/FormRow'
@@ -15,7 +17,15 @@ import {
 // The stops come straight from NOTIFICATION_TIERS (the same table delivery reads), so the control and
 // the notifier can never disagree about what a stop means. A single <input type="range"> — not a switch
 // plus a number field — is what "一个控件而不是开关加输入框" asks for.
-export function NotificationSettingsPane({ notifications, onSave }: {
+export function offBannerSummary(a2a: AppConfig['a2a'], sound: boolean) {
+  const alert = a2aNotificationPresentation({ a2a: a2a ?? {}, notifications: { mode: 'off', sound } })
+  const tier = alert && NOTIFICATION_TIERS.find(item => item.id === alert.mode)
+  return tier ? `Agent status banners are off · A2A: ${tier.label} · ${sound ? 'Sound on' : 'Silent'}` : 'Agent status banners are off'
+}
+
+export function NotificationSettingsPane({ notifications, onSave, a2a, onOpenA2A }: {
+  a2a?: AppConfig['a2a']
+  onOpenA2A?: () => void
   notifications: AppConfig['notifications']
   onSave: (notifications: NonNullable<AppConfig['notifications']>, expected: NonNullable<AppConfig['notifications']>) => Promise<void>
 }) {
@@ -80,7 +90,7 @@ export function NotificationSettingsPane({ notifications, onSave }: {
                 className="notification-dwell__tick"
                 data-selected={tier.id === mode ? '' : undefined}
               >
-                {tier.label}
+                <button type="button" tabIndex={-1} onClick={() => setMode(tier.id)}>{tier.label}</button>
               </li>
             ))}
           </ol>
@@ -89,16 +99,17 @@ export function NotificationSettingsPane({ notifications, onSave }: {
       </section>
       <figure className="notification-preview" aria-label="Desktop banner preview" data-notification-mode={mode}>
         <figcaption><span>Example desktop banner</span><span>{modeDraft.dirty || soundDraft.dirty ? 'Unsaved preview' : 'Saved settings'}</span></figcaption>
-        <div className="notification-preview__sample">
-        <div className="notification-preview__chrome"><b>AgentMux</b><span>{mode === 'off' ? 'Agent status banners off' : active.label}</span></div>
+        {mode === 'off' ? <p className="notification-preview__sample">{offBannerSummary(a2a, sound)}</p> : <div className="notification-preview__sample">
+        <div className="notification-preview__chrome"><b>AgentMux</b><span>{active.label}</span></div>
         <div className="notification-preview__title">
           <span className="status status--waiting" aria-hidden="true"><span className="status__dot" /></span>
           Review Agent — Needs you
         </div>
         <p className="notification-preview__body">Should we proceed with the migration plan?</p>
         <div className="notification-preview__dwell" data-persist={persist ? 'true' : undefined} style={{ '--dwell-fill': dwellFill } as CSSProperties}><i /></div>
-        </div>
-        <p className="notification-preview__context">{mode === 'off' ? 'Agent status banners are off. Current issues and Focus requests remain available in AgentMux.' : 'When an agent finishes, needs you or runs into trouble while you are elsewhere.'}</p>
+        </div>}
+        <p className="notification-preview__context">{mode === 'off' ? 'Current issues and Focus requests remain available in AgentMux.' : 'When an agent finishes, needs you or runs into trouble while you are elsewhere.'}</p>
+        {onOpenA2A ? <Button type="button" onClick={onOpenA2A}>Open A2A notifications</Button> : null}
       </figure>
       </div>
       <section className="settings-group" data-settings-field="notification-sound">
@@ -113,7 +124,7 @@ export function NotificationSettingsPane({ notifications, onSave }: {
         </FormRow>
       </section>
       <details className="notification-settings__about"><summary>When desktop banners appear</summary>
-      <p className="settings-hint">A background Agent can notify you when it finishes, needs your input or encounters an error. For messages between Agents, choose when to show alerts in Agent → A2A.</p>
+      <p className="settings-hint">A background Agent can notify you when it finishes, needs your input or encounters an error. Current issues in the notification center and requests in Focus stay available when banners are off. Agent message alerts follow your A2A preference.</p>
       </details>
       <SettingsSaveBar save={saveState} dirty={modeDraft.dirty || soundDraft.dirty} resolution={{ useSaved: () => { modeDraft.useSaved(); soundDraft.useSaved() }, keepMine: () => { modeDraft.keepMine(); soundDraft.keepMine() } }} label="Save notifications" onSave={() => void save()} />
     </div>
