@@ -2,6 +2,8 @@ import { Extension } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
+import { createSemanticIconElement } from '../theme/icon-sprite.js'
+import { setComposerReading } from './composer-reference-layout.js'
 
 type Range = { from: number; to: number }
 type Fold = Range & { anchor: number; expanded: boolean; locked: boolean; decorations: DecorationSet }
@@ -37,13 +39,15 @@ function toggle(view: EditorView, expanded: boolean, locked: boolean) {
   button.type = 'button'
   button.className = 'composer-long-paste-toggle'
   button.setAttribute('aria-expanded', String(expanded))
-  button.setAttribute('aria-label', expanded ? 'Collapse full text' : 'View full text')
-  button.textContent = expanded ? 'Collapse' : '… View full text'
+  const action = expanded ? 'Collapse full text' : 'View full text'
+  button.setAttribute('aria-label', action)
+  button.title = locked ? 'Move the selection outside the middle of this paste to collapse it' : action
+  button.append(createSemanticIconElement(expanded ? 'layout.collapse-all' : 'layout.expand-all', button.ownerDocument))
   button.disabled = locked
-  if (locked) button.title = 'Move the selection outside the middle of this paste to collapse it'
   button.addEventListener('mousedown', event => event.preventDefault())
   button.addEventListener('click', () => {
     view.dispatch(view.state.tr.setMeta(key, 'toggle').setMeta('addToHistory', false))
+    setComposerReading(view, !expanded)
     if (!view.hasFocus()) view.focus()
   })
   return button

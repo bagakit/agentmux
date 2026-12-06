@@ -1,18 +1,27 @@
 import type { Editor } from '@tiptap/core'
+import type { EditorView } from '@tiptap/pm/view'
+
+// Both scrolling away and opening a preview can put the caret off screen on purpose.
+// Resume following it as soon as the draft or insertion point changes.
+const reading = new WeakMap<EditorView, { doc: WeakRef<Editor['state']['doc']>; head: number }>()
+
+export function setComposerReading(view: EditorView, active: boolean) {
+  const { doc, selection } = view.state
+  if (active) reading.set(view, { doc: new WeakRef(doc), head: selection.head })
+  else reading.delete(view)
+}
 
 // A transaction can finish before React mounts its inline nodes or a preview decodes.
 // Observe only those nodes. A batch of references needs just one caret check per layout.
 function referenceLayout(editor: Editor) {
   const viewport = editor.view.dom
-  let reading: { doc: WeakRef<typeof editor.state.doc>; head: number } | undefined
   function outside() {
     const caret = editor.view.coordsAtPos(editor.state.selection.head)
     const bounds = viewport.getBoundingClientRect()
     return caret.bottom > bounds.bottom || caret.top < bounds.top
   }
   function recordScroll() {
-    const { state } = editor
-    reading = outside() ? { doc: new WeakRef(state.doc), head: state.selection.head } : undefined
+    setComposerReading(editor.view, outside())
   }
   function startReading() {
     // The compositor can scroll before a passive wheel listener runs. Check the
@@ -26,7 +35,8 @@ function referenceLayout(editor: Editor) {
       viewport.addEventListener('compositionend', revealCaret, { once: true })
       return
     }
-    if (reading?.doc.deref() === state.doc && reading.head === state.selection.head) return
+    const position = reading.get(view)
+    if (position?.doc.deref() === state.doc && position.head === state.selection.head) return
     if (viewport.scrollHeight <= viewport.clientHeight) return
     if (outside()) editor.commands.scrollIntoView()
   }
