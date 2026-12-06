@@ -175,17 +175,44 @@ async function runMode(mode) {
     const pasteText = Array.from({ length: profile.foldPaste.lines }, (_, index) =>
       profile.foldPaste.textLine.replace('000', String(index).padStart(3, '0'))).join('\n')
     const pasteExpected = profile.foldPaste.seed + pasteText
+    const continuationSamples = []
+    for (let index = 0; index < rounds; index++) {
+      await page.evaluate(value => window.comparison.reset(value), profile.foldPaste.seed)
+      await page.evaluate((value, caret) => window.comparison.focus('agent', value, caret), profile.foldPaste.seed, profile.foldPaste.seed.length)
+      const pasted = await page.evaluate(text => window.comparison.paste(text), pasteText)
+      await page.evaluate((expected, caret) => window.comparison.verifyCaret('agent', expected, caret), pasteExpected, pasteExpected.length)
+      assert.equal(pasted.body, pasteExpected)
+      assert.equal(pasted.selection.empty, true)
+      assert.ok(pasted.selection.start > profile.foldPaste.seed.length)
+      if (mode === 'fold-on') {
+        assert.equal(pasted.state.present, true)
+        assert.equal(pasted.state.expanded, false)
+        assert.ok(pasted.state.hidden > 0)
+      } else {
+        assert.equal(pasted.state.present, false)
+        assert.equal(pasted.state.hidden, 0)
+      }
+      if (presentation) await page.tracing.start({ categories: ['devtools.timeline'] })
+      await page.keyboard.press('x')
+      const continued = await page.evaluate((expected, caret) => window.comparison.readCaret('agent', 'x', expected, caret),
+        pasteExpected + 'x', pasteExpected.length + 1)
+      if (presentation) {
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done())))
+        const traceEvents = JSON.parse(new TextDecoder().decode(await page.tracing.stop())).traceEvents
+        keyTimings(traceEvents, [continued])
+      }
+      assert.equal(continued.body, pasteExpected + 'x')
+      assert.equal(continued.selection.empty, true)
+      continuationSamples.push({ index, state: pasted.state, pasteSelection: pasted.selection, ...continued })
+    }
     await page.evaluate(value => window.comparison.reset(value), profile.foldPaste.seed)
     await page.evaluate((value, caret) => window.comparison.focus('agent', value, caret), profile.foldPaste.seed, profile.foldPaste.seed.length)
-    const paste = await page.evaluate((text, caret) => window.comparison.paste(text, caret), pasteText, profile.foldPaste.seed.length)
-    assert.equal(paste.body, pasteExpected)
-    assert.equal(paste.selection.empty, true)
-    assert.ok(paste.selection.start > profile.foldPaste.seed.length)
+    const paste = await page.evaluate(text => window.comparison.paste(text), pasteText)
+    await page.evaluate((expected, caret) => window.comparison.verifyCaret('agent', expected, caret), pasteExpected, pasteExpected.length)
+    const continued = await page.evaluate(() => window.comparison.snapshot())
     await page.keyboard.press('x')
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
-    const continued = await page.evaluate(() => window.comparison.snapshot())
-    assert.equal(continued.body, pasteExpected + 'x')
-    assert.equal(continued.selection.empty, true)
+    const continuedAfterKey = await page.evaluate(() => window.comparison.snapshot())
     if (mode === 'fold-on') {
       assert.equal(paste.state.present, true)
       assert.equal(paste.state.expanded, false)
@@ -198,7 +225,6 @@ async function runMode(mode) {
       assert.equal(undoTyped.body, pasteExpected)
       const undoPaste = await page.evaluate(() => window.comparison.undo())
       assert.equal(undoPaste.body, profile.foldPaste.seed)
-      paste.continued = continued
       paste.expanded = expanded
       paste.collapsed = collapsed
       paste.undoTyped = undoTyped
@@ -206,12 +232,10 @@ async function runMode(mode) {
     } else {
       assert.equal(paste.state.present, false)
       assert.equal(paste.state.hidden, 0)
-      const before = pasteExpected
       const undoTyped = await page.evaluate(() => window.comparison.undo())
-      assert.equal(undoTyped.body, before)
+      assert.equal(undoTyped.body, pasteExpected)
       const undoPaste = await page.evaluate(() => window.comparison.undo())
       assert.equal(undoPaste.body, profile.foldPaste.seed)
-      paste.continued = continued
       paste.undoTyped = undoTyped
       paste.undoPaste = undoPaste
     }
@@ -226,7 +250,8 @@ async function runMode(mode) {
         samples: batch.map(sample => ({ round: sample.round, body: sample.body, caret: sample.caret, selection: sample.selection,
           commit: sample.commit, frame: sample.frame, decorations: sample.decorations })) }))
     return { mode, sourceInputs: loadedSourceInputs, sourceMutations, rows,
-      foldPaste: { paste, expectedCharacters: pasteExpected.length },
+      foldPaste: { paste, representativeBeforeKey: continued, representativeAfterKey: continuedAfterKey,
+        continuationSamples, expectedCharacters: pasteExpected.length },
       cleanup, checks: samples.length, errors }
   } finally {
     await browser?.close()

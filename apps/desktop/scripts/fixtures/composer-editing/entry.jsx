@@ -73,6 +73,31 @@ function editorText(element, id) {
   return id === 'agent' ? Array.from(element.querySelectorAll('p'), paragraph => paragraph.innerText).join('\n') : element.innerText
 }
 
+function assertCaret(element, expected, caret) {
+  if (element instanceof HTMLTextAreaElement) {
+    if (element.selectionStart !== element.selectionEnd || element.selectionStart !== caret) throw new Error('Wrong textarea caret')
+    return
+  }
+  const selection = getSelection()
+  if (!selection.isCollapsed || !element.contains(selection.focusNode)) throw new Error('Lost caret in composer')
+  const paragraphs = Array.from(element.querySelectorAll('p'))
+  const row = paragraphs.findIndex(paragraph => paragraph.contains(selection.focusNode))
+  if (row < 0) throw new Error('Caret is outside a composer paragraph')
+  const range = document.createRange()
+  range.setStart(paragraphs[row], 0)
+  range.setEnd(selection.focusNode, selection.focusOffset)
+  const column = range.toString().length
+  const expectedLines = expected.slice(0, caret).split('\n')
+  const expectedPosition = { row: expectedLines.length - 1, column: expectedLines.at(-1).length }
+  const editorSelection = element.editor?.state.selection
+  const modelPosition = editorSelection ? { row: editorSelection.$head.index(0), column: editorSelection.$head.parentOffset } : null
+  const actualPosition = { row, column }
+  if (!editorSelection?.empty || actualPosition.row !== expectedPosition.row || actualPosition.column !== expectedPosition.column ||
+      modelPosition?.row !== expectedPosition.row || modelPosition?.column !== expectedPosition.column) {
+    throw new Error('Exact paragraph caret mismatch ' + JSON.stringify({ dom: actualPosition, model: modelPosition, expected: expectedPosition }))
+  }
+}
+
 function verify(id, expected, caret) {
   const element = field(id)
   const text = editorText(element, id)
@@ -82,16 +107,7 @@ function verify(id, expected, caret) {
     throw new Error(JSON.stringify({ id, expected: expected.slice(-80), text: text.slice(-80), host: actual?.slice(-80),
       submissions, focused: document.activeElement === element }))
   }
-  if (element instanceof HTMLTextAreaElement) {
-    if (element.selectionStart !== element.selectionEnd || element.selectionStart !== caret) throw new Error('Wrong textarea caret')
-    return
-  }
-  const selection = getSelection()
-  if (!selection.isCollapsed || !element.contains(selection.focusNode)) throw new Error('Lost caret in ' + id)
-  const range = document.createRange()
-  range.setStart(element, 0)
-  range.setEnd(selection.focusNode, selection.focusOffset)
-  if (range.toString().replaceAll('\n', '') !== expected.slice(0, caret).replaceAll('\n', '')) throw new Error('Wrong editor caret')
+  assertCaret(element, expected, caret)
 }
 
 function foldState() {
@@ -107,8 +123,18 @@ function selectionState(id) {
   const element = field(id)
   if (element instanceof HTMLTextAreaElement) return { start: element.selectionStart, end: element.selectionEnd, empty: element.selectionStart === element.selectionEnd }
   const editor = element.editor
-  if (!editor) return { start: null, end: null, empty: null }
-  return { start: editor.state.selection.from, end: editor.state.selection.to, empty: editor.state.selection.empty }
+  const selection = getSelection()
+  const paragraphs = Array.from(element.querySelectorAll('p'))
+  const row = paragraphs.findIndex(paragraph => paragraph.contains(selection.focusNode))
+  let column = null
+  if (row >= 0 && selection.isCollapsed) {
+    const range = document.createRange()
+    range.setStart(paragraphs[row], 0)
+    range.setEnd(selection.focusNode, selection.focusOffset)
+    column = range.toString().length
+  }
+  if (!editor) return { start: null, end: null, empty: null, row, column }
+  return { start: editor.state.selection.from, end: editor.state.selection.to, empty: editor.state.selection.empty, row, column }
 }
 
 function decorationDelta(before, after) {
@@ -163,6 +189,26 @@ window.comparison = {
       decorations: decorationDelta(previousDecorations, currentDecorations)
     }
   },
+  async readCaret(id, key, expected, caret) {
+    const sample = active
+    if (sample?.field !== id || sample.key !== key || sample.shift !== (key === 'Enter')) throw new Error('Missing or wrong key')
+    const timer = setTimeout(() => sample.ready.reject(new Error('No controlled commit')), 2000)
+    const nextFrame = await sample.ready.promise
+    clearTimeout(timer)
+    const element = field(id)
+    if (values.get(id) !== expected || submissions.length || document.activeElement !== element) throw new Error('Wrong controlled draft around caret')
+    assertCaret(element, expected, caret)
+    active = undefined
+    const currentDecorations = window.__composerPerformance.snapshot()
+    const previousDecorations = lastDecorationSnapshots.get(id) ?? currentDecorations
+    lastDecorationSnapshots.set(id, currentDecorations)
+    return {
+      timeStamp: sample.timeStamp, input: sample.input == null ? null : sample.input - sample.start,
+      commit: sample.commit - sample.start, frame: nextFrame - sample.start,
+      body: values.get(id), caret, selection: selectionState(id),
+      decorations: decorationDelta(previousDecorations, currentDecorations)
+    }
+  },
   async inspect() {
     await frame()
     await frame()
@@ -170,7 +216,7 @@ window.comparison = {
     return { value: values.get('agent'), live: Array.from(element.querySelectorAll('p'), paragraph => paragraph.textContent).join('\n'),
       focused: document.activeElement === element, sent: submissions.splice(0) }
   },
-  async paste(text, caret) {
+  async paste(text) {
     const element = field('agent')
     element.focus()
     if (element instanceof HTMLTextAreaElement) throw new Error('Fold paste requires AgentComposer')
@@ -181,7 +227,13 @@ window.comparison = {
     await frame()
     const body = values.get('agent')
     const state = foldState()
-    return { body, caret, selection: selectionState('agent'), state, decorations: window.__composerPerformance.snapshot() }
+    return { body, selection: selectionState('agent'), state, decorations: window.__composerPerformance.snapshot() }
+  },
+  verifyCaret(id, expected, caret) {
+    const element = field(id)
+    if (values.get(id) !== expected || submissions.length || document.activeElement !== element) throw new Error('Wrong controlled draft around caret')
+    assertCaret(element, expected, caret)
+    return selectionState(id)
   },
   async toggleFold() {
     const toggle = document.querySelector('.composer-long-paste-toggle')
