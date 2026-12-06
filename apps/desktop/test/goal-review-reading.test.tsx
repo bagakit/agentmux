@@ -129,6 +129,7 @@ it.each([['List', false], ['Board', false], ['Board', true]] as const)('opens th
   else await act(async () => goalRow().click())
   const focusedReport = body().querySelector<HTMLElement>('[data-goal-grounding-submission]')!
   expect(document.activeElement).toBe(focusedReport)
+  expect(body().querySelector('[data-goal-outline-trigger]')?.textContent).toBe('Goal result')
   expect(focusedReport.dataset.goalGroundingSubmission).toBe(current().grounding?.submissionId)
   expect(focusedReport.textContent).toContain(unverified ? 'Evidence needed' : 'Ready for your review')
   if (unverified) {
@@ -142,6 +143,9 @@ it.each([['List', false], ['Board', false], ['Board', true]] as const)('opens th
     ])
     expect(next.querySelectorAll('.primary-button')).toHaveLength(1)
     expect(goalRow().dataset.goalRowStage).toBe('attention')
+    await click(action('[data-goal-show-unverified]'))
+    expect(disclosure().open).toBe(true)
+    expect(document.activeElement).toBe(body().querySelector('[data-goal-criterion-id="draft"]'))
   } else expect(action('[data-goal-finish]').textContent).toContain('Accept and finish')
   expect(host.executed('demand.accept')).toEqual([])
   await act(async () => action('[aria-label="Back to goals"]').click())
@@ -273,4 +277,34 @@ it('retains the original public acceptance failure, reloads the same report and 
   await click(action('[data-goal-accept]'))
   expect(host.bodies('demand.accept')).toEqual(Array.from({ length: 2 }, () => ({ operation: 'demand.accept', demandId: 'review-reading', expectedAlignmentRevision: 1, expectedSubmissionId: submissionId, acceptGaps: false })))
   expect((await host.demands.get('review-reading'))!.grounding!.acceptedAt).toBeGreaterThan(0)
+})
+
+it('takes the original board entry to a scope check before acceptance without writing a decision', async () => {
+  await seed({ confirmed: true, grounding: report() })
+  await useAppStore.getState().updateDemand('review-reading', { status: 'in_review' })
+  const record = current()
+  useAppStore.setState({ selectedDemandId: null, demands: { [record.id]: { ...record,
+    resultScope: { submissionId: record.grounding!.submissionId, ticketOnly: ['tabs'] } } } })
+  // The subsequent detail read repeats this submission without the scope observation.
+  host.clear()
+  await mount()
+  const entry = container.querySelector<HTMLButtonElement>('[data-goal-next-entry="review-reading"]')!
+  expect(entry.textContent).toBe('Check coverage')
+  await click(entry)
+  expect(action('[data-goal-scope-review] [data-goal-grounding]').classList.contains('primary-button')).toBe(true)
+  expect(action('[data-goal-finish]').classList.contains('primary-button')).toBe(false)
+  expect(action('[data-goal-accept]').disabled).toBe(false)
+  const detail = body(), target = detail.querySelector<HTMLElement>('[data-goal-grounding-submission]')!
+  expect(document.activeElement).toBe(target)
+  vi.spyOn(detail, 'getBoundingClientRect').mockReturnValue({ top: 20, bottom: 620, height: 600 } as DOMRect)
+  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 250, bottom: 520, height: 270 } as DOMRect)
+  await act(async () => {
+    detail.scrollTop += 36
+    detail.dispatchEvent(new Event('scroll'))
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  })
+  expect(detail.querySelector('[data-goal-outline-trigger]')?.textContent).toBe('Goal result')
+  await expandReport()
+  expect(checks().filter(row => row.textContent?.includes('Ticket evidence only')).map(row => row.dataset.goalCriterionId)).toEqual(['tabs'])
+  expect(host.executed('demand.accept')).toHaveLength(0)
 })

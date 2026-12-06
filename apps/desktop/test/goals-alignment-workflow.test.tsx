@@ -99,7 +99,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect(useAppStore.getState().demands.goal!.alignment!.confirmedAt).toBeNull()
     await act(async () => { finish(); await host.settle() }); await eventually(() => expect(container.querySelector('[data-goal-confirmation-state]')?.getAttribute('data-goal-confirmation-state')).toBe('confirmed'))
     expect(host.bodies('demand.confirm')).toEqual(confirmed(1))
-    expect((await owner.get('goal'))!.alignment!.confirmedAt).toBeGreaterThan(0); expect(next()).toContain('Goal agreed')
+    expect((await owner.get('goal'))!.alignment!.confirmedAt).toBeGreaterThan(0); expect(next()).toContain('Goal confirmed · No Supervisor')
     await act(async () => useAppStore.getState().updateDemand('goal', { grounding: report() }))
     const submission = (await owner.get('goal'))!.grounding!.submissionId
     expect([...container.querySelectorAll('[data-goal-outcome]')].map(node => node.getAttribute('data-goal-outcome'))).toEqual(['met', 'met'])
@@ -139,10 +139,10 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect((await owner.get('goal'))!).toMatchObject({ description: intent, status: 'in_progress', sessionIds: ['healthy-run'] })
   })
 
-  it('states that an agreed goal has no report yet and keeps checking secondary to the current work', async () => {
+  it('distinguishes a missing Supervisor from a confirmed plan and keeps result checks secondary', async () => {
     await save(proposal, true); await mount()
-    expect(next()).toBe('Goal agreed · No result report')
-    expect(container.querySelector('.goals-no-results')?.textContent).toContain('Agents work on this goal next. Ask for a result check when the work is ready.')
+    expect(next()).toBe('Goal confirmed · No Supervisor')
+    expect(container.querySelector('.goals-no-results')?.textContent).toContain('When the work is ready, ask for a check against the goal.')
     expect(container.querySelector('.goals-grounding')).toBeNull()
     expect(button('Ask agent to check work').classList.contains('primary-button')).toBe(false)
     expect(button('Open discussion for Restore my work').classList.contains('primary-button')).toBe(false)
@@ -241,15 +241,15 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
   })
 
   it.each([
-    ['open questions', { ...proposal, openQuestions: ['Should resume happen automatically or after a click?'] }, 'Decision needed'],
+    ['open questions', { ...proposal, openQuestions: ['Should resume happen automatically or after a click?'] }, 'Open questions · Clarify the goal'],
     ['empty criteria', { ...proposal, criteria: [] }, 'Success criteria needed'],
   ] as const)('shows %s before confirmation without letting status manufacture acknowledgement', async (_label, alignment, expected) => {
     await save({ ...alignment, criteria: [...alignment.criteria], openQuestions: [...alignment.openQuestions] }); await mount()
     expect(container.querySelector('[data-goal-confirm]')).toBeNull(); expect(container.querySelector('[data-goal-accept]')).toBeNull()
     expect(container.querySelector('[data-goal-alignment-revision]')?.getAttribute('data-goal-alignment-revision')).toBe('1')
     expect((await owner.get('goal'))!.alignment!.confirmedAt).toBeNull(); expect(host.executed('demand.confirm')).toEqual([])
-    expect(next()).toBe(expected); expect(container.querySelector('.goals-alignment .goals-section-heading .goals-caption')?.textContent).toBe(_label === 'open questions' ? 'Decisions needed' : 'Define success criteria')
-    expect([...container.querySelectorAll('.goals-detail .primary-button')].map(node => node.textContent?.trim())).toEqual(['Discuss changes in goal discussion'])
+    expect(next()).toBe(expected); expect(container.querySelector('.goals-alignment .goals-section-heading .goals-caption')?.textContent).toBe(_label === 'open questions' ? 'Questions to clarify' : 'Define success criteria')
+    expect([...container.querySelectorAll('.goals-detail .primary-button')].map(node => node.textContent?.trim())).toEqual([_label === 'open questions' ? 'Ask Mote to clarify' : 'Discuss changes in goal discussion'])
   })
 
   it('keeps an earlier accepted report visible but stale when the target changes, and preserves same-content acknowledgements', async () => {
@@ -322,7 +322,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect(button('Open discussion for Restore my work').disabled).toBe(false)
     await click('Reload current proposal')
     expect(container.querySelector('[data-goal-acknowledgement-failure]')).toBeNull()
-    expect(next()).toBe('Goal agreed · No result report'); expect(button('Open discussion for Restore my work').classList.contains('primary-button')).toBe(false)
+    expect(next()).toBe('Goal confirmed · No Supervisor'); expect(button('Open discussion for Restore my work').classList.contains('primary-button')).toBe(false)
     expect(host.bodies('demand.confirm')).toEqual(confirmed(1))
     expect((await owner.get('goal'))!).toMatchObject({ description: intent, sessionIds: ['healthy-run'], alignment: { revision: 3, confirmedAt: expect.any(Number) } })
   })
@@ -363,7 +363,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     await click('Reload current proposal')
     expect(container.querySelector('[data-goal-acknowledgement-failure]')).toBeNull()
     expect(kind === 'confirm' ? useAppStore.getState().demands.goal!.alignment!.confirmedAt : useAppStore.getState().demands.goal!.grounding!.acceptedAt).toBe(savedAt)
-    expect(next()).toBe(kind === 'confirm' ? 'Goal agreed · No result report' : 'Accepted · Goal open')
+    expect(next()).toBe(kind === 'confirm' ? 'Goal confirmed · No Supervisor' : 'Accepted · Goal open')
     expect(container.textContent).toContain(kind === 'confirm' ? 'Goal confirmed' : 'Accepted by you')
     expect(container.querySelector('[data-goal-confirm], [data-goal-accept], [data-goal-accept-gaps]')).toBeNull()
     expect(host.executed('demand.confirm')).toHaveLength(kind === 'confirm' ? 1 : 0)
@@ -445,7 +445,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect(button('Saving…').disabled).toBe(true); await click('Saving…', false)
     expect(host.bodies('demand.confirm')).toEqual(confirmed(1))
     await act(async () => { finish(); await host.settle() })
-    expect(next()).toBe('Goal agreed · No result report'); expect((await owner.get('goal'))!.alignment!.confirmedAt).toBeGreaterThan(0)
+    expect(next()).toBe('Goal confirmed · No Supervisor'); expect((await owner.get('goal'))!.alignment!.confirmedAt).toBeGreaterThan(0)
   })
 
   it('does no default render work for unrelated Session output while a current report is visible', async () => {

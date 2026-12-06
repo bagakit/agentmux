@@ -629,7 +629,10 @@
     "focus-topic-appearance": "apps/desktop/scripts/fixtures/focus-project-appearance/topic-project-launcher.cjs",
     "session-history-reconnect": "apps/desktop/test/session-history-reconnect.test.ts",
     "note-draft-encoding": "apps/desktop/test/note-rich-content.test.tsx",
-    "note-link-navigation": "apps/desktop/test/note-attachment-navigation.test.tsx"
+    "note-link-navigation": "apps/desktop/test/note-attachment-navigation.test.tsx",
+    "goal-guidance-cost": "apps/desktop/test/goal-related-consumer-cost.test.tsx",
+    "goal-workflow-navigation": "apps/desktop/test/goals-page-maturity.test.tsx",
+    "goal-scope-reading": "apps/desktop/test/goal-review-reading.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -815,7 +818,9 @@
       "composer-draft-cost",
       "settings-domains",
       "session-history-reconnect",
-      "note-draft-encoding"
+      "note-draft-encoding",
+      "goal-guidance-cost",
+      "goal-workflow-navigation"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1087,7 +1092,8 @@
       "focus-topic-launcher",
       "focus-topic-device",
       "focus-topic-appearance",
-      "note-link-navigation"
+      "note-link-navigation",
+      "goal-scope-reading"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1146,5 +1152,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "32c7f94fecf9aebc284662ec2983d514d06ecb3ffc1780f9d31422b42154acde"
+  "revision": "5c79740d5261c41b2e2eedddc78a50a3511f64e9a2dac4fd1781ed531f34ca76"
 }

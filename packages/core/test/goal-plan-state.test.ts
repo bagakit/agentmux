@@ -92,6 +92,27 @@ describe('a Goal record from its owner', () => {
     alignment, delegations, plan, ...extra })
   const inspect = (goal: unknown) => parseRpcControlResult('goal.inspect', { goal, goalContinuations: [] }).goal as Record<string, unknown>
 
+  it('keeps the same evidence scope on full and incremental reads, never on another submission', () => {
+    const grounding = { summary: 'Plan checked', alignmentRevision: 1, submissionId: 'current', acceptedAt: null,
+      checks: [{ criterionId: 'AC-01', outcome: 'met', note: 'Plan is readable', evidence: ['report.md:1'] }] }
+    const resultScope = { submissionId: 'current', ticketOnly: ['AC-01'] }
+    for (const read of [(facts: Record<string, unknown>) => inspect(record(facts)), (facts: Record<string, unknown>) => parse({ ...owner(), ...facts })]) {
+      expect(read({ grounding, resultScope })).toMatchObject({ grounding, resultScope })
+      for (const invalid of [{ ...resultScope, submissionId: 'previous' }, { ...resultScope, ticketOnly: ['other'] }]) {
+        const kept = read({ grounding, resultScope: invalid })
+        expect(kept.grounding).toEqual(grounding)
+        expect(kept).not.toHaveProperty('resultScope')
+      }
+    }
+  })
+
+  it('carries a delivery check only for a waiting loop with an uncertain input', () => {
+    const goalLoop = { loopId: 'original', revision: 4, state: 'waiting', pauseReason: 'input-unconfirmed', canCheckDelivery: true }
+    expect(inspect(record({ goalLoop })).goalLoop).toEqual(goalLoop)
+    expect(inspect(record({ goalLoop: { ...goalLoop, state: 'running' } })).goalLoop)
+      .toEqual({ loopId: 'original', revision: 4, state: 'running' })
+  })
+
   it('carries the owner derivation with its plan', () => {
     expect(inspect(record({ planState: derived() })).planState).toEqual(derived())
   })

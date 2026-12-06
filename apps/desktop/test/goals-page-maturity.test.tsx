@@ -2,6 +2,10 @@ import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { fixtureEpoch as _reshape_fixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { randomUUID } from 'node:crypto'
+import { AgentMuxCreationAuthority, type AgentMuxHeadlessRuntime } from '@agentmux/core'
+import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from '../../../packages/core/src/runtime-owner-protocol'
+import { injectedContextCore } from './helpers/injected-context-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -34,7 +38,8 @@ function goal(id = 'one', patch: Partial<DemandRecord> = {}): DemandRecord { ret
 let f: Awaited<ReturnType<typeof configOwnerFixture>>
 let host: HostGoalTransport | undefined
 async function settleDemand() { await host?.settle() }
-afterEach(async () => { await host?.dispose(); host = undefined })
+let disposeCore: (() => Promise<void>) | undefined
+afterEach(async () => { await host?.dispose(disposeCore); host = undefined; disposeCore = undefined })
 const scratch = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', path: _hygiene_fixturePath("topics"), hostId: 'local', kind: 'folder' as const }
 const originalTopic = { id: 'original-topic', directoryPath: scratch.path, topicPath: 'topic.md', title: 'Original topic', summary: '', collaborators: [] }
 const createTopic = vi.fn(async () => originalTopic)
@@ -120,8 +125,8 @@ describe('Goals whole-page current facts, reading and return through mounted own
     expect(dom.container.querySelector('.goals-board [data-demand-id="blocked"]')).not.toBeNull()
     expect([...dom.container.querySelectorAll('.goals-board-column')].map(node => node.getAttribute('data-status')), 'Explicit status filtering presents only its matching board column').toEqual(['blocked'])
     await click('Clear Blocked filter')
-    expect([...dom.container.querySelectorAll('.goals-board-column')].map(node => node.getAttribute('data-status'))).toEqual(['backlog', 'todo', 'in_progress', 'in_review', 'blocked'])
-    expect(dom.container.querySelectorAll('.goals-board-column--empty')).toHaveLength(3)
+    expect([...dom.container.querySelectorAll('.goals-board-column')].map(node => node.getAttribute('data-status'))).toEqual(['in_progress', 'blocked'])
+    expect([...dom.container.querySelectorAll('[data-empty-status]')].map(node => node.getAttribute('data-empty-status'))).toEqual(['backlog', 'todo', 'in_review', 'done', 'cancelled'])
     await select('blocked')
     const originalTitle = dom.container.querySelector('[aria-label="Goal title"]')
     await fieldOptions(button('Goal work status'))
@@ -145,10 +150,10 @@ describe('Goals whole-page current facts, reading and return through mounted own
     await act(async () => original.focus())
     await select('blocked')
     expect(dom.container.querySelector('.goals-index .goals-board')).toBe(board)
-    expect(dom.container.querySelector('[data-goal-outline-trigger]')?.getAttribute('aria-label')).toBe('Jump to section: Execution plan')
+    expect(dom.container.querySelector('[data-goal-outline-trigger]')?.getAttribute('aria-label')).toBe('Jump to section: Goal overview')
     await click('Back to goals')
     expect(dom.container.querySelector('.goals-board')).toBe(board)
-    expect(document.activeElement).toBe(original)
+    await vi.waitFor(() => expect(document.activeElement).toBe(original))
     expect(button('Board view').getAttribute('aria-selected')).toBe('true')
     expect(search.value).toBe('blocked')
     expect(useAppStore.getState().demands.blocked?.id).toBe('blocked')
@@ -160,7 +165,7 @@ describe('Goals whole-page current facts, reading and return through mounted own
     const actions = button('Goal actions')
     await act(async () => { actions.focus(); actions.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) })
-    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+    const menu = document.querySelector<HTMLElement>('[role="menu"][aria-label="Goal actions"]')!
     expect(menu).not.toBeNull()
     expect(document.body.style.pointerEvents, 'Goal actions menu keeps the surrounding workbench nonmodal').not.toBe('none')
     await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
@@ -189,9 +194,9 @@ describe('Goals whole-page current facts, reading and return through mounted own
     const byGroup = [...dom.container.querySelectorAll<HTMLElement>('[data-goal-group]')].map(group => [group.dataset.goalGroup, [...group.querySelectorAll('.goals-row__next')].map(node => node.textContent)])
     expect(byGroup, 'Goal rows describe actual current target/result facts, grouped by whose turn it is').toEqual([
       ['you', ['Goal ready for confirmation', 'Your turn · Review results']],
-      ['attention', ['Results need checking', 'Results need updating']],
-      ['define', ['Goal needs an outline', 'Decision needed']],
-      ['agents', ['Goal agreed · No result report']]
+      ['attention', ['Goal confirmed · No Supervisor', 'Results need checking', 'Results need updating']],
+      ['define', ['Goal needs an outline', 'Open questions · Clarify the goal']],
+
     ])
     const row = dom.container.querySelector<HTMLElement>('[data-demand-id="confirm"]')!
     expect(row.querySelector('.goals-row__open')).not.toBeNull()
@@ -206,7 +211,7 @@ describe('Goals whole-page current facts, reading and return through mounted own
     expect(dom.container.querySelector('.goals-open-questions')!.closest('details')).toBeNull()
     expect(dom.container.querySelector('[data-goal-confirm]')).toBeNull()
     await select('results')
-    expect(dom.container.querySelector('.goals-grounding h2')!.textContent).toBe('Results review')
+    expect(dom.container.querySelector('.goals-grounding h2')!.textContent).toBe('Goal result')
     expect([...dom.container.querySelectorAll('[data-goal-criterion-id]')].map(node => [node.getAttribute('data-goal-criterion-id'), node.getAttribute('data-goal-outcome')])).toEqual([['tabs', 'met']])
   })
 
@@ -304,7 +309,7 @@ describe('Goals whole-page current facts, reading and return through mounted own
   it('places the original open discussion action by no-report facts, without sending a verification request', async () => {
     useAppStore.setState({ demands: { one: goal('one', { alignment: { ...alignment, confirmedAt: _reshape_fixtureEpoch(0, 0, 3) } }) }, selectedDemandId: 'one' }); await mount()
     const section = dom.container.querySelector('[data-goal-result-state="missing"]')!
-    expect(section.querySelector('h2')!.textContent).toBe('Results review')
+    expect(section.closest('.goals-alignment')?.textContent).toContain('No report yet')
     expect(section.querySelector('.primary-button')).toBeNull()
     expect([...dom.container.querySelectorAll('[aria-label="Open discussion for Recover the work one"]')]).toHaveLength(1)
     await click('Open discussion for Recover the work one')
@@ -330,12 +335,20 @@ function projectFixture(path = _hygiene_fixturePath("repo")) {
   return { workspaces, projects }
 }
 async function choose(node: HTMLElement, value: string) { await chooseField(node, value); await act(async () => settleDemand()) }
+async function readEvidence() {
+  const disclosure = dom.container.querySelector<HTMLDetailsElement>('.goal-review__disclosure')!
+  if (!disclosure.open) await act(async () => disclosure.querySelector('summary')!.click())
+  for (const details of disclosure.querySelectorAll<HTMLDetailsElement>('.goal-review__evidence')) {
+    if (!details.open) await act(async () => details.querySelector('summary')!.click())
+    await vi.waitFor(() => expect(details.querySelector('.goals-evidence')).not.toBeNull())
+  }
+}
 async function fieldOptions(trigger: HTMLElement) {
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) })
-  const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+  const menu = document.querySelector<HTMLElement>('.selection-field__menu')!
   expect(menu).not.toBeNull()
-  const options = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].map(option => ({ value: option.dataset.value, text: option.textContent, disabled: option.getAttribute('aria-disabled') === 'true' }))
+  const options = [...menu.querySelectorAll<HTMLElement>('[role="option"]')].map(option => ({ value: option.dataset.value, text: option.textContent, disabled: option.getAttribute('aria-disabled') === 'true' }))
   await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) })
   return options
@@ -343,7 +356,15 @@ async function fieldOptions(trigger: HTMLElement) {
 // Only Electron IPC is substituted: the renderer reaches the original Host Goal owner, which projects
 // Projects from the Workspace registry Main has just published.
 async function durableOwner() {
-  host = await openHostGoalTransport({ config: () => useAppStore.getState().config })
+  const root = dirname(f.store.filePath)
+  const creationAuthority = new AgentMuxCreationAuthority({ stateDirectory: root, runtimeId: randomUUID() })
+  const core = await injectedContextCore(root, undefined, () => ({ creationAuthority }))
+  const authority = await core.core.agentCreationAuthority()
+  const owner = { runtimeId: authority.runtimeId, ownerInstanceId: randomUUID(), protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION,
+    processId: process.pid, ctxmux: null, availability: 'connected' as const }
+  const runtime = { client: core.core, ownerIdentity: () => owner } as AgentMuxHeadlessRuntime
+  host = await openHostGoalTransport({ config: () => useAppStore.getState().config, runtime: () => runtime })
+  disposeCore = () => core.dispose()
   return host.demands
 }
 
@@ -384,6 +405,7 @@ describe('Goals consume opaque Project identities through original mounted produ
     const before = await owner.get('one'), read = vi.spyOn(api.files, 'read'), publicRead = vi.spyOn(api.files, 'readPublic')
     useAppStore.setState({ demands: { one: { ...before!, source: 'default-topic' } }, selectedDemandId: 'one', layouts: { 'uuid:root': createWorkspaceLayout('uuid:root') }, tabs: {}, documents: {}, documentRevealTargets: {} })
     await mount()
+    await readEvidence()
     expect([...dom.container.querySelectorAll('.goals-evidence code')].map(node => node.textContent)).toEqual(['artifacts/recovery.log:18:7', '../outside.log:2'])
     expect(dom.container.querySelectorAll('.goals-evidence__open')).toHaveLength(0)
     expect(read).not.toHaveBeenCalled(); expect(publicRead).not.toHaveBeenCalled()
@@ -402,11 +424,13 @@ describe('Goals consume opaque Project identities through original mounted produ
     await act(async () => useAppStore.setState({ config: { ...f.owner.current, workspaces: [] } }))
     expect(property.dataset.value).toBe(projects[0]!.id)
     expect((await fieldOptions(property)).map(option => [option.value, option.text, option.disabled])).toEqual([['', 'Unassigned', false], [projects[0]!.id, 'Original bound Project · Unavailable', true]])
+    await readEvidence()
     expect(dom.container.querySelector('.goals-evidence__open')).toBeNull(); expect(dom.container.textContent).toContain('File source not recorded')
     const read = vi.spyOn(api.files, 'read')
     await act(async () => useAppStore.setState({ config: { ...f.owner.current, workspaces }, demands: { one: { ...original, projectId: 'uuid:root' } } }))
     expect(property.dataset.value).toBe('uuid:root')
     expect(property.querySelector('.selection-field__choice')!.textContent).toBe('Original bound Project · Unavailable')
+    await readEvidence()
     expect(dom.container.querySelector('.goals-evidence__open')).toBeNull(); expect(dom.container.textContent).toContain('File source not recorded')
     expect(read).not.toHaveBeenCalled(); expect(writes.executed('demand.update')).toEqual([])
     expect(useAppStore.getState().demands.one!).toMatchObject({ projectId: 'uuid:root', projectName: 'Original bound Project', grounding })

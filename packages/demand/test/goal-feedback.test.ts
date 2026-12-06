@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { openDemandStore } from '../src/demand-store.js'
-import { currentGoalGrounding, goalClosureBasis, goalScopeReview } from '../src/goal-grounding.js'
+import { currentGoalGrounding, goalResultScope, goalClosureBasis, goalScopeReview } from '../src/goal-grounding.js'
 import { parseGoalPlan, projectGoalPlan, type GoalPlanNodeInput, type GoalTicketRecheck } from '../src/goal-plan.js'
 import { alignmentConfirmationIssue, groundingAcceptanceIssue, parseAlignmentProposal } from '../src/goals.js'
 import { goalTickets } from './helpers/goal-tickets.js'
@@ -239,4 +239,17 @@ it('shows a pending human decision in the completed Ticket index and restores th
   expect(await states()).toEqual(['awaiting-decision'])
   await f.store.decideGoal(goal.id, 'choose', { kind: 'answer', decisionId: 'ask', optionId: 'keep' }, { kind: 'user', id: 'reader' }, pending.demand.updatedAt)
   expect(await states()).toEqual(['awaiting-acceptance'])
+})
+
+it('distinguishes signed Ticket evidence from a separate check of the full Goal without rewriting acceptance', async () => {
+  const f = await fixture([node('base')])
+  await f.pass('base')
+  const goal = await f.read(), report = currentGoalGrounding(goal)!
+  expect(goalResultScope(goal, report)).toEqual({ submissionId: report.submissionId, ticketOnly: ['place'] })
+  const independent = { ...goal, grounding: { ...report, submissionId: 'standalone', summary: 'Separate inspection of the full criterion' } }
+  const next = currentGoalGrounding(independent)!
+  expect(next.submissionId).not.toEqual(report.submissionId)
+  expect(goalResultScope(independent, next)).toBeUndefined()
+  expect(goalResultScope(goal, { ...report, acceptedAt: 1 })).toBeUndefined()
+  expect((await f.read()).grounding).toEqual(goal.grounding)
 })

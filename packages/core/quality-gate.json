@@ -197,7 +197,8 @@
     "project-topic-commit": "packages/core/test/project-topic.test.ts",
     "project-markdown-sections": "packages/core/test/project-section.test.ts",
     "project-link-commit": "apps/host/test/project-continuity.test.ts",
-    "raw-input-recovery-cost": "packages/core/test/session-resumed-interruption.test.ts"
+    "raw-input-recovery-cost": "packages/core/test/session-resumed-interruption.test.ts",
+    "goal-report-provenance": "packages/core/test/goal-plan-state.test.ts"
   },
   "coverage": {
     "performance": [
@@ -374,5 +375,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "274aaa5bf19f5f058b4c513d5b6f760561687ac6a8984409e45fa8af385d7be6"
+  "revision": "fd5cc963c3e6cf7dc5d2d21a7b51a9f2d2630a3735cdef3a11125a6748b0e1b1"
 }

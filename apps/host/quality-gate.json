@@ -44,7 +44,8 @@
     "context-delivery": "apps/host/test/context-delivery.test.ts",
     "project-knowledge-scan": "apps/host/test/project-knowledge.test.ts",
     "project-template-creation": "apps/host/test/project-knowledge-template.test.ts",
-    "project-links": "apps/host/test/project-continuity.test.ts"
+    "project-links": "apps/host/test/project-continuity.test.ts",
+    "goal-delivery-inspection": "apps/host/test/continuous-progress-manual-check.test.ts"
   },
   "coverage": {
     "performance": [
@@ -92,5 +93,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "b7b25e640d4c4705bcc9806cc14ff9519bced303cbce1346cae8ba15a1dc4168"
+  "revision": "c41c0a0b9520741faf0a1099cb2c5306d3fae0e040f9ad6228f87c12cfbd3c33"
 }

@@ -74,10 +74,10 @@ it('applies a collected report while leaving the last Goal observations visible 
   } finally { useAppStore.setState({ demands }); currentDemandIndex(demands) }
 })
 
-function finiteStart(): DemandDispatch {
+function finiteStart() {
   return { operationId: 'original-start', agentSessionId: 'original-worker', hostId: 'original-host', runId: 'original-run',
     execution: 'finite', prompt: 'Original finite Goal work', stage: 'confirmed', preparedAt: _reshape_fixtureEpoch(0, 0, 10), submittedAt: _reshape_fixtureEpoch(0, 0, 11),
-    receipt: { kind: 'core-prompt', itemId: 'prompt:original-start', createdAt: _reshape_fixtureEpoch(0, 0, 12) } }
+    receipt: { kind: 'core-prompt', itemId: 'prompt:original-start', createdAt: _reshape_fixtureEpoch(0, 0, 12) } } satisfies DemandDispatch
 }
 function startObservation(): GoalStartObservation {
   const start = finiteStart()
@@ -112,7 +112,8 @@ describe('original delegation reading facts', () => {
     // A Goal marked Done without an accepted report points at the missing verification (behavior SSOT goals-and-demand
     // 「状态、筛选与路由队列」). Status never reads as completion, and the original delegation stays unknown.
     expect(goalNextStep({ ...record, status: 'done' })).toBe('Marked done · No verification report')
-    expect(goalDelegationRows({ ...record, status: 'done' })[0]!.state).toBe('unknown')
+    const markedDone = { ...record, status: 'done' as const }
+    expect(goalDelegationRows(markedDone)[0]!.state).toBe('unknown')
     expect(goalDelegationRows({ ...record, delegationObservations: [{ ...observation('exited'), workerRun: { runId: 'replacement-run', state: 'exited' } }] })[0]!.state).toBe('unknown')
     expect(goalNextStep({ ...record, delegationObservations: [observation('exited')] })).toBe('No report · Continue the original Agent')
     const { communication: _communication, ...exitOnly } = observation('exited')
@@ -248,7 +249,7 @@ let notifyDomain: (goalIds: string[]) => void
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
-  vi.spyOn(api.demands, 'onChanged').mockImplementation(listener => { notifyDomain = listener; return () => {} })
+  vi.spyOn(api.demands, 'onChanged').mockImplementation(listener => { notifyDomain = ids => listener(ids, false); return () => {} })
   vi.spyOn(api.sessions, 'onEvent').mockReturnValue(() => {})
   vi.spyOn(useAppStore.getState(), 'executeControl').mockImplementation((request, signal, options) =>
     request.operation === 'focus' ? Promise.resolve({ operation: 'focus', navigation: { state: 'applied' }, issues: [] } as never)
@@ -290,7 +291,7 @@ describe('mounted original Goal delegation consumer', () => {
     record.delegationObservations = [{ ...observation(), attention: { state: 'confirmed', reason: 'The original reminder was received.' } }]
     vi.spyOn(api.demands, 'delegation').mockResolvedValue(result(record))
     // Work records read in the main column; people and their configuration live in the facts sidebar.
-    await mount(record, createElement(GoalDelegationWork, { demand: { ...record, sessions: [], workspacePath: null } }))
+    await mount(record, createElement(GoalDelegationWork, { demand: record }))
     const work = container.querySelector('.goal-delegation')!
     expect(container.querySelector('.goal-collaboration')).toBeNull()
     const summary = work.querySelector('.goal-delegation__summary')!
@@ -304,7 +305,7 @@ describe('mounted original Goal delegation consumer', () => {
     const observed = { ...startObservation(), originalRun: { runId: 'original-run', state: 'exited' as const }, responsibility: 'original-worker-continuation' as const }
     const record = { ...goal(), delegations: [], dispatches: [finiteStart()], startObservations: [observed] }
     const read = vi.spyOn(api.demands, 'delegation').mockResolvedValue(result(record))
-    await mount(record, createElement(GoalDelegationWork, { demand: { ...record, sessions: [], workspacePath: null } }))
+    await mount(record, createElement(GoalDelegationWork, { demand: record }))
     expect(read).toHaveBeenCalledWith('goal.delegations', { goalId: record.id })
     expect(container.textContent).toContain('Agent ended · Check Goal results or continue')
     await act(async () => container.querySelector<HTMLElement>('.goal-request-reader > summary')!.click())
@@ -492,7 +493,7 @@ describe('mounted original Goal delegation consumer', () => {
   it('changes actual work records from original Run exit to reported work after the original Domain notification', async () => {
     let record = { ...goal(), delegationObservations: [observation('exited')] }
     const read = vi.spyOn(api.demands, 'delegation').mockImplementation(async () => result(record))
-    await mount(record, createElement(GoalDelegationWork, { demand: { ...record, sessions: [], workspacePath: null } }))
+    await mount(record, createElement(GoalDelegationWork, { demand: record }))
     expect(container.textContent).toContain('No report · Continue the original Agent')
     record = { ...record, updatedAt: record.updatedAt + 1, delegations: [{ ...delegation(), report: report() }] }
     await act(async () => notifyDomain(['original-goal'])); await settle()
@@ -519,4 +520,23 @@ describe('mounted original Goal delegation consumer', () => {
     await act(async () => notifyDomain(['original-goal'])); await settle()
     expect(api.demands.delegation).toHaveBeenCalledTimes(calls)
   })
+})
+
+it('keeps a scope observation through a partial read only for the original, still unaccepted report', () => {
+  const original = goal(), previous = useAppStore.getState().demands
+  const grounding = { ...report().grounding, submissionId: 'worker-summary', acceptedAt: null }
+  const resultScope = { submissionId: grounding.submissionId, ticketOnly: ['AC'] }
+  const read = { goalId: original.id, goalUpdatedAt: original.updatedAt, delegations: original.delegations!, diskDurability: 'confirmed' as const }
+  const scope = () => useAppStore.getState().demands[original.id]!.resultScope
+  useAppStore.setState({ demands: { [original.id]: original } })
+  try {
+    applyGoalDelegationResult({ ...read, grounding, resultScope })
+    applyGoalDelegationResult({ ...read, grounding })
+    expect(scope()).toEqual(resultScope)
+    applyGoalDelegationResult({ ...read, grounding: { ...grounding, submissionId: 'full-inspection' } })
+    expect(scope()).toBeUndefined()
+    applyGoalDelegationResult({ ...read, grounding, resultScope })
+    applyGoalDelegationResult({ ...read, grounding: { ...grounding, acceptedAt: original.updatedAt } })
+    expect(scope()).toBeUndefined()
+  } finally { useAppStore.setState({ demands: previous }) }
 })

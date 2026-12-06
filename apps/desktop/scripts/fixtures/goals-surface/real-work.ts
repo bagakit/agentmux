@@ -1,6 +1,7 @@
 import { projectHostGoal, publicGoalRecord } from '@agentmux/host/goal-projection'
 import type { AgentMuxRpcGoal, ContinuousProgressLoop } from '@agentmux/core'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
+import type { GoalDelegationResult as DelegationResult, GoalDelegationResultMap } from '@agentmux/core/goal-delegation'
 import type { SessionHistoryDescriptor } from '../../../src/shared/contracts'
 import { applyGoalDelegationResult } from '../../../src/renderer/src/lib/goal-delegation-work'
 import { api } from '../../../src/renderer/src/lib/api'
@@ -24,7 +25,7 @@ export function goalRealWorkSynthetic(render: () => void) {
         const project = (goal: DemandRecord) => ({ ...projectHostGoal(record(goal)), ...(goal.goalLoop ? { goalLoop: goal.goalLoop } : {}) })
         if (request.operation === 'demand.list') return { operation: request.operation, demands: Object.values(state.demands).map(project) }
         if (request.operation === 'demand.show') {
-          const goal = state.demands[request.demandId]
+          const goal = request.demandId && state.demands[request.demandId]
           if (!goal) throw new Error('No synthetic Goal record for that exact read.')
           return { operation: request.operation, demand: project(goal), goalContinuations: structuredClone(loops.filter(loop => loop.taskSource?.kind === 'goal' && loop.taskSource.goalId === goal.id)) }
         }
@@ -34,9 +35,9 @@ export function goalRealWorkSynthetic(render: () => void) {
     readBoard(input: { inventory: AgentMuxRpcGoal[]; observations: Record<string, DelegationResult>; loops?: ContinuousProgressLoop[] }) {
       const goals = input.inventory.map(goal => ({ ...publicGoalRecord(goal), source: 'default-topic' as const }))
       api.demands.delegation = async (method, params) => {
-        const observation = input.observations[params.goalId]
+        const observation = params.goalId && input.observations[params.goalId]
         if (!observation || !['goal.delegations', 'goal.plan'].includes(method)) throw new Error('Read-only board replay has no such Goal observation.')
-        return structuredClone(observation)
+        return structuredClone(observation) as GoalDelegationResultMap[typeof method]
       }
       useAppStore.setState({ demands: Object.fromEntries(goals.map(goal => [goal.id, goal])), selectedDemandId: null,
         loading: false, mainSurface: 'board', activeWorkspaceId: null,
@@ -44,10 +45,12 @@ export function goalRealWorkSynthetic(render: () => void) {
       for (const observation of Object.values(input.observations)) applyGoalDelegationResult(observation)
       if (input.loops) api.goals.execute = async request => {
         if (request.operation === 'demand.show') {
-          const goal = useAppStore.getState().demands[request.demandId]
+          // Replay the public projection once. Feeding an aggregate back as an original
+          // report would add an independent inspection that never took place.
+          const goal = input.inventory.find(item => item.id === request.demandId)
           const relevant = input.loops!.filter(loop => loop.taskSource?.kind === 'goal' && loop.taskSource.goalId === request.demandId)
           if (goal && relevant.length) return { operation: request.operation,
-            demand: { ...projectHostGoal(record(goal)), ...(goal.goalLoop ? { goalLoop: goal.goalLoop } : {}) },
+            demand: { ...publicGoalRecord(goal), source: goal.source },
             goalContinuations: structuredClone(relevant) }
         }
         return initialGoalRead(request)
@@ -68,7 +71,7 @@ export function goalRealWorkSynthetic(render: () => void) {
         return { goalId: goal.id, goalUpdatedAt: goal.updatedAt, diskDurability: 'confirmed' as const,
           delegations: goal.delegations ?? [], observations: goal.delegationObservations ?? [], dispatches: goal.dispatches ?? [],
           startObservations: goal.startObservations ?? [], patrols: goal.patrols ?? [], patrolObservations: goal.patrolObservations ?? [],
-          ...(goal.responsibility ? { responsibility: goal.responsibility } : {}) }
+          ...(goal.responsibility ? { responsibility: goal.responsibility } : {}) } as GoalDelegationResultMap[typeof method]
       }
       render()
     },
@@ -90,7 +93,6 @@ export function goalRealWorkSynthetic(render: () => void) {
   }
 }
 
-type DelegationResult = Awaited<ReturnType<typeof api.demands.delegation>>
 export interface GoalRealWorkInput {
   goal: AgentMuxRpcGoal
   inventory: AgentMuxRpcGoal[]
@@ -111,15 +113,16 @@ export function installGoalRealWorkReplay() {
     writes.push(method)
     throw new Error(`Private read-only replay has no ${method} owner. Original user data and operations were not changed.`)
   }
-  const list = input.inventory.map(goal => publicGoalRecord(goal.id === input.goal.id ? input.goal : goal))
+  const captured = (goal: AgentMuxRpcGoal) => ({ ...publicGoalRecord(goal), source: goal.source })
+  const list = input.inventory.map(goal => captured(goal.id === input.goal.id ? input.goal : goal))
   // Startup observes only the exact inspected Goal. The original navigation
   // inventory enters through the normal read-control consumer after initialize.
   api.demands.list = async () => [publicGoalRecord(structuredClone(input.goal))]
   api.demands.delegation = async (method, params) => {
     reads.push({ method, reference: params })
     if (params.goalId !== input.goal.id) throw new Error('This replay has no captured read for that Goal.')
-    if (method === 'goal.delegations') return structuredClone(input.delegations)
-    if (method === 'goal.plan') return structuredClone(input.plan)
+    if (method === 'goal.delegations') return structuredClone(input.delegations) as GoalDelegationResultMap[typeof method]
+    if (method === 'goal.plan') return structuredClone(input.plan) as GoalDelegationResultMap[typeof method]
     return reject(method)()
   }
   const snapshot = api.sessions.snapshot
@@ -135,10 +138,10 @@ export function installGoalRealWorkReplay() {
   Object.assign(api.demands, Object.fromEntries(['create', 'update', 'confirmAlignment', 'reconcileDispatch', 'reconcilePmoCreation', 'reconcilePmoInput'].map(name => [name, reject(`demands.${name}`)])))
   api.goals.execute = async request => {
     reads.push({ method: request.operation, reference: request })
-    if (request.operation === 'demand.list') return { operation: request.operation, demands: list.map(projectHostGoal) }
+    if (request.operation === 'demand.list') return { operation: request.operation, demands: list }
     if (request.operation === 'demand.show') {
       if (request.demandId !== input.goal.id) throw new Error('This replay has no complete inspect response for that Goal.')
-      return { operation: request.operation, demand: projectHostGoal(publicGoalRecord(input.goal)), goalContinuations: structuredClone(input.goalContinuations) }
+      return { operation: request.operation, demand: captured(input.goal), goalContinuations: structuredClone(input.goalContinuations) }
     }
     return reject(`goals.execute:${request.operation}`)()
   }

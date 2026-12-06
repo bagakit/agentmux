@@ -10,7 +10,8 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { goalTickets } from '../../../packages/demand/test/helpers/goal-tickets'
 import { GoalDelegationOwner } from '../../host/src/goal-delegation-owner'
-import { publicGoalRecord } from '../../host/src/goal-projection'
+import { projectHostGoal, hostGoalRecord } from '../../host/src/goal-projection'
+import type { Demand } from '@agentmux/demand'
 import type { DemandDelegationIntent } from '@agentmux/demand/delegations'
 import type { GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
 import { GoalPlanGraph, type GoalPlanReveal } from '../src/renderer/src/components/GoalPlanGraph'
@@ -25,12 +26,13 @@ import { composerDOM, composerConfig } from './helpers/composer-dom-fixture'
 import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 
+const boardRecord = (goal: Demand) => ({ ...hostGoalRecord(projectHostGoal(goal)), source: 'default-topic' as const })
 const dom = composerDOM(), cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { try { await dom.render(null) } finally { for (const close of cleanup.splice(0).reverse()) await close() } })
 const goalId = 'original-delivery-goal'
 function MountedPlan({ reveal }: { reveal?: GoalPlanReveal } = {}) {
   const goal = useAppStore(state => state.demands[goalId])
-  return goal ? <GoalPlanGraph demand={goal as DemandProjection} {...(reveal ? { reveal } : {})} /> : null
+  return goal ? <GoalPlanGraph demand={goal as DemandProjection} onOpenTimelineRecord={() => false} {...(reveal ? { reveal } : {})} /> : null
 }
 const node = (id: string, dependsOn: string[] = []): GoalPlanNodeInput => ({ id, title: id === 'api' ? 'Deliver the API' : 'Build its consumer', outcome: `Deliver ${id}`, dependsOn,
   criterionIds: ['result'], check: 'node --test checks/api.test.mjs', executor: { hostId: 'local', agentSessionId: 'worker' } })
@@ -64,7 +66,7 @@ async function fixture(nodes = [node('api'), node('consumer', ['api'])], initial
   const delivery = vi.spyOn(api.demands, 'delegation').mockImplementation(async (method, input) => {
     const result = await bridge.api!.demands.delegation(method, input)
     if (method === 'goal.plan.review' && fault === 'lost') throw Error('The review receipt was lost after the original owner saved it')
-    if (method === 'goal.plan.review' && fault === 'wrong-attempt') return { ...result, plan: { ...result.plan!, reviews: result.plan!.reviews.map(review => ({ ...review, delegationOperationId: 'another-attempt' })) } }
+    if (method === 'goal.plan.review' && fault === 'wrong-attempt' && 'plan' in result) return { ...result, plan: { ...result.plan!, reviews: result.plan!.reviews.map(review => ({ ...review, delegationOperationId: 'another-attempt' })) } }
     return result
   })
   const dispatch = async (attempt: number) => {
@@ -80,7 +82,7 @@ async function fixture(nodes = [node('api'), node('consumer', ['api'])], initial
   }
   if (initialDelivery) await deliver(1)
   const read = () => rpc.call('goal.plan', { goalId })
-  useAppStore.setState({ config: composerConfig, demands: { [goalId]: publicGoalRecord((await store.get(goalId))!) }, sessions: [], timelines: {}, agentNames: {}, goalEditDrafts: {}, loading: false })
+  useAppStore.setState({ config: composerConfig, demands: { [goalId]: boardRecord((await store.get(goalId))!) }, sessions: [], timelines: {}, agentNames: {}, goalEditDrafts: {}, loading: false })
   applyGoalDelegationResult(await read())
   await dom.render(<MountedPlan />)
   return { store, apiId, consumerId, read, dispatch, deliver, calls, runtime, delivery, user: ipc.workbenchUserState, fail(value: typeof fault) { fault = value } }
@@ -169,7 +171,7 @@ it('shows the original plan frontier on the board and keeps independent Tickets 
   const f = await fixture(nodes, false)
   const confirmed = await f.store.confirmAlignment(goalId, 1)
   await act(async () => {
-    useAppStore.setState({ demands: { [goalId]: publicGoalRecord(confirmed.demand) }, mainSurface: 'board', selectedDemandId: null })
+    useAppStore.setState({ demands: { [goalId]: boardRecord(confirmed.demand) }, mainSurface: 'board', selectedDemandId: null })
     const current = await f.read()
     expect(current.planState?.nodes.map(item => [item.state, item.attempts])).toEqual([
       ['ready', 0], ['ready', 0], ['ready', 0], ['ready', 0], ['waiting', 0], ['waiting', 0],
@@ -179,7 +181,7 @@ it('shows the original plan frontier on the board and keeps independent Tickets 
   await dom.render(<GlobalBoardSurface />)
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Board view"]')!.click())
   const row = dom.container.querySelector<HTMLElement>(`[data-demand-id="${goalId}"]`)!
-  const ready = '4 Tickets ready · No attempts recorded · Supervisor to assign'
+  const ready = 'Supervisor unconfirmed · 4 ready · No attempts recorded'
   expect(row.textContent).toContain(ready)
   await act(async () => row.click())
   expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toBe(ready)
@@ -187,15 +189,24 @@ it('shows the original plan frontier on the board and keeps independent Tickets 
   await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-goal-reading-section')).toBe('plan'))
 
   const attempt = await f.dispatch(1), current = await f.read()
-  const observation = {
+  const observation = (blocked: boolean): NonNullable<DemandProjection['delegationObservations']>[number] => ({
     operationId: attempt.operationId, workerRun: { runId: attempt.workerRunId, state: 'running' },
-    communication: { dispatch: { originAwaits: false, events: [] }, replies: [] },
-  } as NonNullable<DemandProjection['delegationObservations']>[number]
-  await act(async () => applyGoalDelegationResult({ ...current, observations: [observation] }))
+    communication: { hostId: attempt.hostId, dispatch: { sourceMessageId: attempt.sourceMessageId,
+      ownerAgentSessionId: attempt.ownerAgentSessionId, workerAgentSessionId: attempt.workerAgentSessionId,
+      threadId: attempt.threadId, openedAt: current.goalUpdatedAt, originAwaits: blocked,
+      events: blocked ? [{ kind: 'escalation', replyMessageId: 'original-blocker', at: current.goalUpdatedAt }] : [] },
+      source: { sequence: 1, delivery: { state: 'delivered', at: current.goalUpdatedAt },
+        envelope: { schema: 'agentmux.a2a.v1', messageId: attempt.sourceMessageId, operationId: attempt.operationId,
+          createdAt: current.goalUpdatedAt, sender: { kind: 'agent-session', agentSessionId: attempt.ownerAgentSessionId },
+          recipient: { kind: 'agent-session', agentSessionId: attempt.workerAgentSessionId },
+          threadId: attempt.threadId, correlationId: attempt.operationId, replyTo: null, workspaceId: null,
+          senderSessionId: attempt.ownerAgentSessionId, senderRunId: attempt.ownerRunId,
+          recipientSessionId: attempt.workerAgentSessionId, recipientRunId: attempt.workerRunId, body: attempt.text } },
+      replies: [], identityDiagnostics: [] }
+  })
+  await act(async () => applyGoalDelegationResult({ ...current, observations: [observation(false)] }))
   expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toContain('Awaiting worker report')
-  observation.communication!.dispatch.originAwaits = true
-  observation.communication!.dispatch.events = [{ kind: 'escalation', replyMessageId: 'original-blocker' } as typeof observation.communication.dispatch.events[number]]
-  await act(async () => applyGoalDelegationResult({ ...current, observations: [observation] }))
+  await act(async () => applyGoalDelegationResult({ ...current, observations: [observation(true)] }))
   expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toContain('Supervisor to follow up')
   expect(button('View 3 ready Tickets')).toBeDefined()
 })
@@ -278,11 +289,11 @@ it('a person requests changes then passes the new exact delivery through the ori
 
   const confirmed = await f.store.confirmAlignment(goalId, 1)
   await act(async () => {
-    useAppStore.setState({ demands: { [goalId]: publicGoalRecord(confirmed.demand) }, mainSurface: 'board', selectedDemandId: goalId })
+    useAppStore.setState({ demands: { [goalId]: boardRecord(confirmed.demand) }, mainSurface: 'board', selectedDemandId: goalId })
     applyGoalDelegationResult(await f.read())
   })
   await dom.render(<GlobalBoardSurface />)
-  expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toBe('1 Ticket ready · Supervisor to dispatch')
+  expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toBe('Supervisor unconfirmed · 1 ready')
   expect(dom.container.querySelector('.goals-detail__current-work')).toBeNull()
   const previous = dom.container.querySelector('[data-goal-work-operation="delegation-1"]')!
   const passed = dom.container.querySelector('[data-goal-work-operation="delegation-2"]')!
@@ -309,6 +320,18 @@ it('keeps the same focused review input when its live Ticket is revealed again',
   expect(note.value).toBe('Keep the current review draft')
 })
 
+it('carries the original Ticket evidence scope through review, Host RPC and the incremental board read', async () => {
+  const f = await fixture([node('api')])
+  await openDelivery(f.apiId); await passFields()
+  await act(async () => button('Pass node').click())
+  await vi.waitFor(() => expect(stateOf(f.apiId)).toBe('done'))
+  const read = await f.read()
+  expect(read.grounding?.acceptedAt).toBeNull()
+  expect(read.resultScope).toEqual({ submissionId: read.grounding!.submissionId, ticketOnly: ['result'] })
+  await act(async () => applyGoalDelegationResult(read))
+  expect(useAppStore.getState().demands[goalId]!.resultScope).toEqual(read.resultScope)
+})
+
 it('keeps unsent inputs and an uncertain original operation across a detail unmount and actual user-document cold read, then reads the owner without resending', async () => {
   const f = await fixture(); await openDelivery(f.apiId); await passFields(); await fill('Review note', 'Keep the original draft')
   act(() => editGoalDraft(goalId, 'title', 'Keep the original title draft'))
@@ -324,8 +347,8 @@ it('keeps unsent inputs and an uncertain original operation across a detail unmo
     expect(bytes).not.toBeNull(); stored = JSON.parse(bytes!).state.goalEditDrafts ?? {}
     expect(stored[goalId]?.planReviews?.[key]?.request).toEqual(original)
   })
-  expect(stored[goalId].planReviews[key]).not.toHaveProperty('pending')
-  expect(stored[goalId].planReviews[key].request).toEqual(original)
+  expect(stored[goalId]!.planReviews![key]!).not.toHaveProperty('pending')
+  expect(stored[goalId]!.planReviews![key]!.request).toEqual(original)
   await dom.render(null); useAppStore.setState({ goalEditDrafts: stored }); await dom.render(<MountedPlan />)
   await act(async () => dom.container.querySelector<HTMLButtonElement>(`[data-goal-plan-node="${f.apiId}"] .goal-plan-node__head`)!.click())
   const before = f.delivery.mock.calls.filter(([method]) => method === 'goal.plan.review').length

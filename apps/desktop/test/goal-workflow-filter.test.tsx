@@ -139,7 +139,8 @@ it('keeps the stage when switching to List and supports keyboard discovery witho
 it('toggles Compact in place with symbolized telemetry and retains the workbench preference and Goal actions across views', async () => {
   await mount()
   const current = useAppStore.getState().demands.api!
-  const api: DemandRecord = { ...current, closureBasis: 'current-closeout',
+  const api: DemandRecord = { ...current, status: 'in_progress', closureBasis: 'current-closeout',
+    alignment: { summary: 'Release API', criteria: [{ id: 'release', text: 'Release confirmed' }], openQuestions: [], revision: 1, confirmedAt: 2 },
     goalLoop: { loopId: 'release-loop', state: 'running', revision: 1 },
     responsibility: { scope: 'release-scope', observedAt: 5, executions: [],
       supervisor: { agentSessionId: 'lead', state: 'unknown', reason: 'Supervisor observation unconfirmed.' } },
@@ -153,12 +154,12 @@ it('toggles Compact in place with symbolized telemetry and retains the workbench
   await dom.click(stage('attention'))
   const compact = '[aria-label="Compact goals"]'
   const collection = () => dom.container.querySelector('[aria-label="Global goals"]')
-  const action = () => row('api').parentElement?.querySelector('[data-goal-closeout-handoff] button')
+  const action = () => row('api').parentElement?.querySelector('[data-goal-next-entry="api"]')
   const original = row('api')
   const next = original.querySelector('.goals-row__next')?.textContent
-  const handoff = action()
-  expect(handoff?.textContent).toBe('Hand off to Mote')
-  expect(original.parentElement?.querySelector('[data-goal-closeout-handoff]')?.textContent).toContain('Verify and finish')
+  const assignment = action()
+  expect(assignment?.textContent).toBe('Review assignment')
+  expect(original.parentElement?.querySelector('[data-goal-closeout-handoff]')).toBeNull()
   expect(original.querySelector('[data-goal-workflow-preview]')).not.toBeNull()
   expect(original.querySelector('[data-goal-board-role]')?.textContent).toBe('Release lead')
   expect(original.querySelector('[data-goal-responsibility-alert]')).toBeNull()
@@ -177,11 +178,11 @@ it('toggles Compact in place with symbolized telemetry and retains the workbench
   expect(visible()).toEqual(['api'])
   expect(row('api')).toBe(original)
   expect(original.querySelector('.goals-row__next')?.textContent).toBe(next)
-  expect(action()).toBe(handoff)
-  expect(handoff?.textContent).toBe('To Mote')
-  expect(handoff?.getAttribute('aria-label')).toBe('Hand off to Mote to verify and finish')
+  expect(action()).toBe(assignment)
+  expect(assignment?.textContent).toBe('Assign')
+  expect(assignment?.getAttribute('aria-label')).toBe('Review assignment')
   expect(original.parentElement?.querySelector('[data-goal-action-tone]')?.getAttribute('data-goal-action-tone')).toBe('attention')
-  expect(original.parentElement?.querySelector('[data-goal-closeout-handoff]')?.textContent).not.toContain('Verify and finish')
+  expect(original.parentElement?.querySelector('[data-goal-closeout-handoff]')).toBeNull()
   expect(original.querySelector('[data-goal-board-role]')).toBeNull()
   expect(original.querySelector('.goal-agent-group--compact .avatar-group')?.getAttribute('aria-label')).toContain('Release lead')
   expect(original.querySelector('.goal-loop-mark--compact .goals-visually-hidden')?.textContent).toBe('Loop · Active')
@@ -210,7 +211,7 @@ it('toggles Compact in place with symbolized telemetry and retains the workbench
   expect(collection()?.getAttribute('data-goals-density')).toBe('regular')
   expect(row('api').querySelector('[data-goal-workflow-preview]')).not.toBeNull()
   expect(row('api').querySelector('[data-goal-board-role]')?.textContent).toBe('Release lead')
-  expect(action()?.textContent).toBe('Hand off to Mote')
+  expect(action()?.textContent).toBe('Review assignment')
   expect(useAppStore.getState().selectedDemandId).toBeNull()
   expect(dom.draft()).toBe('Keep my draft')
 })
