@@ -28,6 +28,9 @@ By default `space ls` and `space inspect` return topology without enrichment.
 `space ls --directory` lists only Spaces, Zones and bindings, omitting Tabs, Regions
 and display locations. Choose one enrichment when needed.
 
+- `space inspect --space ID --presentation-appearance` (`presentation: "appearance"`)
+  requests the original Space’s appearance without reading Agent status or history.
+  Missing artwork on an unsupported or unreachable device remains unconfirmed.
 - `--presentation-status` (`presentation: "status"`) adds names, appearance and current
   status for ordinary directories and needs-you checks. It skips timeline, history,
   recap and conversation-derived result classification.
