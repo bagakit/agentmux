@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxSpatialStateStore, parseTopicParams, parseTopicResult } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/core/spatial-layout'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { createHostContent } from '../src/content-owner.js'
 import { OrdinaryWorkspaceFiles } from '../src/ordinary-files.js'
@@ -26,13 +27,19 @@ async function project(git = false) {
     run('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','--no-gpg-sign','--no-verify','-qm','init')
     run('worktree','add','-q','-b','experiment',zones[1]!.directoryPath)
   } else await mkdir(zones[1]!.directoryPath)
-  const workspaces = zones.map(z => ({ id: z.workspaceId, path: z.directoryPath, hostId, name: 'Search' }))
+  const otherPath = join(root, 'other')
+  await mkdir(otherPath)
+  const otherZone = { zoneId: 'other', hostId, workspaceId: 'other', kind: 'directory' as const, directoryPath: otherPath, branch: null }
+  const workspaces = [...zones.map(z => ({ id: z.workspaceId, path: z.directoryPath, hostId, name: 'Search' })),
+    { id: 'other', path: otherPath, hostId, name: 'Other' }]
   const configurationPath = join(root,'config.json'), statePath = join(root,'spatial.json')
   await writeFile(configurationPath,JSON.stringify({ hosts:[{id:hostId,kind:'local',label:'Local'}],workspaces }))
   const spatial = new AgentMuxSpatialStateStore(statePath)
   const first = await spatial.commit({ expectedRevision: 0, graph: {
-    spaces: [{ spaceId, kind:'folder', name: 'Search', directoryPath: zones[0]!.directoryPath, hostId, projectId: spaceId }],
-    zones, bindings: zones.map(z => ({ spaceId, zoneId: z.zoneId })), tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {}
+    spaces: [{ spaceId, kind:'folder', name: 'Search', directoryPath: zones[0]!.directoryPath, hostId, projectId: spaceId },
+      { spaceId: 'other-space', kind:'folder', name: 'Other', directoryPath: otherPath, hostId, projectId: 'other-space' }],
+    zones: [...zones, otherZone], bindings: [...zones.map(z => ({ spaceId, zoneId: z.zoneId })), { spaceId: 'other-space', zoneId: 'other' }],
+    tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {}
   } })
   const graph = addProjectTopic(first.graph,{ spaceId, sourceZoneId:'main', topicId, title:'Ranking',expectedRevision:first.revision })
   await spatial.commit({ expectedRevision:first.revision, graph })
@@ -40,11 +47,14 @@ async function project(git = false) {
   const open = () => createHostContent({configurationPath,spatial:new AgentMuxSpatialStateStore(statePath),files:ordinary}).topics!
   const zonePath = zones[1]!.directoryPath
   const target = { hostId, workspaceId:'experiment', workspacePath:zonePath, zoneId:'experiment', zonePath }
+  const otherTarget = { hostId, workspaceId:'other', workspacePath:otherPath, zoneId:'other', zonePath:otherPath }
   const file = join(zonePath, 'design.md')
   await writeFile(file, '# Search\n## Ranking\nExperiment')
+  await writeFile(join(otherPath, 'design.md'), '# Other\n## Ranking\nCross project')
   await writeFile(join(zones[0]!.directoryPath,'design.md'), '# Main')
   return { root, open, spatial, ordinary, file, scope: { spaceId, topicZoneId:projectTopicZoneId(topicId) },
-    workface:{kind:'workface' as const,target}, section:{kind:'section' as const,target,path:'design.md',heading:'Ranking'} }
+    workface:{kind:'workface' as const,target}, section:{kind:'section' as const,target,path:'design.md',heading:'Ranking'},
+    crossSection:{kind:'section' as const,target:otherTarget,targetSpaceId:'other-space',path:'design.md',heading:'Ranking'} }
 }
 
 it.each([false,true])('keeps a workface and a section independent across reopen, git=%s', async git => {
@@ -136,4 +146,42 @@ it('keeps a single winner for two simultaneous changes against the same revision
   const read = await open().call('topic.project.links', scope)
   expect(read.revision).toBe(1)
   expect(read.links).toHaveLength(1)
+})
+
+it('reads a cross-project section from its exact target Space', async () => {
+  const { open, scope, crossSection, ordinary } = await project()
+  const read = vi.spyOn(ordinary, 'read')
+  await open().call('topic.project.link', { ...scope, action: 'add', expectedRevision: 0, link: crossSection })
+  expect(read.mock.calls[0]?.[0]).toMatchObject({ id: 'other', path: crossSection.target.workspacePath })
+  expect(read.mock.calls[0]?.[1]).toBe('design.md')
+})
+
+it('treats an old same-Space link as the same link after an explicit share choice', async () => {
+  const { open, scope, workface } = await project()
+  const old = { kind: 'workface' as const, target: workface.target }
+  await open().call('topic.project.link', { ...scope, action: 'add', expectedRevision: 0, link: old })
+  await expect(open().call('topic.project.link', {
+    ...scope, action: 'add', expectedRevision: 0, link: { ...workface, share: 'workface' }
+  })).rejects.toMatchObject({ code: 'PROJECT_LINK_CHANGED' })
+})
+
+it('requires an exact Session display occurrence and retains it for removal', async () => {
+  const { open, scope, spatial, workface } = await project()
+  const current = (await spatial.read())!
+  const graph = {
+    ...current.graph,
+    tabs: [{ tabId: 'session-tab', zoneId: workface.target.zoneId, workspaceId: workface.target.workspaceId, name: 'Session', regionIds: ['session-region'] }],
+    regions: [{ regionId: 'session-region', tabId: 'session-tab', kind: 'agent' as const, agentSessionId: 'session', runId: 'run', execution: { hostId: 'local', cwd: workface.target.workspacePath } }],
+    layouts: { ...current.graph.layouts, experiment: createWorkspaceLayout('session-group', ['session-tab']) },
+    tabLayouts: { ...current.graph.tabLayouts, 'session-tab': createWorkbenchViewLayout('session-region') }
+  }
+  await spatial.commit({ expectedRevision: current.revision, graph })
+  const session = { kind: 'session' as const, targetSpaceId: scope.spaceId, share: 'session' as const,
+    target: { hostId: 'local', agentSessionId: 'session', runId: 'run', zoneId: 'experiment', tabId: 'session-tab',
+      regionId: 'session-region', displayWorkspaceId: 'experiment', groupId: 'session-group' } }
+  await expect(open().call('topic.project.link', { ...scope, action: 'add', expectedRevision: 0,
+    link: { ...session, target: { ...session.target, groupId: 'missing' } } })).rejects.toMatchObject({ code: 'PROJECT_LINK_CHANGED' })
+  const added = await open().call('topic.project.link', { ...scope, action: 'add', expectedRevision: 0, link: session })
+  expect(added.links).toEqual([session])
+  await open().call('topic.project.link', { ...scope, action: 'remove', expectedRevision: 1, link: session })
 })
