@@ -13,6 +13,7 @@ import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
 import { derivedRegionDestination, focusTakeoverResult, inspectTakeover, inspectTakeoverClub, observedTakeoverNature, takeoverNatureLabel, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
 import { agentOperationKey, takeoverCreationNotApplied, type AgentOperationFeedback } from '../lib/agent-operation'
+import { sourceActions } from '../lib/takeover-actions'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { settleAgentCreation } from '../lib/agent-operation-feedback'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
@@ -294,6 +295,24 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const [closing, setClosing] = useState(false)
   const [creatingClub, setCreatingClub] = useState(false)
   const [result, setResult] = useState<{ report: AgentMuxSpaceMutationReport; presentation: 'celebration' | 'review' } | null>(null)
+  const requestId = workingSource.coreRequest?.operationId
+  const reviewedOperation = requestId ? originals.find(item => item.kind === 'takeover' && !item.cancellation && item.operationId === requestId) : undefined
+  const currentReport = reviewedOperation?.report
+  // A completed operation leaves the pending list and its decoration can be
+  // dismissed independently. Keep the last verified receipt in this open review.
+  useLayoutEffect(() => {
+    if (busy || closedRequest || (!result && !unconfirmed) || result?.presentation === 'celebration' ||
+        !currentReport || currentReport === result?.report || currentReport.requestId !== requestId ||
+        currentReport.agent?.createOperationId !== requestId ||
+        (result && result.report.requestId !== requestId)) return
+    const selected = currentReport.agent?.takeover?.source
+    if (!selected?.closeOperationId && !selected?.automationOperationId) return
+    if (reviewedOperation?.phase !== 'succeeded' &&
+        !(reviewedOperation?.phase === 'partial' && (currentReport.automationTransfer || currentReport.sourceStop))) return
+    setIssue(null)
+    setUnconfirmed(false)
+    setResult({ report: currentReport, presentation: 'review' })
+  }, [busy, closedRequest, reviewedOperation?.phase, currentReport, requestId, result, unconfirmed])
   const completion = result?.presentation === 'celebration' ? result.report : null
   const reviewedResult = result?.presentation === 'review' ? result.report : null
   const reviewedRecipient = reviewedResult?.agent?.takeoverRecipient
@@ -579,7 +598,6 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     }
   }
   const sourceExecutor = source.hostId === 'local' && source.executorId ? config?.executors[source.executorId] : undefined
-  const currentReport = workingSource.coreRequest ? operations.find(operation => operation.operationId === workingSource.coreRequest!.operationId)?.report : null
   const mainIssue = currentReport?.issues.find(item => item.step === 'mote-main')
   const mainIssueHeading = mainIssue?.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE' ? 'Main setup is incomplete'
     : mainIssue?.code === 'MOTE_PROMOTION_MAIN_REVIEW_SETTINGS' ? 'Main settings need review' : 'Main binding needs checking'
@@ -755,6 +773,8 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           {reviewedResult.sourceStop ? <p role="status">Original session closed.</p>
             : closePending && !reviewedResult.issues.some(item => item.step === 'source-stop')
               ? <p role="status">{transferPending ? 'Closing the original session requires a confirmed transfer.' : 'Closing the original session is unconfirmed.'}</p> : null}
+          {reviewedOperation && reviewedOperation.operationId === reviewedResult.requestId && sourceActions(reviewedOperation)
+            ? <p>AgentMux will recheck these steps automatically. You can close this window.</p> : null}
           <div className="session-takeover__result-actions">
             {!recipientExited && workingSource.coreRequest?.content.kind === 'takeover-agent' && (transferPending || closePending)
               ? <Button type="button" disabled={busy} onClick={() => {
