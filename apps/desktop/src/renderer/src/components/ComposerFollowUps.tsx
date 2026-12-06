@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { followUpAlreadyInDraftLines, followUpDraftLines, followUpLine, type ComposerFollowUpSource } from '../lib/composer-follow-up-reading'
 import { useComposerFollowUps } from '../lib/use-composer-follow-ups'
 
@@ -49,7 +50,7 @@ function FollowUpChoices({ prompts, draft, checking, status, onChoose }: {
       onPointerLeave={() => setPreview(false)}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close() }}
       onKeyDown={event => {
-        if (!open || event.nativeEvent.isComposing) return
+        if (!open || isImeOwnedKeyboardEvent(event.nativeEvent)) return
         if (event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
