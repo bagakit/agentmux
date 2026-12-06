@@ -43,6 +43,7 @@ it('shows each original project once under its device and preserves member bindi
   expect(remote.dataset.spaceNav).not.toBe(row.dataset.spaceNav)
   expect(dom.container.textContent).toContain(other.readError)
   expect(dom.container.textContent).toContain('Project not confirmed for 1 Topic')
+  expect(dom.container.querySelector('[aria-label="All Topics overview"] small')?.textContent).toBe(String(qualityTopics.length))
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selection)
   await act(async () => row.click())
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, zoneId: null, topicId: null })
@@ -52,6 +53,37 @@ it('shows each original project once under its device and preserves member bindi
   for (const key of ['tabs','layouts','agentComposerDrafts','sessions','spaceZoneBindings','topicCategories'] as const)
     expect(state[key]).toBe(before[key])
   expect(mutate).not.toHaveBeenCalled()
+})
+
+it('keeps one device row with both actions when a managed Project directory is opened as a folder', async () => {
+  seedTopicNavigation()
+  const folder = { ...topicWorkspace, id: 'local-project', name: 'Product folder', path: topicCategory.directoryPath }
+  const appearance = vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  const selectWorkspace = vi.fn<ReturnType<typeof useAppStore.getState>['selectWorkspace']>().mockResolvedValue(undefined)
+  useAppStore.setState({ config: { ...topicConfig, workspaces: [...topicConfig.workspaces, folder] },
+    selectWorkspace, pinnedItems: { [topicWorkspace.id]: [qualityTopics[0]!.id] } })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(qualityTopics)
+  await dom.render(<WorkspaceSidebar />)
+  const row = () => dom.container.querySelector<HTMLButtonElement>('[data-workspace-id="local-project"]')!
+  const overview = () => dom.container.querySelector<HTMLButtonElement>('[data-project-entry-space]')!
+  const entry = row().closest('[data-space-entry]')!
+  expect(entry.contains(overview())).toBe(true)
+  expect(appearance).toHaveBeenCalledWith({
+    kind: 'category', categoryId: topicCategory.categoryId, objectKey: topicCategory.spaceId
+  })
+  expect(overview().getAttribute('aria-label')).toContain(topicCategory.title)
+  expect(dom.container.querySelectorAll('[data-space-pin-owner]')).toHaveLength(1)
+  await act(async () => row().click())
+  expect(selectWorkspace).toHaveBeenCalledWith(folder.id)
+  await act(async () => overview().click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, zoneId: null })
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Shared language')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(row().closest('[data-space-entry]')?.contains(overview())).toBe(true)
+  expect(selectWorkspace).toHaveBeenCalledTimes(1)
 })
 
 it('does not send a retained remote project ID to the local Topic writer', async () => {
