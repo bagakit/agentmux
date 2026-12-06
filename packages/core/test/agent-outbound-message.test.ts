@@ -2,7 +2,9 @@ import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.
 import { fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it } from 'vitest'
 import { encodeAmuxText } from '../src/amux-protocol.js'
-import { formatAmuxSourceReference } from '../src/amux-protocol-definition.js'
+import { parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
+import { AGENTMUX_AGENT_MESSAGING_ENTRY, AGENTMUX_SESSION_NAMING_ENTRY } from '../src/agent-messaging-entries.js'
+import { formatAmuxSourceReference, formatAmuxTriggerNote, readAmuxTriggerNote } from '../src/amux-protocol-definition.js'
 import {
   composeAgentLaunchPrompt,
   composeAgentResumePrompt,
@@ -298,4 +300,40 @@ describe('无输入恢复的消费边界', () => {
   it.each([undefined, '', ' \n'])('无输入恢复不为启动说明新增一轮（prompt=%j）', prompt => {
     expect(composeAgentResumePrompt(prompt)).toEqual({ text: '' })
   })
+})
+
+it.each(['heartbeat', 'calendar', 'automation'] as const)('preserves the leading %s trigger across all delivery paths', kind => {
+  const example = formatAmuxSourceReference('agent-context', 'A quoted source')
+  const details = 'Original task <&>\r\n\n' + example
+  const note = formatAmuxTriggerNote(kind, details)
+  const body = '  <amux>\n<trigger kind="calendar"/>\nExample\n</amux>\r\n '
+  const packets = [
+    composeAgentLaunchPrompt(body, true, note, [], undefined, true, ['Creator context']),
+    composeAgentLaunchPrompt(body, false, note),
+    composeAgentResumePrompt(body, note),
+    { text: composeOutboundMessage({ amux: note, user: body }), systemContext: note }
+  ]
+  for (const packet of packets) {
+    const parsed = parseAgentMuxMessagePrefix(packet.text)!
+    expect(parsed).toMatchObject({ declaredTrigger: kind, body: '\n\n' + body })
+    expect(parsed.declaredContexts).toHaveLength(1)
+    expect(parsed.declaredContexts![0]!.raw).toContain(encodeAmuxText(details))
+    expect(readAmuxTriggerNote(packet.systemContext!)?.kind).toBe(kind)
+    expect(composeOutboundMessage({ amux: packet.systemContext!, user: body })).toBe(packet.text)
+  }
+  expect(packets[0]!.systemContext).toContain('Creator context')
+  expect(packets[2]!.systemContext).toContain(AGENTMUX_AGENT_MESSAGING_ENTRY)
+  expect(parseAgentMuxMessagePrefix(composeAgentLaunchPrompt(note, true).text)?.declaredTrigger).toBeUndefined()
+})
+
+it('reuses exact platform entries without deduplicating author text or optional material', () => {
+  for (const entry of [AGENTMUX_AGENT_MESSAGING_ENTRY, AGENTMUX_SESSION_NAMING_ENTRY]) {
+    const launch = composeAgentLaunchPrompt(entry, true, entry)
+    expect(launch.systemContext!.split(entry)).toHaveLength(2)
+    expect(launch.text.endsWith('\n\n' + entry)).toBe(true)
+  }
+  const naming = AGENTMUX_SESSION_NAMING_ENTRY
+  expect(composeAgentLaunchPrompt('task', false, undefined, [{ text: naming, omittedText: '' }]).systemContext).toBe(naming + '\n\n' + naming)
+  const messaging = AGENTMUX_AGENT_MESSAGING_ENTRY
+  expect(composeAgentResumePrompt(messaging, messaging).systemContext).toBe(messaging)
 })

@@ -68,7 +68,7 @@ await runA2aProof({
     { label: 'actual-context-falsely-confirmed-without-content', file: 'client.js',
       before: "agentMuxContext: composed.systemContext && inputConfirmed ? 'confirmed' : 'unconfirmed'", after: "agentMuxContext: 'confirmed'", tests: context },
     { label: 'actual-resume-guide-disconnected', file: 'agent-outbound-message.js',
-      before: "return composeAgentPrompt(prompt, [AGENTMUX_AGENT_MESSAGING_ENTRY, agentMuxNote?.trim() ? agentMuxNote : undefined].filter(Boolean).join('\\n\\n'), inputContext);",
+      before: 'return composeAgentPrompt(prompt, trigger ? formatAmuxTriggerNote(trigger.kind, context) : context, inputContext);',
       after: 'return composeAgentPrompt(prompt, agentMuxNote, inputContext);', tests: context },
     { label: 'actual-frozen-resume-wire-discarded', file: "agent-session-recovery/lifecycle.js",
       before: 'const composed = frozenInput ? { text: frozenInput.prompt, systemContext: frozenInput.message.systemContext }',

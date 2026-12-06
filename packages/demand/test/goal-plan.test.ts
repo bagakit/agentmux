@@ -1,3 +1,4 @@
+import { parseGoalWorkflowReviewInput } from '../src/delegations.js'
 import { goalTickets } from './helpers/goal-tickets.js'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -231,8 +232,11 @@ describe('node delegation and review', () => {
       const admission = { owner: tickets.owner, runId: 'review-run', workflowOperationId: grant.operationId }
       const review = { ...pass(tickets.id(label), task.operationId, grant.operationId + '-verdict'), deliveryHash: grant.deliveryHash }
       const write = () => store.reviewPlanNode('goal', review, reviewer, admission)
+      const agentMuxNote = '  Original request\r\n\n{"reviewRequest":"original"}  '
       await store.saveWorkflowReviewInput('goal', task.operationId, grant.operationId,
-        { kind: 'prepare', input: { runId: admission.runId, agentMuxNote: 'Original request' } })
+        { kind: 'prepare', input: { runId: admission.runId, agentMuxNote } })
+      const saved = (await store.get('goal'))!.delegations!.find(entry => entry.operationId === task.operationId)!
+      expect(saved.collection!.workflowReview!.input!.agentMuxNote).toBe(agentMuxNote)
       await expect(write()).rejects.toMatchObject({ code: 'INVALID_INPUT' })
       await store.saveWorkflowReviewInput('goal', task.operationId, grant.operationId, { kind: 'claim' })
       for (const patch of [{ runId: 'other' }, { workflowOperationId: 'other' }, { owner: { ...tickets.owner, namespace: 'other' } }])
@@ -476,4 +480,13 @@ it('pauses reminders for new work during a human choice but keeps existing deliv
   expect(goalAdvancement(collected)?.actions.map(action => action.kind)).toEqual(['review'])
   const { demand: resumed } = await store.decideGoal('goal', 'withdraw', { kind: 'withdraw', decisionId: 'delivery-choice' }, author, collected.updatedAt)
   expect(goalAdvancement(resumed)?.actions.map(action => action.kind)).toEqual(['review', 'assign'])
+})
+
+it('allows multiline workflow notes without changing review identity validation', () => {
+  for (const agentMuxNote of [' \n', 'before\0after', null]) {
+    expect(() => parseGoalWorkflowReviewInput({ runId: 'review', agentMuxNote })).toThrow(/platform note/u)
+  }
+  const prior = { runId: 'review', agentMuxNote: '{"next":"Original request"}' }
+  expect(parseGoalWorkflowReviewInput(prior)).toEqual(prior)
+  expect(() => parseGoalWorkflowReviewInput({ ...prior, runId: 'first\nsecond' })).toThrow(/identity/u)
 })

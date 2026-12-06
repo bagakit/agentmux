@@ -60,15 +60,17 @@ it('one click admits real original PMO input once; delivery alone does not chang
   expect(goal.patrols).toHaveLength(1); expect(f.submitted).toHaveLength(1)
   expect(await f.owner.observe(goal)).toMatchObject([{ state: 'delivered' }]); expect(goal.progressUpdates).toBeUndefined(); expect(goal.status).toBe('in_progress')
   expect(goal.patrols![0]!.attempts[0]!.target).toMatchObject({ hostId: 'manager-host', agentSessionId: 'manager', runId: 'manager-run' })
-  const patrol = goal.patrols![0]!, attempt = patrol.attempts[0]!, metadata = JSON.parse(attempt.agentMuxNote.split('\n')[0]!)
+  const patrol = goal.patrols![0]!, attempt = patrol.attempts[0]!, metadata = JSON.parse(attempt.agentMuxNote.split('\n\n')[1]!)
   expect(metadata).toMatchObject({ schema: 'agentmux.goal-patrol.v1', goalId: 'goal', patrolOperationId: patrol.operationId,
     inputOperationId: attempt.operationId, target: attempt.target, context: { alignmentRevision: 1, executions: [
       { kind: 'start', operationId: 'start', hostId: 'worker-host', agentSessionId: 'worker', runId: 'worker-run' }
     ] }, read: { method: 'goal.delegations', params: { goalId: 'goal' }, patrolOperationId: patrol.operationId } })
   expect(metadata).not.toHaveProperty('roleGuidance')
-  expect(metadata.next).toContain('amux goal patrol report')
-  expect(metadata.next).toContain('reference its original report in that review entry')
-  expect(attempt.agentMuxNote).toBe(JSON.stringify(metadata) + '\n\n' + goalRoleGuidance({ role: 'manager', goalId: 'goal',
+  expect(metadata).not.toHaveProperty('next')
+  const task = attempt.agentMuxNote.split('\n\n')[0]!
+  expect(task).toContain('amux goal patrol report')
+  expect(task).toContain('reference its original report in that review entry')
+  expect(attempt.agentMuxNote).toBe(task + '\n\n' + JSON.stringify(metadata) + '\n\n' + goalRoleGuidance({ role: 'manager', goalId: 'goal',
     agentSessionId: 'manager', runId: 'manager-run', source: { kind: 'goal-patrol', operationId: patrol.operationId } }))
 })
 it('busy and occupied PMO input remain prepared, then the actual agent-input protocol event admits the same input', async () => {
@@ -134,7 +136,7 @@ it('valid large original tasks use source references instead of copying task bod
     await f.demands.prepareDelegation('goal', task, 'manager'); await f.demands.linkDelegation('goal', id, task.sourceMessageId, 'manager') }
   await f.owner.request('goal', 'patrol', {}, person)
   const note = (await f.demands.get('goal'))!.patrols![0]!.attempts[0]!.agentMuxNote
-  expect(Buffer.byteLength(note)).toBeLessThan(64 * 1024); expect(note).not.toContain('x'.repeat(100)); expect(JSON.parse(note.split('\n')[0]!).read).toMatchObject({ method: 'goal.delegations', params: { goalId: 'goal' } })
+  expect(Buffer.byteLength(note)).toBeLessThan(64 * 1024); expect(note).not.toContain('x'.repeat(100)); expect(JSON.parse(note.split('\n\n')[1]!).read).toMatchObject({ method: 'goal.delegations', params: { goalId: 'goal' } })
 })
 
 it('retains typed original file evidence once in the frozen inspection and actual PMO input', async () => {
@@ -144,6 +146,6 @@ it('retains typed original file evidence once in the frozen inspection and actua
   await f.owner.request('goal', 'patrol', {}, person); await f.settle()
   const patrol = (await f.demands.get('goal'))!.patrols![0]!
   expect(JSON.parse(patrol.context).evidence).toEqual([evidence, 'Original citation'])
-  expect(JSON.parse(patrol.attempts[0]!.agentMuxNote.split('\n')[0]!).context.evidence).toEqual([evidence, 'Original citation'])
+  expect(JSON.parse(patrol.attempts[0]!.agentMuxNote.split('\n\n')[1]!).context.evidence).toEqual([evidence, 'Original citation'])
   expect(f.submitted).toHaveLength(1)
 })

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { formatGoalConfirmation, parseGoalConfirmation } from '../src/goal-confirmation.js'
-import { composeAgentPrompt } from '../src/agent-outbound-message.js'
+import { composeAgentPrompt, composeAgentResumePrompt } from '../src/agent-outbound-message.js'
 import { parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
 
 const goalUrl = 'amux://goal/GOAL?runtime=RUNTIME&namespace=NAMESPACE'
@@ -17,6 +17,7 @@ it('uses a complete versioned Goal declaration with the exact canonical link', (
   expect(body).toContain('Continue until results are ready for the user to accept or a concrete blocker needs action')
   expect(parseAgentMuxMessagePrefix(wire)?.protocol).toMatchObject({ id: 'goal-confirmation', raw: wire, body })
   expect(composeAgentPrompt(undefined, wire)).toEqual({ text: wire, systemContext: wire })
+  expect(composeAgentResumePrompt(undefined, wire)).toEqual({ text: wire, systemContext: wire })
   expect(composeAgentPrompt(wire)).toEqual({ text: wire })
 })
 

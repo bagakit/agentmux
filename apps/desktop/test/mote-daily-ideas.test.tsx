@@ -75,9 +75,10 @@ describe('actual Mote idea controls and original Calendar consumer', () => {
     const textarea = calendar.querySelector<HTMLTextAreaElement>('textarea')!
     expect(textarea.value).toBe('Find an experiment I can evaluate.'); expect(textarea.value).not.toContain('Zone:'); expect(create).not.toHaveBeenCalled(); expect(goalCreates(goal)).toEqual([])
     const context = calendar.querySelector<HTMLElement>('.calendar-schedules__context')!.textContent!
-    expect(context).toContain(revision); expect(context).toContain('file.read / file.ls')
-    expect(context).toContain('This request permits discussion and read-only research. Carry forward earlier authorization')
-    expect(context).toContain('external writes need separate authorization; this guidance grants no new authorization')
+    expect(context).toContain(revision)
+    expect(context).toContain('amux file --skill')
+    expect(context).toContain('If existing authorization covers a useful knowledge update')
+    expect(context).not.toContain(textarea.value)
     await edit(textarea, 'My edited direction to this Agent.')
     expect(ideaPanel().querySelector<HTMLTextAreaElement>('[aria-label="Idea direction"]')!.value).toBe('My edited direction to this Agent.')
     await moteClick([...calendar.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Save arrangement')!)
@@ -165,26 +166,25 @@ if (process.env.AGENTMUX_IDEAS_NATIVE_CASE) it('actual private native idea arran
 afterEach(async () => { await app.dispose() })
 
 describe('original sourced idea intent preparation', () => {
-  it('captures the explicitly selected Core target independently of Mote files and creates no arrangement, Goal, Launcher or Run', async () => {
+  it('keeps the original Mote target independent of the Agent execution directory and creates no arrangement, Goal, Launcher or Run', async () => {
     const before = useAppStore.getState(), session = { ...defaultAgent, workspacePath: _hygiene_fixturePath("other-execution-cwd"), control: { ...defaultAgent.control, agentSessionId: 'core-exact-agent' } }
     useAppStore.setState({ sessions: before.sessions.map(item => item.id === session.id ? session : item) })
     const create = vi.spyOn(api.schedule, 'create'), goal = vi.spyOn(api.goals, 'execute')
     const prepared = await prepareMoteIdeaSchedule(scope(), reference(), input, null, () => true)
-    expect(prepared.target).toEqual({ hostId: session.control.hostId, agentSessionId: 'core-exact-agent', providerId: session.providerId, workspacePath: _hygiene_fixturePath("other-execution-cwd") })
-    expect(prepared.message).toBe(input.direction); expect(Object.keys(prepared).sort()).toEqual(['frozenContext', 'message', 'sources', 'target'])
+    expect(prepared.mote).toMatchObject({
+      zoneId: homeZoneId(directoryIdentity('local', _hygiene_fixturePath("topics/") + root)),
+      expectedResource: { hostId: scratchWorkspace.hostId, workspaceId: scratchWorkspace.id, workspacePath: scratchWorkspace.path }
+    })
+    expect(prepared.target).toBeUndefined()
+    expect(prepared.message).toBe(input.direction)
+    expect(prepared.frozenContext).not.toContain(input.direction)
+    expect(prepared.frozenContext).not.toContain(session.workspacePath)
     expect(prepared.frozenContext).toContain(("Workspace path: " + _hygiene_fixturePath("topics"))); expect(prepared.frozenContext).toContain('Zone: ' + homeZoneId(directoryIdentity('local', _hygiene_fixturePath("topics/") + root)))
     expect(prepared.frozenContext).toContain('File path in this Zone: SOUL.md'); expect(prepared.frozenContext).toContain('Revision observed at preparation: ' + revision)
-    expect(prepared.frozenContext).toContain('read the current relevant original files'); expect(prepared.frozenContext).toContain('last-confirmed preparation facts')
-    expect(prepared.frozenContext).toContain('earlier authorization to maintain this Mote’s original knowledge')
-    const authority = prepared.frozenContext.split('\n\n')[1]!
-    expect(authority).toContain('This request permits discussion and read-only research.')
-    expect(authority).toContain('earlier authorization to maintain this Mote’s original knowledge without another request')
-    expect(authority).toContain('external writes need separate authorization; this guidance grants no new authorization')
-    expect(prepared.frozenContext.split('This request permits discussion and read-only research.')).toHaveLength(2)
-    expect(prepared.frozenContext).toContain('Keep an idea a proposal until the user decides')
-    expect(prepared.frozenContext).toContain('revision-checked save and readback'); expect(prepared.frozenContext).toContain('grants no new authorization')
-    expect(prepared.frozenContext).toContain('Do not rewrite SOUL or BEHAVIOR'); expect(prepared.frozenContext).toContain('extra Agent, model round or background reflection')
-    expect(prepared.frozenContext).not.toContain('only when asked')
+    expect(prepared.frozenContext).toContain('read the current original files')
+    expect(prepared.frozenContext).toContain('retained revisions record observations')
+    expect(prepared.frozenContext.split('If existing authorization covers a useful knowledge update')).toHaveLength(2)
+    expect(prepared.frozenContext).toContain('verify the saved version')
     expect(prepared.frozenContext).not.toContain('{"'); expect(prepared.frozenContext).not.toContain('Old cached document.')
     expect(useAppStore.getState().tabs).toBe(before.tabs); expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
     expect(create).not.toHaveBeenCalled(); expect(goalCreates(goal)).toEqual([]); expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
@@ -210,22 +210,31 @@ describe('original sourced idea intent preparation', () => {
     expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent'); expect(app.stop).not.toHaveBeenCalled()
   })
   it('delivers the manual idea context through the actual original Store launch consumer while keeping the visible direction', async () => {
+    const topics = useAppStore.getState().scratchTopicSnapshots
+    const snapshot = topics[SCRATCH_WORKSPACE_ID]!
+    useAppStore.setState({ scratchTopicSnapshots: { ...topics, [SCRATCH_WORKSPACE_ID]: { ...snapshot,
+      topics: snapshot.topics.map(topic => ({ ...topic, physicalDirectoryPath: topic.directoryPath })) } } })
     const prepared = await prepareMoteIdeaDraft(scope(), reference(), input, material, () => true), context = note(prepared.regionId)
     const launch = vi.spyOn(api.sessions, 'launchAgent').mockRejectedValue(new Error('Private launch observation is unavailable.'))
     useAppStore.setState({ launchAgent: originalLaunchAgent })
     await expect(useAppStore.getState().launchAgent('fixture', input.direction, prepared.groupId, prepared)).rejects.toThrow('observation is unavailable')
     expect(launch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: input.direction, agentMuxNote: context }), undefined)
     expect(context).toContain(path); expect(context).toContain(revision); expect(context).toContain('A saved, scoped decision.')
-    expect(context).toContain('This request permits discussion and read-only research. Carry forward earlier authorization')
-    expect(context).toContain('external writes need separate authorization; this guidance grants no new authorization')
+    expect(context).not.toContain(input.direction)
+    expect(context).toContain('If existing authorization covers a useful knowledge update')
+    expect(context).toContain('verify the saved version')
     expect(useAppStore.getState().agentComposerDrafts[prepared.regionId]).toBe(input.direction); expect(note(prepared.regionId)).toBe(context)
   })
-  it('refuses only an invalid source or absent exact schedule executor, without borrowing the first or neighboring Session', async () => {
+  it('refuses foreign material and keeps the scheduled Mote independent of the selected Session', async () => {
     await expect(prepareMoteIdeaSchedule(scope(), reference(), input, { ...material, path: scratchTopicDirectoryName(customMoteId) + '/private.md' }, () => true)).rejects.toThrow('original saved material')
-    await expect(prepareMoteIdeaSchedule(scope(), reference(customTab), input, null, () => true)).rejects.toThrow('unconfirmed')
+    expect(api.files.readPublic).not.toHaveBeenCalled()
+    const original = await prepareMoteIdeaSchedule(scope(), reference(customTab), input, null, () => true)
+    expect(original.mote?.zoneId).toBe(homeZoneId(directoryIdentity('local', _hygiene_fixturePath("topics/") + root)))
     useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== defaultAgent.id) }))
-    await expect(prepareMoteIdeaSchedule(scope(), reference(), input, null, () => true)).rejects.toThrow('exact Agent discussion')
-    expect(api.files.readPublic).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled()
+    const detached = await prepareMoteIdeaSchedule(scope(), reference(), input, null, () => true)
+    expect(detached.mote).toEqual(original.mote)
+    expect(detached.target).toBeUndefined()
+    expect(app.launch).not.toHaveBeenCalled()
   })
   it('keeps opt-in history exact to the Core SID and Goals exact to the Renderer Session association', async () => {
     const old = useAppStore.getState(), session = { ...defaultAgent, control: { ...defaultAgent.control, agentSessionId: 'core-history-exact' } }

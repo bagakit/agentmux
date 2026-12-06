@@ -64,7 +64,7 @@ describe('original Ideas request and feedback owners', () => {
     const before = useAppStore.getState(); await type('[aria-label="Idea direction"]', 'Find a useful next experiment.'); await moteClick(button('Prepare idea request'))
     expect(read.mock.calls.slice(-2).map(call => call[0].path)).toEqual(['SOUL.md', 'saved-direction.md']); expect(history).not.toHaveBeenCalled(); expect(goals).not.toHaveBeenCalled()
     expect(requestDraft()).toBe('Find a useful next experiment.')
-    const request = requestNote(); expect(request).toContain('Find a useful next experiment.'); expect(request).toContain('# Latest saved SOUL'); expect(request).toContain(path); expect(request).toContain(revision)
+    const request = requestNote(); expect(request).not.toContain('Find a useful next experiment.'); expect(request).toContain('# Latest saved SOUL'); expect(request).toContain(path); expect(request).toContain(revision)
     expect(request).toContain('cite the observation'); expect(request).toContain('only if the answer changes which step to take')
     const authority = request.split('\n\n')[1]!
     expect(authority).toContain('distinguish it from suggestions')

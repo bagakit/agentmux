@@ -78,8 +78,10 @@ async function deliver() {
   }, { timeout: 7000, interval: 250 })
   const received = await remote.client().inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: 'reviewer',
     expectedRun: { runId: 'run-reviewer' }, submissionId: request.operationId })
-  const note = JSON.parse(received!.admission!.intent!.message!.systemContext!)
-  expect(note.next).toContain('amux goal plan review-request')
+  const [instructions, record] = received!.admission!.intent!.message!.systemContext!.split('\n\n')
+  expect(instructions).toContain('amux goal plan review-request')
+  const note = JSON.parse(record!)
+  expect(note).not.toHaveProperty('next')
   const input: Request = note.reviewRequest
   expect(input).toEqual({ goalId, nodeId, delegationOperationId, deliveryHash: request.deliveryHash, operationId: request.operationId,
     expectedOwner: { runtimeId: host.identity.runtimeId, namespace: expect.any(String) } })

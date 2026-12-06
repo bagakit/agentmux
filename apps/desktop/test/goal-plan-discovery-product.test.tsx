@@ -275,9 +275,11 @@ it('missing alignment keeps its real gap in the Supervisor request and refuses a
   await save(false); await nativeState('done'); await requestPlan()
   const goal = (await fixture.host.demands.get('discovery'))!, attempt = goal.patrols![0]!.attempts[0]!
   expect(goal.alignment).toBeUndefined(); expect(goal.plan).toBeUndefined()
-  const request = JSON.parse(attempt.agentMuxNote.split('\n', 1)[0]!)
+  const [instructions, record] = attempt.agentMuxNote.split('\n\n')
+  const request = JSON.parse(record!)
+  expect(request).not.toHaveProperty('next')
   expect(request).toMatchObject({ goalId: goal.id, context: { alignment: null, planRevision: 0 } })
-  expect(request.next).toContain('A boundary can start with an example or a counterexample.')
+  expect(instructions).toContain('A boundary can start with an example or a counterexample.')
   const rejected = await cli(['goal', 'plan', 'revise', '--input', '-'], { goalId: 'discovery', revision: revision() }, supervisorCredentials())
   expect(rejected.code).toBe(1); expect(rejected.stderr).toContain('current Goal proposal version')
   expect(renderedStates()).toEqual([['discovery', 'goal']])

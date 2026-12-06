@@ -30,7 +30,7 @@ async function fixture(readAvailable = true) {
   await seedStoredDemand(demands, { id: 'original-goal', title: 'Original Goal', description: 'Preserved original user request', status: 'in_progress',
     assigneeSessionIds: ['original-owner', 'original-worker'], supervisorSessionId: 'original-owner' })
   await demands.proposeAlignment('original-goal', { summary: 'Original task scope', criteria: [{ id: 'AC-source', text: 'Retain original source input' }], openQuestions: [] })
-  const runtime = { resolveGoalAgent: async () => ({ hostId: 'local', status: {} as never }), agentCreation: vi.fn(async (_hostId: string, agentSessionId: string) => ({ agentSessionId,
+  const runtime = { resolveGoalAgent: async () => ({ hostId: 'local', status: {} as never }), agentCreation: vi.fn(async (_hostId: string, agentSessionId: string) => ({ kind: 'agent', agentSessionId,
     run: { runId: agentSessionId + '-run' } } as never)) }
   const owner = new GoalDelegationOwner(demands, runtime, readAvailable ? read : undefined)
   const target: FileReadParams = { zoneId: zone.zoneId, spaceId: 'original-space', path: 'source.md',
@@ -57,6 +57,7 @@ it('Main reads original Files once, freezes the actual task text and reuses it a
   const sourceLine = prepared.text.split('\n\n').find(line => line.startsWith('{"target":'))
   expect(sourceLine).toBeDefined()
   const actualSource = JSON.parse(sourceLine!)
+  expect(actualSource.status, actualSource.message).toBe('read')
   expect(actualSource).toMatchObject({ target: f.target, resource: { ...f.target.expectedResource,
     zoneId: f.target.zoneId, zonePath: join(f.root, 'mote'), path: 'mote/source.md' }, status: 'read',
     path: 'mote/source.md', revision: digest(sourceContent), contentHash: digest(sourceContent),

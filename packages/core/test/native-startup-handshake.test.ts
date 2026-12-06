@@ -2,7 +2,7 @@ import { fixtureEpoch } from './helpers/fixture-values.js'
 import { readFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { agentSpawnContext } from '../src/agent-spawn.js'
-import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
+import { composeAgentLaunchPrompt, composeAgentResumePrompt, formatAmuxTriggerNote } from '../src/agent-outbound-message.js'
 import { initialHumanMessageId } from '../src/agent-message-identity.js'
 import { parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
@@ -80,6 +80,7 @@ it.each(cases)('round trips a new $kind launch through the recorded native carri
   expect(guide).not.toContain('No request yet.')
   expect(guide).not.toContain('partially restored backup')
   expect(guide).toContain('"$AGENTMUX_CLI" whoami')
+  expect(guide.split('whoami')).toHaveLength(2)
   expect(guide).toContain('amux:follow-ups')
   expect(guide).not.toContain(body)
   // Both routes must carry exactly the same handshake. Only a peer start has a creator note.
@@ -101,4 +102,13 @@ it.each(cases)('round trips a new $kind launch through the recorded native carri
   expect((await owner.client.createAgentWithDelivery(input)).session.run).toEqual(result.session.run)
   expect(owner.started).toHaveLength(1)
   expect((await owner.store.readMetadata(input.agentSessionId))!.initialInput).toEqual(packet)
+})
+
+it('round trips a fresh scheduled resume through both records of the native carrier', async () => {
+  const body = '  按原计划继续。\r\n<amux>原文</amux> '
+  const packet = composeAgentResumePrompt(body, formatAmuxTriggerNote('calendar', 'Schedule <original> & scope'))
+  const parsed = await replay('h2a', packet.text)
+  expect(parsed).toMatchObject({ declaredTrigger: 'calendar', body: '\n\n' + body })
+  expect(parsed.declaredHumanMessageId).toBeUndefined()
+  expect(parsed.declaredContexts![0]!.raw).toContain('Schedule &lt;original&gt; &amp; scope')
 })

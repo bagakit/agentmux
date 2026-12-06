@@ -12,6 +12,9 @@ import { AgentMuxClient } from '../src/client.js';
 import type { AgentMuxAgentCreateInput } from "../src/client-contract.js";
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { issueAgentCapability, hashAgentCapability } from '../src/agent-capability.js'
+import { agentLifecycleOperationIdentity } from '../src/agent-session-identity.js'
+import { initialHumanMessageId } from '../src/agent-message-identity.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
 import { agentForkIdentityReminder } from '../src/agent-fork.js'
 import { AgentMuxFileAgentSessionStore, loadAgentSessions } from '../src/agent-session-store.js'
@@ -180,8 +183,12 @@ it.each(['codex', 'claude'] as const)('keeps a healthy %s fork through commit fa
   expect(child.argv.slice(commandStart, commandStart + command.length)).toEqual(command)
   const guide = agentForkIdentityReminder(f.create.agentSessionId, f.create.forkSource)
   const followUps = f.client.providers.get(provider).catalog.capabilities.followUpPrompts === 'assistant-reply'
-  const exactPrompt = composeAgentLaunchPrompt(f.create.prompt, true, guide, [], undefined, followUps).text
+  const operation = agentLifecycleOperationIdentity('create', f.create.agentSessionId, f.create.createOperationId)
+  const human = renderHumanMessage(initialHumanMessageId(f.create.agentSessionId, operation), f.create.prompt)
+  const exactPrompt = composeAgentLaunchPrompt(human, true, guide, [], undefined, followUps).text
   expect(child.argv.filter(arg => arg.includes(f.create.prompt))).toEqual([exactPrompt])
+  expect(exactPrompt.split('whoami')).toHaveLength(2)
+  expect(exactPrompt).toContain('Source Session ' + f.source.agentSessionId)
   expect(child.run.pid).not.toBe(f.runs[0]!.pid)
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toMatchObject({ run: f.source.run, nativeHandle: f.source.nativeHandle })
   expect(f.runs[0]!.acceptedInputBytes).toBe(0)

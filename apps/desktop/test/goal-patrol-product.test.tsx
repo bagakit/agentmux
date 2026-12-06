@@ -12,7 +12,7 @@ import { GoalSupervisorRail } from '../src/renderer/src/components/GoalSuperviso
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { refreshGoalDelegations } from '../src/renderer/src/lib/goal-delegation-work'
-import { RuntimeController } from '../src/main/runtime-controller'
+import { createGoalRuntime } from '../../host/src/goal-runtime.js'
 import { semantic } from './helpers/goal-responsibility-product'
 
 type Fixture = Awaited<ReturnType<typeof fixture>>
@@ -56,13 +56,14 @@ it('compiled patrol preserves readable manager guidance on the original Core inp
     expectedRun: { runId: 'owner-run' }, submissionId: attempt.operationId })
   expect(admitted).toMatchObject({ admission: { acknowledged: true, intent: { message: { systemContext: attempt.agentMuxNote } } } })
   expect(admitted!.admission!.intent!.message!.authorHuman).toBeUndefined()
-  const metadata = JSON.parse(attempt.agentMuxNote.split('\n')[0]!), guidance = goalRoleGuidance({
+  const metadata = JSON.parse(attempt.agentMuxNote.split('\n\n')[1]!), guidance = goalRoleGuidance({
     role: 'manager', goalId: 'goal', agentSessionId: 'owner', runId: 'owner-run',
     source: { kind: 'goal-patrol', operationId: patrol.operationId } })
   expect(metadata).toMatchObject({ schema: 'agentmux.goal-patrol.v1', goalId: 'goal', patrolOperationId: patrol.operationId,
     inputOperationId: attempt.operationId, read: { method: 'goal.delegations', params: { goalId: 'goal' } } })
   expect(metadata).not.toHaveProperty('roleGuidance')
-  expect(attempt.agentMuxNote).toBe(JSON.stringify(metadata) + '\n\n' + guidance)
+  expect(attempt.agentMuxNote).toMatch(/^Inspect the original Goal/u)
+  expect(attempt.agentMuxNote).toContain(JSON.stringify(metadata) + '\n\n' + guidance)
   expect(f.nativeWrites.length).toBeGreaterThan(0)
   await f.publish(); await mount(createElement(GoalDelegationWork, { demand: current() }))
   expect(container.querySelector('.goal-patrol__source')!.textContent).toContain(attempt.operationId)
@@ -149,12 +150,13 @@ describe('actual original PMO patrol CLI, Core Input and mounted business consum
       inputKey: { kind: 'prompt', agentSessionId: 'owner', expectedRun: { runId: 'owner-run' }, submissionId: attempt.operationId },
       intent: { message: { systemContext: attempt.agentMuxNote } } } })
     expect(admitted!.admission!.intent!.message!.authorHuman).toBeUndefined()
-    const metadata = JSON.parse(attempt.agentMuxNote.split('\n')[0]!), guidance = goalRoleGuidance({
+    const metadata = JSON.parse(attempt.agentMuxNote.split('\n\n')[1]!), guidance = goalRoleGuidance({
       role: 'manager', goalId: 'goal', agentSessionId: 'owner', runId: 'owner-run', source: { kind: 'goal-patrol', operationId: patrol.operationId } })
     expect(metadata).toMatchObject({ schema: 'agentmux.goal-patrol.v1', goalId: 'goal', patrolOperationId: patrol.operationId,
       inputOperationId: attempt.operationId, read: { method: 'goal.delegations', params: { goalId: 'goal' } } })
     expect(metadata).not.toHaveProperty('roleGuidance')
-    expect(attempt.agentMuxNote).toBe(JSON.stringify(metadata) + '\n\n' + guidance)
+    expect(attempt.agentMuxNote).toMatch(/^Inspect the original Goal/u)
+    expect(attempt.agentMuxNote).toContain(JSON.stringify(metadata) + '\n\n' + guidance)
     expect(guidance.split(AGENTMUX_GOAL_SKILL_ENTRY)).toHaveLength(2)
     expect(f.nativeWrites.length).toBeGreaterThan(0)
     expect(saved.progressUpdates).toBeUndefined(); expect(saved.patrols![0]!.report).toBeUndefined(); expect(saved.status).toBe('in_progress')
@@ -334,16 +336,18 @@ describe('actual original PMO patrol CLI, Core Input and mounted business consum
     const client = { statusAgent: vi.fn(async () => original), readAgentFuturePromptIntent: vi.fn(async () => ({ operationId: 'input', message: { systemContext: 'Original note' } })),
       saveAgentFuturePromptIntent: vi.fn(async () => {}) }
     const observeInput = vi.fn(async () => false)
-    const port = { hosts: new Map([['remote-route', { client }]]), progressInputObserver: observeInput, connectedClient: vi.fn(async () => client) }
-    const result = await RuntimeController.prototype.observeContinuousProgress.call(port as unknown as RuntimeController,
+    const runtime = createGoalRuntime({ clients: () => [{ hostId: 'remote-route', client: client as never }],
+      inputOccupied: observeInput, checkIn: vi.fn() })
+    const result = await runtime.observeContinuousProgress(
       { hostId: 'remote-route', agentSessionId: 'owner', providerId: original.session.providerId, workspacePath: original.session.workspacePath, futureIntentId: 'intent' }, 'input', Date.now())
-    expect(result.session.hostId).toBe('local'); expect(result.session.agentSessionId).toBe('owner')
+    expect(original.session.hostId).toBe('local')
+    expect(result.session.hostId).toBe('remote-route'); expect(result.session.agentSessionId).toBe('owner')
     expect(observeInput).toHaveBeenCalledWith({ kind: 'agent', hostId: 'remote-route', agentSessionId: 'owner', run: original.session.run }, undefined)
-    await RuntimeController.prototype.disableGoalAttention.call(port as unknown as RuntimeController,
+    await runtime.disableGoalAttention(
       { hostId: 'remote-route', supervisorAgentSessionId: 'owner', intentId: 'intent', operationId: 'input', agentMuxNote: 'Original note' })
     expect(client.saveAgentFuturePromptIntent).toHaveBeenCalledWith({ agentSessionId: 'owner', intentId: 'intent', operationId: 'input', prompt: '', agentMuxNote: 'Original note', active: false })
     client.readAgentFuturePromptIntent.mockResolvedValue({ operationId: 'different-input', message: { systemContext: 'Original note' } })
-    await expect(RuntimeController.prototype.disableGoalAttention.call(port as unknown as RuntimeController,
+    await expect(runtime.disableGoalAttention(
       { hostId: 'remote-route', supervisorAgentSessionId: 'owner', intentId: 'intent', operationId: 'input', agentMuxNote: 'Original note' })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
     expect(client.saveAgentFuturePromptIntent).toHaveBeenCalledOnce()
   })
