@@ -397,8 +397,6 @@ function BrowserPaneContent({
   observedPageAddress.current = tab.objectLink ?? tab.url
   const [addressError, setAddressError] = useState<string | null>(null)
   const addressInputs = useRef(new Map<string, ReturnType<typeof createRef<BrowserAddressInputHandle>>>())
-  const addressDraftEdited = useRef(addressDraft.current.edited)
-  const addressBrowser = useRef(tab.browserId)
   const [inputHistoryNotice, setInputHistoryNotice] = useState<string | null>(null)
   const [historyRevision, setHistoryRevision] = useState(0)
   const [bookmarkSave, setBookmarkSave] = useState<BookmarkSave | null>(null)
@@ -701,14 +699,12 @@ function BrowserPaneContent({
   const annotations = useAppStore((state) => state.browserAnnotationsByBrowserId[tab.browserId]) ?? NO_BROWSER_ANNOTATIONS
 
   useEffect(() => {
-    if (addressBrowser.current !== tab.browserId || !addressDraftEdited.current) {
-      addressBrowser.current = tab.browserId
-      addressDraftEdited.current = false
+    if (!addressDraft.current.edited) {
       const pageAddress = tab.objectLink ?? tab.url
       setAddress(pageAddress === 'about:blank' ? '' : pageAddress)
       setAddressError(null)
     }
-  }, [tab.url, tab.objectLink, tab.browserId])
+  }, [tab.url, tab.objectLink, addressDraft])
 
   // History and replay belong to the Browser identity. A Region can reuse this pane while switching
   // tabs, so never leave a previous Browser's selected operation or replay plan attached to the new page.
@@ -750,16 +746,28 @@ function BrowserPaneContent({
     }
   }
 
-  function navigateAddress(submittedAddress: string, origin = windowPresentation?.target ?? primaryPresentation): void {
+  function editAddress(value: string) {
+    addressDraft.current = { browserId: tab.browserId, value, edited: true }
+    setAddress(value)
+    setAddressError(null)
+  }
+
+  function navigateAddress(submittedAddress: string, origin = windowPresentation?.target ?? primaryPresentation): void | false {
     const target = submittedAddress.trim()
     if (!target) return
-    addressDraft.current.value = submittedAddress
-    addressDraft.current.edited = true
-    addressDraftEdited.current = true
-    const failed = (cause: unknown) => setAddressError(`Page could not open: ${presentError(cause)}. Your input and page are kept; retry here.`)
+    // A new submission can have identical text. Its draft must outlive the previous result.
+    editAddress(submittedAddress)
+    if (busy) {
+      setAddressError('Address not sent. Check the page when the current action finishes, then press Enter to try again.')
+      return false
+    }
+    const submitted = addressDraft.current
+    const failed = (cause: unknown) => {
+      if (addressDraft.current !== submitted) reportError(cause)
+      else setAddressError(`Page could not open: ${presentError(cause)}. Your input and page are kept; retry here.`)
+    }
     const settled = (pageAddress: string) => {
-      if (addressDraft.current.value !== submittedAddress) return
-      addressDraftEdited.current = false
+      if (addressDraft.current !== submitted) return
       addressDraft.current.edited = false
       setAddress(pageAddress === 'about:blank' ? '' : pageAddress)
       setAddressError(null)
@@ -775,9 +783,8 @@ function BrowserPaneContent({
     }
     if (released || restoring || restoreError !== null) {
       setAddressError('The original page connection is not confirmed. Your input is kept; retry the connection or open the address in your external browser.')
-      return
+      return false
     }
-    setAddressError(null)
     void run(async () => {
       const browser = await api.browser.navigate(tab.browserId, submittedAddress)
       settled(browser.objectLink ?? browser.url)
@@ -1162,14 +1169,14 @@ function BrowserPaneContent({
         ) : tab.url === 'about:blank' ? (
           startPageConfig ? <BrowserStartPage config={startPageConfig} visible={visible} historyRevision={historyRevision}
             historyTarget={{ kind: 'browser', browserId: tab.browserId, profileId: tab.profileId }}
-            onChooseHistory={value => { addressDraftEdited.current = true; addressDraft.current.value = value; addressDraft.current.edited = true; setAddress(value); addressInput.current?.submit(value) }}>
+            onChooseHistory={value => addressInput.current?.submit(value)}>
             <form className="browser-start-page__input" onSubmit={event => { event.preventDefault(); startInput.current?.submit() }}>
               <ThemeActionSearchIcon size={19} aria-hidden="true" />
               <BrowserAddressInput ref={startInput} aria-label="Search or enter a web address" placeholder="Search or enter a web address" value={address}
                 onHistoryChange={() => setHistoryRevision(value => value + 1)}
                 historyTarget={{ kind: 'browser', browserId: tab.browserId, profileId: tab.profileId }}
-                onValueChange={value => { addressDraftEdited.current = true; addressDraft.current.value = value; addressDraft.current.edited = true; setAddress(value); setAddressError(null) }} onSubmit={value => navigateAddress(value, presentation?.target)} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })} />
-              <button type="submit" aria-label="Search or open page" disabled={busy || !address.trim()}><ThemeActionSubmitIcon size={16} /></button>
+                onValueChange={editAddress} onSubmit={value => navigateAddress(value, presentation?.target)} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })} />
+              <button type="submit" aria-label="Search or open page" disabled={!address.trim()}><ThemeActionSubmitIcon size={16} /></button>
             </form>
             {tab.mode === 'private' ? <p className="browser-private-notice" role="status"><strong>{tab.privateSessionEnded ? 'Temporary data has ended' : 'Private browsing'}</strong><span>Website data stays in this session and ends when you close this page. It does not hide your network identity. Explicit saves, downloads and Agent operation records are retained normally.</span></p> : null}
           </BrowserStartPage> : <div className={`browser-empty${tab.mode === 'private' ? ' browser-empty--private' : ''}`}><ThemeObjectBrowserIcon size={25} /><strong>{tab.mode === 'private' ? tab.privateSessionEnded ? 'Temporary data has ended' : 'Private browsing' : 'New browser tab'}</strong><span>{tab.mode === 'private' ? 'This is a new private session. Website data ends when you close it. Your network identity is not hidden; explicit saves, downloads and Agent operation records are retained normally.' : 'Search or enter an address above to begin.'}</span></div>
@@ -1223,7 +1230,7 @@ function BrowserPaneContent({
             ref={addressInput} aria-label="Browser address" value={address} placeholder="Search or enter an address"
             pageAddress={tab.url === 'about:blank' ? undefined : tab.objectLink ?? tab.url}
             historyTarget={{ kind: 'browser', browserId: tab.browserId, profileId: tab.profileId }}
-            onValueChange={value => { addressDraftEdited.current = true; addressDraft.current.value = value; addressDraft.current.edited = true; setAddress(value); setAddressError(null) }}
+            onValueChange={editAddress}
             onSubmit={value => navigateAddress(value, presentation?.target)} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })}
           />
           {pageZoom ? (

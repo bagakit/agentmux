@@ -25,7 +25,8 @@ type Props = Omit<ComponentPropsWithoutRef<typeof TextInput>, 'value' | 'onChang
   /** Only an address bar over a live page has a location distinct from its draft. */
   pageAddress?: string | undefined
   onValueChange(value: string): void
-  onSubmit(value: string): void
+  /** A refusal before dispatch keeps the draft out of submitted input history. */
+  onSubmit(value: string): void | false
   onHistoryNotice(notice: string | null): void
   onDeferredHistoryFailure(notice: string): void
   onHistoryChange?(): void
@@ -104,8 +105,12 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
     if (props.disabled || submitDisabled || composing.current) return
     if (!text.trim()) { setOpen(false); onSubmit(text); return }
     if (text !== value) onValueChange(text)
-    setOpen(false); setFiltering(false); setSelectedText(null); setCompletion(null)
-    const key = currentTarget, target = historyTarget, token = ++request.current
+    const key = currentTarget, target = historyTarget
+    const accepted = onSubmit(text)
+    dismiss()
+    if (accepted === false) return
+    setFiltering(false)
+    const token = request.current
     if (target) {
       // Capture this human submission before navigation/creation; never read a later draft.
       void Promise.resolve().then(() => api.browser.recordInputHistory(target, text)).then(result => {
@@ -119,7 +124,6 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
         else onDeferredHistoryFailure(message)
       })
     } else setNotice('Input history cannot be saved until its Workspace and Profile are confirmed. Browsing continues.')
-    onSubmit(text)
   }
   useImperativeHandle(ref, () => ({ submit, focus() {
     draftSelection.current = { key: currentTarget, value, start: 0, end: value.length, direction: null }
