@@ -1,6 +1,7 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxBrowserControl } from '@agentmux/core'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { observeBrowserReader } from '../lib/browser-reader-position'
 import { ComposerTextarea } from '@agentmux/client-ui/input'
@@ -8,10 +9,9 @@ import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { resolveBrowserAgentControl } from '../../../shared/browser-agent-control'
-import type { SessionSnapshot } from '../../../shared/contracts'
 import type { BrowserOperation } from '@agentmux/browser/model'
 import { api } from '../lib/api'
-import { agentSessionPresentationIndex } from '../lib/session-presentation'
+import { browserAssociatedAgentSession } from '../lib/browser-agent-handoff'
 import type { BrowserOpinionSource as OriginalOpinion, BrowserOpinionAttempt } from '../lib/browser-opinion-draft'
 import { browserOpinionSelection } from '../lib/browser-opinion-draft'
 import { useAppStore } from '../store'
@@ -22,17 +22,12 @@ const MessageIcon = semanticIconComponent('object.conversation')
 const CloseIcon = semanticIconComponent('action.close')
 const SendIcon = semanticIconComponent('action.submit')
 
-/** Unique canonical control, never the presentation alias, title, or first matching Host. */
-export function browserOpinionRecipient(agent: AgentMuxBrowserControl['agent'], sessions: readonly SessionSnapshot[]): Extract<SessionSnapshot, { kind: 'agent' }> | undefined {
-  if (!agent) return
-  const matches = (agentSessionPresentationIndex(sessions).get(agent.agentSessionId) ?? []).filter(item =>
-    item.control.agentSessionId === agent.agentSessionId && item.control.hostId === agent.hostId && item.hostId === agent.hostId)
-  return matches.length === 1 ? matches[0] : undefined
-}
-
 /** This draft stays with the Browser owner across page updates and presentation moves. */
 export function useBrowserContextualComposer(browserId: string, agent: AgentMuxBrowserControl['agent'], operation: BrowserOperation | null, visible: boolean, navigationId?: string, onInspectControl?: () => void) {
-  const recipient = useAppStore(state => browserOpinionRecipient(agent, state.sessions))
+  const [recipient, recipientName] = useAppStore(useShallow(state => {
+    const session = browserAssociatedAgentSession(agent, state.sessions)
+    return [session, session && (state.agentNames[session.id] ?? session.label)] as const
+  }))
   const preferences = useAppStore(state => state.config?.browser.agentControl)
   const saved = useRef(useAppStore.getState().browserOpinionDrafts[browserId])
   const [original, setOriginal] = useState<OriginalOpinion | null>(() => {
@@ -84,7 +79,7 @@ export function useBrowserContextualComposer(browserId: string, agent: AgentMuxB
         ? current ?? 'The original opinion is awaiting a confirmed queue receipt. Retry this same opinion or inspect Pending.' : null)
     if (!currentOriginal.current) {
       if (!recipient) { setFailure('The Browser recipient is not confirmed. Check its Agent association and Session observation; your page and draft remain available.'); return }
-      const source: OriginalOpinion = { control: structuredClone(recipient.control), name: recipient.label,
+      const source: OriginalOpinion = { control: structuredClone(recipient.control), name: recipientName || recipient.label,
         browserId, operationId: operation?.id, ...(comment ? { comment: { ...comment } } : {}) }
       currentOriginal.current = source
       setOriginal(source)
@@ -165,13 +160,14 @@ export function useBrowserContextualComposer(browserId: string, agent: AgentMuxB
   }
 
   const source = original?.scene?.inputContext
+  const label = `Message ${original ? original.name || 'original Agent' : recipientName || 'linked Agent'}`
   const changed = original && (operation?.id !== original.operationId || source && navigationId !== undefined && source.browser.navigationId !== navigationId ||
     agent !== undefined && (agent === null || agent.hostId !== original.control.hostId || agent.agentSessionId !== original.control.agentSessionId))
   const dialog: ReactNode = open && visible && anchor.current?.isConnected ? <WindowOverlayPortal container={getWindowOverlayHost(anchor.current.ownerDocument)}>
-    <section ref={panel} className="browser-contextual-composer" role="dialog" aria-modal="false" aria-label="Message Browser operator" style={{ visibility: 'hidden' }}
+    <section ref={panel} className="browser-contextual-composer" role="dialog" aria-modal="false" aria-label={label} style={{ visibility: 'hidden' }}
       onCompositionStartCapture={() => { composing.current = editor.current }} onCompositionEndCapture={() => { composing.current = null }}
       onKeyDown={event => { if (event.key === 'Escape' && !isImeOwnedKeyboardEvent(event)) { event.stopPropagation(); close() } }}>
-      <header><span><MessageIcon size={14} /><strong>Message {original?.name || recipient?.label || 'operator'}</strong></span><button type="button" className="icon-button" aria-label="Close discussion" onClick={close}><CloseIcon size={14} /></button></header>
+      <header><span><MessageIcon size={14} /><strong>{label}</strong></span><button type="button" className="icon-button" aria-label="Close discussion" onClick={close}><CloseIcon size={14} /></button></header>
       {source ? <div className="browser-contextual-composer__source">
         <label title={source.page.url}><input type="checkbox" checked={includeContext} disabled={busy || pending.current !== null} onChange={event => setIncludeContext(event.target.checked)} /><span>{source.page.title || source.page.url}</span><small>{original?.comment ? `Comment on step ${original.comment.sequence}` : source.activity?.stepSequence ? `Step ${source.activity.stepSequence}` : 'Captured page'}</small></label>
         <details><summary>Page context</summary><p>{source.page.url}</p><p>{source.activity ? `Observed at step ${source.activity.stepSequence ?? 'unknown'} · ${source.activity.phase}` : 'No operation step was observed.'}</p><p>This page information is attached as context.</p></details>
@@ -179,7 +175,7 @@ export function useBrowserContextualComposer(browserId: string, agent: AgentMuxB
       {changed ? <p className="browser-contextual-composer__notice">The Browser has moved on. This draft still addresses the original Agent and captured page.</p> : null}
       {!original && !recipient ? <p className="browser-contextual-composer__notice">{agent === null ? 'Choose or create a collaborator before sending. Your message stays here.' : 'The linked Agent is not confirmed. Check the original association; your message stays here.'}
         {onInspectControl ? <Button type="button" onClick={() => { close(); onInspectControl() }}>View Agent controls</Button> : null}</p> : null}
-      <ComposerTextarea syntax="markdown" ref={editor} aria-label="Opinion for Browser operator" placeholder="What should the Agent notice?" value={text} onValueChange={setText} readOnly={pending.current !== null}
+      <ComposerTextarea syntax="markdown" ref={editor} aria-label="Browser message" placeholder="What should the Agent notice?" value={text} onValueChange={setText} readOnly={pending.current !== null}
         onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeOwnedKeyboardEvent(event)) { event.preventDefault(); void send() } }} />
       {selection.controls}
       {!includeContext && original && original.selection !== undefined ? <p className="browser-contextual-composer__notice">The image is kept in this draft. Text-only sending excludes it.</p> : null}
@@ -198,6 +194,6 @@ export function useBrowserContextualComposer(browserId: string, agent: AgentMuxB
       }}>New opinion</Button> : null}<Button type="button" variant="primary" disabled={busy || selection.busy || !original || !text.trim()} onClick={() => void send()}><SendIcon size={12} />{busy ? 'Queueing…' : includeContext && source ? 'Queue opinion' : 'Queue text only'}</Button></footer>
     </section>
   </WindowOverlayPortal> : null
-  return { dialog: <>{dialog}{selection.editor}</>, buttonRef, open: (button: HTMLButtonElement, comment?: OriginalOpinion['comment'], pane?: HTMLElement) => { void show(button, comment, true, pane) },
+  return { label, dialog: <>{dialog}{selection.editor}</>, buttonRef, open: (button: HTMLButtonElement, comment?: OriginalOpinion['comment'], pane?: HTMLElement) => { void show(button, comment, true, pane) },
     button: <MessageIcon size={14} /> }
 }
