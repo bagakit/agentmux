@@ -69,7 +69,7 @@ export function AgentInformationPreviewHost() {
 
 /** Each surface retains its own primary action; only a bounded reading intent is shared. */
 export function useAgentInformationPreview(context: FocusContext | undefined, requested: boolean, identity: FocusContextIdentity | undefined, goalLinks: FocusGoalLinks | undefined,
-  openWorkface: () => void, options?: { readingKey?: 'ArrowRight'; readingBranch?: AgentInformationPreview['readingBranch']; resolveContext?: () => FocusContext | undefined }) {
+  openWorkface: () => void, options?: { readingKey?: 'ArrowRight'; readingBranch?: AgentInformationPreview['readingBranch']; resolveContext?: (() => FocusContext | undefined) | undefined; resolveIdentity?: (() => FocusContextIdentity | undefined) | undefined }) {
   const document = useWorkbenchDocument()
   const active = useWorkbenchPresentationActive(), enabled = requested && active && Boolean(context || options?.resolveContext)
   const previewTrigger = useSyncExternalStore(subscribePreviewTrigger, previewTriggerSnapshot, previewTriggerSnapshot)
@@ -101,7 +101,7 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
     if (!enabled || !trigger?.isConnected || trigger.closest('[inert]') || !workbenchDocumentVisible(document)) return false
     const currentContext = options?.resolveContext ? options.resolveContext() : context
     if (!currentContext) return false
-    return agentInformationPreview.show({ token, id, context: currentContext, identity, goalLinks, anchor: trigger, openWorkface, enterReading, keepOpen, readingBranch: options?.readingBranch,
+    return agentInformationPreview.show({ token, id, context: currentContext, identity: options?.resolveIdentity ? options.resolveIdentity() : identity, goalLinks, anchor: trigger, openWorkface, enterReading, keepOpen, readingBranch: options?.readingBranch,
       restoreFocus() {
         if (!trigger.isConnected || trigger.closest('[inert]')) return
         suppressRestoredFocus(); trigger.focus({ preventScroll: true })

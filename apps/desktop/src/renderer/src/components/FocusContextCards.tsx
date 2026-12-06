@@ -1,7 +1,7 @@
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { workfaceClickTiming, type WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
-import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { createContext, Fragment, memo, use, useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup, FocusLanePinEntry } from '../lib/focus-agent-pins'
@@ -15,7 +15,7 @@ import { desktopPresentationCommitted } from '../lib/desktop-presentation'
 import { focusCardTrackHeight } from '../lib/focus-lane-layout'
 import { focusContextHeat, focusContextVisit } from '../lib/focus-attention'
 import type { FocusGroupChange } from '../lib/use-focus-card-order'
-import { focusTopicContextKey, type FocusTopicHeading } from '../lib/focus-collection-lanes'
+import type { FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { FocusTopicLabel } from './FocusTopicLabel'
 import { FocusZoneFooter } from './FocusZoneFooter'
 import { FocusPlacementCard } from './FocusPlacementCard'
@@ -28,11 +28,13 @@ import { FocusCardAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 
 const SelectedIcon = semanticIconComponent('control.checkbox-checked')
-const contextKey = (context: FocusContext) => JSON.stringify([context.hostId, context.id])
+const contextKey = (context: FocusContext) => focusContextIdentityKey(context.hostId, context.id)
+type FocusCardLookup = Pick<ReadonlyMap<string, FocusContextIdentity>, 'get'>
+const CardIdentities = createContext<FocusCardLookup>(new Map())
 
-type CardState = 'pending' | 'retained' | 'active'
+type CardState = 'pending' | 'unmeasured' | 'retained' | 'active'
 type CardSlot = { key: string; node: HTMLDivElement; setState: Dispatch<SetStateAction<CardState>> }
-const leave = (state: CardState) => state === 'active' ? 'retained' : state
+const leave = (state: CardState) => state === 'pending' ? state : 'retained'
 type CardIntersection = { observedAt: number; slot: CardSlot }
 type ViewportObservation = { observer: IntersectionObserver; targets: Map<Element, CardIntersection> }
 
@@ -96,8 +98,18 @@ type PinActions = {
   onUnpin(origin: HTMLElement): void
 }
 
-export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, interactionTimes,
+export function FocusContextCards({ identities, ...grid }: Omit<ComponentProps<typeof FocusCardGrid>, 'lookup'> & { identities: FocusCardLookup }) {
+  // Keyboard focus can precede an intersection. Read the committed snapshot
+  // at that intent without waking the rest of the retained grid.
+  const current = useRef(identities)
+  useLayoutEffect(() => { current.current = identities }, [identities])
+  const lookup = useCallback((key: string) => current.current.get(key), [])
+  return <CardIdentities value={identities}><FocusCardGrid {...grid} lookup={lookup} /></CardIdentities>
+}
+
+const FocusCardGrid = memo(function FocusCardGrid({ lookup, contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, onSelect, topics, sections, visits, interactionTimes,
   creation, selectedCreations, creationRows, onToggleCreation, onOpenRelated, deriveSelection, onToggleDerive, groupChanges }: {
+  lookup: FocusCardLookup['get']
   groupChanges?: { forCard(context: FocusContext): FocusGroupChange | undefined; acknowledge(change: FocusGroupChange): void }
   deriveSelection?: ReadonlyMap<string, AgentMuxFocusContextReference>
   onToggleDerive?: (context: FocusContext) => void
@@ -119,7 +131,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
   activeSearchId?: string | undefined
   revealRequest?: FocusAgentReveal | null | undefined
   onRevealed?: ((requestId: string) => void) | undefined
-  selectedId: string | null; goalLinks: ReadonlyMap<string, FocusGoalLinks>; identities: ReadonlyMap<string, FocusContextIdentity>
+  selectedId: string | null; goalLinks: ReadonlyMap<string, FocusGoalLinks>
   onSelect(id: string, click?: WorkfaceClickTiming): void
   topics?: ReadonlyMap<string, FocusTopicHeading> | undefined
   sections?: ReadonlyMap<string, FocusTopicHeading> | undefined
@@ -206,7 +218,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
           // Keep the initial two-row head start for DOM only. Summary readers
           // follow the physical scrollport, including subsequent exits.
           const active = !canObserve || Boolean(view && rect && rect.bottom >= view.top && rect.top <= view.bottom)
-          slot.setState(active ? 'active' : 'retained')
+          slot.setState(active ? 'active' : view ? 'retained' : 'unmeasured')
         }
       }
     }
@@ -253,9 +265,9 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       (revealRequest.presentationSessionId === undefined || revealRequest.presentationSessionId === context.id)
     const goals = goalLinks.get(focusGoalCardKey(context.hostId, context.id))
     const selected = selectedKey === undefined ? selectedId === context.id : selectedKey === key
-    const sourceKey = focusTopicContextKey(context.hostId, context.id), topic = topics?.get(sourceKey), heading = sections?.get(sourceKey)
-    const isSearchActive = Boolean(primary && activeSearchKey && activeSearchKey === sourceKey)
-    const interactionAt = interactionTimes?.get(sourceKey)
+    const topic = topics?.get(key), heading = sections?.get(key)
+    const isSearchActive = Boolean(primary && activeSearchKey && activeSearchKey === key)
+    const interactionAt = interactionTimes?.get(key)
     const branch = creationRows?.get(key)
     const creationRelatedKeys = selectedCreations?.relatedKeys
     const children = creation?.children.get(key)
@@ -268,12 +280,12 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const listCreationPorts = list && Boolean(creationRelatedKeys?.has(key) || (selected && creationRelatedKeys?.size))
     const listCreationMark = listCreationPorts || Boolean(incoming && !branch?.depth && !branch?.childCount)
     return <Fragment key={key}>{heading ? <div className="focus-topic-section" data-focus-topic-section={heading.kind === 'worktree' ? undefined : heading.id} aria-label={`${heading.kind === 'worktree' ? 'Zone' : 'Topic'} · ${heading.name}`} data-focus-zone-section={heading.kind === 'worktree' ? heading.id : undefined}>{heading.content ?? <FocusTopicLabel topic={heading} />}</div> : null}
-    <FocusCardSlot cardKey={key} register={register} requested={Boolean(requested)} visible={visible}
+    <FocusCardSlot cardKey={key} lookup={lookup} register={register} requested={Boolean(requested)} visible={visible}
       context={context} list={list} pinGroup={pinGroup} pinKey={pin?.key} pinMode={pin?.mode}
       renderPin={pinPlacement?.renderPin} onOpenPin={pinPlacement?.onOpen} onUnpin={pinPlacement?.onUnpin}
       cardHeight={cardHeight} heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
       selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined}
-      identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} topic={topic} goalLinks={goals} interactionAt={interactionAt}
+      topic={topic} goalLinks={goals} interactionAt={interactionAt}
       incomingKind={incoming?.kind} incomingTitle={incoming?.title} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
       branch={branch} hasTree={hasTree} related={!selected && Boolean(creationRelatedKeys?.has(key))}
       onToggleCreation={branch ? onToggleCreation : undefined} onOpenRelated={branch ? onOpenRelated : undefined}
@@ -281,15 +293,16 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       menuSelection={deriveSelection && deriveSelection.size > 1 && deriveSelection.has(key) ? deriveSelection : undefined}
       change={change} onAcknowledge={groupChanges?.acknowledge} onSelect={onSelect} /></Fragment>
   })}</div>
-}
+})
 
 type CardProps = Pick<ComponentProps<typeof FocusContextCardBody>,
   'context' | 'selected' | 'searchActive' | 'searchOptionId' | 'list' | 'pinGroup' | 'onUnpin' |
-  'identity' | 'topic' | 'goalLinks' | 'interactionAt' | 'createdAgents' | 'listCreationMark' |
+  'topic' | 'goalLinks' | 'interactionAt' | 'createdAgents' | 'listCreationMark' |
   'listCreationPorts' | 'menuSelection' | 'onSelect'> & {
   incomingKind: FocusCreationPort['kind'] | undefined
   incomingTitle: string | undefined
   cardKey: string
+  lookup: FocusCardLookup['get']
   register: RegisterCardSlot
   requested: boolean
   visible: boolean
@@ -313,7 +326,7 @@ type CardProps = Pick<ComponentProps<typeof FocusContextCardBody>,
 /** Keep placement, placeholder and viewport state local to one card. Passing the
  * whole lane or a fresh pin element here would wake every slot on a single change. */
 const FocusCardSlot = memo(function FocusCardSlot({
-  cardKey, register, requested, visible, pinKey, pinMode, renderPin, onOpenPin, cardHeight, heat, branch, hasTree, related, checked,
+  cardKey, lookup, register, requested, visible, pinKey, pinMode, renderPin, onOpenPin, cardHeight, heat, branch, hasTree, related, checked,
   change, onAcknowledge, onToggleCreation, onOpenRelated, onToggleDerive, incomingKind, incomingTitle, ...body
 }: CardProps) {
   const { context, selected, searchActive: isSearchActive, searchOptionId: activeSearchId, list,
@@ -332,7 +345,10 @@ const FocusCardSlot = memo(function FocusCardSlot({
     if (node) return register({ key: cardKey, node, setState })
   }, [cardKey, register])
   const full = state !== 'pending' || requested
-  const active = state === 'active' || requested
+  const active = visible && (state === 'active' || requested)
+  // Keep position information available until the first physical observation.
+  const showPosition = active || (visible && state === 'unmeasured')
+  const identity = showPosition ? use(CardIdentities).get(cardKey) : undefined
   function reveal(slot: HTMLDivElement) {
     flushSync(() => setState('retained'))
     const button = slot.querySelector<HTMLButtonElement>('button.focus-context[data-session-id]')
@@ -366,7 +382,7 @@ const FocusCardSlot = memo(function FocusCardSlot({
       <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={checked} onChange={() => onToggleDerive(context)} />
       <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
     </label> : null}
-    {full ? <FocusContextCardBody {...body} incoming={incoming} onSelect={select} pinControl={pinControl} compact={shortcut} summaryActive={visible && active}
+    {full ? <FocusContextCardBody {...body} identity={identity} resolveIdentity={showPosition ? undefined : () => lookup(cardKey)} incoming={incoming} onSelect={select} pinControl={pinControl} compact={shortcut} summaryActive={active}
       changedGroup={changedGroup} groupChangeSlot={groupChangeSlot} />
       : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${shortcut ? ' focus-context--compact' : ''}${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
         data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
