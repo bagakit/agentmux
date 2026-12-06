@@ -36,8 +36,7 @@ function current(graph: Graph, { spaceId, topicZoneId }: ProjectLinksQuery): Pro
   }
   if (saved === undefined) return { spaceId, topicZoneId, revision: 0, links: [] }
   const storedSpaceId = saved && typeof saved === 'object' && !Array.isArray(saved) &&
-    typeof (saved as Record<string, unknown>).spaceId === 'string'
-    ? (saved as Record<string, string>).spaceId : spaceId
+    typeof saved.spaceId === 'string' ? saved.spaceId : spaceId
   const parsed = parseProjectLinks(saved, { spaceId: storedSpaceId, topicZoneId })
   const legacyOrigin = parsed.legacyOrigin ?? (legacyStored ? {
     sourceSpaceId: storedSpaceId, sourceRevision: parsed.revision
