@@ -9,6 +9,8 @@
 .topic-navigation-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
 .topic-navigation-panel__topics, .topic-navigation-panel__knowledge { min-height: 0; flex: 1; overflow: auto; }
 .topic-navigation-panel__topics { display: flex; flex-direction: column; }
+.topic-navigation-panel__topics > .project-view-links { flex-shrink: 0; }
+.topic-navigation-panel__topics > .workspace-topics-panel { flex: 1; min-height: 0; }
 .topic-navigation-panel__topics[hidden], .topic-navigation-panel__knowledge[hidden] { display: none; }
 .topic-navigation-panel > .surface-mode-switch { flex-shrink: 0; }
 .workspace-tool-explorer--directory-first { --topic-files-header-height: 34px; }
