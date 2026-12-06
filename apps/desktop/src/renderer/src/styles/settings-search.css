@@ -35,6 +35,6 @@
   .settings-sidebar > header { grid-column: 1; grid-row: 1; }
   .settings-section-picker { grid-column: 2; grid-row: 1; }
   .settings-search { grid-column: 1 / -1; }
-  .settings-page:has(.settings-content__header[data-picker-title]:not(:has(.settings-content__description))) .settings-section-picker { width: calc(100% - 32px); }
+  .settings-page:has([data-settings-active="overview"]) .settings-sidebar { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 32px; }
 }
 @media (prefers-reduced-motion: reduce) { [data-settings-search-highlight] { animation: none; } }

@@ -40,7 +40,7 @@
 .settings-nav-group[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .settings-nav-items { padding-top: var(--sp-1); }
 .settings-nav-items[hidden] { display: none; }
-.settings-sidebar nav { margin-top: var(--sp-4); min-height: 0; flex: 1; padding: var(--sp-2) var(--sp-4) var(--sp-6); overflow: auto; scrollbar-gutter: stable; }
+.settings-sidebar nav { margin-top: var(--sp-4); min-height: 0; flex: 1; padding: var(--sp-2) var(--sp-4) 20px; overflow: auto; scrollbar-gutter: stable; }
 .settings-sidebar nav button[data-settings-target] { width: 100%; min-height: 28px; display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: transparent; text-align: left; cursor: pointer; }
 .settings-sidebar nav .settings-nav-items button[data-settings-target] { padding-left: var(--sp-5); }
 .settings-nav-children { margin: 2px 0 5px 24px; padding-left: 6px; border-left: 1px solid var(--line-soft); }

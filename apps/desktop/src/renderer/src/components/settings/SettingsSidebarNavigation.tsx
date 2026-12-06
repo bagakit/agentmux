@@ -47,8 +47,10 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
     pendingScroll.current = false
     const bounds = container.getBoundingClientRect()
     const row = target.getBoundingClientRect()
+    // The workbench launcher floats over the bottom-left of the last row.
+    const bottom = bounds.bottom - (parseFloat(getComputedStyle(container).paddingBottom) || 0)
     if (row.top < bounds.top) container.scrollTop += row.top - bounds.top
-    else if (row.bottom > bounds.bottom) container.scrollTop += row.bottom - bounds.bottom
+    else if (row.bottom > bottom) container.scrollTop += row.bottom - bottom
   }, [visible, selected, searching, navigationKey, expanded, collapsedDomains])
 
   return <nav ref={nav} aria-label="Settings sections">

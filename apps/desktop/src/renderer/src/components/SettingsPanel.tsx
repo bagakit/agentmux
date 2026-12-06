@@ -389,7 +389,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
         <DropdownMenu.Root modal={false} open={visible && sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
           <DropdownMenu.Trigger asChild>
             <button type="button" className="settings-section-picker" aria-label={recovery.issue ? 'Settings section, this Mac’s Node needs attention' : 'Settings section'} disabled={!navGroups.length}><span>
-              {!showResults && currentSection?.branch && <small className="settings-branch">{currentSection.branch}</small>}
+              {!showResults && (subpage || currentSection?.branch) && <small className="settings-branch">{subpage ? currentSection?.title : currentSection?.branch}</small>}
               {navGroups.length ? showResults ? section.title : library?.title ?? subpage?.title ?? section.title : 'No matches'}
             </span>{recovery.issue ? <LocalNodeRecoveryDot /> : null}<ThemeNavigationDownIcon size={13} /></button>
           </DropdownMenu.Trigger>
