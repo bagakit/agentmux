@@ -30,15 +30,14 @@ export async function observeLocalFolder(address: string | LocalFolderIdentity):
   }
 }
 
-/** A mount locator can change. A different known volume never inherits a Workspace. */
-export function sameLocalFolder(saved: LocalFolderIdentity, observed: LocalFolderIdentity | undefined,
-    fixedSurveyAddress = false): boolean {
-  if (!observed || saved.inode !== observed.inode || saved.birthTime !== observed.birthTime) return false
+/** A mount locator can change. Only the recorded canonical address may
+ * bootstrap a missing volume UUID across mounts, never a move or redirect. */
+export function sameLocalFolder(workspace: WorkspaceRecord, location: FolderLocation): boolean {
+  const saved = workspace.folderIdentity, observed = location.folderIdentity
+  if (!saved || saved.inode !== observed.inode || saved.birthTime !== observed.birthTime) return false
   if (saved.volumeUuid) return saved.volumeUuid === observed.volumeUuid
-  // A dedicated Survey directory is selected by the original Host and exact canonical
-  // address. Without a saved UUID, this permits refreshing only its mount device.
   return saved.volume[1] === observed.volume[1] && (saved.volume[0] === observed.volume[0] ||
-    fixedSurveyAddress && observed.volumeUuid !== undefined)
+    workspace.path === location.path && observed.volumeUuid !== undefined)
 }
 
 export function localFolderLocation(workspace: WorkspaceRecord, path: string, observation: FolderLocation | undefined): WorkspaceRecord {
@@ -58,9 +57,9 @@ export async function checkLocalFolder(workspaceId: string, owner: ConfigOwner):
     return workspace ? { status: 'current', workspace } : { status: 'current' }
   }
   const observed = await observeLocalFolder(original.path)
-  const location = !saved || sameLocalFolder(saved, observed?.folderIdentity) ? observed : await observeLocalFolder(saved)
+  const location = !saved || observed && sameLocalFolder(original, observed) ? observed : await observeLocalFolder(saved)
   if (!configValuesEqual(owner.current.workspaces.find(item => item.id === workspaceId), original)) return current()
-  if (!location || saved && !sameLocalFolder(saved, location.folderIdentity)) {
+  if (!location || saved && !sameLocalFolder(original, location)) {
     return saved && observed ? { status: 'unconfirmed', message: 'The registered path now points to a different folder. Choose a new folder for the original Workspace.' }
       : current()
   }

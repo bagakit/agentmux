@@ -48,13 +48,13 @@ export async function registerWorkspace(
     }
     if (location) {
       const atPath = findWorkspaceByLocation(current.workspaces, input.hostId, location.path)
-      if (atPath?.folderIdentity && !sameLocalFolder(atPath.folderIdentity, location.folderIdentity, fixedAddress && atPath.path === input.path)) {
+      if (atPath?.folderIdentity && !sameLocalFolder(atPath, location)) {
         invalid(fixedAddress
           ? 'The original Survey folder could not be verified. Restore it at this address before retrying.'
           : 'This registered path now points to a different folder. Choose a new folder from the original Workspace to change its directory.')
       }
       const original = atPath ?? current.workspaces.find(workspace => workspace.hostId === input.hostId && !workspace.closeout &&
-        workspace.folderIdentity && sameLocalFolder(workspace.folderIdentity, location.folderIdentity))
+        sameLocalFolder(workspace, location))
       if (original && isFolderWorkspace(original) && !isScratchWorkspaceId(original.id) && original.id !== NOTES_WORKSPACE_ID) {
         const updated = localFolderLocation(original, location.path, location)
         selectedId = updated.id
