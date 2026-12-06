@@ -111,6 +111,7 @@ import { agentInputDeliveryKey, isHumanPromptAdmission, validateAgentInputWaitRe
 import { parseFileUploadIdentity, parseFileUploadParams, parseFileUploadResult } from './public-rpc-files.js';
 
 import { isDeepStrictEqual } from 'node:util'
+import { homeZoneId } from './space-identity.js'
 import { projectTopicZoneId, isProjectTopic } from './project-topic.js'
 import { assertAgentMuxSpatialGraph } from './spatial-graph.js'
 import { normalizeAgentTimelineMutation } from './session-timeline.js'
@@ -1299,6 +1300,58 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
       case 'notebook.graph': { parseNotebookGraph(p, parseNotebookObservationParams(input)); break }
       case 'notebook.resolve': { parseNotebookResolveResult(p, parseNotebookResolveParams(input)); break }
 
+      case 'project.ls': {
+        record(p, ['revision', 'projects', 'topics'])
+        count(p.revision, true)
+        if (p.revision === 0) fail()
+        const members = new Map<string, { topics: Set<string>; hostId: unknown; managed: boolean }>()
+        const seen = new Set<string>()
+        const keys = (v: unknown): Set<string> => {
+          const ids = new Set<string>()
+          array(v, item => {
+            string(item)
+            if (ids.has(item as string)) fail()
+            ids.add(item as string)
+          })
+          return ids
+        }
+        array(p.projects, item => {
+          const row = record(item, ['spaceId', 'hostId', 'name', 'directoryPath', 'categoryId', 'zoneIds', 'topicZoneIds'])
+          string(row.spaceId); string(row.hostId); text(row.name); string(row.directoryPath)
+          if (row.categoryId !== undefined) string(row.categoryId)
+          if (input.spaceId !== undefined && input.spaceId !== row.spaceId || members.has(row.spaceId as string)) fail()
+          const zones = keys(row.zoneIds), topics = keys(row.topicZoneIds)
+          for (const id of topics) if (!zones.has(id)) fail()
+          members.set(row.spaceId as string, { topics, hostId: row.hostId, managed: row.categoryId !== undefined })
+        })
+        array(p.topics, item => {
+          const row = record(item, ['topicId', 'zoneId', 'spaceIds', 'ownerSpaceId', 'source', 'title', 'archived', 'hostId', 'workspaceId', 'directoryPath'])
+          string(row.topicId); string(row.zoneId); string(row.workspaceId); string(row.ownerSpaceId, true)
+          string(row.hostId, true); string(row.directoryPath, true); member(row.source, ['directory', 'managed'])
+          if (row.title !== null) text(row.title)
+          if (row.archived !== null) bool(row.archived)
+          const id = row.zoneId as string, owners = keys(row.spaceIds)
+          if (seen.has(id) || row.ownerSpaceId !== null && !owners.has(row.ownerSpaceId as string) ||
+              input.spaceId !== undefined && !owners.has(input.spaceId as string)) fail()
+          if (row.source === 'directory' && (!isProjectTopic({ topicId: row.topicId, title: row.title, archived: row.archived }) ||
+              projectTopicZoneId(row.topicId as string) !== id)) fail()
+          const owner = row.ownerSpaceId === null ? undefined : members.get(row.ownerSpaceId as string)
+          if (owner && row.hostId !== null && owner.hostId !== row.hostId) fail()
+          if (row.source === 'managed') {
+            const address: unknown = JSON.parse(id)
+            if (!Array.isArray(address) || typeof address[0] !== 'string' || !address[0] || homeZoneId(address[0]) !== id ||
+                owner && (!owner.managed || row.hostId === null)) fail()
+          }
+          for (const space of owners) {
+            if (input.spaceId !== undefined && space !== input.spaceId) continue
+            if (!members.get(space)?.topics.delete(id)) fail()
+          }
+          seen.add(id)
+        })
+        if (p.revision === null && (members.size || seen.size)) fail()
+        for (const { topics } of members.values()) if (topics.size) fail()
+        break
+      }
       case 'space.project-topic.create': {
         const fields = ['spaceId', 'sourceZoneId', 'topicId', 'title', 'expectedRevision']
         const target = record(input, fields)

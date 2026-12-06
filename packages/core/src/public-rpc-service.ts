@@ -179,6 +179,7 @@ import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type Agent
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
 import { AgentMuxSpatialStateStore, spatialCatalog, spatialAgentLocationCatalog, resolveSpatialRegion } from './spatial-state.js'
+import { projectCatalog } from './project-model.js'
 import { addProjectTopic, planProjectTopicMutation, projectTopicZoneId } from './project-topic.js'
 import { spatialDirectoryCatalog } from './spatial-graph.js'
 import { displayLabel, type AgentMuxNameContext } from './display-label.js'
@@ -551,6 +552,7 @@ const NATIVE_FIELDS = {
   'space.link.ensure': ['target','operationId'], 'space.link.resolve': ['address'],
   'space.snapshot': ['reference'], 'space.apply': ['reference','expectedRevision','changes'], 'space.watch': ['reference','after'],
   'space.project-topic.create': ['spaceId','sourceZoneId','topicId','title','expectedRevision'],
+  'project.ls': ['spaceId'],
   'space.state': [], 'space.commit': ['expectedRevision','graph','allowEntityRemoval','removedProjectGroupIds'],
   'space.agent-locations': ['runtimeId','agentSessionIds'],
   'space.resolve': ['tabId','regionId','direction'],
@@ -4438,6 +4440,22 @@ export class AgentMuxRpcService {
         const graph = addProjectTopic(current.graph, input)
         const saved = await this.spatial.commit({ expectedRevision: input.expectedRevision, graph })
         result = { ...input, zoneId: projectTopicZoneId(input.topicId), revision: saved.revision, diskDurability: 'confirmed' }
+        break
+      }
+      case 'project.ls': {
+        const scope = p.spaceId === undefined ? undefined : rpcString(p.spaceId, 'Project Space')
+        const state = await this.spatial.read()
+        if (!state) {
+          result = { revision: null, projects: [], topics: [] }
+          break
+        }
+        const catalog = projectCatalog(state.graph)
+        // Keep original ownership and references even in a scoped view.
+        result = scope === undefined ? { revision: state.revision, ...catalog } : {
+          revision: state.revision,
+          projects: catalog.projects.filter(project => project.spaceId === scope),
+          topics: catalog.topics.filter(topic => topic.spaceIds.includes(scope))
+        }
         break
       }
       case 'space.state': result = {state:await this.spatial.readForLayout()}; break
