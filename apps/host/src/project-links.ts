@@ -1,4 +1,6 @@
-import { AgentMuxError, parseProjectLinks, projectLinkKeyForSpace, projectLinksResourceEquivalent, projectLinksResourceKey, projectMarkdownSections,
+import {
+  AgentMuxError, legacyProjectLinksResourceKey, parseProjectLinks, projectLinkKeyForSpace,
+  projectLinksResourceEquivalent, projectLinksResourceKey, projectMarkdownSections,
   type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore, type ProjectLinkChange, type ProjectLinks,
   type ProjectLinksLegacyOrigin, type ProjectLinksQuery, type ProjectSessionLink, type ProjectSectionLink } from '@agentmux/core'
 import { isProjectSpace, projectZoneTopic, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
@@ -8,18 +10,44 @@ import { confirmsProjectFile, projectFileResource } from './project-resource.js'
 import { DOCUMENT_MAX_BYTES } from './knowledge-budget.js'
 
 type Graph = Readonly<AgentMuxSpatialGraph>
+type LinkState = { listing: ProjectLinks; storageSpaceId: string; legacyOrigin?: ProjectLinksLegacyOrigin }
+type Content = { files: FileReadOwner; workspace(id: string): WorkspaceRecord | undefined }
 
 function changed(): never {
   throw new AgentMuxError('Check the original project Topic, link revision and target. Existing links and workfaces are kept.', 'PROJECT_LINK_CHANGED')
 }
 
-function current(graph: Graph, { spaceId, topicZoneId }: ProjectLinksQuery): ProjectLinks {
+// A transfer moves the Topic's own Zone binding. Other targets retain their original Space.
+function transferredLinks(graph: Graph, zone: Graph['zones'][number], saved: ProjectLinks, spaceId: string,
+  content: Content, knownOrigin: boolean) {
+  const source = graph.spaces.find(space => space.spaceId === saved.spaceId)
+  const confirmed = knownOrigin && isProjectSpace(graph, source) && source.hostId === zone.hostId && zone.kind !== 'unknown'
+  const workspace = content.workspace(zone.workspaceId)
+  const existing = new Set(saved.links.map(link => projectLinkKeyForSpace(link, saved.spaceId)))
+  let storageSpaceId = spaceId
+  const links = saved.links.map(link => {
+    const original = link.targetSpaceId === undefined ? { ...link, targetSpaceId: saved.spaceId } : link
+    if (!confirmed || link.kind !== 'section' || original.targetSpaceId !== saved.spaceId ||
+        link.target.hostId !== zone.hostId || link.target.zoneId !== zone.zoneId ||
+        link.target.workspaceId !== zone.workspaceId || link.target.zonePath !== zone.directoryPath) return original
+    const moved = { ...link, targetSpaceId: spaceId }
+    // Retain both references for individual removal if an explicit destination already exists.
+    if (existing.has(projectLinkKeyForSpace(moved, spaceId))) return original
+    // An unrelated edit must not erase the origin while the Workspace is unavailable.
+    if (!workspace) storageSpaceId = saved.spaceId
+    return workspace?.hostId === zone.hostId && workspace.path === link.target.workspacePath ? moved : original
+  })
+  return { links, storageSpaceId }
+}
+
+function current(graph: Graph, { spaceId, topicZoneId }: ProjectLinksQuery, content: Content): LinkState {
   const zone = graph.zones.find(value => value.zoneId === topicZoneId)
   if (!zone || projectZoneTopic(graph, zone)?.ownerSpaceId !== spaceId) changed()
   const stableKey = projectLinksResourceKey(topicZoneId)
   let saved = graph.resources[stableKey]
-  let legacyStored = false
-  if (saved === undefined) {
+  const legacyStored = saved === undefined
+  let singleLegacyKey: string | undefined
+  if (legacyStored) {
     const legacy = Object.entries(graph.resources).filter(([key]) => {
       if (!key.startsWith('owned:project-links:')) return false
       try {
@@ -31,21 +59,19 @@ function current(graph: Graph, { spaceId, topicZoneId }: ProjectLinksQuery): Pro
     })
     if (legacy.length > 1 && legacy.slice(1).some(([, value]) => !projectLinksResourceEquivalent(legacy[0]![1], value))) changed()
     saved = legacy[0]?.[1]
-    legacyStored = saved !== undefined
+    if (legacy.length === 1) singleLegacyKey = legacy[0]![0]
   }
-  if (saved === undefined) return { spaceId, topicZoneId, revision: 0, links: [] }
+  if (saved === undefined) return { listing: { spaceId, topicZoneId, revision: 0, links: [] }, storageSpaceId: spaceId }
   const storedSpaceId = saved && typeof saved === 'object' && !Array.isArray(saved) &&
     typeof saved.spaceId === 'string' ? saved.spaceId : spaceId
   const parsed = parseProjectLinks(saved, { spaceId: storedSpaceId, topicZoneId })
   const legacyOrigin = parsed.legacyOrigin ?? (legacyStored ? {
     sourceSpaceId: storedSpaceId, sourceRevision: parsed.revision
   } : undefined)
-  const links = spaceId === storedSpaceId ? parsed.links :
-    parsed.links.map(link => link.targetSpaceId === undefined ? { ...link, targetSpaceId: storedSpaceId } : link)
-  const { legacyOrigin: _legacyOrigin, ...publicLinks } = parsed
-  const result = { ...publicLinks, spaceId, links }
-  if (legacyOrigin) Object.defineProperty(result, '__legacyOrigin', { value: legacyOrigin, enumerable: false })
-  return result
+  const knownOrigin = !legacyStored || singleLegacyKey === legacyProjectLinksResourceKey(parsed)
+  const { links, storageSpaceId } = spaceId === storedSpaceId ? { links: parsed.links, storageSpaceId: spaceId }
+    : transferredLinks(graph, zone, parsed, spaceId, content, knownOrigin)
+  return { listing: { spaceId, topicZoneId, revision: parsed.revision, links }, storageSpaceId, ...(legacyOrigin ? { legacyOrigin } : {}) }
 }
 
 // Check the original Zone, even for two worktrees with identical names or branches.
@@ -95,15 +121,12 @@ function confirmSession(graph: Graph, sourceSpaceId: string, link: ProjectSessio
 
 /** A Topic owns only references. Lists and removals remain usable when a target is offline. */
 export async function projectLinks(input: ProjectLinksQuery | ProjectLinkChange,
-  content: { files: FileReadOwner; workspace(id: string): WorkspaceRecord | undefined },
+  content: Content,
   spatial: AgentMuxSpatialStateStore, context?: AgentMuxRpcCallContext) {
   const state = await spatial.read()
   if (!state) changed()
-  const previous = current(state.graph, input)
-  if (!('action' in input)) {
-    const { __legacyOrigin: _legacyOrigin, ...publicPrevious } = previous as ProjectLinks & { __legacyOrigin?: ProjectLinksLegacyOrigin }
-    return publicPrevious
-  }
+  const { listing: previous, storageSpaceId, legacyOrigin } = current(state.graph, input, content)
+  if (!('action' in input)) return previous
   const { spaceId, topicZoneId, link, action, expectedRevision } = input
   const identity = projectLinkKeyForSpace(link, spaceId)
   const remaining = previous.links.filter(item => projectLinkKeyForSpace(item, spaceId) !== identity)
@@ -120,16 +143,17 @@ export async function projectLinks(input: ProjectLinksQuery | ProjectLinkChange,
       }
     }
   }
-  const origin = (previous as ProjectLinks & { __legacyOrigin?: ProjectLinksLegacyOrigin }).__legacyOrigin
-  const next = { spaceId, topicZoneId, revision: expectedRevision + 1, links: action === 'add' ? [...remaining, link] : remaining,
-    ...(origin ? { legacyOrigin: origin } : {}) }
+  // New implicit links still refer to the caller's current Space when the stored origin is older.
+  const added = storageSpaceId !== spaceId && link.targetSpaceId === undefined ? { ...link, targetSpaceId: spaceId } : link
+  const next = { spaceId: storageSpaceId, topicZoneId, revision: expectedRevision + 1,
+    links: action === 'add' ? [...remaining, added] : remaining, ...(legacyOrigin ? { legacyOrigin } : {}) }
   const { diskDurability } = await spatial.commitOwnedResource({ key: projectLinksResourceKey(topicZoneId), value: next, assertCurrent: async graph => {
     context?.signal?.throwIfAborted()
     await context?.assertCurrent?.()
-    if (current(graph, input).revision !== expectedRevision) changed()
+    if (current(graph, input, content).listing.revision !== expectedRevision) changed()
     if (action === 'add' && input.link.kind !== 'session') targetResource(graph, input)
     if (action === 'add' && input.link.kind === 'session') confirmSession(graph, input.spaceId, input.link)
   } })
   const { legacyOrigin: _legacyOrigin, ...publicNext } = next
-  return { ...publicNext, diskDurability }
+  return { ...publicNext, spaceId, diskDurability }
 }

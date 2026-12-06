@@ -3,7 +3,7 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import {
-  PROJECT_SECTION_MAX_BYTES, projectLinkKey, projectMarkdownSections, sameTopicKnowledgeResource,
+  PROJECT_SECTION_MAX_BYTES, projectLinkKeyForSpace, projectMarkdownSections, sameTopicKnowledgeResource,
   type ProjectLinks, type ProjectSectionLink, type TopicKnowledgeResource
 } from '@agentmux/core/control'
 import { api } from '../lib/api'
@@ -82,15 +82,15 @@ export function ProjectSections({ spaceId, topic, file, refresh, resolve, local,
     } finally { if (active.current) setBusy(false) }
   }
   const attached = links?.links?.filter((link): link is ProjectSectionLink => link.kind === 'section') ?? []
-  const linked = new Set(attached.map(projectLinkKey))
+  const linked = new Map(attached.map(link => [projectLinkKeyForSpace(link, spaceId), link]))
   if (!file && !attached.length && !issue) return null
   function row(link: ProjectSectionLink, entry?: Heading) {
     const { heading, target, path } = link
-    const key = projectLinkKey(link)
-    const exists = linked.has(key)
+    const key = projectLinkKeyForSpace(link, spaceId)
+    const saved = linked.get(key)
     const location = target.hostId + ' · ' + target.zonePath.replace(/\/$/,'') + '/' + path
     const inPlace = (link.targetSpaceId ?? spaceId) === spaceId && local(target)
-    const Action = exists ? Unlink : Link
+    const Action = saved ? Unlink : Link
     return <div className="project-knowledge__line" key={entry?.line ?? key}>
       <button type="button" className="topic-knowledge-row" disabled={entry?.repeated}
         aria-label={(inPlace ? 'Edit original section ' : 'Locate and edit original section ') + heading}
@@ -102,9 +102,9 @@ export function ProjectSections({ spaceId, topic, file, refresh, resolve, local,
         onClick={()=>void copyTextToClipboard(JSON.stringify(link),error=>setIssue(presentError(error))).then(ok=>{ if (ok) setCopied(heading) })}>
         <Copy size={13}/>
       </IconButton>}
-      {links && (!entry?.repeated || exists) && <IconButton type="button" disabled={busy}
-        title={exists ? 'Unlink from this Topic' : 'Link to this Topic'} aria-label={(exists ? 'Unlink section ' : 'Link section ') + heading}
-        onClick={()=>void change(link, exists ? 'remove' : 'add')}><Action size={13}/></IconButton>}
+      {links && (!entry?.repeated || saved) && <IconButton type="button" disabled={busy}
+        title={saved ? 'Unlink from this Topic' : 'Link to this Topic'} aria-label={(saved ? 'Unlink section ' : 'Link section ') + heading}
+        onClick={()=>void change(saved ?? link, saved ? 'remove' : 'add')}><Action size={13}/></IconButton>}
     </div>
   }
   return <section className="project-sections" aria-label="Markdown sections">
