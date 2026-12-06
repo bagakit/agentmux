@@ -102,7 +102,12 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   }
   const grant = { ...ref,target,source,userId:'local' as const }
   await expect(asMain.call('context.subscribe',grant)).rejects.toThrow()
-  expect((await cli('subscribe',grant)).source).toEqual(source)
+  await expect(asMain.call('context.sources', { source })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const originalSource = await rpc.call('context.source', { source, enabled: true, retention: 'full' })
+  expect(await cli('sources', { source })).toEqual({ sources: [originalSource], next: null })
+  await expect(rpc.call('context.subscribe', { ...grant, expectedRetention: 'metadata' })).rejects.toThrow(/retention/)
+  expect((await rpc.call('context.ls', { target })).subscriptions).toEqual([])
+  expect((await cli('subscribe', { ...grant, expectedRetention: 'full' })).source).toEqual(source)
   const enable = { ...ref, target, enabled: true }
   await expect(asMain.call('automation.hook',enable)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   const controls = {executable:true,delegated:false,rules:[],context:{receiving:true,read:'full',retention:'full',archive:false}}

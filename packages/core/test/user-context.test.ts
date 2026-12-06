@@ -47,6 +47,12 @@ it('pins the original item, scope and exact disclosure separately from a send',(
   const target={spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'a',workspacePath:'/a'}}
   const grant={...ref,userId:'local' as const,target,source,scope:{read:'summary' as const,range:{from:10,to:30}}}
   expect(parseUserContextParams('context.subscribe',grant)).toEqual(grant)
+  for (const expectedRetention of ['metadata', 'full']) {
+    const guarded = { ...grant, expectedRetention }
+    expect(parseUserContextParams('context.subscribe', guarded)).toEqual(guarded)
+  }
+  for (const expectedRetention of ['summary', null, true])
+    expect(() => parseUserContextParams('context.subscribe', { ...grant, expectedRetention })).toThrow()
   for (const scope of [{read:'send'},{read:'summary',range:{from:30,to:10}},{read:'full',approve:true}])
     expect(()=>parseUserContextParams('context.subscribe',{...grant,scope})).toThrow()
   const sub={...grant,active:true,pending:false,reviewed:0,collectedAt:null,more:false,issue:null}

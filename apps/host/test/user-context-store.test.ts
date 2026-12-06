@@ -39,6 +39,31 @@ function fixture() {
     restart() { owner.close(); owner = open() } }
 }
 
+test.each([false, true])('a grant checks the exact saved retention at commit, receiving %s', async receiving => {
+  const f = fixture()
+  const other = { ...source, accountId: 'bob' }
+  const save = (retention: 'metadata' | 'full') => f.owner.call('context.source', { source, enabled: true, retention }, person)
+  const request = { ...grant, receiving, expectedRetention: 'metadata' as const, scope: { read: 'full' as const } }
+  await f.owner.call('context.source', { source: other, enabled: true, retention: 'metadata' }, person)
+  await expect(f.owner.call('context.subscribe', request, person)).rejects.toThrow(/retention/)
+  await save('metadata')
+  // A second action changes retention while the original Home permission is being checked.
+  await expect(f.owner.call('context.subscribe', request, { assertCurrent: async () => { await save('full') } })).rejects.toThrow(/retention/)
+  expect((await f.owner.call('context.ls', { target }, person)).subscriptions).toEqual([])
+  const before = await save('metadata')
+  await f.owner.call('context.collect', { source }, person)
+  const page = await f.owner.call('context.sources', { source }, person)
+  expect(page.sources[0]?.revision).not.toBe(before.revision)
+  const accepted = await f.owner.call('context.subscribe', request, person)
+  expect(accepted).toMatchObject({ source, target, receiving, active: true })
+  expect(accepted).not.toHaveProperty('expectedRetention')
+  await save('full')
+  f.restart()
+  expect(await f.owner.call('context.subscribe', request, person)).toEqual(accepted)
+  await f.owner.call('context.revoke', ref, person)
+  expect((await f.owner.call('context.subscribe', request, person)).active).toBe(false)
+})
+
 test('a durable page precedes its cursor, duplicates are ignored, independent consumption survives restart and source failure', async () => {
   const f = fixture()
   await f.owner.call('context.subscribe',grant,person)

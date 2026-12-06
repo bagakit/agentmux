@@ -93,11 +93,21 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
       more: false, issue: null, collectedAt: null, coverage: 'unknown', range: null }
     return saved as UserContextResultMap[M]
   }
-  if (method === 'context.sources') return { sources: [
-    { source: slack, revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
-    { source: { ...cli, channelId: 'oc_design_history' }, revision: 'demo-cli', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
-    { source: pausedSource, revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
-  ], next: null } as UserContextResultMap[M]
+  if (method === 'context.sources') {
+    const sources: UserContextResultMap['context.sources']['sources'] = [
+      { source: slack, revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
+      { source: { ...cli, channelId: 'oc_design_history' }, revision: 'demo-cli', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
+      { source: pausedSource, revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
+    ]
+    const exact = (input as UserContextParamsMap['context.sources']).source
+    if (!exact) return { sources, next: null } as UserContextResultMap[M]
+    const row = sources.find(({ source }) => source.adapterId === exact.adapterId &&
+      source.accountId === exact.accountId && source.channelId === exact.channelId)
+    if (!row) throw new Error('Unexpected saved source')
+    // The CLI source changed between choosing the list entry and confirming the grant.
+    if (row.source.adapterId === cli.adapterId) row.retention = 'full'
+    return { sources: [row], next: null } as UserContextResultMap[M]
+  }
   if (method === 'context.history') return { source: slack, events: [{ ...note, sequence: 8, truncated: false }], next: null } as UserContextResultMap[M]
   if (method === 'context.item') return { source: slack, event: note, sequence: 8 } as UserContextResultMap[M]
   if (method === 'context.ls' && 'target' in input) {

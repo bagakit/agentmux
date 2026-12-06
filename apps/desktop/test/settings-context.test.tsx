@@ -493,23 +493,117 @@ it('grants a saved source from its exact page, opting in separately, and restore
   context.mockResolvedValueOnce({ sources: [], next: source })
   await click('Use a saved source')
   expect(context.mock.calls.at(-1)).toEqual(['context.sources', {}])
-  context.mockResolvedValueOnce({ sources: [{ source: slack, retention: 'metadata', enabled: false, coverage: 'unknown',
-    more: false, range: null, revision: 'r1', collectedAt: null, issue: null }], next: null })
+  const page: UserContextResultMap['context.sources'] = { sources: [{ source: slack, retention: 'metadata', enabled: false, coverage: 'unknown',
+    more: false, range: null, revision: 'r1', collectedAt: null, issue: null }], next: null }
+  context.mockResolvedValueOnce(page)
   await click('Next sources')
   expect(context.mock.calls.at(-1)).toEqual(['context.sources', { after: source }])
+  context.mockResolvedValueOnce(page)
   await choose('Saved source', '0')
+  expect(context.mock.calls.at(-1)).toEqual(['context.sources', { source: slack }])
   expect(dom.container.textContent).toContain('Only metadata is kept')
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Start receiving now"]')?.checked).toBe(false)
   await dom.click('[aria-label="Start receiving now"]')
   expect(dom.container.textContent).toContain('Allow reading, subscription sync and enabled hooks.')
   await click('Grant read access')
   expect(calls[3]).toEqual(['context.subscribe', { target: (calls[0]![1] as UserContextParamsMap['context.ls']).target,
-    subscriptionId: expect.any(String), source: slack, scope: { read: 'metadata' }, receiving: true, userId: 'local' }])
+    subscriptionId: expect.any(String), source: slack, expectedRetention: 'metadata', scope: { read: 'metadata' }, receiving: true, userId: 'local' }])
   await click('Check a new account')
   expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain(source.channelId)
   expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('Reviews')
   expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Reading level"]')?.value).toBe('summary')
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Start receiving now"]')?.checked).toBe(false)
+})
+
+function savedGrantFixture() {
+  const invoke = vi.mocked(api.userContext.call)
+  const original = invoke.getMockImplementation()!
+  const saved: UserContextResultMap['context.sources']['sources'][number] = {
+    source, enabled: true, retention: 'metadata', coverage: 'unknown', revision: 'a', issue: null, collectedAt: null, more: false, range: null
+  }
+  const exact = vi.fn(async () => ({ sources: [{ ...saved }], next: null }))
+  const other = { ...saved, source: { ...source, accountId: 'ou_other' } }
+  invoke.mockImplementation(async (method, input) => {
+    if (method !== 'context.sources') return original(method, input)
+    if ('source' in input) {
+      expect(input.source).toEqual(source)
+      return exact()
+    }
+    return 'after' in input ? { sources: [{ ...saved }], next: null } : { sources: [other], next: other.source }
+  })
+  return { saved, exact, invoke }
+}
+
+async function chooseSavedGrant() {
+  await click('Use a saved source')
+  await click('Next sources')
+  await choose('Saved source', '0')
+  await choose('Reading level', 'full')
+}
+
+it.each([false, true])('rechecks a saved source off the first page and keeps the Home and draft, receiving %s', async receiving => {
+  const { saved, exact } = savedGrantFixture()
+  directory(2)
+  await render(<Access {...props} />)
+  await select(1)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  await chooseSavedGrant()
+  if (receiving) await dom.click('[aria-label="Start receiving now"]')
+  expect(dom.container.textContent).toContain('Only metadata is kept')
+  await select(2)
+  expect(dom.container.textContent).not.toContain('Only metadata is kept')
+  await select(1)
+  expect(dom.container.textContent).toContain('Only metadata is kept')
+  await render(<Access {...props} active={false} />)
+  saved.retention = 'full'
+  const pending = deferred<Awaited<ReturnType<typeof exact>>>()
+  exact.mockReturnValueOnce(pending.promise)
+  await render(<Access {...props} />)
+  expect(dom.container.textContent).toContain('Checking saved source')
+  expect(dom.container.textContent).not.toContain('Only metadata is kept')
+  await click('Grant read access')
+  await act(async () => pending.resolve({ sources: [saved], next: null }))
+  expect(dom.container.textContent).toContain('New records may include full messages')
+  await click('Grant read access')
+  expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
+  await click('Use current retention')
+  await click('Grant read access')
+  expect(calls.filter(([method]) => method === 'context.subscribe')).toEqual([['context.subscribe', {
+    subscriptionId: expect.any(String), target, userId: 'local', source, scope: { read: 'full' }, expectedRetention: 'full', receiving
+  }]])
+})
+
+it('preserves dates through a failed lookup and a policy race at submission, without retrying the grant', async () => {
+  const { exact, saved, invoke } = savedGrantFixture()
+  await render(<Access {...props} />)
+  await chooseSavedGrant()
+  await choose('History access', 'range')
+  const [from, to] = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
+  const start = localMinute(1, 9), end = localMinute(2, 10)
+  await type(start, from!)
+  await type(end, to!)
+  await render(<Access {...props} active={false} />)
+  exact.mockRejectedValueOnce(new Error('Source offline')).mockResolvedValueOnce({ sources: [], next: null })
+  await render(<Access {...props} />)
+  expect(dom.container.textContent).toContain('Source offline')
+  await click('Retry source')
+  expect(dom.container.textContent).toContain('Saved source unavailable')
+  await click('Grant read access')
+  expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
+  saved.revision = 'page-advanced'
+  await click('Retry source')
+  const conflict = deferred<ContextSubscription>()
+  invoke.mockReturnValueOnce(conflict.promise)
+  await click('Grant read access')
+  expect(invoke.mock.calls.at(-1)).toMatchObject(['context.subscribe', { source, expectedRetention: 'metadata' }])
+  saved.retention = 'full'
+  await act(async () => conflict.reject(new Error('Changed at commit')))
+  expect(dom.container.textContent).toContain('Retention changed')
+  await click('Use current retention')
+  await click('Grant read access')
+  expect(calls.filter(([method]) => method === 'context.subscribe')).toEqual([['context.subscribe', expect.objectContaining({
+    source, expectedRetention: 'full', scope: { read: 'full', range: { from: Date.parse(start), to: Date.parse(end) } }
+  })]])
 })
 
 it('changes receiving on one exact grant only after confirmation, preserves review position and checks a failed resume', async () => {

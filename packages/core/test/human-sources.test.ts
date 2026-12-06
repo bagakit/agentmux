@@ -21,6 +21,9 @@ const event = { id: 'msg', at: range.from, updatedAt: 1100, kind: 'text', sender
 const preview = { ...event, sequence: 3, truncated: false }
 const history = { source, events: [preview], next: 3 }
 const inputs = {
+  'context.query': { sources: [source] },
+  'context.around': { ref: { source, sequence: 3 } },
+  'context.discover': { adapterId: source.adapterId, accountId: source.accountId },
   'context.accounts': { adapterId: source.adapterId },
   'context.account': { adapterId: source.adapterId, accountId: source.accountId },
   'context.connectors': {},
@@ -31,6 +34,9 @@ const inputs = {
   'context.item': { source, sequence: 3 }
 } satisfies HumanSourceParamsMap
 const outputs = {
+  'context.query': { sources: [status], items: [], through: 0, more: false },
+  'context.around': { items: [{ ref: inputs['context.around'].ref, event, truncated: false }], moreBefore: false, moreAfter: false },
+  'context.discover': { ...inputs['context.discover'], conversations: [{ channelId: source.channelId }], next: null },
   'context.accounts': { adapterId: source.adapterId, accountIds: [source.accountId], custom: false, hasDefault: false },
   'context.account': { adapterId: source.adapterId, accountId: source.accountId },
   'context.connectors': { connectors: [
@@ -45,9 +51,25 @@ const outputs = {
 } satisfies HumanSourceResultMap
 const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 
+it('checks one exact source independently of pagination, including a missing source', () => {
+  const input = params('context.sources', { source })
+  expect(input).toEqual({ source })
+  for (const sources of [[], [status]]) {
+    const page = { sources, next: null }
+    expect(result('context.sources', page, input)).toEqual(page)
+  }
+  for (const wrong of [other, { ...source, adapterId: 'other' }, { ...source, channelId: 'other' }])
+    expect(() => result('context.sources', { sources: [{ ...status, source: wrong }], next: null }, input)).toThrow()
+  expect(() => result('context.sources', { sources: [status], next: source }, input)).toThrow()
+  expect(() => params('context.sources', { source, after: other })).toThrow()
+  expect(() => params('context.sources', { source: { channelId: 'discussion' } })).toThrow()
+})
+
 it('discovers each local-only source method in the group, offline help and module guide', () => {
   const group = agentMuxCliGroupHelp('context'), guide = agentMuxModuleSkill('context')
   expect(agentMuxCommandHelp('context.source', 'full')).toContain('expectedPolicy')
+  expect(agentMuxCommandHelp('context.subscribe', 'full')).toContain('expectedRetention')
+  expect(guide).toContain('expectedRetention')
   expect(guide).toContain('expectedPolicy')
   for (const method of methods) {
     const command = method.replace('.', ' ')
