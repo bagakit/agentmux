@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { originalTopicAddress } from '../src/shared/space-addresses'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { useAppStore } from '../src/renderer/src/store'
-import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import type { AgentSessionRecoveryCandidate, SessionSnapshot } from '../src/shared/contracts'
+import { sessionRecoveryReplyUnconfirmed } from '../src/shared/session-recovery-result'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
 const dom = composerDOM()
@@ -37,8 +39,8 @@ it('renders a Project home and routes actions through existing Topic and Workspa
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: project.hostId, repoPath: project.path, branches: [] })
   const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
-  const create = vi.fn(async () => {})
-  const open = vi.fn(async () => {})
+  const create = vi.fn(async () => topic)
+  const open = vi.fn(async () => true)
   const selectWorkspace = vi.fn(async () => {})
   const setWorkspaceTool = vi.fn()
   const setWorkspaceGitView = vi.fn()
@@ -110,7 +112,7 @@ it('opens the current project Knowledge view and hides Git when no repository is
 it('gives an empty Project one creation action without repeating the Topic entry', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
-  const create = vi.fn(async () => {})
+  const create = vi.fn(async () => topic)
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [scratch] },
     topicCategories: [category],
@@ -135,7 +137,7 @@ it('gives an empty Project one creation action without repeating the Topic entry
 it('does not create a Topic for a retained project from another device', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
-  const create = vi.fn(async () => {})
+  const create = vi.fn(async () => topic)
   const remote = { ...category, hostId: 'remote', spaceId: JSON.stringify(['remote', category.directoryPath]) }
   const reportError = vi.fn()
   useAppStore.setState({
@@ -163,7 +165,7 @@ it('does not create a Topic for a retained project from another device', async (
 it('keeps Topic creation unknown until the first directory result is confirmed', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
-  const create = vi.fn(async () => {})
+  const create = vi.fn(async () => topic)
   const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: null, error: null, reading: true }
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [scratch] },
@@ -193,7 +195,7 @@ it('keeps Topic creation unknown until the first directory result is confirmed',
 it('preserves existing Topics through a read failure and restores creation after recovery', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
-  const create = vi.fn(async () => {})
+  const create = vi.fn(async () => topic)
   const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
   const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, discoveryError: 'Directory read unavailable', reading: false }
   useAppStore.setState({
@@ -339,8 +341,8 @@ it('keeps a discovered Topic openable while its project count remains unconfirme
     spaceId: JSON.stringify(['local', fixturePath('projects/other')]),
     directoryPath: fixturePath('projects/other'), title: 'Other research' }
   const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
-  const open = vi.fn(async () => {})
-  const create = vi.fn(async () => {})
+  const open = vi.fn(async () => true)
+  const create = vi.fn(async () => topic)
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [scratch] },
     topicCategories: [projectB],
@@ -419,7 +421,7 @@ it.each([
 it('opens an existing Topic when there is no recent or recoverable session', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
-  const open = vi.fn(async () => {})
+  const open = vi.fn(async () => true)
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [scratch] },
     topicCategories: [category],
@@ -442,48 +444,129 @@ it('opens an existing Topic when there is no recent or recoverable session', asy
   expect(open).toHaveBeenCalledWith(topic.id, scratch.id)
 })
 
-it('puts a recoverable Project session in the next-step action', async () => {
+const original = { ...composerSession(), workspacePath: topic.physicalDirectoryPath }
+const candidate: AgentSessionRecoveryCandidate = {
+  ...original.control, workspacePath: original.workspacePath, label: 'Design session', providerId: original.providerId,
+  executorId: original.executorId, capabilities: original.capabilities, createdAt: original.createdAt, updatedAt: original.updatedAt
+}
+const resume = () => dom.click('[aria-label="Resume Design session"]')
+
+async function renderRecovery(recoveryCandidates: AgentSessionRecoveryCandidate[], sessions: SessionSnapshot[] = []) {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
-  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const reportError = vi.fn()
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category], spaceObjectIcons: {}, sessions, recoveryCandidates, reportError,
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
+    spaceZoneBindings: { [originalTopicAddress(scratch, topic, {})!.zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  return reportError
+}
+
+it('recovers only the selected Host and directory when other candidates share its Session ID', async () => {
+  const recover = vi.spyOn(api.sessions, 'recover')
+    .mockRejectedValueOnce(sessionRecoveryReplyUnconfirmed(new Error('Reply lost')))
+    .mockResolvedValue({ kind: 'reattachable', session: original })
+  const report = await renderRecovery([{ ...candidate, hostId: 'remote' }, { ...candidate, workspacePath: project.path },
+    { ...candidate, run: { runId: 'prior-run' } }, { ...candidate, updatedAt: candidate.updatedAt + 1 }])
+  await resume()
+  expect(recover).toHaveBeenCalledTimes(2)
+  expect(recover.mock.calls[0]).toEqual([original.control, original.workspacePath, expect.any(String), { trigger: 'manual' }])
+  expect(recover.mock.calls[1]).toEqual(recover.mock.calls[0])
+  expect(useAppStore.getState().sessions).toMatchObject([{ control: original.control, workspacePath: original.workspacePath, processState: 'running' }])
+  expect(dom.draft()).toBe('Keep my draft')
+  expect(report).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['another Host', [{ ...original, hostId: 'remote', control: { ...original.control, hostId: 'remote' } }]],
+  ['another directory', [{ ...original, workspacePath: project.path }]],
+  ['another control', [{ ...original, control: { ...original.control, agentSessionId: 'other' } }]],
+  ['ambiguous views', [original, { ...original, hostId: 'remote', control: { ...original.control, hostId: 'remote' } }]]
+] as const)('keeps a healthy projection on %s and permits retry on the original Session', async (_source, sessions) => {
+  const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'reattachable', session: original })
+  const stop = vi.spyOn(api.sessions, 'stop')
+  const report = await renderRecovery([candidate], [...sessions])
+  const before = useAppStore.getState()
+  await resume()
+  expect(recover).not.toHaveBeenCalled()
+  expect(report).toHaveBeenCalledTimes(1)
+  expect(useAppStore.getState().sessions).toBe(before.sessions)
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+  expect(dom.container.textContent).toContain('Recovery needs another review')
+  await act(async () => useAppStore.setState({ sessions: [original] }))
+  await resume()
+  expect(recover).toHaveBeenCalledExactlyOnceWith(original.control, original.workspacePath, expect.any(String), { trigger: 'manual' })
+  expect(stop).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('does not retry an unconfirmed recovery after the original Run changes', async () => {
+  let reject!: (cause: Error) => void
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+    .mockResolvedValue({ kind: 'reattachable', session: original })
+  const report = await renderRecovery([candidate], [original])
+  await resume()
+  const next = { ...original, control: { ...original.control, run: { runId: 'current-run' } } }
+  await act(async () => {
+    useAppStore.setState({ sessions: [next] })
+    reject(sessionRecoveryReplyUnconfirmed(new Error('Reply lost')))
+  })
+  expect(recover).toHaveBeenCalledTimes(1)
+  expect(useAppStore.getState().sessions).toEqual([next])
+  expect(dom.container.textContent).toContain('Recovery is not confirmed yet')
+  expect(dom.draft()).toBe('Keep my draft')
+  expect(report).not.toHaveBeenCalled()
+})
+
+it('uses a newer projection of the same Session and rejects a reply for another directory', async () => {
+  const current = { ...original, control: { ...original.control, run: { runId: 'current-run' } } }
+  const recover = vi.spyOn(api.sessions, 'recover')
+    .mockResolvedValueOnce({ kind: 'reattachable', session: { ...current, workspacePath: project.path } })
+    .mockResolvedValueOnce({ kind: 'reattachable', session: current })
+  const report = await renderRecovery([candidate], [current])
+  await resume()
+  expect(recover.mock.calls[0]?.[0]).toEqual(current.control)
+  expect(useAppStore.getState().sessions).toEqual([current])
+  expect(report).toHaveBeenCalledTimes(1)
+  expect(dom.container.textContent).toContain('Recovery is not confirmed yet')
+  await resume()
+  expect(recover.mock.calls[1]?.[0]).toEqual(current.control)
+  expect(dom.container.textContent).not.toContain('Recovery is not confirmed yet')
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it.each(['Session', 'Run'])('isolates pending recovery feedback when the selected %s changes', async changed => {
   let resolveAFirst: ((value: undefined) => void) | undefined
   let resolveASecond: ((value: undefined) => void) | undefined
   const candidateA = {
+    ...candidate,
     agentSessionId: 'recovery-session-a',
     hostId: category.hostId,
     workspacePath: topic.physicalDirectoryPath,
     label: 'Design direction session A',
     updatedAt: 42
-  } as never
+  }
   const candidateB = {
-    agentSessionId: 'recovery-session-b',
-    hostId: category.hostId,
-    workspacePath: topic.physicalDirectoryPath,
+    ...candidateA,
+    ...(changed === 'Run' ? { run: { runId: 'another-run' } } : { agentSessionId: 'recovery-session-b' }),
     label: 'Design direction session B',
     updatedAt: 84
-  } as never
+  }
   const recover = vi.fn((sessionId: string) => sessionId === 'recovery-session-a'
     ? new Promise<undefined>(resolve => {
       if (recover.mock.calls.filter(([id]) => id === 'recovery-session-a').length === 1) resolveAFirst = resolve
       else resolveASecond = resolve
     })
     : Promise.resolve(undefined))
-  useAppStore.setState({
-    config: { ...composerConfig, workspaces: [scratch] },
-    topicCategories: [category],
-    spaceObjectIcons: {},
-    sessions: [],
-    recoveryCandidates: [candidateA],
-    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
-    spaceZoneBindings: { [originalTopicAddress(scratch, topic, {})!.zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
-    recoverSession: recover,
-    reportError: vi.fn(),
-    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
-  })
-  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  useAppStore.setState({ recoverSession: recover })
+  await renderRecovery([candidateA])
 
   expect(dom.container.textContent).toContain('Resume your work')
   await dom.click('[aria-label="Resume Design direction session A"]')
-  expect(recover).toHaveBeenCalledWith('recovery-session-a')
+  expect(recover.mock.calls[0]?.[0]).toBe(candidateA.agentSessionId)
   await act(async () => useAppStore.setState({ recoveryCandidates: [candidateA, candidateB] }))
   expect(dom.container.querySelector('[aria-label="Resume Design direction session B"]')).not.toBeNull()
   expect(dom.container.textContent).not.toContain('Restoring the original workface')
