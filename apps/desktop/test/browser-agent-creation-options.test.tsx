@@ -6,11 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppConfig } from '../src/shared/contracts'
 import { BrowserAgentCreationOptionsDialog } from '../src/renderer/src/components/BrowserAgentCreationOptions'
 import { BrowserOperationStatus } from '../src/renderer/src/components/BrowserOperationSurface'
+import { BrowserPane } from '../src/renderer/src/components/BrowserPane'
+import { api } from '../src/renderer/src/lib/api'
 import { browserAgentCreationContext, browserAgentCreationDraftKey, createBrowserAgent } from '../src/renderer/src/lib/browser-agent-creation'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { createWorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import { executeSpatialControl, type SpatialControlPorts } from '../src/renderer/src/lib/space-agent-control'
+import { createClientUiRoot } from './helpers/client-ui-render'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 const initial = useAppStore.getState(), originalLauncher = useLauncherState.getState()
@@ -52,6 +56,42 @@ async function mount(element: ReturnType<typeof createElement>) {
 const context = () => browserAgentCreationContext(useAppStore.getState(), 'workspace', 'codex')
 
 describe('Browser Agent options keep the original creation and task', () => {
+  it.each(['before registration', 'with a retained request'] as const)('offers the right setup action %s', async phase => {
+    const { browser } = seed()
+    const retained = phase === 'with a retained request'
+    const tab = { ...browser, workspaceId: '__scratch__', ...(retained ? { agentCreationRequestId: 'original' } : {}) }
+    const inspect = vi.fn(async (_request: unknown) => ({ operation: 'space.inspect', request: { known: false } }))
+    const scratch = { id: tab.workspaceId, hostId: 'local', name: 'Scratch', path: '/scratch', kind: 'folder' as const }
+    useAppStore.setState({ config: { ...config, workspaces: [...config.workspaces, scratch] },
+      tabs: { tab: createWorkbenchTab('tab', tab) }, executeControl: inspect } as never)
+    vi.spyOn(api.browser, 'create').mockResolvedValue(tab)
+    vi.spyOn(api.browser, 'restore').mockResolvedValue(tab)
+    const prepare = vi.spyOn(api.browser, 'prepareAgentWorkspace').mockResolvedValue({
+      source: { browserId: tab.browserId, workspaceId: tab.workspaceId, mode: 'normal', profileId: 'profile' },
+      scope: 'survey-profile', outcome: 'unconfirmed', directory: { hostId: 'local', path: '/survey/profile', status: 'confirmed' },
+      registration: 'unconfirmed', workspace: null, issue: { step: 'registration', message: 'The original folder could not be confirmed.' }
+    })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createClientUiRoot(host)
+    cleanups.push(async () => { await act(async () => root.unmount()); host.remove() })
+    await act(async () => root.render(<WorkbenchPresentationContext.Provider value={{ active: true, surface: 'survey', reference: source, retainedRegionId: source.regionId }}>
+      <BrowserPane tab={tab} visible />
+    </WorkbenchPresentationContext.Provider>))
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="在右侧创建 Agent"]')!.click())
+    const notice = host.querySelector('.service-window')!
+    expect(notice.querySelector('.service-window__mode')?.textContent).toContain(retained ? 'original Agent request original' : 'no Agent was created')
+    expect(notice.querySelector('.service-window__restore')?.textContent).toBe(retained
+      ? 'Continue on this page with the original request.' : 'Try again on this page to create an Agent.')
+    const action = notice.querySelector('button')!
+    expect(action.textContent).toBe(retained ? 'Check Agent setup' : 'Retry Agent setup')
+    await act(async () => action.click())
+    expect(prepare).toHaveBeenCalledTimes(retained ? 0 : 2)
+    expect(inspect).toHaveBeenCalledTimes(retained ? 2 : 0)
+    for (const [request] of inspect.mock.calls) expect(request).toMatchObject({ operation: 'space.inspect', target: { requestId: 'original' } })
+    expect(useAppStore.getState().tabs.tab?.regions.region).toBe(tab)
+  })
+
   it('uses the offered Executor and exact source, sends the selected split, and retains all task text in the original intent', async () => {
     const { executeControl } = seed(), task = '  Keep my exact words.\n' + 'More detail. '.repeat(1500)
     await expect(createBrowserAgent('browser', source, undefined, { executorId: 'claude', split: 'down', task,
