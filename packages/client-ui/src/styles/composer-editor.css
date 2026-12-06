@@ -62,10 +62,13 @@
 .composer-long-paste-toggle {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
   font: inherit; inline-size: 24px; block-size: 1.2em; margin: 0 var(--sp-2); padding: 0;
-  border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: var(--surface-2); cursor: pointer;
+  border: 0; border-radius: var(--radius-sm); color: var(--blue); background: transparent; cursor: pointer;
 }
-.composer-long-paste-toggle:disabled { opacity: .6; cursor: default; }
-.composer-long-paste-toggle:enabled:hover { color: var(--text); background: var(--surface-3); }
+.composer-long-paste-toggle:disabled { color: var(--text-3); cursor: default; }
+@media (hover: hover) {
+  .composer-long-paste-toggle:enabled:hover:not(:active) > svg { scale: 1.14; }
+}
+.composer-long-paste-toggle:enabled:active { color: var(--text); }
 .composer-long-paste-toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
 .composer-image.composer-image-preparation {
   gap: 1px; padding: 0 1px; border-radius: 4px; background: var(--surface-2);
