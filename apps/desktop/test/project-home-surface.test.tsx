@@ -390,6 +390,32 @@ it('surfaces a Topic directory read error without discarding the project entry',
   expect(dom.container.querySelector('[aria-label="Open Design direction"]')).not.toBeNull()
 })
 
+it.each([
+  ['file-ahead', { kind: 'mote' as const }, 'topic', 1],
+  ['binding-ahead', {}, 'mote', 1],
+  ['active Mote', { kind: 'mote' as const }, 'mote', 0]
+] as const)('keeps Home coherent for %s Topic metadata', async (_label, topicFields, bindingKind, expectedCount) => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
+  const observed = { ...topic, ...topicFields }
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [observed], error: null, discoveryError: null, reading: false } },
+    spaceZoneBindings: { [zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: bindingKind, relations: { [category.spaceId]: true } } },
+    reportError: vi.fn(),
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+
+  expect(dom.container.textContent).toContain(`${expectedCount} ${expectedCount === 1 ? 'Topic' : 'Topics'}`)
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]') !== null).toBe(expectedCount === 0)
+})
+
 it('opens an existing Topic when there is no recent or recoverable session', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
