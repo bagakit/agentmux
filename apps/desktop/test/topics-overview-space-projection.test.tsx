@@ -113,19 +113,25 @@ function element<T extends HTMLElement = HTMLElement>(selector: string): T {
   expect(result, `Missing product control: ${selector}`).not.toBeNull()
   return result!
 }
+async function renameInput(title: string): Promise<HTMLInputElement> {
+  const selector = `[aria-label="Rename ${title}"]`
+  await vi.waitFor(() => expect(container.querySelector(selector)).not.toBeNull())
+  return element<HTMLInputElement>(selector)
+}
 async function selectMenuItem(item: HTMLElement): Promise<void> {
   await act(async () => {
-    item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
-    item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }))
-    item.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+    item.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
   })
 }
 async function openTopicActionsMenu(title: string): Promise<void> {
   const trigger = element<HTMLButtonElement>(`[aria-label="Actions for ${title}"]`)
-  trigger.focus()
-  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerover', {
-    bubbles: true, pointerType: 'mouse', buttons: 0
-  })))
+  await act(async () => {
+    trigger.focus()
+    trigger.dispatchEvent(new PointerEvent('pointerover', {
+      bubbles: true, pointerType: 'mouse', buttons: 0
+    }))
+  })
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -257,23 +263,94 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     fixture.state.renameScratchTopic.mockReturnValue(saving)
     await render()
 
-    await act(async () => element('[data-topic-id="view:rename-first"] .workspace-topic-entry')
+    await act(async () => element('[data-topic-id="view:rename-first"].workspace-topic-entry')
       .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
     const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    await act(async () => menu.find(item => item.textContent === 'Rename Topic')!.click())
-    const input = element<HTMLInputElement>('[aria-label="Rename Rename first"]')
+    await selectMenuItem(menu.find(item => item.textContent === 'Rename Topic')!)
+    const input = await renameInput('Rename first')
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Renamed first')
     await act(async () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     })
     expect(fixture.state.renameScratchTopic).toHaveBeenCalledWith('view:rename-first', 'Renamed first', workspace.id)
-    expect(element('[data-topic-id="view:rename-first"] .workspace-topic-entry').tabIndex).toBe(0)
-    expect(element('[data-topic-id="view:rename-second"] .workspace-topic-entry').tabIndex).toBe(0)
+    expect(await renameInput('Rename first')).toBeDefined()
+    expect(element('[data-topic-id="view:rename-second"].workspace-topic-entry').tabIndex).toBe(0)
 
-    await act(async () => element('[data-topic-id="view:rename-second"] .workspace-topic-entry').click())
+    await act(async () => element('[data-topic-id="view:rename-second"].workspace-topic-entry').click())
     expect(fixture.state.openScratchTopic).toHaveBeenCalledWith(second.id, workspace.id)
     await act(async () => release())
+  })
+
+  it('keeps a newer Topic draft when an older rename succeeds later', async () => {
+    const first = topic('view:rename-success-first', 'Rename success first', '')
+    const second = topic('view:rename-success-second', 'Rename success second', '')
+    fixture.snapshots = [first, second]
+    let resolveFirst!: () => void
+    const firstSave = new Promise<void>(resolve => { resolveFirst = resolve })
+    fixture.state.renameScratchTopic.mockImplementation(async topicId => {
+      if (topicId === first.id) await firstSave
+    })
+    await renderPanel()
+
+    await openTopicActionsMenu(first.title)
+    let menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    await selectMenuItem(menu.find(item => item.textContent === 'Rename Topic')!)
+    const firstInput = await renameInput(first.title)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(firstInput, 'Saved first')
+    await act(async () => {
+      firstInput.dispatchEvent(new Event('input', { bubbles: true }))
+      firstInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+
+    await openTopicActionsMenu(second.title)
+    menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    await selectMenuItem(menu.find(item => item.textContent === 'Rename Topic')!)
+    const secondInput = await renameInput(second.title)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(secondInput, 'Keep second draft')
+    await act(async () => secondInput.dispatchEvent(new Event('input', { bubbles: true })))
+
+    await act(async () => resolveFirst())
+    expect(element<HTMLInputElement>(`[aria-label="Rename ${second.title}"]`).value).toBe('Keep second draft')
+  })
+
+  it('keeps a newer Topic draft and shows an older rename failure on its own row', async () => {
+    const first = topic('view:rename-failure-first', 'Rename failure first', '')
+    const second = topic('view:rename-failure-second', 'Rename failure second', '')
+    fixture.snapshots = [first, second]
+    let rejectFirst!: (cause: Error) => void
+    const firstSave = new Promise<void>((resolve, reject) => { rejectFirst = reject })
+    fixture.state.renameScratchTopic.mockImplementation(async topicId => {
+      if (topicId === first.id) await firstSave
+    })
+    await renderPanel()
+
+    await openTopicActionsMenu(first.title)
+    let menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    await selectMenuItem(menu.find(item => item.textContent === 'Rename Topic')!)
+    const firstInput = await renameInput(first.title)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(firstInput, 'Failed first')
+    await act(async () => {
+      firstInput.dispatchEvent(new Event('input', { bubbles: true }))
+      firstInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+
+    await openTopicActionsMenu(second.title)
+    menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    await selectMenuItem(menu.find(item => item.textContent === 'Rename Topic')!)
+    const secondInput = await renameInput(second.title)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(secondInput, 'Keep second draft')
+    await act(async () => secondInput.dispatchEvent(new Event('input', { bubbles: true })))
+
+    await act(async () => {
+      rejectFirst(new Error('first rename failed'))
+      await firstSave.catch(() => undefined)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(element<HTMLInputElement>(`[aria-label="Rename ${second.title}"]`).value).toBe('Keep second draft')
+    expect(element('[data-topic-operation="rename:view:rename-failure-first"]').textContent)
+      .toContain('first rename failed')
   })
 
   it('keeps other Topic navigation and tab order available during a Topic Wiki save', async () => {
@@ -287,15 +364,15 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     vi.mocked(api.scratch.setWikiEnabled).mockReturnValue(saving)
     await render()
 
-    await act(async () => element('[data-topic-id="view:wiki-first"] .workspace-topic-entry')
+    await act(async () => element('[data-topic-id="view:wiki-first"].workspace-topic-entry')
       .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
     const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     await act(async () => menu.find(item => item.textContent === 'Disable Topic Wiki')!.click())
     expect(api.scratch.setWikiEnabled).toHaveBeenCalledWith(workspace.id, first.id, false)
-    expect(element('[data-topic-id="view:wiki-first"] .workspace-topic-entry').tabIndex).toBe(0)
-    expect(element('[data-topic-id="view:wiki-second"] .workspace-topic-entry').tabIndex).toBe(0)
+    expect(element('[data-topic-id="view:wiki-first"].workspace-topic-entry').tabIndex).toBe(0)
+    expect(element('[data-topic-id="view:wiki-second"].workspace-topic-entry').tabIndex).toBe(0)
 
-    await act(async () => element('[data-topic-id="view:wiki-second"] .workspace-topic-entry').click())
+    await act(async () => element('[data-topic-id="view:wiki-second"].workspace-topic-entry').click())
     expect(fixture.state.openScratchTopic).toHaveBeenCalledWith(second.id, workspace.id)
     await act(async () => release())
   })
