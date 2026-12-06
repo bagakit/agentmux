@@ -97,7 +97,7 @@ function sourcePlugin(mode, loadedSourceInputs, sourceMutations) {
         code = code.replace(keywordAnchor, '          globalThis.__composerPerformance?.recordDecorations?.("keyword", decorations.length)\n          return decorations\n        }\n      }\n    }\n  })\n}')
       }
       if (sourceId.endsWith('/composer-long-paste.ts')) {
-        const foldAnchor = '  return { from, to, expanded, locked, decorations: DecorationSet.create(doc, decorations) }'
+        const foldAnchor = '  return { from, to, anchor, expanded, locked, decorations: DecorationSet.create(doc, decorations) }'
         assert.equal(code.split(foldAnchor).length, 2, 'Fold decoration return anchor must be unique')
         code = code.replace(foldAnchor, '  globalThis.__composerPerformance?.recordFold?.(expanded, decorations.length)\n  return { from, to, expanded, locked, decorations: DecorationSet.create(doc, decorations) }')
       }
