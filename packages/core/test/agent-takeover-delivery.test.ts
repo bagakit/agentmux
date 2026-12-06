@@ -148,20 +148,18 @@ it('finds one original handoff from either participant by RPC and CLI without se
   expect((await f.client.readAgentSession('neighbor'))?.creation).toEqual(existing.creation)
 })
 
-it('requires an explicit continuation after a pending input, transfers before closing and reopens both original receipts', async () => {
+it('follows a saved input once, holds closure after a refused transfer and continues only on request', async () => {
   const { f, request, completed, state, inspect } = await fixture()
   Object.assign(request.source, { automationOperationId: 'original-transfer', closeOperationId: 'original-stop' })
   const stop = vi.spyOn(f.client, 'stopAgent')
   const submit = vi.spyOn(f.client, 'submitAgentPrompt')
   state.fail = true
   const delivery = await f.rpc.call('agent.takeover.deliver', request)
-  expect(delivery).toMatchObject({ handoff: 'unconfirmed', inputStatus: 'waiting' })
+  expect(delivery).toMatchObject({ handoff: 'confirmed', inputStatus: 'terminal-confirmed',
+    issues: [expect.stringContaining('Original owner refused')] })
   expect(delivery.sourceStop).toBeUndefined()
   await completed()
-  expect(state.advances).toBe(0)
   expect(stop).not.toHaveBeenCalled()
-  const refused = await f.rpc.call('agent.takeover.deliver', request)
-  expect(refused).toMatchObject({ handoff: 'confirmed', issues: [expect.stringContaining('Original owner refused')] })
   expect(state.advances).toBe(1)
   expect(stop).not.toHaveBeenCalled()
   state.fail = false
@@ -181,11 +179,31 @@ it('requires an explicit continuation after a pending input, transfers before cl
   expect(submit).toHaveBeenCalledOnce()
 })
 
+it('settles transfer and closure on the original submit without a second click or a global stream', async () => {
+  const { f, request, inspect, state } = await fixture()
+  Object.assign(request.source, { automationOperationId: 'one-transfer', closeOperationId: 'one-stop' })
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+  const observe = vi.spyOn(f.client, 'onAgentInputReceipt')
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  const result = await f.rpc.call('agent.takeover.deliver', request)
+  expect(result).toMatchObject({ handoff: 'confirmed', automationTransfer: { operationId: 'one-transfer' },
+    sourceStop: { operationId: 'one-stop' }, issues: [] })
+  expect(observe).toHaveBeenCalledOnce()
+  expect(observe.mock.calls[0]![0]).toEqual(result.inputKey)
+  expect((await inspect()).sourceStop?.operationId).toBe('one-stop')
+  expect(submit).toHaveBeenCalledOnce()
+  expect(stop).toHaveBeenCalledOnce()
+  expect(state.advances).toBe(1)
+})
+
 it('distinguishes a serving PTY from structured prompt admission when confirming an existing handoff', async () => {
   const { f, request, existing, completed, inspect } = await fixture()
   request.source.closeOperationId = 'after-pty-confirmed'
   const submit = vi.spyOn(f.client, 'submitAgentPrompt')
-  await f.rpc.call('agent.takeover.deliver', request)
+  // Simulate a transport without live receipt observation. Intake remains
+  // usable and an explicit continuation must recheck the current target.
+  vi.spyOn(f.client, 'onAgentInputReceipt').mockImplementationOnce(() => { throw new Error('No live receipts') })
+  expect(await f.rpc.call('agent.takeover.deliver', request)).toMatchObject({ handoff: 'unconfirmed', inputStatus: 'waiting' })
   expect((await completed()).inputStatus).toBe('terminal-confirmed')
   const current = await f.client.statusAgent(existing.agentSessionId)
   const service = { revision: 1, owner: { type: 'serving' }, output: { type: 'serving' }, terminalFault: null,
@@ -209,7 +227,10 @@ it('holds source actions after PTY delivery until the original native identity i
   Object.assign(request.source, { automationOperationId: 'transfer-after-save', closeOperationId: 'close-after-save' })
   const submit = vi.spyOn(f.client, 'submitAgentPrompt')
   const stop = vi.spyOn(f.client, 'stopAgent')
-  await f.rpc.call('agent.takeover.deliver', request)
+  // Simulate a transport without live receipt observation. Intake remains
+  // usable and an explicit continuation must recheck the current target.
+  vi.spyOn(f.client, 'onAgentInputReceipt').mockImplementationOnce(() => { throw new Error('No live receipts') })
+  expect(await f.rpc.call('agent.takeover.deliver', request)).toMatchObject({ handoff: 'unconfirmed', inputStatus: 'waiting' })
   expect((await completed()).inputStatus).toBe('terminal-confirmed')
   const provider = f.client.providers.get(existing.providerId)
   f.client.providers.replace({ ...provider, catalog: { ...provider.catalog,
@@ -361,7 +382,7 @@ it('resumes the original cross-runtime handoff after a changed context page, the
   const current = await f.rpc.call('agent.context', { hostId: 'local', agentSessionId: 'source' })
   expect(JSON.stringify(current)).not.toContain('original-context-page-1')
   page.mockClear()
-  expect(await deliver()).toMatchObject({ handoff: 'unconfirmed', inputStatus: 'waiting' })
+  expect(await deliver()).toMatchObject({ handoff: 'confirmed', inputStatus: 'terminal-confirmed' })
   expect(page).not.toHaveBeenCalled()
   expect(submit).toHaveBeenCalledTimes(2)
   expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0])
@@ -424,7 +445,7 @@ it('keeps cross-runtime receipts usable when cleanup fails and retries cleanup o
   try {
     const staged = () => db.prepare('SELECT 1 FROM takeover_delivery_pending WHERE operation_id=?').get(request.operationId)
     db.exec("CREATE TRIGGER prevent_release BEFORE DELETE ON takeover_delivery_pending BEGIN SELECT RAISE(ABORT, 'busy'); END")
-    expect(await deliver()).toMatchObject({ inputStatus: 'waiting', issues: [expect.stringContaining('staged copy')] })
+    expect(await deliver()).toMatchObject({ handoff: 'confirmed', inputStatus: 'terminal-confirmed', issues: [expect.stringContaining('staged copy')] })
     await completed()
     expect(await deliver()).toMatchObject({ handoff: 'confirmed', issues: [expect.stringContaining('staged copy')],
       sourceStop: { operationId: request.source.closeOperationId } })
