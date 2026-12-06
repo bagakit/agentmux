@@ -35,14 +35,13 @@ const ThemeActionPinIcon = semanticIconComponent('action.pin')
 const ThemeActionEditNoteIcon = semanticIconComponent('action.edit-note')
 const ThemeActionRestoreIcon = semanticIconComponent('action.restore')
 const ThemeObjectTopicIcon = semanticIconComponent('object.topic')
-const ThemeActionCreateFolderIcon = semanticIconComponent('action.create-folder')
 
 
 /** Filesystem objects and existing Session facts; no separate Space or heat registry. */
 const NO_TOPICS: readonly ScratchTopicSnapshot[] = []
 
-export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, onCreateProject, visible = true }: {
-  workspace: WorkspaceRecord; query?: string; onCreateProject?(invoker: HTMLElement): void; visible?: boolean; icons: SpaceIconOverrides; onChangeIcon(target: SpaceIconTarget): void
+export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, visible = true }: {
+  workspace: WorkspaceRecord; query?: string; visible?: boolean; icons: SpaceIconOverrides; onChangeIcon(target: SpaceIconTarget): void
 }) {
   const displayPath = usePathDisplay()
   const contentPresentation = useSpaceContentPresentation()
@@ -217,8 +216,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, on
     {moteSection(showArchived ? motes : moteDirectoryTopics(motes, 'new-targets'))}
     <div className="space-section space-topics-section"><SpaceSectionHeader label="Topics" count={entries.length} icon={<ThemeObjectTopicIcon size={14} />}
       expanded={false} filtering={filtering} collapsible={false} onToggle={() => {}}
-      onOpen={() => void openOverview()} createLabel="Create project" createIcon={<ThemeActionCreateFolderIcon size={13} />}
-      {...(onCreateProject ? { onCreate: async (invoker: HTMLButtonElement) => onCreateProject(invoker) } : {})} />
+      onOpen={() => void openOverview()} />
       {uncategorized.length ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.length} Topic{uncategorized.length === 1 ? '' : 's'}. Open Topics overview to access them.</p> : null}
     </div>
     {error ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {error}. Existing work surfaces remain available.</div> : null}
