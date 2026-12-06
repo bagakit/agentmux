@@ -24,7 +24,8 @@
 1. 确保运行 Host 的用户能从 PATH 调用 `lark-cli`。配置目录默认是 `~/.lark-cli`，也可由 Host 的 `LARKSUITE_CLI_CONFIG_DIR` 指定绝对路径。使用 CLI 的应用配置和用户登录，不接收环境变量中的临时令牌。
 2. 在 Human Context → Sources → Add source 选择 Lark CLI。也可在 Human Connectors 中选择本机配置。`context.accounts` 对应本机 `profile list` 和 `whoami --as user`，核验时才访问平台。未登录时使用原配置登录后刷新。
 3. 先按需检查[会话](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_list.go)和[消息](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_messages_list.go)的用户权限。示例 `lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"` 依次检查列会话、读群聊、读单聊。只保留需要的范围。需要补授权时由本人用同样的配置和选定范围执行 `auth login`，应用和租户也须允许。AgentMux 不替人申请权限。
-4. 点击 Check account，再浏览会话或输入准确的 `oc_…`，保存来源并按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
+4. 点击 Check account 核对账号。用 Browse conversations 搜索已加载的会话，或用 Enter ID 输入准确的 `oc_…`。
+5. 选择保留内容后点 Save source。默认只保留发件人、时间、标识和类型。要读取正文，先选 Full message。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
 
 [执行器](../../../../packages/connectors/src/human/lark-cli.ts)逐次固定配置和用户身份，核对 `whoami` 和平台 `user_info.open_id`。读取前复查授权，核对配置文件版本，读取后复核配置与账号。如果有人同时改动配置，整页拒收，已发出的 GET 无法收回。CLI 缺少将单次请求原子限定到指定用户 ID 的参数，只开放本人按需读取。后台采集、实时订阅、Hook 和代发均不可用。本人仍可授权 Mote 查阅指定日期的本地归档。
 
