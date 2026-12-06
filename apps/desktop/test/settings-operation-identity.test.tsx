@@ -164,3 +164,30 @@ it('accepts a fractional minute from settings in the new progress form and submi
   await act(async () => form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
   expect(create.mock.calls[0]?.[0]).toMatchObject({ intervalMs: 90_000, prompt: 'Review the current draft' })
 })
+
+it('distinguishes external pages in a partial result, an unsuccessful observation and a confirmed empty directory', async () => {
+  const original = { id: 'external', workspaceId: 'workspace', source: 'external' as const, status: 'ready' as const,
+    url: 'https://example.test/', title: 'Original tab', navigationId: 'navigation', capabilities: ['snapshot' as const] }
+  const read = vi.spyOn(api.browser, 'listTargets')
+    .mockResolvedValueOnce({ coverage: 'complete', targets: [original] })
+    .mockResolvedValueOnce({ coverage: 'partial', targets: [original] })
+    .mockRejectedValueOnce(new Error('Directory unavailable'))
+    .mockResolvedValueOnce({ coverage: 'complete', targets: [] })
+  let refresh!: () => void
+  vi.spyOn(api.browser, 'onTargetsChanged').mockImplementation(listener => { refresh = listener; return () => {} })
+  await panel('browser')
+  await act(async () => {
+    dom.container.querySelector<HTMLElement>('.settings-browser > details summary')!.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  const header = () => dom.container.querySelector('.external-browser-connections header small')?.textContent
+  expect(header()).toBe('1 ready in latest query')
+  await act(async () => refresh())
+  expect(header()).toBe('At least 1 ready in latest query')
+  await act(async () => refresh())
+  expect(header()).toBe('Ready count unconfirmed')
+  expect(dom.container.querySelector('.external-browser-connections')?.textContent).toContain('Original tab')
+  await act(async () => refresh())
+  expect(header()).toBe('0 ready in latest query')
+  expect(read).toHaveBeenCalledTimes(4)
+})
