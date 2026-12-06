@@ -2,6 +2,7 @@ import { act, createRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Editor } from '@tiptap/core'
 import { Node } from '@tiptap/pm/model'
+import { Decoration } from '@tiptap/pm/view'
 import { afterEach, expect, it, vi } from 'vitest'
 import { draftDocument, documentDraft, projectComposerDocument } from '../src/lib/composer-document.js'
 import { ComposerCompletionEditor } from '../src/components/ComposerCompletionEditor.js'
@@ -348,4 +349,57 @@ it('measures the caret once for a whole batch of mounted references and releases
     expect(targets.size).toBe(0)
     expect(batches.size).toBe(0)
   } finally { vi.unstubAllGlobals() }
+})
+
+async function pastePlainText(field: HTMLElement, text: string) {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { items: [], getData: () => text } })
+  await act(async () => { field.dispatchEvent(event) })
+  expect(event.defaultPrevented).toBe(true)
+}
+
+it('keeps the visible ends of a large paste editable without rebuilding its middle on each selection or keystroke', async ({ task }) => {
+  const { field, editor, changed } = await mount('end')
+  const lines = 500, edits = 12
+  const text = Array.from({ length: lines }, (_, i) => 'line ' + i).join('\n')
+  await act(async () => { editor.commands.setTextSelection(1) })
+  await pastePlainText(field, text)
+  const after = editor.state.selection.from
+  const toggle = () => field.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  expect(toggle().getAttribute('aria-expanded')).toBe('false')
+  const build = vi.spyOn(Decoration, 'node')
+  const start = performance.now()
+  for (let i = 0; i < edits; i++) {
+    await act(async () => { editor.commands.setTextSelection(after + i) })
+    await act(async () => { editor.commands.insertContent('!') })
+  }
+  const ms = performance.now() - start
+  const rebuilt = build.mock.calls.filter(([, , attrs]) => attrs.class === 'composer-long-paste-hidden').length
+  Object.assign(task.meta, { benchmark: { foldedPaste: { lines, edits, rebuilt, ms } } })
+  expect(changed).toHaveBeenLastCalledWith(text + '!'.repeat(edits) + 'end')
+  expect(rebuilt).toBe(0)
+  await act(async () => { editor.commands.setTextSelection(3) })
+  expect(toggle().getAttribute('aria-expanded')).toBe('false')
+  await act(async () => { editor.commands.setTextSelection(20) })
+  expect(toggle().getAttribute('aria-expanded')).toBe('true')
+  expect(toggle().disabled).toBe(true)
+  await act(async () => { editor.commands.setTextSelection(after) })
+  expect(toggle().disabled).toBe(false)
+  await act(async () => toggle().click())
+  expect(toggle().getAttribute('aria-expanded')).toBe('false')
+  expect(changed).toHaveBeenCalledTimes(edits + 1)
+})
+
+it('does not split a pasted grapheme or leave empty paragraphs between the visible ends', async () => {
+  const { field, editor, changed } = await mount('')
+  const word = '👩🏽‍💻'
+  const text = 'a'.repeat(79) + word + 'b'.repeat(400)
+  await pastePlainText(field, text)
+  const hidden = field.querySelector<HTMLElement>('.composer-long-paste-hidden')!
+  expect(field.querySelector('p')?.firstChild?.textContent).toBe('a'.repeat(79) + word)
+  expect(hidden.textContent).toBe('b'.repeat(320))
+  await act(async () => { editor.commands.selectAll() })
+  await pastePlainText(field, '甲\n\n\n\n\n乙')
+  expect(field.querySelectorAll('p:not(.composer-long-paste-hidden)')).toHaveLength(2)
+  expect(changed).toHaveBeenLastCalledWith('甲\n\n\n\n\n乙')
 })
