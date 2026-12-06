@@ -30,6 +30,7 @@
 .browser-agent-create-options__optional { color: var(--text-3); font-size: var(--fs-micro); }
 .browser-operation-status[data-phase="running"], .browser-operation-status[data-phase="preparing"] { color: var(--green-2); }
 .browser-operation-status[data-phase="completed"] { color: var(--success); }
+.browser-operation-status[data-checks]:not([data-checks="passed"]) .browser-operation-status__trigger--presence { color: var(--amber-text); }
 .browser-operation-status[data-phase="human"] { color: var(--text-2); }
 .browser-operation-status[data-phase="waiting"], .browser-operation-status[data-phase="unknown"], .browser-operation-status[data-phase="indeterminate"] { color: var(--amber-text); }
 .browser-operation-status[data-phase="failed"] { color: var(--red-text); }

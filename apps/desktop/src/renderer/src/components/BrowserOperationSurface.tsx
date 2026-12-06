@@ -13,6 +13,7 @@ import type {
 } from '@agentmux/browser/model'
 import type { AgentAvatarAppearance, AgentSessionControl, BrowserScriptRunReport } from '../../../shared/contracts'
 import type { BrowserTaskAssetState } from '../../../shared/browser-task-assets'
+import { outcomeStatus, recordedTaskCompletion } from '../lib/browser-task-completion'
 import { SemanticIcon } from './semantic-icons'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { AgentAvatar, ResolvedAgentAvatar } from './AgentAvatar'
@@ -208,6 +209,12 @@ export function BrowserOperationStatus({
       (latestRun.operationIds.at(-1) === operation.id || (latestRun.operationIds.length === 0 && operation.startedAt < latestRun.startedAt))
       : control?.owner === 'human' || (control?.owner === 'agent' && control.activeOperationId === null && latestRun.status === 'waiting-human')) ? latestRun : null
   const waitingForPerson = taskRun?.status === 'waiting-human'
+  // Finishing the operation proves execution only. The selected version owns the checks.
+  const checkedRun = currentDetails && operation?.phase === 'completed' && operation.browserId === browserId &&
+    latestRun?.status === 'completed' && latestRun.operationIds.at(-1) === operation.id &&
+    taskVersion?.completion?.criteria.length ? latestRun : null
+  const outcome = checkedRun ? recordedTaskCompletion(checkedRun, taskAssets?.completion)?.status ?? 'unavailable' : null
+  const checks = outcome ? `Task checks · ${outcomeStatus[outcome]}` : null
   // A linked Agent can change after the last operation. Its result belongs only to history.
   const linked = control?.agent
   const previous = terminal && linked && control?.activeOperationId === null && operation.operator.id !== linked.agentSessionId
@@ -270,17 +277,19 @@ export function BrowserOperationStatus({
   const executorId = showsOperation ? operatorExecutorId : associatedAgent?.executorId
   const presenceState = showsOperation ? operatorState : associatedAgent?.state
   const hasIdentity = Boolean(presenceName && presenceProviderId && executorId)
-  const cue = waitingForPerson && canTakeControl ? 'Agent control' : previous && linkedObservationUnknown && !taskRun ? 'Unconfirmed'
+  const cue = outcome ? outcome === 'passed' ? 'Checks passed' : outcomeStatus[outcome]
+    : waitingForPerson && canTakeControl ? 'Agent control' : previous && linkedObservationUnknown && !taskRun ? 'Unconfirmed'
     : phaseCue ?? (associationUnknown || linkedObservationUnknown ? 'Unconfirmed' : null)
-  const terminalOwner = terminal && !taskRun && !previous && currentDetails ? ownership : null
-  const presenceDescription = [description, linkedName ? `Linked Agent: ${linkedName} · ${associatedAgent?.status}` : associationUnknown ? 'Agent association unconfirmed' : null,
+  const terminalOwner = terminal && !taskRun && (!previous || checkedRun) && currentDetails ? ownership : null
+  const presenceDescription = [description, checks, linkedName ? `Linked Agent: ${linkedName} · ${associatedAgent?.status}` : associationUnknown ? 'Agent association unconfirmed' : null,
     linkedObservationUnknown ? 'Linked Agent observation unconfirmed' : null, history].filter(Boolean).join(' · ')
-  const phaseGlyph = phase === 'idle' ? <ThemeObjectHistoryIcon size={14} aria-hidden="true" />
-    : phase === 'unknown' ? <ThemeStatusWarningIcon size={14} aria-hidden="true" />
+  const phaseGlyph = phase === 'unknown' || (outcome && outcome !== 'passed') ? <ThemeStatusWarningIcon size={14} aria-hidden="true" />
+    : waitingForPerson && canTakeControl ? <ThemeStatusWaitingIcon size={14} aria-hidden="true" />
+    : phase === 'idle' ? <ThemeObjectHistoryIcon size={14} aria-hidden="true" />
     : action ? <SemanticIcon name={action.icon} size={13} /> : <PhaseGlyph phase={phase} current={Boolean(controlled && !terminal)} />
   return (
     <span className="browser-operation-status" data-phase={phase} data-control={control?.owner ?? 'unknown'} data-operation-id={operation?.id}
-      data-task-run-id={taskRun?.id} data-task-version={taskRun?.version}
+      data-task-run-id={taskRun?.id ?? checkedRun?.id} data-task-version={taskRun?.version ?? checkedRun?.version} data-checks={outcome ?? undefined}
       data-human-checkpoint={waitingForPerson ? '' : undefined}>
       {hasIdentity ? <span className="browser-operation-status__face browser-operation-status__face--identity">
         <AgentAvatar label={presenceName} providerId={presenceProviderId} executorId={executorId} appearance={presenceAppearance} state={presenceState} />
@@ -295,7 +304,7 @@ export function BrowserOperationStatus({
               : phaseGlyph}
             {presenceName ? <span className="browser-operation-status__agent" title={presenceName}>{presenceName}</span> : null}
             {cue ? <span className="browser-operation-status__state">
-              {terminalOwner ? <span className="browser-operation-status__owner">{terminalOwner}</span> : null}
+              {terminalOwner ? <span className="browser-operation-status__owner">{control?.owner === 'agent' ? 'Agent input' : 'Your input'}</span> : null}
               <span className="browser-operation-status__cue">{cue}</span>
             </span> : null}
           </button>
@@ -306,6 +315,7 @@ export function BrowserOperationStatus({
               <strong>{taskTitle ?? (showsOperation ? identity : linked ? linkedName ?? 'Linked Agent' : 'Browser activity')}</strong>
               <span>{[label, (terminalOwner || taskRun) && ownership].filter(Boolean).join(' · ')}</span>
               {taskProgress ? <span>{taskProgress}</span> : null}
+              {checks ? <span>{taskVersion?.name} · {checks}</span> : null}
               {handoffHint ? <small>{handoffHint}</small> : null}
               {linked ? <small>Linked to {linkedName ?? linked.agentSessionId} · {associatedAgent?.status ?? 'Current Session observation unconfirmed'} · {linked.hostId}</small> : null}
               {associationUnknown ? <small>Agent association unconfirmed. Choose who should use this page; existing opinions keep their original recipient.</small> : null}
@@ -317,6 +327,8 @@ export function BrowserOperationStatus({
             </DropdownMenu.Label>
             {taskRun && onOpenTaskRun ? <DropdownMenu.Item className="browser-menu__item" aria-label={`Review and continue task v${taskRun.version}`}
               onSelect={() => onOpenTaskRun(taskRun.assetId, taskRun.version)}><ThemeObjectUserIcon size={13} aria-hidden="true" /><span>Review and continue v{taskRun.version}</span></DropdownMenu.Item> : null}
+            {checkedRun && onOpenTaskRun ? <DropdownMenu.Item className="browser-menu__item"
+              onSelect={() => onOpenTaskRun(checkedRun.assetId, checkedRun.version)}><ThemeObjectHistoryIcon size={13} aria-hidden="true" /><span>View task checks · v{checkedRun.version}</span></DropdownMenu.Item> : null}
             {canTakeControl && onTakeControl ? <DropdownMenu.Item className="browser-menu__item" onSelect={() => onTakeControl()}><ThemeActionPanIcon size={13} aria-hidden="true" /><span>Take control</span></DropdownMenu.Item> : null}
             {canReturnControl && onReturnControl ? <DropdownMenu.Item className="browser-menu__item" disabled={handingOffAgent} onSelect={() => onReturnControl()}><ThemeActionReturnControlIcon size={13} aria-hidden="true" /><span>{returnLabel}</span></DropdownMenu.Item> : null}
             {canStop && onStop ? <DropdownMenu.Item className="browser-menu__item" aria-label="Stop browser operation" aria-description={stopLabel} onSelect={() => onStop()}><ThemeActionStopIcon size={12} aria-hidden="true" /><span>{stopLabel}</span></DropdownMenu.Item> : null}

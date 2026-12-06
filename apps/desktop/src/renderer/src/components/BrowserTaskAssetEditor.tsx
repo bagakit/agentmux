@@ -1,5 +1,6 @@
 import { BrowserTaskExtractEditor } from './BrowserTaskExtractEditor'
 import type { BrowserTaskRunCompletion } from '@agentmux/core/control'
+import { outcomeStatus, recordedTaskCompletion } from '../lib/browser-task-completion'
 import { browserTaskStepParameterKeys, renameBrowserTaskParameter } from '../../../shared/browser-task-assets'
 import { BrowserTaskFileDialogEditor, newBrowserTaskParameter } from './BrowserTaskFileDialogEditor'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -31,7 +32,6 @@ const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 const ThemeActionCreateConditionIcon = semanticIconComponent('action.create-condition')
 const ThemeActionSaveIcon = semanticIconComponent('action.save')
 const ThemeActionStartIcon = semanticIconComponent('action.start')
-const outcomeStatus = { passed: 'Passed', 'not-met': 'Not satisfied', unavailable: 'Unconfirmed' } as const
 
 
 type ActionEvent = MouseEvent<HTMLButtonElement>
@@ -66,7 +66,7 @@ type Props = {
 }
 
 /** An editable Client asset inside existing Browser details. Values never enter its draft or versions. */
-export function BrowserTaskAssetEditor({ dialogTypes, asset, assets = [], recording, suggestions, run, renderReliability, renderParallel, batch, batchRuns = [], onRunBatch, onStopBatch, agentHoldsPage, reviewRequest, onReviewRequestConsumed, warning, busy = false, completion: recordedCompletion, onShowResult, onImport, onSaveDraft, onSaveVersion, onLocateStep, onRun, onStop, onVerify }: Props) {
+export function BrowserTaskAssetEditor({ dialogTypes, asset, assets = [], recording, suggestions, run, renderReliability, renderParallel, batch, batchRuns = [], onRunBatch, onStopBatch, agentHoldsPage, reviewRequest, onReviewRequestConsumed, warning, busy = false, completion: result, onShowResult, onImport, onSaveDraft, onSaveVersion, onLocateStep, onRun, onStop, onVerify }: Props) {
   const [draft, setDraft] = useState<BrowserTaskContent | null>(asset?.draft ?? null)
   const [versionNumber, setVersionNumber] = useState(asset?.versions.at(-1)?.version ?? 0)
   const [values, setValues] = useState<Record<string, string>>({})
@@ -86,6 +86,7 @@ export function BrowserTaskAssetEditor({ dialogTypes, asset, assets = [], record
   const version = asset?.versions.find(item => item.version === versionNumber)
   const selectedBatch = batch?.version === versionNumber ? batch : null
   const actualRun = run && asset && run.assetId === asset.id && run.browserId === asset.browserId ? run : null
+  const recordedCompletion = recordedTaskCompletion(actualRun, result)
   const runningVersion = asset?.versions.find(item => item.version === actualRun?.version)
   const checkpoint = actualRun?.pendingCheckpointId ? runningVersion?.steps.find(step => step.id === actualRun.pendingCheckpointId) : null
   const continuing = Boolean(actualRun && actualRun.version === versionNumber && (actualRun.status === 'ready' || actualRun.status === 'waiting-human'))
@@ -184,7 +185,7 @@ export function BrowserTaskAssetEditor({ dialogTypes, asset, assets = [], record
       {actualRun.completionWarning ? <p>{actualRun.completionWarning}</p> : null}
       <BrowserTaskSubflowProgress run={actualRun} assets={availableAssets} runs={batchRuns} />
       {actualRun.branchDecisions?.map(fact => <small key={fact.stepId} data-task-condition-result={fact.result}>{runningVersion?.steps.find(step => step.id === fact.stepId)?.label || 'Condition'} · {fact.result}{fact.result !== 'unknown' ? fact.nextStepId ? ` → ${runningVersion?.steps.find(step => step.id === fact.nextStepId)?.label || fact.nextStepId}` : ' → finished path' : ' · no path chosen'}</small>)}
-      {recordedCompletion?.runId === actualRun.id ? <div data-task-recorded-outcome={recordedCompletion.status}>
+      {recordedCompletion ? <div data-task-recorded-outcome={recordedCompletion.status}>
         <div className="browser-task-asset__outcome-heading"><strong>Recorded outcome</strong><span>{outcomeStatus[recordedCompletion.status]}</span></div>
         {recordedCompletion.warning ? <small>{recordedCompletion.warning}</small> : null}
         {recordedCompletion.conditions.length > 0 ? <details>
