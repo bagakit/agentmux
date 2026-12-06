@@ -35,7 +35,7 @@ if (args.length) {
     const result = json(reportPath)
     assert.equal(result.browserCssSha256, sha(mutated))
     const reading = tightReading(result)
-    assert.ok(reading && (reading.overflow > 0 || reading.buttons.some(button => !button.ownHit)), 'The 414px Browser must reproduce the crowded toolbar')
+    assert.ok(reading && (reading.toolbar.height >= 72 || reading.overflow > 0 || reading.buttons.some(button => !button.ownHit)), 'The 414px Browser must reproduce the crowded toolbar')
     rejected = { candidate: currentCss, mutant: result.browserCssSha256, reading }
   } finally {
     rmSync(scratch, { recursive: true })

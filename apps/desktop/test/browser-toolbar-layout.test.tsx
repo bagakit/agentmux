@@ -62,7 +62,7 @@ it('keeps the page, trace and disjoint toolbar hit areas usable in actual Chromi
     { width: 260, more: true }, { width: 320, more: true, active: true }, { width: 321, more: true, active: true }, { width: 340, more: true },
     { width: 381, more: false, active: true }, { width: 400, more: true, active: true },
     { width: 414, more: false, active: true }, { width: 440, more: true, active: true },
-    { width: 480, more: true, active: true }, { width: 520, more: true, active: true }, { width: 521, more: true, active: true },
+    { width: 461, more: true, active: true }, { width: 480, more: true, active: true }, { width: 520, more: true, active: true }, { width: 521, more: true, active: true },
     { width: 650, more: false, active: true }, { width: 710, more: true, active: true },
     { width: 760, more: true, active: true }, { width: 880, more: true, active: true },
     { width: 260, more: false }, { width: 880, more: false }
@@ -246,15 +246,15 @@ app.whenReady().then(async()=>{
     expect(report.cases).toHaveLength(cases.length * 2)
     for (const result of report.cases) {
       const context = JSON.stringify(result)
-      if (result.width <= 320) {
+      if (result.width <= 460) {
         expect(result.toolbar.height, context).toBeGreaterThan(38)
         expect(result.toolbar.height, context).toBeLessThan(72)
         expect(result.address.y + result.address.height, context).toBeLessThan(result.more.bounds.y)
       } else expect(result.toolbar.height, context).toBe(38)
       expect(result.overflow, context).toBeLessThanOrEqual(0)
-      expect(result.address.width, context).toBeGreaterThanOrEqual(result.width <= 320 ? 150 : result.width <= 380 ? 28 : 96)
+      expect(result.address.width, context).toBeGreaterThanOrEqual(result.width <= 460 ? 150 : 96)
       expect(result.addressFocused, context).toBe(true)
-      expect(result.focusedAddress.width, context).toBeGreaterThanOrEqual(result.width < 380 ? 80 : 96)
+      expect(result.focusedAddress, context).toEqual(result.address)
       expect(result.focusedClose, context).toBe(true)
       expect(result.focusedDiscussion, context).toBe(true)
       if (result.width <= 820) expect(result.focusedMore, context).toBe(true)
@@ -300,7 +300,7 @@ app.whenReady().then(async()=>{
       }
       if (result.withProfile && result.width === 234.5) {
         expect(result.tabSequence, context).toEqual([
-          'Browser address', expect.stringMatching(/^Page zoom 50%/), expect.stringMatching(/^Profile: Research account/)
+          'Back', 'Browser address', expect.stringMatching(/^Page zoom 50%/)
         ])
       }
       expect(result.more.visible, context).toBe(result.morePreference || result.width <= 820)
@@ -311,9 +311,9 @@ app.whenReady().then(async()=>{
       }
       const tools = ['Select element', 'Screenshot', 'Open DevTools', 'Viewport', 'Save this page as a bookmark']
       expect(result.secondary, context).toEqual(result.width <= 720 ? [] : result.width <= 820 ? tools.slice(0, 2) : tools)
-      expect(result.navigation, context).toEqual(result.width <= 520 ? [] : ['Back', 'Forward'])
-      expect(result.externalVisible, context).toBe(result.width > 520)
-      expect(result.reloadVisible, context).toBe(result.width > 380)
+      expect(result.navigation, context).toEqual(result.width <= 520 ? ['Back'] : ['Back', 'Forward'])
+      expect(result.externalVisible, context).toBe(result.width > 620)
+      expect(result.reloadVisible, context).toBe(result.width > 320)
       expect(result.buttons.length, context).toBeGreaterThanOrEqual(3)
       const boxes = [...result.buttons.map(button => button.bounds), result.close.bounds]
       const disjoint = boxes.every((box, index) => boxes.slice(0, index).every(previous =>
