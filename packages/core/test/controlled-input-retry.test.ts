@@ -450,3 +450,23 @@ it('retains each rejected attempt and reads current facts for an older ref witho
   expect((await h.rejoin(first)).ref).toEqual(complete.ref)
   expect(h.writes).toHaveBeenCalledTimes(before + 1)
 })
+
+it.each(['queue', 'native'] as const)('reads an external conversation message after its original Session resumes on another Run (%s)', async plan => {
+  const h = await fixture(plan)
+  const provider = h.client.providers.get('codex')
+  provider.prepareNativeInput = vi.fn(provider.prepareNativeInput!).mockRejectedValueOnce(
+    new AgentMuxError('Original actor temporarily unavailable', 'AGENT_NATIVE_INPUT_UNAVAILABLE'))
+  const waiting = await h.submit()
+  expect(waiting.status).toBe('waiting')
+  await h.reopen()
+  await h.resumeFacts()
+  h.setMode('accept')
+  await h.rejoin(waiting)
+  await h.settled()
+  const receipt = await h.read()
+  expect(receipt).toMatchObject({ key: h.key, status: 'admitted',
+    control: { deliveryKey: { ...h.key, expectedRun: { runId: 'resumed-original-run' } } } })
+  await h.wireMailboxes(receipt)
+  expect(h.nativeWrites).toHaveBeenCalledTimes(1)
+  expect(h.writes).not.toHaveBeenCalled()
+})
