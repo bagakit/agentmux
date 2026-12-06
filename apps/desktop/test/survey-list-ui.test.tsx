@@ -12,6 +12,7 @@ import { emptyNotebookState } from '@agentmux/core/notebook-catalog'
 import type { AgentMuxSurveyOrganization } from '@agentmux/core/control'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { arrangeSurveyListUi } from './helpers/survey-list-ui-fixture'
+import { SURVEY_PIN_SCOPE, surveyPinKey } from '../src/renderer/src/lib/survey-pins'
 import { protectedFacts } from './helpers/workface-control-fixture'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
@@ -82,6 +83,29 @@ async function menuItem(text: string, submenu = false) {
 }
 async function render() { await dom.render(<App />); await vi.waitFor(() => expect(dom.container.querySelector('.global-survey-surface:not([hidden]) .survey-page-list')).not.toBeNull()) }
 async function write(next: AgentMuxSurveyOrganization) { await act(async () => { expect((await useAppStore.getState().setSurveyOrganization(next, organization())).outcome).toBe('changed') }) }
+it('counts and highlights only visible group members while a research is pinned', async () => {
+  const organization = groups()
+  organization.groups[0]!.collapsed = true
+  const original = fixture.zones[0]!
+  useAppStore.setState({ surveyOrganization: organization,
+    pinnedItems: { [SURVEY_PIN_SCOPE]: [surveyPinKey({ kind: 'zone', zoneId: original })] } })
+  await render()
+  const first = group('group-a')
+  const count = () => first.querySelector('.survey-list-group-toggle > span')!.textContent
+  expect(row(0).closest('.survey-pinned-items')).not.toBeNull()
+  expect(row(0).dataset.selected).toBe('true')
+  expect(first.dataset.selected).toBeUndefined()
+  expect(count()).toBe('0')
+  await click(button('Expand survey group: First group'))
+  expect(first.querySelector('.survey-list-empty')).not.toBeNull()
+  await act(async () => useAppStore.setState({ pinnedItems: {} }))
+  expect(count()).toBe('1')
+  expect(first.contains(row(0))).toBe(true)
+  expect(row(0).dataset.selected).toBe('true')
+  expect(useAppStore.getState().surveyOrganization.groups[0]!.zoneIds).toEqual([original])
+  fixture.noLifecycle()
+})
+
 async function holdOriginalSaveReceipt() {
   const original = useAppStore.getState().setSurveyOrganization
   let finish!: () => void, arrived = false, first = true

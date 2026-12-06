@@ -133,6 +133,26 @@ it('groups only the current environment’s saved webpages and restores actual a
   expect(useAppStore.getState().surveyPageReferences).toBe(refs)
 })
 
+it('keeps site neighbors and the selected Browser in place when collapsing the sidebar', async () => {
+  const { refs, config, catalog } = setupPages()
+  const order = [refs[0]!, refs[2]!, refs[1]!, refs[3]!]
+  useAppStore.setState({ surveyPageReferences: order, config: { ...config, browser: { ...config.browser,
+    surveyBrowsing: { pageGrouping: 'site' } } } })
+  await dom.render(<GlobalSurveySurface catalog={catalog} selection={null} projection={null}
+    pageSelection={{ kind: 'page', ...refs[2]! }} />)
+  await vi.waitFor(() => expect(browserProfiles.get().profiles?.[0]?.id).toBe('default-profile'))
+  const selected = () => dom.container.querySelector('[aria-current="page"]')
+  const original = selected()
+  expect(original?.textContent).toContain('article')
+  for (const collapsed of [true, false]) {
+    await act(async () => useAppStore.setState({ surveySidebarCollapsed: collapsed }))
+    expect(groups().map(savedNames)).toEqual([['first-doc', 'second-doc'], ['article']])
+    expect(groups()[0]!.querySelector('h3') === null).toBe(collapsed)
+    expect(selected()).toBe(original)
+  }
+  expect(useAppStore.getState().surveyPageReferences).toBe(order)
+})
+
 it('orders pinned items, today, research, older days and undated pages without changing stored order', async () => {
   const { refs, catalog } = setupPages(true)
   const [first, second, article, pinned] = refs
