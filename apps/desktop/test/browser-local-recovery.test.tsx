@@ -79,6 +79,8 @@ async function fixture() {
     }
   })
   await dispatch('gotoUrl', [step.url])
+  expect(guardCalls).toBe(1)
+  guardCalls = 0 // Count the click guards independently from navigation.
   const issued = await dispatch('snapshot', []) as BrowserScopedSnapshot
   expect(issued.nodes).toHaveLength(1)
   const ref = issued.nodes[0]!.ref
