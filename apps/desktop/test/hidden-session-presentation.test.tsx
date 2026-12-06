@@ -372,24 +372,28 @@ it('updates the open Agent status details without committing the Composer', asyn
   expect(dom.container.querySelector('.tiptap')).toBe(editor)
 })
 
-it.for(['agent-status', 'agent-session'] as const)('defers %s working details without a turn ID until the original Composer is revealed', async (type, { task }) => {
+it.for(['agent-status', 'agent-session', 'paired Hook'] as const)('defers %s working details without a turn ID until the original Composer is revealed', async (type, { task }) => {
   const started = Date.now()
-  function publish(sequence: number) {
+  async function publish(sequence: number, bindingSource: 'native-hook' | 'process-witness' = 'native-hook') {
     const observedAt = started + sequence, detail = `Working observation ${sequence}`
-    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: type === 'agent-status' ? {
-      type, agentSessionId: session.id, state: 'working', detail,
+    if (type !== 'agent-session') await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+      type: 'agent-status', agentSessionId: session.id, state: 'working', detail,
       evidence: { source: 'native-hook', observedAt, run: session.control.run }
-    } : { type, session: { ...coreSnapshot(), updatedAt: observedAt,
-      semanticStatus: { state: 'working', source: 'native-hook', observedAt, detail } } } })
+    } }))
+    if (type !== 'agent-status') await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+      type: 'agent-session', session: { ...coreSnapshot(), updatedAt: observedAt,
+        ...(type === 'paired Hook' ? { nativeBinding: { source: bindingSource, run: session.control.run, observedAt } } : {}),
+        semanticStatus: { state: 'working', source: 'native-hook', observedAt, detail } }
+    } }))
   }
-  publish(0)
+  await publish(0)
   await show(true)
   const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
   await act(async () => { editor.editor.commands.setTextSelection({ from: 3, to: 6 }) })
   await show(false)
   const before = rendererPerformance.snapshot().consumers
   const updates = 10
-  for (let sequence = 1; sequence <= updates; sequence++) await act(async () => publish(sequence))
+  for (let sequence = 1; sequence <= updates; sequence++) await publish(sequence)
   const after = rendererPerformance.snapshot().consumers
   const latest = `Working observation ${updates}`
   expect(useAppStore.getState().sessions[0]?.status.detail).toBe(latest)
@@ -408,6 +412,25 @@ it.for(['agent-status', 'agent-session'] as const)('defers %s working details wi
     paneCommits: after.sessionPane.hidden.commits - before.sessionPane.hidden.commits
   }
   expect(delta).toEqual({ checks: 0, changes: 0, commits: 0, paneChecks: 0, paneCommits: 0 })
+  if (type === 'paired Hook') {
+    expect(useAppStore.getState().sessions[0]).toMatchObject({ nativeBinding: { observedAt: started + updates } })
+    await show(false)
+    const hidden = rendererPerformance.snapshot().consumers.composer.hidden.commits
+    await publish(updates, 'process-witness')
+    expect(rendererPerformance.snapshot().consumers.composer.hidden.commits).toBeGreaterThan(hidden)
+    expect(useAppStore.getState().sessions[0]).toMatchObject({ nativeBinding: { source: 'process-witness' } })
+    const changedSource = rendererPerformance.snapshot().consumers.composer.hidden.commits
+    const run = { runId: 'replacement-run' }, observedAt = started + updates + 1
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+      type: 'agent-session', session: { ...coreSnapshot(), run, retiredRuns: [session.control.run], updatedAt: observedAt,
+        nativeBinding: { source: 'process-witness', run, observedAt },
+        semanticStatus: { state: 'working', source: 'native-hook', observedAt, detail: latest } }
+    } }))
+    expect(rendererPerformance.snapshot().consumers.composer.hidden.commits).toBeGreaterThan(changedSource)
+    expect(dom.container.querySelector('[data-run]')?.getAttribute('data-run')).toBe(run.runId)
+    expect(dom.container.querySelector('.tiptap')).toBe(editor)
+    expect(dom.draft()).toBe('Keep my draft')
+  }
   Object.assign(task.meta, { benchmark: { [type]: { updates, ...delta } } })
 })
 

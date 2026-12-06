@@ -14,6 +14,8 @@ const inverses = {
   'snapshot-field-identities': ['/lib/session-state.ts', 'projected[key] = previous[key]',
     'projected[key] = structuredClone(previous[key])'],
   'snapshot-activity-clock': ['/lib/session-presentation.ts', " || key === 'agentSessionUpdatedAt'", ''],
+  'binding-clock-requires-turn': ['/lib/session-presentation.ts', '!workingDisplayContinues || !previous.nativeBinding',
+    '!retainedTurn || !previous.nativeBinding'],
   'timeline-slot-routing': ['/lib/use-observed-app-store.ts', "key === 'timelines' ? changedTimelineIds(previous.timelines, current.timelines) : undefined",
     'undefined']
 } as const

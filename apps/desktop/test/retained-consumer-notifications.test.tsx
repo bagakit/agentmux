@@ -1962,9 +1962,12 @@ it.each([1, 6])('a projected Composer keeps %i parked editors quiet during foreg
   const full = (revision: number, facts: Partial<AgentMuxAgentSession> = {}) => publish({ type: 'agent-session', session: {
     kind: 'agent', agentSessionId: id, hostId, providerId, executorId, workspacePath,
     createdAt, updatedAt: start + revision, run: control.run, retiredRuns: [],
+    nativeHandle: { kind: 'provider', providerId, sessionId: 'original' },
+    nativeBinding: { source: 'native-hook', run: control.run, observedAt: start + revision },
     ...facts,
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: start + revision, stateEnteredAt: start,
-      currentActivityRevision: revision, evidenceRevision: revision, nativeTurnId: 'first', detail: `Observation ${revision}` }
+      currentActivityRevision: revision, evidenceRevision: revision, detail: `Observation ${revision}`,
+      ...(facts.currentActivity?.nativeTurnId ? { nativeTurnId: facts.currentActivity.nativeTurnId } : {}) }
   } })
   await full(1)
   const select = vi.fn()
@@ -1998,19 +2001,19 @@ it.each([1, 6])('a projected Composer keeps %i parked editors quiet during foreg
     evidence: { source: 'native-hook', observedAt: start + 2, run: control.run } })
   await full(2)
   const after = rendererPerformance.snapshot().consumers
-  expect(hits).toBe(0)
+  expect(after.sessionPane.hidden.commits).toBe(before.sessionPane.hidden.commits)
   expect(after.sessionPane.visible.commits).toBeGreaterThan(before.sessionPane.visible.commits)
   expect(after.composer.hidden).toEqual(before.composer.hidden)
+  expect(hits).toBe(0)
   expect(selection.toString()).toBe('eep')
   expect(selection.anchorNode).toBe(original)
   expect(dom.container.querySelector('[data-pty-paint]')?.getAttribute('data-pane-detail')).toBe('Observation 2')
+  expect(dom.container.querySelector('[data-pty-paint]')?.getAttribute('data-pane-binding-at')).toBe(String(start + 2))
   const activityFacts = (revision: number) => {
     const activity = { state: 'active' as const, source: 'native-hook' as const, run: control.run,
       nativeSessionId: 'original', nativeTurnId: 'first', sourceId: 'original-source', sequence: revision,
       observedAt: start + revision, evidenceRevision: revision, hookReceiptId: `receipt-${revision}` }
-    return { nativeHandle: { kind: 'provider' as const, providerId, sessionId: 'original' },
-      nativeBinding: { source: 'native-hook' as const, run: control.run, observedAt: start + revision },
-      currentActivity: activity, mainSessionActivity: activity }
+    return { currentActivity: activity, mainSessionActivity: activity }
   }
   await full(3, activityFacts(3))
   expect(hits).toBeGreaterThan(0)
