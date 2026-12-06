@@ -107,7 +107,7 @@ export function useWorkbenchTabRecord(key: keyof WorkbenchRecords, tab: Workbenc
 export function useWorkbenchActivityPresentation(sessionIds: readonly string[]) {
   const scope = useMemo(() => ({ sessionIds, navigation: false }), [sessionIds])
   const modes = useMemo(() => sessionIds.map(id => [id, createSessionViewModeSelector(id)] as const), [sessionIds])
-  return useObservedAppStore('workbenchTab', true, scope, useShallow(state => {
+  return useObservedAppStore('workbenchModes', true, scope, useShallow(state => {
     return Object.fromEntries(modes.map(([id, mode]) =>
       [id, sessionPresentationById(state.sessions).get(id)?.kind === 'agent' && mode(state) !== 'terminal']))
   }))

@@ -385,6 +385,12 @@ function workspaceViewMode(state: Parameters<typeof effectiveSessionViewMode>[0]
   return { mode, workspaceId: workspace?.id }
 }
 
+// Status, output and activity clocks cannot change a Region's presentation mode.
+const viewModeLocation = ['kind', 'hostId', 'workspacePath'] as const
+export function sameSessionViewModeSource(a: SessionSnapshot | undefined, b: SessionSnapshot | undefined) {
+  return structuredSessionViewMode(a) === structuredSessionViewMode(b) && viewModeLocation.every(key => a?.[key] === b?.[key])
+}
+
 /** A retained consumer checks cheap facts first, before walking directory observations. */
 export function createSessionViewModeSelector(sessionId: string) {
   let previous: readonly unknown[] | undefined
@@ -398,7 +404,7 @@ export function createSessionViewModeSelector(sessionId: string) {
     if (structured !== null) return structured
     const scratch = publishedTopicDirectory(state.scratchTopicSnapshots[SCRATCH_WORKSPACE_ID])
     const current = selected?.workspaceId ? publishedTopicDirectory(state.scratchTopicSnapshots[selected.workspaceId]) : undefined
-    const facts = [sessionPresentationSettings(state)?.workspaces, scratch?.scope, scratch?.topics, session?.kind, session?.hostId, session?.workspacePath]
+    const facts = [sessionPresentationSettings(state)?.workspaces, scratch?.scope, scratch?.topics, ...viewModeLocation.map(key => session?.[key])]
     if (!selected || !previous || facts.some((fact, i) => fact !== previous![i]) ||
       current?.topics !== owner?.topics || current?.scope !== owner?.scope) {
       selected = workspaceViewMode(state, session)

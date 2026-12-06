@@ -7,7 +7,7 @@ import { composerDraftEditOwner } from './composer-draft-edits'
 import { changedDemandIds } from './goal-current-work'
 import { directReceiptEdit } from './notification-read-identity'
 import { rendererPerformance } from './renderer-performance'
-import { agentSessionPresentationIndex, onlyAgentDisplayChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationReplacementPosition, sessionPresentationSettings, uniqueSessionPresentation } from './session-presentation'
+import { agentSessionPresentationIndex, onlyAgentDisplayChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationReplacementPosition, sessionPresentationSettings, sameSessionViewModeSource, uniqueSessionPresentation } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import type { WorkbenchNavigationTab } from './workbench-tabs'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
@@ -17,7 +17,7 @@ import { referencedTabZoneId } from './space-agent-control'
 import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 
 type MeasuredConsumerKind = 'composer' | 'sessionPane'
-type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' |
+type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'workbenchModes' | 'avatar' | 'agentOperation' |
   'spaceMember' | 'sourceMember' | 'noticeReceipts' | 'terminal' | 'lifecycle' | 'timeTrack' | 'speaker' | 'timelineObservation' | 'takeover'
 type State = ReturnType<typeof useAppStore.getState>
 // This is the read protocol for the retained Pane/Composer, not a second Store.
@@ -30,6 +30,7 @@ const sharedFacts = {
   avatar: [],
   spaceMember: ['config'],
   sourceMember: ['tabs', 'mountedSpaceInputs', 'mountedSpaceObservations'],
+  workbenchModes: ['config', 'scratchTopicSnapshots'],
   workbenchTab: ['layouts', 'config', 'scratchTopicSnapshots'],
   agentOperation: ['agentOperations'],
   lifecycle: ['notificationEvents', 'loading'],
@@ -53,7 +54,8 @@ const sessionFactsByKind = {
   avatar: [],
   spaceMember: [],
   sourceMember: [],
-  workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines', 'viewModes'],
+  workbenchModes: ['viewModes'],
+  workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines'],
   agentOperation: [],
   lifecycle: [],
   timeTrack: ['agentNames', 'timelines'],
@@ -164,6 +166,7 @@ function changedConfiguration(before: State['config'], after: State['config']): 
     composer: workspace || executor || prior?.completion !== next?.completion,
     reactions: prior?.completion.composerShortcuts !== next?.completion.composerShortcuts,
     spaceMember: prior?.hosts !== next?.hosts,
+    workbenchModes: workspace,
     workbenchTab: true,
     speaker: true
   }
@@ -425,6 +428,10 @@ function notify(current: State, previous: State): void {
         if (identityChanged && goalPresentationId(kind, scope) === id) routeGoalReader(scope, nextSession)
         if (kind === 'terminal') {
           if (identityChanged) changed.add(scope)
+          continue
+        }
+        if (kind === 'workbenchModes') {
+          if (!sameSessionViewModeSource(previousSession, nextSession)) changed.add(scope)
           continue
         }
         // Compare the row once, only if a hidden presentation can skip the update.

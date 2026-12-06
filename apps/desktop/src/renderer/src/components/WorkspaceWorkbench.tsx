@@ -1894,7 +1894,7 @@ export function WorkspaceWorkbench({
   const homeTabs = useAppStore(useShallow(state => workbenchDisplayTabs(workbenchNavigationTabs(state.tabs), workspaceId, residentLayout)))
   // Only resource owners decide content repeatability; projected chrome has no mode consumer.
   const presentedAgentIds = useMemo(() => viewOwnership === 'owner' && !source ? [...new Set(Object.values(tabs).flatMap(tab =>
-    tab.workspaceId === workspaceId ? Object.values(tab.regions).flatMap(region => region.kind === 'agent' ? [region.sessionId] : []) : []))] : [], [tabs, viewOwnership, workspaceId])
+    tab.workspaceId === workspaceId ? Object.values(tab.regions).flatMap(region => region.kind === 'agent' ? [region.sessionId] : []) : []))] : [], [tabs, viewOwnership, workspaceId, Boolean(source)])
   const activityPresentable = useWorkbenchActivityPresentation(presentedAgentIds)
   const ordinaryDisplayIds = useMemo(() => [...new Set(Object.values(tabs).flatMap(tab =>
     tab.workspaceId === workspaceId && viewTargets?.[tab.id] ? viewTargets[tab.id]!.flatMap(target => (target.surface === 'space' || target.surface === 'mote') && target.reference ? [target.reference.displayWorkspaceId] : []) : []))], [tabs, viewTargets, workspaceId])
