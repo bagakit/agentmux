@@ -357,7 +357,7 @@ export class DesktopSpatialPersistence {
   private acknowledgeName: ((state: AgentMuxSpatialState) => void) | undefined;
   private unsubscribe: (() => void) | null = null;
   private readonly warn: (error: unknown) => void;
-  constructor(private readonly port: DesktopSpatialPort, warn: (error: unknown) => void,
+  constructor(private readonly port: Pick<DesktopSpatialPort, 'read' | 'commit' | 'onChange'>, warn: (error: unknown) => void,
     private readonly clock: SpatialSaveClock = defaultSaveClock) {
     // A replaced owner's late save outcome belongs to nobody; the next owner re-captures the workbench.
     this.warn = error => { if (!this.disposed) warn(error); };
