@@ -12,6 +12,7 @@ import { ScratchTopics } from '@agentmux/host/mote-resources'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
+import { createWorkspaceLayout } from '@agentmux/layout'
 import { FileReadOwner } from '@agentmux/host/file-read-owner'
 import { topicContentSpaceId, topicContentZoneId, UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
 import { MOTE_SOUL_PATH, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
@@ -54,6 +55,25 @@ async function projectFixture() {
     topicId, spaceId, sourceZoneId: 'root-' + spaceId, title: 'Index', expectedRevision: (await f.state.read())!.revision
   })
   return { ...f, client, createDirectory, env: objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + socketPath }) }
+}
+
+async function desktopProjectFixture() {
+  const f = await fixture(), topicId = mintObjectId()
+  const repo: WorkspaceRecord = { id: 'source', hostId: 'local', name: 'Code', kind: 'folder', path: join(f.root, 'repo') }
+  await mkdir(repo.path)
+  const config: AppConfig = { version: 9, executors: {}, hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
+    workspaces: [f.workspace, repo], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {
+      selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
+  const base = { config, sessions: [], tabs: {}, layouts: {}, spaceZoneBindings: {}, spatialRequests: {}, projectGroups: [] }
+  const initial = desktopSpatialGraph(base, []), project = projectCatalog(initial).projects[0]!
+  const directory = addProjectTopic(initial, { spaceId: project.spaceId, sourceZoneId: project.zoneIds[0]!, topicId, title: 'Index', expectedRevision: 1 })
+  const content = await f.scratch.ensure(f.workspace, topicId, 'Retained notes')
+  const directoryPath = scratchTopicPhysicalPath(f.workspace, content)
+  const file = join(directoryPath, 'topic.md')
+  await writeFile(file, '# Readable draft\n')
+  const other = await f.scratch.ensure(f.workspace, mintObjectId(), 'Independent')
+  const zoneId = topicContentZoneId(f.workspace, content), spaceId = topicContentSpaceId(f.workspace, content)
+  return { f, topicId, base, config, initial, directory, content, directoryPath, file, other, zoneId, spaceId }
 }
 
 describe('Topic knowledge content owner uses original files and Core membership', () => {
@@ -121,22 +141,51 @@ describe('Topic knowledge content owner uses original files and Core membership'
     } finally { await f.client.dispose() }
   })
 
+  it.each(['orphan', 'conflicting Space'])('retains original work when discovery meets a directory ID with a disputed descriptor (%s)', async mode => {
+    const { f, topicId, base, directory, content, file, other, zoneId, spaceId } = await desktopProjectFixture()
+    const orphan = mode === 'orphan'
+    const graph = orphan ? directory : desktopSpatialGraph({ ...base, spaceZoneBindings: desktopBindingsFromSpatial(directory) }, [content])
+    graph.resources['zone:' + zoneId] = { spaceId, workspaceId: f.workspace.id, topicId, contentKind: 'topic', draft: 'Keep the original' }
+    if (orphan) graph.bindings.push({ zoneId, spaceId: directory.bindings[0]!.spaceId })
+    else graph.spaces.find(space => space.spaceId === spaceId)!.topicId = mintObjectId()
+    const workface = graph.zones.find(zone => zone.zoneId === (orphan ? projectTopicZoneId(topicId) : zoneId))!
+    const tabId = mintObjectId(), regionId = mintObjectId()
+    graph.tabs.push({ tabId, regionIds: [regionId], name: null, workspaceId: workface.workspaceId, zoneId: workface.zoneId })
+    graph.regions.push({ regionId, tabId, kind: 'agent', agentSessionId: mintObjectId(), runId: mintObjectId(),
+      execution: { hostId: 'local', cwd: workface.directoryPath! } })
+    graph.layouts[workface.workspaceId] = createWorkspaceLayout(mintObjectId(), [tabId])
+    graph.tabLayouts[tabId] = { root: { type: 'leaf', regionId }, activeRegionId: regionId }
+    const initial = await f.state.commit({ expectedRevision: 0, graph })
+    const store = new AgentMuxSpatialStateStore(f.state.path)
+    expect(await store.read()).toEqual(initial)
+    const persistence = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: input => store.commit(input),
+      onChange: listener => store.subscribe(listener) }, error => { throw error })
+    const original = (await persistence.read())!.graph, disconnect = persistence.connect(() => {})
+    try {
+      expect(projectCatalog(original).topics.map(topic => topic.source)).toEqual(['directory'])
+      const topics = await f.owner.listDirectoryTopics(f.workspace)
+      const projected = persistence.capture({ ...base, spaceZoneBindings: desktopBindingsFromSpatial(original),
+        scratchTopicSnapshots: { [f.workspace.id]: { topics, scope: f.workspace.path, revision: 1, error: null, reading: false } } })
+      persistence.stage(projected)
+      await persistence.flush()
+      const saved = (await new AgentMuxSpatialStateStore(f.state.path).read())!.graph
+      const catalog = projectCatalog(saved).topics
+      expect(catalog.filter(topic => topic.topicId === topicId).map(topic => topic.source)).toEqual(['directory'])
+      expect(catalog).toContainEqual(expect.objectContaining({ topicId: other.id, source: 'managed' }))
+      expect(saved.resources['zone:' + zoneId]).toEqual(original.resources['zone:' + zoneId])
+      expect(saved.zones.find(zone => zone.zoneId === zoneId)).toEqual(original.zones.find(zone => zone.zoneId === zoneId))
+      expect(saved.spaces.find(space => space.spaceId === spaceId)).toEqual(original.spaces.find(space => space.spaceId === spaceId))
+      expect(saved.bindings.filter(binding => binding.zoneId === zoneId)).toEqual(original.bindings.filter(binding => binding.zoneId === zoneId))
+      expect(saved.tabs).toEqual(original.tabs)
+      expect(saved.regions).toEqual(original.regions)
+      expect(saved.layouts).toEqual(original.layouts)
+      expect(saved.tabLayouts).toEqual(original.tabLayouts)
+      expect(await readFile(file, 'utf8')).toBe('# Readable draft\n')
+    } finally { disconnect(); persistence.dispose() }
+  })
+
   it.each(['before scan', 'in a category', 'during save', 'original descriptor', 'already registered'])('keeps a directory Topic ID on Desktop save with managed files %s', async timing => {
-    const f = await fixture(), topicId = mintObjectId()
-    const repo: WorkspaceRecord = { id: 'source', hostId: 'local', name: 'Code', kind: 'folder', path: join(f.root, 'repo') }
-    await mkdir(repo.path)
-    const config: AppConfig = { version: 9, executors: {}, hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
-      workspaces: [f.workspace, repo], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {
-        selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
-    const base = { config, sessions: [], tabs: {}, layouts: {}, spaceZoneBindings: {}, spatialRequests: {}, projectGroups: [] }
-    const initial = desktopSpatialGraph(base, []), project = projectCatalog(initial).projects[0]!
-    const directory = addProjectTopic(initial, { spaceId: project.spaceId, sourceZoneId: project.zoneIds[0]!, topicId, title: 'Index', expectedRevision: 1 })
-    const content = await f.scratch.ensure(f.workspace, topicId, 'Retained notes')
-    const directoryPath = scratchTopicPhysicalPath(f.workspace, content)
-    const file = join(directoryPath, 'topic.md')
-    await writeFile(file, '# Readable draft\n')
-    const other = await f.scratch.ensure(f.workspace, mintObjectId(), 'Independent')
-    const zoneId = topicContentZoneId(f.workspace, content), spaceId = topicContentSpaceId(f.workspace, content)
+    const { f, topicId, base, config, initial, directory, content, directoryPath, file, other, zoneId, spaceId } = await desktopProjectFixture()
     const descriptor = { spaceId, workspaceId: 'unconfirmed', contentKind: 'topic', topicId, draft: 'Retain the original' }
     const before = timing === 'during save' ? initial : timing === 'already registered' || timing === 'original descriptor'
       ? desktopSpatialGraph({ ...base, spaceZoneBindings: desktopBindingsFromSpatial(directory) }, [content], null)
