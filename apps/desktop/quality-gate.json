@@ -116,7 +116,7 @@
       "config": "apps/desktop/test/vitest.focus-consumer-cost.config.mts",
       "scenario": "Open a live Focus card alongside stopped Agents and saved project timelines.",
       "invariant": "Keep the draft, skip unrelated Session reads on click and avoid unrelated card commits across all three actions. Skip unchanged timeline visits.",
-      "adversary": "Mix pinned and ordinary placements. Select the last card, change its state and replace its error detail. Replace a prior visit and check its activity group.",
+      "adversary": "Mix stopped and pinned Agents, unread group transitions, and multiple Zones. Change one status and its detail, acknowledge a peer and replace a prior visit.",
       "samples": {
         "cards-8": [
           "stopped",
@@ -153,6 +153,26 @@
           "clickCommits",
           "changeCommits",
           "detailCommits"
+        ],
+        "unread-4": [
+          "peers",
+          "changeCommits",
+          "detailCommits"
+        ],
+        "unread-40": [
+          "peers",
+          "changeCommits",
+          "detailCommits"
+        ],
+        "zones-4": [
+          "peers",
+          "changeCommits",
+          "detailCommits"
+        ],
+        "zones-40": [
+          "peers",
+          "changeCommits",
+          "detailCommits"
         ]
       }
     },
@@ -176,9 +196,9 @@
     },
     "hidden-session-presentation": {
       "config": "apps/desktop/test/vitest.hidden-session-presentation.config.mts",
-      "scenario": "Publish working details on the original hidden Session, then edit a visible draft with more retained workfaces.",
+      "scenario": "Edit the active draft and advance its status with retained panes alone and through the full workbench.",
       "invariant": "Preserve controls, drafts and selection. Reveal fresh details without waking unrelated subscribers or checking idle workfaces.",
-      "adversary": "Mix short status and full Session events without turn IDs. Hold the roster fixed and vary how many other workfaces were opened.",
+      "adversary": "Hold the roster steady. Add previously displayed panes and inactive tabs, and mix status and full Session events without turn IDs.",
       "samples": {
         "agent-status": [
           "updates",
@@ -216,6 +236,18 @@
           "draftCallbacks",
           "draftReads",
           "historyReads"
+        ],
+        "strip-1": [
+          "statusCallbacks",
+          "statusReads",
+          "draftCallbacks",
+          "draftReads"
+        ],
+        "strip-12": [
+          "statusCallbacks",
+          "statusReads",
+          "draftCallbacks",
+          "draftReads"
         ]
       }
     },
@@ -237,7 +269,7 @@
       "config": "apps/desktop/test/vitest.activity-layout-cost.config.mts",
       "scenario": "Keep the same conversation visible while facts change and the latest reply grows.",
       "invariant": "Skip measurements for unchanged content and measure once per growth or resize while following.",
-      "adversary": "Replace snapshots with equivalent content and then deliver late resize notifications.",
+      "adversary": "Contrast equivalent snapshots with accepted reply edits at two history depths, then deliver late resize notifications.",
       "samples": {
         "unchanged": [
           "updates",
@@ -248,6 +280,22 @@
           "resizesAfterGrowth",
           "viewportReads",
           "tailReads"
+        ],
+        "ruler-2": [
+          "shells",
+          "updates",
+          "reobserved",
+          "shellScans",
+          "writes",
+          "clears"
+        ],
+        "ruler-20": [
+          "shells",
+          "updates",
+          "reobserved",
+          "shellScans",
+          "writes",
+          "clears"
         ]
       }
     },
@@ -268,6 +316,35 @@
           "coldItemReads",
           "batchRequests",
           "reopenRequests"
+        ]
+      }
+    },
+    "workbench-window-fanout": {
+      "config": "apps/desktop/test/vitest.renderer-fanout.config.mts",
+      "scenario": "Advance the active Agent inside a visible tab strip.",
+      "invariant": "Only the target tab commits. Status changes skip mode derivation. Route and mode changes still propagate, and Stop follows the original Run.",
+      "adversary": "Compare a single tab with larger groups, advance a working clock, change status and input route, then exit the original Run.",
+      "samples": {
+        "tabs-1": [
+          "peerRenders",
+          "peerCommits",
+          "targetCommits",
+          "tabMetadata",
+          "workbenchModes"
+        ],
+        "tabs-32": [
+          "peerRenders",
+          "peerCommits",
+          "targetCommits",
+          "tabMetadata",
+          "workbenchModes"
+        ],
+        "tabs-100": [
+          "peerRenders",
+          "peerCommits",
+          "targetCommits",
+          "tabMetadata",
+          "workbenchModes"
         ]
       }
     }
@@ -1182,5 +1259,5 @@
       "native-mesh-space-workface"
     ]
   },
-  "revision": "4b087f6e9ac82fe605eb2ef96ee715786787dcba53d16eac39b52aa9d2d31e90"
+  "revision": "0d3db3b08389d70ed22b694b7c0378ada034ddfe7dc2763facb9d906b81fe609"
 }
