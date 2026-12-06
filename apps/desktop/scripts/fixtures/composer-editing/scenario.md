@@ -8,6 +8,8 @@
 
 共享组件另用 `pnpm --silent benchmark:run packages/client-ui:composer-editing` 检查长粘贴。在 500 行折叠片段后移动选区并续打 12 次，`foldedPaste.rebuilt` 应为零，表示未为未变的中段重新创建隐藏装饰。
 
+`t005-performance.mjs` 在计时结束后另粘贴七行短文本，分别测量折叠时的两行和展开后的七行。行内按钮所在段落应与普通段落等高，允许小于半个 CSS 像素的取整误差。测量结果在开启折叠模式的 `foldPaste.paste.lineHeights` 中。
+
 离线模式以 React 受控原生 textarea 为参照。命令打印留存目录，省略 `--output` 时创建临时结果目录。
 
 ```sh
