@@ -3,6 +3,9 @@ import { createRequire } from 'node:module'
 import { act, useMemo } from 'react'
 import type { StateCreator } from 'zustand'
 import type { Editor } from '@tiptap/core'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
@@ -78,6 +81,8 @@ it('keeps global subscriptions constant as unrelated hidden Agent workfaces accu
   useAppStore.setState({ sessions: [session, ...retained] })
   const start = Date.now()
   observe(session, start)
+  // Keep history availability and the draft transition the same at every scale.
+  useAppStore.getState().recordAgentComposerHistory(session.id, 'Earlier prompt')
   async function measure(count: number) {
     const showRows = (visible: boolean) => dom.render(<>
       {[session, ...retained.slice(0, count)].map(row => <DesktopClientUiProvider key={row.id} document={document}>
@@ -89,6 +94,7 @@ it('keeps global subscriptions constant as unrelated hidden Agent workfaces accu
     </>)
     await showRows(true)
     await showRows(false)
+    await act(async () => useAppStore.getState().setAgentComposerDraft(session.id, 'Draft'))
     expect(dom.container.querySelectorAll('.tiptap')).toHaveLength(count + 1)
     publications.callbacks = publications.reads = 0
     await act(async () => observe(session, start + count + 1))
@@ -107,6 +113,40 @@ it('keeps global subscriptions constant as unrelated hidden Agent workfaces accu
   Object.assign(task.meta, { benchmark: { 'hidden-0': base, 'hidden-1': one, 'hidden-8': many } })
   for (const metric of Object.values(base)) expect(metric).toBeGreaterThan(0)
   expect({ one, many }).toEqual({ one: base, many: base })
+})
+
+it('keeps Store notifications bounded through the original tab strip', async ({ task }) => {
+  const sessions = [session, ...Array.from({ length: 11 }, (_, index) => composerSession(`peer-${index}`))]
+  const tabs = sessions.map(row => createWorkbenchTab(`tab-${row.id}`, {
+    kind: 'agent', phase: 'attached', workspaceId: 'workspace', regionId: `region-${row.id}`, sessionId: row.id
+  }))
+  useAppStore.setState({ sessions, loading: false, activeWorkspaceId: 'workspace', mainSurface: 'workbench' })
+  const start = Date.now()
+  observe(session, start)
+  async function measure(count: number) {
+    const group = tabs.slice(0, count)
+    await act(async () => useAppStore.setState({
+      tabs: Object.fromEntries(group.map(tab => [tab.id, tab])),
+      layouts: { workspace: createWorkspaceLayout('group', group.map(tab => tab.id)) }
+    }))
+    await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible />)
+    expect(dom.container.querySelectorAll('button[data-workbench-tab-id]')).toHaveLength(count)
+    await act(async () => observe(session, start + count * 2))
+    publications.callbacks = publications.reads = 0
+    await act(async () => useAppStore.getState().setAgentComposerDraft(session.id, `Draft ${count}`))
+    const draft = { ...publications }
+    expect(dom.editorText()).toBe(`Draft ${count}`)
+    publications.callbacks = publications.reads = 0
+    await act(async () => observe(session, start + count * 2 + 1))
+    const status = { ...publications }
+    expect(useAppStore.getState().sessions[0]?.status.observedAt).toBe(start + count * 2 + 1)
+    return { statusCallbacks: status.callbacks, statusReads: status.reads,
+      draftCallbacks: draft.callbacks, draftReads: draft.reads }
+  }
+  const one = await measure(1), many = await measure(tabs.length)
+  Object.assign(task.meta, { benchmark: { 'strip-1': one, 'strip-12': many } })
+  for (const metric of Object.values(one)) expect(metric).toBeGreaterThan(0)
+  expect(many).toEqual(one)
 })
 
 it('re-reads the original Mote on reveal and follows later icon changes', async () => {
