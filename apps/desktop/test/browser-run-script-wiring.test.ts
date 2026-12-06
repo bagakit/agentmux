@@ -116,7 +116,8 @@ const fakeElectron = vi.hoisted(() => {
     emit(event: string, ...args: unknown[]): void {
       for (const listener of [...(this.listeners.get(event) ?? [])]) listener({}, ...args)
     }
-    setWindowOpenHandler(): void {}
+    readonly setWindowOpenHandler = vi.fn()
+    getLastWebPreferences() { return {} }
     disableDeviceEmulation(): void {}
     enableDeviceEmulation(): void {}
     setZoomFactor(): void {}
@@ -188,14 +189,14 @@ vi.mock('../src/main/browser-native-input-shield.js', () => ({ BrowserNativeInpu
 // 只替换派发层。CDP 会话用真的——`endedReason` 那条判据要的就是它真实的记账行为。
 // 走 vi.hoisted 是因为 vi.mock 的工厂会被提到文件顶部，直接引用下面的 const 会撞到 TDZ。
 //
-// 返回类型**显式写成 `Promise<unknown>`**，与 `createBrowserPageDispatch` 的真实签名一致。不写的话
+// 沿用 createBrowserPageDispatch 的真实签名，保留每次调用的 scope 和 Promise<unknown>。不写的话
 // TS 会从默认实现体推断出 `Promise<string>`——比生产窄，于是每个返回快照对象（`{ nodes: [...] }`）
 // 或 `null` 的 `mockImplementationOnce` 都报 TS2322。假件的类型比被替换的真件窄，是在用测试替身
 // 伪造一个生产不存在的约束，而 vitest 运行时照样放行，所以这族错误只有 tsc 看得见。
 const dispatchSpy = vi.hoisted(() => {
   const calls: { name: string; args: unknown[] }[] = []
   const create = vi.fn(
-    (_context: BrowserPageContext): ((name: string, args: unknown[]) => Promise<unknown>) =>
+    (_context: BrowserPageContext): ReturnType<typeof createBrowserPageDispatch> =>
       async (name: string, args: unknown[]) => {
         calls.push({ name, args })
         return `dispatched:${name}`
@@ -210,19 +211,24 @@ vi.mock('../../../packages/browser/src/browser-page-dispatch.ts', () => ({
   renderBrowserSnapshotText: () => ''
 }))
 
-import { BrowserRefLedgerStore } from '@agentmux/browser/operations'
+import { BrowserRefLedgerStore, BrowserRefLedgerUnavailableError } from '@agentmux/browser/operations'
 import { BrowserViewManager, type BrowserProfileResolver } from '../src/main/browser-view-manager.js'
 import { BrowserOperationFileStore, BrowserOperationJournal, browserOperationAlreadyExistsError, type BrowserOperationJournalDocument } from '@agentmux/browser/operations'
 import { BrowserStepEvidenceStore } from '@agentmux/browser/operations'
 import { BrowserResultArtifactStore } from '@agentmux/browser/operations'
 import type { BrowserResultArtifactReference, BrowserResultArtifactChunk } from '@agentmux/browser/model'
 import type { BrowserStructuredOutputReceipt } from '@agentmux/browser/model'
-import type { BrowserPageContext } from '@agentmux/browser/page'
-import { isNativeInputCheck } from './browser-native-input-double.js'
+import type { BrowserPageContext, createBrowserPageDispatch } from '@agentmux/browser/page'
+import { nativeInputDouble } from './browser-native-input-double.js'
 
 const profiles: BrowserProfileResolver = {
   defaultProfileId: () => 'default',
   resolvePartition: (id) => `persist:${id}`
+}
+
+// The public page entry re-exports our mocked module. Import that module directly for real page calls.
+function actualPageDispatch() {
+  return vi.importActual<{ createBrowserPageDispatch: typeof createBrowserPageDispatch }>('../../../packages/browser/src/browser-page-dispatch.ts')
 }
 
 function fakeWindow(): any {
@@ -242,6 +248,7 @@ async function managerWithBrowser(journal?: BrowserOperationJournal, evidence?: 
   results?: BrowserResultArtifactStore, workspaceId: string | null = null, demonstrations?: BrowserDemonstrationRecorder, assets?: BrowserTaskAssets, downloads?: BrowserDownloads, uploads?: BrowserUploads, agents?: BrowserAgentAuthority): Promise<{
   manager: BrowserViewManager
   contents: any
+  rendererSend: ReturnType<typeof vi.fn>
   /** 到此刻为止推给渲染进程的每一个 browser 事件——判「驱动位有没有真的送出去」要读它。 */
   sentEvents: () => any[]
 }> {
@@ -270,8 +277,18 @@ async function managerWithBrowser(journal?: BrowserOperationJournal, evidence?: 
   return {
     manager,
     contents: view.webContents,
+    rendererSend: window.webContents.send,
     sentEvents: () => window.events
   }
+}
+
+async function initialWarning(manager: BrowserViewManager, browserId: string) {
+  // The restored association on b1 has no Core inspection owner. A fresh page has no such notice.
+  if (browserId === 'fresh') await manager.create(browserId, 'https://example.invalid/', 'workspace-a')
+  const prior = manager.target(browserId)?.warning
+  if (browserId === 'fresh') expect(prior).toBeUndefined()
+  else expect(prior).toContain('retirement could not be confirmed')
+  return prior
 }
 
 describe('Browser exact Agent program authority', () => {
@@ -281,21 +298,25 @@ describe('Browser exact Agent program authority', () => {
     const f = await managerWithBrowser(undefined, undefined, undefined, 'workspace-a', undefined, undefined, undefined, undefined, { resolve, inspect })
     try {
       const operator = { id: identity.agentSessionId, name: 'Display name is not authority' }
-      const run = (code: string) => f.manager.runScript('b1', code, operator, undefined, undefined, undefined, false, undefined, { agentSessionId: identity.agentSessionId })
+      const run = (code: string, id = 'actor-page') => f.manager.runScript(id, code, operator, undefined, undefined, undefined, false, undefined, { agentSessionId: identity.agentSessionId })
+      await f.manager.create('actor-page', 'https://example.invalid/actor', 'workspace-a')
+      const existing = await run('return 11', 'b1')
+      expect(existing).toMatchObject({ result: 11, runOperation: { operator, warning: expect.stringContaining('different operator') } })
+      expect(f.manager.target('b1')?.control?.agent).toEqual({ hostId: 'original-host', agentSessionId: 'original-agent' })
       const first = await run('return 17')
       expect(first.result).toBe(17)
-      expect(f.manager.target('b1')?.control?.agent).toEqual(identity)
+      expect(f.manager.target('actor-page')?.control?.agent).toEqual(identity)
       expect(resolve).toHaveBeenCalledWith(identity.agentSessionId)
-      f.manager.takeControl('b1')
-      expect((await f.manager.returnControl('b1')).control).toMatchObject({ owner: 'agent', agent: identity })
+      f.manager.takeControl('actor-page')
+      expect((await f.manager.returnControl('actor-page')).control).toMatchObject({ owner: 'agent', agent: identity })
       resolve.mockImplementationOnce(() => { throw new Error('Retained Core observation unavailable') })
       expect((await run('return 23')).result).toBe(23)
-      expect(f.manager.target('b1')).toMatchObject({ control: { agent: identity }, warning: expect.stringContaining('identity could not be confirmed') })
+      expect(f.manager.target('actor-page')).toMatchObject({ control: { agent: identity }, warning: expect.stringContaining('identity could not be confirmed') })
       expect(f.sentEvents().at(-1)?.browser.activity.warning).toContain('identity could not be confirmed')
-      f.manager.takeControl('b1')
-      expect((await f.manager.returnControl('b1')).control).toMatchObject({ owner: 'agent', agent: identity })
+      f.manager.takeControl('actor-page')
+      expect((await f.manager.returnControl('actor-page')).control).toMatchObject({ owner: 'agent', agent: identity })
       expect((await run('return 29')).result).toBe(29)
-      expect(f.manager.target('b1')?.warning).toBeUndefined()
+      expect(f.manager.target('actor-page')?.warning).toBeUndefined()
       // Programs never read creation. Core is asked about the exact association once when the page
       // restores with it and once per hand-back; an unanswered read (this fake returns nothing) still
       // hands the page back.
@@ -462,16 +483,16 @@ describe('structured extraction via the actual Manager → Journal → retained 
     } finally { manager.dispose(); await rm(directory, { recursive: true, force: true }) }
   }, 30_000)
 
-  it('publishes and retains an observation warning while keeping the completed step and healthy Browser', async () => {
+  it.each(['b1', 'fresh'])('publishes and retains an observation warning while keeping the completed step and healthy Browser on %s', async browserId => {
     const directory = mkdtempSync(join(tmpdir(), 'amx-structured-warning-'))
     const { manager, sentEvents } = await managerWithBrowser(
       new BrowserOperationJournal(new BrowserOperationFileStore(join(directory, 'operations.json'))),
-      new BrowserStepEvidenceStore(join(directory, 'evidence')))
+      new BrowserStepEvidenceStore(join(directory, 'evidence')), undefined, 'workspace-a')
     const warning = 'Structured result storage is unavailable. Inspect the live page before retrying.'
-    let warningVisibleDuringRead = false
+    let duringRead: unknown
     createDispatch.mockImplementationOnce(context => async () => {
       context.note(warning)
-      warningVisibleDuringRead = sentEvents().at(-1)?.browser.activity.operation.warning === warning
+      duringRead = sentEvents().at(-1)?.browser
       const receipt: BrowserStructuredOutputReceipt = { kind: 'browser-structured-output', status: 'unavailable',
         source: { ...context.structuredOutput!.source(), url: context.pageInfo().url, document: 'actual-document:11',
           documentUrl: context.pageInfo().url, scope: { kind: 'page' } }, fields: [], work: null,
@@ -479,15 +500,18 @@ describe('structured extraction via the actual Manager → Journal → retained 
       return receipt
     })
     try {
-      const report = await manager.runScript('b1', 'return await extractStructured({fields:[{key:"title",type:"string",source:{selector:"h1",read:"text"}}]})')
+      const prior = await initialWarning(manager, browserId)
+      const combined = prior ? `${prior}\n${warning}` : warning
+      const report = await manager.runScript(browserId, 'return await extractStructured({fields:[{key:"title",type:"string",source:{selector:"h1",read:"text"}}]})')
       expect(report.outcome).toMatchObject({ kind: 'indeterminate', message: warning })
       expect(report.runOperation.steps).toEqual([expect.objectContaining({ method: 'extractStructured', status: 'completed' })])
-      expect(warningVisibleDuringRead).toBe(true)
-      expect(sentEvents().filter(event => event.browser?.activity?.warning === warning).length).toBeGreaterThan(0)
-      await expect(manager.getOperation(report.runOperation.id)).resolves.toMatchObject({ phase: 'indeterminate', warning })
+      const operation = { id: report.runOperation.id, browserId, warning: combined }
+      expect(duringRead).toMatchObject({ id: browserId, activity: { warning: combined, operation: { ...operation, phase: 'running' } } })
+      expect(sentEvents().at(-1)?.browser).toMatchObject({ id: browserId, activity: { warning: combined, operation } })
+      await expect(manager.getOperation(report.runOperation.id)).resolves.toMatchObject({ ...operation, phase: 'indeterminate' })
       await expect(manager.readStepResult(report.runOperation.id, 1)).rejects.toThrow('no retained structured result')
-      expect(manager.resourceOwnerCounts().browserViews).toBe(1)
-      await expect(manager.runScript('b1', 'return 42')).resolves.toMatchObject({ result: 42, outcome: { kind: 'completed' } })
+      expect(manager.resourceOwnerCounts().browserViews).toBe(browserId === 'fresh' ? 2 : 1)
+      await expect(manager.runScript(browserId, 'return 42')).resolves.toMatchObject({ result: 42, outcome: { kind: 'completed' } })
     } finally { manager.dispose(); await rm(directory, { recursive: true, force: true }) }
   }, 30_000)
 })
@@ -675,6 +699,36 @@ describe('runScript waiting follows the Core capability effects', () => {
       expect(report.outcome.kind).toBe('stopped')
       expect(sentEvents().at(-1)?.browser.activity.control).toBe('agent')
     } finally { manager.dispose() }
+  }, 30_000)
+
+  it.each(['b1', 'fresh'])('publishes a ref ledger warning for the exact running operation and keeps the observation completed on %s', async browserId => {
+    const directory = mkdtempSync(join(tmpdir(), 'amx-ledger-warning-'))
+    const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(directory, 'operations.json')))
+    const { manager, sentEvents } = await managerWithBrowser(journal, undefined, undefined, 'workspace-a')
+    const warning = new BrowserRefLedgerUnavailableError().message
+    let duringRead: unknown
+    createDispatch.mockImplementationOnce(context => async () => {
+      context.ledgerWarning!(warning)
+      duringRead = sentEvents().at(-1)?.browser
+      return { ...context.pageInfo(), nodes: [], missingFrames: [] }
+    })
+    try {
+      const prior = await initialWarning(manager, browserId)
+      const report = await manager.runScript(browserId, 'return await snapshot()')
+      const combined = prior ? `${prior}\n${warning}` : warning
+      const operation = { id: report.runOperation.id, browserId, warning: combined }
+      expect(duringRead).toMatchObject({ id: browserId, activity: { warning: combined, operation: { ...operation, phase: 'running' } } })
+      const completed = { ...operation, phase: 'completed', steps: [{ method: 'snapshot', status: 'completed' }] }
+      expect(report).toMatchObject({ result: { nodes: [] }, outcome: { kind: 'completed' }, runOperation: completed })
+      expect(sentEvents().at(-1)?.browser).toMatchObject({ id: browserId, activity: { warning: combined, operation: completed } })
+      await expect(manager.getOperation(operation.id)).resolves.toMatchObject(completed)
+      const next = await manager.runScript(browserId, 'return 42')
+      expect(next).toMatchObject({ result: 42, outcome: { kind: 'completed' } })
+      expect(next.runOperation.warning).toBe(prior)
+      expect(next.runOperation.id).not.toBe(operation.id)
+      // The journal bounds historical prose. The individual warning fits in full.
+      if (!prior) await expect(journal.get(operation.id)).resolves.toMatchObject(completed)
+    } finally { manager.dispose(); await rm(directory, { recursive: true, force: true }) }
   }, 30_000)
 
   it('a healthy completed program retains a cleanup warning and remains runnable', async () => {
@@ -1204,6 +1258,74 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
     return { path, journal: new BrowserOperationJournal(new BrowserOperationFileStore(path)) }
   }
 
+  it('records one completed click and preserves its result when one completed-step projection throws', async () => {
+    const { path, journal } = fileJournal()
+    const { manager, sentEvents, rendererSend } = await managerWithBrowser(journal)
+    const send = rendererSend.getMockImplementation()!
+    const failed: string[] = []
+    rendererSend.mockImplementation((channel, event) => {
+      const operation = event.browser?.activity?.operation
+      if (!failed.length && operation?.phase === 'running' && operation.steps[0]?.status === 'completed') {
+        failed.push(operation.id)
+        throw new Error('Renderer send failed')
+      }
+      return send(channel, event)
+    })
+    const click = vi.fn(async () => 'click result')
+    createDispatch.mockImplementationOnce(() => click)
+    try {
+      await manager.create('fresh', 'https://example.invalid/', 'workspace-a')
+      const report = await manager.runScript('fresh', 'return await click("@e1")')
+      const id = report.runOperation.id
+      expect(failed).toEqual([id])
+      expect(click).toHaveBeenCalledOnce()
+      expect(click).toHaveBeenCalledWith('click', ['@e1'], expect.any(Object))
+      const step = { sequence: 1, method: 'click', status: 'completed' }
+      const finished = (await journal.events(id)).filter(event => event.type === 'step-finished')
+      expect(finished).toMatchObject([{ operationId: id, step }])
+      const warning = 'Browser activity projection could not be confirmed. Inspect the original operation before repeating an action.'
+      const operation = { id, browserId: 'fresh', phase: 'completed', steps: [step], warning }
+      expect(report).toMatchObject({ result: 'click result', outcome: { kind: 'completed' }, runOperation: operation })
+      await expect(journal.get(id)).resolves.toMatchObject(operation)
+      expect(sentEvents().at(-1)?.browser).toMatchObject({ id: 'fresh', activity: { operation, warning } })
+    } finally { manager.dispose(); await rm(dirname(path), { recursive: true, force: true }) }
+  }, 30_000)
+
+  it('keeps a late journal failure on its original receipt when a successor has already completed', async () => {
+    const { path, journal } = fileJournal()
+    const { manager, sentEvents } = await managerWithBrowser(journal, undefined, undefined, 'workspace-a')
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const finish = journal.finish.bind(journal)
+    let finishing = false
+    const delayed = vi.spyOn(journal, 'finish').mockImplementationOnce(async (...args) => {
+      await finish(...args)
+      finishing = true
+      await pending
+      throw new Error('The final acknowledgement was lost')
+    })
+    const prior = manager.target('b1')?.warning
+    const first = manager.runScript('b1', 'return 11')
+    try {
+      await vi.waitFor(() => expect(finishing).toBe(true))
+      const next = await manager.runScript('b1', 'return 22')
+      expect(next).toMatchObject({ result: 22, outcome: { kind: 'completed' } })
+      release()
+      const original = await first
+      expect(original).toMatchObject({ result: 11, outcome: { kind: 'completed' },
+        runOperation: { warning: expect.stringContaining('operation history write could not be confirmed') } })
+      expect(next.runOperation.id).not.toBe(original.runOperation.id)
+      expect(sentEvents().at(-1)?.browser).toMatchObject({ id: 'b1', activity: { warning: prior,
+        operation: { id: next.runOperation.id, phase: 'completed', warning: prior } } })
+    } finally {
+      release()
+      await Promise.allSettled([first])
+      delayed.mockRestore()
+      manager.dispose()
+      await rm(dirname(path), { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('另一真实进程持写锁时 Main 仍完成健康 Browser，保留原增量待存储恢复', async () => {
     const { path, journal } = fileJournal()
     await journal.start({ id: 'original', browserId: 'b1', operator: { id: 'person', name: 'Person' }, summary: 'Original', url: 'https://example.invalid/' })
@@ -1398,8 +1520,8 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
     const { path, journal } = fileJournal()
     const { manager, sentEvents } = await managerWithBrowser(journal)
     const target = { role: 'button', name: 'Continue', ordinal: 2, count: 2 }
-    createDispatch.mockImplementationOnce((context) => async (name) => {
-      if (name === 'click') context.recordTarget?.(target)
+    createDispatch.mockImplementationOnce(() => async (name, _args, scope) => {
+      if (name === 'click') scope!.recordTarget!(target)
       return name === 'snapshot' ? { nodes: [] } : null
     })
 
@@ -1442,11 +1564,48 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
     ])
   }, 30_000)
 
+  it('keeps concurrent action targets on their own steps when the second action returns first', async () => {
+    const { path, journal } = fileJournal()
+    const { manager, sentEvents } = await managerWithBrowser(journal)
+    const first = { role: 'button', name: 'First', ordinal: 1, count: 1 }
+    const second = { role: 'button', name: 'Second', ordinal: 1, count: 1 }
+    const order: string[] = []
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    createDispatch.mockImplementationOnce(() => async (name, [ref], scope) => {
+      if (name === 'pageInfo') { release(); return {} }
+      if (ref === '@e1') await pending
+      const target = ref === '@e1' ? first : second
+      scope!.recordTarget!(target)
+      order.push(target.name)
+      return target.name
+    })
+    try {
+      // The second click must have actually returned to the child before it can release the first.
+      const report = await manager.runScript('b1', `
+        const first = click("@e1")
+        const second = await click("@e2")
+        await pageInfo()
+        return [await first, second]
+      `)
+      expect(order).toEqual(['Second', 'First'])
+      const completed = { id: report.runOperation.id, browserId: 'b1', phase: 'completed', steps: [
+        { sequence: 1, method: 'click', status: 'completed', target: first, replay: { target: first } },
+        { sequence: 2, method: 'click', status: 'completed', target: second, replay: { target: second } },
+        { sequence: 3, method: 'pageInfo', status: 'completed' }
+      ] }
+      expect(report).toMatchObject({ result: ['First', 'Second'], outcome: { kind: 'completed' }, runOperation: completed })
+      expect(report.runOperation.steps[2]).not.toHaveProperty('target')
+      expect(sentEvents().at(-1)?.browser.activity.operation).toMatchObject(completed)
+      await expect(journal.get(completed.id)).resolves.toMatchObject(completed)
+    } finally { release(); manager.dispose(); await rm(dirname(path), { recursive: true, force: true }) }
+  }, 30_000)
+
   it('敏感步骤保留为闸门，整份计划先拒绝，不能跳过填值后只回放两旁的 click', async () => {
     const { journal } = fileJournal()
     const { manager } = await managerWithBrowser(journal)
-    createDispatch.mockImplementationOnce((context) => async (name) => {
-      context.recordTarget?.({ role: name === 'fillInput' ? 'textbox' : 'button', name: 'Target', ordinal: 1, count: 1 })
+    createDispatch.mockImplementationOnce(() => async (name, _args, scope) => {
+      scope!.recordTarget!({ role: name === 'fillInput' ? 'textbox' : 'button', name: 'Target', ordinal: 1, count: 1 })
       return null
     })
     const report = await manager.runScript('b1', 'await click("@e1"); await fillInput("@e2", "secret-value"); await click("@e3")')
@@ -1467,8 +1626,8 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
     const { journal } = fileJournal()
     const { manager } = await managerWithBrowser(journal)
     const target = { role: 'button', name: 'Continue', ordinal: 1, count: 1 }
-    createDispatch.mockImplementationOnce((context) => async () => {
-      context.recordTarget?.(target)
+    createDispatch.mockImplementationOnce(() => async (_name, _args, scope) => {
+      scope!.recordTarget!(target)
       return null
     })
     const original = await manager.runScript('b1', 'await click("@old")')
@@ -1476,11 +1635,11 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
     expect(plan?.steps).toEqual([expect.objectContaining({ method: 'click', target })])
 
     const calls: { name: string; args: unknown[] }[] = []
-    createDispatch.mockImplementationOnce((context) => async (name, args) => {
+    createDispatch.mockImplementationOnce(() => async (name, args, scope) => {
       calls.push({ name, args })
       if (name === 'pageInfo') return { url: 'https://example.invalid/' }
       if (name === 'snapshot') return { observation: { scope: { kind: 'page', document: null }, truncated: false, omittedFrames: [] }, missingFrames: [], nodes: [{ ref: '@fresh', role: 'button', name: 'Continue' }] }
-      if (name === 'click') context.recordTarget?.(target)
+      if (name === 'click') scope!.recordTarget!(target)
       return null
     })
     const replay = await manager.runReplay('b1', plan!)
@@ -1509,14 +1668,14 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
     const { journal } = fileJournal()
     const { manager } = await managerWithBrowser(journal)
     const crowded = { role: 'button', name: 'Delete', ordinal: 2, count: 3 }
-    createDispatch.mockImplementationOnce((context) => async () => {
-      context.recordTarget?.(crowded)
+    createDispatch.mockImplementationOnce(() => async (_name, _args, scope) => {
+      scope!.recordTarget!(crowded)
       return null
     })
     const original = await manager.runScript('b1', 'await click("@e2")')
     const plan = await manager.replayPlan(original.runOperation!.id)
 
-    createDispatch.mockImplementationOnce((context) => async (name) => {
+    createDispatch.mockImplementationOnce(() => async (name, _args, scope) => {
       if (name === 'pageInfo') return { url: 'https://example.invalid/' }
       if (name === 'snapshot') {
         return {
@@ -1527,7 +1686,7 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
           ]
         }
       }
-      if (name === 'click') context.recordTarget?.(crowded)
+      if (name === 'click') scope!.recordTarget!(crowded)
       return null
     })
     const replay = await manager.runReplay('b1', plan!)
@@ -1555,15 +1714,15 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
     const { journal } = fileJournal()
     const { manager } = await managerWithBrowser(journal)
     const crowded = { role: 'button', name: 'Delete', ordinal: 2, count: 3 }
-    createDispatch.mockImplementationOnce((context) => async () => {
-      context.recordTarget?.(crowded)
+    createDispatch.mockImplementationOnce(() => async (_name, _args, scope) => {
+      scope!.recordTarget!(crowded)
       return null
     })
     const original = await manager.runScript('b1', 'await click("@e2")')
     const plan = await manager.replayPlan(original.runOperation!.id)
 
     // 回放：click 真的落下去（并记下 count:3 的身份），随后一步抛。
-    createDispatch.mockImplementationOnce((context) => async (name) => {
+    createDispatch.mockImplementationOnce(() => async (name, _args, scope) => {
       if (name === 'pageInfo') return { url: 'https://example.invalid/' }
       if (name === 'snapshot') {
         return {
@@ -1575,7 +1734,7 @@ describe('Browser RSI：manager 到真实 journal 的竖切', () => {
         }
       }
       if (name === 'click') {
-        context.recordTarget?.(crowded)
+        scope!.recordTarget!(crowded)
         return null
       }
       throw new Error('the page changed under us')
@@ -1912,7 +2071,7 @@ describe('durable result via the actual Manager → dispatch → runner chain', 
     const directory = mkdtempSync(join(tmpdir(), 'agentmux-result-disk-failure-'))
     const blocked = join(directory, 'not-a-directory')
     await writeFile(blocked, 'keep this file')
-    const actual = await vi.importActual<typeof import('@agentmux/browser/page')>('@agentmux/browser/page')
+    const actual = await actualPageDispatch()
     createDispatch.mockImplementation(context => actual.createBrowserPageDispatch(context))
     let manager: BrowserViewManager | undefined
     try {
@@ -1946,7 +2105,7 @@ describe('durable result via the actual Manager → dispatch → runner chain', 
     const directory = mkdtempSync(join(tmpdir(), 'agentmux-result-manager-'))
     const journalPath = join(directory, 'operations.json')
     const storePath = join(directory, 'results')
-    const actual = await vi.importActual<typeof import('@agentmux/browser/page')>('@agentmux/browser/page')
+    const actual = await actualPageDispatch()
     createDispatch.mockImplementation(context => actual.createBrowserPageDispatch(context))
     let manager: BrowserViewManager | undefined
     try {
@@ -2006,7 +2165,7 @@ describe('durable result via the actual Manager → dispatch → runner chain', 
 
   it('an unknown Workspace keeps small scripts healthy and reports large result unavailable after an action', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'agentmux-result-unknown-'))
-    const actual = await vi.importActual<typeof import('@agentmux/browser/page')>('@agentmux/browser/page')
+    const actual = await actualPageDispatch()
     createDispatch.mockImplementation(context => actual.createBrowserPageDispatch(context))
     let manager: BrowserViewManager | undefined
     try {
@@ -2650,10 +2809,11 @@ describe('native downloads via the actual Manager → dispatch → Workspace own
     const downloads = new BrowserDownloads(join(root, 'browser-downloads'), files, resolve)
     const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(root, 'operations.json')))
     const f = await managerWithBrowser(journal, undefined, undefined, workspace.id, undefined, undefined, downloads)
-    const dispatchModule = await vi.importActual<typeof import('@agentmux/browser/page')>('@agentmux/browser/page')
+    const dispatchModule = await actualPageDispatch()
     const payload = Buffer.from([0, 255, 128, 13, 10, 2])
     let clicks = 0
     const downloadListenerBaseline = f.contents.session.listenerCount('will-download')
+    const native = nativeInputDouble(() => 11)
     const install = (mode: 'complete' | 'cancel' | 'none' = 'complete', afterSnapshot?: () => Promise<unknown>) => {
       f.contents.debugger.sendCommandImpl = async (method: string, params?: Record<string, unknown>) => {
         if (method === 'Accessibility.getFullAXTree') return { nodes: [{ nodeId: '1', backendDOMNodeId: 11,
@@ -2662,14 +2822,13 @@ describe('native downloads via the actual Manager → dispatch → Workspace own
         if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main-document', loaderId: 'loader-main' } } }
         if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 }
         if (method === 'DOM.resolveNode') return { object: { objectId: 'object-download' } }
-        // A native click: an uncovered target at its box center; the checks report the hit and pointer on it.
-        if (method === 'DOM.getContentQuads') return { quads: [[10, 10, 50, 10, 50, 30, 10, 30]] }
-        if (method === 'DOM.getNodeForLocation') return { backendNodeId: 11 }
-        if (method === 'Runtime.callFunctionOn' && isNativeInputCheck(params)) return { result: { value: true } }
+        const answer = native.answer(method, params)
+        if (method !== 'Input.dispatchMouseEvent' && answer !== undefined) return answer
         if (method === 'Runtime.callFunctionOn') return { result: { value: null } }
         // The native press is the click reaching the page, so the download starts here.
         if (method === 'Input.dispatchMouseEvent') {
           if (params?.type !== 'mousePressed') return {}
+          expect(native.presses.at(-1)?.target).toBe(11)
           clicks += 1
           expect(f.contents.session.listenerCount('will-download')).toBe(downloadListenerBaseline + 1)
           if (mode !== 'none') {
@@ -2685,8 +2844,8 @@ describe('native downloads via the actual Manager → dispatch → Workspace own
       }
       createDispatch.mockImplementationOnce(context => {
         const dispatch = dispatchModule.createBrowserPageDispatch(context)
-        return afterSnapshot ? async (name, args) => {
-          const value = await dispatch(name, args)
+        return afterSnapshot ? async (name, args, scope) => {
+          const value = await dispatch(name, args, scope)
           if (name === 'snapshot') await afterSnapshot()
           return value
         } : dispatch
@@ -2783,6 +2942,7 @@ describe('native downloads via the actual Manager → dispatch → Workspace own
   it('keeps actual cancellation and timeout receipts visible, retains no fabricated file, and permits a healthy next run', async () => {
     const f = await fixture()
     try {
+      const prior = await initialWarning(f.manager, 'b1')
       for (const mode of ['cancel', 'none'] as const) {
         f.install(mode)
         const report = await f.manager.runScript('b1', `const page = await snapshot(); return await download(page.nodes[0].ref, {path:"${mode}.bin",timeoutMs:100})`)
@@ -2790,9 +2950,11 @@ describe('native downloads via the actual Manager → dispatch → Workspace own
         const receipt = report.result as BrowserDownloadReceipt
         expect(receipt.status).toBe(mode === 'cancel' ? 'cancelled' : 'failed')
         expect(receipt.reference).toBeUndefined()
-        expect(report.runOperation.warning).toEqual(expect.stringMatching(mode === 'cancel' ? /cancelled/ : /did not complete within/i))
-        if (receipt.warning) expect(report.runOperation.warning).toBe(receipt.warning)
-        expect(f.sentEvents().at(-1)?.browser.activity.warning).toBe(report.runOperation.warning)
+        expect(receipt.warning).toMatch(mode === 'cancel' ? /cancelled/ : /did not complete within/i)
+        const warning = `${prior}\n${receipt.warning}`
+        expect(report.runOperation.warning).toBe(warning)
+        expect(f.sentEvents().at(-1)?.browser).toMatchObject({ id: 'b1', activity: { warning,
+          operation: { id: report.runOperation.id, warning, phase: 'indeterminate' } } })
         await expect(readFile(join(f.root, `${mode}.bin`))).rejects.toMatchObject({ code: 'ENOENT' })
         expect(f.contents.session.listenerCount('will-download')).toBe(f.downloadListenerBaseline)
         expect(await f.manager.runScript('b1', 'return 94')).toMatchObject({ result: 94, outcome: { kind: 'completed' } })
@@ -2825,8 +2987,8 @@ describe('native downloads via the actual Manager → dispatch → Workspace own
       expect(reference).toBeDefined()
       createDispatch.mockImplementationOnce(context => {
         const dispatch = f.actualDispatch(context)
-        return async (name, args) => {
-          const result = await dispatch(name, args)
+        return async (name, args, scope) => {
+          const result = await dispatch(name, args, scope)
           if (name === 'snapshot') await f.manager.stopOperationById(f.sentEvents().at(-1)?.browser.activity.operation.id)
           return result
         }
@@ -2853,7 +3015,7 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
     const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(root, 'operations.json')))
     const f = await managerWithBrowser(journal, undefined, undefined, workspace.id, undefined, undefined, undefined, uploads)
     f.contents.emitMainNavigation = true
-    const actual = await vi.importActual<typeof import('@agentmux/browser/page')>('../../../packages/browser/src/browser-page-dispatch.ts')
+    const actual = await actualPageDispatch()
     const payload = Buffer.from([0, 128, 255, 10])
     await writeFile(join(root, 'attachment.bin'), payload)
     let staged: string[] = []
@@ -2938,8 +3100,8 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
         const owner = port.mock.calls.at(-1)![0]
         const originalSource = owner.context()
         const dispatch = f.actualDispatch(context)
-        return async (name, args) => {
-          const value = await dispatch(name, args)
+        return async (name, args, scope) => {
+          const value = await dispatch(name, args, scope)
           if (name === 'snapshot') {
             f.manager.takeControl('b1')
             await f.manager.switchProfile('b1', 'another-profile')
@@ -2980,8 +3142,8 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
       expect(superseded.outcome.kind).toBe('script-failed')
       createDispatch.mockImplementationOnce(context => {
         const dispatch = f.actualDispatch(context)
-        return async (name,args) => {
-          const result = await dispatch(name,args)
+        return async (name, args, scope) => {
+          const result = await dispatch(name, args, scope)
           if (name === 'snapshot') await context.gotoUrl('https://example.invalid/cross-document')
           return result
         }
@@ -3104,8 +3266,8 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
     try {
       createDispatch.mockImplementationOnce(context => {
         const dispatch = f.actualDispatch(context)
-        return async (name,args) => {
-          const result = await dispatch(name,args)
+        return async (name, args, scope) => {
+          const result = await dispatch(name, args, scope)
           if (name === 'snapshot') await f.manager.stopOperationById(f.sentEvents().at(-1)?.browser.activity.operation.id)
           return result
         }
@@ -3135,7 +3297,7 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
 
 it('returns the reported favicon through actual Manager pageInfo dispatch and the real script runner', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'agentmux-favicon-operation-'))
-  const actual = await vi.importActual<typeof import('@agentmux/browser/page')>('@agentmux/browser/page')
+  const actual = await actualPageDispatch()
   createDispatch.mockImplementation(context => actual.createBrowserPageDispatch(context))
   let manager: BrowserViewManager | undefined
   try {
@@ -3255,25 +3417,25 @@ describe('a step says what it caused', () => {
   it('a click that opens a page and moves this one records the opened Browser and the new document', async () => {
     const f = await managerWithBrowser()
     try {
-      let open: (() => void) | undefined
+      const open = f.contents.setWindowOpenHandler.mock.calls.at(-1)[0]
       createDispatch.mockImplementation((_context: BrowserPageContext) => async (name: string) => {
         if (name === 'click') {
-          open?.()
+          open({ url: 'https://example.invalid/child', disposition: 'foreground-tab' }).createWindow({ width: 400, height: 300 })
           // The page moves to a new document while the click runs.
           for (const listener of f.contents.listeners.get('did-start-navigation') ?? []) listener({ url: 'https://example.invalid/next', isMainFrame: true, isSameDocument: false })
           for (const listener of f.contents.listeners.get('did-navigate') ?? []) listener({}, 'https://example.invalid/next')
         }
         return `dispatched:${name}`
       })
-      // Main creating a child for this page during the call is what "the page opened a Browser" means.
-      open = () => (f.manager as unknown as { createNativeChild(parent: unknown, view: unknown, options: unknown): unknown })
-        .createNativeChild((f.manager as unknown as { entries: Map<string, { view: unknown }> }).entries.get('b1'),
-          (f.manager as unknown as { entries: Map<string, { view: unknown }> }).entries.get('b1')!.view, { width: 400, height: 300 })
       const report = await f.manager.runScript('b1', `await snapshot(); await click('@e1'); return 1`)
       const [snapshotStep, clickStep] = report.runOperation.steps
-      expect(snapshotStep!.effects).toBeUndefined()
-      expect(clickStep!.effects?.opened).toHaveLength(1)
-      expect(clickStep!.effects?.navigatedTo).toEqual(expect.any(String))
+      const child = f.sentEvents().find(event => event.type === 'native-opened')?.browser.id
+      expect(child).toEqual(expect.any(String))
+      expect(report.outcome.kind).toBe('completed')
+      expect(snapshotStep).toMatchObject({ method: 'snapshot', status: 'completed' })
+      expect(snapshotStep).not.toHaveProperty('effects')
+      expect(clickStep).toMatchObject({ method: 'click', status: 'completed',
+        effects: { opened: [child], navigatedTo: expect.any(String) } })
     } finally { f.manager.close('b1'); createDispatch.mockReset() }
   })
 })
