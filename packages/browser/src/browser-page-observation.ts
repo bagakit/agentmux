@@ -219,7 +219,9 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
         throw new Error(`${ref} was superseded by a later snapshot in this run. Use a ref from the latest snapshot().`)
       }
       if (number > reserved && number <= counter) {
-        throw new Error(`${ref} was not issued to this request. Use a ref from the latest snapshot().`)
+        throw new Error(published
+          ? `${ref} was not issued to this request. Use a ref from the latest snapshot().`
+          : `No current snapshot for ${ref} on this page. Call snapshot() and use a ref from it.`)
       }
     }
     const ledger = await readPrior()
