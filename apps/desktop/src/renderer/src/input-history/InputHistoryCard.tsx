@@ -41,7 +41,7 @@ export function InputHistoryCard({ record, context, onContinue, onBlock, active,
   const entry = record.local?.entry
   const original = useMemo(() => {
     if (!open) return ''
-    if (body.deferred) return body.completed ? restoreComposerInput(body.completed.originalText, record.images) : ''
+    if (body.deferred) return body.completed?.originalText ?? ''
     if (record.message?.source.kind === 'native') return record.originalText
     return restoreComposerInput(record.originalText, record.images)
   }, [open, body.deferred, body.completed, record.message, record.originalText, record.images])
