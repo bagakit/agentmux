@@ -14065,6 +14065,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (scratchTopicId && !isScratchTopicId(scratchTopicId)) {
       throw new Error('Scratch Agent View has an invalid Topic identity')
     }
+    const expectedTopicPath = scratchTopicId ? launcherWorkspacePath(state, resourceWorkspace, scratchTopicId) : undefined
+    if (scratchTopicId && !expectedTopicPath) {
+      throw new Error('The original Topic directory is unconfirmed. Its Launcher and complete draft are retained; refresh the Topic before launching Agent.')
+    }
+    const assertScratchTopicStillConfirmed = () => {
+      if (!scratchTopicId || !expectedTopicPath) return
+      const current = get()
+      const currentWorkspace = current.config?.workspaces.find(item => item.id === resourceWorkspace.id)
+      const currentPath = currentWorkspace ? launcherWorkspacePath(current, currentWorkspace, scratchTopicId) : null
+      if (!currentWorkspace || currentWorkspace.hostId !== resourceWorkspace.hostId || currentWorkspace.path !== resourceWorkspace.path ||
+        currentPath !== expectedTopicPath) {
+        throw new Error('The original Topic directory changed before launch. Its complete draft and original workface are retained; refresh the Topic before launching again.')
+      }
+    }
     const regionId = launcher?.regionId ?? targetTab.layout.activeRegionId
     const firstMote = !pmo && launcher ? firstMoteAgentScope(resourceWorkspace, scratchTopicId) : null
     // Capture the exact unsent inputs used by this request. Contextual launches can use the
@@ -14094,6 +14108,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const retainedBirth = get().pendingAgentLaunches[sessionId]?.request
     const inputEpoch = retainedBirth?.createOperationId === createOperationId && retainedBirth.hostId === executionHostId
       ? retainedBirth.inputEpoch : pmo?.intent.creationOperationId !== undefined ? pmo.intent.inputEpoch : await api.sessions.readInputEpoch(executionHostId) ?? undefined
+    assertScratchTopicStillConfirmed()
     let reachRequest: AgentLaunchInput | undefined = sourceStart ? {
       executorId, executorRevision: sourceStart.executor.configRevision, hostId: executionHostId,
       workspacePath: sourceStart.selection.coordinator.homeDirectory, agentSessionId: sessionId, createOperationId,
@@ -14119,6 +14134,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       hostId: workspace.hostId,
       workspacePath: workspace.path,
       ...(scratchTopicId ? { scratchTopicId } : {}),
+      ...(expectedTopicPath ? { expectedTopicPath } : {}),
       ...(launchOptions && Object.keys(launchOptions).length > 0 ? { launchOptions } : {}),
       prompt, ...(inputEpoch === undefined ? {} : { inputEpoch }),
       ...(launchNote === undefined ? {} : { agentMuxNote: launchNote }),
@@ -14142,6 +14158,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         throw error
       }
     }
+    assertScratchTopicStillConfirmed()
     const live = get(), liveTargetTab = launcher ? live.tabs[tabId] : targetTab
     const liveLayout = live.layouts[displayWorkspaceId!]
     if (!liveTargetTab || launcher && liveTargetTab.regions[regionId] !== launcherSurface ||
@@ -14193,8 +14210,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (!ownsSessionLaunch(findWorkbenchRegion(get().tabs, regionId)?.surface, 'agent', sessionId))
           throw new Error('The original Reach workface changed before dispatch. Its complete C/L intention is retained; no replacement was sent.')
       }
+      assertScratchTopicStillConfirmed()
       if (scratchTopicId && targetTab.topicPreparation === 'mote') {
         await api.scratch.ensureMote(resourceWorkspace.id, scratchTopicId)
+        assertScratchTopicStillConfirmed()
         if (!ownsSessionLaunch(findWorkbenchRegion(get().tabs, regionId)?.surface, 'agent', sessionId)) {
           set(current => discardPendingAgentLaunch(current, sessionId))
           return
