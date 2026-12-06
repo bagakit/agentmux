@@ -137,6 +137,12 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
       expect(submit).toHaveBeenCalledOnce()
       return
     }
+    if (state === 'unsaved') {
+      expect((await rpc.call('schedule.inspect', { scheduleId })).schedule).toMatchObject({ nextCheckAt: due, lastOutcome: 'unknown' })
+      expect(f.inner.kernel.input).not.toHaveBeenCalled()
+      expect(submit).toHaveBeenCalledOnce()
+      return
+    }
     await vi.waitFor(async () => {
       const receipt = await f.client.inspectAgentInput({ key })
       expect(receipt, receipt?.control.waiting?.failure?.message ?? rechecked?.lastDecision).toMatchObject({ key, status: 'terminal-confirmed' })
@@ -150,7 +156,7 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
     const history = await rpc.call('schedule.history', { scheduleId, from: due, to: now + 1 })
     expect(history.entries).toMatchObject([{ agentSessionId: 'worker', runId: run.runId, operationId: key.submissionId, delivery: 'terminal-confirmed' }])
     expect(f.inner.kernel.input).toHaveBeenCalledExactlyOnceWith(run.runId, expect.objectContaining({ data: expect.stringContaining('Frozen scheduled work') }))
-    expect(submit).toHaveBeenCalledTimes(state === 'unsaved' ? 2 : 1)
+    expect(submit).toHaveBeenCalledOnce()
   } finally {
     rpc?.dispose()
     await server.stop()

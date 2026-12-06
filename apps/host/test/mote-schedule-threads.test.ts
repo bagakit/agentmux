@@ -296,11 +296,112 @@ it('keeps pre-submit and post-reservation exits on the original operation until 
     expect(pending).toMatchObject({ threadId: expect.any(String), agentSessionId: 'session-original', accepted: false })
     expect(events(after.root).filter(item => item.kind === 'submit-start')).toHaveLength(1)
     writeFileSync(releaseSubmit, '')
-    const reused = JSON.parse((await runProcess(after, 'dispatch', releaseSubmit)).stdout)
-    expect(reused).toMatchObject({ conversationId: pending.threadId, agentSessionId: 'session-original', runId: 'run-original' })
-    expect(reused.messageId).toBe(moteScheduleInputOperationId('clock', 10))
-    expect(events(after.root).filter(item => item.kind === 'submit-start')).toHaveLength(2)
+    await expect(runProcess(after, 'dispatch', releaseSubmit)).rejects.toMatchObject({
+      stderr: expect.stringContaining('MOTE_SCHEDULE_THREAD_UNCONFIRMED')
+    })
+    expect(events(after.root).filter(item => item.kind === 'submit-start')).toHaveLength(1)
   } finally { await after.close() }
+}, 30_000)
+
+it('retains a submitted marker when Core accepted before its receipt becomes visible', async () => {
+  const f = await fixture()
+  try {
+    const releaseSubmit = join(f.root, 'release-submit')
+    const releaseReceipt = join(f.root, 'release-receipt')
+    const eventsPath = join(f.root, 'dispatch-events.ndjson')
+    const entry = fileURLToPath(new URL('./fixtures/mote-schedule-thread-dispatch-process.ts', import.meta.url))
+    const loader = new URL('./helpers/continuous-progress-source-loader.mjs', import.meta.url)
+    const registration = `import {register} from 'node:module'; register(${JSON.stringify(loader.href)},import.meta.url)`
+    const runProcess = (mode: string) => promisify(execFile)(process.execPath,
+      ['--import', 'data:text/javascript,' + encodeURIComponent(registration), entry, f.root, join(f.root, 'release-launch'), releaseSubmit, eventsPath, mode],
+      { env: objectCliEnvironment(f.root), timeout: 15_000 })
+    const events = () => readFileSync(eventsPath, 'utf8').trim().split('\n').filter(Boolean)
+      .map(line => JSON.parse(line) as { kind: string })
+    const crashed = runProcess('crash-after-core-accept')
+    await vi.waitFor(() => expect(events().some(item => item.kind === 'launch-start')).toBe(true), { timeout: 4000 })
+    writeFileSync(join(f.root, 'release-launch'), '')
+    await vi.waitFor(() => expect(events().some(item => item.kind === 'submit-call')).toBe(true), { timeout: 4000 })
+    writeFileSync(releaseSubmit, '')
+    await crashed
+
+    const pending = JSON.parse((await runProcess('reconcile')).stdout)
+    expect(pending).toMatchObject({ threadId: expect.any(String), agentSessionId: 'session-original', accepted: false })
+    expect(events().filter(item => item.kind === 'submit-call')).toHaveLength(1)
+    expect(events().filter(item => item.kind === 'core-accepted')).toHaveLength(1)
+    expect(events().filter(item => item.kind === 'business-action')).toHaveLength(1)
+
+    writeFileSync(releaseReceipt, '')
+    const accepted = JSON.parse((await runProcess('reconcile')).stdout)
+    expect(accepted).toMatchObject({ threadId: pending.threadId, agentSessionId: 'session-original', accepted: true })
+    const restarted = JSON.parse((await runProcess('dispatch')).stdout)
+    expect(restarted).toMatchObject({ conversationId: pending.threadId, agentSessionId: 'session-original', runId: 'run-original' })
+    expect(events().filter(item => item.kind === 'submit-call')).toHaveLength(1)
+    expect(events().filter(item => item.kind === 'core-accepted')).toHaveLength(1)
+    expect(events().filter(item => item.kind === 'business-action')).toHaveLength(1)
+  } finally { await f.close() }
+}, 30_000)
+
+it('retains the submitted marker after a submit exception with an empty receipt', async () => {
+  const f = await fixture()
+  try {
+    const releaseSubmit = join(f.root, 'release-submit')
+    const eventsPath = join(f.root, 'dispatch-events.ndjson')
+    const entry = fileURLToPath(new URL('./fixtures/mote-schedule-thread-dispatch-process.ts', import.meta.url))
+    const loader = new URL('./helpers/continuous-progress-source-loader.mjs', import.meta.url)
+    const registration = `import {register} from 'node:module'; register(${JSON.stringify(loader.href)},import.meta.url)`
+    const runProcess = (mode: string) => promisify(execFile)(process.execPath,
+      ['--import', 'data:text/javascript,' + encodeURIComponent(registration), entry, f.root, join(f.root, 'release-launch'), releaseSubmit, eventsPath, mode],
+      { env: objectCliEnvironment(f.root), timeout: 15_000 })
+    const events = () => readFileSync(eventsPath, 'utf8').trim().split('\n').filter(Boolean)
+      .map(line => JSON.parse(line) as { kind: string })
+    const failed = runProcess('submit-throw-empty')
+    await vi.waitFor(() => expect(events().some(item => item.kind === 'launch-start')).toBe(true), { timeout: 4000 })
+    writeFileSync(join(f.root, 'release-launch'), '')
+    await vi.waitFor(() => expect(events().some(item => item.kind === 'submit-call')).toBe(true), { timeout: 4000 })
+    writeFileSync(releaseSubmit, '')
+    await expect(failed).rejects.toBeDefined()
+
+    const pending = JSON.parse((await runProcess('reconcile')).stdout)
+    expect(pending).toMatchObject({ threadId: expect.any(String), agentSessionId: 'session-original', accepted: false })
+    expect(events().filter(item => item.kind === 'submit-call')).toHaveLength(1)
+    expect(events().filter(item => item.kind === 'core-accepted')).toHaveLength(0)
+    expect(events().filter(item => item.kind === 'business-action')).toHaveLength(0)
+
+    await expect(runProcess('dispatch')).rejects.toMatchObject({
+      stderr: expect.stringContaining('MOTE_SCHEDULE_THREAD_UNCONFIRMED')
+    })
+    expect(events().filter(item => item.kind === 'submit-call')).toHaveLength(1)
+  } finally { await f.close() }
+}, 30_000)
+
+it('does not submit after a cross-process markSubmissionStarted CAS loss', async () => {
+  const f = await fixture()
+  try {
+    const releaseSubmit = join(f.root, 'release-submit')
+    const releaseBeforeSubmit = join(f.root, 'release-before-submit')
+    const eventsPath = join(f.root, 'dispatch-events.ndjson')
+    const entry = fileURLToPath(new URL('./fixtures/mote-schedule-thread-dispatch-process.ts', import.meta.url))
+    const loader = new URL('./helpers/continuous-progress-source-loader.mjs', import.meta.url)
+    const registration = `import {register} from 'node:module'; register(${JSON.stringify(loader.href)},import.meta.url)`
+    const runProcess = (mode: string) => promisify(execFile)(process.execPath,
+      ['--import', 'data:text/javascript,' + encodeURIComponent(registration), entry, f.root, join(f.root, 'release-launch'), releaseSubmit, eventsPath, mode],
+      { env: objectCliEnvironment(f.root), timeout: 15_000 })
+    const events = () => readFileSync(eventsPath, 'utf8').trim().split('\n').filter(Boolean)
+      .map(line => JSON.parse(line) as { kind: string })
+    const dispatch = runProcess('cas-miss')
+    await vi.waitFor(() => expect(events().some(item => item.kind === 'launch-start')).toBe(true), { timeout: 4000 })
+    writeFileSync(join(f.root, 'release-launch'), '')
+    await vi.waitFor(() => expect(events().some(item => item.kind === 'before-submit')).toBe(true), { timeout: 4000 })
+    await runProcess('mutate-claim')
+    writeFileSync(releaseBeforeSubmit, '')
+    await expect(dispatch).rejects.toMatchObject({
+      stderr: expect.stringContaining('MOTE_SCHEDULE_THREAD_UNCONFIRMED')
+    })
+    expect(events().filter(item => item.kind === 'cas-mutation')).toHaveLength(1)
+    expect(events().filter(item => item.kind === 'submit-call')).toHaveLength(0)
+    expect(events().filter(item => item.kind === 'core-accepted')).toHaveLength(0)
+    expect(events().filter(item => item.kind === 'business-action')).toHaveLength(0)
+  } finally { await f.close() }
 }, 30_000)
 
 it('keeps a same-process owner instance from taking a live preparation', async () => {
