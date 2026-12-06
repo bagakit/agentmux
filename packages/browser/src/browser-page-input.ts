@@ -663,11 +663,13 @@ export function createBrowserPageInput(context: InputContext, resolve: ReturnTyp
   }
 
   async function nativeCommand(scope: BrowserPageActionScope | undefined, method: string, params: Record<string, unknown>) {
+    const navigationId = context.pageInfo().navigationId
     const native = await beginNativeInput()
     try {
       // Acquiring the host receipt may yield to stop, takeover or a new document.
       const authorize = scope?.beforeAction ?? context.beforeAction
       authorize?.()
+      if (context.pageInfo().navigationId !== navigationId) throw notDispatched('The original document changed before native input. Inspect the current page.')
       return await native.input(() => session.sendCommand(method, params))
     } finally { native.end() }
   }
