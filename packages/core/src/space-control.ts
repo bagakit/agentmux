@@ -21,7 +21,7 @@ export type AgentMuxSpaceDestination = AgentMuxSpaceSelector & {
   newTab?: boolean
   split?: import('./split-direction-ssot.js').SplitDirection
   newZone?:
-    | { kind: 'worktree'; projectId: string; sourceWorkspaceId?: string; path: string; branch: string; createBranch: boolean }
+    | { kind: 'worktree'; projectId: string; sourceWorkspaceId?: string; path: string; branch: string; createBranch: boolean; registerExisting?: boolean }
     | { kind: 'directory'; projectId: string; sourceWorkspaceId?: string; path: string }
 }
 /** Source-Core execution carrier plus semantic target; an adopted route is never a saved Host. */

@@ -160,7 +160,7 @@ function destination(value: unknown, code: Code): AgentMuxSpaceDestination {
   if (result.split && !result.regionId) fail('Split requires an exact Region; discover it with amux space ls --zone <zone-id>.', code)
   if (result.newTab && (result.tabId || result.regionId || result.split)) fail('New Tab cannot also target a Tab or Region.', code)
   if (Object.hasOwn(source, 'newZone')) {
-    const resource = fields(source.newZone, ['kind', 'projectId', 'sourceWorkspaceId', 'path', 'branch', 'createBranch'], code)
+    const resource = fields(source.newZone, ['kind', 'projectId', 'sourceWorkspaceId', 'path', 'branch', 'createBranch', 'registerExisting'], code)
     const projectId = spaceControlId(resource.projectId, 'Resource Project', code, true)
     const sourceWorkspace = Object.hasOwn(resource, 'sourceWorkspaceId')
       ? { sourceWorkspaceId: spaceControlId(resource.sourceWorkspaceId, 'Resource Workspace', code) } : {}
@@ -172,7 +172,13 @@ function destination(value: unknown, code: Code): AgentMuxSpaceDestination {
     } else if (resource.kind === 'worktree') {
       const branch = string(resource.branch, 'Worktree branch', code, MAX_SPATIAL_ID_BYTES)
       if (!branch.length || branch.includes('\0')) fail('Worktree branch is invalid.', code)
-      result.newZone = { kind: 'worktree', projectId, ...sourceWorkspace, path, branch, createBranch: bool(resource.createBranch, 'createBranch', code) }
+      const createBranch = bool(resource.createBranch, 'createBranch', code)
+      const registerExisting = Object.hasOwn(resource, 'registerExisting')
+        ? bool(resource.registerExisting, 'registerExisting', code)
+        : undefined
+      if (registerExisting && createBranch) fail('registerExisting cannot be combined with createBranch.', code)
+      result.newZone = { kind: 'worktree', projectId, ...sourceWorkspace, path, branch, createBranch,
+        ...(registerExisting === undefined ? {} : { registerExisting }) }
     } else fail('New Zone resource is invalid.', code)
     if (!result.spaceId || result.zoneId || result.tabId || result.regionId || result.split) fail('New Zone requires only an exact parent Space; discover it with amux space ls.', code)
     // Every new Zone opens its first Tab, whether the caller spells out --new-tab or not.
