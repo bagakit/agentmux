@@ -139,7 +139,7 @@ Supply the target and channel as separate identities. Only the local user grants
 Example input with placeholders
 
 ~~~json
-{"userId":"local","subscriptionId":"project-a","target":{"spaceId":"SPACE","zoneId":"ZONE","expectedResource":{"hostId":"local","workspaceId":"WORKSPACE","workspacePath":"/original/workspace"}},"source":{"adapterId":"feishu","accountId":"ou_USER","channelId":"oc_CHAT"}}
+{"userId":"local","subscriptionId":"project-a","target":{"spaceId":"SPACE","zoneId":"ZONE","expectedResource":{"hostId":"local","workspaceId":"WORKSPACE","workspacePath":"/original/workspace"}},"source":{"adapterId":"feishu","accountId":"ou_USER","channelId":"oc_CHAT"},"receiving":false,"scope":{"read":"metadata"}}
 ~~~
 
 Use a fresh ID. For a saved source, pass its confirmed `retention` as
