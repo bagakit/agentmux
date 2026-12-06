@@ -147,10 +147,11 @@ describe('page observation publication', () => {
     expect(changed).toContain('@e3 button: Pin [pressed=true]')
     expect(state.ledgers.at(-1)?.entries.map(entry => entry.ref)).toEqual(['@e3'])
     expect((await snapshot(changes)).nodes).toEqual([])
+    await expect(dispatch('gotoUrl', [url])).rejects.toThrow('Human control')
+    state.controlled = true
     await dispatch('gotoUrl', [url])
     const fresh = await snapshot(changes)
     expect(fresh.changes).toEqual({ kind: 'full', reason: 'navigation-changed' })
-    state.controlled = true
     await dispatch('scroll', [fresh.nodes[0]!.ref])
     expect(state.actions).toEqual(['scroll object-22'])
   })
