@@ -29,6 +29,7 @@ import { beginAgentOperation } from '../src/renderer/src/lib/agent-operation-fee
 import { persistedAgentOperations, restoredAgentOperations } from '../src/renderer/src/lib/agent-operation'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
 import { resolveBrandHero } from '../src/renderer/src/lib/brand-hero'
+import { projectDesktopRecoverySession } from '../src/main/session-continuity-display'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
 import { continueTakeoverOperation, inspectTakeoverOperation, takeOverSession, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
@@ -49,12 +50,14 @@ const transfers: string[] = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource
 let preferences: HostMoteQuickPreferences
 let beforeFilesWrite: (() => Promise<void>) | undefined
+let afterTransfer: (() => Promise<void>) | undefined
 let original: ReturnType<typeof composerSession>
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   beforeFilesWrite = undefined
+  afterTransfer = undefined
   transfers.length = 0
   f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client, spatial, configurationPath }) {
     const content = createHostContent({ configurationPath, spatial, files: new OrdinaryWorkspaceFiles({ beforeWrite: async () => { await beforeFilesWrite?.() } }),
@@ -68,6 +71,7 @@ beforeEach(async () => {
       if (!advance) return null
       await advance.assertCurrent()
       transfers.push(input.operationId)
+      await afterTransfer?.()
       return { ...input, arrangementIds: [], sourceAgentId: 'old-owner', recipientAgentId: 'new-owner' }
     } }
     return { schedules: schedules as never, moteDialogue: dialogue, moteQuickPreferences: preferences, ...(content.topics ? { topics: content.topics } : {}) }
@@ -92,8 +96,11 @@ beforeEach(async () => {
   vi.spyOn(api.spatial, 'openAgent').mockImplementation(input => f.rpc.call('agent.open', JSON.parse(JSON.stringify(input))))
   vi.spyOn(api.spatial, 'inspectOperation').mockImplementation(input => f.rpc.call('space.inspect', input))
   vi.spyOn(api.motePreferences, 'read').mockImplementation(input => f.rpc.call('space.mote.preferences.read', input))
-  vi.spyOn(api.sessions, 'creation').mockImplementation(async (hostId, sid) => ({ ...await f.client.inspectAgentCreation(sid), hostId }))
-  vi.spyOn(useAppStore.getState(), 'renameAgent').mockResolvedValue(undefined)
+  vi.spyOn(api.sessions, 'creation').mockImplementation(async (hostId, sid) => {
+    const result = await f.client.inspectAgentCreation(sid)
+    return { ...(result.kind === 'agent' ? projectDesktopRecoverySession(result) : result), hostId }
+  })
+  vi.spyOn(useAppStore.getState(), 'renameAgent').mockResolvedValue(true)
   vi.spyOn(useAppStore.getState(), 'refreshSpatialState').mockResolvedValue(undefined)
   vi.spyOn(useAppStore.getState(), 'detectExecutors').mockResolvedValue(undefined)
   vi.spyOn(useAppStore.getState(), 'executeControl').mockRejectedValue(Error('A new Takeover cannot use a Renderer lifecycle owner.'))
@@ -1058,7 +1065,7 @@ it.each(['archive-first', 'admission-first'] as const)('orders archiving and adm
     }
     release.resolve()
     const [earlier, later] = await results
-    expect(earlier.status, JSON.stringify(earlier)).toBe('fulfilled')
+    expect(earlier?.status, JSON.stringify(earlier)).toBe('fulfilled')
     if (order === 'archive-first') {
       expect(later).toMatchObject({ status: 'rejected', reason: { code: 'MOTE_ARCHIVED' } })
       expect(spatialAgentOpenRecord((await f.spatial.read())!.graph, request.operationId)).toBeNull()
@@ -1152,6 +1159,7 @@ it.each(['both', 'transfer', 'stop'] as const)('explains the remaining handoff a
   expect(action('cancel').textContent).toBe('取消后续操作')
   expect(action('details').getAttribute('aria-label')).toContain('交接已送达')
   expect(summary()).toContain('新 Agent 已收到交接')
+  expect(summary()).toContain('自动核对')
   expect(summary()?.includes('转移 Automation')).toBe(transfer)
   expect(summary()?.includes('关闭原会话')).toBe(close)
   expect(stop).not.toHaveBeenCalled()
@@ -1461,4 +1469,97 @@ it('Resume fills its local default when the original spatial facts arrive after 
   expect(JSON.parse(document.querySelector<HTMLElement>('[aria-label="Takeover destination"]')!.dataset.value!)).toMatchObject({
     zoneId: f.a.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group' })
   expect(document.querySelector('button.agent-pick[data-executor-id="codex"]')).not.toBeNull()
+})
+
+it.each(['late confirmation', 'restored', 'lost reply'] as const)('automatic handoff finishes selected source actions after %s without a card or a second open', async scenario => {
+  const { observeTakeoverActions } = await import('../src/renderer/src/lib/takeover-actions')
+  const { registerAgentTakeoverIpc } = await import('../src/main/agent-takeover-ipc')
+  const handlers = new Map<string, (...args: any[]) => Promise<unknown>>()
+  registerAgentTakeoverIpc({ handleWithEvent: (name, handler) => handlers.set(name, handler),
+    call: (method, params) => f.rpc.call(method, params), runtime: { callOriginalCore: vi.fn() } })
+  const advance = vi.spyOn(api.sessions, 'takeoverAdvance').mockImplementation(async input => {
+    const result = await handlers.get('sessions:takeoverAdvance')!({}, input)
+    return result as Awaited<ReturnType<typeof api.sessions.takeoverAdvance>>
+  })
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  if (scenario === 'late confirmation') cleanup.push(observeTakeoverActions())
+  const initial = await takeOverSession({ ...source, destination: destination(),
+    handoff: { 'close-original': f.source.run, 'transfer-automation': true } }, 'codex', () => true)
+  const originalRequest = structuredClone(retained().takeoverSource.coreRequest!)
+  const child = initial.agent!
+  expect(child.takeoverRecipient?.handoff).toBe('unconfirmed')
+  if (scenario === 'late confirmation') {
+    await vi.waitFor(() => expect(advance).toHaveBeenCalledOnce(), { timeout: 5000 })
+    await advance.mock.results[0]!.value
+    expect(stop).not.toHaveBeenCalled()
+    expect(transfers).toHaveLength(0)
+  }
+  await f.inner.registry.update(child.agentSessionId, child.createdRun!,
+    (value: import('../../../packages/core/src/types').AgentMuxStoredAgentSession) => ({ ...value,
+      nativeHandle: { kind: 'provider', providerId: value.providerId, sessionId: 'confirmed-recipient' } }))
+  if (scenario !== 'late confirmation') {
+    const restored = restoredAgentOperations(structuredClone(persistedAgentOperations(useAppStore.getState().agentOperations)))
+    if (scenario === 'lost reply') {
+      delete Object.values(restored)[0]!.report
+      advance.mockRejectedValueOnce(new Error('Observation unavailable'))
+    }
+    useAppStore.setState({ agentOperations: restored })
+    cleanup.push(observeTakeoverActions())
+  }
+  await vi.waitFor(() => expect(retained().phase, JSON.stringify({ message: retained().message, report: retained().report?.issues, save: retained().report?.save, calls: advance.mock.calls.length })).toBe('succeeded'), { timeout: 10000 })
+  expect(advance).toHaveBeenLastCalledWith({ request: originalRequest, expectedRuntimeId: f.owner.runtimeId })
+  expect(retained().report).toMatchObject({ requestId: originalRequest.operationId, automationTransfer: {
+    sourceSessionId: f.source.agentSessionId, recipientSessionId: child.agentSessionId, arrangementIds: [] },
+    sourceStop: { expectedRun: f.source.run } })
+  expect(transfers).toEqual([initial.agent!.takeover!.source.automationOperationId])
+  expect(stop).toHaveBeenCalledOnce()
+  expect(api.spatial.openAgent).toHaveBeenCalledOnce()
+  expect(f.started).toHaveLength(1)
+  expect(dom.draft(original.id)).toBe('Keep the unsent original.')
+})
+
+it.each(['source', 'recipient', 'recipient after transfer'] as const)('automatic handoff never acts on a replacement %s Run', async scenario => {
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  const initial = await takeOverSession({ ...source, destination: destination(),
+    handoff: { 'close-original': f.source.run, 'transfer-automation': true } }, 'codex', () => true)
+  const child = initial.agent!
+  await f.inner.registry.update(child.agentSessionId, child.createdRun!,
+    (value: import('../../../packages/core/src/types').AgentMuxStoredAgentSession) => ({ ...value,
+      nativeHandle: { kind: 'provider', providerId: value.providerId, sessionId: 'confirmed-recipient' } }))
+  const replace = async () => {
+    const id = scenario === 'source' ? f.source.agentSessionId : child.agentSessionId
+    const previous = (await f.store.readMetadata(id))!
+    await f.store.compareAndSwapMetadata(previous, { ...previous, run: { runId: 'replacement-run' },
+      retiredRuns: [previous.run], updatedAt: previous.updatedAt + 1 })
+    await f.inner.registry.refresh(id)
+  }
+  if (scenario === 'recipient after transfer') afterTransfer = replace
+  else await replace()
+  const checked = await f.rpc.call('agent.takeover.advance', {
+    expectedRuntimeId: f.owner.runtimeId, request: retained().takeoverSource.coreRequest! })
+  expect(checked.outcome).toBe('partial')
+  expect(checked.sourceStop).toBeUndefined()
+  expect(stop).not.toHaveBeenCalled()
+  expect(transfers).toHaveLength(scenario === 'recipient after transfer' ? 1 : 0)
+  expect(f.started).toHaveLength(1)
+})
+
+it('automatic handoff coalesces store updates and discards late results after disposal', async () => {
+  const { observeTakeoverActions } = await import('../src/renderer/src/lib/takeover-actions')
+  await takeOverSession({ ...source, destination: destination(), handoff: { 'close-original': f.source.run } }, 'codex', () => true)
+  const held = retained()
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.takeoverAdvance>>>()
+  const advance = vi.spyOn(api.sessions, 'takeoverAdvance').mockReturnValue(pending.promise)
+  vi.useFakeTimers()
+  try {
+    const dispose = observeTakeoverActions()
+    for (let n = 0; n < 64; n++) useAppStore.setState(state => ({ agentOperations: { ...state.agentOperations } }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(advance).toHaveBeenCalledOnce()
+    dispose()
+    pending.reject(new Error('Late observation'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(advance).toHaveBeenCalledOnce()
+    expect(retained()).toBe(held)
+  } finally { vi.useRealTimers() }
 })
