@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxRpcService } from '@agentmux/core'
 import { connectAgentMuxRpc, type ExecutionHost } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { mintObjectId } from '@agentmux/core/object-id'
+import { projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { ScratchTopics } from '@agentmux/host/mote-resources'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
@@ -35,7 +37,88 @@ async function fixture() {
   return { root, workspace, scratch, files, state, owner, spatial }
 }
 
+async function projectFixture() {
+  const f = await fixture(), socketPath = join(f.root, 'topics.sock')
+  const hosts = ['local', 'other'], directoryPath = join(f.root, 'research')
+  await mkdir(directoryPath)
+  const spaces = hosts.map(hostId => ({ spaceId: hostId, hostId, kind: 'folder' as const, projectId: hostId, name: 'Research', directoryPath }))
+  const zones = hosts.map(hostId => ({ zoneId: 'root-' + hostId, workspaceId: 'repo-' + hostId, kind: 'directory' as const, hostId, directoryPath, branch: null }))
+  const bindings = hosts.map(spaceId => ({ spaceId, zoneId: 'root-' + spaceId }))
+  await f.state.commit({ expectedRevision: 0, graph: { spaces, zones, bindings, resources: {}, tabs: [], regions: [], layouts: {}, tabLayouts: {} } })
+  const server = new AgentMuxControlServer({ socketPath, spatialState: f.state, coreClients: () => [], topics: f.owner })
+  servers.push(server); await server.start()
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+  const createDirectory = async (topicId: string, spaceId = 'local') => client.call('space.project-topic.create', {
+    topicId, spaceId, sourceZoneId: 'root-' + spaceId, title: 'Index', expectedRevision: (await f.state.read())!.revision
+  })
+  return { ...f, client, createDirectory, env: objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + socketPath }) }
+}
+
 describe('Topic knowledge content owner uses original files and Core membership', () => {
+  it('checks the original Project Topic ID before creating any local category or Topic files through RPC or CLI', async () => {
+    const f = await projectFixture(), topicId = mintObjectId(), otherId = mintObjectId()
+    try {
+      const original = await f.createDirectory(topicId)
+      const remote = await f.createDirectory(otherId, 'other')
+      await f.client.call('space.project-topic.archive', { spaceId: remote.spaceId, topicId: otherId,
+        expectedRevision: remote.revision, archived: true, confirmation: 'archive' })
+      const before = await f.state.read(), occupied = { code: 'SPACE_TARGET_CHANGED' }
+      await expect(f.client.call('topic.create', { topicId, title: 'Another title' })).rejects.toMatchObject(occupied)
+      const cli = await runCompiledObjectCli(['topic', 'create', '--topic', otherId, '--title', 'Index'], f.env)
+      expect(cli.code).toBe(1)
+      expect(JSON.parse(cli.stderr).error).toMatchObject(occupied)
+      await expect(lstat(scratchTopicStorageRoots(f.workspace.path).topics)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await f.state.read()).toEqual(before)
+      const managed = await f.client.call('topic.create', { topicId: mintObjectId(), title: 'Index' })
+      await expect(f.createDirectory(managed.topic.topicId)).rejects.toMatchObject(occupied)
+      const catalog = await f.client.call('project.ls', {})
+      expect(catalog.topics).toHaveLength(3)
+      expect(catalog.topics).toContainEqual(expect.objectContaining({ topicId, source: 'directory', zoneId: original.zoneId }))
+      expect(catalog.topics).toContainEqual(expect.objectContaining({ topicId: managed.topic.topicId, source: 'managed', zoneId: managed.topic.zoneId }))
+    } finally { await f.client.dispose() }
+  })
+
+  it('keeps authored files when a directory Topic takes the ID after preflight and before Core registration', async () => {
+    const f = await projectFixture(), topicId = mintObjectId()
+    try {
+      const ensure = f.scratch.ensure.bind(f.scratch)
+      vi.spyOn(f.scratch, 'ensure').mockImplementationOnce(async (...args) => {
+        const topic = await ensure(...args)
+        await f.createDirectory(topicId)
+        return topic
+      })
+      const occupied = { code: 'SPACE_TARGET_CHANGED' }
+      await expect(f.owner.call('topic.create', { topicId, title: 'Original' })).rejects.toMatchObject(occupied)
+      const before = await f.state.read(), retained = (await f.scratch.read(f.workspace, topicId))!
+      const file = join(scratchTopicPhysicalPath(f.workspace, retained), 'topic.md')
+      await writeFile(file, '# Keep this draft\n')
+      await expect(f.client.call('topic.create', { topicId, title: 'Retry' })).rejects.toMatchObject(occupied)
+      await expect(f.spatial.ensureTopic(retained)).rejects.toMatchObject(occupied)
+      expect(await readFile(file, 'utf8')).toBe('# Keep this draft\n')
+      expect(await f.state.read()).toEqual(before)
+      expect((await f.client.call('project.ls', {})).topics).toMatchObject([{ topicId, source: 'directory' }])
+    } finally { await f.client.dispose() }
+  })
+
+  it('reopens existing managed content when an older graph also holds a directory Topic with its ID', async () => {
+    const f = await projectFixture(), topicId = mintObjectId()
+    try {
+      const original = await f.client.call('topic.create', { topicId, title: 'Original' })
+      const current = (await f.state.read())!, graph = structuredClone(current.graph)
+      const zoneId = projectTopicZoneId(topicId)
+      graph.zones.push({ ...graph.zones[0]!, zoneId, projectTopic: { topicId, title: 'Old directory Topic' } })
+      graph.bindings.push({ spaceId: 'local', zoneId })
+      const before = await f.state.commit({ expectedRevision: current.revision, graph })
+      const retry = await f.client.call('topic.create', { topicId, title: 'Retry' })
+      expect(retry.topic).toMatchObject({ zoneId: original.topic.zoneId, title: 'Original' })
+      expect((await f.client.call('topic.inspect', { topicId })).topic).toEqual(retry.topic)
+      const retained = (await f.scratch.read(f.workspace, topicId))!
+      expect((await f.spatial.ensureTopic(retained)).zoneId).toBe(original.topic.zoneId)
+      expect((await f.client.call('project.ls', {})).topics.map(topic => topic.zoneId)).toEqual(expect.arrayContaining([original.topic.zoneId, zoneId]))
+      expect(await f.state.read()).toEqual(before)
+    } finally { await f.client.dispose() }
+  })
+
   it('preserves original directory coverage issues alongside confirmed Topics through RPC and the shipping CLI', async () => {
     const f = await fixture(), socketPath = join(f.root, 'partial.sock')
     const server = new AgentMuxControlServer({ socketPath, spatialState: f.state, coreClients: () => [], topics: f.owner })
