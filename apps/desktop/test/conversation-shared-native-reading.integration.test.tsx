@@ -7,6 +7,9 @@ import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
+import { commitCapturedMutation } from '../../../packages/core/src/captured-history'
+import { rebuildCapturedOrder } from '../../../packages/core/src/captured-history-order'
 import { join } from 'node:path'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore } from '@agentmux/core'
 import { projectSessionUserMessages } from '@agentmux/core/session-user-messages'
@@ -270,7 +273,19 @@ it('the original Desktop window pages retained captured records beyond the recen
     kind: 'user_message', source: 'user', status: 'complete', title: 'Original captured input', authorHuman: true, publicContent: 'confirmed',
     content: index === 1 ? `Complete original 中🙂\n${'原文中🙂\n'.repeat(8000)}END original payload` : `Complete original ${index}`,
     createdAt: index + 1, updatedAt: index + 1 }))
-  for (const item of original) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item })
+  // Keep the original oversized input and both boundaries on the store API.
+  // Seed ordinary intervening history in one transaction before mounting any reader.
+  const append = (item: AgentTimelineItem) => f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item })
+  await append(original[0]!)
+  await append(original[1]!)
+  const db = new DatabaseSync(f.store.path)
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    for (const item of original.slice(2, -1)) commitCapturedMutation(db, { type: 'append', agentSessionId: sid, item })
+    db.exec('COMMIT')
+    rebuildCapturedOrder(db, sid)
+  } finally { db.close() }
+  expect((await append(original.at(-1)!)).stream.sequence).toBe(original.length)
   const snapshot = await f.client.sessionTimeline(sid), native = await f.page(false)
   expect(snapshot.items.length).toBeLessThan(original.length)
   const reads=vi.spyOn(f.client,'readAgentConversation')

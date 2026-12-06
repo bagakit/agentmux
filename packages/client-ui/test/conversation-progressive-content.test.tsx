@@ -273,6 +273,44 @@ it('retains a native step opened by exact location after its controlled disclosu
   expect(shell(0).querySelector('strong')!.firstChild).toBe(original)
 })
 
+it('observes only the reading root and waiting bodies when the host owns the anchor', async () => {
+  const items = page.items.map((item, index) => index === 61 ? item :
+    { ...item, contentParts: [{ kind: 'text' as const, text: 'Short message ' + index }] })
+  const captureAnchor = vi.fn(), restoreAnchor = vi.fn()
+  const geometry = { viewport: () => host, following: () => false, pinToBottom: vi.fn(), captureAnchor, restoreAnchor }
+  const scans = vi.spyOn(HTMLElement.prototype, 'querySelectorAll')
+  const activeObserver = () => Visibility.all.findLast(value => value.options?.rootMargin === '600px 0px')!
+  for (const count of [64, 180]) {
+    page = { ...page, items: items.slice(0, count) }
+    await render(geometry)
+    expect(host.querySelectorAll('[data-native-record-id]')).toHaveLength(count)
+    expect(activeObserver().targets.size).toBe(2)
+    expect(activeObserver().targets.has(host.querySelector('.conversation-native-thread')!)).toBe(true)
+    expect(activeObserver().targets.has(body(61).firstElementChild!)).toBe(true)
+  }
+  expect(scans.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]')).toHaveLength(0)
+  captureAnchor.mockClear()
+  restoreAnchor.mockClear()
+  await act(async () => activeObserver().emit([61]))
+  await frame()
+  expect(body(61).dataset.conversationBodyPresented).toBe('true')
+  expect(captureAnchor).toHaveBeenCalled()
+  expect(restoreAnchor).toHaveBeenCalled()
+  const original = shell(61)
+  await render()
+  expect(activeObserver().targets.has(original)).toBe(true)
+  await act(async () => activeObserver().emit([61]))
+  heights.set(58, 250)
+  await act(async () => Sizes.all.find(size => size.targets.has(host))!.emit())
+  expect(original.getBoundingClientRect().top).toBe(100)
+  await render(geometry)
+  expect(activeObserver().targets.size).toBe(1)
+  captureAnchor.mockClear()
+  await act(async () => activeObserver().emit([-1]))
+  expect(captureAnchor).toHaveBeenCalledTimes(1)
+  expect(shell(61)).toBe(original)
+})
+
 it('connects the original reading view before measuring any visible candidates', async () => {
   const captureAnchor = vi.fn()
   await render({ viewport: () => host, following: () => false, pinToBottom: () => {}, captureAnchor })

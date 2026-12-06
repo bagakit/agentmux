@@ -623,7 +623,15 @@ it('keeps the accepted frame while an explicit Current discovers its original na
  } finally { release() }
 })
 
-it.each(['watch catch-up', 'original append'] as const)('keeps the original automatic Earlier active until %s is resolved', async trigger => {
+it.each(['watch catch-up', 'original append', 'opening handoff'] as const)('keeps the original automatic Earlier active until %s is resolved', async trigger => {
+ const pending = Promise.withResolvers<void>()
+ if (trigger === 'opening handoff') {
+  const captured = store[readCapturedHistoryOpening].bind(store)
+  vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+   await pending.promise
+   return captured(...args)
+  })
+ }
  const denseRecord = (index: number) => ({ ...record(index), timestamp: new Date(_hygiene_fixtureTime(-37225600000) + index * 60_000).toISOString() })
  await writeFile(transcript, Array.from({ length: 150 }, (_, index) => JSON.stringify(denseRecord(index))).join('\n') + '\n')
  expectedTranscript = await readFile(transcript)
@@ -661,7 +669,22 @@ it.each(['watch catch-up', 'original append'] as const)('keeps the original auto
   expect(changes).not.toHaveBeenCalled()
   expect(sample()?.accepted?.id).toBe(accepted.id)
   expect(last.isConnected).toBe(true)
-  if (trigger === 'original append') {
+  if (trigger === 'opening handoff') {
+   expect(container.querySelector('[data-conversation-gap="AGENT_CONVERSATION_SOURCE_OPENING"]')).not.toBeNull()
+   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+   try {
+    await act(async () => releaseEarlier())
+    await act(async () => vi.advanceTimersByTimeAsync(0))
+    expect(changes).toHaveBeenCalledTimes(1)
+   } finally { vi.useRealTimers() }
+   pending.resolve()
+   await waitReading(() => {
+    expect(ids()).toHaveLength(150)
+    expect(sample()?.accepted?.id).toBe(accepted.id)
+    expect(sample()?.accepted?.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['captured', 'native'])
+   })
+   expect(last.isConnected).toBe(true)
+  } else if (trigger === 'original append') {
    await publish(150, 1, denseRecord)
    await waitReading(() => expect(ids().at(-1), 'A real native append is readable before the held Earlier reply').toBe('original-150'))
    expect(earlierSignal?.aborted).toBe(true)
@@ -684,7 +707,7 @@ it.each(['watch catch-up', 'original append'] as const)('keeps the original auto
    expect(last.isConnected).toBe(true)
    expect(freshReads()).toHaveLength(1)
   }
- } finally { releaseWatch(); releaseEarlier() }
+ } finally { pending.resolve(); releaseWatch(); releaseEarlier() }
 })
 
 it('a slow view watch keeps the exact first window readable and permits Earlier while the original source stays connected', async () => {
@@ -1042,7 +1065,13 @@ it.each([true, false])('makes first visible content independent of the view watc
    heldPage.resolve()
    await waitReading(() => expect(capturedReady).toBe(true))
    expect(sample()?.watch.bound).toBe(false)
-   await act(async () => heldWatch.resolve())
+   // Both halves are already ready. This is the opening handoff, not a burst of writes.
+   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+   try {
+    await act(async () => heldWatch.resolve())
+    await act(async () => vi.advanceTimersByTimeAsync(0))
+    expect(changes.mock.calls.map(([input]) => input.checkpoint)).toEqual([first.checkpoint])
+   } finally { vi.useRealTimers() }
    await waitReading(() => {
     expect(watched).toHaveLength(2)
     expect(sample()).toMatchObject({ dirty: false, inFlight: false, watch: { binding: true }, accepted: { id: first.id, recordCount: 61 } })

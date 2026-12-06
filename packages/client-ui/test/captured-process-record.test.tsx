@@ -128,9 +128,20 @@ it('preserves Core saved-input recorded status in the User route and neutral obs
   expect(projection.records[0]).toMatchObject({ role: 'message', original: { item: { status: 'recorded' } } })
   await render(<ConversationView timeline={timeline} sessionId={item.agentSessionId} executionHostId="local"
     records={projection.records} originalRecords={projection.originalRecords} />)
-  expect(host.querySelector('[data-speaker-role="human"]')?.textContent).toContain(item.content)
-  expect(host.querySelector('.conversation-submission-summary')?.getAttribute('data-status')).toBe('recorded')
-  expect(host.querySelector('.conversation-submission-summary')?.textContent).toContain('已保存 · 等待 Agent')
+  const human = host.querySelector<HTMLElement>('[data-speaker-role="human"]')!
+  expect(human.textContent).toContain(item.content)
+  expect(human.dataset.status).toBe('recorded')
+  const receipt = human.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
+  expect(receipt.hidden).toBe(false)
+  expect(receipt.getAttribute('aria-label')).toContain('原输入观察需要重新接入')
+  await act(async () => receipt.click())
+  const details = host.querySelector<HTMLButtonElement>('[role="dialog"] .conversation-receipt-panel__original')!
+  await act(async () => details.click())
+  const original = host.querySelector<HTMLDetailsElement>('[role="dialog"] .conversation-original-json')!
+  await act(async () => { original.open = true; original.dispatchEvent(new Event('toggle')) })
+  expect(JSON.parse(original.querySelector('pre')!.textContent!)).toMatchObject({
+    id: item.id, status: 'recorded', inputSubmission: { status: 'waiting', observation: 'rejoin-needed' }
+  })
   expect(host.querySelector('[data-captured-process-id]')).toBeNull()
   await render(<RecordedStepsCard observation={{ id: item.id, stepCount: 1, status: item.status }} expanded onExpandedChange={() => {}}>
     <RecordedToolRow className="log-row" icon={null} observation={{ id: item.id, title: item.title, status: item.status, source: 'Original captured input', persistentSource: true }} />

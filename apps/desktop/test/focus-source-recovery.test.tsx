@@ -220,8 +220,36 @@ it('an unresolved source card does not remove the real ordinary Agent controls o
 })
 
 it.each(['selection', 'scroll before its event', 'return to top before its event'] as const)('a pinned original reading handles an actual later Run with %s and keeps its draft', async protection => {
+  // Happy DOM exposes IntersectionObserver without delivering intersections.
+  // Activate only the original card, through the viewport owner's callback.
+  const visible = new Map<Element, () => void>()
+  let current: (() => HTMLElement) | undefined
+  class CardVisibility extends IntersectionObserver {
+    private readonly notify: IntersectionObserverCallback
+    constructor(notify: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      super(notify, options)
+      this.notify = notify
+    }
+    override observe(target: Element) {
+      const enter = () => {
+        if (!current || current()?.closest('[data-focus-card-body]') !== target || visible.get(target) !== enter) return
+        this.notify([{
+          target, time: target.ownerDocument.defaultView!.performance.now(), isIntersecting: true, rootBounds: null
+        } as IntersectionObserverEntry], this)
+      }
+      visible.set(target, enter)
+      queueMicrotask(enter)
+    }
+    override unobserve(target: Element) { visible.delete(target) }
+  }
+  vi.stubGlobal('IntersectionObserver', CardVisibility)
+  cleanup.push(() => { vi.unstubAllGlobals() })
   const f = await fixture()
   await vi.waitFor(() => expect(f.card().textContent).toContain(originalName))
+  current = f.card
+  const slot = f.card().closest('[data-focus-card-body]')!
+  expect(visible.has(slot)).toBe(true)
+  await act(async () => visible.get(slot)!())
   await vi.waitFor(() => expect(f.card().textContent).toContain(originalText), { timeout: 5000 })
   const panel = await openReader(f.card())
   await vi.waitFor(() => expect(panel.textContent, agentInformationPreview.get()?.context.access?.issue).toContain(originalText))

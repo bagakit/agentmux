@@ -22,9 +22,10 @@ const clientUiAliases = Object.entries(clientUi.exports).flatMap(([key, value]) 
  return [{ find: new RegExp('^' + name.split('*').map(escape).join('(.*)') + '$'), replacement: resolve(root, 'packages/client-ui', target.replace('*', '$1')) }]
 }).sort((a, b) => b.find.source.length - a.find.source.length)
 const viewMutations = new Map<string, [string, string]>([
+ ['delay-opening-handoff', ['joinOpening ? 0 : 50', '50']],
  ['wait-for-first-content-watch', ["unpresentedOpening(complete)) void read('changes')", "unpresentedOpening(complete) && prior) void read('changes')"]],
- ['wait-for-other-live-source', ["if (current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&", "if (false && current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&"]],
- ['disable-visible-resume', ["void read('changes', {}, false, { reactivating: true })", "void read('resume')"]],
+ ['wait-for-other-live-source', ["if (current.inFlight && attempt?.operation === 'changes' && !attempt.explicit", "if (false && current.inFlight && attempt?.operation === 'changes' && !attempt.explicit"]],
+ ['disable-visible-resume', ["const delta = read('changes', {}, false, { reactivating: true })", "const delta = read('resume')"]],
  ['skip-historical-latest-preparation', ['if (alive() && current.historical && !current.inFlight && !current.held && current.snapshot)', 'if (false && alive() && current.historical && !current.inFlight && !current.held && current.snapshot)']],
  ['serialize-first-view-watch', ['void openFirstViewWatch(complete, attempt.id, originalSource)', 'await openFirstViewWatch(complete, attempt.id, originalSource)']],
  ['watch-before-confirmed-page', ['if (discoverCurrent && prior) {', 'if (discoverCurrent && !prior) currentSource = openCurrentSource()\n          if (discoverCurrent && prior) {']],
@@ -32,7 +33,7 @@ const viewMutations = new Map<string, [string, string]>([
  ['yield-backfill-on-watch-catchup', ['current.attempt?.background && current.invalidations > sampledInvalidations &&', 'current.attempt?.background &&']],
  ['drop-watch-gap-on-source', ['else pendingCatchUp = false', 'pendingCatchUp = false']],
  ['repeat-held-source', ["if (current.dirty && !current.historical) current.readQueuedChanges()", "if (current.dirty && !current.historical) void operation.current('changes')"]],
- ['drop-prepared-watch-catchup', ['// The same physical-page checkpoint closes the read→watch interval.\n        queueChanges()', '// Inverse: the accepted watch drops its prepared catch-up.']],
+ ['drop-prepared-watch-catchup', ['jointRefreshWindow = snapshot.window.id\n        queueChanges()', 'jointRefreshWindow = snapshot.window.id']],
  ['ignore-evidenced-backfill-append', ['current.attempt?.background && current.invalidations > sampledInvalidations &&', 'current.attempt?.background && false &&']],
 ])
 export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' },

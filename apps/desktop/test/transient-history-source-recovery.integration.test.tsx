@@ -378,7 +378,7 @@ it.each(['captured', 'native'] as const)('Activity keeps the first original sele
   } finally { resume.resolve(); discovery.release(); window.getSelection()?.removeAllRanges(); await f.close() }
 })
 
-it('Activity returns from a historical record to the selected native latest while its captured opening remains held', async () => {
+it.each([false, true])('Activity returns from a historical record to the selected native latest with captured epoch confirmed: %s', async confirmed => {
   const resume = holdSourceOpening(), deliverPreparation = holdSourceOpening()
   const { ActivityView } = await import('../src/renderer/src/components/ActivityView')
   let locate!: (request: ConversationRevealRequest | null) => void
@@ -408,12 +408,19 @@ it('Activity returns from a historical record to the selected native latest whil
       }
       return page
     })
+    // A native location can be read even when its peer cannot supply a cut.
+    // If it did supply a cut, returning must verify that epoch before switching.
+    if (!confirmed) vi.spyOn(f.store, 'readCapturedHistory')
+      .mockRejectedValueOnce(new Error('Captured history unavailable during native location'))
     await act(async () => locate({ generation: 1, record, signal: new AbortController().signal,
       sourceKey: conversationMessageSourceKey(record.agentSessionId, record.source)!, isCurrent: () => true, present: () => true, complete() {} }))
     await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull(), 25_000)
     await waitOriginal(() => expect(f.host.querySelector('button[data-message-tool-control="jump-to-latest"]')).not.toBeNull())
     await waitOriginal(() => expect(preparationSignal?.aborted).toBe(false))
     const prior = f.reading()!.accepted!
+    const source = prior.scope.sources.find(value => value.kind === 'captured')
+    const epoch = source?.kind === 'captured' ? source.epoch : undefined
+    expect(Boolean(epoch)).toBe(confirmed)
     const captured = f.store[readCapturedHistoryOpening].bind(f.store)
     const opening = vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
       await resume.promise; return await captured(...args)
@@ -435,12 +442,20 @@ it('Activity returns from a historical record to the selected native latest whil
     })
     await act(async () => deliverPreparation.resolve())
     const latestRecord = () => f.host.querySelector('[data-native-record-id="actual-latest"]')
+    if (confirmed) {
+      await waitOriginal(() => expect(inspect.mock.calls.slice(beforeReturn).some(([input]) => input.cursor)).toBe(true))
+      expect(f.reading()!.accepted!.id).toBe(prior.id)
+      expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull()
+      expect(latestRecord()).toBeNull()
+      await act(async () => resume.resolve())
+    }
     await waitOriginal(() => expect(latestRecord()).not.toBeNull())
     const originalLatestNode = latestRecord()
     const first = f.reading()!.accepted!
     expect(first.id).not.toBe(prior.id)
     expect(first.scope.sources).toContainEqual({ kind: 'native', ...f.source })
-    expect(first.scope.sources).not.toContainEqual(expect.objectContaining({ kind: 'captured', epoch: expect.any(String) }))
+    if (confirmed) expect(first.scope.sources).toContainEqual({ kind: 'captured', epoch })
+    else expect(first.scope.sources).not.toContainEqual(expect.objectContaining({ kind: 'captured', epoch: expect.any(String) }))
     const explicitOpenings = inspect.mock.calls.slice(beforeReturn).map(([input]) => input)
       .filter(input => !input.background && !input.cursor && !input.view)
     expect(explicitOpenings).toEqual([expect.objectContaining({ hostId: 'local', agentSessionId: f.control.agentSessionId, nativeSource: f.source })])
