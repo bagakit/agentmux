@@ -259,6 +259,8 @@ export const SEMANTIC_ICON_CATALOG = {
   'action.wrap-text': { label: 'Wrap Text', glyph: 'wrap-text' },
   'object.map': { label: 'Map', glyph: 'map' },
   'action.choose': { label: 'Choose', glyph: 'chevrons-up-down' },
+  'object.home-directory-local': { label: 'Local home directory', glyph: 'home-directory-local' },
+  'object.home-directory-remote': { label: 'Remote home directory', glyph: 'home-directory-remote' },
   'object.folder': { label: 'Folder', glyph: 'folder' },
   'object.disk': { label: 'Disk', glyph: 'hard-drive' },
   'object.link': { label: 'Link', glyph: 'link-2' },

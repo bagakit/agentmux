@@ -1053,6 +1053,20 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "当前消费表达对象/记录或入口，未提供持续活动事实；实际面板/选中/布局变化已表达动作结果，保持图标静止减少重复反馈。", trigger: "沿现有对象身份、分类、导航、记录或工具入口；hover/focus沿宿主短反馈" }
     }
   },
+  "home-directory-local": {
+    shapes: [["path", { d: "M1.5 10.6 11.15 2.8q.85-.7 1.7 0l9.65 7.8-1.9 2.3-1.35-1.1v8.95h-5.2v-6.1h-4.1v6.1H4.75V11.8l-1.35 1.1Z", fill: "currentColor", stroke: "none" }]],
+    design: {
+      rest: "完整屋顶和门洞标识本机用户的主目录。",
+      motion: { kind: "still", animation: "none", description: "静态目录身份。", trigger: "目录经本机确认是当前用户的主目录。" }
+    }
+  },
+  "home-directory-remote": {
+    shapes: [["path", { d: "M.7 9.95 8.2 3.1q.8-.75 1.6 0l7.5 6.85-1.85 2.1-1.1-.98v3.05h3.8v-2.48h5.2v6.3h-5.2v-1.6h-3.8v4.42h-3.58v-6H7.2v6H3.64v-9.7l-1.1.99Z", fill: "currentColor", stroke: "none" }]],
+    design: {
+      rest: "屋身右侧的短线接方形端点，区分远端主目录。",
+      motion: { kind: "still", animation: "none", description: "静态目录身份。", trigger: "原设备已确认主目录，连接状态不改变图形。" }
+    }
+  },
   "project-folder": {
     shapes: [["path",{"d":"M3 6V4h7l3 4h8v13H3Z M8 12l-2 3 2 3 M16 12l2 3-2 3"}]],
     design: {
