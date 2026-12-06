@@ -12,7 +12,8 @@ import { agentRegionExecution, useAppStore } from '../src/renderer/src/store'
 import * as executionOwner from '../src/renderer/src/store'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
-import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { reduceRuntimeEvent } from '../src/renderer/src/lib/session-state'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { createFocusContextIdentitySelector, focusContextIdentityKey, focusContextAtRegion } from '../src/renderer/src/lib/focus-context-identity'
 import { deriveFocusProjectLanes, focusLanesByContext, focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
@@ -189,11 +190,110 @@ it('reuses the topology join across activity updates at independent Session and 
     const subject = focusContextIdentityKey(contexts[0]!.hostId, contexts[0]!.id), held = first.get(subject)!
     expect(held.occurrenceCount).toBe(copies)
     executionFor.mockClear()
-    const next = select(catalog, tabs, contexts.map((context, index) => index === 1 ? { ...context, detail: 'Only this unrelated activity changed' } : context), state.config, layouts, executionFor, true)
+    const changed = contexts.map((context, index) => index === 1 ? { ...context, detail: 'Only this unrelated activity changed' } : context)
+    const next = select(catalog, tabs, changed, state.config, layouts, executionFor, true)
     expect(executionFor).not.toHaveBeenCalled()
     expect(next.get(subject)).toBe(held)
     expect(next.get(subject)!.locations).toBe(held.locations)
+    const updated = next.get(focusContextIdentityKey(changed[1]!.hostId, changed[1]!.id))!
+    expect(updated.tabs.map(tab => tab.regions[0]!.activity)).toEqual(Array(copies).fill(changed[1]!.detail))
+    const clock = changed.map((context, index) => index === 1 ? { ...context, lastActivityAt: Date.now() } : context)
+    expect(select(catalog, tabs, clock, state.config, layouts, executionFor, true)).toBe(next)
   }
+})
+
+const splitPeer = { ...composerSession('split-peer'), workspacePath: home.path }
+const shared = addWorkbenchRegion(tab, reference.regionId, 'right', {
+  kind: 'agent', phase: 'attached', regionId: 'peer-region', workspaceId: home.id, sessionId: splitPeer.id
+})
+const workingEvent = () => ({ type: 'core', hostId: original.hostId, event: { type: 'agent-status', agentSessionId: original.control.agentSessionId,
+  state: 'working', evidence: { source: 'native-hook', observedAt: Date.now(), run: original.control.run } } } as const)
+
+it.each([8, 192])('updates a shared Tab on one status without reading %i idle placements', count => {
+  const idle = Array.from({ length: count }, (_, i) => ({ ...composerSession('idle-' + i), workspacePath: home.path, processState: 'interrupted' as const }))
+  let idleTabReads = 0, idleRowReads = 0
+  const tabs = new Proxy({ ...Object.fromEntries(idle.map(session => {
+    const value = createWorkbenchTab(session.id, { kind: 'agent', phase: 'attached', regionId: session.id, workspaceId: home.id, sessionId: session.id })
+    return [value.id, value]
+  })), [shared.id]: shared }, { get(target, key, receiver) {
+    if (typeof key === 'string' && key.startsWith('idle-')) idleTabReads++
+    return Reflect.get(target, key, receiver)
+  } })
+  const input = { ...useAppStore.getState(), sessions: [...idle, splitPeer, original], tabs,
+    layouts: { [project.id]: createWorkspaceLayout(reference.groupId, Object.keys(tabs)) } }
+  const catalog = coreCatalog(desktopSpatialGraph(input, []))
+  const executionFor = vi.fn(({ agentSessionId }: { agentSessionId: string }) => ({ hostId: agentSessionId === original.control.agentSessionId ? 'farm' : 'local' }))
+  const projectRows = createFocusProjectionSelector(), select = createFocusContextIdentitySelector()
+  const before = projectRows(input, true, 'metadata')
+  before.contexts = new Proxy(before.contexts, { get(target, key, receiver) {
+    if (typeof key === 'string' && Number(key) < count) idleRowReads++
+    return Reflect.get(target, key, receiver)
+  } })
+  idleTabReads = 0
+  const initial = select(catalog, tabs, before, input.config, input.layouts, executionFor, true)
+  expect(idleTabReads).toBeGreaterThanOrEqual(count)
+  expect(idleRowReads).toBeGreaterThanOrEqual(count)
+  const target = focusContextIdentityKey(original.hostId, original.id), peer = focusContextIdentityKey(splitPeer.hostId, splitPeer.id)
+  const idleKey = focusContextIdentityKey('local', idle[0]!.id)
+  expect(initial.get(idleKey)?.occurrenceCount).toBe(1)
+  const updated = projectRows({ ...input, ...reduceRuntimeEvent(input, workingEvent()) }, true, 'metadata')
+  expect(updated.contexts.at(-1)?.state).toBe('working')
+  idleTabReads = idleRowReads = 0
+  executionFor.mockClear()
+  const next = select(catalog, tabs, updated, input.config, input.layouts, executionFor, true)
+  for (const key of [target, peer]) {
+    expect(next.get(key)!.tabs[0]!.regions.find(cell => cell.regionId === reference.regionId)?.agent?.state).toBe('working')
+    expect(initial.get(key)!.tabs[0]!.regions.find(cell => cell.regionId === reference.regionId)?.agent?.state).not.toBe('working')
+    expect(next.get(key)!.locations).toBe(initial.get(key)!.locations)
+  }
+  expect(next.get(idleKey)).toBe(initial.get(idleKey))
+  expect({ idleRowReads, idleTabReads, qualifications: executionFor.mock.calls.length }).toEqual({ idleRowReads: 0, idleTabReads: 0, qualifications: 0 })
+})
+
+it('updates the neighbour card from the original Store event in a split Tab', async () => {
+  useAppStore.setState({ sessions: [splitPeer, original], tabs: { [shared.id]: shared } })
+  await refresh()
+  await dom.render(<GlobalFocusSurface />)
+  const status = () => dom.container.querySelector('[data-session-id="split-peer"] [data-region-id="original-region"] [role="img"]')?.getAttribute('aria-label')
+  expect(status()).toContain('Develop the original project')
+  expect(status()).not.toContain('working')
+  await act(async () => useAppStore.getState().applyEvent(workingEvent()))
+  expect(status()).toContain('working')
+  expect(useAppStore.getState().agentComposerDrafts[original.id]).toBe('Original unsent task')
+})
+
+it('includes both changes after a skipped projection and ignores activity with no placement', () => {
+  const unplaced = { ...composerSession('unplaced'), workspacePath: home.path }
+  const state = { ...useAppStore.getState(), sessions: [splitPeer, original, unplaced], tabs: { [shared.id]: shared } }
+  const catalog = coreCatalog(desktopSpatialGraph(state, []))
+  const projectRows = createFocusProjectionSelector(), select = createFocusContextIdentitySelector()
+  const executionFor = ({ agentSessionId }: { agentSessionId: string }) => ({ hostId: agentSessionId === original.control.agentSessionId ? 'farm' : 'local' })
+  const read = (rows: ReturnType<typeof projectRows>) => select(catalog, state.tabs, rows, state.config, state.layouts, executionFor, true)
+  const initial = read(projectRows(state))
+  const renamed = { ...state, agentNames: { ...state.agentNames, [splitPeer.id]: 'Earlier update' } }
+  projectRows(renamed)
+  const working = { ...renamed, ...reduceRuntimeEvent(renamed, workingEvent()) }
+  const updated = read(projectRows(working))
+  const key = focusContextIdentityKey(original.hostId, original.id)
+  expect(updated.get(key)!.tabs[0]!.regions.map(cell => cell.agent)).toEqual([
+    expect.objectContaining({ state: 'working' }), expect.objectContaining({ label: 'Earlier update' })
+  ])
+  expect(updated.get(key)!.locations).toBe(initial.get(key)!.locations)
+  const detached = projectRows({ ...working, agentNames: { ...working.agentNames, [unplaced.id]: 'Still no Tab' } })
+  expect(detached.contexts.at(-1)?.name).toBe('Still no Tab')
+  expect(read(detached)).toBe(updated)
+})
+
+it('rechecks the original Host and Run when the displayed row stays in place', () => {
+  const state = useAppStore.getState(), context = createFocusProjectionSelector()(state).contexts[0]!
+  const catalog = workbenchSelectionCatalog(state), select = createFocusContextIdentitySelector()
+  const executionFor = ({ expectedRunId }: { expectedRunId?: string }) => expectedRunId === original.control.run.runId ? { hostId: 'farm' } : null
+  const read = (row: FocusContext) => select(catalog, state.tabs, [row], state.config, state.layouts, executionFor, true)
+    .get(focusContextIdentityKey(context.hostId, context.id))!
+  expect(read(context).occurrenceCount).toBe(1)
+  expect(read({ ...context, control: { ...original.control, hostId: 'other' } }).locations.status).toBe('unconfirmed')
+  expect(read(context).occurrenceCount).toBe(1)
+  expect(read({ ...context, control: { ...original.control, run: { runId: 'later-run' } } }).locations.status).toBe('unconfirmed')
 })
 
 it('does not aggregate changed relation topology in a hidden Focus view', async () => {
