@@ -1,5 +1,5 @@
 import { closeHistory } from '@tiptap/pm/history'
-import { Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
+import { Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { selectionToInsertionEnd, type Editor, type JSONContent } from '@tiptap/core'
 
 export type { ComposerImagePreparation } from './composer-image-preparation.js'
@@ -54,9 +54,19 @@ export function appendComposerSuffix(editor: Editor, suffix: string): void {
   view.dispatch(tr.setMeta('addToHistory', false))
 }
 
+export function pasteComposerText(editor: Editor, text: string): void {
+  const content = draftDocument(text.replace(/\r\n?/g, '\n'))
+  const tr = replaceRange(editor.state, content, editor.state.selection, true)
+  dispatchReplacement(editor, tr.setMeta('uiEvent', 'paste'))
+}
+
 export function replaceComposerRange(editor: Editor, content: JSONContent, range: { from: number; to: number } = editor.state.selection): void {
+  dispatchReplacement(editor, replaceRange(editor.state, content, range, true))
+}
+
+function dispatchReplacement(editor: Editor, tr: Transaction): void {
   // Keep explicit replacements (paste, completion, prompt expansion) separate from typing on either side.
-  editor.view.dispatch(closeHistory(replaceRange(editor.state, content, range, true)).scrollIntoView())
+  editor.view.dispatch(closeHistory(tr).scrollIntoView())
   editor.view.dispatch(closeHistory(editor.state.tr))
 }
 

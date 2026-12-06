@@ -1,113 +1,98 @@
 import { Extension } from '@tiptap/core'
-import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state'
-import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import type { Node } from '@tiptap/pm/model'
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 
-export type ComposerLongPasteRange = { from: number; to: number }
-type ComposerLongPasteState = { range: ComposerLongPasteRange | null; expanded: boolean }
-type ComposerParagraphRange = ComposerLongPasteRange & { nodeFrom: number; nodeTo: number }
-type ComposerLongPasteMeta =
-  | { kind: 'set'; range: ComposerLongPasteRange }
-  | { kind: 'toggle'; expanded: boolean }
-  | { kind: 'clear' }
+type Range = { from: number; to: number }
+type Fold = Range & { expanded: boolean; locked: boolean; decorations: DecorationSet }
 
-const longPasteKey = new PluginKey<ComposerLongPasteState>('composerLongPaste')
-export const COMPOSER_LONG_DRAFT_LENGTH = 320
-export const COMPOSER_LONG_DRAFT_LINES = 6
+const key = new PluginKey<Fold | null>('composerLongPaste')
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
-export function isLongComposerText(value: string): boolean {
-  return value.length >= COMPOSER_LONG_DRAFT_LENGTH || value.split('\n').length >= COMPOSER_LONG_DRAFT_LINES
+// Positions refer to the actual inserted slice. A selected image counts as one atom,
+// regardless of the length of its serialized upload metadata.
+function middle(doc: Node, from: number, to: number): Range | null {
+  const start = doc.resolve(from), end = doc.resolve(to)
+  const breaks = end.index(0) - start.index(0)
+  if (breaks < 5 && to - from - breaks < 320) return null
+  if (breaks >= 2) return { from: start.after(1), to: end.before(1) }
+
+  // Keep the break and the shorter paragraph visible for a two-line paste.
+  if (breaks) {
+    if (start.end() - from >= to - end.start()) to = start.end()
+    else from = end.start()
+  }
+  const text = doc.textBetween(from, to, '', '\ufffc')
+  const edge = Math.min(80, Math.floor(text.length / 4))
+  const segments = graphemes.segment(text)
+  const left = segments.containing(edge - 1)!
+  const right = segments.containing(text.length - edge)!
+  const cut = left.index + left.segment.length
+  return cut < right.index ? { from: from + cut, to: from + right.index } : null
 }
 
-export function setComposerLongPaste(editor: { state: EditorState; view: EditorView }, range: ComposerLongPasteRange): void {
-  editor.view.dispatch(editor.state.tr.setMeta(longPasteKey, { kind: 'set', range }).setMeta('addToHistory', false))
-}
-
-function paragraphRanges(doc: Node, range: ComposerLongPasteRange): ComposerParagraphRange[] {
-  const paragraphs: ComposerParagraphRange[] = []
-  doc.nodesBetween(range.from, range.to, (node, position) => {
-    if (node.type.name !== 'paragraph') return true
-    const from = position + 1
-    const to = position + node.nodeSize - 1
-    const start = Math.max(range.from, from)
-    const end = Math.min(range.to, to)
-    if (start < end) paragraphs.push({ from: start, to: end, nodeFrom: position, nodeTo: position + node.nodeSize })
-    return true
-  })
-  return paragraphs
-}
-
-type ComposerLongPasteHiddenRange = ComposerLongPasteRange & { node: boolean }
-
-function collapsibleRanges(paragraphs: readonly ComposerParagraphRange[]): ComposerLongPasteHiddenRange[] {
-  if (paragraphs.length >= 3) return paragraphs.slice(1, -1).map(paragraph => ({
-    from: paragraph.nodeFrom, to: paragraph.nodeTo, node: true
-  }))
-  return paragraphs.flatMap(paragraph => {
-    const length = paragraph.to - paragraph.from
-    const edge = Math.min(80, Math.max(24, Math.floor(length / 4)))
-    const from = paragraph.from + edge
-    const to = paragraph.to - edge
-    return to - from > 8 ? [{ from, to, node: false }] : []
-  })
-}
-
-function toggleButton(document: Document, expanded: boolean, view: EditorView): HTMLButtonElement {
-  const button = document.createElement('button')
+function toggle(view: EditorView, expanded: boolean, locked: boolean) {
+  const button = view.dom.ownerDocument.createElement('button')
   button.type = 'button'
   button.className = 'composer-long-paste-toggle'
   button.setAttribute('aria-expanded', String(expanded))
   button.setAttribute('aria-label', expanded ? 'Collapse full text' : 'View full text')
   button.textContent = expanded ? 'Collapse' : 'View full text'
+  button.disabled = locked
+  if (locked) button.title = 'Move the selection outside the middle of this paste to collapse it'
   button.addEventListener('mousedown', event => event.preventDefault())
   button.addEventListener('click', () => {
-    view.dispatch(view.state.tr.setMeta(longPasteKey, { kind: 'toggle', expanded: !expanded }).setMeta('addToHistory', false))
+    view.dispatch(view.state.tr.setMeta(key, 'toggle').setMeta('addToHistory', false))
+    if (!view.hasFocus()) view.focus()
   })
   return button
 }
 
-function decorations(state: EditorState): DecorationSet {
-  const value = longPasteKey.getState(state) ?? { range: null, expanded: false }
-  if (!value.range) return DecorationSet.empty
-  const paragraphs = paragraphRanges(state.doc, value.range)
-  const collapsible = collapsibleRanges(paragraphs)
-  if (!collapsible.length) return DecorationSet.empty
-  const hidden = value.expanded ? [] : collapsible
-  const widgetPosition = paragraphs.length >= 3 ? paragraphs[0]!.to : collapsible[0]!.from
-  const widget = Decoration.widget(widgetPosition, (view: EditorView) =>
-    toggleButton(view.dom.ownerDocument, value.expanded, view), {
-      key: `composer-long-paste-toggle-${value.expanded ? 'expanded' : 'collapsed'}`,
-      side: -1, ignoreSelection: true, stopEvent: () => true
-    })
-  return DecorationSet.create(state.doc, [
-    widget,
-    ...hidden.map(item => item.node
-      ? Decoration.node(item.from, item.to, { class: 'composer-long-paste-hidden' })
-      : Decoration.inline(item.from, item.to, { class: 'composer-long-paste-hidden' }))
-  ])
+function present(doc: Node, range: Range, expanded: boolean, locked: boolean): Fold {
+  const { from, to } = range
+  const blocks = doc.resolve(from).depth === 0
+  const decorations = [Decoration.widget(blocks ? from - 1 : from, view => toggle(view, expanded, locked), {
+    key: `paste-${expanded}-${locked}`, side: -1, ignoreSelection: true, stopEvent: () => true
+  })]
+  if (!expanded) {
+    const attrs = { class: 'composer-long-paste-hidden' }
+    if (blocks) {
+      doc.nodesBetween(from, to, (node, pos) => {
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, attrs))
+        return false
+      })
+    } else decorations.push(Decoration.inline(from, to, attrs))
+  }
+  return { from, to, expanded, locked, decorations: DecorationSet.create(doc, decorations) }
+}
+
+function update(tr: Transaction, previous: Fold | null, pasteStart: number): Fold | null {
+  if (tr.getMeta('uiEvent') === 'paste' && tr.docChanged) {
+    // A whole-document selection starts before the first paragraph.
+    const range = middle(tr.doc, Math.max(1, pasteStart), tr.selection.from)
+    if (range) return present(tr.doc, range, false, false)
+  }
+  if (!previous) return null
+  const from = tr.mapping.map(previous.from, 1), to = tr.mapping.map(previous.to, -1)
+  if (from >= to) return null
+  const locked = tr.selection.from < to && tr.selection.to > from
+  const expanded = locked || (tr.getMeta(key) === 'toggle' ? !previous.expanded : previous.expanded)
+  if (locked !== previous.locked || expanded !== previous.expanded)
+    return present(tr.doc, { from, to }, expanded, locked)
+  if (!tr.docChanged) return previous
+  return { ...previous, from, to, decorations: previous.decorations.map(tr.mapping, tr.doc) }
 }
 
 export const composerLongPastePlugin = Extension.create({
   name: 'composerLongPaste',
   addProseMirrorPlugins() {
-    return [new Plugin<ComposerLongPasteState>({
-      key: longPasteKey,
+    return [new Plugin<Fold | null>({
+      key,
       state: {
-        init: () => ({ range: null, expanded: false }),
-        apply(transaction, value) {
-          const mapped = value.range
-            ? { from: transaction.mapping.map(value.range.from, 1), to: transaction.mapping.map(value.range.to, -1) }
-            : null
-          const meta = transaction.getMeta(longPasteKey) as ComposerLongPasteMeta | undefined
-          if (meta?.kind === 'clear') return { range: null, expanded: false }
-          if (meta?.kind === 'set') return { range: meta.range, expanded: false }
-          if (!mapped || mapped.from >= mapped.to) return { range: null, expanded: false }
-          const enteredHiddenRange = transaction.selection.from < mapped.to && transaction.selection.to > mapped.from
-          if (meta?.kind === 'toggle') return { range: mapped, expanded: meta.expanded || enteredHiddenRange }
-          return { range: mapped, expanded: value.expanded || enteredHiddenRange }
-        }
+        init: () => null,
+        apply: (tr, previous, before) => update(tr, previous, before.selection.from)
       },
-      props: { decorations }
+      props: { decorations: state => key.getState(state)?.decorations }
     })]
   }
 })

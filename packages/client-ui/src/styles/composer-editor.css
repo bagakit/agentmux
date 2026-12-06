@@ -64,7 +64,8 @@
   border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: var(--surface-2);
   font: inherit; font-size: var(--fs-micro); cursor: pointer;
 }
-.composer-long-paste-toggle:hover { color: var(--text); background: var(--surface-3); }
+.composer-long-paste-toggle:disabled { opacity: .6; cursor: default; }
+.composer-long-paste-toggle:enabled:hover { color: var(--text); background: var(--surface-3); }
 .composer-long-paste-toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
 .composer-image.composer-image-preparation {
   gap: 1px; padding: 0 1px; border-radius: 4px; background: var(--surface-2);

@@ -1,7 +1,7 @@
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { composerPendingInsertion, pendingInsertion } from '../lib/composer-pending-insertion.js'
-import { appendComposerSuffix, insertComposerContent, insertComposerLineBreak, replaceComposerDraft, replaceComposerRange, type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
+import { appendComposerSuffix, insertComposerContent, insertComposerLineBreak, pasteComposerText, replaceComposerDraft, replaceComposerRange, type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
 import { useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import type { Editor, EditorOptions } from '@tiptap/core'
 import { EditorContent, useEditor } from '@tiptap/react'
@@ -20,7 +20,7 @@ import { SemanticIcon } from '../theme/icons.js'
 import { composerWordBefore, type ComposerCaret } from '../lib/composer-completion.js'
 import { resolveComposerInputConfig, type ComposerInputConfig } from '../lib/composer-input-config.js'
 import { parseHttpLinkUrl } from '../lib/link-url.js'
-import { composerLongPastePlugin, isLongComposerText, setComposerLongPaste } from '../lib/composer-long-paste.js'
+import { composerLongPastePlugin } from '../lib/composer-long-paste.js'
 
 export { draftDocument, documentDraft, keywordUnderlineExtension }
 const COMPOSER_LINK_CLICK_SLOP = 4
@@ -254,12 +254,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       const text = event.clipboardData?.getData('text/plain')
       if (text) {
         event.preventDefault()
-        const start = editor.state.selection.from
-        replaceComposerRange(editor, draftDocument(text.replace(/\r\n?/g, '\n')))
-        if (isLongComposerText(text)) setComposerLongPaste(editor, {
-          from: start,
-          to: editor.state.selection.from
-        })
+        pasteComposerText(editor, text)
         return true
       }
       return false
