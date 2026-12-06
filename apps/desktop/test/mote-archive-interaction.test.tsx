@@ -12,11 +12,21 @@ import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { topicSpaceIconTarget } from '../src/renderer/src/lib/space-object-appearance'
 import { scratchMoteTopics, scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { SpaceObjectContextMenu } from '../src/renderer/src/components/SpaceObjectContextMenu'
+import { directoryIdentity, originalTopicAddress } from '../src/shared/space-addresses'
 import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { customMoteId, customTab, customAgent, moteTopics, quietMoteId, quietTab, ordinaryTopicId, savedMoteKey, scratchWorkspace, moteConfig } from './fixtures/mote-workface'
 
 let app: MoteAppFixture, catalog: ScratchTopicSnapshot[], generation = 0
 let archiveMenu: Awaited<ReturnType<typeof createArchiveMenu>> | undefined
+const confirmedCategoryDirectory = _hygiene_fixturePath("topics/confirmed-project")
+const confirmedCategory = {
+  categoryId: '00000000-0000-4000-8000-000000000010',
+  hostId: scratchWorkspace.hostId,
+  directoryPath: confirmedCategoryDirectory,
+  spaceId: directoryIdentity(scratchWorkspace.hostId, confirmedCategoryDirectory),
+  title: 'Confirmed Topic project',
+  revision: 'confirmed-topic-project-1'
+}
 beforeEach(() => {
   app = createMoteApp(); generation = 0
   useLauncherState.setState({ moteTopicId: null })
@@ -68,6 +78,32 @@ async function setArchive(archived: boolean) {
   expect(topic.moteArchive?.state).not.toBe('unknown')
   await useAppStore.getState().setMoteArchived(SCRATCH_WORKSPACE_ID, customMoteId, archived, topicSpaceIconTarget(scratchWorkspace, topic).key,
     (topic.moteArchive as { version: string }).version)
+}
+function setOrdinaryTopicConfirmation(confirmed: boolean): void {
+  if (!confirmed) {
+    useAppStore.setState({ topicCategories: [], spaceZoneBindings: {} })
+    return
+  }
+  const topic = catalog.find(item => item.id === ordinaryTopicId)!
+  const confirmedTopic = { ...topic, identityDirectoryPath: topic.directoryPath, physicalDirectoryPath: topic.directoryPath,
+    confirmedDirectoryPaths: [topic.directoryPath] }
+  catalog = catalog.map(item => item.id === ordinaryTopicId ? confirmedTopic : item)
+  useAppStore.setState({ scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratchWorkspace), revision: 0,
+    topics: catalog, reading: false, error: null } } })
+  const address = originalTopicAddress(scratchWorkspace, topic, {})
+  expect(address).not.toBeNull()
+  useAppStore.setState({
+    topicCategories: [confirmedCategory],
+    spaceZoneBindings: {
+      [address!.zoneId]: {
+        topicId: topic.id,
+        workspaceId: SCRATCH_WORKSPACE_ID,
+        spaceId: confirmedCategory.spaceId,
+        contentKind: 'topic',
+        relations: { [confirmedCategory.spaceId]: true }
+      }
+    }
+  })
 }
 // Keep the real Radix menu and row lifecycle; vary only when the confirmed IPC
 // result and React's directory commit arrive. Neither order is guaranteed.
@@ -306,8 +342,8 @@ it('the real narrow Space Mote keyboard menu edits its exact original SOUL owner
   const protectedAction = [...primaryMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Primary Mote cannot be archived')
   expect(protectedAction).toBeDefined(); expect(protectedAction!.getAttribute('aria-disabled')).toBe('true')
 })
-it('primary menu explains final protection and plain Topics offer no archive action', async () => {
-  selected(); useAppStore.setState({ projectRailOpen: true }); await app.mount()
+it('primary menu explains final protection and confirmed plain Topics offer no archive action', async () => {
+  selected(); setOrdinaryTopicConfirmation(true); useAppStore.setState({ projectRailOpen: true }); await app.mount()
   let content = await menu(choice(PMO_TEAMS_TOPIC_ID)!)
   const primary = [...content.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === '主 Mote 无法归档')
   expect(primary).toBeDefined(); expect(primary!.getAttribute('aria-disabled')).toBe('true')
@@ -317,6 +353,19 @@ it('primary menu explains final protection and plain Topics offer no archive act
   expect(content.textContent).toContain('Change icon'); expect(content.textContent).not.toContain('Archive')
   expect(plain!.closest('.space-mote-entry')).toBeNull(); expect(content.textContent).not.toContain('Pin Mote'); expect(content.textContent).not.toContain('Edit SOUL.md')
   expect(api.scratch.setMoteArchived).not.toHaveBeenCalled()
+})
+it('keeps an unconfirmed ordinary Topic in the overview without a directly openable Space row', async () => {
+  selected(); setOrdinaryTopicConfirmation(false); useAppStore.setState({ projectRailOpen: true }); await app.mount()
+  expect(document.querySelector(`[data-space-nav="topic:${ordinaryTopicId}"]`)).toBeNull()
+  expect(document.querySelector('.space-topics-section')?.textContent).toContain('Project not confirmed for 1 Topic')
+  expect(document.querySelector('[aria-label="Topics overview"]')).not.toBeNull()
+})
+it('keeps a confirmed ordinary Topic row and its original Agent session in the Space rail', async () => {
+  selected(); setOrdinaryTopicConfirmation(true); useAppStore.setState({ projectRailOpen: true }); await app.mount()
+  const row = document.querySelector<HTMLElement>(`[data-space-nav="topic:${ordinaryTopicId}"]`)
+  expect(row).not.toBeNull()
+  expect(useAppStore.getState().sessions.some(session => session.workspacePath === catalog.find(topic => topic.id === ordinaryTopicId)!.directoryPath)).toBe(true)
+  expect(document.querySelector('.space-topics-section')?.textContent).not.toContain('Project not confirmed')
 })
 it('unknown archive metadata remains a Mote with neutral discovery, retained exact target and a working retry notice', async () => {
   selected(true); catalog = catalog.map(topic => topic.id === customMoteId ? { ...topic, moteArchive: { state: 'unknown', issue: 'Invalid archive metadata' } } : topic)
