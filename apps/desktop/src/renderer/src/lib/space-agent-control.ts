@@ -64,6 +64,7 @@ export type SpatialControlPorts = {
 /** Local UI context, separate from the public spatial request and user prompt. */
 export type SpatialControlOptions = { agentMuxNote?: string; purpose?: SpatialRequestBinding['purpose']; recovery?: SpatialRequestBinding['recovery']; browserAgent?: SpatialRequestBinding['browserAgent']; authorize?: (launch?: AgentLaunchInput) => boolean; fileOpenIntent?: 'default' | 'source'; fileInputPolicy?: 'preserve' | 'target';
   executorRevision?: string
+  expectedAgentRunId?: string
   /** Local display order: a new Tab goes right after this exact Tab when it is in the target Group. */
   besideTabId?: string
   /** Local UI activation, independent of public cross-context spatial focus. */

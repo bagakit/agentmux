@@ -208,7 +208,7 @@ import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, rea
 import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, type NotebookRecovery } from './lib/notebook-library'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
-import { directoryIdentity, originalTopicAddress, topicSpatialAddress, workspaceZoneId, homeZoneId } from '../../shared/space-addresses'
+import { directoryIdentity, originalTopicAddress, spaceZoneMembership, topicSpatialAddress, workspaceZoneId, homeZoneId } from '../../shared/space-addresses'
 import type { DemandAlignmentProposal, DemandGroundingProposal } from '@agentmux/demand/goals'
 import { observeAgentInputOccupation } from './lib/continuous-progress-input'
 import type { DesktopWorkbenchObservation } from '../../shared/client-observation'
@@ -1857,7 +1857,7 @@ export type AppState = GitReadingActions & {
   createWorkbenchZone(input: { workspaceId: string; spaceIds: readonly string[] }): Promise<{ zone: AgentMuxZoneFact; save: AgentMuxSpatialSave; issues: AgentMuxSpatialIssue[] }>
   setZoneSpaceRelation(zoneId: string, spaceId: string, linked: boolean): Promise<AgentMuxSpaceBindingReport>
   setTabDisplayPlacement(tabId: string, displayWorkspaceId: string, groupId: string, present: boolean): Promise<AgentMuxSpaceBindingReport>
-  openLauncher(target: { workspaceId: string; displayWorkspaceId?: string; displaySpaceId?: string; tabGroupId?: string; topicId?: string; zoneId?: string; reveal: boolean;
+  openLauncher(target: { workspaceId: string; displayWorkspaceId?: string; displaySpaceId?: string; targetSpaceId?: string; tabGroupId?: string; topicId?: string; zoneId?: string; reveal: boolean;
     initialExecution?: LauncherExecutionSelection
     initialTask?: { prompt: string; focusTask?: AgentMuxFocusTaskReference | undefined; executorId?: string | undefined; allowedExecutorIds?: string[] | undefined }
     /** Claim an empty Group's original input in its new real Region, without navigating another surface. */
@@ -10226,6 +10226,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const expectedAgentMatches = (regionId: string | null): boolean => {
         const original = spatialCatalog(get(), topics).regions.find(region => region.regionId === regionId)
         return original?.kind === 'agent' && original.agentSessionId === request.expectedAgentSessionId &&
+          (options?.expectedAgentRunId === undefined || original.runId === options.expectedAgentRunId) &&
           (request.expectedAgentHostId === undefined || original.execution?.hostId === request.expectedAgentHostId)
       }
       let navigationState: AgentMuxDesktopFocusResult['navigation']['state'] = 'applied'
@@ -11045,7 +11046,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (result.operation !== 'space.bind' && result.operation !== 'space.unbind') throw new Error('The binding owner returned a different operation.')
     return result
   },
-  openLauncher({ workspaceId, displayWorkspaceId, displaySpaceId, tabGroupId, topicId: requestedTopicId, zoneId, reveal, initialInputs, initialExecution, initialTask }) {
+  openLauncher({ workspaceId, displayWorkspaceId, displaySpaceId, targetSpaceId, tabGroupId, topicId: requestedTopicId, zoneId, reveal, initialInputs, initialExecution, initialTask }) {
     const state = get()
     if (initialExecution && initialExecution.resourceWorkspaceId !== workspaceId) {
       throw new Error('Initial execution must use this Launcher project. Open the other project with its own draft instead.')
@@ -11076,8 +11077,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return
       }
       try {
-        const spaceId = zoneContext(state, topics, zone)
-        space = { zoneId, spaceId }
+        const selectedSpaceId = targetSpaceId ?? zoneContext(state, topics, zone)
+        if (targetSpaceId !== undefined && (state.spaceZoneBindings[zoneId]?.workspaceId !== workspaceId ||
+          spaceZoneMembership(state.spaceZoneBindings[zoneId], targetSpaceId) !== true))
+          throw new Error('The requested Project Space is not a confirmed member of this Zone. Its original files and link are kept.')
+        space = { zoneId, spaceId: selectedSpaceId }
         // Topic home is a resource context. A temporary Zone linked to that Topic still uses its
         // original Workspace root and never inherits the active Group's unrelated Topic.
         // Category is the display Space; Topic identity remains on its original Zone.
@@ -11085,7 +11089,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const originalTopics = scratch && zone.kind === 'home' ? topics.filter(topic =>
           originalTopicAddress(scratch, topic, state.spaceZoneBindings)?.zoneId === zoneId) : []
         topicId = originalTopics.length === 1 ? originalTopics[0]!.id
-          : zone.kind === 'home' ? state.spaceZoneBindings[zoneId]?.topicId ?? catalog.spaces.find(item => item.spaceId === spaceId)?.topicId : undefined
+          : zone.kind === 'home' ? state.spaceZoneBindings[zoneId]?.topicId ?? catalog.spaces.find(item => item.spaceId === selectedSpaceId)?.topicId : undefined
       } catch (error) { get().reportError(error); return }
     } else {
       topicId = isScratchWorkspaceId(workspaceId)
@@ -11119,8 +11123,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let selectedObject = state.workbenchSpaceSelection
     if (reveal) {
       const next = { ...state, tabs: { ...state.tabs, [tab.id]: tab }, layouts: { ...state.layouts, [displayId]: nextLayout } }
-      try { selectedObject = resolveWorkbenchOccurrenceSelection(next, workbenchSelectionCatalog(next),
-        { workspaceId: displayId, displaySpaceId, groupId: targetTabGroupId, tabId: tab.id }, 'navigation') }
+      const selectionState = targetSpaceId === undefined ? next : { ...next, workbenchSpaceSelection: null }
+      try { selectedObject = resolveWorkbenchOccurrenceSelection(selectionState, workbenchSelectionCatalog(next),
+        { workspaceId: displayId, displaySpaceId, groupId: targetTabGroupId, tabId: tab.id,
+          ...(space ? { spaceId: space.spaceId, zoneId: space.zoneId } : {}) }, 'navigation') }
       catch (error) { state.reportError(error, { kind: 'indeterminate' }); return }
     }
     if (initialInputs) useLauncherState.getState().copyUtilityDraft(
