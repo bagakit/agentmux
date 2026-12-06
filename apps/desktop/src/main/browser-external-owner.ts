@@ -1,4 +1,5 @@
 import {
+  appendBrowserWarning,
   BrowserProgramOwner,
   type BrowserProgramTarget,
   type BrowserProgramSession,
@@ -46,7 +47,7 @@ export class ExternalBrowserOwner extends BrowserProgramOwner {
       return showBrowserOperationFeedback({ operationId: operation.id, operatorName: operation.operator.name,
         navigationId: () => binding.navigationId, nextRevision: () => ++revision,
         isCurrent: () => { try { requireCurrent(); return true } catch { return false } }, contents,
-        warn: () => { operation.warning ??= 'Action feedback is unavailable. The shared page and Agent remain usable; inspect the operation history.' } })
+        warn: () => { operation.warning = appendBrowserWarning(operation.warning, 'Action feedback is unavailable. The shared page and Agent remain usable; inspect the operation history.') } })
       }
     }
     super(port, { ...stores, uploads: (binding, operation, requireCurrent) => ({

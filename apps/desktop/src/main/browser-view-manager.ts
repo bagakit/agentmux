@@ -3213,7 +3213,7 @@ export class BrowserViewManager {
         operation.phase = 'indeterminate'
         operation.summary = 'Browser session ended before the result was known'
         operation.finishedAt = Date.now()
-        operation.warning = String(ended)
+        operation.warning = appendWarning(operation.warning, String(ended))
         entry.activity = { operation, control: 'agent', warning: operation.warning }
         return {
           result: undefined,
@@ -3312,7 +3312,7 @@ export class BrowserViewManager {
       operation.summary = 'message' in outcome ? outcome.message : 'Browser program failed'
       operation.finishedAt = Date.now()
       if ('message' in outcome) operation.warning = appendWarning(operation.warning, outcome.message)
-      entry.activity = { operation, control: 'agent', ...('message' in outcome ? { warning: outcome.message } : {}) }
+      entry.activity = { operation, control: 'agent', ...(operation.warning ? { warning: operation.warning } : {}) }
       return { result: undefined, logs: run.logs, outcome, runOperation: operation }
     } finally {
       stopController.abort()
@@ -3328,13 +3328,15 @@ export class BrowserViewManager {
       await finishBrowserProgramStep(operation, 'feedback cleanup', () => feedback.end(operation.phase === 'completed'))
       if (interrupts) await finishBrowserProgramStep(operation, 'dialog observer release', () => interrupts?.dispose())
       await finishBrowserProgramStep(operation, 'debugger detach', () => session.detach())
-      if (operation.warning && operation.warning !== warningBeforeCleanup) {
-        entry.activity = { ...entry.activity, warning: appendWarning(entry.activity.warning, operation.warning) }
-      }
       entry.runInFlight = false
       if (this.operationJournal) {
         this.projectInputIsolationNotice(entry)
         await finishBrowserProgramReceipt(this.operationJournal, operation)
+      }
+      // The final journal write itself can add a warning. Never publish it on a successor operation.
+      if (operation.warning && operation.warning !== warningBeforeCleanup && entry.activity.operation === operation) {
+        const warning = operation.warning.split('\n').reduce(appendWarning, entry.activity.warning ?? '')
+        entry.activity = { ...entry.activity, warning }
       }
       this.emit(entry)
     }
