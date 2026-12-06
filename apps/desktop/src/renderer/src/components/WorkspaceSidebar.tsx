@@ -399,7 +399,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         active={activeWorkspaceId === scratch.id && workbenchSpaceSelection?.spaceId === entry.category.spaceId && !workbenchSpaceSelection.sourceRuntimeId} /> : null) : null}
       {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon}
         hostId={section.hostId} parentId={section.key} context={section.context} configured={section.projects}
-        matchesConfigured={id => combined.get(id)?.matches === true}
+        topicProjects={combined}
         deviceLabel={section.label} catalog={linked?.catalog} configuredRow={projectRow} visible={visible} meshRoutes={linked?.opened} runtimeId={linked?.runtimeId}
         {...(linked ? { onOpen: linked.open } : {})} /> : null}
       {section.hostId === 'local' && section.projects.length === 0 && !entries.length && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (

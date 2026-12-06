@@ -1,3 +1,4 @@
+import type { TopicProject } from './TopicProjectEntry'
 import { projectPathHints, projectPathHint } from '../lib/project-path-hints'
 import type { OriginalFolderIndexEntry, OriginalFolderSpace } from '../../../shared/space-mount'
 import { useMemo, type ReactNode } from 'react'
@@ -26,6 +27,10 @@ export type DirectoryCatalog = {
 }
 export const isBound = (entry: DirectoryEntry): entry is OriginalFolderSpace => 'zoneId' in entry.target
 type DirectoryProject = WorkspaceProject & { source?: SourceProject; entry?: DirectoryEntry }
+
+function rowName(project: DirectoryProject, topics?: ReadonlyMap<string, TopicProject>) {
+  return project.entry || project.source ? project.name : topics?.get(project.id)?.category.title ?? project.name
+}
 const empty: WorkspaceProject[] = []
 
 function pathHost(fact: SourceFolderFact) {
@@ -125,11 +130,11 @@ export function useSourceFolderNavigation(query: string, actions?: {
 /** One tree for a confirmed device. The tree key is a resource Host, never the
  * connection path. Only a matching runtime can join its configured SSH host. */
 export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostId = 'local', parentId = 'space:folders', context = '',
-  configured = empty, deviceLabel = context, catalog, configuredRow, matchesConfigured, visible = false, meshRoutes, runtimeId }: {
+  configured = empty, deviceLabel = context, catalog, configuredRow, topicProjects, visible = false, meshRoutes, runtimeId }: {
   deviceLabel?: string
   catalog?: DirectoryCatalog | undefined
   configured?: WorkspaceProject[]
-  matchesConfigured?(id: string): boolean
+  topicProjects?: ReadonlyMap<string, TopicProject>
   configuredRow?(node: ProjectRailNode, parent: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined): ReactNode
   visible?: boolean
   meshRoutes?: readonly string[] | undefined
@@ -177,11 +182,11 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   }, [navigation.byHost, configured, hostId, meshRoutes, runtimeId, catalog?.entries])
   const hints = useMemo(() => projectPathHints(projects.flatMap(project => project.source
     ? project.source.folders.map(fact => ({ name: fact.resource.name, path: displayPath(fact.resource.path, pathHost(fact)) }))
-    : [{ name: project.name, path: displayPath(project.repoPath, project.hostId) }])), [projects, displayPath])
+    : [{ name: rowName(project, topicProjects), path: displayPath(project.repoPath, project.hostId) }])), [projects, displayPath, topicProjects])
   const filtering = Boolean(navigation.query.trim())
   const groups = filtering ? filterProjectRail(tree, (project, group) => project.source
     ? matchesSourceProject(displayPath, navigation.query, context, project.source, group)
-    : (!project.entry && matchesConfigured?.(project.id) === true) || matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId))) : tree
+    : (!project.entry && topicProjects?.get(project.id)?.matches === true) || matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId))) : tree
   function open(fact: SourceFolderFact) {
     const carrierHostId = fact.carrierHostId ?? navigation.carrier?.id
     if (!carrierHostId) return
@@ -199,7 +204,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
         if (!source) {
           const display = (path: string) => displayPath(path, project.hostId)
           const path = display(project.repoPath)
-          const hint = projectPathHint(navigation.query, context, { name: project.name, path: project.repoPath },
+          const hint = projectPathHint(navigation.query, context, { name: rowName(project, topicProjects), path: project.repoPath },
             path, hints, project.workspaces, display)
           const { entry } = project
           if (!entry || !catalog) return configuredRow?.(node, parent, disclosure, deviceLabel, hint)
