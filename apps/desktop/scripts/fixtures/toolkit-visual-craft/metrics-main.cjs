@@ -38,7 +38,7 @@ app.whenReady().then(async () => {
     }
     async function capture(file, width, height, theme, scene) {
       win.setContentSize(width, height)
-      if (scene === 'footer' || scene === 'settings') await read(`window.metricsScene('${theme}', '${scene}')`)
+      if (scene === 'footer' || scene === 'settings' || scene === 'baseline') await read(`window.metricsScene('${theme}', '${scene}')`)
       await waitUntil(`innerWidth === ${width} && document.documentElement.dataset.appearance === '${theme}'`)
       if (scene === 'settings') await waitUntil("document.querySelector('.toolkit-settings__network select')?.selectedOptions[0]?.textContent === 'en0'")
       await new Promise(done => setTimeout(done, 160))
@@ -47,6 +47,7 @@ app.whenReady().then(async () => {
       const readings = await read(`Array.from(document.querySelectorAll('button .toolkit-status-metric')).map(node => node.textContent)`)
       if (width > 1000) {
         assert.ok(readings.some(text => text === 'CPU36%'), 'Wide footer shows the live CPU reading')
+        if (scene === 'footer') assert.ok(readings.includes('App3.0 GiB') && readings.includes('Runs12.0 GiB'), 'App and Run memory are distinct')
         assert.ok(readings.some(text => text === 'Turn21 tok/s'), 'Wide footer shows the original turn rate')
         assert.ok(readings.some(text => text === 'Quota42 %'), 'Wide footer shows the custom reading')
       }
@@ -55,7 +56,8 @@ app.whenReady().then(async () => {
       await fs.writeFile(path.join(evidence, file), bytes)
       frames.push({ file, width, height, theme, scene, readings, sha256: createHash('sha256').update(bytes).digest('hex') })
     }
-    await capture('toolkit-status-wide-light.png', 1460, 400, 'light', 'footer')
+    await capture('toolkit-status-wide-light.png', 1460, 400, 'light', 'baseline')
+    await capture('toolkit-status-memory-light.png', 1800, 400, 'light', 'footer')
     for (const width of [900, 730, 599, 490, 420]) {
       win.setContentSize(width, 460)
       await waitUntil(`innerWidth === ${width}`)

@@ -8,6 +8,7 @@ const owners = {
   builtins: ['apps/desktop/test/host-resource-public.test.ts', 'apps/desktop/test/toolkit-phone-result-chain.test.tsx'],
   custom: ['apps/desktop/test/toolkit-custom-document.test.ts', 'apps/desktop/test/toolkit-local-package.test.ts'],
   agent: [],
+  resident: [],
   'save-receipt': []
 }
 assert.ok(Object.hasOwn(owners, scope), 'Choose a Toolkit metric verification scope')

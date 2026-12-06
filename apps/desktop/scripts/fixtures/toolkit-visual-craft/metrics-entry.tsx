@@ -11,11 +11,17 @@ import type { AppConfig, SessionSnapshot } from '../../../src/shared/contracts'
 import '../../../src/renderer/src/styles/index.css'
 
 const performance = { enabled: true, statusBar: 'icon', networkInterface: 'en0',
-  statusMetrics: { cpu: true, memory: true, disk: true, download: true, upload: true } } as const
+  statusMetrics: { cpu: true, memory: true, appMemory: true, runMemory: true, disk: true, download: true, upload: true } } as const
 const now = Date.now()
 const readings = deepMetricsSnapshot()
 const source = <T,>(data: T) => ({ data, observedAt: now, unavailable: null })
 readings.observedAt = now
+const available = { state: 'available', observedAt: now, lastSuccessAt: now, reason: null } as const
+readings.observation!.app = { ...available, data: { rssKib: 3 * 2 ** 20, processCount: 8, cpuPercent: 22,
+  groups: [], processes: [], omittedProcesses: 8, logicalCpuCount: 8, unavailable: null } }
+readings.observation!.process = { ...available, data: [] }
+readings.observation!.runTotals = { rssKib: 12 * 2 ** 20, processCount: 124, cpuPercent: 15,
+  coverage: { trackedRuns: 20, observedRoots: 20, missingRoots: 0 } }
 readings.observation!.diagnostics = { state: 'available', observedAt: now, lastSuccessAt: now, reason: null, data: {
   eventLoop: { resolutionMs: 20, generation: 0, count: 0, meanMs: null, maxMs: null },
   hosts: [], omittedHosts: 0, storageUnavailable: null,
@@ -74,7 +80,10 @@ const agent: SessionSnapshot = {
 useAppStore.setState({ config, loading: false, sessions: [agent], agentFocus: { execution: { sessionId: agent.id, history: [] }, pmo: { sessionId: null } } })
 mountThemeRuntime(window, { appAppearance: 'light' })
 const root = createRoot(document.body.appendChild(document.createElement('div')))
-;(window as Window & { metricsScene?: unknown }).metricsScene = (theme: 'light' | 'dark', scene: 'footer' | 'settings') => {
+;(window as Window & { metricsScene?: unknown }).metricsScene = (theme: 'light' | 'dark', scene: 'footer' | 'settings' | 'baseline') => {
+  const showRSS = scene !== 'baseline'
+  useAppStore.setState({ config: { ...config, toolkit: { ...config.toolkit, performance: { ...performance,
+    statusMetrics: { ...performance.statusMetrics, appMemory: showRSS, runMemory: showRSS } } } } })
   updateThemeSelection({ appAppearance: theme })
   root.render(<div style={{ minHeight: '100vh', background: 'var(--surface-0)', display: 'flex', flexDirection: 'column' }}>
     <main style={{ flex: 1, padding: scene === 'settings' ? 18 : 0, overflowY: 'auto' }}>{scene === 'settings' ?

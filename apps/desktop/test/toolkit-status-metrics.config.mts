@@ -8,6 +8,11 @@ const mutations: Record<string, { path: string; before: string; after: string }>
     before: '{measureStrip ? <div ref={measure}',
     after: '{true ? <div ref={measure}'
   },
+  resident: {
+    path: 'apps/desktop/src/renderer/src/components/performance/performance-status-metrics.ts',
+    before: 'owner: observation?.process, value: rss(runs?.rssKib)',
+    after: 'owner: observation?.app, value: rss(runs?.rssKib)'
+  },
   builtins: {
     path: 'apps/desktop/src/renderer/src/components/performance/PerformancePanel.tsx',
     before: 'metrics={showMetrics ? metrics : undefined}',

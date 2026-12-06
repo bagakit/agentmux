@@ -125,6 +125,50 @@ it('builtins present owner readings in original triggers and release the lease a
   expect(dom.container.querySelector('button[data-toolkit-id="builtin:mobile-connection"]')).not.toBeNull()
 })
 
+it('resident memory uses one lease and keeps app freshness separate from Run coverage and host load', async () => {
+  const sample = snapshot()
+  let publish!: (value: typeof sample) => void
+  const dispose = vi.fn()
+  const observe = vi.spyOn(api.toolkit, 'observe').mockImplementation((_id, read) => {
+    publish = read
+    read(sample)
+    return { dispose }
+  })
+  const statusMetrics = { appMemory: true, runMemory: true, memory: true }
+  useAppStore.setState({ config: { ...composerConfig, toolkit: { performance: { ...performance, statusMetrics } } } })
+  await dom.render(footer)
+  const metric = (id: string) => metricIn('performance', id)!
+  expect(metric('appMemory').textContent).toBe('App—')
+  expect(metric('runMemory').textContent).toBe('Runs—')
+  const observation = sample.observation!
+  const current = { state: 'available', observedAt: 1000, lastSuccessAt: 1000, reason: null } as const
+  observation.app = { ...current, data: { rssKib: 768 * 1024, processCount: 4, cpuPercent: 12,
+    groups: [], processes: [], omittedProcesses: 4, logicalCpuCount: 8, unavailable: null } }
+  observation.process = { ...current, data: [] }
+  observation.runTotals = { coverage: { trackedRuns: 3, observedRoots: 2, missingRoots: 1 },
+    processCount: null, cpuPercent: null, rssKib: null }
+  const refresh = () => act(async () => publish({ ...sample, observation: { ...observation } }))
+  await refresh()
+  expect(metric('appMemory').textContent).toBe('App768 MiB')
+  expect(metric('runMemory').textContent).toBe('Runs—')
+  expect(metric('runMemory').closest('button')!.title).toContain('2 / 3 roots observed')
+  observation.runTotals = { coverage: { trackedRuns: 3, observedRoots: 3, missingRoots: 0 },
+    processCount: 21, cpuPercent: 4, rssKib: 12 * 2 ** 20 }
+  observation.app.state = 'stale'
+  await refresh()
+  expect(metric('runMemory').textContent).toBe('Runs12.0 GiB')
+  expect(metric('appMemory').hasAttribute('data-stale')).toBe(true)
+  expect(metric('runMemory').hasAttribute('data-stale')).toBe(false)
+  observation.process.state = 'stale'
+  await refresh()
+  expect(metric('runMemory').hasAttribute('data-stale')).toBe(true)
+  expect(metric('memory').hasAttribute('data-stale')).toBe(false)
+  expect(observe).toHaveBeenCalledOnce()
+  width = 170
+  await act(async () => resize())
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
 it('builtins persist a new metric from a config with no metric keys', async () => {
   const { owner, disk } = await configOwnerFixture()
   const preferences = { enabled: true, statusBar: 'icon' } as const
@@ -133,13 +177,15 @@ it('builtins persist a new metric from a config with no metric keys', async () =
     await owner.edit({ ...original, toolkit: { performance: expected } }, { ...original, toolkit: { performance: value } })
   })
   await dom.render(<BuiltinPerformanceSettings active performance={preferences} onSave={onSave} />)
-  const checkbox = Array.from(dom.container.querySelectorAll('label')).find(label => label.textContent === 'System CPU')!.querySelector('input')!
-  await act(async () => checkbox.click())
-  expect(checkbox.checked).toBe(true)
+  for (const name of ['System CPU', 'AgentMux app memory (RSS)', 'Agent Runs memory (RSS)']) {
+    const checkbox = Array.from(dom.container.querySelectorAll('label')).find(label => label.textContent === name)!.querySelector('input')!
+    await act(async () => checkbox.click())
+    expect(checkbox.checked).toBe(true)
+  }
   expect(dom.container.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(false)
   await dom.click('button.primary-button')
   await act(async () => { await onSave.mock.results[0]!.value })
-  expect((await disk()).toolkit?.performance?.statusMetrics).toEqual({ cpu: true })
+  expect((await disk()).toolkit?.performance?.statusMetrics).toEqual({ cpu: true, appMemory: true, runMemory: true })
 })
 
 it('custom shows the authenticated numeric reading through a passive status bar reader', async () => {
