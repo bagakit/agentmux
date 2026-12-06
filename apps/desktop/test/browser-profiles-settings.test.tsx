@@ -38,7 +38,7 @@ const port = vi.hoisted(() => {
     readProfileProxySignIn: vi.fn(async (_id: string) => null as { username: string } | null),
     setProfileProxySignIn: vi.fn(async (_id: string, _signIn: { username: string; password: string } | null) => ({ reconnected: true })),
     checkProfileExit: vi.fn(async () => ({ status: 'reachable' as const, httpStatus: 200, latencyMs: 184.4, ip: '203.0.113.7' })),
-    detectProfileImportSources: vi.fn(async () => []),
+    detectProfileImportSources: vi.fn<BrowserApi['detectProfileImportSources']>(async () => []),
     importProfile: vi.fn()
   }
 })
@@ -967,4 +967,62 @@ it('follows the saved network again after undoing a route choice', async () => {
   await act(async () => route('System').click())
   await act(async () => port.commit([{ ...personal, revision: 'changed', network: { mode: 'direct' } }, client]))
   expect(route('Direct').getAttribute('aria-checked')).toBe('true')
+})
+
+it('respects a narrow return to All Profiles during creation even if the selected id is unchanged', async () => {
+  const host = $('.settings-browser-profiles')!
+  await act(async () => root.render(<BrowserProfilesSettingsPane active={false} />))
+  const measure = vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 720))
+  try { await act(async () => root.render(<BrowserProfilesSettingsPane active />)) }
+  finally { measure.mockRestore() }
+  let finish!: () => void
+  port.createProfile.mockImplementationOnce(async label => {
+    await new Promise<void>(resolve => { finish = resolve })
+    const added = { ...client, id: 'created', label }
+    port.commit([personal, client, added])
+    return added
+  })
+  await act(async () => $('[aria-label="New Profile"]')!.click())
+  await act(async () => $('.settings-resource-back')!.click())
+  const view = () => $('.settings-browser-profiles')!.dataset.resourceView
+  expect(view()).toBe('library')
+  await act(async () => finish())
+  expect(view()).toBe('library')
+  expect($('.browser-profile-editor__name')?.textContent).toBe(personal.label)
+  expect($('.browser-profiles-settings__service')?.textContent).toContain('Created')
+})
+
+it.each(['unchanged', 'selection', 'typing'])('respects the latest editor action after importing a Profile (%s)', async action => {
+  const source = { token: 'import-source', browserLabel: 'Preview', profileLabel: 'Work' }
+  const imported = { ...client, id: 'imported', label: 'Preview Work' }
+  let finish!: () => void
+  port.detectProfileImportSources.mockResolvedValueOnce([source])
+  port.importProfile.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve })
+    port.commit([personal, client, imported])
+    return imported
+  })
+  const button = [...container.querySelectorAll('button')].find(item => item.textContent?.includes('Import…'))!
+  await act(async () => { button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Preview · Work')!
+  await act(async () => item.click())
+  expect(port.importProfile).toHaveBeenCalledWith(source.token, imported.label)
+  if (action === 'selection') await select(client.label)
+  if (action === 'typing') {
+    await act(async () => $('.browser-profile-editor__note')!.click())
+    const notes = $<HTMLTextAreaElement>('[aria-label="Notes"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(notes, 'Still editing')
+      notes.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const editor = $('.browser-profile-editor')
+  await act(async () => finish())
+  const expected = action === 'unchanged' ? imported : action === 'selection' ? client : personal
+  expect($('.browser-profile-editor__name')?.textContent).toBe(expected.label)
+  if (action === 'typing') expect($<HTMLTextAreaElement>('[aria-label="Notes"]')?.value).toBe('Still editing')
+  if (action !== 'unchanged') {
+    expect($('.browser-profile-editor')).toBe(editor)
+    expect($('.browser-profiles-settings__service')?.textContent).toContain(imported.label)
+  }
 })

@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
-import { useAppStore } from '../src/renderer/src/store'
+import { applyNotesStorageSnapshot, useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab, documentKey, type FileWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import { reconcileNotesStorageResources } from '../src/renderer/src/lib/notes-storage-reconciliation'
 import { reduceDocumentRead, reduceFileRename } from '../src/renderer/src/lib/file-workbench-state'
@@ -54,16 +54,27 @@ it('recovers either kept draft through a visible File owner, preserving later in
   expect(write).not.toHaveBeenCalled()
   expect(useAppStore.getState().tabs['original-tab']?.regions['original-region']).toMatchObject({ workspaceId: to.workspaceId, regionId: 'original-region' })
 })
-it('keeps both recoverable drafts through a real disk observation, persistence hydration and original file rename', () => {
+it('keeps both recoverable drafts through a real disk observation, persistence hydration and original file rename', async () => {
   const mapped = restoredConflict()
   const read = reduceDocumentRead(mapped, to.workspaceId, to.path, { status: 'read', document: { path: to.path, content: 'ACTUAL DISK', revision: 'actual-disk' } })
   expect(read.documentIssues[key]).toMatchObject({ kind: 'changed', observed: { content: 'ACTUAL DISK' } })
   useAppStore.setState({ ...mapped, ...read }, true)
-  const options = useAppStore.persist.getOptions(), saved = options.partialize!(useAppStore.getState()), hydrated = options.merge!(saved, original)
+  // Reopening has no in-flight edits from the previous renderer's write fence.
+  const { name, version, partialize } = useAppStore.persist.getOptions()
+  if (!name || !partialize) throw new Error('Workbench persistence is unavailable')
+  const saved = JSON.stringify({ version, state: partialize(useAppStore.getState()) })
+  vi.resetModules()
+  const { useAppStore: reopened } = await import('../src/renderer/src/store')
+  localStorage.setItem(name, saved)
+  try { await reopened.persist.rehydrate() }
+  finally { localStorage.removeItem(name) }
+  const hydrated = reopened.getState()
   expect(hydrated.retainedDocumentDrafts[key]?.[0]?.content).toBe('SOURCE UNSAVED')
   expect(hydrated.documents[key]?.content).toBe('DESTINATION UNSAVED')
   const renamed = reduceFileRename(hydrated, to.workspaceId, to.path, 'renamed.note.json')
-  expect(renamed.retainedDocumentDrafts?.[documentKey(to.workspaceId, 'renamed.note.json')]?.[0]).toMatchObject({ content: 'SOURCE UNSAVED', path: 'renamed.note.json' })
+  const renamedKey = documentKey(to.workspaceId, 'renamed.note.json')
+  expect(renamed.documents?.[renamedKey]).toMatchObject({ content: 'DESTINATION UNSAVED', path: 'renamed.note.json' })
+  expect(renamed.retainedDocumentDrafts?.[renamedKey]?.[0]).toMatchObject({ content: 'SOURCE UNSAVED', path: 'renamed.note.json' })
 })
 it('releases the old pending save after exact Note relocation and checks the current file before retrying', async () => {
   const initial = restoredConflict(), tab = initial.tabs['original-tab']!
@@ -76,7 +87,10 @@ it('releases the old pending save after exact Note relocation and checks the cur
   vi.spyOn(api.files, 'observe').mockResolvedValue({ status: 'unavailable' } as never)
   const saving = useAppStore.getState().saveDocument(tab.id, 'original-region')
   await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1))
-  await (await import('../src/renderer/src/store')).applyNotesStorageSnapshot({ directory: to.workspacePath, catalogPath: to.workspacePath + '/notebooks.json', operation: null, resourceChanges: [change], directoryChanges: [] })
+  await applyNotesStorageSnapshot({ directory: to.workspacePath, catalogPath: to.workspacePath + '/notebooks.json', operation: null,
+    resourceChanges: [change], directoryChanges: [], coverage: {
+      resourceChanges: 'retained-committed-operations', directoryChanges: 'retained-committed-operations', conversionIssues: 'latest-directory-observation'
+    } })
   written(); await saving
   expect(useAppStore.getState().savingDocuments[key]).toBe(false)
   expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)

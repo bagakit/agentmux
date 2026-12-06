@@ -132,3 +132,22 @@ it('does not reread Browser associations for Profile refresh, hidden settings or
   expect(profileReads + browserFilterVisits).toBe(0)
   expect(container.querySelector('[aria-label="In use"]')?.textContent).toContain('Page 0')
 })
+
+it('does no page scans as tabs change behind retained settings and reads the current bindings on return', async () => {
+  await show(8, 64)
+  profileReads = 0; browserFilterVisits = 0
+  for (const size of [64, 128, 256]) {
+    state.tabs = pages(8, size, 512)
+    await act(async () => root.render(<BrowserProfilesSettingsPane active={false} />))
+  }
+  const hidden = profileReads + browserFilterVisits
+  expect(hidden).toBe(0)
+  expect(container.querySelectorAll('.browser-profile-editor__use')).toHaveLength(8)
+  await act(async () => root.render(<BrowserProfilesSettingsPane active />))
+  const resumed = profileReads + browserFilterVisits
+  if (process.env.AGENTMUX_PROFILE_USAGE_COST_REPORT === '1') console.info('profile-usage-resume', { hidden, resumed })
+  expect(resumed).toBe(256)
+  expect(container.querySelectorAll('.browser-profile-editor__use')).toHaveLength(32)
+  expect(container.querySelector('[aria-label="In use"]')?.textContent).toContain('Page 248')
+  expect(port.updateProfile).not.toHaveBeenCalled()
+})
