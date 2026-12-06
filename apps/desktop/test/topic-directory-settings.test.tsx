@@ -239,20 +239,33 @@ it('Settings saves through the original durable ConfigOwner with the absent defa
   }
 })
 
-it('Promotion discovers the original Club only on explicit entry and never writes a global policy or promotes a Topic', async () => {
+it('opens the original Motes from Promotion without saving a policy draft or promoting any Topic or Agent', async () => {
   const close = vi.fn(), open = vi.spyOn(floating, 'requestPmoTeamsTopicFloatingOpen').mockImplementation(() => {})
   const save = vi.spyOn(api.config, 'save')
+  const promoteAgent = vi.spyOn(api.agentPromotions, 'call')
+  const original = useAppStore.getState().config
   await dom.render(<SettingsPanel initialSection="mote-promotion" onClose={close} />)
   const pane = dom.container.querySelector('[data-settings-pane="mote-promotion"]')!
   expect(pane.textContent).toContain('Profile')
   expect(pane.textContent).toContain('Quick mode')
-  expect(pane.querySelector('input,select,[data-settings-save-bar]')).toBeNull()
+  const policy = pane.querySelector<HTMLInputElement>('[aria-label="Allow promotion"]')!
+  const commit = pane.querySelector<HTMLButtonElement>('[data-settings-save-bar] button')!
+  expect(pane.querySelectorAll('input,select')).toHaveLength(1)
+  expect(policy.checked).toBe(true)
+  expect(commit.disabled).toBe(true)
+  await act(async () => policy.click())
+  expect(policy.checked).toBe(false)
+  expect(commit.disabled).toBe(false)
+  expect(save).not.toHaveBeenCalled()
   expect(open).not.toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
   expect(api.topics.call).not.toHaveBeenCalled()
   expect(dom.container.querySelector('[data-open-mote-club] [data-semantic-icon]')).toBeNull()
   await dom.click('[data-open-mote-club]')
   expect(open).toHaveBeenCalledExactlyOnceWith()
   expect(close).toHaveBeenCalledOnce()
   expect(save).not.toHaveBeenCalled()
+  expect(useAppStore.getState().config).toBe(original)
   expect(api.topics.call).not.toHaveBeenCalled()
+  expect(promoteAgent).not.toHaveBeenCalled()
 })
