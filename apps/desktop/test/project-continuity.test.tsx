@@ -3,6 +3,7 @@ import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import type { ProjectLinkChange, ProjectLinks } from '@agentmux/core/control'
 import { WorkspaceZonesPanel } from '../src/renderer/src/components/WorkspaceZonesPanel'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { api } from '../src/renderer/src/lib/api'
@@ -359,8 +360,46 @@ describe('Project continuity', () => {
     await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: target.zoneId, workspaceId: tree.id }))
   })
 
-  it('creates a Worktree from the latest config and opens its actual files target with a return entry', async () => {
-    const { call } = await mount()
+  it('offers every Topic position from its directory and refuses a position removed while choosing', async () => {
+    const { choice } = await mount()
+    const directoryZoneId = workspaceZoneId(spaceId, repo.id)
+    await act(async () => {
+      state().openLauncher({ workspaceId: repo.id, zoneId: topicZoneId, reveal: true })
+    })
+    const second = state().workbenchSpaceSelection!
+    expect(second.tabId).not.toBe(choice.tabId)
+    await act(async () => {
+      state().openLauncher({ workspaceId: repo.id, zoneId: directoryZoneId, reveal: true })
+    })
+    const directory = state().workbenchSpaceSelection!
+    expect(directory.zoneId).toBe(directoryZoneId)
+    const focus = vi.spyOn(state(), 'executeControl')
+    const report = vi.spyOn(state(), 'reportError')
+    const tabs = Object.keys(state().tabs)
+    await dom.click(open)
+    const positions = [...dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Choose exact workface"] button')]
+    expect(positions).toHaveLength(2)
+    expect(focus).not.toHaveBeenCalled()
+    expect(state().workbenchSpaceSelection).toEqual(directory)
+    const removed = positions.find(button => button.textContent?.includes(second.regionId!))!
+    const kept = positions.find(button => button.textContent?.includes(choice.regionId!))!
+    await act(async () => useAppStore.setState({
+      layouts: { ...state().layouts, [repo.id]: createWorkspaceLayout('root', [choice.tabId!, directory.tabId!]) }
+    }))
+    await act(async () => removed.click())
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('location changed') }))
+    expect(focus).not.toHaveBeenCalled()
+    expect(state().workbenchSpaceSelection).toEqual(directory)
+    await act(async () => kept.click())
+    await vi.waitFor(() => expect(state().workbenchSpaceSelection).toEqual(choice))
+    expect(state().agentComposerDrafts[choice.regionId!]).toBe('Original unsent input')
+    await dom.click('.project-view-back')
+    await vi.waitFor(() => expect(state().workbenchSpaceSelection).toEqual(directory))
+    expect(Object.keys(state().tabs)).toEqual(tabs)
+  })
+
+  it('opens the new trial once and returns to its saved Worktree Tab, Region and draft on every revisit', async () => {
+    const { call, choice } = await mount()
     await act(async () => useAppStore.setState({
       config: { ...composerConfig, workspaces: [{ ...repo, repoPath: repo.path }, tree, other] }
     }))
@@ -378,10 +417,13 @@ describe('Project continuity', () => {
       resource: { projectId: workspaceProjectId({ ...repo, repoPath: repo.path }), sourceWorkspaceId: repo.id, hostId: repo.hostId,
         path: createdPath, workspaceId: createdWorkspace.id, kind: 'worktree', branch: createdWorkspace.branch }
     })
-    call.mockImplementation(async (method, params) => method === 'topic.project.links'
-      ? original
-      : { ...scope, revision: (params as { expectedRevision: number }).expectedRevision + 1,
-        links: [(params as { link: unknown }).link as never], diskDurability: 'confirmed' as const })
+    let saved: ProjectLinks = original
+    call.mockImplementation(async (method, params) => {
+      if (method === 'topic.project.links') return saved
+      const change = params as ProjectLinkChange
+      saved = { ...scope, revision: change.expectedRevision + 1, links: [change.link] }
+      return { ...saved, diskDurability: 'confirmed' as const }
+    })
 
     await dom.click(show)
     const start = [...dom.container.querySelectorAll<HTMLButtonElement>('button')]
@@ -406,6 +448,29 @@ describe('Project continuity', () => {
     expect(state().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: expect.any(String) })
     expect(state().workbenchSpaceSelection?.zoneId).not.toBe(topicZoneId)
     expect(state().projectViewTrail).toHaveLength(1)
+    const trial = state().workbenchSpaceSelection!
+    expect(trial).toMatchObject({ workspaceId: createdWorkspace.id, tabId: expect.any(String), regionId: expect.any(String) })
+    const tabs = Object.keys(state().tabs)
+    const sessions = state().sessions
+    const launch = vi.spyOn(api.sessions, 'launchAgent')
+    await act(async () => useAppStore.setState({
+      agentComposerDrafts: { ...state().agentComposerDrafts, [trial.regionId!]: 'Trial notes' }
+    }))
+    for (let visit = 0; visit < 2; visit++) {
+      await dom.click('.project-view-back')
+      await vi.waitFor(() => expect(state().workbenchSpaceSelection).toEqual(choice))
+      await dom.click(show)
+      await dom.click(open)
+      await vi.waitFor(() => expect(state().workbenchSpaceSelection).toEqual(trial))
+      expect(Object.keys(state().tabs)).toEqual(tabs)
+      expect(state().agentComposerDrafts[trial.regionId!]).toBe('Trial notes')
+      expect(state().agentComposerDrafts[choice.regionId!]).toBe('Original unsent input')
+    }
+    expect(saved.links).toEqual([expect.objectContaining({ kind: 'workface', share: 'workface',
+      target: expect.objectContaining({ workspaceId: createdWorkspace.id, zoneId: trial.zoneId, zonePath: createdPath }) })])
+    expect(create).toHaveBeenCalledOnce()
+    expect(state().sessions).toEqual(sessions)
+    expect(launch).not.toHaveBeenCalled()
   })
 
   it('continues a retained Worktree registration without creating a second Worktree', async () => {
@@ -461,7 +526,8 @@ describe('Project continuity', () => {
       }
     })
     expect(call).toHaveBeenCalledWith('topic.project.link', expect.objectContaining({
-      action: 'add', link: expect.objectContaining({ kind: 'workface', share: 'files' })
+      action: 'add', link: expect.objectContaining({ kind: 'workface', share: 'workface',
+        target: expect.objectContaining({ workspaceId: createdWorkspace.id, zonePath: retainedPath }) })
     }))
     expect(state().config?.workspaces).toContainEqual(createdWorkspace)
     expect(state().projectViewTrail).toHaveLength(1)
