@@ -1,3 +1,4 @@
+import { useProjectTopicLifecycle } from './ProjectTopicLifecycleMenu'
 import { directoryTopicLabel, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { InlineRenameField } from '@agentmux/client-ui/components/InlineRenameField'
 import { formatZoneAddress } from '@agentmux/core/sharing'
@@ -142,6 +143,7 @@ export function WorkspaceTopicsPanel({
     return partitionPinned(orderTopics([...byId.keys()], topicOrder), pinnedTopics).flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
   }, [userTopics, topicOrder, pinnedTopics])
   const catalog = useDesktopProjectCatalog()
+  const lifecycle = useProjectTopicLifecycle()
   const directories = useMemo(() => categorySpaceId === undefined ? catalog.directories
     : catalog.bySpace.get(categorySpaceId)?.filter(topic => topic.source === 'directory') ?? [], [catalog, categorySpaceId])
   const count = (projected?.length ?? 0) + directories.length
@@ -500,6 +502,7 @@ export function WorkspaceTopicsPanel({
             const project = directoryTopicLabel(catalog, topic)
             const path = topic.directoryPath && topic.hostId ? displayPath(topic.directoryPath, topic.hostId) : 'Directory unconfirmed'
             const current = selection?.zoneId === topic.zoneId
+            const actions = lifecycle.menu(topic, categorySpaceId)
             return <div key={topic.zoneId} className={`workspace-topic-item${current ? ' current' : ''}`}>
               <button type="button" className="workspace-topic-entry" data-zone-id={topic.zoneId}
                 aria-current={current ? 'page' : undefined} title={[name, project, path, topic.zoneId].join('\n')}
@@ -508,6 +511,7 @@ export function WorkspaceTopicsPanel({
                   title={<span>{name}</span>}
                   subtitle={<span>{[topic.archived ? 'Archived' : '', project, path].filter(Boolean).join(' · ')}</span>} />
               </button>
+              {actions ? <span className="workspace-topic-actions">{actions}</span> : null}
             </div>
           })}
         </div>
@@ -519,6 +523,7 @@ export function WorkspaceTopicsPanel({
         {topicReadErrorCount === 1 ? 'A Topic directory could not be confirmed.' : `${topicReadErrorCount} Topic directories could not be confirmed.`}
         {' '}Existing work surfaces remain available. <Button type="button" aria-label="Retry Topics" onClick={retryDiscovery}>Retry Topics</Button>
       </div> : null}
+      {lifecycle.dialog}
       <TopicPromotionDialog target={promotionTarget} onClose={() => setPromotionTarget(null)} onPromoted={receipt => setPromoted({ topicId: receipt.topicId, categorySpaceId: promotionTarget?.categorySpaceId })} />
       <TopicMoveDialog target={moveTarget} onClose={() => setMoveTarget(null)} />
       <SpaceIconPicker target={iconTarget} onClose={() => setIconTarget(null)} returnFocus={() =>

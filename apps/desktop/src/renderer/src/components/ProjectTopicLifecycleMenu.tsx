@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import type { ProjectTopicFact } from '@agentmux/core/spatial-graph'
+import { ProjectTopicLifecycleDialog, type ProjectTopicLifecycleTarget } from './ProjectTopicLifecycleDialog'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import * as DropdownMenu from './HoverDropdownMenu'
@@ -44,4 +47,19 @@ export function ProjectTopicLifecycleMenu({ title, archived, onAction }: {
       </DropdownMenu.Content>
     </DocumentOverlayPortal>
   </DropdownMenu.Root>
+}
+
+/** One dialog per directory, with the exact owner observed at the time of the action. */
+export function useProjectTopicLifecycle() {
+  const [request, setRequest] = useState<{ target: ProjectTopicLifecycleTarget; action: ProjectTopicLifecycleAction } | null>(null)
+  function menu(topic: ProjectTopicFact | undefined, scope?: string) {
+    if (topic?.source !== 'directory' || !topic.ownerSpaceId || !topic.title ||
+        scope !== undefined && scope !== topic.ownerSpaceId) return null
+    const target = { spaceId: topic.ownerSpaceId, zoneId: topic.zoneId, topicId: topic.topicId,
+      title: topic.title, archived: topic.archived === true }
+    return <ProjectTopicLifecycleMenu title={target.title} archived={target.archived}
+      onAction={action => setRequest({ action, target })} />
+  }
+  return { menu, dialog: <ProjectTopicLifecycleDialog target={request?.target ?? null} action={request?.action ?? null}
+    onClose={() => setRequest(null)} /> }
 }
