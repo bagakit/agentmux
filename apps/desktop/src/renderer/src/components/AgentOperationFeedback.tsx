@@ -57,7 +57,8 @@ function onlyClubPreparation(operation: Operation): boolean {
 function remainingHandoff(operation: Operation) {
   if (operation.kind !== 'takeover' || operation.cancellation) return
   // Restoring a request invalidates live progress, but retains the original delivery receipt.
-  const historical = operation.phase === 'unconfirmed' && operation.report?.outcome === 'partial'
+  const historical = operation.phase === 'unconfirmed' &&
+    (operation.report?.outcome === 'partial' || operation.report?.outcome === 'opened')
   if (!historical && operation.phase !== 'partial') return
   const { report, operationId, takeoverSource: { coreRequest } } = operation
   if (report?.requestId !== operationId || report.agent?.createOperationId !== operationId ||
@@ -68,15 +69,17 @@ function remainingHandoff(operation: Operation) {
   const transfer = source.automationOperationId && source.automationOperationId === selected.automationOperationId && !report.automationTransfer
   const close = source.closeOperationId && source.closeOperationId === selected.closeOperationId && !report.sourceStop
   if (!transfer && !close) return
-  const ready = recipient?.handoff === 'confirmed'
-  if (historical && (!ready || recipient.run.runId !== report.agent.runId ||
-      recipient.run.runId !== report.agent.createdRun?.runId)) return
+  const ready = recipient?.handoff === 'confirmed' && recipient.run.runId === report.agent.runId &&
+    recipient.run.runId === report.agent.createdRun?.runId
+  if (historical && !ready) return
   const actions = transfer ? close ? '转移 Automation 和关闭原会话' : '转移 Automation' : '关闭原会话'
+  const next = transfer && close ? '待转移并关闭' : '待' + actions
+  const delivered = historical ? '新 Agent 已收到交接。请核对' : '新 Agent 已就绪。还需'
   return {
     ready,
-    status: historical ? '交接已送达 · 后续待核对' : ready ? '待继续交接' : '交接待确认',
-    summary: historical ? '新 Agent 已收到交接。请核对' + actions + '。'
-      : (ready ? '新 Agent 已就绪。' : '新 Agent 已创建，尚未确认就绪。') + actions + '仍待确认。',
+    status: !ready ? '交接待确认' : historical ? '交接已送达 · 后续待核对' : '交接已送达 · ' + next,
+    summary: !ready ? '新 Agent 已创建，尚未确认就绪。' + actions + '仍待确认。'
+      : delivered + actions + '。继续时不会重发交接消息。',
     action: transfer && close ? '继续转移并关闭原会话' : '继续' + actions
   }
 }
@@ -331,7 +334,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
         <div className="agent-operation-feedback__quick-actions">
           {showTakeoverRail ? quickActions : null}
           <CompactOperationDetail operation={operation} active={active} open={open} onOpenChange={changeOpen} status={status}
-            statusText={statusText} focusFork={focusFork} regionStatus={regionStatus ? statusText : undefined} align={compact ? 'end' : 'start'} iconOnly={showTakeoverRail}
+            statusText={statusText} focusFork={focusFork} regionStatus={regionStatus ? statusText : undefined} align={compact ? 'end' : 'start'} rail={showTakeoverRail && (remaining?.ready ? 'follow-up' : 'more')}
             retainedOnly={retainedOnly} clubPreparation={clubPreparation} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
           {!compact && takeover && canDismissTakeoverCardFeedback(takeover) ? <button type="button" className="icon-button" aria-label={dismissLabel} title={dismissLabel}
             onClick={() => { dismissTakeoverCardFeedback(takeover); onCardDismiss?.() }}><CloseIcon size={14} /></button> : null}
@@ -345,11 +348,12 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
   </>
 }
 
-function CompactOperationDetail({ operation, active, open, onOpenChange, status, statusText, focusFork, regionStatus, align, iconOnly, retainedOnly, clubPreparation, onAnimationEnd, children }: {
+function CompactOperationDetail({ operation, active, open, onOpenChange, status, statusText, focusFork, regionStatus, align, rail, retainedOnly, clubPreparation, onAnimationEnd, children }: {
   operation: Operation; active: boolean; open: boolean; onOpenChange(open: boolean): void; status: ReactNode;
   statusText: string; focusFork: boolean; regionStatus: string | undefined;
-  align: 'start' | 'end'; iconOnly: boolean; retainedOnly: boolean; clubPreparation: boolean; onAnimationEnd(event: { animationName: string }): void; children: ReactNode
+  align: 'start' | 'end'; rail: false | 'more' | 'follow-up'; retainedOnly: boolean; clubPreparation: boolean; onAnimationEnd(event: { animationName: string }): void; children: ReactNode
 }) {
+  const followUp = rail === 'follow-up' ? '后续操作' : undefined
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [content, setContent] = useState<HTMLDivElement | null>(null)
   const surface = useRef<HTMLDivElement | null>(null)
@@ -397,7 +401,7 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
   }}>
       <Dialog.Trigger asChild><button ref={setAnchor} type="button" data-operation-action="details"
         data-region-operation={regionStatus !== undefined ? '' : undefined}
-        className={retainedOnly ? 'agent-button' : iconOnly ? 'icon-button agent-operation-feedback__more' : 'agent-operation-feedback__label'} onAnimationEnd={onAnimationEnd}
+        className={retainedOnly || followUp ? 'agent-button' : rail ? 'icon-button agent-operation-feedback__more' : 'agent-operation-feedback__label'} onAnimationEnd={onAnimationEnd}
         onPointerEnter={focusFork ? event => {
           if (event.pointerType !== 'mouse' || !active) return
           if (open) cancelHover(); else scheduleHover(true)
@@ -410,10 +414,10 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
           hoverReading.current = false
           content?.focus({ preventScroll: true })
         } : undefined}
-        aria-label={retainedOnly ? retainedLabel : `${focusFork || operation.kind === 'takeover' ? statusText : label(operation)}${operation.kind === 'source-close' ? '，' + operation.close.name : ''}，查看操作详情`} title={operation.kind === 'source-close' ? operation.close.name : regionStatus ?? (iconOnly && !retainedOnly ? '操作详情' : undefined)}>
+        aria-label={retainedOnly ? retainedLabel : `${focusFork || operation.kind === 'takeover' ? statusText : label(operation)}${operation.kind === 'source-close' ? '，' + operation.close.name : ''}，查看${followUp ?? '操作详情'}`} title={operation.kind === 'source-close' ? operation.close.name : regionStatus ?? (rail === 'more' && !retainedOnly ? '操作详情' : undefined)}>
         {regionStatus !== undefined ? <SemanticIcon name={operation.kind === 'stop' ? 'action.stop' : operation.kind === 'restart' ? 'action.restart-session' : 'action.fork-conversation'}
           size={12} className="agent-operation-feedback__region-glyph" /> : null}
-        {retainedOnly ? retainedLabel : iconOnly ? <MoreIcon size={14} /> : status}
+        {retainedOnly ? retainedLabel : followUp ?? (rail ? <MoreIcon size={14} /> : status)}
         {operation.kind === 'source-close' ? <SemanticIcon name={open ? 'navigation.up' : 'navigation.down'}
           size={11} className="agent-operation-feedback__disclosure" aria-hidden="true" /> : null}
       </button></Dialog.Trigger>
