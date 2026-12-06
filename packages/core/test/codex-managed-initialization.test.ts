@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -9,7 +9,7 @@ import { createConnection } from 'node:net'
 import { build } from 'esbuild'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { parseTerminalFrontendObservation, type AgentTerminalFrontendObservation } from '../src/agent-terminal-frontend.js'
-import { prepareCodexManagedLaunch } from '../src/providers/codex-native-input.js'
+import { prepareCodexManagedLaunch, prepareCodexNativeInput } from '../src/providers/codex-native-input.js'
 import { codexFrontendSocketPath, openCodexFrontendControl, observeCodexTerminalFrontend, reconnectCodexTerminalFrontend,
   CODEX_NATIVE_TOKEN_ENV, CODEX_ACTOR_ID_ENV, CODEX_ACTOR_LIFECYCLE_ENV } from '../src/providers/codex-managed-frontend.js'
 import type { CodexManagedRunPlan } from '@agentmux/providers/codex/input-protocol'
@@ -24,6 +24,8 @@ const mutations: Record<string, [string, string]> = {
   'exhaust-preflight-retry': ['error.code !== -32603 || !live()', 'error.code !== -32603 || backoff !== PREFLIGHT_RETRY_INITIAL_MS || !live()'],
   'skip-preflight-backoff': ['await delay(backoff * (0.5 + Math.random() * 0.5), undefined, { signal: lifetime.signal })', 'await Promise.resolve()'],
   'repeat-unknown': ['if (nativeRequested || !live()) return Promise.resolve()', 'if (!live()) return Promise.resolve()'],
+  'rebind-unowned-birth': ['if (candidate.processId === server.pid) witness = undefined', 'witness = undefined'],
+  'retain-missed-birth': ['if (candidate.processId === server.pid) witness = undefined', ''],
   'drop-settled-resume': ['if (plan.resume && error instanceof JSONRPCErrorException && [-32600, -32602].includes(error.code)) nativeRequested = false', 'if (false) nativeRequested = false'],
   'repeat-rejected-start': ['plan.resume && error instanceof JSONRPCErrorException', 'error instanceof JSONRPCErrorException'],
   'repeat-unknown-resume': ['error instanceof JSONRPCErrorException && [-32600, -32602].includes(error.code)', 'error instanceof Error'],
@@ -73,7 +75,7 @@ afterEach(async () => {
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }) })
 async function rows(path: string): Promise<any[]> { return await readFile(path, 'utf8').then(text => text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)), () => []) }
 
-async function fixture(options: { accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
+async function fixture(options: { worker?: string; launcher?: boolean; accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
   settledError?: -32600 | -32602; extraListener?: boolean; postLoad?: boolean; transportClose?: boolean; wrongPolicy?: boolean; wrongTarget?: boolean; malformed?: boolean; resume?: boolean } = {}) {
   const directory = await realpath(await mkdtemp(join(root, 'case-')))
   const executable = join(directory, 'native'), log = join(directory, 'rpc.jsonl'), events = join(directory, 'frontends.jsonl'), heartbeat = join(directory, 'heartbeat.json')
@@ -88,7 +90,11 @@ async function fixture(options: { accountFailure?: boolean; accountInternalError
 const {createRequire}=require('node:module');const {WebSocketServer}=createRequire(${JSON.stringify(import.meta.url)} )(${JSON.stringify(createRequire(import.meta.url).resolve('ws'))});
 const {appendFileSync,existsSync,renameSync,writeFileSync}=require('node:fs');const args=process.argv.slice(2);
 if(args.includes('--version')){console.log('codex-cli 0.163.0');process.exit(0)}
-if(args.includes('app-server')){
+if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--child')){
+ const child = require('node:child_process').spawn(process.execPath,[__filename,...args,'--child'],{stdio:'inherit'});
+ process.once('SIGTERM',()=>child.kill('SIGTERM'));
+ child.once('exit',()=>process.exit(0));
+}else if(args.includes('app-server')){
  const beat=()=>{
   const path=${JSON.stringify(heartbeat)};
   writeFileSync(path+'.next',JSON.stringify({pid:process.pid,time:Date.now()}));
@@ -125,7 +131,8 @@ if(args.includes('app-server')){
   if(${Boolean(options.malformed)})return reply({});
   return reply({thread:{id:${JSON.stringify(options.wrongTarget ? 'foreign-thread' : sid)},sessionId:'private-native-runtime',canAcceptDirectInput:true},...effective});
  }
- if(r.method==='thread/read')return reply({thread:{id:${JSON.stringify(sid)},sessionId:'private-native-runtime',canAcceptDirectInput:true}});
+ if(r.method==='thread/read')return reply({thread:{id:${JSON.stringify(sid)},sessionId:'private-native-runtime',status:{type:'idle'},canAcceptDirectInput:true}});
+ if(r.method==='turn/start'&&r.params.threadId===${JSON.stringify(sid)})return reply({turn:{id:'accepted-on-original'}});
  error(-32601,'Unexpected private method');});});
 }else{appendFileSync(${JSON.stringify(events)},JSON.stringify({pid:process.pid,args})+String.fromCharCode(10));process.exitCode=1;}
 `, { mode: 0o700 })
@@ -133,7 +140,7 @@ if(args.includes('app-server')){
   const plan: CodexManagedRunPlan = { command: executable, serverConfig: [], frontendArgs: ['--no-alt-screen'],
     ...(options.resume ? { resume: { threadId: sid, sandbox: 'read-only', approvalPolicy: 'never', model: 'private-model', cwd: directory } as const }
       : { create: { sandbox: 'read-only', approvalPolicy: 'never', model: 'private-model', cwd: directory } as const }) }
-  const child = spawn(process.execPath, [worker, JSON.stringify(plan)], { cwd: directory, detached: true,
+  const child = spawn(process.execPath, [options.worker ?? worker, JSON.stringify(plan)], { cwd: directory, detached: true,
     env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, CODEX_HOME: directory,
       [CODEX_NATIVE_TOKEN_ENV]: token, [CODEX_ACTOR_ID_ENV]: actorId, [CODEX_ACTOR_LIFECYCLE_ENV]: lifecycleOperationId }, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.resume(); let stderr = ''; child.stderr.on('data', bytes => { stderr = (stderr + bytes).slice(-8192) })
@@ -400,6 +407,57 @@ it.runIf(process.platform === 'darwin')('freezes an exact post-launch plan witho
   expect(await prepareCodexManagedLaunch(unsupported, 'profile-original', {
     kind: 'create', workspacePath: f.directory, invocationArgs: unsupported.args.slice(0, -2), prompt: 'ORIGINAL_INITIAL_PROMPT'
   })).toEqual({ plan: unsupported })
+})
+
+async function missedBirthFixture(launcher: boolean) {
+  // Only this worker loses its kernel reader. Keep the client and real endpoint checks intact.
+  const dir = await mkdtemp(join(root, 'listener-')), isolated = join(dir, 'worker', 'worker.mjs')
+  await mkdir(join(dir, 'worker')); await copyFile(worker, isolated)
+  const dist = join(dir, 'dist'), calls = join(dir, 'reads'), blocked = join(dir, 'blocked')
+  await mkdir(dist); await writeFile(blocked, '')
+  await writeFile(join(dist, 'native-socket-peer-darwin'), `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + String.fromCharCode(10))
+if (fs.existsSync(${JSON.stringify(blocked)})) process.exit(1)
+const helper = require('node:child_process').spawnSync(${JSON.stringify(join(root, 'dist', 'native-socket-peer-darwin'))}, process.argv.slice(2), {stdio:'inherit'})
+process.exit(helper.status ?? 1)
+`, { mode: 0o700 })
+  const f = await fixture({ worker: isolated, launcher, resume: true, extraListener: true })
+  await f.wait(frontend => frontend.state === 'detached')
+  const startup = await f.methods()
+  expect(startup).toContain('thread/resume')
+  const owner = JSON.parse(await readFile(f.heartbeat, 'utf8')).pid
+  const prepare = () => prepareCodexNativeInput(f.context, { providerId: 'codex', nativeSessionId: sid })
+  await expect(prepare()).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+  expect(await f.methods()).not.toContain('turn/start')
+  await rm(blocked)
+  return { f, calls, prepare, owner, startup }
+}
+
+it.runIf(process.platform === 'darwin')('never replaces a missed birth observation with an unowned launcher descendant PID', async () => {
+  const { f, calls, prepare } = await missedBirthFixture(true)
+  await expect(prepare()).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+  expect(await rows(calls)).toHaveLength(1)
+  expect(await f.methods()).not.toContain('turn/start')
+})
+
+it.runIf(process.platform === 'darwin')('recovers the exact resumed input listener after a missed birth observation without repeating startup', async () => {
+  const { f, calls, prepare, owner, startup } = await missedBirthFixture(false)
+  const before = (await rows(calls)).length
+  const inputs = await Promise.all([prepare(), prepare()])
+  try {
+    const input = inputs[0]!
+    await expect(input.send('one question', { ...input.plan, clientCorrelation: 'one-original' }))
+      .resolves.toEqual({ outcome: 'admitted', turnId: 'accepted-on-original' })
+    await inputs[1]!.assertCurrent()
+    const probes = await rows(calls)
+    expect(probes).toHaveLength(before + 1)
+    for (const args of probes) expect(args).toEqual(['--process-identity', String(owner)])
+    const later = (await f.methods()).slice(startup.length)
+    expect(later.filter(method => method.startsWith('turn/') || method === 'thread/queue/add' ||
+      method === 'thread/resume' || method === 'thread/start')).toEqual(['turn/start'])
+    await expect(readFile(join(f.directory, 'unexpected-connection'))).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally { for (const input of inputs) await input.dispose() }
 })
 
 it.runIf(process.platform === 'darwin')('rejoins the original managed frontend while an independent loopback listener is present', async () => {
