@@ -636,3 +636,50 @@ it.each([false, true])('independent reader processes restore the original workfa
   expect(await readFile(f.spatial.path, 'utf8')).toBe(graph); expect(f.started).toHaveLength(starts); expect(f.submit).toHaveBeenCalledTimes(submissions)
   if (!close) expect(await f.client.readAgentSession('source')).toEqual(f.source)
 })
+
+it('advances the original selected Stop from the CLI without replaying a creation or a lost Stop receipt', async () => {
+  const f = await fixture()
+  const request = { operationId: 'deferred-source', content: { kind: 'takeover-agent' as const, executorId: 'codex',
+    source: { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, organization: null, closeOperationId: 'finish-source' } },
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true as const }, focus: false }
+  const input = { expectedRuntimeId: f.owner.runtimeId, request }
+  await expect(f.rpc.call('agent.takeover.advance', input)).rejects.toMatchObject({ code: 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED' })
+  expect(f.started).toHaveLength(0)
+  const first = await f.rpc.call('agent.open', request), child = first.agent!
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  expect(await f.rpc.call('agent.takeover.advance', input)).toMatchObject({ outcome: 'partial' })
+  expect(stop).not.toHaveBeenCalled()
+  await f.inner.registry.update(child.agentSessionId, child.createdRun!,
+    (value: import('../src/types.js').AgentMuxStoredAgentSession) => ({ ...value,
+      nativeHandle: { kind: 'provider', providerId: value.providerId, sessionId: 'confirmed-child' } }))
+  await expect(f.rpc.call('agent.takeover.advance', { ...input, expectedRuntimeId: 'other-runtime' })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+  await expect(f.rpc.call('agent.takeover.advance', { ...input, request: { ...request, content: { ...request.content,
+    source: { ...request.content.source, closeOperationId: 'other-stop' } } } })).rejects.toMatchObject({ code: 'SPACE_REQUEST_CONFLICT' })
+  expect(stop).not.toHaveBeenCalled()
+  const result = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'agent', 'takeover', 'advance', '--input', '-'],
+    takeoverEnvironment(f.root), JSON.stringify(input))
+  expect(result.code, result.stderr + result.stdout).toBe(0)
+  expect(JSON.parse(result.stdout).result).toMatchObject({ operationId: request.operationId,
+    agent: { agentSessionId: child.agentSessionId }, sourceStop: { operationId: 'finish-source', expectedRun: f.source.run } })
+  const replay = await f.rpc.call('agent.takeover.advance', input)
+  expect(replay.sourceStop).toMatchObject({ operationId: 'finish-source', admission: 'retained' })
+  expect(stop).toHaveBeenCalledOnce()
+  expect(f.started).toHaveLength(1)
+})
+
+it('rejects automatic source actions after cancellation even when native confirmation arrives late', async () => {
+  const f = await fixture()
+  const request = { operationId: 'cancel-before-confirmation', content: { kind: 'takeover-agent' as const, executorId: 'codex',
+    source: { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, organization: null, closeOperationId: 'cancelled-stop' } },
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true as const }, focus: false }
+  const input = { expectedRuntimeId: f.owner.runtimeId, request }
+  const child = (await f.rpc.call('agent.open', request)).agent!
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  await f.rpc.call('agent.takeover.cancel', { ...input, operationId: 'cancel-deferred-source' })
+  await f.inner.registry.update(child.agentSessionId, child.createdRun!,
+    (value: import('../src/types.js').AgentMuxStoredAgentSession) => ({ ...value,
+      nativeHandle: { kind: 'provider', providerId: value.providerId, sessionId: 'late-child' } }))
+  await expect(f.rpc.call('agent.takeover.advance', input)).rejects.toMatchObject({ code: 'AGENT_TAKEOVER_CANCELLED' })
+  expect(stop).not.toHaveBeenCalled()
+  expect(f.started).toHaveLength(1)
+})

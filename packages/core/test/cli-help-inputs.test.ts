@@ -52,6 +52,7 @@ it.each(Object.entries({
   'agent.configuration.set': ['runtimeId', 'expectedRun:{runId}', 'configId,value'],
   'agent.input.changes': ['after?', 'cursor?', 'limit?'],
   'agent.input.resource': ['key,index,revision,maxBytes', 'purpose?'],
+  'agent.takeover.advance': ['expectedRuntimeId', 'request'],
   'agent.takeover.cancel.inspect': ['expectedRuntimeId', 'operationId,request'],
   'space.mote.avatar.save': ['beforeRevision', 'pngDataUrl'],
   'space.mote.connection.ls': ['expectedResource', 'workspacePath', 'cursor?'],
