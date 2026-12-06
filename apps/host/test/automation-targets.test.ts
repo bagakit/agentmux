@@ -312,6 +312,166 @@ it('dispatches an Agent arrangement to its acknowledged successor Session', asyn
   }
 })
 
+it.each(['prepared', 'retiring', 'admitting', 'submitted', 'unknown', 'missing'] as const)(
+  'keeps the %s Agent occurrence on its authorized Session across adoption', async stage => {
+  const executor = { providerId: 'grok', executorId: 'grok' }
+  const f = await rpcOwnerFixture(['worker', 'successor'], undefined, () => executor)
+  const target = { providerId: executor.providerId, hostId: 'local', agentSessionId: 'worker', workspacePath: f.root }
+  const plan = vi.spyOn(f.client.providers.get('grok'), 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
+  const resource = vi.fn(async () => ({ path: f.root, executors: () => [] }))
+  const launch = vi.fn(async () => { throw Error('Do not replace an existing Agent') })
+  const open = () => createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client, resource, launch })
+  let now = 10_000
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
+    async () => { throw Error('Expected a scheduled Thread') }, () => now, undefined,
+    createGoalRuntime({ clients: f.coreClients, checkIn: async () => { throw Error('No Check-in was configured') } }))
+  manager.setAutomationAgentOwner(createAutomationAgentOwner(() => f.client))
+  manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'space', zoneId: 'zone',
+    expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } }))
+  manager.setMoteScheduleThreads(open())
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager, coreClients: f.coreClients })
+  let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    await manager.start()
+    await server.start()
+    rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const timing = stage === 'retiring' ? { afterMs: 60_000 } : { everyMs: 60_000 }
+    const { schedule } = await rpc.call('schedule.create', { target, operationId: 'work', ...timing, prompt: 'One occurrence' })
+    expect(schedule.threadSpace).toBeTruthy()
+    const { loopId, nextCheckAt: due, targetAgentId } = schedule
+    const operationId = moteScheduleInputOperationId(loopId, due)
+    const key = { kind: 'prompt' as const, agentSessionId: 'worker', expectedRun: { runId: 'run-worker' }, submissionId: operationId }
+    const adopt = async () => {
+      const successor = (await f.store.readMetadata('successor'))!
+      const creationOperationId = 'adopt-while-due'
+      await f.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+      await f.client.adoptAgentIdentitySession({ agentId: targetAgentId!, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
+      await f.inner.registry.load('local')
+    }
+    const send = f.client.submitAgentPrompt.bind(f.client)
+    const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+    const pending = stage === 'prepared' || stage === 'retiring'
+    if (stage === 'retiring') {
+      vi.spyOn(f.client, 'inspectAgentInput').mockImplementationOnce(async () => {
+        await adopt()
+        f.inner.kernel.prepareStop = async (runId: string, operationKey: string) => ({ daemonInstance: 'fixture-runtime', operationKey, runId })
+        f.inner.kernel.remove = async () => {}
+        await f.client.stopAgent('worker', key.expectedRun, { operationId: 'retire-before-submit' })
+        return null
+      })
+    } else if (stage === 'prepared') {
+      vi.spyOn(f.client, 'inspectAgentInput').mockRejectedValueOnce(Error('Interrupted before submission'))
+    } else {
+      submit.mockImplementationOnce(async (input, context) => {
+        if (stage === 'admitting') {
+          await adopt()
+          return send(input, context)
+        }
+        if (stage === 'submitted') await send(input, context)
+        if (stage === 'unknown') {
+          const queue = new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath())
+          const entry = (await queue.savePromptInput({ key, admissionIntent: { kind: 'session-conversation', expectedRun: key.expectedRun },
+            execution: 'immediate', environment: executor, source: { kind: 'prompt', prompt: input.prompt, agentMuxNote: input.agentMuxNote, authorHuman: false } }))!
+          expect(await queue.authorizeInputDispatch(entry.control.ref)).not.toBeNull()
+        }
+        throw Error('Submission acknowledgement unavailable')
+      })
+    }
+    now = due
+    await manager.check(now, loopId)
+    expect(manager.inspectLoop(loopId)).toMatchObject({ lastOutcome: 'unknown', nextCheckAt: due })
+    const reopened = open(), prior = reopened.inspectOccurrence(loopId, due)!
+    expect(prior).toMatchObject({ agentSessionId: 'worker', accepted: false })
+    manager.setMoteScheduleThreads(reopened)
+    if (stage === 'submitted') {
+      await vi.waitFor(async () => expect(await f.client.inspectAgentInput({ key })).toMatchObject({ status: 'terminal-confirmed' }))
+    } else {
+      expect(f.inner.kernel.input).not.toHaveBeenCalled()
+      const receipt = await f.client.inspectAgentInput({ key })
+      if (stage === 'unknown') expect(receipt).toMatchObject({ status: 'unknown' })
+      else expect(receipt).toBeNull()
+    }
+    expect(submit).toHaveBeenCalledTimes(pending ? 0 : 1)
+
+    if (stage !== 'retiring' && stage !== 'admitting') await adopt()
+    expect((await rpc.call('schedule.list', { target: { ...target, agentSessionId: 'successor' } })).schedules.map(s => s.loopId)).toEqual([loopId])
+    const retry = async () => { now += 5_000; await manager.check(now, loopId) }
+    if (stage === 'prepared') {
+      resource.mockResolvedValueOnce({ path: join(f.root, 'different'), executors: () => [] })
+      await retry()
+      expect(submit).not.toHaveBeenCalled()
+      expect(reopened.inspectOccurrence(loopId, due)).toEqual(prior)
+      const attempt = (authorize?: () => Promise<void>) => open().dispatch(
+        { kind: 'workspace', space: schedule.threadSpace!, thread: 'reuse' }, schedule.prompt,
+        { scheduleId: loopId, occurrenceAt: due, operationId }, async () => {}, false, f.root, authorize, target.agentSessionId, targetAgentId)
+      const inspect = () => observeScopedAutomationReads(async () => {
+        await expect(attempt(async () => { throw Error('Authorization suspended') })).rejects.toThrow('Authorization suspended')
+        return 0
+      })
+      const baseline = await inspect()
+      const db = new DatabaseSync(join(f.root, 'threads.sqlite'))
+      try {
+        db.exec('BEGIN')
+        const add = db.prepare('INSERT INTO inputs(schedule,occurrence,body) SELECT ?,occurrence,body FROM inputs WHERE schedule=?')
+        for (let i = 0; i < 2_048; i++) add.run('unrelated-' + i, loopId)
+        db.exec('COMMIT')
+      } finally { db.close() }
+      const after = await inspect()
+      expect(after).toEqual(baseline)
+      expect(after.rows).toBeGreaterThan(0)
+      expect(after.sqlWrites).toBe(0)
+      console.log(JSON.stringify({ probe: 'scheduled-agent-preparation', unrelated: 2048, baseline, after }))
+      expect(submit).not.toHaveBeenCalled()
+
+      // Two reopened owners read the same preparation and both see no Core receipt.
+      // Let the scheduler consume the preparation before the stale reader can submit.
+      const ready = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+      const read = vi.mocked(f.client.inspectAgentInput)
+      read.mockRestore()
+      const inspectInput = f.client.inspectAgentInput.bind(f.client)
+      const hold = vi.spyOn(f.client, 'inspectAgentInput').mockImplementation(async (selector, caller) => {
+        const receipt = await inspectInput(selector, caller)
+        if ('key' in selector && selector.key.agentSessionId === 'successor') {
+          ready.resolve()
+          await release.promise
+        }
+        return receipt
+      })
+      const stale = attempt().then(() => null, error => error)
+      try {
+        await Promise.race([ready.promise, stale.then(error => { throw error ?? Error('Early delivery') })])
+        hold.mockRestore()
+        await retry()
+      } finally { release.resolve() }
+      await expect(stale).resolves.toMatchObject({ code: 'MOTE_SCHEDULE_THREAD_UNCONFIRMED' })
+    } else await retry()
+    if (stage === 'unknown' || stage === 'missing' || stage === 'admitting') {
+      expect(submit).toHaveBeenCalledOnce()
+      expect(f.inner.kernel.input).not.toHaveBeenCalled()
+      expect(reopened.inspectOccurrence(loopId, due)).toEqual(prior)
+      expect(manager.inspectLoop(loopId)).toMatchObject({ lastOutcome: 'unknown', nextCheckAt: due })
+      return
+    }
+    const recipient = pending ? 'successor' : 'worker'
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: recipient, operationId }), expect.anything())
+    await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledExactlyOnceWith('run-' + recipient,
+      expect.objectContaining({ data: expect.stringContaining('One occurrence') })))
+    await retry()
+    const { schedule: settled } = await rpc.call('schedule.inspect', { scheduleId: loopId })
+    expect(settled).toMatchObject({ lastOutcome: 'sent', lastOccurrenceAt: due, lastMotePublication: { agentSessionId: recipient },
+      ...(stage === 'retiring' ? { status: 'stopped' } : { nextCheckAt: due + 60_000 }) })
+    const page = await rpc.call('schedule.history', { scheduleId: loopId, from: due, to: now + 1 })
+    expect(page.entries).toMatchObject([{ threadId: prior.threadId, agentSessionId: recipient, operationId, delivery: 'terminal-confirmed' }])
+    expect(launch).not.toHaveBeenCalled()
+  } finally {
+    rpc?.dispose()
+    await server.stop()
+    await manager.stop()
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
 it('manages ordinary Progress by its Agent before the successor runs a tick', async () => {
   const f = await rpcOwnerFixture(['worker', 'successor'])
   const now = 10_000
@@ -471,7 +631,7 @@ async function observeScopedAutomationReads(probe: () => Promise<number>) {
   })
   const record = (statement: StatementSync, rows: unknown[]) => {
     const sql = statements.get(statement)
-    if (!sql || !/\b(sessions|retired_sessions|agent_identity_sessions|arrangements)\b/u.test(sql)) return
+    if (!sql || !/\b(sessions|retired_sessions|agent_identity_sessions|arrangements|inputs|threads)\b/u.test(sql)) return
     cost.rows += rows.length
     cost.rowBytes += Buffer.byteLength(JSON.stringify(rows))
   }
