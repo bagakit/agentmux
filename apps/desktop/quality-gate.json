@@ -515,6 +515,9 @@
     "file-thumbnail-lifetime": "apps/desktop/test/file-preview-pane.test.tsx",
     "native-context-readings": "apps/desktop/test/agent-context-headroom.test.tsx",
     "narrow-browser-toolbar": "apps/desktop/test/browser-toolbar-overflow.test.tsx",
+    "browser-toolbar-layout": "apps/desktop/test/browser-toolbar-layout.test.tsx",
+    "browser-address-editing": "apps/desktop/test/browser-address-input-callers.test.tsx",
+    "survey-page-finder": "apps/desktop/test/survey-profile-workface.test.tsx",
     "terminal-refresh-stream": "apps/desktop/test/terminal-checkpoint-continuation.test.tsx",
     "terminal-refresh-pty": "apps/desktop/test/terminal-initial-observation-recovery.test.tsx",
     "workbench-save-evidence": "apps/desktop/test/workbench-storage-observation.test.ts",
@@ -1046,6 +1049,9 @@
       "restart-target",
       "native-context-readings",
       "narrow-browser-toolbar",
+      "browser-toolbar-layout",
+      "browser-address-editing",
+      "survey-page-finder",
       "terminal-refresh-stream",
       "terminal-refresh-pty",
       "workbench-activation",
@@ -1295,5 +1301,5 @@
       "toolkit-status-metrics"
     ]
   },
-  "revision": "7599fd33864bb5e80116a0a058a7a1d21c5bd1e79828c75a93ccf51964a71e24"
+  "revision": "8b1b35c8091ab654c3a4ad39109e01b9f1d09acf28a0dd366b4e81ac3a074c54"
 }
