@@ -315,6 +315,11 @@ it('preserves all executor restrictions across a temporary switch to Fork', asyn
   await fill(pane().querySelector('.derived-actions__name input')!, 'Review amended')
   await save()
   expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...action, label: 'Review amended' }])
+  await dom.click('[data-derived-editor="review"] input[value="fork"]')
+  await save()
+  const fork = { id: action.id, label: 'Review amended', base: 'fork', instruction: action.instruction }
+  expect(vi.mocked(api.config.save).mock.calls.at(-1)?.[0].agentDerivedActions?.actions).toEqual([fork])
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([fork])
 })
 
 it('applies the same action count limit to cloning an official action', async () => {

@@ -224,7 +224,7 @@ export async function moteConnectionOwner(
     connections: () => connections.connections.list()
   })
   const sourcePorts: ConstructorParameters<typeof MoteConnectionTargetOwner>[0] = {
-    catalog,
+    topology: async () => (await spatial.read())?.graph ?? null,
     workspace: (id) => (id === workspace.id ? workspace : undefined),
     topicForDirectory: (w, d) => topics.readForDirectory(w, d)
   }

@@ -180,3 +180,26 @@ it('starts registration on the Provider chosen in Manage', async () => {
     config: expect.objectContaining({ providerId: catalog[1]!.id })
   }))
 })
+
+it('retires a replaced route’s catalog and a manual refresh superseded by a store publication', async () => {
+  const catalog = useAppStore.getState().providerCatalog
+  const refresh = vi.spyOn(api.providers, 'forHost').mockResolvedValue({ routeHostId: 'local', catalog: [catalog[0]!], runtimeId: null, observedAt: 1 })
+  await mount()
+  await act(async () => { useAppStore.setState({ config: { ...config, hosts: [
+    { id: 'local', label: 'Replaced', kind: 'ssh', hostname: 'new.invalid' }
+  ] } }) })
+  await dom.click('[aria-label="Host executors"] .settings-pane-toolbar .small-button')
+  expect(field('Provider').value).toBe('')
+  const reload = () => act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Refresh Providers')!.click())
+  await reload()
+  expect(field('Provider').value).toBe(catalog[0]!.id)
+  let releaseCatalog!: () => void
+  refresh.mockImplementationOnce(() => new Promise(resolve => {
+    releaseCatalog = () => resolve({ routeHostId: 'local', catalog: [catalog[0]!], runtimeId: null, observedAt: 2 })
+  }))
+  await reload()
+  await act(async () => { useAppStore.setState({ providerCatalogsByHost: { local: [catalog[1]!] } }) })
+  expect(field('Provider').value).toBe(catalog[1]!.id)
+  await act(async () => releaseCatalog())
+  expect(field('Provider').value).toBe(catalog[1]!.id)
+})

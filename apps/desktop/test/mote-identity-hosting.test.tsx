@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import type { ConnectionRecord } from '@agentmux/core/connections'
 import { moteBotUi } from './fixtures/mote-bot-ui'
 import { moteConnectionOwner } from './fixtures/mote-connection-owner'
+import { chooseField } from './helpers/selection-field'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { MoteConnectionPanel } from '../src/renderer/src/components/MoteConnectionIdentity'
 import { useMoteBotSetup } from '../src/renderer/src/lib/use-mote-bot-setup'
@@ -47,9 +48,9 @@ async function mount(f: Awaited<ReturnType<typeof fixture>>) {
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 7000 }) }
 async function choose(f: Awaited<ReturnType<typeof fixture>>) {
   await wait(() => expect(document.querySelector('[aria-label="Mote chat bot"]')).not.toBeNull())
-  await f.click('Choose a saved bot'); await f.click('Mote chat bot')
-  const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent?.includes('Original host bot'))
-  expect(option).toBeDefined(); await act(async () => option!.click())
+  const { connectionId, application } = f.record.config
+  await chooseField(document.querySelector<HTMLElement>('[aria-label="Mote chat bot"]')!,
+    JSON.stringify([connectionId, application.domain, application.appId, application.issuer ?? null]))
 }
 
 it('the actual Mote preference panel retains its read owner through a lost File ACK, remount and current-owner change', async () => {

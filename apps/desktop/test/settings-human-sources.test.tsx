@@ -381,3 +381,62 @@ it('keeps on-demand collection available while capabilities load, fail and recov
   await click('Save changes')
   expect(calls.at(-1)).toEqual(['context.source',{source:profile,enabled:false,continuous:false,retention:'metadata',expectedRevision:'initial'}])
 })
+
+it('keeps a source policy draft through paging and requires review before adopting a newer revision', async () => {
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ sources: items, next: source })
+  await render()
+  await click('Edit source')
+  const policy = () => dom.container.querySelectorAll<HTMLSelectElement>('.context-policy select')
+  await change(policy()[1]!, 'full')
+  await click('Next page')
+  expect(policy()).toHaveLength(0)
+  items = [row({ revision: 'changed', enabled: false })]
+  await click('First page')
+  expect(policy()[1]!.value).toBe('full')
+  expect(dom.container.textContent).toContain('The saved source changed')
+  await click('Save changes')
+  expect(calls.some(([name]) => name === 'context.source')).toBe(false)
+  await click('Keep draft on current revision')
+  await click('Save changes')
+  expect(calls.at(-1)).toEqual(['context.source', { source, enabled: true, continuous: false, retention: 'full', expectedRevision: 'changed' }])
+})
+
+it('keeps dates through hide and refresh, then shows a late receipt error only on its own source', async () => {
+  await render()
+  await click('Backfill dates')
+  await dates()
+  await render(false)
+  await render()
+  await click('Refresh')
+  const values = () => [...dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')].map(node => node.value)
+  expect(values()).toEqual([draft.from, draft.to])
+  let fail!: (error: Error) => void
+  vi.mocked(api.userContext.call).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  await click('Collect date range')
+  await render(false)
+  await act(async () => fail(new Error('Range response lost')))
+  items = [row({ source: { ...source, accountId: 'different' } })]
+  await render()
+  expect(dom.container.textContent).not.toContain('Range response lost')
+  items = [row()]
+  await click('Refresh')
+  expect(dom.container.textContent).toContain('Range response lost')
+  expect(values()).toEqual([draft.from, draft.to])
+})
+
+it('shows the unchanged duplicate outside the first page without injecting it into later pages', async () => {
+  items = []
+  await render()
+  await click('Add source')
+  await dom.click('[data-connector-instance="slack:file"]')
+  await click('Check account')
+  await change(dom.container.querySelector('.context-detail input')!, source.channelId)
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ ...row({ enabled: false }), existing: true })
+    .mockResolvedValueOnce({ sources: [], next: source })
+  await click('Save source')
+  expect(dom.container.textContent).toContain('Already saved')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+  await click('Next page')
+  expect(dom.container.querySelector('[data-personal-source]')).toBeNull()
+  expect(dom.container.textContent).not.toContain('Already saved')
+})
