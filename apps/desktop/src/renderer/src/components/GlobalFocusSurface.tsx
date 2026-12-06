@@ -453,7 +453,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const identitySelector = useMemo(createFocusContextIdentitySelector, [])
   const locationsKnown = useAppStore(agentRegionLocationsKnown)
   const lastIdentities = useRef<ReturnType<typeof identitySelector>>({ placements: new Map(), get: () => undefined })
-  if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, focusProjection, config, layouts,
+  // Map and list share the same project filters, even before a list is opened.
+  if (addressingVisible) lastIdentities.current = identitySelector(navigationCatalog, tabs, focusProjection, config, layouts,
     agentRegionExecution, locationsKnown, originalGraph, sourceFacts.identities)
   const contextIdentities = lastIdentities.current
   const { placements } = contextIdentities
