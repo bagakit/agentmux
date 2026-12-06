@@ -42,9 +42,6 @@ export function parseAgentSkillPreviewInput(value: unknown): AgentSkillPreviewIn
 // Directories that never hold a skill but are enormous or noise: dependency trees, VCS internals and
 // build output. Without this prune, discovery walks the whole workspace — a real repo's node_modules
 // alone was measured at 68% of its directories, turning an 85ms scan into ~6s finding 0 extra skills.
-// This is the SAME measured set as apps/desktop/src/main/project-appearance.ts (SKIP_DIRS); it is
-// duplicated rather than imported because packages/core must not depend on the desktop app (AGENTS.md).
-// Keep the two in sync.
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.next', '.cache', '.worktrees'])
 // A skill sits a level or two under a declared root (`<root>/<name>/SKILL.md`), so the declared roots are
 // already the "conventional locations" — no separate fixed-candidate list is needed. This depth cap only
@@ -124,8 +121,6 @@ async function walkSkills(bases: readonly (readonly [string, AgentSkill['source'
 // This lives in Core, not in the composer component: the component's inputs (workspace/provider) mutate
 // in place without a remount, so it cannot tell a re-open apart from a real change. Both entry points
 // (Session-side and Workspace-side) call this one function, so both share the one cache and one strategy.
-// ponytail: TTL ceiling + unbounded Map keyed by workspace/home/roots; both mirror project-appearance and
-// are bounded by real usage. Drop to an fs.watch only if 60s ever feels stale.
 type CacheEntry = { skills: AgentSkill[]; signature: string; at: number }
 const cache = new Map<string, CacheEntry>()
 const CACHE_TTL_MS = 60_000
