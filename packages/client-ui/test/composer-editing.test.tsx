@@ -403,3 +403,35 @@ it('does not split a pasted grapheme or leave empty paragraphs between the visib
   expect(field.querySelectorAll('p:not(.composer-long-paste-hidden)')).toHaveLength(2)
   expect(changed).toHaveBeenLastCalledWith('甲\n\n\n\n\n乙')
 })
+
+it.each([
+  ['paragraphs', 'x\nb\nc\nd\ne\ny', 2],
+  ['inline text', 'x'.repeat(320), 81]
+] as const)('keeps the disclosure reachable when editing the last visible character in %s', async (_, text, edge) => {
+  const { field, editor } = await mount('')
+  await pastePlainText(field, text)
+  const button = () => field.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  await act(async () => { editor.commands.deleteRange({ from: edge - 1, to: edge }) })
+  expect(button()?.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => { editor.commands.insertContentAt(edge - 1, 'new') })
+  expect(button().previousSibling?.textContent).toMatch(/new$/)
+  await act(async () => button().click())
+  expect(field.querySelector('.composer-long-paste-hidden')).toBeNull()
+  expect(documentDraft(editor.getJSON())).toBe(text.slice(0, edge - 2) + 'new' + text.slice(edge - 1))
+})
+
+it('reveals the whole paste when joining the last visible line to the folded middle', async () => {
+  const { field, editor, changed } = await mount('')
+  await pastePlainText(field, 'a\nb\nc\nd\ne\nf')
+  const button = () => field.querySelector<HTMLButtonElement>('button[aria-expanded]')
+  await act(async () => button()!.click())
+  await act(async () => {
+    editor.view.dispatch(editor.state.tr.join(editor.state.doc.content.size - 3))
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+  })
+  if (button()) await act(async () => button()!.click())
+  await act(async () => { editor.commands.insertContent('AFTER') })
+  expect(changed).toHaveBeenLastCalledWith('a\nb\nc\nd\nefAFTER')
+  expect(field.lastElementChild?.textContent).toContain('efAFTER')
+  expect(field.lastElementChild?.classList.contains('composer-long-paste-hidden')).toBe(false)
+})
