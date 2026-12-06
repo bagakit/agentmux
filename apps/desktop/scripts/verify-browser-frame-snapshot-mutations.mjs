@@ -17,9 +17,9 @@ const tests = ['apps/desktop/test/browser-frame-snapshot.test.ts', 'apps/desktop
 const cases = [
   ['same-process-document-branch-removed', snapshot, 'for (const document of discovery.documents) {', 'for (const document of discovery.documents.filter(item => item.depth === 0 || item.sessionId !== undefined)) {'],
   ['document-identity-merged-into-session', query, "`${node.frameId ?? '(unidentified document)'}:${node.sessionId ?? 'main'}:${node.backendNodeId}`", "`${node.sessionId ?? 'main'}:${node.backendNodeId}`"],
-  ['embedded-failure-notice-removed', snapshot, 'missingFrames.push({ frameId: document.frameId!, reason: error instanceof Error ? error.message : String(error) })', 'void error'],
-  ['duplicate-missing-document-notices', snapshot, 'const previousFailure = missingFrames.find((failure) => failure.frameId === frameId)', 'const previousFailure = undefined'],
-  ['changed-document-refs-published', snapshot, 'for (let index = nodes.length - 1; index >= 0; index -= 1) if (nodes[index]!.frameId === frameId) nodes.splice(index, 1)', 'void frameId'],
+  ['embedded-failure-notice-removed', snapshot, 'recordFailure(document.frameId!, error instanceof Error ? error.message : String(error))', 'void error'],
+  ['duplicate-missing-document-notices', snapshot, 'if (previousFailure) previousFailure.reason += ` ${reason}`', "if (previousFailure) documentFailures.set(frameId + '-second', { frameId, reason })"],
+  ['changed-document-refs-published', snapshot, 'if (changed.size) nodes = nodes.filter(node => !node.frameId || !changed.has(node.frameId))', 'void changed'],
   ['same-session-loader-change-ignored', documents, 'frame.loaderId !== document.loaderId', 'false'],
   ['document-read-budget-removed', documents, 'facts.size >= MAX_BROWSER_FRAME_DOCUMENTS', 'false'],
   ['explicit-AX-document-removed', snapshot, 'collectAxNodes(document.sendCommand, document.frameId)', 'collectAxNodes(document.sendCommand, null)'],
