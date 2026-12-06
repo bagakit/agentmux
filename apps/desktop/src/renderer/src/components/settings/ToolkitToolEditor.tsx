@@ -34,12 +34,12 @@ export function ToolkitToolEditor({ id, entry, active, nameInput, save, palette,
   save: ReturnType<ReturnType<typeof useToolkitDrafts>['saveFor']>
   palette?: ToolkitPaletteDraft
   onEdit(patch: Partial<ToolkitToolFields>): void; onSave(): void; onBack?: (() => void) | undefined
-  onRemove(): Promise<boolean>; onRun(definition: ToolkitToolDefinition): Promise<string>
+  onRemove(reviewedRevision: string | null): Promise<boolean>; onRun(definition: ToolkitToolDefinition): Promise<string>
 }) {
   const uid = useId()
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteRevision, setDeleteRevision] = useState<string | null>(null)
   const [confirmTui, setConfirmTui] = useState(false)
-  useEffect(() => { if (!active) setConfirmDelete(false) }, [active])
+  useEffect(() => { if (!active) setDeleteRevision(null) }, [active])
   const [removing, setRemoving] = useState(false)
   const [executing, setExecuting] = useState(false)
   const [runFeedback, setRunFeedback] = useState('')
@@ -103,8 +103,8 @@ export function ToolkitToolEditor({ id, entry, active, nameInput, save, palette,
   }
   async function remove() {
     setRemoving(true); setOperationError('')
-    try { if (await onRemove()) setConfirmDelete(false) }
-    catch (cause) { setOperationError(presentError(cause)); setConfirmDelete(false) }
+    try { if (await onRemove(deleteRevision)) setDeleteRevision(null) }
+    catch (cause) { setOperationError(presentError(cause)); setDeleteRevision(null) }
     finally { setRemoving(false) }
   }
   return <section className="toolkit-editor" data-tool-editor={id} aria-label={`Edit ${tool.name.trim() || 'new tool'}`}>
@@ -170,10 +170,10 @@ export function ToolkitToolEditor({ id, entry, active, nameInput, save, palette,
     {operationError ? <p className="settings-inline-error" role="alert">{operationError}</p> : null}
     <footer className="toolkit-editor__footer">
       {invalid ? <p className="toolkit-editor__save-requirements" role="status">To save this tool, add {new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(missingFields)}.</p> : null}
-      <Button type="button" disabled={saving || removing} onClick={() => entry.expected ? setConfirmDelete(true) : void remove()}>{entry.expected ? <><ThemeActionRemoveIcon size={13} /> Delete tool</> : <><ThemeActionCancelIcon size={13} /> Cancel new tool</>}</Button>
+      <Button type="button" disabled={saving || removing} onClick={() => entry.expected ? setDeleteRevision(entry.expected.revision) : void remove()}>{entry.expected ? <><ThemeActionRemoveIcon size={13} /> Delete tool</> : <><ThemeActionCancelIcon size={13} /> Cancel new tool</>}</Button>
       <SettingsSaveBar save={directorySaveError ? { ...feedback, error: palette?.error ?? '' } : feedback} dirty={dirty} blocked={entry.missing ? 'the saved tool is no longer available.' : directory.invalid ? 'review the working directory.' : invalid ? `add ${new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(missingFields)}.` : undefined} label="Save tool" onSave={onSave} />
     </footer>
     <ConfirmationDialog open={active && confirmTui} title="Switch this tool to TUI?" subject={tool.name} description="The main script is kept. Result actions and the display script will be removed from this draft. Update the command for the shell before saving." confirmLabel="Switch to TUI" onCancel={() => setConfirmTui(false)} onConfirm={() => applyMode('tui')} />
-    <ConfirmationDialog open={active && confirmDelete} title="Delete this tool?" subject={tool.name} description="Remove the saved tool and its status bar entry. A running or unconfirmed execution prevents deletion." confirmLabel="Delete tool" busy={removing} onCancel={() => setConfirmDelete(false)} onConfirm={() => void remove()} />
+    <ConfirmationDialog open={active && deleteRevision !== null} title="Delete this tool?" subject={tool.name} description="Remove the saved tool and its status bar entry. A running or unconfirmed execution prevents deletion." confirmLabel="Delete tool" busy={removing} onCancel={() => setDeleteRevision(null)} onConfirm={() => void remove()} />
   </section>
 }

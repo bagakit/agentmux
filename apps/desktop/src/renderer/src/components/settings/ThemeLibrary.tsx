@@ -19,7 +19,7 @@ export function ThemeLibrary({ selected, appearance, active, editing, onCustomiz
   const [preview, setPreview] = useState<'dark' | 'light' | null>(null)
   const [feedback, setFeedback] = useState('')
   const [attempted, setAttempted] = useState(false)
-  const [remove, setRemove] = useState<string | null>(null)
+  const [remove, setRemove] = useState<{ id: string; raw: unknown } | null>(null)
   const save = useSettingsSave()
   const mounted = useRef(true)
   const uploadEpoch = useRef(0)
@@ -81,7 +81,14 @@ export function ThemeLibrary({ selected, appearance, active, editing, onCustomiz
     setImported(null); setPreview(null); previewTheme(undefined)
     setFeedback(same && !asCopy ? `Applied existing theme ${id}.` : `Theme saved and applied as ${id}.`)
   }
-  async function removeTheme(id: string) {
+  async function removeTheme() {
+    if (!remove) return
+    const { id, raw } = remove
+    if (!configValuesEqual(appearance.customThemes?.[id], raw)) {
+      setRemove(null)
+      setFeedback('The saved theme changed. Review the updated theme before removing it.')
+      return
+    }
     const themes = { ...appearance.customThemes }; delete themes[id]
     const next = { ...appearance, customThemes: themes, ...(appearance.themeId === id ? { themeId: DEFAULT_THEME_ID } : {}) }
     const committed = await save.run(() => onSave(next, appearance))
@@ -97,11 +104,11 @@ export function ThemeLibrary({ selected, appearance, active, editing, onCustomiz
       <Button type="button" onClick={() => { if (!selected) { setFeedback('Selected theme is unavailable. Choose an available theme to customize; its original saved data is retained.'); return }; if (imported) { setFeedback('Finish or cancel the import review before opening the editor. Your import is retained.'); return }; uploadEpoch.current++; onCustomize() }}><SemanticIcon name="action.edit" size={13} />{editing ? 'Show open editor' : 'Customize selected theme'}</Button>
       <Button type="button" disabled={save.saving} onClick={() => { if (editing) { setFeedback('Close the theme editor before importing. Your draft is retained.'); return }; input.current?.click() }}><SemanticIcon name="action.upload" size={13} />Import theme file</Button>
       <Button type="button" onClick={() => void download()}><SemanticIcon name="action.download" size={13} />Export selected theme</Button>
-      {selected && !selected.readonly ? <Button type="button" disabled={save.saving} onClick={() => setRemove(selected.id)}>Remove custom theme</Button> : null}
+      {selected && !selected.readonly ? <Button type="button" disabled={save.saving} onClick={() => setRemove({ id: selected.id, raw: appearance.customThemes?.[selected.id] })}>Remove custom theme</Button> : null}
       <input ref={input} type="file" accept="application/json,.json" aria-label="Upload theme file" hidden disabled={save.saving} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void upload(file) }} />
     </div>
     {feedback ? <p className="settings-hint" role="status">{feedback}</p> : null}
-    {remove ? <div className="theme-library__review" role="group" aria-label="Confirm theme removal"><p>Remove <strong>{remove}</strong>? Export a copy first if you want to restore it. Removing the active theme returns the App to Graphite; your terminal palette and workspace stay intact.</p><div className="theme-library-actions"><Button type="button" disabled={save.saving} onClick={() => setRemove(null)}>Keep theme</Button><Button type="button" variant="danger" disabled={save.saving} onClick={() => void removeTheme(remove)}>Remove saved theme</Button></div>{save.error ? <p role="alert" className="settings-error">{save.error}</p> : null}</div> : null}
+    {remove ? <div className="theme-library__review" role="group" aria-label="Confirm theme removal"><p>Remove <strong>{remove.id}</strong>? Export a copy first if you want to restore it. Removing the active theme returns the App to Graphite; your terminal palette and workspace stay intact.</p><div className="theme-library-actions"><Button type="button" disabled={save.saving} onClick={() => setRemove(null)}>Keep theme</Button><Button type="button" variant="danger" disabled={save.saving} onClick={() => void removeTheme()}>Remove saved theme</Button></div>{save.error ? <p role="alert" className="settings-error">{save.error}</p> : null}</div> : null}
     {imported ? <section className="theme-library__review" aria-label="Import review">
       <header><strong>{imported.document.name}</strong><small>{imported.document.id}</small></header>
       <p>{imported.document.description}</p><p className="settings-hint">Version {imported.document.version} · both brightness variants · {Object.keys(imported.document.icons).length} embedded icon drawings.</p>

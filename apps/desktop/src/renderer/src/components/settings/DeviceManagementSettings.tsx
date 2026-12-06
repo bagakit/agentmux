@@ -33,26 +33,31 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
   const [copyFeedback, setCopyFeedback] = useState<{ deviceId: string; text: string } | null>(null)
   const [refreshing, setRefreshing] = useState(false), [observedAt, setObservedAt] = useState<number | null>(null)
   const [revocations, setRevocations] = useState(new Map<string, { name: string; message: string }>())
-  const reading = useRef<number | null>(null)
-  const generation = useRef(0), pending = useRef(false), readSequence = useRef(0)
-  const read = async (epoch = generation.current, afterRevocation = false) => {
-    if (!afterRevocation && reading.current === epoch) return
-    reading.current = epoch
-    const sequence = ++readSequence.current
+  const reading = useRef(false), visible = useRef(false)
+  const generation = useRef(0), pending = useRef(false)
+  const read = async () => {
+    if (reading.current || !visible.current) return
+    reading.current = true
+    const epoch = generation.current
     setRefreshing(true)
     try {
       const facts = await api.deviceManagement.ls({})
-      if (epoch !== generation.current || sequence !== readSequence.current) return
+      if (epoch !== generation.current) return
       setList(facts); setReadIssue(''); setObservedAt(Date.now())
-    } catch (error) { if (epoch === generation.current && sequence === readSequence.current) setReadIssue(`Device status is unavailable. Previous records are kept. ${presentError(error)}`) }
-    finally { if (epoch === generation.current && sequence === readSequence.current) { reading.current = null; setRefreshing(false) } }
+    } catch (error) { if (epoch === generation.current) setReadIssue(`Device status is unavailable. Previous records are kept. ${presentError(error)}`) }
+    finally {
+      reading.current = false
+      // Coalesce intervening activations or revocations into one fresh observation.
+      if (epoch !== generation.current) void read()
+      else setRefreshing(false)
+    }
   }
   useEffect(() => {
-    const epoch = ++generation.current
     if (!active) return
-    void read(epoch)
-    const timer = setInterval(() => { void read(generation.current) }, 5000)
-    return () => { generation.current++; clearInterval(timer) }
+    visible.current = true
+    void read()
+    const timer = setInterval(() => { void read() }, 5000)
+    return () => { visible.current = false; generation.current++; clearInterval(timer) }
   }, [active])
   // Only an address the person picked is requested again; the Host's own preferred address is never
   // pinned, so a network change that removes it does not make every later refresh fail.
@@ -93,17 +98,24 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
   const revoke = async (deviceId: string, name: string) => {
     if (pending.current) return
     pending.current = true; setBusy(true)
-    const epoch = ++generation.current
     const report = (message: string) => setRevocations(previous => new Map(previous).set(deviceId, { name, message }))
     try {
-      await api.deviceManagement.revoke({ deviceId })
+      const receipt = await api.deviceManagement.revoke({ deviceId })
+      if (receipt.hostId !== list?.hostId || receipt.device.deviceId !== deviceId || receipt.device.revokedAt === undefined) {
+        report('Revocation is unconfirmed. Refresh to check this device.')
+        return
+      }
+      setList(current => current?.hostId === receipt.hostId
+        ? { ...current, devices: current.devices.map(device => device.deviceId === deviceId ? receipt.device : device) }
+        : current)
       report('Device access revoked. Agent sessions are preserved.')
     } catch (error) {
       report(`Revocation is unconfirmed. Refresh to check this device. ${presentError(error)}`)
     }
     finally {
       pending.current = false; setBusy(false)
-      if (epoch === generation.current) void read(epoch, true)
+      generation.current++
+      void read()
     }
   }
   const copyFingerprint = async (deviceId: string, fingerprint: string) => {

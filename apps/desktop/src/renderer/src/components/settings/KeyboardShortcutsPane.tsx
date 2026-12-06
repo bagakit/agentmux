@@ -56,13 +56,18 @@ export function KeyboardShortcutsPane({ group: groupId }: { group?: CheatSheetGr
     return () => { current = false }
   }, [isMac])
   const groups = useMemo(() => buildCheatSheet(isMac).filter(group => !groupId || group.id === groupId), [isMac, groupId])
-  const terms = query.toLowerCase().replace(/[⌘⌥⇧←→↑↓]/gu, ' $& ').split(/[+\s]+/).filter(Boolean).map(normalizedKey)
-  const exact = terms.length > 1 && terms.slice(0, -1).every(key => modifiers.has(key)) && !modifiers.has(terms.at(-1)!)
-    ? chord(terms) : null
+  const primaryKeys = useMemo(() => new Set(groups.flatMap(group => group.rows.map(row =>
+    normalizedKey(row.keys.at(-1)!.toLowerCase())))), [groups])
+  const terms = query.toLowerCase().replace(/[⌘⌥⇧←→↑↓]/gu, ' $& ').split(/[+\s]+/).filter(Boolean)
+  // Expand words such as “command” only when the query describes keys.
+  const keys = terms.map(normalizedKey)
+  const modifierOnly = keys.every(key => modifiers.has(key))
+  const exact = keys.length > 1 && primaryKeys.has(keys.at(-1)!) && keys.slice(0, -1).every(key => modifiers.has(key))
+    ? chord(keys) : null
   const visible = groups.filter(group => groupId || !selectedGroup || group.id === selectedGroup).map(group => ({ ...group, rows: group.rows.filter(row => {
     if (exact) return chord(row.keys) === exact
-    const text = `${row.label} ${row.description ?? ''} ${chord(row.keys)} ${group.title}`.toLowerCase()
-    return terms.every(term => text.includes(term))
+    const text = `${row.label} ${row.description ?? ''} ${group.title} ${row.keys.join(' ')} ${chord(row.keys)}`.toLowerCase()
+    return terms.every((term, index) => text.includes(term) || (modifierOnly && text.includes(keys[index]!)))
   }) })).filter(group => group.rows.length > 0)
   const count = visible.reduce((total, group) => total + group.rows.length, 0)
   function clearSearch(): void { setQuery(''); search.current?.focus() }
@@ -87,9 +92,9 @@ export function KeyboardShortcutsPane({ group: groupId }: { group?: CheatSheetGr
     {count === 0 ? <div className="keyboard-shortcuts__empty"><p>No shortcuts match “{query}”.</p><Button type="button" onClick={clearSearch}>Clear search</Button></div> : null}
     {visible.map(group => <section key={group.id} className="keyboard-shortcuts__group" data-shortcut-group={group.id}>
       {!groupId ? <header><h3>{group.title}</h3><p>{scopeDescription(bindingById(group.rows[0]!.id)!)}</p></header> : null}
-      <ul>{groupedRows(group.rows).map(bindings => { const row = bindings[0]!; return <li key={row.id} data-binding-id={row.id} data-tab-selection={row.id.startsWith('workbench.select-tab.') || undefined}>
+      <ul>{groupedRows(group.rows).map(bindings => { const row = bindings[0]!; return <li key={row.id} data-binding-id={bindings.length === 1 ? row.id : undefined} data-tab-selection={row.id.startsWith('workbench.select-tab.') || undefined}>
         <span className="keyboard-shortcuts__label">{row.label}{row.description ? <small>{row.description}</small> : null}{captureRegistration(row.id) ? <small role="status">{captureRegistration(row.id)}</small> : null}</span>
-        <span className="keyboard-shortcuts__alternatives">{bindings.map(binding => <span key={binding.id} data-binding-id={binding === row ? undefined : binding.id} className="keyboard-shortcuts__chord">{binding.keys.map((token, index) => <kbd key={index}>{token}</kbd>)}</span>)}</span>
+        <span className="keyboard-shortcuts__alternatives">{bindings.map(binding => <span key={binding.id} data-binding-id={bindings.length === 1 ? undefined : binding.id} className="keyboard-shortcuts__chord">{binding.keys.map((token, index) => <kbd key={index}>{token}</kbd>)}</span>)}</span>
       </li>})}</ul>
     </section>)}
   </div>

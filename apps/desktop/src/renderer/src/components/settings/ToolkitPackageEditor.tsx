@@ -28,15 +28,15 @@ const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 export function ToolkitPackageEditor({ id, entry, fact, active, pathInput, save, onEdit, onSave, onRemove, onRun, onBack, onRefresh, titleInHeader }: {
   id: string; entry: ToolkitDraft<ToolkitPackageFields, ToolkitPackageConfiguration>; fact?: ToolkitPackageDescriptor | undefined
   active: boolean; pathInput: RefObject<HTMLInputElement | null>; save: ReturnType<ReturnType<typeof useToolkitDrafts>['saveFor']>
-  onEdit(patch: Partial<ToolkitPackageFields>): void; onSave(): void; onRemove(): Promise<boolean>
+  onEdit(patch: Partial<ToolkitPackageFields>): void; onSave(): void; onRemove(reviewedRevision: string | null): Promise<boolean>
   titleInHeader?: boolean
   onRun(): Promise<string>; onBack?: (() => void) | undefined; onRefresh(): Promise<void>
 }) {
   const uid = useId(), epoch = useRef(0)
   const [source, setSource] = useState<ToolkitScript | null>(null), [sourceOpen, setSourceOpen] = useState(false)
   const [sourceError, setSourceError] = useState(''), [operationError, setOperationError] = useState(''), [feedback, setFeedback] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState(false), [busy, setBusy] = useState(false)
-  useEffect(() => { if (!active) setConfirmDelete(false) }, [active])
+  const [deleteRevision, setDeleteRevision] = useState<string | null>(null), [busy, setBusy] = useState(false)
+  useEffect(() => { if (!active) setDeleteRevision(null) }, [active])
   const tool = entry.value, dirty = toolkitDraftDirty(entry)
   const directory = useToolkitWorkingDirectory(tool.workspacePath)
   const directorySaveError = save.errorField === 'workspacePath' ? save.error : ''
@@ -90,7 +90,7 @@ export function ToolkitPackageEditor({ id, entry, fact, active, pathInput, save,
     </div>
     <p className="settings-hint">Scripts run as your local user with access to local files and the network. Source edits apply to the next execution.</p>
     {feedback ? <p className="settings-hint" role="status">{feedback}</p> : null}{operationError ? <p className="settings-inline-error" role="alert">{operationError}</p> : null}
-    <footer className="toolkit-editor__footer"><Button type="button" disabled={entry.saving || busy} onClick={() => entry.expected ? setConfirmDelete(true) : void onRemove()}>{entry.expected ? <><ThemeActionRemoveIcon size={13} /> Delete tool</> : <><ThemeActionCancelIcon size={13} /> Cancel installation</>}</Button><SettingsSaveBar save={directorySaveError ? { ...save, error: '' } : save} dirty={dirty} blocked={entry.missing ? 'this saved tool was removed.' : !tool.packagePath.trim() ? 'choose the package directory.' : directory.invalid ? 'review the working directory.' : undefined} label={entry.expected ? 'Save preferences' : 'Install package'} onSave={onSave} /></footer>
-    <ConfirmationDialog open={active && confirmDelete} title="Remove this tool?" subject={name} description="Remove its configuration and status bar entry. Your local package files are kept. An active or unconfirmed execution prevents removal." confirmLabel="Delete tool" busy={busy} onCancel={() => setConfirmDelete(false)} onConfirm={() => void operate(async () => { if (await onRemove()) setConfirmDelete(false) })} />
+    <footer className="toolkit-editor__footer"><Button type="button" disabled={entry.saving || busy} onClick={() => entry.expected ? setDeleteRevision(entry.expected.revision) : void onRemove(null)}>{entry.expected ? <><ThemeActionRemoveIcon size={13} /> Delete tool</> : <><ThemeActionCancelIcon size={13} /> Cancel installation</>}</Button><SettingsSaveBar save={directorySaveError ? { ...save, error: '' } : save} dirty={dirty} blocked={entry.missing ? 'this saved tool was removed.' : !tool.packagePath.trim() ? 'choose the package directory.' : directory.invalid ? 'review the working directory.' : undefined} label={entry.expected ? 'Save preferences' : 'Install package'} onSave={onSave} /></footer>
+    <ConfirmationDialog open={active && deleteRevision !== null} title="Remove this tool?" subject={name} description="Remove its configuration and status bar entry. Your local package files are kept. An active or unconfirmed execution prevents removal." confirmLabel="Delete tool" busy={busy} onCancel={() => setDeleteRevision(null)} onConfirm={() => void operate(async () => { try { await onRemove(deleteRevision) } finally { setDeleteRevision(null) } })} />
   </section>
 }

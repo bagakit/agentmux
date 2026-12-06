@@ -108,8 +108,11 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
     title, backLabel: 'Toolkit Library', onBack: back
   } : null)
   const editorBack = displayedTool ? undefined : back
-  async function remove() {
+  async function remove(reviewedRevision: string | null) {
     if (!selected || selectedId === null || selected.saving) return false
+    if (reviewedRevision !== (selected.expected?.revision ?? null)) {
+      throw new Error('The saved tool changed. Review the updated tool before removing it.')
+    }
     if (selected.expected) await onRemoveTool(selectedId, toolkitFields(selected.expected))
     resource.forget(selectedId); palettes.forget(selectedId)
     const nextId = entries.find(([id]) => id !== selectedId)?.[0] ?? null
