@@ -75,6 +75,55 @@ it('the real file-tool consumer seeds only new panels and preserves the current 
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
 
+it('category overview with no Topic target hides Files and keeps the explicit collapse preference', async () => {
+  const before = useAppStore.getState()
+  useAppStore.setState({
+    workbenchSpaceSelection: { ...before.workbenchSpaceSelection!, zoneId: null, topicId: null, tabId: null, groupId: null, regionId: null },
+    explorerCollapsed: { [topicWorkspace.id]: true }
+  })
+  const read = vi.mocked(api.files.readDirectory)
+  read.mockClear()
+  await dom.render(directory())
+  const frame = dom.container.querySelector('.workspace-tool-explorer')!
+  expect(frame.classList.contains('workspace-tool-explorer--content-only')).toBe(true)
+  expect(dom.container.querySelector('[aria-label="Collect sources in a knowledge topic"]')).toBeNull()
+  expect(read).not.toHaveBeenCalled()
+  expect(useAppStore.getState().explorerCollapsed[topicWorkspace.id]).toBe(true)
+})
+
+it('a confirmed Topic reveal reads its physical directory through the real Files consumer', async () => {
+  const read = vi.mocked(api.files.readDirectory)
+  read.mockResolvedValue([{ name: 'topic.md', path: `${qualityTopics[0]!.directoryPath}/topic.md`, isDirectory: false, isSymlink: false }])
+  await dom.render(directory())
+  const row = dom.container.querySelector<HTMLElement>(`[data-topic-id="${qualityTopics[0]!.id}"]`)
+  expect(row).not.toBeNull()
+  await act(async () => row!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 })))
+  const reveal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Reveal in Files'))
+  expect(reveal).toBeDefined()
+  await act(async () => reveal!.click())
+  await vi.waitFor(() => expect(read).toHaveBeenCalled())
+  expect(dom.container.querySelector('.workspace-tool-explorer--content-only')).toBeNull()
+})
+
+it('an unconfirmed Topic keeps the Files surface recoverable without reading or enabling file actions', async () => {
+  const selected = qualityTopics[0]!
+  useAppStore.setState({
+    scratchTopicSnapshots: { [topicWorkspace.id]: { ...useAppStore.getState().scratchTopicSnapshots[topicWorkspace.id]!, topics: [{ ...selected, readError: 'directory unavailable' }, ...qualityTopics.slice(1)] } }
+  })
+  const read = vi.mocked(api.files.readDirectory)
+  read.mockClear()
+  await dom.render(directory())
+  const row = dom.container.querySelector<HTMLElement>(`[data-topic-id="${selected.id}"]`)
+  expect(row).not.toBeNull()
+  await act(async () => row!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 })))
+  const reveal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Reveal in Files'))
+  expect(reveal).toBeDefined()
+  await act(async () => reveal!.click())
+  expect(read).not.toHaveBeenCalled()
+  expect(useAppStore.getState().error).toContain('original directory read is not confirmed')
+  expect(dom.container.querySelector('.original-folder-tree')).toBeNull()
+})
+
 it('Settings saves through the original durable ConfigOwner with the absent default and retains a failed later draft', async () => {
   const f = await configOwnerFixture({ workspaces: [topicWorkspace] })
   f.owner.subscribe(saved => useAppStore.setState({ config: saved }))
