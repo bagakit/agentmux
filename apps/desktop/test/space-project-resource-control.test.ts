@@ -66,6 +66,19 @@ describe('Project resources are independent of Space placement', () => {
     expect(result.resource).toMatchObject({ projectId, sourceWorkspaceId: repo.id, hostId: repo.hostId, workspaceId: 'worktree', path: _hygiene_fixturePath("new-tree") })
     expect(owner.register).not.toHaveBeenCalled()
   })
+  it('keeps createBranch false as the existing-branch checkout intent', async () => {
+    const owner = ports()
+    const result = await createSpaceZoneResource({ spaceId, resource: { kind: 'worktree', projectId, path: _hygiene_fixturePath("new-tree"), branch: 'feat/task', createBranch: false } }, owner)
+    expect(owner.createForBranch).toHaveBeenCalledOnce()
+    expect(owner.createForBranch.mock.calls[0]).toEqual([{ workspaceId: repo.id, path: _hygiene_fixturePath("new-tree"), branch: 'feat/task', createBranch: false }, config()])
+    expect(result.resource).toMatchObject({ projectId, sourceWorkspaceId: repo.id, hostId: repo.hostId, workspaceId: 'worktree', path: _hygiene_fixturePath("new-tree") })
+  })
+  it('forwards retained Worktree registration as an independent adopt intent', async () => {
+    const owner = ports()
+    await createSpaceZoneResource({ spaceId, resource: { kind: 'worktree', projectId, path: _hygiene_fixturePath("new-tree"), branch: 'feat/task', createBranch: false, registerExisting: true } }, owner)
+    expect(owner.createForBranch).toHaveBeenCalledOnce()
+    expect(owner.createForBranch.mock.calls[0]).toEqual([{ workspaceId: repo.id, path: _hygiene_fixturePath("new-tree"), branch: 'feat/task', createBranch: false, registerExisting: true }, config()])
+  })
   it('rejects an unknown Project before probing or changing a resource', async () => {
     const owner = ports()
     await expect(createSpaceZoneResource({ spaceId, resource: { kind: 'directory', projectId: 'unknown', path: _hygiene_fixturePath("new-dir") } }, owner)).rejects.toMatchObject({
@@ -275,4 +288,73 @@ describe('durable last-region spatial moves', () => {
         vi.unstubAllGlobals()
       }
     })
+
+  it('keeps a real checkout after registration failure, rejects a stale registerExisting path, then resumes the same checkout', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'amux-project-resource-retained-')); roots.push(root)
+    const gitRepo = join(root, 'repo'), landing = join(root, 'display')
+    const target = join(gitRepo, '.worktrees', 'task'), wrongTarget = join(gitRepo, '.worktrees', 'moved')
+    await mkdir(gitRepo); await mkdir(landing)
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: join(root, 'empty-config'), GIT_CONFIG_NOSYSTEM: '1' }
+    await exec('git', ['init', '-b', 'main', gitRepo], { env: gitEnv })
+    await writeFile(join(gitRepo, 'content.txt'), 'preserved\n')
+    await exec('git', ['-C', gitRepo, 'add', 'content.txt'], { env: gitEnv })
+    await exec('git', ['-C', gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture'], { env: gitEnv })
+    let current = config([{ ...repo, hostId: 'local', path: gitRepo }, { ...display, path: landing }])
+    let allowSave = false
+    const calls: { command: string; args: string[] }[] = []
+    const host = {
+      run: async (command: string, args: string[], options: { env?: Record<string, string>; timeoutMs?: number; maxOutputBytes?: number } = {}) => {
+        calls.push({ command, args: [...args] })
+        try {
+          const value = await exec(command, args, { env: { ...gitEnv, ...options.env }, timeout: options.timeoutMs, maxBuffer: options.maxOutputBytes })
+          return { ...value, exitCode: 0 }
+        } catch (error) {
+          const value = error as { code?: number; stdout?: string; stderr?: string }
+          if (typeof value.code !== 'number') throw error
+          return { exitCode: value.code, stdout: value.stdout ?? '', stderr: value.stderr ?? '' }
+        }
+      }
+    } as unknown as ExecutionHost
+    const worktrees = new WorktreeService(() => host, {
+      save: async next => {
+        if (!allowSave) throw new Error('Private registration unavailable')
+        current = next
+        return next
+      }
+    })
+    const owner: SpaceZoneResourcePorts = {
+      host: () => host,
+      config: () => current,
+      topics: async () => [],
+      worktrees,
+      register: async () => { throw new Error('Git uses the existing Worktree owner') }
+    }
+    const sourceProjectId = directoryIdentity('local', gitRepo)
+    const displaySpaceId = directoryIdentity('local', landing)
+    const first = await createSpaceZoneResource({
+      spaceId: displaySpaceId,
+      resource: { kind: 'worktree', projectId: sourceProjectId, path: target, branch: 'feat/task', createBranch: true }
+    }, owner)
+    expect(first.workspace).toBeNull()
+    expect(first.issue).toEqual({ code: 'WORKTREE_REGISTRATION_UNCONFIRMED', message: expect.stringContaining('Private registration unavailable') })
+    await expect(access(join(target, 'content.txt'))).resolves.toBeUndefined()
+    expect(current.workspaces).toHaveLength(2)
+
+    const additionsAfterCreate = calls.filter(call => call.command === 'git' && call.args.includes('add')).length
+    await expect(createSpaceZoneResource({
+      spaceId: displaySpaceId,
+      resource: { kind: 'worktree', projectId: sourceProjectId, path: wrongTarget, branch: 'feat/task', createBranch: false, registerExisting: true }
+    }, owner)).rejects.toThrow('Branch worktree path changed')
+    expect(calls.filter(call => call.command === 'git' && call.args.includes('add')).length).toBe(additionsAfterCreate)
+    expect(current.workspaces).toHaveLength(2)
+
+    allowSave = true
+    const resumed = await createSpaceZoneResource({
+      spaceId: displaySpaceId,
+      resource: { kind: 'worktree', projectId: sourceProjectId, path: target, branch: 'feat/task', createBranch: false, registerExisting: true }
+    }, owner)
+    expect(resumed.workspace).toMatchObject({ path: target, branch: 'feat/task', kind: 'worktree' })
+    expect(resumed.resource.workspaceId).toBe(resumed.workspace?.id)
+    expect(current.workspaces).toHaveLength(3)
+  }, 20000)
 })
