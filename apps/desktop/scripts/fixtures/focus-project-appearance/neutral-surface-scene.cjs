@@ -75,18 +75,36 @@ module.exports = async function neutralSurfaces({win,read,click,frame,until,sett
   assert.deepEqual(await selection(),originalSelection,'Keyboard focus does not become selection')
   result.scenarios.push({label:'Original native keyboard focus',focused:focusedBefore})
   await frame('dark-neutral-keyboard-short.png','Native keyboard focus remains visible in the short original App','focused')
+  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});await settle()
+  async function checkReadingSurface(media) {
+    const surface = await evaluate(() => {
+      const panel = document.querySelector('.agent-information-reader:not([hidden])')
+      if (!panel) return null
+      const style = getComputedStyle(panel)
+      return { opacity: style.opacity, animation: style.animationName, background: style.backgroundColor }
+    })
+    assert.ok(surface, 'Keyboard focus opens the original reader')
+    result.scenarios.push({ label: media, surface })
+    assert.equal(surface.animation, 'none', 'Accessible reading starts without an entrance transition')
+    assert.equal(surface.opacity, '1')
+  }
   let forcedTarget
   for(let i=0;i<24;i++){const a=await tab(false);if(a.id===neighbor&&a.focusVisible){forcedTarget=a.id;break}}
   assert.equal(forcedTarget,neighbor,'Native Tab separates focus from the original selection')
   assert.deepEqual(await selection(),originalSelection)
-  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});await settle()
   assert.equal(await evaluate(()=>matchMedia('(forced-colors: active)').matches),true)
   const forced=await card(forcedTarget),forcedSelected=await card(selected);assert.deepEqual(forcedSelected.layout,focusLayout)
   assert.ok(forced.hit&&forced.focusVisible&&parseFloat(forced.body.outlineWidth)>=2,'Forced-color keyboard focus stays visible')
   assert.ok(forcedSelected.hit&&!forcedSelected.focusVisible&&parseFloat(forcedSelected.body.outlineWidth)>=1,'Nonfocused selected card has its own forced-color cue')
   assert.deepEqual(await selection(),originalSelection)
   result.scenarios.push({label:'Actual forced-colors observation with distinct focus and selection',focused:forced,selected:forcedSelected})
+  await checkReadingSurface('Forced colors')
   await frame('dark-neutral-forced-colors.png','Original focus and selection cues survive forced colors','focused')
+  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  await settle()
+  assert.equal(await evaluate(()=>matchMedia('(prefers-reduced-motion: reduce)').matches),true)
+  await checkReadingSurface('Reduced motion')
+  await frame('dark-neutral-reduced-motion.png','Keyboard preview with reduced motion','focused')
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[]})
   await preserve('Final original work retained')
 }
