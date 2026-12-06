@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest'
+import { AgentMuxError } from '@agentmux/core'
+import { parseToolkitSnapshot } from '@agentmux/core/toolkit'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -83,6 +85,34 @@ it('resumes official metrics after the original Native removes a published Perfo
     })
     expect(nativeRemovalCode).toBe('CTXMUX_run_not_found')
     expect(await store().read('performance')).toMatchObject({ admission: null })
+    expect((await product.sdk.status(healthy.runId)).state.type).toBe('running')
+    // The first port observation fails before dispatch. Reconnect through
+    // Core and the registered Main listener, without another panel invocation.
+    removeRace.mockRestore()
+    product.core.disconnect()
+    const open = vi.spyOn(product.runtime, 'toolkitRunPort')
+      .mockRejectedValueOnce(new AgentMuxError('Runtime not ready', 'CTXMUX_UNAVAILABLE'))
+    await product.invoke('toolkit:observe', 'performance', 'cold-reader')
+    const read = async () => {
+      const result = await product.invoke('toolkit:get', 'performance')
+      if (!result || typeof result !== 'object' || !('snapshot' in result)) throw new Error('Missing Performance result')
+      const value = parseToolkitSnapshot(result.snapshot)
+      if (value.kind !== 'metrics') throw new Error('Expected a metrics snapshot')
+      return value
+    }
+    const pending = await read()
+    expect(pending).toMatchObject({ state: 'starting', consumerCount: 1, run: null })
+    expect(await store().read('performance')).toMatchObject({ admission: null })
+    await product.core.connectRuntime()
+    await until(async () => {
+      const current = await read()
+      expect(current).toMatchObject({ executionId: pending.executionId, state: 'observing', consumerCount: 1 })
+      expect(current.sequence).toBeGreaterThan(0)
+      expect(current.observation?.scope.mainPid).toBe(process.pid)
+    }, 12_000)
+    expect(open).toHaveBeenCalledTimes(2)
+    await product.invoke('toolkit:release', 'cold-reader')
+    await until(async () => expect((await read()).state).toBe('paused'))
     expect((await product.sdk.status(healthy.runId)).state.type).toBe('running')
     expect(await product.sdk.daemonInstance()).toBe(instance)
   } finally {
