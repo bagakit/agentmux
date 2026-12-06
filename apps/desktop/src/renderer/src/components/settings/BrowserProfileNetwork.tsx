@@ -54,14 +54,20 @@ export function ProfileNetworkRoute({ profile, proxy, openBrowsers, run, drafts 
   const pending = routes.get(profile.id)
   const current = pending ?? { mode: saved.mode, server: savedServer, bypass: savedBypass, revision: profile.revision }
   const { mode, server, bypass } = current
-  const edit = (fields: Partial<RouteDraft>) => update(profile.id, { ...current, ...fields })
+  function changedFromSaved({ mode, server, bypass }: RouteDraft) {
+    return mode !== saved.mode || (mode === 'proxy' && (server !== savedServer || bypass !== savedBypass))
+  }
+  const edit = (fields: Partial<RouteDraft>) => {
+    const next = { ...current, ...fields }
+    update(profile.id, changedFromSaved(next) ? next : undefined)
+  }
   const [more, setMore] = useState(bypass !== '')
   // The same parser Main uses decides here, so what Apply sends is exactly what Main will accept.
   let draft: NonNullable<BrowserProfileEdit['network']> = { mode: mode === 'proxy' ? 'system' : mode }
   let problem: string | null = null
   try { draft = normalizeBrowserProfileNetwork(mode === 'proxy' ? { mode, server, bypass: bypass.split(/[\s,]+/) } : { mode }) }
   catch (cause) { problem = cause instanceof Error ? cause.message : String(cause) }
-  const changed = mode !== saved.mode || (mode === 'proxy' && (server.trim() !== savedServer || bypass.trim() !== savedBypass))
+  const changed = changedFromSaved(current)
   const reconnect = openBrowsers ? ` · ${openBrowsers} open Browser${openBrowsers > 1 ? 's' : ''} reconnect` : ''
   return (
     <section className="browser-profile-editor__section" aria-label="Network">

@@ -27,7 +27,9 @@ import { useWorkbenchDocument } from '../../lib/workbench-document'
 import { FocusMapPreview } from './FocusMapSettings'
 import { focusSelectionStyle } from '../../lib/focus-selection-style'
 
-export type FocusPreviewScene = 'board' | 'reading' | 'links' | 'map'
+import { FocusAgentPinMark, focusAgentPinLabels } from '../FocusAgentPinMark'
+
+export type FocusPreviewScene = 'list' | 'board' | 'reading' | 'links' | 'map'
 const hour = 3_600_000
 const exampleReply = 'The layout now keeps related work together. Long replies retain a readable excerpt, while the complete conversation stays available in the Agent preview. The original task and its sources remain intact.'
 const inputs = ['Keep the original task and its sources.', 'Make the important information easier to scan.', 'Keep related work together.', 'Use a compact, readable layout.', 'Preserve the original conversation.', 'Show the current state clearly.', 'Let me inspect the full reply.', 'Keep the Agent beside its resources.', 'Make the controls work with the keyboard.', 'Use the shared components throughout.']
@@ -142,9 +144,14 @@ export function FocusSettingsPreview({ values, active, scene, onScene, previewRe
   </button>
   }
   return <aside ref={previewRef} tabIndex={-1} className="focus-settings-preview" aria-label="Focus settings live example" inert={!enabled} data-active={enabled} style={style}>
-    <header><span><SemanticIcon name="navigation.focus" size={15} /><strong>Live preview</strong></span><div className="settings-preview-header-actions"><small>Example workspace</small>{returnAction}</div></header>
-    <nav aria-label="Focus example view">{([['board', 'Board'], ['reading', 'Agent preview'], ['links', 'Links'], ['map', 'Map']] as const).map(([key, label]) => <button type="button" key={key} aria-pressed={scene === key} onClick={() => onScene(key)}>{label}</button>)}</nav>
+    <header><span><SemanticIcon name="navigation.focus" size={15} /><strong>Live preview</strong></span><div className="settings-preview-header-actions"><small><FocusAgentPinMark mode={values.defaultAgentPinMode} /> {focusAgentPinLabels[values.defaultAgentPinMode]}</small>{returnAction}</div></header>
+    <nav aria-label="Focus example view">{([['board', 'Cards'], ['list', 'List'], ['reading', 'Agent preview'], ['links', 'Links'], ['map', 'Map']] as const).map(([key, label]) => <button type="button" key={key} aria-pressed={scene === key} onClick={() => onScene(key)}>{label}</button>)}</nav>
     <div className="focus-settings-preview__canvas" data-scene={scene}>
+      {scene === 'list' ? <div className="focus-settings-preview__list">
+        <div className="focus-settings-preview__caption"><strong>Project</strong><strong>Agent</strong></div>
+        {contexts.map(context => <div key={context.id}><span>{context.workspaceName}</span><strong>{context.name}</strong>
+          <FocusContextStatus context={context} animate={enabled} /></div>)}
+      </div> : null}
       {scene === 'map' ? <FocusMapPreview value={values.map} contexts={contexts} lastValid={mapPreviewLastValid} /> : null}
       {scene === 'board' ? <div className="focus-settings-preview__board">
         <div className="focus-settings-preview__caption"><span>Projects and Collections</span><span>Recent · {values.recentActivityHours === 168 ? '1 week' : `${values.recentActivityHours}h`}</span></div>
@@ -172,7 +179,7 @@ export function FocusSettingsPreview({ values, active, scene, onScene, previewRe
             return <li key={text}><AgentInputEntry presentation={presentation} expanded={false} controls={id + '-input'} onOpen={anchor => { entryRef.current = anchor; setInspected(inputs.length - values.recentInputs + index) }} /></li>
           })}</ol></section></div>{inspected !== null ? <section ref={inspectionRef} tabIndex={-1} id={id + '-input'} aria-label="Example original input"><Button type="button" onClick={() => setInspected(null)}><SemanticIcon name="navigation.back" size={12} /> Recent inputs</Button><p>{inputs[inspected]}</p></section> : null}
           <footer><AgentInformationSummary usage={usage} descriptionId={id + '-metrics'} /><small>Example</small></footer>
-        </section> : <div className="focus-settings-preview__idle"><SemanticIcon name="object.conversation" size={28} /><span>Read without leaving the board.</span></div>}
+        </section> : <div className="focus-settings-preview__idle"><SemanticIcon name="object.conversation" size={28} /><span>Read without leaving Cards.</span></div>}
       </div> : null}
       {scene === 'links' ? <div className="focus-settings-preview__links" data-destination={values.linkDestination} data-open={resourceOpen}>
         <div className="focus-settings-preview__tabs"><span data-selected={!resourceOpen || values.linkDestination === 'region'}>Agent</span>{resourceOpen && values.linkDestination === 'tab' ? <span data-selected>Resource</span> : null}</div>

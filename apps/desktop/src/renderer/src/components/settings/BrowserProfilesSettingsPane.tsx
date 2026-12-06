@@ -136,6 +136,13 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
   const [restoredTarget, setRestoredTarget] = useState<{ id: string; label: string } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const { view, setView, narrow, host, editor, rememberFocus, openEditor } = useSettingsLibraryView(active, 'editor', 720)
+  // A completed create or recycle must never redirect a later selection, even A → B → A.
+  const navigation = useRef(0)
+  useLayoutEffect(() => { navigation.current++ }, [selectedId, showTrash, active])
+  function trackNavigation() {
+    const selection = navigation.current
+    return () => navigation.current === selection
+  }
   const [returnFocus, setReturnFocus] = useState<{ id: string | null } | null>(null)
   const routes = useProfileRoutes()
   const [operations, setOperations] = useState(() => new Map<string | null, {
@@ -181,12 +188,18 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
   }) as Run
   const [renameRequest, setRenameRequest] = useState<string | null>(null)
   const create = async () => {
+    const stillHere = trackNavigation()
     const taken = new Set(profiles.map(profile => profile.label))
     let n = 1
     while (taken.has(`Profile ${n}`)) n += 1
     const label = `Profile ${n}`
     let created: string | null = null
     if (await run('create', async () => { const result = await submitProfileCreation({ operation: 'browser.profile.create', label }); created = result.creation.receipt!.createdId; if (result.creation.current.state !== 'present') throw new Error('The original created Profile is now ' + result.creation.current.state + '. Its creation receipt is retained.') })) {
+      if (!stillHere()) {
+        setNotice(`Created “${label}”. Select it in Profiles to edit its settings.`)
+        setCopyTarget(null)
+        return
+      }
       setSelectedId(created!); setView('editor'); setRenameRequest(created!)
     }
   }
@@ -243,7 +256,8 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
             onShow={use => void showBrowser(use, onClose)} onOpen={() => void openInProfile(selected.id, onClose)}
             onCopy={() => void copy(selected, selected.revision)}
             editName={renameRequest === selected.id} onNameEdited={() => setRenameRequest(null)}
-            onDeleted={() => { setSelectedId(selected.id); setShowTrash(true); setCopyTarget(null); setNotice(`Recycled \"${selected.label}\". Its original sign-ins, site data and saved settings are kept.`) }} />
+            trackNavigation={trackNavigation}
+            onDeleted={stillHere => { if (stillHere()) { setSelectedId(selected.id); setShowTrash(true) } setCopyTarget(null); setNotice(`Recycled \"${selected.label}\". Its original sign-ins, site data and saved settings are kept.`) }} />
             : <p className="settings-resource-empty" role="status">{list.reading ? 'Loading Profiles…' : 'No Profile selected.'}</p>}
           </div>
         </div>
@@ -252,7 +266,7 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
   )
 }
 
-function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDrafts, revision, uses, busy, run, error, errorCode, networkConflict, routes, automation, onOpenBrowserUse, exitCheckUrl, editName, onNameEdited, onDeleted, onShow, onOpen, onCopy, folders, proxies }: {
+function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDrafts, revision, uses, busy, run, error, errorCode, networkConflict, routes, automation, onOpenBrowserUse, exitCheckUrl, editName, onNameEdited, onDeleted, trackNavigation, onShow, onOpen, onCopy, folders, proxies }: {
   titleInPageHeader: boolean
   active: boolean
   profile: BrowserProfileSummary
@@ -275,7 +289,8 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
   editName: boolean
   onNameEdited(): void
   /** Confirmed active-to-archive transition; all original data remains retained. */
-  onDeleted(): void
+  trackNavigation(): () => boolean
+  onDeleted(stillHere: () => boolean): void
   onShow(use: Use): void
   onOpen(): void
   onCopy(): void
@@ -474,11 +489,14 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
         <p>Recycle <strong>{profile.label}</strong>? Its original sign-ins, site data and saved settings stay here so you can restore it. This does not free disk space or create a separate backup. Unsaved editor inputs are kept, not saved into the recycled settings.</p>
         <div>
           <button ref={cancelDelete} type="button" className="small-button" onClick={closeConfirm}>Cancel</button>
-          <button type="button" className="danger-button" disabled={busy !== null} onClick={() => void run('delete', () => api.browser.deleteProfile(profile.id,
+          <button type="button" className="danger-button" disabled={busy !== null} onClick={() => {
+            const stillHere = trackNavigation()
+            void run('delete', () => api.browser.deleteProfile(profile.id,
             { kind: 'user-confirmed', operation: 'delete-profile', scope: 'profile', profileId: profile.id }, recycleRevision.current), true).then(result => {
-              if (result === true) { setConfirm(null); onDeleted() }
-              else setConfirm(null)
-            })}>
+              setConfirm(null)
+              if (result === true) onDeleted(stillHere)
+            })
+          }}>
             {busy === 'delete' ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : null}Recycle {profile.label}
           </button>
         </div>

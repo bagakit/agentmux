@@ -13,7 +13,7 @@ export const topicSettingsModule = {
   keywords: 'topic topics category categories knowledge directory discussion 主题 分类 知识 话题目录 主题目录',
   searchTargets: [
     { id: 'topic-directory-initial-view', title: 'Initial directory view', keywords: 'topics knowledge default starting view 初始 默认 知识 话题知识 主题知识' },
-    { id: 'topic-directory', title: 'Open Topic directory', keywords: 'category knowledge 主题 分类 打开话题目录', kind: 'action' }
+    { id: 'topic-directory', title: 'Topic directory or current Space', description: 'Open the directory when available, or return to your workspace.', keywords: 'open topic directory category knowledge 主题 分类 打开话题目录', kind: 'action' }
   ],
   savedSummary: config => `Opens ${(config.topicDirectoryInitialView ?? TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT) === 'knowledge' ? 'Knowledge' : 'Topics'}`,
   Pane: TopicDirectorySettingsPane

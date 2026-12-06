@@ -117,7 +117,15 @@ export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness
       onAdd={() => { owner.addCommon(); onOpenPrompts() }} onEdit={id => { owner.requestEdit(id); onOpenPrompts() }} />
     <div className="settings-goals-actions__save">
       <p>Saves these shortcuts and their edited instructions. Other prompt drafts and all library deletions stay in Prompts.</p>
-      {owner.commonProblems.length ? <p className="settings-inline-error">{owner.commonProblems.map(problem => problem.message).join(' ')}</p> : null}
+      {owner.commonProblems.length ? <div className="prompt-validation" role="status">
+        {owner.commonProblems.map(problem => {
+          const prompt = owner.resource.value[problem.id]!
+          return <button type="button" key={problem.id + problem.message} onClick={() => {
+            owner.requestEdit(problem.id, problem.field)
+            onOpenPrompts()
+          }}>{prompt.label || prompt.keyword || 'New prompt'} · {prompt.id} · {problem.field} — {problem.message}</button>
+        })}
+      </div> : null}
       <SettingsSaveBar save={owner.saveState} dirty={owner.commonDirty} resolution={owner.commonResolution} scopeLabel="Common actions" label="Save common actions"
         blocked={owner.commonProblems.length ? 'Referenced prompts need attention. Open their instruction to edit.' : undefined} onSave={() => void owner.saveCommon()} />
     </div>

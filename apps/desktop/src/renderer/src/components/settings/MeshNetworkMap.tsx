@@ -437,7 +437,7 @@ function MeshTopologyExplorer({ snapshot, initialPeerId, active, actions, hosts,
         <span>{geographicNodes ? `${located} located · ${geographicNodes.length - located} location unknown` : pathCarrier
           ? `${selected?.kind === 'circuit' ? 'Adopted' : 'Available'} · ${pathCarrier}` : 'Connection diagram'}</span></div> : null}
       {hasMap ? <div className="mesh-explorer__graph" hidden={view === 'list'}>
-        <div className={geographic ? 'mesh-geography__layout' : undefined}>
+        <div className={geographic ? 'mesh-geography__layout' : undefined} data-unlocated={geographicNodes && !located || undefined}>
         <div ref={canvas} className="mesh-explorer__canvas" data-mixed={mixed || undefined} data-saved={savedCount > 0 || undefined} data-narrow={narrow || undefined}
           data-geographic={geographic || undefined} aria-label="Network relationship canvas">
           <ReactFlow<MapNode, MapEdge> nodes={geographic ? NO_NODES : nodes} edges={geographic ? NO_EDGES : edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={value => { instance.current = value; if (geographic) currentFit.current() }}

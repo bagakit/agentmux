@@ -1,5 +1,5 @@
-import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
-import { useId } from 'react'
+import { ComposerTextarea, NativeSelect, TextInput } from '@agentmux/client-ui/input'
+import { useId, useState } from 'react'
 import { AutomationFlow } from './AutomationFlow'
 import { automationCalendarTimezone, DEFAULT_AUTOMATION_PREFERENCES, resolveAutomationPreferences, validateAutomationPreferences, type AutomationDefaults, type AutomationPreferences } from '../../../../../shared/automation-preferences'
 import { SettingsSaveBar, useSettingsSave } from '../SettingsSaveBar'
@@ -12,6 +12,27 @@ import '../settings-automation.css'
 const units = { progressIntervalMs: 60_000, checkInSilenceMs: 3_600_000, checkInMinIntervalMs: 3_600_000 } as const
 function duration(key: keyof typeof units, value: string) {
   return /^\d+(\.\d+)?$/.test(value) ? Math.round(Number(value) * units[key]) : NaN
+}
+
+// Switching units is presentation only. Keep incomplete text while the saved contract stays in milliseconds.
+function FollowUpDuration({ id, label, hours, onChange }: {
+  id: string; label: string; hours: string; onChange(value: string): void
+}) {
+  const [minutes, setMinutes] = useState(false)
+  const [entry, setEntry] = useState<{ hours: string; text: string }>()
+  const numeric = /^\d+(\.\d+)?$/
+  const value = minutes && entry?.hours === hours ? entry.text : minutes && numeric.test(hours) ? String(Number(hours) * 60) : hours
+  return <div className="continuity-number">
+    <TextInput id={id} aria-label={label} aria-describedby={id + '-hint'} inputMode="decimal" value={value} onChange={event => {
+      const text = event.target.value
+      const next = minutes && numeric.test(text) ? String(Number(text) / 60) : text
+      setEntry(minutes ? { hours: next, text } : undefined)
+      onChange(next)
+    }} />
+    <NativeSelect aria-label={label + ' unit'} value={minutes ? 'minutes' : 'hours'} onChange={event => setMinutes(event.target.value === 'minutes')}>
+      <option value="hours">hours</option><option value="minutes">minutes</option>
+    </NativeSelect>
+  </div>
 }
 
 // Each page owns only the fields it displays, including their original expectations.
@@ -28,8 +49,9 @@ function useTaskDefaults<K extends keyof AutomationDefaults, Policy extends Auto
   try { parsed = policyValue(draft.value) } catch (error) { issue = error instanceof Error ? error.message : 'Review your task defaults.' }
   const number = (key: K & (keyof typeof units | 'checkInDailyBudget'), label: string, unit: string, hint: string) => <div className="continuity-setting-row" data-settings-field={key}>
     <label htmlFor={`${id}-${key}`}><strong>{label}</strong><small id={`${id}-${key}-hint`}>{hint}</small></label>
-    <div className="continuity-number"><TextInput id={`${id}-${key}`} aria-label={label} aria-describedby={`${id}-${key}-hint`} inputMode={key === 'checkInDailyBudget' ? 'numeric' : 'decimal'}
-      value={draft.value[key]} onChange={event => draft.setField(key, event.target.value)} /><span>{unit}</span></div>
+    {unit === 'hours' ? <FollowUpDuration id={`${id}-${key}`} label={label} hours={draft.value[key]} onChange={value => draft.setField(key, value)} />
+      : <div className="continuity-number"><TextInput id={`${id}-${key}`} aria-label={label} aria-describedby={`${id}-${key}-hint`} inputMode={key === 'checkInDailyBudget' ? 'numeric' : 'decimal'}
+        value={draft.value[key]} onChange={event => draft.setField(key, event.target.value)} /><span>{unit}</span></div>}
   </div>
   async function commit() {
     const submitted = draft.beginSave()
@@ -40,7 +62,7 @@ function useTaskDefaults<K extends keyof AutomationDefaults, Policy extends Auto
   }
   const saveBar = <>
     {!!issue && <p className="settings-inline-error" role="alert">{issue}</p>}
-    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} blocked={issue || undefined} label={label} onSave={() => void commit()} />
+    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} blocked={issue ? 'Review the highlighted message above.' : undefined} label={label} onSave={() => void commit()} />
   </>
   return { draft, id, number, parsed, saveBar }
 }
@@ -49,7 +71,7 @@ export function ScheduleDefaultsPane({ config }: SettingsPaneProps) {
   const saved = resolveAutomationPreferences(config.automation)
   const { draft, id, parsed, saveBar } = useTaskDefaults({ calendarTimezone: saved.calendarTimezone }, value => value, 'Save timezone')
   return <div className="settings-pane-stack continuity-settings automation-defaults">
-    <section className="settings-group"><header><span>New schedules</span><small>Saved: {saved.calendarTimezone || 'System timezone'}</small></header>
+    <section className="settings-group"><header><span>Default timezone for new schedules</span><small>Saved: {saved.calendarTimezone || 'System timezone'}</small></header>
       <div className="continuity-setting-row" data-settings-field="calendarTimezone"><label htmlFor={`${id}-timezone`}><strong>Default arrangement timezone</strong><small id={`${id}-timezone-hint`}>Blank uses the system timezone when a new form opens. Or enter an IANA name, such as Asia/Shanghai.</small></label>
         <TextInput id={`${id}-timezone`} aria-label="Default arrangement timezone" aria-describedby={`${id}-timezone-hint`} placeholder="System timezone" value={draft.value.calendarTimezone} onChange={event => draft.setField('calendarTimezone', event.target.value)} /></div>
       {parsed && <p className="continuity-hint" aria-live="polite">New form preview · <strong>{automationCalendarTimezone(resolveAutomationPreferences(parsed))}</strong></p>}
@@ -57,7 +79,7 @@ export function ScheduleDefaultsPane({ config }: SettingsPaneProps) {
     <p className="automation-save-scope">Existing schedules and open drafts keep their timezone.</p>
     {saveBar}
     <section className="settings-group">
-      <header><span>Create or edit schedules</span></header>
+      <header><span>Where to manage schedules</span></header>
       <p className="continuity-hint">For an Agent, open Progress in its Session. For a Mote, open its Calendar.</p>
     </section>
   </div>

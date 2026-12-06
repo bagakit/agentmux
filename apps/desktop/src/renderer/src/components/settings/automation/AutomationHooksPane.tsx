@@ -29,15 +29,18 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   const [after, setAfter] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [issue, setIssue] = useState('')
+  const [reading, setReading] = useState(false)
+  const [observed, setObserved] = useState('')
+  const [savingId, setSavingId] = useState('')
   const save = useSettingsSave()
   const key = JSON.stringify(home.target)
   useEffect(() => {
     if (!active) return
     let current = true
-    setIssue('')
+    setReading(true)
     void api.automation.call('automation.hooks', { target: home.target, ...(selected ? { subscriptionId: selected } : after && { after }) }).then(
-      result => { if (current) setPage(result) },
-      error => { if (current) setIssue(presentError(error)) }
+      result => { if (current) { setPage(result); setIssue(''); setReading(false); setObserved(new Date().toLocaleTimeString()) } },
+      error => { if (current) { setReading(false); setIssue(presentError(error)) } }
     )
     return () => { current = false }
   }, [active, key, selected, after, revision])
@@ -50,6 +53,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   }
 
   function change(hook: AutomationHook, patch: Omit<AutomationHookParamsMap['automation.hook'], 'target' | 'subscriptionId'>) {
+    setSavingId(hook.subscriptionId)
     return save.run(async () => {
       const saved = await api.automation.call('automation.hook', {
         target: home.target, subscriptionId: hook.subscriptionId, ...patch
@@ -67,8 +71,9 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
         <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
       </div>
     </div>
-    <p>Your own messages, edits and older history do not trigger runs.</p>
-    {save.error && <p role="alert">{save.error} Refresh to check the current rule.</p>}
+    <p>Your own messages, edits and older history do not trigger runs. Switches and permissions save immediately. Save each event rule separately.</p>
+    {page && (reading || issue) && <p role="status">Last confirmed at {observed}. {reading ? 'Refreshing…' : 'Current rule status is unknown.'}</p>}
+
     {issue && <p role="alert">{issue}</p>}
     {!page ? !issue && <p role="status">Loading hooks…</p> :
       page.hooks.length ? <ul>{page.hooks.map(hook => {
@@ -83,13 +88,14 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
           <div>
             <div className="context-line">
               <h3><HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>
-              <strong>{status}</strong>
+              <strong>{reading || issue ? 'Last confirmed · ' : ''}{status}</strong>
             </div>
             <details className="context-home"><summary>Account and subscription</summary>
               <p>Account <code>{source.accountId}</code></p>
               <p>Subscription <code>{subscriptionId}</code></p>
             </details>
           </div>
+          {savingId === subscriptionId && save.error && <p role="alert">{save.error} <Button onClick={() => refresh(after)}>Refresh rules</Button></p>}
           <HookPreview hook={hook} archived={home.archived} />
           <div className="context-actions">
             <Button onClick={() => onNavigate('context-subscriptions', route)}>Subscriptions</Button>

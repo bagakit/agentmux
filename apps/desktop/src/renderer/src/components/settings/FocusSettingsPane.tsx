@@ -41,6 +41,7 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
   const mapIssue = focusMapPreferencesIssue(draft.value.map), validMap = useRef(draft.value.map)
   if (!mapIssue) validMap.current = draft.value.map
   const [scene, setScene] = useState<FocusPreviewScene>('board')
+  const scanning: FocusPreviewScene = draft.value.defaultView === 'cards' ? 'board' : draft.value.defaultView
   const preview = useSettingsPreviewReturn('Project scanning')
   const ruler = useAppStore(state => state.focusTimelineRuler), saveRuler = useAppStore(state => state.setFocusTimelineRuler)
   function change<K extends keyof FocusSettingsValues>(key: K, value: FocusSettingsValues[K], nextScene: FocusPreviewScene) {
@@ -64,15 +65,15 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
             { value: 'list', label: 'List', hint: 'Structure and assignments' },
             { value: 'cards', label: 'Cards', hint: 'Tasks and updates' },
             { value: 'map', label: 'Map', hint: 'Collaboration and connections' }
-          ]} onChange={value => draft.setField('defaultView', value)} />
+          ]} onChange={value => change('defaultView', value, value === 'cards' ? 'board' : value)} />
           <p className="focus-settings-description">Used when you first enter Focus after startup. An open Focus workspace resumes its previous view.</p>
           <Choices id="recent-activity" legend="Recent activity window" value={draft.value.recentActivityHours} options={FOCUS_RECENT_ACTIVITY_HOURS.map(value => ({ value, label: value === 168 ? '1 week' : `${value}h` }))} onChange={value => change('recentActivityHours', value, 'board')} />
           <p className="focus-settings-description">This window defines recent activity for priority sorting. By default, unpinned groups follow the latest activity and hold their position while you interact with them.</p>
           <Choices id="default-agent-pin-mode" legend="Default Agent pin placement" value={draft.value.defaultAgentPinMode}
             options={FOCUS_AGENT_PIN_MODES.map(value => ({ value, label: <><FocusAgentPinMark mode={value} />{focusAgentPinLabels[value]}</> }))}
-            onChange={value => draft.setField('defaultAgentPinMode', value)} />
+            onChange={value => change('defaultAgentPinMode', value, scanning)} />
           <p className="focus-settings-description">Applies only to newly pinned Agents.</p>
-          {previewButton('project-scanning', 'Project scanning', 'board')}
+          {previewButton('project-scanning', 'Project scanning', scanning)}
         </section>
         <section className="settings-group" data-settings-preview-group="cards"><header><span>Agent cards</span></header>
           <Choices id="topic-presentation" legend="Topics in Collections" value={draft.value.topicPresentation} options={[{ value: 'cards', label: 'On Agent cards', hint: 'Keep the Topic beside each task' }, { value: 'sections', label: 'Topic sections', hint: 'Use light headings within each Collection' }]} onChange={value => change('topicPresentation', value, 'board')} />
@@ -96,14 +97,14 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
           <p className="focus-settings-description">Alt-click chooses a position for one link. For new pages opened by a website, use Browser → Pages &amp; Resources.</p>
           {previewButton('opening-resources', 'Opening resources', 'links')}
         </section>
-        <section className="settings-group" data-settings-field="map" data-settings-preview-group="map" onFocusCapture={() => setScene('map')}><header><span>Map</span><Button type="button" onClick={() => change('map', DEFAULT_FOCUS_MAP_PREFERENCES, 'map')}>Restore Map defaults</Button></header>
+        <section className="settings-group" data-settings-field="map" data-settings-preview-group="map" onFocusCapture={() => setScene('map')}><header><span>Map</span><Button type="button" onClick={() => { change('map', DEFAULT_FOCUS_MAP_PREFERENCES, 'map'); draft.setField('mapMotion', resolveFocusPreferences(undefined).mapMotion) }}>Restore Map defaults</Button></header>
           <FocusMapSettings value={draft.value.map} onChange={value => change('map', value, 'map')} />
           {mapIssue ? <p className="settings-inline-error" role="alert">{mapIssue} Your draft is kept.</p> : null}
           <Choices id="map-motion" legend="Map motion" value={draft.value.mapMotion} options={[{ value: 'system', label: 'Follow system', hint: 'Respect reduced motion' }, { value: 'on', label: 'On', hint: 'Animate recent activity' }, { value: 'off', label: 'Off', hint: 'Keep activity still' }]} onChange={value => draft.setField('mapMotion', value)} />
           <p className="focus-settings-description">Only changes movement on the map. New messages and activity remain visible.</p>
           {previewButton('map', 'Map', 'map')}
         </section>
-        <div className="focus-settings__timeline" data-settings-field="timeline"><span><strong>Timeline</strong><small>Use the same ruler and time zone settings as Focus.</small></span><FocusTimelineRulerSettings active={active} preferences={ruler} onChange={saveRuler} dateChoice={null} onSelectDate={() => {}} onCancelDate={() => {}} /></div>
+        <div className="focus-settings__timeline" data-settings-field="timeline"><span><strong>Timeline</strong><small>Apply saves the Focus ruler and time zone separately. Restore defaults leaves them unchanged.</small></span><FocusTimelineRulerSettings active={active} preferences={ruler} onChange={saveRuler} dateChoice={null} onSelectDate={() => {}} onCancelDate={() => {}} /></div>
       </div>
       <FocusSettingsPreview values={{ ...draft.value, map: validMap.current }} mapPreviewLastValid={Boolean(mapIssue)} active={active} scene={scene} onScene={setScene} previewRef={preview.previewRef} returnAction={preview.returnAction} />
     </div>

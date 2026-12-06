@@ -32,7 +32,7 @@ function useGoalsPromptDrafts(config: AppConfig) {
     : { items: value.items ?? DEFAULT_GOALS_COMMON_ACTIONS.items, collapsed: value.collapsed ?? DEFAULT_GOALS_COMMON_ACTIONS.collapsed }
   const common = commonConfig(directory.value) ?? DEFAULT_GOALS_COMMON_ACTIONS
   const [autoLabels, setAutoLabels] = useState<ReadonlySet<string>>(() => new Set())
-  const [editRequest, setEditRequest] = useState<{ id: string } | null>(null)
+  const [editRequest, setEditRequest] = useState<{ id: string; field?: 'Keyword' | 'Prompt' | undefined } | null>(null)
   const saveState = useSettingsSave()
   // Goals never commits a library deletion. Only live, currently referenced bodies are in its scope.
   const commonIds = [...new Set(common.items.flatMap(ref => ref.kind === 'prompt' && Object.hasOwn(resource.value, ref.id) ? [ref.id] : []))]
@@ -93,7 +93,7 @@ function useGoalsPromptDrafts(config: AppConfig) {
   }
   function keepMine(scope: 'goals' | 'prompts') { resource.keepMine(scope === 'goals' ? commonIds : undefined); directory.keepMine() }
   return { resource, directory, common, commonDirty, commonProblems, commonIds, saveState, editRequest, update, changeItems, addCommon, forgetAutoLabel,
-    requestEdit: (id: string) => setEditRequest({ id }),
+    requestEdit: (id: string, field?: 'Keyword' | 'Prompt') => setEditRequest({ id, field }),
     saveCommon: () => save('goals'), savePrompts: () => save('prompts'),
     commonResolution: { useSaved: () => useSaved('goals'), keepMine: () => keepMine('goals') },
     promptsResolution: { useSaved: () => useSaved('prompts'), keepMine: () => keepMine('prompts') } }

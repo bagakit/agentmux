@@ -13,7 +13,7 @@ import '../cluster-settings.css'
 
 const tasks = [
   { id: 'mesh-join', title: 'Connect to a Relay Gateway', description: 'Join a network using a code from its operator.', Icon: semanticIconComponent('object.topology') },
-  { id: meshAddNetworkField, title: 'Add a Mesh network', description: 'Review a group invitation or gateway code before joining.', Icon: semanticIconComponent('object.topology') },
+  { id: meshAddNetworkField, title: 'Add a Mesh network', description: 'Join a group or gateway with this Mac’s identity.', Icon: semanticIconComponent('object.topology') },
   { id: 'mesh-share', title: 'Share a device', description: 'Create an access link, then approve the other device.', Icon: semanticIconComponent('object.node') },
   { id: 'open-device', title: 'Open a device', description: 'Go to Devices to open a saved workspace or add an access link.', Icon: semanticIconComponent('object.host') },
   { id: 'prepare', title: 'Start cross-device work', description: 'Choose where your project lives and where the Agent runs.', Icon: semanticIconComponent('object.agent') },
@@ -72,7 +72,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     <div hidden={!home} inert={!home} className="cluster-panel" ref={content}>
       <header className="cluster-landing">
         <img src={meshArt} width="1100" height="619" alt="" draggable={false} />
-        <div><strong>Join a network</strong><p>Use a gateway code from the network operator to connect this Mac.</p>
+        <div><strong>Join a network</strong><p>Use an operator’s gateway code with this Mac or a separate Mesh identity.</p>
           <Button type="button" variant="primary" data-quick-task="mesh-join" onClick={() => go('mesh-join')}>Connect to a Relay Gateway</Button></div>
       </header>
       <div className="cluster-task-grid" aria-label="Quick tasks">

@@ -5,6 +5,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { BROWSER_START_PAGE_TITLE_LIMIT, BROWSER_START_PAGE_SUBTITLE_LIMIT, BROWSER_START_PAGE_HISTORY_LIMIT, resolveBrowserStartPage, validBrowserStartPageText, validBrowserStartPageImage, validBrowserStartPageHistoryLimit, type BrowserStartPageConfig } from '../../../../shared/browser-start-page'
 import { useSettingDraftRecord } from './use-setting-draft'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
+import { SettingsDisclosure } from './SettingsDisclosure'
 import { StartPageImageField } from './StartPageImageField'
 
 const SearchIcon = semanticIconComponent('action.search')
@@ -50,7 +51,11 @@ export function BrowserStartPageSettings({ config, onSave, onOpen }: {
       await onSave({ ...value, historyLimit: Number(value.historyLimit) }, { ...submitted.expected, historyLimit: Number(submitted.expected.historyLimit) })
     }))
   }
-  return <div className="settings-survey">
+  const status = save.saving ? 'Saving…' : save.conflict ? 'Conflict' : save.error ? 'Save failed' : draft.dirty ? 'Unsaved' : 'Saved'
+  const history = !draft.value.showHistory ? 'Recent inputs hidden' : validHistoryInput(draft.value.historyLimit)
+    ? `Up to ${draft.value.historyLimit} recent inputs on first view` : 'Choose 1–50 cards'
+  return <SettingsDisclosure title="Start page" description={`${status} · ${history}`}>
+    <div className="settings-survey">
     <section aria-label="Edit start page">
       <div className="settings-survey__workspace"><div className="settings-survey__fields">
       <label className="browser-start-settings__field" data-settings-field="start-title"><span>Title</span><TextInput aria-label="Start page title" value={draft.value.title} maxLength={BROWSER_START_PAGE_TITLE_LIMIT} onChange={event => draft.setField('title', event.target.value)} /></label>
@@ -77,7 +82,7 @@ export function BrowserStartPageSettings({ config, onSave, onOpen }: {
           {draft.value.title && <h3>{draft.value.title}</h3>}
           {draft.value.subtitle && <p>{draft.value.subtitle}</p>}
           <div className="settings-survey__search" aria-hidden="true"><SearchIcon size={15} /><span>Search or enter an address</span></div>
-          {draft.value.showHistory && <div className="settings-survey__history"><span>Example recent input · up to {draft.value.historyLimit || '…'} on first view</span><div><span>Documentation</span><span>Research notes</span></div></div>}
+          {draft.value.showHistory && validHistoryInput(draft.value.historyLimit) && <div className="settings-survey__history"><span>Example recent input · up to {draft.value.historyLimit || '…'} on first view</span><div><span>Documentation</span>{Number(draft.value.historyLimit) > 1 && <span>Research notes</span>}</div></div>}
         </div>
         {unloadedImages ? <p className="settings-survey__caption">Choose Preview images to load the image addresses.</p> : null}
         {imageNotice && <p role="status" className="settings-survey__image-notice">{imageNotice}</p>}
@@ -85,5 +90,6 @@ export function BrowserStartPageSettings({ config, onSave, onOpen }: {
       </aside></div>
     </section>
     <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} scopeLabel="Start page" label="Save start page" onSave={() => void submit()} />
-  </div>
+    </div>
+  </SettingsDisclosure>
 }

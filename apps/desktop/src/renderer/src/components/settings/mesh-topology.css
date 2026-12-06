@@ -303,5 +303,6 @@
 
 @container (max-width: 650px) {
   .mesh-geography__layout { grid-template-columns: minmax(0, 1fr); --mesh-map-height: clamp(260px, 63cqi, 380px); }
+  .mesh-geography__layout[data-unlocated] .mesh-geography__directory { order: -1; }
   .mesh-geography__directory { height: 224px; border-inline-start: 0; border-top: 1px solid var(--line-soft); }
 }

@@ -20,7 +20,7 @@ export function ContinuationSettingsPane({ preferences, onSave }: {
     <label className="browser-automation-toggle" data-settings-field="continuationEnabled"><Switch aria-label="Continue interrupted work after recovery" checked={draft.value.continuationEnabled} onChange={event => draft.setField('continuationEnabled', event.target.checked)} />
       <span><strong>Continue interrupted work after recovery</strong><small className="continuation-effect" role="status">{draft.value.continuationEnabled ? 'Interrupted work receives one fixed continuation after recovery. Healthy reconnects send nothing.' : 'Recovery restores the conversation without sending a continuation.'}</small>{facts('continuationEnabled')}</span></label>
     <details className="continuity-disclosure continuation-detection">
-      <summary><span>Interruption detection<small>Use the last active state if detection is unsupported</small></span></summary>
+      <summary><span>Interruption detection<small>Last active state fallback: {draft.value.activeInterruptionFallback ? 'On' : 'Off'}{!draft.value.continuationEnabled && ' · Inactive while continuation is off'}</small></span></summary>
       <label className="browser-automation-toggle" data-settings-field="activeInterruptionFallback"><Switch aria-label="Use active state when interruption detection is unsupported" checked={draft.value.activeInterruptionFallback} onChange={event => draft.setField('activeInterruptionFallback', event.target.checked)} />
       <span><strong>Use active state when interruption detection is unsupported</strong><small>Only when the Provider cannot detect interruptions, treat the main session’s active state before exit as interrupted. A Provider that supports detection but reports an unknown result never uses this fallback.</small>{facts('activeInterruptionFallback')}</span></label>
     </details>
@@ -28,7 +28,7 @@ export function ContinuationSettingsPane({ preferences, onSave }: {
       <summary>Continuation preview</summary>
       <p className="continuity-hint">{draft.value.continuationEnabled ? 'Interrupted work receives one fixed continuation after native recovery succeeds:' : 'Automatic continuation is off. No continuation is sent after recovery.'}</p>
       {draft.value.continuationEnabled && <pre data-continuity-continuation-preview>{DEFAULT_AGENT_CONTINUITY_CONTINUATION}</pre>}
-      <p className="continuity-hint">The continuation may open one new model turn. Unknown earlier input is never replayed.</p>
+      {draft.value.continuationEnabled && <p className="continuity-hint">The continuation may open one new model turn. Unknown earlier input is never replayed.</p>}
     </details>
     <p className="automation-save-scope">Saves continuation and interruption detection only. Starts no recovery and sends no message.</p>
     <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} label="Save continuation" onSave={() => void save()} />

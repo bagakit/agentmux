@@ -93,6 +93,8 @@
 .focus-settings-preview button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .focus-settings-preview__canvas { flex: 1 1 auto; min-height: 0; height: 370px; overflow: auto; padding: var(--sp-3); overscroll-behavior: contain; }
 .focus-settings-preview__canvas[data-scene='links'], .focus-settings-preview__canvas[data-scene='reading']:not(:has(.focus-settings-preview__peek, .focus-settings-preview__workface)) { flex: 0 1 auto; height: auto; }
+.focus-settings-preview__list { display: grid; gap: var(--sp-2); padding: var(--sp-3); }
+.focus-settings-preview__list > div { display: grid; grid-template-columns: 1fr 2fr auto; gap: var(--sp-2); align-items: center; padding: var(--sp-2); border-bottom: 1px solid var(--line-soft); font-size: var(--fs-body); }
 .focus-settings-preview__caption { display: flex; justify-content: space-between; gap: var(--sp-2); padding: 5px 4px 12px; color: var(--text-3); font-size: var(--fs-micro); }
 .focus-settings-preview__lane { border-top: 1px solid var(--line-soft); padding: 7px 0; }
 .focus-settings-preview__lane > header { display: flex; align-items: center; gap: 6px; padding: 0 4px 5px; color: var(--text-2); }

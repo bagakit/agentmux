@@ -300,13 +300,13 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     const captured = target, version = editVersion.current
     const request: ProgressUpdateRequest | undefined = restoredPending ?? (loop ? {
       target, loopId: loop.loopId, expectedLoop: editBasis.current ?? loop,
-      intervalMs: Number(interval) * 60_000, prompt, operationId: mintObjectId()
+      intervalMs: Math.round(Number(interval) * 60_000), prompt, operationId: mintObjectId()
     } : undefined)
     if (!request) {
       let inputEpoch:string|undefined
       try{inputEpoch=await (original ? original.readInputEpoch() : api.sessions.readInputEpoch(target.hostId))??undefined}catch{/* Preserve the original request without guessing a storage cut. The final owner decides input. */}
       if(current.current!==captured)return
-      const created = await performRequest({ kind: 'create', input: { target, intervalMs: Number(interval) * 60_000, prompt, operationId: mintObjectId(),
+      const created = await performRequest({ kind: 'create', input: { target, intervalMs: Math.round(Number(interval) * 60_000), prompt, operationId: mintObjectId(),
         ...(bindSource ? { taskSource: { root: sourceRoot, ownerId: sourceId, readerPath } } : {}), ...(inputEpoch ? { inputEpoch } : {}) } })
       if (created && current.current === captured) {
         editBasis.current = created
@@ -333,10 +333,10 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     if (!saved) return
     useLauncherState.getState().setProgressUpdate(draftKey, undefined)
     const heldDraft = useLauncherState.getState().drafts[draftKey]?.progressDraft
-    useLauncherState.getState().setProgressDraft(draftKey, heldDraft && (heldDraft.prompt !== request.prompt || Number(heldDraft.interval) * 60_000 !== request.intervalMs) ? { expectedLoop: saved } : undefined)
+    useLauncherState.getState().setProgressDraft(draftKey, heldDraft && (heldDraft.prompt !== request.prompt || Math.round(Number(heldDraft.interval) * 60_000) !== request.intervalMs) ? { expectedLoop: saved } : undefined)
     if (current.current !== captured) return
     editBasis.current = saved; setConflict(false)
-    if (editVersion.current === version && request.prompt === prompt && request.intervalMs === Number(interval) * 60_000) edited.current = false
+    if (editVersion.current === version && request.prompt === prompt && request.intervalMs === Math.round(Number(interval) * 60_000)) edited.current = false
     setSaveNotice('Changes saved. ' + (saved.status === 'paused' ? 'Continuous progress remains paused.' : 'The current check keeps its original settings.'))
     } finally { configurationSave.current = false }
   }
@@ -385,7 +385,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
   </> : null
   const progressForm = <form ref={progressFormElement} aria-label="Continuous progress setup" onChange={() => { edited.current = true; editVersion.current++ }} onCompositionStart={() => { edited.current = true; editVersion.current++ }} onSubmit={event => { event.preventDefault(); if (!conflict) void saveConfiguration() }}>
       <section className="continuous-progress-control__group" aria-label="Continuation settings">
-        <label className="continuous-progress-control__interval">Check every (minutes)<TextInput type="number" min="1" value={interval} onChange={event => editConfiguration({ interval: event.target.value })} /></label>
+        <label className="continuous-progress-control__interval">Check every (minutes)<TextInput type="number" min="1" step="any" value={interval} onChange={event => editConfiguration({ interval: event.target.value })} /></label>
         <label>Continuation prompt<ComposerTextarea syntax="markdown" value={prompt} onValueChange={value => editConfiguration({ prompt: value })} /></label>
       </section>
       <details className="continuous-progress-control__group continuous-progress-control__optional" aria-label="Optional task source" onToggle={event => event.stopPropagation()} hidden={!!loop || !!pendingUpdate}>

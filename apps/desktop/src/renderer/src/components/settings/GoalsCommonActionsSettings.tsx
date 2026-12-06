@@ -35,8 +35,13 @@ export function GoalsCommonActionsSettings({ config, prompts, directory, saving,
   const authored = { ...config, composerShortcuts: prompts }
   const resolve = (ref: GoalsCommonActionRef) => {
     const action = resolveGoalsCommonAction(ref, authored, null)
-    const saved = ref.kind === 'prompt' && !prompts.some(prompt => prompt.id === ref.id) ? resolveComposerShortcuts(config).find(prompt => prompt.id === ref.id) : undefined
-    return saved ? { ...action, label: saved.label || saved.keyword, reason: 'Deletion pending in Prompts. Goals saves keep the original library prompt.' } : action
+    if (ref.kind !== 'prompt') return action
+    const prompt = prompts.find(item => item.id === ref.id)
+    const saved = !prompt ? resolveComposerShortcuts(config).find(prompt => prompt.id === ref.id) : undefined
+    const source = prompt ?? saved
+    const duplicate = source && prompts.some(other => other.id !== source.id && other.label === source.label)
+    const label = duplicate ? [source.label, source.keyword && '/' + source.keyword, source.providerId].filter(Boolean).join(' · ') : source?.label || action.label
+    return { ...action, label: label || ref.id, ...(saved ? { reason: 'Deletion pending in Prompts. Goals saves keep the original library prompt.' } : {}) }
   }
   const actions = directory.items.map(resolve)
   const available = [...DEFAULT_GOALS_COMMON_ACTIONS.items, ...prompts.map(prompt => ({ kind: 'prompt' as const, id: prompt.id }))]
@@ -72,7 +77,7 @@ export function GoalsCommonActionsSettings({ config, prompts, directory, saving,
       </DndContext>
       {!actions.length ? <p>No common actions. Add a request or reference a prompt when you need one.</p> : null}
     </div>
-    {referencesOpen ? <div className="settings-goals-actions__available" aria-label="Available common actions">{available.map(ref => { const action = resolveGoalsCommonAction(ref, authored, null); return <Button type="button" key={action.key} data-common-add={action.key} disabled={saving} onClick={() => { focusAfter.current = action.key; onItemsChange([...directory.items, ref]) }}>{action.label}</Button> })}{!available.length ? <p>All available requests are already referenced.</p> : null}</div> : null}
+    {referencesOpen ? <div className="settings-goals-actions__available" aria-label="Available common actions">{available.map(ref => { const action = resolve(ref); return <Button title={action.body?.slice(0, 160)} type="button" key={action.key} data-common-add={action.key} disabled={saving} onClick={() => { focusAfter.current = action.key; onItemsChange([...directory.items, ref]) }}>{action.label}</Button> })}{!available.length ? <p>All available requests are already referenced.</p> : null}</div> : null}
     {shown ? <div className="settings-goals-actions__preview"><strong>{shown.label}</strong><p>{shown.body || shown.reason}</p>{shown.ref.kind === 'builtin' ? <small>Default wording is read only. The project and receiving Agent are resolved when you use it in Goals.</small> : null}</div> : null}
   </details>
 }

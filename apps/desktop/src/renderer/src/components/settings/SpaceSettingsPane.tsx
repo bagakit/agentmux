@@ -31,6 +31,11 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
   }
   return <div className="settings-pane-stack settings-space">
     <SpaceIntroduction />
+    <div className="settings-workflows__destinations">
+        <button type="button" data-settings-field="project-hosts" onClick={() => onNavigate('network-node', 'mesh-devices')}>
+          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Find projects by Host</strong><small>In Node → Connections, select a Host and open Projects to see its folders and worktrees.</small></span>
+        </button>
+    </div>
     <section className="settings-group" data-settings-field="project-rail">
       <header><span>Project sidebar</span><small>Saved: {projectRailDensityLabel(saved)}</small></header>
       <fieldset className="settings-workflows__density"><legend>Project rail density</legend>
@@ -69,9 +74,6 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
       <header><span>Related destinations</span></header>
       <div className="settings-workflows__destinations">
         <TopicDirectoryAction config={config} onClose={onClose} destination />
-        <button type="button" data-settings-field="project-hosts" onClick={() => onNavigate('network-node', 'mesh-devices')}>
-          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Find projects by Host</strong><small>In Node → Connections, select a Host and open Projects to see its folders and worktrees.</small></span>
-        </button>
         <button type="button" data-workflows-manage="projects" onClick={() => onNavigate('hosts')}>
           <MeshIcon size={17} aria-hidden="true" /><span><strong>View Mesh</strong><small>Inspect network paths and devices.</small></span>
         </button>
