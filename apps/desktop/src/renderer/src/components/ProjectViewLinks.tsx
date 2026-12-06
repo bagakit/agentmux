@@ -1,14 +1,17 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
+import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { projectLinkKey, projectLinkKeyForSpace, sameTopicKnowledgeResource, type AgentMuxZoneFact, type ProjectLinkShare, type ProjectLinks, type ProjectSessionLink, type TopicKnowledgeResource } from '@agentmux/core/control'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { zoneFileResource } from '@agentmux/host/file-resource-model'
 import { workspaceTopicReferences } from '@agentmux/host/workspace-projects'
-import type { WorkspaceRecord } from '../../../shared/contracts'
+import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 import { api } from '../lib/api'
+import { desktopBindingsFromSpatial } from '../lib/desktop-spatial-state'
+import { defaultWorktreePath, workspaceProjectId } from '../lib/workspace-projects'
 import { workspaceZoneContext, type WorkspaceZoneContext } from '../lib/workspace-zone-context'
-import { spatialSources } from '../../../shared/space-addresses'
+import { spatialSources, workspaceZoneId } from '../../../shared/space-addresses'
 import { useAppStore } from '../store'
 
 const Refresh = semanticIconComponent('action.refresh')
@@ -23,6 +26,67 @@ function isLinkTarget(value: Resource | StoredLink): value is Resource {
 function isStoredLink(value: Resource | StoredLink): value is StoredLink {
   return !isLinkTarget(value)
 }
+type TrialState = {
+  branch: string
+  title: string
+  intent?: {
+    branch: string
+    title: string
+    topicId: string
+  }
+  topicId?: string
+  workspace?: WorkspaceRecord
+  resource?: {
+    projectId: string | null
+    sourceWorkspaceId: string | null
+    hostId: string
+    path: string
+    workspaceId: string | null
+    kind: 'worktree'
+    branch: string | null
+  }
+}
+
+type TrialResourceExpectation = {
+  projectId: string
+  sourceWorkspaceId: string
+  hostId: string
+  repoPath: string
+  path: string
+  branch: string
+}
+
+function assertTrialResource(resource: TrialState['resource'], expected: TrialResourceExpectation): asserts resource is NonNullable<TrialState['resource']> {
+  if (!resource ||
+      resource.kind !== 'worktree' ||
+      resource.projectId !== expected.projectId ||
+      resource.sourceWorkspaceId !== expected.sourceWorkspaceId ||
+      resource.hostId !== expected.hostId ||
+      resource.path !== expected.path ||
+      resource.branch !== expected.branch) {
+    throw new Error('The Worktree resource identity changed. Its original branch, repository, Host, and path are retained.')
+  }
+}
+
+function assertTrialWorkspace(workspace: WorkspaceRecord | null, expected: TrialResourceExpectation): asserts workspace is WorkspaceRecord {
+  if (!workspace ||
+      workspace.kind !== 'worktree' ||
+      workspace.hostId !== expected.hostId ||
+      workspace.path !== expected.path ||
+      workspace.repoPath !== expected.repoPath ||
+      workspace.branch !== expected.branch) {
+    throw new Error('The Worktree Workspace identity changed. Its original branch, repository, Host, and path are retained.')
+  }
+}
+
+function assertTrialSource(config: AppConfig | null, source: WorkspaceRecord, expected: TrialResourceExpectation): void {
+  const current = config?.workspaces.find(item => item.id === source.id)
+  if (!current || current.hostId !== expected.hostId || current.path !== source.path ||
+      (current.repoPath ?? current.path) !== expected.repoPath) {
+    throw new Error('The original Worktree source Workspace changed. Its Topic and resource are retained.')
+  }
+}
+
 function address(zone: AgentMuxZoneFact, workspace: WorkspaceRecord | undefined, targetSpaceId: string): LinkTarget | null {
   if (!workspace || zone.kind !== 'directory' && zone.kind !== 'worktree') return null
   try {
@@ -49,6 +113,8 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
   const [issue, setIssue] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string>()
+  const [trial, setTrial] = useState<TrialState>()
+  const [trialSaving, setTrialSaving] = useState(false)
   const active = useRef(false)
   useLayoutEffect(() => { active.current = true; return () => { active.current = false } }, [])
   const scope = { spaceId, topicZoneId: source.zoneId }
@@ -294,6 +360,123 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
   const links = listing?.links.filter(link => link.kind === 'workface') ?? []
   const sessionLinks = listing?.links.filter(link => link.kind === 'session') ?? []
   const linked = new Set(listing?.links.map(link => projectLinkKeyForSpace(link, spaceId)))
+  const sourceWorkspace = resources?.find(item => item.id === source.workspaceId)
+  const canTrial = Boolean(source.projectTopic && sourceWorkspace?.kind === 'worktree' || source.projectTopic && sourceWorkspace?.repoPath)
+  const trialBranch = trial?.branch.trim() ?? ''
+  const trialTitle = trial?.title.trim() ?? ''
+  async function createTrial() {
+    const draft = trial
+    if (!source.projectTopic || !sourceWorkspace || !draft || trialSaving || !trialBranch || !trialTitle) return
+    setTrialSaving(true)
+    setIssue(undefined)
+    try {
+      const current = useAppStore.getState()
+      const expectedRepoPath = sourceWorkspace.repoPath ?? sourceWorkspace.path
+      const intent = draft.intent ?? {
+        branch: trialBranch,
+        title: trialTitle,
+        topicId: draft.topicId ?? mintObjectId()
+      }
+      const expectedBranch = draft.resource?.branch ?? intent.branch
+      const expectedPath = draft.resource?.path ?? defaultWorktreePath(expectedRepoPath, expectedBranch)
+      const expected: TrialResourceExpectation = {
+        projectId: workspaceProjectId(sourceWorkspace),
+        sourceWorkspaceId: sourceWorkspace.id,
+        hostId: sourceWorkspace.hostId,
+        repoPath: expectedRepoPath,
+        path: expectedPath,
+        branch: expectedBranch
+      }
+      assertTrialSource(current.config, sourceWorkspace, expected)
+      setTrial(currentTrial => currentTrial
+        ? { ...currentTrial, branch: intent.branch, title: intent.title, topicId: intent.topicId, intent }
+        : currentTrial)
+      let before = await api.spatial.read()
+      if (!before) throw new Error('The original project graph is unavailable. The existing Topic and workfaces are kept.')
+      let workspace = draft.workspace
+      let resource = draft.resource
+      let config = current.config
+      if (!workspace) {
+        const created = await api.workspaces.createZoneResource({
+          spaceId,
+          resource: resource
+            ? { kind: 'worktree', projectId: expected.projectId, sourceWorkspaceId: expected.sourceWorkspaceId,
+              path: expected.path, branch: expected.branch, createBranch: false, registerExisting: true }
+            : { kind: 'worktree', projectId: expected.projectId, sourceWorkspaceId: expected.sourceWorkspaceId,
+              path: expected.path, branch: expected.branch, createBranch: true }
+        })
+        const createdResource = { ...created.resource, kind: 'worktree' as const }
+        assertTrialResource(createdResource, expected)
+        resource = createdResource
+        const selectedWorkspace = created.workspace
+        if (!selectedWorkspace) {
+          setTrial(currentTrial => currentTrial ? { ...currentTrial, intent, resource: createdResource } : currentTrial)
+          throw new Error((created.issue?.message ?? 'The Worktree was created but its Workspace registration is unconfirmed.') +
+            ' Continue registration to adopt the same confirmed Worktree.')
+        }
+        assertTrialWorkspace(selectedWorkspace, expected)
+        config = created.config
+        assertTrialSource(config, sourceWorkspace, expected)
+        const configuredWorkspace = config.workspaces.find(item => item.id === selectedWorkspace.id)
+        if (!configuredWorkspace) throw new Error('The Worktree Workspace is unconfirmed. Continue registration with the original branch.')
+        assertTrialWorkspace(configuredWorkspace, expected)
+        const confirmedWorkspace = configuredWorkspace
+        const confirmedResource = { ...createdResource, path: confirmedWorkspace.path, workspaceId: confirmedWorkspace.id,
+          branch: confirmedWorkspace.branch ?? expected.branch }
+        workspace = confirmedWorkspace
+        resource = confirmedResource
+        assertTrialResource(confirmedResource, expected)
+        setTrial(currentTrial => currentTrial
+          ? { ...currentTrial, intent, resource: confirmedResource, workspace: confirmedWorkspace }
+          : currentTrial)
+      }
+      if (!workspace) throw new Error('The Worktree Workspace is unconfirmed. Continue registration with the original branch.')
+      if (!config) throw new Error('The current Desktop configuration is unavailable. The existing Worktree is kept.')
+      assertTrialWorkspace(workspace, expected)
+      assertTrialSource(config, sourceWorkspace, expected)
+      current.setConfig(config, workspace.id)
+      current.prepareWorkbenchLayout(workspace.id)
+      const topicId = intent.topicId
+      const zoneId = workspaceZoneId(spaceId, workspace.id)
+      const existingZone = before.graph.zones.find(zone => zone.zoneId === zoneId)
+      if (existingZone && (existingZone.workspaceId !== workspace.id || existingZone.hostId !== workspace.hostId || existingZone.directoryPath !== workspace.path))
+        throw new Error('The Worktree Zone identity conflicts with an existing Zone. Inspect the original project before retrying.')
+      let graph = before.graph
+      if (!existingZone) graph = { ...graph,
+        zones: [...graph.zones, { zoneId, workspaceId: workspace.id, kind: 'worktree', hostId: workspace.hostId,
+          directoryPath: workspace.path, branch: workspace.branch ?? trialBranch }],
+        bindings: [...graph.bindings, { spaceId, zoneId }] }
+      const topicZone = projectTopicZoneId(topicId)
+      const existingTopic = graph.zones.find(zone => zone.zoneId === topicZone)
+      if (existingTopic) {
+        if (existingTopic.projectTopic?.topicId !== topicId || existingTopic.projectTopic.title !== intent.title ||
+            existingTopic.workspaceId !== workspace.id || !graph.bindings.some(binding => binding.spaceId === spaceId && binding.zoneId === topicZone))
+          throw new Error('The trial Topic identity conflicts with an existing Zone. Inspect the original project before retrying.')
+      } else {
+        const next = addProjectTopic(graph, { spaceId, sourceZoneId: zoneId, topicId, title: intent.title, expectedRevision: before.revision })
+        await api.spatial.commit({ expectedRevision: before.revision, graph: next })
+        graph = next
+      }
+      useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, config) })
+      const target: LinkTarget = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path,
+        zoneId: projectTopicZoneId(topicId), zonePath: workspace.path, targetSpaceId: spaceId }
+      const savedLinks = await api.topics.call('topic.project.links', { spaceId, topicZoneId: source.zoneId })
+      const { targetSpaceId, ...linkResource } = target
+      const link = { kind: 'workface' as const, target: linkResource, targetSpaceId, share: 'files' as const }
+      if (!savedLinks.links.some(item => projectLinkKeyForSpace(item, spaceId) === projectLinkKeyForSpace(link, spaceId)))
+        await api.topics.call('topic.project.link', { spaceId, topicZoneId: source.zoneId, action: 'add', expectedRevision: savedLinks.revision, link })
+      const opened = await jump(target, 'files')
+      if (opened) {
+        setTrial(undefined)
+        setNotice('Independent Worktree trial created. Its files are shared, its workface is separate.')
+      }
+    } catch (cause) {
+      const message = [source.projectTopic.title, 'trial', presentError(cause), 'The original Topic and any created Worktree are kept. Inspect links before retrying.'].join(' · ')
+      setIssue(message)
+    } finally {
+      setTrialSaving(false)
+    }
+  }
   return <div className="project-view-links">
     {returning && <button type="button" className="project-view-back" onClick={() => void jump()}>← Back to {returning.title}</button>}
     {source.projectTopic && <div className="project-link-heading">
@@ -303,9 +486,19 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
       }}>{expanded ? '▾' : '▸'} Linked views · {source.projectTopic.title}</button>
       {expanded && <button type="button" aria-label="Refresh links" title="Refresh links" disabled={saving} onClick={() => void request()}><Refresh size={13}/></button>}
     </div>}
-      {expanded && <div className="project-link-list" aria-busy={saving}>
+      {expanded && <div className="project-link-list" aria-busy={saving || trialSaving}>
       {issue ? <p role="status" className="project-link-issue">{issue}</p> :
-        <p role="status">{saving ? 'Checking links…' : notice ?? 'Choose shared files or a saved workface.'}</p>}
+        <p role="status">{saving || trialSaving ? 'Checking links…' : notice ?? 'Choose shared files, a saved workface, or a separate Worktree trial.'}</p>}
+      {canTrial && !trial && <button type="button" disabled={saving || trialSaving} onClick={() => setTrial({
+        branch: `trial/${source.projectTopic!.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'topic'}`,
+        title: `${source.projectTopic!.title} trial`
+      })}>Start independent Worktree trial</button>}
+      {trial && <form className="project-worktree-trial" onSubmit={event => { event.preventDefault(); void createTrial() }}>
+        <input aria-label="Trial branch" value={trial.branch} onChange={event => setTrial({ ...trial, branch: event.target.value })} />
+        <input aria-label="Trial Topic title" value={trial.title} onChange={event => setTrial({ ...trial, title: event.target.value })} />
+        <button type="submit" disabled={saving || trialSaving || !trialBranch || !trialTitle}>{trialSaving ? 'Continuing…' : trial.resource && !trial.workspace ? 'Continue registration' : 'Create trial'}</button>
+        <button type="button" disabled={trialSaving} onClick={() => setTrial(undefined)}>Cancel</button>
+      </form>}
       {links.map(link => {
         const target = { ...link.target, targetSpaceId: link.targetSpaceId ?? spaceId } as LinkTarget
         const candidate = candidates.get(JSON.stringify([target.targetSpaceId, target.zoneId]))
