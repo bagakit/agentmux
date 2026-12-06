@@ -340,23 +340,21 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     })
   }
 
-  function elementProbe(name: string, exact: boolean, role?: string, read?: BrowserPageRead) {
+  function elementProbe(name: string, exact: boolean, role?: string) {
     const work = { axTrees: 0, axNodes: 0, layoutTrees: 0, cdpCommands: 0 }
     const query = parseBrowserSnapshotQuery(undefined)
     // Queue one poll at a time. A miss consumes no issued numbers, history or
     // comparison state. Promote the private graph only after it actually matches.
-    return () => ordered(async () => {
-      context.signal?.throwIfAborted()
-      read?.signal.throwIfAborted()
+    return (read: BrowserPageRead) => ordered(async () => {
+      read.signal.throwIfAborted()
       const observed = await capture(undefined, undefined, work)
-      read?.signal.throwIfAborted()
-      context.signal?.throwIfAborted()
+      read.signal.throwIfAborted()
       const { nodes } = observed.graph
       const hit = nodes.findIndex(node => node.ref !== '' && (exact ? node.name === name : node.name.includes(name)) &&
         (role === undefined || node.role === role))
       if (hit < 0) return false
       await preparePublication()
-      read?.signal.throwIfAborted()
+      read.signal.throwIfAborted()
       const start = counter + 1
       for (const node of nodes) if (node.ref) node.ref = nextRef()
       return await publishCapture(observed, query, start, false, read, hit)

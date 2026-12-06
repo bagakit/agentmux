@@ -1,3 +1,4 @@
+import type { BrowserPageRead } from './browser-page-interrupts.js'
 import type { BrowserPageContext } from './browser-page-context.js'
 
 type WaitContext = Pick<BrowserPageContext, 'pageInfo' | 'session' | 'remainingMillis' | 'signal'>
@@ -25,37 +26,60 @@ export async function waitForBrowserCondition<T>(
   context: Pick<WaitContext, 'remainingMillis' | 'signal'>,
   what: string,
   timeoutMs: number,
-  probe: () => Promise<T | false>
+  probe: (read: BrowserPageRead) => Promise<T | false>,
+  call?: BrowserPageRead
 ): Promise<T> {
   // Keep a margin so the reason below reaches the program before the program's own budget ends.
   const left = context.remainingMillis ? context.remainingMillis() - WAIT_RETURN_MARGIN_MS : Infinity
   const budget = Math.max(0, Math.min(timeoutMs, left))
   const capped = budget < timeoutMs
-  const deadline = Date.now() + budget
-  const { signal } = context
-  async function poll() {
-    for (;;) {
-      signal?.throwIfAborted()
-      const result = await probe()
-      if (result !== false) return result
-      if (Date.now() >= deadline) {
-        throw new Error(capped
-          ? `Stopped waiting for ${what} after ${budget}ms because this program's time is almost up. Earlier steps stand; take a snapshot to see the page, then continue in a new program.`
-          : `Timed out after ${timeoutMs}ms waiting for ${what}.`)
-      }
-      await new Promise((resolve) => setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))))
+  const deadline = performance.now() + budget
+  const expired = () => new Error(capped
+    ? `Stopped waiting for ${what} after ${budget}ms because this program's time is almost up. Earlier steps stand; take a snapshot to see the page, then continue in a new program.`
+    : `Timed out after ${timeoutMs}ms waiting for ${what}.`)
+  const timeout = new AbortController()
+  const signal = AbortSignal.any([context.signal, call?.signal, timeout.signal].filter(source => source !== undefined))
+  // Zero permits one current observation. A positive deadline includes the queue
+  // and CDP replies, but cannot retract a match already being persisted.
+  const timer = budget > 0 && budget <= 2 ** 31 - 1 ? setTimeout(() => timeout.abort(expired()), budget) : undefined
+  let committed = false
+  function check() {
+    signal.throwIfAborted()
+    if (budget > 0 && performance.now() >= deadline) throw expired()
+  }
+  const read = {
+    signal,
+    commit() {
+      if (committed) return
+      check()
+      call?.commit()
+      committed = true
+      clearTimeout(timer)
     }
   }
-  if (!signal) return await poll()
-  // The queue or CDP may be busy. Let cancellation reach the caller immediately.
+  async function poll() {
+    for (;;) {
+      check()
+      const result = await probe(read)
+      if (result !== false) {
+        read.commit()
+        return result
+      }
+      signal.throwIfAborted()
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) throw expired()
+      await new Promise(resolve => setTimeout(resolve, Math.min(100, Math.ceil(remaining))))
+    }
+  }
+  // A blocked transport cannot be awaited to deliver cancellation to the script.
   return await new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
     void poll().then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
-  })
+  }).finally(() => clearTimeout(timer))
 }
 
-export async function waitForBrowserLoad(context: WaitContext, timeout: unknown) {
+export async function waitForBrowserLoad(context: WaitContext, timeout: unknown, call?: BrowserPageRead) {
   const { session } = context
   const timeoutMs = typeof timeout === 'number' ? timeout : DEFAULT_WAIT_MS
   // "Loaded" belongs to one document. A readyState read is only kept when the page Main reports
@@ -69,7 +93,7 @@ export async function waitForBrowserLoad(context: WaitContext, timeout: unknown)
     const after = context.pageInfo()
     if (state.result?.value !== 'complete' || after.navigationId !== before.navigationId) return false
     return { url: after.url, navigationId: after.navigationId }
-  })
+  }, call)
 }
 
 export async function waitForBrowserUrl(context: WaitContext, wanted: unknown, timeout: unknown) {
@@ -84,7 +108,7 @@ export async function waitForBrowserUrl(context: WaitContext, wanted: unknown, t
   })
 }
 
-export async function waitForBrowserNetworkIdle(context: WaitContext, timeout: unknown) {
+export async function waitForBrowserNetworkIdle(context: WaitContext, timeout: unknown, call?: BrowserPageRead) {
   const { session } = context
   const timeoutMs = typeof timeout === 'number' ? timeout : DEFAULT_WAIT_MS
   const activeRequests = new Set<string>()
@@ -103,10 +127,14 @@ export async function waitForBrowserNetworkIdle(context: WaitContext, timeout: u
     }
   })
   try {
-    await session.sendCommand('Network.enable')
-    await waitForBrowserCondition(context, 'the network to go quiet', timeoutMs, async () =>
-      activeRequests.size === 0 && Date.now() - lastChange >= NETWORK_IDLE_QUIET_MS
-    )
+    let enabled = false
+    await waitForBrowserCondition(context, 'the network to go quiet', timeoutMs, async () => {
+      if (!enabled) {
+        await session.sendCommand('Network.enable')
+        enabled = true
+      }
+      return activeRequests.size === 0 && Date.now() - lastChange >= NETWORK_IDLE_QUIET_MS
+    }, call)
   } finally {
     stop()
   }

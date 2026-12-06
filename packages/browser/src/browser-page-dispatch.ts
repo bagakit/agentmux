@@ -313,14 +313,14 @@ export function createBrowserPageDispatch(
         const role = typeof options.role === 'string' ? options.role : undefined
         // A substring match takes "Save" for "Save draft"; exact and role say which one is meant.
         return await waitForBrowserCondition(context, `${role ? `a ${role}` : 'an element'} named ${exact ? 'exactly ' : ''}${JSON.stringify(wanted)}`, timeoutMs,
-          observation.elementProbe(wanted, exact, role, scope?.read))
+          observation.elementProbe(wanted, exact, role), scope?.read)
       }
       case 'waitForLoad':
-        return await waitForBrowserLoad(context, args[0])
+        return await waitForBrowserLoad(context, args[0], scope?.read)
       case 'waitForUrl':
         return await waitForBrowserUrl(context, args[0], args[1])
       case 'waitForNetworkIdle':
-        return await waitForBrowserNetworkIdle(context, args[0])
+        return await waitForBrowserNetworkIdle(context, args[0], scope?.read)
       case 'wait': {
         const ms = typeof args[0] === 'number' ? args[0] : 0
         await new Promise((resolve) => setTimeout(resolve, ms))
