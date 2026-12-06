@@ -4,12 +4,6 @@ export const presenceSharedSource = {
     {line:'type MoteQuickPreferencesPort'}, {line:'  moteQuickPreferences?: MoteQuickPreferencesPort'},
     {start:"    const preferences = p.kind === 'quick'",end:'    if (Object.hasOwn(AGENTMUX_RPC_CONTROL_METHODS, method))'}
   ],
-  'apps/host/src/host.ts': [
-    {line:"import { HostMoteQuickPreferences }"}, {line:"import { createHostMotePresence }"},
-    {line:'  let motePresence:'}, {line:'() => motePresence?.dispose()'},
-    {start:'  if (configurationPath && content?.files && moteMain && goals)',end:'  const service = {'},
-    {line:'    ...(moteQuickPreferences ? { moteQuickPreferences } : {}),'}, {line:'    await motePresence?.start()'}
-  ],
   'packages/core/src/agentmux-cli-commands.ts': [
     {line:"  command('space.mote.preferences.read'"}, {line:"  command('space.mote.preferences.save'"}
   ],

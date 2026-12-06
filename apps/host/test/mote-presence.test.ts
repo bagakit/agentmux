@@ -124,7 +124,8 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   const source = { adapterId: 'feishu', accountId: 'ou_private', channelId: 'oc_private' }
   const granted = await rpc.call('context.subscribe', { ...ref, source, userId: 'local', target })
   expect(granted).toMatchObject({ ...ref, source, active: true })
-  const controls = { ...ref, source, executable: true, delegated: false, rules: [] }
+  const controls = { ...ref, source, executable: true, delegated: false, rules: [],
+    context: { receiving: true, read: 'full', retention: 'full', archive: false } }
   expect(await second.call('automation.hooks', { target })).toEqual({ hooks: [{ ...controls, enabled: false }], next: null })
   expect(await rpc.call('automation.hook', { ...ref, target, enabled: true })).toEqual({ ...controls, enabled: true })
   const privateMain = await core.connectAgentMuxRpc({endpoint:{transport:'unix',path:f.socketPath}, credentials})
