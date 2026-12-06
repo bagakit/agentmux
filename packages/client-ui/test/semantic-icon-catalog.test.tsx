@@ -141,3 +141,20 @@ it('keeps the two solid Composer actions independently themeable from ordinary s
     expect(iconShapes(role, { [globalRole]: { kind: 'glyph', glyph: 'x' } })).toBe(ICON_GLYPHS[glyph])
   }
 })
+
+it('distinguishes local and remote home directories at rail size without changing ordinary folders', () => {
+  const local = 'object.home-directory-local', remote = 'object.home-directory-remote'
+  const catalog = getSemanticIconCatalog()
+  for (const [id, glyph] of [[local, 'home-directory-local'], [remote, 'home-directory-remote']] as const) {
+    expect(catalog.icons.find(icon => icon.id === id)).toMatchObject({ groupId: 'object', defaultGlyph: glyph })
+    expect(iconShapes(id)).toMatchObject([['path', { fill: 'currentColor', stroke: 'none' }]])
+    const node = createSemanticIconElement(id, document, { size: 12 })
+    expect(node.querySelector('use')?.getAttribute('href')).toBe(semanticIconHref(id))
+    expect(node.getAttribute('data-icon-animation')).toBeNull()
+  }
+  expect(iconShapes(local)).not.toEqual(iconShapes(remote))
+  const icons = { [remote]: { kind: 'glyph', glyph: 'circle' } } as const
+  expect(iconShapes(remote, icons)).toBe(ICON_GLYPHS.circle)
+  expect(iconShapes(local, icons)).toBe(ICON_GLYPHS['home-directory-local'])
+  expect(iconShapes('object.folder', icons)).toBe(ICON_GLYPHS.folder)
+})
