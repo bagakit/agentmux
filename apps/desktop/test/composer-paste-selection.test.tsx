@@ -216,13 +216,11 @@ it.each([false, true])('file picker preserves its captured insertion and newer e
 })
 
 it.each([false, true])('file drag inserts at the drop caret and remains undoable in Agent/Launcher %s', async launcher => {
-  const first = _hygiene_fixturePath('repo/a.ts')
-  const second = _hygiene_fixturePath('repo/b.ts')
   vi.spyOn(api.ui, 'pathForFile').mockImplementation(file => _hygiene_fixturePath(`repo/${file.name}`))
   await mount(launcher)
   const area = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
-  await select(7)
-  vi.spyOn(area.editor.view, 'posAtCoords').mockReturnValue({ pos: area.editor.state.selection.from, inside: 0 })
+  await select(1, 6)
+  vi.spyOn(area.editor.view, 'posAtCoords').mockReturnValue({ pos: 7, inside: 0 })
   const files = [
     new File(['a'], 'a.ts', { type: 'text/plain' }),
     new File(['b'], 'b.ts', { type: 'text/plain' })
@@ -231,12 +229,12 @@ it.each([false, true])('file drag inserts at the drop caret and remains undoable
   Object.defineProperty(event, 'dataTransfer', { value: { files, types: ['Files'], getData: () => '' } })
   await act(async () => { area.dispatchEvent(event) })
   expect(event.defaultPrevented).toBe(true)
-  await vi.waitFor(() => expect(expandComposerInput(dom.draft(launcher ? 'region' : 'agent-1')!).text).toBe('alpha @a.ts @b.ts omega'))
+  const owner = launcher ? 'region' : 'agent-1'
+  const expected = ['alpha', ...files.map(file => `@${file.name}`), 'omega'].join(' ')
+  await vi.waitFor(() => expect(expandComposerInput(dom.draft(owner)!).text).toBe(expected))
   expect(area.editor.state.selection.from).toBeGreaterThan(7)
   await act(async () => { expect(area.editor.commands.undo()).toBe(true) })
-  expect(dom.draft(launcher ? 'region' : 'agent-1')).toBe('alpha omega')
-  expect(first.split('/').slice(-2)).toEqual(['repo', 'a.ts'])
-  expect(second.split('/').slice(-2)).toEqual(['repo', 'b.ts'])
+  expect(dom.draft(owner)).toBe('alpha omega')
 })
 
 it('capture inserts into the selection rather than appending after the whole draft', async () => {
@@ -313,4 +311,6 @@ it.each([false, true])('cross-paragraph replacement keeps an image boundary, car
   expect(dom.draft(owner)).toBe(seed)
   await act(async () => { expect(area.editor.commands.redo()).toBe(true) })
   expect(dom.draft(owner)).toBe(`${image}\n替换\n新 tail`)
+  expect(area.editor.state.selection.empty).toBe(true)
+  expect(area.editor.state.selection.$from.parent.textContent.slice(area.editor.state.selection.$from.parentOffset)).toBe(' tail')
 })
