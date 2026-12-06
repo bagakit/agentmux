@@ -12,6 +12,8 @@ import { ProjectViewLinks } from './ProjectViewLinks'
 import { useZoneWorktrees } from '../hooks/useZoneWorktrees'
 import { directoryStatus, folderInventoryWorkspace, unrepresentedWorktrees, worktreeKind } from '../lib/zone-worktree-observation'
 import { projectNavigationLabel, projectNavigationView } from '../lib/project-navigation'
+import { ProjectTopicLifecycleDialog, type ProjectTopicLifecycleTarget } from './ProjectTopicLifecycleDialog'
+import { ProjectTopicLifecycleMenu, type ProjectTopicLifecycleAction } from './ProjectTopicLifecycleMenu'
 
 const FolderIcon = semanticIconComponent('object.folder')
 const TopicIcon = semanticIconComponent('object.topic')
@@ -43,6 +45,7 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
   const [editing, setEditing] = useState<{ spaceId: string; topicId: string; submitted?: boolean; source: typeof context.zones[number] } | null>(null)
   const [titleDraft, setTitleDraft] = useState('')
   const [pending, setPending] = useState(false)
+  const [lifecycle, setLifecycle] = useState<{ target: ProjectTopicLifecycleTarget; action: ProjectTopicLifecycleAction } | null>(null)
   const source = context.zones.find(zone => zone.zoneId === context.selectedZoneId)
   const navigationView = projectNavigationView(view, git.snapshot)
   const topics = navigationView === 'topics'
@@ -192,6 +195,7 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
         const title = zone.projectTopic?.title ?? resource?.name ?? zone.directoryPath?.split(/[\\/]/).filter(Boolean).at(-1) ?? zone.workspaceId
         const path = zone.directoryPath && zone.hostId ? displayPath(zone.directoryPath, zone.hostId) : null
         const related = resource && resource.hostId === workspace.hostId && workspaceProjectId(resource) === workspaceProjectId(workspace)
+        const projectTopic = zone.projectTopic
         const relative = path && related ? summarizeRelatedPath(zone.directoryPath!, workspace.repoPath ?? workspace.path, path) : path
         const pathLabel = zone.projectTopic && relative === '.' && resource ? resource.name : relative
         const selected = zone.zoneId === context.selectedZoneId
@@ -204,12 +208,12 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
         const branch = observed ? observed.detached ? 'Detached HEAD' : observed.branch : null
         const gitState = observed || nonGit ? git.stale ? 'stale' : 'current' : 'unknown'
         const pathIssue = directoryStatus(directory)
-        const kindLabel = zone.projectTopic ? 'Topic' : kind === 'home' ? 'Home' : observed ? worktreeKind(observed) : zone.kind === 'directory' && selected && context.files?.rootPath && context.files.directoryPath === zone.directoryPath ? 'Subdirectory' : kind === 'worktree' ? 'Saved worktree' : KIND_LABELS[kind]
+        const kindLabel = zone.projectTopic ? zone.projectTopic.archived ? 'Archived Topic' : 'Topic' : kind === 'home' ? 'Home' : observed ? worktreeKind(observed) : zone.kind === 'directory' && selected && context.files?.rootPath && context.files.directoryPath === zone.directoryPath ? 'Subdirectory' : kind === 'worktree' ? 'Saved worktree' : KIND_LABELS[kind]
         const observation = gitState === 'stale' ? 'Last observed' : null
         const relationship = !observed && !nonGit && kind !== 'home' && kind !== 'unknown' && !pathIssue ? presentUnlisted ? 'Not listed as a worktree here' : 'Git relationship unconfirmed' : null
         const rowIssue = pathIssue ?? relationship ?? (zone.kind === 'unknown' ? 'Resource unconfirmed' : null)
         const KindIcon = kind === 'unknown' ? UnknownIcon : zone.projectTopic ? TopicIcon : kind === 'worktree' ? WorktreeIcon : FolderIcon
-        return <div className="workspace-zone-item" key={zone.zoneId} ref={selected ? selectedItem : undefined}><button type="button" className="workspace-zone-entry" data-zone-id={zone.zoneId} data-zone-kind={kind} data-zone-git-state={gitState}
+        return <div className="workspace-zone-item" key={zone.zoneId} ref={selected ? selectedItem : undefined}><div className="workspace-zone-entry-row"><button type="button" className="workspace-zone-entry" data-zone-id={zone.zoneId} data-zone-kind={kind} data-zone-git-state={gitState}
           aria-pressed={selected} title={[title, branch, detail, zone.zoneId, zone.issue, observation,
             observed || nonGit ? `Git observed: ${new Date(git.snapshot!.checkedAt).toLocaleString()}` : 'Current Git relationship is unconfirmed.',
             zone.kind === 'unknown' ? 'Restore the original Workspace or choose another Zone.' : 'Open the existing Zone workface.'].filter(Boolean).join('\n')}
@@ -225,6 +229,13 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
             titleTooltip={[title, branch, zone.zoneId].filter(Boolean).join('\n')} subtitleTooltip={detail}
             trailing={selected ? <SelectedIcon size={12} aria-label="Selected Zone" /> : null} />
         </button>
+          {projectTopic ? <ProjectTopicLifecycleMenu title={projectTopic.title}
+            {...(projectTopic.archived === undefined ? {} : { archived: projectTopic.archived })}
+            onAction={action => setLifecycle({ action, target: {
+              spaceId: context.spaceId, zoneId: zone.zoneId, topicId: projectTopic.topicId, title: projectTopic.title,
+              ...(projectTopic.archived === undefined ? {} : { archived: projectTopic.archived })
+            } })} /> : null}
+          </div>
           {rowIssue ? <details className="workspace-zone-details"><summary>{rowIssue}{pathIssue && git.directoryStale ? ' · Last checked' : ''}</summary><p>{zone.issue ?? (directory?.kind === 'unavailable' ? directory.reason : pathIssue ? `${zone.directoryPath} — ${pathIssue}. The saved workface is kept.` : presentUnlisted ? 'This directory is present but is not listed as a worktree in this repository. Its Git relationship elsewhere has not been checked.' : 'The current Git relationship of this saved directory has not been confirmed. Files and the original workface remain available when their resource is confirmed.')}
             {zone.directoryPath ? `\n${zone.hostId} · ${zone.directoryPath}` : ''}
             {git.directoryObservation ? `\n${git.directoryStale ? 'Last checked' : 'Checked'} ${new Date(git.directoryObservation.checkedAt).toLocaleString()}.` : ''} Refresh to retry.</p></details> : null}
@@ -233,5 +244,7 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
       {!rows.length ? <p className="workspace-zones-empty">{topics ? 'Use + to start a Topic in the selected directory.' : 'No working directories are saved in this Space.'}</p> : null}
     </div>
     {footer ? <div className="workspace-zones-footer">{footer}</div> : null}
+    <ProjectTopicLifecycleDialog target={lifecycle?.target ?? null} action={lifecycle?.action ?? null}
+      onClose={() => setLifecycle(null)} />
   </section>
 })
