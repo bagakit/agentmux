@@ -73,7 +73,27 @@ try {
   }))
   assert.ok(measurements[1].bytes < measurements[0].bytes)
   assert.equal(measurements[1].commands, measurements[0].commands)
-  console.log(JSON.stringify(measurements))
+  await page.evaluate(() => {
+    for (let i = 120; i <= 200; ++i) {
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.setAttribute('aria-label', 'Option ' + i)
+      document.body.append(input)
+    }
+  })
+  const offset = calls.length
+  const match = await dispatch('waitForElement', ['Option 200', { exact: true, role: 'checkbox' }])
+  const work = calls.slice(offset)
+  assert.equal(work.filter(name => name === 'Accessibility.getFullAXTree').length, 1)
+  assert.equal(work.length, match.observation.work.cdpCommands)
+  assert.equal(match.observation.truncated, true)
+  assert.equal(match.nodes.length, 200)
+  const last = match.nodes.find(node => node.name === 'Option 200')
+  assert.ok(last?.ref)
+  await dispatch('click', [last.ref])
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(':checked')].map(input =>
+    input.getAttribute('aria-label'))), ['Option 59', 'Option 200'])
+  console.log(JSON.stringify({ measurements, wait: match.observation.work }))
 } finally {
   try { await browser?.close() }
   finally { await rm(profile, { recursive: true, force: true, maxRetries: 2 }) }
