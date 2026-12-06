@@ -247,7 +247,7 @@ it('switches to an open page by site in the chosen Profile without recording a s
       })
       expect(menu.querySelectorAll('[role="option"]')).toHaveLength(count)
     }
-    await act(async () => menu.querySelector<HTMLButtonElement>('[role="option"]')!.click())
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     expect(useAppStore.getState().surveyZoneSelection).toMatchObject({ kind: 'page', ...f.pages[0] })
     expect(useAppStore.getState().tabs).toBe(f.tabs)
     expect(create).not.toHaveBeenCalled()
@@ -264,7 +264,7 @@ it('only looks inside the current research list on demand and targets the exact 
   const element = document.createElement('div')
   document.body.append(element)
   const root = createRoot(element)
-  const render = (profileId: string | undefined) => root.render(<SurveyPageFinder active profileId={profileId}
+  const render = (profileId: string | undefined) => root.render(<SurveyPageFinder active profileId={profileId} current={f.pages[1]!}
     pages={new Map()} hints={new Map()} titles={new Map([['whole-research', 'Reading list']])} tabs={tabs}
     tabsByZone={new Map([['whole-research', [f.tab.id]], ['elsewhere', ['other']]])} onPage={onPage} onResearch={onResearch} />)
   try {
@@ -275,10 +275,15 @@ it('only looks inside the current research list on demand and targets the exact 
     const menu = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Switch to an open page"]')!
     expect(menu.querySelectorAll('[role="option"]')).toHaveLength(1)
     expect(menu.textContent).toContain('Reading list')
+    expect(menu.querySelector('[aria-selected="true"]')).toBeNull()
     expect(unrelated).not.toHaveBeenCalled()
     await act(async () => menu.querySelector<HTMLButtonElement>('[role="option"]')!.click())
     expect(onResearch).toHaveBeenCalledWith('whole-research', f.tab.id, f.pages[0])
     expect(onPage).not.toHaveBeenCalled()
+    await act(async () => render(b))
+    await act(async () => trigger.click())
+    expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Reading list')
+    await act(async () => trigger.click())
     members.mockClear()
     await act(async () => render(undefined))
     await act(async () => trigger.click())
