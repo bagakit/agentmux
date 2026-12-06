@@ -61,14 +61,14 @@
 .browser-annotations__handoff > div { display: flex; justify-content: flex-end; gap:var(--sp-2); }
 
 .browser-surface { height: 100%; min-height: 0; display: flex; flex-direction: column; container: browser-pane / inline-size; background: var(--surface-0); }
-.browser-toolbar { min-width: 0; display: flex; align-items: center; gap:var(--sp-1); padding:var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); background: var(--surface-1); }
+.browser-toolbar { --browser-tool-size: 27px; min-width: 0; display: flex; align-items: center; gap:var(--sp-1); padding:var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); background: var(--surface-1); }
 .browser-surface > .browser-toolbar { flex: 0 0 38px; }
 .browser-bookmark-result { flex: none; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-1) var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
 .browser-bookmark-result > svg { flex: none; color: var(--green); }
 .browser-bookmark-result > span, .browser-bookmark-result > button { flex: none; }
 .browser-bookmark-result > code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: inherit; }
 .browser-bookmark-error > code { overflow-wrap: anywhere; }
-.browser-toolbar > button { width: 27px; height: 27px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; cursor: pointer; }
+.browser-toolbar > button { width: var(--browser-tool-size); height: var(--browser-tool-size); flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; cursor: pointer; }
 .browser-toolbar > button:hover:not(:disabled) { color: var(--text); background: var(--surface-3); }
 .browser-toolbar > button:disabled { opacity: .3; cursor: default; }
 .browser-toolbar .browser-operation-status__trigger { flex: none; }
@@ -144,30 +144,33 @@
 @container browser-pane (max-width: 720px) {
   .browser-toolbar > .browser-toolbar__secondary { display: none; }
 }
+/* Stable coordinates through pointer down, selection and release. Keep Back
+   with the address even when the remaining controls need a separate row. */
 @container browser-pane (max-width: 620px) {
-  .browser-toolbar .browser-operation-status:not([data-human-checkpoint]) .browser-operation-status__cue { display: none; }
   .browser-toolbar > label:has(> .browser-zoom) { min-width: 128px; gap: var(--sp-2); padding-inline: var(--sp-3); }
-}
-@container browser-pane (320px < width <= 620px) {
-  /* The original input borrows secondary chrome space only while editing; More, Close and control presence stay reachable. */
-  .browser-toolbar:has(> label input:focus) > :is(.browser-profile-chip, .browser-source-navigation, .browser-toolbar__external, .browser-toolbar__navigation, .browser-toolbar__reload) { display: none; }
-  .browser-toolbar:has(> label input:focus) > label > svg { display: none; }
+  .browser-toolbar > .browser-toolbar__external { display: none; }
 }
 @container browser-pane (max-width: 520px) {
-  .browser-toolbar > :is(.browser-toolbar__navigation, .browser-toolbar__external) { display: none; }
-}
-@container browser-pane (max-width: 380px) {
-  .browser-toolbar { padding-inline: var(--sp-1); }
-  .browser-toolbar > .browser-toolbar__reload { display: none; }
-  .browser-toolbar > :is(label, label:has(> .browser-zoom)) { min-width: 36px; gap: var(--sp-1); padding-inline: var(--sp-1); }
+  .browser-toolbar > .browser-toolbar__navigation + .browser-toolbar__navigation { display: none; }
   .browser-toolbar > label > svg { display: none; }
+}
+@container browser-pane (max-width: 460px) {
+  .browser-surface > .browser-toolbar {
+    flex: none; flex-wrap: wrap; padding-inline: var(--sp-1); reading-flow: flex-visual;
+  }
+  .browser-toolbar > .browser-toolbar__navigation { order: -2; }
+  .browser-toolbar > label {
+    order: -1; flex: 0 0 calc(100% - var(--browser-tool-size) - var(--sp-1));
+  }
+  .browser-toolbar > :is(label, label:has(> .browser-zoom)) { min-width: 0; gap: var(--sp-1); padding-inline: var(--sp-1); }
+  .browser-toolbar .browser-operation-status { margin-inline-start: auto; }
   .browser-toolbar .browser-operation-status__trigger--presence { gap: var(--sp-1); padding-inline: var(--sp-1); }
 }
 @container browser-pane (max-width: 320px) {
-  .browser-surface > .browser-toolbar { flex: none; flex-wrap: wrap; padding-inline: var(--sp-2); reading-flow: flex-visual; }
-  .browser-toolbar > label { order: -1; flex: 0 0 100%; }
-  .browser-toolbar > label > svg { display: inline-flex; }
-  .browser-toolbar > .browser-operation-status { margin-inline-start: auto; }
+  .browser-toolbar > .browser-toolbar__reload { display: none; }
+}
+@container browser-pane (max-width: 260px) {
+  .browser-toolbar .browser-operation-status:not([data-human-checkpoint]) .browser-operation-status__trigger:has(.browser-operation-status__cue) .browser-operation-status__face { display: none; }
 }
 @container browser-pane (max-width: 240px) {
   .browser-toolbar .browser-operation-status[data-phase='idle'][data-control='human'] > .browser-operation-status__trigger:first-child:not(.browser-operation-status__trigger--presence) { display: none; }
