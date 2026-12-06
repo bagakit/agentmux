@@ -110,7 +110,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode,
     linked?: { catalog: DirectoryCatalog | undefined; opened: string[]; runtimeId?: string | undefined; open(folder: OriginalFolderSpace): void }): ReactNode
 }) {
-  const { active, refresh, recheck, stale, reading } = observation
+  const { active, recheck, stale, reading } = observation
   const { mesh, hostIds, opened, label, context } = device
   const [chosen, setChosen] = useState<string>()
   const paths = mesh?.paths ?? []
@@ -122,29 +122,6 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const hostId = active && expanded && selected?.route ? selected.id : undefined
   const [attempt, setAttempt] = useState(0)
   const [read, setRead] = useState<{ hostId: string; folders?: FolderEntry[]; error?: ReadFailure; directoryIssue?: string }>()
-  useEffect(() => {
-    if (!hostId) return
-    const controller = new AbortController()
-    const { signal } = controller
-    const load = async () => {
-      try {
-        const folders = await api.spaceMounts.call('meshFolders', { hostId }, signal)
-        return { hostId, folders }
-      } catch (cause) {
-        // Only a rejected directory parameter warrants another scoped read.
-        if (signal.aborted || (cause as { code?: string } | null)?.code !== 'INVALID_CONTROL_REQUEST') throw cause
-        const folders = await api.spaceMounts.call('meshSpaceIndex', { hostId }, signal)
-        return { hostId, folders, directoryIssue: describeError(cause) }
-      }
-    }
-    observeDeviceRead(signal, load, setRead, (cause, code, retrying) => {
-      const error = { message: describeError(cause), ...(code ? { code } : {}) }
-      setRead(previous => ({ ...(previous?.hostId === hostId ? previous : {}), hostId, error }))
-      if (retrying) recheck()
-    })
-    return () => controller.abort()
-  }, [attempt, hostId])
-
   const current = hostId && read?.hostId === hostId ? read : undefined
   const displayPath = usePathDisplay()
   const pathIssue = useSpaceDevicePaths(device, active, configured, current?.folders?.length ? hostId : undefined, observation.revision)
@@ -169,6 +146,33 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const request = opening?.entry.target.reference.runtimeId === device.runtimeId ? opening : undefined
   const [options, setOptions] = useState<{ folders: OriginalFolderSpace[]; group: boolean; issue?: string | undefined }>()
   const [openError, setOpenError] = useState<string>()
+  const shown = matches || hasResult || !!options || !!openError
+  // Filtering away an incomplete lookup cancels its retry. Searching an
+  // already loaded directory must not start a fresh remote read on return.
+  const suspended = !shown && (!current?.folders || !!current.error)
+  useEffect(() => {
+    if (!hostId || suspended) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const load = async () => {
+      try {
+        const folders = await api.spaceMounts.call('meshFolders', { hostId }, signal)
+        return { hostId, folders }
+      } catch (cause) {
+        // Only a rejected directory parameter warrants another scoped read.
+        if (signal.aborted || (cause as { code?: string } | null)?.code !== 'INVALID_CONTROL_REQUEST') throw cause
+        const folders = await api.spaceMounts.call('meshSpaceIndex', { hostId }, signal)
+        return { hostId, folders, directoryIssue: describeError(cause) }
+      }
+    }
+    observeDeviceRead(signal, load, setRead, (cause, code, retrying) => {
+      const error = { message: describeError(cause), ...(code ? { code } : {}) }
+      setRead(previous => ({ ...(previous?.hostId === hostId ? previous : {}), hostId, error }))
+      if (retrying) recheck()
+    })
+    return () => controller.abort()
+  }, [attempt, hostId, suspended])
+
   useEffect(() => {
     if (!request || !active) return
     const { entry, retained: saved } = request
@@ -227,7 +231,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   }, [request, active])
   const filtering = Boolean(query.trim())
   const collapsed = useAppStore(state => !filtering && !!state.collapsedProjectGroups[navId])
-  if (!matches && !hasResult && !options && !openError) return null
+  if (!shown) return null
 
   const singleHost = hostIds.length === 1
   const qualifier = device.qualifier && <small className="device-qualifier" title={device.qualifier}>{device.qualifier}</small>
@@ -268,7 +272,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
         reading={!current?.folders} empty={current?.folders?.length === 0} readError={current?.error}
         directoryIssue={current?.directoryIssue}
         retry={() => setAttempt(value => value + 1)} />
-        : <MeshNotice summary="Details" action={reading ? 'Checking…' : 'Check again'} busy={reading} onClick={refresh}>
+        : <MeshNotice summary="Details" action={reading ? 'Checking…' : 'Check again'} busy={reading} onClick={recheck}>
           {read?.hostId === selected.id && read.error ? <span>{read.error.message}</span> : null}
           <span>{unconfirmed ? 'Check the current path again.' : 'Still a member. Check AgentMux and the network on the other device.'}</span>
           {selected.lastNeighbor ? <span>Last reported neighbor · {selected.lastNeighbor}</span> : null}
@@ -302,7 +306,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
           hostId={active && (!chosen || chosenPath) && selected?.route ? selected.id : undefined} navigationId={navId}
           actions={meshAction} count={count} filtering={filtering} expanded={!collapsed}
           hint={[routeLabel, selected?.domain, device.runtimeId].filter(Boolean).join('\n')}
-          onUnavailable={() => { if (selected) changePath(selected.id); refresh() }} /> : null}
+          onUnavailable={() => { if (selected) changePath(selected.id); recheck() }} /> : null}
         {sources}
       </nav>
       {hostIds.map(id => renderHost(id, null))}
@@ -362,6 +366,6 @@ function MeshFolderStatus({ deviceLabel, domain, reading, empty, readError, dire
         <button type="button" onClick={retry}>Refresh directory</button>
       </details> : null}
       {reading && !readError ? <p className="space-tree-empty" role="status">Reading original Spaces…</p> : null}
-      {empty ? <p className="space-tree-empty">No folder Spaces registered on this device.</p> : null}
+      {empty && !readError && !directoryIssue ? <p className="space-tree-empty">No folder Spaces registered on this device.</p> : null}
     </div>
 }
