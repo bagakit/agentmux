@@ -28,7 +28,7 @@ async function scene() {
     control: { ...composerSession('agent-' + workspace.id).control, hostId: workspace.hostId } }))
   const tabs = Object.fromEntries(sessions.map((session, index) => { const workspace = workspaces.find(workspace => workspace.path === session.workspacePath && workspace.hostId === session.hostId)!; const tab = createWorkbenchTab('tab-' + index, { kind: 'agent', phase: 'attached', regionId: 'r-' + index, workspaceId: workspace.id, sessionId: session.id }); return [tab.id, tab] }))
   const now = Date.now()
-  useAppStore.setState({ config: { ...composerConfig, workspaces, hosts: [...composerConfig.hosts, { id: 'remote', kind: 'ssh', label: 'Other Host', target: 'private.invalid' } as typeof composerConfig.hosts[number]] },
+  useAppStore.setState({ config: { ...composerConfig, workspaces, hosts: [...composerConfig.hosts, { id: 'remote', kind: 'ssh', label: 'Other Host', hostname: 'private.invalid' }] },
     mainSurface: 'agents', activeWorkspaceId: 'alpha', sessions, tabs,
     layouts: Object.fromEntries(workspaces.map(workspace => [workspace.id, createWorkspaceLayout('g-' + workspace.id, Object.values(tabs).filter(tab => tab.workspaceId === workspace.id).map(tab => tab.id))])),
     timelines: Object.fromEntries(sessions.map(session => [session.id, { agentSessionId: session.id, revision: 1, items: [] }])),
@@ -77,7 +77,7 @@ it('explicit Focus project selection wins over the rail and clear restores Follo
   expect(scope()).toEqual([key('beta')])
   await act(async () => useAppStore.setState({ activeWorkspaceId: 'empty' }))
   expect(scope()).toEqual([key('beta')])
-  await click('[aria-label="Remove Project filter"]')
+  await click('[aria-label="Remove Project filter beta"]')
   expect(scope()).toEqual([key('empty')])
   expect(projectKeys()).toEqual([])
   expect(dom.container.querySelector('.recent-focus__empty')?.textContent).toContain('this project scope')
