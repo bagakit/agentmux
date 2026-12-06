@@ -179,7 +179,9 @@ it('actual Codex reader preserves two consecutive public-composed context-only r
   const f = await fixture('codex', [contextOnly.text, contextOnly.text]); await draw(f)
   const parsed = parseAgentMuxMessagePrefix(contextOnly.text)!; expect(parsed.declaredContexts).toHaveLength(2); expect(parsed.body).toBe('')
   expect(parsed.sourceLabel).toBe(''); expect(parsed.declaredAgentSessionId).toBeNull(); expect(contextOnly.systemContext).not.toContain('First original context.')
-  const headline = 'The user request follows.'
+  const headline = parsed.declarationHeadline!
+  expect(headline).toContain('name --skill')
+  expect(contextOnly.systemContext!.startsWith(headline.replace(/…$/u, ''))).toBe(true)
   for (const id of f.ids) {
     const row = turn(id), contexts = await openProtocol(row, headline); expect(contexts).toHaveLength(2)
     expect(contexts.map(context => context.querySelector('summary')?.textContent)).toEqual(['查看原文 1', '查看原文 2'])

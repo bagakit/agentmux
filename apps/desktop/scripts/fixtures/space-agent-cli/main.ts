@@ -404,8 +404,9 @@ app.whenReady().then(async () => {
       assert.equal(calls.filter(one => one.operation === 'launch').length, count)
       assert.equal(calls.filter(one => one.operation === 'create-resource').length, 1)
       const topic = catalog.spaces.find((one: any) => one.kind === 'topic')
-      const topicOpened = await cli(['agent', 'open', '--executor', 'fixture', '--space', topic.spaceId, '--prompt', 'Topic task', '--operation-id', 'private:topic-open'])
-      const moteOpened = await cli(['agent', 'open', '--executor', 'fixture', '--space', mote.spaceId, '--zone', moteHome[0].zoneId, '--prompt', 'Mote task', '--focus', '--operation-id', 'private:mote-open'])
+      const topicTask = 'Topic task', moteTask = 'Mote task'
+      const topicOpened = await cli(['agent', 'open', '--executor', 'fixture', '--space', topic.spaceId, '--prompt', topicTask, '--operation-id', 'private:topic-open'])
+      const moteOpened = await cli(['agent', 'open', '--executor', 'fixture', '--space', mote.spaceId, '--zone', moteHome[0].zoneId, '--prompt', moteTask, '--focus', '--operation-id', 'private:mote-open'])
       assert.equal(topicOpened.agent.cwd, await fs.realpath(topic.directoryPath))
       assert.equal(moteOpened.agent.cwd, await fs.realpath(mote.directoryPath))
       assert.equal((await state()).activeWorkspaceId, SCRATCH_WORKSPACE_ID)
@@ -490,7 +491,7 @@ app.whenReady().then(async () => {
         // Topic/Mote preparation adds its authentic guide before the first task. The
         // native ready prefix is therefore not adjacent to the short requested prompt.
         // Check a readable frame against this exact original Run's real bytes instead.
-        const expectedBody = 'The user request follows.'
+        const expectedBody = sibling === second ? topicTask : moteTask
         const nativeBody = await client().readRunReplay({ runId: sibling.agent.runId })
         assert.ok(nativeBody.replay.map((chunk: any) => Buffer.from(chunk.dataBytes).toString('utf8')).join('').includes(expectedBody))
         await until(`window.spaceRegionObservation(${JSON.stringify(sibling.to.regionId)}).viewportText.includes(${JSON.stringify(expectedBody)})`)
