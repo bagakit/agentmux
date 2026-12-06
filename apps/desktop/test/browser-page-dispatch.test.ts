@@ -263,11 +263,12 @@ describe('CDP 逃生口必须把协议结果交回 Agent', () => {
 
   it('checks the original action authority after native preparation and releases a denied input', async () => {
     const calls: string[] = []
+    let navigationId = 'original'
     const dispatch = createBrowserPageDispatch({
       session: { frames: new Map(), endedReason: null, frameDiscoveryFailure: null,
         sendCommand: async (method: string) => { calls.push(method); return {} },
         observe: () => () => {}, detach: async () => {} } as unknown as BrowserPageTransport,
-      pageInfo: () => ({ url: 'https://example.invalid/', title: 'form', navigationId: 'original' }),
+      pageInfo: () => ({ url: 'https://example.invalid/', title: 'form', navigationId }),
       gotoUrl: async () => { calls.push('navigate') }, captureScreenshot: async () => ({}),
       readLedger: async () => null, writeLedger: async () => {}, note: () => {},
       beginNativeInput: async () => {
@@ -283,6 +284,10 @@ describe('CDP 逃生口必须把协议结果交回 Agent', () => {
     }
     await expect(dispatch('gotoUrl', ['https://example.invalid/next'], { beforeAction })).rejects.toThrow('Control returned to the user')
     expect(calls).not.toContain('navigate')
+    calls.length = 0
+    await expect(dispatch('cdp', ['Input.insertText'], { beforeAction: () => { navigationId = 'replacement' } }))
+      .rejects.toThrow('original document changed')
+    expect(calls).toEqual(['prepared', 'released'])
     await dispatch('cdp', ['Runtime.evaluate', { expression: '1' }])
     expect(calls.at(-1)).toBe('Runtime.evaluate')
   })
