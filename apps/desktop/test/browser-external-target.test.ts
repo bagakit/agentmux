@@ -512,7 +512,7 @@ async function programOwner(f: Awaited<ReturnType<typeof fixture>>, uploads: imp
   const journal = new BrowserOperationJournal(journalFile)
   const evidence = new BrowserStepEvidenceStore(join(directory, 'evidence'))
   const ledger = new Map<string, any>()
-  const refs = { read: vi.fn(async id => ledger.get(id) ?? null), write: vi.fn(async (id, value) => { ledger.set(id, value) }) }
+  const refs = { read: vi.fn(async id => ledger.get(id) ?? null), write: vi.fn(async (id, value, _warn?: (message: string) => void) => { ledger.set(id, value) }) }
   const page = new ExternalBrowserOwner(f.bridge, { journal, refs, evidence, uploads,
     results: new BrowserResultArtifactStore(join(directory, 'results')),
     validateScreenshot })
@@ -796,7 +796,10 @@ describe('external page owner uses the existing program and journal', () => {
     expect(record?.browserId).toBe(binding.id)
     expect(record?.operator.id).toBe(owner.callerId)
     expect(record?.steps.map(step => [step.sequence, step.method, step.status])).toEqual([[1, 'snapshot', 'completed'], [2, 'click', 'completed'], [3, 'js', 'completed']])
-    expect(o.refs.write).toHaveBeenCalledWith(binding.id, expect.anything())
+    expect(o.refs.write).toHaveBeenCalledOnce()
+    expect(await o.refs.read(binding.id)).toMatchObject({ entries: [
+      { ref: '@e1', role: 'button', name: 'Fixture button', nth: 1 }
+    ] })
     expect(binding.ledgerNavigationId).toBe(binding.navigationId)
     expect(record?.steps[1]?.target).toEqual(expect.objectContaining({ role: 'button', name: 'Fixture button' }))
     expect(record?.steps[0]?.evidence).toHaveLength(1)
@@ -804,6 +807,24 @@ describe('external page owner uses the existing program and journal', () => {
     expect(retained.content).toEqual(expect.objectContaining({ kind: 'page', text: expect.stringContaining('Fixture button') }))
     expect(f.attached.size).toBe(0)
     expect(f.api.tabs.update).not.toHaveBeenCalled(); expect(f.api.windows.update).not.toHaveBeenCalled()
+  })
+  it('reports uncertain durability without losing the installed shared-page refs or repeating the action', async () => {
+    const f = await fixture()
+    const binding = await f.share()
+    const o = await programOwner(f)
+    const store = o.refs.write.getMockImplementation()!
+    const warning = 'The replacement directory could not be synced.'
+    o.refs.write.mockImplementationOnce(async (id, ledger, warn) => {
+      await store(id, ledger)
+      warn?.(warning)
+    })
+    const report = await o.page.runScript(binding.id, 'const page = await snapshot(); await click(page.nodes[0].ref); return page.nodes[0].ref')
+    expect(report).toMatchObject({ result: '@e1', outcome: { kind: 'completed' } })
+    expect(report.runOperation.warning).toContain(warning)
+    expect((await o.journal.get(report.runOperation.id))?.warning).toContain(warning)
+    expect(binding.ledgerNavigationId).toBe(binding.navigationId)
+    expect(await o.refs.read(binding.id)).toMatchObject({ entries: [{ ref: report.result }] })
+    expect(f.counter).toBe(1)
   })
   it('continues the original isolated-world revision for a later operation without adding preparation to a read-only snapshot', async () => {
     const f = await fixture(), binding = await f.share(), o = await programOwner(f), display = await feedbackDocument(f)
