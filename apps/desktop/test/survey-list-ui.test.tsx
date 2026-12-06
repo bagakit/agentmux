@@ -180,7 +180,12 @@ it('[survey-list-ui] an open actual item menu keeps its original CAS baseline wh
   const later = { ...baseline, groups: baseline.groups.map(original => ({ ...original, name: original.name + ' external' })) }
   await write(later)
   await menuItem('Move to group', true); await menuItem('First group')
-  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('changed'))
+  const notice = () => dom.container.querySelector('.survey-page-content > [role="alert"]')
+  await vi.waitFor(() => expect(notice()?.textContent).toContain('changed'))
+  const warning = notice()
+  await act(async () => useAppStore.setState({ surveySidebarCollapsed: true }))
+  expect(notice()).toBe(warning)
+  expect(dom.container.querySelector('.survey-navigation [role="alert"]')).toBeNull()
   expect(organization()).toEqual(later); unchanged(before)
 })
 
