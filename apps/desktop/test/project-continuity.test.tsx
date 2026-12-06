@@ -23,6 +23,8 @@ const topicId = '23456789ABCD', topicZoneId = projectTopicZoneId(topicId)
 const scope = { spaceId, topicZoneId }
 const target = { hostId: tree.hostId, zoneId: workspaceZoneId(spaceId, tree.id), workspaceId: tree.id, workspacePath: tree.path, zonePath: tree.path }
 const link = { kind: 'workface' as const, target, targetSpaceId: spaceId, share: 'workface' as const }
+const secondTarget = { hostId: other.hostId, zoneId: workspaceZoneId(otherSpaceId, other.id), workspaceId: other.id, workspacePath: other.path, zonePath: other.path }
+const secondLink = { kind: 'workface' as const, target: secondTarget, targetSpaceId: otherSpaceId, share: 'workface' as const }
 const original = { ...scope, revision: 1, links: [] }
 const added = { ...scope, revision: 2, links: [link], diskDurability: 'confirmed' as const }
 const show = '[aria-label="Linked views"]'
@@ -51,6 +53,20 @@ async function mount() {
   const call = vi.spyOn(api.topics, 'call')
   await dom.render(panel)
   return { choice, call }
+}
+
+async function mountWithMultipleTargetLocations() {
+  const mounted = await mount()
+  const first = createWorkbenchTab('linked-first', { kind: 'launcher', workspaceId: tree.id, regionId: 'linked-first-region' })
+  first.space = { spaceId, zoneId: target.zoneId }
+  const second = createWorkbenchTab('linked-second', { kind: 'launcher', workspaceId: tree.id, regionId: 'linked-second-region' })
+  second.space = { spaceId, zoneId: target.zoneId }
+  useAppStore.setState(current => ({
+    tabs: { ...current.tabs, [first.id]: first, [second.id]: second },
+    layouts: { ...current.layouts, [tree.id]: createWorkspaceLayout('linked-group', [first.id, second.id]) }
+  }))
+  await dom.render(panel)
+  return { ...mounted, first, second }
 }
 
 describe('Project continuity', () => {
@@ -148,6 +164,93 @@ describe('Project continuity', () => {
     await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({ ...choice }))
     expect(state().agentComposerDrafts).toEqual({ [choice.regionId!]: 'Original unsent input' })
     expect(state().tabs[choice.tabId!]).toBe(beforeTabs[choice.tabId!])
+  })
+
+  it('chooses a confirmed exact workface location before focusing a Zone with multiple Tabs', async () => {
+    const { call, first, second } = await mountWithMultipleTargetLocations()
+    const focus = vi.spyOn(state(), 'executeControl')
+    call.mockResolvedValueOnce({ ...original, revision: 1, links: [link] })
+    await dom.click(show)
+    await dom.click(open)
+    const choices = [...dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Choose exact workface"] button')]
+    expect(choices).toHaveLength(2)
+    await act(async () => choices[1]!.click())
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce())
+    expect(focus.mock.calls[0]![0].target).toMatchObject({
+      tabId: second.id, groupId: 'linked-group', regionId: 'linked-second-region', displayWorkspaceId: tree.id
+    })
+    expect(focus.mock.calls[0]![0].target.tabId).not.toBe(first.id)
+  })
+
+  it('invalidates an open exact-location picker when its link is removed before selection', async () => {
+    const { call } = await mountWithMultipleTargetLocations()
+    const focus = vi.spyOn(state(), 'executeControl')
+    call.mockResolvedValueOnce({ ...original, revision: 1, links: [link] })
+      .mockResolvedValueOnce({ ...original, revision: 2, links: [] })
+    await dom.click(show)
+    await dom.click(open)
+    expect(dom.container.querySelector('[aria-label="Choose exact workface"]')).not.toBeNull()
+    await dom.click('button[title="Remove this link and keep the view"]')
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('topic.project.link', {
+      ...scope, action: 'remove', expectedRevision: 1, link
+    }))
+    expect(dom.container.querySelector('[aria-label="Choose exact workface"]')).toBeNull()
+    expect(focus).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { name: 'first then second', order: [0, 1] as const },
+    { name: 'second then first', order: [1, 0] as const }
+  ])('keeps trail.from stable after a late focus receipt when arriving $name', async ({ order }) => {
+    const { choice, call } = await mount()
+    type ExecuteControl = ReturnType<typeof state>['executeControl']
+    const originalFocus = state().executeControl
+    const focus = vi.spyOn(state(), 'executeControl')
+    const releases: (() => void)[] = []
+    focus.mockImplementation(async (...args: Parameters<ExecuteControl>) => {
+      const result = await originalFocus(...args)
+      await new Promise<void>(resolve => releases.push(resolve))
+      return result
+    })
+    call.mockResolvedValue({ ...original, revision: 1, links: [link, secondLink] })
+    await dom.click(show)
+
+    const links = [...dom.container.querySelectorAll<HTMLButtonElement>('button.project-link-target')]
+    await act(async () => links[order[0]]!.click())
+    await vi.waitFor(() => expect(releases).toHaveLength(1))
+    expect(state().projectViewTrail).toHaveLength(1)
+    expect(state().projectViewTrail[0]!.from).toMatchObject(choice)
+
+    await dom.click('.project-view-back')
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+    expect(state().projectViewTrail).toEqual([])
+    expect(state().workbenchSpaceSelection).toMatchObject(choice)
+
+    await dom.render(panel)
+    await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Linked views"]')).not.toBeNull())
+    const linkedViews = dom.container.querySelector<HTMLButtonElement>('[aria-label="Linked views"]')
+    if (linkedViews?.getAttribute('aria-expanded') !== 'true') await dom.click(show)
+    const nextLinks = [...dom.container.querySelectorAll<HTMLButtonElement>('button.project-link-target')]
+    await act(async () => nextLinks[order[1]]!.click())
+    await vi.waitFor(() => expect(releases).toHaveLength(3))
+    expect(state().projectViewTrail).toHaveLength(1)
+    expect(state().projectViewTrail[0]!.from).toMatchObject(choice)
+    expect(state().projectViewTrail[0]!.to).toBe(order[1] === 0 ? target.zoneId : secondTarget.zoneId)
+
+    releases[0]!()
+    await act(async () => { await Promise.resolve() })
+    expect(state().projectViewTrail).toHaveLength(1)
+    expect(state().projectViewTrail[0]!.to).toBe(order[1] === 0 ? target.zoneId : secondTarget.zoneId)
+
+    releases[1]!()
+    await act(async () => { await Promise.resolve() })
+    expect(state().projectViewTrail).toHaveLength(1)
+    expect(state().projectViewTrail[0]!.to).toBe(order[1] === 0 ? target.zoneId : secondTarget.zoneId)
+
+    releases[2]!()
+    await act(async () => { await Promise.resolve() })
+    expect(state().projectViewTrail).toHaveLength(1)
+    expect(state().projectViewTrail[0]!.to).toBe(order[1] === 0 ? target.zoneId : secondTarget.zoneId)
   })
 
   it('opens the saved Session occurrence with expected identity and rejects a changed Run', async () => {
