@@ -104,21 +104,19 @@ const rect = node => {
 window.spaceTreeGeometry = () => {
   const row = selector => {
     const node = document.querySelector(selector)
-    const icon = node?.querySelector('.project-rail-row__icon, .lucide-folders')
-      ?? node?.parentElement?.querySelector('.space-disclosure__type, .project-rail-row__icon')
-      ?? node?.closest('.space-section-heading')?.querySelector('.space-disclosure__type, .project-rail-row__icon')
-      ?? (selector === '[aria-label="All Topics overview"]'
-        ? document.querySelector('.space-topics-heading > .project-rail-row__icon, .space-topics-heading > .space-disclosure')
-        : null)
+    const icon = node?.querySelector('.project-rail-row__icon')
+      ?? node?.closest('.project-rail-row-shell, .space-section-heading')?.querySelector('.space-disclosure__type, .project-rail-row__icon')
+    const title = node?.querySelector('.project-rail-row__identity, .project-rail-group__label, strong')
     return node && { box: rect(node), icon: rect(icon),
-      title: rect(node.querySelector('.project-rail-row__identity, .project-rail-group__label, strong')),
-      glyph: rect(node.querySelector('.project-rail-row__icon > svg, .project-rail-row__icon > span')),
+      title: rect(title), titleVisible: Boolean(title?.textContent.trim() &&
+        title.checkVisibility({ opacityProperty: true, visibilityProperty: true })),
+      glyph: rect(icon?.querySelector('svg, img') ?? icon?.querySelector('span')),
       activity: rect(node.closest('.project-rail-entry')?.querySelector('.project-activity')), text: node.textContent, label: node.getAttribute('aria-label') }
   }
   const scroll = document.querySelector('.space-tree')
   const rail = document.querySelector('.project-rail')
   const style = getComputedStyle(rail)
-  const edit = document.querySelector('[aria-label="Edit Mote SOUL.md"]')
+  const collaborators = document.querySelector('.space-motes-section [data-mote-directory-view="collaborators"]')
   const focus = document.activeElement
   return {
     width: innerWidth, height: innerHeight,
@@ -129,8 +127,15 @@ window.spaceTreeGeometry = () => {
     standalone: row('[data-workspace-id="standalone"]'), alpha: row('[data-workspace-id="alpha"]'),
     core: row('[data-workspace-id="core"]'), beta: row('[data-workspace-id="beta"]'),
     group: row('.project-rail-group__header'),
-    sections: { motes:row('.space-motes-heading .space-section-label'), topics:row('.space-topics-heading .space-section-label'), folders:row('.space-folders-heading .space-section-label') },
-    edit: rect(edit), header: rect(document.querySelector('.project-rail-titlebar')),
+    sections: { motes:row('.space-motes-heading .space-section-label'), topics:row('.space-topics-heading .space-section-label'),
+      folders:row('[data-folder-host="local"] > .space-section-heading > .space-section-label') },
+    moteAvatarSize: collaborators && parseFloat(getComputedStyle(collaborators).getPropertyValue('--mote-directory-avatar-size')),
+    moteMore: rect(collaborators?.querySelector('.mote-directory-more')),
+    moteNames: [...document.querySelectorAll('.space-mote-row strong')].map(name => ({
+      size: parseFloat(getComputedStyle(name).fontSize), box: rect(name), tile: rect(name.closest('.space-mote-row')),
+      avatar: rect(name.closest('.space-mote-row').querySelector('.project-rail-row__icon'))
+    })),
+    header: rect(document.querySelector('.project-rail-titlebar')),
     scroll: scroll && { box: rect(scroll), scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight,
       scrollTop: scroll.scrollTop, scrollWidth: scroll.scrollWidth, clientWidth: scroll.clientWidth },
     topicCount: document.querySelectorAll('.space-topic-row').length,
@@ -193,7 +198,7 @@ window.spaceTreeIdentityFacts = () => {
 window.spaceVisualRestraint = () => {
   const motes = document.querySelector('.space-motes-section')
   const topics = document.querySelector('.space-topics-section')
-  const folders = document.querySelector('.project-list')
+  const devices = document.querySelector('.space-devices-title')
   const controls = selector => [...document.querySelectorAll(selector)].map(node => {
     const style = getComputedStyle(node)
     return { active:node.classList.contains('sidebar-toggle-button--active'), box:rect(node), fill:style.backgroundColor,
@@ -207,7 +212,7 @@ window.spaceVisualRestraint = () => {
     probe.remove()
     return value
   }
-  return { boundaries:[rect(topics).y - rect(motes).bottom, rect(folders).y - rect(topics).bottom],
+  return { boundaries:[rect(topics).y - rect(motes).bottom, rect(devices).y - rect(topics).bottom],
     rowGap:getComputedStyle(motes).rowGap, sectionContainerGap:getComputedStyle(document.querySelector('.space-topics-tree')).rowGap,
     controls:controls('.project-rail-titlebar .sidebar-toggle-button'), globalControls:controls('[data-global-sidebar-probe] .sidebar-toggle-button'),
     surface2:color('--surface-2'), surface3:color('--surface-3'), indent:parseFloat(getComputedStyle(document.querySelector('.project-rail')).getPropertyValue('--rail-indent')) }
