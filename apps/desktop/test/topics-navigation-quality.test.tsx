@@ -90,9 +90,19 @@ it('reveals a different original Topic directory without navigating or replacing
   await act(async () => useAppStore.setState({ workbenchSpaceSelection: { ...before.workbenchSpaceSelection!, topicId: null, zoneId: null } }))
   await reveal(0)
   expect(element('.file-explorer').dataset.fileRoot).toBe(scratchTopicLogicalPath(topicWorkspace, qualityTopics[0]!))
+  const beforeNoTopic = useAppStore.getState()
+  const readsBeforeNoTopic = vi.mocked(api.files.readDirectory).mock.calls.length
   await act(async () => useAppStore.setState({ workbenchSpaceSelection: { ...before.workbenchSpaceSelection!,
     spaceId: 'another-original-category', topicId: null, zoneId: null } }))
-  expect(element('.file-explorer').dataset.fileRoot).toBe('')
+  await settle()
+  expect(dom.container.querySelector('.file-explorer')).toBeNull()
+  expect(vi.mocked(api.files.readDirectory)).toHaveBeenCalledTimes(readsBeforeNoTopic)
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({
+    spaceId: 'another-original-category', topicId: null, zoneId: null
+  })
+  const afterNoTopic = useAppStore.getState()
+  for (const key of ['tabs', 'layouts', 'sessions', 'agentComposerDrafts', 'agentFocus'] as const)
+    expect(afterNoTopic[key]).toBe(beforeNoTopic[key])
 })
 it('honors an explicit expanded preference on first mount and retains original selection in empty or unconfirmed metadata', async () => {
   seedTopicNavigation({ collapsed: false })
