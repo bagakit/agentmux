@@ -96,6 +96,11 @@ export function sourceAgentLocations(catalog: AgentMuxSpaceCatalog, runtimeId: s
 export type SpaceMountMethods = {
   projectTerminal: { input: import('./project-terminal.js').ProjectTerminalIntent; result: { operationId: string; runId: string } }
   resources: { input: { hostId: string }; result: SpaceMountResources }
+  folderAppearance: {
+    input: (SpaceMountTarget & { resourceHostId: string; repoPath: string })
+      | { hostId: string; workspaceId: string; repoPath: string; expectedRuntimeId?: string }
+    result: { kind: 'repository' | 'directory'; icon: string | null; glyph?: string }
+  }
   pathStyle: { input: { hostId: string; expectedRuntimeId?: string }; result: { runtimeId: string; home: string; copyPathsAsAbsolute?: boolean } }
   meshSpaceIndex: { input: { hostId: string }; result: OriginalFolderIndexEntry[] }
   meshFolders: { input: { hostId: string }; result: OriginalFolderSpace[] }

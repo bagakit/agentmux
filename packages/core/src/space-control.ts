@@ -4,6 +4,11 @@ import type { SplitDirection } from './split-direction-ssot.js'
 /** true requests full names/recap; status reads original metadata and current status without history. */
 export type AgentMuxSpacePresentationSelection = boolean | 'status'
 
+export type AgentMuxSpaceAppearanceSelection = {
+  presentation: 'appearance'
+  target: { spaceId: string } & Partial<Record<Exclude<keyof AgentMuxSpaceSelector, 'spaceId'>, never>>
+}
+
 export type AgentMuxSpaceSelector = {
   spaceId?: string
   zoneId?: string
@@ -373,6 +378,7 @@ export type AgentMuxSpaceControlRequest = Base & (
   | { operation: 'agent.inspect'; agentSessionId: string }
   | { operation: 'space.rename'; tabId: string; name: string | null; expectedNameRevision: number; nameSource?: 'derived' }
   | { operation: 'space.ls'; target: AgentMuxSpaceSelector; presentation?: AgentMuxSpacePresentationSelection; directory?: true }
+  | ({ operation: 'space.inspect' } & AgentMuxSpaceAppearanceSelection)
   | { operation: 'space.inspect'; presentation?: AgentMuxSpacePresentationSelection; target: AgentMuxSpaceSelector | { requestId: string } }
   | { operation: 'agent.open'; content:
       | ({ kind: 'new-agent'; executorId: string; executorRevision?: string; derivedFrom?: { agentSessionId: string; expectedRun: import('./types.js').AgentMuxRunRef }; agentTarget?: AgentMuxSpaceAgentTarget; executionWorkspaceId?: string; toolWorkspaceId?: string; nativeResumeSource?: import('./types.js').AgentNativeResumeSource; prompt?: string } & import('./agent-open-contract.js').AgentOpenLaunchFields)

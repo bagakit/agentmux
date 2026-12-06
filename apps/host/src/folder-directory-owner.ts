@@ -13,25 +13,26 @@ type Context = { signal?: AbortSignal; assertCurrent?(): void | Promise<void> }
 const changed = (): never => { throw new AgentMuxError('The original directory changed. Keep this selection and inspect the same Source directory before another registration.', 'SPACE_DIRECTORY_CHANGED') }
 const same = (a: FolderDirectoryResource, b: FolderDirectoryResource) => a.hostId === b.hostId && a.workspacePath === b.workspacePath && a.projectRootPath === b.projectRootPath &&
   a.witness.realPath === b.witness.realPath && a.witness.device === b.witness.device && a.witness.inode === b.witness.inode
+export async function withDirectory<T>(path: string, context: Context, use: (witness: FolderDirectoryResource['witness'], current: () => Promise<void>) => Promise<T>) {
+  if (!isAbsolute(path)) throw new AgentMuxError('Choose an absolute directory on its original Source.', 'INVALID_CONTROL_REQUEST')
+  context.signal?.throwIfAborted(); await context.assertCurrent?.()
+  const resolved = await localExistingPathWithin(path, '.'), handle = await open(resolved.target, 'r')
+  try {
+    const stat = await handle.stat({ bigint: true })
+    if (!stat.isDirectory()) throw new AgentMuxError('The selected Source path is not a directory. Existing work is retained.', 'SPACE_DIRECTORY_REQUIRED')
+    const witness = { realPath: resolved.target, device: String(stat.dev), inode: String(stat.ino) }
+    const current = async () => {
+      context.signal?.throwIfAborted(); await context.assertCurrent?.()
+      const named = await localExistingPathWithin(path, '.'), check = await open(named.target, 'r')
+      try { const info = await check.stat({ bigint: true }); if (!info.isDirectory() || named.target !== witness.realPath || String(info.dev) !== witness.device || String(info.ino) !== witness.inode) changed() }
+      finally { await check.close() }
+    }
+    await current(); return await use(witness,current)
+  } finally { await handle.close() }
+}
+
 /** Directory IO remains at the original Files owner; these observations grant no execution or sharing rights. */
 export function createHostFolderDirectoryOwner(resources: HostWorkspaceResources, spatial: AgentMuxSpatialStateStore) {
-  async function withDirectory<T>(path: string, context: Context, use: (witness: FolderDirectoryResource['witness'], current: () => Promise<void>) => Promise<T>) {
-    if (!isAbsolute(path)) throw new AgentMuxError('Choose an absolute directory on its original Source.', 'INVALID_CONTROL_REQUEST')
-    context.signal?.throwIfAborted(); await context.assertCurrent?.()
-    const resolved = await localExistingPathWithin(path, '.'), handle = await open(resolved.target, 'r')
-    try {
-      const stat = await handle.stat({ bigint: true })
-      if (!stat.isDirectory()) throw new AgentMuxError('The selected Source path is not a directory. Existing work is retained.', 'SPACE_DIRECTORY_REQUIRED')
-      const witness = { realPath: resolved.target, device: String(stat.dev), inode: String(stat.ino) }
-      const current = async () => {
-        context.signal?.throwIfAborted(); await context.assertCurrent?.()
-        const named = await localExistingPathWithin(path, '.'), check = await open(named.target, 'r')
-        try { const info = await check.stat({ bigint: true }); if (!info.isDirectory() || named.target !== witness.realPath || String(info.dev) !== witness.device || String(info.ino) !== witness.inode) changed() }
-        finally { await check.close() }
-      }
-      await current(); return await use(witness,current)
-    } finally { await handle.close() }
-  }
   function projectRoot(path: string, workspaces: Awaited<ReturnType<HostWorkspaceResources['read']>>['workspaces'], graph: AgentMuxSpatialGraph | undefined) {
     const roots = new Set(workspaces.filter(r => !r.closeout && r.hostId === 'local' && r.path === path).map(r => r.repoPath ?? r.path))
     const zones = new Map(graph?.zones.map(z => [z.zoneId,z])), spaces = new Map(graph?.spaces.map(s => [s.spaceId,s]))

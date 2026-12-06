@@ -378,9 +378,9 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
     describeExecution?(input: import('./agent-open-contract.js').AgentOpenExecutionSelector, context: AgentMuxRpcCallContext): Promise<import('./agent-open-contract.js').AgentOpenExecutionDescription>
   }
   /** Read only original host metadata; topology and execution remain with their Core owners. */
-  spatialPresentation?(input: { graph: import('./spatial-graph.js').AgentMuxSpatialGraph;
-    catalog: import('./space-control.js').AgentMuxSpaceCatalog; target: import('./space-control.js').AgentMuxSpaceSelector;
-    presentation?: import('./space-control.js').AgentMuxSpacePresentationSelection; imageSpaceId?: string },
+  spatialPresentation?(input: { catalog: import('./space-control.js').AgentMuxSpaceCatalog; target: import('./space-control.js').AgentMuxSpaceSelector } & (
+    | { graph: import('./spatial-graph.js').AgentMuxSpatialGraph; presentation?: import('./space-control.js').AgentMuxSpacePresentationSelection; imageSpaceId?: string }
+    | { graph?: never; presentation: 'appearance'; imageSpaceId: string }),
     context: AgentMuxRpcCallContext): Promise<Pick<import('./space-control.js').AgentMuxSpaceCatalog,
       'agentPresentation' | 'motePresentation' | 'appearance' | 'survey'>>
   /** Optional host aggregation of original named owners; Core interprets no host target kinds. */
@@ -1688,6 +1688,26 @@ export class AgentMuxRpcService {
       catch (error) { sourceIssue = { code: error instanceof AgentMuxError ? error.code : 'AGENT_OPEN_CONTRACT_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) } }
       const execution = input.execution ? await this.ports.spatialAgentControl?.describeExecution?.(input.execution, context) : undefined
       return parseAgentOpenDescription({ source: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }, contracts, ...(execution ? { execution } : {}), ...(sourceIssue ? { sourceIssue } : {}) }, input) as AgentMuxRpcResult<M>
+    }
+    if (method === 'space.inspect' && rpcRecord(params).presentation === 'appearance') {
+      const request = rpcControlRequest(method, params)
+      if (request.operation !== 'space.inspect' || request.presentation !== 'appearance')
+        throw new AgentMuxError('Choose an exact original Space for its image.', 'INVALID_CONTROL_REQUEST')
+      if (context.caller || context.routeDelegation || !context.principal?.id || !['user', 'device'].includes(context.principal.kind))
+        throw new AgentMuxError('Space artwork requires the original user or device without an Agent caller or delegated route.', 'CONTROL_PERMISSION_DENIED')
+      context.signal?.throwIfAborted(); await context.assertCurrent?.()
+      if (this.ports.callOriginalCore) return await this.ports.callOriginalCore('local', method, params, context)
+      await this.assertRuntimeFence(context)
+      const { spaceId } = request.target
+      const catalog = await this.ports.spatialState?.readSpaceDirectory(spaceId)
+      if (!catalog?.spaces.length) throw new AgentMuxError('The original Space is unavailable. Refresh this same device.', 'SPACE_RESOURCE_UNAVAILABLE')
+      context.signal?.throwIfAborted()
+      const observed = await this.ports.spatialPresentation?.({ catalog, target: request.target,
+        presentation: 'appearance', imageSpaceId: spaceId }, context)
+      context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)
+      catalog.appearance = observed?.appearance?.length ? observed.appearance
+        : [{ spaceId, issue: 'The original Space image is unconfirmed. Check this device’s presentation service.' }]
+      return rpcControlResult(method, { operation: 'space.inspect', catalog }) as AgentMuxRpcResult<M>
     }
     if (method === 'space.folder.inspect') {
       const input = parseFolderDirectoryInspectInput(params), caller = await this.authenticated(context)

@@ -76,6 +76,8 @@ export function rpcControlRequest(method: keyof typeof AGENTMUX_RPC_CONTROL_METH
   if (method === 'space.inspect' && source.target && typeof source.target === 'object' && Object.hasOwn(source.target, 'requestId')) {
     throw new AgentMuxError('Public inspection uses operationId, independent of JSON-RPC id.', 'INVALID_CONTROL_REQUEST')
   }
+  if (method === 'space.inspect' && source.presentation === 'appearance' && Object.hasOwn(source, 'operationId'))
+    throw new AgentMuxError('Space appearance accepts only a Space target.', 'INVALID_CONTROL_REQUEST')
   const { operationId, ...originalBody } = source
   const body = method.startsWith('goal.') ? goalKeys(originalBody, true) : originalBody
   const explicitId = operationId === undefined ? undefined : rpcString(operationId, 'Operation ID')
@@ -603,6 +605,16 @@ export function parseRpcControlResult(method: keyof typeof AGENTMUX_RPC_CONTROL_
   if (params !== undefined) {
     // Read-only requests may omit an operation ID; compare write identity only when supplied.
     const p = rpcRecord(params), identity = method.startsWith('goal.') ? goalKeys(p, true) : { ...p }
+    if (result.operation === 'space.inspect' && p.presentation === 'appearance') {
+      const { catalog } = result, spaceId = rpcRecord(p.target).spaceId
+      const bound = new Set(catalog.bindings.map(binding => binding.zoneId))
+      if (presentation !== undefined || result.request || catalog.tabs.length || catalog.regions.length || catalog.locations.length ||
+          catalog.projectGroups || catalog.agentPresentation || catalog.motePresentation || catalog.survey ||
+          catalog.bindings.some(binding => binding.spaceId !== spaceId) || catalog.zones.length !== bound.size || catalog.zones.some(zone => !bound.has(zone.zoneId)) ||
+          catalog.spaces.length !== 1 || catalog.spaces[0]?.spaceId !== spaceId || catalog.appearance?.length !== 1 ||
+          catalog.appearance[0]?.spaceId !== spaceId || catalog.appearance[0]?.activities)
+        throw new AgentMuxError('The original device returned unrelated data for a Space appearance request.', 'CONTROL_PROTOCOL_ERROR')
+    }
     if (result.operation === 'space.ls' && p.directory === true &&
         (result.catalog.tabs.length || result.catalog.regions.length || result.catalog.locations.length || presentation !== undefined)) {
       throw new AgentMuxError('The original device returned workface data for a Space directory request. Check the AgentMux version on that device.', 'CONTROL_PROTOCOL_ERROR')

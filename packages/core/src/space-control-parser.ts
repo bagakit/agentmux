@@ -268,6 +268,10 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
   } else if (operation === 'agent.inspect') {
     fields(source, ['schemaVersion', 'requestId', 'operation', 'agentSessionId'], code)
     request = { ...base, operation, agentSessionId: spaceControlId(source.agentSessionId, 'Agent Session', code) }
+  } else if (operation === 'space.inspect' && source.presentation === 'appearance') {
+    fields(source, ['schemaVersion', 'requestId', 'operation', 'target', 'presentation'], code)
+    const target = fields(source.target, ['spaceId'], code)
+    request = { ...base, operation, presentation: 'appearance', target: { spaceId: spaceControlId(target.spaceId, 'Space', code, true) } }
   } else if (operation === 'space.ls' || operation === 'space.inspect') {
     fields(source, ['schemaVersion', 'requestId', 'operation', 'target', 'presentation', ...(operation === 'space.ls' ? ['directory'] : [])], code)
     if (source.directory !== undefined && (source.directory !== true || source.presentation !== undefined)) fail('A Space directory read cannot include workface presentation.', code)
@@ -280,7 +284,8 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
       const target = selector(source.target, code)
       if (operation === 'space.inspect' && !['spaceId', 'zoneId', 'tabId', 'regionId'].some(key => Object.hasOwn(target, key))) fail('Space inspect requires one exact Space, Zone, Tab, Region, or Request.', code)
       if (operation === 'space.ls' && (target.tabId || target.regionId || Object.keys(target).length > 1)) fail('Space ls accepts one Space or Zone filter.', code)
-      request = { ...base, operation, target, ...presentation, ...directory }
+      request = operation === 'space.ls' ? { ...base, operation, target, ...presentation, ...directory }
+        : { ...base, operation, target, ...presentation }
     }
   } else if (operation === 'space.bind' || operation === 'space.unbind') {
     fields(source, ['schemaVersion', 'requestId', 'operation', 'binding'], code)

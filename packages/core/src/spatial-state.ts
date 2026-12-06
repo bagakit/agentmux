@@ -47,6 +47,7 @@ type SpatialIndexCache<T> = { current?: { stamp: string; load: Promise<T> } | un
 type NameHistorySnapshot = { stamp: string; all: AgentMuxNameChangeRecord[]; byTarget: Map<string, AgentMuxNameChangeRecord[]> };
 type SpaceAgentSnapshot = {
   spaces: Map<string, SpatialSpace>; zones: Map<string, SpatialZone>; bindings: Set<string>;
+  zonesBySpace: Map<string, string[]>;
   regions: Map<string, SpatialRegion>; resources: AgentMuxSpatialGraph['resources'];
   terminalRuns: Map<string, Set<string>>;
   folders: Map<string, ReturnType<typeof folderDirectoryFacts>>; mainAdmission: ReturnType<typeof indexMoteMainAdmissions>;
@@ -295,6 +296,14 @@ export class AgentMuxSpatialStateStore {
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
     throw new AgentMuxError('The original topology document is missing and its retained original remains available. Restore that owner; no empty topology was initialized.', 'SPATIAL_STATE_READ_UNCONFIRMED');
   }
+  /** Exact Space metadata shares the stable point index. Never project Agent workfaces for an image. */
+  async readSpaceDirectory(spaceId: string): Promise<import('./space-control.js').AgentMuxSpaceCatalog | null> {
+    return await this.readSpatialPoint(snapshot => {
+      const space = snapshot.spaces.get(spaceId), ids = snapshot.zonesBySpace.get(spaceId) ?? [];
+      return structuredClone({ spaces: space ? [space] : [], zones: ids.map(id => snapshot.zones.get(id)!),
+        bindings: ids.map(zoneId => ({ spaceId, zoneId })), tabs: [], regions: [], locations: [] });
+    });
+  }
   async readSpaceZone(zoneId: string, spaceId?: string) {
     return await this.readSpatialPoint(snapshot => {
       const zone = snapshot.zones.get(zoneId), space = spaceId && snapshot.spaces.get(spaceId);
@@ -400,8 +409,10 @@ export class AgentMuxSpatialStateStore {
     const { graph } = this.decode(await file.readFile('utf8'));
     const index: SpaceAgentIndex = new Map(graph.spaces.map(space => [space.spaceId, { kind: space.kind, agents: new Set<string>(), regions: new Map() }]));
     const terminalRuns = new Map<string, Set<string>>();
-    const spacesByZone = new Map<string, string[]>();
+    const spacesByZone = new Map<string, string[]>(), zonesBySpace = new Map<string, string[]>();
     for (const binding of graph.bindings) {
+      const bound = zonesBySpace.get(binding.spaceId) ?? [];
+      bound.push(binding.zoneId); zonesBySpace.set(binding.spaceId, bound);
       const spaces = spacesByZone.get(binding.zoneId) ?? [];
       spaces.push(binding.spaceId); spacesByZone.set(binding.zoneId, spaces);
     }
@@ -451,7 +462,7 @@ export class AgentMuxSpatialStateStore {
     const owned = folderDirectoryFacts(graph, { spaces, zones, bindings }), folders: SpaceAgentSnapshot['folders'] = new Map();
     for (const folder of owned.folders) folders.set(folderDirectoryResourceKey(folder.resource.id), { folders: [folder], issues: [] });
     for (const issue of owned.issues) folders.set(issue.key, { folders: [], issues: [issue] });
-    return { spaces, zones, bindings, mainAdmission: indexMoteMainAdmissions(graph),
+    return { spaces, zones, bindings, zonesBySpace, mainAdmission: indexMoteMainAdmissions(graph),
       regions: new Map(graph.regions.map(region => [region.regionId, region])), terminalRuns, folders,
       resources: Object.fromEntries(Object.entries(graph.resources).filter(([key]) =>
         key === TAKEOVER_CANCELLATION_RESOURCE || key.startsWith('zone:'))),

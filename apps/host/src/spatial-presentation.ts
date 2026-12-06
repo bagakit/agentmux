@@ -15,22 +15,67 @@ import { configuredAgentFallbackLabel, readPresentationConfiguration, type Prese
 import { ScratchTopics } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID, workspaceOwnsSessionPath } from './mote-topic-model.js'
 import { directoryIdentity, homeZoneId } from './mote-model.js'
+import type { HostWorkspaceResources } from './workspace-resources.js'
+import { withDirectory } from './folder-directory-owner.js'
+import { projectAppearance } from './project-appearance.js'
+import { resizeProjectIcon } from './project-icon-resize.js'
 import { createHostMoteAvatarRead } from './mote-avatar-read.js'
 
 type Client = AgentMuxClient | AgentMuxHostedClient
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const emptyConfiguration = (): PresentationConfiguration => ({ workspaces: [], executors: {}, appearance: {} })
 /** Original durable positions + fresh Core facts. This owner has no screen or configuration store. */
-export function createHostSpatialPresentation(options: { configurationPath?: string; clients(): readonly { hostId: string; client: Client }[] }): NonNullable<AgentMuxRpcServiceOptions['spatialPresentation']> {
+export function createHostSpatialPresentation(options: { configurationPath?: string; resources?: HostWorkspaceResources; clients(): readonly { hostId: string; client: Client }[] }): NonNullable<AgentMuxRpcServiceOptions['spatialPresentation']> {
   const topics = new ScratchTopics()
-  return async ({ graph, catalog, target, imageSpaceId, presentation: requestedPresentation = true }, context) => {
+  return async (input, context) => {
+    const { catalog, target, imageSpaceId, presentation: requestedPresentation = true } = input
     context.signal?.throwIfAborted()
+    // An independent Host may have no Agent presentation configuration. Resolve
+    // Folder artwork and its local choice from the same original resource read.
+    if (input.presentation === 'appearance' && catalog.spaces[0]?.kind === 'folder') {
+      const { spaceId } = catalog.spaces[0]
+      if (options.resources && spaceId === imageSpaceId) {
+        try {
+          const result = await readFolderAppearance(options.resources, catalog, context)
+          if (result) return { appearance: [{ spaceId, ...result }] }
+        } catch { context.signal?.throwIfAborted() }
+      }
+      return { appearance: [{ spaceId, issue: 'The original Folder resource or image is unconfirmed. Refresh its registration on this device.' }] }
+    }
     let configuration = emptyConfiguration(), configurationIssue: string | undefined
     try {
       if (options.configurationPath) configuration = await readPresentationConfiguration(options.configurationPath)
       else configurationIssue = 'The original Workspace presentation configuration is unavailable. Original spatial references and Agent input remain available.'
     } catch (error) { configurationIssue = message(error) }
     context.signal?.throwIfAborted()
+    const readAppearance = () => Promise.all(catalog.spaces.map(async space => {
+      context.signal?.throwIfAborted()
+      const choice = configuration.appearance.spaceObjectIcons?.[space.spaceId]
+      const base = { spaceId: space.spaceId, ...(configurationIssue ? { issue: configurationIssue } : {}) }
+      if (typeof choice === 'string') return { ...base, glyph: choice }
+      if (choice && typeof choice === 'object' && !Array.isArray(choice)) {
+        const value = choice as Record<string, unknown>
+        if (value.kind === 'face') return { ...base, parts: Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) }
+        const image = value.kind === 'series' ? value.image : choice
+        if (image && typeof image === 'object' && !Array.isArray(image) && typeof (image as Record<string, unknown>).fileName === 'string') {
+          const revision = (image as Record<string, unknown>).fileName as string
+          if (imageSpaceId === space.spaceId && options.configurationPath && space.topicId) {
+            try {
+              const workspace = configuration.workspaces.find(value => value.id === SCRATCH_WORKSPACE_ID && value.hostId === space.hostId)
+              if (workspace) {
+                const read = await createHostMoteAvatarRead({ configurationPath: options.configurationPath }).read({ workspaceId: workspace.id, topicId: space.topicId, objectKey: space.spaceId })
+                context.signal?.throwIfAborted()
+                return { ...base, image: { dataUrl: read.image?.dataUrl ?? null, revision }, ...(read.issues.length ? { issue: read.issues.join('\n') } : {}) }
+              }
+            } catch (error) { context.signal?.throwIfAborted(); return { ...base, image: { dataUrl: null, revision }, issue: message(error) } }
+          }
+          return { ...base, image: { dataUrl: null, revision } }
+        }
+      }
+      return { ...base, ...(space.kind === 'folder' ? { preset: 'project' } : {}) }
+    }))
+    if (input.presentation === 'appearance') return { appearance: await readAppearance() }
+    const { graph } = input
     const names = displayLabelDocument(graph).labels
     const zones = new Map(catalog.zones.map(zone => [zone.zoneId, zone])), tabs = new Map(catalog.tabs.map(tab => [tab.tabId, tab]))
     const spaces = new Map(catalog.spaces.map(space => [space.spaceId, space]))
@@ -192,33 +237,45 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       } catch (error) { context.signal?.throwIfAborted(); return { spaceId: space.spaceId, content, quickMode: { status: 'unconfirmed' as const, message: message(error) }, conversation: null, issue: message(error) } }
     }))
     context.signal?.throwIfAborted()
-    const appearance = await Promise.all(catalog.spaces.map(async space => {
-      context.signal?.throwIfAborted()
-      const choice = configuration.appearance.spaceObjectIcons?.[space.spaceId]
-      const base = { spaceId: space.spaceId, ...(configurationIssue ? { issue: configurationIssue } : {}) }
-      if (typeof choice === 'string') return { ...base, glyph: choice }
-      if (choice && typeof choice === 'object' && !Array.isArray(choice)) {
-        const value = choice as Record<string, unknown>
-        if (value.kind === 'face') return { ...base, parts: Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) }
-        const image = value.kind === 'series' ? value.image : choice
-        if (image && typeof image === 'object' && !Array.isArray(image) && typeof (image as Record<string, unknown>).fileName === 'string') {
-          const revision = (image as Record<string, unknown>).fileName as string
-          if (imageSpaceId === space.spaceId && options.configurationPath && space.topicId) {
-            try {
-              const workspace = configuration.workspaces.find(value => value.id === SCRATCH_WORKSPACE_ID && value.hostId === space.hostId)
-              if (workspace) {
-                const read = await createHostMoteAvatarRead({ configurationPath: options.configurationPath }).read({ workspaceId: workspace.id, topicId: space.topicId, objectKey: space.spaceId })
-                context.signal?.throwIfAborted()
-                return { ...base, image: { dataUrl: read.image?.dataUrl ?? null, revision }, ...(read.issues.length ? { issue: read.issues.join('\n') } : {}) }
-              }
-            } catch (error) { context.signal?.throwIfAborted(); return { ...base, image: { dataUrl: null, revision }, issue: message(error) } }
-          }
-          return { ...base, image: { dataUrl: null, revision } }
-        }
-      }
-      return { ...base, ...(space.kind === 'folder' ? { preset: 'project' } : {}) }
-    }))
+    const appearance = await readAppearance()
     context.signal?.throwIfAborted()
     return { agentPresentation: orderFocusPresentation(agentPresentation, resolveFocusRecentActivityHours(configuration.focus?.recentActivityHours) * 3_600_000), motePresentation, appearance }
   }
+}
+
+/** A Space can group worktrees or link other Zones. Only a confirmed local
+ * workspace rooted at this exact project can authorize reading its contents. */
+async function readFolderAppearance(resources: HostWorkspaceResources, catalog: import('@agentmux/core').AgentMuxSpaceCatalog,
+  context: import('@agentmux/core').AgentMuxRpcCallContext) {
+  const space = catalog.spaces[0]
+  if (catalog.spaces.length !== 1 || !space || space.issue || space.hostId !== 'local') return
+  const root = space.directoryPath
+  const matches = catalog.zones.filter(zone => !zone.issue && zone.hostId === 'local' && zone.kind === 'directory' &&
+    zone.workspaceId !== SCRATCH_WORKSPACE_ID && zone.directoryPath === root)
+  const zone = matches[0]
+  if (matches.length !== 1 || !zone || !catalog.bindings.some(b => b.spaceId === space.spaceId && b.zoneId === zone.zoneId)) return
+  const original = async () => {
+    context.signal?.throwIfAborted()
+    const { complete, workspaces, selectedFolder, selectedIcon } = await resources.read(zone.workspaceId, space.spaceId)
+    const matching = workspaces.filter(item => item.id === zone.workspaceId)
+    const workspace = matching[0]
+    if (!complete || matching.length !== 1 || !workspace || workspace.hostId !== 'local' || workspace.closeout ||
+        workspace.path !== root || (workspace.repoPath ?? workspace.path) !== root ||
+        selectedFolder && (selectedFolder.spaceId !== space.spaceId || selectedFolder.zoneId !== zone.zoneId)) return
+    return { witness: selectedFolder?.directory.witness, selectedIcon }
+  }
+  const resource = await original()
+  if (!resource) return
+  if (typeof resource.selectedIcon === 'string') return { glyph: resource.selectedIcon }
+  if (resource.selectedIcon !== undefined) return
+  return await withDirectory(root, context, async (directory, current) => {
+    const same = ({ witness }: typeof resource) => !witness || witness.realPath === directory.realPath &&
+      witness.device === directory.device && witness.inode === directory.inode
+    if (!same(resource)) return
+    const appearance = await projectAppearance(directory.realPath, resizeProjectIcon, undefined, context.signal)
+    const latest = await original()
+    if (!latest || latest.selectedIcon !== undefined || !!latest.witness !== !!resource.witness || !same(latest)) return
+    await current()
+    return { preset: appearance.kind, image: { dataUrl: appearance.icon } }
+  })
 }

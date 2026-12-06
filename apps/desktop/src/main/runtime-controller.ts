@@ -18,6 +18,7 @@ import type { OriginalFolderSpace, SpaceMountSourceTarget, SpaceMountTarget, Spa
 import type { LinkedMoteAddress } from '../shared/linked-mote.js'
 import { readLinkedMoteSource } from './linked-mote-source.js'
 import { parseMoteAvatarWriteResult } from '@agentmux/core/mote-avatar-write'
+import { directoryIdentity } from '@agentmux/core/space-identity'
 import { originalFolderSpaces, SOURCE_AGENT_LOCATIONS_UNSUPPORTED, sourceAgentLocations, sourcePositionKey, type SpaceMountMethods } from '../shared/space-mount.js'
 import { SOURCE_FILES_METHODS, type SourceFilesMethod, type SourceFilesResult, type SourceFilesSelection } from '../shared/source-files.js'
 import { resolveSourceFiles } from './source-files.js'
@@ -3176,6 +3177,38 @@ export class RuntimeController {
       return { hostId, runtimeId: owner.runtimeId, workspaces: snapshot.workspaces, ...(workspaceIssue ? { workspaceIssue } : {}) }
     })
   }
+  /** Visible Folder artwork is scoped to the selected carrier. Never race alternate
+   * devices or turn this weak read into a saved SSH connection attempt. */
+  async spaceFolderAppearance(input: SpaceMountMethods['folderAppearance']['input'], signal: AbortSignal): Promise<SpaceMountMethods['folderAppearance']['result']> {
+    signal.throwIfAborted()
+    const unavailable = () => new AgentMuxError('The original device could not confirm this Folder image. Refresh the selected device.', 'CONTROL_UNAVAILABLE')
+    if ('reference' in input && input.resourceHostId !== 'local') throw unavailable()
+    const { hostId, repoPath } = input
+    const spaceId = 'reference' in input ? input.reference.spaceId : directoryIdentity('local', repoPath)
+    const expected = 'reference' in input ? input.reference.runtimeId : input.expectedRuntimeId
+    const source = readMeshSpaceSource(hostId)
+    const carrier = this.spaceMountHost(hostId)
+    const fence = carrier.readingFence()
+    if (source) {
+      if (source.runtimeId !== expected) throw unavailable()
+    } else {
+      if (!fence || expected && fence.runtimeId !== expected) throw unavailable()
+      if (hostId !== 'local' && this.hosts.get(hostId)?.client.remoteTransportObservation?.()?.state !== 'connected') throw unavailable()
+    }
+    const { catalog } = await carrier.rpc.call('space.inspect', { target: { spaceId }, presentation: 'appearance' },
+      { signal, ...(fence ? { runtimeFence: fence } : {}) })
+    signal.throwIfAborted()
+    carrier.assertCurrent()
+    const current = carrier.readingFence()
+    if (fence && (current?.runtimeId !== fence.runtimeId || current.ownerInstanceId !== fence.ownerInstanceId)) throw unavailable()
+    const space = catalog.spaces[0], item = catalog.appearance?.[0]
+    if (catalog.spaces.length !== 1 || space?.spaceId !== spaceId || space.kind !== 'folder' || space.hostId !== 'local' ||
+        space.directoryPath !== repoPath || item?.spaceId !== spaceId || item.issue) throw unavailable()
+    if (item.glyph) return { kind: 'directory', icon: null, glyph: item.glyph }
+    if (!item.image || item.preset !== 'repository' && item.preset !== 'directory') throw unavailable()
+    return { kind: item.preset, icon: item.image.dataUrl }
+  }
+
   async spacePathStyle(hostId: string, expectedRuntimeId?: string, signal?: AbortSignal) {
     return this.readOriginal(hostId, expectedRuntimeId, signal, async (carrier, attempt) => {
       // Hold the same authenticated Mesh connection until both observations settle.

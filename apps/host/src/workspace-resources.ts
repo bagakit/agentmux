@@ -9,13 +9,16 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 export type HostWorkspaceResources = ReturnType<typeof createHostWorkspaceResources>
 /** One read-only resource resolver shared by Source discovery, Files and Folder admission. */
 export function createHostWorkspaceResources(configurationPath: string, spatial?: Pick<AgentMuxSpatialStateStore, 'read'> & Partial<Pick<AgentMuxSpatialStateStore, 'readFolderDirectories'>>, runtimeId?: () => string) {
-  async function read(workspaceId?: string) {
+  async function read(workspaceId?: string, imageSpaceId?: string) {
     const workspaces: Array<WorkspaceRecord & { name: string }> = [], issues: Array<{ code: string; message: string }> = []
     let complete = true
-    let noteRecoveryRoots: unknown
+    let selectedFolder: ReturnType<typeof folderDirectoryFacts>['folders'][number] | undefined
+    let noteRecoveryRoots: unknown, selectedIcon: unknown
     try {
       const raw = await readOriginalMoteConfiguration(configurationPath)
       if (!object(raw) || !Array.isArray(raw.workspaces)) throw Error('The original Workspace configuration is unreadable.')
+      if (imageSpaceId && object(raw.appearance) && object(raw.appearance.spaceObjectIcons))
+        selectedIcon = raw.appearance.spaceObjectIcons[imageSpaceId]
       if (object(raw.notes)) noteRecoveryRoots = raw.notes.recoveryRoots
       for (const value of raw.workspaces) {
         if (!object(value) || ![value.id, value.hostId, value.path].every(item => typeof item === 'string' && item !== '') || value.repoPath !== undefined && typeof value.repoPath !== 'string') {
@@ -40,6 +43,7 @@ export function createHostWorkspaceResources(configurationPath: string, spatial?
       for (const fact of owned.folders) {
         if (runtimeId && fact.runtimeId !== runtimeId()) { complete = false; issues.push({ code: 'RUNTIME_OWNER_MISMATCH', message: 'The saved Folder belongs to another original Core Runtime. Its reference is retained; no current resource was substituted.' }); continue }
         const { resource } = fact
+        if (resource.id === workspaceId) selectedFolder = fact
         const configured = byId.get(resource.id) ?? []
         if (!configured.length) workspaces.push(resource)
         else if (configured.length !== 1 || configured[0]!.hostId !== resource.hostId || configured[0]!.path !== resource.path ||
@@ -50,7 +54,8 @@ export function createHostWorkspaceResources(configurationPath: string, spatial?
         }
       }
     } catch (cause) { complete = false; issues.push({ code: 'SPACE_RESOURCE_UNAVAILABLE', message: cause instanceof Error ? cause.message : String(cause) }) }
-    return { workspaces, complete, issues, ...(noteRecoveryRoots === undefined ? {} : { noteRecoveryRoots }) }
+    return { workspaces, complete, issues, ...(imageSpaceId ? { selectedFolder, selectedIcon } : {}),
+      ...(noteRecoveryRoots === undefined ? {} : { noteRecoveryRoots }) }
   }
   async function folder(workspaceId: string): Promise<FolderSpaceResource> {
     const current = await read(), matches = current.workspaces.filter(value => value.id === workspaceId && !value.closeout)

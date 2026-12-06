@@ -32,7 +32,7 @@ export function sourceTarget(p: Record<string, unknown>): import('../shared/spac
 export function registerSpaceMountIpc(ports: {
   handle<T extends unknown[], R>(channel: string, listener: (event: IpcMainInvokeEvent, ...values: T) => R | Promise<R>): void
   config?(): AppConfig
-  runtime: Pick<RuntimeController, 'callOriginalCore' | 'subscribeOriginalCore' | 'openProjectTerminal' | 'openProjectTerminalSurface' | 'openMountedSpaceMember' | 'spaceMountResources' | 'readMountedMoteLink' | 'readMountedMoteAvatar' | 'spaceMountAgentLocations' | 'describeMountedSpace' | 'mountedSpaceHostChoices' | 'mountedSpaceRouteChoices' | 'mountedSpaceRouteExecutors' | 'registerFolderSpace' | 'inspectFolderSpace' | 'readMountedSpace' | 'applyMountedSpace' | 'watchMountedSpace' | 'mountedSpaceExecutors' | 'mountedLaunchSkills' | 'openMountedSpace' | 'inspectMountedSpaceRequest' | 'continueMountedSpaceExecution' | 'watchMountedSpaceSessions' | 'inspectMountedMemberName' | 'changeMountedMemberName' | 'inspectOriginalAgentName' | 'changeOriginalAgentName'> & Partial<Pick<RuntimeController, 'spacePathStyle' | 'meshSpaceMountTransport' | 'meshFolderSpaces' | 'meshSpaceIndex'>>
+  runtime: Pick<RuntimeController, 'callOriginalCore' | 'subscribeOriginalCore' | 'openProjectTerminal' | 'openProjectTerminalSurface' | 'openMountedSpaceMember' | 'spaceMountResources' | 'readMountedMoteLink' | 'readMountedMoteAvatar' | 'spaceMountAgentLocations' | 'describeMountedSpace' | 'mountedSpaceHostChoices' | 'mountedSpaceRouteChoices' | 'mountedSpaceRouteExecutors' | 'registerFolderSpace' | 'inspectFolderSpace' | 'readMountedSpace' | 'applyMountedSpace' | 'watchMountedSpace' | 'mountedSpaceExecutors' | 'mountedLaunchSkills' | 'openMountedSpace' | 'inspectMountedSpaceRequest' | 'continueMountedSpaceExecution' | 'watchMountedSpaceSessions' | 'inspectMountedMemberName' | 'changeMountedMemberName' | 'inspectOriginalAgentName' | 'changeOriginalAgentName'> & Partial<Pick<RuntimeController, 'spaceFolderAppearance' | 'spacePathStyle' | 'meshSpaceMountTransport' | 'meshFolderSpaces' | 'meshSpaceIndex'>>
 }) {
   const reads = new SessionHistoryReadOwners()
   const close = sourceWorkbenchClosePort({
@@ -76,6 +76,29 @@ export function registerSpaceMountIpc(ports: {
       catch (cause) { if (obtained) return obtained; throw cause }
     }
     return await reads.read(event.sender, token, async signal => {
+    if (method === 'folderAppearance' && ports.runtime.spaceFolderAppearance) {
+      const p = fields(value, ['hostId', 'reference', 'resourceHostId', 'repoPath', 'workspaceId', 'expectedRuntimeId'])
+      const hostId = host(p.hostId), repoPath = host(p.repoPath)
+      if (p.reference !== undefined) {
+        fields(p, ['hostId', 'reference', 'resourceHostId', 'repoPath'])
+        return await ports.runtime.spaceFolderAppearance({ hostId, repoPath, reference: parseSpaceAuthorityRef(p.reference),
+          resourceHostId: host(p.resourceHostId) }, signal)
+      }
+      fields(p, ['hostId', 'workspaceId', 'repoPath', 'expectedRuntimeId'])
+      const workspaceId = host(p.workspaceId)
+      const selected = () => {
+        const config = ports.config?.(), carrier = config?.hosts.find(item => item.id === hostId)
+        const workspace = config?.workspaces.find(item => item.id === workspaceId)
+        if (carrier?.kind !== 'ssh' || !workspace || workspace.closeout || workspace.hostId !== hostId ||
+            (workspace.repoPath ?? workspace.path) !== repoPath || p.expectedRuntimeId !== undefined && carrier.runtimeId && p.expectedRuntimeId !== carrier.runtimeId)
+          throw new Error('The original SSH project changed. Refresh the selected device.')
+        return carrier.runtimeId
+      }
+      const pinned = selected(), expectedRuntimeId = p.expectedRuntimeId === undefined ? pinned : host(p.expectedRuntimeId)
+      const appearance = await ports.runtime.spaceFolderAppearance({ hostId, workspaceId, repoPath, ...(expectedRuntimeId ? { expectedRuntimeId } : {}) }, signal)
+      if (selected() !== pinned) throw new Error('The original SSH Runtime changed. Refresh the selected device.')
+      return appearance
+    }
     if (method === 'pathStyle' && ports.runtime.spacePathStyle) {
       const p = fields(value, ['hostId', 'expectedRuntimeId'])
       return ports.runtime.spacePathStyle(host(p.hostId), p.expectedRuntimeId === undefined ? undefined : host(p.expectedRuntimeId), signal)

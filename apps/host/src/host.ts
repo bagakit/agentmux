@@ -380,7 +380,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
           return executionHosts.configurationIssue?.()
         } } : {}) } } : {}),
     snapshot: createHostSnapshotObservation(configurationPath, () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])],workspaceResources),
-    spatialPresentation: createHostSpatialPresentation({ ...(configurationPath ? { configurationPath } : {}), clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])] }),
+    spatialPresentation: createHostSpatialPresentation({ ...(configurationPath ? { configurationPath } : {}), ...(workspaceResources ? { resources: workspaceResources } : {}), clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])] }),
     mobileAssets,
     fileUploads,
     ...(agentLearning ? { agentLearning } : {}),
