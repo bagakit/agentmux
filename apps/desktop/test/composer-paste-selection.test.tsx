@@ -60,6 +60,29 @@ it('multiline paste replaces only the real selection and preserves both surround
   expect(dom.draft()).toBe('alONE\nTWOega')
 })
 
+it.each([false, true])('long paste exposes the shared readable draft marker and restores the original draft after Undo in Agent/Launcher %s', async launcher => {
+  await mount(launcher)
+  await select(7)
+  const long = Array.from({ length: 7 }, (_, index) => `long line ${index}`).join('\n')
+  await paste(long)
+  const id = launcher ? 'region' : 'agent-1'
+  expect(dom.draft(id)).toBe(`alpha ${long}omega`)
+  const selection = editor().state.selection.toJSON()
+  const input = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="View full text"]')).not.toBeNull()
+  expect(input.style.height).toBe('')
+  await dom.click('[aria-label="View full text"]')
+  expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Collapse full text"]')?.getAttribute('aria-expanded')).toBe('true')
+  expect(input.style.height).toBe('240px')
+  expect(editor().state.selection.toJSON()).toEqual(selection)
+  await dom.click('[aria-label="Collapse full text"]')
+  expect(input.style.height).toBe('')
+  expect(editor().state.selection.toJSON()).toEqual(selection)
+  await act(async () => { expect(editor().commands.undo()).toBe(true) })
+  expect(dom.draft(id)).toBe('alpha omega')
+  expect(dom.container.querySelector('[aria-label="View full text"]')).toBeNull()
+})
+
 it('HTML without an image continues through the original editor paste transaction', async () => {
   await mount()
   await select(7)

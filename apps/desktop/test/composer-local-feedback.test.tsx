@@ -34,6 +34,12 @@ async function pasteImage(bytes: Uint8Array<ArrayBuffer>) {
   await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(event))
 }
 
+async function pasteText(text: string) {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { items: [], getData: () => text } })
+  await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(event))
+}
+
 async function appendToDraft(text: string) {
   const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
   expect(editor.isEditable).toBe(true)
@@ -254,6 +260,46 @@ it('the mounted composer sends a complete multibyte draft above the old cap', as
   expect(submit.mock.calls[0]![1]).toBe(draft)
   expect(dom.draft()).toBeUndefined()
   expect(failure()).toBeNull()
+})
+
+it.each([false, true])('Session/Launcher long paste keeps the exact mixed body through View full text and Send %s', async launcherMode => {
+  const imageReference = '@' + _hygiene_fixturePath('home/.agentmux/pasted/inline.png')
+  const long = Array.from({ length: 7 }, (_, index) => `long line ${index}`).join('\n') + `\n${imageReference}\nend`
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_control, _text, operationId) =>
+    promptCarrierWaiting('agent-1', 'run-agent-1', operationId))
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockResolvedValue({} as never)
+  vi.spyOn(api.sessions, 'refresh').mockResolvedValue(composerSession())
+  vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+  if (launcherMode) {
+    useAppStore.setState({ layouts: { workspace: createWorkspaceLayout('group', ['launcher']) }, pendingAgentLaunches: {} })
+    await launcher()
+  } else {
+    useAppStore.setState({ agentComposerDrafts: { 'agent-1': 'Keep my draft' } })
+    await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  }
+  const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
+  await act(async () => editor.commands.setTextSelection(editor.state.doc.content.size - 1))
+  await pasteText(long)
+  const owner = launcherMode ? 'region' : 'agent-1'
+  const expected = dom.draft(owner)!
+  expect(expected).toContain(imageReference)
+  expect(expected).not.toContain('agentmux-image:')
+  const selection = editor.state.selection.toJSON()
+  await dom.click('[aria-label="View full text"]')
+  expect(editor.view.dom.style.height).toBe('240px')
+  expect(editor.state.selection.toJSON()).toEqual(selection)
+  await dom.click('[aria-label="Collapse full text"]')
+  expect(editor.view.dom.style.height).toBe('')
+  expect(editor.state.selection.toJSON()).toEqual(selection)
+  if (launcherMode) {
+    await dom.click('.launcher-launch-button')
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+    expect(launch.mock.calls[0]![0].prompt).toBe(expected)
+  } else {
+    await dom.click('.composer-send')
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+    expect(submit.mock.calls[0]![1]).toBe(expected)
+  }
 })
 
 async function launcher() {

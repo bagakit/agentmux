@@ -221,6 +221,40 @@ it('cycles the real Composer without replacing its editor or draft, with a disti
   }
 })
 
+it('shows a real long-text disclosure that changes only the maintained editor height', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const onChange = vi.fn()
+  const draft = Array.from({ length: 7 }, (_, index) => `long line ${index}`).join('\n')
+  try {
+    await act(async () => root.render(createElement(AgentComposer, {
+      value: draft, disabled: false, placeholder: 'Message', onChange,
+      tools: createElement(AgentComposerTools, { disabled: false, commands: [], skillDirectory: null, loadSkills: async () => [],
+        onChooseSkill: vi.fn(), onCommand: vi.fn(), runAction: async (action: () => void | Promise<void>) => { await action() } })
+    })))
+    const editor = container.querySelector<HTMLElement & { editor: import('@tiptap/core').Editor }>('.tiptap')!
+    const selection = editor.editor.state.selection.toJSON()
+    const view = container.querySelector<HTMLButtonElement>('[aria-label="View full text"]')!
+    expect(view).not.toBeNull()
+    expect(editor.style.height).toBe('')
+    await act(async () => view.click())
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Collapse full text"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(editor.style.height).toBe('240px')
+    expect(editor.editor.state.selection.toJSON()).toEqual(selection)
+    expect(editor.textContent).toContain('long line 6')
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Collapse full text"]')!.click())
+    expect(editor.style.height).toBe('')
+    expect(editor.editor.state.selection.toJSON()).toEqual(selection)
+    expect(onChange).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('uses the Region width to shed tool text while retaining labelled icon controls', () => {
   const css = readStyleSheet('@agentmux/client-ui/styles/composer.css')
   const start = css.indexOf('@container composer (max-width: 560px)')
