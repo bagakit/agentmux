@@ -256,6 +256,16 @@
           "commits",
           "paneChecks",
           "paneCommits"
+        ],
+        "nativeInformation": [
+          "updates",
+          "checks",
+          "commits"
+        ],
+        "nativeTurnModel": [
+          "updates",
+          "checks",
+          "commits"
         ]
       }
     },
@@ -359,18 +369,46 @@
     "focus-placement-update": {
       "config": "apps/desktop/test/vitest.focus-project-attribution.config.mts",
       "scenario": "Change the status of one Agent sharing a Tab with another Focus card.",
-      "invariant": "Update both cards without reading unrelated placements or rechecking unchanged execution identities.",
+      "invariant": "Keep the placement index and update both cards without reading idle rows or rechecking unchanged executions.",
       "adversary": "Grow the number of idle Tabs with the active split and update fixed.",
       "samples": {
         "idle-8": [
           "idleRowReads",
           "idleTabReads",
-          "qualifications"
+          "qualifications",
+          "republishedPlacements"
         ],
         "idle-192": [
           "idleRowReads",
           "idleTabReads",
-          "qualifications"
+          "qualifications",
+          "republishedPlacements"
+        ]
+      }
+    },
+    "focus-card-previews": {
+      "config": "apps/desktop/test/vitest.focus-cards-viewport.config.mts",
+      "scenario": "Open Focus, visit every card, then change only the preview snapshot.",
+      "invariant": "Only visible cards subscribe to live previews. A preview change alone leaves grid membership untouched.",
+      "adversary": "Keep the viewport fixed while growing the visited set, then regroup and restore a split preview.",
+      "samples": {
+        "initial": [
+          "cards",
+          "mounted",
+          "previews",
+          "lookups"
+        ],
+        "visited-24": [
+          "visible",
+          "gridReads",
+          "lookups",
+          "commits"
+        ],
+        "visited-240": [
+          "visible",
+          "gridReads",
+          "lookups",
+          "commits"
         ]
       }
     }
@@ -759,7 +797,8 @@
     "reviewed-toolkit-package": "apps/desktop/test/toolkit-package-ui.test.tsx",
     "focus-placement-update": "apps/desktop/test/focus-space-occurrences.test.tsx",
     "toolkit-status-metrics": "apps/desktop/test/toolkit-status-metrics.test.tsx",
-    "browser-profile-usage-cost": "apps/desktop/test/browser-profile-usage-cost.test.tsx"
+    "browser-profile-usage-cost": "apps/desktop/test/browser-profile-usage-cost.test.tsx",
+    "focus-card-previews": "apps/desktop/test/focus-cards-viewport.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -954,6 +993,7 @@
       "topic-activity-cost",
       "project-icon-discovery",
       "focus-placement-update",
+      "focus-card-previews",
       "browser-profile-usage-cost"
     ],
     "fluency": [
@@ -1247,7 +1287,8 @@
       "settings-operation-identity",
       "settings-host-drafts",
       "reviewed-toolkit-package",
-      "focus-placement-update"
+      "focus-placement-update",
+      "focus-card-previews"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1309,5 +1350,5 @@
       "toolkit-status-metrics"
     ]
   },
-  "revision": "3151b659dd8066530370d566c2ba54c6d9d5a9bf1ec7476570cd101d6ec52918"
+  "revision": "8c3e56b66523aa5b3426b4bf5a264f3e98872e5408d844f90e1d3db32b0fc6f1"
 }
