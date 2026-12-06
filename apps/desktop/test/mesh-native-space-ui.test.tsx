@@ -334,6 +334,52 @@ it('separates Host transport loss from path formatting and leaves healthy Hosts 
   } finally { vi.useRealTimers() }
 })
 
+it('rechecks an unavailable device without refreshing healthy homes and reserves a full refresh for the directory header', async () => {
+  const ssh = { id: 'saved', label: 'Station', hostname: 'station.invalid', runtimeId: 'other-runtime', kind: 'ssh' as const }
+  const remote = { ...composerConfig.workspaces[0]!, hostId: ssh.id }
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ssh], workspaces: [remote] } })
+  let routed = false
+  observeSelectedMesh(() => routed)
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method =>
+    (method === 'pathStyle' ? { runtimeId: ssh.runtimeId, home: '/work' } : []) as never)
+  const home = ['pathStyle', { hostId: ssh.id, expectedRuntimeId: ssh.runtimeId }]
+  const requests = () => mount.mock.calls.map(([method, input]) => [method, input])
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-trigger')
+  expect(requests()).toEqual([home])
+  routed = true
+  await dom.click('.mesh-space-notice button')
+  expect(requests()).toEqual([home, ['meshFolders', { hostId }]])
+  expect(dom.container.textContent).toContain('No folder Spaces')
+  await dom.click('[aria-label="Refresh Mesh devices"]')
+  expect(requests()).toEqual([home, ['meshFolders', { hostId }], home])
+})
+
+it('suspends a filtered failed directory and never describes a stale empty result as current', async () => {
+  observeSelectedMesh(() => true)
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockResolvedValueOnce([] as never)
+    .mockRejectedValueOnce(Object.assign(Error('Disconnected'), { code: 'CONTROL_UNAVAILABLE' }))
+    .mockResolvedValue([] as never)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await dom.render(<WorkspaceSidebar />)
+    await dom.click('.mesh-trigger')
+    expect(dom.container.textContent).toContain('No folder Spaces')
+    await dom.click('.mesh-trigger')
+    await dom.click('.mesh-trigger')
+    expect(dom.container.textContent).toContain('Read failed')
+    expect(dom.container.textContent).not.toContain('No folder Spaces')
+    await search('unrelated-device')
+    expect(dom.container.querySelector('.mesh-trigger')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(mount).toHaveBeenCalledTimes(2)
+    await search('')
+    expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual(Array(3).fill(['meshFolders', { hostId }]))
+    expect(dom.container.textContent).toContain('No folder Spaces')
+    expect(dom.container.textContent).not.toContain('Read failed')
+  } finally { vi.useRealTimers() }
+})
+
 it('rechecks topology once after a lost relay and reopens only the original path on explicit retry', async () => {
   let path = true
   const mesh = observeSelectedMesh(() => path)
