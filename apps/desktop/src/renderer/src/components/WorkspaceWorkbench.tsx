@@ -1213,9 +1213,12 @@ function PaneGroup({
   // rejected nullable Surface variants. Guard widened in the same commit; this call site is the
   // first-listed offender it caught. A sixth session-bearing kind now fails at
   // `isSessionSurface`'s exhaustive switch instead of silently being excluded here.
-  const activeRuntimeSession = useAppStore((state) => activeSurface && isSessionSurface(activeSurface)
-    ? sessionPresentationById(state.sessions).get(activeSurface.sessionId) ?? null
-    : null)
+  // A fresh activity clock does not change the Stop target or the rest of the tab strip.
+  const activeRuntimeSession = useAppStore(useShallow(state => {
+    const session = activeSurface && isSessionSurface(activeSurface)
+      ? sessionPresentationById(state.sessions).get(activeSurface.sessionId) : undefined
+    return session ? { id: session.id, label: session.label, processState: session.processState, control: session.control } : null
+  }))
   const conversationChrome = Boolean(mote && mote.presentation !== 'workface')
   const pendingStopSession = useAppStore((state) => pendingStopSessionId
     ? sessionPresentationById(state.sessions).get(pendingStopSessionId) ?? null
@@ -1274,7 +1277,7 @@ function PaneGroup({
               title="Stop Run"
               aria-label={`Stop Run ${activeRuntimeSession.label}`}
               onClick={event => {
-                if (activeRuntimeSession.kind === 'agent') agentStop.requestStop({ id: activeRuntimeSession.id,
+                if (activeRuntimeSession.control.kind === 'agent') agentStop.requestStop({ id: activeRuntimeSession.id,
                   hostId: activeRuntimeSession.control.hostId, control: activeRuntimeSession.control }, activeRuntimeSession.label, event.currentTarget)
                 else { setStopFeedback(null); setPendingStopSessionId(activeRuntimeSession.id) }
               }}
