@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import '../scripts/fixtures/survey-tab-composition/native-listener.setup'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
@@ -15,12 +15,13 @@ import { privateRpcCorePort } from '../../../packages/core/test/helpers/private-
 import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { ConfigOwner } from '../src/main/config-owner'
 import { prepareBrowserAgentWorkspace } from '../src/main/browser-agent-workspace'
+import type { LocalFolderIdentity } from '../src/shared/contracts'
 
 const roots: string[] = []
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 const P1 = '11111111-1111-4111-8111-111111111111', P2 = '22222222-2222-4222-8222-222222222222'
 async function fixture() {
-  const home = await mkdtemp(join(tmpdir(), 'amux-agent-directory-')); roots.push(home)
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'amux-survey-'))); roots.push(home)
   const original = { id: '__scratch__', hostId: 'local', path: join(home, 'scratch'), name: 'Scratch', kind: 'folder' as const }
   const config = await configOwnerFixture({ workspaces: [original] })
   const sources = new Map<string, BrowserAgentWorkspaceSource>([
@@ -32,6 +33,64 @@ async function fixture() {
     profileLabel: (id: string) => labels.get(id), host: () => new LocalExecutionHost(), home: async () => home }
   return { ...config, ports, home, sources, labels, original }
 }
+
+describe.skipIf(process.platform !== 'darwin')('survey-directory: Survey directory identity', () => {
+  async function registered(browserId: string) {
+    const f = await fixture()
+    const prepare = () => prepareBrowserAgentWorkspace({ browserId }, f.ports)
+    const first = await prepare()
+    expect(first.outcome).toBe('ready')
+    const original = (await f.disk()).workspaces.find(item => item.id === first.workspace?.id)!
+    expect(original.folderIdentity).toBeDefined()
+    const { volume, inode, birthTime } = original.folderIdentity!
+    // Older registrations only retained the mount locator and these two file facts.
+    const legacy: LocalFolderIdentity = { volume: [volume[0] ^ 1, volume[1]], inode, birthTime }
+    async function saveIdentity(folderIdentity: LocalFolderIdentity) {
+      await f.owner.update(config => ({ ...config, workspaces: config.workspaces.map(item =>
+        item.id === original.id ? { ...item, folderIdentity } : item) }))
+      expect((await f.disk()).workspaces.find(item => item.id === original.id)?.folderIdentity).toEqual(folderIdentity)
+    }
+    return { f, prepare, first, original, legacy, saveIdentity }
+  }
+
+  it.each(['page', 'private'])('refreshes the legacy volume for the same %s folder without changing its Workspace', async browserId => {
+    const { f, prepare, first, original, legacy, saveIdentity } = await registered(browserId)
+    await saveIdentity(legacy)
+    f.save.mockClear()
+    expect(await prepare()).toEqual(first)
+    expect((await f.disk()).workspaces.filter(item => item.path === original.path)).toEqual([original])
+    expect(await prepare()).toEqual(first)
+    expect(f.save).toHaveBeenCalledOnce()
+  })
+
+  it.each(['inode', 'birthTime'] as const)('refuses a different %s at the same registered Profile path', async field => {
+    const { f, prepare, first, legacy, saveIdentity } = await registered('page')
+    if (field === 'inode') legacy.inode = String(BigInt(legacy.inode) ^ 1n)
+    else legacy.birthTime = legacy.birthTime.replace(/\d$/, digit => digit === '0' ? '1' : '0')
+    await saveIdentity(legacy)
+    const before = await f.bytes()
+    f.save.mockClear()
+    expect(await prepare()).toMatchObject({ outcome: 'unconfirmed', directory: first.directory,
+      registration: 'unconfirmed', workspace: null, issue: { step: 'registration' } })
+    expect(f.save).not.toHaveBeenCalled()
+    expect(await f.bytes()).toBe(before)
+  })
+
+  it('keeps the private Workspace unchanged if a symlink redirects the prepared path', async () => {
+    const { f, prepare, original } = await registered('private')
+    const elsewhere = join(f.home, 'unrelated')
+    await mkdir(elsewhere)
+    await rename(original.path, join(f.home, 'kept'))
+    await symlink(elsewhere, original.path, 'dir')
+    const before = await f.bytes()
+    f.save.mockClear()
+    const result = await prepare()
+    expect(result).toMatchObject({ outcome: 'unconfirmed', workspace: null, directory: { path: original.path } })
+    expect(result.registration).not.toBe('confirmed')
+    expect(f.save).not.toHaveBeenCalled()
+    expect(await f.bytes()).toBe(before)
+  })
+})
 
 describe('survey-directory: Main original Browser and resource owners', () => {
   it('prepares actual Profile folders, persists original registration and keeps rename/default independent', async () => {
