@@ -11,12 +11,14 @@ import { rpcRecord } from './rpc-data.js'
 import { spaceIdentityString } from './space-reference.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { parseFileReadParams, type FileReadParams, type FileReadResource } from './public-rpc-files.js'
-import type {
-  ArchiveProjectTopic,
-  DeleteProjectTopic,
-  ProjectTopicMutationReceipt,
-  RenameProjectTopic,
-  TransferProjectTopic
+import {
+  isProjectTopic,
+  projectTopicZoneId,
+  type ArchiveProjectTopic,
+  type DeleteProjectTopic,
+  type ProjectTopicMutationReceipt,
+  type RenameProjectTopic,
+  type TransferProjectTopic
 } from './project-topic.js'
 
 /** Host content identities; category membership and conversations remain Core spatial facts. */
@@ -382,14 +384,17 @@ export function parseTopicResult<M extends TopicMethod>(method: M, value: unknow
   if (method === 'space.project-topic.rename' || method === 'space.project-topic.archive' ||
       method === 'space.project-topic.transfer' || method === 'space.project-topic.delete') {
     const p = rpcRecord(value, ['topicId','zoneId','title','spaceId','state','previousSpaceId','revision','diskDurability'], code)
-    const expectedSpaceId = method === 'space.project-topic.transfer' ? input.targetSpaceId : input.spaceId
-    if (!isObjectId(p.topicId) || p.topicId !== input.topicId || !isObjectId(p.zoneId) ||
-        typeof p.title !== 'string' || !p.title.trim() || typeof p.spaceId !== 'string' || p.spaceId !== expectedSpaceId ||
-        p.state !== (method === 'space.project-topic.delete' ? 'deleted' : p.state) ||
-        p.state !== 'active' && p.state !== 'archived' && p.state !== 'deleted' ||
-        p.previousSpaceId !== undefined && typeof p.previousSpaceId !== 'string' ||
-        !Number.isSafeInteger(p.revision) || (p.revision as number) < 1 || p.diskDurability !== 'confirmed')
-      invalid('The Project Topic lifecycle receipt is invalid.', code)
+    const transfer = method === 'space.project-topic.transfer'
+    const stateMatches = method === 'space.project-topic.delete' ? p.state === 'deleted'
+      : method === 'space.project-topic.archive' ? p.state === (input.archived ? 'archived' : 'active')
+      : p.state === 'active' || p.state === 'archived'
+    const topic = { topicId: p.topicId, title: p.title }
+    if (!isProjectTopic(topic) || topic.topicId !== input.topicId || p.zoneId !== projectTopicZoneId(topic.topicId) ||
+        method === 'space.project-topic.rename' && topic.title !== input.title || !stateMatches ||
+        p.spaceId !== (transfer ? input.targetSpaceId : input.spaceId) || transfer && p.spaceId === input.spaceId ||
+        p.previousSpaceId !== (transfer ? input.spaceId : undefined) ||
+        !Number.isSafeInteger(p.revision) || p.revision !== (input.expectedRevision as number) + 1 || p.diskDurability !== 'confirmed')
+      invalid('The lifecycle receipt does not confirm this Project Topic change. Inspect the original Space before retrying.', code)
     return p as TopicResult<M>
   }
   if (method === 'topic.project.links' || method === 'topic.project.link') return parseProjectLinks(value, params as ProjectLinksQuery | ProjectLinkChange) as TopicResult<M>
