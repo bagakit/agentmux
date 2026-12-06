@@ -81,6 +81,8 @@ export type MoteDialogueInputReference = { inputKey: Extract<AgentPromptInputKey
 export type MoteMainSetupRequest = { target: MotePreferencesTarget; creation: { hostId: string; operationId: string } }
 export type MoteMainSetupResult = {
   operationId: string; ownerHostId: string; record: AgentMuxSpatialAgentOpenRecord | null
+  /** The original owner inspected an unused key. Omission does not prove absence. */
+  admission?: 'absent'
   /** The creation was a Takeover. Its initial task and context stay with the original admission. */
   initialTakeover?: true
   reference: import('./preferences.js').MoteDefaultConversation | null
@@ -254,9 +256,12 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
       arrangements: parseMoteSupervisionArrangements(arrangements, result, (input as MoteSupervisionRead).limit) } as MoteDialogueResultMap[M]
   }
   if (method === 'space.mote.dialogue.setup.inspect' || method === 'space.mote.dialogue.setup.advance') {
-    const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['operationId','ownerHostId','record','initialTakeover','reference','creation','source','binding','bindingNext','issue','bindingReceipt','bindingObserved','deferredInput','handoverInput'], code), query = input as MoteMainSetupRequest
+    const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['operationId','ownerHostId','record','admission','initialTakeover','reference','creation','source','binding','bindingNext','issue','bindingReceipt','bindingObserved','deferredInput','handoverInput'], code), query = input as MoteMainSetupRequest
     if (p.operationId !== query.creation.operationId || p.ownerHostId !== query.creation.hostId || !['confirmed','unconfirmed'].includes(String(p.creation)) ||
       !['confirmed','not-needed','unconfirmed'].includes(String(p.source)) || !['confirmed','refused','unconfirmed'].includes(String(p.binding)) || p.issue !== null && typeof p.issue !== 'string') return fail(code)
+    if (p.admission !== undefined && (method !== 'space.mote.dialogue.setup.inspect' || p.admission !== 'absent' ||
+        p.record !== null || p.source !== 'unconfirmed' || p.binding !== 'unconfirmed' || p.issue !== null ||
+        p.deferredInput !== undefined || p.handoverInput !== undefined)) return fail(code)
     if (p.initialTakeover !== undefined && (p.initialTakeover !== true || p.record === null)) return fail(code)
     if (p.bindingNext !== undefined && (p.initialTakeover !== true || p.binding === 'confirmed' ||
         !['advance','inspect','settings'].includes(String(p.bindingNext)))) return fail(code)

@@ -30,6 +30,9 @@ export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advanc
   let cancelled = false
   try {
     const point = await ports.spatial.readMoteMainSetup(input.creation.operationId), record = point.record
+    // Absence requires a readable admission index and an unused key. It is
+    // not a terminal receipt for a request that might still be in flight.
+    if (!advance && point.occupied === false && !record) return { ...result, admission: 'absent' }
     if (!record?.moteMain || !sameMotePreferencesTarget(record.moteMain.target,input.target)) throw new Error('The exact original Main admission and Mote target are unconfirmed. Keep the original Agent and request.')
     result.record = record; result.reference = moteMainCreatedReference(record)
     if (point.cancellationIssue) throw new Error(point.cancellationIssue)
