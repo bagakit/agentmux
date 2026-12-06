@@ -29,9 +29,14 @@ await verifyRendererSourceMutations({
     { label: 'narrow-trace-half-width-again', file: css,
       before: 'max-height: 44%; width: 100%; border-left: 0;', after: 'max-height: 44%; width: 50%; border-left: 0;' },
     {
-      label: 'close-clearance', file: css,
-      before: '{ padding-right: var(--region-close-clearance); }',
-      after: '{ padding-right: var(--sp-3); }'
+      label: 'operator-crowds-cue', file: css,
+      before: '.browser-toolbar .browser-operation-status__state { flex: none; }',
+      after: ''
+    },
+    {
+      label: 'back-hidden-with-forward', file: css,
+      before: '.browser-toolbar > .browser-toolbar__navigation + .browser-toolbar__navigation { display: none; }',
+      after: '.browser-toolbar > .browser-toolbar__navigation { display: none; }'
     },
     {
       label: 'secondary-collapse', file: css,
@@ -60,8 +65,8 @@ await verifyRendererSourceMutations({
     },
     {
       label: 'bookmark-handler', file: pane,
-      before: 'disabled={pageToolDisabled} onSelect={saveBookmark}',
-      after: 'disabled={pageToolDisabled} onSelect={() => {}}'
+      before: 'onSelect={saveBookmark}',
+      after: 'onSelect={() => {}}'
     }
   ]
 })
