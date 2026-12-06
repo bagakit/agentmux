@@ -64,6 +64,8 @@ it('renders a Project home and routes actions through existing Topic and Workspa
   expect(dom.container.textContent).toContain('Design direction')
   expect(dom.container.textContent).toContain('Recent work')
   expect(dom.container.textContent).toContain('Branches & worktrees')
+  expect(dom.container.textContent).toContain('In progress')
+  expect(dom.container.querySelector('[aria-label="Continue Design direction"]')).not.toBeNull()
 
   await dom.click('[aria-label="Open Design direction"]')
   expect(open).toHaveBeenCalledWith(topic.id, scratch.id)
@@ -103,4 +105,86 @@ it('opens the current project Knowledge view and hides Git when no repository is
   expect(selectWorkspace).toHaveBeenCalledWith(scratch.id)
   expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(category.spaceId)
   expect(useAppStore.getState().topicDirectoryViewRequest?.view).toBe('knowledge')
+})
+
+it('gives an empty Project one creation action without repeating the Topic entry', async () => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const create = vi.fn(async () => {})
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [], error: null, reading: false } },
+    spaceZoneBindings: {},
+    createScratchTopic: create,
+    reportError: vi.fn(),
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+
+  expect(dom.container.textContent).toContain('Start with one clear next step')
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Start a Topic"]')).toBeNull()
+  await dom.click('[aria-label="Create first Topic"]')
+  expect(create).toHaveBeenCalledWith(undefined, undefined, { categoryId: category.categoryId })
+})
+
+it('opens an existing Topic when there is no recent or recoverable session', async () => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const open = vi.fn(async () => {})
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
+    spaceZoneBindings: { [originalTopicAddress(scratch, topic, {})!.zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    openScratchTopic: open,
+    reportError: vi.fn(),
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+
+  expect(dom.container.querySelector('[data-home-state="existing"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Open Design direction"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
+  expect([...dom.container.querySelectorAll('button')].filter(button => button.textContent?.includes('New Topic'))).toHaveLength(1)
+  await dom.click('[aria-label="Open Design direction"]')
+  expect(open).toHaveBeenCalledWith(topic.id, scratch.id)
+})
+
+it('puts a recoverable Project session in the next-step action', async () => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const recover = vi.fn(async () => {})
+  const candidate = {
+    agentSessionId: 'recovery-session',
+    hostId: category.hostId,
+    workspacePath: topic.physicalDirectoryPath,
+    label: 'Design direction session',
+    updatedAt: 42
+  } as never
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [candidate],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
+    spaceZoneBindings: { [originalTopicAddress(scratch, topic, {})!.zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    recoverSession: recover,
+    reportError: vi.fn(),
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+
+  expect(dom.container.textContent).toContain('Resume your work')
+  await dom.click('[aria-label="Resume Design direction session"]')
+  expect(recover).toHaveBeenCalledWith('recovery-session')
+  expect(dom.container.textContent).toContain('The original workface is kept. Recovery is not confirmed yet.')
 })
