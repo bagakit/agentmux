@@ -131,6 +131,30 @@ it('rejects an incorrect Files resource during project discovery',async()=>{
   await expect(changeProjectSource({spaceId:f.spaceId,source:f.source('second'),action:'add',expectedRevision:1},
     { stat:async()=>({resource:wrong,result:{status:'observed',observation:{entry:{kind:'directory'}}}}) } as never,f.spatial)).rejects.toThrow(/changed/)
 })
+it('rejects a plain directory Space without a Project owner before reading or writing resources', async () => {
+  const f = await fixture()
+  const current = (await f.spatial.read())!
+  const orphanSpaceId = 'orphan-directory-space'
+  const orphanZoneId = 'orphan-directory-zone'
+  const orphanPath = join(f.workspacePath, 'orphan')
+  await mkdir(join(orphanPath, 'docs'), { recursive: true })
+  await writeFile(join(orphanPath, 'docs', 'search.md'), '# Orphan')
+  await f.spatial.commit({ expectedRevision: current.revision, graph: {
+    ...current.graph,
+    spaces: [...current.graph.spaces, { spaceId: orphanSpaceId, kind: 'folder', name: 'Orphan', hostId: 'local', directoryPath: orphanPath, projectId: null }],
+    zones: [...current.graph.zones, { zoneId: orphanZoneId, workspaceId: 'w', hostId: 'local', kind: 'directory', directoryPath: orphanPath, branch: null }],
+    bindings: [...current.graph.bindings, { spaceId: orphanSpaceId, zoneId: orphanZoneId }]
+  } })
+  const owner = f.open()
+  await expect(owner.call('topic.knowledge.project', { spaceId: orphanSpaceId })).rejects.toMatchObject({ code: 'PROJECT_KNOWLEDGE_RESOURCE_CHANGED' })
+  const orphanSource: ProjectKnowledgeSource = { kind: 'directory', path: 'docs', resource: {
+    hostId: 'local', workspaceId: 'w', workspacePath: f.workspacePath, zoneId: orphanZoneId, zonePath: orphanPath
+  } }
+  await expect(owner.call('topic.knowledge.source', { spaceId: orphanSpaceId, source: orphanSource, expectedRevision: 0, action: 'add' }))
+    .rejects.toMatchObject({ code: 'PROJECT_KNOWLEDGE_RESOURCE_CHANGED' })
+  const after = (await f.spatial.read())!
+  expect(after.graph.resources['owned:project-knowledge:' + orphanSpaceId]).toBeUndefined()
+})
 it('serves add, search and removal through the compiled CLI and original Host', async () => {
   const f = await fixture()
   const server = new AgentMuxControlServer({socketPath:join(f.root,'control.sock'),coreClients:()=>[],topics:f.open()})
