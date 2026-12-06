@@ -25,7 +25,13 @@ function disableRecoveredContextAuthority(db: DatabaseSync) {
     if (tables.has('hook_delegates')) db.exec('DELETE FROM hook_delegates')
     if (tables.has('hook_observation')) db.exec('DELETE FROM hook_observation')
     if (tables.has('hook_mention_periods')) db.exec('DELETE FROM hook_mention_periods')
-    if (tables.has('hook_batches')) db.exec("UPDATE hook_batches SET status='cancelled',issue='Recovered Context grants require explicit reauthorization.' WHERE status IN ('pending','unknown')")
+    if (tables.has('hook_batches')) db.exec("UPDATE hook_batches SET status='cancelled',issue='Recovered Context grants require explicit reauthorization.' WHERE status='pending' OR (status='unknown' AND due<0)")
+    if (tables.has('personal_sources')) {
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('personal_sources') WHERE name='requires_confirmation'").get())
+        db.exec('ALTER TABLE personal_sources ADD COLUMN requires_confirmation INTEGER NOT NULL DEFAULT 0')
+      db.exec(`UPDATE personal_sources SET enabled=0,requires_confirmation=1,issue=NULL,generation=generation+1`)
+      if (tables.has('personal_checks')) db.exec('DELETE FROM personal_checks')
+    }
     if (tables.has('hook_rules')) {
       const rows = db.prepare('SELECT id,body FROM hook_rules').all() as Array<{ id: string; body: string }>
       const update = db.prepare('UPDATE hook_rules SET body=? WHERE id=?')
