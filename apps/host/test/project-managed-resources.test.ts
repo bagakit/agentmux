@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxSpatialStateStore, connectAgentMuxRpc } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { addProjectTopic, projectTopicZoneId, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
@@ -36,10 +36,9 @@ async function fixture() {
     edit(graph)
     await spatial.commit({ expectedRevision: revision, graph })
   }
-  const content = createHostContent({ configurationPath, spatial, files: new OrdinaryWorkspaceFiles({
-    helperPath: resolve('apps/host/resources/bin/agentmux-workspace-move')
-  }) })
-  const server = new AgentMuxControlServer({ socketPath: join(root, 'owner.sock'), coreClients: [], topics: content.topics!, files: content.files })
+  const files = new OrdinaryWorkspaceFiles({ helperPath: resolve('apps/host/resources/bin/agentmux-workspace-move') })
+  const content = createHostContent({ configurationPath, spatial, files })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'owner.sock'), coreClients: () => [], topics: content.topics!, files: content.files! })
   await server.start()
   onTestFinished(() => server.stop())
   const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
@@ -50,7 +49,7 @@ async function fixture() {
   const directory = { hostId, zoneId: projectTopicZoneId(topicId), zonePath: folder.path, workspaceId: folder.id, workspacePath: folder.path }
   const managed = { spaceId: category.spaceId, topicZoneId: home.zoneId }
   const project = { spaceId: folderId, topicZoneId: directory.zoneId }
-  return { client, scratch, category, home, directory, managed, project, change, spatial }
+  return { client, scratch, category, home, directory, managed, project, change, spatial, files }
 }
 
 it('searches and edits the original managed Markdown through Files, retaining stale sources for removal', async () => {
@@ -190,4 +189,22 @@ it('keeps file access through explicit memberships while an ambiguous Topic owne
     expect(await client.call('topic.knowledge.source', { spaceId, source, action: 'add', expectedRevision: 0 }))
       .toMatchObject({ sources: [source], diskDurability: 'confirmed' })
   }
+})
+
+it('rechecks membership when a managed file leaves the Project during section confirmation', async () => {
+  const { client, project, managed, home, change, files } = await fixture()
+  const path = 'evidence.md'
+  await writeFile(join(home.zonePath, path), '# Evidence')
+  const read = files.read.bind(files)
+  vi.spyOn(files, 'read').mockImplementationOnce(async (...args) => {
+    const result = await read(...args)
+    await change(graph => { graph.bindings = graph.bindings.filter(value => value.zoneId !== home.zoneId) })
+    return result
+  })
+  const link = { kind: 'section' as const, targetSpaceId: managed.spaceId, target: home, path, heading: 'Evidence' }
+  await expect(client.call('topic.project.link', { ...project, link, action: 'add', expectedRevision: 0 }))
+    .rejects.toMatchObject({ code: 'PROJECT_LINK_CHANGED' })
+  expect(files.read).toHaveBeenCalledOnce()
+  expect(await client.call('topic.project.links', project)).toMatchObject({ revision: 0, links: [] })
+  expect(await readFile(join(home.zonePath, path), 'utf8')).toBe('# Evidence')
 })
