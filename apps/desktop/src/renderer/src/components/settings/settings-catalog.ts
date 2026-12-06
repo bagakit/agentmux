@@ -129,43 +129,41 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
     return [group.domain, group.title === group.domain || group.title === module.title ? null : group.title, branch].filter(Boolean).join(' / ')
   }
 
-  function matchingPages(query: string): Modules[number][] {
-    const normalized = query.trim().toLowerCase()
-    if (!normalized) return [...orderedModules]
-    return orderedModules.filter((module) =>
-      `${category(module)} ${module.title} ${module.description} ${module.keywords}`.toLowerCase().includes(normalized)
-      || module.subpages?.some(page => page.title.toLowerCase().includes(normalized))
-      || (module as SettingsModule).searchTargets?.some(target => targetText(target).includes(normalized))
-    )
-  }
-
-  function visibleSections(query: string): Modules[number][] {
-    const visible = new Set(matchingPages(query).map(module => connectorLibrary(module) ?? module))
-    return orderedModules.filter(module => visible.has(module))
-  }
-
   function searchResults(query: string) {
     const normalized = query.trim().toLowerCase()
     if (!normalized) return []
-    // Subpages switch views. They need not have a matching field in the DOM.
-    return matchingPages(query).map(module => {
+    return orderedModules.flatMap(module => {
+      const path = category(module)
+      const title = module.title.toLowerCase()
       const subpage = module.subpages?.find(page => page.title.toLowerCase() === normalized)
+      // A matching subpage is already the section action, never a second scroll target.
       const targets = (module.searchTargets ?? []).filter(target => target.id !== subpage?.field &&
-        (module.title.toLowerCase().includes(normalized) || targetText(target).includes(normalized)))
-      return { category: category(module), module, subpage, targets }
+        (title.includes(normalized) || targetText(target).includes(normalized)))
+      if (!subpage && !targets.length &&
+        !`${path} ${module.title} ${module.description} ${module.keywords}`.toLowerCase().includes(normalized) &&
+        !module.subpages?.some(page => page.title.toLowerCase().includes(normalized))) return []
+      return [{ category: path, module, subpage, targets }]
     }).sort((left, right) => Number(!!right.subpage || right.module.title.toLowerCase() === normalized)
       - Number(!!left.subpage || left.module.title.toLowerCase() === normalized))
   }
 
-  function navGroups(query: string): SettingsNavGroup<Modules[number]>[] {
-    const visible = visibleSections(query)
+  function visibleSections(query: string, results = searchResults(query)): Modules[number][] {
+    const matches = query.trim() ? results.map(result => result.module) : orderedModules
+    const visible = new Set(matches.map(module => connectorLibrary(module) ?? module))
+    return orderedModules.filter(module => visible.has(module))
+  }
+
+  function navigation(query: string) {
+    const results = searchResults(query)
+    const visible = visibleSections(query, results)
     let previous: string | undefined
-    return SETTINGS_GROUPS.flatMap((group) => {
+    const groups: SettingsNavGroup<Modules[number]>[] = SETTINGS_GROUPS.flatMap((group) => {
       const items = visible.filter((module) => module.group === group.id)
       const startsDomain = previous !== group.domain
       if (items.length) previous = group.domain
       return items.length === 0 ? [] : [{ ...group, items, startsDomain }]
     })
+    return { groups, results }
   }
 
   const agentPlatforms = orderedModules.flatMap(module => module.connectorIdentity === 'agent' && module.archetype === 'console'
@@ -183,7 +181,9 @@ export function createSettingsCatalog<const Modules extends readonly SettingsMod
     const links = module.searchTargets?.filter(target => target.onThisPage)
     return links?.length ? [[module.id, links] as const] : []
   }))
-  return { pageLinks, visibleSections, navGroups, searchResults, category, connectorLibrary, agentPlatforms, channelPresentation, channelEntries }
+  return { pageLinks, navigation, searchResults, category, connectorLibrary, agentPlatforms, channelPresentation, channelEntries,
+    visibleSections: (query: string) => visibleSections(query),
+    navGroups: (query: string) => navigation(query).groups }
 }
 
 function targetText(target: SettingsSearchTarget): string {

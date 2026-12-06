@@ -21,7 +21,7 @@ import { SettingsDetailHeadingContext } from './settings/use-settings-detail-hea
 import { SettingsSearchResults } from './settings/SettingsSearchResults'
 import { SettingsSidebarNavigation } from './settings/SettingsSidebarNavigation'
 import { settingsDomains, type SettingsDetailHeading, type SettingsModule } from './settings/settings-catalog'
-import { settingsCatalog, settingsModules, settingsNavGroups, type SettingsPageId, type SettingsSectionId } from './settings/settings-modules'
+import { settingsCatalog, settingsModules, type SettingsPageId, type SettingsSectionId } from './settings/settings-modules'
 
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
@@ -206,8 +206,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     setVisited((current) => current.includes(active) ? current : [...current, active])
   }, [active])
   // Search and grouping have one owner; the shell only consumes their result.
-  const navGroups = useMemo(() => settingsNavGroups(query), [query])
-  const searchResults = useMemo(() => settingsCatalog.searchResults(query), [query])
+  const { groups: navGroups, results: searchResults } = useMemo(() => settingsCatalog.navigation(query), [query])
 
   useLayoutEffect(() => {
     if (!visible || searching || restoreReading.current === null) return
