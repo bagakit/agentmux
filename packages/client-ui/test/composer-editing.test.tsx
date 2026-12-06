@@ -354,6 +354,36 @@ it('measures the caret once for a whole batch of mounted references and releases
   } finally { vi.unstubAllGlobals() }
 })
 
+it('preserves the expanded paste while reading and resumes following edits after reference layout', async () => {
+  let resize: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(notify: ResizeObserverCallback) { resize = () => notify([], this) }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  try {
+    const { field, editor } = await mount('')
+    const file = semantic.encodeSemanticReference({ kind: 'file', token: '', label: 'index', reference: 'index.ts' })
+    await pastePlainText(field, file + ' one\ntwo\nthree\nfour\nfive\nsix')
+    expect(field.querySelector('.composer-file')).toBeTruthy()
+    Object.defineProperties(field, { scrollHeight: { value: 800 }, clientHeight: { value: 80 } })
+    vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 80))
+    vi.spyOn(editor.view, 'hasFocus').mockReturnValue(true)
+    vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({ top: 400, bottom: 416, left: 0, right: 0 })
+    const toggle = () => field.querySelector<HTMLButtonElement>('.composer-long-paste-toggle')!
+    await act(async () => toggle().click())
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    const dispatch = vi.spyOn(editor.view, 'dispatch')
+    await act(async () => resize!())
+    expect(dispatch.mock.calls.some(([tr]) => tr.scrolledIntoView)).toBe(false)
+    await act(async () => { editor.commands.insertContent('续') })
+    dispatch.mockClear()
+    await act(async () => resize!())
+    expect(dispatch.mock.calls.some(([tr]) => tr.scrolledIntoView)).toBe(true)
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('does not mount reference layout observation for a draft without references', async () => {
   const observed = new Set<Element>()
   vi.stubGlobal('ResizeObserver', class {
@@ -399,8 +429,10 @@ it('keeps the visible ends of a large paste editable without rebuilding its midd
   await act(async () => { editor.commands.setTextSelection(20) })
   expect(toggle().getAttribute('aria-expanded')).toBe('true')
   expect(toggle().disabled).toBe(true)
+  expect(toggle().title).toContain('Move the selection')
   await act(async () => { editor.commands.setTextSelection(after) })
   expect(toggle().disabled).toBe(false)
+  expect(toggle().title).toBe('Collapse full text')
   await act(async () => toggle().click())
   expect(toggle().getAttribute('aria-expanded')).toBe('false')
   expect(changed).toHaveBeenCalledTimes(edits + 1)
@@ -415,7 +447,15 @@ it('keeps the fold control at the visible boundary while the caret moves in the 
   await act(async () => { editor.commands.setTextSelection(suffix) })
   expect(widget).not.toHaveBeenCalled()
   expect(field.querySelector('button[aria-expanded]')).toBe(button)
-  expect(button.textContent).toBe('… View full text')
+  expect(button.getAttribute('aria-label')).toBe('View full text')
+  expect(button.title).toBe(button.getAttribute('aria-label'))
+  expect(button.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('layout.expand-all')
+  await act(async () => button.click())
+  const collapse = field.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!
+  expect(collapse.getAttribute('aria-label')).toBe('Collapse full text')
+  expect(collapse.title).toBe(collapse.getAttribute('aria-label'))
+  expect(collapse.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('layout.collapse-all')
+  expect(editor.state.selection.from).toBe(suffix)
 })
 
 it('does not split a pasted grapheme or leave empty paragraphs between the visible ends', async () => {

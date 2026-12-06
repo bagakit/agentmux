@@ -244,6 +244,21 @@ async function runMode(mode) {
       paste.collapsed = collapsed
       paste.undoTyped = undoTyped
       paste.undoPaste = undoPaste
+      // Short, unwrapped lines isolate the inline control from soft line breaks.
+      await page.evaluate(seed => window.comparison.focus('agent', seed, seed.length), profile.foldPaste.seed)
+      paste.lineHeights = await page.evaluate(async () => {
+        const lines = () => Array.from(document.querySelectorAll('#agent .tiptap p'),
+          paragraph => paragraph.getBoundingClientRect().height).filter(height => height > 0)
+        await window.comparison.paste(Array.from({ length: 7 }, (_, n) => '第' + (n + 1) + '行').join('\n'))
+        const folded = lines()
+        await window.comparison.toggleFold()
+        return { folded, expanded: lines() }
+      })
+      const { folded, expanded: allLines } = paste.lineHeights
+      assert.equal(folded.length, 2)
+      assert.equal(allLines.length, 7)
+      assert.ok([...folded, ...allLines].every(height => Math.abs(height - allLines[1]) < 0.5),
+        `Paste toggle changed line height: ${JSON.stringify(paste.lineHeights)}`)
     } else {
       assert.equal(paste.state.present, false)
       assert.equal(paste.state.hidden, 0)
