@@ -70,10 +70,10 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const entries = useMemo(() => topics?.filter(topic => isKnowledgeTopicInBindings(topic, bindings)) ?? [], [topics, bindings])
   const motes = useMemo(() => scratchMoteTopics(topics), [topics])
   const sessionPaths = useTopicSessionPaths(workspace, topics ?? NO_TOPICS)
-  const motePaths = useMemo(() => motes.flatMap(topic => sessionPaths.get(topic.id) ?? []), [motes, sessionPaths])
-  const sessions = useTopicSessions(workspace.hostId, motePaths, [], visible)
+  const topicPaths = useMemo(() => (topics ?? NO_TOPICS).flatMap(topic => sessionPaths.get(topic.id) ?? []), [topics, sessionPaths])
+  const sessions = useTopicSessions(workspace.hostId, topicPaths, [], visible)
   const byTopic = useMemo(() => {
-    const topicByPath = new Map(motes.flatMap(topic => (sessionPaths.get(topic.id) ?? []).map(path => [path, topic.id] as const)))
+    const topicByPath = new Map((topics ?? NO_TOPICS).flatMap(topic => (sessionPaths.get(topic.id) ?? []).map(path => [path, topic.id] as const)))
     const index = new Map<string, SessionSnapshot[]>()
     for (const session of sessions) {
       const id = topicByPath.get(session.workspacePath)
@@ -118,6 +118,18 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
     } catch (cause) { reportError(cause); return false }
     finally { if (pendingOpen.current === controller) pendingOpen.current = null }
   }
+
+  const uncategorized = useMemo(() => {
+    const known = new Set(categories.map(category => category.spaceId))
+    return entries.filter(topic => {
+      const original = originalTopicAddress(workspace, topic, bindings)
+      return !original || !Object.entries(bindings[original.zoneId]?.relations ?? {}).some(([id, bound]) => bound === true && known.has(id))
+    })
+  }, [categories, entries, workspace, bindings])
+  const confirmedEntries = useMemo(() => {
+    const uncategorizedIds = new Set(uncategorized.map(topic => topic.id))
+    return entries.filter(topic => !uncategorizedIds.has(topic.id))
+  }, [entries, uncategorized])
 
   function moteSection(objects: typeof motes) {
     const label = 'Motes', key = 'space:motes', heading = label
@@ -205,20 +217,67 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
       </div>
     </nav>
   }
-  const uncategorized = useMemo(() => {
-    const known = new Set(categories.map(category => category.spaceId))
-    return entries.filter(topic => {
-      const original = originalTopicAddress(workspace, topic, bindings)
-      return !original || !Object.entries(bindings[original.zoneId]?.relations ?? {}).some(([id, bound]) => bound === true && known.has(id))
-    })
-  }, [categories, entries, workspace, bindings])
+  function topicSection(objects: readonly ScratchTopicSnapshot[]) {
+    const label = 'Topics', key = 'space:topics', heading = label
+    const expanded = filtering || collapsedGroups[key] !== true
+    const byId = new Map(objects.map(topic => [topic.id, topic]))
+    const filtered = objects.filter(topic => matchesSpaceQuery(query, heading, label, topic.title, topic.summary,
+      scratchTopicPhysicalPath(workspace, topic), workspace.hostId))
+    const ids = partitionPinned(orderTopics(filtered.map(topic => topic.id), order), pinned ?? [])
+    return <nav className="space-section space-topics-section" aria-label={heading}>
+      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={objects.length} icon={<ThemeObjectTopicIcon size={14} />}
+        expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
+        onOpen={() => void openOverview()} /></div>
+      {filtering && ids.length === 0 ? <p className="space-tree-empty" role="status">No matching {label}</p> : null}
+      {uncategorized.length ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.length} Topic{uncategorized.length === 1 ? '' : 's'}. Open Topics overview to access them.</p> : null}
+      {expanded ? ids.map(id => {
+        const topic = byId.get(id)!
+        const target = topicSpaceIconTarget(workspace, topic, bindings)
+        const menuTarget = target?.kind === 'topic'
+          ? { key: target.key, name: target.name, kind: target.kind, ...(target.avatarTarget ? { avatarTarget: target.avatarTarget } : {}) }
+          : target
+        const selected = activeWorkspaceId === workspace.id && current === id
+        const bucket = byTopic.get(id) ?? []
+        const attentionLabel = rowAttentionLabel(rowAttention(bucket))
+        const isPinned = pinned?.includes(id) === true
+        const togglePin = () => togglePinned(SCRATCH_WORKSPACE_ID, id)
+        return <SpaceObjectContextMenu key={id} target={menuTarget} onChangeIcon={onChangeIcon}>
+          <div className="space-tree-entry" data-space-entry>
+            <div className="project-rail-entry">
+              <button type="button" data-space-nav={`topic:${id}`} data-space-parent={key}
+                data-space-icon-target={target?.key} style={{ '--rail-depth': 1 } as CSSProperties}
+                className={`project-rail-row space-topic-row${selected ? ' project-rail-row--active' : ''}`}
+                aria-label={[`Open ${topic.title}`, attentionLabel].filter(Boolean).join(' · ')}
+                aria-current={selected ? 'page' : undefined}
+                title={[topic.title, topic.readError ?? topic.summary, displayPath(scratchTopicPhysicalPath(workspace, topic), workspace.hostId)].filter(Boolean).join('\n')}
+                onClick={() => void openTopic(id, workspace.id).catch(reportError)}>
+                <SpaceObjectIcon kind="topic" name={topic.title} manualIcon={target ? icons[target.key] ?? null : null}
+                  imageTarget={target?.imageTarget} avatarObjectKey={target?.key} avatarWorkspaceId={target?.avatarTarget?.workspaceId}
+                  avatarTopicId={target?.avatarTarget?.topicId} visible={visible} />
+                <span className="project-rail-row__identity"><strong>{topic.title}</strong></span>
+                {selected ? <ThemeStatusSelectedIcon className="mote-directory-current" size={11} aria-hidden="true" /> : null}
+              </button>
+              <IconButton type="button" className="space-row-action mote-directory-more" aria-label={`More actions for ${topic.title}`} title={`More actions for ${topic.title}`}
+                onClick={event => {
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  event.currentTarget.closest('[data-space-entry]')?.dispatchEvent(new MouseEvent('contextmenu', {
+                    bubbles: true, cancelable: true, button: 2, clientX: rect.left, clientY: rect.bottom
+                  }))
+                }}><ThemeActionMoreIcon size={14} /></IconButton>
+              <button type="button" className={`icon-button space-row-action space-pin${isPinned ? ' space-pin--pinned' : ''}`}
+                aria-label={`${isPinned ? 'Unpin' : 'Pin'} ${topic.title}`} aria-pressed={isPinned} title={`${isPinned ? 'Unpin' : 'Pin'} ${topic.title}`}
+                onClick={togglePin}><ThemeActionPinIcon size={11} /></button>
+              {bucket.some(session => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={bucket} /> : null}
+            </div>
+            {topic.readError ? <div className="surface-inline-error" role="alert">{topic.title}: {topic.readError}. Its work surface is retained.</div> : null}
+          </div>
+        </SpaceObjectContextMenu>
+      }) : null}
+    </nav>
+  }
   return <div ref={tree} className="space-topics-tree">
     {moteSection(showArchived ? motes : moteDirectoryTopics(motes, 'new-targets'))}
-    <div className="space-section space-topics-section"><SpaceSectionHeader label="Topics" count={entries.length} icon={<ThemeObjectTopicIcon size={14} />}
-      expanded={false} filtering={filtering} collapsible={false} onToggle={() => {}}
-      onOpen={() => void openOverview()} />
-      {uncategorized.length ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.length} Topic{uncategorized.length === 1 ? '' : 's'}. Open Topics overview to access them.</p> : null}
-    </div>
+    {topicSection(confirmedEntries)}
     {error ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {error}. Existing work surfaces remain available.</div> : null}
     <MoteArchiveNotice workspaceId={workspace.id} issue={archive.issue} failure={archive.failure} />
     <MoteRenameDialog target={renameTarget ? { topic: renameTarget, workspace } : null} onClose={() => setRenameTarget(null)}
