@@ -302,7 +302,10 @@ it('every production static target reaches its connected original Pane location 
     expect(pane.querySelectorAll(`[data-settings-field="${target.id}"]`), `${module.id}:${target.id} (${target.title}); mounted fields: ${[...pane.querySelectorAll<HTMLElement>('[data-settings-field]')].map(node => node.dataset.settingsField).join(', ')}`).toHaveLength(1)
     const location = connected(`[data-settings-field="${target.id}"]`, pane)
     expect(location.closest('[hidden], [inert]')).toBeNull()
-    const control = location instanceof HTMLLabelElement ? location.control : null
+    // Explicit connection creation opens the original name editor inside the action.
+    const control = target.id === 'add-ssh' || target.id === 'add-tailcat'
+      ? connected<HTMLInputElement>('[data-host-name]', location)
+      : location instanceof HTMLLabelElement ? location.control : null
     expect(document.activeElement).toBe(control instanceof HTMLElement && !control.matches(':disabled') ? control : location)
     expect(location.hasAttribute('data-settings-search-highlight')).toBe(true)
     expect(dom.container.querySelector('.settings-search-return [role="status"]')).toBeNull()
