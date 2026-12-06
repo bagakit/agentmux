@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName, SCRATCH_WORKSPACE_ID, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { FocusProjectLauncherButton, useFocusProjectLauncher } from '../src/renderer/src/components/FocusProjectLauncher'
 import { api } from '../src/renderer/src/lib/api'
-import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { deriveFocusCollectionLanes } from '../src/renderer/src/lib/focus-collection-lanes'
 import { focusLauncherId, focusLauncherTargets, type FocusLauncherProject } from '../src/renderer/src/lib/focus-project-launcher'
@@ -18,7 +19,7 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { useAppStore } from '../src/renderer/src/store'
-import { directoryIdentity, homeZoneId, type SpaceZoneBindings } from '../src/shared/space-addresses'
+import { directoryIdentity, homeZoneId, workspaceZoneId, type SpaceZoneBindings } from '../src/shared/space-addresses'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 
@@ -26,6 +27,10 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 afterEach(() => vi.unstubAllGlobals())
 const dom = composerDOM()
 const folder = composerConfig.workspaces[0]!
+const library = { ...folder, id: 'library', name: 'Library', path: folder.path + '/library' }
+const librarySpace = workspaceProjectId(library), libraryTopic = '23456789ABCD', libraryZone = projectTopicZoneId(libraryTopic)
+const nestedTopic = '23456789ABCE', nestedZone = projectTopicZoneId(nestedTopic)
+const libraryProject = { key: librarySpace, name: library.name }
 const scratch = { ...folder, id: SCRATCH_WORKSPACE_ID, name: 'Scratch', path: folder.path + '/scratch' }
 const category = { categoryId: 'design', hostId: scratch.hostId, title: 'Design', revision: null,
   directoryPath: scratch.path + '/design', spaceId: directoryIdentity(scratch.hostId, scratch.path + '/design') }
@@ -72,16 +77,28 @@ async function open(project: FocusLauncherProject) {
 }
 beforeEach(async () => {
   useLauncherState.setState({ drafts: {}, sections: {}, executors: {}, moteTopicId: null })
-  useAppStore.setState({ config: { ...composerConfig, workspaces: [scratch, folder] }, sessions: [], loading: false,
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [scratch, folder, library] }, sessions: [], loading: false,
     mainSurface: 'agents', focusView: 'list', activeWorkspaceId: scratch.id, tabs: { [active.id]: active },
-    layouts: { [scratch.id]: createWorkspaceLayout(groupId, [active.id]), [folder.id]: createWorkspaceLayout('folder-pane', []) },
+    layouts: { [scratch.id]: createWorkspaceLayout(groupId, [active.id]), [folder.id]: createWorkspaceLayout('folder-pane', []),
+      [library.id]: createWorkspaceLayout('library-pane', []) },
     workbenchSpaceSelection: { workspaceId: scratch.id, ...address(other), topicId: other.id, groupId, tabId: active.id, regionId },
     topicCategories: [category], scratchTopicSnapshots: { [scratch.id]: snapshot }, spaceZoneBindings: bindings,
     agentComposerDrafts: { [regionId]: 'Keep active draft' }, detectExecutors: vi.fn(), refreshScratchTopics: vi.fn() })
   const root = await mkdtemp(join(tmpdir(), 'focus-topic-launcher-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const owner = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
-  await owner.commit({ expectedRevision: 0, graph: desktopSpatialGraph(useAppStore.getState(), topics) })
+  const state = useAppStore.getState()
+  const base = addProjectTopic(desktopSpatialGraph(state, topics), {
+    spaceId: librarySpace, sourceZoneId: workspaceZoneId(librarySpace, library.id), title: target.title, topicId: libraryTopic, expectedRevision: 1
+  })
+  const graph = addProjectTopic(base, { spaceId: librarySpace, sourceZoneId: workspaceZoneId(librarySpace, library.id),
+    title: 'Subdirectory notes', topicId: nestedTopic, expectedRevision: 1 })
+  const directoryPath = library.path + '/notes'
+  graph.zones.find(zone => zone.zoneId === nestedZone)!.directoryPath = directoryPath
+  graph.resources['zone:' + nestedZone] = { spaceId: librarySpace, workspaceId: library.id, directoryPath }
+  const projected = desktopBindingsFromSpatial(graph, state.config)
+  useAppStore.setState({ spaceZoneBindings: { ...bindings, [libraryZone]: projected[libraryZone]!, [nestedZone]: projected[nestedZone]! } })
+  await owner.commit({ expectedRevision: 0, graph })
   vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.readForLayout())
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => owner.commit(input))
   vi.spyOn(api.spatial, 'retainLabels').mockImplementation(input => owner.retainDisplayLabels(input))
@@ -240,4 +257,108 @@ it('looks up Collection members without rescanning unrelated Topic snapshots for
   expect(targets.map(item => item.topicId)).toEqual([target.id])
   expect(visits).toBeGreaterThanOrEqual(observed.length)
   expect(visits).toBeLessThanOrEqual(8 * observed.length)
+})
+
+async function chooseLibraryTopic() {
+  const candidates = focusLauncherTargets(libraryProject)
+  expect(candidates.map(item => item.zoneId)).toEqual([workspaceZoneId(librarySpace, library.id), libraryZone])
+  const key = focusLauncherId(candidates[1]!)
+  useLauncherState.getState().setDraft(key, 'prompt', request)
+  await dom.render(<Heading project={libraryProject} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(library.name)
+  await dom.click('[aria-label="New tab location"]')
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(item => item.textContent?.includes(target.title))
+  await act(async () => option!.click())
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(library.path)
+  expect(dom.editorText()).toBe(request)
+  return key
+}
+
+it('launches a directory Topic from its project heading in the original Zone without borrowing a Scratch Topic', async () => {
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise(() => {}))
+  await chooseLibraryTopic()
+  await dom.click('.launcher-launch-button')
+  await act(async () => vi.waitFor(() => expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()))
+  const input = launch.mock.calls[0]![0]
+  expect(input).toMatchObject({ executionWorkspaceId: library.id, workspacePath: library.path, prompt: request })
+  expect(input.scratchTopicId).toBeUndefined()
+  const state = useAppStore.getState()
+  expect(state.tabs[input.launcher!.tabId]?.space).toEqual({ spaceId: librarySpace, zoneId: libraryZone })
+  expect(state.tabs[active.id]).toEqual(active)
+  expect(state.agentComposerDrafts[regionId]).toBe('Keep active draft')
+})
+
+it('keeps a directory draft when its binding disappears and does not switch to the project root', async () => {
+  useAppStore.setState({ workbenchSpaceSelection: { spaceId: librarySpace, workspaceId: library.id, zoneId: libraryZone,
+    tabId: null, regionId: null, groupId: null, topicId: null } })
+  const candidate = focusLauncherTargets(libraryProject).find(item => item.zoneId === libraryZone)!
+  const key = focusLauncherId(candidate)
+  useLauncherState.getState().setDraft(key, 'prompt', request)
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  await dom.render(<Heading project={libraryProject} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.editorText()).toBe(request)
+  const previous = useAppStore.getState().spaceZoneBindings
+  await act(async () => useAppStore.setState({ spaceZoneBindings: { ...previous, [libraryZone]: { ...previous[libraryZone]!, relations: {} } } }))
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(true)
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
+  expect(launch).not.toHaveBeenCalled()
+  expect(useLauncherState.getState().drafts[key]?.prompt).toBe(request)
+  await act(async () => useAppStore.setState({ spaceZoneBindings: previous }))
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(false)
+})
+
+it('rechecks a directory Topic after the input handshake before sending the launch', async () => {
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  const storeLaunch = vi.spyOn(useAppStore.getState(), 'launchAgent')
+  const report = vi.spyOn(useAppStore.getState(), 'reportError')
+  const key = await chooseLibraryTopic()
+  vi.spyOn(api.sessions, 'readInputEpoch').mockImplementationOnce(async () => {
+    const config = useAppStore.getState().config!
+    useAppStore.setState({ config: { ...config, workspaces: config.workspaces.map(workspace => workspace.id === library.id ?
+      { ...workspace, path: folder.path } : workspace) } })
+    return null
+  })
+  await dom.click('.launcher-launch-button')
+  expect(storeLaunch).toHaveBeenCalledOnce()
+  await expect(storeLaunch.mock.results[0]!.value).rejects.toThrow('original Topic directory')
+  const placement = useLauncherState.getState().drafts[key]?.focusProject?.placement
+  expect(placement).toBeDefined()
+  expect(report).toHaveBeenCalledWith(expect.any(Error), expect.objectContaining({
+    lifecycle: { step: 'launch', tabId: placement!.tabId, regionId: placement!.regionId }
+  }))
+  expect(launch).not.toHaveBeenCalled()
+  expect(useLauncherState.getState().drafts[key]?.prompt).toBe(request)
+})
+
+it('requires an explicit choice when the selected managed Topic is unavailable and one sibling is still confirmed', async () => {
+  const project = topicProject([other, target])
+  useAppStore.setState({ scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [target] } } })
+  await dom.render(<Heading project={project} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.container.querySelector('.launcher-launch-button')).toBeNull()
+  expect(dom.container.textContent).toContain('selected Topic location is unconfirmed')
+  await dom.click('[aria-label="New tab location"]')
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(item => item.textContent?.includes(target.title))
+  await act(async () => option!.click())
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
+})
+
+it('preserves a selected subdirectory Topic without silently launching in its parent Workspace', async () => {
+  const selected = { spaceId: librarySpace, workspaceId: library.id, zoneId: nestedZone,
+    tabId: null, regionId: null, groupId: null, topicId: null }
+  useAppStore.setState({ workbenchSpaceSelection: selected })
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  await dom.render(<Heading project={libraryProject} />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.container.textContent).toContain('Open the exact directory as a project')
+  expect(dom.container.querySelector('.launcher-launch-button')).toBeNull()
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selected)
+  expect(launch).not.toHaveBeenCalled()
+  await dom.click('[aria-label="New tab location"]')
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(item => item.textContent?.includes(target.title))
+  await act(async () => option!.click())
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
 })
