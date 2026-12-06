@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { healRef, ledgerFromSnapshot } from '@agentmux/browser/page'
@@ -159,6 +159,76 @@ describe('账本落盘：重启之后读得回来，读坏了不许把应用挡�
     const fresh = new BrowserRefLedgerStore(storePath())
     expect((await fresh.read('b1'))?.entries[0]?.name, 'b2 的写把 b1 冲掉了').toBe('A')
     expect((await fresh.read('b2'))?.entries[0]?.name).toBe('B')
+  })
+
+  it('写入前失败时保留本轮观察和历史身份，下一轮的同序号不能接管本轮 ref', async () => {
+    const directory = join(root, 'store'), backup = join(root, 'backup'), path = join(directory, 'refs.json')
+    const store = new BrowserRefLedgerStore(path)
+    const earlier = ledgerFromSnapshot(snapshotOf([node('@e7', 'button', 'Save', 11)]))
+    await store.write('b1', earlier)
+    const warnings: string[] = [], notes: string[] = []
+    const program = (name: string) => createBrowserPageDispatch({
+      session: fakeSession(() => axTree({ id: 92, role: 'button', name })),
+      pageInfo: () => ({ url: earlier.url, title: 'Example', navigationId: 'nav-1' }),
+      gotoUrl: async () => {}, captureScreenshot: async () => ({}),
+      readLedger: () => store.read('b1'), writeLedger: ledger => store.write('b1', ledger),
+      ledgerWarning: text => warnings.push(text), note: text => notes.push(text)
+    })
+    await rename(directory, backup)
+    await writeFile(directory, 'storage temporarily unavailable')
+    const first = program('Save')
+    const text = await first('snapshotText', []) as string
+    const local = text.match(/@e\d+/)?.[0]
+    expect(local).toBeDefined()
+    await expect(first('click', [local])).resolves.toBeUndefined()
+    await expect(first('click', ['@e8'])).rejects.toThrow(/snapshot/)
+    const hit = await first('waitForElement', ['Save', 0]) as BrowserPageSnapshot
+    const latest = hit.nodes[0]!.ref
+    expect(latest).not.toBe(local)
+    await expect(first('click', [local])).rejects.toThrow(/snapshot/)
+    await expect(first('click', [latest])).resolves.toBeUndefined()
+    expect(notes).toEqual([])
+    await first('click', ['@e7'])
+    expect(notes).toEqual([expect.stringMatching(/appearance, not identity/)])
+    expect(warnings).toEqual(Array(2).fill(expect.stringMatching(/not replaced.*retry snapshot/i)))
+
+    await rm(directory)
+    await rename(backup, directory)
+    expect(await new BrowserRefLedgerStore(path).read('b1')).toEqual(earlier)
+    const second = program('Cancel')
+    const fresh = await second('snapshot', []) as BrowserPageSnapshot
+    expect(fresh.nodes[0]).toMatchObject({ ref: '@e8', name: 'Cancel' })
+    for (const stale of [local, latest]) await expect(second('click', [stale])).rejects.toThrow(/snapshot/)
+    await expect(second('click', ['@e8'])).resolves.toBeUndefined()
+    expect(await new BrowserRefLedgerStore(path).read('b1')).toEqual(ledgerFromSnapshot(fresh))
+  })
+
+  it('增量写入未确认时沿用原程序的历史身份，重试对比本轮实际交付的增量', async () => {
+    const store = new BrowserRefLedgerStore(storePath())
+    const earlier = ledgerFromSnapshot(snapshotOf([node('@e7', 'button', 'Save', 11)]))
+    await store.write('b1', earlier)
+    let label = 'Cancel'
+    const readLedger = vi.fn(() => store.read('b1')), warning = vi.fn(), note = vi.fn()
+    const writeLedger = vi.fn((ledger: typeof earlier) => store.write('b1', ledger))
+    const dispatch = createBrowserPageDispatch({
+      session: fakeSession(() => axTree({ id: 92, role: 'button', name: 'Save' }, { id: 93, role: 'button', name: label })),
+      pageInfo: () => ({ url: earlier.url, title: 'Example', navigationId: 'nav-1' }),
+      gotoUrl: async () => {}, captureScreenshot: async () => ({}),
+      readLedger, writeLedger, ledgerWarning: warning, note
+    })
+    const first = await dispatch('snapshot', []) as BrowserPageSnapshot
+    writeLedger.mockRejectedValueOnce(new BrowserRefLedgerUnavailableError('unknown'))
+    label = 'Review'
+    const delta = await dispatch('snapshot', [{ changes: true }]) as BrowserPageSnapshot
+    expect(delta.nodes).toMatchObject([{ name: 'Review' }])
+    expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/unknown.*retry snapshot/i))
+    await expect(dispatch('click', [delta.nodes[0]!.ref])).resolves.toBeUndefined()
+    await expect(dispatch('click', [first.nodes[0]!.ref])).rejects.toThrow(/superseded/)
+    await expect(dispatch('click', ['@e7'])).resolves.toBeUndefined()
+    expect(note).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/appearance, not identity/))
+    expect(readLedger).toHaveBeenCalledTimes(1)
+    await expect(dispatch('snapshot', [{ changes: true }])).resolves.toMatchObject({ nodes: [], changes: { kind: 'delta' } })
+    expect((await new BrowserRefLedgerStore(storePath()).read('b1'))?.entries).toEqual([])
   })
 
   it.each(['首次读取', '写入前复核'])('历史账本在%s时不可读，保留本程序的 ref，文件恢复后原派发器可继续读写', async phase => {
