@@ -641,7 +641,11 @@
     "project-actions": "apps/desktop/test/topic-object-menu.test.tsx",
     "workspace-directory-retry": "apps/desktop/test/remote-workspace-read-resilience.test.tsx",
     "topic-project-ownership": "apps/desktop/test/space-create-topic.test.tsx",
-    "project-icon-discovery": "apps/desktop/test/project-appearance.test.ts"
+    "project-icon-discovery": "apps/desktop/test/project-appearance.test.ts",
+    "settings-target-discovery": "apps/desktop/test/settings-field-discovery.test.tsx",
+    "settings-operation-identity": "apps/desktop/test/settings-operation-identity.test.tsx",
+    "settings-host-drafts": "apps/desktop/test/settings-host-registration-drafts.test.tsx",
+    "reviewed-toolkit-package": "apps/desktop/test/toolkit-package-ui.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1113,7 +1117,11 @@
       "project-work-context",
       "project-actions",
       "workspace-directory-retry",
-      "topic-project-ownership"
+      "topic-project-ownership",
+      "settings-target-discovery",
+      "settings-operation-identity",
+      "settings-host-drafts",
+      "reviewed-toolkit-package"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1174,5 +1182,5 @@
       "native-mesh-space-workface"
     ]
   },
-  "revision": "5315017687ff676be14ed53a9d51c5ae6cd57fa9327bc99054a57495dfc2a42b"
+  "revision": "60974f0132c6e6654b0ad173f7bc47d6a84188784814c88cb83fac0c93c99c22"
 }
