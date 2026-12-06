@@ -16,8 +16,10 @@ import { directoryIdentity, homeZoneId, projectResourceWorkspace, spatialSources
 import { createSpaceZoneResource, type SpaceZoneResourcePorts } from '../src/main/space-zone-resources'
 import { executeSpatialControl, spatialCatalog, type SpatialControlPorts, type SpatialWorkbench } from '../src/renderer/src/lib/space-agent-control'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
+import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { WorktreeService } from '../src/main/worktree-service'
+import { projectDesktopRecoverySession } from '../src/main/session-continuity-display'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, prepareRendererUpdate } from '../src/renderer/src/store'
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
@@ -162,7 +164,7 @@ describe('Topic and Mote placement retain the explicit execution resource', () =
         createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, latestOutputBytes: 0, processState: 'running',
         status: { state: 'running', source: 'run-process', observedAt: 1 },
         control: { kind: 'agent', agentSessionId: input.agentSessionId, hostId: input.hostId, run: { runId: 'controlled-run' } } }
-      const result: AgentLaunchResult = { created: { ...agentCreationFixture(session),
+      const result: AgentLaunchResult = { created: { ...projectDesktopRecoverySession(agentCreationFixture(session)),
         creation: { createOperationId: input.createOperationId, initialPrompt: 'confirmed' } },
         creation: { createOperationId: input.createOperationId, initialPrompt: 'confirmed' }, session,
         timeline: { agentSessionId: input.agentSessionId, revision: 0, items: [] }, projectionFailures: [] }
@@ -226,14 +228,19 @@ describe('durable last-region spatial moves', () => {
         [repo.id]: createWorkspaceLayout('source-group', ['source']),
         [display.id]: createWorkspaceLayout('target-group', ['target', 'duplicate', 'unknown']) }
       const initialGraph = desktopSpatialGraph({ config: config(), sessions: [session], tabs, layouts, spaceZoneBindings: {}, spatialRequests: {} }, [])
+      const restored = desktopWorkbenchFromSpatial(initialGraph, id => { throw new Error(`Missing original descriptor for ${id}`) })
+      const displaySpace = { spaceId, zoneId: workspaceZoneId(spaceId, display.id) }
+      expect(restored.tabs.unknown).toEqual({ ...unknown, space: displaySpace })
+      expect(restored.tabs.duplicate).toEqual({ ...duplicate, space: displaySpace })
       await owner.commit({ expectedRevision: 0, graph: initialGraph })
       try {
         localStorage.clear()
         useAppStore.setState({ ...original, config: null, tabs: {}, layouts: {}, spaceZoneBindings: {}, spatialRequests: {} }, true)
         vi.spyOn(api.config, 'get').mockResolvedValue(config())
-        vi.spyOn(api.providers, 'list').mockResolvedValue([])
+        vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
+        vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
         vi.spyOn(api.demands, 'list').mockResolvedValue([])
-        vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
+        vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
         vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
         vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.read())
         vi.spyOn(api.spatial, 'commit').mockImplementation(input => owner.commit(input))
@@ -268,16 +275,29 @@ describe('durable last-region spatial moves', () => {
         expect(saved!.graph.tabs.some(tab => tab.tabId === 'source')).toBe(siblings)
         expect(Object.hasOwn(saved!.graph.resources, 'tab:source')).toBe(siblings)
         expect(Object.hasOwn(saved!.graph.tabLayouts, 'source')).toBe(siblings)
-        expect(durable.tabs.unknown).toEqual(unknown)
-        expect(durable.tabs.duplicate).toEqual(duplicate)
+        expect(durable.tabs.unknown).toEqual(restored.tabs.unknown)
+        expect(durable.tabs.duplicate).toEqual(restored.tabs.duplicate)
         if (siblings) expect(durable.tabs.source!.regions).toEqual({ sibling: source.regions.sibling })
         expect(saved!.graph.regions.find(region => region.regionId === 'moving')).toMatchObject({ tabId: 'target',
           agentSessionId: session.id, runId: 'original-run', execution: { hostId: 'execution', cwd: _hygiene_fixturePath("resource") } })
         expect(durable.tabs.target!.regions.moving).toMatchObject({ kind: 'agent', sessionId: session.id })
         const replay = await useAppStore.getState().executeControl(request)
-        expect(replay).toMatchObject({ outcome: 'unknown', to: { tabId: 'target', regionId: 'moving' },
-          issues: [{ code: 'SPACE_PLACEMENT_UNKNOWN' }] })
+        expect(replay).toMatchObject({ outcome: 'moved', to: { ...displaySpace, groupId: 'target-group', tabId: 'target', regionId: 'moving' },
+          agent: { agentSessionId: session.id, runId: 'original-run', cwd: repo.path }, issues: [] })
+        await prepareRendererUpdate()
         expect(await owner.read()).toEqual(saved)
+        // A later display move is not evidence of the original requested placement.
+        useAppStore.getState().moveTabToNewGroup(display.id, target.id, 'target-group', 'target-group', 'right')
+        await prepareRendererUpdate()
+        const regrouped = await owner.read()
+        const group = regrouped!.graph.layouts[display.id]!.groups.find(item => item.tabOrder.includes(target.id))
+        expect(group).toBeDefined()
+        expect(group!.id).not.toBe('target-group')
+        const displaced = await useAppStore.getState().executeControl(request)
+        expect(displaced).toMatchObject({ outcome: 'unknown', to: { ...displaySpace, groupId: group!.id, tabId: 'target', regionId: 'moving' },
+          agent: { agentSessionId: session.id, runId: 'original-run', cwd: repo.path }, issues: [{ code: 'SPACE_PLACEMENT_UNKNOWN' }] })
+        await prepareRendererUpdate()
+        expect(await owner.read()).toEqual(regrouped)
         expect(removed.mock.calls).toEqual(siblings ? [] : [['source']])
         expect(useAppStore.getState().sessions).toEqual([session])
         expect(start).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled()
