@@ -18,7 +18,7 @@ function mismatch(): never {
   throw new AgentMuxError('The project or its original Zone changed. Keep the original reference and inspect the project before retrying.', 'PROJECT_KNOWLEDGE_RESOURCE_CHANGED')
 }
 function sources(graph: Readonly<AgentMuxSpatialGraph> | undefined, spaceId: string) {
-  if (!graph?.spaces.some(space => space.spaceId === spaceId && space.kind === 'folder')) mismatch()
+  if (!graph?.spaces.some(space => space.spaceId === spaceId && space.kind === 'folder' && Boolean(space.projectId))) mismatch()
   const saved = graph.resources[key(spaceId)]
   if (saved === undefined) return { spaceId, revision: 0, sources: [] }
   if (!saved || Array.isArray(saved) || typeof saved !== 'object') mismatch()
