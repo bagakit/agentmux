@@ -5,7 +5,7 @@ import type { BrowserObservationContext } from './browser-page-observation.js'
 import type { BrowserResultArtifactStore } from './browser-result-artifact.js'
 import type { BrowserUploadPort, BrowserDownloadPort } from './browser-file-port.js'
 import type { BrowserResultContext, BrowserResultCurrentOwner } from './model/browser-result-artifact.js'
-import type { BrowserPageInterrupts } from './browser-page-interrupts.js'
+import type { BrowserPageInterrupts, BrowserPageRead } from './browser-page-interrupts.js'
 import type { BrowserScreenshotOptions } from './browser-screenshot-options.js'
 import type { BrowserViewport } from '@agentmux/core/browser-viewport'
 
@@ -64,6 +64,7 @@ export interface BrowserPageContext extends BrowserObservationContext {
 }
 
 export interface BrowserPageActionScope {
+  read?: BrowserPageRead | undefined
   feedback?: BrowserPageContext['actionFeedback']
   beforeAction?: BrowserPageContext['beforeAction']
   recordTarget?: BrowserPageContext['recordTarget']

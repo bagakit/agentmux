@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { BrowserPageNode, BrowserPageSnapshot } from './model/page.js'
 import type { BrowserScopedSnapshot, BrowserSnapshotObservation } from './model/browser-snapshot-query.js'
+import type { BrowserPageRead } from './browser-page-interrupts.js'
 import type { BrowserPageTransport } from './browser-page-transport.js'
 import { captureBrowserPageObservation, type BrowserPageSnapshotInput } from './browser-page-snapshot.js'
 import { parseBrowserSnapshotQuery, projectBrowserSnapshot, type NormalizedBrowserSnapshotQuery } from './browser-snapshot-query.js'
@@ -282,6 +283,7 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     query: NormalizedBrowserSnapshotQuery,
     start: number,
     asText: boolean,
+    read?: BrowserPageRead,
     requiredIndex?: number
   ) {
     context.signal?.throwIfAborted()
@@ -290,6 +292,7 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     const next = browserSnapshotBaseline(projected, identity, query)
     const result = query.changes === true ? projectBrowserChanges(baseline, next) : projected
     const issued = new Set(result.nodes.flatMap(node => node.ref ? [node.ref] : []))
+    read?.commit()
     if (prior !== undefined) {
       const ledger = ledgerFromSnapshot(graph, issued)
       try { await context.writeLedger(ledger, context.ledgerWarning) } catch (error) {
@@ -318,40 +321,45 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     return output
   }
 
-  function publish(options?: unknown, asText = false) {
+  function publish(options?: unknown, asText = false, read?: BrowserPageRead) {
     const query = parseBrowserSnapshotQuery(options)
     // A call queued behind an in-flight publication may not guess its future ref.
     const authorized = query.withinRef && published?.issued.has(query.withinRef)
     return ordered(async () => {
+      read?.signal.throwIfAborted()
       const work = { axTrees: 0, axNodes: 0, layoutTrees: 0, cdpCommands: 0 }
       const ref = query.withinRef
       const current = ref && authorized && published?.issued.has(ref) ? published : null
       // Recovery needs confirmed history. Ordinary reads can still publish locally.
       if (!ref || current) await preparePublication()
+      read?.signal.throwIfAborted()
       const within = ref ? await (current ? handleIn(current.graph, ref) : recover(ref, work)) : undefined
       const start = counter + 1
       const observed = within ? await captureWithin(query, within, work) : await capture(query, undefined, work)
-      return await publishCapture(observed, query, start, asText)
+      return await publishCapture(observed, query, start, asText, read)
     })
   }
 
-  function elementProbe(name: string, exact: boolean, role?: string) {
+  function elementProbe(name: string, exact: boolean, role?: string, read?: BrowserPageRead) {
     const work = { axTrees: 0, axNodes: 0, layoutTrees: 0, cdpCommands: 0 }
     const query = parseBrowserSnapshotQuery(undefined)
     // Queue one poll at a time. A miss consumes no issued numbers, history or
     // comparison state. Promote the private graph only after it actually matches.
     return () => ordered(async () => {
       context.signal?.throwIfAborted()
+      read?.signal.throwIfAborted()
       const observed = await capture(undefined, undefined, work)
+      read?.signal.throwIfAborted()
       context.signal?.throwIfAborted()
       const { nodes } = observed.graph
       const hit = nodes.findIndex(node => node.ref !== '' && (exact ? node.name === name : node.name.includes(name)) &&
         (role === undefined || node.role === role))
       if (hit < 0) return false
       await preparePublication()
+      read?.signal.throwIfAborted()
       const start = counter + 1
       for (const node of nodes) if (node.ref) node.ref = nextRef()
-      return await publishCapture(observed, query, start, false, hit)
+      return await publishCapture(observed, query, start, false, read, hit)
     })
   }
 

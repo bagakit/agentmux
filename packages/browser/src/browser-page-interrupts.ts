@@ -1,3 +1,4 @@
+import { BROWSER_PAGE_MUTATING_CAPABILITY_NAMES } from '@agentmux/core/browser-page-capability'
 import type { BrowserPageTransport } from './browser-page-transport.js'
 import { BrowserLocalRecoveryFailure } from './browser-recovery-failure.js'
 
@@ -65,6 +66,18 @@ export function describeBrowserPageDialog(dialog: BrowserPageDialog): string {
 export type BrowserPageFileChooser = { handle: string; mode: 'single' | 'multiple'; backendNodeId: number; sessionId?: string }
 
 export type BrowserPageInterrupts = ReturnType<typeof installBrowserPageInterrupts>
+
+/** Before publication a dialog can still cancel this read, independently of its program. */
+export type BrowserPageRead = { signal: AbortSignal; commit(): void }
+
+export function runBrowserPageCall<T>(
+  interrupts: BrowserPageInterrupts | undefined, name: string, args: readonly unknown[],
+  call: (read?: BrowserPageRead) => Promise<T>
+): Promise<T> {
+  // The page can open its next dialog before the answer to the first one returns.
+  if (!interrupts || isBrowserPageDialogAnswer(name, args) || BROWSER_PAGE_MAIN_READS.has(name)) return call()
+  return interrupts.race(call, () => BROWSER_PAGE_MUTATING_CAPABILITY_NAMES.has(name))
+}
 
 /**
  * How long the owner waits on its own housekeeping commands. While a page dialog is open, Chromium
@@ -178,19 +191,30 @@ export function installBrowserPageInterrupts(session: BrowserPageTransport, opti
      * `mayHaveActed` says whether the call can change the page; such a call's effect is unknown when it
      * is cut short, and only a read-only one can say nothing was dispatched.
      */
-    async race<T>(call: () => Promise<T>, mayHaveActed: () => boolean): Promise<T> {
+    async race<T>(call: (read?: BrowserPageRead) => Promise<T>, mayHaveActed: () => boolean): Promise<T> {
       if (disposed) return await call()
       // The dialog may have opened between the caller's check and here; it would never announce again.
       if (open) throw new BrowserLocalRecoveryFailure(describeBrowserPageDialog(open), 'page-dialog', 'not-dispatched')
-      let reject!: (dialog: BrowserPageDialog) => void
-      const interrupted = new Promise<never>((_resolve, fail) => {
-        reject = dialog => fail(new BrowserLocalRecoveryFailure(describeBrowserPageDialog(dialog), 'page-dialog', mayHaveActed() ? 'unknown' : 'not-dispatched'))
-      })
-      waiters.add(reject)
-      const pending = call()
-      // The call may still settle after the dialog; its late result or error is no longer anyone's.
-      pending.catch(() => {})
-      try { return await Promise.race([pending, interrupted]) } finally { waiters.delete(reject) }
+      const controller = new AbortController()
+      let reject!: (error: Error) => void
+      const interrupted = new Promise<never>((_, fail) => { reject = fail })
+      const interrupt = (dialog: BrowserPageDialog) => {
+        const error = new BrowserLocalRecoveryFailure(describeBrowserPageDialog(dialog), 'page-dialog',
+          mayHaveActed() ? 'unknown' : 'not-dispatched')
+        controller.abort(error)
+        reject(error)
+      }
+      const read = {
+        signal: controller.signal,
+        commit() {
+          controller.signal.throwIfAborted()
+          // The page read is over. A later dialog cannot retract an in-flight ledger write.
+          waiters.delete(interrupt)
+        }
+      }
+      waiters.add(interrupt)
+      try { return await Promise.race([call(read), interrupted]) }
+      finally { waiters.delete(interrupt) }
     },
 
     /** Refuse a call that would hang on the open dialog, before anything is sent. */

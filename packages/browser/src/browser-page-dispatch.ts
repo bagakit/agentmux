@@ -226,7 +226,7 @@ export function createBrowserPageDispatch(
       // ── 观察 ──────────────────────────────────────────────────────────
       case 'snapshot':
       case 'snapshotText':
-        return await observation.publish(args[0], name === 'snapshotText')
+        return await observation.publish(args[0], name === 'snapshotText', scope?.read)
       case 'pageInfo': {
         // A chooser the page opened is part of what the page is showing; a program fills it with uploadFiles(handle, paths).
         const fileChooser = context.interrupts?.pendingChooser()
@@ -313,7 +313,7 @@ export function createBrowserPageDispatch(
         const role = typeof options.role === 'string' ? options.role : undefined
         // A substring match takes "Save" for "Save draft"; exact and role say which one is meant.
         return await waitForBrowserCondition(context, `${role ? `a ${role}` : 'an element'} named ${exact ? 'exactly ' : ''}${JSON.stringify(wanted)}`, timeoutMs,
-          observation.elementProbe(wanted, exact, role))
+          observation.elementProbe(wanted, exact, role, scope?.read))
       }
       case 'waitForLoad':
         return await waitForBrowserLoad(context, args[0])

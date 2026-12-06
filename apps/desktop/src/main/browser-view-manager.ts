@@ -9,7 +9,8 @@ import {
   resolveBrowserStructuredTarget,
   installBrowserPageInterrupts,
   describeBrowserPageDialog,
-  isBrowserPageDialogAnswer,
+  runBrowserPageCall,
+  type BrowserPageRead,
   BROWSER_PAGE_DIALOG_ANSWERS,
   BROWSER_PAGE_MAIN_READS,
   type BrowserPageInterrupts,
@@ -4408,26 +4409,23 @@ export class BrowserViewManager {
           } else if (receipt.waiting) await feedback?.clear()
           else await feedback?.observe()
           if (BROWSER_DOCUMENT_PAGE_CALLS.has(name)) requireCurrentDocumentOperation()
-          // A dialog opening during the call ends it at once. A call that can change the page (Core's act or
-          // navigate effect) may already have changed it, by input or by script, so its effect is unknown;
-          // only a read-only call can say nothing reached the page.
-          const changesPage = BROWSER_ACTION_PAGE_CALLS.has(name)
-          const call = async () => {
+          const call = async (read?: BrowserPageRead) => {
             await taskPage?.authorize?.()
             if (authorizeDispatch) await authorizeDispatch()
             beforeAction(step)
-            return dispatch(name, args, { beforeAction: () => beforeAction(step),
-            recordTarget: (target, endpoint) => recordBrowserOperationTarget(step, target, endpoint),
-            ...(feedback && action !== undefined && (name === 'click' || name === 'download') ? {
-              dispatched: () => feedback.clickConfirmed(action)
-            } : {}),
-            ...(feedback && action !== undefined && entry.visible ? { feedback: async (node: BrowserPageSnapshot['nodes'][number], send: typeof session.sendCommand) => {
-              beforeAction(step)
-              await feedback.showTarget(node, send, action)
-              beforeAction(step)
-            } } : {}) })
+            return dispatch(name, args, {
+              read, beforeAction: () => beforeAction(step),
+              recordTarget: (target, endpoint) => recordBrowserOperationTarget(step, target, endpoint),
+              ...(feedback && action !== undefined && (name === 'click' || name === 'download') ? {
+                dispatched: () => feedback.clickConfirmed(action)
+              } : {}),
+              ...(feedback && action !== undefined && entry.visible ? { feedback: async (node, send) => {
+                beforeAction(step)
+                await feedback.showTarget(node, send, action)
+                beforeAction(step)
+              } } : {})
+            })
           }
-          // An answer is not raced: the page may open its next dialog before the answer's reply arrives.
           const decision = name === 'click' ? taskPage?.step?.dialog : undefined
           const dialogNavigationId = entry.navigationId
           const dialogUrl = observingView.webContents.getURL()
@@ -4439,8 +4437,7 @@ export class BrowserViewManager {
                 if (entry.navigationId !== dialogNavigationId || dialog && dialog.url !== dialogUrl) throw new Error('The original task dialog document changed. Inspect the page before continuing.')
               }, remainingMillis: () => deadlineMillis - performance.now()
             })
-            : interrupts && !isBrowserPageDialogAnswer(name, args) && !BROWSER_PAGE_MAIN_READS.has(name)
-              ? await interrupts.race(call, () => changesPage) : await call()
+            : await runBrowserPageCall(interrupts, name, args, call)
           if (action !== undefined) await feedback?.completeAction(action)
         }
         catch (error) {

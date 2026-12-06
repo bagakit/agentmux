@@ -13,8 +13,9 @@ export {
   describeBrowserPageDialog,
   installBrowserPageInterrupts,
   isBrowserPageDialogAnswer,
+  runBrowserPageCall,
 } from './browser-page-interrupts.js'
-export type { BrowserPageInterrupts } from './browser-page-interrupts.js'
+export type { BrowserPageInterrupts, BrowserPageRead } from './browser-page-interrupts.js'
 export { captureBrowserPageSnapshot } from './browser-page-snapshot.js'
 export type { BrowserCdpSender, BrowserPageCapture } from './browser-page-snapshot.js'
 export type { BrowserNativeInput, BrowserNetworkSession, BrowserPageTransport } from './browser-page-transport.js'

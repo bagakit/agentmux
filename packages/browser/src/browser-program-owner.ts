@@ -1,4 +1,4 @@
-import { installBrowserPageInterrupts, isBrowserPageDialogAnswer, BROWSER_PAGE_MAIN_READS, type BrowserPageInterrupts } from './browser-page-interrupts.js'
+import { installBrowserPageInterrupts, runBrowserPageCall, type BrowserPageInterrupts } from './browser-page-interrupts.js'
 import { BROWSER_PAGE_MUTATING_CAPABILITY_NAMES as actions } from '@agentmux/core/browser-page-capability'
 import { capturePageImage, PNG_MAX_BASE64_CHARS } from '@agentmux/native-desktop/image'
 import { readScreenshotObservation, readScreenshotViewport, screenshotSource } from './browser-screenshot-source.js'
@@ -189,10 +189,15 @@ export class BrowserProgramOwner {
             if (actions.has(method)) { requireCurrent(); cue = await ownedFeedback.begin(method, method === 'pressKey' ? args[1] : undefined); requireCurrent() }
             else if (receipt.waiting) await ownedFeedback.clear()
             else await ownedFeedback.observe()
-            const call = () => dispatch(method, args, { beforeAction: requireCurrent, recordTarget: (target, endpoint) => recordBrowserOperationTarget(currentStep, target, endpoint),
-              ...(cue === undefined ? {} : { feedback: async (node, sender) => { requireCurrent(); await ownedFeedback.showTarget(node, sender, cue); requireCurrent() } }) })
-            value = interrupts && !isBrowserPageDialogAnswer(method, args) && !BROWSER_PAGE_MAIN_READS.has(method)
-              ? await interrupts.race(call, () => actions.has(method)) : await call()
+            value = await runBrowserPageCall(interrupts, method, args, read => dispatch(method, args, {
+              read, beforeAction: requireCurrent,
+              recordTarget: (target, endpoint) => recordBrowserOperationTarget(currentStep, target, endpoint),
+              ...(cue === undefined ? {} : { feedback: async (node, sender) => {
+                requireCurrent()
+                await ownedFeedback.showTarget(node, sender, cue)
+                requireCurrent()
+              } })
+            }))
             if (cue !== undefined) await ownedFeedback.completeAction(cue)
           } catch (error) {
             if (error instanceof BrowserRequestFailure && error.uncertain) notes.push(error.message)
