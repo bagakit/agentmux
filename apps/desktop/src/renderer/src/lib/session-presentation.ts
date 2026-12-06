@@ -159,10 +159,10 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
   const before = previous.semanticStatus, after = next.semanticStatus
   const running = next.processState === 'running'
   const deferDetail = running && !previous.status.continuity && !next.status.continuity
-  const retainedTurn = before?.state === 'working' && !before.failure && before.nativeTurnId === after?.nativeTurnId &&
+  const workingDisplayContinues = before?.state === 'working' && !before.failure && before.nativeTurnId === after?.nativeTurnId &&
     running && next.status.state === 'working' && !next.status.failure &&
     sameWorkingSource(before.source, next.status.source, before.nativeTurnId)
-    ? before.nativeTurnId : undefined
+  const retainedTurn = workingDisplayContinues ? before.nativeTurnId : undefined
   if (previous.status !== next.status) {
     if (!sameWorkingDisplay(previous.status, next.status, retainedTurn, deferDetail)) return false
   }
@@ -170,9 +170,9 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
     if (next.status.state !== 'working' || !before || !after || before.stateEnteredAt !== after.stateEnteredAt ||
       !sameWorkingDisplay(before, after, retainedTurn, deferDetail)) return false
   }
-  // Reconfirming the same binding advances its observation time. Handle,
-  // confirmation, source observations and every other field still compare below.
-  if (previous.nativeBinding !== next.nativeBinding && (!retainedTurn || !previous.nativeBinding || !next.nativeBinding ||
+  // A Hook can advance the binding clock without reporting a turn ID. The
+  // handle and confirmation still compare below. Activity requires a known turn.
+  if (previous.nativeBinding !== next.nativeBinding && (!workingDisplayContinues || !previous.nativeBinding || !next.nativeBinding ||
     previous.nativeBinding.source !== next.nativeBinding.source ||
     previous.nativeBinding.run.runId !== next.control.run.runId || next.nativeBinding.run.runId !== next.control.run.runId)) return false
   const activityChanged = previous.currentActivity !== next.currentActivity || previous.mainSessionActivity !== next.mainSessionActivity
