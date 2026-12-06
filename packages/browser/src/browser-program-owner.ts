@@ -1,5 +1,5 @@
 import { installBrowserPageInterrupts, isBrowserPageDialogAnswer, BROWSER_PAGE_MAIN_READS, type BrowserPageInterrupts } from './browser-page-interrupts.js'
-import { browserPageCapabilityNames } from '@agentmux/core/browser-page-capability'
+import { BROWSER_PAGE_MUTATING_CAPABILITY_NAMES as actions } from '@agentmux/core/browser-page-capability'
 import { capturePageImage, PNG_MAX_BASE64_CHARS } from '@agentmux/native-desktop/image'
 import { readScreenshotObservation, readScreenshotViewport, screenshotSource } from './browser-screenshot-source.js'
 import { prepareBrowserScreenshot } from './browser-screenshot-options.js'
@@ -19,8 +19,6 @@ import type { BrowserRefLedgerStore } from './browser-ref-ledger-store.js'
 import type { BrowserResultArtifactStore } from './browser-result-artifact.js'
 import type { BrowserUploadPort } from './browser-file-port.js'
 
-const actions = new Set([...browserPageCapabilityNames('act'), ...browserPageCapabilityNames('navigate')])
-const waits = new Set(browserPageCapabilityNames('wait'))
 type Active = { binding: BrowserProgramTarget; operation: BrowserOperation | null; controller: AbortController; stopped: boolean; stoppedMessage?: string }
 type Stores = { journal: BrowserOperationJournal; refs: Pick<BrowserRefLedgerStore, 'read' | 'write'>;
   results: BrowserResultArtifactStore; evidence: BrowserStepEvidenceStore; uploads?: (target: BrowserProgramTarget, operation: BrowserOperation, current: () => void) => BrowserUploadPort; validateScreenshot(image: BrowserPng): void }
@@ -185,7 +183,7 @@ export class BrowserProgramOwner {
           let value: unknown
           try {
             if (actions.has(method)) { requireCurrent(); cue = await ownedFeedback.begin(method, method === 'pressKey' ? args[1] : undefined); requireCurrent() }
-            else if (waits.has(method)) await ownedFeedback.clear()
+            else if (receipt.waiting) await ownedFeedback.clear()
             else await ownedFeedback.observe()
             const call = () => dispatch(method, args, { beforeAction: requireCurrent, recordTarget: (target, endpoint) => recordBrowserOperationTarget(currentStep, target, endpoint),
               ...(cue === undefined ? {} : { feedback: async (node, sender) => { requireCurrent(); await ownedFeedback.showTarget(node, sender, cue); requireCurrent() } }) })

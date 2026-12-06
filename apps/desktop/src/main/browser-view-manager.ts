@@ -69,7 +69,7 @@ import {
 
 import { BaseWindow, dialog, nativeImage, session, WebContentsView, type BrowserWindow, type BrowserWindowConstructorOptions, type ContextMenuParams, type Referrer, type WebContents, type WebFrameMain, type Session } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { BROWSER_PAGE_CAPABILITY_NAMES, BROWSER_PAGE_MUTATING_CAPABILITY_NAMES, browserPageCapabilityNames, parseAmuxObjectLink, projectBrowserTargetAddress, projectBrowserTargetTitle, type AgentMuxBrowserMode, type AgentMuxBrowserTarget, type AgentMuxBrowserRetention, type AgentMuxBrowserRetentionReason, type AgentMuxBrowserControl, type AgentMuxBrowserReleaseReceipt } from '@agentmux/core'
+import { BROWSER_PAGE_CAPABILITY_NAMES, BROWSER_PAGE_MUTATING_CAPABILITY_NAMES, parseAmuxObjectLink, projectBrowserTargetAddress, projectBrowserTargetTitle, type AgentMuxBrowserMode, type AgentMuxBrowserTarget, type AgentMuxBrowserRetention, type AgentMuxBrowserRetentionReason, type AgentMuxBrowserControl, type AgentMuxBrowserReleaseReceipt } from '@agentmux/core'
 import {
   BROWSER_EVENT_CHANNEL,
   BROWSER_PAGE_KEY_CHANNEL,
@@ -343,7 +343,6 @@ type PresentationCapture = {
 
 type BrowserTaskPageExecution = { cursor: BrowserTaskStepExecution; step?: BrowserTaskStep; privateValues?: string[]; dialogPrompt?: string; authorize?: () => Promise<void> }
 
-const BROWSER_WAIT_PAGE_CALLS = new Set(browserPageCapabilityNames('wait'))
 const BROWSER_DOCUMENT_PAGE_CALLS = new Set(BROWSER_PAGE_CAPABILITY_NAMES.filter(name =>
   !['gotoUrl', 'cdp', 'readResult', 'readDownload', 'wait'].includes(name) && !BROWSER_PAGE_DIALOG_ANSWERS.has(name) && !BROWSER_PAGE_MAIN_READS.has(name)))
 
@@ -4406,7 +4405,7 @@ export class BrowserViewManager {
             beforeAction(step)
             action = await feedback?.begin(name, name === 'pressKey' ? args[1] : undefined)
             beforeAction(step)
-          } else if (BROWSER_WAIT_PAGE_CALLS.has(name)) await feedback?.clear()
+          } else if (receipt.waiting) await feedback?.clear()
           else await feedback?.observe()
           if (BROWSER_DOCUMENT_PAGE_CALLS.has(name)) requireCurrentDocumentOperation()
           // A dialog opening during the call ends it at once. A call that can change the page (Core's act or

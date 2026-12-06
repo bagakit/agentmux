@@ -123,5 +123,5 @@ function stepReceipt(operation: BrowserOperation, step: BrowserOperationStep, ow
     if (updateWait) await updateWait(step)
   }
 
-  return { finish, recordRecovery: (content: Diagnostic, navigationId: string) => record(content, navigationId, true) }
+  return { waiting: updateWait !== undefined, finish, recordRecovery: (content: Diagnostic, navigationId: string) => record(content, navigationId, true) }
 }
