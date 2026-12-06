@@ -16,6 +16,7 @@ import { CustomToolkitOwner } from './toolkit-custom-owner.js'
 import { executeToolkitConfig, prepareToolkitConfig, toolkitTools } from './toolkit-config.js'
 import type { ConfigOwner } from './config-owner.js'
 import type { AppConfig } from '../shared/contracts.js'
+import { USAGE_SAMPLE_INTERVAL_MS } from '../shared/process-usage.js'
 import { ToolkitReceiptStore } from './toolkit-receipt-store.js'
 import { PerformanceFailureStore } from './toolkit-performance-failure-store.js'
 import { readToolkitPackageMetadata } from './toolkit-package.js'
@@ -39,6 +40,8 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
   private readonly leases = new Set<Lease>()
   private manual = false
   private closed = false
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private reconnectDelay = USAGE_SAMPLE_INTERVAL_MS
   private starting: Promise<void> | null = null
   private stopping: { intent: CleanupIntent; done: Promise<void> } | null = null
   private loaded: Promise<void> | null = null
@@ -65,6 +68,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
       failureEvidence: retained ? (includeFailureEvidence ? 'included' as const : 'retained' as const) : 'none' as const }
     return structuredClone({ ...value, diagnostics, ...(value === this.value ? {
       manual: this.manual, consumerCount: this.leases.size,
+      ...(this.reconnectTimer ? { reason: 'Metrics collection ended. Reconnecting automatically.' } : {}),
       ...(this.recoveries.length ? { previousUnknownExecutionId: this.recoveries.at(-1)!.admission.executionId! } : {}) } : {}) })
   }
   private hasFailureEvidence(failure: ToolkitPerformanceFailure) {
@@ -218,6 +222,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
       await this.quiesce('observe')
       if (this.value.state === 'unknown') throw new AgentMuxError('Previous tool outcome is unconfirmed: ' + this.value.reason, 'CONTROL_UNAVAILABLE')
       // Admission is the explicit write. A lost receipt is unknown, not an implicit undo.
+      this.cancelReconnect()
       this.manual = true
       await this.ensure()
       return { operation: request.operation, snapshot: this.current }
@@ -237,6 +242,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
     const lease: Lease = { includeFailureEvidence: options?.includeFailureEvidence === true, snapshot, end, release: () => {
       if (released) return
       released = true; signal.removeEventListener('abort', lease.release); this.leases.delete(lease)
+      if (!this.leases.size) this.cancelReconnect()
       this.publish(); void this.quiesce()
     } }
     this.leases.add(lease); signal.addEventListener('abort', lease.release, { once: true })
@@ -254,7 +260,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
   }
   private async observe(captureFailure: boolean, reader?: Lease) {
     await this.quiesce('observe')
-    if (this.hasUnconfirmedAdmission()) return
+    if (this.hasUnconfirmedAdmission() || this.reconnectTimer) return
     try { await this.ensure(captureFailure) }
     catch (error) {
       // A recorded creation failure is observable, never permission to retry.
@@ -533,6 +539,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
       execution.stage = 'metrics-scope'
       if (observation.scope.mainPid !== (this.args.mainPid ?? process.pid)) throw new AgentMuxError('Tool observation belongs to another Main owner.', 'CONTROL_PROTOCOL_ERROR')
       execution.sequence = frame.sequence
+      this.reconnectDelay = USAGE_SAMPLE_INTERVAL_MS
       this.value.observation = observation; this.value.observedAt = observation.observedAt
       this.value.document = document
       this.value.sequence = frame.sequence
@@ -583,6 +590,32 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
       })
     }
   }
+  private cancelReconnect() {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = null
+    this.reconnectDelay = USAGE_SAMPLE_INTERVAL_MS
+  }
+  private async reconnectAfterCleanup(execution: Execution) {
+    // A reader outlives its read-only producer. Never repeat a create or overlap the original Run.
+    await this.quiesce()
+    if (this.execution || this.value.executionId !== execution.id || !this.leases.size || this.closed || !this.args.enabled()) return
+    const delay = this.reconnectDelay
+    this.reconnectDelay = Math.min(30_000, delay * 2)
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null
+      if (!this.leases.size || this.closed || !this.args.enabled() || this.value.executionId !== execution.id) return
+      // Failure capture is scoped to its original execution. A new sample uses ordinary diagnostics.
+      void this.observe(false).catch(error => {
+        if (!this.hasUnconfirmedAdmission()) this.endReaders(error)
+      })
+    }, delay)
+    this.reconnectTimer.unref()
+    this.publish()
+  }
+  private endReaders(error: unknown) {
+    const reason = error instanceof Error ? error : new AgentMuxError(String(error), 'CONTROL_FAILED')
+    for (const lease of [...this.leases]) { lease.release(); lease.end(reason) }
+  }
   private fail(execution: Execution, error: unknown) {
     if (execution.ended || this.execution !== execution) return
     this.recordFailure(execution, error)
@@ -590,7 +623,16 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
     execution.ended = true; this.manual = false
     this.value.state = 'failed'; this.value.reason = toolkitFailureError(error).message
     this.publish()
-    for (const lease of [...this.leases]) { lease.release(); lease.end(new AgentMuxError(this.value.reason, 'CONTROL_FAILED')) }
+    const details = execution.failureDetails
+    // Only a complete exit report or a clean result EOF ends a producer. Protocol,
+    // admission and incomplete-output failures stay on their original inspection paths.
+    const producerEnded = (details?.stage === 'cli-eof' && details.exit !== null) ||
+      details?.stage === 'process-exit' || (details?.stage === 'result-channel' && details.error.code === 'CONTROL_FAILED')
+    if (producerEnded && execution.ref && this.leases.size) {
+      void this.reconnectAfterCleanup(execution)
+      return
+    }
+    this.endReaders(new AgentMuxError(this.value.reason, 'CONTROL_FAILED'))
     void this.quiesce()
   }
   private async quiesce(intent: CleanupIntent = 'idle'): Promise<void> {
