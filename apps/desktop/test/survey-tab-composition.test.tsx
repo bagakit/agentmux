@@ -97,8 +97,9 @@ beforeEach(async () => {
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => core.commit(input))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => core.subscribe(value => { if (!suppressObservation) listener(value) }))
   const native = await api.browser.create('composition-page', 'https://source.example.test/', resource.id)
+  // Keep the owner's title. Replaying the same snapshot must not cause a write during a drag.
   let tab = createWorkbenchTab('composition-tab', { ...native, regionId: 'composition-page', kind: 'browser', workspaceId: resource.id,
-    browserId: native.id, title: 'Original page' })
+    browserId: native.id })
   tab = addWorkbenchRegion(tab, 'composition-page', 'right', { kind: 'file', workspaceId: resource.id, path: 'draft.txt', regionId: 'composition-file' })
   tab = addWorkbenchRegion(tab, 'composition-file', 'down', { kind: 'agent', phase: 'attached', workspaceId: resource.id, sessionId: session.id, regionId: 'composition-agent-region' })
   const other = createWorkbenchTab('target-tab', { kind: 'launcher', workspaceId: target.id, regionId: 'target-region' }, 'Target content')
@@ -739,7 +740,6 @@ it.each([false, true])('[drag-composition] both exact pages from the same mixed 
 
 it('[drag-composition] outside, original-position and keyboard pickup cancellation preserve original content and organization', async () => {
   const { from } = await dragPagePair()
-  await new Promise(resolve => setTimeout(resolve, 80)); await checkpointSpatialWorkbench()
   const before = await core.read(), state = useAppStore.getState()
   vi.mocked(api.spatial.commit).mockClear()
   await dragPointer(from, { x: 850, y: 850 })
