@@ -14,6 +14,7 @@ const protocol = 'apps/desktop/browser-extension/protocol.js'
 // Mutate the actual authority/result blocks, including every redundant gate in a
 // block where applicable. An Assertion failure, not startup or timeout, is required.
 const owner = 'apps/desktop/src/main/browser-external-owner.ts'
+const program = 'packages/browser/src/browser-program-owner.ts'
 const ownerTests = ['apps/desktop/test/browser-external-target.test.ts']
 const mainTests = ['apps/desktop/test/browser-external-main-glue.test.ts']
 const cliTests = ['apps/desktop/test/browser-external-public-cli.test.ts']
@@ -30,12 +31,12 @@ const blocks = [
   { name: 'withdrawal-feedback-owner', path: protocol, tests: ['apps/desktop/test/browser-operation-feedback.test.ts'], pattern: 'clears only the recorded operation overlay', edits: [["if (!state || state.operationId !== operationId) return false", "if (!state) return false"]] },
   { name: 'owned-feedback-revision-source', path: 'apps/desktop/src/main/browser-operation-feedback.ts', tests: ['apps/desktop/test/browser-operation-feedback.test.ts'], pattern: 'reads the actual owned document revision', edits: [['globalThis.__agentMuxBrowserOperationFeedback?.revision', 'globalThis.__missingFeedbackRevision?.revision']] },
   { name: 'document-feedback-revision', path: owner, tests: ownerTests, pattern: 'continues the original isolated-world revision', edits: [['revision = Math.max(revision, observed)', 'void observed']] },
-  { name: "program-original-ref-ledger", path: owner, tests: ownerTests, pattern: "runs the original SDK and joins", edits: [["await this.stores.refs.write(id, ledger);", "void ledger;"]] },
-  { name: "program-step-evidence", path: owner, tests: ownerTests, pattern: "runs the original SDK and joins", edits: [["if (content) {", "if (false && content) {"]] },
-  { name: "program-step-target", path: owner, tests: ownerTests, pattern: "runs the original SDK and joins", edits: [["recordTarget: target => { currentStep.target = target }", "recordTarget: target => { void target }"]] },
-  { name: "program-unknown-side-effect", path: owner, tests: ownerTests, pattern: "keeps a sent action across a document change", edits: [["uncertain || notes.length ?", "false ?"]] },
-  { name: "program-load-before-read", path: owner, tests: ownerTests, pattern: "observes the original navigation load", edits: [["await this.navigate(binding, attached, url, active.controller.signal)", "await attached.sendCommand('Page.navigate', { url })"]] },
-  { name: "program-stop-original-grant", path: owner, tests: ownerTests, pattern: "stops the original operation", edits: [["this.bridge.stopSharing(active.binding.id)", "void active.binding.id"]] },
+  { name: "program-original-ref-ledger", path: program, tests: ownerTests, pattern: "runs the original SDK and joins", edits: [["await this.stores.refs.write(id, ledger);", "void ledger;"]] },
+  { name: "program-step-evidence", path: 'packages/browser/src/browser-step-receipt.ts', tests: ownerTests, pattern: "runs the original SDK and joins", edits: [["await record(pageStepEvidence(page), page.navigationId)", "void page"]] },
+  { name: "program-step-target", path: program, tests: ownerTests, pattern: "runs the original SDK and joins", edits: [["recordBrowserOperationTarget(currentStep, target, endpoint)", "void target"]] },
+  { name: "program-unknown-side-effect", path: program, tests: ownerTests, pattern: "keeps a sent action across a document change", edits: [["uncertain || notes.length ?", "false ?"]] },
+  { name: "program-load-before-read", path: program, tests: ownerTests, pattern: "observes the original navigation load", edits: [["await this.navigate(binding, attached, url, active.controller.signal)", "await attached.sendCommand('Page.navigate', { url })"]] },
+  { name: "program-stop-original-grant", path: program, tests: ownerTests, pattern: "stops the original operation", edits: [["this.bridge.stopOperation(active.binding.id)", "undefined"]] },
   { name: "main-original-external-route", path: 'apps/desktop/src/main/ipc.ts', tests: mainTests, pattern: "routes the chosen original external", edits: [["if (externalBrowsers.has(id)) {", "if (false) {"]] },
 
   { name: "public-targets-verb", path: 'packages/core/src/agentmux-cli-commands.ts', tests: cliTests, pattern: "discovers an explicitly shared target", edits: [["command('browser.targets',", "command('browser.missing-targets',"]] },

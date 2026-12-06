@@ -39,8 +39,8 @@ const hook = `    if (actionFeedback && feedback !== 'observe') {
 const mutations = [
   { label: 'actual-resolved-hook-removed', file: inputOwner, before: hook, after: '' },
   { label: 'post-display-action-scope-guard-removed', file: manager,
-    before: '          value = await dispatch(name, args, { beforeAction: () => beforeAction(step),\n',
-    after: '          value = await dispatch(name, args, {\n' },
+    before: '            return dispatch(name, args, { beforeAction: () => beforeAction(step),\n',
+    after: '            return dispatch(name, args, { beforeAction: () => {},\n' },
   { label: 'resolved-navigation-last-guard-removed', file: inputOwner,
     before: `      if (context.pageInfo().navigationId !== navigationId) throw new BrowserLocalRecoveryFailure(
         'The original document changed before this action was dispatched. Take a new snapshot().', 'locator-changed', 'not-dispatched')
@@ -116,9 +116,9 @@ const mutations = [
   { label: 'executor-completion-loop-clear-removed', file: module,
     before: "    state.shadow?.querySelector('.executor')?.classList.remove('executing')\n", after: '' },
   { label: 'new-operation-history-retention-removed', file: manager,
-    before: "    await entry.feedback?.clear('replace')", after: '    await entry.feedback?.clear()' },
+    before: "      await previousFeedback?.hide('replace')", after: '      await previousFeedback?.hide()' },
   { label: 'readonly-wait-clear-consumer-removed', file: manager,
-    before: "          } else await feedback?.clear(BROWSER_WAIT_PAGE_CALLS.has(name) ? 'invalidate' : 'replace')", after: '          }' },
+    before: "          } else if (receipt.waiting) await feedback?.clear()", after: '          }' },
   { label: 'failed-clear-retry-guard-removed', file: module,
     before: "      if (this.mode !== 'clear') void this.clear()", after: '      void this.clear()' },
   { label: 'already-invisible-history-clear-skipped', file: module,
