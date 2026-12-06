@@ -6,7 +6,6 @@ import { KnowledgeSurfaceTitlebar, useKnowledgeWindowChrome } from './KnowledgeS
 import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-format'
 import { surveyThumbnailStyle } from '../../../shared/survey-thumbnail-layout'
 import { resolveSurveyBrowsing } from '../../../shared/survey-browsing'
-import { isSystemWebUrl } from '../../../shared/system-web-url'
 import * as Menu from './DropdownMenu'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { recordNotebookChanges, retryNotebookRecoveries, useNotebookLibrary } from '../lib/notebook-library'
@@ -21,7 +20,8 @@ import { useShallow } from 'zustand/react/shallow'
 import type { SurveyBrowserPreparation } from '../lib/survey-browser-creation'
 import { isSurveyPage, surveyCatalogScope, surveyPageOwner, type SurveyPageSelection } from '../lib/survey-page-references'
 import { surveyPageReuseCandidates } from '../lib/survey-page-navigation'
-import { localDayStart, surveyPagesByDay, surveyPagesBySite, surveyPagesByTime, type SurveyPageGroup } from '../lib/survey-page-organization'
+import { surveyPageHints, surveyPageSite, surveyPageTitle } from '../lib/survey-page-labels'
+import { surveyPageKey, localDayStart, surveyPagesByDay, surveyPagesBySite, surveyPagesByTime, type SurveyPageGroup } from '../lib/survey-page-organization'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { surveyBrowserControl, surveyInitialZoneSelection, surveySelectReference, surveySelectedBrowser, surveyZoneItems, type ResolvedSurveyZoneSelection } from '../lib/survey-workface'
@@ -764,6 +764,10 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const defaultProfileId = profiles.profiles?.find(profile => profile.isDefault)?.id
   const profileReferences = useMemo(() => surveyProfileReferences(profileView, pageReferences, Object.keys(collected), tabs, defaultProfileId, catalog),
     [profileView, pageReferences, collected, tabs, defaultProfileId, catalog])
+  const pageBrowsers = useMemo(() => new Map(profileReferences.pages.map(page =>
+    [page, surveyPageOwner(tabs, page, catalog)?.surface] as const)), [profileReferences, tabs, catalog])
+  const pageHints = useMemo(() => surveyPageHints(profileReferences.pages, page => pageBrowsers.get(page)),
+    [profileReferences, pageBrowsers])
   const currentPageOwner = pageSelection && !pageReferences.some(page => page.regionId === pageSelection.regionId && page.browserId === pageSelection.browserId)
     ? surveyPageOwner(tabs, pageSelection, catalog) : null
   const pageHeaderOwner = pageSelection ? currentPageOwner ?? surveyPageOwner(tabs, pageSelection, catalog) : null
@@ -787,15 +791,15 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     if (sections) return sections.older
     if (pageGrouping === 'none') return null
     return surveyPagesBySite(ordinaryPages, page => {
-      const browser = surveyPageOwner(tabs, page, catalog)?.surface
-      return browser?.kind === 'browser' && browser.mode === 'normal' && !browser.capsuleId && isSystemWebUrl(browser.url)
-        ? new URL(browser.url).hostname : undefined
+      const browser = pageBrowsers.get(page)
+      return browser ? surveyPageSite(browser) : undefined
     })
-  }, [sections, pageGrouping, ordinaryPages, tabs, catalog])
+  }, [sections, pageGrouping, ordinaryPages, pageBrowsers])
   function pageOptionsFor(page: SurveyPageSelection): SurveyItemOptionsProps {
-    const surface = surveyPageOwner(tabs, page, catalog)?.surface, browser = surface?.kind === 'browser' ? surface : null
+    const browser = surveyPageOwner(tabs, page, catalog)?.surface
+    const hint = pageHints.get(surveyPageKey(page))
     return { ...itemOptionsFor(undefined, browser ? <span>{browser.url}</span> : <span>Original Browser unconfirmed; its exact reference is retained.</span>),
-      ...pinOptions(page), page, title: browser?.title || 'Retained page', workspace: browser ? resourceWorkspaces.get(browser.workspaceId) ?? null : null,
+      ...pinOptions(page), page, title: [surveyPageTitle(browser), hint].filter(Boolean).join(' · '), workspace: browser ? resourceWorkspaces.get(browser.workspaceId) ?? null : null,
       onMovePage: () => {
         const source = catalog && captureSurveyCompositionSource(useAppStore.getState(), catalog, page)
         if (source) setMovingSources([source])
@@ -807,8 +811,8 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const pageItems = (references: typeof profileReferences.pages, reorderable = false) => references.length ? <SurveyPageRows
     pages={references} reorderable={reorderable} visible={visible && !controlsCoverPage} enabled={observeWork && !controlsCoverPage}
     state={page => {
-      const surface = surveyPageOwner(tabs, page, catalog)?.surface, reference = { kind: 'page' as const, ...page }
-      return { browser: surface?.kind === 'browser' ? surface : null,
+      const reference = { kind: 'page' as const, ...page }
+      return { browser: pageBrowsers.get(page) ?? null, hint: pageHints.get(surveyPageKey(page)),
         selected: !pageOpening && !!pageSelection && samePage(pageSelection, page), pinned: pinnedKeys.has(surveyPinKey(reference)), selection: selectionFor(reference) }
     }}
     options={page => pageOptionsFor({ kind: 'page', ...page })}

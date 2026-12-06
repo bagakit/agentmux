@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { AgentMuxSurveyPageReference as Page } from '@agentmux/core/control'
 import type { BrowserWorkbenchSurface } from '../lib/workbench-tabs'
 import type { SurveyCompositionSelectionControl } from '../lib/survey-composition-drag'
+import { surveyPageTitle } from '../lib/survey-page-labels'
 import { surveyPageOrderKey } from '../lib/survey-page-order'
 import { SortableSurveyPage } from './SortableSurveyPage'
 import { SurveyPageItem } from './SurveyPageItem'
@@ -16,16 +17,17 @@ type PageActions = {
 }
 type PageState = {
   browser: BrowserWorkbenchSurface | null
+  hint: string | undefined
   selected: boolean
   pinned: boolean
   selection: SurveyCompositionSelectionControl | undefined
 }
 type Visibility = { enabled: boolean; visible: boolean }
 
-const SavedPage = memo(function SavedPage({ page, order, browser, selected, pinned, selection, enabled, visible, actions }:
+const SavedPage = memo(function SavedPage({ page, order, browser, hint, selected, pinned, selection, enabled, visible, actions }:
   PageState & Visibility & { page: Page; order: readonly Page[] | null; actions: RefObject<PageActions> }) {
-  const title = browser?.title || 'Retained page'
-  const item = (dragHandle?: ReactNode) => <SurveyPageItem page={page} browser={browser} pinned={pinned} selected={selected}
+  const title = [surveyPageTitle(browser), hint].filter(Boolean).join(' · ')
+  const item = (dragHandle?: ReactNode) => <SurveyPageItem page={page} browser={browser} title={title} hint={hint} pinned={pinned} selected={selected}
     enabled={enabled} selection={selection} dragHandle={dragHandle} onSelect={() => actions.current.select(page)}
     onClose={browser ? () => actions.current.close(page) : undefined}
     onContextMenu={button => actions.current.context(page, button)}

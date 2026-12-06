@@ -6,20 +6,23 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ReactNode } from 'react'
 import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
 import type { BrowserWorkbenchSurface } from '../lib/workbench-tabs'
+import { surveyPageTitle } from '../lib/survey-page-labels'
 import { surveyContentKey, useSurveyContentDrag, type SurveyPageDrop } from '../lib/survey-composition-drag'
 
 const BrowserIcon = semanticIconComponent('object.browser')
 const CloseIcon = semanticIconComponent('action.close')
 const PinIcon = semanticIconComponent('action.pin')
 /** One saved reference, distinct from every sibling in its original project or Tab. */
-export function SurveyPageItem({ page, browser, selected, enabled, actions, onSelect, onClose, selection, pinned, onContextMenu, dragHandle }: {
+export function SurveyPageItem({ page, browser, title, hint, selected, enabled, actions, onSelect, onClose, selection, pinned, onContextMenu, dragHandle }: {
   pinned?: boolean; onPinChange?(pinned: boolean): void; onClose?: (() => void) | undefined
+  title: string
+  hint: string | undefined
   selection?: SurveyCompositionSelectionControl | undefined
   dragHandle?: ReactNode
   onContextMenu?(button: HTMLElement): void
   page: AgentMuxSurveyPageReference; browser: BrowserWorkbenchSurface | null; selected: boolean; enabled: boolean; actions: ReactNode; onSelect(): void
 }) {
-  const reference = { kind: 'page' as const, ...page }, title = browser?.title || 'Retained page'
+  const reference = { kind: 'page' as const, ...page }
   const drag = useSurveyContentDrag(reference, enabled && Boolean(browser), { title, icon: <span className="survey-page-favicon"><BrowserIcon size={14} />{browser?.faviconDataUrl ? <img src={browser.faviconDataUrl} alt="" /> : null}</span> })
   const drop = useDroppable({ id: 'survey-page-target:' + surveyContentKey(reference), disabled: !enabled || !browser,
     data: { kind: 'page-target', reference } satisfies SurveyPageDrop })
@@ -27,7 +30,7 @@ export function SurveyPageItem({ page, browser, selected, enabled, actions, onSe
     data-selected={selected} data-selectable={Boolean(selection) || undefined} data-compose-over={drop.isOver || undefined} data-content-dragging={drag.isDragging || undefined}>
     {selection ? <SurveyCompositionCheckbox selection={selection} label={`Select page: ${title}`} /> : dragHandle}
     <button ref={drag.setNodeRef} type="button" className="survey-item" {...drag.attributes} {...drag.listeners}
-      aria-current={selected ? 'page' : undefined} data-survey-content-key={surveyContentKey(reference)} aria-label={`Show survey page: ${title}`} onClick={onSelect} onKeyDown={event => {
+      aria-current={selected ? 'page' : undefined} data-survey-content-key={surveyContentKey(reference)} aria-label={`Show survey page: ${title}`} title={title} onClick={onSelect} onKeyDown={event => {
         if (onContextMenu && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) {
           event.preventDefault()
           const rect = event.currentTarget.getBoundingClientRect()
@@ -37,7 +40,9 @@ export function SurveyPageItem({ page, browser, selected, enabled, actions, onSe
         drag.listeners?.onKeyDown?.(event)
       }}>
       <span className="survey-item-glyph" aria-hidden="true"><span className="survey-page-favicon"><BrowserIcon size={16} />{browser?.faviconDataUrl
-        ? <img key={browser.faviconDataUrl} src={browser.faviconDataUrl} alt="" onError={event => { event.currentTarget.hidden = true }} /> : null}</span></span><strong>{title}</strong>
+        ? <img key={browser.faviconDataUrl} src={browser.faviconDataUrl} alt="" onError={event => { event.currentTarget.hidden = true }} /> : null}</span></span>
+      <strong>{surveyPageTitle(browser)}</strong>
+      {hint ? <span className="survey-page-hint">{hint}</span> : null}
     </button>
     <div className="survey-item-shortcuts">
       {pinned ? <span className="survey-pin-mark" aria-label="Pinned"><PinIcon size={11} /></span> : null}

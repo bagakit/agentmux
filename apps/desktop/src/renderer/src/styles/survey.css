@@ -227,6 +227,12 @@
 .global-survey-surface .survey-navigation[data-collapsed="true"] { min-width: 0; max-width: none; align-items: stretch; padding-inline: 0; }
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-tabs { padding-inline: 4px; }
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-item { justify-content: center; padding: 6px; }
+.global-survey-surface .survey-navigation:not([data-collapsed="true"]) .survey-item:has(.survey-page-hint) {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 1px;
+}
+.survey-item:has(.survey-page-hint) > .survey-item-glyph { grid-row: 1 / span 2; }
+.survey-page-hint { grid-column: 2 / -1; grid-row: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-meta); }
+.global-survey-surface .survey-navigation[data-collapsed="true"] .survey-page-hint,
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-item strong,
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-item-meta,
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-new-page > span { display: none; }
