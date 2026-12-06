@@ -8,7 +8,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
-import { createMoteMain, continueMoteMainAction, inspectMoteMainAction, readMoteMainAction,
+import { canReplaceMainReference, createMoteMain, continueMoteMainAction, inspectMoteMainAction, readMoteMainAction,
   moveMoteMainFirstInputToDraft, originalMainCreationRetainsInput, readMoteMainStartPosition, type MoteMainActionReading, type MoteMainActionResult } from '../lib/mote-main-action'
 import { useAppStore } from '../store'
 import { MoteNavigationPopover } from './MoteNavigationPopover'
@@ -131,22 +131,30 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
     if (!retained?.deferredInput || restoring.current) return false
     const token = lifetime.current
     restoring.current = true; setRestoringInput(true)
-    try { await moveMoteMainFirstInputToDraft(scope, retained); return true }
+    try {
+      await moveMoteMainFirstInputToDraft(scope, retained)
+      if (lifetime.current === token) setGeneration(value => value + 1)
+      return true
+    }
     catch (cause) { if (lifetime.current === token) setIssue(presentError(cause)); return false }
     finally { restoring.current = false; setRestoringInput(false) }
   }
-  const pendingCreations = [...new Set([...(reading?.pendingOperationId ? [reading.pendingOperationId] : []), ...(result?.binding === 'unconfirmed' ? [result.operationId] : []),
-    ...(retained && (!result || result.operationId !== retained.operationId || result.binding === 'unconfirmed') ? [retained.operationId] : [])])]
+  // Inspecting a historical first message must not change the admission
+  // used for the current device pointer or the next explicit submission.
+  const previous = retained && result?.operationId === retained.operationId ? result : reading?.previousCreation
+  const pendingCreations = [...new Set([...(reading?.pendingOperationId ? [reading.pendingOperationId] : []),
+    ...(retained && !canReplaceMainReference(retained, previous, reading?.operationId ?? null) ? [retained.operationId] : [])])]
   // Bound first-message custody stays inspectable; it is not another creation intent.
   const pending = [...new Set([...(reading?.pendingStarts ?? []), ...pendingCreations])]
   const pendingCreationKey = JSON.stringify(pendingCreations)
   useEffect(() => { if (active) onPendingCreation?.(pendingCreations) }, [active, identity, pendingCreationKey, onPendingCreation])
   if (!active) return null
   const notice = [issue, retained?.deferredInputIssue].filter(Boolean).join('\n') || null
-  const retainedInput = retained?.deferredInput && !originalMainCreationRetainsInput(retained, result) ? { ...retained.deferredInput, creationOperationId: retained.operationId } : undefined
+  const custody = previous?.operationId === retained?.operationId ? previous : { record: reading?.retainedStart ?? null }
+  const retainedInput = retained?.deferredInput && !originalMainCreationRetainsInput(retained, custody) ? { ...retained.deferredInput, creationOperationId: retained.operationId } : undefined
   if (renderStart) return renderStart({ reading, result, issue: notice, busy, checking, pending, originalPosition,
     ...(originalPosition && onOpenCreated ? { openOriginal: () => onOpenCreated(originalPosition.reference) } : {}), retainedInput, restoringInput, restoreInput, ready: Boolean(reading && !reading.issue && !pendingCreations.length),
-    submit: async (query, rollover, retained) => { if (reading) await run(() => createMoteMain(scope, reading, query, rollover, retained), undefined, false, query) },
+    submit: async (query, rollover, retained) => { if (reading) await run(() => createMoteMain(scope, { ...reading, previousCreation: previous ?? null }, query, rollover, retained), undefined, false, query) },
     inspect: id => { void inspectOriginal(id) }, advance: id => { void run(() => continueMoteMainAction(scope, id)) }, refresh: () => setGeneration(value => value + 1) })
   const queryOutcome = result?.deferredInput?.input?.status === 'not-applied' ? 'not-applied' : agentPromptSubmissionOutcome(result?.deferredInput?.record ?? null)
   const queryPending = Boolean(result?.record?.moteMain?.deferredInput && !['admitted','terminal-confirmed','not-applied'].includes(queryOutcome))
@@ -169,7 +177,7 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
     {notice ? <p role="status" className="mote-details__issue">{notice}</p> : null}
     {retainedInput ? <details><summary>本设备保留的问题</summary><p>{retainedInput.prompt}</p><p>原问题保留在本设备，可移回草稿。</p>
       <Button type="button" disabled={restoringInput} onClick={() => { void restoreInput() }}>移回草稿</Button></details> : null}
-    {result ? <details><summary>原主 Agent 请求 · {queryPending ? '首条消息待核对' : result.binding === 'confirmed' ? '绑定已确认' : '待核对'}</summary>
+    {result && result.admission !== 'absent' ? <details><summary>原主 Agent 请求 · {queryPending ? '首条消息待核对' : result.binding === 'confirmed' ? '绑定已确认' : '待核对'}</summary>
       <p>创建：{STAGE[result.creation]} · 原来源：{STAGE[result.source]} · 主角色绑定：{STAGE[result.binding]}</p>
       <code>{result.operationId}</code>
       {result.reference ? <p>{result.reference.hostId} / {result.reference.sessionId}</p> : null}

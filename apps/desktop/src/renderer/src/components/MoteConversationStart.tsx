@@ -131,6 +131,7 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
       const pending = sent?.key === key ? sent : state.retainedInput
       const request = pending?.creationOperationId
       const stage = pending ? moteFirstMessageStage(state.result, state.busy, pending.operationId) : 'unconfirmed'
+      const checkingStart = !pending && state.result?.binding === 'unconfirmed' && state.result.issue === state.issue
       const rolloverRefused = request != null && refusedStart?.key === key && refusedStart.id === request
       const rolloverReason = automatic && (automatic.decision.policy.kind === 'executor-change' ? '已选择另一位承接 Agent。'
         : automatic.decision.policy.kind === 'continuity-unavailable' ? '上一轮的恢复来源不可用。' : '已达到保存的空闲时限。')
@@ -163,14 +164,14 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
           onClick: () => { if (request) state.inspect(request); else state.refresh() } }} /> : undefined}
       actions={<button type="button" className="mote-start__settings" onClick={event => onConfigure(event.currentTarget)} aria-label="Mote 设置">设置</button>}
       notice={<>{mode === 'new' && !pending && !automatic ? <p>新一轮只接收你明确发送的新消息；旧对话和未确认的消息留在原处，不会重发。</p> : null}
-        {state.issue && !(rolloverRefused && state.result?.operationId === request) && <p role="status">{state.issue}
+        {state.issue && !(rolloverRefused && state.result?.operationId === request) && <p role="status">{checkingStart ? '上一次启动尚未确认。请展开开始请求核对进度，草稿会留在这里。' : state.issue}
         {state.reading?.preferences.status === 'ready' && !state.reading.executor && (mode === 'new' || !state.reading.dialogue.main.current)
           ? <> <Button type="button" onClick={event => onConfigure(event.currentTarget)}>配置 Agent</Button></> : null}
       </p>}{notice && <p role="status">{notice}</p>}{persistenceIssue && <p role="status">{persistenceIssue}</p>}
         {mode !== 'new' && state.reading?.dialogue.main.current && <p role="status">已有当前主对话，这里不会另建主 Agent；草稿保留，可从「对话选项」返回当前主对话。</p>}
         {state.busy && !pending && <p role="status">正在接通这次对话…</p>}
         <details data-main-original-request={state.pending.length ? '' : undefined}>
-          <summary>{state.pending.length ? `开始请求待核对 · ${state.pending.length}` : '对话选项'}</summary>
+          <summary>{state.pending.length ? `${state.ready && !pending ? '历史首条消息待核对' : '开始请求待核对'} · ${state.pending.length}` : '对话选项'}</summary>
           {rolloverReason ? <p>{rolloverReason}</p> : null}
           {automatic && automatic.query.operationId !== pending?.operationId ? <p>{automatic.query.prompt}</p> : null}
           <button type="button" onClick={event => onConfigure(event.currentTarget)}>快捷配置</button><button type="button" disabled={state.busy} onClick={state.refresh}>重新核对</button>
@@ -179,13 +180,15 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
           {state.reading?.dialogue.main.current && <button type="button" onClick={() => onOpenMain(state.reading!.dialogue.main.current!)}>返回当前主对话</button>}
           {state.pending.map(id => {
             const label = id === request ? '这条消息的开始请求' : `开始请求 ${id}`
-            return <div key={id} data-mote-start-request={id}><p>{id === request ? '这条消息的开始请求' : '其他开始请求'} <code>{id}</code></p>
+            const title = id === request ? '这条消息的开始请求' : id === state.reading?.pendingOperationId
+              ? '待完成的启动' : state.reading?.pendingStarts.includes(id) ? '历史首条消息' : '待核对的启动'
+            return <div key={id} data-mote-start-request={id}><p>{title} <code>{id}</code></p>
               {id === request && rolloverRefused && refusedStart.issue ? <p>{refusedStart.issue}</p> : null}
               {id !== request || stage === 'delivered' ? <button type="button" aria-label={'核对' + label} disabled={state.checking} onClick={() => state.inspect(id)}>核对原开始请求</button> : null}
               <button type="button" aria-label={'继续' + label} disabled={state.busy} onClick={() => state.advance(id)}>继续原开始请求</button>
             </div>
           })}
-          {state.result && !(state.result.rolloverRefused && state.result.operationId === request) &&
+          {state.result && state.result.admission !== 'absent' && !(state.result.rolloverRefused && state.result.operationId === request) &&
             <p>{state.result.issue ?? '原请求已保留，绑定和消息投递分别核对。'} <code>{state.result.operationId}</code></p>}
         </details></>}
       history={<MoteConversationHistory items={history.map(row => row.item)} reading={Boolean(dialogue?.loading)} onOpen={item => {

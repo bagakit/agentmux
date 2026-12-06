@@ -13,17 +13,27 @@ import { moteEntryDraftKey } from './mote-entry-hold'
 
 export type MoteMainActionReading = { preferences: MoteQuickPreferencesReadResult; dialogue: MoteDialoguePage;
   operationId: string | null; pendingOperationId: string | null; pendingStarts: string[]; executor: { id: string; name: string } | null; issue: string | null;
-  previousCreation?: MoteMainActionResult | null }
+  previousCreation?: MoteMainActionResult | null
+  retainedStart?: MoteMainSetupResult['record'] }
 export type MoteMainActionResult = { operationId: string; reference: MoteDefaultConversation | null;
   creation: 'confirmed' | 'unconfirmed'; source: 'confirmed' | 'not-needed' | 'unconfirmed';
-  binding: 'confirmed' | 'refused' | 'unconfirmed'; issue: string | null; rolloverRefused?: true } & Partial<Pick<MoteMainSetupResult, 'record' | 'deferredInput' | 'handoverInput'>>
+  binding: 'confirmed' | 'refused' | 'unconfirmed'; issue: string | null; rolloverRefused?: true } & Partial<Pick<MoteMainSetupResult, 'admission' | 'record' | 'deferredInput' | 'handoverInput'>>
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 /** Custody of this exact caller text, not proof of Native delivery. */
-export function originalMainCreationRetainsInput(reference: MoteMainCreationReference, result: MoteMainActionResult | null | undefined): boolean {
+export function originalMainCreationRetainsInput(reference: MoteMainCreationReference, result: Pick<MoteMainActionResult, 'record'> | null | undefined): boolean {
   const query = reference.deferredInput, original = result?.record?.moteMain?.deferredInput
   return !query || result?.record?.requestId === reference.operationId && original?.operationId === query.operationId && original.prompt === query.prompt && same(original.focusTask, query.focusTask)
 }
+// A device pointer is not an admission. Only the original owner can report a
+// vacant key. Never replace a locally held question or replay the same intent.
+export function canReplaceMainReference(reference: MoteMainCreationReference, observed: MoteMainActionResult | null | undefined, nextId: string | null): boolean {
+  if (!nextId || observed?.operationId !== reference.operationId ||
+      reference.deferredInputIssue || reference.unconfirmedDeferredInput !== undefined) return false
+  if (observed.admission === 'absent') return !reference.deferredInput
+  return nextId !== reference.operationId && observed.binding !== 'unconfirmed' && originalMainCreationRetainsInput(reference, observed)
+}
+
 /** Explicit local draft transfer. It never starts, advances or replays the original business input. */
 export async function moveMoteMainFirstInputToDraft(scope: MoteWorkfaceScope, reference: MoteMainCreationReference): Promise<void> {
   const key = JSON.stringify(reference.target), current = () => useAppStore.getState().moteMainCreationReferences[key]
@@ -69,13 +79,14 @@ export async function readMoteMainAction(scope: MoteWorkfaceScope): Promise<Mote
       ? '主对话的来源尚未核对一致，原对话和草稿仍保留。可以重新核对。'
       : !configured ? '先在设置中选择此 Mote 的默认执行器，就能开始对话。'
         : !executor ? preferences.choices?.issues?.executors ?? '已保存的执行器暂未在原 Host 中确认，可以检查设置或重新核对。' : null
-  const pendingStarts = spatial ? pendingMoteMainStarts(spatial.graph, target).map(item => item.requestId) : []
+  const starts = spatial ? pendingMoteMainStarts(spatial.graph, target) : []
+  const pendingStarts = starts.map(item => item.requestId)
   const pendingOperationId = spatial ? pendingMoteMainCreation(spatial.graph, target)?.requestId ?? null : null
   const retained = useAppStore.getState().moteMainCreationReferences[JSON.stringify(target)]
-  const previousId = pendingOperationId ?? (pendingStarts.length === 1 ? pendingStarts[0]! : retained?.operationId)
+  const previousId = pendingOperationId ?? retained?.operationId ?? (pendingStarts.length === 1 ? pendingStarts[0]! : undefined)
   const previousCreation = previousId ? await inspectMoteMainAction(scope, previousId) : null
   return { preferences, dialogue, pendingStarts, pendingOperationId, operationId: baseline && configured ? await actionId(preferences) : null,
-    executor, issue, previousCreation }
+    executor, issue, previousCreation, retainedStart: starts.find(item => item.requestId === retained?.operationId) ?? null }
 }
 
 function refuseDirty(scope: MoteWorkfaceScope) {
@@ -90,10 +101,11 @@ export async function createMoteMain(scope: MoteWorkfaceScope, reading: MoteMain
   refuseDirty(scope)
   const operationId = rollover?.creationOperationId ?? reading.operationId, target = reading.preferences.target, baseline = moteQuickBaseline(reading.preferences)!
   const key = JSON.stringify(target), prior = useAppStore.getState().moteMainCreationReferences[key]
-  if (prior) {
-    if (prior.operationId === operationId || reading.previousCreation?.operationId !== prior.operationId || reading.previousCreation.binding === 'unconfirmed')
-      return await inspectMoteMainAction(scope, prior.operationId)
-    if (!originalMainCreationRetainsInput(prior, reading.previousCreation)) throw new Error('本设备仍保留一条未由原创建保管的问题。请先移回草稿，再开始另一轮。')
+  if (prior && !canReplaceMainReference(prior, reading.previousCreation, operationId)) {
+    if (prior.operationId !== operationId && reading.previousCreation?.operationId === prior.operationId &&
+        !originalMainCreationRetainsInput(prior, reading.previousCreation))
+      throw new Error('本设备仍保留一条未由原创建保管的问题。请先移回草稿，再开始另一轮。')
+    return await inspectMoteMainAction(scope, prior.operationId)
   }
   // Preserve this caller's first text before any Core read or launch can wait. It is an
   // intent, never a reconstructed creation/delivery ACK; the original owners still decide those.
