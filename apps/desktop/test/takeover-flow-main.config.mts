@@ -7,6 +7,7 @@ import source from './agent-takeover-source-owner.config.mts'
 
 export default defineConfig({ ...source, define: { ...source.define, __AGENTMUX_WEB_PREVIEW__: 'false' },
   resolve: { ...source.resolve, alias: [
+    { find: /^@agentmux\/host\/project-appearance$/u, replacement: resolve(source.root!, 'apps/host/src/project-appearance.ts') },
     { find: /^@agentmux\/host\/mote-model$/u, replacement: resolve(source.root!, 'apps/host/src/mote-model.ts') },
     { find: /^@agentmux\/host\/mote-resources$/u, replacement: resolve(source.root!, 'apps/host/src/mote-resources.ts') },
     { find: /^@agentmux\/host\/settings-resource-read$/u, replacement: resolve(source.root!, 'apps/host/src/settings-resource-read.ts') },
@@ -34,7 +35,7 @@ export default defineConfig({ ...source, define: { ...source.define, __AGENTMUX_
       const changes = handoffMutation === 'observe-without-publishing'
         ? ['if (!advance) return this.observeAutomationTransfer(input, !this.mutations.has(key))', 'if (!advance) return this.store.readAutomationTransfer(input.operationId)']
         : handoffMutation === 'persist-older-creation'
-          ? ["if (this.unconfirmedArrangementWrites.get(original.loopId)?.kind === 'transfer')", 'if (false)']
+          ? ["if (!matches(original) || original.originalAutomationTarget || original.lastMutation || this.unconfirmedArrangementWrites.get(original.loopId)?.kind === 'transfer')", 'if (false)']
           : handoffMutation === 'allow-duplicate-progress'
             ? ['if (binding && this.incomingAutomationTransfers.get(binding.agentId)?.candidates.some(loop => !isAgentSchedule(loop)))', 'if (false)']
           : undefined
