@@ -116,6 +116,84 @@ it('protects composition confirmation and preserves the preedit range when inter
   Object.assign(task.meta, { benchmark: { composition } })
 })
 
+it('preserves a Chinese composition before an external append and keeps local undo reversible', async () => {
+  let replaceDraft!: (value: string) => void
+  const changed = vi.fn()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  function Scene() {
+    const [value, setValue] = useState('前后')
+    replaceDraft = setValue
+    return <ClientUiProvider platform={platform}>
+      <InlineComposer aria-label="Draft" placeholder="Message" disabled={false} value={value}
+        onValueChange={text => { changed(text); setValue(text) }} onKeyDown={vi.fn()} />
+    </ClientUiProvider>
+  }
+  await act(async () => root.render(<Scene />))
+  const field = host.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!
+  const editor = field.editor
+  await act(async () => {
+    editor.commands.setTextSelection(2)
+    field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    editor.view.dispatch(editor.state.tr.insertText('拼', 2))
+  })
+  await act(async () => { replaceDraft('前拼后追加') })
+  await act(async () => {
+    field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '拼' }))
+  })
+  await act(async () => new Promise(resolve => queueMicrotask(resolve)))
+  expect(editor.getText({ blockSeparator: '\n' })).toBe('前拼后追加')
+  await act(async () => { expect(editor.commands.undo()).toBe(true) })
+  expect(editor.getText({ blockSeparator: '\n' })).toBe('前后追加')
+  await act(async () => { expect(editor.commands.redo()).toBe(true) })
+  expect(editor.getText({ blockSeparator: '\n' })).toBe('前拼后追加')
+})
+
+it('keeps immediate typing after the original caret when an async insertion is pending', async () => {
+  const { handle, editor } = await mount('前后')
+  const saving = Promise.withResolvers<string>()
+  let pending!: Promise<void>
+  await act(async () => {
+    editor.commands.setTextSelection(2)
+    pending = handle.current!.insert(() => saving.promise, { separate: 'attachment', focus: false })
+    editor.commands.insertContent('字')
+  })
+  await act(async () => {
+    saving.resolve('引用')
+    await pending
+  })
+  expect(editor.getText({ blockSeparator: '\n' })).toBe('前 引用 字后')
+  expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 2)
+})
+
+it('preserves one newline when composition receives an external multiline append', async () => {
+  let replaceDraft!: (value: string) => void
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  function Scene() {
+    const [value, setValue] = useState('前后')
+    replaceDraft = setValue
+    return <ClientUiProvider platform={platform}>
+      <InlineComposer aria-label="Draft" placeholder="Message" disabled={false} value={value}
+        onValueChange={setValue} onKeyDown={vi.fn()} />
+    </ClientUiProvider>
+  }
+  await act(async () => root.render(<Scene />))
+  const field = host.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!
+  const editor = field.editor
+  await act(async () => {
+    editor.commands.setTextSelection(2)
+    field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    editor.view.dispatch(editor.state.tr.insertText('拼', 2))
+  })
+  await act(async () => { replaceDraft('前拼后\n外部') })
+  await act(async () => { field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '拼' })) })
+  await act(async () => new Promise(resolve => queueMicrotask(resolve)))
+  expect(editor.getText({ blockSeparator: '\n' })).toBe('前拼后\n外部')
+})
+
 it.each(['skill', 'component', 'subcommand', 'file'] as const)('lets the focused %s button own Enter', async kind => {
   const token = semantic.encodeSemanticReference({ kind, token: '', label: 'Action', reference: 'test' })
   const { field, keyDown } = await mount(token)
