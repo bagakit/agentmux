@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ClientUiProvider } from '@agentmux/client-ui/platform'
 import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
@@ -20,7 +20,14 @@ let setDraft
 const submissions = []
 const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
 
-// Observation only. Never intercept, cancel or synthesise an edit in the page.
+window.__composerPerformance = {
+  counters: { markdown: 0, markdownItems: 0, keyword: 0, keywordItems: 0, fold: 0, foldItems: 0 },
+  reset() { this.counters = { markdown: 0, markdownItems: 0, keyword: 0, keywordItems: 0, fold: 0, foldItems: 0 } },
+  recordDecorations(kind, count) { this.counters[kind] += 1; this.counters[`${kind}Items`] = (this.counters[`${kind}Items`] ?? 0) + count },
+  recordFold(expanded, count) { this.counters.fold += 1; this.counters.foldItems += count; this.counters.foldExpanded = expanded },
+  snapshot() { return { ...this.counters } }
+}
+
 window.addEventListener('keydown', event => {
   if (!measuring || event.key === 'Shift') return
   if (active || !event.isTrusted) throw new Error('Overlapping or untrusted edit')
@@ -43,7 +50,7 @@ function Controlled({ id, initial }) {
     sample.commit = performance.now()
     requestAnimationFrame(() => sample.ready.resolve(performance.now()))
   }, [id, value])
-  const props = { value, onChange: setValue, onSubmit: () => { submissions.push(value) } }
+  const props = { value, onChange: setValue, onSubmit: () => submissions.push(value) }
   return <section id={id}>
     <h2>{id === 'agent' ? 'AgentMux · AgentComposer' : label}</h2>
     {id === 'agent' ? <AgentComposer {...props} placeholder="Message" disabled={false} /> : <Peer {...props} />}
@@ -55,52 +62,53 @@ function findField(id) {
 }
 
 function field(id) {
-  const el = findField(id)
-  if (!el) throw new Error('Missing editor for ' + id)
-  return el
+  const element = findField(id)
+  if (!element) throw new Error('Missing editor for ' + id)
+  return element
+}
+
+function editorText(element, id) {
+  if (element instanceof HTMLTextAreaElement) return element.value
+  return id === 'agent' ? Array.from(element.querySelectorAll('p'), paragraph => paragraph.innerText).join('\n') : element.innerText
 }
 
 function verify(id, expected, caret) {
-  const el = field(id)
-  const native = el instanceof HTMLTextAreaElement
-  const text = native ? el.value : id === 'agent'
-    ? Array.from(el.querySelectorAll('p'), p => p.innerText).join('\n') : el.innerText
-  const actual = native ? el.value : id === 'agent' ? text : el.innerHTML
-  if (values.get(id) !== actual || text !== expected || submissions.length || document.activeElement !== el) {
-    throw new Error(JSON.stringify({ id, expected: expected.slice(-60), text: text.slice(-60),
-      host: values.get(id)?.slice(-60), actual: actual.slice(-60), submissions, focused: document.activeElement === el }))
+  const element = field(id)
+  const text = editorText(element, id)
+  const actual = values.get(id)
+  if (actual !== (element instanceof HTMLTextAreaElement ? text : id === 'agent' ? text : actual) ||
+      text !== expected || submissions.length || document.activeElement !== element) {
+    throw new Error(JSON.stringify({ id, expected: expected.slice(-80), text: text.slice(-80), host: actual?.slice(-80),
+      submissions, focused: document.activeElement === element }))
   }
-  // Range.toString omits BR and paragraph boundaries. The next typed probe
-  // independently verifies the side of the break, including after deletion.
-  let before
-  if (native) {
-    if (el.selectionStart !== el.selectionEnd) throw new Error('Nonempty selection')
-    before = text.slice(0, el.selectionStart)
-  } else {
-    const selection = getSelection()
-    if (!selection.isCollapsed || !el.contains(selection.focusNode)) throw new Error('Lost caret in ' + id)
-    const range = document.createRange()
-    range.setStart(el, 0)
-    range.setEnd(selection.focusNode, selection.focusOffset)
-    before = range.toString()
+  if (element instanceof HTMLTextAreaElement) {
+    if (element.selectionStart !== element.selectionEnd || element.selectionStart !== caret) throw new Error('Wrong textarea caret')
+    return
   }
-  if (before.replaceAll('\n', '') !== expected.slice(0, caret).replaceAll('\n', '')) {
-    throw new Error('Wrong caret in ' + id + ' at ' + before.length + ' expected ' + caret)
+  const selection = getSelection()
+  if (!selection.isCollapsed || !element.contains(selection.focusNode)) throw new Error('Lost caret in ' + id)
+  const range = document.createRange()
+  range.setStart(element, 0)
+  range.setEnd(selection.focusNode, selection.focusOffset)
+  if (range.toString().replaceAll('\n', '') !== expected.slice(0, caret).replaceAll('\n', '')) throw new Error('Wrong editor caret')
+}
+
+function foldState() {
+  const toggle = document.querySelector('.composer-long-paste-toggle')
+  return {
+    present: Boolean(toggle),
+    expanded: toggle?.getAttribute('aria-expanded') === 'true',
+    hidden: document.querySelectorAll('.composer-long-paste-hidden').length
   }
 }
 
 window.comparison = {
   finishTiming() { measuring = false },
   replace(value) { setDraft(value) },
-  async inspect() {
-    await frame()
-    await frame()
-    const el = field('agent')
-    return { value: values.get('agent'), live: Array.from(el.querySelectorAll('p'), p => p.textContent).join('\n'),
-      focused: document.activeElement === el, sent: submissions.splice(0) }
-  },
   async reset(initial) {
     const previous = findField('agent')
+    submissions.length = 0
+    window.__composerPerformance.reset()
     root.render(<ClientUiProvider key={++serial} platform={platform}>
       <h1>Message editing <small>{initial.length.toLocaleString('en-US')} initial characters</small></h1>
       <Controlled id="agent" initial={initial} />
@@ -114,27 +122,55 @@ window.comparison = {
     await frame()
   },
   async focus(id, initial, caret) {
-    const el = field(id)
-    el.focus()
-    if (el instanceof HTMLTextAreaElement) el.setSelectionRange(caret, caret)
-    else getSelection().collapse(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode(), caret)
+    const element = field(id)
+    element.focus()
+    if (element instanceof HTMLTextAreaElement) element.setSelectionRange(caret, caret)
+    else getSelection().collapse(document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode(), caret)
     await frame()
     await frame()
     verify(id, initial, caret)
   },
   async read(id, key, expected, caret) {
     const sample = active
-    if (sample?.field !== id || sample.key !== key || sample.shift !== (key === 'Enter')) {
-      throw new Error('Missing or wrong key in ' + id + ': ' + key)
-    }
-    const timer = setTimeout(() => sample.ready.reject(new Error('No controlled commit: ' + id + '/' + key)), 2000)
+    if (sample?.field !== id || sample.key !== key || sample.shift !== (key === 'Enter')) throw new Error('Missing or wrong key')
+    const timer = setTimeout(() => sample.ready.reject(new Error('No controlled commit')), 2000)
     const nextFrame = await sample.ready.promise
     clearTimeout(timer)
     verify(id, expected, caret)
     active = undefined
     return {
       timeStamp: sample.timeStamp, input: sample.input == null ? null : sample.input - sample.start,
-      commit: sample.commit - sample.start, frame: nextFrame - sample.start
+      commit: sample.commit - sample.start, frame: nextFrame - sample.start,
+      body: values.get(id), caret, decorations: window.__composerPerformance.snapshot()
     }
+  },
+  async paste(text, caret) {
+    const element = field('agent')
+    element.focus()
+    if (element instanceof HTMLTextAreaElement) throw new Error('Fold paste requires AgentComposer')
+    getSelection().collapse(element, 0)
+    const data = new DataTransfer()
+    data.setData('text/plain', text)
+    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+    await frame()
+    await frame()
+    const body = values.get('agent')
+    const state = foldState()
+    return { body, caret, state, decorations: window.__composerPerformance.snapshot() }
+  },
+  async toggleFold() {
+    const toggle = document.querySelector('.composer-long-paste-toggle')
+    if (!toggle) return foldState()
+    toggle.click()
+    await frame()
+    await frame()
+    return foldState()
+  },
+  async cleanup() {
+    const before = document.querySelectorAll('.tiptap').length
+    const started = performance.now()
+    root.unmount()
+    await frame()
+    return { elapsed: performance.now() - started, before, after: document.querySelectorAll('.tiptap').length }
   }
 }

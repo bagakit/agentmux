@@ -1,0 +1,45 @@
+{
+  "schema": "agentmux.message-tool-performance.v2",
+  "execution": {
+    "serial": true,
+    "rounds": 12,
+    "warmupRounds": 2,
+    "presentation": true,
+    "viewport": {
+      "width": 900,
+      "height": 640,
+      "deviceScaleFactor": 1
+    }
+  },
+  "samples": [
+    {
+      "name": "short",
+      "left": "Review the draft.",
+      "right": "dd a brief summary.",
+      "initialCharacters": 36,
+      "operations": ["type", "backspace", "shift-enter", "type-after-break", "backspace-after-break", "join"]
+    },
+    {
+      "name": "long",
+      "left": {
+        "text": "Release notes for the next review. ",
+        "count": 240,
+        "suffix": "Ready."
+      },
+      "right": "dd a brief summary.",
+      "initialCharacters": 8425,
+      "operations": ["type", "backspace", "shift-enter", "type-after-break", "backspace-after-break", "join"]
+    }
+  ],
+  "foldPaste": {
+    "seed": "Paste begins here.",
+    "textLine": "line 000 markdown **token** and a link https://example.invalid/resource",
+    "lines": 180,
+    "expectedHiddenWhenEnabled": true
+  },
+  "activeTerminal": {
+    "runner": "node apps/desktop/scripts/verify-agent-region-identity-menu.mjs --visual-only --composer-stream",
+    "requiredFrames": ["short", "long", "composition", "references", "image", "model"],
+    "requiredMixedAttachmentChecks": ["file references and paste", "delayed image preview", "undo", "IME commit", "continued typing"]
+  }
+}
