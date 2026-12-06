@@ -182,6 +182,52 @@ it.each([false, true])('cancelled file and screenshot actions keep the Session/L
   expect(api.ui.chooseFiles).toHaveBeenCalledOnce(); expect(api.ui.captureScreenshot).toHaveBeenCalledOnce()
 })
 
+it('uses the execution cwd for chooser, drop and file-panel references', async () => {
+  const insertion = createRef<ComposerInsertionHandle>()
+  const topicRoot = rootPath + '/topic-physical'
+  const topicLogical = 'topic--launcher--work-context'
+  let attachments!: ReturnType<typeof useComposerAttachments>
+  function Surface() {
+    const [value, setValue] = useState('alpha omega'), feedback = useComposerFeedback('topic')
+    attachments = useComposerAttachments({ scope: 'topic', hostId: 'local', workspacePath: rootPath,
+      defaultPath: topicRoot, logicalDirectory: topicLogical, referenceWorkspacePath: topicRoot,
+      fileResource: { hostId: 'local', workspacePath: rootPath }, disabled: false, insertion, feedback })
+    return <AgentComposer value={value} onChange={setValue} disabled={false} placeholder="Message" insertionRef={insertion}
+      onDropFiles={attachments.dropFiles} feedback={<ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />} />
+  }
+  vi.mocked(api.ui.pathForFile).mockImplementation(value => `${topicRoot}/${value.name}`)
+  const choose = vi.spyOn(api.ui, 'chooseFiles').mockResolvedValue([`${topicRoot}/chosen.md`])
+  await dom.render(<Surface />)
+  await act(async () => attachments.chooseFiles())
+  expect(choose).toHaveBeenCalledWith({ defaultPath: topicRoot }, undefined)
+  expect(expandSemanticReferences(dom.editorText())).toContain('@chosen.md')
+  await act(async () => attachments.referencePaths([`${topicLogical}/listed.md`]))
+  expect(expandSemanticReferences(dom.editorText())).toContain('@listed.md')
+  await drop([file('dropped.md')])
+  expect(expandSemanticReferences(dom.editorText())).toContain('@dropped.md')
+})
+
+it('rejects unconfirmed file resources without using the Scratch root', async () => {
+  const insertion = createRef<ComposerInsertionHandle>()
+  let attachments!: ReturnType<typeof useComposerAttachments>
+  function Surface() {
+    const [value, setValue] = useState('alpha omega'), feedback = useComposerFeedback('unconfirmed')
+    attachments = useComposerAttachments({ scope: 'unconfirmed', hostId: 'local', workspacePath: rootPath,
+      defaultPath: undefined, logicalDirectory: 'topic--launcher--work-context', referenceWorkspacePath: undefined,
+      fileResource: null, disabled: false, insertion, feedback })
+    return <AgentComposer value={value} onChange={setValue} disabled={false} placeholder="Message" insertionRef={insertion}
+      onDropFiles={attachments.dropFiles} feedback={<ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />} />
+  }
+  const choose = vi.spyOn(api.ui, 'chooseFiles')
+  await dom.render(<Surface />)
+  await act(async () => attachments.chooseFiles())
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('project file Workspace is unconfirmed'))
+  await drop([file('should-not-read.txt')])
+  expect(choose).not.toHaveBeenCalled()
+  expect(api.ui.pathForFile).not.toHaveBeenCalled()
+  expect(dom.editorText()).toBe('alpha omega')
+})
+
 it('preload resolves the original File with webUtils without serializing it through IPC', () => {
   const original = file('original.txt'), pathless = file('browser.txt')
   bridge.filePath.mockImplementation(value => value === original ? rootPath + '/original.txt' : '')

@@ -113,10 +113,24 @@ it('does not fall back to an unrelated active Topic when the original directory 
   const place = vi.spyOn(useAppStore.getState(), 'openLauncher')
   const key = await open(topicProject())
   await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratch.id]: { ...snapshot, revision: 2, topics: [other] } } }))
-  await dom.click('.launcher-launch-button')
-  expect(dom.container.textContent).toContain('Your draft is kept')
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(true)
   expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
   expect(place).not.toHaveBeenCalled()
+  expect(useLauncherState.getState().drafts[key]?.prompt).toBe(request)
+})
+
+it('disables Agent launch and file access while the original Topic directory is unconfirmed', async () => {
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  const choose = vi.spyOn(api.ui, 'chooseFiles').mockResolvedValue([target.physicalDirectoryPath + '/result.md'])
+  const key = await open(topicProject())
+  await act(async () => useAppStore.setState({
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, revision: 2, topics: [{ ...target, readError: 'Directory unavailable' }, other] } }
+  }))
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(true)
+  await dom.click('[aria-label="Reference files for the Agent"]')
+  expect(choose).not.toHaveBeenCalled()
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.container.textContent).toContain('project file Workspace is unconfirmed')
   expect(useLauncherState.getState().drafts[key]?.prompt).toBe(request)
 })
 
