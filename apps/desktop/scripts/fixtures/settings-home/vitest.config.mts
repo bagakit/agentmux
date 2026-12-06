@@ -10,6 +10,8 @@ assert.ok(evidence, 'The isolated test has an explicit evidence directory')
 mkdirSync(evidence, { recursive: true })
 const mutant = process.env.AGENTMUX_SETTINGS_HOME_MUTANT
 const edits: Record<string, [string, string, string]> = {
+  unfilteredSidebar: ['components/SettingsPanel.tsx', 'settingsNavGroups(query)', "settingsNavGroups('')"],
+  truncatedResults: ['components/SettingsPanel.tsx', 'settingsCatalog.searchResults(query)', 'settingsCatalog.searchResults(query).slice(1)'],
   sectionJump: ['components/SettingsPanel.tsx', 'chooseSection(pane, link.id, false, undefined, true)', 'chooseSection(pane, link.id, false, undefined, false)'],
   recallGuide: ['components/settings/modules/notes.tsx', '  searchTargets: [',
     '  subpages: recallGuides.map(({ id, title }) => ({ field: id, title })), searchTargets: ['],

@@ -3,6 +3,7 @@ import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import { settingsCatalog } from '../src/renderer/src/components/settings/settings-modules'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
@@ -17,6 +18,23 @@ async function search(value: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+
+it('projects catalog matches into the sidebar and result actions without filtering them again', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  for (const term of ['kimi', '  Providers  ', 'Slack', '发送快捷键', 'Profile', 'zzzznotakeyword']) {
+    await search(term)
+    const sidebar = Array.from(dom.container.querySelectorAll<HTMLElement>('nav [data-settings-target]'), node => node.dataset.settingsTarget)
+    expect(sidebar, 'Sidebar follows catalog for ' + term).toEqual(settingsCatalog.visibleSections(term).map(item => item.id))
+
+    const actions = Array.from(dom.container.querySelectorAll<HTMLElement>('[data-settings-search-results] button'),
+      node => node.dataset.settingsSearchResult ?? node.dataset.settingsSearchSection)
+    const expected = settingsCatalog.searchResults(term).flatMap(({ module, subpage, targets }) => [
+      subpage ? module.id + ':' + subpage.field : module.id,
+      ...targets.map(target => module.id + ':' + target.id)
+    ])
+    expect(actions, 'Search actions follow catalog for ' + term).toEqual(expected)
+  }
+})
 
 it('finds UI preferences and libraries through the rendered search without opening editors', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} />)
