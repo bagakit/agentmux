@@ -146,6 +146,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'space.mote.preferences': 'Read or save Quick, presence and connection preferences.',
   'space.object': 'Manage the appearance of Categories and Topics.',
   'space.object.avatar': 'Inspect or change a Category or Topic icon or image.',
+  'space.project-topic': 'Create and manage Project Topics while preserving their original workfaces.',
   'space.sessions': 'Watch Session states in one Space.',
 
   'storage.backup': 'Capture, import, list or verify backup generations.',
@@ -175,5 +176,6 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'topic.category': 'List, create or rename Topic categories.',
   'topic.knowledge': 'Find, read or edit Topic knowledge and review its history.',
   'topic.migrate': 'Preview and apply changes to the local organization of Topics.',
+  'topic.project': 'Read and change Project Topic working-view links.',
   'topic.promote': 'Promote a Topic to a Mote and check the original operation.'
 }

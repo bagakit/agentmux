@@ -566,6 +566,37 @@ Review result.operation.state and each item before applying. An unknown result r
     f => ({ spaceId: id(f, '--space'), sourceZoneId: id(f, '--from-zone'), topicId: id(f, '--topic'),
       title: value(f, '--title', true), expectedRevision: Number(value(f, '--revision', true)) }),
     'Use the original space state revision and a fresh 12-character Base58 product ID. Find projectTopic on Zones in space ls --space ID --directory. Use the returned zoneId for app focus. Inspect the original Topic ID after an unknown reply before issuing another request.'),
+  command('space.project-topic.rename', '--space ID --topic ID --title TEXT --revision N',
+    'Rename one Project Topic while preserving its files, workface, links and identity.',
+    { '--space': 'data', '--topic': 'data', '--title': 'data', '--revision': 'value' },
+    f => ({ spaceId: id(f, '--space'), topicId: id(f, '--topic'), title: value(f, '--title', true),
+      expectedRevision: Number(value(f, '--revision', true)) }), SAVE_NOTICE),
+  command('space.project-topic.archive', '--space ID --topic ID --archived true|false --confirm archive --revision N',
+    'Archive or restore one Project Topic after explicit confirmation. Files, workfaces and links remain.',
+    { '--space': 'data', '--topic': 'data', '--archived': 'value', '--confirm': 'value', '--revision': 'value' },
+    f => {
+      const archived = value(f, '--archived', true)
+      if (archived !== 'true' && archived !== 'false') invalid('--archived requires true or false.')
+      if (value(f, '--confirm', true) !== 'archive') invalid('--confirm archive is required.')
+      return { spaceId: id(f, '--space'), topicId: id(f, '--topic'), archived: archived === 'true',
+        confirmation: 'archive', expectedRevision: Number(value(f, '--revision', true)) }
+    }, SAVE_NOTICE),
+  command('space.project-topic.transfer', '--space ID --topic ID --target-space ID --confirm transfer --revision N',
+    'Transfer one Project Topic to another confirmed Project Space on the same Host.',
+    { '--space': 'data', '--topic': 'data', '--target-space': 'data', '--confirm': 'value', '--revision': 'value' },
+    f => {
+      if (value(f, '--confirm', true) !== 'transfer') invalid('--confirm transfer is required.')
+      return { spaceId: id(f, '--space'), topicId: id(f, '--topic'), targetSpaceId: id(f, '--target-space'),
+        confirmation: 'transfer', expectedRevision: Number(value(f, '--revision', true)) }
+    }, SAVE_NOTICE),
+  command('space.project-topic.delete', '--space ID --topic ID --confirm delete --revision N',
+    'Remove one Project Topic classification while preserving its files, workface and links.',
+    { '--space': 'data', '--topic': 'data', '--confirm': 'value', '--revision': 'value' },
+    f => {
+      if (value(f, '--confirm', true) !== 'delete') invalid('--confirm delete is required.')
+      return { spaceId: id(f, '--space'), topicId: id(f, '--topic'), confirmation: 'delete',
+        expectedRevision: Number(value(f, '--revision', true)) }
+    }, SAVE_NOTICE),
   empty('space.state', 'Read the Core durable spatial graph and revision without a graphical frontend.'),
   command('space.agent-locations', '--runtime ID --session ID', 'Read the original Core Space bindings and display locations of one exact Session.',
     { '--runtime': 'data', '--session': 'data' }, f => ({ runtimeId: id(f, '--runtime', true)!, agentSessionIds: [id(f, '--session', true)!] }),
