@@ -153,6 +153,41 @@ it('keeps site neighbors and the selected Browser in place when collapsing the s
   expect(useAppStore.getState().surveyPageReferences).toBe(order)
 })
 
+it('distinguishes duplicate page names and actual operators without exposing the full address', async () => {
+  const { refs, tabs, catalog } = setupPages()
+  const pages = refs.slice(0, 3)
+  const [first, second, article] = pages
+  const update = (page: typeof refs[number], patch: Partial<import('../src/renderer/src/lib/workbench-tabs').BrowserWorkbenchSurface>) => {
+    const tab = tabs[`tab-${page.regionId}`]!, browser = tab.regions[page.regionId]!
+    if (browser.kind !== 'browser') throw new Error('Expected a Browser fixture')
+    tabs[tab.id] = { ...tab, regions: { ...tab.regions, [page.regionId]: { ...browser, ...patch } } }
+  }
+  const operation = { id: 'active', browserId: first!.browserId, phase: 'running' as const,
+    operator: { id: 'reader', name: 'Reader' }, startedAt: 1, summary: 'Read', url: 'https://docs.example.test', steps: [] }
+  update(first!, { title: 'Dashboard', driving: true, activity: { control: 'agent', operation } })
+  update(second!, { title: 'Dashboard', nativeOwnerUnavailable: true })
+  update(article!, { title: 'Dashboard', nativeOwnerReleased: true })
+  useAppStore.setState({ tabs: { ...tabs }, surveySidebarCollapsed: false })
+  await dom.render(<GlobalSurveySurface catalog={catalog} selection={null} projection={null} />)
+  await vi.waitFor(() => expect(browserProfiles.get().profiles?.[0]?.id).toBe('default-profile'))
+  const row = (page: typeof refs[number]) => dom.container.querySelector<HTMLElement>(`[data-survey-page-region-id="${page.regionId}"]`)!
+  const button = (page: typeof refs[number]) => row(page).querySelector<HTMLButtonElement>('.survey-item')!
+  const hints = () => pages.map(page => row(page).querySelector('.survey-page-hint')?.textContent)
+  expect(hints()).toEqual(['#1 · docs.example.test', '#2 · docs.example.test', 'journal.example.test'])
+  expect(button(first!).getAttribute('aria-description')).toContain('Agent operating · Reader')
+  expect(button(second!).textContent).toContain('Unconfirmed')
+  expect(button(article!).getAttribute('aria-description')).toBeNull()
+  expect(button(first!).outerHTML).not.toContain('q=source')
+  await act(async () => useAppStore.setState({ surveySidebarCollapsed: true, pinnedItems: {
+    [SURVEY_PIN_SCOPE]: [surveyPinKey({ kind: 'page', ...second! })] } }))
+  expect(hints()).toEqual(['#1 · docs.example.test', '#2 · docs.example.test', 'journal.example.test'])
+  expect(button(first!).title).toContain('Dashboard · #1 · docs.example.test')
+  expect(button(first!).getAttribute('aria-label')).not.toBe(button(second!).getAttribute('aria-label'))
+  update(first!, { activity: { control: 'agent', operation: { ...operation, browserId: 'other' } } })
+  await act(async () => useAppStore.setState({ tabs: { ...tabs } }))
+  expect(button(first!).getAttribute('aria-description')).toBe('Agent operating')
+})
+
 it('orders pinned items, today, research, older days and undated pages without changing stored order', async () => {
   const { refs, catalog } = setupPages(true)
   const [first, second, article, pinned] = refs
