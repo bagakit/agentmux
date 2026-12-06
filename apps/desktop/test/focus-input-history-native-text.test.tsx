@@ -2,8 +2,9 @@
 import { createHash } from 'node:crypto'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
-import type { AgentSessionHistoryResourceRequest, AgentSessionHistoryResourceReadResult, AgentSessionUserMessage } from '@agentmux/core'
+import { fileUploadRevision, type AgentInputImageReference, type AgentSessionHistoryResourceRequest, type AgentSessionHistoryResourceReadResult, type AgentSessionUserMessage } from '@agentmux/core'
 import * as completeInput from '@agentmux/client-ui/input-history-text'
+import { restoreComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { InputHistoryCard } from '../src/renderer/src/input-history/InputHistoryCard'
 import type { InputHistoryRecord } from '../src/renderer/src/input-history/input-history-feed'
 import { api } from '../src/renderer/src/lib/api'
@@ -82,6 +83,36 @@ it('native long input preserves the record after a foreign Session receipt and r
   await act(async () => button('Retry complete text').click())
   expect(read).toHaveBeenCalledTimes(3)
   expect(dom.container.querySelector('pre')?.textContent).toBe('prefix\n' + wire)
+})
+
+it('native long input restores selected image references after deferred text expands', async () => {
+  const record = fixture(false)
+  const imageBody = wire.slice(0, 1)
+  const image: AgentInputImageReference = {
+    start: 0,
+    end: imageBody.length,
+    bodyRevision: fileUploadRevision(new TextEncoder().encode(wire)),
+    upload: {
+      hostId: 'route-alias',
+      agentSessionId: route.agentSessionId,
+      expectedRun: { runId: 'original-run' },
+      operationId: 'original-image',
+      name: 'original.png',
+      mimeType: 'image/png',
+      byteLength: 3,
+      revision: fileUploadRevision(new Uint8Array([1, 2, 3]))
+    }
+  }
+  record.images = [image]
+  vi.spyOn(api.sessions, 'historyResource').mockImplementation(async (_route, request) => fragment(request))
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
+  await dom.render(card(record, vi.fn()))
+  await toggle(true)
+  const expected = restoreComposerInput(wire, [image])
+  expect(expected).not.toBe(wire)
+  expect(dom.container.querySelector('pre')?.textContent).toBe(expected)
+  await act(async () => button('Copy original').click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith(expected)
 })
 
 it.each(['hidden', 'collapsed', 'unmounted', 'changed-source'] as const)('native long input discards late native bytes after %s', async boundary => {
