@@ -6,6 +6,8 @@ import { strict as assert } from 'node:assert'
 const root = resolve(import.meta.dirname, '../../../../..')
 const mutant = process.env.AGENTMUX_PERFORMANCE_FAILURE_MUTANT ?? 'baseline'
 const changes: Record<string, [string, string, string]> = {
+  'tight-retry': ['apps/desktop/src/main/toolkit-owner.ts', 'Math.min(30_000, delay * 2)', 'delay'],
+  'lost-readers': ['apps/desktop/src/main/toolkit-owner.ts', 'if (producerEnded && execution.ref && this.leases.size)', 'if (false)'],
   'capture-opt-in': ['apps/desktop/src/main/toolkit-owner.ts', 'execution.captureFailure = captureFailure', 'execution.captureFailure = true'],
   'origin-stage': ['apps/desktop/src/main/toolkit-owner.ts', "execution.stage = 'toolkit-json'", "execution.stage = 'toolkit-envelope'"],
   'original-run': ['apps/desktop/src/main/toolkit-owner.ts', "run: execution.ref ? { hostId: 'local', runId: execution.ref.runId } : null, recordedAt:", "run: null, recordedAt:"],

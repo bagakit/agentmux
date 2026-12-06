@@ -1,6 +1,10 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { connectToolkitResultChannel, openToolkitResultChannel } from '../../../packages/core/src/toolkit-result-channel.js'
 import { afterEach, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { registerToolkitIpc } from '../src/main/toolkit-ipc.js'
+import { TOOLKIT_CHANGED_CHANNEL, TOOLKIT_ENDED_CHANNEL } from '../src/shared/contracts.js'
+import { USAGE_SAMPLE_INTERVAL_MS } from '../src/shared/process-usage.js'
 vi.mock('electron',()=>({app:{getPath:()=>_hygiene_fixturePath("tmp"),getAppPath:()=>process.cwd()}}))
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -27,8 +31,8 @@ async function fixture(options:{store?:{read():Promise<any>;save(value:any):Prom
   void pending.then(()=>writes.delete(pending),()=>writes.delete(pending));return pending
  }}
  cleanup.push(async()=>{await Promise.allSettled([...writes])})
- let accept:(event:any)=>void=()=>{},cursor=0
- const port:ToolkitRunPort={ prepare: async () => { throw new Error('This finite-tool fixture does not prepare TUI Runs') }, createPrepared: async () => { throw new Error('This finite-tool fixture does not create TUI Runs') }, observe: () => () => {},create:vi.fn(async(_input,onEvent)=>{accept=onEvent;return {runId:'original-toolkit-run',pid:88,kind:'terminal'} as any}),
+ let accept:(event:any)=>void=()=>{},cursor=0,generation=0
+ const port:ToolkitRunPort={ prepare: async () => { throw new Error('This finite-tool fixture does not prepare TUI Runs') }, createPrepared: async () => { throw new Error('This finite-tool fixture does not create TUI Runs') }, observe: () => () => {},create:vi.fn(async(_input,onEvent)=>{accept=onEvent;return {runId: ++generation === 1 ? 'original-toolkit-run' : 'replacement-' + generation,pid:88,kind:'terminal'} as any}),
   attach:vi.fn(async()=>({replay:[],gap:null}) as any),replay:vi.fn(async()=>({replay:[],gap:null}) as any),status:vi.fn(async()=>null),stop:vi.fn(async()=>{}),release:vi.fn(async()=>{}),remove:vi.fn(async()=>{if(options.cleanupError)throw new Error('cleanup unknown')})}
  const owner=new PerformanceToolkitOwner({openRunPort:async()=>port,launch:()=>({runner:process.execPath,cli:_hygiene_fixturePath("private/fixture-cli"),script:resolve('apps/desktop/resources/toolkit/performance.mjs'),cwd:dir,env:{}}),enabled:()=>true,receipts:{read:async()=>null,save:async()=>{}},failures,now:()=>1234})
  cleanup.push(()=>owner.dispose())
@@ -318,4 +322,115 @@ it('attach completion preserves known exit while original result bytes drain',as
  const failure={stage:'cli-rpc-notification',error:{...toolkitFailureError(new Error('final typed error')),code:'FINAL_TYPED_FAILURE'},bytes:null,exit:null}
  await f.bytes(Buffer.from(JSON.stringify({schema:'agentmux.toolkit.result.v1',event:'error',reason:failure.error.message,failure})+'\n'))
  await vi.waitFor(()=>expect(f.owner.current.diagnostics.lastFailure?.details).toMatchObject({stage:'cli-rpc-notification',error:{code:'FINAL_TYPED_FAILURE'}}))
+})
+
+async function sendMetricsFrame(f: Awaited<ReturnType<typeof fixture>>) {
+  const payload = deepMetricsSnapshot().observation!
+  payload.scope.mainPid = process.pid
+  await f.bytes(Buffer.from(JSON.stringify({ schema: 'agentmux.toolkit.result.v1', event: 'result', sequence: 1, payload,
+    document: { schema: 'agentmux.toolkit.result.v1', summary: 'Runs', items: [], links: [], notice: '' },
+    diagnostics: { stderrBytes: 0, stderr: null } }) + '\n'))
+  return payload
+}
+
+async function producerExit(f: Awaited<ReturnType<typeof fixture>>) {
+  const failure = { stage: 'cli-eof', error: toolkitFailureError(new Error('collector exited')),
+    bytes: null, exit: { code: 1, signal: null } }
+  await f.bytes(Buffer.from(JSON.stringify({ schema: 'agentmux.toolkit.result.v1', event: 'error',
+    reason: failure.error.message, failure }) + '\n'))
+}
+
+it('reconnects the same Performance readers after the actual metrics CLI exits before its first frame', async () => {
+  const f = await fixture(), end = vi.fn(), snapshots = vi.fn()
+  const reader = await f.owner.subscribe('performance', snapshots, end, new AbortController().signal)
+  const handlers = new Map<string, (...args: any[]) => unknown>()
+  cleanup.push(registerToolkitIpc(f.owner, (channel, handle) => handlers.set(channel, handle)))
+  const sender = Object.assign(new EventEmitter(), { id: 1, isDestroyed: () => false, send: vi.fn() })
+  await handlers.get('toolkit:observe')!({ sender }, 'performance', 'panel')
+  const first = f.owner.current
+  const cli = join(f.dir, 'unavailable.mjs')
+  await writeFile(cli, "process.exitCode = 1")
+  const { spawn } = await import('node:child_process')
+  const child = spawn(process.execPath, ['--loader', resolve('apps/desktop/scripts/fixtures/performance-failure-evidence/source-loader.mjs'),
+    resolve('apps/desktop/resources/toolkit/performance.mjs'), cli], {
+    env: { ...process.env, ...vi.mocked(f.port.create).mock.calls[0]![0].env }, stdio: 'ignore' })
+  cleanup.push(() => { if (child.exitCode === null) child.kill('SIGTERM') })
+  expect(await new Promise(resolve => child.once('close', resolve))).toBe(1)
+  await vi.waitFor(() => expect(f.port.remove).toHaveBeenCalledOnce())
+  expect(f.owner.current.diagnostics.lastFailure).toMatchObject({ executionId: first.executionId,
+    run: first.run, details: { stage: 'cli-eof', exit: { code: 1 } } })
+  expect(end).not.toHaveBeenCalled()
+  const path = join(f.dir, 'watch.sock')
+  const server = new AgentMuxControlServer({ socketPath: path, coreClients: () => [], execute: vi.fn(),
+    toolkit: desktopToolkitPublicPort(f.owner) })
+  await server.start()
+  cleanup.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path } })
+  cleanup.push(() => rpc.dispose())
+  const events: unknown[] = []
+  const joining = await rpc.subscribe('toolkit.watch', { toolId: 'performance' },
+    { onInitial: () => {}, onEvent: event => events.push(event), onEnd: end })
+  await vi.waitFor(() => expect(f.owner.current).toMatchObject({ state: 'observing', consumerCount: 3 }), { timeout: 5000 })
+  expect(f.owner.current.executionId).not.toBe(first.executionId)
+  expect(f.owner.current.run).not.toEqual(first.run)
+  expect(f.port.create).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(f.port.remove).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(f.port.create).mock.invocationCallOrder[1]!)
+  const payload = await sendMetricsFrame(f)
+  await vi.waitFor(() => expect(snapshots).toHaveBeenLastCalledWith(expect.objectContaining({
+    state: 'observing', sequence: 1, reason: null, observation: expect.objectContaining({ observedAt: payload.observedAt })
+  })))
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: 'snapshot', data: {
+    state: 'observing', sequence: 1, executionId: f.owner.current.executionId } }))
+  expect(f.owner.current.diagnostics.lastFailure?.executionId).toBe(first.executionId)
+  expect(sender.send).toHaveBeenLastCalledWith(TOOLKIT_CHANGED_CHANNEL, { id: 'panel',
+    snapshot: expect.objectContaining({ sequence: 1, state: 'observing', executionId: f.owner.current.executionId }) })
+  expect(sender.send).not.toHaveBeenCalledWith(TOOLKIT_ENDED_CHANNEL, expect.anything())
+  handlers.get('toolkit:release')!({ sender }, 'panel')
+  reader.dispose(); await joining.dispose()
+})
+
+it.each(['last reader', 'stop', 'cleanup unknown', 'owner disposed'] as const)(
+  'does not restart a failed metrics CLI after %s', async boundary => {
+    const f = await fixture({ cleanupError: boundary === 'cleanup unknown' })
+    const reader = await f.watch()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    cleanup.push(() => { vi.useRealTimers() })
+    await producerExit(f)
+    await vi.waitFor(() => expect(f.owner.current.state).toBe(boundary === 'cleanup unknown' ? 'unknown' : 'failed'))
+    if (boundary === 'last reader') reader.dispose()
+    if (boundary === 'stop') await f.owner.execute({ ...request(), operation: 'toolkit.stop' }, new AbortController().signal)
+    if (boundary === 'owner disposed') await f.owner.dispose()
+    await vi.advanceTimersByTimeAsync(USAGE_SAMPLE_INTERVAL_MS * 60)
+    await flush()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(f.port.create).toHaveBeenCalledOnce()
+    if (boundary === 'cleanup unknown') expect(f.owner.current.run).not.toBeNull()
+  })
+
+it('shares one growing retry interval, resets it on an actual frame without adding work per reader', async () => {
+  const f = await fixture()
+  const reader = await f.watch()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  cleanup.push(() => { vi.useRealTimers() })
+  for (const [index, intervals] of [1, 2, 4, 1].entries()) {
+    if (index === 3) {
+      await sendMetricsFrame(f)
+      await vi.waitFor(() => expect(f.owner.current.sequence).toBe(1))
+    }
+    if (index === 1) f.accept({ type: 'process-state', state: 'exited', exitCode: 1 })
+    else await producerExit(f)
+    await vi.waitFor(() => expect(f.owner.current.state).toBe('failed'))
+    const joining = await f.watch()
+    expect(vi.getTimerCount()).toBe(1)
+    const failedId = f.owner.current.executionId
+    await vi.advanceTimersByTimeAsync(intervals * USAGE_SAMPLE_INTERVAL_MS * 0.75)
+    expect(f.owner.current).toMatchObject({ state: 'failed', executionId: failedId })
+    expect(vi.getTimerCount()).toBe(1)
+    expect(f.port.create).toHaveBeenCalledTimes(index + 1)
+    await vi.advanceTimersByTimeAsync(intervals * USAGE_SAMPLE_INTERVAL_MS * 0.25)
+    await vi.waitFor(() => expect(f.owner.current.state).toBe('observing'))
+    expect(f.port.create).toHaveBeenCalledTimes(index + 2)
+    joining.dispose()
+  }
+  reader.dispose()
 })

@@ -22,17 +22,27 @@ for(const [name,command,args] of [
  assert.equal(result.signal,null,'Proof process interrupted: '+name);assert.equal(result.status,0,'Normal source check failed: '+name)
 }
 assert.ok(existsSync(resolve(root,'packages/core/dist/agentmux.js')),'Normal compiled public CLI required')
-const mutants=['capture-opt-in','origin-stage','original-run','durable-ack','clip-range','failure-byte-budget','codec-range','public-option','reader-dispose','safe-read','issue-safe-read','stack-opt-in','bounded-pending','event-stage','original-code','write-phase'],results=[]
+const suites = [
+ ['apps/desktop/test/toolkit-performance-failure-cli.test.ts', 1],
+ ['apps/desktop/test/toolkit-performance-failure.test.ts', 43],
+ ['packages/core/test/toolkit-performance-failure.test.ts', 13],
+]
+const mutants=['lost-readers','tight-retry','capture-opt-in','origin-stage','original-run','durable-ack','clip-range','failure-byte-budget','codec-range','public-option','reader-dispose','safe-read','issue-safe-read','stack-opt-in','bounded-pending','event-stage','original-code','write-phase'],results=[]
 for(const mutant of ['baseline',...mutants]){
  const folder=resolve(evidence,mutant);mkdirSync(folder,{recursive:true});writeFileSync(resolve(folder,'loaded-source.jsonl'),'')
  const output=resolve(folder,'tests.json'),result=run(process.execPath,['node_modules/vitest/vitest.mjs','run','--config','apps/desktop/scripts/fixtures/performance-failure-evidence/vitest.config.mts','--reporter=json','--outputFile',output],{AGENTMUX_PERFORMANCE_FAILURE_MUTANT:mutant,AGENTMUX_PERFORMANCE_FAILURE_EVIDENCE:folder,AGENTMUX_PERFORMANCE_FAILURE_FORMAL_CLI:'1'})
  writeFileSync(resolve(folder,'run.log'),result.stdout+result.stderr);assert.equal(result.signal,null,'Proof process interrupted: '+mutant)
  assert.ok(existsSync(output),'Missing real test receipt');const report=JSON.parse(readFileSync(output,'utf8'))
- assert.equal(report.numTotalTests,40,'Exact nonempty suites including compiled CLI required');assert.equal(report.numPendingTests,0);assert.equal(report.numTodoTests,0)
+ assert.equal(report.testResults.length, suites.length)
+ for (const [path, count] of suites) {
+  const suite = report.testResults.find(file => file.name === resolve(root, path))
+  assert.equal(suite?.assertionResults.length, count, 'Incomplete Performance suite: ' + path)
+ }
+ assert.equal(report.numPendingTests,0);assert.equal(report.numTodoTests,0)
  const failed=report.testResults.flatMap(file=>file.assertionResults).filter(test=>test.status==='failed')
  const loaded=readFileSync(resolve(folder,'loaded-source.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
  assert.ok(loaded.some(row=>row.path==='apps/desktop/src/main/toolkit-owner.ts'),'Actual original Owner must execute')
- if(mutant==='baseline'){assert.equal(result.status,0);assert.equal(report.numPassedTests,40);assert.equal(failed.length,0)}
+ if(mutant==='baseline'){assert.equal(result.status,0);assert.equal(report.numPassedTests,report.numTotalTests);assert.equal(failed.length,0)}
  else{assert.notEqual(result.status,0);assert.ok(loaded.some(row=>row.sourceSHA256!==row.consumedSHA256),'Nonempty actual production mutation');assert.ok(failed.some(test=>test.failureMessages.some(message=>message.includes('AssertionError'))),'Actual behavior assertion must kill mutant')}
  results.push({mutant,exitCode:result.status,tests:report.numTotalTests,failed:failed.map(test=>test.fullName)})
 }
