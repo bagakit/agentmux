@@ -238,7 +238,7 @@ describe('Project Rail selection and running signals', () => {
     const regularRows = projectRows.filter((row) => row.includes('data-workspace-id='))
     expect(regularRows).toHaveLength(3)
     expect(regularRows.every((row) => row.includes('project-rail-row__icon'))).toBe(true)
-    expect(rowFor(markup, 'Topics overview')).toContain('Topics')
+    expect(rowFor(markup, 'All Topics overview')).toContain('All Topics')
     expect(markup).toContain('#agentmux-icon-object.topic')
   })
 
@@ -330,8 +330,8 @@ describe('Project Rail selection and running signals', () => {
   it('uses the special Topics icon in the unified Space tree', () => {
     fixture.state.config = structuredClone(config)
     const markup = renderRail()
-    const topics = rowFor(markup, 'Topics overview')
-    expect(topics).toContain('Topics')
+    const topics = rowFor(markup, 'All Topics overview')
+    expect(topics).toContain('All Topics')
     expect(markup).toContain('#agentmux-icon-object.topic')
     expect(topics).not.toContain('brand-icon')
   })
@@ -646,7 +646,7 @@ describe('Pinned Topics / Branches as child nodes in the rail', () => {
     const surface = document.createElement('aside')
     surface.innerHTML = markup
     expect(surface.querySelector('.space-topics-section')?.textContent).toContain('Project not confirmed for 1 Topic')
-    expect(surface.querySelector('[aria-label="Topics overview"]')).not.toBeNull()
+    expect(surface.querySelector('[aria-label="All Topics overview"]')).not.toBeNull()
     expect(surface.querySelector('[aria-label="Open Pinned Topic"]')).toBeNull()
     expect(fixture.state.pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual(['view:launcher-abc'])
   })
@@ -656,7 +656,7 @@ describe('Pinned Topics / Branches as child nodes in the rail', () => {
     fixture.topics = []
     fixture.state.pinnedItems = { [SCRATCH_WORKSPACE_ID]: ['view:missing'] }
     const markup = renderRail()
-    expect(rowFor(markup, 'Topics overview')).toContain('Topics')
+    expect(rowFor(markup, 'All Topics overview')).toContain('All Topics')
     expect(markup).not.toContain('aria-label="Open view:missing"')
     expect(markup).not.toContain('space-topic-row')
   })
