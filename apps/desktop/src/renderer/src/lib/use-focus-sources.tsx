@@ -26,7 +26,7 @@ import type { FocusContextAccess } from './focus-context-access'
 import type { FocusNameEditor } from './focus-name-edit'
 import { focusContextIdentityKey, type FocusContextIdentity, type FocusContextOccurrence, type FocusSourceObject } from './focus-context-identity'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
-import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceKey, focusSourceMembers, boundedFocusAgentRecap, focusSourceReadingKey, mergeFocusSourceReadings, retainedFocusSnapshot, type FocusSourceDirectoryReading, focusSourceWorkspace, matchingFocusContext, unobservedFocusContext } from './focus-source-model'
+import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceKey, focusSourceMembers, boundedFocusAgentRecap, focusSourceReadingKey, mergeFocusSourceReadings, retainedFocusSnapshot, type FocusSourceDirectoryReading, focusSourceWorkspace, matchingFocusContext, unobservedFocusContext, type FocusSourceMember } from './focus-source-model'
 import { focusReadingConnection } from './focus-reading-connection'
 import { sourceConversationPort, type SourceConversationPort } from './focus-source-conversation'
 import { originalSpaceResource, originalSourceDisplayGroup, originalSourceGroupProjectionId, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from './original-space-navigation'
@@ -431,14 +431,14 @@ function useSourceCandidates(sources: ReadonlyMap<string, SpaceMountRecord>, obs
 type SourceActions = {
   onSelectLocation?: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined
   onChooseLocation?: ((choice: SourceChoice) => void) | undefined
-  onFocusContext?: ((context: FocusContext) => void) | undefined
+  onFocusContext?: ((context: FocusSourceMember) => void) | undefined
   onCloseOriginal(input: { destination: SourceWorkbenchCloseDestination; member: SourceWorkbenchCloseMember; onlyMember: true }, subject: string): void
 }
 type CandidateActions = SourceActions & { navigation: { current: number } }
 type CandidateRow = { key: string; identity: FocusContextIdentity; context?: FocusContext; alias?: FocusContextAccess }
 type CandidatePresentation = {
   candidate: Candidate; fact: ReadFact | undefined; current: ReadFact | undefined; readingCurrent: boolean | undefined; historyName: string | undefined
-  matchingRows: readonly FocusContext[] | undefined; ordinary: FocusContext | undefined
+  matchingRows: readonly FocusSourceMember[] | undefined; ordinary: FocusSourceMember | undefined
   validUntil: number; row: CandidateRow
 }
 type SourcePresentations = {
@@ -464,11 +464,11 @@ function availableSourceLocations(candidate: Candidate) {
   return candidate.locations.filter(location => !location.original || location.originalPosition)
 }
 
-function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | undefined, current: ReadFact | undefined,
+function projectSourceCandidate(candidate: Candidate, ordinary: FocusSourceMember | undefined, current: ReadFact | undefined,
   readingCurrent: boolean | undefined, historyName: string | undefined, config: AppConfig | null, runtimes: ReadonlyMap<string, string>, layouts: AppState['layouts'],
   { onSelectLocation, onChooseLocation, onFocusContext, onCloseOriginal, navigation }: CandidateActions, refresh: (key: string) => void): CandidateRow {
   const first = candidate.locations[0]!
-  let focusedContext: FocusContext | undefined
+  let focusedContext: FocusSourceMember | undefined
   const navigate = (surface: 'agents' | 'workbench' | 'close', requested?: FocusContextAccess['locations'][number]) => {
     const attempt = ++navigation.current
     const rawLocations = (location: Location) => {
@@ -678,7 +678,7 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
 }
 
 /** Joins source-qualified facts to the common Context pipeline; it owns no task UI. */
-export function useFocusSources({ visible, contexts, onSelectLocation, onChooseLocation, onFocusContext, onCloseOriginal }: { visible: boolean; contexts: readonly FocusContext[] } & SourceActions) {
+export function useFocusSources({ visible, contexts, onSelectLocation, onChooseLocation, onFocusContext, onCloseOriginal }: { visible: boolean; contexts: readonly FocusSourceMember[] } & SourceActions) {
   const navigation = useRef(0)
   useEffect(() => () => { ++navigation.current }, [visible])
   const actions = useMemo(() => ({ onSelectLocation, onChooseLocation, onFocusContext, onCloseOriginal, navigation }),
@@ -732,7 +732,7 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
   }, [witnesses, config?.hosts, originalLocations])
   const [refreshes, setRefreshes] = useState(new Map<string, number>()), [clock, setClock] = useState(Date.now)
   const ordinaryContexts = useMemo(() => {
-    const result = new Map<string, FocusContext[]>()
+    const result = new Map<string, FocusSourceMember[]>()
     for (const context of contexts) {
       const sid = context.control?.agentSessionId ?? context.id, members = result.get(sid) ?? []
       members.push(context); result.set(sid, members)

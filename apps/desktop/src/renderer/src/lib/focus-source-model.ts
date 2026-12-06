@@ -4,7 +4,8 @@ import type { SpaceSnapshot } from '@agentmux/core'
 import { spaceSessionExecutionRuntime } from '@agentmux/core/space-sessions'
 import type { SourceAgentLocation, SpaceMountRecord } from '../../../shared/space-mount'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
-import type { FocusContext } from './focus-context'
+import { shallow } from 'zustand/shallow'
+import type { FocusContext, FocusProjection } from './focus-context'
 import type { FocusProjectResource } from './focus-context-identity'
 import type { FocusContextAccess } from './focus-context-access'
 import type { AgentFocusHistoryEntry } from './agent-focus'
@@ -149,8 +150,36 @@ export function focusSourceWorkspace(target: Pick<SpaceMountRecord, 'reference'>
     ...(zone.branch ? { branch: zone.branch } : {}) }
 }
 
+// Source routing and visit records need the original address and name only.
+// Keeping the small values here also lets retired recaps leave the projection.
+export type FocusSourceMember = Pick<FocusContext, 'id' | 'kind' | 'hostId' | 'control' | 'access' | 'providerId' | 'workspacePath' | 'name'>
+function sourceMember({ id, kind, hostId, control, access, providerId, workspacePath, name }: FocusContext): FocusSourceMember {
+  return { id, kind, hostId, ...(control && { control }), ...(access && { access }), providerId, workspacePath, name }
+}
+
+export function createFocusSourceMemberSelector() {
+  let previous: FocusProjection | undefined
+  let members: FocusSourceMember[] = []
+  return (projection: FocusProjection) => {
+    if (projection.contexts !== previous?.contexts) {
+      const change = projection.replacement
+      if (previous && change?.before.deref() === previous && change.group === 'contexts') {
+        const member = sourceMember(projection.contexts[change.row]!)
+        if (!shallow(members[change.row], member)) {
+          members = members.slice()
+          members[change.row] = member
+        }
+      } else {
+        members = projection.contexts.map(sourceMember)
+      }
+    }
+    previous = projection
+    return members
+  }
+}
+
 /** Existing Contexts can be reused only through the original Runtime witness. */
-export function matchingFocusContext(contexts: readonly FocusContext[], runtimeByHost: ReadonlyMap<string, string>, runtimeId: string, sid: string): FocusContext | undefined {
+export function matchingFocusContext(contexts: readonly FocusSourceMember[], runtimeByHost: ReadonlyMap<string, string>, runtimeId: string, sid: string): FocusSourceMember | undefined {
   const matches = contexts.filter(context => context.kind === 'agent' && !context.access &&
     (context.control?.agentSessionId ?? context.id) === sid && runtimeByHost.get(context.control?.hostId ?? context.hostId) === runtimeId)
   return matches.length === 1 ? matches[0] : undefined

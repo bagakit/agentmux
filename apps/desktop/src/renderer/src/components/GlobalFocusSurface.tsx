@@ -20,6 +20,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { changedTimelineIds } from '../lib/session-timeline-patch'
 import { shallow } from 'zustand/shallow'
 import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusContext } from '../lib/focus-context'
+import { createFocusSourceMemberSelector, type FocusSourceMember } from '../lib/focus-source-model'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { focusAgentCreations, focusSelectedCreations } from '../lib/focus-agent-creations'
 import { collaborationSubjectKey } from '../lib/agent-collaboration'
@@ -200,7 +201,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     dismissProjectLauncher(); setSourceChoices(request)
   }, [dismissProjectLauncher])
   const observedProjectLanes = useRef<readonly FocusProjectLane[]>([])
-  const recordSourceFocus = useCallback((context: import('../lib/focus-context').FocusContext) => {
+  const recordSourceFocus = useCallback((context: FocusSourceMember) => {
     const memberships = observedProjectLanes.current.filter(lane => lane.contextRefs.some(ref => ref.hostId === context.hostId && ref.id === context.id))
     const project = memberships.length === 1 ? memberships[0] : undefined
     useAppStore.getState().focusExecutionSession(context.id, undefined, { navigate: false, identity: {
@@ -210,7 +211,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     } })
   }, [])
   const sourceClose = useSourceWorkbenchClose()
-  const sourceFacts = useFocusSources({ visible: addressingVisible, contexts: ordinaryRows, onFocusContext: recordSourceFocus, onChooseLocation: chooseSourceLocation,
+  const sourceMembers = useMemo(createFocusSourceMemberSelector, [])
+  const sourceFacts = useFocusSources({ visible: addressingVisible, contexts: sourceMembers(focusProjection), onFocusContext: recordSourceFocus, onChooseLocation: chooseSourceLocation,
     onCloseOriginal: sourceClose.requestOriginal, ...(onSelectLocation ? { onSelectLocation } : {}) })
   const executionRows = useMemo(() => [...ordinaryRows, ...sourceFacts.contexts], [ordinaryRows, sourceFacts.contexts])
   const selectedSourceKey = useAppStore(state => {
