@@ -1124,7 +1124,11 @@ it.each(['both', 'transfer', 'stop'] as const)('explains the remaining handoff a
   await vi.waitFor(() => expect(summary()).toContain('新 Agent 已就绪'))
   expect(summary()?.includes('转移 Automation')).toBe(transfer)
   expect(summary()?.includes('关闭原会话')).toBe(close)
-  expect(dom.container.textContent).toContain('待继续交接')
+  const next = transfer ? close ? '待转移并关闭' : '待转移 Automation' : '待关闭原会话'
+  const delivered = '交接已送达 · ' + next
+  expect(dom.container.textContent).toContain(delivered)
+  expect(action('details').textContent).toBe('后续操作')
+  expect(action('details').getAttribute('aria-label')).toContain('后续操作')
   // A restored receipt from a different Run cannot confirm this delivery.
   const saved = JSON.parse(JSON.stringify(persistedAgentOperations(useAppStore.getState().agentOperations)))
   const stale = restoredAgentOperations(structuredClone(saved))
@@ -1132,6 +1136,15 @@ it.each(['both', 'transfer', 'stop'] as const)('explains the remaining handoff a
   earlier.report!.agent!.takeoverRecipient!.run.runId = 'unrelated-run'
   await act(async () => useAppStore.setState({ agentOperations: stale }))
   expect(dom.container.textContent).not.toContain('交接已送达')
+  const unrelated = structuredClone(stale)
+  Object.values(unrelated).find(item => item.operationId === operation.operationId)!.phase = 'partial'
+  await act(async () => useAppStore.setState({ agentOperations: unrelated }))
+  expect(dom.container.textContent).not.toContain('交接已送达')
+  // Creation can already be open when a separate source action lacks its receipt.
+  const created = restoredAgentOperations(structuredClone(saved))
+  Object.values(created).find(item => item.operationId === operation.operationId)!.report!.outcome = 'opened'
+  await act(async () => useAppStore.setState({ agentOperations: created }))
+  expect(dom.container.textContent).toContain('交接已送达 · 后续待核对')
   // Restoring the exact original receipt neither transfers nor stops anything.
   await act(async () => useAppStore.setState({ agentOperations: restoredAgentOperations(saved) }))
   expect(retained().phase).toBe('unconfirmed')
@@ -1144,6 +1157,17 @@ it.each(['both', 'transfer', 'stop'] as const)('explains the remaining handoff a
   expect(stop).not.toHaveBeenCalled()
   expect(transfers).toHaveLength(0)
   expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
+  // Checking after restore must preserve delivery. Opening the named action is read-only too.
+  await act(async () => action('check').click())
+  await vi.waitFor(() => expect(dom.container.textContent).toContain(delivered))
+  expect(summary()).toContain('不会重发')
+  await act(async () => action('details').click())
+  await vi.waitFor(() => expect(action('details').getAttribute('aria-expanded')).toBe('false'))
+  await act(async () => action('details').click())
+  await vi.waitFor(() => expect(action('continue')).toBeTruthy())
+  expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
+  expect(transfers).toHaveLength(0)
+  expect(stop).not.toHaveBeenCalled()
   const button = action('continue')
   expect(button.textContent).toBe(close ? transfer ? '继续转移并关闭原会话' : '继续关闭原会话' : '继续转移 Automation')
   await act(async () => button.click())
