@@ -15,7 +15,7 @@ import { privateRpcCorePort } from '../../../packages/core/test/helpers/private-
 import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { ConfigOwner } from '../src/main/config-owner'
 import { prepareBrowserAgentWorkspace } from '../src/main/browser-agent-workspace'
-import type { LocalFolderIdentity } from '../src/shared/contracts'
+import type { AppConfig, LocalFolderIdentity } from '../src/shared/contracts'
 
 const roots: string[] = []
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
@@ -195,12 +195,18 @@ describe('survey-directory: Main original Browser and resource owners', () => {
     expect(missing).toMatchObject({ outcome: 'unconfirmed', directory: { path: null, status: 'unconfirmed' }, registration: 'not-attempted', workspace: null })
     let release!: (value: string) => void
     const waiting = new Promise<string>(done => { release = done })
-    const pending = prepareBrowserAgentWorkspace({ browserId: 'page' }, { ...f.ports, home: () => waiting })
-    await f.owner.update(config => ({ ...config, workspaces: config.workspaces.map(item => item.id === '__scratch__' ? { ...item, path: join(f.home, 'rebound') } : item) }))
+    // Ordinary edits cannot rebind Scratch. Observe another committed root while the Host reply is pending.
+    const rebound = await configOwnerFixture({ workspaces: [{ ...f.original, path: join(f.home, 'rebound') }] })
+    const ports = { ...f.ports, home: () => waiting }
+    const pending = prepareBrowserAgentWorkspace({ browserId: 'page' }, ports)
+    ports.config = rebound.owner
     release(f.home)
     const changed = await pending
     expect(changed).toMatchObject({ outcome: 'unconfirmed', directory: { status: 'confirmed' }, registration: 'not-attempted', workspace: null, issue: { step: 'source' } })
     expect((await f.disk()).workspaces).toHaveLength(1)
+    expect((await rebound.disk()).workspaces).toHaveLength(1)
+    expect(f.save).not.toHaveBeenCalled()
+    expect(rebound.save).not.toHaveBeenCalled()
   })
   it('reconciles an actual written resource after a lost registration ACK instead of minting a replacement', async () => {
     const f=await fixture()
@@ -245,11 +251,19 @@ describe('survey-directory: Main original Browser and resource owners', () => {
     expect(confirm.mock.invocationCallOrder[1]!).toBeLessThan(vi.mocked(f.runtime.commit).mock.invocationCallOrder[0]!)
   })
   it('does not invent disk confirmation for an owner without a readback capability', async () => {
-    const f=await fixture(), save=vi.fn(async()=>{throw new Error('Save unknown')}), publish=vi.fn()
-    const owner=new ConfigOwner({read:()=>f.owner.current,save,publish})
-    await expect(owner.update(config=>({...config,workspaces:[...config.workspaces,{id:'unconfirmed',name:'Unknown',hostId:'local',path:join(f.home,'unknown'),kind:'folder'}]}))).rejects.toThrow('Save unknown')
-    await expect(owner.update(config=>config)).rejects.toThrow('readback is unavailable')
-    expect(save).toHaveBeenCalledOnce();expect(publish).not.toHaveBeenCalled()
+    const f = await fixture()
+    const save = vi.fn(async (next: AppConfig, writeAttempted: () => void) => {
+      writeAttempted()
+      await f.store.save(next)
+      throw new Error('Save unknown')
+    })
+    const owner = new ConfigOwner({ read: () => f.owner.current, save, publish: f.publish })
+    const item = { id: 'unconfirmed', name: 'Unknown', hostId: 'local', path: join(f.home, 'unknown'), kind: 'folder' as const }
+    await expect(owner.update(config => ({ ...config, workspaces: [...config.workspaces, item] }))).rejects.toThrow('Save unknown')
+    await expect(owner.update(config => config)).rejects.toThrow('readback is unavailable')
+    expect(save).toHaveBeenCalledOnce()
+    expect(f.publish).not.toHaveBeenCalled()
+    expect((await f.disk()).workspaces).toContainEqual(item)
   })
   it('rejects malformed exact source conditions at the public request codec', () => {
     expect(() => parseAgentMuxControlRequest({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'request', operation: 'browser.agent-workspace.prepare', browserId: 'page',
