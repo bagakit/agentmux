@@ -5745,7 +5745,7 @@ export class AgentMuxClient {
 
   /** Observe the current binding without materializing its history or starting a Provider observer. */
   async observeAgentRun(agentSessionId: string): Promise<Pick<AgentMuxRun, 'state' | 'exitCode' | 'exitSignal' | 'exitReason'> & {
-    agentSessionId: string; run: AgentMuxRunRef; continuityCancelled?: true
+    agentSessionId: string; run: AgentMuxRunRef; continuityCancelled?: true; restartInProgress?: true
   }> {
     this.requireConnected()
     const known = await this.resolveRawAgentSession(agentSessionId)
@@ -5772,9 +5772,13 @@ export class AgentMuxClient {
     if (published !== known) this.assertAgentRun(published, run)
     const result = { agentSessionId, run: runRef(run.runId), state: run.state.type }
     if (run.state.type === 'running') return result
-    const supervision = current.continuity?.supervision
+    const operation = current.continuity, supervision = operation?.supervision
+    const cancelled = supervision?.cancellation || supervision?.phase === 'cancelled'
+    // An explicit Restart owns the gap between the old Run exit and replacement adoption.
+    const restarting = operation?.action === 'restart' && operation.kind === 'starting' &&
+      sameRun(operation.previousRun, current.run)
     return { ...result, ...(run.state.type === 'exited' ? runExitFacts(this.projectRun(run, current)) : {}),
-      ...(supervision?.cancellation || supervision?.phase === 'cancelled' ? { continuityCancelled: true } : {}) }
+      ...(cancelled ? { continuityCancelled: true } : restarting ? { restartInProgress: true } : {}) }
   }
 
   async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string }): Promise<AgentMuxAgentRuntimeStatus> {

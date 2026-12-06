@@ -246,6 +246,10 @@ export function createHostMotePresence(options: {
       const observed = await read(() => client.observeAgentRun(original.agentSessionId))
       assertExecutionCurrent()
       if (observed.state === 'running') return
+      if (observed.restartInProgress) {
+        readings.set(id, { status: 'unconfirmed', schedule: loop, issue: 'The original main Agent is restarting. Its schedule is retained.' })
+        return
+      }
       if (requiresExplicitResume(observed)) {
         if (loop.status === 'active') loop = (await options.schedules.call('schedule.pause', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'mote-ended-' + digest([loop.loopId, observed.run]) }, undefined, 'execution-ended')).schedule
         readings.set(id, { status: 'paused', schedule: loop, issue: explicitResumeIssue }); return
@@ -303,7 +307,7 @@ export function createHostMotePresence(options: {
           try {
             const observed = await awaitUntilCancelled(() => exact(loop.hostId).observeAgentRun(loop.agentSessionId), signal)
             const ended = observed.state !== 'running'
-            if (ended && (loop.status === 'active' || !requiresExplicitResume(observed))) dirty.add(id)
+            if (ended && (observed.restartInProgress || loop.status === 'active' || !requiresExplicitResume(observed))) dirty.add(id)
             else if (loop.status === 'paused' && !dirty.has(id)) {
               // Only the diagnostic changes. The original pause still owns the outstanding input.
               const issue = ended ? explicitResumeIssue : pausedIssue(loop)
