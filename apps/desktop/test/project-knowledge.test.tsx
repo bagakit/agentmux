@@ -10,6 +10,7 @@ import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresse
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { ProjectKnowledgePanel } from '../src/renderer/src/components/ProjectKnowledgePanel'
+import { ProjectSections } from '../src/renderer/src/components/ProjectSections'
 import * as zoneActions from '../src/renderer/src/lib/workspace-zone-file-actions'
 import * as clipboard from '../src/renderer/src/lib/clipboard-copy'
 
@@ -94,4 +95,38 @@ it('opens the default Zone Markdown within a Topic backed by that same working d
   await dom.click('.project-knowledge__body > .project-knowledge__line:last-child button')
   expect(execute).toHaveBeenCalledWith(expect.objectContaining({operation:'focus',target:{kind:'space',spaceId,zoneId:resource.zoneId},inputPolicy:'preserve'}))
   expect(open).toHaveBeenCalledTimes(1)
+})
+
+it('continues Knowledge Panel search with the returned nextCursor and merges the page',async()=>{
+  setup()
+  const first={...listing,documents:[{path:'docs/first.md',sourceIndex:0,snippet:'first'}],nextCursor:'cursor-1'}
+  const second={...listing,documents:[{path:'docs/second.md',sourceIndex:0,snippet:'second'}],nextCursor:null}
+  const call=vi.spyOn(api.topics,'call').mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  await dom.render(<ProjectKnowledgePanel {...{workspace,spaceId,resource,candidate:null,onClear:vi.fn(),onClose:vi.fn()}}/>)
+  await dom.click('button[aria-label="Load more Markdown"]')
+  expect(call.mock.calls[1]).toEqual(['topic.knowledge.project',{spaceId,query:'',cursor:'cursor-1'}])
+  expect(dom.container.textContent).toContain('docs/first.md')
+  expect(dom.container.textContent).toContain('docs/second.md')
+})
+
+it('reads, opens and removes a cross-Space section with its targetSpaceId',async()=>{
+  setup()
+  const targetSpaceId='other-space'
+  const target={...resource,zoneId:'other-zone',zonePath:fixturePath('other')}
+  const link={kind:'section' as const,target,targetSpaceId,path:'docs/search.md',heading:'Evidence'}
+  const links={spaceId,topicZoneId:resource.zoneId,revision:4,links:[link]}
+  const removed={...links,revision:5,links:[]}
+  const call=vi.spyOn(api.topics,'call').mockImplementation(async method => method === 'topic.project.links' ? links : removed)
+  const read=vi.spyOn(api.files,'readPublic').mockResolvedValue({resource:{...target,path:target.zonePath+'/docs/search.md'},
+    result:{status:'read',document:{path:'docs/search.md',content:'# Evidence',revision:'rev'}}})
+  const open=vi.fn()
+  await dom.render(<ProjectSections spaceId={spaceId} topic={{id:resource.zoneId,title:'Research'}}
+    file={{target,targetSpaceId,path:'docs/search.md'}} refresh={{}}
+    resolve={() => target.zonePath+'/docs/search.md'} local={() => true} onOpen={open} onBack={vi.fn()}/>)
+  await vi.waitFor(() => expect(read).toHaveBeenCalled())
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({spaceId:targetSpaceId}))
+  await dom.click('button[aria-label="Locate and edit original section Evidence"]')
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({targetSpaceId}))
+  await dom.click('button[aria-label="Unlink section Evidence"]')
+  expect(call.mock.calls.at(-1)).toEqual(['topic.project.link',{spaceId,topicZoneId:resource.zoneId,action:'remove',expectedRevision:4,link}])
 })
