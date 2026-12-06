@@ -36,17 +36,22 @@ or move a running Agent.
 Run `topic project links --space SPACE --zone TOPIC_ZONE` for a project's
 Topic links and revision. To change one, use `topic project link --input FILE`
 with spaceId, topicZoneId, expectedRevision, action ("add" or "remove") and
-link. A link contains kind ("workface" or "section") and target (hostId,
-workspaceId, workspacePath, zoneId and zonePath). For a section also include
-path relative to that Zone and the unique heading text. Check current bindings
-and content when following a link. If the target moved, keep the original
-reference until explicitly removed. Links grant no access or membership.
+link. A link contains kind ("workface", "section" or "session"), an optional
+targetSpaceId on the same Host, and an explicit share mode. `files` keeps a
+source-directory reference, `workface` opens a saved project view, and `session`
+requires the exact Agent Session, Run, Tab, Region and Zone. Workface and section
+targets contain hostId, workspaceId, workspacePath, zoneId and zonePath. A section
+also includes its Zone-relative path and unique heading text. Check current
+bindings and content when following a link. If the target moved, keep the
+original reference until explicitly removed. Links grant no access or membership.
 After a lost reply, inspect links before another mutation.
 
 Use `topic knowledge project --space SPACE` to read sources and their revision.
 Add `--query TEXT` to search selected Markdown. Follow each result's source index
-and relative path back to the original Files resource. Check unavailable before
-reporting coverage. For `topic knowledge source --input FILE`, supply spaceId,
+and relative path back to the original Files resource. A partial result may return
+`nextCursor`; pass it with the same space and query to continue while the source
+revision remains unchanged. Check unavailable before reporting coverage. For
+`topic knowledge source --input FILE`, supply spaceId,
 expectedRevision, action ("add" or "remove") and source with kind ("directory" or
 "markdown"), path and resource. The resource pins hostId, workspaceId, workspacePath,
 zoneId and zonePath. Removing a reference leaves original files in place. Inclusion
