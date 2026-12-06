@@ -448,14 +448,41 @@ it('keeps the fold control at the visible boundary while the caret moves in the 
   expect(widget).not.toHaveBeenCalled()
   expect(field.querySelector('button[aria-expanded]')).toBe(button)
   expect(button.getAttribute('aria-label')).toBe('View full text')
-  expect(button.title).toBe(button.getAttribute('aria-label'))
+  expect(button.textContent).toBe('+498 lines')
+  expect(button.title).toContain('498 lines hidden')
   expect(button.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('layout.expand-all')
   await act(async () => button.click())
   const collapse = field.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!
   expect(collapse.getAttribute('aria-label')).toBe('Collapse full text')
+  expect(collapse.textContent).toBe('')
+  expect(collapse.hasAttribute('aria-description')).toBe(false)
   expect(collapse.title).toBe(collapse.getAttribute('aria-label'))
   expect(collapse.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('layout.collapse-all')
   expect(editor.state.selection.from).toBe(suffix)
+})
+
+it('counts only the hidden lines when replacing a paste at the same boundary', async () => {
+  const { field, editor, changed } = await mount('')
+  const button = () => field.querySelector<HTMLButtonElement>('.composer-long-paste-toggle')!
+  for (const count of [5, 4, 1]) {
+    await act(async () => { editor.commands.selectAll() })
+    const middle = count === 1 ? 'a'.repeat(320) : Array(count).fill('').join('\n')
+    const body = '甲\n' + middle + '\n乙'
+    await pastePlainText(field, body)
+    const label = count === 1 ? '1 line' : count + ' lines'
+    expect(button().textContent).toBe('+' + label)
+    expect(button().getAttribute('aria-description')).toBe(label + ' hidden')
+    expect(field.querySelectorAll('p.composer-long-paste-hidden')).toHaveLength(count)
+    await act(async () => button().click())
+    expect(button().textContent).toBe('')
+    await act(async () => button().click())
+    expect(button().textContent).toBe('+' + label)
+    expect(documentDraft(editor.getJSON())).toBe(body)
+    const copy = editor.view.serializeForClipboard(editor.state.doc.slice(0))
+    expect(copy.text).toBe(body)
+    expect(copy.dom.textContent).not.toContain('+' + label)
+    expect(changed).toHaveBeenLastCalledWith(body)
+  }
 })
 
 it('does not split a pasted grapheme or leave empty paragraphs between the visible ends', async () => {
@@ -466,6 +493,7 @@ it('does not split a pasted grapheme or leave empty paragraphs between the visib
   const hidden = field.querySelector<HTMLElement>('.composer-long-paste-hidden')!
   expect(field.querySelector('p')?.firstChild?.textContent).toBe('a'.repeat(9) + word)
   expect(hidden.textContent).toBe('b'.repeat(390))
+  expect(field.querySelector('.composer-long-paste-toggle')?.textContent).toBe('…')
   await act(async () => { editor.commands.selectAll() })
   await pastePlainText(field, '甲\n\n\n\n\n乙')
   expect(field.querySelectorAll('p:not(.composer-long-paste-hidden)')).toHaveLength(2)
