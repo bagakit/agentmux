@@ -118,7 +118,7 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
   const source = diagnostic?.document
   const inventory = diagnostic?.inventory
   const candidates = inventory?.state === 'available' ? inventory.candidates : []
-  const selectedPoint = candidates.find(candidate => candidate.generationId === operation?.generationId)
+  const selectedPoint = candidates.find(candidate => candidate.generationId === operation?.generationId && candidate.manifestHash === operation.manifestHash)
   const recoverable = !inspectionUnconfirmed && source?.canRestore === true
   const canRebuild = recoverable && source.canRebuild && inventory?.state === 'available' && inventory.complete && !candidates.length && !operation
   const rebuilding = confirming !== undefined && confirming !== 'restore'

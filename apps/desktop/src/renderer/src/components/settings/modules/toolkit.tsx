@@ -2,7 +2,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { api } from '../../../lib/api'
 import { resolvePerformancePreferences, resolveMobileConnectionPreferences, type MobileConnectionPreferences, type PerformancePreferences } from '../../../../../shared/toolkit-preferences'
-import { ToolkitSettingsPane } from '../ToolkitSettingsPane'
+import { ToolkitSettingsPane, type ReviewedTool } from '../ToolkitSettingsPane'
 import type { SettingsModule } from '../settings-catalog'
 import { saveConfigSlice } from '../save-config-slice'
 
@@ -44,14 +44,18 @@ export const toolkitSettingsModule = {
   }
 } as const satisfies SettingsModule
 
-async function runSavedTool(id: string, inlineRevision?: string): Promise<string> {
+async function runSavedTool(id: string, reviewed: ReviewedTool): Promise<string> {
   const snapshot = await api.toolkit.get(id)
   if (snapshot.kind !== 'script') throw new Error(snapshot.kind === 'package-unavailable' ? snapshot.reason : 'This tool is not a user script.')
-  if (inlineRevision === undefined ? !snapshot.definition.package : snapshot.definition.package || snapshot.definition.revision !== inlineRevision) {
+  // Host captures package files separately. The editor reviewed the package
+  // configuration, while run must still use the effective file revision.
+  const current = snapshot.definition
+  if (reviewed.kind === 'package' ? current.package?.configRevision !== reviewed.revision
+    : current.package || current.revision !== reviewed.revision) {
     throw new Error('The saved tool changed. Review the updated tool in the library before running it again.')
   }
   if (snapshot.admission) throw new Error(snapshot.admission.state === 'unknown' ? 'Execution unconfirmed. Check this tool’s status before running again.' : 'This tool already has an execution in progress.')
-  const result = await api.toolkit.run(id, { invocationId: mintObjectId(), expectedRevision: inlineRevision ?? snapshot.definition.revision, expectedLatestExecutionId: snapshot.latestConfirmed?.executionId ?? null })
+  const result = await api.toolkit.run(id, { invocationId: mintObjectId(), expectedRevision: current.revision, expectedLatestExecutionId: snapshot.latestConfirmed?.executionId ?? null })
   if (result.kind !== 'script') throw new Error('The execution result could not be confirmed.')
   return result.state === 'unknown' ? 'Execution unconfirmed. Open this tool in the status bar to check its status.' : 'Execution admitted. View its actual result in the status bar.'
 }

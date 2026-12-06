@@ -43,6 +43,8 @@ function shortDirectory(path: string) {
   return { parent: segments.length > 1 ? `${segments.length > 2 ? '…/' : path.startsWith('/') ? '/' : ''}${segments.at(-2)}/` : '', name: segments.at(-1) ?? path }
 }
 
+export type ReviewedTool = { kind: 'package' | 'inline'; revision: string }
+
 export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MOBILE_CONNECTION_PREFERENCES, agentObservation = false, tools, toolId, navigationRequest, active, writer, onSave, onSaveMobileConnection, onSaveAgentObservation, onRemoveTool, onRunTool }: {
   mobileConnection?: MobileConnectionPreferences
   onSaveMobileConnection?(value: MobileConnectionPreferences, expected: MobileConnectionPreferences): Promise<void>
@@ -53,7 +55,7 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
   active: boolean; writer: ToolkitDraftWriter
   onSave(performance: PerformancePreferences, expected: PerformancePreferences): Promise<void>
   onRemoveTool(id: string, expected: ToolkitConfigurationFields): Promise<void>
-  onRunTool(id: string, inlineRevision?: string): Promise<string>
+  onRunTool(id: string, reviewed: ReviewedTool): Promise<string>
 }) {
   const resource = useToolkitDrafts(tools)
   const palettes = useToolkitPaletteDrafts()
@@ -148,7 +150,7 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
           {displayedTool ? null : <Button type="button" className="toolkit-editor__back" onClick={back}><ThemeNavigationBackIcon size={13} /> Back to tools</Button>}
           <BuiltinAgentObservationSettings enabled={agentObservation} onSave={onSaveAgentObservation} />
         </div> : null}
-        {!listStarter && builtIn ? null : selected && selectedId !== null ? isPackageDraft(selected) ? <ToolkitPackageEditor titleInHeader={displayedTool} key={selectedId} id={selectedId} entry={selected} fact={selected.expected ? packageFact(selected.expected, metadata.packages) : undefined} active={active && (!narrow || view === 'editor')} pathInput={nameInput} save={resource.saveFor(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => void resource.save(selectedId, writer)} onRemove={remove} onRun={() => onRunTool(selectedId)} onBack={editorBack} onRefresh={metadata.refresh} /> : isInlineDraft(selected) ? <ToolkitToolEditor key={selectedId} id={selectedId} entry={selected} active={active && (!narrow || view === 'editor')} nameInput={nameInput} save={resource.saveFor(selectedId)} palette={palettes.forTool(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => { const id = selectedId; void (async () => { if (toolkitDraftDirty(selected) && !await resource.save(id, writer)) return; await palettes.save(id) })() }} onRemove={remove} onRun={definition => onRunTool(definition.id, definition.revision)} onBack={editorBack} /> : null : !listStarter && selectedId !== null ? <section className="toolkit-workbench__empty">
+        {!listStarter && builtIn ? null : selected && selectedId !== null ? isPackageDraft(selected) ? <ToolkitPackageEditor titleInHeader={displayedTool} key={selectedId} id={selectedId} entry={selected} fact={selected.expected ? packageFact(selected.expected, metadata.packages) : undefined} active={active && (!narrow || view === 'editor')} pathInput={nameInput} save={resource.saveFor(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => void resource.save(selectedId, writer)} onRemove={remove} onRun={() => onRunTool(selectedId, { kind: 'package', revision: selected.expected!.revision })} onBack={editorBack} onRefresh={metadata.refresh} /> : isInlineDraft(selected) ? <ToolkitToolEditor key={selectedId} id={selectedId} entry={selected} active={active && (!narrow || view === 'editor')} nameInput={nameInput} save={resource.saveFor(selectedId)} palette={palettes.forTool(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => { const id = selectedId; void (async () => { if (toolkitDraftDirty(selected) && !await resource.save(id, writer)) return; await palettes.save(id) })() }} onRemove={remove} onRun={definition => onRunTool(definition.id, { kind: 'inline', revision: definition.revision })} onBack={editorBack} /> : null : !listStarter && selectedId !== null ? <section className="toolkit-workbench__empty">
           {editorBack ? <Button type="button" className="toolkit-editor__back" onClick={editorBack}><ThemeNavigationBackIcon size={13} /> Back to tools</Button> : null}
           <ThemeObjectToolsIcon size={28} /><h3>This saved tool is unavailable.</h3><p>The requested tool <code>{selectedId}</code> is not in the current configuration. No other tool has been substituted.</p></section> : <section className="settings-starting-points" aria-label="Tool starting points">
           <SettingsConceptSummary icon="object.tool-library" title="A small tool for your workflow"
