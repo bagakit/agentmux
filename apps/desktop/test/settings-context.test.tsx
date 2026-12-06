@@ -123,6 +123,7 @@ it('requires verified user and explicit chat, reads the original grant back and 
   expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors'])
   const target = (calls[0]![1] as UserContextParamsMap['context.ls']).target
   await chooseAccount()
+  await click('Enter ID')
   await type('ou_wrong')
   expect(dom.container.querySelector<HTMLButtonElement>('fieldset .primary-button')!.disabled).toBe(true)
   await type('oc_new')
@@ -173,6 +174,7 @@ it('does not scan all Motes or replace the selected Home with a delayed response
 it('clears the chat draft on a change of verified user and keeps retries bound to the original request', async () => {
   await render(<Access {...props} />)
   await chooseAccount()
+  await click('Enter ID')
   await type('oc_private')
   const subscribe = vi.mocked(api.userContext.call)
   subscribe.mockRejectedValueOnce(new Error('Confirmation unavailable'))
@@ -185,8 +187,9 @@ it('clears the chat draft on a change of verified user and keeps retries bound t
   await click('Check again')
   expect(dom.container.textContent).toContain('ou_new')
   expect(dom.container.querySelector('[role=alert]')).toBeNull()
-  expect(dom.container.querySelector<HTMLInputElement>('fieldset input')!.value).toBe('')
-  expect(dom.container.querySelector<HTMLButtonElement>('fieldset .primary-button')!.disabled).toBe(true)
+  expect(dom.container.textContent).not.toContain('oc_private')
+  expect(dom.container.querySelector('[aria-label="Conversation ID"]')).toBeNull()
+  expect([...dom.container.querySelectorAll('button')].find(node => node.textContent === 'Grant read access')?.disabled).toBe(true)
 })
 
 it('returns from Subscriptions to the same Mote, even when Access kept another mounted pane', async () => {
@@ -194,6 +197,7 @@ it('returns from Subscriptions to the same Mote, even when Access kept another m
   await dom.render(<SettingsPanel initialSection="context-access" onClose={() => {}} />)
   await select(1)
   await chooseAccount()
+  await click('Enter ID')
   await type('oc_first')
   await dom.click('nav [data-settings-target="context-subscriptions"]')
   const chooser = dom.container.querySelector<HTMLSelectElement>('[data-settings-pane=context-subscriptions] select')!
@@ -254,6 +258,7 @@ it('a late observation cannot replace a newer refresh for the same Home', async 
 it('limits Slack access to the chosen level and a complete half-open personal archive range', async () => {
   await render(<Access {...props} />)
   await chooseAccount('slack')
+  await click('Enter ID')
   await type('oc_other')
   await click('Grant read access')
   await type(' ' + slack.channelId + ' ')
@@ -481,7 +486,7 @@ it('grants a saved source from its exact page, opting in separately, and restore
   await click('Browse conversations')
   expect(calls).toHaveLength(3)
   expect(context.mock.calls.at(-1)).toEqual(['context.discover', account])
-  await choose('Conversations', source.channelId)
+  await dom.click('[role=listbox] [role=option]')
   await choose('Reading level', 'summary')
   context.mockResolvedValueOnce({ sources: [], next: source })
   await click('Use a saved source')
@@ -498,7 +503,8 @@ it('grants a saved source from its exact page, opting in separately, and restore
   expect(calls[3]).toEqual(['context.subscribe', { target: (calls[0]![1] as UserContextParamsMap['context.ls']).target,
     subscriptionId: expect.any(String), source: slack, scope: { read: 'metadata' }, receiving: true, userId: 'local' }])
   await click('Check a new account')
-  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe(source.channelId)
+  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain(source.channelId)
+  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('Reviews')
   expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Reading level"]')?.value).toBe('summary')
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Start receiving now"]')?.checked).toBe(false)
 })
@@ -658,12 +664,14 @@ it('keeps the exact CLI account after returning from saved sources and offers on
   await render(<Access {...props} />)
   await dom.click('[data-connector-type="human-lark-cli"]')
   await click('Check account')
+  await click('Enter ID')
   await type('oc_work')
   await click('Use a saved source')
   await click('Check a new account')
   await click('Check again')
   expect(calls.filter(([name]) => name === 'context.account')).toEqual([['context.account', profile], ['context.account', profile]])
   expect(dom.container.querySelector('select[aria-label="History access"]')).toBeNull()
+  await click('Enter ID')
   await type('oc_team')
   await click('Grant read access')
   expect(calls.some(([name]) => name === 'context.subscribe')).toBe(false)

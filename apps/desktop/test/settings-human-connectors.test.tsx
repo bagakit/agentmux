@@ -77,7 +77,8 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect(sources.querySelector('.context-policy')).toBeNull()
     expect(verify.mock.calls.at(-1)).toEqual([{ adapterId }])
     await click('Check again')
-    expect(sources.querySelector('.context-policy')).not.toBeNull()
+    expect(sources.textContent).toContain('Browse conversations')
+    expect(sources.querySelector('.context-policy')).toBeNull()
     expect(bot).not.toHaveBeenCalled()
   })
 

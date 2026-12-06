@@ -77,7 +77,13 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   if (method === 'context.account' && 'adapterId' in input) return (input.adapterId === 'slack'
     ? { adapterId: slack.adapterId, accountId: slack.accountId } : account) as UserContextResultMap[M]
   if (method === 'context.discover' && 'adapterId' in input && input.adapterId === cli.adapterId) return { ...cli,
-    conversations: [{name:'Product design',channelId:'oc_demo'}], next:null } as UserContextResultMap[M]
+    conversations: [
+      { name: 'Design review', channelId: 'oc_' + 'a'.repeat(32) },
+      { name: 'Product design · 体验组', channelId: 'oc_' + 'b'.repeat(32) },
+      { name: 'Mina Chen', channelId: 'oc_' + 'c'.repeat(32) },
+      { name: 'Design review', channelId: 'oc_' + 'd'.repeat(32) },
+      { name: 'Project North', channelId: 'oc_' + 'e'.repeat(32) }
+    ], next: null } as UserContextResultMap[M]
   if (method === 'context.discover') return { ...account,
     conversations: [{ name: 'Design review', channelId: conversation.channelId }], next: 'next-page' } as UserContextResultMap[M]
   if (method === 'context.source' && 'enabled' in input) {
