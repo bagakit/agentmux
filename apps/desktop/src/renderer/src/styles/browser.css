@@ -74,8 +74,8 @@
 .browser-toolbar .browser-operation-status__trigger { flex: none; }
 .browser-toolbar .browser-operation-status__trigger--presence { min-width: 27px; }
 .browser-toolbar .browser-operation-status__face { flex: none; }
-.browser-toolbar .browser-operation-status__cue { flex: none; }
-.browser-toolbar .browser-operation-status__agent { min-width: 0; }
+.browser-toolbar .browser-operation-status__state { flex: none; }
+.browser-toolbar .browser-operation-status__agent { min-width: 0; flex: 0 1 auto; }
 .browser-source-navigation { position: relative; flex: none; }
 .browser-source-navigation__trigger { height: 27px; display: flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: transparent; font: inherit; font-size: var(--fs-meta); cursor: pointer; }
 .browser-source-navigation__trigger:hover { color: var(--text); background: var(--surface-3); }
