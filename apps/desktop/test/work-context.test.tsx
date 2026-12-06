@@ -29,7 +29,9 @@ const topic: ScratchTopicSnapshot = {
 const config: AppConfig = {
   version: 9,
   hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
-  executors: {},
+  executors: {
+    codex: { label: 'Codex', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: true }
+  },
   workspaces: [scratch],
   appearance: { terminalTheme: 'graphite' },
   browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } }
@@ -70,6 +72,76 @@ it('work-context resolves a confirmed Topic to its physical directory', () => {
   expect(launcherWorkspacePath(useAppStore.getState(), scratch, topicId)).toBeNull()
 })
 
+function mountTopicLauncher() {
+  const tab = { ...createWorkbenchTab('topic-launcher', { regionId: 'topic-region', kind: 'launcher', workspaceId: scratch.id }), topicId }
+  useAppStore.setState({
+    tabs: { [tab.id]: tab },
+    layouts: { [scratch.id]: createWorkspaceLayout('work-context-group', [tab.id]) },
+    agentComposerDrafts: { 'topic-region': 'Keep the complete Topic draft' }
+  })
+  return tab
+}
+
+it.each([
+  ['read error', { ...topic, readError: 'Topic directory unavailable' }],
+  ['missing physical path', { ...topic, physicalDirectoryPath: undefined }]
+] as const)('Store launchAgent rejects a Topic with %s without touching Scratch root', async (_label, invalidTopic) => {
+  const tab = mountTopicLauncher()
+  useAppStore.setState({
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [invalidTopic] } }
+  })
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+
+  await expect(useAppStore.getState().launchAgent('codex', 'Keep the complete Topic draft', 'work-context-group', {
+    tabId: tab.id, regionId: 'topic-region'
+  })).rejects.toThrow(/Topic directory is unconfirmed/i)
+
+  expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().tabs[tab.id]?.regions['topic-region']).toMatchObject({ kind: 'launcher' })
+  expect(useAppStore.getState().agentComposerDrafts['topic-region']).toBe('Keep the complete Topic draft')
+  expect(useAppStore.getState().warmTerminals[warmTerminalKey(scratch.hostId, scratch.path)]).toBeUndefined()
+})
+
+it('Store launchAgent freezes the confirmed Topic physical cwd for Runtime', async () => {
+  const tab = mountTopicLauncher()
+  vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockRejectedValue(new Error('stop after request capture'))
+
+  await expect(useAppStore.getState().launchAgent('codex', 'Keep the complete Topic draft', 'work-context-group', {
+    tabId: tab.id, regionId: 'topic-region'
+  })).rejects.toThrow('stop after request capture')
+
+  expect(launch).toHaveBeenCalledWith(expect.objectContaining({
+    workspacePath: scratch.path,
+    scratchTopicId: topicId,
+    expectedTopicPath: topicPath
+  }), undefined)
+})
+
+it('Store launchAgent rejects a Topic moved while its launch facts are being read', async () => {
+  const tab = mountTopicLauncher()
+  let resolveEpoch!: (value: string | null) => void
+  const epoch = new Promise<string | null>(resolve => { resolveEpoch = resolve })
+  const readEpoch = vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValue(epoch)
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  const operation = useAppStore.getState().launchAgent('codex', 'Keep the complete Topic draft', 'work-context-group', {
+    tabId: tab.id, regionId: 'topic-region'
+  })
+
+  await vi.waitFor(() => expect(readEpoch).toHaveBeenCalledOnce())
+  useAppStore.setState({
+    scratchTopicSnapshots: {
+      [scratch.id]: { ...snapshot, revision: snapshot.revision + 1, topics: [{ ...topic, physicalDirectoryPath: topicPath + '-moved' }] }
+    }
+  })
+  resolveEpoch(null)
+
+  await expect(operation).rejects.toThrow(/Topic directory changed/i)
+  expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().tabs[tab.id]?.regions['topic-region']).toMatchObject({ kind: 'launcher' })
+  expect(useAppStore.getState().agentComposerDrafts['topic-region']).toBe('Keep the complete Topic draft')
+})
+
 it('work-context keeps prewarm, retry and release on the same physical cwd', async () => {
   const launch = vi.spyOn(api.sessions, 'launchTerminal')
     .mockRejectedValueOnce(new Error('temporary host failure'))
@@ -87,6 +159,32 @@ it('work-context keeps prewarm, retry and release on the same physical cwd', asy
   useAppStore.getState().releaseWarmTerminal(scratch.id, owner, topicPath)
   expect(useAppStore.getState().warmTerminals[key]?.[0]?.ownerLauncherId).toBeNull()
   expect(useAppStore.getState().warmTerminals[warmTerminalKey(scratch.hostId, scratch.path)]).toBeUndefined()
+})
+
+it('work-context keeps an existing warm slot on its Topic path after Topic confirmation is lost', async () => {
+  const tab = mountTopicLauncher()
+  const owner = 'region:topic-region'
+  const launch = vi.spyOn(api.sessions, 'launchTerminal')
+    .mockRejectedValueOnce(new Error('temporary host failure'))
+    .mockResolvedValueOnce(shell('retried'))
+
+  useAppStore.getState().prewarmTerminal(scratch.id, owner)
+  const key = warmTerminalKey(scratch.hostId, topicPath)
+  const candidate = useAppStore.getState().warmTerminals[key]?.[0]
+  expect(candidate?.creation?.request.workspacePath).toBe(topicPath)
+  await candidate?.ready
+
+  useAppStore.setState({
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, revision: snapshot.revision + 1, topics: [{ ...topic, readError: 'Topic directory unavailable' }] } }
+  })
+  await useAppStore.getState().retryWarmTerminal(scratch.id, owner)
+  useAppStore.getState().releaseWarmTerminal(scratch.id, owner)
+
+  expect(launch).toHaveBeenCalledTimes(2)
+  expect(launch.mock.calls.every(([input]) => input.workspacePath === topicPath)).toBe(true)
+  expect(useAppStore.getState().warmTerminals[key]?.[0]?.ownerLauncherId).toBeNull()
+  expect(useAppStore.getState().warmTerminals[warmTerminalKey(scratch.hostId, scratch.path)]).toBeUndefined()
+  expect(useAppStore.getState().tabs[tab.id]?.regions['topic-region']).toMatchObject({ kind: 'launcher' })
 })
 
 it('work-context promotes a Topic Launcher without falling back to Scratch root', async () => {
