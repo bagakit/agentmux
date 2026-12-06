@@ -202,17 +202,19 @@ export function BrowserOperationStatus({
   const latestRun = taskAssets?.runs.find(run => run.browserId === browserId && run.id === taskAssets.selectedRunId)
   const taskAsset = taskAssets?.assets.find(asset => asset.id === latestRun?.assetId && asset.browserId === browserId)
   const taskVersion = taskAsset?.versions.find(version => version.version === latestRun?.version)
+  // A toolbar handoff changes input ownership only. A first checkpoint can have no Journal entry.
   const taskRun = currentDetails && latestRun && taskVersion && (latestRun.status === 'waiting-human' || latestRun.status === 'ready') &&
     (operation ? terminal && operation.browserId === browserId &&
       (latestRun.operationIds.at(-1) === operation.id || (latestRun.operationIds.length === 0 && operation.startedAt < latestRun.startedAt))
-      : control?.owner === 'human') ? latestRun : null
+      : control?.owner === 'human' || (control?.owner === 'agent' && control.activeOperationId === null && latestRun.status === 'waiting-human')) ? latestRun : null
+  const waitingForPerson = taskRun?.status === 'waiting-human'
   // A linked Agent can change after the last operation. Its result belongs only to history.
   const linked = control?.agent
   const previous = terminal && linked && control?.activeOperationId === null && operation.operator.id !== linked.agentSessionId
     ? operation : null
   const history = previous ? ['Last operation: ' + previous.operator.name, phaseLabel(previous.phase),
     currentTarget(previous) ?? previous.summary].filter(Boolean).join(' · ') : null
-  const phase = !currentDetails ? 'unknown' : taskRun ? taskRun.status === 'waiting-human' ? 'human' : 'waiting' : operation && !previous
+  const phase = !currentDetails ? 'unknown' : taskRun ? waitingForPerson ? 'human' : 'waiting' : operation && !previous
     ? !terminal && control?.owner === 'human' ? 'human' : operation.phase
     : control?.owner === 'human' || (control?.owner === 'agent' && control.activeOperationId === null) ? 'idle' : 'unknown'
   const step = controlled && !terminal && operation ? lastRunningStep(operation) : undefined
@@ -221,7 +223,7 @@ export function BrowserOperationStatus({
     : step?.method === 'cdp' ? { label: 'Running browser command', short: 'Command', icon: 'object.source-code' as const }
       : effect === 'observe' ? { label: 'Observing page', short: 'Observing', icon: 'action.inspect' as const }
         : effect === 'navigate' ? { label: 'Navigating page', short: 'Navigating', icon: 'object.browser' as const } : null
-  const label = taskRun ? taskRun.status === 'waiting-human' ? 'Waiting for human checkpoint' : 'Task ready to continue'
+  const label = taskRun ? waitingForPerson ? 'Waiting for human checkpoint' : 'Task ready to continue'
     : phase === 'unknown' ? control?.owner === 'agent' ? 'Agent control active · Activity details are loading' : 'Browser control is unconfirmed · Activity details are loading'
     : phase === 'idle' ? control?.owner === 'agent' ? 'Agent has control' : 'You have control' : action?.label ?? phaseLabel(phase)
   const checkpoint = taskVersion?.steps.find(step => step.id === taskRun?.pendingCheckpointId)
@@ -231,8 +233,9 @@ export function BrowserOperationStatus({
   const target = !currentDetails ? null : taskTitle ? [taskTitle, taskProgress].filter(Boolean).join(' · ')
     : operation && !previous ? currentTarget(operation) ?? operation.summary : null
   const identity = currentDetails && !previous ? operation?.operator.name : undefined
-  const description = [identity, label, terminal && !previous ? control?.owner === 'human' ? 'You have control'
-    : control?.owner === 'agent' ? 'Agent retains control' : null : null, target].filter(Boolean).join(' · ')
+  const ownership = control?.owner === 'human' ? 'You have control' : control?.owner === 'agent' ? 'Agent retains control' : null
+  const description = (taskRun ? [taskVersion?.name, label, `v${taskRun.version}`, taskProgress, ownership]
+    : [identity, label, terminal && !previous ? ownership : null, target]).filter(Boolean).join(' · ')
   const phaseCue = action?.short ?? (phase === 'running' ? 'Operating' : phase === 'waiting' ? 'Waiting' : phase === 'preparing' ? 'Preparing'
     : phase === 'human' ? 'Your turn' : phase === 'completed' ? 'Done' : phase === 'failed' ? 'Failed' : phase === 'stopped' ? 'Stopped'
       : phase === 'indeterminate' ? 'Review' : phase === 'idle' && control?.owner === 'agent' ? 'Agent control'
@@ -250,7 +253,7 @@ export function BrowserOperationStatus({
   const soleAgent = canCreateAgent && canGiveControl && !candidatesUnconfirmed && otherAgents.length === 1 ? otherAgents[0] : undefined
   const chooseAgent = control?.owner === 'human' && Boolean(onGiveControl) && (associationUnknown || canCreateAgent && (otherAgents.length > 1 || candidatesUnconfirmed))
   const createAgentLabel = creatingAgent ? '正在创建 Agent…' : '在右侧创建 Agent'
-  const returnLabel = linkedName ? `Return to ${linkedName}` : 'Return to Agent'
+  const returnLabel = waitingForPerson ? `Give page control only to ${linkedName ?? 'Agent'}` : `Return to ${linkedName ?? 'Agent'}`
   const giveLabel = soleAgent ? `Give to ${soleAgent.name}` : 'Choose Agent…'
   const providerId = currentDetails ? operatorProviderId ?? operation?.operator.providerId : undefined
   const showsOperation = Boolean(!previous && currentDetails && operation && (browserId === undefined || operation.browserId === browserId))
@@ -260,7 +263,7 @@ export function BrowserOperationStatus({
   const executorId = showsOperation ? operatorExecutorId : associatedAgent?.executorId
   const presenceState = showsOperation ? operatorState : associatedAgent?.state
   const hasIdentity = Boolean(presenceName && presenceProviderId && executorId)
-  const cue = previous && linkedObservationUnknown && !taskRun ? 'Unconfirmed'
+  const cue = waitingForPerson && canTakeControl ? 'Agent control' : previous && linkedObservationUnknown && !taskRun ? 'Unconfirmed'
     : phaseCue ?? (associationUnknown || linkedObservationUnknown ? 'Unconfirmed' : null)
   const presenceDescription = [description, linkedName ? `Linked Agent: ${linkedName} · ${associatedAgent?.status}` : associationUnknown ? 'Agent association unconfirmed' : null,
     linkedObservationUnknown ? 'Linked Agent observation unconfirmed' : null, history].filter(Boolean).join(' · ')
@@ -270,7 +273,7 @@ export function BrowserOperationStatus({
   return (
     <span className="browser-operation-status" data-phase={phase} data-control={control?.owner ?? 'unknown'} data-operation-id={operation?.id}
       data-task-run-id={taskRun?.id} data-task-version={taskRun?.version}
-      data-human-checkpoint={taskRun?.status === 'waiting-human' ? '' : undefined}>
+      data-human-checkpoint={waitingForPerson ? '' : undefined}>
       {hasIdentity ? <span className="browser-operation-status__face browser-operation-status__face--identity">
         <AgentAvatar label={presenceName} providerId={presenceProviderId} executorId={executorId} appearance={presenceAppearance} state={presenceState} />
       </span> : null}
@@ -298,8 +301,11 @@ export function BrowserOperationStatus({
               {identity && (linked ? !linkedName || operation?.operator.id !== linked.agentSessionId : taskTitle) ? <small>Operation by {identity}</small> : null}
               {target && !taskTitle ? <small>{target}</small> : null}
               {canCreateAgent && creationDescription ? <small>New Agent: {creationDescription}</small> : null}
-              <small>{canTakeControl ? 'Take control pauses Agent input. Stop ends the current operation.' : canReturnControl || canGiveControl ? 'Giving control sends no task. Use Message to give instructions.' : null}</small>
+              <small>{waitingForPerson ? canTakeControl ? 'Take control to confirm this checkpoint.' : 'Giving page control does not approve this checkpoint.'
+                : canTakeControl ? 'Take control pauses Agent input. Stop ends the current operation.' : canReturnControl || canGiveControl ? 'Giving control sends no task. Use Message to give instructions.' : null}</small>
             </DropdownMenu.Label>
+            {taskRun && onOpenTaskRun ? <DropdownMenu.Item className="browser-menu__item" aria-label={`Review and continue task v${taskRun.version}`}
+              onSelect={() => onOpenTaskRun(taskRun.assetId, taskRun.version)}><ThemeObjectUserIcon size={13} aria-hidden="true" /><span>Review and continue v{taskRun.version}</span></DropdownMenu.Item> : null}
             {automationNotice ? <><DropdownMenu.Label className="browser-menu__label">{automationNotice.message}</DropdownMenu.Label>
               <DropdownMenu.Item className="browser-menu__item" onSelect={automationNotice.action}><ThemeStatusWarningIcon size={13} aria-hidden="true" /><span>{automationNotice.actionLabel}</span></DropdownMenu.Item>
               {automationNotice.retry ? <DropdownMenu.Item className="browser-menu__item" onSelect={automationNotice.retry}><ThemeActionReplayIcon size={13} aria-hidden="true" /><span>Recheck Profile access</span></DropdownMenu.Item> : null}</> : null}
@@ -314,8 +320,6 @@ export function BrowserOperationStatus({
               {linkedEnded ? <ThemeActionCloseIcon size={13} aria-hidden="true" /> : <ThemeActionStopIcon size={13} aria-hidden="true" />}<span>{linkedEnded ? 'Close Agent' : 'Stop Agent'}</span>
             </DropdownMenu.Item> : null}
             {(associationUnknown || linkedObservationUnknown) && onRefreshControl ? <DropdownMenu.Item className="browser-menu__item" onSelect={onRefreshControl}><ThemeActionReplayIcon size={13} aria-hidden="true" /><span>Check Agent association</span></DropdownMenu.Item> : null}
-            {taskRun && onOpenTaskRun ? <DropdownMenu.Item className="browser-menu__item" aria-label={`Review and continue task v${taskRun.version}`}
-              onSelect={() => onOpenTaskRun(taskRun.assetId, taskRun.version)}><ThemeObjectUserIcon size={13} aria-hidden="true" /><span>Review and continue v{taskRun.version}</span></DropdownMenu.Item> : null}
             {canTakeControl && onTakeControl ? <DropdownMenu.Item className="browser-menu__item" onSelect={() => onTakeControl()}><ThemeActionPanIcon size={13} aria-hidden="true" /><span>Take control</span></DropdownMenu.Item> : null}
             {canCreateAgent && onCreateAgent ? <DropdownMenu.Item className="browser-menu__item" aria-label={createAgentLabel} title={createAgentLabel}
               disabled={creatingAgent} onSelect={() => onCreateAgent()}><ThemeObjectAgentIcon size={14} aria-hidden="true" /><span>{createAgentLabel}</span></DropdownMenu.Item> : null}
@@ -334,6 +338,9 @@ export function BrowserOperationStatus({
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+      {waitingForPerson && onOpenTaskRun ? <button type="button" className="browser-operation-status__trigger browser-operation-status__review"
+        aria-label={`Review checkpoint · ${target}`} title={`Review checkpoint · ${target}`}
+        onClick={() => onOpenTaskRun(taskRun.assetId, taskRun.version)}>Review</button> : null}
       {canTakeControl && onTakeControl ? <button type="button" className="browser-operation-status__trigger"
         aria-label="Take control of Browser" title="Take control of Browser" onClick={() => onTakeControl()}>
         <ThemeActionPanIcon size={14} aria-hidden="true" />

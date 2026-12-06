@@ -48,6 +48,7 @@ type Props = {
   batchRuns?: BrowserTaskAssetRun[]
   onRunBatch?: (input: { version: number; batchId?: string; items: { id: string; parameters: Record<string, string> }[]; parameters: Record<string, string> }, event: ActionEvent) => Promise<void>
   onStopBatch?: (batchId: string, event: ActionEvent) => void
+  agentHoldsPage?: boolean
   /** A one-time Client viewing intent. It is never an execution or approval fact. */
   reviewRequest?: { assetId: string; version: number }
   onReviewRequestConsumed?: () => void
@@ -65,7 +66,7 @@ type Props = {
 }
 
 /** An editable Client asset inside existing Browser details. Values never enter its draft or versions. */
-export function BrowserTaskAssetEditor({ dialogTypes, asset, assets = [], recording, suggestions, run, renderReliability, renderParallel, batch, batchRuns = [], onRunBatch, onStopBatch, reviewRequest, onReviewRequestConsumed, warning, busy = false, completion: recordedCompletion, onShowResult, onImport, onSaveDraft, onSaveVersion, onLocateStep, onRun, onStop, onVerify }: Props) {
+export function BrowserTaskAssetEditor({ dialogTypes, asset, assets = [], recording, suggestions, run, renderReliability, renderParallel, batch, batchRuns = [], onRunBatch, onStopBatch, agentHoldsPage, reviewRequest, onReviewRequestConsumed, warning, busy = false, completion: recordedCompletion, onShowResult, onImport, onSaveDraft, onSaveVersion, onLocateStep, onRun, onStop, onVerify }: Props) {
   const [draft, setDraft] = useState<BrowserTaskContent | null>(asset?.draft ?? null)
   const [versionNumber, setVersionNumber] = useState(asset?.versions.at(-1)?.version ?? 0)
   const [values, setValues] = useState<Record<string, string>>({})
@@ -86,6 +87,7 @@ export function BrowserTaskAssetEditor({ dialogTypes, asset, assets = [], record
   const selectedBatch = batch?.version === versionNumber ? batch : null
   const actualRun = run && asset && run.assetId === asset.id && run.browserId === asset.browserId ? run : null
   const runningVersion = asset?.versions.find(item => item.version === actualRun?.version)
+  const checkpoint = actualRun?.pendingCheckpointId ? runningVersion?.steps.find(step => step.id === actualRun.pendingCheckpointId) : null
   const continuing = Boolean(actualRun && actualRun.version === versionNumber && (actualRun.status === 'ready' || actualRun.status === 'waiting-human'))
   const segment = version ? browserTaskSegment(version.steps, continuing && actualRun ? actualRun.nextStep : 0) : []
   const requiredKeys = new Set(segment.flatMap(browserTaskStepParameterKeys))
@@ -176,6 +178,8 @@ export function BrowserTaskAssetEditor({ dialogTypes, asset, assets = [], record
       <div className="browser-task-asset__run-title"><strong>{runningVersion?.name ?? 'Retained task run'}</strong><small>v{actualRun.version}</small></div>
       <span className="browser-task-asset__run-state">{actualRun.status === 'waiting-human' ? 'Waiting for human checkpoint' : actualRun.status === 'ready' ? 'Ready to continue' : actualRun.status}
         {runningVersion && actualRun.nextStep < runningVersion.steps.length ? ` · next step ${actualRun.nextStep + 1}` : ''}</span>
+      {checkpoint?.label ? <strong>{checkpoint.label}</strong> : null}
+      {agentHoldsPage && actualRun.status === 'waiting-human' ? <p>Choose Take control in the toolbar before confirming this checkpoint.</p> : null}
       {actualRun.warning ? <p>{actualRun.warning}</p> : null}
       {actualRun.completionWarning ? <p>{actualRun.completionWarning}</p> : null}
       <BrowserTaskSubflowProgress run={actualRun} assets={availableAssets} runs={batchRuns} />
