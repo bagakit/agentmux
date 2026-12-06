@@ -303,6 +303,8 @@ describe('waitForElement publication', () => {
       await snapshot()
       expect(state.ledgers).toHaveLength(ahead ? 3 : 2)
       expect(state.commands.filter(method => method === 'Accessibility.getFullAXTree')).toHaveLength(3)
+      // No supplementary document reads should begin for an expired AX reply.
+      expect(state.commands.filter(method => method === 'Page.createIsolatedWorld')).toHaveLength(ahead ? 3 : 2)
     } finally { gate.release(); vi.useRealTimers() }
   })
 
