@@ -387,3 +387,23 @@ it('keeps the display draft and observation preference when visiting another too
   expect(dom.container.querySelector<HTMLInputElement>('.toolkit-editor__arguments input')?.value).toBe('original')
   expect(dom.container.querySelector('.toolkit-editor__run')?.textContent).toContain('Run main script')
 })
+
+it('returns from missing and built-in tools to the empty narrow library with a disabled starter draft', async () => {
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 840))
+  try {
+    await dom.render(<toolkitSettingsModule.Pane config={composerConfig} toolId="removed-tool" active />)
+    const starter = '[data-tool-starting-point="workspace-snapshot"]'
+    expect(dom.container.querySelector('.toolkit-workbench__empty')?.textContent).toContain('removed-tool')
+    await dom.click('.toolkit-workbench__empty .toolkit-editor__back')
+    for (const item of dom.container.querySelectorAll<HTMLButtonElement>('[data-tool-id]')) {
+      await act(async () => item.click())
+      expect(dom.container.querySelector(starter)).toBeNull()
+      await dom.click('.toolkit-workbench__detail > div:not([hidden]) .toolkit-editor__back')
+      expect(dom.container.querySelector(starter)).not.toBeNull()
+    }
+    await dom.click(starter)
+    expect(dom.container.querySelector<HTMLInputElement>('.toolkit-editor__name input')?.value).toBe('Workspace snapshot')
+    expect(dom.container.querySelector<HTMLButtonElement>('.toolkit-editor__run')?.disabled).toBe(true)
+    expect(dom.container.querySelectorAll('[data-tool-editor]')).toHaveLength(1)
+  } finally { rect.mockRestore() }
+})

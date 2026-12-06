@@ -184,6 +184,7 @@ describe('Prompts library and one editor through the real SettingsPanel', () => 
     expect(problem).not.toBeNull()
     await act(async () => problem.click())
     expect(editor().dataset.promptEditor).toBe(addedId)
+    expect(document.activeElement).toBe(field('Keyword'))
     expect(field('Keyword').getAttribute('aria-invalid')).toBe('true')
     expect(field('Keyword').value).toBe('one')
     expect(api.config.save).not.toHaveBeenCalled()

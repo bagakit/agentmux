@@ -45,3 +45,24 @@ it('keeps the explicit action pending and gives an original IPC failure without 
   expect(dom.container.querySelector('.settings-crash-log-status')?.textContent).toContain('CONTROL_UNAVAILABLE · Original IPC unavailable')
   expect(dom.container.querySelector('.settings-crash-log-status code')).toBeNull()
 })
+
+it('keeps independent version sources visible and ignores a superseded refresh', async () => {
+  const stamp = { appVersion: '1.2.3', package: null, renderer: null }
+  let release!: () => void
+  vi.spyOn(api.ui, 'readLoadedIdentity').mockResolvedValueOnce(stamp)
+    .mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ ...stamp, appVersion: 'stale' }) }))
+    .mockResolvedValueOnce({ ...stamp, appVersion: '2.0.0' })
+  vi.spyOn(api.spatial, 'owner').mockRejectedValue(new Error('Offline'))
+  vi.spyOn(api.ui, 'readRuntimeVersion').mockResolvedValue({ image: 'unknown', bundled: null, startup: 'unknown' })
+  await dom.render(<GeneralSettingsPane active copyPathsAsAbsolute={false} onSave={vi.fn()} />)
+  expect(dom.container.textContent).toContain('~/project')
+  await dom.click('[name="copyPathsAsAbsolute"]')
+  expect(dom.container.textContent).toContain('/Users/example/project')
+  await dom.click('[aria-label="Refresh versions"]')
+  expect(dom.container.textContent).toContain('1.2.3')
+  expect(dom.container.textContent).toContain('Last observed')
+  await dom.click('[aria-label="Refresh versions"]')
+  await act(async () => release())
+  expect(dom.container.textContent).toContain('2.0.0')
+  expect(dom.container.textContent).not.toContain('stale')
+})

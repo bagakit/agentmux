@@ -107,7 +107,7 @@ describe('actual Toolkit custom identity', () => {
   it('chooses Custom first with a creation empty state or the first real saved tool', async () => {
     const m = await setup(); await dom.render(<m.View />)
     expect(Array.from(dom.container.querySelectorAll('.toolkit-library__group')).map(item => item.textContent)).toEqual(['Custom', 'Built-in'])
-    expect(dom.container.querySelector('.toolkit-workbench__empty h3')?.textContent).toBe('Create a custom tool')
+    expect(dom.container.querySelector('[data-tool-starting-point="workspace-snapshot"] strong')?.textContent).toBe('Workspace snapshot')
     expect(dom.container.querySelector('.toolkit-library__items [data-tool-template]')).toBeNull()
     expect(dom.container.querySelector('[data-tool-id="performance"]')?.getAttribute('aria-pressed')).toBe('false')
     expect(m.writer.add).not.toHaveBeenCalled(); expect(m.run).not.toHaveBeenCalled()
@@ -120,7 +120,7 @@ describe('actual Toolkit custom identity', () => {
     const name = dom.container.querySelector<HTMLInputElement>('.toolkit-editor__name input')!
     expect(name.value).toBe(''); expect(document.activeElement).toBe(name)
     expect(dom.container.querySelector<HTMLTextAreaElement>('[data-identity-script]')?.value).not.toBe(accountUsageScript)
-    await button('Cancel new tool'); expect(dom.container.querySelector('.toolkit-workbench__empty h3')?.textContent).toBe('Create a custom tool')
+    await button('Cancel new tool'); expect(dom.container.querySelector('[data-tool-starting-point="workspace-snapshot"] strong')?.textContent).toBe('Workspace snapshot')
     expect(dom.container.querySelector('[data-tool-id="performance"]')?.getAttribute('aria-pressed')).toBe('false')
     expect(m.writer.add).not.toHaveBeenCalled(); expect(m.run).not.toHaveBeenCalled()
   })
@@ -138,9 +138,9 @@ describe('actual Toolkit custom identity', () => {
     await fill('.toolkit-argument input', 'report.md'); await button('Main script'); await button('Save tool')
     expect(m.writer.update).toHaveBeenCalledOnce(); await expect(m.writer.update.mock.results[0]!.value).resolves.toBeDefined(); const id = 'auth'
     const saved = findToolkitTool(m.owner.current, id)
-    expect(saved).toEqual({ id, revision: expect.any(String), mode: 'script', name: 'Workspace summary', icon: 'zap', enabled: true, statusBar: 'icon', workspacePath: _hygiene_fixturePath("workspace-notes"), script: "console.log('Workspace summary')\n", args: ['--project', 'current'], actions: [{ id: expect.any(String), label: 'Open report', script: "console.log('Report ready')\n", args: ['report.md'] }] })
+    expect(saved).toEqual({ id, revision: expect.any(String), mode: 'script', name: 'Workspace summary', icon: 'zap', enabled: true, autoStart: true, statusBar: 'icon', workspacePath: _hygiene_fixturePath("workspace-notes"), script: "console.log('Workspace summary')\n", args: ['--project', 'current'], actions: [{ id: expect.any(String), label: 'Open report', script: "console.log('Report ready')\n", args: ['report.md'] }] })
     expect(JSON.parse(await readFile(m.path, 'utf8')).toolkit.tools).toEqual([saved])
-    expect(Object.keys(saved).sort()).toEqual(['actions', 'args', 'enabled', 'icon', 'id', 'mode', 'name', 'revision', 'script', 'statusBar', 'workspacePath'].sort())
+    expect(Object.keys(saved).sort()).toEqual(['actions', 'args', 'autoStart', 'enabled', 'icon', 'id', 'mode', 'name', 'revision', 'script', 'statusBar', 'workspacePath'].sort())
     expect(m.run).not.toHaveBeenCalled()
   })
   it('preserves dirty fields across local and Built-in, then honors the exact changed deep link', async () => {
@@ -161,7 +161,7 @@ describe('actual Toolkit custom identity', () => {
     await button('Delete tool'); await button('Delete tool', document.querySelector('.confirmation-dialog')!)
     await act(async () => { await m.remove.mock.results[1]!.value })
     expect(m.owner.current.toolkit?.tools).toEqual([])
-    expect(dom.container.querySelector('.toolkit-workbench__empty h3')?.textContent).toBe('Create a custom tool')
+    expect(dom.container.querySelector('[data-tool-starting-point="workspace-snapshot"] strong')?.textContent).toBe('Workspace snapshot')
     expect(dom.container.querySelector('[data-tool-id="performance"]')?.getAttribute('aria-pressed')).toBe('false')
   })
   it('128 definitions mount only the selected functional editor and leave zero when inactive', async () => {

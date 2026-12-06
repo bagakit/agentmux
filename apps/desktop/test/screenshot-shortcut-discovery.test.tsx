@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 import { api } from '../src/renderer/src/lib/api'
@@ -65,4 +66,24 @@ it('shows a declined alternate separately from the healthy default registration'
   expect(row()?.textContent).toContain('Registered with macOS')
   expect(row(SCREENSHOT_SHORTCUT_ALTERNATE.id)?.textContent).toContain('alternate keys are occupied')
   expect(row(SCREENSHOT_SHORTCUT_ALTERNATE.id)?.textContent).not.toContain('Registered with macOS')
+})
+
+it.each([
+  [true, ['⌘P', 'cmd+p', 'command p'], 'quick-switch.toggle'],
+  [true, ['⌘⇧2', 'cmd+shift+2'], SCREENSHOT_SHORTCUT.id],
+  [true, ['⌘⌥⇧2', 'command option shift 2'], SCREENSHOT_SHORTCUT_ALTERNATE.id],
+  [true, ['⌘←', 'cmd+left'], 'workbench.previous-tab.arrow'],
+  [false, ['Ctrl+Shift+P', 'control shift p'], 'quick-switch.toggle']
+] as const)('finds the displayed platform chord (%s, %s)', async (mac, queries, id) => {
+  vi.spyOn(platform, 'isMacPlatform').mockReturnValue(mac)
+  vi.spyOn(api.ui, 'screenshotShortcutStatus').mockRejectedValue(new Error('Offline'))
+  await dom.render(<KeyboardShortcutsPane />)
+  const search = dom.container.querySelector<HTMLInputElement>('[aria-label="Find a command or shortcut"]')!
+  for (const query of queries) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, query)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect([...dom.container.querySelectorAll<HTMLElement>('[data-binding-id]')].map(node => node.dataset.bindingId)).toEqual([id])
+  }
 })

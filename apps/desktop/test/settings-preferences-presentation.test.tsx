@@ -53,3 +53,19 @@ it('the original Notifications preview distinguishes a changed draft and the off
   expect(dom.container.textContent).toContain('Applies to Agent status banners and enabled A2A message alerts')
   expect(save).not.toHaveBeenCalled()
 })
+
+it('keeps A2A exceptions and global sound visible when status banners are disabled', async () => {
+  const save = vi.spyOn(api.config, 'save').mockResolvedValue(composerConfig)
+  useAppStore.setState({ config: { ...composerConfig, notifications: { mode: 'standard', sound: true }, a2a: { notifications: 'notify' } } })
+  await dom.render(<SettingsPanel initialSection="notifications" onClose={vi.fn()} />)
+  await dom.click('.notification-dwell__ticks li:first-child button')
+  const sample = dom.container.querySelector('.notification-preview__sample')!
+  expect(sample.textContent).toContain('A2A: Standard')
+  expect(sample.textContent).toContain('Sound on')
+  expect(sample.textContent).not.toContain('Review Agent')
+  await dom.click('.notification-sound-toggle input')
+  expect(sample.textContent).toContain('Silent')
+  await dom.click('.notification-preview button')
+  expect(dom.container.querySelector('[data-settings-field="a2a-notifications"]')).not.toBeNull()
+  expect(save).not.toHaveBeenCalled()
+})

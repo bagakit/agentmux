@@ -120,7 +120,13 @@ it('saves through the actual Settings adapter, preserves unrelated concurrent ch
 it('keeps malformed choices local and preserves a genuine same-field conflict without publishing a success', async () => {
   const f = await configOwnerFixture(), ipc = connectConfig(f), bytes = await f.bytes()
   await dom.render(<SettingsPanel initialSection="message-tool" onClose={() => {}} />)
+  await fill('Commands', 'abc')
+  expect(field('Commands').getAttribute('aria-invalid')).toBe('true')
+  expect(field('Skills').getAttribute('aria-invalid')).toBe('false')
+  expect(field('Agents & files').hasAttribute('aria-describedby')).toBe(false)
   await fill('Commands', '@')
+  expect(field('Agents & files').getAttribute('aria-invalid')).toBe('true')
+  expect(field('Skills').getAttribute('aria-invalid')).toBe('false')
   expect(pane().textContent).toContain('cannot begin with one another')
   expect(pane().querySelector<HTMLButtonElement>('[data-settings-save-bar] button')!.disabled).toBe(true)
   expect(await f.bytes()).toBe(bytes)

@@ -19,14 +19,15 @@ async function consumer() {
   const publish = f.publish.getMockImplementation()!
   f.publish.mockImplementation(config => { publish(config); useAppStore.getState().setConfig(config) })
   useAppStore.setState({ config:f.owner.current, loading:false, tabs:{}, browserAnnotationsByBrowserId:{} })
-  const request = vi.spyOn(api.config,'save').mockImplementation(async (next,expected) => { await f.owner.edit(expected,next) })
+  const request = vi.spyOn(api.config,'save').mockImplementation(async (next,expected) => f.owner.edit(expected!,next))
   return { ...f, request }
 }
 describe('Toolkit preferences in the real Settings consumer', () => {
   it('reaches the contributed page and saves first absent preferences through its unique owner', async () => {
     const f = await consumer()
     await dom.render(<SettingsPanel initialSection="toolkit" onClose={() => {}} />)
-    expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Toolkit')
+    await dom.click('[data-tool-id="performance"]')
+    expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Toolkit Library')
     expect(checkbox().isConnected).toBe(true)
     expect(checkbox().checked).toBe(true)
     await act(async () => label().click())
@@ -42,6 +43,7 @@ describe('Toolkit preferences in the real Settings consumer', () => {
   it('retains authored baseline after a same-field outside write and preserves an unauthored sibling', async () => {
     const f = await consumer()
     await dom.render(<SettingsPanel initialSection="toolkit" onClose={() => {}} />)
+    await dom.click('[data-tool-id="performance"]')
     await act(async () => { label().click() })
     await act(async () => { await f.owner.update(config => ({...config,toolkit:{performance:{enabled:false,statusBar:'label'}}})) })
     expect(label().checked).toBe(true)
