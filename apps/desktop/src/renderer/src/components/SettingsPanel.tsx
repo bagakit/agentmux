@@ -99,7 +99,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const detail = visible && !showResults && presentedDetail?.section === active ? presentedDetail.heading : undefined
   const focusDetailTitle = detail?.focusTitle ? detail.title : undefined
   useLayoutEffect(() => {
-    if (focusDetailTitle && !preserveInput && (!destination || laterEditorFocus.current !== destination)) {
+    if (focusDetailTitle && !preserveInput && !destination?.target && (!destination || laterEditorFocus.current !== destination)) {
       titleRef.current?.focus({ preventScroll: true })
     }
   }, [focusDetailTitle, preserveInput, destination])
