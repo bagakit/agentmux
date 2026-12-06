@@ -499,8 +499,12 @@ it('close wins atomically against a late original restart reader before Start pr
   const restarting = f.restart().catch(error => error)
   await vi.waitFor(() => expect(f.stop).toHaveBeenCalledTimes(1))
   await vi.waitFor(async () => expect((await f.inner.kernel.status(f.original.run.runId)).state.type).not.toBe('running'))
-  try { await f.client.stopAgent(f.original.agentSessionId, f.original.run) }
-  finally { release() }
+  try {
+    expect(await f.client.observeAgentRun(f.original.agentSessionId)).toMatchObject({
+      run: f.original.run, restartInProgress: true
+    })
+    await f.client.stopAgent(f.original.agentSessionId, f.original.run)
+  } finally { release() }
   expect(await restarting).toBeInstanceOf(Error)
   expect(f.start).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
   expect(await f.store.readRetiredAgentSession(f.original.agentSessionId)).toMatchObject({ agentSessionId: f.original.agentSessionId })

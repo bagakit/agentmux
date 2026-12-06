@@ -692,6 +692,38 @@ it('an unconfirmed source is read again after growing waits, not on every tick',
   expect(reads.mock.calls.length).toBeLessThanOrEqual(12)
   expect(f.loop().status).toBe('active');expect(f.sent).toHaveLength(0)
 })
+it.each(['restart-stopping', 'restart-starting'] as const)('keeps the standing heartbeat while Restart is handing off its original Run (%s)', async reason => {
+  const f = await managedFixture(), loop = f.loop()
+  const original = (await f.f.store.readMetadata('main'))!
+  const restart: core.AgentMuxContinuityOperation = {
+    operationId: 'original-restart', agentSessionId: 'main', action: 'restart', trigger: 'manual',
+    policy: core.normalizeAgentContinuityPolicy(), previousRun: original.run,
+    admittedAt: original.updatedAt, observedAt: original.updatedAt, rechecks: 0, kind: 'starting', reason,
+    evidence: { kind: 'run-unknown', observedAt: original.updatedAt, message: 'Restart admitted' }, recoveryInputs: { reminder: '', continuation: '' }
+  }
+  const handingOff = { ...original, continuity: restart, updatedAt: original.updatedAt + 1 }
+  await f.f.store.compareAndSwapMetadata(original, handingOff)
+  const recover = vi.spyOn(f.f.client, 'ensureAgentContinuity')
+  f.f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.f.run(id), state: { type: 'exited', code: 0, signal: null } }))
+  f.presence.invalidate(f.target)
+  await f.manager.check(f.at(101000))
+  expect(f.loop()).toMatchObject({ loopId: loop.loopId, status: 'active', revision: loop.revision })
+  expect(f.presence.read(f.target).status).toBe('unconfirmed')
+  expect(recover).not.toHaveBeenCalled()
+  expect(f.sent).toHaveLength(0)
+  const replacement = { runId: 'replacement-main' }
+  await f.f.store.compareAndSwapMetadata(handingOff, { ...handingOff, run: replacement,
+    retiredRuns: [...original.retiredRuns, original.run], updatedAt: handingOff.updatedAt + 1 })
+  f.f.inner.kernel.status = vi.fn(async (id: string) => f.f.run(id))
+  await f.manager.check(f.at(110000))
+  expect(f.presence.read(f.target)).toMatchObject({ status: 'active', issue: null, schedule: { loopId: loop.loopId } })
+  // The saved Restart belongs to the previous Run. A later normal exit still pauses this arrangement.
+  f.f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.f.run(id), state: { type: 'exited', code: 0, signal: null } }))
+  await f.manager.check(f.at(111000))
+  expect(f.loop()).toMatchObject({ status: 'paused', pause: { reason: 'execution-ended' } })
+  expect(recover).not.toHaveBeenCalled()
+  expect(f.sent).toHaveLength(0)
+})
 it.each(['timer', 'change'])('an idle main retries unavailable Runtime observations on %s without losing the original Run', async wake => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   cleanup.push(async () => { vi.useRealTimers() })

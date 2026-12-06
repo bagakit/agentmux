@@ -18,6 +18,7 @@ export function presenceSharedSlices(path,source) {
   })
 }
 export const presenceMutants = {
+  'restart-exit-pauses-care': ['apps/host/src/mote-presence.ts', 'if (observed.restartInProgress) {', 'if (false) {'],
   'schedule-self-unscoped': ['apps/host/src/continuous-progress-loop-manager.ts', 'this.readScheduleList({ target }, context.caller)', 'this.readScheduleList({}, context.caller)'],
   'schedule-self-stale-main': ['apps/host/src/continuous-progress-loop-manager.ts', 'await awaitUntilCancelled(() => reader.assertCurrent(main, signal), signal)', 'signal.throwIfAborted()'],
   'presence-target-field-order': ['apps/host/src/mote-main-observation.ts', '= ({ spaceId, zoneId, expectedResource: { hostId, workspaceId, workspacePath } }: MotePreferencesTarget) =>\n  JSON.stringify([spaceId, zoneId, hostId, workspaceId, workspacePath])', '= (target: MotePreferencesTarget) => JSON.stringify(target)'],
