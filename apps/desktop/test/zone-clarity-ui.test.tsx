@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { GitWorktreesResult, GitWorktreeEntry } from '../src/shared/git-contracts'
 import type { WorkspaceBranchesSnapshot, WorkspaceRecord } from '../src/shared/contracts'
@@ -21,7 +21,7 @@ const lane: WorkspaceRecord = { ...workspace, id: 'lane', path: new URL("private
 const spaceId = directoryIdentity('local', workspace.path), laneZone = workspaceZoneId(spaceId, lane.id)
 const entry = (path: string, branch: string | null, kind: GitWorktreeEntry['kind'] = 'linked', aliases: string[] = []): GitWorktreeEntry => ({ path, branch, kind, detached: branch === null && kind !== 'bare', aliases })
 let answer: GitWorktreesResult, branchAnswer: WorkspaceBranchesSnapshot
-let read: ReturnType<typeof vi.spyOn>, open: ReturnType<typeof vi.spyOn>
+let read: MockInstance<typeof api.git.worktrees>, open: MockInstance<typeof api.workspaces.openBranch>
 function ready(): Extract<GitWorktreesResult, { kind: 'ready' }> { if (answer.kind !== 'ready') throw new Error('Test requires complete native inventory'); return answer }
 const context = () => workspaceZoneContext(useAppStore.getState(), workspace)
 const row = (id: string) => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-zone-id]')].find(value => value.dataset.zoneId === id)!
