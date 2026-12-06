@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
@@ -219,6 +220,113 @@ it('reconciles a lost ACK on reopen and continues only new input on the confirme
     expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
   } finally { await f.close() }
 }, 40_000)
+
+it('coordinates concurrent Host processes without duplicating Thread creation or Core submission', async () => {
+  const f = await fixture()
+  try {
+    const releaseLaunch = join(f.root, 'release-launch')
+    const releaseSubmit = join(f.root, 'release-submit')
+    const eventsPath = join(f.root, 'dispatch-events.ndjson')
+    const entry = fileURLToPath(new URL('./fixtures/mote-schedule-thread-dispatch-process.ts', import.meta.url))
+    const loader = new URL('./helpers/continuous-progress-source-loader.mjs', import.meta.url)
+    const registration = `import {register} from 'node:module'; register(${JSON.stringify(loader.href)},import.meta.url)`
+    const child = () => promisify(execFile)(process.execPath,
+      ['--import', 'data:text/javascript,' + encodeURIComponent(registration), entry, f.root, releaseLaunch, releaseSubmit, eventsPath],
+      { env: objectCliEnvironment(f.root), timeout: 15_000 })
+    const events = () => readFileSync(eventsPath, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { kind: string })
+    const first = child()
+    await vi.waitFor(() => expect(events().filter(item => item.kind === 'launch-start')).toHaveLength(1), { timeout: 4000 })
+    writeFileSync(releaseLaunch, '')
+    await vi.waitFor(() => expect(events().filter(item => item.kind === 'submit-start')).toHaveLength(1), { timeout: 4000 })
+    const second = child()
+    writeFileSync(releaseSubmit, '')
+    const results = await Promise.allSettled([first, second])
+    expect(results.every(result => result.status === 'fulfilled'), JSON.stringify(results)).toBe(true)
+    const outputs = results.map(result => result.status === 'fulfilled' ? JSON.parse(result.value.stdout) : null)
+    expect(outputs).toHaveLength(2)
+    expect(outputs[0]).toMatchObject({ conversationId: expect.any(String), agentSessionId: 'session-original', runId: 'run-original' })
+    expect(outputs[1]).toMatchObject({ conversationId: outputs[0].conversationId, agentSessionId: 'session-original', runId: 'run-original' })
+    const recorded = events()
+    expect(recorded.filter(item => item.kind === 'launch-start')).toHaveLength(1)
+    expect(recorded.filter(item => item.kind === 'submit-start')).toHaveLength(1)
+  } finally { await f.close() }
+}, 30_000)
+
+it('keeps pre-submit and post-reservation exits on the original operation until explicit recovery', async () => {
+  const runProcess = async (f: Awaited<ReturnType<typeof fixture>>, mode: string, releaseSubmit: string) => {
+    const releaseLaunch = join(f.root, 'release-launch')
+    const eventsPath = join(f.root, 'dispatch-events.ndjson')
+    const entry = fileURLToPath(new URL('./fixtures/mote-schedule-thread-dispatch-process.ts', import.meta.url))
+    const loader = new URL('./helpers/continuous-progress-source-loader.mjs', import.meta.url)
+    const registration = `import {register} from 'node:module'; register(${JSON.stringify(loader.href)},import.meta.url)`
+    return promisify(execFile)(process.execPath,
+      ['--import', 'data:text/javascript,' + encodeURIComponent(registration), entry, f.root, releaseLaunch, releaseSubmit, eventsPath, mode],
+      { env: objectCliEnvironment(f.root), timeout: 15_000 })
+  }
+  const events = (root: string) => readFileSync(join(root, 'dispatch-events.ndjson'), 'utf8').trim().split('\n')
+    .filter(Boolean).map(line => JSON.parse(line) as { kind: string })
+
+  const before = await fixture()
+  try {
+    const releaseSubmit = join(before.root, 'release-submit')
+    const crashed = runProcess(before, 'crash-before-submit-marker', releaseSubmit)
+    await vi.waitFor(() => expect(events(before.root).some(item => item.kind === 'launch-start')).toBe(true), { timeout: 4000 })
+    writeFileSync(join(before.root, 'release-launch'), '')
+    await vi.waitFor(() => expect(events(before.root).some(item => item.kind === 'before-submit')).toBe(true), { timeout: 4000 })
+    await crashed
+    const pending = JSON.parse((await runProcess(before, 'reconcile', releaseSubmit)).stdout)
+    expect(pending).toMatchObject({ threadId: expect.any(String), agentSessionId: 'session-original', accepted: false })
+    expect(events(before.root).filter(item => item.kind === 'submit-start')).toHaveLength(0)
+    writeFileSync(releaseSubmit, '')
+    const recovered = JSON.parse((await runProcess(before, 'dispatch', releaseSubmit)).stdout)
+    expect(recovered).toMatchObject({ conversationId: pending.threadId, agentSessionId: 'session-original', runId: 'run-original' })
+    expect(recovered.messageId).toBe(moteScheduleInputOperationId('clock', 10))
+    expect(events(before.root).filter(item => item.kind === 'submit-start')).toHaveLength(1)
+  } finally { await before.close() }
+
+  const after = await fixture()
+  try {
+    const releaseSubmit = join(after.root, 'release-submit')
+    const crashed = runProcess(after, 'crash-after-submit-marker', releaseSubmit)
+    await vi.waitFor(() => expect(events(after.root).some(item => item.kind === 'launch-start')).toBe(true), { timeout: 4000 })
+    writeFileSync(join(after.root, 'release-launch'), '')
+    await vi.waitFor(() => expect(events(after.root).some(item => item.kind === 'submit-start')).toBe(true), { timeout: 4000 })
+    await crashed
+    const pending = JSON.parse((await runProcess(after, 'reconcile', releaseSubmit)).stdout)
+    expect(pending).toMatchObject({ threadId: expect.any(String), agentSessionId: 'session-original', accepted: false })
+    expect(events(after.root).filter(item => item.kind === 'submit-start')).toHaveLength(1)
+    writeFileSync(releaseSubmit, '')
+    const reused = JSON.parse((await runProcess(after, 'dispatch', releaseSubmit)).stdout)
+    expect(reused).toMatchObject({ conversationId: pending.threadId, agentSessionId: 'session-original', runId: 'run-original' })
+    expect(reused.messageId).toBe(moteScheduleInputOperationId('clock', 10))
+    expect(events(after.root).filter(item => item.kind === 'submit-start')).toHaveLength(2)
+  } finally { await after.close() }
+}, 30_000)
+
+it('keeps a same-process owner instance from taking a live preparation', async () => {
+  const f = await fixture()
+  let entered!: () => void
+  let release!: () => void
+  const enteredPromise = new Promise<void>(resolve => { entered = resolve })
+  const releasePromise = new Promise<void>(resolve => { release = resolve })
+  const launch = f.launch.getMockImplementation()!
+  f.launch.mockImplementationOnce(async (...args) => {
+    entered()
+    await releasePromise
+    return launch(...args)
+  })
+  try {
+    const first = delivered(f.open(), f.shared, 'First', occurrence('clock', 10), current, false, f.root)
+    await enteredPromise
+    const secondOwner = f.open()
+    const second = delivered(secondOwner, f.shared, 'Second', occurrence('clock', 10), current, false, f.root)
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(f.launch).toHaveBeenCalledOnce()
+    release()
+    const [firstResult, secondResult] = await Promise.all([first, second])
+    expect(secondResult).toMatchObject({ conversationId: firstResult.conversationId, agentSessionId: firstResult.agentSessionId })
+  } finally { release(); await f.close() }
+}, 15_000)
 
 it('keeps exact receipt reads and retries local when unrelated Home and input history grows', async () => {
   const f = await fixture()
