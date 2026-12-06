@@ -1,4 +1,5 @@
 import { selectSpatialCatalog } from '@agentmux/core/spatial-graph'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { webcrypto } from 'node:crypto'
@@ -18,6 +19,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { projectPersistedWorkbench, restorePersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { resolveDesktopSpaceSelection } from '../src/renderer/src/lib/desktop-focus-navigation'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { installNativePopover } from './fixtures/mote-workface'
@@ -42,13 +44,20 @@ const originalAgent = { id: 'original-agent', kind: 'agent', providerId: 'codex'
 let server: AgentMuxControlServer | undefined, client: AgentMuxRpcClient | undefined, directory: string | undefined
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
+  localStorage.clear()
+  directory = await mkdtemp(join(tmpdir(), 'amx-bindings-'))
+  const spatial = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
+  vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout())
+  vi.spyOn(api.spatial, 'commit').mockImplementation(value => spatial.commit(value))
+  vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener))
   useAppStore.setState({ ...initial, config, tabs: {}, layouts: { resource: first, display: createWorkspaceLayout('foreign') }, sessions: [], spaceZoneBindings: {}, spatialRequests: {}, activeWorkspaceId: 'resource' }, true)
   await initializeSpatialControlFixture(topics)
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(topics)
 })
 afterEach(async () => { await client?.dispose(); client = undefined; await server?.stop(); if (directory) await rm(directory, { recursive: true }); server = undefined; directory = undefined; vi.restoreAllMocks(); useAppStore.setState(initial, true); vi.unstubAllGlobals() })
 async function rpc() {
-  if (!server) { directory = await mkdtemp(join(tmpdir(), 'amx-bindings-')); server = new AgentMuxControlServer({ execute: request => useAppStore.getState().executeControl(request) }, join(directory, 'control.sock')); await server.start() }
+  if (!directory) throw new Error('The spatial fixture is unavailable.')
+  if (!server) { server = new AgentMuxControlServer({ execute: request => useAppStore.getState().executeControl(request) }, join(directory, 'control.sock')); await server.start() }
   client ??= await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   return client
 }
@@ -83,7 +92,11 @@ it('uses one actual UI/transport owner for exact cross-host relations and zero-w
   expect(useAppStore.getState().tabs[tab.id]).toBe(tab)
   expect(useAppStore.getState().spaceZoneBindings[zone]).toEqual({ spaceId: folder, workspaceId: 'resource', relations: { [topicA]: true, [topicB]: true, [folder]: false } })
   const persisted = JSON.parse(localStorage.getItem('agentmux-workbench-v1')!).state
-  expect(persisted.spaceZoneBindings).toEqual(useAppStore.getState().spaceZoneBindings)
+  expect(persisted.spaceZoneBindings).toBeUndefined()
+  const graph = (await api.spatial.read())!.graph
+  expect(graph.bindings.filter(item => item.zoneId === zone)).toEqual([{ zoneId: zone, spaceId: topicA }, { zoneId: zone, spaceId: topicB }])
+  expect(graph.zones.find(item => item.zoneId === zone)).toMatchObject({ workspaceId: 'resource', hostId: 'remote', directoryPath: _hygiene_fixturePath("resource") })
+  expect(graph.tabs.find(item => item.tabId === tab.id)).toMatchObject({ zoneId: zone })
 })
 it('enumerates and removes exact occurrences without closing the final entity or recreating it on restore', async () => {
   useAppStore.setState({ tabs: { [tab.id]: tab }, layouts: { resource: twoGroups, display: createWorkspaceLayout('foreign') } })
@@ -118,7 +131,15 @@ it('creates two stable temporary Zones on one resource through the original save
   const b = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [] })
   expect(a.zone.zoneId).not.toBe(b.zone.zoneId)
   expect([a.zone, b.zone].map(item => [item.workspaceId, item.hostId, item.directoryPath])).toEqual([['resource', 'remote', _hygiene_fixturePath("resource")], ['resource', 'remote', _hygiene_fixturePath("resource")]])
-  expect(a.save).toEqual({ layoutApplied: true, clientStateWritten: true, storageFlushRequested: true, diskDurability: 'unconfirmed', reason: null })
+  for (const receipt of [a, b]) {
+    expect(receipt.save).toEqual({ layoutApplied: true, clientStateWritten: true, storageFlushRequested: true, diskDurability: 'confirmed', reason: null })
+    expect(receipt.issues).toEqual([])
+  }
+  const graph = (await api.spatial.read())!.graph
+  for (const { zone } of [a, b]) {
+    expect(graph.zones.find(item => item.zoneId === zone.zoneId)).toMatchObject({ workspaceId: 'resource', hostId: 'remote', directoryPath: _hygiene_fixturePath("resource") })
+    expect(graph.bindings.filter(item => item.zoneId === zone.zoneId)).toEqual([])
+  }
   const id = useAppStore.getState().openLauncher({ workspaceId: 'resource', tabGroupId: 'first', zoneId: a.zone.zoneId, reveal: false })!
   expect(useAppStore.getState().tabs[id]!.space).toEqual({ zoneId: a.zone.zoneId, spaceId: folder })
   expect((await catalog()).bindings.filter(item => [a.zone.zoneId, b.zone.zoneId].includes(item.zoneId))).toEqual([])
@@ -183,7 +204,8 @@ it('keeps an explicit temporary Scratch Zone separate from the active Topic and 
 it('returns the already-created Zone when saving is unknown and retains identities when config disappears', async () => {
   vi.spyOn(api.ui, 'requestStorageFlush').mockRejectedValue(new Error('private save unknown'))
   const result = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [] })
-  expect(result.save).toMatchObject({ layoutApplied: true, clientStateWritten: true, storageFlushRequested: false, diskDurability: 'unconfirmed', reason: 'private save unknown' })
+  expect(result.save).toEqual({ layoutApplied: true, clientStateWritten: false, storageFlushRequested: false, diskDurability: 'unconfirmed', reason: 'private save unknown' })
+  expect((await api.spatial.read())!.graph.zones.find(item => item.zoneId === result.zone.zoneId)).toMatchObject({ workspaceId: 'resource', hostId: 'remote' })
   expect(result.issues.map(item => item.code)).toEqual(['SPACE_SAVE_UNCONFIRMED'])
   expect(Object.keys(useAppStore.getState().spaceZoneBindings)).toEqual([result.zone.zoneId])
   useAppStore.setState({ config: null, tabs: { [tab.id]: tab }, layouts: { display: first } })
@@ -220,10 +242,18 @@ it('deduplicates only complete addresses and retains contradictory Tab membershi
   expect(actual.zones.filter(item => item.zoneId === zone).map(item => item.workspaceId)).toEqual(['resource'])
 })
 it('keeps temporary creation available with an explicit discovery notice', async () => {
-  vi.spyOn(api.scratch, 'listTopics').mockRejectedValue(new Error('private discovery unavailable'))
-  const result = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [] })
-  expect(Object.keys(useAppStore.getState().spaceZoneBindings)).toEqual([result.zone.zoneId])
+  const discovery = vi.mocked(api.scratch.listTopics).mockClear().mockRejectedValue(new Error('private discovery unavailable'))
+  const temporary = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [] })
+  expect(discovery).not.toHaveBeenCalled()
+  expect(temporary.issues).toEqual([])
+  const result = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [folder] })
+  expect(discovery).toHaveBeenCalledExactlyOnceWith('__scratch__')
+  expect(Object.keys(useAppStore.getState().spaceZoneBindings)).toEqual([temporary.zone.zoneId, result.zone.zoneId])
   expect(result.issues.map(item => item.code)).toEqual(['SPACE_DISCOVERY_UNCONFIRMED'])
+  expect(useAppStore.getState().error).toContain('private discovery unavailable')
+  const graph = (await api.spatial.read())!.graph
+  expect(graph.bindings.filter(item => item.zoneId === temporary.zone.zoneId)).toEqual([])
+  expect(graph.bindings.filter(item => item.zoneId === result.zone.zoneId)).toEqual([{ zoneId: result.zone.zoneId, spaceId: folder }])
 })
 it('rejects a phantom display through the typed transport before any intent, layout or save admission', async () => {
   const sessions = [originalAgent]
@@ -278,7 +308,19 @@ it('keeps a complete neutral parent after Close instead of relabeling another Zo
   const choice = { spaceId: folder, zoneId: zone, workspaceId: 'display', tabId: tab.id, groupId: 'foreign', regionId: 'retained-region', topicId: null }
   useAppStore.setState({ tabs: { [tab.id]: tab, [peer.id]: peer }, layouts: { resource: createWorkspaceLayout('original-empty'), display: createWorkspaceLayout('foreign', [tab.id, peer.id]) },
     activeWorkspaceId: 'display', workbenchSpaceSelection: choice })
-  expect(await useAppStore.getState().closeTab('display', 'foreign', tab.id)).toBe(true)
+  const owner = await connectWorkbenchCloseApiOwner()
+  try {
+    const approved = await useAppStore.getState().prepareWorkbenchClose({
+      target: { kind: 'tab-occurrence', displayWorkspaceId: 'display', groupId: 'foreign', tabId: tab.id }, keepAgentSessions: false
+    })
+    expect(approved.plan.projection.resources).toEqual([])
+    // Preview cannot confirm Desktop user-state durability, even after the original projection was removed.
+    expect(await useAppStore.getState().closeTab('display', 'foreign', tab.id, { approved })).toBe(false)
+    const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: approved.operationId })
+    expect(operation).toMatchObject({ operationId: approved.operationId, outcome: 'unknown',
+      clientProjection: { applied: true, removedRegions: ['retained-region'], retainedRegions: [], save: { diskDurability: 'unconfirmed' } },
+      spatialContribution: { save: { diskDurability: 'confirmed' } } })
+  } finally { await owner.dispose() }
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual({ spaceId: folder, zoneId: zone, workspaceId: 'display', tabId: null, groupId: null, regionId: null, topicId: null })
   expect(useAppStore.getState().layouts.display!.groups[0]!.activeTabId).toBe(peer.id)
   expect(useAppStore.getState().tabs).toEqual({ [peer.id]: peer })
@@ -299,12 +341,14 @@ it('joins display selectors only to their exact members while an unplaced entity
 })
 it('rechecks the explicit resource owner after awaited discovery without creating a stale Zone', async () => {
   let release!: () => void
-  vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => new Promise(resolve => { release = () => resolve([]) }))
+  const gate = new Promise<typeof topics>(resolve => { release = () => resolve(topics) })
+  const discovery = vi.mocked(api.scratch.listTopics).mockClear().mockReturnValueOnce(gate)
   const before = useAppStore.getState(), flush = vi.spyOn(api.ui, 'requestStorageFlush')
-  const pending = useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [] })
+  const pending = useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [topicA] })
   useAppStore.setState({ config: { ...config, workspaces: config.workspaces.filter(workspace => workspace.id !== 'resource') } })
   release()
   await expect(pending).rejects.toMatchObject({ issue: { code: 'SPACE_RESOURCE_UNKNOWN' } })
+  expect(discovery).toHaveBeenCalledExactlyOnceWith('__scratch__')
   expect(useAppStore.getState().spaceZoneBindings).toBe(before.spaceZoneBindings)
   expect(useAppStore.getState().tabs).toBe(before.tabs); expect(useAppStore.getState().layouts).toBe(before.layouts)
   expect(flush).not.toHaveBeenCalled()
@@ -317,8 +361,8 @@ it('loads the real Tab menu and toggles its exact foreign Group through the Stor
   const launcher = { ...createWorkbenchTab(tab.id, { kind: 'launcher', regionId: 'retained-region', workspaceId: 'resource' }), space: tab.space }
   useAppStore.setState({ tabs: { [tab.id]: launcher }, layouts: { resource: first, display: createWorkspaceLayout('foreign') } })
   try {
-    await act(async () => root.render(createElement(WorkspaceWorkbench, { workspaceId: 'resource', visible: false,
-      viewOwnership: 'projection', projectionTabId: tab.id, viewHostPrefix: 'binding-menu-test' })))
+    await act(async () => root.render(createElement(WorkspaceWorkbench, { workspaceId: 'resource', visible: true,
+      viewOwnership: 'projection', retainedTabId: tab.id, viewHostPrefix: 'binding-menu-test' })))
     const trigger = host.querySelector<HTMLElement>('.workbench-tab')!
     expect(trigger).not.toBeNull()
     await act(async () => trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 })))
@@ -327,12 +371,25 @@ it('loads the real Tab menu and toggles its exact foreign Group through the Stor
     await act(async () => { sub.focus(); sub.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
     const foreign = document.querySelector<HTMLElement>('[role="menuitemcheckbox"][title="display / foreign"]')!
     expect(foreign).not.toBeNull(); expect(foreign.getAttribute('aria-checked')).toBe('false')
-    await act(async () => { foreign.focus(); foreign.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    const placement = vi.spyOn(useAppStore.getState(), 'setTabDisplayPlacement')
+    async function toggle(linked: boolean) {
+      expect(foreign.hasAttribute('data-disabled')).toBe(false)
+      await act(async () => {
+        foreign.focus()
+        foreign.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        expect(placement).toHaveBeenCalledExactlyOnceWith(tab.id, 'display', 'foreign', linked)
+        const receipt = await placement.mock.results[0]!.value
+        expect(receipt).toMatchObject({ outcome: linked ? 'linked' : 'unlinked', save: { diskDurability: 'confirmed' } })
+      })
+      placement.mockClear()
+    }
+    await toggle(true)
     expect(useAppStore.getState().layouts.display!.groups[0]!.tabOrder).toEqual([tab.id])
     expect(document.querySelector('[role="menuitemcheckbox"][title="display / foreign"]')?.getAttribute('aria-checked')).toBe('true')
     const placed = useAppStore.getState().tabs[tab.id]
-    await act(async () => { foreign.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    await toggle(false)
     expect(useAppStore.getState().layouts.display!.groups[0]!.tabOrder).toEqual([])
+    expect(foreign.getAttribute('aria-checked')).toBe('false')
     expect(useAppStore.getState().tabs[tab.id]).toBe(placed)
   } finally {
     await act(async () => root.unmount()); host.remove(); restorePopover()
