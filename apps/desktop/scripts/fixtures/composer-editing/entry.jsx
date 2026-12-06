@@ -20,6 +20,7 @@ let measuring = true
 let setDraft
 const submissions = []
 const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
+const summarizeText = value => ({ length: value.length, tail: value.slice(-160) })
 
 window.__composerPerformance = {
   counters: { markdown: 0, markdownItems: 0, keyword: 0, keywordItems: 0, fold: 0, foldItems: 0 },
@@ -73,6 +74,10 @@ function editorText(element, id) {
   return id === 'agent' ? Array.from(element.querySelectorAll('p'), paragraph => paragraph.innerText).join('\n') : element.innerText
 }
 
+const contentEditableBlockTags = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DIV', 'DL', 'DT', 'DD', 'FIELDSET',
+  'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV',
+  'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL'])
+
 function contentEditableTextBefore(element, selection) {
   let text = ''
   let reached = false
@@ -97,6 +102,7 @@ function contentEditableTextBefore(element, selection) {
       append(child)
       if (reached) return
     }
+    if (node !== element && node.nextSibling && contentEditableBlockTags.has(node.tagName) && !text.endsWith('\n')) text += '\n'
   }
   append(element)
   return text
@@ -199,7 +205,11 @@ function selectionState(id) {
     range.setEnd(selection.focusNode, selection.focusOffset)
     column = range.toString().length
   }
-  if (!editor) return { start: null, end: null, empty: null, row, column }
+  if (!editor) {
+    const prefix = contentEditableTextBefore(element, selection)
+    const lines = prefix.split('\n')
+    return { start: null, end: null, empty: selection.isCollapsed, row: lines.length - 1, column: lines.at(-1).length }
+  }
   return { start: editor.state.selection.from, end: editor.state.selection.to, empty: editor.state.selection.empty, row, column }
 }
 
@@ -229,7 +239,8 @@ window.comparison = {
   },
   async focus(id, initial, caret) {
     const element = field(id)
-    element.focus()
+    if (element.editor) element.editor.view.focus()
+    else element.focus()
     if (element instanceof HTMLTextAreaElement) element.setSelectionRange(caret, caret)
     else getSelection().collapse(document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode(), caret)
     await frame()
@@ -258,7 +269,16 @@ window.comparison = {
   async readCaret(id, key, expected, caret) {
     const sample = active
     if (sample?.field !== id || sample.key !== key || sample.shift !== (key === 'Enter')) throw new Error('Missing or wrong key')
-    const timer = setTimeout(() => sample.ready.reject(new Error('No controlled commit')), 2000)
+    const timer = setTimeout(() => {
+      const element = field(id)
+      sample.ready.reject(new Error('No controlled commit ' + JSON.stringify({
+        live: summarizeText(values.get(id)), dom: summarizeText(editorText(element, id)),
+        focused: document.activeElement === element,
+        selection: selectionState(id), active: {
+          field: active?.field, key: active?.key, input: active?.input
+        }
+      })))
+    }, 2000)
     const nextFrame = await sample.ready.promise
     clearTimeout(timer)
     const element = field(id)
@@ -284,8 +304,8 @@ window.comparison = {
   },
   async paste(text) {
     const element = field('agent')
-    element.focus()
     if (element instanceof HTMLTextAreaElement) throw new Error('Fold paste requires AgentComposer')
+    element.editor.view.focus()
     const data = new DataTransfer()
     data.setData('text/plain', text)
     element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))

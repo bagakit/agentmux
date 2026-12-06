@@ -91,6 +91,18 @@ function steps(scenario) {
   })
 }
 
+async function expectCaretRejection(page, id, expected, actualCaret, rejectedCaret) {
+  let message
+  try {
+    await page.evaluate((...args) => window.comparison.verifyCaret(...args), id, expected, rejectedCaret)
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error)
+  }
+  assert.match(message ?? '', /caret|contenteditable|paragraph|textarea/i,
+    `Caret negative control did not reject ${id} at ${rejectedCaret}`)
+  return { editor: id, actualCaret, rejectedCaret, message }
+}
+
 async function exercise(page, scenario, order, screenshot) {
   const initial = scenario.left + scenario.right
   const samples = []
@@ -176,6 +188,22 @@ try {
   page.on('request', req => req.url().startsWith(origin) || req.url().startsWith('data:') ? req.continue() : req.abort())
   await page.goto(origin, { waitUntil: 'load' })
   await page.evaluate(() => document.fonts.ready.then(() => true))
+  const negativeControls = []
+  const controlScenario = scenarios[0]
+  const controlInitial = controlScenario.left + controlScenario.right
+  for (const id of ['agent', 'peer']) {
+    await page.evaluate(value => window.comparison.reset(value), controlInitial)
+    await page.evaluate((...args) => window.comparison.focus(...args), id, controlInitial, controlScenario.left.length)
+    negativeControls.push(await expectCaretRejection(page, id, controlInitial, controlScenario.left.length, controlScenario.left.length - 1))
+  }
+  const lineInitial = 'alphaomega'
+  await page.evaluate(value => window.comparison.reset(value), lineInitial)
+  await page.evaluate((...args) => window.comparison.focus(...args), 'agent', lineInitial, 5)
+  await page.keyboard.down('Shift')
+  await page.keyboard.press('Enter')
+  await page.keyboard.up('Shift')
+  await page.evaluate((...args) => window.comparison.read(...args), 'agent', 'Enter', 'alpha\nomega', 6)
+  negativeControls.push(await expectCaretRejection(page, 'agent', 'alpha\nomega', 6, 5))
   const samples = []
   for (let round = -warmup; round < rounds; round++) {
     const trace = presentation && round >= 0
@@ -206,7 +234,7 @@ try {
     peer, warmup, rounds, presentation, lengths: scenarios.map(s => (s.left + s.right).length),
     unit: 'ms from trusted keydown capture. input = native input capture if emitted, commit = controlled React layout effect, frame = first rAF after commit (not paint). presentation = Chromium EventTiming keydown duration, including event queue and rendering when --presentation is enabled',
     boundary: 'isolated controlled components, untimed Chromium composition probes, no system IME, provider, persistence or network delivery',
-    checks: samples.length, composition, rows, samples
+    checks: samples.length, composition, negativeControls, rows, samples
   }
   await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
   console.table(rows.map(({ group, commit, frame, presentation }) => ({

@@ -140,6 +140,7 @@ async function runMode(mode) {
     })
     const page = await browser.newPage()
     await page.setViewport(profile.execution.viewport)
+    const chrome = await browser.version()
     const origin = server.resolvedUrls.local[0]
     const errors = []
     page.on('pageerror', error => errors.push(String(error)))
@@ -180,7 +181,7 @@ async function runMode(mode) {
       await page.evaluate(value => window.comparison.reset(value), profile.foldPaste.seed)
       await page.evaluate((value, caret) => window.comparison.focus('agent', value, caret), profile.foldPaste.seed, profile.foldPaste.seed.length)
       const pasted = await page.evaluate(text => window.comparison.paste(text), pasteText)
-      await page.evaluate((expected, caret) => window.comparison.verifyCaret('agent', expected, caret), pasteExpected, pasteExpected.length)
+      const pastedSelection = await page.evaluate((expected, caret) => window.comparison.verifyCaret('agent', expected, caret), pasteExpected, pasteExpected.length)
       const pastedVisibility = await page.evaluate(() => window.comparison.foldVisibility('agent'))
       assert.ok(pastedVisibility.caretVisible && pastedVisibility.tailVisible && pastedVisibility.buttonVisible &&
         pastedVisibility.overlap === 0, `Folded paste visibility failed: ${JSON.stringify(pastedVisibility)}`)
@@ -204,21 +205,29 @@ async function runMode(mode) {
         const traceEvents = JSON.parse(new TextDecoder().decode(await page.tracing.stop())).traceEvents
         keyTimings(traceEvents, [continued])
       }
+      assert.ok(Number.isFinite(continued.timeStamp), 'Fold continuation is missing key timestamp')
+      assert.ok(continued.input === null || Number.isFinite(continued.input), 'Fold continuation has invalid input timing')
+      if (presentation) assert.ok(Number.isFinite(continued.presentation), 'Fold continuation is missing presentation timing')
       assert.equal(continued.body, pasteExpected + 'x')
       assert.equal(continued.selection.empty, true)
       const continuedVisibility = await page.evaluate(() => window.comparison.foldVisibility('agent'))
       assert.ok(continuedVisibility.caretVisible && continuedVisibility.tailVisible && continuedVisibility.buttonVisible &&
         continuedVisibility.overlap === 0, `Folded continuation visibility failed: ${JSON.stringify(continuedVisibility)}`)
-      continuationSamples.push({ index, state: pasted.state, pasteSelection: pasted.selection, ...continued })
+      continuationSamples.push({
+        index, state: pasted.state, pasteSelection: pastedSelection,
+        ...continued, presentation: continued.presentation ?? null
+      })
     }
     await page.evaluate(value => window.comparison.reset(value), profile.foldPaste.seed)
     await page.evaluate((value, caret) => window.comparison.focus('agent', value, caret), profile.foldPaste.seed, profile.foldPaste.seed.length)
     const paste = await page.evaluate(text => window.comparison.paste(text), pasteText)
-    await page.evaluate((expected, caret) => window.comparison.verifyCaret('agent', expected, caret), pasteExpected, pasteExpected.length)
-    const continued = await page.evaluate(() => window.comparison.snapshot())
+    const beforeKey = await page.evaluate(async (expected, caret) => ({
+      selection: window.comparison.verifyCaret('agent', expected, caret),
+      snapshot: await window.comparison.snapshot()
+    }), pasteExpected, pasteExpected.length)
     await page.keyboard.press('x')
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
-    const continuedAfterKey = await page.evaluate(() => window.comparison.snapshot())
+    const afterKey = await page.evaluate(() => window.comparison.snapshot())
     if (mode === 'fold-on') {
       assert.equal(paste.state.present, true)
       assert.equal(paste.state.expanded, false)
@@ -245,6 +254,10 @@ async function runMode(mode) {
       paste.undoTyped = undoTyped
       paste.undoPaste = undoPaste
     }
+    assert.equal(beforeKey.snapshot.body, pasteExpected)
+    assert.equal(beforeKey.selection.empty, true)
+    assert.equal(afterKey.body, pasteExpected + 'x')
+    assert.equal(afterKey.selection.empty, true)
     const cleanup = await page.evaluate(() => window.comparison.cleanup())
     assert.equal(cleanup.after, 0)
     assert.deepEqual(errors, [])
@@ -254,9 +267,10 @@ async function runMode(mode) {
         decorationCreates: stats(batch.map(sample => sample.decorations.markdown + sample.decorations.keyword)),
         decorationItems: stats(batch.map(sample => sample.decorations.markdownItems + sample.decorations.keywordItems)),
         samples: batch.map(sample => ({ round: sample.round, body: sample.body, caret: sample.caret, selection: sample.selection,
-          commit: sample.commit, frame: sample.frame, decorations: sample.decorations })) }))
-    return { mode, sourceInputs: loadedSourceInputs, sourceMutations, rows,
-      foldPaste: { paste, representativeBeforeKey: continued, representativeAfterKey: continuedAfterKey,
+          timeStamp: sample.timeStamp, input: sample.input, commit: sample.commit, frame: sample.frame,
+          presentation: sample.presentation ?? null, decorations: sample.decorations })) }))
+    return { mode, chrome, sourceInputs: loadedSourceInputs, sourceMutations, rows,
+      foldPaste: { paste, representativeBeforeKey: beforeKey, representativeAfterKey: afterKey,
         continuationSamples, expectedCharacters: pasteExpected.length },
       cleanup, checks: samples.length, errors }
   } finally {
@@ -290,20 +304,31 @@ async function runElectron() {
     sourceInputs: loaded, userRunTouched: render.userRunTouched, consoleErrors: render.consoleErrors }
 }
 const modes = []
+let currentMode
 try {
-  for (const mode of ['fold-on', 'fold-off']) modes.push(await runMode(mode))
+  for (const mode of ['fold-on', 'fold-off']) {
+    currentMode = mode
+    modes.push(await runMode(mode))
+  }
   const electron = await runElectron()
   const receipt = {
     schema: 'agentmux.composer-performance.v2',
     startedAt, endedAt: new Date().toISOString(), config: relative(root, profilePath), rounds, warmup, presentation,
     sourceBinding: { configPath: binding.configPath, sources: binding.sources, monitored: binding.monitored },
-    modes, electron, versions: { node: process.version, vite, puppeteer: browserModules('puppeteer-core/package.json').version },
+    modes, electron, versions: {
+      node: process.version, vite, puppeteer: browserModules('puppeteer-core/package.json').version,
+      chrome: modes[0]?.chrome ?? null
+    },
     machine: { platform: platform(), arch: arch(), cpu: cpus()[0]?.model },
     boundary: 'private synthetic fixture, no user application, clipboard, focus, Run or network delivery'
   }
   await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
   console.log(JSON.stringify({ output, modes: modes.map(mode => mode.mode), electron: electron.status }))
 } catch (error) {
-  await writeFile(join(output, 'failure.json'), JSON.stringify({ name: error.name, message: error.message, stack: error.stack }, null, 2) + '\n')
+  await writeFile(join(output, 'failure.json'), JSON.stringify({
+    name: error.name, message: error.message, stack: error.stack,
+    mode: currentMode, rounds, warmup, presentation,
+    versions: { node: process.version, vite, puppeteer: browserModules('puppeteer-core/package.json').version }
+  }, null, 2) + '\n')
   throw error
 }
