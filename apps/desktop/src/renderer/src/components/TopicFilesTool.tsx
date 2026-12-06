@@ -1,12 +1,13 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
+import { SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { directoryIdentity } from '../../../shared/space-addresses'
 import { isKnowledgeTopicInBindings } from '@agentmux/host/topic-categories'
 import { useScratchTopics } from '../hooks/useScratchTopics'
 import { contentSlotPresentation } from '../lib/surface-tool-dock'
 import { useAppStore } from '../store'
+import { confirmedScratchTopicPhysicalPath } from '../lib/scratch-topic-snapshots'
 import type { FileExplorerRevealRequest } from './FileExplorer'
 import type { TopicKnowledgeDrafts } from './TopicKnowledgeDrafts'
 import { TopicNavigationPanel } from './TopicNavigationPanel'
@@ -34,15 +35,18 @@ export function TopicFilesTool({ workspace, visible, isScratch, topicId, onOpenP
   const revealRequest = reveal?.request.workspaceId === workspace.id && reveal.selection === (selectedTopicId ?? null) && reveal.categorySpaceId === categorySpaceId ? reveal.request : undefined
   const fileTopic = revealRequest ? topics?.find(item => scratchTopicLogicalPath(workspace, item) === revealRequest.path) : topic
   const rootPath = revealRequest?.path ?? (fileTopic && scratch ? scratchTopicLogicalPath(scratch, fileTopic) : null)
+  const confirmedPhysicalPath = fileTopic && scratch ? confirmedScratchTopicPhysicalPath(scratch, fileTopic) : null
+  const fileTargetConfirmed = Boolean((selectedTopicId || revealRequest) && fileTopic && rootPath !== null && confirmedPhysicalPath)
   const requestId = useRef(0)
   const presentation = contentSlotPresentation(isScratch)
   const frame = (content: ReactNode) => <WorkspaceFilesFrame workspace={workspace} fileTopic={fileTopic} visible={visible} presentation={presentation}
     directoryFirst={presentation.showTopics} title={presentation.showTopics ? 'Files' : fileTopic?.title ?? workspace.name}
     subtitle={presentation.showTopics ? fileTopic?.title ?? (selectedTopicId ? undefined : workspace.name) : workspace.branch}
-    contextPath={fileTopic ? scratchTopicPhysicalPath(workspace, fileTopic) : selectedTopicId ? null : workspace.path}
-    actions={!selectedTopicId || topic && rootPath !== null ? actions : null}
+    contextPath={fileTargetConfirmed ? confirmedPhysicalPath : null}
+    showExplorer={Boolean(selectedTopicId || revealRequest)}
+    actions={fileTargetConfirmed ? actions : null}
     explorer={{ rootPath: rootPath ?? '', rootLabel: fileTopic?.title ?? workspace.name, revealRequest, onOpenPath, onOpenTerminal }}
-    fileIssue={selectedTopicId && rootPath === null ? <div className="surface-inline-error" role="status">The selected object's file root is not confirmed. Its original workface is kept.
+    fileIssue={(selectedTopicId || revealRequest) && !fileTargetConfirmed ? <div className="surface-inline-error" role="status">The selected object's file root is not confirmed. Its original workface is kept.
       {scratch ? <IconButton type="button" aria-label="Retry directory discovery" title="Retry directory discovery" onClick={() => void useAppStore.getState().refreshScratchTopics(scratch.id, true)}><ThemeActionRefreshIcon size={13} /></IconButton> : null}</div> : undefined}>
     {content}
   </WorkspaceFilesFrame>
