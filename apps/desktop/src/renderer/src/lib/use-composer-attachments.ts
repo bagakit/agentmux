@@ -3,7 +3,7 @@ import type { FileUploadIdentity } from '@agentmux/core/files'
 import type { AgentSessionControl } from '../../../shared/contracts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ComposerInsert, ComposerInsertionHandle, ComposerImagePreparation } from '@agentmux/client-ui/composer-insertion'
-import { appendSelectedFileReferences } from '@agentmux/client-ui/composer-file-reference'
+import { formatFileReferences as formatComposerFileReferences } from '@agentmux/client-ui/composer-file-reference'
 import { PASTED_IMAGE_MIME_TYPES } from '@agentmux/client-ui/pasted-images'
 import { describeError, presentError } from '@agentmux/client-ui/error-presentation'
 import type { WorkbenchWindowDocument } from '../../../shared/workbench-windows'
@@ -51,7 +51,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
     return referenceWorkspacePath ?? resource.workspacePath
   }
   function formatFileReferences(paths: readonly string[], resource = requireFileResource()): string {
-    return appendSelectedFileReferences('', paths, referenceWorkspace(resource)).trimEnd()
+    return formatComposerFileReferences(paths, referenceWorkspace(resource))
   }
   function requireLocal() {
     if (hostId !== 'local') throw new Error('This resource has not been transferred to the selected machine. Your draft is kept; use Files to reference a resource in that project.')

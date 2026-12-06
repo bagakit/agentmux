@@ -5,7 +5,7 @@ import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentCom
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { encodeSemanticReference } from '@agentmux/client-ui/composer-semantic-reference'
 import { composerSkillCandidate } from '@agentmux/client-ui/composer-skill-candidates'
-import { appendSelectedFileReferences } from '@agentmux/client-ui/composer-file-reference'
+import { formatFileReferences } from '@agentmux/client-ui/composer-file-reference'
 import { resolveComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { resolveComposerShortcuts } from '../../../shared/composer-shortcut-library'
@@ -138,7 +138,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
     return [...agents, ...entries.map(entry => ({ id: `file:${workspace?.id}:${entry.path}`, text: `@${relative(entry.path)}`, label: entry.name,
       description: entry.path, group: 'Files / Folders', searchText: entry.path,
       insertText: entry.isDirectory ? `${inputConfig.reference ?? '@'}${relative(entry.path)}/`
-        : appendSelectedFileReferences('', [relative(entry.path)], workspace?.path).trim(),
+        : formatFileReferences([relative(entry.path)], workspace?.path),
       keepOpen: entry.isDirectory,
       icon: <SemanticIcon name={entry.isDirectory ? 'object.folder' : 'object.file'} size={15} /> }))]
   }, [referenceOpen, agents, files, fileScope, workspace?.id, workspace?.path, inputConfig.reference])

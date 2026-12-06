@@ -27,6 +27,10 @@ export function appendFileReferences(
   return `${draft}${separator}${references} `
 }
 
+export function formatFileReferences(paths: readonly string[], workspacePath?: string): string {
+  return appendSelectedFileReferences('', paths, workspacePath).trimEnd()
+}
+
 /** A selected file keeps its exact path in the original draft codec while showing its readable name. */
 export function appendNamedFileReference(draft: string, path: string, name: string): string {
   return appendSemanticReference(draft, { token: '', label: name, kind: 'file', reference: '@' + path })
