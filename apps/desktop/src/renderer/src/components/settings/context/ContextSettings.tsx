@@ -26,6 +26,11 @@ const limits = {
   summary: 'Adds a short preview for plain text messages. No originals or attachments.',
   full: 'Includes saved originals, mentions and resource references when available.'
 }
+export function contextRetentionNotice(retention: HumanSource['retention'] | undefined, read: ContextReadScope['read']) {
+  return retention === 'metadata'
+    ? `Source retention is metadata only for new records. This Mote grant is ${levels[read].toLowerCase()}, but full message bodies are unavailable for new records.`
+    : `Source retention is separate from this grant. The Host may keep full messages locally, while this Mote can read ${levels[read].toLowerCase()} within the grant.`
+}
 
 // In-memory drafts belong to one Settings session, the exact Home and the selected input method.
 function emptyGrant() {
@@ -121,6 +126,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
               <p>{receiving ? receivingHint : 'Save the grant paused. Turn it on later in Subscriptions.'}</p></div>
             <Switch aria-label="Start receiving now" checked={receiving} onChange={() => edit({ receiving: !receiving })} />
           </div>
+          <p className="context-policy-note" data-context-boundary="retention">{contextRetentionNotice(saved?.retention, read)}</p>
           <div className="context-line">
             <div>
               <p><strong>{home.name}</strong> · {limits[read]}</p>
