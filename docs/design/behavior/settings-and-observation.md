@@ -189,6 +189,8 @@ Performance 的工具 ID 为 `performance`。脚本随产品发布并可查看�
 
 `toolkit inspect performance` 读取工具快照。`toolkit watch performance` 建立观察订阅。已启用、原准入已核对且尚无采样执行时启动采样。结束订阅只释放该观察者。`toolkit run performance` 保持手动观察需求，直到明确停止或执行结束。`toolkit stop performance` 停止服务处理命令时的当前 Performance 观察并结束其读者。命令以工具 ID 为目标，不接受执行 ID。清理结果未确认时保留原准入，按下文核对原 Run 与创建回执。
 
+Performance 面板、底栏与 `toolkit.watch`（CLI 的 `toolkit watch performance`）共用原观察。打开本地 Runtime 通道只是准备。创建前连接暂不可用时，保留观察和执行标识，面板说明正在等候连接，尚未采样的指标保持未知。原连接恢复或读者重新打开时合并同一次准备，最后一个读者离开且没有手动需求就停止等待。创建前须先持久确认准入；一旦已派发或留下未知准入，恢复事件不重发。核对旧 Run 时若连接中断，只能恢复对该 Run 的核对。
+
 Toolkit 的具名类型结果由对应公开 schema 校验，外层包装不得叠加通用 Settings 字段的嵌套深度限制而误拒合法观察；完整结果仍守原消息字节边界和该类型的采样条数约束，不裁剪数据来掩盖解析失败。Performance 的观察脚本只查询指标。用户显式选择的诊断与释放动作由对应公共能力 owner 执行。
 
 Toolkit 提供标准 Agent 卡片接入能力，Performance 是其消费者之一。工具通过通用、只含数据的公开结果声明准确的 Host／Session 或 Host／Run 引用及要显示的字段；普通 Custom 工具与官方工具使用同一组件，沿原身份 owner 取得标准头像、名称、Provider、语义状态与工作区，不从显示名、PID 或低 CPU 猜 Agent。字段可配置显示与隐藏，输出不能创造输入、导航或执行授权。卡片所需事实和配置通过既有公开 CLI 可取得，不能只在 Performance 内私有硬接。缺失、旧 Run 或归属未确认明确可辨，不能把后来实例的身份接给原结果。仅相关可见卡片消费身份变化，无关 Session 输出不放大成本。

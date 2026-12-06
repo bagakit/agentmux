@@ -191,7 +191,9 @@ Session Store、Timeline 与快照观察的持久事实见[系统职责地图《
 
 Provider-specific 的 executable probe、session id、native resume argv、semantic replay、working／waiting／done、Permission、Hook 和 A2A 都不进入 ctxmux。Provider-native Resume 由 AgentMux 物化通用 `RunSpec` 后交给 ctxmux；Level B 的 provenance 不足时失败关闭，不能自动改成 Level A restart。反过来，daemon activation、Run wait、权威生命周期时间与 revision 等不理解 Agent 也成立的能力，由 ctxmux 公共 SDK 提供，AgentMux 不长期维护第二份实现。
 
-本地 Native 激活复用 SDK 的 `activateRuntime` 与 pending／selected 共享观察 owner：SDK 持有 child、fd3 readiness、匹配的 Hello、退出与单 reader 取消；Core 只持有已验证的 artifact、SDK handle 和产品 owner receipt。公开 Hello 的有界观察失败不证明 daemon 死亡：已有的兼容 listener 可以先以 unverified 身份使用，等对应 child 的 readiness 与 Hello 完成后才记录产品归属。晚到的证明通过 SDK 订阅接回原观察；释放 Core consumer 只退订并取消它的 reader，不撤销激活。单次观察错误不是 owner 终局；恢复成功后清除当前失败，未解除的 receipt 与诊断通道服务说明继续保留。产品 receipt 的寻址规则见 [Desktop 与远端 Core 的更新《Native handoff》](desktop-updates.md#native-handoff)。
+本地 Native 激活复用 SDK 的 `activateRuntime` 与 pending／selected 共享观察 owner：SDK 持有 child、fd3 readiness、匹配的 Hello、退出与单 reader 取消；Core 持有已验证的 artifact、SDK handle 和产品 owner receipt。公开 Hello 的有界观察失败不证明 daemon 死亡：已有的兼容 listener 可以先以 unverified 身份使用，等对应 child 的 readiness 与 Hello 完成后才记录产品归属。晚到的证明通过 SDK 订阅接回原观察；释放 Core consumer 只退订并取消它的 reader，不撤销激活。单次观察错误不是 owner 终局；恢复成功后清除当前失败，未解除的 receipt 与诊断通道服务说明继续保留。产品 receipt 的寻址规则见 [Desktop 与远端 Core 的更新《Native handoff》](desktop-updates.md#native-handoff)。
+
+同一持久目录的多个 Core 可能同时观察到 socket 缺席。进程内共享未完成的激活，跨进程仅在冷启动窗口用 Core 状态目录中的空文件锁 `ctxmux-activation.lock` 协调。获得锁后由 SDK 再检查原端点。未获得时仍可接回已响应的兼容 listener，不等待对方写入产品回执。单个读者超时不释放尚未发布 readiness 的原启动，进程退出由操作系统释放锁。锁文件保留在原位，不承载身份或持久业务信息，也不读写 daemon 的状态锁。
 
 ### 2.1 Tab 关闭事务
 
