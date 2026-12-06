@@ -76,7 +76,7 @@ it('preserves workface, section and session links across transfer, reopen and tr
   const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   try {
     const links = [
-      { ...workface, targetSpaceId: scope.spaceId, share: 'workface' as const },
+      { ...workface, share: 'workface' as const },
       crossSection,
       { kind: 'session' as const, targetSpaceId: scope.spaceId, share: 'session' as const,
         target: { hostId: 'local', agentSessionId: 'session', runId: 'run', zoneId: workface.target.zoneId,
@@ -89,18 +89,27 @@ it('preserves workface, section and session links across transfer, reopen and tr
     }
     expect((await client.call('topic.project.links', scope)).links).toEqual(links)
     const beforeTransfer = (await spatial.read())!
-    const transferred = await client.call('space.project-topic.transfer', {
+    await client.call('space.project-topic.transfer', {
       spaceId: scope.spaceId, topicId, targetSpaceId: 'other-space', confirmation: 'transfer', expectedRevision: beforeTransfer.revision
     })
     const moved = await client.call('topic.project.links', { spaceId: 'other-space', topicZoneId: scope.topicZoneId })
-    expect(moved).toEqual({ spaceId: 'other-space', topicZoneId: scope.topicZoneId, revision: linkRevision, links })
+    expect(moved).toMatchObject({ spaceId: 'other-space', topicZoneId: scope.topicZoneId, revision: linkRevision })
+    expect(moved.links[0]).toMatchObject({ ...links[0], targetSpaceId: scope.spaceId })
+    const removed = await client.call('topic.project.link', {
+      spaceId: 'other-space', topicZoneId: scope.topicZoneId, action: 'remove', expectedRevision: moved.revision, link: moved.links[0]!
+    })
+    const replacement = { ...workface, targetSpaceId: scope.spaceId, share: 'files' as const }
+    const edited = await client.call('topic.project.link', {
+      spaceId: 'other-space', topicZoneId: scope.topicZoneId, action: 'add', expectedRevision: removed.revision, link: replacement
+    })
     const transferredBack = await client.call('space.project-topic.transfer', {
-      spaceId: 'other-space', topicId, targetSpaceId: scope.spaceId, confirmation: 'transfer', expectedRevision: transferred.revision
+      spaceId: 'other-space', topicId, targetSpaceId: scope.spaceId, confirmation: 'transfer', expectedRevision: (await spatial.read())!.revision
     })
     expect(transferredBack.previousSpaceId).toBe('other-space')
-    expect(await client.call('topic.project.links', scope)).toEqual({
-      spaceId: scope.spaceId, topicZoneId: scope.topicZoneId, revision: linkRevision, links
-    })
+    const returned = await client.call('topic.project.links', scope)
+    expect(returned).toMatchObject({ spaceId: scope.spaceId, topicZoneId: scope.topicZoneId, revision: edited.revision })
+    expect(returned.links).toContainEqual(replacement)
+    expect(returned.links).not.toContainEqual(expect.objectContaining({ share: 'workface', target: workface.target }))
   } finally {
     await client.dispose()
     await server.stop()
@@ -113,7 +122,7 @@ it('rejects transfer when the destination already owns a conflicting project-lin
   const added = await owner.call('topic.project.link', { ...scope, action: 'add', expectedRevision: 0,
     link: { ...workface, targetSpaceId: scope.spaceId, share: 'workface' as const } })
   const current = (await spatial.read())!
-  const conflict = { spaceId: 'other-space', topicZoneId: scope.topicZoneId, revision: 99, links: added.links }
+  const conflict = { spaceId: 'other-space', topicZoneId: scope.topicZoneId, revision: 1, links: added.links }
   await spatial.commitOwnedResource({
     key: legacyProjectLinksResourceKey({ spaceId: 'other-space', topicZoneId: scope.topicZoneId }),
     expectedRevision: current.revision,
@@ -129,6 +138,39 @@ it('rejects transfer when the destination already owns a conflicting project-lin
     })).rejects.toMatchObject({ code: 'PROJECT_TOPIC_TARGET_CHANGED' })
     expect(await spatial.read()).toEqual(before)
     expect(await client.call('topic.project.links', scope)).toMatchObject({ revision: 1, links: added.links })
+  } finally {
+    await client.dispose()
+    await server.stop()
+  }
+}, 30000)
+
+it('preserves provenance when a legacy link is edited before transfer', async () => {
+  const { root, open, spatial, scope, topicId, workface, section } = await project()
+  const current = (await spatial.read())!
+  await spatial.commitOwnedResource({
+    key: legacyProjectLinksResourceKey(scope),
+    expectedRevision: current.revision,
+    value: { spaceId: scope.spaceId, topicZoneId: scope.topicZoneId, revision: 1, links: [workface] }
+  })
+  const owner = open()
+  const edited = await owner.call('topic.project.link', {
+    ...scope, action: 'add', expectedRevision: 1, link: section
+  })
+  expect(edited.revision).toBe(2)
+  const state = (await spatial.read())!
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'legacy-edit-transfer.sock'), coreClients: () => [], spatialState: spatial, topics: open() })
+  await server.start()
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  try {
+    const moved = await client.call('space.project-topic.transfer', {
+      spaceId: scope.spaceId, topicId, targetSpaceId: 'other-space', confirmation: 'transfer', expectedRevision: state.revision
+    })
+    await client.call('space.project-topic.transfer', {
+      spaceId: 'other-space', topicId, targetSpaceId: scope.spaceId, confirmation: 'transfer',
+      expectedRevision: (await spatial.read())!.revision
+    })
+    expect(moved.spaceId).toBe('other-space')
+    expect((await client.call('topic.project.links', scope)).links).toEqual([workface, section])
   } finally {
     await client.dispose()
     await server.stop()
