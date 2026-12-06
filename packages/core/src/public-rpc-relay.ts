@@ -15,6 +15,7 @@ export type AgentMuxRpcRelayClient = {
 type Lease = {
   request: JSONRPCRequest; encoded: string | ArrayBuffer; onFrame(frame: unknown): void; onEnd(error?: Error): void
   signal: AbortSignal; abort(): void; stream: boolean; responseSeen: boolean; complete: boolean; sent: boolean; released: boolean
+  retire?: boolean
   probe?: { prefix: string; sent: number; settle?(frame: unknown, error?: unknown): void }
 }
 type Carrier = {
@@ -111,7 +112,12 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
             // Finite reuse additionally needs a complete, strict reply for this ID.
             if (!lease.sent) throw new AgentMuxError('Relay reply preceded its request.', 'CONTROL_PROTOCOL_ERROR')
             if (!lease.responseSeen) {
-              if (parseRpcResponse(frame).id !== lease.request.id) throw new AgentMuxError('RPC response ID does not match the request.', 'CONTROL_PROTOCOL_ERROR')
+              const response = parseRpcResponse(frame)
+              if (response.id !== lease.request.id) throw new AgentMuxError('RPC response ID does not match the request.', 'CONTROL_PROTOCOL_ERROR')
+              // The encrypted refusal can arrive before the relay close. Never
+              // lend the next reader a channel refused before dispatch.
+              const error = rpcResponseError(response)
+              lease.retire = error?.code === 'CONTROL_PERMISSION_DENIED' && error.controlFailure?.disposition === 'not_applied'
               lease.responseSeen = true
               lease.complete = !lease.stream
             }
@@ -193,7 +199,7 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
           if (carrier.lease !== lease) return
           lease.probe?.settle?.(undefined, cancelled())
           detach(carrier)
-          if (!disposed && !stream && lease.complete && !carrier.closed && carrier.ready && carrier.socket.readyState === WebSocket.OPEN && !idle) { idle = carrier; wake() }
+          if (!disposed && !stream && lease.complete && !lease.retire && !carrier.closed && carrier.ready && carrier.socket.readyState === WebSocket.OPEN && !idle) { idle = carrier; wake() }
           else close(carrier)
         }
       }
