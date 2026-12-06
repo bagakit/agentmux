@@ -1,3 +1,4 @@
+import * as ids from '@agentmux/core/object-id'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -186,4 +187,50 @@ it('restoring after a lost acknowledgement keeps the original committed owner an
   expect(config.appearance).toEqual(committed)
   expect(container.textContent).toContain('Editor draft restored. The earlier save remains unconfirmed.')
   expect(container.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!.value).toBe(GRAPHITE_THEME.name)
+})
+
+it.each(['3RH1VRD8SWyn', 'abcdefghijkm'])('reconciles a copy of an unapplied selection without losing a font draft (%s)', async id => {
+  vi.spyOn(ids, 'mintObjectId').mockReturnValue(id)
+  await render()
+  await act(async () => container.querySelector<HTMLInputElement>('input[value="fallout4"]')!.click())
+  await fill('Terminal font size in pixels', '19')
+  await click('Customize selected theme')
+  await fill('Theme name', 'Another copy')
+  await click('Save custom copy')
+  await render()
+  expect(config.appearance.themeId).toBe(`custom.${id}`)
+  expect(container.querySelector<HTMLInputElement>('.settings-theme-grid input:checked')?.value).toBe(config.appearance.themeId)
+  await click('Save appearance')
+  expect(config.appearance.terminalFontSize).toBe(19)
+  expect(config.appearance.themeId).toBe(`custom.${id}`)
+})
+
+it('does not replace a selection made after a nested save started', async () => {
+  let release!: () => void
+  const original = save
+  save = async (next, expected) => { await new Promise<void>(resolve => { release = resolve }); await original(next, expected) }
+  await render()
+  await click('Customize selected theme')
+  await fill('Theme name', 'Another copy')
+  await click('Save custom copy')
+  await act(async () => container.querySelector<HTMLInputElement>('input[value="fallout4"]')!.click())
+  await act(async () => release())
+  save = original
+  await render()
+  expect(container.querySelector<HTMLInputElement>('.settings-theme-grid input:checked')?.value).toBe('fallout4')
+  await click('Save appearance')
+  expect(config.appearance.themeId).toBe('fallout4')
+})
+
+it('clears a removed selection even when it was never applied', async () => {
+  config.appearance.customThemes = { 'custom.test': themeValue({ ...GRAPHITE_THEME, id: 'custom.test' }) }
+  await render()
+  await act(async () => container.querySelector<HTMLInputElement>('input[value="custom.test"]')!.click())
+  await fill('Terminal font size in pixels', '19')
+  await click('Remove custom theme')
+  await click('Remove saved theme')
+  await render()
+  expect(container.querySelector<HTMLInputElement>('.settings-theme-grid input:checked')?.value).toBe('graphite')
+  await click('Save appearance')
+  expect(config.appearance.terminalFontSize).toBe(19)
 })

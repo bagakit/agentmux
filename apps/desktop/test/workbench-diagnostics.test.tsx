@@ -176,3 +176,38 @@ it.each(['restore', 'rebuild'] as const)('opens diagnostics from a fenced Mesh s
   expect(useAppStore.getState().meshSettingsDrafts).toHaveProperty([owner.runtimeId, 'form', 'role'], 'disabled')
   expect(mesh.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
 })
+
+it('retries an unconfirmed preflight on the original generation without repeating apply', async () => {
+  const second = { ...candidate, generationId: 'second-generation', manifestHash: 'b'.repeat(64) }
+  vi.mocked(api.workbenchRecovery.inspect).mockResolvedValueOnce({ ...original, inventory: { state: 'available', candidates: [second, candidate], complete: true, owner } })
+  vi.mocked(api.workbenchRecovery.prepare).mockRejectedValueOnce(new Error('Preflight unavailable'))
+    .mockImplementationOnce(async request => ({ ...observed('prepared', 'missing'), ...request }))
+  vi.mocked(api.workbenchRecovery.apply).mockRejectedValueOnce(new Error('Apply not confirmed'))
+  await dom.render(<SettingsPanel initialSection="diagnostics-recovery" onClose={vi.fn()} />)
+  await button('Check recovery point')
+  const request = vi.mocked(api.workbenchRecovery.prepare).mock.calls[0]![0]
+  expect(request.generationId).toBe(second.generationId)
+  expect(dom.container.querySelector('.workbench-recovery-operation')?.textContent).toContain(second.generationId)
+  await button('Check again')
+  await button('Retry original check')
+  expect(vi.mocked(api.workbenchRecovery.prepare).mock.calls[1]?.[0]).toEqual(request)
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toContain(second.generationId)
+  expect(api.workbenchRecovery.apply).not.toHaveBeenCalled()
+  await button('Restore original workbench')
+  expect(api.workbenchRecovery.apply).toHaveBeenCalledExactlyOnceWith(request)
+  expect(dom.container.textContent).not.toContain('Retry original check')
+})
+
+it('keeps failed inspection and last known diagnostics distinct when copied', async () => {
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
+  await dom.render(<SettingsPanel initialSection="diagnostics-recovery" onClose={vi.fn()} />)
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('Check recovery point'))
+  vi.mocked(api.workbenchRecovery.inspect).mockRejectedValueOnce(new Error('Inspection offline'))
+  await button('Check again')
+  await dom.click('.workbench-recovery-details summary')
+  await button('Copy diagnostics')
+  expect(dom.container.textContent).toContain('Inspection offline')
+  expect(JSON.parse(copy.mock.calls[0]![0])).toMatchObject({ inspection: { state: 'unconfirmed', issue: 'Inspection offline', lastCheckedAt: original.document.checkedAt } })
+  await button('Check again')
+  expect(dom.container.textContent).not.toContain('Inspection offline')
+})

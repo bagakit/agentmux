@@ -81,3 +81,46 @@ it('opens the chosen path and requires explicit pairing before using a replaceme
     expect(useAppStore.getState().meshDeviceLinks).toEqual({ saved: [link(original), link(secondPath)], draft: '' })
   } finally { open.mockRestore() }
 })
+
+it.each([true, false])('invalidates a late pairing offer on edit, including editing back (%s)', async back => {
+  const pin = connectionLinkUrl('http://localhost:4123/', newKey)
+  const next = link({ ...secondPath, serverId: 'different-device' })
+  useAppStore.setState({ meshDeviceLinks: { saved: [link(original)], draft: pin } })
+  let finish!: (link: string) => void
+  vi.spyOn(api.ui, 'resolveMeshDeviceLink').mockResolvedValue(link(newKey)).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue(undefined)
+  await dom.render(<MeshDeviceAccess />)
+  const submit = '.mesh-recovery-actions button'
+  await dom.click(submit)
+  const input = dom.container.querySelector('input')!
+  for (const url of back ? [next, pin] : [next]) await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, url)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => finish(link(newKey)))
+  await dom.click(submit)
+  if (back) {
+    expect(open).not.toHaveBeenCalled()
+    expect(useAppStore.getState().meshDeviceLinks.saved).toEqual([link(original)])
+    await dom.click(submit)
+  }
+  const applied = back ? link(newKey) : next
+  expect(open).toHaveBeenCalledExactlyOnceWith(applied)
+  expect(useAppStore.getState().meshDeviceLinks.saved).toEqual([link(original), applied])
+})
+
+it('requires fresh confirmation when a resolved offer changes again during pairing', async () => {
+  const pin = connectionLinkUrl('http://localhost:4123/', newKey)
+  useAppStore.setState({ meshDeviceLinks: { saved: [link(original)], draft: pin } })
+  const third = link({ ...original, daemonPublicKeyB64: Buffer.alloc(32, 3).toString('base64') })
+  vi.spyOn(api.ui, 'resolveMeshDeviceLink').mockResolvedValueOnce(link(newKey)).mockResolvedValue(third)
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue(undefined)
+  await dom.render(<MeshDeviceAccess />)
+  const submit = '.mesh-recovery-actions button'
+  await dom.click(submit)
+  await dom.click(submit)
+  expect(open).not.toHaveBeenCalled()
+  expect(useAppStore.getState().meshDeviceLinks.saved).toEqual([link(original)])
+  await dom.click(submit)
+  expect(open).toHaveBeenCalledExactlyOnceWith(third)
+})

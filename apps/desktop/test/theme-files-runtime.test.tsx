@@ -1,3 +1,4 @@
+import * as objectIds from '@agentmux/core/object-id'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -164,7 +165,9 @@ describe('real Settings theme files and native export use the original schema an
   })
   it('a native temporary name collision leaves the existing destination and unowned temporary file intact', async () => {
     const destination = join(directory, 'theme.json')
-    const collision = `${destination}.00000000-0000-0000-0000-000000000001.tmp`
+    const suffix = '3RH1VRD8SWyn'
+    vi.spyOn(objectIds, 'mintObjectId').mockReturnValue(suffix)
+    const collision = `${destination}.${suffix}.tmp`
     await writeFile(destination, 'Original destination'); await writeFile(collision, 'Other writer data')
     const before = structuredClone(config)
     await click('Export selected theme'); await act(async () => { await vi.mocked(api.ui.exportTheme).mock.results.at(-1)!.value.catch(() => {}) })

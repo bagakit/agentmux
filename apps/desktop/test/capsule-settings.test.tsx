@@ -225,3 +225,22 @@ it('keeps newer saved defaults when an earlier committed receipt arrives late', 
   expect(element<HTMLInputElement>('New Capsule content root').value).toBe(join(directory, 'later-local-draft'))
   expect(container.textContent).toContain('Saved defaults changed')
 })
+
+it('inherits confirmed defaults before first import, keeps manual overrides and resets them after creation', async () => {
+  await mount()
+  await change('Default Capsule run mode', 'injected')
+  await change('Default Capsule content management', 'path')
+  await click('Save defaults')
+  await act(async () => container.querySelector<HTMLElement>('[data-settings-field="capsule-import"] summary')!.click())
+  const mode = () => element<HTMLSelectElement>('New Capsule run mode').value
+  expect(mode()).toBe('injected')
+  expect(element<HTMLSelectElement>('New Capsule content management').value).toBe('path')
+  await change('New Capsule run mode', 'isolated')
+  await change('Default Capsule content management', 'managed')
+  await click('Save defaults')
+  await change('Capsule source directory', source)
+  await click('Import page')
+  expect(mutations('capsule.create')[0]?.params).toMatchObject({ mode: 'isolated', storageMode: 'managed' })
+  expect((await owner.call('capsule.ls', {})).capsules).toHaveLength(3)
+  expect(mode()).toBe('injected')
+})

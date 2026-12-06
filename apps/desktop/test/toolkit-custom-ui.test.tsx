@@ -4,7 +4,7 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 // @vitest-environment happy-dom
 import { act, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ToolkitScriptSnapshot, ToolkitToolDefinition, ToolkitToolConfiguration } from '@agentmux/core/control'
+import type { ToolkitScriptSnapshot, ToolkitToolDefinition, ToolkitToolConfiguration, ToolkitInlineToolConfiguration } from '@agentmux/core/control'
 import { isObjectId } from '@agentmux/core/object-id'
 import { ToolkitPopover } from '../src/renderer/src/components/performance/PerformancePopover'
 import { useToolkitScriptObservation } from '../src/renderer/src/components/toolkit/use-toolkit-script-observation'
@@ -12,12 +12,13 @@ import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/Too
 import { UserToolkitResult } from '../src/renderer/src/components/toolkit/UserToolkitResult'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { api } from '../src/renderer/src/lib/api'
-import { composerDOM } from './helpers/composer-dom-fixture'
+import { toolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
+import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 
 // Functional draft tests use a plain field for Monaco; real-model/compositor proof is a later gate.
 vi.mock('../src/renderer/src/components/settings/ToolkitScriptEditor', () => ({ default: ({id,actionId,value,onChange}:{id:string;actionId:string|null;value:string;onChange(value:string):void}) => <textarea data-script-tool={id} data-script-action={actionId ?? ''} aria-label="Script test field" value={value} onChange={event=>onChange(event.target.value)} /> }))
 const dom=composerDOM()
-const definition=(id:string): ToolkitToolDefinition => ({id,revision:`revision-${id}`,name:id,icon:'terminal',enabled:true,statusBar:'icon',workspacePath:_hygiene_fixturePath("work"),script:'console.log(1)',args:[]})
+const definition=(id:string): ToolkitInlineToolConfiguration => ({id,revision:`revision-${id}`,name:id,icon:'terminal',enabled:true,statusBar:'icon',workspacePath:_hygiene_fixturePath("work"),script:'console.log(1)',args:[]})
 const snapshot=(id:string,sequence=1): ToolkitScriptSnapshot => ({schema:'agentmux.toolkit.v1',kind:'script',toolId:id,definition:definition(id),state:'idle',reason:null,admission:null,latestConfirmed:null,consumerCount:1,sequence})
 beforeEach(()=> { vi.stubGlobal('ResizeObserver',class { observe() {} disconnect() {} unobserve() {} }); vi.stubGlobal('requestAnimationFrame',(f:FrameRequestCallback)=>setTimeout(()=>f(1),0)); vi.stubGlobal('cancelAnimationFrame',clearTimeout) })
 
@@ -349,4 +350,40 @@ describe('Toolkit visible reader and shared selection',()=> {
     expect(onRemoveTool).toHaveBeenCalledWith('__proto__',{name:'__proto__',icon:'terminal',enabled:true,autoStart:true,statusBar:'icon',workspacePath:_hygiene_fixturePath("work"),script:'console.log(1)',args:[]})
     expect(dom.container.querySelector('[data-tool-editor="__proto__"]')).toBeNull()
   })
+})
+
+it('requires a fresh click after reviewing a changed inline revision', async () => {
+  const original = definition('original'), changed = { ...original, revision: 'next', script: 'console.log(2)' }
+  const next = { ...snapshot(original.id), definition: changed }
+  vi.spyOn(api.toolkit, 'get').mockResolvedValue(next)
+  const run = vi.spyOn(api.toolkit, 'run').mockResolvedValue(next)
+  const view = (tool: ToolkitInlineToolConfiguration) => <toolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [tool] } }} active />
+  await dom.render(view(original))
+  await dom.click('.toolkit-editor__run')
+  expect(run).not.toHaveBeenCalled()
+  expect(dom.container.textContent).toContain('Review the updated tool')
+  await dom.render(view(changed))
+  expect(dom.container.querySelector<HTMLTextAreaElement>('[data-script-tool]')?.value).toBe(changed.script)
+  await dom.click('.toolkit-editor__run')
+  expect(run).toHaveBeenCalledExactlyOnceWith(original.id, expect.objectContaining({ expectedRevision: changed.revision }))
+})
+
+it('keeps the display draft and observation preference when visiting another tool', async () => {
+  const display = { script: 'console.log(3)', args: ['original'] }
+  const saved = { ...definition('original'), display }
+  await dom.render(<toolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [saved] } }} active />)
+  const toggle = '[aria-label="Evaluate when displayed"]'
+  await dom.click(toggle)
+  const observation = '[data-tool-id="builtin:agent-observation"]', checkbox = '[aria-label="Agent observation"] input'
+  await dom.click(observation)
+  await dom.click(checkbox)
+  await dom.click('[data-tool-id="performance"]')
+  await dom.click(observation)
+  expect(dom.container.querySelector<HTMLInputElement>(checkbox)?.checked).toBe(true)
+  await dom.click('[data-tool-id="original"]')
+  await dom.click(toggle)
+  await dom.click('.toolkit-editor__display button')
+  expect(dom.container.querySelector<HTMLTextAreaElement>('[data-script-tool]')?.value).toBe(display.script)
+  expect(dom.container.querySelector<HTMLInputElement>('.toolkit-editor__arguments input')?.value).toBe('original')
+  expect(dom.container.querySelector('.toolkit-editor__run')?.textContent).toContain('Run main script')
 })

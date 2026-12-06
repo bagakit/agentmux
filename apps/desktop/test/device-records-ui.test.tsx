@@ -86,3 +86,38 @@ it('revokes only the opened original device while preserving the connection and 
   expect(dom.container.textContent).toContain('Agent sessions are preserved')
   expect(records().open).toBe(true); expect(record().open).toBe(true)
 })
+it('allows a slow device observation to finish before the next poll', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'setTimeout', 'clearInterval', 'clearTimeout'] })
+  try {
+    const read = vi.spyOn(api.deviceManagement, 'ls').mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 6100))
+      return list()
+    })
+    await dom.render(<DeviceManagementSettings active />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(22000) })
+    expect(dom.container.textContent).toContain('Last checked')
+    expect(read).toHaveBeenCalledTimes(3)
+    await dom.render(<DeviceManagementSettings active={false} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(22000) })
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
+})
+it('keeps an unconfirmed revocation by original device across a failed refresh and another pairing attempt', async () => {
+  const f = await mount()
+  f.revoke.mockRejectedValueOnce(new Error('Revocation response lost'))
+  f.read.mockRejectedValueOnce(new Error('Observation failed'))
+  vi.spyOn(api.deviceManagement, 'link').mockRejectedValueOnce(new Error('Link unavailable'))
+  await dom.click('[data-device-record="disconnected-id"] .danger-button')
+  await click('Copy connection link')
+  const feedback = dom.container.querySelector('.device-management__devices .device-management__feedback')
+  expect(feedback?.textContent).toContain('disconnected-id')
+  expect(feedback?.textContent).toContain('Revocation response lost')
+  expect(dom.container.textContent).toContain('Observation failed')
+})
+it('does not offer empty records when the first read failed', async () => {
+  vi.spyOn(api.deviceManagement, 'ls').mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ ...list(), devices: [] })
+  await dom.render(<DeviceManagementSettings active />)
+  expect(records()).toBeNull()
+  await click('Refresh')
+  expect(records().textContent).toContain('No devices paired')
+})

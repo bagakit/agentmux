@@ -151,3 +151,43 @@ it('ignores a stale directory lookup after a successful move and keeps the new f
   expect(dom.container.querySelector<HTMLInputElement>(storage)?.value).toBe(directory)
   expect(move).toHaveBeenCalledOnce()
 })
+
+const submit = '.settings-recall__storage-actions button'
+it('preserves spaces in the original and requested folder, even after a lost move receipt', async () => {
+  const initial = { ...await api.notesStorage.inspect(), directory: fixturePath('original') + ' ' }
+  const directory = fixturePath('destination') + ' '
+  const change = vi.spyOn(api.notesStorage, 'change').mockRejectedValue(new Error('Lost reply'))
+  let cleanup = true
+  vi.spyOn(api.notesStorage, 'inspect').mockImplementation(async id => {
+    const request = change.mock.calls[0]?.[0]
+    if (!request) return initial
+    return { ...initial, directory, operation: id || cleanup ? { ...request, kind: 'move', phase: 'committed', resourceChanges: [] } : null }
+  })
+  vi.spyOn(useAppStore.getState(), 'refreshNotesStorage').mockResolvedValue(undefined)
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="notes" />)
+  expect(dom.container.querySelector<HTMLButtonElement>(submit)?.disabled).toBe(true)
+  await type(storage, directory)
+  await dom.click(submit)
+  expect(change).toHaveBeenCalledExactlyOnceWith({ operationId: expect.any(String), expectedDirectory: initial.directory, directory })
+  const field = dom.container.querySelector<HTMLInputElement>(storage)!
+  await dom.click(submit + ':last-child')
+  expect(field.disabled).toBe(true)
+  cleanup = false
+  await dom.click(submit + ':last-child')
+  expect(field.disabled).toBe(false)
+  expect(field.value).toBe(directory)
+  expect(change).toHaveBeenCalledOnce()
+})
+
+it.each(['move', 'convert'] as const)('offers only the pending %s with the original request fields', async kind => {
+  const initial = await api.notesStorage.inspect()
+  const request = { operationId: 'pending', expectedDirectory: initial.directory, directory: kind === 'move' ? fixturePath('new') : initial.directory }
+  vi.spyOn(api.notesStorage, 'inspect').mockResolvedValue({ ...initial, operation: { ...request, kind, phase: 'prepared', resourceChanges: [] },
+    conversionIssues: [{ noteId: null, resource: null, code: 'TEST', message: 'Try again' }] })
+  const change = vi.spyOn(api.notesStorage, 'change').mockRejectedValue(new Error('Still pending'))
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="notes" />)
+  const actions = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-settings-field="notes-storage"] button')].filter(button => button.textContent?.startsWith('Retry'))
+  expect(actions.map(button => button.textContent)).toEqual([kind === 'move' ? 'Retry original move' : 'Retry original Note conversion'])
+  await act(async () => actions[0]!.click())
+  expect(change).toHaveBeenCalledExactlyOnceWith(request)
+})
