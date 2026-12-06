@@ -90,7 +90,7 @@ async function input(node: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEl
   await act(async () => { const type = node instanceof HTMLSelectElement ? HTMLSelectElement : node instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(type.prototype, 'value')!.set!.call(node, value); node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true })) })
 }
 function button(label: string): HTMLButtonElement { const node = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === label || node.textContent?.trim() === label); expect(node, label).toBeDefined(); return node! }
-async function fixture() {
+async function fixture(scopedCategories = false) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'topic-ui-owner-'))); directories.push(directory)
   const path = join(directory, 'scratch'); await mkdir(path)
   const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', kind: 'folder', path }
@@ -101,9 +101,13 @@ async function fixture() {
     topicForDirectory: (candidate, directory) => scratch.readForDirectory(candidate, directory), files,
     catalog: async () => { const current = await state.read(); return current ? spatialCatalog(current.graph) : null } })
   owner.setFileReadPort(publicFiles)
-  const first = (await owner.call('topic.create', { topicId: 'view:first', title: '工作方法' })).topic
-  const second = (await owner.call('topic.create', { topicId: 'view:second', title: '学习资料' })).topic
-  const category = (await owner.call('topic.category.create', { categoryId: CATEGORY, title: '工作' })).category
+  const scopedCategory = scopedCategories ? (await owner.call('topic.category.create', { categoryId: CATEGORY, title: '工作' })).category : null
+  const otherCategory = scopedCategories
+    ? (await owner.call('topic.category.create', { categoryId: '33333333-3333-4333-8333-333333333333', title: 'Other project' })).category
+    : null
+  const first = (await owner.call('topic.create', { topicId: 'view:first', title: '工作方法', ...(scopedCategory ? { categoryId: scopedCategory.categoryId } : {}) })).topic
+  const second = (await owner.call('topic.create', { topicId: 'view:second', title: '学习资料', ...(otherCategory ? { categoryId: otherCategory.categoryId } : {}) })).topic
+  const category = scopedCategory ?? (await owner.call('topic.category.create', { categoryId: CATEGORY, title: '工作' })).category
   const original = (await state.read())!, tabs = [first, second].map(topic => ({ ...createWorkbenchTab('chat:' + topic.topicId, { kind: 'agent', phase: 'attached', regionId: 'thread:' + topic.topicId, workspaceId: workspace.id, sessionId: 'healthy:' + topic.topicId }), topicId: topic.topicId, space: { spaceId: directoryIdentity(workspace.hostId, topic.directoryPath), zoneId: topic.zoneId } }))
   const layout = createWorkspaceLayout('original-group', tabs.map(tab => tab.id))
   const topics = await scratch.list(workspace), config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {}, workspaces: [workspace], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
@@ -127,7 +131,7 @@ async function fixture() {
   vi.spyOn(api.files, 'observe').mockResolvedValue(undefined)
   vi.spyOn(api.files, 'unobserve').mockResolvedValue(undefined)
   disposeClient = await initializeTopicSpatialClient(() => scratch.list(workspace))
-  return { workspace, owner, state, first, second, category, topics, tabs, layout, publicFiles }
+  return { workspace, owner, state, first, second, category, otherCategory, topics, tabs, layout, publicFiles }
 }
 
 describe('Knowledge search observations do not take away healthy results', () => {
@@ -559,7 +563,10 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(useAppStore.getState().pinnedItems).toBe(before.pinnedItems); expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
     expect((await f.state.read())!.graph.regions).toHaveLength(2); expect(api.sessions.stop).not.toHaveBeenCalled()
     await mount(createElement(WorkspaceSidebar))
-    expect(document.querySelector(`[data-space-nav="topic:${f.first.topicId}"]`)).toBeNull()
+    const pinnedTopicRow = document.querySelector(`[data-space-nav="topic:${f.first.topicId}"]`)!
+    expect(pinnedTopicRow).not.toBeNull()
+    expect(pinnedTopicRow.getAttribute('data-space-parent')).toBe(`topic-category:${CATEGORY}`)
+    expect(document.querySelector(`[data-space-nav="topic:${f.second.topicId}"]`)).toBeNull()
     const row = document.querySelector(`[data-space-nav="topic-category:${CATEGORY}"]`)!
     expect(row.getAttribute('data-space-parent')).toBe('space:folders')
     expect(row.closest('.space-category-heading')!.querySelector('[data-space-disclosure]')).toBeNull()
@@ -575,7 +582,21 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     const f = await fixture(), original = (await f.owner.call('topic.ls', {})).topics.map(topic => topic.topicId)
     await mount(createElement(WorkspaceSidebar))
     expect(host.querySelector('.space-category-create')).toBeNull()
-    await click(button('Create project'))
+    const addSpace = button('Add Space')
+    await act(async () => {
+      addSpace.focus()
+      addSpace.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }))
+      addSpace.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }))
+    })
+    await settle(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].some(node => node.textContent?.trim() === 'Create project'))
+    const createProject = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find(node => node.textContent?.trim() === 'Create project')!
+    expect(createProject).not.toBeUndefined()
+    await act(async () => {
+      createProject.focus()
+      createProject.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }))
+      createProject.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }))
+    })
     await settle(() => !!document.querySelector('[role="dialog"] input'))
     await input(document.querySelector<HTMLInputElement>('[role="dialog"] input')!, 'Ideas from discussions')
     await click(button('Save project')); await settle(() => !document.querySelector('[role="dialog"]'))
@@ -596,10 +617,11 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     await mount(createElement(WorkspaceFilesTool, { workspace: f.workspace, isScratch: true, visible: true }))
     await settle(() => !!host.querySelector('[data-topic-id]'))
     expect([...host.querySelectorAll('[data-topic-id]')].map(row => row.getAttribute('data-topic-id'))).toEqual([f.first.topicId])
-    expect(host.textContent).toContain('project description is still restoring')
+    expect(host.textContent).toContain('The selected project description is still restoring.')
+    expect(host.querySelector('[aria-label="Refresh project description"]')).not.toBeNull()
     await click(button('Create new Topic'))
-    expect(create).not.toHaveBeenCalled()
-    expect(host.textContent).toContain('selected project description is not confirmed')
+    expect(create).toHaveBeenCalledTimes(0)
+    expect(host.textContent).toContain('The selected project description is unavailable. Refresh it before creating a Topic.')
     expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(f.category.spaceId)
     expect(api.sessions.stop).not.toHaveBeenCalled()
   })
@@ -814,7 +836,9 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     await input(host.querySelector<HTMLInputElement>('[aria-label="Search this Topic"]')!, 'Original')
     await click(button('Search'))
     await settle(() => vi.mocked(api.topics.call).mock.calls.some(call => call[0] === 'topic.knowledge.search') && !host.textContent!.includes('Reading knowledge…'))
-    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', { topicId: f.first.topicId, query: 'Original', limit: 100, includeEntryResources: true })
+    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', {
+      topicId: f.first.topicId, categorySpaceId: f.first.categorySpaceIds[0], query: 'Original', limit: 100, includeEntryResources: true
+    })
     const searchIndex = vi.mocked(api.topics.call).mock.calls.findLastIndex(([method, params]) => method === 'topic.knowledge.search' && 'query' in params && params.query === 'Original')
     expect(searchIndex).toBeGreaterThanOrEqual(0)
     const receipt = await vi.mocked(api.topics.call).mock.results[searchIndex]!.value as Awaited<ReturnType<typeof f.owner.call<'topic.knowledge.search'>>>
@@ -849,7 +873,8 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     const f = await fixture()
     await entry(f.owner, f.first.topicId, 'Shared conclusion one')
     await entry(f.owner, f.second.topicId, 'Shared conclusion two')
-    useAppStore.setState({ explorerCollapsed: { [f.workspace.id]: true }, workbenchSpaceSelection: { ...useAppStore.getState().workbenchSpaceSelection!, zoneId: null, topicId: null, tabId: null, groupId: null, regionId: null } })
+    useAppStore.setState({ explorerCollapsed: { [f.workspace.id]: true }, workbenchSpaceSelection: { ...useAppStore.getState().workbenchSpaceSelection!,
+      spaceId: directoryIdentity(f.workspace.hostId, f.workspace.path), zoneId: null, topicId: null, tabId: null, groupId: null, regionId: null } })
     await mount(createElement(WorkspaceFilesTool, { workspace: f.workspace, isScratch: true, visible: true }))
     const before = useAppStore.getState()
     await click(button('Show Knowledge'))
@@ -871,6 +896,53 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(useAppStore.getState().layouts).toBe(before.layouts)
     expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
     expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
+
+  it('project-scoped Knowledge asks the Host owner for only the selected project', async () => {
+    const f = await fixture(true)
+    const firstCategorySpaceId = f.category.spaceId
+    await writeFile(join(f.first.directoryPath, 'outcome', 'project-scope.md'), 'Project scoped Markdown')
+    await entry(f.owner, f.second.topicId, 'Project scoped other')
+    useAppStore.setState({
+      workbenchSpaceSelection: { ...useAppStore.getState().workbenchSpaceSelection!, spaceId: firstCategorySpaceId,
+        zoneId: null, topicId: null, tabId: null, groupId: null, regionId: null },
+      explorerCollapsed: { [f.workspace.id]: true }
+    })
+    await mount(createElement(TopicKnowledgePanel, { workspace: f.workspace, topics: f.topics, categorySpaceId: firstCategorySpaceId }))
+    const field = host.querySelector<HTMLInputElement>('[aria-label="Search project knowledge"]')!
+    await input(field, 'Project scoped')
+    await click(button('Search'))
+    await settle(() => !!host.querySelector('[data-document-path="outcome/project-scope.md"]'))
+    expect(host.textContent).toContain('Project scoped Markdown')
+    expect(host.textContent).not.toContain('Project scoped other')
+    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', {
+      categorySpaceId: firstCategorySpaceId, query: 'Project scoped', limit: 100, includeEntryResources: true
+    })
+  })
+
+  it('project scope isolates Markdown matches before the result limit', async () => {
+    const f = await fixture(true)
+    const firstCategorySpaceId = f.category.spaceId
+    const query = 'sequoiaScope982'
+    await writeFile(join(f.first.directoryPath, 'README.md'), `# Inbox ${query}`)
+    for (let index = 0; index < 103; index += 1)
+      await writeFile(join(f.second.directoryPath, `other-${index}.md`), `# Other ${query}`)
+    const result = await f.owner.call('topic.knowledge.search', {
+      categorySpaceId: firstCategorySpaceId, query, limit: 100, includeEntryResources: true
+    })
+    expect(result.documents.map(document => document.title)).toEqual(['README.md'])
+    expect(result.entries).toEqual([])
+    expect(result.entryResources).toEqual([])
+    const exact = await f.owner.call('topic.knowledge.search', {
+      categorySpaceId: firstCategorySpaceId, topicId: f.first.topicId, query, limit: 100, includeEntryResources: true
+    })
+    expect(exact.documents.map(document => document.topicId)).toEqual([f.first.topicId])
+    const other = await f.owner.call('topic.knowledge.search', {
+      categorySpaceId: firstCategorySpaceId, topicId: f.second.topicId, query, limit: 100, includeEntryResources: true
+    })
+    expect(other.documents).toEqual([])
+    const global = await f.owner.call('topic.knowledge.search', { query, limit: 2 })
+    expect(global.documents.some(document => document.topicId === f.second.topicId)).toBe(true)
   })
 
   it('unconfirmed selected Topic keeps Category navigation and refuses to broaden knowledge to All Topics', async () => {
@@ -1474,7 +1546,7 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
     expect(category).not.toBeNull()
     await click(category)
     await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === f.category.spaceId)
-    expect(host.querySelector('[aria-label="Search all Topics"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Search project knowledge"]')).not.toBeNull()
     expect(editor()).toBeNull()
     await selectTopic(f, 0)
     expect(editor()?.querySelector('textarea')?.value ?? '').toBe(draft.content)
@@ -1653,6 +1725,11 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
       const category = host.querySelector<HTMLElement>('[data-space-nav="topic-category:' + f.category.categoryId + '"]')!
       await click(category)
       await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === f.category.spaceId)
+      const overview = document.querySelector<HTMLElement>('[aria-label="All Topics overview"]')!
+      expect(overview).not.toBeNull()
+      await click(overview)
+      await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === directoryIdentity(f.workspace.hostId, f.workspace.path))
+      await click(button('Show Knowledge'))
       const query = host.querySelector<HTMLInputElement>('input[aria-label="Search all Topics"]')!
       await input(query, draft.title)
       const beforeSearch = vi.mocked(api.topics.call).mock.calls.length
@@ -1801,6 +1878,11 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
       expect(listingB.entryResources, JSON.stringify(listingB)).toContainEqual({ topicId: b.topicId, resource: knowledgeResource(alternate, b) })
       const category = host.querySelector<HTMLElement>('[data-space-nav="topic-category:' + f.category.categoryId + '"]')!
       await click(category)
+      const overview = document.querySelector<HTMLElement>('[aria-label="All Topics overview"]')!
+      expect(overview).not.toBeNull()
+      await click(overview)
+      await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === directoryIdentity(alternate.hostId, alternate.path))
+      await click(button('Show Knowledge'))
       const allTopics = () => host.querySelector<HTMLInputElement>('input[aria-label="Search all Topics"]')
       await settle(() => Boolean(allTopics()))
       await input(allTopics()!, seed.title)
