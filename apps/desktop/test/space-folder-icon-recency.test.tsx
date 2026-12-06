@@ -186,10 +186,12 @@ it('aggregates all workspaces of this Project while isolating another Host, same
   const checkout: WorkspaceRecord = { id: 'checkout', name: 'Branch', hostId: 'local', path: _hygiene_fixturePath("checkout"), repoPath: _hygiene_fixturePath("repo"), kind: 'worktree', branch: 'feature/private' }
   const child: WorkspaceRecord = { id: 'child', name: 'Project', hostId: 'local', path: _hygiene_fixturePath("repo/child"), kind: 'folder' }
   const remote: WorkspaceRecord = { ...project, id: 'remote-project', hostId: 'remote' }
+  const read = visibleRemoteArtwork(ASSET)
   await mount([agent('root', NOW - 20 * HOUR), agent('checkout', NOW - 2 * HOUR, 'acp', checkout.path), agent('child', NOW, 'native-hook', child.path), agent('remote', NOW, 'native-hook', project.path, 'remote')], [project, checkout, child, remote])
   expect(useAppStore.getState().sessions).toHaveLength(4)
   expectTone('subdued'); expectTone('full', child.id); expectTone('full', remote.id)
-  expect(api.workspaces.appearance).toHaveBeenCalledTimes(3)
+  expect(api.workspaces.appearance).toHaveBeenCalledTimes(2)
+  expect(read.mock.calls.filter(([method]) => method === 'folderAppearance')).toHaveLength(1)
   const parent = row().closest('[data-space-entry]')!
   const beforeStatus = parent.querySelector('.project-activity')?.getAttribute('aria-label')
   const disclosure = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse Project"]')
@@ -381,12 +383,27 @@ it.each(([
   expect(monogram().textContent).toBe('P')
 })
 
+function visibleRemoteArtwork(icon: string | null) {
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private receive: (entries: unknown[]) => void) {}
+    observe(target: Element) { this.receive([{ target, isIntersecting: true }]) }
+    unobserve() {}
+    disconnect() {}
+  })
+  return vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method) => {
+    if (method === 'pathStyle') return { runtimeId: 'other-runtime', home: _hygiene_fixturePath("other") } as never
+    if (method === 'folderAppearance') return { kind: 'repository', icon } as never
+    throw Error(method)
+  })
+}
+
 it('uses the durable Host + Project root across rename, preferred worktree, Session, order and remount', async () => {
   vi.mocked(api.workspaces.appearance).mockResolvedValue({ kind: 'directory', icon: null })
   const checkout: WorkspaceRecord = { id: 'checkout', name: 'Branch', hostId: 'local', path: _hygiene_fixturePath("checkout"), repoPath: _hygiene_fixturePath("repo"), kind: 'worktree', branch: 'feature/private' }
   const remote: WorkspaceRecord = { ...project, id: 'remote-project', hostId: 'remote' }
   const sibling: WorkspaceRecord = { ...project, id: 'sibling-project', path: _hygiene_fixturePath("another") }
   const key = folderSpaceIconTarget({ hostId: project.hostId, repoPath: project.path, name: project.name }).key
+  visibleRemoteArtwork(null)
   await mount([agent('owned', NOW)], [project, checkout, remote, sibling])
   const hue = monogram().style.getPropertyValue('--folder-icon-hue')
   expect(hue).toBe(String(speakerColorHue(key)))

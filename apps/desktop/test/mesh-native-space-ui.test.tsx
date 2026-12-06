@@ -806,3 +806,200 @@ it('checks an unknown home registration before offering a separate, explicit ret
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
   expect(Object.values(useAppStore.getState().sourceFilesInputs.folderRequests)).toHaveLength(0)
 })
+
+// Drive actual viewport entries. Mounting a large directory alone supplies no demand.
+function iconViewport() {
+  const targets = new Map<Element, (visible: boolean) => void>()
+  vi.spyOn(window, 'IntersectionObserver', 'get').mockReturnValue(class {
+    constructor(private notify: (entries: unknown[]) => void) {}
+    observe(target: Element) { targets.set(target, isIntersecting => this.notify([{ target, isIntersecting }])) }
+    unobserve(target: Element) { targets.delete(target) }
+    disconnect() { targets.clear() }
+  } as unknown as typeof IntersectionObserver)
+  return async (count = Infinity, visible = true) => {
+    await act(async () => { for (const emit of [...targets.values()].slice(0, count)) emit(visible) })
+  }
+}
+
+const originalIcon = 'data:image/svg+xml;base64,PHN2Zy8+'
+const artwork = { kind: 'repository', icon: originalIcon }
+
+it.each([false, true])('Space icons distinguish confirmed homes and read only visible original projects (relay=%s)', async relay => {
+  const show = iconViewport()
+  observeSelectedMesh(() => true, relay)
+  const local = { ...composerConfig.workspaces[0]!, name: 'Worker', path: '/workspace/example' }
+  const home = { target: { ...live.target, reference: { runtimeId, spaceId: 'home' } },
+    resource: { ...resource, path: '/workspace/example', name: 'Worker' } }
+  const localProbe = vi.spyOn(api.workspaces, 'appearance')
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'pathStyle') return { home: home.resource.path, runtimeId, copyPathsAsAbsolute: true } as never
+    if (method === 'meshFolders') return [home, live] as never
+    if (method === 'folderAppearance') return artwork as never
+    throw Error(method)
+  })
+  useAppStore.setState({ localHome: local.path + '/', config: { ...composerConfig, workspaces: [local], copyPathsAsAbsolute: true } })
+  await dom.render(<WorkspaceSidebar />)
+  await show()
+  expect(calls).not.toHaveBeenCalled()
+  await dom.click('.mesh-trigger')
+  const selectors = ['[data-folder-host="local"]', '[data-device-runtime]']
+  for (const [index, root] of selectors.entries()) {
+    const row = dom.container.querySelector(root + ' .project-rail-row-shell')!
+    expect(row.querySelector('[data-semantic-icon="object.home-directory-' + (index ? 'remote' : 'local') + '"]')).toBeTruthy()
+    const hint = row.querySelector('.project-rail-row')!.getAttribute('aria-description')!
+    expect(hint).toContain(index ? 'Remote home directory' : 'Local home directory')
+    expect(hint).toContain('/workspace/example')
+  }
+  expect(localProbe).not.toHaveBeenCalled()
+  const probes = () => calls.mock.calls.filter(([method]) => method === 'folderAppearance')
+  expect(probes()).toHaveLength(0)
+  await show()
+  expect(probes().map(([, input]) => input)).toEqual([{ hostId, reference, resourceHostId: 'local', repoPath: resource.path }])
+  expect(dom.container.querySelector('[data-device-runtime] img')?.getAttribute('src')).toBe(originalIcon)
+  const remoteHome = dom.container.querySelector('[data-device-runtime] .project-rail-row')!
+  await act(async () => useAppStore.setState({ spaceObjectIcons: { [remoteHome.getAttribute('data-space-icon-target')!]: 'rocket' } }))
+  expect(dom.container.querySelector('[data-device-runtime] [data-space-icon="rocket"]')).toBeTruthy()
+  expect(dom.container.querySelector('[data-semantic-icon="object.home-directory-remote"]')).toBeNull()
+  await show()
+  expect(probes()).toHaveLength(1)
+})
+
+it('Space icons share a retained original across Project groups and retry only on the same route, preserving the last good image', async () => {
+  const show = iconViewport()
+  observeSelectedMesh(() => true)
+  showGroup({ ...live, target: { ...live.target, reference: { spaceId: reference.spaceId, runtimeId } }, drafts: { original: 'keep' } })
+  let result: 'ready' | 'unknown' | 'absent' = 'ready'
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'pathStyle') return { home: '/workspace/example', runtimeId } as never
+    if (method !== 'folderAppearance') throw Error(method)
+    if (result === 'unknown') throw Error('Artwork access denied')
+    return { ...artwork, icon: result === 'ready' ? originalIcon : null } as never
+  })
+  const probes = () => calls.mock.calls.filter(([method]) => method === 'folderAppearance')
+  const before = useAppStore.getState()
+  await dom.render(<WorkspaceSidebar />)
+  await show()
+  const row = () => dom.container.querySelector(openedRow)!
+  expect(probes()).toHaveLength(1)
+  for (const item of [row(), member()]) expect(item.querySelector('img')?.getAttribute('src')).toBe(originalIcon)
+  await show(Infinity, false)
+  await show()
+  expect(probes()).toHaveLength(1)
+  result = 'unknown'
+  await dom.click('[aria-label="Refresh Mesh devices"]')
+  await show()
+  expect(probes()).toHaveLength(2)
+  expect(row().getAttribute('aria-description')).toContain('Refresh devices to retry')
+  expect(row().querySelector('[data-project-image="unavailable"] img')?.getAttribute('src')).toBe(originalIcon)
+  result = 'absent'
+  await dom.click('[aria-label="Refresh Mesh devices"]')
+  await show()
+  expect(probes()).toHaveLength(3)
+  expect(row().querySelector('[data-project-image="absent"] [data-monogram]')?.textContent).toBe('O')
+  expect(row().getAttribute('aria-description')).not.toContain('unavailable')
+  const after = useAppStore.getState()
+  expect(after.activeWorkspaceId).toBe(before.activeWorkspaceId)
+  expect(after.sessions).toBe(before.sessions)
+  expect(after.mountedSpaceInputs).toBe(before.mountedSpaceInputs)
+})
+
+it('Space icons cap visible SSH reads, cancel hidden and queued work and ignore late replies across a Host change', async () => {
+  const show = iconViewport()
+  vi.spyOn(api.mesh, 'call').mockResolvedValue({ owner, networks: [] } as never)
+  const localProbe = vi.spyOn(api.workspaces, 'appearance')
+  const ssh = { id: 'saved', label: 'Station', hostname: 'station.invalid', runtimeId, kind: 'ssh' as const }
+  const workspaces = Array.from({ length: 120 }, (_, i) => ({ id: 'ws' + i, name: 'Item ' + i, path: '/work/' + i, hostId: ssh.id, kind: 'folder' as const }))
+  const config = { ...composerConfig, hosts: [...composerConfig.hosts, ssh], workspaces }
+  const held: Array<() => void> = []
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
+    if (method === 'pathStyle') return { runtimeId: 'expectedRuntimeId' in input && input.expectedRuntimeId, home: '/elsewhere' } as never
+    if (method !== 'folderAppearance') throw Error(method)
+    if ('expectedRuntimeId' in input && input.expectedRuntimeId === 'replacement') return { kind: 'directory', glyph: 'book', icon: null } as never
+    return await new Promise<never>(resolve => held.push(() => resolve(artwork as never)))
+  })
+  const probes = () => calls.mock.calls.filter(([method]) => method === 'folderAppearance')
+  useAppStore.setState({ config, localHome: workspaces[0]!.path })
+  await dom.render(<WorkspaceSidebar />)
+  expect(probes()).toHaveLength(0)
+  expect(dom.container.querySelector('[data-semantic-icon="object.home-directory-remote"]')).toBeNull()
+  await search('Item 0')
+  await show()
+  expect(probes()).toHaveLength(0)
+  await search('')
+  await show(8)
+  expect(probes()).toHaveLength(3)
+  for (const [, input] of probes()) {
+    expect(input).toMatchObject({ hostId: ssh.id, expectedRuntimeId: runtimeId })
+    expect(input).toHaveProperty('workspaceId')
+  }
+  await act(async () => held.shift()!())
+  expect(probes()).toHaveLength(4)
+  await dom.render(<WorkspaceSidebar visible={false} />)
+  expect(probes().slice(1).every(([, , signal]) => signal?.aborted)).toBe(true)
+  await act(async () => useAppStore.setState({ config: { ...config, hosts: [...composerConfig.hosts, { ...ssh, runtimeId: 'replacement' }] } }))
+  await dom.render(<WorkspaceSidebar />)
+  await show(1)
+  expect(probes()).toHaveLength(5)
+  await act(async () => held.forEach(release => release()))
+  expect(probes()).toHaveLength(5)
+  expect(dom.container.querySelector('[data-folder-host="saved"] [data-space-icon="book"]')).toBeTruthy()
+  expect(dom.container.querySelector('[data-folder-host="saved"] img')).toBeNull()
+  expect(localProbe).not.toHaveBeenCalled()
+})
+
+it('Space icons wait for an unbound SSH identity without waiting for an unrelated Mesh read', async () => {
+  const show = iconViewport()
+  vi.spyOn(api.mesh, 'call').mockImplementation(() => new Promise<never>(() => {}))
+  const ssh = { id: 'unbound', label: 'Station', hostname: 'station.invalid', kind: 'ssh' as const }
+  const remote = { ...composerConfig.workspaces[0]!, hostId: ssh.id }
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ssh], workspaces: [remote] } })
+  let release!: () => void
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'pathStyle') return new Promise<never>(resolve => { release = () => resolve({ runtimeId, home: '/elsewhere' } as never) })
+    if (method === 'folderAppearance') return artwork as never
+    throw Error(method)
+  })
+  await dom.render(<WorkspaceSidebar />)
+  await show()
+  expect(calls.mock.calls.map(([method]) => method)).toEqual(['pathStyle'])
+  await act(async () => release())
+  await show()
+  expect(calls.mock.calls.map(([method]) => method)).toEqual(['pathStyle', 'folderAppearance'])
+  expect(calls.mock.calls[1]![1]).toEqual({ hostId: ssh.id, workspaceId: remote.id, repoPath: remote.path, expectedRuntimeId: runtimeId })
+  expect(dom.container.querySelector('[data-folder-host="unbound"] img')?.getAttribute('src')).toBe(originalIcon)
+})
+
+it('Space icons release all overdue reads, showing the next project even when home discovery failed', async () => {
+  const show = iconViewport()
+  observeSelectedMesh(() => true)
+  const entries = Array.from({ length: 4 }, (_, i) => ({
+    target: { ...live.target, reference: { runtimeId, spaceId: 'project-' + i } },
+    resource: { ...resource, path: resource.path + i, name: 'Project ' + i }
+  }))
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
+    if (method === 'pathStyle') throw Error('Home unavailable')
+    if (method === 'meshFolders') return entries as never
+    if (method !== 'folderAppearance') throw Error(method)
+    if ('repoPath' in input && input.repoPath === entries[3]!.resource.path) return artwork as never
+    return new Promise<never>(() => {})
+  })
+  const probes = () => calls.mock.calls.filter(([method]) => method === 'folderAppearance')
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-trigger')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await show()
+    expect(probes()).toHaveLength(3)
+    await act(async () => vi.advanceTimersByTime(15_001))
+    expect(probes()).toHaveLength(4)
+    expect(probes().slice(0, 3).every(([, , signal]) => signal?.aborted)).toBe(true)
+    const rows = dom.container.querySelectorAll('[data-device-runtime] .project-rail-row')
+    expect(rows).toHaveLength(4)
+    for (const row of [...rows].slice(0, 3)) {
+      expect(row.querySelector('[data-project-image="unavailable"] [data-monogram]')).toBeTruthy()
+      expect(row.getAttribute('aria-description')).toContain('Refresh devices to retry')
+      expect(row.getAttribute('aria-disabled')).toBeNull()
+    }
+    expect(rows[3]?.querySelector('img')?.getAttribute('src')).toBe(originalIcon)
+  } finally { vi.useRealTimers() }
+})

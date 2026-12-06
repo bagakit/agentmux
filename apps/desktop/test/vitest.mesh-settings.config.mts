@@ -9,6 +9,9 @@ const mutant = process.env.AGENTMUX_MESH_UI_MUTANT
 process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 process.env.AGENTMUX_FOCUS_IDENTITY_SLICE = 'mote-avatar'
 const edits: Record<string, [string, string, string]> = {
+  'space-icons-wrong-home': ['renderer/src/components/SpaceFolderIcon.tsx', "local ? 'object.home-directory-local' : 'object.home-directory-remote'", "'object.home-directory-local'"],
+  'space-icons-no-image': ['renderer/src/lib/space-folder-images.ts', 'receive({ appearance })', 'receive({ appearance: { ...appearance, icon: null } })'],
+  'space-icons-no-budget': ['renderer/src/lib/space-folder-images.ts', 'if (running >= 3) break', 'if (false) break'],
   'device-approval-drops-evidence': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'configuration, ...(deviceApproval ? { deviceApproval } : {}) },', 'configuration },'],
   'device-approval-needs-endpoint': ['renderer/src/components/settings/MeshIncomingDeviceAccess.tsx', '{!isAllowed ? <Button', "{!isAllowed && endpoint === 'available' ? <Button"],
   'device-revocation-all-keys': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'allowedClientKeys.filter(key => key !== clientPublicKey)', '[]'],
@@ -67,6 +70,9 @@ const edits: Record<string, [string, string, string]> = {
 }
 if (mutant && !edits[mutant]) throw Error('Unknown Mesh UI mutant')
 const targetedIncludes: Record<string, string[]> = {
+  'space-icons-wrong-home': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
+  'space-icons-no-image': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
+  'space-icons-no-budget': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
   'device-approval-drops-evidence': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
   'device-approval-needs-endpoint': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
   'device-revocation-all-keys': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
