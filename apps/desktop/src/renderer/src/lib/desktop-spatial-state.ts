@@ -1,8 +1,8 @@
 import type { AgentMuxSpatialGraph, AgentMuxSpatialState, AgentMuxSpatialCommit, SpatialJson } from '@agentmux/core/spatial-graph';
-import { retainAdmittedAgentIdentity } from '@agentmux/core/spatial-graph';
+import { projectCatalog, retainAdmittedAgentIdentity } from '@agentmux/core/spatial-graph';
 import { retainFolderDirectoryIdentity } from '@agentmux/core/space-folder-resources';
 import { reconcileSpatialGraphs, sameSpatialValue, type SpatialConflict, type SpatialMerge } from './spatial-merge';
-import { observedSpatialSpaces, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
+import { homeZoneId, observedSpatialSpaces, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
 import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model';
 import { spatialCatalog, type SpatialWorkbench } from './space-agent-control';
 import { categoriesFromSpatial, categoryResource } from '@agentmux/host/topic-categories';
@@ -29,6 +29,48 @@ const tabKey = (id: string) => 'tab:' + id;
 const regionKey = (id: string) => 'region:' + id;
 const zoneKey = (id: string) => 'zone:' + id;
 const json = (value: unknown): SpatialJson => JSON.parse(JSON.stringify(value)) as SpatialJson;
+/** Scratch discovery can find files left by an interrupted create. Keep their Home and workface
+ * without registering another Topic under an ID already held by a directory Zone. */
+function preserveDirectoryTopics(graph: AgentMuxSpatialGraph, previous: AgentMuxSpatialGraph,
+  sources = graph.spaces): AgentMuxSpatialGraph {
+  const held = new Set<string>();
+  for (const zone of previous.zones) if (zone.projectTopic) held.add(zone.projectTopic.topicId);
+  if (!held.size) return graph;
+  // Classifications can remove the standalone Space. A concurrent merge can have only the Home descriptor.
+  const candidates = new Map<string, string>();
+  for (const space of sources)
+    if (space.kind === 'topic' && space.topicId && held.has(space.topicId)) candidates.set(space.spaceId, space.topicId);
+  for (const zone of graph.zones) {
+    if (zone.kind !== 'home') continue;
+    const origin = graph.resources[zoneKey(zone.zoneId)];
+    if (origin && typeof origin === 'object' && !Array.isArray(origin) && origin.contentKind === 'topic' &&
+        typeof origin.spaceId === 'string' && typeof origin.topicId === 'string' && held.has(origin.topicId))
+      candidates.set(origin.spaceId, origin.topicId);
+  }
+  if (!candidates.size) return graph;
+  const { topics } = projectCatalog(previous);
+  const directoryIds = new Set(topics.filter(topic => topic.source === 'directory').map(topic => topic.topicId));
+  const registered = new Map(topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic.topicId]));
+  const resources = { ...graph.resources };
+  for (const [spaceId, topicId] of candidates) {
+    const zoneId = homeZoneId(spaceId), key = zoneKey(zoneId), origin = resources[key];
+    if (!directoryIds.has(topicId) || registered.get(zoneId) === topicId) { candidates.delete(spaceId); continue; }
+    if (origin && typeof origin === 'object' && !Array.isArray(origin) && origin.spaceId === spaceId && origin.contentKind === 'topic') {
+      const { contentKind: _, topicId: __, ...retained } = origin;
+      // Combining a prior identity with a newly observed workspace could manufacture a match.
+      resources[key] = Object.hasOwn(previous.resources, key) ? previous.resources[key]! : retained;
+    }
+  }
+  if (!candidates.size) return graph;
+  const spaces = graph.spaces.map(space => {
+    if (space.kind !== 'topic' || !space.topicId || candidates.get(space.spaceId) !== space.topicId) return space;
+    const { topicId, ...content } = space;
+    return { ...content, kind: 'container' as const,
+      issue: `A directory Topic already holds ID ${topicId}. Inspect its Project and the retained files before registering this content.` };
+  });
+  return { ...graph, spaces, resources };
+}
+
 export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly ScratchTopicSnapshot[], previous: AgentMuxSpatialGraph | null = null, removed: ReadonlySet<string> = new Set()): AgentMuxSpatialGraph {
   const closingWorkspaces = new Set(state.config?.workspaces.filter(workspace => workspace.closeout).map(workspace => workspace.id));
   // Explicit entity removal retires the original Zone, but its resource must reach
@@ -139,7 +181,7 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
     const target = state.config!.workspaces.find(item => item.id === workspace.closeout!.targetWorkspaceId && !item.closeout);
     if (target) graph = closeWorktreeGraph(graph, workspace, target).graph;
   }
-  return graph;
+  return previous && topics.length ? preserveDirectoryTopics(graph, previous, originalSources.spaces) : graph;
 }
 function zoneContentIndex(graph: AgentMuxSpatialGraph) {
   const spaces = new Map(graph.spaces.map((space, order) => [space.spaceId, { space, order }]));
@@ -556,6 +598,8 @@ export class DesktopSpatialPersistence {
       const carried = uncertain && reconcileSpatialGraphs(uncertain.input, local, uncertain.graph);
       const merged = uncertain && carried ? withConflicts(reconcileSpatialGraphs(uncertain.baseline.graph, carried.graph, remote.graph, uncertain.graph), carried.conflicts)
         : remote.revision === baseline.revision ? { graph: local, conflicts: [] } : reconcileSpatialGraphs(baseline.graph, local, remote.graph);
+      // A directory Topic may have won the same ID after local discovery.
+      if (!this.projected.has(merged.graph)) merged.graph = preserveDirectoryTopics(merged.graph, remote.graph);
       // A subscription can already contain the entire edit (for example a name
       // projection). This cannot settle a write whose reply was lost.
       if (!uncertain && remote.revision > baseline.revision && sameSpatialValue(merged.graph, remote.graph))
