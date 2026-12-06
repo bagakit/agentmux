@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -7,6 +7,9 @@ import { hashRecoveryFile } from '@agentmux/core'
 import type { ContextSignal } from '@agentmux/core'
 import { ContextStore } from '../src/context/store.js'
 import { createHostContextStorageRecoverySource } from '../src/context/storage-recovery.js'
+import { ContextMux } from '../src/context/amux/index.js'
+import { HookRunner } from '../src/automation-hook-runner.js'
+import { scopeKey } from '../src/automation-hook-journal.js'
 
 const source = { adapterId: 'synthetic', accountId: 'person', channelId: 'room' }
 const target = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'homes', workspacePath: '/synthetic' } }
@@ -282,4 +285,79 @@ it('restores a missing Context database without reviving old grants or Hook auth
     {cursor:'manual',more:false,events:[live('manual') as ContextSignal]})
   expect(recovered.item({source,sequence:2}).event).toMatchObject({id:'manual'})
   recovered.close()
+})
+
+it('restores submitted receipts for reconcile-only polling and supports re-confirm plus manual collection', async () => {
+  const directory = root()
+  const contextPath = join(directory, 'user-context.sqlite')
+  const store = new ContextStore(contextPath)
+  store.sources.configure({ source, enabled:true, retention:'full' })
+  store.append(store.sources.access(source),null,{
+    cursor:'1', more:false, events:[{ id:'before', kind:'text', senderId:'sender', at:1, text:'before' }]
+  })
+  const collect = vi.fn().mockResolvedValue({ cursor:'2', more:false, events:[{ id:'after', kind:'text', senderId:'sender', at:2, text:'after' }] })
+  const channels = [{
+    adapterId:source.adapterId, capabilities:['automation'] as const,
+    account:async()=>source.accountId,
+    collect
+  }]
+  const person = { assertCurrent:async()=>{} }
+  const open = (reopenedStore:ContextStore) => new ContextMux({
+    path:contextPath, channels, authorize:async()=>target.spaceId, profile:async()=>undefined
+  },reopenedStore)
+  const owner = open(store)
+  const subscription = await owner.call('context.subscribe',{userId:'local',subscriptionId:'submitted',source,target},person)
+  store.hooks.set({
+    target, subscriptionId:subscription.subscriptionId, enabled:true,
+    rule:{event:'group',thread:'reuse',revision:0,prompt:'test-only',debounceMs:0,maxWaitMs:2_000}
+  },'mote',true,false,subscription)
+  const rules = store.hooks.rules!
+  const event = {id:'hook',kind:'text' as const,senderId:'sender',at:Date.now(),text:'hook',automationEvent:'group' as const}
+  rules.page(subscription,scopeKey(target,'mote'),null,'hook-cursor',false,[event])
+  const batch = rules.ready(Date.now()+1)[0]!
+  expect(rules.claim(batch)).toBe(true)
+  rules.beginSubmission(batch.id,{threadId:'thread-1',agentSessionId:'agent-1'},'waiting for receipt')
+
+  const recoverySource = createHostContextStorageRecoverySource(directory)
+  const capture = await recoverySource.capture(join(directory,'capture-submitted'))
+  const member = capture.members.find(item => item.id === 'user-context.sqlite')!
+  await owner.call('context.revoke',{subscriptionId:subscription.subscriptionId},person)
+  owner.close()
+  renameSync(contextPath,join(directory,'moved.sqlite'))
+  const digest = await hashRecoveryFile(member.file)
+  await expect(recoverySource.restoreMissing!({ ...member,sha256:digest.sha256,operationId:'restore-submitted' })).resolves.toBe('restored')
+
+  const recoveredStore = new ContextStore(contextPath)
+  const reopened = open(recoveredStore)
+  expect(recoveredStore.sources.info(source)).toMatchObject({
+    enabled:false, retention:'metadata', issue:expect.stringContaining('current user confirmation')
+  })
+  const reconcile = vi.fn(async()=>undefined)
+  const dispatch = vi.fn(async()=>{ throw Error('Submitted receipt must not dispatch again') })
+  const runner = new HookRunner(recoveredStore,reopened,async()=>target.spaceId,async()=>{})
+  runner.start({threads:{
+    dispatch,isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:reconcile,readHistory:vi.fn(),
+    resumeWaiting:vi.fn(async()=>undefined)
+  },resource:async()=>({path:directory})})
+  expect(recoveredStore.hooks.rules!.submitted(0)).toHaveLength(1)
+  expect(recoveredStore.hooks.rules!.active()).toBe(true)
+  await runner.poll()
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(reconcile).toHaveBeenCalledOnce()
+  const receipt = recoveredStore.hooks.rules!.execution(batch.id)!
+  expect(receipt).toMatchObject({status:'unknown',threadId:'thread-1',agentSessionId:'agent-1'})
+  const receiptRow = recoveredStore.hooks.rules!.submitted(0).find(item => item.id===batch.id)!
+  expect(receiptRow).toMatchObject({id:batch.id,status:'unknown'})
+  expect(receiptRow).toHaveProperty('submission',batch.submission)
+
+  await reopened.call('context.source',{source,enabled:true,retention:'full'},person)
+  expect((await reopened.call('context.sources',{source},person)).sources[0]).toMatchObject({
+    enabled:true,retention:'full',issue:null
+  })
+  await reopened.call('context.collect',{source},person)
+  expect((await reopened.call('context.history',{source},person)).events.map(item=>item.id)).toEqual(['before','hook','after'])
+  collect.mockRejectedValueOnce(Error('synthetic collection failure'))
+  expect((await reopened.call('context.collect',{source},person)).issue).toMatch(/unconfirmed|retry/i)
+  runner.close()
+  reopened.close()
 })
