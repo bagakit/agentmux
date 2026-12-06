@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { surveyProfileReferences, surveySelectionProfileMatch, readSurveyProfileView } from '../src/renderer/src/lib/survey-profile-view'
+import { SurveyPageFinder } from '../src/renderer/src/components/SurveyPageFinder'
 import { SurveyProfilePicker } from '../src/renderer/src/components/SurveyProfilePicker'
 import { useAppStore, restorePersistedUiState } from '../src/renderer/src/store'
 import { parseSurveyProfileView, type AgentMuxSpaceCatalog } from '@agentmux/core/control'
@@ -223,5 +224,73 @@ it('clearing an incompatible Survey page keeps the environment select focused fo
     expect(useAppStore.getState().surveyProfileView).toEqual({ kind: 'profile', profileId: a })
     expect(element.querySelector<HTMLInputElement>('[aria-label="Search or enter a web address"]')!.value).toBe('')
     expect(create).not.toHaveBeenCalled(); expect(switchProfile).not.toHaveBeenCalled()
+  } finally { await act(async () => root.unmount()); element.remove() }
+})
+
+it('switches to an open page by site in the chosen Profile without recording a search or opening another page', async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const f = fixture(), original = f.tab.regions['region-a']!
+  if (original.kind !== 'browser') throw new Error('Expected the original Browser')
+  original.url = 'https://reading.example.test/notes?draft=private#anchor'
+  const create = vi.fn(), navigate = vi.spyOn(api.browser, 'navigate'), record = vi.spyOn(api.browser, 'recordInputHistory')
+  useAppStore.setState({ config, tabs: f.tabs, layouts: { resource: f.layout }, mainSurface: 'survey', surveyCollectedZones: {},
+    surveyProfileView: { kind: 'profile', profileId: a }, surveyPageReferences: f.pages, createSurveyBrowser: create, surveyZoneSelection: null })
+  const element = document.createElement('div')
+  document.body.append(element)
+  const root = createRoot(element)
+  try {
+    await act(async () => root.render(<GlobalSurveySurface catalog={f.catalog} selection={null} projection={null} />))
+    const trigger = element.querySelector<HTMLButtonElement>('[aria-label="Switch to an open page"]')!
+    await act(async () => trigger.click())
+    const menu = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Switch to an open page"]')!
+    expect(menu.querySelectorAll('[role="option"]')).toHaveLength(1)
+    expect(menu.textContent).toContain('reading.example.test')
+    expect(menu.textContent).not.toContain('private')
+    const input = menu.querySelector('input')!
+    for (const [query, count] of [['absent', 0], ['READING', 1]] as const) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(menu.querySelectorAll('[role="option"]')).toHaveLength(count)
+    }
+    await act(async () => menu.querySelector<HTMLButtonElement>('[role="option"]')!.click())
+    expect(useAppStore.getState().surveyZoneSelection).toMatchObject({ kind: 'page', ...f.pages[0] })
+    expect(useAppStore.getState().tabs).toBe(f.tabs)
+    expect(create).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+    expect(record).not.toHaveBeenCalled()
+  } finally { await act(async () => root.unmount()); element.remove() }
+})
+
+it('only looks inside the current research list on demand and targets the exact inactive Browser of a mixed Tab', async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const f = fixture(), onResearch = vi.fn(), onPage = vi.fn()
+  const members = vi.fn(() => f.tab.regions)
+  const unrelated = vi.fn(() => f.tab.regions)
+  const tabs = { [f.tab.id]: { ...f.tab, get regions() { return members() } }, other: { ...f.tab, get regions() { return unrelated() } } }
+  const element = document.createElement('div')
+  document.body.append(element)
+  const root = createRoot(element)
+  const render = (profileId: string | undefined) => root.render(<SurveyPageFinder active profileId={profileId}
+    pages={new Map()} hints={new Map()} titles={new Map([['whole-research', 'Reading list']])} tabs={tabs}
+    tabsByZone={new Map([['whole-research', [f.tab.id]], ['elsewhere', ['other']]])} onPage={onPage} onResearch={onResearch} />)
+  try {
+    await act(async () => render(a))
+    expect(members).not.toHaveBeenCalled()
+    const trigger = element.querySelector<HTMLButtonElement>('[aria-label="Switch to an open page"]')!
+    await act(async () => trigger.click())
+    const menu = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Switch to an open page"]')!
+    expect(menu.querySelectorAll('[role="option"]')).toHaveLength(1)
+    expect(menu.textContent).toContain('Reading list')
+    expect(unrelated).not.toHaveBeenCalled()
+    await act(async () => menu.querySelector<HTMLButtonElement>('[role="option"]')!.click())
+    expect(onResearch).toHaveBeenCalledWith('whole-research', f.tab.id, f.pages[0])
+    expect(onPage).not.toHaveBeenCalled()
+    members.mockClear()
+    await act(async () => render(undefined))
+    await act(async () => trigger.click())
+    expect(document.querySelector('[role="dialog"] [role="option"]')).toBeNull()
+    expect(members).not.toHaveBeenCalled()
   } finally { await act(async () => root.unmount()); element.remove() }
 })
