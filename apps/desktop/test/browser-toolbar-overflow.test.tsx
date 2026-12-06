@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { readFile } from 'node:fs/promises'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -138,66 +137,6 @@ it('overflow preserves disabled page/navigation actions and configured tool excl
 
 // This Source-only oracle reads actual product declarations and markup. It does not claim
 // Chromium geometry; the complete layout fixture remains independently runnable by Root.
-it('links actual toolbar classes to nonempty narrow-pane rules and the sole style entry', async () => {
-  fixture.state.config!.browser.toolbar.more = false
-  const mounted = document.createElement('div')
-  document.body.appendChild(mounted)
-  const root = createRoot(mounted)
-  let container: HTMLElement
-  try {
-    await act(async () => root.render(<BrowserPane tab={tab} visible onRegionClose={() => {}} />))
-    container = mounted.cloneNode(true) as HTMLElement
-  } finally { await act(async () => root.unmount()); mounted.remove() }
-  expect(container.querySelector('[aria-label="More browser tools"]')?.className).toBe('browser-toolbar__more--optional')
-  const secondary = [...container.querySelectorAll('.browser-toolbar > .browser-toolbar__secondary')]
-  expect(secondary.map(element => element.getAttribute('aria-label'))).toEqual(['Select element', 'Screenshot', 'Open DevTools', 'Viewport', 'Save this page as a bookmark'])
-  expect([...container.querySelectorAll('.browser-toolbar__navigation')].map(element => element.getAttribute('aria-label'))).toEqual(['Back', 'Forward'])
-  expect(container.querySelector('.browser-toolbar__reload')?.getAttribute('aria-label')).toBe('Reload')
-  const index = await readFile('apps/desktop/src/renderer/src/styles/index.css', 'utf8')
-  const imports = [...index.matchAll(/@import '\.\/([^']+)';/g)]
-  expect(imports.length).toBeGreaterThan(0)
-  expect(imports.filter(match => match[1] === 'browser.css')).toHaveLength(1)
-  const source = await readFile('apps/desktop/src/renderer/src/styles/browser.css', 'utf8')
-  // Guard the actual controls matched by each container query. Separate, grouped and
-  // :is() selectors are equivalent. Chromium checks the resulting layout and hit areas.
-  const sheet = new CSSStyleSheet()
-  sheet.replaceSync(source)
-  function expectDisplay(width: number, selector: string, display: string) {
-    const buttons = [...container.querySelectorAll('.browser-toolbar > ' + selector)]
-    expect(buttons.length).toBeGreaterThan(0)
-    const rules = [...sheet.cssRules].flatMap(rule =>
-      rule instanceof CSSContainerRule && rule.conditionText === `browser-pane (max-width: ${width}px)`
-        ? [...rule.cssRules].filter((entry): entry is CSSStyleRule => entry instanceof CSSStyleRule && Boolean(entry.style.display))
-        : [])
-    expect(rules.length).toBeGreaterThan(0)
-    for (const button of buttons) {
-      expect(rules.findLast(rule => button.matches(rule.selectorText))?.style.display,
-        button.getAttribute('aria-label') ?? selector).toBe(display)
-    }
-  }
-  expectDisplay(720, '.browser-toolbar__secondary', 'none')
-  expectDisplay(820, '.browser-toolbar__more--optional', 'inline-flex')
-  expectDisplay(520, '.browser-toolbar__navigation', 'none')
-  expectDisplay(520, '.browser-toolbar__external', 'none')
-  expectDisplay(380, '.browser-toolbar__reload', 'none')
-  const close = container.querySelector('.browser-toolbar > button[aria-label="Close split"]')
-  expect(close).not.toBeNull()
-  expect(close).toBe(container.querySelector('.browser-toolbar')!.lastElementChild)
-  // Close now participates in the toolbar's flex flow. The old absolute-close
-  // padding declaration no longer owns this behavior. Native layout verifies
-  // actual normal/narrow geometry; this Source guard retains its real consumer.
-  const buttonRule = source.match(/(?:^|\n)\.browser-toolbar > button \{([^}]+)\}/)
-  expect(buttonRule).not.toBeNull()
-  const declarations = document.createElement('button').style
-  declarations.cssText = buttonRule![1]!
-  expect(declarations.flexShrink).toBe('0')
-  expect(parseFloat(declarations.width)).toBeGreaterThan(0)
-  expect(parseFloat(declarations.height)).toBeGreaterThan(0)
-  expect(source).toContain('flex: 0 0 min(clamp(248px, 26%, 340px), 50%);')
-  expect(source).toContain('.browser-trace-rail :is(.browser-rsi-timeline__header, .browser-rsi-replay__header, .browser-rsi-history__header) { padding-right: var(--sp-6); }')
-})
-
-
 it('opens Browser management beside the page without Survey navigation or new entities', async () => {
   const create = vi.spyOn(api.browser, 'create')
   const container = document.createElement('div')

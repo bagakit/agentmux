@@ -40,7 +40,7 @@ const config: AppConfig = {
 }
 const tab = {
   id: 'browser-1', navigationId: 'navigation-1', browserId: 'browser-1', regionId: 'region-1',
-  workspaceId: 'workspace-1', profileId: 'profile-1', kind: 'browser' as const,
+  workspaceId: 'workspace-1', profileId: 'profile-1', kind: 'browser' as const, mode: 'normal' as const,
   url: 'https://example.com/', title: 'Example', loading: false, canGoBack: true, canGoForward: true,
   viewport: 'responsive' as const, driving: false, appLinkPrompt: null, error: null,
   retention: { status: 'eligible' as const, reasons: [] },
@@ -132,7 +132,7 @@ it('keeps the page, trace and disjoint toolbar hit areas usable in actual Chromi
     const imports = [...index.matchAll(/@import '([^']+)';/g)]
     expect(imports.length).toBeGreaterThan(0)
     const browserIndex = imports.findIndex(match => match[1] === './browser.css')
-    expect(browserIndex).toBeGreaterThanOrEqual(0)
+    expect(imports.filter(match => match[1] === './browser.css')).toHaveLength(1)
     const styles = await Promise.all(imports.map((match, index) => readFile(
       (index === browserIndex && process.env.AGENTMUX_TOOLBAR_LAYOUT_CSS) ||
       (match[1]!.startsWith('.') ? join(dirname(stylesheet), match[1]!) : createRequire(import.meta.url).resolve(match[1]!)), 'utf8')))
@@ -184,6 +184,8 @@ app.whenReady().then(async()=>{
       if(closeTrace){closeTrace.scrollIntoView({block:'nearest'});await new Promise(done=>requestAnimationFrame(done));const r=closeTrace.getBoundingClientRect();const rightHit=document.elementFromPoint(r.right-1,r.y+r.height/2);trace.close={bounds:rect(closeTrace),hitSamples:hitSamples(closeTrace),rightHit:{tag:rightHit?.tagName,ariaLabel:rightHit?.getAttribute('aria-label'),className:rightHit?.className},railClientWidth:rail.clientWidth,railScrollWidth:rail.scrollWidth,railScrollLeft:rail.scrollLeft}}
       const input=toolbar.querySelector('input'), address=rect(input), discussion=toolbar.querySelector('.browser-toolbar__discussion');
       const zoom=toolbar.querySelector('.browser-zoom')
+      const activity=toolbar.querySelector('.browser-operation-status__trigger')
+      const cue=activity.querySelector('.browser-operation-status__cue')
       input.focus();
       const focusedAddress=rect(input), focusedClose=hit(close), focusedMore=visible(more)&&hit(more), focusedDiscussion=visible(discussion)&&hit(discussion), addressFocused=input.matches(':focus');
       input.blur();
@@ -194,7 +196,7 @@ app.whenReady().then(async()=>{
        secondary:[...toolbar.querySelectorAll('.browser-toolbar__secondary')].filter(visible).map(node=>node.getAttribute('aria-label')),
        navigation:[...toolbar.querySelectorAll('.browser-toolbar__navigation')].filter(visible).map(node=>node.getAttribute('aria-label')),
        externalVisible:visible(toolbar.querySelector('.browser-toolbar__external')),
-       status:{phase:toolbar.querySelector('.browser-operation-status').dataset.phase,bounds:rect(toolbar.querySelector('.browser-operation-status__trigger'))},
+       status:{phase:toolbar.querySelector('.browser-operation-status').dataset.phase,bounds:rect(activity),cue:cue&&rect(cue)},
        reloadVisible:visible(toolbar.querySelector('[aria-label="Reload"]')),
        more:{visible:visible(more),bounds:rect(more),ownHit:visible(more)&&hit(more),hitSamples:visible(more)?hitSamples(more):[]},
        close:{visible:visible(close),bounds:rect(close),ownHit:hit(close),hitSamples:hitSamples(close)},
@@ -295,8 +297,11 @@ app.whenReady().then(async()=>{
       expect(result.status.phase, context).toBe(result.active ? 'running' : 'idle')
       if (result.active) {
         expect(result.pageZoom?.ownHit, context).toBe(true)
-        expect(result.status.bounds.width, context).toBeGreaterThanOrEqual(27)
-        expect(result.buttons.some(button => button.label === 'Take control of Browser' && button.ownHit), context).toBe(true)
+        const { bounds, cue } = result.status
+        expect(bounds.width, context).toBeGreaterThanOrEqual(27)
+        expect(cue.width, context).toBeGreaterThan(0)
+        expect(cue.x + cue.width, context).toBeLessThanOrEqual(bounds.x + bounds.width)
+        expect(result.buttons.some((button: { label: string; ownHit: boolean }) => button.label === 'Take control of Browser' && button.ownHit), context).toBe(true)
       }
       if (result.withProfile && result.width === 234.5) {
         expect(result.tabSequence, context).toEqual([
@@ -315,7 +320,7 @@ app.whenReady().then(async()=>{
       expect(result.externalVisible, context).toBe(result.width > 620)
       expect(result.reloadVisible, context).toBe(result.width > 320)
       expect(result.buttons.length, context).toBeGreaterThanOrEqual(3)
-      const boxes = [...result.buttons.map(button => button.bounds), result.close.bounds]
+      const boxes = [...result.buttons.map((button: { bounds: DOMRectReadOnly }) => button.bounds), result.close.bounds]
       const disjoint = boxes.every((box, index) => boxes.slice(0, index).every(previous =>
         Math.min(box.x + box.width, previous.x + previous.width) - Math.max(box.x, previous.x) <= 0.125 ||
         Math.min(box.y + box.height, previous.y + previous.height) - Math.max(box.y, previous.y) <= 0.125))
