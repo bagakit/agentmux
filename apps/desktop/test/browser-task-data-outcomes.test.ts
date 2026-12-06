@@ -99,8 +99,7 @@ async function fixture(beforeTaskSave?: (value: BrowserTaskAssetDocument) => Pro
     isDestroyed: () => false, webContents: { isDestroyed: () => false, send(_channel: string, event: unknown) { events.push(structuredClone(event)) } } }
   const manager = new BrowserViewManager(window as never, { defaultProfileId: () => 'default', resolvePartition: () => 'persist:private' },
     new BrowserRefLedgerStore(join(root, 'refs.json')), { rememberedSchemes: async () => ({}), rememberScheme: async () => {}, openExternal() {} },
-    journal, new BrowserStepEvidenceStore(join(root, 'evidence')), new BrowserResultArtifactStore(join(root, 'results')), undefined, taskAssets,
-    undefined, undefined, undefined, undefined, { preloadPath: join(root, 'preload.cjs') })
+    journal, new BrowserStepEvidenceStore(join(root, 'evidence')), new BrowserResultArtifactStore(join(root, 'results')), undefined, taskAssets)
   managers.push(manager)
   await manager.create('browser-a', 'https://generic.invalid/form', 'workspace-a')
   return { root, manager, journal, journalStore, path, view: children[0], taskAssets, taskPath,
