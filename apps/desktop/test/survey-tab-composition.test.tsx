@@ -144,13 +144,19 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   placementRelease?.(); placementRelease = undefined
-  await headerCloseOwner?.dispose(); headerCloseOwner = undefined
-  await act(async () => root.unmount())
-  vi.mocked(api.ui.requestStorageFlush).mockResolvedValue(undefined)
-  await prepareRendererUpdate(); dispose?.(); dispose = undefined
-  await restartFiles?.dispose(); restartFiles = undefined
-  container.remove(); overlay.remove(); vi.restoreAllMocks(); useAppStore.setState(initialStore, true)
-  await rm(directory, { recursive: true, force: true })
+  try {
+    await headerCloseOwner?.dispose()
+    await act(async () => root.unmount())
+    vi.mocked(api.ui.requestStorageFlush).mockResolvedValue(undefined)
+    await prepareRendererUpdate()
+  } finally {
+    // A broken portal must not leave the next fixture subscribed to this spatial owner.
+    headerCloseOwner = undefined
+    dispose?.(); dispose = undefined
+    await restartFiles?.dispose(); restartFiles = undefined
+    container.remove(); overlay.remove(); vi.restoreAllMocks(); useAppStore.setState(initialStore, true)
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 it('[composition] actual App menu moves the exact Tab through Store and Core while preserving every original Region resource', async () => {
@@ -2154,7 +2160,8 @@ it.each([false, true, 'focus-local'] as const)('[window-return-app] original exa
     expect(prepared).toMatchObject({ outcome: 'applied', returnContext: { surface: 'survey', reference, selection: { kind: 'page', ...page } } })
     const context = prepared.returnContext!
     expect(await dispatch({ action: 'open', returnContext: context, url: 'about:blank', frameName: 'exact-original-shell' }, 'open-original-return')).toMatchObject({ outcome: 'applied' })
-    expect(childDocument.querySelector('.browser-surface')).not.toBeNull()
+    await act(async () => vi.dynamicImportSettled())
+    await vi.waitFor(() => expect(childDocument.querySelector('.browser-surface')).not.toBeNull())
     expect(childDocument.querySelector('button[data-workbench-window-return]')?.getAttribute('aria-label')).toBe('Return to Survey')
     await act(async () => useAppStore.getState().setMainSurface('workbench'))
     const work = useAppStore.getState().workbenchSpaceSelection
@@ -2164,7 +2171,11 @@ it.each([false, true, 'focus-local'] as const)('[window-return-app] original exa
       expect(useAppStore.getState().surveyZoneSelection).toEqual({ kind: 'page', ...page })
       expect(useAppStore.getState().workbenchSpaceSelection).toBe(work)
     } else {
-      if (later === 'focus-local') await act(async () => useAppStore.getState().setMainSurface('agents'))
+      if (later === 'focus-local') {
+        await act(async () => useAppStore.getState().setMainSurface('agents'))
+        await act(async () => vi.dynamicImportSettled())
+        await vi.waitFor(() => expect(named('Close Focus workspace')).toBeDefined())
+      }
       childDocument.dispatchEvent(new Event('compositionstart', { bubbles: true }))
       await act(async () => requestListener!({ requestId: 'later-original-return', ...identity, target, action: 'return', returnContext: context, navigate: true }))
       expect(completedWindowReply(response.mock.calls, 'later-original-return', identity)).toBeUndefined()
