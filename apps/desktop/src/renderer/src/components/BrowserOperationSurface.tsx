@@ -244,10 +244,17 @@ export function BrowserOperationStatus({
   const canTakeControl = control?.owner === 'agent'
   const canCreateAgent = control?.owner === 'human' && control.agent === null
   const canReturnControl = control?.owner === 'human' && control.agent !== undefined && control.agent !== null
+  const takeHint = canTakeControl && control.activeOperationId !== null
+    ? 'Take control stops this operation and gives you the page. Stop operation leaves the Agent in control.'
+    : 'Take control to interact with this page.'
+  const returnHint = 'Returning page control does not start or resume work. Use Message to give instructions.'
+  const handoffHint = waitingForPerson ? canTakeControl ? 'Take control to confirm this checkpoint.' : 'Giving page control does not approve this checkpoint.'
+    : canTakeControl ? takeHint : canReturnControl ? returnHint : null
   const associationUnknown = control !== undefined && control.agent === undefined
   const linkedObservationUnknown = Boolean(linked && (!associatedAgent || associatedAgent.runUnobserved || associatedAgent.processState === undefined))
   const linkedEnded = !associatedAgent?.runUnobserved && (associatedAgent?.processState === 'exited' || associatedAgent?.processState === 'interrupted')
   const linkedName = linked ? associatedAgent?.name : undefined
+  const stopLabel = linkedName && identity && controlled ? `Stop operation by ${identity}` : 'Stop operation'
   const otherAgents = agents.filter(agent => !sameBrowserAgent(agent.control, linked))
   const canGiveControl = control?.owner === 'human' && otherAgents.length > 0 && onGiveControl !== undefined
   const soleAgent = canCreateAgent && canGiveControl && !candidatesUnconfirmed && otherAgents.length === 1 ? otherAgents[0] : undefined
@@ -265,6 +272,7 @@ export function BrowserOperationStatus({
   const hasIdentity = Boolean(presenceName && presenceProviderId && executorId)
   const cue = waitingForPerson && canTakeControl ? 'Agent control' : previous && linkedObservationUnknown && !taskRun ? 'Unconfirmed'
     : phaseCue ?? (associationUnknown || linkedObservationUnknown ? 'Unconfirmed' : null)
+  const terminalOwner = terminal && !taskRun && !previous && currentDetails ? ownership : null
   const presenceDescription = [description, linkedName ? `Linked Agent: ${linkedName} · ${associatedAgent?.status}` : associationUnknown ? 'Agent association unconfirmed' : null,
     linkedObservationUnknown ? 'Linked Agent observation unconfirmed' : null, history].filter(Boolean).join(' · ')
   const phaseGlyph = phase === 'idle' ? <ThemeObjectHistoryIcon size={14} aria-hidden="true" />
@@ -286,14 +294,19 @@ export function BrowserOperationStatus({
             </span>
               : phaseGlyph}
             {presenceName ? <span className="browser-operation-status__agent" title={presenceName}>{presenceName}</span> : null}
-            {cue ? <span className="browser-operation-status__cue">{cue}</span> : null}
+            {cue ? <span className="browser-operation-status__state">
+              {terminalOwner ? <span className="browser-operation-status__owner">{terminalOwner}</span> : null}
+              <span className="browser-operation-status__cue">{cue}</span>
+            </span> : null}
           </button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className="browser-menu browser-operation-menu" align="end" sideOffset={5} collisionPadding={8}>
             <DropdownMenu.Label className="browser-operation-menu__identity">
-              <strong>{taskTitle ?? (showsOperation ? identity : linked ? linkedName ?? 'Linked Agent' : 'Browser activity')}</strong><span>{label}</span>
+              <strong>{taskTitle ?? (showsOperation ? identity : linked ? linkedName ?? 'Linked Agent' : 'Browser activity')}</strong>
+              <span>{[label, (terminalOwner || taskRun) && ownership].filter(Boolean).join(' · ')}</span>
               {taskProgress ? <span>{taskProgress}</span> : null}
+              {handoffHint ? <small>{handoffHint}</small> : null}
               {linked ? <small>Linked to {linkedName ?? linked.agentSessionId} · {associatedAgent?.status ?? 'Current Session observation unconfirmed'} · {linked.hostId}</small> : null}
               {associationUnknown ? <small>Agent association unconfirmed. Choose who should use this page; existing opinions keep their original recipient.</small> : null}
               {candidatesUnconfirmed ? <small>Some Agents in this Tab are still being observed. Check their original Core connection; their Sessions are kept.</small> : null}
@@ -301,11 +314,12 @@ export function BrowserOperationStatus({
               {identity && (linked ? !linkedName || operation?.operator.id !== linked.agentSessionId : taskTitle) ? <small>Operation by {identity}</small> : null}
               {target && !taskTitle ? <small>{target}</small> : null}
               {canCreateAgent && creationDescription ? <small>New Agent: {creationDescription}</small> : null}
-              <small>{waitingForPerson ? canTakeControl ? 'Take control to confirm this checkpoint.' : 'Giving page control does not approve this checkpoint.'
-                : canTakeControl ? 'Take control pauses Agent input. Stop ends the current operation.' : canReturnControl || canGiveControl ? 'Giving control sends no task. Use Message to give instructions.' : null}</small>
             </DropdownMenu.Label>
             {taskRun && onOpenTaskRun ? <DropdownMenu.Item className="browser-menu__item" aria-label={`Review and continue task v${taskRun.version}`}
               onSelect={() => onOpenTaskRun(taskRun.assetId, taskRun.version)}><ThemeObjectUserIcon size={13} aria-hidden="true" /><span>Review and continue v{taskRun.version}</span></DropdownMenu.Item> : null}
+            {canTakeControl && onTakeControl ? <DropdownMenu.Item className="browser-menu__item" onSelect={() => onTakeControl()}><ThemeActionPanIcon size={13} aria-hidden="true" /><span>Take control</span></DropdownMenu.Item> : null}
+            {canReturnControl && onReturnControl ? <DropdownMenu.Item className="browser-menu__item" disabled={handingOffAgent} onSelect={() => onReturnControl()}><ThemeActionReturnControlIcon size={13} aria-hidden="true" /><span>{returnLabel}</span></DropdownMenu.Item> : null}
+            {canStop && onStop ? <DropdownMenu.Item className="browser-menu__item" aria-label="Stop browser operation" aria-description={stopLabel} onSelect={() => onStop()}><ThemeActionStopIcon size={12} aria-hidden="true" /><span>{stopLabel}</span></DropdownMenu.Item> : null}
             {automationNotice ? <><DropdownMenu.Label className="browser-menu__label">{automationNotice.message}</DropdownMenu.Label>
               <DropdownMenu.Item className="browser-menu__item" onSelect={automationNotice.action}><ThemeStatusWarningIcon size={13} aria-hidden="true" /><span>{automationNotice.actionLabel}</span></DropdownMenu.Item>
               {automationNotice.retry ? <DropdownMenu.Item className="browser-menu__item" onSelect={automationNotice.retry}><ThemeActionReplayIcon size={13} aria-hidden="true" /><span>Recheck Profile access</span></DropdownMenu.Item> : null}</> : null}
@@ -317,14 +331,12 @@ export function BrowserOperationStatus({
             {linked && onViewAgent ? <DropdownMenu.Item className="browser-menu__item" onSelect={onViewAgent}><ThemeObjectHistoryIcon size={13} aria-hidden="true" /><span>View linked Agent details</span></DropdownMenu.Item> : null}
             {linked && associatedAgent && onStopAgent ? <DropdownMenu.Item className="browser-menu__item"
               onSelect={() => onStopAgent(associatedAgent, trigger.current)}>
-              {linkedEnded ? <ThemeActionCloseIcon size={13} aria-hidden="true" /> : <ThemeActionStopIcon size={13} aria-hidden="true" />}<span>{linkedEnded ? 'Close Agent' : 'Stop Agent'}</span>
+              {linkedEnded ? <ThemeActionCloseIcon size={13} aria-hidden="true" /> : <ThemeActionStopIcon size={13} aria-hidden="true" />}<span>{linkedEnded ? 'Close Agent' : 'Stop Agent'} · {associatedAgent.name}</span>
             </DropdownMenu.Item> : null}
             {(associationUnknown || linkedObservationUnknown) && onRefreshControl ? <DropdownMenu.Item className="browser-menu__item" onSelect={onRefreshControl}><ThemeActionReplayIcon size={13} aria-hidden="true" /><span>Check Agent association</span></DropdownMenu.Item> : null}
-            {canTakeControl && onTakeControl ? <DropdownMenu.Item className="browser-menu__item" onSelect={() => onTakeControl()}><ThemeActionPanIcon size={13} aria-hidden="true" /><span>Take control</span></DropdownMenu.Item> : null}
             {canCreateAgent && onCreateAgent ? <DropdownMenu.Item className="browser-menu__item" aria-label={createAgentLabel} title={createAgentLabel}
               disabled={creatingAgent} onSelect={() => onCreateAgent()}><ThemeObjectAgentIcon size={14} aria-hidden="true" /><span>{createAgentLabel}</span></DropdownMenu.Item> : null}
             {canCreateAgent && onConfigureAgent ? <DropdownMenu.Item className="browser-menu__item" disabled={creatingAgent} onSelect={onConfigureAgent}><ThemeObjectAgentIcon size={14} aria-hidden="true" /><span>New Agent options…</span></DropdownMenu.Item> : null}
-            {canReturnControl && onReturnControl ? <DropdownMenu.Item className="browser-menu__item" disabled={handingOffAgent} onSelect={() => onReturnControl()}><ThemeActionReturnControlIcon size={13} aria-hidden="true" /><span>{returnLabel}</span></DropdownMenu.Item> : null}
             {canGiveControl ? <>
               <DropdownMenu.Label className="browser-menu__label">{linked ? 'Switch linked Agent' : 'Agents in this Tab'}</DropdownMenu.Label>
               {otherAgents.map(agent => <DropdownMenu.Item key={JSON.stringify([agent.control.hostId, agent.control.agentSessionId])}
@@ -333,7 +345,6 @@ export function BrowserOperationStatus({
                 <span><strong>{linked ? `Switch to ${agent.name}` : `Give to ${agent.name}`}</strong><small>{agent.status} · {agent.control.hostId}</small></span>
               </DropdownMenu.Item>)}
             </> : null}
-            {canStop && onStop ? <DropdownMenu.Item className="browser-menu__item" aria-label="Stop browser operation" onSelect={() => onStop()}><ThemeActionStopIcon size={12} aria-hidden="true" /><span>Stop operation</span></DropdownMenu.Item> : null}
             {onOpenTimeline ? <DropdownMenu.Item className="browser-menu__item" aria-label="Open browser activity timeline" onSelect={() => onOpenTimeline()}><ThemeObjectHistoryIcon size={13} aria-hidden="true" /><span>Activity</span></DropdownMenu.Item> : null}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
@@ -342,7 +353,7 @@ export function BrowserOperationStatus({
         aria-label={`Review checkpoint · ${target}`} title={`Review checkpoint · ${target}`}
         onClick={() => onOpenTaskRun(taskRun.assetId, taskRun.version)}>Review</button> : null}
       {canTakeControl && onTakeControl ? <button type="button" className="browser-operation-status__trigger"
-        aria-label="Take control of Browser" title="Take control of Browser" onClick={() => onTakeControl()}>
+        aria-label="Take control of Browser" title={takeHint} aria-description={takeHint} onClick={() => onTakeControl()}>
         <ThemeActionPanIcon size={14} aria-hidden="true" />
       </button> : null}
       {canCreateAgent && !canGiveControl && !candidatesUnconfirmed && onCreateAgent ? <button type="button" className="browser-operation-status__trigger"
@@ -371,7 +382,7 @@ export function BrowserOperationStatus({
         {canCreateAgent && onConfigureAgent ? <DropdownMenu.Item className="browser-menu__item" disabled={creatingAgent} onSelect={onConfigureAgent}><ThemeObjectAgentIcon size={14} aria-hidden="true" /><span>New Agent options…</span></DropdownMenu.Item> : null}
       </DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root> : null}
       {canReturnControl && onReturnControl ? <button type="button" className="browser-operation-status__trigger"
-        aria-label={returnLabel} title={returnLabel} disabled={handingOffAgent} aria-busy={handingOffAgent} onClick={() => onReturnControl()}>
+        aria-label={returnLabel} title={`${returnLabel} · ${handoffHint}`} aria-description={handoffHint ?? undefined} disabled={handingOffAgent} aria-busy={handingOffAgent} onClick={() => onReturnControl()}>
         <ThemeActionReturnControlIcon size={14} aria-hidden="true" />
       </button> : null}
     </span>
