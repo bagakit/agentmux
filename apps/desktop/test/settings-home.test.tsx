@@ -243,3 +243,74 @@ it('keeps the compact overview bound to the saved mode and the full original des
   await dom.click('[data-settings-section="toolkit"]')
   expect(node('.settings-content__title').textContent).toBe('Toolkit Library')
 })
+
+it.each([
+  ['Providers', 'agents:providers'],
+  ['Executors', 'agents:executors'],
+  ['Workflows', 'goals:goal-workflows']
+])('opens the exact subpage %s first and returns to its result without a missing-field error', async (title, target) => {
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  await query(title)
+  const first = node('[data-settings-search-results] button')
+  expect(first.dataset.settingsSearchResult).toBe(target)
+  await act(async () => first.click())
+  expect(node('.settings-content__title').textContent).toBe(title)
+  expect(node('nav [aria-current="page"]').dataset.settingsTarget).toBe(target.split(':')[0])
+  expect(node('.settings-content__header .settings-search-return').querySelector('[role="status"]')).toBeNull()
+  await dom.click('.settings-search-return button')
+  expect(document.activeElement).toBe(node('[data-settings-search-results] button'))
+})
+
+it('restores the Goals view opened from Overview after searching within its Workflows child', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  await dom.click('[data-settings-directory] [data-settings-section="goals"]')
+  const pane = node('[data-settings-pane="goals"]')
+  pane.scrollTop = 135
+  await query('Workflow dispatch limits')
+  await dom.click('[data-settings-search-result="goals:goal-workflow-budget"]')
+  expect(node('.settings-content__title').textContent).toBe('Workflows')
+  await dom.click('[aria-label="Clear settings search"]')
+  expect(node('nav [aria-current="page"]').dataset.settingsTarget).toBe('goals')
+  expect(node('.settings-content__title').textContent).toBe('Goals')
+  expect(node('[data-settings-pane="goals"]')).toBe(pane)
+  expect(pane.scrollTop).toBe(135)
+})
+
+it.each(['[data-settings-domain-toggle="Infra"]', '[data-settings-group-toggle="cluster"]'])('reveals a directory destination after reopening %s exactly once', async toggle => {
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  const nav = node('nav[aria-label="Settings sections"]')
+  const row = node('nav [data-settings-target="hosts"]')
+  Object.defineProperty(nav, 'clientHeight', { configurable: true, value: 400 })
+  nav.getBoundingClientRect = () => new DOMRect(0, 0, 220, 400)
+  row.getBoundingClientRect = () => new DOMRect(0, 1000 - nav.scrollTop, 220, 28)
+  await dom.click(toggle)
+  await dom.click('[data-settings-directory] [data-settings-section="hosts"]')
+  expect(row.closest('[hidden]')).toBeNull()
+  expect(row.getBoundingClientRect().bottom).toBe(400)
+  nav.scrollTop = 20
+  await dom.click('[data-settings-group-toggle="messages"]')
+  expect(nav.scrollTop).toBe(20)
+})
+
+it('waits for the actual Node identity before locating its monitoring disclosure', async () => {
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  const owner = { runtimeId: 'local-runtime', ownerInstanceId: 'local-instance', alias: 'local' }
+  vi.spyOn(api.nodePublishing, 'call').mockImplementation(async () => {
+    await wait
+    return { node: owner, policyRevision: 'revision', resourcesShared: false, roots: [], landing: null } as never
+  })
+  vi.spyOn(api.nodePublishing, 'owner').mockResolvedValue({ node: owner, policyRevision: 'revision', operation: null,
+    policy: { alias: 'local', shareResources: false, allowedPaths: [], deniedPaths: [], defaultPath: null } } as never)
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  await query('Node')
+  await dom.click('[data-settings-search-result="network-node:monitoring"]')
+  await vi.waitFor(() => expect(dom.container.querySelector('.network-node-identity')).toBeTruthy())
+  const warning = () => dom.container.querySelector('.settings-search-return [role="status"]')
+  expect(warning()).toBeNull()
+  await act(async () => release())
+  const monitor = node<HTMLDetailsElement>('[data-settings-field="monitoring"]')
+  expect(monitor.open).toBe(true)
+  expect(monitor.hasAttribute('data-settings-search-highlight')).toBe(true)
+  expect(warning()).toBeNull()
+})

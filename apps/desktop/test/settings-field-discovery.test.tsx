@@ -287,14 +287,7 @@ it('every production static target reaches its connected original Pane location 
     throw new Error(`Unexpected Capsule mutation: ${method}`)
   }) as CapsulePort['call'])
   await dom.render(<SettingsPanel onClose={() => {}} />)
-  // Only service-owned identity reads are prepared here. Effect-owned navigation, including
-  // Remote Prepare and local incoming, must still reveal and focus on its first explicit selection.
-  await dom.click('[data-settings-target="network-node"]')
-  await vi.waitFor(() => expect(connected('[data-settings-pane="network-node"] [data-settings-field="publishing"]')).toBeTruthy())
-  await dom.click('[data-settings-target="hosts"]')
-  await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('.mesh-overview-actions button')].find(button => button.textContent === 'Gateway')!.click())
-  await vi.waitFor(() => expect(connected('[data-settings-pane="hosts"] [data-settings-field="mesh-configuration"]')).toBeTruthy())
-  await dom.click('[data-settings-target="overview"]')
+  // Search is the first visit, including for code-split editors and their identity reads.
   const contributions = settingsModules.filter(module => (module as SettingsModule).id !== 'fixture')
     .flatMap(module => (module as SettingsModule).searchTargets?.map(target => ({ module, target })) ?? [])
   expect(contributions.length).toBeGreaterThan(40)
@@ -303,6 +296,9 @@ it('every production static target reaches its connected original Pane location 
     await dom.click(result(`${module.id}:${target.id}`))
     const pane = connected<HTMLElement>(`[data-settings-pane="${module.id}"]`)
     expect(pane.hidden).toBe(false)
+    for (let attempt = 0; attempt < 100 && pane.querySelector('[data-settings-editor-state="loading"], [data-settings-target-pending]'); attempt++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    }
     expect(pane.querySelectorAll(`[data-settings-field="${target.id}"]`), `${module.id}:${target.id} (${target.title}); mounted fields: ${[...pane.querySelectorAll<HTMLElement>('[data-settings-field]')].map(node => node.dataset.settingsField).join(', ')}`).toHaveLength(1)
     const location = connected(`[data-settings-field="${target.id}"]`, pane)
     expect(location.closest('[hidden], [inert]')).toBeNull()

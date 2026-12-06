@@ -86,10 +86,14 @@ it('actual Settings RadioItems preserve the authored numeric draft through every
   expect(menu()).not.toBeNull()
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
   const expected = ['Overview', ...settingsNavGroups('').flatMap(group => group.items.flatMap(item =>
-    [item.title, ...('subpages' in item ? item.subpages.map(child => child.title) : [])]))]
+    [('branch' in item ? item.branch : '') + item.title, ...('subpages' in item ? item.subpages.map(child => child.title) : [])]))]
   expect(expected.length).toBeGreaterThan(1)
   expect(items.map(item => item.textContent)).toEqual(expected)
-  expect([...document.querySelectorAll('.settings-section-menu__label')].map(item => item.textContent)).toEqual(settingsNavGroups('').map(group => group.title))
+  const groups = settingsNavGroups('')
+  expect([...document.querySelectorAll('.settings-menu-domain')].map(group => group.getAttribute('aria-label')))
+    .toEqual([...new Set(groups.map(group => group.domain))])
+  expect([...document.querySelectorAll('.settings-section-menu__label')].map(item => item.textContent))
+    .toEqual(groups.filter(group => group.title !== group.domain && group.title !== group.items[0]?.title).map(group => group.title))
   await browse(font(), picker(), items, '18', null)
   expect(dom.container.querySelector('.settings-content__header h2')!.textContent).toBe('Appearance')
   expect(dom.container.querySelector<HTMLButtonElement>('[data-settings-pane="appearance"] .primary-button')!.disabled).toBe(false)
