@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import type { AppConfig, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { ComposerFileReferences } from '../src/renderer/src/components/ComposerFileReferences'
+import { LauncherSecondarySurfaces } from '../src/renderer/src/components/LauncherSecondarySurfaces'
 import { launcherWorkspacePath, useAppStore, warmTerminalKey } from '../src/renderer/src/store'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -142,6 +144,32 @@ it('Store launchAgent rejects a Topic moved while its launch facts are being rea
   expect(useAppStore.getState().agentComposerDrafts['topic-region']).toBe('Keep the complete Topic draft')
 })
 
+it.each([
+  ['launchTerminal', 'read error'],
+  ['launchTerminal', 'moved'],
+  ['promoteWarmTerminal', 'read error'],
+  ['promoteWarmTerminal', 'moved']
+] as const)('rejects a stale Topic Launcher render path before %s after %s', async (operation, mutation) => {
+  const tab = mountTopicLauncher()
+  const renderPath = launcherWorkspacePath(useAppStore.getState(), scratch, topicId)
+  expect(renderPath).toBe(topicPath)
+  const changedTopic = mutation === 'read error'
+    ? { ...topic, readError: 'Topic directory unavailable' }
+    : { ...topic, physicalDirectoryPath: topicPath + '-moved' }
+  useAppStore.setState({
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, revision: snapshot.revision + 1, topics: [changedTopic] } }
+  })
+  const launch = vi.spyOn(api.sessions, 'launchTerminal')
+
+  const opening = operation === 'launchTerminal'
+    ? useAppStore.getState().launchTerminal('work-context-group', { tabId: tab.id, regionId: 'topic-region' }, renderPath!)
+    : useAppStore.getState().promoteWarmTerminal('work-context-group', { tabId: tab.id, regionId: 'topic-region' }, renderPath!)
+
+  await expect(opening).rejects.toThrow(/Topic directory is unconfirmed/i)
+  expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().tabs[tab.id]?.regions['topic-region']).toMatchObject({ kind: 'launcher' })
+})
+
 it('work-context keeps prewarm, retry and release on the same physical cwd', async () => {
   const launch = vi.spyOn(api.sessions, 'launchTerminal')
     .mockRejectedValueOnce(new Error('temporary host failure'))
@@ -198,6 +226,43 @@ it('work-context promotes a Topic Launcher without falling back to Scratch root'
   await useAppStore.getState().promoteWarmTerminal('work-context-group', { tabId: tab.id, regionId: 'topic-region' })
   expect(launch).toHaveBeenCalledOnce()
   expect(launch.mock.calls[0]![0].workspacePath).toBe(topicPath)
+})
+
+it('real LauncherSecondarySurfaces sends the confirmed Topic cwd through the Store Terminal owner', async () => {
+  const tab = mountTopicLauncher()
+  const launch = vi.spyOn(api.sessions, 'launchTerminal').mockResolvedValue(shell('real-consumer') as never)
+  await dom.render(<LauncherSecondarySurfaces workspace={scratch} workspacePath={topicPath} tabGroupId="work-context-group"
+    launcherRef={{ tabId: tab.id, regionId: 'topic-region' }} launcherId="region:topic-region"
+    sections={{ agents: 'expanded', terminal: 'expanded', browser: 'collapsed', note: 'collapsed' }}
+    onSectionChange={vi.fn()} warmPreview={{ session: null, pending: false, slotHeld: false, state: 'idle' }}
+    terminalThemeId={undefined} terminalFontSize={12} visible busy={null}
+    projectTools={{ warmTerminal: true, mote: true, browser: true, note: true }}
+    onRun={async (_kind, action) => { await action() }} />)
+  const open = dom.container.querySelector<HTMLButtonElement>('[data-agentmux-action="claim-reusable-terminal"]')
+  expect(open).toBeDefined()
+  await act(async () => open!.click())
+  expect(launch).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: topicPath }))
+})
+
+it('real LauncherSecondarySurfaces keeps its Launcher and draft when the Topic cwd becomes stale before Terminal click', async () => {
+  const tab = mountTopicLauncher()
+  const launch = vi.spyOn(api.sessions, 'launchTerminal')
+  await dom.render(<LauncherSecondarySurfaces workspace={scratch} workspacePath={topicPath} tabGroupId="work-context-group"
+    launcherRef={{ tabId: tab.id, regionId: 'topic-region' }} launcherId="region:topic-region"
+    sections={{ agents: 'expanded', terminal: 'expanded', browser: 'collapsed', note: 'collapsed' }}
+    onSectionChange={vi.fn()} warmPreview={{ session: null, pending: false, slotHeld: false, state: 'idle' }}
+    terminalThemeId={undefined} terminalFontSize={12} visible busy={null}
+    projectTools={{ warmTerminal: true, mote: true, browser: true, note: true }}
+    onRun={async (_kind, action) => { try { await action() } catch {} }} />)
+  const open = dom.container.querySelector<HTMLButtonElement>('[data-agentmux-action="claim-reusable-terminal"]')
+  expect(open).toBeDefined()
+  useAppStore.setState({
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, revision: snapshot.revision + 1, topics: [{ ...topic, physicalDirectoryPath: topicPath + '-moved' }] } }
+  })
+  await act(async () => open!.click())
+  expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().tabs[tab.id]?.regions['topic-region']).toMatchObject({ kind: 'launcher' })
+  expect(useAppStore.getState().agentComposerDrafts['topic-region']).toBe('Keep the complete Topic draft')
 })
 
 it('work-context keeps the file picker inside the Topic logical directory', async () => {
