@@ -207,6 +207,7 @@ import { presentKnowledgeSurface } from './lib/knowledge-surface-navigation'
 import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readRecallLinkPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved, desktopSpaceInputReceived, observeLaterDesktopInput } from './lib/desktop-presentation'
 import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, type NotebookRecovery } from './lib/notebook-library'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { confirmsDirectoryTopic } from './lib/directory-topic-location'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
 import { directoryIdentity, originalTopicAddress, spaceZoneMembership, topicSpatialAddress, workspaceZoneId, homeZoneId } from '../../shared/space-addresses'
 import type { DemandAlignmentProposal, DemandGroundingProposal } from '@agentmux/demand/goals'
@@ -14098,7 +14099,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (scratchTopicId && !expectedTopicPath) {
       throw new Error('The original Topic directory is unconfirmed. Its Launcher and complete draft are retained; refresh the Topic before launching Agent.')
     }
-    const assertScratchTopicStillConfirmed = () => {
+    const directoryZone = targetTab.space?.zoneId
+    const directoryTopic = directoryZone && state.spaceZoneBindings[directoryZone]?.resource?.projectTopic
+    const assertLaunchTopicStillConfirmed = () => {
+      if (directoryZone && directoryTopic) {
+        const current = get()
+        const resource = current.config?.workspaces.find(item => item.id === resourceWorkspace.id)
+        if (!resource || resource.closeout || resource.hostId !== resourceWorkspace.hostId || resource.path !== resourceWorkspace.path ||
+            current.tabs[tabId]?.space?.zoneId !== directoryZone ||
+            !confirmsDirectoryTopic(current.spaceZoneBindings[directoryZone], resource, directoryTopic.topicId)) {
+          throw new Error('The original Topic directory is unconfirmed. Restore its registered Workspace and retry from this Launcher. Your draft is kept.')
+        }
+      }
       if (!scratchTopicId || !expectedTopicPath) return
       const current = get()
       const currentWorkspace = current.config?.workspaces.find(item => item.id === resourceWorkspace.id)
@@ -14137,7 +14149,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const retainedBirth = get().pendingAgentLaunches[sessionId]?.request
     const inputEpoch = retainedBirth?.createOperationId === createOperationId && retainedBirth.hostId === executionHostId
       ? retainedBirth.inputEpoch : pmo?.intent.creationOperationId !== undefined ? pmo.intent.inputEpoch : await api.sessions.readInputEpoch(executionHostId) ?? undefined
-    assertScratchTopicStillConfirmed()
+    assertLaunchTopicStillConfirmed()
     let reachRequest: AgentLaunchInput | undefined = sourceStart ? {
       executorId, executorRevision: sourceStart.executor.configRevision, hostId: executionHostId,
       workspacePath: sourceStart.selection.coordinator.homeDirectory, agentSessionId: sessionId, createOperationId,
@@ -14187,7 +14199,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         throw error
       }
     }
-    assertScratchTopicStillConfirmed()
+    assertLaunchTopicStillConfirmed()
     const live = get(), liveTargetTab = launcher ? live.tabs[tabId] : targetTab
     const liveLayout = live.layouts[displayWorkspaceId!]
     if (!liveTargetTab || launcher && liveTargetTab.regions[regionId] !== launcherSurface ||
@@ -14239,10 +14251,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (!ownsSessionLaunch(findWorkbenchRegion(get().tabs, regionId)?.surface, 'agent', sessionId))
           throw new Error('The original Reach workface changed before dispatch. Its complete C/L intention is retained; no replacement was sent.')
       }
-      assertScratchTopicStillConfirmed()
+      assertLaunchTopicStillConfirmed()
       if (scratchTopicId && targetTab.topicPreparation === 'mote') {
         await api.scratch.ensureMote(resourceWorkspace.id, scratchTopicId)
-        assertScratchTopicStillConfirmed()
+        assertLaunchTopicStillConfirmed()
         if (!ownsSessionLaunch(findWorkbenchRegion(get().tabs, regionId)?.surface, 'agent', sessionId)) {
           set(current => discardPendingAgentLaunch(current, sessionId))
           return
