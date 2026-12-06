@@ -73,4 +73,6 @@
 .project-worktree-trial label { display: grid; gap: var(--sp-1); color: var(--text-3); }
 .project-worktree-trial button { text-align: center; }
 .project-worktree-trial button[type=submit] { background: var(--surface-3); font-weight: 600; color: var(--text); }
+.project-session-actions { min-width: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); }
+.project-session-actions .project-session-add { justify-self: start; color: var(--text); background: var(--surface-2); }
 .project-linked-view > button:last-child { flex: none; background: var(--surface-2); }

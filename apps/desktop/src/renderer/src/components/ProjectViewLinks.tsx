@@ -14,6 +14,7 @@ import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { projectWorkfaceLocations, type ProjectLocationChoice } from '../lib/project-navigation'
 import { workspaceZoneContext, type WorkspaceZoneContext } from '../lib/workspace-zone-context'
 import { spatialSources, workspaceZoneId } from '../../../shared/space-addresses'
+import { selectedAgentSession, uniqueSessionPresentation } from '../lib/session-presentation'
 import { useAppStore } from '../store'
 
 const Refresh = semanticIconComponent('action.refresh')
@@ -108,6 +109,21 @@ function address(zone: AgentMuxZoneFact, workspace: WorkspaceRecord | undefined,
 
 function describe(target: Resource) {
   return target.hostId + ' · ' + target.zonePath
+}
+
+function sharedSession(state: ReturnType<typeof useAppStore.getState>, link: ProjectSessionLink, spaceId: string) {
+  const target = link.target
+  const surface = state.tabs[target.tabId]?.regions[target.regionId]
+  if (surface?.kind !== 'agent' || surface.phase !== 'attached') return
+  const session = selectedAgentSession(state.sessions, {
+    hostId: target.hostId, sessionId: target.agentSessionId, presentationSessionId: surface.sessionId
+  })
+  if (session?.control.run.runId !== target.runId) return
+  const placed = workbenchSelectionCatalog(state).locations.some(location =>
+    location.spaceId === (link.targetSpaceId ?? spaceId) && location.zoneId === target.zoneId &&
+    location.tabId === target.tabId && location.regionId === target.regionId &&
+    location.displayWorkspaceId === target.displayWorkspaceId && location.groupId === target.groupId)
+  return placed ? session : undefined
 }
 
 // Only the expanded selector reads references. All focus changes go through the existing navigation owner.
@@ -319,8 +335,7 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
       const destinationSpaceId = link.targetSpaceId ?? spaceId
       const from = state.workbenchSpaceSelection
       if (!from) throw new Error('Select the original view before navigating.')
-      const session = state.sessions.find(value => value.id === link.target.agentSessionId)
-      if (session?.kind !== 'agent' || session.control.run.runId !== link.target.runId)
+      if (!sharedSession(state, link, spaceId))
         throw new Error('The shared Session occurrence changed. Its original Session and Run remain available.')
       const result = await state.executeControl({
         schemaVersion: 5,
@@ -359,6 +374,54 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
         }]
       })
     } catch (error) { useAppStore.getState().reportError(error) }
+  }
+
+  async function showSessionHere(link: ProjectSessionLink) {
+    if (saving) return
+    setSaving(true)
+    setNotice(undefined)
+    const requestId = mintObjectId()
+    try {
+      const state = verify()
+      const from = state.workbenchSpaceSelection
+      const groupId = from && (from.groupId ?? state.layouts[from.workspaceId]?.activeGroupId)
+      if (!from || !groupId || from.sourceRuntimeId)
+        throw new Error('Select a display group in the destination Topic.')
+      const destination = { spaceId, zoneId: source.zoneId, displayWorkspaceId: from.workspaceId, groupId, newTab: true }
+      const authorize = () => {
+        const current = useAppStore.getState()
+        const selected = current.workbenchSpaceSelection
+        const zone = workspaceZoneContext(current, workspace).zones.find(item => item.zoneId === source.zoneId)
+        return active.current && selected?.spaceId === spaceId && selected.zoneId === source.zoneId && !selected.sourceRuntimeId &&
+          selected.workspaceId === from.workspaceId && selected.tabId === from.tabId && selected.regionId === from.regionId &&
+          (selected.groupId ?? current.layouts[from.workspaceId]?.activeGroupId) === groupId &&
+          zone?.projectTopic?.topicId === source.projectTopic?.topicId && zone?.workspaceId === source.workspaceId &&
+          zone.hostId === source.hostId && zone.directoryPath === source.directoryPath &&
+          Boolean(sharedSession(current, link, spaceId))
+      }
+      const key = projectLinkKeyForSpace(link, spaceId)
+      const latest = await api.topics.call('topic.project.links', scope)
+      if (!latest.links.some(item => projectLinkKeyForSpace(item, spaceId) === key) || !authorize())
+        throw new Error('The link, original Session or destination Topic has changed.')
+      const { agentSessionId, hostId, runId } = link.target
+      const result = await state.executeControl({
+        schemaVersion: 5, requestId, operation: 'agent.open', content: { kind: 'agent-session', agentSessionId },
+        destination, focus: true
+      }, undefined, { authorize, expectedAgentHostId: hostId, expectedAgentRunId: runId })
+      if (result.operation !== 'agent.open' || result.outcome !== 'opened' || result.agent?.agentSessionId !== agentSessionId ||
+          result.agent.hostId !== hostId || result.agent.runId !== runId || result.to?.spaceId !== spaceId ||
+          result.to.zoneId !== source.zoneId || result.to.displayWorkspaceId !== from.workspaceId || result.to.groupId !== groupId ||
+          result.to.regionId === link.target.regionId) {
+        throw new Error(result.operation === 'agent.open' && result.issues[0]?.message || 'The new Session view is unconfirmed.')
+      }
+      setNotice('New Tab opened. Both views use the same Session.')
+    } catch (cause) {
+      const message = [presentError(cause), 'Refresh links and check the Topic tabs before retrying.', requestId].join(' ')
+      if (active.current) setNotice(message)
+      else useAppStore.getState().reportError(new Error(message))
+    } finally {
+      if (active.current) setSaving(false)
+    }
   }
 
   const locationPicker = pendingLocation && <div className="project-link-location-picker" role="group" aria-label="Choose exact workface">
@@ -420,20 +483,17 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
         candidates.set(JSON.stringify([binding.spaceId, zone.zoneId]), { target, name })
       }
     }
-    for (const tab of Object.values(state.tabs)) {
-      if (!tab.space || tab.space.zoneId === source.zoneId && tab.space.spaceId === spaceId) continue
-      const layout = state.layouts[tab.workspaceId]
-      const group = layout?.groups.find(value => value.tabOrder.includes(tab.id))
-      if (!group) continue
-      for (const surface of Object.values(tab.regions)) {
-        if (surface.kind !== 'agent') continue
-        const session = state.sessions.find(value => value.kind === 'agent' && value.id === surface.sessionId)
-        if (!session) continue
-        const link: ProjectSessionLink = { kind: 'session', targetSpaceId: tab.space.spaceId, share: 'session',
-          target: { hostId: session.control.hostId, agentSessionId: session.id, runId: session.control.run.runId,
-            zoneId: tab.space.zoneId, tabId: tab.id, regionId: surface.regionId, displayWorkspaceId: tab.workspaceId, groupId: group.id } }
-        sessionCandidates.set(projectLinkKeyForSpace(link, spaceId), { link, name: session.label })
-      }
+    for (const location of workbenchSelectionCatalog(state).locations) {
+      const { spaceId: targetSpaceId, zoneId, tabId, regionId, groupId, displayWorkspaceId } = location
+      if (!zoneId || !targetSpaceId || zoneId === source.zoneId || state.tabs[tabId]?.space?.spaceId !== targetSpaceId) continue
+      const surface = state.tabs[tabId]?.regions[regionId]
+      if (surface?.kind !== 'agent' || surface.phase !== 'attached') continue
+      const session = uniqueSessionPresentation(state.sessions, surface.sessionId)
+      if (session?.kind !== 'agent' || session.hostId !== session.control.hostId) continue
+      const { hostId, agentSessionId, run } = session.control
+      const link: ProjectSessionLink = { kind: 'session', targetSpaceId, share: 'session',
+        target: { hostId, agentSessionId, runId: run.runId, zoneId, tabId, regionId, displayWorkspaceId, groupId } }
+      sessionCandidates.set(projectLinkKeyForSpace(link, spaceId), { link, name: session.label })
     }
   }
   const links = listing?.links.filter(link => link.kind === 'workface') ?? []
@@ -601,10 +661,16 @@ export function ProjectViewLinks({ workspace, context, source, observedRepoPath 
       })}
       {sessionLinks.map(link =>
         <div className="project-linked-view" key={projectLinkKey(link)}>
-          <button type="button" className="project-link-target" onClick={() => void jumpSession(link)}>
-            <strong>Open shared Session · session →</strong>
-            <small>{link.target.hostId} · {link.target.agentSessionId} · Run {link.target.runId}</small>
-          </button>
+          <div className="project-session-actions">
+            <button type="button" className="project-link-target" onClick={() => void jumpSession(link)}
+              title={`${link.target.hostId} · ${link.target.agentSessionId} · Run ${link.target.runId}`}>
+              <strong>Open shared Session →</strong>
+              <small>{sessionCandidates.get(projectLinkKeyForSpace(link, spaceId))?.name ?? link.target.agentSessionId} · {link.target.hostId}</small>
+            </button>
+            <button type="button" className="project-session-add" disabled={saving}
+              title="Open a new Tab here. Both views use the same conversation and execution directory."
+              onClick={() => void showSessionHere(link)}>Show in this Topic</button>
+          </div>
           <button type="button" disabled={saving || !!issue} title="Remove this link and keep the Session"
             onClick={() => void request('remove', link)}>Unlink</button>
         </div>

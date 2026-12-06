@@ -64,6 +64,7 @@ export type SpatialControlPorts = {
 /** Local UI context, separate from the public spatial request and user prompt. */
 export type SpatialControlOptions = { agentMuxNote?: string; purpose?: SpatialRequestBinding['purpose']; recovery?: SpatialRequestBinding['recovery']; browserAgent?: SpatialRequestBinding['browserAgent']; authorize?: (launch?: AgentLaunchInput) => boolean; fileOpenIntent?: 'default' | 'source'; fileInputPolicy?: 'preserve' | 'target';
   executorRevision?: string
+  expectedAgentHostId?: string
   expectedAgentRunId?: string
   /** Local display order: a new Tab goes right after this exact Tab when it is in the target Group. */
   besideTabId?: string
@@ -747,8 +748,10 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
         executorId = forkParent.executorId
         if (!ports.get().config!.executors[executorId]) failure('AGENT_EXECUTOR_NOT_CONFIGURED', 'The source Executor is no longer configured.')
       } else {
-        const existingSession = observedAgent(ports.get().sessions, sessionId)
+        const existingSession = observedAgent(ports.get().sessions, sessionId, options?.expectedAgentHostId)
         if (!existingSession) failure('AGENT_SESSION_UNKNOWN', 'The existing Agent Session is not currently observed.')
+        if (options?.expectedAgentRunId !== undefined && existingSession.control.run.runId !== options.expectedAgentRunId)
+          failure('SPACE_SOURCE_CHANGED', 'The requested Session Run changed. The original view is kept.')
         existingAgent = existingSession
         report.agent = snapshotFact(existingSession)
       }
@@ -873,6 +876,14 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
         spaceId: request.destination.spaceId!, zoneId, tabId: placed.tabId, regionId: placed.regionId,
         displayWorkspaceId: placed.displayWorkspaceId, groupId: placed.groupId
       } } } })
+    }
+    // The first save persists the intent only. Recheck a Run-specific view
+    // before adding the Region to the durable layout, after all awaited work.
+    if (operation === 'agent.open' && request.content.kind === 'agent-session' && options?.expectedAgentRunId !== undefined) {
+      const current = observedAgent(ports.get().sessions, sessionId, executionHostId ?? undefined)
+      if (!current || current.id !== existingAgent?.id || current.control.run.runId !== options.expectedAgentRunId ||
+          options.authorize && !options.authorize())
+        failure('SPACE_SOURCE_CHANGED', 'The original Session or selected location changed. No new view was added.')
     }
     const target = destination!
     if (ports.closing(target.address.tabId)) failure('SPACE_TARGET_CLOSING', 'The target Tab is closing.')
