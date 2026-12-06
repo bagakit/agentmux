@@ -8,7 +8,7 @@ import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { RecallIntroduction } from './SettingsConceptIntro'
 import { useSettingDraftRecord } from './use-setting-draft'
 import '../../styles/settings-workflows.css'
-import { useAppStore } from '../../store'
+import { applyNotesStorageSnapshot, useAppStore } from '../../store'
 import { api } from '../../lib/api'
 import type { NotesStorageInspection, NotesStorageChange } from '@agentmux/core/notebook-store'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
@@ -46,20 +46,22 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
     }).catch(error => { if (current) setLibrary({ issue: String(error) }) })
     return () => { current = false }
   }, [libraryAttempt])
-  async function inspectDirectory(refresh: boolean) {
+  async function inspectDirectory(refresh: boolean, submitted = intent, failure: string | null = null) {
     const request = ++inspection.current
     try {
-      if (refresh) await useAppStore.getState().refreshNotesStorage()
       // A historical commit may still have pending cleanup. Inspect both views before unlocking.
-      const original = intent && (await api.notesStorage.inspect(intent.operationId)).operation
+      const original = submitted && (await api.notesStorage.inspect(submitted.operationId)).operation
       const value = await api.notesStorage.inspect()
       if (request !== inspection.current) return
       setStorage(value)
-      setDirectoryIssue(null)
-      if (original?.phase === 'committed' && original.kind === 'move') setProposed(null)
+      const committed = original?.phase === 'committed'
+      const complete = committed && value.operation?.operationId !== original.operationId
+      setDirectoryIssue(complete ? null : failure)
+      if (committed && original.kind === 'move') setProposed(null)
       setIntent(value.operation ?? (original?.phase === 'prepared' ? original : null))
+      if (refresh || committed) await applyNotesStorageSnapshot(value)
     } catch (error) {
-      if (request === inspection.current) setDirectoryIssue(String(error))
+      if (request === inspection.current) setDirectoryIssue(failure ? failure + ' ' + String(error) : String(error))
     }
   }
   useEffect(() => {
@@ -81,12 +83,9 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
       setIntent(null)
       await useAppStore.getState().refreshNotesStorage()
     } catch (error) {
-      setDirectoryIssue(error instanceof Error ? error.message : String(error))
-      try {
-        const actual = await api.notesStorage.inspect(operationId)
-        setStorage(actual)
-        setIntent(actual.operation)
-      } catch { /* Keep the submitted operation until its original result can be inspected. */ }
+      const failure = error instanceof Error ? error.message : String(error)
+      setDirectoryIssue(failure)
+      await inspectDirectory(false, original, failure)
     } finally { setMoving(false) }
   }
   const saved = resolveNotesPreferences(preferences)

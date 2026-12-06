@@ -76,6 +76,7 @@ type Run = {
 }
 
 type Use = { browserId: string; tabId: string; title: string; url: string; state: 'open' | 'saved' }
+const EMPTY_USAGE = { byProfile: new Map<string, Use[]>(), openCounts: new Map<string, number>() }
 
 /** Close Settings, then select the exact Browser Region; selection is refused while Settings covers the workbench. */
 async function showBrowser(use: Use, onClose: () => void): Promise<void> {
@@ -108,12 +109,14 @@ function detailLine(profile: BrowserProfileSummary): string {
 /** Settings › Browser Profiles: every Profile in one list, one Profile edited in place beside it. */
 export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpenBrowserUse }: { active: boolean; onClose?: () => void; onOpenBrowserUse?: () => void }) {
   const list = useBrowserProfiles(active)
-  const tabs = useAppStore(state => state.tabs)
+  const [showTrash, setShowTrash] = useState(false)
+  const tabs = useAppStore(state => active && !showTrash ? state.tabs : null)
   // The Profile switch only narrows the global one, so the editor says when the global switch already keeps Agents out.
   const automation = useAppStore(state => state.config?.browser?.agentAutomation === true)
   const exitCheckUrl = useAppStore(state => state.config?.browser?.exitCheckUrl ?? '')
   // Derive each Browser's use once; adding unrelated Profiles does not rescan pages.
-  const usage = useMemo(() => {
+  const visibleUsage = useMemo(() => {
+    if (!tabs) return null
     const byProfile = new Map<string, Use[]>(), openCounts = new Map<string, number>()
     for (const tab of Object.values(tabs)) for (const surface of workbenchSurfaces(tab)) {
       if (surface.kind !== 'browser') continue
@@ -128,19 +131,22 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
     }
     return { byProfile, openCounts }
   }, [tabs])
+  // Retain only the last rendered usage rows while hidden, never a snapshot of the full workbench.
+  const lastUsage = useRef(EMPTY_USAGE)
+  useLayoutEffect(() => { if (visibleUsage) lastUsage.current = visibleUsage }, [visibleUsage])
+  const usage = visibleUsage ?? lastUsage.current
   const profiles = list.profiles ?? []
   const folders = list.folders ?? []
   const hueAssignment = useMemo(() => assignProfileHues(profiles), [list.profiles])
-  const [showTrash, setShowTrash] = useState(false)
   const retainedEditor = useRef<BrowserProfileSummary | null>(null)
   const [restoredTarget, setRestoredTarget] = useState<{ id: string; label: string } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const { view, setView, narrow, host, editor, rememberFocus, openEditor } = useSettingsLibraryView(active, 'editor', 720)
-  // A completed create or recycle must never redirect a later selection, even A → B → A.
+  // Only the latest action may open an editor. A return to the library need not change the selected ID.
   const navigation = useRef(0)
-  useLayoutEffect(() => { navigation.current++ }, [selectedId, showTrash, active])
+  useLayoutEffect(() => { navigation.current++ }, [selectedId, view, showTrash, active])
   function trackNavigation() {
-    const selection = navigation.current
+    const selection = ++navigation.current
     return () => navigation.current === selection
   }
   const [returnFocus, setReturnFocus] = useState<{ id: string | null } | null>(null)
@@ -187,6 +193,18 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
     }
   }) as Run
   const [renameRequest, setRenameRequest] = useState<string | null>(null)
+  function announceAddition(message: string) {
+    setNotice(message + ' Select it in Profiles to edit its settings.')
+    setCopyTarget(null)
+    setRestoredTarget(null)
+  }
+  async function importProfile(token: string, label: string) {
+    const stillHere = trackNavigation()
+    const imported = await api.browser.importProfile(token, label)
+    if (!stillHere()) return announceAddition(`Imported “${imported.label}”.`)
+    setSelectedId(imported.id)
+    setView('editor')
+  }
   const create = async () => {
     const stillHere = trackNavigation()
     const taken = new Set(profiles.map(profile => profile.label))
@@ -195,11 +213,7 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
     const label = `Profile ${n}`
     let created: string | null = null
     if (await run('create', async () => { const result = await submitProfileCreation({ operation: 'browser.profile.create', label }); created = result.creation.receipt!.createdId; if (result.creation.current.state !== 'present') throw new Error('The original created Profile is now ' + result.creation.current.state + '. Its creation receipt is retained.') })) {
-      if (!stillHere()) {
-        setNotice(`Created “${label}”. Select it in Profiles to edit its settings.`)
-        setCopyTarget(null)
-        return
-      }
+      if (!stillHere()) return announceAddition(`Created “${label}”.`)
       setSelectedId(created!); setView('editor'); setRenameRequest(created!)
     }
   }
@@ -226,7 +240,7 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
           {operations.get(null)?.busy === 'create' ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionCreateIcon size={13} />} New
         </button>
         <button className="small-button" type="button" onClick={() => setShowTrash(true)}>Recycled Profiles</button>
-        <ImportMenu disabled={busy !== null || !list.profiles} onImported={id => { setSelectedId(id); setView('editor') }} />
+        <ImportMenu disabled={busy !== null || !list.profiles} onImport={importProfile} />
       </div>
       {operations.get(null)?.error && <p className="browser-profiles-settings__service" role="alert">{operations.get(null)?.error}</p>}
       {notice ? <p className="browser-profiles-settings__service" role="status">{notice}{' '}
@@ -242,9 +256,9 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
         <button type="button" onClick={() => void textDrafts.checkpoint()}>Retry draft storage</button>
       </p> : null}
       <BrowserProfileTrash active={active && showTrash} folders={folders} onBack={backToProfiles} onRestored={(id, label) => { setRestoredTarget({ id, label }); setNotice(`Restored \"${label}\" with its original sign-ins and site data.`) }} />
-      <div className="settings-resource-split" hidden={showTrash}>
+      <div className="settings-resource-split" hidden={showTrash} onInputCapture={() => { navigation.current++ }}>
         <BrowserProfileLibrary list={list} active={active && !showTrash} selectedId={selected?.id ?? null} focusRequest={returnFocus} assignment={hueAssignment} openCounts={usage.openCounts} detailLine={detailLine}
-          onFocus={() => rememberFocus('library')} onSelect={id => { setSelectedId(id); openEditor(true) }} />
+          onFocus={() => rememberFocus('library')} onSelect={id => { navigation.current++; setSelectedId(id); openEditor(true) }} />
         <div ref={element => { editor.current = element }} className="settings-resource-editor" tabIndex={-1} onFocusCapture={() => rememberFocus('editor')}>
           {!selectedIsActive && selected ? <p className="browser-profiles-settings__service" role="status">This Profile is recycled. Its editor draft is kept. <button type="button" onClick={() => setShowTrash(true)}>Show recycled Profiles</button></p> : null}
           <div hidden={!selectedIsActive}>
@@ -585,7 +599,7 @@ function ProfileSites({ profile }: { profile: BrowserProfileSummary }) {
   )
 }
 
-function ImportMenu({ disabled, onImported }: { disabled: boolean; onImported(id: string): void }) {
+function ImportMenu({ disabled, onImport }: { disabled: boolean; onImport(token: string, label: string): Promise<void> }) {
   const [sources, setSources] = useState<Awaited<ReturnType<typeof api.browser.detectProfileImportSources>> | null>(null)
   const [state, setState] = useState<'idle' | 'detecting' | 'importing'>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -598,7 +612,7 @@ function ImportMenu({ disabled, onImported }: { disabled: boolean; onImported(id
   }
   const importFrom = async (token: string, label: string) => {
     setState('importing'); setError(null)
-    try { onImported((await api.browser.importProfile(token, label)).id) }
+    try { await onImport(token, label) }
     catch (cause) { setError(presentError(cause)) }
     finally { setState('idle') }
   }
