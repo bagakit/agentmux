@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { projectLinkKey, projectLinkKeyForSpace, sameTopicKnowledgeResource, type AgentMuxZoneFact, type ProjectLinkShare, type ProjectLinks, type ProjectSessionLink, type TopicKnowledgeResource } from '@agentmux/core/control'
@@ -62,6 +62,8 @@ type PendingProjectLocation = {
   destination: Resource
   share: 'workface'
   choices: ProjectLocationChoice[]
+  linkKey?: string
+  revision?: number
 }
 
 function assertTrialResource(resource: TrialState['resource'], expected: TrialResourceExpectation): asserts resource is NonNullable<TrialState['resource']> {
@@ -125,7 +127,21 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
   const [trialSaving, setTrialSaving] = useState(false)
   const [pendingLocation, setPendingLocation] = useState<PendingProjectLocation>()
   const active = useRef(false)
-  useLayoutEffect(() => { active.current = true; return () => { active.current = false } }, [])
+  const navigationSequence = useRef(0)
+  useLayoutEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      navigationSequence.current++
+    }
+  }, [])
+  useEffect(() => {
+    if (!pendingLocation?.linkKey || !listing) return
+    if (listing.revision !== pendingLocation.revision ||
+        !listing.links.some(link => projectLinkKey(link) === pendingLocation.linkKey)) {
+      setPendingLocation(undefined)
+    }
+  }, [listing, pendingLocation])
   const scope = { spaceId, topicZoneId: source.zoneId }
   const currentState = useAppStore.getState()
   const currentSources = spatialSources(currentState.config, [], spatialBindings)
@@ -208,8 +224,9 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
   }
 
   async function jump(destination?: Resource, share: 'files' | 'workface' = 'workface',
-    exactLocation?: ProjectLocationChoice): Promise<boolean> {
+    exactLocation?: ProjectLocationChoice, linkKey?: string, expectedRevision?: number): Promise<boolean> {
     try {
+      const navigationId = ++navigationSequence.current
       const state = verify(destination)
       const from = state.workbenchSpaceSelection
       const origin = destination ? null : returning?.from
@@ -219,8 +236,25 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
         throw new Error('Select the original view before navigating.')
       const exactLocations = destination && share === 'workface' ? locationChoices(state, destination) : []
       if (destination && share === 'workface' && !exactLocation && exactLocations.length > 1) {
-        setPendingLocation({ destination, share, choices: exactLocations })
+        setPendingLocation({
+          destination, share, choices: exactLocations,
+          ...(linkKey ? { linkKey } : {}), ...(expectedRevision === undefined ? {} : { revision: expectedRevision })
+        })
         return false
+      }
+      if (destination && share === 'workface' && exactLocation) {
+        const currentLocations = locationChoices(state, destination)
+        const exactKey = JSON.stringify([exactLocation.displayWorkspaceId, exactLocation.groupId, exactLocation.tabId, exactLocation.regionId])
+        if (!currentLocations.some(location => JSON.stringify([location.displayWorkspaceId, location.groupId, location.tabId, location.regionId]) === exactKey))
+          throw new Error('The selected workface location changed. Its original link is kept; open the link again to choose a confirmed location.')
+      }
+      if (destination && linkKey) {
+        const current = listing?.links.find(link => projectLinkKey(link) === linkKey)
+        if (!listing || listing.revision !== expectedRevision || !current || current.kind !== 'workface' ||
+            projectLinkKey(current) !== linkKey || (current.share ?? 'workface') !== share) {
+          setPendingLocation(undefined)
+          throw new Error('The linked workface changed or was removed. Refresh links before choosing a location again.')
+        }
       }
       const currentTrail = useAppStore.getState().projectViewTrail
       const history = returning ? currentTrail : []
@@ -231,6 +265,7 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
       // The exact selection can change before the renderer confirms its presentation.
       // Expose the way back as soon as the target is selected, even if observation fails.
       const remember = () => {
+        if (!active.current || navigationId !== navigationSequence.current) return
         const current = useAppStore.getState()
         const selected = current.workbenchSpaceSelection
         if (selected?.spaceId !== destinationSpaceId || selected.zoneId !== zoneId) return
@@ -534,7 +569,8 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
         <p>Choose the exact saved workface for this Zone.</p>
         {pendingLocation.choices.map(choice => <button type="button" className="project-link-target"
           key={JSON.stringify([choice.displayWorkspaceId, choice.groupId, choice.tabId, choice.regionId])}
-          onClick={() => void jump(pendingLocation.destination, pendingLocation.share, choice)}>
+          onClick={() => void jump(pendingLocation.destination, pendingLocation.share, choice,
+            pendingLocation.linkKey, pendingLocation.revision)}>
           <strong>{locationChoiceLabel(choice)}</strong>
           <small>{choice.regionId}</small>
         </button>)}
@@ -544,11 +580,15 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
         const candidate = candidates.get(JSON.stringify([target.targetSpaceId, target.zoneId]))
         const matched = candidate && sameTopicKnowledgeResource(candidate.target, target) && candidate.target.targetSpaceId === target.targetSpaceId
         const share = (link.share ?? 'workface') as Exclude<ProjectLinkShare, 'session'>
+        const linkKey = projectLinkKey(link)
         return <div className="project-linked-view" key={projectLinkKey(link)}>
           <button type="button" className="project-link-target" disabled={!matched} title={describe(target) + ' · ' + target.zoneId}
-            onClick={() => void jump(target, share)}><strong>{matched ? `Open ${candidate.name} · ${share} →` : 'Original view unavailable'}</strong><small>{describe(target)}</small></button>
+            onClick={() => void jump(target, share, undefined, linkKey, listing?.revision)}><strong>{matched ? `Open ${candidate.name} · ${share} →` : 'Original view unavailable'}</strong><small>{describe(target)}</small></button>
           <button type="button" disabled={saving || !!issue} title="Remove this link and keep the view"
-          onClick={() => void request('remove', link)}>Unlink</button>
+          onClick={() => {
+            setPendingLocation(current => current?.linkKey === linkKey ? undefined : current)
+            void request('remove', link)
+          }}>Unlink</button>
         </div>
       })}
       {sessionLinks.map(link =>
