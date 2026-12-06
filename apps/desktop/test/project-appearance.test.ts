@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, writeFile, rm, readFile, symlink, rename, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { projectAppearance as probe, sniffImageMime } from '../src/main/project-appearance'
+import { crc32 } from 'node:zlib'
+import { projectAppearance as probe } from '../src/main/project-appearance'
+import { projectAppearance as readProject, sniffImageMime } from '@agentmux/host/project-appearance'
+import { resizeProjectIcon } from '../../host/src/project-icon-resize'
 
 import { controlledNativeImage, imagePng } from './fixtures/mote-identity-image'
-import { projectIconImage } from '../src/main/project-icon-image'
-import type { NativeImage } from 'electron'
+import { projectIconImage } from '../../host/src/project-icon-image'
 import { SpaceObjectImages } from '../src/main/space-object-images'
 
 vi.mock('electron', () => ({ nativeImage: { createFromBuffer: () => { throw Error('The Node fixture must inject its decoder.') } } }))
@@ -44,6 +46,72 @@ describe('sniffImageMime beats a lying extension', () => {
 })
 
 describe('projectAppearance', () => {
+  it('skips the device home and aliases before reading any artwork without skipping child projects', async () => {
+    const home = await newRoot(), parent = await newRoot(), alias = join(parent, 'home')
+    await symlink(home, alias)
+    await put(home, 'logo.svg', SVG)
+    await put(home, 'project/icon.png', PNG)
+    const fs = await import('node:fs/promises')
+    vi.mocked(fs.open).mockClear(); vi.mocked(fs.readdir).mockClear()
+    expect(await probe(home, controlledNativeImage, home)).toEqual({ kind: 'directory', icon: null })
+    expect(await readProject(alias, resizeProjectIcon, home)).toEqual({ kind: 'directory', icon: null })
+    expect(await readProject(home, resizeProjectIcon, alias)).toEqual({ kind: 'directory', icon: null })
+    expect(fs.open).not.toHaveBeenCalled()
+    expect(fs.readdir).not.toHaveBeenCalled()
+    const project = join(alias, 'project')
+    expect((await readProject(project, resizeProjectIcon, home)).icon).toContain(PNG.toString('base64'))
+    expect((await readProject(project, resizeProjectIcon, project)).icon).toBeNull()
+  })
+
+  it('stops a cancelled Host search in the current directory and never caches this as a missing image', async () => {
+    const root = await newRoot(), controller = new AbortController(), reason = new Error('Directory no longer visible')
+    await put(root, 'subproject/logo.svg', SVG)
+    const { readdir } = await import('node:fs/promises'), original = vi.mocked(readdir).getMockImplementation()!
+    vi.mocked(readdir).mockClear().mockImplementationOnce(async (...args) => {
+      const entries = await original(...args)
+      controller.abort(reason)
+      return entries
+    })
+    await expect(readProject(root, resizeProjectIcon, undefined, controller.signal)).rejects.toBe(reason)
+    expect(readdir).toHaveBeenCalledTimes(1)
+    expect((await readProject(root, resizeProjectIcon)).icon).toContain(SVG.toString('base64'))
+  })
+
+  it('publishes a bounded real project image from the headless Host without Electron', async () => {
+    const root = await newRoot()
+    const artwork = await readFile(new URL('../resources/icon.png', import.meta.url))
+    await put(root, 'assets/icon.png', artwork)
+    const result = await readProject(root, resizeProjectIcon)
+    expect(result.icon).toMatch(/^data:image\/png;base64,/)
+    const bytes = Buffer.from(result.icon!.split(',')[1]!, 'base64')
+    expect(bytes.length).toBeLessThanOrEqual(256 * 1024)
+    expect(bytes.readUInt32BE(16)).toBe(512)
+    expect(bytes.readUInt32BE(20)).toBe(512)
+  })
+
+  it('bounds the shared cache and keeps the recently used project without a second file read', async () => {
+    const root = await newRoot()
+    const projects = Array.from({ length: 65 }, (_, index) => join(root, String(index)))
+    for (const path of projects) await put(path, 'icon.svg', SVG)
+    const read = (index: number) => readProject(projects[index]!, resizeProjectIcon)
+    for (let index = 0; index < 64; index++) await read(index)
+    await read(0)
+    await read(64)
+    const { open } = await import('node:fs/promises')
+    vi.mocked(open).mockClear()
+    expect((await read(0)).icon).toContain(SVG.toString('base64'))
+    expect(open).not.toHaveBeenCalled()
+    expect((await read(1)).icon).toContain(SVG.toString('base64'))
+    expect(open).toHaveBeenCalledOnce()
+  })
+
+  it('distinguishes an unavailable project root from an observed folder without artwork', async () => {
+    const root = join(await newRoot(), 'project')
+    await expect(readProject(root, resizeProjectIcon)).rejects.toMatchObject({ code: 'ENOENT' })
+    await mkdir(root)
+    expect(await readProject(root, resizeProjectIcon)).toEqual({ kind: 'directory', icon: null })
+  })
+
   it('returns the folder fallback (icon null) for a project with no icon at all', async () => {
     const root = await newRoot()
     await put(root, 'README.md', Buffer.from('# hi'))
@@ -221,25 +289,32 @@ describe('projectAppearance', () => {
 })
 
 describe('project artwork publication', () => {
-  it('preserves aspect ratio and rejects a native decoder mismatch or oversized output', () => {
+  it('preserves aspect ratio and rejects a native decoder mismatch or oversized output', async () => {
     const bytes = imagePng(1024, 256)
-    const image = projectIconImage(bytes, 'image/png', controlledNativeImage)!
-    expect(image.bytes.readUInt32BE(16)).toBe(512)
-    expect(image.bytes.readUInt32BE(20)).toBe(128)
+    const root = await newRoot()
+    await put(root, 'icon.png', bytes)
     const mismatch = vi.fn(() => controlledNativeImage(imagePng(8, 8)))
-    expect(projectIconImage(bytes, 'image/png', mismatch)).toBeNull()
-    const hugeOutput = () => ({ isEmpty: () => false, getSize: () => ({ width: 1024, height: 256 }),
-      resize: () => ({ getSize: () => ({ width: 512, height: 128 }), toPNG: () => Buffer.alloc(256 * 1024 + 1) }) }) as unknown as NativeImage
-    expect(projectIconImage(bytes, 'image/png', hugeOutput)).toBeNull()
+    expect((await probe(root, mismatch)).icon).toBeNull()
+    expect(mismatch).toHaveBeenCalledOnce()
+    const image = await projectIconImage(bytes, 'image/png', resizeProjectIcon)
+    expect(image?.bytes.readUInt32BE(16)).toBe(512)
+    expect(image?.bytes.readUInt32BE(20)).toBe(128)
+    // Keep the expected dimensions and a complete PNG so only the byte limit can reject it.
+    const png = imagePng(512, 128), payload = Buffer.alloc(256 * 1024, 'a')
+    payload.write('Note\0')
+    const length = Buffer.alloc(4), checksum = Buffer.alloc(4), type = Buffer.from('tEXt')
+    length.writeUInt32BE(payload.length); checksum.writeUInt32BE(crc32(payload, crc32(type)))
+    const oversized = Buffer.concat([png.subarray(0, -12), length, type, payload, checksum, png.subarray(-12)])
+    expect(await projectIconImage(bytes, 'image/png', () => oversized)).toBeNull()
   })
 
-  it('checks encoded dimensions before decoding, and keeps existing bounded SVG support', () => {
-    const bytes = Buffer.from(PNG); bytes.writeUInt32BE(100_000, 16)
-    const decode = vi.fn(controlledNativeImage)
-    expect(projectIconImage(bytes, 'image/png', decode)).toBeNull()
+  it('checks encoded dimensions before decoding, and keeps existing bounded SVG support', async () => {
+    const bytes = imagePng(16, 16); bytes.writeUInt32BE(100_000, 16)
+    const decode = vi.fn(resizeProjectIcon)
+    expect(await projectIconImage(bytes, 'image/png', decode)).toBeNull()
     expect(decode).not.toHaveBeenCalled()
-    expect(projectIconImage(SVG, 'image/svg+xml', decode)).toEqual({ bytes: SVG, mime: 'image/svg+xml' })
-    expect(projectIconImage(Buffer.alloc(256 * 1024 + 1), 'image/svg+xml', decode)).toBeNull()
-    expect(projectIconImage(Buffer.from('invalid'), 'image/png', decode)).toBeNull()
+    expect(await projectIconImage(SVG, 'image/svg+xml', decode)).toEqual({ bytes: SVG, mime: 'image/svg+xml' })
+    expect(await projectIconImage(Buffer.alloc(256 * 1024 + 1), 'image/svg+xml', decode)).toBeNull()
+    expect(await projectIconImage(Buffer.from('invalid'), 'image/png', decode)).toBeNull()
   })
 })

@@ -11,13 +11,17 @@ const evidence = resolve(root, process.argv[2] ?? '.bagakit/feature-tracker/focu
 const logs = join(evidence, 'icon-behavior-logs')
 await mkdir(logs, { recursive: true })
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const files = ['apps/desktop/src/main/project-appearance.ts', 'apps/desktop/src/main/project-icon-image.ts',
+const files = ['apps/desktop/src/main/project-appearance.ts', 'apps/host/src/project-appearance.ts', 'apps/host/src/project-icon-image.ts', 'apps/host/src/project-icon-resize.ts',
   'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/main/space-object-images.ts', 'apps/host/src/object-avatar-files.ts',
   'apps/desktop/test/project-appearance.test.ts', 'apps/desktop/test/fixtures/mote-identity-image.ts',
   'apps/desktop/test/vitest.project-appearance.config.mts', 'apps/desktop/scripts/verify-project-icon-discovery-mutations.mjs',
   'apps/desktop/resources/icon.png']
 const inputs = Object.fromEntries(await Promise.all(files.map(async file => [file, hash(await readFile(join(root, file)))])))
 const assertions = {
+  'unbounded-project-cache': 'bounds the shared cache',
+  'headless-resize-disconnected': 'publishes a bounded real project image from the headless Host',
+  'scan-home': 'skips the device home and aliases',
+  'ignore-cancellation': 'stops a cancelled Host search',
   'small-input-cap': 'recognizes the actual large packaged project artwork',
   'unbounded-output': 'preserves aspect ratio and rejects a native decoder mismatch or oversized output',
   'unbounded-candidates': 'caps candidate attempts even in one directory',
@@ -43,7 +47,7 @@ async function run(label, mutant) {
   const count = result.output.match(/Tests\s+(?:(\d+) failed \| )?(\d+) passed(?: \((\d+)\))?/)
   const observed = (await readFile(loaded, 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
   assert.ok(count, `Nonempty actual test results required: ${label}`)
-  assert.ok(observed.length >= 3, `Actual owning sources must load: ${label}`)
+  assert.ok(observed.length >= 5, `Actual owning sources must load: ${label}`)
   return { command: ['node_modules/.bin/vitest', ...args], exit: result.exit, signal: result.signal,
     tests: { failed: Number(count[1] ?? 0), passed: Number(count[2]), total: Number(count[3] ?? count[2]) },
     log: relative(evidence, log), output_sha256: hash(result.output), loaded: observed,
