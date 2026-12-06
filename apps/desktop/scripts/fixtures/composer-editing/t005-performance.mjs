@@ -186,8 +186,8 @@ async function runMode(mode) {
       assert.ok(pasted.selection.start > profile.foldPaste.seed.length)
       if (mode === 'fold-on') {
         assert.equal(pasted.state.present, true)
-        assert.equal(pasted.state.expanded, false)
-        assert.ok(pasted.state.hidden > 0)
+        assert.equal(pasted.state.expanded, !profile.foldPaste.expectedHiddenWhenEnabled)
+        assert.equal(pasted.state.hidden > 0, profile.foldPaste.expectedHiddenWhenEnabled)
       } else {
         assert.equal(pasted.state.present, false)
         assert.equal(pasted.state.hidden, 0)

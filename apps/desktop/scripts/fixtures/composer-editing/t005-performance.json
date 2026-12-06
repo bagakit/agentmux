@@ -36,10 +36,5 @@
     "textLine": "line 000 markdown **token** and a link https://example.invalid/resource",
     "lines": 180,
     "expectedHiddenWhenEnabled": true
-  },
-  "activeTerminal": {
-    "runner": "node apps/desktop/scripts/verify-agent-region-identity-menu.mjs --visual-only --composer-stream",
-    "requiredFrames": ["short", "long", "composition", "references", "image", "model"],
-    "requiredMixedAttachmentChecks": ["file references and paste", "delayed image preview", "undo", "IME commit", "continued typing"]
   }
 }
