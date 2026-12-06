@@ -211,3 +211,19 @@ it('keeps failed inspection and last known diagnostics distinct when copied', as
   await button('Check again')
   expect(dom.container.textContent).not.toContain('Inspection offline')
 })
+
+it('does not label the original restore with the timestamp of a different manifest', async () => {
+  await dom.render(<SettingsPanel initialSection="diagnostics-recovery" onClose={vi.fn()} />)
+  await button('Check recovery point')
+  const subject = () => document.querySelector('.confirmation-dialog__subject')?.textContent
+  expect(subject()).toContain(' · ' + candidate.generationId)
+  await button('Cancel')
+  vi.mocked(api.workbenchRecovery.inspect).mockResolvedValueOnce({
+    ...original, inventory: { state: 'available', owner, complete: true,
+      candidates: [{ ...candidate, manifestHash: 'b'.repeat(64), createdAt: 172_800_000 }] }
+  })
+  await button('Check again')
+  await button('Review restore')
+  expect(subject()).toBe(candidate.generationId)
+  expect(api.workbenchRecovery.apply).not.toHaveBeenCalled()
+})

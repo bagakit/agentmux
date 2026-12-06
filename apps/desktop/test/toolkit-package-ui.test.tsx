@@ -37,7 +37,8 @@ function setup(tools: ToolkitToolConfiguration[] = [pkg()]) {
 }
 describe('local extension package in the actual Settings and result consumers', () => {
   it('runs the saved package through the registered Settings module using its resolved file revision', async () => {
-    const definition = { id: 'local', revision: 'effective-files-v2', name: 'Workspace report', icon: 'zap', enabled: true, statusBar: 'icon' as const, workspacePath: _hygiene_fixturePath("work"), script: 'console.log(1)', args: [], actions: [] }
+    const source = { path: pkg().packagePath, configRevision: pkg().revision, entry: 'main.mjs', actionEntries: [], contentSHA256: 'a'.repeat(64) }
+    const definition = { id: 'local', package: source, revision: 'effective-files-v2', name: 'Workspace report', icon: 'zap', enabled: true, statusBar: 'icon' as const, workspacePath: _hygiene_fixturePath("work"), script: 'console.log(1)', args: [], actions: [] }
     const snapshot: ToolkitScriptSnapshot = { schema: 'agentmux.toolkit.v1', kind: 'script', toolId: 'local', definition, state: 'idle', reason: null, admission: null, latestConfirmed: null, consumerCount: 0, sequence: 1 }
     const get = vi.spyOn(api.toolkit, 'get').mockResolvedValue(snapshot)
     const run = vi.spyOn(api.toolkit, 'run').mockResolvedValue(snapshot)
@@ -46,8 +47,12 @@ describe('local extension package in the actual Settings and result consumers', 
     await dom.render(<Pane config={config} active toolId="local" />)
     expect(dom.container.querySelector('[data-tool-package="local"]')).not.toBeNull()
     expect(get).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled()
+    get.mockResolvedValueOnce({ ...snapshot, definition: { ...definition, package: { ...source, configRevision: 'outside' } } })
     await click('Run')
-    expect(get).toHaveBeenCalledExactlyOnceWith('local')
+    expect(run).not.toHaveBeenCalled()
+    expect(dom.container.textContent).toContain('Review the updated tool')
+    await click('Run')
+    expect(get).toHaveBeenCalledTimes(2)
     expect(run).toHaveBeenCalledExactlyOnceWith('local', { invocationId: expect.any(String), expectedRevision: 'effective-files-v2', expectedLatestExecutionId: null })
     expect(dom.container.textContent).toContain('Execution admitted')
   })
@@ -73,10 +78,10 @@ describe('local extension package in the actual Settings and result consumers', 
     await fill('Fixed working directory', _hygiene_fixturePath("new-work")); await click('Save preferences')
     expect(model.writer.update).toHaveBeenCalledWith('local', { workspacePath: _hygiene_fixturePath("new-work") }, { workspacePath: _hygiene_fixturePath("work") })
     const saved = model.owner.current.toolkit!.tools![0]!
-    expect(saved).toEqual({ ...pkg(), workspacePath: _hygiene_fixturePath("new-work"), revision: expect.any(String) })
-    expect(Object.keys(saved).sort()).toEqual(['kind', 'id', 'revision', 'packagePath', 'enabled', 'statusBar', 'workspacePath', 'args'].sort())
+    expect(saved).toEqual({ ...pkg(), autoStart: true, workspacePath: _hygiene_fixturePath("new-work"), revision: expect.any(String) })
+    expect(Object.keys(saved).sort()).toEqual(['kind', 'id', 'revision', 'packagePath', 'enabled', 'statusBar', 'workspacePath', 'args', 'autoStart'].sort())
     expect(model.saves).toHaveLength(1); expect(model.runs).not.toHaveBeenCalled()
-    await click('Run'); expect(model.runs).toHaveBeenCalledExactlyOnceWith('local')
+    await click('Run'); expect(model.runs).toHaveBeenCalledExactlyOnceWith('local', { kind: 'package', revision: saved.revision })
   })
   it('starts a package installation as a cancellable draft, never an adopted example or script copy', async () => {
     const model = setup([]); await dom.render(<model.View />); await click('Install package')
@@ -127,7 +132,8 @@ describe('local extension package in the actual Settings and result consumers', 
     vi.spyOn(api.toolkit, 'get').mockResolvedValue(next)
     await dom.render(<SettingsNavigation.Provider value={{ open: vi.fn(), openToolkit: vi.fn() }}><UserToolkitResult definition={{ id: 'local', name: 'Workspace report', icon: 'zap', enabled: true, statusBar: 'icon' }} active close={() => {}} /></SettingsNavigation.Provider>)
     expect(dom.container.textContent).toContain('Original output'); expect(dom.container.textContent).toContain('Directory moved')
-    expect([...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === 'Run saved tool')?.disabled).toBe(true)
+    expect([...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === 'Run saved tool')).toBeUndefined()
+    expect(execute).not.toHaveBeenCalled()
     await click('Stop'); expect(stop).toHaveBeenCalledExactlyOnceWith('local', 'original-execution')
     await click('Run saved tool'); expect(execute).toHaveBeenCalledWith('local', { invocationId: expect.any(String), expectedRevision: 'effective-v2', expectedLatestExecutionId: null })
   })
