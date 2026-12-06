@@ -11,6 +11,7 @@ const main = { frameId: 'root', loaderId: 'root-loader' }
 
 function fixture() {
   const commands: string[] = []
+  const frames = new Map<string, BrowserCdpSender>()
   const ledgers: unknown[] = []
   const content = {
     controls: [] as Record<string, unknown>[],
@@ -48,12 +49,12 @@ function fixture() {
     }
   }
   const dispatch = createBrowserPageDispatch({
-    session: { sendCommand, frames: new Map(), endedReason: null, frameDiscoveryFailure: null, observe: () => () => {} },
+    session: { sendCommand, frames, endedReason: null, frameDiscoveryFailure: null, observe: () => () => {} },
     pageInfo: () => page, async readLedger() { return null }, async writeLedger(ledger) { ledgers.push(ledger) },
     note() {}, async gotoUrl() {}, async captureScreenshot() { return {} }
   })
   const snapshot = (query?: BrowserSnapshotQuery) => dispatch('snapshot', [query]) as Promise<BrowserScopedSnapshot>
-  return { snapshot, dispatch, content, commands, ledgers }
+  return { snapshot, dispatch, content, commands, ledgers, frames }
 }
 
 describe('AX state and change queries through Browser page dispatch', () => {
@@ -101,6 +102,43 @@ describe('AX state and change queries through Browser page dispatch', () => {
     content.clickables = 0
     expect((await snapshot(query)).changes).toEqual({ kind: 'full', reason: 'incomplete' })
     expect((await snapshot(query)).nodes).toEqual([])
+  })
+
+  it.each([8, 96])('keeps all %i outside read failures visible without retrying or ignoring a same-label discovery gap', async count => {
+    const { content, snapshot, commands, frames } = fixture()
+    content.controls = [{ checked: false }]
+    const query = { within: '#root', changes: true }
+    const control = await snapshot(query)
+    const local = commands.splice(0)
+    expect(control.nodes).toHaveLength(1)
+    const ids = Array.from({ length: count }, (_, index) => index === 0 ? '(attached document discovery)' : `frame-${index}`)
+    for (const id of ids) {
+      frames.set(`sender-${id}`, async method => {
+        commands.push(method)
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id, parentId: main.frameId, loaderId: id } } }
+        if (method === 'Accessibility.enable') return {}
+        throw new Error('unreadable')
+      })
+    }
+    const result = await snapshot(query)
+    expect(result.changes).toEqual({ kind: 'delta', added: 0, updated: 0, removed: 0 })
+    expect(result.nodes).toEqual([])
+    expect(result).not.toHaveProperty('identity')
+    expect(result).not.toHaveProperty('documentFailures')
+    expect(result.observation).not.toHaveProperty('documentFailures')
+    expect(result.missingFrames).toEqual(ids.map(frameId => ({ frameId, reason: 'unreadable' })))
+    expect(result.observation.omittedFrames).toEqual(ids)
+    expect(commands.filter(name => name === 'Accessibility.getFullAXTree')).toHaveLength(count + 1)
+    expect(commands.length).toBe(local.length + 4 * count)
+    expect(result.observation.work).toMatchObject({ axTrees: count + 1, cdpCommands: commands.length })
+
+    frames.set('unknown', async () => { throw new Error('unidentified sender') })
+    const gap = await snapshot(query)
+    expect(gap.missingFrames.filter(failure => failure.frameId === ids[0])).toHaveLength(2)
+    expect(gap.changes).toEqual({ kind: 'full', reason: 'incomplete' })
+    frames.delete('unknown')
+    expect((await snapshot(query)).changes).toEqual({ kind: 'full', reason: 'incomplete' })
+    expect((await snapshot(query)).changes?.kind).toBe('delta')
   })
 
   it.each([8, 960])('reads one AX tree per request and sends one changed control beside %i unchanged controls', async count => {

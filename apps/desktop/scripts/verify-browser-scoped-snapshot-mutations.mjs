@@ -11,8 +11,9 @@ const privateRoot = await fs.mkdtemp(path.join(tmpdir(), 'amux-scoped-mutations-
 const observation = 'packages/browser/src/browser-page-observation.ts'
 const engine = 'packages/browser/src/browser-page-snapshot.ts'
 const query = 'packages/browser/src/browser-snapshot-query.ts'
+const changes = 'packages/browser/src/browser-snapshot-changes.ts'
 const nativeInput = 'apps/desktop/test/browser-native-input-double.ts'
-const test = 'apps/desktop/test/browser-scoped-snapshot.test.ts'
+const tests = ['apps/desktop/test/browser-scoped-snapshot.test.ts', 'packages/browser/test/browser-snapshot-changes.test.ts']
 const cases = [
   ['ref-reuse', observation, '{ query, nextRef }', "{ query, nextRef: () => '@e1' }"],
   ['scope-exclusion-as-failed-read', query, 'missingFrames: snapshot.missingFrames,', "missingFrames: [...snapshot.missingFrames, ...facts.omittedFrames.map(frameId => ({ frameId, reason: 'excluded by scope' }))],"],
@@ -20,23 +21,29 @@ const cases = [
   ['output-budget-disconnected', query, 'const nodes = matched.slice(0, query.maxNodes)', 'const nodes = matched'],
   ['partial-graph-replaces-owner', observation, 'published = { graph, issued, start }', 'published = { graph: projected, issued, start }'],
   ['frame-identity-disconnected', engine, 'node.frameId !== scopedDocument.frameId', 'false'],
+  ['outside-failure-blocks-local-changes', changes, 'identity.documentFailures?.get(failure.frameId) !== failure', 'true'],
+  ['unknown-discovery-treated-as-outside', changes, 'identity.documentFailures?.get(failure.frameId) !== failure', 'false'],
+  ['matching-warning-label-assumed-to-prove-owner', changes, 'identity.documentFailures?.get(failure.frameId) !== failure', '!identity.documentFailures?.has(failure.frameId)'],
+  ['in-scope-failure-ignored', changes, 'failure.frameId === scopedDocument ||', ''],
   ['expired-ref-diagnostic-disconnected', observation, 'number > reserved && number < published.start', 'false']
 ]
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const inputs = [...new Set([...cases.map(([, file]) => file), test, nativeInput, 'packages/browser/src/model/browser-snapshot-query.ts'])]
+const inputs = [...new Set([...cases.map(([, file]) => file), ...tests, nativeInput, 'packages/browser/src/model/browser-snapshot-query.ts'])]
 const original = new Map(await Promise.all(inputs.map(async file => [file, await fs.readFile(path.join(root, file))])))
 const receipt = { passed: false, candidate: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), sourceHashes: Object.fromEntries([...original].map(([file, bytes]) => [file, digest(bytes)])), cases: [] }
 await fs.mkdir(evidence, { recursive: true })
 try {
   // No production file or shared worktree is ever mutated.
   await fs.cp(path.join(root, 'packages/browser/src'), path.join(privateRoot, 'packages/browser/src'), { recursive: true })
-  await fs.mkdir(path.dirname(path.join(privateRoot, test)), { recursive: true })
-  for (const file of [test, nativeInput]) await fs.writeFile(path.join(privateRoot, file), original.get(file))
+  for (const file of [...tests, nativeInput]) {
+    await fs.mkdir(path.dirname(path.join(privateRoot, file)), { recursive: true })
+    await fs.writeFile(path.join(privateRoot, file), original.get(file))
+  }
   await fs.symlink(path.join(root, 'packages/browser/node_modules'), path.join(privateRoot, 'packages/browser/node_modules'), 'dir')
   await fs.symlink(path.join(root, 'node_modules'), path.join(privateRoot, 'node_modules'), 'dir')
   await fs.writeFile(path.join(privateRoot, 'package.json'), '{"type":"module"}\n')
   const config = path.join(privateRoot, 'vitest.config.mjs')
-  await fs.writeFile(config, `export default { cacheDir: './.cache', resolve: { alias: { '@agentmux/browser': decodeURIComponent(new URL('./packages/browser/src', import.meta.url).pathname) } }, test: { server: { deps: { external: [/packages[/]core[/]dist[/]/] } }, include: [${JSON.stringify(test)}] } }\n`)
+  await fs.writeFile(config, `export default { cacheDir: './.cache', resolve: { alias: { '@agentmux/browser': decodeURIComponent(new URL('./packages/browser/src', import.meta.url).pathname) } }, test: { server: { deps: { external: [/packages[/]core[/]dist[/]/] } }, include: ${JSON.stringify(tests)} } }\n`)
   const run = async name => {
     const result = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--root', privateRoot, '--config', config, '--configLoader', 'runner', '--maxWorkers=1'], { cwd: privateRoot, encoding: 'utf8', timeout: 30_000 })
     const log = `${result.stdout ?? ''}${result.stderr ?? ''}`

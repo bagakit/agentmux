@@ -22,6 +22,7 @@ function harness(withFrames = false, initialLedger: BrowserRefLedger | null = nu
   const calls: { document: string; method: string; params?: Record<string, unknown> }[] = []
   const acted: { document: string; backend: number }[] = []
   const notes: string[] = []
+  const page = { pressed: false, failSupplement: false, discoveryFailure: null as string | null }
   let ledger = initialLedger
   let navigationId = 'nav-1'
   // The document whose element a native click targets; its Input command arrives on the top-level session.
@@ -50,7 +51,11 @@ function harness(withFrames = false, initialLedger: BrowserRefLedger | null = nu
     if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: document === 'main' ? 'main-document' : document, loaderId: 'loader-' + document, ...(document === 'main' ? {} : { parentId: 'main-document' }) } } }
     if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 }
     if (document === 'broken' && method === 'Accessibility.getFullAXTree') throw new Error('frame read unavailable')
-    if (method === 'Accessibility.getFullAXTree') return { nodes: document === 'main' ? TREE : frameTree }
+    if (method === 'Accessibility.getFullAXTree') {
+      const nodes = document === 'main' ? TREE : frameTree
+      return { nodes: page.pressed ? nodes.map(node => node.backendDOMNodeId === 70
+        ? { ...node, properties: [{ name: 'pressed', value: { value: 'true' } }] } : node) : nodes }
+    }
     if (method === 'Runtime.evaluate') {
       const expression = String(params?.expression)
       if (expression.includes('Observation within must match exactly one region')) {
@@ -59,6 +64,7 @@ function harness(withFrames = false, initialLedger: BrowserRefLedger | null = nu
         return { exceptionDetails: { text: 'matches 0 or more than one' } }
       }
       if (expression.includes('width: innerWidth')) return { result: { value: { width: 900, height: 700 } } }
+      if (page.failSupplement) throw new Error('unavailable clickable supplement')
       return { result: { value: '[]' } }
     }
     if (method === 'DOM.describeNode') return { node: { backendNodeId: Number(String(params?.objectId).split('-').at(-1)) } }
@@ -78,14 +84,15 @@ function harness(withFrames = false, initialLedger: BrowserRefLedger | null = nu
     throw new Error(`Unexpected CDP command ${method}`)
   }
   const context = {
-    session: { sendCommand: sender('main'), frames: withFrames ? new Map([['frame-one', sender('frame-one')], ['broken', sender('broken')]]) : new Map(), frameDiscoveryFailure: null } as unknown as BrowserCdpSession,
+    session: { sendCommand: sender('main'), frames: withFrames ? new Map([['frame-one', sender('frame-one')], ['broken', sender('broken')]]) : new Map(),
+      get frameDiscoveryFailure() { return page.discoveryFailure } } as unknown as BrowserCdpSession,
     pageInfo: () => ({ url: 'https://fixture.invalid/', title: 'Fixture', navigationId }),
     gotoUrl: async () => {}, captureScreenshot: async () => ({}),
     readLedger: async () => ledger,
     writeLedger: async (next: BrowserRefLedger) => { ledger = next },
     note: (text: string) => notes.push(text)
   }
-  return { dispatch: createBrowserPageDispatch(context), context, calls, acted, notes, ledger: () => ledger, navigate: () => { navigationId = 'nav-2' } }
+  return { dispatch: createBrowserPageDispatch(context), context, page, calls, acted, notes, ledger: () => ledger, navigate: () => { navigationId = 'nav-2' } }
 }
 
 describe('bounded Browser observation through production dispatch', () => {
@@ -109,6 +116,70 @@ describe('bounded Browser observation through production dispatch', () => {
     expect(result.missingFrames).toEqual([{ frameId: 'broken', reason: 'frame read unavailable' }])
     expect(h.calls.filter((call) => call.method === 'Accessibility.getFullAXTree').map((call) => call.document)).toEqual(['main', 'frame-one', 'broken'])
     expect(result.observation.work.cdpCommands).toBe(h.calls.length)
+  })
+
+  it.each([{ within: '#right' }, { scope: 'viewport' }])('compares %o across an unreadable excluded frame without hiding it or changing ordinals', async options => {
+    const h = harness(true)
+    const read = () => h.dispatch('snapshot', [{ ...options, changes: true }]) as Promise<BrowserScopedSnapshot>
+    const initial = await read()
+    const old = initial.nodes.find(node => node.backendNodeId === 70)!
+    expect(old.ref).toBeTruthy()
+    h.calls.length = 0
+    const unchanged = await read()
+    expect(unchanged.changes).toEqual({ kind: 'delta', added: 0, updated: 0, removed: 0 })
+    expect(unchanged.nodes).toEqual([])
+    expect(unchanged.missingFrames).toEqual([{ frameId: 'broken', reason: 'frame read unavailable' }])
+    expect(unchanged.observation).toMatchObject({ fullObserved: 6, omittedFrames: ['frame-one', 'broken'],
+      work: { axTrees: 3, axNodes: 10, cdpCommands: h.calls.length } })
+    expect(h.calls.filter(call => call.method === 'Accessibility.getFullAXTree').map(call => call.document)).toEqual(['main', 'frame-one', 'broken'])
+    await expect(h.dispatch('click', [old.ref])).rejects.toThrow(/superseded/)
+    expect(h.acted).toEqual([])
+    h.page.pressed = true
+    const updated = await read()
+    expect(updated.changes).toEqual({ kind: 'delta', added: 0, updated: 1, removed: 0 })
+    expect(updated.nodes).toMatchObject([{ backendNodeId: 70, state: { pressed: true } }])
+    expect(h.ledger()?.entries).toEqual([{ ref: updated.nodes[0]!.ref, role: 'button', name: 'Save', nth: 3 }])
+    await h.dispatch('click', [updated.nodes[0]!.ref])
+    expect(h.acted).toEqual([{ document: 'main', backend: 70 }])
+  })
+
+  it('keeps in-scope, discovery and full-page gaps incomplete on both sides of a comparison', async () => {
+    const h = harness(true)
+    const read = () => h.dispatch('snapshot', [{ within: '#right', changes: true }]) as Promise<BrowserScopedSnapshot>
+    const incomplete = { kind: 'full', reason: 'incomplete' }
+    await read()
+    h.page.failSupplement = true
+    const local = await read()
+    expect(local.missingFrames.map(failure => failure.frameId)).toEqual(['main-document', 'broken'])
+    expect(local.changes).toEqual(incomplete)
+    h.page.failSupplement = false
+    expect((await read()).changes).toEqual(incomplete)
+    expect((await read()).changes?.kind).toBe('delta')
+    h.page.discoveryFailure = 'unconfirmed attachment'
+    const unknown = await read()
+    expect(unknown.missingFrames).toHaveLength(2)
+    expect(unknown.changes).toEqual(incomplete)
+    h.page.discoveryFailure = null
+    expect((await read()).changes).toEqual(incomplete)
+    expect((await read()).changes?.kind).toBe('delta')
+    await h.dispatch('snapshot', [])
+    const whole = await h.dispatch('snapshot', [{ changes: true }]) as BrowserScopedSnapshot
+    expect(whole.changes).toEqual(incomplete)
+    expect(whole.observation.omittedFrames).toEqual([])
+  })
+
+  it('allows a child withinRef to compare while the main supplement and sibling are unreadable', async () => {
+    const h = harness(true)
+    const first = await h.dispatch('snapshot', []) as BrowserScopedSnapshot
+    const child = first.nodes.find(node => node.sessionId === 'frame-one')!
+    h.page.failSupplement = true
+    const scoped = await h.dispatch('snapshot', [{ withinRef: child.ref }]) as BrowserScopedSnapshot
+    const result = await h.dispatch('snapshot', [{ withinRef: scoped.nodes[0]!.ref, changes: true }]) as BrowserScopedSnapshot
+    expect(result.observation.scope.document).toBe('frame-one')
+    expect(result.observation.omittedFrames).toEqual(['main-document', 'broken'])
+    expect(result.missingFrames.map(failure => failure.frameId)).toEqual(['main-document', 'broken'])
+    expect(result.changes).toEqual({ kind: 'delta', added: 0, updated: 0, removed: 0 })
+    expect(result.nodes).toEqual([])
   })
 
   it('never reuses an issued ref after another snapshot, including snapshotText', async () => {
