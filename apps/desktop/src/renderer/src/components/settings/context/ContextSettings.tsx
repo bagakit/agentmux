@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { NativeSelect, Switch, TextInput } from '@agentmux/client-ui/input'
+import { NativeSelect, Switch } from '@agentmux/client-ui/input'
 import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
@@ -10,10 +10,10 @@ import { ConversationTitle } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
 import { selectedSubscription } from './ContextHome'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
-import { ConversationPicker, SavedSourcePicker } from './ConversationPicker'
+import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
 import { ContextScene } from './ContextScene'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
-import { channelHint, ConversationIdHelp, validChannelId } from './HumanConnectorCatalog'
+import { validChannelId } from './HumanConnectorCatalog'
 import { LocalMotePane, type Home } from './LocalMotePane'
 import { useContextRead } from './useContextRead'
 import './ContextAccess.css'
@@ -30,7 +30,7 @@ const limits = {
 // In-memory drafts belong to one Settings session, the exact Home and the selected input method.
 function emptyGrant() {
   return { saved: undefined as HumanSource | undefined, receiving: false,
-    account: undefined as Omit<ContextSource, 'channelId'> | undefined, chat: '',
+    account: undefined as Omit<ContextSource, 'channelId'> | undefined, chat: undefined as ConversationChoice,
     read: 'metadata' as ContextReadScope['read'], history: false, draft: { from: '', to: '' }, request: crypto.randomUUID() }
 }
 type Drafts = Map<string, ReturnType<typeof emptyGrant>>
@@ -49,7 +49,8 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const history = archiveOnly || form.history
   useLayoutEffect(() => { drafts.set(key, form) }, [drafts, key, form])
   const action = useSettingsSave()
-  const channelId = savedMode ? saved?.source.channelId ?? '' : chat.trim()
+  const picker = useConversationPicker(active ? account : undefined)
+  const channelId = savedMode ? saved?.source.channelId ?? '' : conversationId(chat)
   const source = savedMode ? saved?.source :
     account && validChannelId(account.adapterId, channelId) ? { ...account, channelId } : undefined
   const range = history ? parseRange(draft) : undefined
@@ -78,55 +79,48 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
       </> : <AccountPicker active={active} initialAdapter={account?.adapterId} initialAccount={account?.accountId} onReset={() => edit(emptyGrant())}
         onVerified={(adapterId, accountId) => edit({ account: { adapterId, accountId } })} />}
       {(saved || account) && <fieldset>
-        {account && <>
-        {active && <ConversationPicker account={account} channelId={channelId} onSelect={chat => edit({ chat })} />}
-        <label>Conversation ID
-          <TextInput aria-label="Conversation ID" placeholder={channelHint(account.adapterId)} value={chat}
-            spellCheck={false} onChange={e => edit({ chat: e.target.value })} />
-        </label>
-        {channelId && !source && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
-        <ConversationIdHelp adapterId={account.adapterId} />
-        </>}
-        <div className="context-policy">
-          <label>Reading level
-            <NativeSelect aria-label="Reading level" value={read} onChange={e => edit({ read: e.target.value as ContextReadScope['read'] })}>
-              <option value="metadata">{levels.metadata}</option>
-              <option value="summary">{levels.summary}</option>
-              <option value="full">{levels.full}</option>
-            </NativeSelect>
-          </label>
-          {!connector ? <p role="status">Confirm connector capabilities to grant access.</p> : archiveOnly ? <p>Share only messages you’ve collected locally, within the dates you choose.</p> : <label>History access
-            <NativeSelect aria-label="History access" value={history ? 'range' : 'live'} onChange={e => edit({ history: e.target.value === 'range' })}>
-              <option value="live">Shared history and new messages</option>
-              <option value="range">Specific dates only</option>
-            </NativeSelect>
-          </label>}
-        </div>
-        {history && <ContextRange value={draft} onChange={draft => edit({ draft })} />}
-        <div className="context-line">
-          <div><h3>Start receiving now</h3>
-            <p>{receiving ? history ? 'Allow reading during the selected dates only.' : 'Allow reading, subscription sync and enabled hooks.' :
-              'Save the grant paused. Turn it on later in Subscriptions.'}</p></div>
-          <Switch aria-label="Start receiving now" checked={receiving} onChange={() => edit({ receiving: !receiving })} />
-        </div>
-        <div className="context-line">
-          <div>
-            <p><strong>{home.name}</strong> · {limits[read]}</p>
-            <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync.'
-              : 'Includes shared history. New live collections start with the last 24 hours.'}</p>
+        <ConversationPicker picker={picker} choice={chat} onSelect={chat => edit({ chat })}>
+          <div className="context-policy">
+            <label>Reading level
+              <NativeSelect aria-label="Reading level" value={read} onChange={e => edit({ read: e.target.value as ContextReadScope['read'] })}>
+                <option value="metadata">{levels.metadata}</option>
+                <option value="summary">{levels.summary}</option>
+                <option value="full">{levels.full}</option>
+              </NativeSelect>
+            </label>
+            {!connector ? <p role="status">Confirm connector capabilities to grant access.</p> : archiveOnly ? <p>Share only messages you’ve collected locally, within the dates you choose.</p> : <label>History access
+              <NativeSelect aria-label="History access" value={history ? 'range' : 'live'} onChange={e => edit({ history: e.target.value === 'range' })}>
+                <option value="live">Shared history and new messages</option>
+                <option value="range">Specific dates only</option>
+              </NativeSelect>
+            </label>}
           </div>
-          <Button variant="primary" disabled={!connector || !source || (history && !range)} onClick={() => void action.run(async () => {
-            const item = await api.userContext.call('context.subscribe', {
-              subscriptionId: request, target: home.target, userId: 'local', source: source!, receiving,
-              scope: { read, ...(range && { range }) }
-            })
-            if (!item.active) throw new Error('This grant was revoked. Check the current access list.')
-            if (drafts.get(key)?.request === request) drafts.delete(key)
-            setForm({ ...emptyGrant(), account })
-            onGranted(item)
-          })}>{action.saving ? 'Granting…' : 'Grant read access'}</Button>
-        </div>
-        {action.error && <p role="alert">{action.error}</p>}
+          {history && <ContextRange value={draft} onChange={draft => edit({ draft })} />}
+          <div className="context-line">
+            <div><h3>Start receiving now</h3>
+              <p>{receiving ? history ? 'Allow reading during the selected dates only.' : 'Allow reading, subscription sync and enabled hooks.' :
+                'Save the grant paused. Turn it on later in Subscriptions.'}</p></div>
+            <Switch aria-label="Start receiving now" checked={receiving} onChange={() => edit({ receiving: !receiving })} />
+          </div>
+          <div className="context-line">
+            <div>
+              <p><strong>{home.name}</strong> · {limits[read]}</p>
+              <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync.'
+                : 'Includes shared history. New live collections start with the last 24 hours.'}</p>
+            </div>
+            <Button variant="primary" disabled={!connector || !source || (history && !range)} onClick={() => void action.run(async () => {
+              const item = await api.userContext.call('context.subscribe', {
+                subscriptionId: request, target: home.target, userId: 'local', source: source!, receiving,
+                scope: { read, ...(range && { range }) }
+              })
+              if (!item.active) throw new Error('This grant was revoked. Check the current access list.')
+              if (drafts.get(key)?.request === request) drafts.delete(key)
+              setForm({ ...emptyGrant(), account })
+              onGranted(item)
+            })}>{action.saving ? 'Granting…' : 'Grant read access'}</Button>
+          </div>
+          {action.error && <p role="alert">{action.error}</p>}
+        </ConversationPicker>
       </fieldset>}
     </fieldset>
   </section>

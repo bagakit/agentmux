@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
 import type { ContextSource, HumanSource, UserContextParamsMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
@@ -8,89 +7,19 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
 import { ConversationTitle } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
-import { AccountPicker, SourceAccount, useHumanConnectors } from './HumanConnectors'
-import { channelHint, ConversationIdHelp, humanConnectorPage, validChannelId } from './HumanConnectorCatalog'
-import { ConversationPicker } from './ConversationPicker'
+import { SourceAccount } from './HumanConnectors'
+import { humanConnectorPage } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
-
-type Policy = Pick<HumanSource, 'enabled' | 'retention' | 'continuous'>
-const defaultPolicy: Policy = { enabled: true, continuous: false, retention: 'metadata' }
-
-function PolicyFields({ adapterId, value, onChange }: { adapterId: string; value: Policy; onChange(value: Policy): void }) {
-  const { connectors, error, reload } = useHumanConnectors(true)
-  const connector = connectors?.find(item => item.adapterId === adapterId)
-  const manual = connector?.capabilities.includes('on-demand')
-  return <>
-    <div className="context-policy">
-      <label>Personal collection
-        <NativeSelect value={!value.enabled ? 'off' : value.continuous ? 'background' : 'on'}
-          onChange={e => onChange({ ...value, enabled: e.target.value !== 'off', continuous: e.target.value === 'background' })}>
-          <option value="on">On demand</option>
-          {(value.continuous || connector && !manual) && <option value="background">In the background</option>}
-          <option value="off">Off</option>
-        </NativeSelect>
-      </label>
-      <label>Keep from new messages
-        <NativeSelect value={value.retention} onChange={e => onChange({ ...value, retention: e.target.value as Policy['retention'] })}>
-          <option value="metadata">Metadata only</option>
-          <option value="full">Full message</option>
-        </NativeSelect>
-      </label>
-    </div>
-    {error && <p role="alert">{error} <Button onClick={reload}>Retry connectors</Button></p>}
-    {manual && <p>This connector only reads messages when you collect them here or from the CLI.</p>}
-    <p>{value.retention === 'metadata'
-      ? 'Only sender, time, message ID and type will be saved for new messages.'
-      : 'New records can include message text and attachment references.'} Saved history and Mote permissions stay unchanged.</p>
-  </>
-}
-
-function AddSource({ active, initialAdapter, initialAccountId, initialFile, onSaved, cancel }: {
-  active: boolean; initialAdapter: string | undefined; initialAccountId: string | undefined; initialFile: true | undefined; onSaved(value: HumanSource & { existing?: true }): void; cancel(): void
-}) {
-  const [account, setAccount] = useState<Omit<ContextSource, 'channelId'>>()
-  const [chat, setChat] = useState('')
-  const [policy, setPolicy] = useState(defaultPolicy)
-  const action = useSettingsSave()
-  function resetAccount() {
-    setAccount(undefined)
-    setChat('')
-    setPolicy(defaultPolicy)
-    action.resolve()
-  }
-  const channelId = chat.trim()
-  const valid = account && validChannelId(account.adapterId, channelId)
-  return <fieldset disabled={action.saving} className="context-detail">
-    <div className="context-line"><h3>Add a conversation</h3><Button onClick={cancel}>Cancel</Button></div>
-    <AccountPicker active={active} initialAdapter={initialAdapter} initialAccountId={initialAccountId} initialFile={initialFile} initialAccount={account?.accountId} onReset={resetAccount}
-      onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
-    {account && <>
-      {active && <ConversationPicker account={account} channelId={channelId}
-        onSelect={id => { setChat(id); action.resolve() }} />}
-      <label>Conversation ID · choose above or enter manually
-        <TextInput spellCheck={false} value={chat} placeholder={channelHint(account.adapterId)}
-          onChange={e => { setChat(e.target.value); action.resolve() }} />
-      </label>
-      {channelId && !valid && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
-      <ConversationIdHelp adapterId={account.adapterId} />
-      <PolicyFields adapterId={account.adapterId} value={policy} onChange={value => { setPolicy(value); action.resolve() }} />
-      <div className="context-line">
-        <p>Existing conversations keep their settings and collection progress.</p>
-        <Button variant="primary" disabled={!valid} onClick={() => void action.run(async () => {
-          onSaved(await api.userContext.call('context.source', { source: { ...account, channelId }, createOnly: true, ...policy }))
-        })}>{action.saving ? 'Saving…' : 'Save source'}</Button>
-      </div>
-    </>}
-    {action.error && <p role="alert">{action.error}</p>}
-  </fieldset>
-}
+import { AddSource, PolicyFields, retentionTitles, type Policy } from './SourceSetup'
 
 function sourceKey({ source }: HumanSource) {
   return JSON.stringify([source.adapterId, source.accountId, source.channelId])
 }
 
-function SourceRow({ initial, visible, pinned, retain }: { initial: HumanSource; visible: boolean; pinned: boolean; retain(item: HumanSource, keep: boolean): void }) {
+type Saved = HumanSource & { existing?: true; name?: string }
+
+function SourceRow({ initial, receipt, visible, pinned, retain }: { initial: HumanSource; receipt: Saved | undefined; visible: boolean; pinned: boolean; retain(item: HumanSource, keep: boolean): void }) {
   const [item, update] = useState(initial)
   const { source, enabled, continuous = false, issue, more, range, retention } = item
   const [tool, setTool] = useState<'account' | 'policy' | 'history' | 'range' | 'cancel'>()
@@ -136,12 +65,17 @@ function SourceRow({ initial, visible, pinned, retain }: { initial: HumanSource;
   }
   const accountPage = humanConnectorPage(source.adapterId)
   const pendingRange = range && item.coverage === 'partial'
-  return <li data-personal-source={source.channelId}>
+  return <li data-personal-source={source.channelId} data-just-saved={!!receipt || undefined}>
+    {receipt && <p role="status" className="source-receipt">
+      {receipt.existing ? 'Already saved' : 'Saved source'}{receipt.name && <> · <strong dir="auto">{receipt.name}</strong></>}
+      {receipt.existing ? '. Settings and progress are unchanged.' :
+        enabled && !continuous && item.collectedAt === null && !issue && '. Choose Collect now to read the last 24 hours.'}
+    </p>}
     <div className="context-line">
       <ConversationTitle source={source} />
       <strong className="context-source-state" data-enabled={enabled}>{!enabled ? 'Off' : continuous ? 'Background' : 'On demand'}</strong>
     </div>
-    <p>Account <code>{source.accountId}</code> · {retention === 'full' ? 'Full messages' : 'Metadata only'}</p>
+    <p>Account <code>{source.accountId}</code> · {retentionTitles[retention]}</p>
     <p>{item.collectedAt === null ? 'No confirmed collection' : 'Last collected ' + new Date(item.collectedAt).toLocaleString()}
       {' · '}{item.coverage === 'partial' ? 'Partial coverage' : 'Coverage unconfirmed'}{more && ' · More available'}</p>
     {range && <p>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
@@ -199,7 +133,9 @@ function SourceRow({ initial, visible, pinned, retain }: { initial: HumanSource;
 export function HumanSourcesPane({ active, onNavigate, navigationRequest }: SettingsPaneProps) {
   const [after, move] = useState<ContextSource>()
   const [adding, add] = useState(false)
-  const [saved, setSaved] = useState<HumanSource & { existing?: true }>()
+  const [saved, setSaved] = useState<Saved>()
+  // The save receipt can pin an off-page row only for this visit. Reopening reads the current revision.
+  useLayoutEffect(() => { if (!active) setSaved(undefined) }, [active])
   const { page, error, reload } = useContextRead(active, 'context.sources', after ? { after } : {})
   const [retained, setRetained] = useState(new Map<string, HumanSource>())
   const retain = useCallback((item: HumanSource, keep: boolean) => {
@@ -213,10 +149,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     })
   }, [])
   const visible = new Map<string, HumanSource>()
-  if (active && page) {
-    if (saved?.existing) visible.set(sourceKey(saved), saved)
-    for (const item of page.sources) visible.set(sourceKey(item), item)
-  }
+  if (active && saved) visible.set(sourceKey(saved), saved)
+  if (active && page) for (const item of page.sources) visible.set(sourceKey(item), item)
   const rows = new Map(visible)
   for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
   function changePage(cursor?: ContextSource) {
@@ -224,28 +158,27 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     move(cursor)
   }
   return <div className="settings-pane-stack context-settings">
-    <ContextScene scene="sources" />
-    <section>
+    {adding ? <AddSource active={active} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId}
+      initialFile={navigationRequest?.humanAccountFile} cancel={() => add(false)}
+      onSaved={(value, name) => { setSaved(name ? { ...value, name } : value); add(false); reload() }} /> : <ContextScene scene="sources" />}
+    <section hidden={adding}>
       <div className="context-line">
         <h3>Personal sources</h3>
         <div className="context-actions">
           <Button onClick={() => { setSaved(undefined); reload() }}>Refresh</Button>
-          {!adding && <Button variant="primary" onClick={() => { setSaved(undefined); add(true) }}>Add source</Button>}
+          <Button variant="primary" onClick={() => { setSaved(undefined); add(true) }}>Add source</Button>
         </div>
       </div>
-      {adding && <AddSource active={active} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId} initialFile={navigationRequest?.humanAccountFile} cancel={() => add(false)}
-        onSaved={value => { setSaved(value); add(false); reload() }} />}
-      {saved?.existing ? <p role="status">Already saved. No changes made to <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>. Review the original settings before editing.</p> : saved && <p role="status">Saved <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>.</p>}
       {!active ? null : error ? <p role="alert" className="context-notice">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
         !visible.size && !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p>}
       <ul>{[...rows].map(([key, item]) =>
-        <SourceRow key={key} initial={item} visible={visible.has(key)} pinned={retained.has(key)} retain={retain} />)}</ul>
+        <SourceRow key={key} initial={item} receipt={saved && key === sourceKey(saved) ? saved : undefined} visible={visible.has(key)} pinned={retained.has(key)} retain={retain} />)}</ul>
       <div className="context-actions">
         {after && <Button onClick={() => changePage()}>First page</Button>}
         {page?.next && <Button onClick={() => changePage(page.next!)}>Next page</Button>}
       </div>
     </section>
-    <section className="context-line">
+    <section hidden={adding} className="context-line">
       <div><h3>Sharing with Motes</h3><p>Review existing grants by conversation or set reading limits for a Mote.</p></div>
       <div className="context-actions">
         <Button onClick={() => onNavigate('context-sharing')}>Sharing Overview</Button>

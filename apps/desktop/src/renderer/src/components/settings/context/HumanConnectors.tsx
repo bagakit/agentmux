@@ -102,10 +102,11 @@ export function AccountPicker({ initialAdapter, initialAccountId, initialFile, .
   const different = initialAdapter !== selected?.adapter.id ||
     initialAccountId && (!!initialFile !== !!selected?.file || initialAccountId !== (props.initialAccount ?? selected?.accountId ?? selected?.expectedFileAccount))
   const requested = target !== lastTarget && different ? humanAdapter(initialAdapter ?? '') : undefined
+  const changeAccount = () => { props.onReset(); acknowledge(target); select(undefined) }
   return selected ? <div className="context-account-picker">
-    <div><Button onClick={() => { props.onReset(); acknowledge(target); select(undefined) }}>Change account</Button></div>
+    {!props.initialAccount && <div><Button onClick={changeAccount}>Change account</Button></div>}
     {requested && <p role="status">Your {selected.adapter.name} draft is still open. Choose Change account to switch to {requested.name}{initialAccountId && <> <code>{initialAccountId}</code></>}.</p>}
-    <AccountEditor selection={selected} {...props} />
+    <AccountEditor selection={selected} changeAccount={changeAccount} {...props} />
   </div> : <HumanDirectory active={props.active} open={value => { acknowledge(target); select(value) }} />
 }
 

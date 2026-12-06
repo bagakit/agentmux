@@ -42,3 +42,18 @@
 .human-connector-icon[data-mode="CLI"] > span { background: var(--text); }
 .context-account-picker select { max-width: 100%; }
 .context-account-picker__platforms { border-top: 1px solid var(--line-soft); padding-top: var(--sp-5); margin-top: var(--sp-3); }
+
+.verified-account {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  flex-wrap: wrap;
+  border-block: 1px solid var(--line-soft);
+  padding-block: var(--sp-3);
+}
+.verified-account details { flex: 1 1 9rem; min-width: 0; }
+.verified-account summary { cursor: pointer; color: var(--text); }
+.verified-account summary span { font-size: var(--fs-meta); color: var(--green); margin-left: var(--sp-1); }
+.verified-account details div { margin-top: var(--sp-2); font-size: var(--fs-meta); }
+.verified-account details code { margin-right: var(--sp-2); }

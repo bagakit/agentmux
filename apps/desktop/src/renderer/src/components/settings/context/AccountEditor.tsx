@@ -15,8 +15,8 @@ export type AccountEvents = {
   onReset(): void
 }
 
-type EditorProps = Partial<AccountEvents> & { selection: Selection; active: boolean; original?: Account; openSources?(accountId: string, file: boolean): void; onChooseProfile?(): void }
-export function AccountEditor({ selection, active, onReset, onVerified, original, openSources, initialAccount, onChooseProfile }: EditorProps) {
+type EditorProps = Partial<AccountEvents> & { selection: Selection; active: boolean; original?: Account; openSources?(accountId: string, file: boolean): void; onChooseProfile?(): void; changeAccount?(): void }
+export function AccountEditor({ selection, active, onReset, onVerified, original, openSources, initialAccount, onChooseProfile, changeAccount }: EditorProps) {
   const { adapter, file } = selection
   const profile = adapter.mode === 'CLI'
   const fixed = profile ? original?.accountId ?? selection.accountId : undefined
@@ -82,6 +82,14 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
   const showFile = file || custom || page?.hasDefault && !accountId
   const checkButton = <Button onClick={() => check(false)} disabled={!active || pending || profile && !accountId}
     variant={verified || editing ? 'secondary' : 'primary'}>{pending ? 'Checking…' : editing ? 'Check token file' : verified || failure ? 'Check again' : 'Check account'}</Button>
+  if (verified && changeAccount) return <div className="verified-account" data-account-editor={adapter.id}>
+    <HumanConnectorIcon adapterId={adapter.id} size={27} />
+    <details>
+      <summary><strong>{adapter.name}</strong> <span>Verified</span></summary>
+      <div role="status">Verified user <code>{verified.accountId}</code> {checkButton}</div>
+    </details>
+    <Button onClick={changeAccount}>Change account</Button>
+  </div>
   return <div className="context-account-picker" data-account-editor={adapter.id}>
     <div className="context-line">
       <div>

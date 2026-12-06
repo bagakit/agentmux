@@ -14,6 +14,21 @@ const scenes = {
     description: 'Verify your account before choosing a conversation. This check reads no messages and grants no access to a Mote.',
     art: [navigatorArt]
   },
+  chooseAccount: {
+    title: 'Choose a personal account',
+    description: 'Use a saved account or connect one here. Verification reads no messages.',
+    art: [navigatorArt]
+  },
+  chooseConversation: {
+    title: 'Choose a conversation',
+    description: 'Browse names only, or enter a conversation ID.',
+    art: [routeReader]
+  },
+  choosePolicy: {
+    title: 'What should this Host keep?',
+    description: 'Your first collection starts with the last 24 hours. Saving grants no Mote access.',
+    art: [routeReader]
+  },
   sources: {
     title: 'Personal collection',
     description: 'Start with the last 24 hours. Collect on demand or, where supported, in the background. Saving a source grants no Mote access.',
@@ -34,7 +49,7 @@ const scenes = {
 export function ContextScene({ scene }: { scene: keyof typeof scenes }) {
   const id = useId()
   const { title, description, art } = scenes[scene]
-  return <div className="settings-concept-intro settings-concept-intro--workview context-scene" data-scene={scene} role="group" aria-labelledby={id}>
+  return <div className="settings-concept-intro settings-concept-intro--workview context-scene" data-scene={scene} data-setup={scene.startsWith('choose') || undefined} role="group" aria-labelledby={id}>
     <div className="settings-concept-intro__copy">
       <h3 className="settings-concept-intro__title" id={id}>{title}</h3>
       <p className="settings-concept-intro__description">{description}</p>

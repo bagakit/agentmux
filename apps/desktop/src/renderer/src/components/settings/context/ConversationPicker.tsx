@@ -1,35 +1,163 @@
-import { useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { NativeSelect } from '@agentmux/client-ui/input'
-import type { ContextSource, HumanSource } from '@agentmux/core'
-import { humanConnectorName } from './HumanConnectorCatalog'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
+import { NativeSelect, SearchInput, TextInput } from '@agentmux/client-ui/input'
+import type { ContextSource, HumanSource, UserContextResultMap } from '@agentmux/core'
+import { channelHint, ConversationIdHelp, humanConnectorName, validChannelId } from './HumanConnectorCatalog'
 import { useContextRead } from './useContextRead'
+import './ConversationPicker.css'
 
-export function ConversationPicker({ account, channelId, onSelect }: {
-  account: Omit<ContextSource, 'channelId'>; channelId: string; onSelect(id: string): void
-}) {
-  const [open, setOpen] = useState(false)
-  const [after, setAfter] = useState<string>()
-  const { page, error, reload } = useContextRead(open, 'context.discover', { ...account, ...(after && { after }) })
-  if (!open) return <div><Button onClick={() => setOpen(true)}>Browse conversations</Button></div>
-  const issue = error || (page && (page.accountId !== account.accountId || page.adapterId !== account.adapterId)
-    ? 'Account changed. Check the account again.' : '')
+type Account = Omit<ContextSource, 'channelId'>
+type Conversation = UserContextResultMap['context.discover']['conversations'][number]
+// A manual draft keeps its raw input. Discovered names never enter the source identity.
+export type ConversationChoice = Conversation | string | undefined
+
+export function conversationId(choice: ConversationChoice) {
+  return typeof choice === 'string' ? choice.trim() : choice?.channelId ?? ''
+}
+
+function filterConversations(items: Conversation[], query: string) {
+  const text = query.trim().toLowerCase()
+  if (!text) return items
+  const words = text.split(/\s+/)
+  const groups: Conversation[][] = [[], [], [], []]
+  for (const item of items) {
+    const id = item.channelId.toLowerCase()
+    const name = item.name?.toLowerCase() ?? ''
+    if (!words.every(word => name.includes(word) || id.includes(word))) continue
+    const rank = id === text ? 0 : name === text ? 1 : name.startsWith(text) || id.startsWith(text) ? 2 : 3
+    groups[rank]!.push(item)
+  }
+  return groups.flat()
+}
+
+function ConversationLabel({ item, compact }: { item: Conversation; compact?: boolean }) {
+  const initial = Array.from(item.name?.trim() || '#')[0]
+  const id = item.channelId
+  const short = compact && item.name && id.length > 18
   return <>
-    {issue ? <div className="context-line"><p role="alert">{issue}</p><Button onClick={reload}>Retry</Button></div> :
-      !page ? <p role="status">Loading conversations…</p> :
-        !page.conversations.length ? <p>No conversations on this page.</p> :
-          <label>Conversations
-            <NativeSelect aria-label="Conversations" value={channelId} onChange={e => onSelect(e.target.value)}>
-              <option value="">Choose a conversation</option>
-              {page.conversations.map(({ channelId: id, name }) =>
-                <option key={id} value={id}>{name ? name + ' · ' + id : id}</option>)}
-            </NativeSelect>
-          </label>}
-    <div className="context-actions">
-      {after && <Button onClick={() => setAfter(undefined)}>First conversations</Button>}
-      {!issue && page?.next && <Button onClick={() => setAfter(page.next!)}>Next conversations</Button>}
-      <Button onClick={() => { setOpen(false); setAfter(undefined) }}>Close list</Button>
+    <span className="conversation-choice__initial" aria-hidden="true">{initial}</span>
+    <span className="conversation-choice__label">
+      {item.name && <strong dir="auto">{item.name}</strong>}
+      <code dir="ltr" title={id}>{short ? id.slice(0, 7) + '…' + id.slice(-6) : id}</code>
+    </span>
+  </>
+}
+
+function ConversationList({ account, selected, choose, close }: {
+  account: Account; selected: string; choose(item: Conversation): void; close(): void
+}) {
+  const [cursor, setCursor] = useState<{ after?: string; previous: Conversation[] }>({ previous: [] })
+  const { page, error, reload } = useContextRead(true, 'context.discover', { ...account, ...(cursor.after && { after: cursor.after }) })
+  const mismatch = page && (page.adapterId !== account.adapterId || page.accountId !== account.accountId)
+  const items = useMemo(() => {
+    if (!page || mismatch) return cursor.previous
+    const unique = new Map(cursor.previous.map(item => [item.channelId, item]))
+    for (const item of page.conversations) unique.set(item.channelId, item)
+    return [...unique.values()]
+  }, [cursor, page, mismatch])
+  const [query, search] = useState('')
+  const [highlight, setHighlight] = useState(selected)
+  const results = useMemo(() => filterConversations(items, query), [items, query])
+  const index = Math.max(0, results.findIndex(item => item.channelId === highlight))
+  const current = results[index]
+  const listId = useId()
+  const field = useRef<HTMLInputElement>(null)
+  const row = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { field.current?.focus() }, [])
+  useLayoutEffect(() => { row.current?.scrollIntoView({ block: 'nearest' }) }, [index, current])
+
+  return <div className="conversation-list" onKeyDown={event => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    }
+  }}>
+    <SearchInput ref={field} role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
+      aria-activedescendant={current ? listId + '-' + index : undefined} aria-label="Search loaded conversations"
+      placeholder="Search by name or ID" value={query} clearLabel="Clear search" spellCheck={false}
+      onValueChange={value => { search(value); setHighlight('') }}
+      onKeyDown={event => {
+        if (!current) return
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          choose(current)
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          const next = index + (event.key === 'ArrowDown' ? 1 : -1)
+          setHighlight(results[(next + results.length) % results.length]!.channelId)
+        }
+      }} />
+    <div className="conversation-list__results" id={listId} role="listbox" aria-label="Conversations">
+      {results.map((item, i) => <div key={item.channelId} role="option" id={listId + '-' + i}
+        aria-label={item.name ? item.name + ' · ' + item.channelId : item.channelId}
+        aria-selected={item.channelId === selected} ref={i === index ? row : undefined}
+        className="conversation-choice" data-active={i === index} onClick={() => choose(item)}>
+        <ConversationLabel item={item} compact />
+        {item.channelId === selected && <SemanticIcon name="control.checkbox-checked" size={16} aria-hidden="true" />}
+      </div>)}
     </div>
+    {mismatch ? <p role="alert">Account changed. Check the account again.</p> :
+      error ? <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Retry</Button></div> :
+        !page ? <p role="status">Loading conversations…</p> :
+          <div className="conversation-list__footer">
+            <span role="status">{!items.length ? page.next ? 'No conversations on this page.' : 'No conversations found.' :
+              !results.length ? 'No matches in ' + items.length + ' loaded.' :
+                query.trim() ? results.length + (results.length === 1 ? ' match' : ' matches') + ' · ' + items.length + ' loaded' : items.length + ' loaded'}</span>
+            {page.next && <Button onClick={() => {
+              field.current?.focus({ preventScroll: true })
+              setCursor({ previous: items, after: page.next! })
+            }}>Load more</Button>}
+          </div>}
+  </div>
+}
+
+export function useConversationPicker(account: Account | undefined) {
+  const [open, show] = useState(false)
+  useLayoutEffect(() => { show(false) }, [account])
+  return { account, open, show }
+}
+
+export function ConversationPicker({ picker, choice, onSelect, children }: {
+  picker: ReturnType<typeof useConversationPicker>; choice: ConversationChoice; onSelect(value: ConversationChoice): void; children: ReactNode
+}) {
+  const { account, open, show } = picker
+  const focusManual = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const channelId = conversationId(choice)
+  const manual = typeof choice === 'string'
+  function close() {
+    show(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
+  return <>
+    {account && <div className="conversation-picker">
+      <div className="conversation-picker__actions">
+        {choice && !manual && <div className="conversation-choice" role="status"><ConversationLabel item={choice} /></div>}
+        <Button ref={trigger} aria-expanded={open} variant={choice === undefined && !open ? 'primary' : 'secondary'}
+          onClick={() => open ? close() : show(true)}>
+          {!open && !choice && <SemanticIcon name="action.search" size={15} aria-hidden="true" />}
+          {open ? 'Close list' : choice && !manual ? 'Change conversation' : 'Browse conversations'}
+        </Button>
+        {(choice === undefined || open) && <button className="conversation-picker__manual" type="button" onClick={() => {
+          show(false)
+          focusManual.current = true
+          onSelect(channelId)
+        }}>Enter ID</button>}
+      </div>
+      {open ? <ConversationList account={account} selected={channelId} close={close} choose={item => { onSelect(item); close() }} /> :
+        manual && <div>
+          <label>Conversation ID
+            <TextInput aria-label="Conversation ID" spellCheck={false} value={choice}
+              ref={node => { if (node && focusManual.current) { focusManual.current = false; node.focus() } }}
+              placeholder={channelHint(account.adapterId)} onChange={e => onSelect(e.target.value)} />
+          </label>
+          {channelId && !validChannelId(account.adapterId, channelId) && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
+          <ConversationIdHelp adapterId={account.adapterId} />
+        </div>}
+    </div>}
+    <div hidden={open} className="conversation-picker__next">{children}</div>
   </>
 }
 
