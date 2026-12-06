@@ -121,15 +121,11 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const catalog = useDesktopProjectCatalog()
   const uncategorized = useMemo(() => {
     const known = new Set(categories.map(category => category.spaceId))
-    return entries.filter(topic => {
+    return new Set(entries.filter(topic => {
       const original = originalTopicAddress(workspace, topic, bindings)
       return !original || !Object.entries(bindings[original.zoneId]?.relations ?? {}).some(([id, bound]) => bound === true && known.has(id))
-    })
+    }))
   }, [categories, entries, workspace, bindings])
-  const confirmedEntries = useMemo(() => {
-    const uncategorizedIds = new Set(uncategorized.map(topic => topic.id))
-    return entries.filter(topic => !uncategorizedIds.has(topic.id))
-  }, [entries, uncategorized])
 
   function moteSection(objects: typeof motes) {
     const label = 'Motes', key = 'space:motes', heading = label
@@ -220,11 +216,15 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const results = useMemo(() => {
     if (!filtering) return []
     const managed = entries.flatMap(topic => {
+      // The project row already surfaces metadata matches for its own Topics.
+      const path = scratchTopicPhysicalPath(workspace, topic)
+      const matches = uncategorized.has(topic)
+        ? matchesSpaceQuery(query, topic.title, topic.summary, path, workspace.hostId)
+        : matchesSpaceQuery(query, topic.title)
+      if (!matches) return []
       const address = originalTopicAddress(workspace, topic, bindings)
       const project = address && catalog.byZone.get(address.zoneId)
       const names = project?.spaceIds.flatMap(id => catalog.projectsById.get(id)?.name ?? []) ?? []
-      const path = scratchTopicPhysicalPath(workspace, topic)
-      if (!matchesSpaceQuery(query, 'Topics', topic.title, topic.summary, path, workspace.hostId, ...names)) return []
       return [{ id: `managed:${topic.id}`, name: topic.title, subtitle: names.join(' · ') || topic.summary || displayPath(path, workspace.hostId),
         selected: activeWorkspaceId === workspace.id && current === topic.id,
         open: () => { void openTopic(topic.id, workspace.id).catch(reportError) } }]
@@ -234,13 +234,13 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
       subtitle: [topic.archived ? 'Archived' : '', directoryTopicLabel(catalog, topic)].filter(Boolean).join(' · '),
       selected: selection?.zoneId === topic.zoneId, open: () => { void openDirectoryTopic(topic) }
     }))]
-  }, [filtering, entries, workspace, bindings, catalog, query, displayPath, activeWorkspaceId, current, openTopic, reportError, selection?.zoneId])
+  }, [filtering, entries, uncategorized, workspace, bindings, catalog, query, displayPath, activeWorkspaceId, current, openTopic, reportError, selection?.zoneId])
 
-  function topicSection(objects: readonly ScratchTopicSnapshot[]) {
+  function topicSection() {
     const label = 'All Topics', key = 'space:topics', heading = label
     const expanded = filtering || collapsedGroups[key] !== true
     return <nav className="space-section space-topics-section" aria-label={heading}>
-      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={filtering ? results.length : objects.length + catalog.directories.length} icon={<ThemeObjectTopicIcon size={14} />}
+      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={filtering ? results.length : entries.length - uncategorized.size + catalog.directories.length} icon={<ThemeObjectTopicIcon size={14} />}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
         onOpen={() => void openOverview()} navigationId={key} collapsible={false} /></div>
       {results.map(result => <div key={result.id} className="project-rail-entry" data-space-entry>
@@ -251,12 +251,12 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
           <span className="project-rail-row__identity"><strong>{result.name}</strong><small>{result.subtitle}</small></span>
         </button>
       </div>)}
-      {uncategorized.length && !filtering ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.length} Topic{uncategorized.length === 1 ? '' : 's'}. Open All Topics to access them.</p> : null}
+      {uncategorized.size && !filtering ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.size} Topic{uncategorized.size === 1 ? '' : 's'}. Open All Topics to access them.</p> : null}
     </nav>
   }
   return <div ref={tree} className="space-topics-tree">
     {moteSection(showArchived ? motes : moteDirectoryTopics(motes, 'new-targets'))}
-    {topicSection(confirmedEntries)}
+    {topicSection()}
     <MoteArchiveNotice workspaceId={workspace.id} issue={archive.issue} failure={archive.failure} />
     <MoteRenameDialog target={renameTarget ? { topic: renameTarget, workspace } : null} onClose={() => setRenameTarget(null)}
       returnFocus={() => tree.current?.querySelector<HTMLButtonElement>('[data-space-nav="topic:' + renameId.current + '"]') ?? null} />
