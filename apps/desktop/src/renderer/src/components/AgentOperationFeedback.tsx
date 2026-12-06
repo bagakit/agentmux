@@ -97,7 +97,7 @@ function label(operation: Operation) {
       default: return '视图关闭待核对'
     }
   }
-  if (operation.kind === 'takeover' && operation.takeoverSource.existingDelivery && operation.phase === 'succeeded') return '已有 Agent 已接手'
+  if (operation.kind === 'takeover' && operation.takeoverSource.existingDelivery && operation.phase === 'succeeded') return '交接输入已送达'
   if (operation.phase === 'pending') return `${titles[operation.kind]}中`
   if (operation.phase === 'succeeded') return operation.kind === 'stop' ? '已停止' : operation.kind === 'restart' ? '已重启' : '已创建'
   if (operation.phase === 'partial') return `${titles[operation.kind]}部分完成`

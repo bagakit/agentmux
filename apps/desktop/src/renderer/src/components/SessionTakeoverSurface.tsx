@@ -813,12 +813,13 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
             <AgentDeriveDestination key={handoffSource} routes={definition.single} active={active && !closing} container={surface.current}
               source={withHandoff(workingSource)} disabled={destinationDisabled} choices={handoffOptions}>
               {launchFields}
+              {ordinary ? history : null}
             </AgentDeriveDestination>}
         </>}
         {!reviewedResult && !retainedPromotion && promotion && placement && !destinations.length && needsDestination ? <p className="session-takeover__notice">No destination is confirmed for this Group. Choose another display location.</p> : null}
         {notice ? <p className="session-takeover__notice" role="status">{notice}</p> : null}
         {openIssue ? <p className="session-takeover__notice" role="status">{openIssue}</p> : null}
-        {ordinary ? history : null}
+        {ordinary && (workingSource.coreRequest || workingSource.afterFirstRunExit || workingSource.clubPreparation) ? history : null}
         <div className="session-takeover__footer" aria-live="polite">
           {busy ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />{unconfirmed || closedRequest ? 'Checking the original request…' : 'Passing the work to your Agent…'}</span>
             : creatingClub ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />Preparing the Mote…</span>

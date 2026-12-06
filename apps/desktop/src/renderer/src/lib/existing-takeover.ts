@@ -1,5 +1,5 @@
 import { mintObjectId } from '@agentmux/core/object-id'
-import { parseAgentTakeoverDelivery, parseAgentTakeoverDeliveryResult, type AgentTakeoverDelivery } from '@agentmux/core/agent-takeover'
+import { parseAgentTakeoverDelivery, parseAgentTakeoverDeliveryResult, takeoverConversationProgress, type AgentTakeoverDeliveryResult, type AgentTakeoverDelivery } from '@agentmux/core/agent-takeover'
 import { checkpointAgentOperations, useAppStore } from '../store'
 import { api } from './api'
 import { agentOperationKey, type AgentOperationFeedback } from './agent-operation'
@@ -35,6 +35,23 @@ export async function prepareExistingTakeover(source: TakeoverSource, recipient:
   return operation
 }
 
+async function describeDelivery(result: AgentTakeoverDeliveryResult, checkHistory: boolean) {
+  if (result.handoff === 'not-found') return 'No delivery was found. Check the original request before continuing.'
+  if (result.handoff !== 'confirmed' || !result.inputKey) return result.inputStatus === 'waiting'
+    ? 'Saved. Waiting for the receiving Agent to accept the handoff.' : 'Handoff not yet confirmed.'
+  const { hostId, agentSessionId, expectedRun: run } = result.recipient
+  // Check the exact saved input. Only an explicit check needs native history.
+  const input = await api.sessions.inspectInput({ kind: 'agent', hostId, agentSessionId, run }, result.inputKey,
+    checkHistory ? true : undefined).catch(() => null)
+  switch (takeoverConversationProgress(result, input)) {
+    case 'queued-for-idle': return 'Queued until the Agent is idle. No conversation entry confirmed yet.'
+    case 'observed': return 'The handoff reached the receiving conversation.'
+    default: return result.inputStatus === 'terminal-confirmed'
+      ? 'Delivered to the terminal. Conversation entry is unconfirmed.'
+      : 'Handoff accepted. Conversation entry is unconfirmed.'
+  }
+}
+
 /** Retain the entire intent before delivery. Inspect never submits input or advances source actions. */
 export async function runExistingTakeover(operation: Operation, mode: 'deliver' | 'inspect') {
   const request = operation.takeoverSource.existingDelivery
@@ -48,15 +65,18 @@ export async function runExistingTakeover(operation: Operation, mode: 'deliver' 
       ? await api.sessions.takeoverDeliverInspect(request) : await api.sessions.takeoverDeliver(request), request)
     const complete = result.handoff === 'confirmed' && (!request.source.closeOperationId || !!result.sourceStop) &&
       (!request.source.automationOperationId || !!result.automationTransfer)
-    const message = [result.handoff === 'confirmed' ? 'Handoff confirmed.' : result.handoff === 'not-found'
-      ? 'No delivery was found. Check the original request before continuing.' : 'Handoff not yet confirmed.',
-      request.source.automationOperationId && (result.automationTransfer ? 'Automation transferred.' : 'Automation transfer unconfirmed.'),
+    const delivery = await describeDelivery(result, mode === 'inspect')
+    const detail = [
+      request.source.automationOperationId && (result.automationTransfer
+        ? result.automationTransfer.arrangementIds.length ? 'Automation transferred.' : 'No Automation to transfer.'
+        : 'Automation transfer unconfirmed.'),
       request.source.closeOperationId && (result.sourceStop ? 'Original Run closed.' : 'Original Run closure unconfirmed.'),
       ...result.issues].filter(Boolean).join(' ')
+    const message = [delivery, detail].filter(Boolean).join(' ')
     if (held === useAppStore.getState().agentOperations[key]) {
       updateAgentOperation(operation, { phase: complete ? 'succeeded' : result.handoff === 'confirmed' ? 'partial' : 'unconfirmed', message })
     }
-    return { complete, message }
+    return { complete, message, delivery, detail }
   } catch (cause) {
     if (held === useAppStore.getState().agentOperations[key]) {
       updateAgentOperation(operation, { phase: 'unconfirmed', message: cause instanceof Error ? cause.message : String(cause) })

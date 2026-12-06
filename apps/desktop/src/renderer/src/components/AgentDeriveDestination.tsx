@@ -14,7 +14,7 @@ import { AgentTaskAction } from './AgentTaskAction'
 import { DeriveRecipientModes } from './DeriveRecipientModes'
 
 type Selection = { target: ExistingAgentTarget; recipient: AgentTakeoverDelivery['recipient'] }
-type Receipt = { operation?: Awaited<ReturnType<typeof prepareExistingTakeover>>; complete: boolean; message: string }
+type Receipt = { operation?: Awaited<ReturnType<typeof prepareExistingTakeover>>; complete: boolean; message: string; delivery?: string; detail?: string }
 
 export function AgentDeriveDestination({ source, routes, active, disabled, container, choices, children }: {
   source: TakeoverSource; routes: readonly AgentDeriveRoute[]; active: boolean; disabled: boolean; container: HTMLElement | null
@@ -24,7 +24,8 @@ export function AgentDeriveDestination({ source, routes, active, disabled, conta
   const [selection, setSelection] = useState<Selection>()
   const [receipt, setReceipt] = useState<Receipt>()
   const [issue, setIssue] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<'deliver' | 'inspect'>()
+  const busy = pending !== undefined
   const sending = useRef(false)
   const root = useRef<HTMLDivElement>(null)
   const live = useRef(active)
@@ -52,9 +53,9 @@ export function AgentDeriveDestination({ source, routes, active, disabled, conta
     return takeoverInput(source, recipientHostId).prompt
   }
   async function submit(mode: 'deliver' | 'inspect') {
-    if (!selection || sending.current || disabled || !active || receipt?.complete) return
+    if (!selection || sending.current || disabled || !active || mode === 'deliver' && receipt?.complete) return
     sending.current = true
-    setBusy(true)
+    setPending(mode)
     setIssue(undefined)
     let operation = receipt?.operation
     try {
@@ -74,11 +75,12 @@ export function AgentDeriveDestination({ source, routes, active, disabled, conta
         operation = await prepareExistingTakeover(source, selection.recipient, () => live.current && !!root.current?.isConnected)
       }
       const result = await runExistingTakeover(operation, mode)
-      setReceipt({ ...result, operation })
+      if (receipt?.complete && !result.complete) setIssue(result.message)
+      else setReceipt({ ...result, operation })
     } catch (cause) {
-      if (operation) setReceipt({ operation, complete: false, message: presentError(cause) })
+      if (operation && !receipt?.complete) setReceipt({ operation, complete: false, message: presentError(cause) })
       else setIssue(presentError(cause))
-    } finally { sending.current = false; setBusy(false) }
+    } finally { sending.current = false; setPending(undefined) }
   }
   return <div ref={root} className="derive-recipient">
     <DeriveRecipientModes targets={targets} selected={kind} disabled={locked}
@@ -94,17 +96,20 @@ export function AgentDeriveDestination({ source, routes, active, disabled, conta
       <ExistingAgentField sources={sources} target={selection?.target ?? null} busy={locked}
         allowedExecutorIds={source.derived?.allowedExecutorIds} container={container} onSelect={select} />
       {formal && choices ? <fieldset disabled={locked}>{choices}
-        {source.handoff?.['transfer-automation'] ? <small>To transfer Automation, choose an Agent working in the same directory on this device.</small> : null}
+        {!receipt && source.handoff?.['transfer-automation'] ? <small>To transfer Automation, choose an Agent working in the same directory on this device.</small> : null}
       </fieldset> : null}
       {issue ? <p role="alert">{issue}</p> : null}
-      {receipt ? <p role="status">{receipt.message}</p> : null}
+      {receipt ? <p role="status">{receipt.delivery ? <>
+        <strong>{receipt.delivery}</strong>
+        {receipt.detail ? <><br />{receipt.detail}</> : null}
+      </> : receipt.message}</p> : null}
       <div className="derive-recipient__actions">
         {!receipt ? <Button variant="primary" type="button" disabled={!selection || locked} onClick={() => void submit('deliver')}>
-          {busy ? 'Sending…' : formal ? 'Hand over' : 'Send task'}
+          {busy ? formal ? 'Handing over…' : 'Sending…' : formal ? 'Hand over' : 'Send task'}
         </Button> : <>
-          {receipt.operation && !receipt.complete ? <>
-            <Button type="button" disabled={busy} onClick={() => void submit('inspect')}>Check handoff</Button>
-            <Button type="button" disabled={busy} onClick={() => void submit('deliver')}>Continue handoff</Button>
+          {receipt.operation ? <>
+            <Button type="button" disabled={busy} onClick={() => void submit('inspect')}>{pending === 'inspect' ? 'Checking…' : 'Check handoff'}</Button>
+            {!receipt.complete ? <Button type="button" disabled={busy} onClick={() => void submit('deliver')}>{pending === 'deliver' ? 'Continuing…' : 'Continue handoff'}</Button> : null}
           </> : null}
           {selection ? <Button type="button" onClick={() => requestAgentConversationFloatingOpen(selection.target.sessionId, selection.target.hostId)}>Open conversation</Button> : null}
         </>}
