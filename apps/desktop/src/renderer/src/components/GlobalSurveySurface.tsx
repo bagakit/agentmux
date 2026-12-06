@@ -24,7 +24,7 @@ import { surveyPageHints, surveyPageSite, surveyPageTitle } from '../lib/survey-
 import { surveyPageKey, localDayStart, surveyPagesByDay, surveyPagesBySite, surveyPagesByTime, type SurveyPageGroup } from '../lib/survey-page-organization'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { surveyBrowserControl, surveyInitialZoneSelection, surveySelectReference, surveySelectedBrowser, surveyZoneItems, type ResolvedSurveyZoneSelection } from '../lib/survey-workface'
+import { surveyBrowserActivity, surveyInitialZoneSelection, surveySelectReference, surveySelectedBrowser, surveyZoneItems, type ResolvedSurveyZoneSelection } from '../lib/survey-workface'
 import { workbenchProjectionSlotId, workbenchRegionProjectionSlotId, type WorkbenchProjection, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { workbenchSurfaces } from '../lib/workbench-tabs'
 import { currentDisplayNameRevision, unplacedWorkbenchCloseTarget, useAppStore } from '../store'
@@ -407,11 +407,9 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     const browsers = surfaces.filter(surface => surface.kind === 'browser')
     const operators = new Map<string, SelectorPresenceAgent>()
     const sessionIndex = sessionPresentationById(sessions)
-    const controls = browsers.map(browser => surveyBrowserControl(browser, Boolean(unconfirmedBrowserRegionIds?.has(browser.regionId))))
-    const labels = browsers.map((browser, index) => {
-      const control = controls[index]!
-      const operation = browser.activity?.operation
-      const operator = control === 'agent' && operation?.browserId === browser.browserId && operation.finishedAt === undefined && ['preparing', 'running', 'waiting'].includes(operation.phase) ? operation.operator : undefined
+    const observations = browsers.map(browser => surveyBrowserActivity(browser, Boolean(unconfirmedBrowserRegionIds?.has(browser.regionId))))
+    const controls = observations.map(item => item.control)
+    const labels = observations.map(({ operator, label }) => {
       if (operator && operator.id !== 'agent:unknown') {
         const candidate = sessionIndex.get(operator.id)
         const session = candidate?.kind === 'agent' ? candidate : undefined
@@ -420,8 +418,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
           appearance: session ? config?.executors[session.executorId]?.avatar : undefined,
           state: session?.status.state })
       }
-      return control === 'agent' ? `Agent operating${operator?.name ? ` · ${operator.name}` : ''}` : control === 'human' ? 'Human control' : control === 'idle' ? 'No active Agent operation'
-        : control === 'parked' ? 'Page parked · loads when shown' : 'Control unknown · restoring'
+      return label
     })
     const kinds = new Set(labels)
     const agents = surfaces.filter(surface => surface.kind === 'agent').length
@@ -823,6 +820,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     state={page => {
       const reference = { kind: 'page' as const, ...page }
       return { browser: pageBrowsers.get(page) ?? null, hint: pageHints.get(surveyPageKey(page)),
+        regionUnconfirmed: Boolean(unconfirmedBrowserRegionIds?.has(page.regionId)),
         selected: !pageOpening && !!pageSelection && samePage(pageSelection, page), pinned: pinnedKeys.has(surveyPinKey(reference)), selection: selectionFor(reference) }
     }}
     options={page => pageOptionsFor({ kind: 'page', ...page })}

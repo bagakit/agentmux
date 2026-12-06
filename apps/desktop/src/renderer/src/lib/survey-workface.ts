@@ -93,6 +93,18 @@ export function surveyBrowserControl(browser: BrowserWorkbenchSurface, regionUnc
   return browser.driving ? 'agent' : browser.activity?.control === 'human' ? 'human' : browser.activity ? 'idle' : 'unknown'
 }
 
+/** A control observation belongs to this exact Browser. An old or finished
+ * operation cannot identify the person or Agent currently controlling it. */
+export function surveyBrowserActivity(browser: BrowserWorkbenchSurface, regionUnconfirmed: boolean) {
+  const control = surveyBrowserControl(browser, regionUnconfirmed)
+  const operation = browser.activity?.operation
+  const operator = control === 'agent' && operation?.browserId === browser.browserId && operation.finishedAt === undefined &&
+    ['preparing', 'running', 'waiting'].includes(operation.phase) ? operation.operator : undefined
+  const label = control === 'agent' ? `Agent operating${operator?.name ? ` · ${operator.name}` : ''}` : control === 'human' ? 'Human control'
+    : control === 'idle' ? 'No active Agent operation' : control === 'parked' ? 'Page parked · loads when shown' : 'Control unknown · restoring'
+  return { control, operator, label }
+}
+
 /** Only a known original topology result can retire a Region reference; the Zone remains selected. */
 export function surveySelectionAfterClose(before: Readonly<Record<string, WorkbenchTab>>, after: Readonly<Record<string, WorkbenchTab>>,
   selected: SurveyZoneSelection | null): SurveyZoneSelection | null {
