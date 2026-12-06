@@ -15,14 +15,21 @@ export type FollowUpReply = NonNullable<AgentSessionHistoryReadPage['followUpRep
 
 export const followUpLine = (text: string) => text.split(/\r\n?|\n|\u2028|\u2029/u).map(line => line.trim()).filter(Boolean).join(' ')
 
+export function followUpDraftLines(draft: string): string[] {
+  return draft.split(/\r\n?|\n|\u2028|\u2029/u).map(value => value.trim())
+}
+
+export function followUpAlreadyInDraftLines(draftLines: readonly string[], suggestionLine: string): boolean {
+  return Boolean(suggestionLine && draftLines.some(value => value === suggestionLine))
+}
+
 export function followUpAlreadyInDraft(draft: string, suggestion: string): boolean {
-  const line = followUpLine(suggestion)
-  return Boolean(line && draft.split(/\r\n?|\n|\u2028|\u2029/u).some(value => followUpLine(value) === line))
+  return followUpAlreadyInDraftLines(followUpDraftLines(draft), followUpLine(suggestion))
 }
 
 export function followUpInsertion(draft: string, suggestion: string): string | null {
   const line = followUpLine(suggestion)
-  if (!line || followUpAlreadyInDraft(draft, suggestion)) return null
+  if (!line || followUpAlreadyInDraftLines(followUpDraftLines(draft), line)) return null
   return draft && !draft.endsWith('\n') ? `\n${line}` : line
 }
 

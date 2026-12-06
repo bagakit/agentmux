@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { followUpAlreadyInDraft, followUpLine, type ComposerFollowUpSource } from '../lib/composer-follow-up-reading'
+import { followUpAlreadyInDraftLines, followUpDraftLines, followUpLine, type ComposerFollowUpSource } from '../lib/composer-follow-up-reading'
 import { useComposerFollowUps } from '../lib/use-composer-follow-ups'
 
 const InsertIcon = semanticIconComponent('editor.accept-suggestion')
@@ -28,22 +28,17 @@ function FollowUpChoices({ prompts, draft, checking, status, onChoose }: {
   const extraId = useId()
   const moreButton = useRef<HTMLButtonElement>(null)
   const [first, ...extra] = prompts
+  const draftLines = followUpDraftLines(draft)
   const open = extra.length > 0 && (expanded || preview)
   const close = () => { setExpanded(false); setPreview(false) }
   const choice = (text: string) => {
     const line = followUpLine(text)
-    const included = followUpAlreadyInDraft(draft, text)
+    const included = followUpAlreadyInDraftLines(draftLines, line)
     const busy = checking === text && !included
     const label = included ? 'Already in draft' : busy ? 'Checking suggestion' : 'Add to draft'
     const Icon = included ? IncludedIcon : busy ? WaitingIcon : InsertIcon
     return <button type="button" className="composer-follow-ups__choice" data-in-draft={included} aria-busy={busy}
-      aria-label={`${label}: ${line}`} title={label}
-      onKeyDown={event => {
-        if (event.key !== 'Enter' && event.key !== ' ') return
-        event.preventDefault()
-        if (open) setExpanded(true)
-        if (!included && !busy) onChoose(text)
-      }} onClick={() => {
+      aria-label={`${label}: ${line}`} title={label} onClick={() => {
         if (open) setExpanded(true)
         if (!included && !busy) onChoose(text)
       }}><span dir="auto">{line}</span><Icon size={14} aria-hidden="true" /></button>
