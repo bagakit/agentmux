@@ -1,3 +1,4 @@
+import { projectCatalog, type ProjectFact } from '@agentmux/core/spatial-graph'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
@@ -27,7 +28,7 @@ type ConfirmedTopicState = {
   revision: number
   title: string
   archived: boolean
-  spaces: Array<{ spaceId: string; name: string; hostId: string; directoryPath: string }>
+  spaces: ProjectFact[]
 }
 
 export function ProjectTopicLifecycleDialog(props: ProjectTopicLifecycleDialogProps) {
@@ -90,9 +91,10 @@ function ProjectTopicLifecycleContent({ target, action, onClose }: ProjectTopicL
             : await api.topics.call('space.project-topic.delete', { spaceId: target.spaceId, topicId: target.topicId, confirmation: 'delete', expectedRevision: state.revision })
       await refreshTopicSpatial()
       const selection = useAppStore.getState().workbenchSpaceSelection
-      if (before && before.zoneId === result.zoneId && (!selection || selection.zoneId === before.zoneId)) {
+      if (action === 'transfer' && before?.spaceId === target.spaceId && before.zoneId === result.zoneId &&
+          selection?.spaceId === before.spaceId && selection.zoneId === before.zoneId) {
         useAppStore.setState({ workbenchSpaceSelection: {
-          ...(selection ?? before),
+          ...selection,
           spaceId: result.spaceId,
           zoneId: result.zoneId,
           topicId: null
@@ -137,7 +139,7 @@ function ProjectTopicLifecycleContent({ target, action, onClose }: ProjectTopicL
   const description = action === 'archive'
     ? `${state?.archived ? 'Restore' : 'Archive'} this Project Topic. Its original files, workface and identity remain available.`
     : action === 'transfer'
-      ? 'Move this Project Topic to another confirmed Project Space. Its original files, workface and identity remain unchanged.'
+      ? 'Move this Topic to another project on the same Host. Its original files, workface and identity remain unchanged.'
       : 'Remove this Project Topic classification. Its original files, workface and identity remain available.'
   const titleText = action === 'archive' ? (state?.archived ? 'Restore project Topic' : 'Archive project Topic')
     : action === 'transfer' ? 'Transfer project Topic' : 'Delete project Topic'
@@ -154,7 +156,7 @@ function ProjectTopicLifecycleContent({ target, action, onClose }: ProjectTopicL
         </select>
       </label> : null}
       {loading ? <p role="status">Reading the original Project Topic…</p> : null}
-      {!loading && action === 'transfer' && !destinations.length ? <p role="status">No other confirmed Project Space is available on this Host.</p> : null}
+      {!loading && !error && action === 'transfer' && !destinations.length ? <p role="status">No other confirmed project is available on this Host.</p> : null}
       {error ? <p role="alert" className="surface-inline-error">{error}</p> : null}
     </>} />
 }
@@ -162,16 +164,13 @@ function ProjectTopicLifecycleContent({ target, action, onClose }: ProjectTopicL
 async function readConfirmedTopic(target: ProjectTopicLifecycleTarget): Promise<ConfirmedTopicState> {
   const spatial = await api.spatial.read()
   if (!spatial) throw new Error('The original Project Space is unavailable. Its Topic, files and workface are retained.')
-  const zone = spatial.graph.zones.find(value => value.zoneId === target.zoneId && value.projectTopic?.topicId === target.topicId)
-  const owned = spatial.graph.bindings.some(value => value.zoneId === target.zoneId && value.spaceId === target.spaceId)
-  const currentSpace = spatial.graph.spaces.find(value => value.spaceId === target.spaceId)
-  if (!zone || !owned || !currentSpace || currentSpace.kind !== 'folder' || !currentSpace.projectId)
+  const catalog = projectCatalog(spatial.graph)
+  const topic = catalog.topics.find(item => item.zoneId === target.zoneId && item.topicId === target.topicId)
+  if (topic?.source !== 'directory' || topic.ownerSpaceId !== target.spaceId)
     throw new Error('The original Project Topic owner is unavailable. Its files, workface and identity are retained.')
-  const topic = zone.projectTopic
-  if (!topic || topic.title !== target.title || Boolean(topic.archived) !== Boolean(target.archived))
+  if (topic.title !== target.title || topic.archived !== Boolean(target.archived))
     throw new Error('The original Project Topic changed. Refresh its row before trying again.')
-  const spaces = spatial.graph.spaces
-    .filter(value => value.kind === 'folder' && value.projectId && value.hostId === currentSpace.hostId && value.spaceId !== target.spaceId)
-    .map(value => ({ spaceId: value.spaceId, name: value.name, hostId: value.hostId, directoryPath: value.directoryPath }))
-  return { revision: spatial.revision, title: topic.title, archived: Boolean(topic.archived), spaces }
+  const bound = new Set(topic.spaceIds)
+  const spaces = catalog.projects.filter(project => project.hostId === topic.hostId && !bound.has(project.spaceId))
+  return { revision: spatial.revision, title: topic.title, archived: topic.archived, spaces }
 }
