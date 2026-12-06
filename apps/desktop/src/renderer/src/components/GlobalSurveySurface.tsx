@@ -361,7 +361,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const intent = useRef(0)
   const failedCreation = useRef<SurveyBrowserPreparation | null>(null)
   const [itemBrowserRecoveries, setItemBrowserRecoveries] = useState<Record<string, { preparation: SurveyBrowserPreparation; message: string; pending: boolean }>>({})
-  useLayoutEffect(() => { intent.current += 1 }, [visible, selectionKey, activeWorkspaceId, profileViewKey])
+  useLayoutEffect(() => () => { intent.current += 1 }, [visible, selectionKey, activeWorkspaceId, profileViewKey])
   useEffect(() => { if (toolsOpen) setToolsVisited(true) }, [toolsOpen])
   useEffect(() => {
     if (controlNavigation || pageOpening) return
@@ -477,38 +477,57 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       }
     }
     const startedIntent = intent.current
+    let original = newItem ? null : failedCreation.current
     setOpening(true); setError(null)
+    // A confirmed attachment can be displayed while its position and list entry are still being saved.
+    function onPrepared(value: SurveyBrowserPreparation) {
+      original = value
+      if (!value.createdBrowser || value.admission?.outcome === 'unknown' || startedIntent !== intent.current) return
+      const current = useAppStore.getState()
+      if (current.surveyZoneSelection !== before.surveyZoneSelection || current.surveyProfileView !== before.surveyProfileView ||
+          current.mainSurface !== 'survey' && !isWorkbenchSurfaceDetached('survey')) return
+      const browser = originalBrowser(value)
+      if (browser) setSelection({ kind: 'page', regionId: browser.regionId, browserId: browser.browserId })
+    }
     try {
-      const preparation = await before.createSurveyBrowser({ workspaceId: newItem ? SCRATCH_WORKSPACE_ID : failedCreation.current?.zone.workspaceId ?? workspace?.id ?? SCRATCH_WORKSPACE_ID, url: input,
-        ...(mode === undefined ? {} : { mode }), ...(mode !== 'private' && profileView.kind === 'profile' ? { profileId: profileView.profileId } : {}), entry: 'page', preparation: newItem ? null : failedCreation.current, onPrepared(value) { failedCreation.current = value } })
-      const reference = preparation.reference, current = useAppStore.getState()
+      const preparation = await before.createSurveyBrowser({
+        workspaceId: newItem ? SCRATCH_WORKSPACE_ID : original?.zone.workspaceId ?? workspace?.id ?? SCRATCH_WORKSPACE_ID,
+        url: input, ...(mode === undefined ? {} : { mode }),
+        ...(mode !== 'private' && profileView.kind === 'profile' ? { profileId: profileView.profileId } : {}),
+        entry: 'page', preparation: original, onPrepared
+      })
       const admission = preparation.admission
       failedCreation.current = admission?.issues.length ? preparation : null
       setCreationNotice(null)
       if (admission?.issues.length) setError('The page is available. ' + admission.issues.map(issue => issue.message).join(' '))
-      const browser = current.tabs[reference.tabId]?.regions[reference.regionId]
-      if (browser?.kind === 'browser' && admission?.outcome !== 'unknown' && intent.current === startedIntent &&
-          (current.mainSurface === 'survey' || isWorkbenchSurfaceDetached('survey')) && current.surveyZoneSelection === before.surveyZoneSelection) {
-        setSelection({ kind: 'page', regionId: reference.regionId, browserId: browser.browserId })
-      }
-    } catch (cause) { setError(`Browser could not open: ${presentError(cause)}. Your input and original work surface are kept; retry here.`) }
-    finally { setOpening(false) }
+    } catch (cause) {
+      if (original) failedCreation.current = original
+      setError(originalBrowser(original)
+        ? `The page is available. ${presentError(cause)}`
+        : `Browser could not open: ${presentError(cause)}. Your input and original work surface are kept; retry here.`)
+    } finally { setOpening(false) }
+  }
+
+  function originalBrowser(preparation: SurveyBrowserPreparation | null) {
+    const reference = preparation?.reference, expected = preparation?.createdBrowser
+    if (!reference || !expected) return null
+    const tab = useAppStore.getState().tabs[reference.tabId]
+    const browser = tab?.regions[reference.regionId]
+    return tab?.space?.zoneId === preparation.zone.zoneId && browser?.kind === 'browser' &&
+      browser.regionId === reference.regionId && browser.browserId === expected.id &&
+      browser.mode === expected.mode && browser.profileId === expected.profileId &&
+      (browser.mode !== 'normal' || browser.profileId) ? browser : null
   }
 
   function showOriginalPage(): void {
-    const preparation = failedCreation.current
-    const reference = preparation?.reference, expected = preparation?.createdBrowser
-    const state = useAppStore.getState()
-    const tab = reference && state.tabs[reference.tabId]
-    const browser = reference && tab?.regions[reference.regionId]
-    if (!reference || !expected || tab?.space?.zoneId !== preparation?.zone.zoneId || browser?.kind !== 'browser' ||
-        browser.browserId !== expected.id || browser.mode !== expected.mode || browser.profileId !== expected.profileId ||
-        browser.mode === 'normal' && !browser.profileId) {
+    const browser = originalBrowser(failedCreation.current)
+    if (!browser) {
       setError('The original page binding is unconfirmed. Its exact reference is kept; this action cannot select a replacement Browser.')
       return
     }
+    const state = useAppStore.getState()
     intent.current += 1
-    const chosen: SurveyPageSelection = { kind: 'page', regionId: reference.regionId, browserId: expected.id }
+    const chosen: SurveyPageSelection = { kind: 'page', regionId: browser.regionId, browserId: browser.browserId }
     // This explicit recovery changes only the view and selection. Membership
     // withdrawn by a later person action remains withdrawn.
     const save = browser.mode === 'normal' ? state.setSurveyProfileView({ kind: 'profile', profileId: browser.profileId! }) : null
