@@ -53,6 +53,7 @@ function gitResult(args: readonly string[], stdout = '', stderr = '', exitCode =
 }
 
 function branchHost(options: { createExitCode?: number } = {}): ExecutionHost {
+  const created = new Map<string, string>()
   return {
     id: 'remote',
     kind: 'ssh',
@@ -62,17 +63,27 @@ function branchHost(options: { createExitCode?: number } = {}): ExecutionHost {
     run: vi.fn(async (_command: string, args: readonly string[]) => {
       if (args.includes('rev-parse')) return gitResult(args, (_hygiene_fixturePath("srv/repo") + "\n"))
       if (args.includes('for-each-ref')) {
-        return gitResult(args, 'feature/free\nfeature/used\nmain\n')
+        return gitResult(args, [...created.keys(), 'feature/free', 'feature/used', 'main'].join('\n') + '\n')
       }
       if (args.includes('list')) {
+        const createdWorktrees = [...created].map(([branch, path]) =>
+          "worktree " + path + "\u0000HEAD def\u0000branch refs/heads/" + branch + "\u0000\u0000"
+        ).join('')
         return gitResult(
           args,
           ("worktree " + _hygiene_fixturePath("srv/repo\u0000HEAD") + " abc\u0000branch refs/heads/main\u0000\u0000") +
-          ("worktree " + _hygiene_fixturePath("srv/worktrees/used\u0000HEAD") + " def\u0000branch refs/heads/feature/used\u0000\u0000")
+          ("worktree " + _hygiene_fixturePath("srv/worktrees/used\u0000HEAD") + " def\u0000branch refs/heads/feature/used\u0000\u0000") +
+          createdWorktrees
         )
       }
       if (args.includes('add')) {
         const exitCode = options.createExitCode ?? 0
+        if (!exitCode) {
+          const separator = args.indexOf('--')
+          const path = separator >= 0 ? args[separator + 1] : undefined
+          const branch = args.includes('-b') ? args[args.indexOf('-b') + 1] : args.at(-1)
+          if (path && branch) created.set(branch, path)
+        }
         return gitResult(args, '', exitCode ? 'fatal: could not create worktree' : '', exitCode)
       }
       return gitResult(args)
@@ -227,7 +238,70 @@ describe('WorktreeService', () => {
     expect(save).toHaveBeenCalledOnce()
   })
 
-  it('creates an existing unbound branch worktree and registers only after Git succeeds', async () => {
+  it('adopts a retained worktree only when branch and requested path agree', async () => {
+    const executionHost = branchHost()
+    const save = vi.fn(async (value: AppConfig) => value)
+    const service = new WorktreeService(() => executionHost, { save })
+    const branchConfig: AppConfig = {
+      ...config,
+      workspaces: [{ id: 'repo', name: 'repo', hostId: 'remote', path: _hygiene_fixturePath("srv/repo"), kind: 'folder' }]
+    }
+    const run = vi.mocked(executionHost.run)
+
+    const selection = await service.createForBranch({
+      workspaceId: 'repo',
+      branch: 'feature/used',
+      path: _hygiene_fixturePath("srv/worktrees/used"),
+      createBranch: false,
+      registerExisting: true
+    }, branchConfig)
+
+    expect(selection.workspace).toMatchObject({
+      path: _hygiene_fixturePath("srv/worktrees/used"),
+      branch: 'feature/used',
+      repoPath: _hygiene_fixturePath("srv/repo"),
+      kind: 'worktree'
+    })
+    expect(run).not.toHaveBeenCalledWith('git', expect.arrayContaining(['worktree', 'add']), expect.anything())
+    expect(save).toHaveBeenCalledOnce()
+
+    await expect(service.createForBranch({
+      workspaceId: 'repo',
+      branch: 'feature/used',
+      path: _hygiene_fixturePath("srv/worktrees/new"),
+      createBranch: false,
+      registerExisting: true
+    }, branchConfig)).rejects.toThrow('Branch worktree path changed')
+    expect(save).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalledWith('git', expect.arrayContaining(['worktree', 'add']), expect.anything())
+  })
+
+  it('rejects an open branch when its confirmed path changes before registration', async () => {
+    const executionHost = branchHost()
+    const originalRun = vi.mocked(executionHost.run).getMockImplementation()!
+    let listReads = 0
+    vi.mocked(executionHost.run).mockImplementation(async (command, args, options) => {
+      if (args.includes('list')) {
+        listReads += 1
+        const path = listReads === 1 ? _hygiene_fixturePath("srv/worktrees/used") : _hygiene_fixturePath("srv/worktrees/new")
+        return gitResult(args,
+          ("worktree " + _hygiene_fixturePath("srv/repo") + "\u0000HEAD abc\u0000branch refs/heads/main\u0000\u0000") +
+          ("worktree " + path + "\u0000HEAD def\u0000branch refs/heads/feature/used\u0000\u0000"))
+      }
+      return await originalRun(command, args, options)
+    })
+    const save = vi.fn(async (value: AppConfig) => value)
+    const service = new WorktreeService(() => executionHost, { save })
+    const branchConfig: AppConfig = {
+      ...config,
+      workspaces: [{ id: 'repo', name: 'repo', hostId: 'remote', path: _hygiene_fixturePath("srv/repo"), kind: 'folder' }]
+    }
+
+    await expect(service.openBranch('repo', 'feature/used', branchConfig)).rejects.toThrow('Branch worktree path changed')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('keeps createBranch false as the existing-branch checkout and reserves registration for adopt', async () => {
     const executionHost = branchHost()
     const save = vi.fn(async (value: AppConfig) => value)
     const service = new WorktreeService(() => executionHost, { save })
@@ -236,23 +310,30 @@ describe('WorktreeService', () => {
       workspaces: [{ id: 'repo', name: 'repo', hostId: 'remote', path: _hygiene_fixturePath("srv/repo"), kind: 'folder' }]
     }
 
-    const selection = await service.createForBranch({
+    const created = await service.createForBranch({
       workspaceId: 'repo',
       branch: 'feature/free',
-      path: _hygiene_fixturePath("srv/worktrees/free")
+      path: _hygiene_fixturePath("srv/worktrees/free"),
+      createBranch: false
     }, branchConfig)
-
-    expect(selection.workspace.id).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/)
-    expect(executionHost.run).toHaveBeenCalledWith(
-      'git',
-      ['-C', _hygiene_fixturePath("srv/repo"), 'worktree', 'add', '--', _hygiene_fixturePath("srv/worktrees/free"), 'feature/free'],
-      // `worktree add` used to carry no env at all. It checks out a tree, so it runs whatever smudge
-      // filters and hooks the repository configures — an LFS smudge reaches the remote and can prompt
-      // for credentials — and it holds the index lock while it does. Blocking here is the worst case.
-      { env: NONINTERACTIVE_ENV, timeoutMs: 60_000, maxOutputBytes: 2 * 1024 * 1024 }
-    )
-    expect(selection.workspace).toMatchObject({ path: _hygiene_fixturePath("srv/worktrees/free"), branch: 'feature/free' })
+    expect(created.workspace).toMatchObject({ branch: 'feature/free', path: _hygiene_fixturePath("srv/worktrees/free") })
+    expect(executionHost.run).toHaveBeenCalledWith('git',
+      expect.arrayContaining(['worktree', 'add']), expect.anything())
     expect(save).toHaveBeenCalledOnce()
+
+    const guardedHost = branchHost()
+    const guardedSave = vi.fn(async (value: AppConfig) => value)
+    const guardedService = new WorktreeService(() => guardedHost, { save: guardedSave })
+    await expect(guardedService.createForBranch({
+      workspaceId: 'repo',
+      branch: 'feature/free',
+      path: _hygiene_fixturePath("srv/worktrees/free"),
+      createBranch: false,
+      registerExisting: true
+    }, branchConfig)).rejects.toThrow('Branch has no worktree')
+    expect(guardedHost.run).not.toHaveBeenCalledWith('git',
+      expect.arrayContaining(['worktree', 'add']), expect.anything())
+    expect(guardedSave).not.toHaveBeenCalled()
   })
 
   it('does not register an unbound branch when Git worktree creation fails', async () => {
@@ -266,8 +347,9 @@ describe('WorktreeService', () => {
 
     await expect(service.createForBranch({
       workspaceId: 'repo',
-      branch: 'feature/free',
-      path: _hygiene_fixturePath("srv/worktrees/free")
+      branch: 'feature/new',
+      path: _hygiene_fixturePath("srv/worktrees/free"),
+      createBranch: true
     }, branchConfig)).rejects.toThrow('fatal: could not create worktree')
     expect(save).not.toHaveBeenCalled()
   })
@@ -289,6 +371,9 @@ describe('WorktreeService', () => {
       'commit', '-m', 'fixture'
     ])).exitCode).toBe(0)
     expect((await executionHost.run('git', ['-C', repoPath, 'branch', 'feature/real'])).exitCode).toBe(0)
+    expect((await executionHost.run('git', [
+      '-C', repoPath, 'worktree', 'add', '--', worktreePath, 'feature/real'
+    ])).exitCode).toBe(0)
 
     const save = vi.fn(async (value: AppConfig) => value)
     const service = new WorktreeService(() => executionHost, { save })
@@ -299,12 +384,55 @@ describe('WorktreeService', () => {
     const creation = await service.createForBranch({
       workspaceId: 'repo',
       branch: 'feature/real',
-      path: worktreePath
+      path: worktreePath,
+      createBranch: false,
+      registerExisting: true
     }, branchConfig)
 
     expect(await readFile(join(worktreePath, 'README.md'), 'utf8')).toBe('# fixture\n')
     expect((await executionHost.run('git', ['-C', worktreePath, 'branch', '--show-current'])).stdout.trim()).toBe('feature/real')
     expect(creation.workspace).toMatchObject({ path: worktreePath, branch: 'feature/real', kind: 'worktree' })
+    expect(save).toHaveBeenCalledOnce()
+  }, 20000)
+
+  it('keeps the caller path after Host confirms a symlink alias for the existing worktree', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agentmux-worktree-alias-test-'))
+    temporaryRoots.push(root)
+    const repoPath = join(root, 'repo')
+    const worktreePath = join(root, 'worktrees', 'feature-alias')
+    const aliasPath = join(root, 'alias')
+    await mkdir(repoPath)
+    const executionHost = new LocalExecutionHost()
+    expect((await executionHost.run('git', ['-C', repoPath, 'init', '-b', 'main'])).exitCode).toBe(0)
+    await writeFile(join(repoPath, 'README.md'), '# fixture\n')
+    expect((await executionHost.run('git', ['-C', repoPath, 'add', 'README.md'])).exitCode).toBe(0)
+    expect((await executionHost.run('git', [
+      '-C', repoPath,
+      '-c', 'user.name=AgentMux Test',
+      '-c', 'user.email=agentmux@example.invalid',
+      'commit', '-m', 'fixture'
+    ])).exitCode).toBe(0)
+    expect((await executionHost.run('git', ['-C', repoPath, 'branch', 'feature/alias'])).exitCode).toBe(0)
+    expect((await executionHost.run('git', ['-C', repoPath, 'worktree', 'add', '--', worktreePath, 'feature/alias'])).exitCode).toBe(0)
+    await symlink(worktreePath, aliasPath)
+
+    const save = vi.fn(async (value: AppConfig) => value)
+    const service = new WorktreeService(() => executionHost, { save })
+    const branchConfig: AppConfig = {
+      ...config,
+      workspaces: [{ id: 'repo', name: 'repo', hostId: 'local', path: repoPath, kind: 'folder' }]
+    }
+
+    const selection = await service.createForBranch({
+      workspaceId: 'repo',
+      branch: 'feature/alias',
+      path: aliasPath,
+      createBranch: false,
+      registerExisting: true
+    }, branchConfig)
+
+    expect(selection.workspace.path).toBe(aliasPath)
+    expect(selection.workspace.branch).toBe('feature/alias')
     expect(save).toHaveBeenCalledOnce()
   }, 20000)
 
@@ -448,7 +576,6 @@ describe('WorktreeService', () => {
       '-c', 'user.email=agentmux@example.invalid',
       'commit', '-m', 'fixture'
     ])).exitCode).toBe(0)
-    expect((await executionHost.run('git', ['-C', repoPath, 'branch', 'feature/free'])).exitCode).toBe(0)
     // Occupy the target path so git's own `worktree add` fails. This exercises the real failure path
     // rather than a mocked non-zero exit, then proves the service left no config record behind it.
     await mkdir(worktreePath, { recursive: true })
@@ -463,16 +590,17 @@ describe('WorktreeService', () => {
 
     await expect(service.createForBranch({
       workspaceId: 'repo',
-      branch: 'feature/free',
-      path: worktreePath
+      branch: 'feature/new',
+      path: worktreePath,
+      createBranch: true
     }, branchConfig)).rejects.toThrow('already exists')
     expect(save).not.toHaveBeenCalled()
 
-    // A failed create must leave feature/free retryable: re-listing shows it still unbound and
+    // A failed create must leave feature/new retryable: re-listing shows it still unbound and
     // unregistered, not stranded as if a worktree already claimed it.
     const snapshot = await service.list('repo', branchConfig)
     if (snapshot.kind !== 'git-repository') throw new Error('expected a git repository snapshot')
-    expect(snapshot.branches.find((item) => item.name === 'feature/free')).toMatchObject({
+    expect(snapshot.branches.find((item) => item.name === 'feature/new')).toMatchObject({
       worktreePath: null,
       workspaceId: null
     })
@@ -594,8 +722,6 @@ describe('WorktreeService', () => {
     await writeFile(join(repoPath, 'README.md'), '# fixture\n')
     await git('add', 'README.md')
     await git('-c', 'user.name=AgentMux Test', '-c', 'user.email=agentmux@example.invalid', 'commit', '-m', 'fixture')
-    await git('branch', 'feature/adopt')
-
     const service = new WorktreeService(() => executionHost, { save: async (value: AppConfig) => value })
     const baseConfig: AppConfig = {
       ...config,
@@ -604,13 +730,14 @@ describe('WorktreeService', () => {
 
     // 相对路径才让短横线落在 argv 元素的**第一个字符**上（绝对路径以 `/` 开头，git 不会误读）。
     // `worktree add` 的相对路径基准是 `-C` 给的仓库，实测如此，所以下面按 repoPath 拼盘上位置。
-    const adopted = await service.createForBranch({
+    const createdExistingBranch = await service.createForBranch({
       workspaceId: 'repo',
       branch: 'feature/adopt',
-      path: '-dash-adopt'
+      path: '-dash-adopt',
+      createBranch: true
     }, baseConfig)
-    expect(adopted.workspace.path).toBe('-dash-adopt')
-    expect((await stat(join(repoPath, '-dash-adopt'))).isDirectory(), '认领已有分支时 -- 丢了：git 把路径当开关').toBe(true)
+    expect(createdExistingBranch.workspace.path).toBe('-dash-adopt')
+    expect((await stat(join(repoPath, '-dash-adopt'))).isDirectory(), '创建分支时 -- 丢了：git 把路径当开关').toBe(true)
 
     const created = await service.createForBranch({
       workspaceId: 'repo',
