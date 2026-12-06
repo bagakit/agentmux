@@ -281,6 +281,47 @@ describe('waitForElement publication', () => {
     expect(state.actions).toEqual(['scroll object-' + position, 'upload object-' + position])
   })
 
+  it.each(['queue', 'capture'] as const)('expires in the %s without publishing a late match', async stage => {
+    vi.useFakeTimers()
+    const gate = barrier()
+    try {
+      const { state, wait, snapshot, dispatch } = page()
+      const first = await snapshot(changes)
+      state.read = gate.pause
+      const ahead = stage === 'queue' ? snapshot() : undefined
+      const outcome = vi.fn()
+      const pending = wait('Pin', 15).then(() => outcome('matched'), error => outcome(error.message))
+      await gate.started
+      await vi.advanceTimersByTimeAsync(16)
+      expect(outcome).toHaveBeenCalledWith(expect.stringContaining('Timed out after 15ms'))
+      gate.release()
+      const current = await ahead ?? first
+      await pending
+      await dispatch('scroll', [current.nodes[0]!.ref])
+      expect(state.actions).toEqual(['scroll object-11'])
+      // A fresh queued capture drains the previous operation before checking its ledger.
+      await snapshot()
+      expect(state.ledgers).toHaveLength(ahead ? 3 : 2)
+      expect(state.commands.filter(method => method === 'Accessibility.getFullAXTree')).toHaveLength(3)
+    } finally { gate.release(); vi.useRealTimers() }
+  })
+
+  it('finishes an already committed match when the ledger acknowledgement is slow', async () => {
+    vi.useFakeTimers()
+    const gate = barrier()
+    try {
+      const { state, wait, dispatch } = page()
+      state.write = gate.pause
+      const hit = wait('Pin', 15)
+      await gate.started
+      await vi.advanceTimersByTimeAsync(20)
+      gate.release()
+      await dispatch('scroll', [(await hit).nodes[0]!.ref])
+      expect(state.actions).toEqual(['scroll object-11'])
+      expect(state.ledgers).toHaveLength(1)
+    } finally { gate.release(); vi.useRealTimers() }
+  })
+
   it('releases the queue between polls and counts all its own reads without consuming refs on misses', async () => {
     vi.useFakeTimers()
     try {

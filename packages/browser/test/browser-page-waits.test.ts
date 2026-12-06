@@ -128,6 +128,25 @@ describe('waiting for the page', () => {
     })
   })
 
+  it.each(['waitForLoad', 'waitForNetworkIdle'])('bounds pending protocol setup and reads for %s', async name => {
+    vi.useFakeTimers()
+    const blocked = Promise.withResolvers<void>()
+    try {
+      const stop = vi.fn()
+      const dispatch = page({ url: 'https://example.test/', navigationId: 'nav', nodes: [] }, undefined, {
+        async sendCommand() { await blocked.promise; return { result: { value: 'complete' } } },
+        observe: () => stop
+      })
+      const outcome = vi.fn()
+      const wait = dispatch(name, [15]).then(() => outcome('matched'), error => outcome(error.message))
+      await vi.advanceTimersByTimeAsync(16)
+      expect(outcome).toHaveBeenCalledWith(expect.stringContaining('Timed out after 15ms'))
+      expect(stop).toHaveBeenCalledTimes(name === 'waitForNetworkIdle' ? 1 : 0)
+      blocked.resolve()
+      await wait
+    } finally { blocked.resolve(); vi.useRealTimers() }
+  })
+
   it('ends a cancelled wait between polls without another page read', async () => {
     vi.useFakeTimers()
     try {
