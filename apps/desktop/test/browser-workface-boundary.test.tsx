@@ -131,7 +131,7 @@ it('keeps the exact original primary observation unique while its secondary fall
     try {
       await f.render('render'); await settle()
       expect(document.querySelectorAll('[data-workbench-primary-tab-id="original-tab"]')).toHaveLength(1)
-      expect(readDesktopPresentation({ surface: 'space', mainSurface: 'workbench', goalId: null, space: {
+      expect(readDesktopPresentation({ surface: 'space', mainSurface: 'workbench', focusView: null, goalId: null, space: {
         spaceId: null, zoneId: null, workspaceId: f.reference.displayWorkspaceId, tabId: f.reference.tabId,
         groupId: f.reference.groupId, regionId: f.reference.regionId, topicId: null
       } }, useAppStore.getState().tabs).presentation.state).toBe('main-visible')
