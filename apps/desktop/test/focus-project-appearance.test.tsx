@@ -93,19 +93,32 @@ it('removing the first checkout preserves project preference draft and the other
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
   const a = lane('a'), b = lane('b'), remote = lane('c', 'remote')
   useAppStore.setState({ config: { ...composerConfig, workspaces: [{ ...composerConfig.workspaces[0]!, id: 'root', name: 'Actual root' }] } })
-  const render = (lanes: readonly FocusProjectLane[], currentLaneId = 'b') => dom.render(<FocusProjectLanes resourceMenus lanes={lanes} currentLaneId={currentLaneId} selectedProjectKey={key('root', 'remote')} onSelect={() => {}} renderLane={(lane, heading) => <>{heading}{[...(lane.zoneHeadings?.values() ?? [])].map(view => view.section)}<input aria-label={'Draft ' + lane.id} defaultValue="Original work" /></>} />)
+  const select = vi.fn()
+  const render = (lanes: readonly FocusProjectLane[], currentLaneId = 'b') => dom.render(
+    <FocusProjectLanes resourceMenus lanes={lanes} currentLaneId={currentLaneId} selectedProjectKey={key('root', 'remote')}
+      onSelect={select} renderLane={(lane, heading) => <>{heading}
+        {[...(lane.zoneHeadings?.values() ?? [])].map(view => view.content)}
+        <input aria-label={'Draft ' + lane.id} defaultValue="Original work" />
+      </>} />
+  )
   await render([a, b, remote])
   expect(dom.container.querySelectorAll('[data-project-group-key]')).toHaveLength(2)
   const project = frame('root'), original = project.querySelector('input[aria-label^="Draft "]')
   expect(original).not.toBeNull()
   expect(project.querySelector('.focus-project-frame__heading .focus-project-lanes__axis')?.getAttribute('aria-current')).toBe('location')
   expect(project.querySelector('.focus-project-frame__heading .focus-project-lanes__axis')?.getAttribute('aria-pressed')).toBe('false')
-  expect(frame('root', 'remote').querySelector('.focus-project-frame__heading .focus-project-lanes__axis')?.hasAttribute('aria-current')).toBe(false)
-  expect(project.querySelector('[data-focus-zone-id="b"] .focus-project-lanes__axis')?.getAttribute('aria-current')).toBe('location')
+  const remoteScope = frame('root', 'remote').querySelector('.focus-project-frame__heading .focus-project-lanes__axis')
+  expect(remoteScope?.hasAttribute('aria-current')).toBe(false)
+  expect(remoteScope?.getAttribute('aria-pressed')).toBe('true')
+  const zoneB = () => project.querySelector<HTMLButtonElement>('[data-focus-zone-id="b"] button[data-focus-project-scope-control]')!
+  expect(zoneB().getAttribute('aria-current')).toBe('location')
+  expect(zoneB().getAttribute('aria-pressed')).toBe('false')
+  await act(async () => zoneB().click())
+  expect(select).toHaveBeenCalledWith(key('root'))
   await render([{ ...a, labels: ['Project'] }, b, remote], 'a')
   expect(project.querySelector('[data-focus-zone-id="a"] .focus-project-lanes__axis')?.textContent).toBe('Root')
   expect(project.querySelector('[data-focus-zone-id="a"] .focus-project-lanes__axis')?.getAttribute('aria-current')).toBe('location')
-  expect(project.querySelector('[data-focus-zone-id="b"] .focus-project-lanes__axis')?.hasAttribute('data-focus-project-scope-control')).toBe(true)
+  expect(zoneB().hasAttribute('aria-current')).toBe(false)
   expect(project.querySelector('.focus-project-frame__heading .focus-project-lanes__axis')?.getAttribute('aria-current')).toBe('location')
   await click('Project preferences · Actual root')
   const note = document.querySelector<HTMLInputElement>('[aria-label="Project note"]')!
