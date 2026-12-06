@@ -4,7 +4,7 @@ import { join, dirname } from 'node:path'
 import { mkdir, lstat } from 'node:fs/promises'
 import { AgentMuxError, durableWriteFile } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
-import { projectZoneTopic, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
+import { projectCatalog, projectZoneTopic, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
 import type { TopicCategory, TopicMigrationPreview, TopicMigrationReceipt, TopicUnavailable } from '@agentmux/core/control'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
@@ -17,6 +17,16 @@ import { categoryResource, categorySpaceFact, categoriesFromSpatial, isKnowledge
 const resource = (value: unknown): SpatialJson => JSON.parse(JSON.stringify(value)) as SpatialJson
 const emptyGraph = (): AgentMuxSpatialGraph => ({ spaces: [], zones: [], bindings: [], tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {} })
 function error(message: string, code: string): never { throw new AgentMuxError(message, code) }
+
+/** A known directory Topic owns its product ID across the graph, even if archived or unbound. */
+function assertManagedTopicId(graph: AgentMuxSpatialGraph | undefined, topicId: string, originalZoneId?: string): void {
+  if (!graph?.zones.some(zone => zone.projectTopic?.topicId === topicId)) return
+  const matches = projectCatalog(graph).topics.filter(topic => topic.topicId === topicId)
+  // A previous version could already have registered both. Keep the original managed Zone usable.
+  if (matches.some(topic => topic.source === 'managed' && topic.zoneId === originalZoneId)) return
+  if (matches.some(topic => topic.source === 'directory'))
+    error('A directory Topic already holds this ID. Inspect the original Project or choose a fresh ID for a new Topic. Existing files and workfaces are kept.', 'SPACE_TARGET_CHANGED')
+}
 
 /** Classifying content cannot replace its original Core identity, even if SOUL is missing. */
 function assertKnowledgeTopicIdentity(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord, topic: ScratchTopicSnapshot): void {
@@ -65,6 +75,8 @@ export function registerTopicCategory(graph: AgentMuxSpatialGraph, category: Top
 export function registerKnowledgeTopic(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord,
   topic: ScratchTopicSnapshot, category: TopicCategory): void {
   const contentId = topicContentSpaceId(workspace, topic), zoneId = topicContentZoneId(workspace, topic)
+  // Files and spatial registration are separate transactions. Recheck the graph used for CAS.
+  assertManagedTopicId(graph, topic.id, zoneId)
   registerTopicCategory(graph, category)
   const existing = graph.zones.find(zone => zone.zoneId === zoneId)
   if (existing && (existing.workspaceId !== workspace.id || existing.hostId !== null && existing.hostId !== workspace.hostId))
@@ -186,6 +198,9 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     graph.resources['zone:' + zoneId] = resource({ ...origin, spaceId, contentKind: 'mote' })
     if (JSON.stringify(graph) !== JSON.stringify(state?.graph)) await this.ports.state.commit({ expectedRevision: state?.revision ?? 0, graph })
     return this.inspect(topic)
+  }
+  async assertNewTopicId(topicId: string): Promise<void> {
+    assertManagedTopicId((await this.ports.state.read())?.graph, topicId)
   }
   async ensureCategory(category: TopicCategory): Promise<void> {
     const current = await this.ports.state.read(), graph = structuredClone(current?.graph ?? emptyGraph())

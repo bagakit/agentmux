@@ -49,6 +49,7 @@ export interface TopicSpatialPort {
   readInspection(topics: readonly TopicSpatialIdentity[], workspace?: WorkspaceRecord): Promise<(topic: TopicSpatialIdentity) => TopicSpatialInspection>
   promotedTopicIds(): Promise<string[]>
   promoteTopic(topic: ScratchTopicSnapshot, source: { zoneId: string; contentIdentity: string }): Promise<TopicSpatialInspection>
+  assertNewTopicId(topicId: string): Promise<void>
   ensureCategory(category: TopicCategory): Promise<unknown>
   ensureTopic(topic: ScratchTopicSnapshot, categoryId?: string): Promise<TopicSpatialInspection>
   moveTopic(topicId: string, categoryId: string, expectedRevision: number): Promise<TopicSpatialInspection & { previousCategorySpaceIds: string[] }>
@@ -613,6 +614,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
           if (topic.kind !== 'topic' || topic.readError)
             throw new AgentMuxError('The original Topic content is unconfirmed. Repair its original metadata and retry creation with the same ID; its files and work remain available.', 'TOPIC_SCOPE_UNCONFIRMED')
         }
+        await this.spatialPort().assertNewTopicId(p.topicId as string)
         const category = p.categoryId ? await this.readCategory(p.categoryId as string) : await this.ensureDefaultCategoryContent()
         await this.spatialPort().ensureCategory(category)
         // A failed spatial CAS can leave durable content without its Core registration.
