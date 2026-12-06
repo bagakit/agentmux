@@ -17,6 +17,7 @@ import { orderTopics, partitionPinned } from '../lib/topic-order'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { useAppStore } from '../store'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
+import { directoryTopicLabel, matchesDirectoryTopic, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import { topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -117,6 +118,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
     finally { if (pendingOpen.current === controller) pendingOpen.current = null }
   }
 
+  const catalog = useDesktopProjectCatalog()
   const uncategorized = useMemo(() => {
     const known = new Set(categories.map(category => category.spaceId))
     return entries.filter(topic => {
@@ -215,14 +217,41 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
       </div>
     </nav>
   }
+  const results = useMemo(() => {
+    if (!filtering) return []
+    const managed = entries.flatMap(topic => {
+      const address = originalTopicAddress(workspace, topic, bindings)
+      const project = address && catalog.byZone.get(address.zoneId)
+      const names = project?.spaceIds.flatMap(id => catalog.projectsById.get(id)?.name ?? []) ?? []
+      const path = scratchTopicPhysicalPath(workspace, topic)
+      if (!matchesSpaceQuery(query, 'Topics', topic.title, topic.summary, path, workspace.hostId, ...names)) return []
+      return [{ id: `managed:${topic.id}`, name: topic.title, subtitle: names.join(' · ') || topic.summary || displayPath(path, workspace.hostId),
+        selected: activeWorkspaceId === workspace.id && current === topic.id,
+        open: () => { void openTopic(topic.id, workspace.id).catch(reportError) } }]
+    })
+    return [...managed, ...catalog.directories.filter(topic => matchesDirectoryTopic(query, catalog, topic)).map(topic => ({
+      id: `directory:${topic.zoneId}`, name: topic.title ?? topic.topicId,
+      subtitle: [topic.archived ? 'Archived' : '', directoryTopicLabel(catalog, topic)].filter(Boolean).join(' · '),
+      selected: selection?.zoneId === topic.zoneId, open: () => { void openDirectoryTopic(topic) }
+    }))]
+  }, [filtering, entries, workspace, bindings, catalog, query, displayPath, activeWorkspaceId, current, openTopic, reportError, selection?.zoneId])
+
   function topicSection(objects: readonly ScratchTopicSnapshot[]) {
     const label = 'All Topics', key = 'space:topics', heading = label
     const expanded = filtering || collapsedGroups[key] !== true
     return <nav className="space-section space-topics-section" aria-label={heading}>
-      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={objects.length} icon={<ThemeObjectTopicIcon size={14} />}
+      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={filtering ? results.length : objects.length + catalog.directories.length} icon={<ThemeObjectTopicIcon size={14} />}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
         onOpen={() => void openOverview()} navigationId={key} collapsible={false} /></div>
-      {uncategorized.length ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.length} Topic{uncategorized.length === 1 ? '' : 's'}. Open All Topics to access them.</p> : null}
+      {results.map(result => <div key={result.id} className="project-rail-entry" data-space-entry>
+        <button type="button" className={`project-rail-row space-topic-row${result.selected ? ' project-rail-row--active' : ''}`}
+          data-space-nav={`topic-match:${result.id}`} data-space-parent={key} style={{ '--rail-depth': 1 } as CSSProperties}
+          aria-current={result.selected ? 'page' : undefined} title={[result.name, result.subtitle].join('\n')} onClick={result.open}>
+          <SpaceObjectIcon kind="topic" name={result.name} manualIcon={null} visible={visible} />
+          <span className="project-rail-row__identity"><strong>{result.name}</strong><small>{result.subtitle}</small></span>
+        </button>
+      </div>)}
+      {uncategorized.length && !filtering ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.length} Topic{uncategorized.length === 1 ? '' : 's'}. Open All Topics to access them.</p> : null}
     </nav>
   }
   return <div ref={tree} className="space-topics-tree">

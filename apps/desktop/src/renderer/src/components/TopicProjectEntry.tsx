@@ -9,6 +9,7 @@ import { originalTopicAddress } from '../../../shared/space-addresses'
 import { useAppStore } from '../store'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { categorySpaceIconTarget, topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
+import { matchesDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { ProjectPathButton } from './ProjectRailRow'
@@ -23,6 +24,7 @@ const NO_PINNED_TOPIC_IDS: readonly string[] = []
 
 /** Reuse the original directory observation. Never infer membership from the name or path. */
 export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, query: string) {
+  const catalog = useDesktopProjectCatalog()
   const topics = useAppStore(state => scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace))
   // The aggregate error also includes individual Topic and Mote detail failures.
   const discoveryFailed = useAppStore(state => Boolean(workspace && state.scratchTopicSnapshots[workspace.id]?.discoveryError))
@@ -55,7 +57,9 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
       if (bySpace.has(category.spaceId)) continue
       const matches = matchesSpaceQuery(query, 'Projects', 'Topics', category.title, category.hostId, category.directoryPath)
       const categoryTopics = topicsBySpace.get(category.spaceId) ?? []
-      const entry = { category, count: countKnown ? categoryTopics.length : null, matches, pinnedTopics: [] as PinnedTopic[] }
+      const directories = catalog.bySpace.get(category.spaceId)?.filter(topic => topic.source === 'directory') ?? []
+      const entry = { category, count: countKnown ? categoryTopics.length + directories.length : null,
+        matches: matches || directories.some(topic => matchesDirectoryTopic(query, catalog, topic)), pinnedTopics: [] as PinnedTopic[] }
       bySpace.set(category.spaceId, entry)
       const group = byHost.get(category.hostId) ?? []
       group.push(entry)
@@ -71,7 +75,7 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
       }
     }
     return byHost
-  }, [workspace, categories, topicsBySpace, countKnown, bindings, pinnedIds, query])
+  }, [workspace, categories, topicsBySpace, countKnown, bindings, pinnedIds, query, catalog])
 }
 
 export function openTopicProject(workspace: WorkspaceRecord, category: TopicCategory) {

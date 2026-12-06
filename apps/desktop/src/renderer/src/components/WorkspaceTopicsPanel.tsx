@@ -1,3 +1,4 @@
+import { directoryTopicLabel, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { InlineRenameField } from '@agentmux/client-ui/components/InlineRenameField'
 import { formatZoneAddress } from '@agentmux/core/sharing'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
@@ -140,6 +141,10 @@ export function WorkspaceTopicsPanel({
     const byId = new Map(userTopics.map(topic => [topic.id, topic]))
     return partitionPinned(orderTopics([...byId.keys()], topicOrder), pinnedTopics).flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
   }, [userTopics, topicOrder, pinnedTopics])
+  const catalog = useDesktopProjectCatalog()
+  const directories = useMemo(() => categorySpaceId === undefined ? catalog.directories
+    : catalog.bySpace.get(categorySpaceId)?.filter(topic => topic.source === 'directory') ?? [], [catalog, categorySpaceId])
+  const count = (projected?.length ?? 0) + directories.length
   const currentTopic = projected?.find(topic => topic.id === topicId)
   const topicsComplete = topics !== null && !discoveryError
   const topicReadErrorCount = projected?.filter(topic => topic.readError).length ?? 0
@@ -319,7 +324,7 @@ export function WorkspaceTopicsPanel({
       <SelectorListHeader
         className="workspace-topic-index-header"
         title={category?.title ?? 'All Topics'}
-        count={topicsComplete ? projected?.length ?? null : null}
+        count={topicsComplete ? count : null}
         actions={
           <IconButton
             type="button"
@@ -350,7 +355,7 @@ export function WorkspaceTopicsPanel({
             <small>{discoveryError ?? (reading ? 'Reading the Topics directory…' : 'The original directory and work surfaces are kept.')}</small></span>
           {discoveryError ? <Button type="button" aria-label="Retry Topics" onClick={retryDiscovery}>Retry Topics</Button> : null}
         </div>
-      ) : projected?.length === 0 ? (
+      ) : count === 0 ? (
         <div className="workspace-topic-state workspace-topic-state--empty">
           <span className="workspace-topic-state__icon" aria-hidden="true"><ThemeObjectTopicIcon size={16} /></span>
           <span><strong>{category ? 'No Topics in this project' : 'No Topics yet'}</strong><small>Create a Topic to keep its knowledge and discussions together.</small></span>
@@ -360,22 +365,22 @@ export function WorkspaceTopicsPanel({
           </Button>
         </div>
       ) : null}
-      {projected && projected.length > 0 ? (
+      {count > 0 ? (
         <DndContext
           sensors={topicSensors}
           collisionDetection={closestCenter}
           onDragEnd={(event) => {
             const movedId = String(event.active.id)
             const targetId = event.over ? String(event.over.id) : movedId
-            setTopicOrder(reorderTopics(projected.map((entry) => entry.id), movedId, targetId, topicOrder))
+            setTopicOrder(reorderTopics((projected ?? []).map((entry) => entry.id), movedId, targetId, topicOrder))
           }}
         >
         <SortableContext
-          items={projected.map((entry) => entry.id)}
+          items={(projected ?? []).map((entry) => entry.id)}
           strategy={verticalListSortingStrategy}
         >
         <div className="workspace-topic-list" aria-label="Topics list" data-category-space-id={categorySpaceId}>
-          {projected.map((topic) => {
+          {projected?.map((topic) => {
             const isCurrent = topic.id === currentTopic?.id
             const editing = editingTopicId === topic.id
             const openError = operationError(`open:${topic.id}`)
@@ -487,6 +492,21 @@ export function WorkspaceTopicsPanel({
                 </div> : null}
               </Fragment>
             )
+          })}
+          {directories.map(topic => {
+            const name = topic.title ?? topic.topicId
+            const project = directoryTopicLabel(catalog, topic)
+            const path = topic.directoryPath && topic.hostId ? displayPath(topic.directoryPath, topic.hostId) : 'Directory unconfirmed'
+            const current = selection?.zoneId === topic.zoneId
+            return <div key={topic.zoneId} className={`workspace-topic-item${current ? ' current' : ''}`}>
+              <button type="button" className="workspace-topic-entry" data-zone-id={topic.zoneId}
+                aria-current={current ? 'page' : undefined} title={[name, project, path, topic.zoneId].join('\n')}
+                onClick={() => void openDirectoryTopic(topic, categorySpaceId)}>
+                <SelectorRow leading={<SpaceObjectIcon kind="topic" name={name} manualIcon={null} />}
+                  title={<span>{name}</span>}
+                  subtitle={<span>{[topic.archived ? 'Archived' : '', project, path].filter(Boolean).join(' · ')}</span>} />
+              </button>
+            </div>
           })}
         </div>
         </SortableContext>

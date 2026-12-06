@@ -3,6 +3,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { usePathDisplay } from '../hooks/usePathDisplay'
+import { focusProjectZone, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { useWorkspaceZoneContext } from '../lib/workspace-zone-context'
 import { useAppStore } from '../store'
 import { summarizeRelatedPath } from '../lib/copy-path-display'
@@ -58,17 +59,20 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
   const topics = navigationView === 'topics'
   const navigationLabel = projectNavigationLabel(navigationView, git.snapshot)
   // Keep the original directory usable as the starting point before the first Topic.
-  const topicZones = useMemo(() => context.zones.filter(zone => zone.projectTopic), [context.zones])
+  const catalog = useDesktopProjectCatalog()
+  const topicZones = useMemo(() => context.zones.filter(zone => catalog.byZone.get(zone.zoneId)?.spaceIds.includes(context.spaceId)),
+    [context.zones, context.spaceId, catalog])
   const duplicates = useMemo(() => {
     const numbers = new Map<string, number>(), repeated = new Map<string, number>()
     for (const zone of topicZones) {
-      const name = zone.projectTopic!.title
+      const name = catalog.byZone.get(zone.zoneId)?.title
+      if (!name) continue
       const index = (numbers.get(name) ?? 0) + 1
       numbers.set(name, index)
       if (index > 1) repeated.set(zone.zoneId, index)
     }
     return repeated
-  }, [topicZones])
+  }, [topicZones, catalog])
   const showingTopics = topics && topicZones.length > 0
   const rows = showingTopics ? topicZones : context.zones
   const editingHere = editing?.spaceId === context.spaceId && editing.source.zoneId === context.selectedZoneId
@@ -119,16 +123,7 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
     rows[next]?.scrollIntoView({ block: 'nearest' })
   }
 
-  async function selectZone(zoneId: string): Promise<void> {
-    try {
-      const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: mintObjectId(),
-        operation: 'focus', target: { kind: 'space', spaceId: context.spaceId, zoneId }, inputPolicy: 'preserve' })
-      if (result.operation !== 'focus' || result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed') {
-        const detail = result.operation === 'focus' ? result.issues.map(issue => `${issue.message} ${issue.recovery}`).join('\n') : ''
-        useAppStore.getState().reportError(new Error(detail || 'Zone navigation is unconfirmed. The original workface is kept; inspect this Space and retry the exact Zone.'))
-      }
-    } catch (error) { useAppStore.getState().reportError(error) }
-  }
+  const selectZone = (zoneId: string) => focusProjectZone(context.spaceId, zoneId)
 
   async function saveTopic() {
     if (pending || !editing || editing.submitted || !titleDraft.trim() || context.selectedZoneId !== editing.source.zoneId) return
@@ -199,12 +194,13 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
       {rows.map(zone => {
         const original = resources.get(zone.workspaceId)
         const resource = original?.hostId === zone.hostId && original.path === zone.directoryPath ? original : null
-        const title = zone.projectTopic?.title ?? resource?.name ?? zone.directoryPath?.split(/[\\/]/).filter(Boolean).at(-1) ?? zone.workspaceId
+        const topic = catalog.byZone.get(zone.zoneId)
+        const title = topic?.title ?? resource?.name ?? zone.directoryPath?.split(/[\\/]/).filter(Boolean).at(-1) ?? zone.workspaceId
         const path = zone.directoryPath && zone.hostId ? displayPath(zone.directoryPath, zone.hostId) : null
         const related = resource && resource.hostId === workspace.hostId && workspaceProjectId(resource) === workspaceProjectId(workspace)
-        const projectTopic = zone.projectTopic
+        const projectTopic = topic?.ownerSpaceId === context.spaceId ? zone.projectTopic : undefined
         const relative = path && related ? summarizeRelatedPath(zone.directoryPath!, workspace.repoPath ?? workspace.path, path) : path
-        const pathLabel = zone.projectTopic && relative === '.' && resource ? resource.name : relative
+        const pathLabel = topic && relative === '.' && resource ? resource.name : relative
         const selected = zone.zoneId === context.selectedZoneId
         const detail = path ? `${path} · ${zone.hostId}` : `Resource unknown · ${zone.workspaceId}`
         const observed = zone.kind !== 'unknown' && zone.hostId === git.snapshot?.hostId && zone.directoryPath ? worktrees.get(zone.directoryPath) : undefined
@@ -215,11 +211,11 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
         const branch = observed ? observed.detached ? 'Detached HEAD' : observed.branch : null
         const gitState = observed || nonGit ? git.stale ? 'stale' : 'current' : 'unknown'
         const pathIssue = directoryStatus(directory)
-        const kindLabel = zone.projectTopic ? zone.projectTopic.archived ? 'Archived Topic' : 'Topic' : kind === 'home' ? 'Home' : observed ? worktreeKind(observed) : zone.kind === 'directory' && selected && context.files?.rootPath && context.files.directoryPath === zone.directoryPath ? 'Subdirectory' : kind === 'worktree' ? 'Saved worktree' : KIND_LABELS[kind]
+        const kindLabel = topic ? topic.archived ? 'Archived Topic' : 'Topic' : kind === 'home' ? 'Home' : observed ? worktreeKind(observed) : zone.kind === 'directory' && selected && context.files?.rootPath && context.files.directoryPath === zone.directoryPath ? 'Subdirectory' : kind === 'worktree' ? 'Saved worktree' : KIND_LABELS[kind]
         const observation = gitState === 'stale' ? 'Last observed' : null
         const relationship = !observed && !nonGit && kind !== 'home' && kind !== 'unknown' && !pathIssue ? presentUnlisted ? 'Not listed as a worktree here' : 'Git relationship unconfirmed' : null
         const rowIssue = pathIssue ?? relationship ?? (zone.kind === 'unknown' ? 'Resource unconfirmed' : null)
-        const KindIcon = kind === 'unknown' ? UnknownIcon : zone.projectTopic ? TopicIcon : kind === 'worktree' ? WorktreeIcon : FolderIcon
+        const KindIcon = kind === 'unknown' ? UnknownIcon : topic ? TopicIcon : kind === 'worktree' ? WorktreeIcon : FolderIcon
         return <div className="workspace-zone-item" key={zone.zoneId} ref={selected ? selectedItem : undefined}><div className="workspace-zone-entry-row"><button type="button" className="workspace-zone-entry" data-zone-id={zone.zoneId} data-zone-kind={kind} data-zone-git-state={gitState}
           aria-pressed={selected} title={[title, branch, detail, zone.zoneId, zone.issue, observation,
             observed || nonGit ? `Git observed: ${new Date(git.snapshot!.checkedAt).toLocaleString()}` : 'Current Git relationship is unconfirmed.',
