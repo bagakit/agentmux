@@ -127,3 +127,20 @@ it('host: Remove uses the selected registration generation, refreshes current fa
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-resource-row="original-registered"]')!.click())
   expect(dom.container.querySelector('[role="alert"]')).toBeNull() // A confirmed later removal superseded the original refusal.
 })
+
+it('Save all returns to the invalid executor and opens its environment field without losing other edits', async () => {
+  const save = vi.fn(async () => {})
+  const executors = { ...config.executors, other: { ...config.executors.wrapper!, label: 'Other' } }
+  await dom.render(<AgentSettingsPane config={{ ...config, executors }} onSave={save} />)
+  await dom.click('.settings-launch-config summary')
+  await fill('.settings-launch-config textarea', '{')
+  await dom.click('.settings-launch-config summary')
+  await dom.click('[data-resource-row="other"]')
+  await fill('[aria-label="Executor executable"]', 'keep-this')
+  await dom.click('.settings-agent-save button')
+  expect(save).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.settings-agent-save')!.textContent).toContain('wrapper')
+  expect(document.activeElement).toBe(dom.container.querySelector('#executor-settings-wrapper .settings-launch-config[open] textarea'))
+  await dom.click('[data-resource-row="other"]')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Executor executable"]')!.value).toBe('keep-this')
+})

@@ -111,10 +111,17 @@ it.each(['label', 'connection'] as const)('binds an acknowledged revision to the
     useAppStore.setState({ config: { ...current, hosts: current.hosts.map((host, i) => i ? host : change === 'label'
       ? { ...host, label: 'A display rename' } : { id: host.id, label: host.label, kind: 'ssh', hostname: 'another-host.invalid' }) } })
   })
+  if (change === 'connection') {
+    await dom.click('[aria-label="Host executors"] .settings-pane-toolbar .small-button')
+    expect(field('arguments').value).toBe('')
+    expect(field('environment').value).toBe('{}')
+    await act(async () => { useAppStore.setState({ config }) })
+    expect(field('arguments').value).toBe('later')
+  }
   await submit()
   await act(async () => { await vi.mocked(api.executors.register).mock.results[1]!.value.catch(() => {}) })
-  expect(vi.mocked(api.executors.register).mock.calls[1]![1].expectedRevision).toBe(change === 'label' ? receipt!.executor.configRevision : undefined)
-  if (change === 'connection') expect(field('arguments').value).toBe('later')
+  expect(vi.mocked(api.executors.register).mock.calls[1]![1].expectedRevision).toBe(receipt!.executor.configRevision)
+  expect(field('arguments')).toBeNull()
 })
 
 it('retains the original draft and never replays a write whose response is unavailable', async () => {
@@ -129,4 +136,47 @@ it('retains the original draft and never replays a write whose response is unava
   expect(dom.container.querySelector('[role="alert"]')!.textContent).toContain('Original registration response unavailable')
   expect(api.executors.register).toHaveBeenCalledOnce()
   expect(JSON.parse(await readFile(join(directory, 'executors.json'), 'utf8')).executors['controlled-wrapper']).toBeDefined()
+})
+
+it('keeps command and environment on the original Host and binds late catalog choices to the submitted Provider', async () => {
+  const providers = useAppStore.getState().providerCatalog
+  const hosts: AppConfig['hosts'] = [...config.hosts, { kind: 'ssh', id: 'remote', label: 'B', hostname: 'example.invalid' }]
+  useAppStore.setState({ config: { ...config, hosts } })
+  await mount()
+  const switchHost = async (id: string) => act(async () => {
+    const select = dom.container.querySelector<HTMLSelectElement>('[aria-label="Executor Host"]')!
+    select.value = id
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await switchHost('remote')
+  expect(field('ID').value).toBe('')
+  expect(field('environment').value).toBe('{}')
+  await submit()
+  expect(api.executors.register).not.toHaveBeenCalled()
+  await act(async () => { useAppStore.setState({ providerCatalogsByHost: { local: providers, remote: [providers[1]!] } }) })
+  expect(field('Provider').value).toBe(providers[1]!.id)
+  await fill('ID', 'remote-wrapper'); await fill('name', 'Remote'); await fill('command', '/bin/sh')
+  await submit(); await waitForReceipt()
+  expect(api.executors.register).toHaveBeenCalledWith('remote', expect.objectContaining({
+    config: expect.objectContaining({ providerId: providers[1]!.id, env: {} })
+  }))
+  await act(async () => release())
+  await switchHost('local')
+  expect(field('ID').value).toBe('controlled-wrapper')
+  expect(field('environment').value).toContain('LITERAL')
+})
+
+it('starts registration on the Provider chosen in Manage', async () => {
+  const catalog = useAppStore.getState().providerCatalog.slice(0, 2)
+  vi.spyOn(api.providers, 'forHost').mockResolvedValue({ routeHostId: 'local', catalog, runtimeId: null, observedAt: 1 })
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  await dom.click('nav [data-settings-target="agents:providers"]')
+  await dom.click(`[aria-label="Manage ${catalog[1]!.label} executors"]`)
+  await dom.click('[aria-label="Host executors"] .settings-pane-toolbar .small-button')
+  expect(field('Provider').value).toBe(catalog[1]!.id)
+  await fill('ID', 'managed-wrapper'); await fill('name', 'Managed'); await fill('command', '/bin/sh')
+  await submit(); await waitForReceipt()
+  expect(api.executors.register).toHaveBeenCalledWith('local', expect.objectContaining({
+    config: expect.objectContaining({ providerId: catalog[1]!.id })
+  }))
 })

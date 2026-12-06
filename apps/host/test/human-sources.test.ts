@@ -406,3 +406,19 @@ else if (command==='api' && method==='GET') {
   expect((await owner.call('context.read',{subscriptionId:'share',sequence:1},person)).source).toEqual(source)
   expect(fetch).toHaveBeenCalledTimes(2)
 },90000)
+
+it('creates only absent sources through the CLI and returns the original policy, progress and revision on a competing add', async () => {
+  const f = fixture(), owner = f.open(), cli = await startCli(f.root, owner)
+  const request = { ...settings, createOnly: true as const }
+  const created = await cli('source', request)
+  expect(created).not.toHaveProperty('existing')
+  f.collect.mockResolvedValueOnce(page('private-cursor', [event('kept')], true))
+  const progress = await owner.call('context.collect', { source, expectedRevision: created.revision }, person)
+  const preserved = await owner.call('context.source', { source, enabled: false, retention: 'metadata', expectedRevision: progress.revision }, person)
+  expect(await cli('source', { ...request, continuous: true })).toEqual({ ...preserved, existing: true })
+  expect(await cli('sources', {})).toEqual({ sources: [preserved], next: null })
+  expect(f.collect).toHaveBeenCalledTimes(1)
+  const other = { ...source, accountId: 'other' }
+  expect(await cli('source', { ...request, source: other })).toMatchObject({ source: other, enabled: true })
+  expect(await cli('source', { ...settings, expectedRevision: preserved.revision })).toMatchObject({ enabled: true, more: true })
+})

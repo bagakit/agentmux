@@ -113,3 +113,18 @@ it('retains an ended Run beside its unresolved frontend receipt and honors fresh
   expect(rows.some(row => row.textContent?.includes('Original conversation restored'))).toBe(true)
   expect(rows.some(row => row.textContent?.includes('Recovery unavailable'))).toBe(false)
 })
+
+it('resolves the nickname from the unique display of the original Host and Session', async () => {
+  const original = composerSession('conversation-runtime')
+  const local = { ...original, id: 'local-display' }
+  const remote = { ...original, hostId: 'remote', control: { ...original.control, hostId: 'remote' } }
+  useAppStore.setState({ sessions: [local, remote], agentNames: { [local.id]: 'Local name', [remote.id]: 'Remote name' } })
+  const activity = recoveryObservations()
+  vi.spyOn(api.hosts, 'recoveryActivity').mockResolvedValue({ activity, since: activity.coveredFrom })
+  await mount()
+  expect(pane().textContent).toContain('Local name')
+  expect(pane().textContent).not.toContain('Remote name')
+  await act(async () => { useAppStore.setState({ sessions: [local, remote, { ...local, id: 'another-display' }] }) })
+  expect(pane().textContent).toContain('conversation-runtime')
+  expect(pane().textContent).not.toContain('Local name')
+})

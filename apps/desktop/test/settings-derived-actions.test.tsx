@@ -302,3 +302,25 @@ it('keeps the matrix and editor usable with an unfinished action and an empty Ex
   expect(pane().querySelector<HTMLButtonElement>('.settings-pane-actions button')!.disabled).toBe(true)
   expect((await f.disk()).agentDerivedActions).toBeUndefined()
 })
+
+it('preserves all executor restrictions across a temporary switch to Fork', async () => {
+  const action = { id: 'review', label: 'Review', base: 'new-agent' as const, instruction: 'Read the work.',
+    sourceCount: 'both' as const, allowedExecutorIds: ['codex'], executorId: 'codex', skipDerivePage: true }
+  await act(async () => { await f.owner.update(current => ({ ...current, agentDerivedActions: { actions: [action] } })) })
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => row('review').click())
+  await dom.click('[data-derived-editor="review"] input[value="fork"]')
+  await dom.click('[data-derived-editor="review"] input[value="new-agent"]')
+  expect(button('Save actions').disabled).toBe(true)
+  await fill(pane().querySelector('.derived-actions__name input')!, 'Review amended')
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...action, label: 'Review amended' }])
+})
+
+it('applies the same action count limit to cloning an official action', async () => {
+  const actions = Array.from({ length: 32 }, (_, n) => ({ id: 'test-' + n, label: 'Test ' + n, base: 'new-agent' as const, instruction: 'Read.' }))
+  await act(async () => { await f.owner.update(current => ({ ...current, agentDerivedActions: { actions } })) })
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  expect(button('Add action').disabled).toBe(true)
+  expect(button('Start your own from this').disabled).toBe(true)
+})

@@ -598,7 +598,11 @@ it('keeps sharing observable without a local Home, filters exactly and retries u
   expect(dom.container.querySelector<HTMLInputElement>('[role=switch]')?.disabled).toBe(true)
   expect(dom.container.textContent).toContain('cancelled')
   expect(dom.container.textContent).toContain('Paused · Direct messages')
+  expect(dom.container.textContent).not.toContain(source.accountId)
   await click('Revoke…')
+  expect(dom.container.textContent).toContain(source.accountId)
+  expect(dom.container.textContent).toContain(source.channelId)
+  expect(dom.container.textContent).toContain(item.subscription.target.expectedResource.workspacePath)
   await click('Cancel')
   expect(context.mock.calls.some(([method]) => method === 'context.revoke')).toBe(false)
   await click('Revoke…')
@@ -670,4 +674,30 @@ it('keeps the exact CLI account after returning from saved sources and offers on
   expect(calls.find(([name]) => name === 'context.subscribe')?.[1]).toMatchObject({
     source: { ...profile, channelId: 'oc_team' }, scope: { range: { from: expect.any(Number), to: expect.any(Number) } }
   })
+})
+
+it('reads the Home grant list for approval options even when the destination was opened by its exact ID', async () => {
+  await render(<Subscriptions {...props} />)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  fixtures = twoConversations
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ subscriptions: [row(target)], next: null })
+  await render(<Access {...props} navigationRequest={{ section: 'context-access', field: JSON.stringify({ target, subscriptionId: 'first' }) }} />)
+  await click('Message approval')
+  expect(calls.at(-1)).toEqual(['context.ls', { target }])
+  expect([...dom.container.querySelectorAll<HTMLOptionElement>('[aria-label="Message source"] option')].map(item => item.value)).toEqual(['', 'second'])
+  expect(dom.container.querySelectorAll('[data-subscription]')).toHaveLength(1)
+  expect(calls.some(([method]) => method === 'context.read')).toBe(false)
+})
+
+it('requires a fresh observation of an unconfirmed pause before another delivery change or sync', async () => {
+  fixtures = target => [row(target), { ...row(target), subscriptionId: 'other', source: slack }]
+  await render(<Subscriptions {...props} />)
+  vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Reply lost'))
+  const toggle = '[aria-label="Receive messages for first"]'
+  await dom.click(toggle)
+  expect(dom.container.querySelector<HTMLInputElement>(toggle)?.disabled).toBe(true)
+  expect(dom.container.querySelector('[data-subscription=first]')?.textContent).not.toContain('Sync next page')
+  expect(dom.container.querySelector('[data-subscription=other]')?.textContent).toContain('Sync next page')
+  await click('Refresh')
+  expect(dom.container.querySelector<HTMLInputElement>(toggle)?.disabled).toBe(false)
 })
