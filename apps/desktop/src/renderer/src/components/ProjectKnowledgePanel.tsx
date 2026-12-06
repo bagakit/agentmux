@@ -12,6 +12,7 @@ import { useAppStore } from '../store'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useWorkspaceZoneContext, workspaceZoneContext } from '../lib/workspace-zone-context'
 import { openWorkspaceZoneFile } from '../lib/workspace-zone-file-actions'
+import { spatialSources } from '../../../shared/space-addresses'
 import { ProjectKnowledgeTemplate } from './ProjectKnowledgeTemplate'
 import { ProjectSections, type SectionFile } from './ProjectSections'
 import './project-knowledge.css'
@@ -33,16 +34,24 @@ function sameDirectory(a: TopicKnowledgeResource, b: TopicKnowledgeResource) {
   return sameTopicKnowledgeResource(a, { ...b, zoneId: a.zoneId })
 }
 
-function mappedPath(workspace: WorkspaceRecord, spaceId: string, reference: TopicKnowledgeResource, path: string) {
+function mappedPath(spaceId: string, reference: TopicKnowledgeResource, path: string) {
   const state = useAppStore.getState()
-  const current = workspaceZoneContext(state, workspace)
-  const zone = current.zones.find(zone => zone.zoneId === reference.zoneId)
+  const sources = spatialSources(state.config, [], state.spaceZoneBindings)
+  const zone = sources.zones.find(zone => zone.zoneId === reference.zoneId)
   const target = state.config?.workspaces.find(value => value.id === reference.workspaceId)
-  if (current.spaceId !== spaceId || !zone || !target || target.hostId !== reference.hostId ||
+  if (!sources.bindings.some(binding => binding.spaceId === spaceId && binding.zoneId === reference.zoneId) ||
+      !zone || !target || target.hostId !== reference.hostId ||
       target.path !== reference.workspacePath || zone.directoryPath !== reference.zonePath) {
     throw new Error('Check the original working directory before retrying: ' + resourceLabel(reference, path))
   }
   return zoneFileResource(target, zone, path).path
+}
+
+function originalWorkspace(reference: TopicKnowledgeResource): WorkspaceRecord {
+  const workspace = useAppStore.getState().config?.workspaces.find(value => value.id === reference.workspaceId)
+  if (!workspace || workspace.hostId !== reference.hostId || workspace.path !== reference.workspacePath)
+    throw new Error('Check the original working directory before retrying: ' + resourceLabel(reference, '.'))
+  return workspace
 }
 
 type Props = { workspace: WorkspaceRecord; spaceId: string; resource: TopicKnowledgeResource; candidate: ProjectKnowledgeSource | null
@@ -52,11 +61,11 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
   const context = useWorkspaceZoneContext(workspace)
   const selected = context.zones.find(zone => zone.zoneId === resource.zoneId)
   const topic = selected?.projectTopic ? { id: selected.zoneId, title: selected.projectTopic.title } : null
-  const resolveSection = useCallback((file: SectionFile) => mappedPath(workspace, spaceId, file.target, file.path), [workspace,spaceId])
+  const resolveSection = useCallback((file: SectionFile) => mappedPath(file.targetSpaceId ?? spaceId, file.target, file.path), [spaceId])
   const [selection,setSelection] = useState<{ zoneId: string; file: SectionFile }>()
   const [listing,setListing] = useState<ProjectKnowledgeListing>()
   const [query,setQuery] = useState('')
-  const [request,setRequest] = useState({ query:'' })
+  const [request,setRequest] = useState<{ query: string; cursor?: string }>({ query:'' })
   const [issue,setIssue] = useState<string>()
   const [notice,setNotice] = useState<string>()
   const [saving,setSaving] = useState(false)
@@ -67,12 +76,24 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
   useEffect(() => {
     let live = true
     setReading(true)
-    void api.topics.call('topic.knowledge.project',{ spaceId, query: request.query }).then(value => {
-      if (live) { setListing(value); setIssue(undefined) }
+    void api.topics.call('topic.knowledge.project',{ spaceId, query: request.query, ...(request.cursor ? { cursor: request.cursor } : {}) }).then(value => {
+      if (live) {
+        setListing(previous => {
+          if (!request.cursor || !previous || previous.revision !== value.revision) return value
+          const documents = new Map(previous.documents.map(document => [`${document.sourceIndex}\0${document.path}`, document]))
+          for (const document of value.documents) documents.set(`${document.sourceIndex}\0${document.path}`, document)
+          return { ...value, documents: [...documents.values()], unavailable: [...new Set([...previous.unavailable, ...value.unavailable])] }
+        })
+        setIssue(undefined)
+      }
     }).catch(error => { if (live) setIssue(presentError(error)) }).finally(() => { if (live) setReading(false) })
     return () => { live = false }
   },[spaceId,request])
-  const refresh = () => setRequest(current => ({ ...current }))
+  const refresh = () => setRequest(current => ({ query: current.query }))
+  const continueSearch = () => {
+    if (!listing?.nextCursor || reading) return
+    setRequest(current => ({ query: current.query, cursor: listing.nextCursor! }))
+  }
   async function change(source: ProjectKnowledgeSource, action: 'add'|'remove') {
     if (!listing || saving) return
     setSaving(true); setNotice(undefined)
@@ -90,34 +111,34 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
       else useAppStore.getState().reportError(new Error(error))
     } finally { if (alive.current) setSaving(false) }
   }
-  async function focusDirectory(original: TopicKnowledgeResource, path: string) {
-    const expected = mappedPath(workspace, spaceId, original, path)
+  async function focusDirectory(original: TopicKnowledgeResource, path: string, targetSpaceId: string) {
+    const expected = mappedPath(targetSpaceId, original, path)
     const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: mintObjectId(),
-      operation: 'focus', target: { kind: 'space', spaceId, zoneId: original.zoneId }, inputPolicy: 'preserve' })
+      operation: 'focus', target: { kind: 'space', spaceId: targetSpaceId, zoneId: original.zoneId }, inputPolicy: 'preserve' })
     if (result.operation !== 'focus' || result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed')
       throw new Error('Original working directory not confirmed. Refresh sources before retrying.')
     const current = useAppStore.getState()
     const selected = current.workbenchSpaceSelection
     const receipt = result.navigation.selection.space
-    return !!receipt && selected?.spaceId === spaceId && selected.zoneId === original.zoneId &&
-      receipt.spaceId === spaceId && receipt.zoneId === original.zoneId && receipt.workspaceId === selected.workspaceId &&
+    return !!receipt && selected?.spaceId === targetSpaceId && selected.zoneId === original.zoneId &&
+      receipt.spaceId === targetSpaceId && receipt.zoneId === original.zoneId && receipt.workspaceId === selected.workspaceId &&
       receipt.tabId === selected.tabId && receipt.groupId === selected.groupId && receipt.regionId === selected.regionId &&
-      result.navigation.selection.mainSurface === current.mainSurface && mappedPath(workspace, spaceId, original, path) === expected
+      result.navigation.selection.mainSurface === current.mainSurface && mappedPath(targetSpaceId, original, path) === expected
   }
-  async function open(original: TopicKnowledgeResource, path: string, heading?: string) {
+  async function open(original: TopicKnowledgeResource, path: string, heading?: string, targetSpaceId = spaceId) {
     const request = ++opening.current
     const initial = useAppStore.getState()
-    const local = sameDirectory(resource, original)
+    const local = targetSpaceId === spaceId && sameDirectory(resource, original)
     try {
-      if (!local && !heading) { await focusDirectory(original, path); return }
+      if (!local && !heading) { await focusDirectory(original, path, targetSpaceId); return }
       const { zoneId, hostId, workspaceId, workspacePath } = original
-      const read = await api.files.readPublic({ zoneId, spaceId, path, ...(heading ? { maxBytes: PROJECT_SECTION_MAX_BYTES } : {}), expectedResource:{ hostId, workspaceId, workspacePath } })
+      const read = await api.files.readPublic({ zoneId, spaceId: targetSpaceId, path, ...(heading ? { maxBytes: PROJECT_SECTION_MAX_BYTES } : {}), expectedResource:{ hostId, workspaceId, workspacePath } })
       const state = useAppStore.getState()
       if (!alive.current || request !== opening.current || state.workbenchSpaceSelection !== initial.workbenchSpaceSelection ||
           state.activeWorkspaceId !== initial.activeWorkspaceId || state.mainSurface !== initial.mainSurface) return
       const current = workspaceZoneContext(state, workspace)
-      const expected = mappedPath(workspace, spaceId, original, path)
-      if (current.selectedZoneId !== resource.zoneId || (local && mappedPath(workspace, spaceId, resource, path) !== expected) ||
+      const expected = mappedPath(targetSpaceId, original, path)
+      if (current.selectedZoneId !== resource.zoneId || (local && mappedPath(spaceId, resource, path) !== expected) ||
           !read.resource || !sameTopicKnowledgeResource(read.resource, original) || read.resource.path !== expected) {
         throw new Error('Check the original working directory to open this file: ' + resourceLabel(original, path))
       }
@@ -125,8 +146,8 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
       if (!heading) return await openWorkspaceZoneFile(workspace, expected)
       if (projectMarkdownSections(read.result.document.content).filter(section => section.heading === heading).length !== 1)
         throw new Error('The original heading is missing or repeated. Check the Markdown sections before opening.')
-      if (!local && (!await focusDirectory(original, path) || request !== opening.current)) return
-      await openWorkspaceZoneFile(workspace, expected, { heading })
+      if (!local && (!await focusDirectory(original, path, targetSpaceId) || request !== opening.current)) return
+      await openWorkspaceZoneFile(originalWorkspace(original), expected, { heading })
     } catch (cause) {
       if (request !== opening.current) return
       if (alive.current) setIssue(presentError(cause))
@@ -152,7 +173,7 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
       <ProjectSections key={resource.zoneId} spaceId={spaceId} topic={topic} file={selection?.zoneId === resource.zoneId ? selection.file : undefined} refresh={request}
         resolve={resolveSection}
         local={target => sameDirectory(resource, target)}
-        onOpen={link => void open(link.target, link.path, link.heading)}
+        onOpen={link => void open(link.target, link.path, link.heading, link.targetSpaceId ?? spaceId)}
         onBack={()=>setSelection(undefined)} />
       <div className="project-knowledge__line">
         <button className="topic-knowledge-row" type="button" disabled={!listing || saving || included}
@@ -185,11 +206,12 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
             <small><span>{resourceLabel(original,'.')}</span></small>
           </button>
           <IconButton type="button" aria-label={'Markdown sections ' + path} title="Markdown sections"
-            onClick={event=>{ setSelection({ zoneId:resource.zoneId, file:{target:original,path} }); event.currentTarget.closest('.project-knowledge__body')?.scrollTo?.(0,0) }}><Sections size={13}/></IconButton>
+            onClick={event=>{ setSelection({ zoneId:resource.zoneId, file:{target:original,targetSpaceId:spaceId,path} }); event.currentTarget.closest('.project-knowledge__body')?.scrollTo?.(0,0) }}><Sections size={13}/></IconButton>
           <IconButton type="button" aria-label={'Copy reference ' + path} title="Copy original file reference"
             onClick={()=>void copyTextToClipboard(JSON.stringify({kind:'file',hostId:original.hostId,path:original.zonePath.replace(/\/$/,'') + '/' + path}),error=>setIssue(presentError(error))).then(ok=>{if(ok)setNotice('Reference copied')})}><Copy size={13}/></IconButton>
         </div>
       })}
+      {listing?.nextCursor ? <button type="button" aria-label="Load more Markdown" disabled={reading} onClick={continueSearch}>Load more Markdown</button> : null}
     </div>
   </section>
 }

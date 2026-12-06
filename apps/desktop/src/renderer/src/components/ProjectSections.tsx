@@ -15,7 +15,7 @@ const Link = semanticIconComponent('object.link')
 const Unlink = semanticIconComponent('action.unlink')
 const Close = semanticIconComponent('action.close')
 
-export type SectionFile = Pick<ProjectSectionLink, 'target' | 'path'>
+export type SectionFile = Pick<ProjectSectionLink, 'target' | 'targetSpaceId' | 'path'>
 type Props = {
   spaceId: string
   topic: { id: string; title: string } | null
@@ -31,7 +31,7 @@ type Heading = { heading: string; line: number; repeated: boolean }
 async function outline(file: SectionFile, spaceId: string, resolve: Props['resolve']): Promise<Heading[]> {
   const { target, path } = file
   const { zoneId, hostId, workspaceId, workspacePath } = target
-  const read = await api.files.readPublic({ zoneId, spaceId, path, maxBytes: PROJECT_SECTION_MAX_BYTES, expectedResource: { hostId, workspaceId, workspacePath } })
+  const read = await api.files.readPublic({ zoneId, spaceId: file.targetSpaceId ?? spaceId, path, maxBytes: PROJECT_SECTION_MAX_BYTES, expectedResource: { hostId, workspaceId, workspacePath } })
   if (read.result.status !== 'read') throw new Error('message' in read.result ? read.result.message : 'Cannot read the original Markdown file.')
   if (!read.resource || !sameTopicKnowledgeResource(read.resource, target) || read.resource.path !== resolve(file))
     throw new Error('The original directory changed. Check the file before using a section.')
@@ -89,7 +89,7 @@ export function ProjectSections({ spaceId, topic, file, refresh, resolve, local,
     const key = projectLinkKey(link)
     const exists = linked.has(key)
     const location = target.hostId + ' · ' + target.zonePath.replace(/\/$/,'') + '/' + path
-    const inPlace = local(target)
+    const inPlace = (link.targetSpaceId ?? spaceId) === spaceId && local(target)
     const Action = exists ? Unlink : Link
     return <div className="project-knowledge__line" key={entry?.line ?? key}>
       <button type="button" className="topic-knowledge-row" disabled={entry?.repeated}
