@@ -307,6 +307,8 @@ it.each([false, true])('cross-paragraph replacement keeps an image boundary, car
   const owner = launcher ? 'region' : 'agent-1'
   expect(dom.draft(owner)).toBe(`${image}\n替换\n新 tail`)
   expect(document.activeElement).toBe(area)
+  expect(area.editor.state.selection.empty).toBe(true)
+  expect(area.editor.state.selection.$from.parent.textContent.slice(area.editor.state.selection.$from.parentOffset)).toBe(' tail')
   await act(async () => { expect(area.editor.commands.undo()).toBe(true) })
   expect(dom.draft(owner)).toBe(seed)
   await act(async () => { expect(area.editor.commands.redo()).toBe(true) })
