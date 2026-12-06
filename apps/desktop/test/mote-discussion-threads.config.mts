@@ -16,7 +16,7 @@ const variants: Record<string, [string, string, string]> = {
   'drop-main-dom-retention': ['apps/desktop/src/renderer/src/App.tsx', 'const previous = retainedMoteViews.current.owner === owner ? retainedMoteViews.current.targets : {}', 'const previous = {}'],
   'drop-main-pagination': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'current && page?.next && onOlder ? <button', 'false ? <button'],
   'drop-main-history-pagination': ['apps/desktop/src/renderer/src/components/MoteMainHistory.tsx', 'onMore={history.page?.next', 'onMore={false'],
-  'chrome-needs-live-agent': ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', "const conversationChrome = Boolean(mote && mote.presentation !== 'workface')", "const conversationChrome = Boolean(mote && mote.presentation !== 'workface' && activeRuntimeSession?.kind === 'agent')"],
+  'chrome-needs-live-agent': ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', "const conversationChrome = Boolean(mote && mote.presentation !== 'workface')", "const conversationChrome = Boolean(mote && mote.presentation !== 'workface' && activeRuntimeSession?.control.kind === 'agent')"],
   'threads-wrong-source-pair': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'return { source, value }', 'return { source: event.sources.find(item => item.origin.messageId === source.origin.messageId)!, value }']
 }
 const name = process.env.AGENTMUX_MOTE_NAV_MUTATION

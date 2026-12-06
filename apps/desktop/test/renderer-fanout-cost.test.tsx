@@ -54,6 +54,8 @@ function sample(owner: string, scale: number, extra: Record<string, unknown> = {
   if (process.env.AGENTMUX_RENDERER_SAMPLES) appendFileSync(process.env.AGENTMUX_RENDERER_SAMPLES,
     JSON.stringify({ owner, scale, counts: { ...counts() }, workerPid: process.pid, privateHome: homedir(), ...extra }) + '\n')
 }
+// The fixture must unmount its React root before the act environment is removed.
+afterEach(() => vi.unstubAllGlobals())
 const dom = composerDOM()
 let commitCount = 0
 beforeEach(() => {
@@ -62,7 +64,6 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn()
   commitCount = 0
 })
-afterEach(() => vi.unstubAllGlobals())
 function fixture(count: number) {
   const sessions = Array.from({ length: count }, (_, i) => ({ ...composerSession(`owned-${i}`), label: `Original ${i}` }))
   const tabs = Object.fromEntries(sessions.map((session, i) => {
@@ -142,6 +143,60 @@ it.each([1, 32, 100])('bounds actual retained Workbench metadata and Pane reacti
   expect(useAppStore.getState().tabs[actionTarget]).toBe(original.tabs[actionTarget])
   expect(useAppStore.getState().agentComposerDrafts['owned-0']).toBe('Original unsent draft')
   expect(useAppStore.getState().sessions.filter(session => session.id.startsWith('owned-')).map(session => session.control.run.runId)).toEqual(original.sessions.map(session => session.control.run.runId))
+})
+
+it.for([1, 32, 100])('keeps peer Tab buttons idle on an active Agent status update among %i Tabs', async (count, { task }) => {
+  const { sessions, layout } = fixture(count)
+  const [active, ...others] = layout.groups[0]!.tabOrder
+  const target = sessions[0]!, at = Date.now()
+  const phase = `active-tab-${count}`
+  resourceProbe.phase = phase
+  try { await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible />) } finally { resourceProbe.phase = '' }
+  for (const id of layout.groups[0]!.tabOrder) {
+    expect(resourceProbe.counts[phase]?.[`tab:commit:${id}`]).toBeGreaterThan(0)
+  }
+  const stop = () => dom.container.querySelector<HTMLButtonElement>('.pane-action--stop')
+  const button = stop()
+  expect(button?.getAttribute('aria-label')).toBe(`Stop Run ${target.label}`)
+  expect(dom.container.querySelectorAll('button[data-workbench-tab-id]')).toHaveLength(count)
+  await status(target.id, 'working', at)
+  const row: Counts = {}
+  resourceProbe.counts[phase] = row
+  resourceProbe.phase = phase
+  reset()
+  try { await status(target.id, 'working', at + 1) } finally { resourceProbe.phase = '' }
+  expect(useAppStore.getState().sessions[0]?.status).toMatchObject({ state: 'working', observedAt: at + 1 })
+  expect(stop()).toBe(button)
+  const peers = (stage: string) => others.reduce((sum, id) => sum + (row[`tab:${stage}:${id}`] ?? 0), 0)
+  const metrics = { peerRenders: peers('render'), peerCommits: peers('commit'),
+    targetCommits: row[`tab:commit:${active}`] ?? 0, tabMetadata: counts().tabMetadata,
+    workbenchModes: counts().workbenchModes ?? 0 }
+  sample('active-tab-status', count, metrics)
+  Object.assign(task.meta, { benchmark: { [`tabs-${count}`]: metrics } })
+  expect(metrics).toMatchObject({ peerRenders: 0, peerCommits: 0, workbenchModes: 0 })
+  expect(metrics.targetCommits).toBeGreaterThan(0)
+  await status(target.id, 'waiting', at + 2)
+  expect(useAppStore.getState().sessions[0]?.status.state).toBe('waiting')
+  expect(counts().workbenchModes ?? 0).toBe(0)
+  await act(async () => useAppStore.setState(state => {
+    const current = state.sessions[0]!
+    if (current.kind !== 'agent') throw new Error('Expected the original Agent')
+    return { sessions: replaceSessionPresentation(state.sessions, current, { ...current, structuredPromptInput: true }) }
+  }))
+  expect(counts().workbenchModes).toBeGreaterThan(0)
+  reset()
+  await act(async () => useAppStore.setState({ viewModes: { [target.id]: 'terminal' } }))
+  expect(counts().workbenchModes).toBeGreaterThan(0)
+  await act(async () => button!.click())
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe(target.label)
+  expect(document.querySelector('[data-session-stop-status]')?.textContent).toContain('running')
+  await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: target.hostId, event: {
+    type: 'process-state', run: target.control.run, agentSessionId: target.id, state: 'exited', pid: null,
+    evidence: { source: 'run-process', observedAt: at + 3 }
+  } }))
+  expect(stop()).toBeNull()
+  expect(useAppStore.getState().agentComposerDrafts[target.id]).toBe('Original unsent draft')
 })
 
 function tabDemandProbe() {
@@ -238,7 +293,7 @@ it('uses original close ranges when a pinned Tab has a different display order',
   const prepare = vi.spyOn(useAppStore.getState(), 'prepareWorkbenchClose')
   const apply = vi.spyOn(useAppStore.getState(), 'applyWorkbenchClose')
   const context = { workspace: scratchWorkspace, topic, presentation: 'workface' as const,
-    rootPath: '', floating: false, defaultConversation: reference,
+    rootPath: '', floating: false, defaultConversation: reference, selectReference: () => false,
     selectTab: (id: string, group: string) => useAppStore.getState().activateTab('workspace', group, id, 'local') }
   const render = (pinned: boolean) => <MoteWorkfaceContext.Provider value={pinned ? context : { ...context, defaultConversation: undefined }}><WorkspaceWorkbench workspaceId="workspace" /></MoteWorkfaceContext.Provider>
   await dom.render(render(true))
@@ -916,7 +971,7 @@ function resourceBrowserSnapshot(value: BrowserWorkbenchSurface): BrowserSnapsho
 }
 
 function resourceContextApi() {
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   const source = (reference: { agentSessionId: string }) => ({ providerId: 'codex', nativeSessionId: `source-${reference.agentSessionId}` })
   vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async reference => ({ source: source(reference), dispose() {} }))

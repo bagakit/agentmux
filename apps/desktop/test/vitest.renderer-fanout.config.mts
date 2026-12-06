@@ -9,6 +9,7 @@ const root = source.root!
 const baseline: Record<string, string> = process.env.AGENTMUX_RENDERER_BASELINE
   ? JSON.parse(readFileSync(process.env.AGENTMUX_RENDERER_BASELINE, 'utf8')) : {}
 const mutations = {
+ 'tab-stop-whole-session': ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'return session ? { id: session.id, label: session.label, processState: session.processState, control: session.control } : null', 'return session ?? null', 1],
  'run-service-full-scan': ['apps/desktop/src/renderer/src/store.ts', 'const position = sessionPresentationReplacementPosition(previous.sessions, state.sessions)', 'const position = undefined', 1],
  'interaction-unconfirmed-clear': ['apps/desktop/src/renderer/src/store.ts', 'const interactionCleared = clearingInteraction && !projected.pendingInteraction', 'const interactionCleared = clearingInteraction', 1],
  'completion-full-scan': ['apps/desktop/src/renderer/src/store.ts', 'if (previous?.id && get().agentSteerQueues[previous.id]?.length)', 'if (previous?.id && get().sessions.find(session => session.id === previous.id) && get().agentSteerQueues[previous.id]?.length)', 1],
@@ -32,6 +33,7 @@ const instrument = [
  ['apps/desktop/src/renderer/src/lib/notification-read-identity.ts', /export function compactNotificationIdentity\([^]*?\): string \{/, 'fingerprintHash']
 ] as const
 const resourceContextOwners = [
+ ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'SortableWorkbenchTab', 'tab', 'tab.id'],
  ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'SurfaceContent', 'wrapper', 'surface.regionId'],
  ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'SurfaceContentBody', 'body', 'surface.regionId'],
  ['apps/desktop/src/renderer/src/components/SessionPane.tsx', 'SessionPane', 'session', 'linkOrigin?.regionId ?? sessionId'],
