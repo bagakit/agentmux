@@ -1,6 +1,6 @@
 import { agentInteractionActiveRequest } from './agent-interaction-state.js'
 import type { SemanticResumeIdentity } from './agent-session-resume-sources.js'
-import { agentTurnCompletionIdentity } from './agent-session-identity.js'
+import { agentTurnCompletionIdentity, agentTurnEndBoundary, restoredInputOrigin } from './agent-session-identity.js'
 import { agentPromptNotApplied } from './agent-prompt-condition.js'
 import type { AgentObservation } from './agent-status-freshness.js'
 import type { AgentMuxAgentSession } from './types.js'
@@ -48,6 +48,12 @@ export function decideContinuousProgress(observation: ContinuousProgressObservat
   // to the shared observation owner; the clock must not invent another threshold.
   if (session.semanticStatus?.state === 'working') return { kind: 'skip', reason: current.stale ? 'stale-working' : 'working' }
   const completionId = agentTurnCompletionIdentity(session)
+  // A read-only idle observation cannot restore a consumed startup position.
+  // A real later turn has its own boundary and does not depend on that position.
+  if (completionId === undefined && !agentTurnEndBoundary(session)) {
+    const origin = restoredInputOrigin(session)
+    if (origin && origin.inputByte !== observation.inputByte) return { kind: 'skip', reason: 'user-input-changed' }
+  }
   if (current.semantic !== 'idle' || completionId === undefined) return { kind: 'skip', reason: 'unknown-status' }
   if (observation.lastCompletionId === completionId || session.promptCompletionAdmission?.completionId === completionId) return { kind: 'skip', reason: 'completion-consumed' }
   return { kind: 'send', tickId: observation.tickId, completionId }

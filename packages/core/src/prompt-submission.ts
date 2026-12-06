@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { prepareInputImages, type AgentInputResourceOwner } from './agent-input-resource.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentProviderRegistry, type AgentProviderPromptExecutionContext, type AgentProviderPreparedPromptTransport } from './agent-provider.js'
-import { agentTurnCompletionIdentity, agentTurnEndBoundary, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
+import { agentTurnCompletionIdentity, agentTurnEndBoundary, restoredInputOrigin, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
 import { sessionSemanticResumeSourceRuns } from './agent-session-resume-sources.js'
 import { hasSelectedNativeTarget } from './agent-native-source.js'
 import { agentHasActiveSubagents, subagentScopeMatches } from './agent-subagent-state.js'
@@ -733,25 +733,21 @@ export class AgentPromptSubmissionCoordinator {
     let futureInitialIdle: { sourceId: string; id: string; predecessor: NonNullable<AgentMuxAgentSession['nativePromptPredecessor']>; handle: AgentMuxAgentSession['nativeHandle']; operationId: string; inputByte: number } | undefined
     const restoredFrom = control?.restoredFrom
     const restoredIdleBoundary = (current: AgentMuxStoredAgentSession) => {
-      const predecessor = current.nativePromptPredecessor
-      if (!predecessor || !sameRun(predecessor.run, current.run) || current.retiredRuns.at(-1)?.runId !== predecessor.previousRun.runId ||
+      const origin = restoredInputOrigin(current)
+      if (!origin || origin.inputByte !== expectedInputByte || current.retiredRuns.at(-1)?.runId !== origin.predecessor.previousRun.runId ||
           current.semanticStatus?.state === 'working' ||
           subagentScopeMatches(current.nativeSubagents, current) && (current.nativeSubagents.unconfirmed || agentHasActiveSubagents(current.nativeSubagents))) return
       if (restoredFrom !== undefined && (agentTurnCompletionIdentity(current) !== undefined || agentTurnEndBoundary(current) !== undefined ||
           !sessionSemanticResumeSourceRuns(current).includes(restoredFrom))) return
-      const operations = Object.values(current.continuityOperations ?? {}).filter(operation => operation.agentSessionId === current.agentSessionId &&
-        operation.kind === 'resumed' && operation.newRun?.runId === current.run.runId && operation.previousRun?.runId === predecessor.previousRun.runId)
-      if (operations.length !== 1) return
-      const operation = operations[0]!, byte = operation.resumedInputBoundary?.initialInputByte
       const retainedInputs = Object.values(current.continuityOperations ?? {}).some(value => value.newRun?.runId === current.run.runId &&
         (value.launchInput !== undefined || value.messageInput !== undefined || value.recoveryDelivery?.key.expectedRun.runId === current.run.runId &&
           !['accepted', 'not-applied', 'superseded'].includes(value.recoveryDelivery.phase)))
-      if (byte === undefined || byte !== expectedInputByte || retainedInputs ||
+      if (retainedInputs ||
           current.initialInput?.key?.expectedRun.runId === current.run.runId ||
           current.initialInput && !current.initialInput.key && current.creation?.createdRun?.runId === current.run.runId ||
           current.promptCompletionAdmission && current.promptCompletionAdmission.submissionId !== submissionId && !agentPromptNotApplied(current) ||
           current.terminalPromptSubmission && current.terminalPromptSubmission.submissionId !== submissionId && !agentPromptNotApplied(current)) return
-      return { predecessor, handle: current.nativeHandle, operationId: operation.operationId, inputByte: byte }
+      return { ...origin, handle: current.nativeHandle }
     }
     const assertRestoredInitialIdle = async (): Promise<void> => {
       if (!expectedFutureIntent && restoredFrom === undefined) return

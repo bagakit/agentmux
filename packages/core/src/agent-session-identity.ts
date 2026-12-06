@@ -75,6 +75,21 @@ export function agentTurnCompletionIdentity(session: Pick<AgentMuxAgentSession, 
     ? JSON.stringify([session.run.runId, session.semanticStatus.observedAt]) : undefined
 }
 
+/** Only the unique semantic resume of this Run owns its initial input position. */
+export function restoredInputOrigin(session: Pick<AgentMuxAgentSession,
+  'agentSessionId' | 'run' | 'nativePromptPredecessor' | 'continuityOperations'
+>) {
+  const predecessor = session.nativePromptPredecessor
+  if (!predecessor || !sameRun(predecessor.run, session.run)) return
+  const matches = Object.values(session.continuityOperations ?? {}).filter(operation =>
+    operation.agentSessionId === session.agentSessionId && operation.kind === 'resumed' &&
+    operation.newRun?.runId === session.run.runId && operation.previousRun?.runId === predecessor.previousRun.runId)
+  if (matches.length !== 1) return
+  const operation = matches[0]!, inputByte = operation.resumedInputBoundary?.initialInputByte
+  if (inputByte === undefined) return
+  return { predecessor, operationId: operation.operationId, inputByte }
+}
+
 /** Native end retained independently of later diagnostic receipts or physical screen readiness. */
 export function agentTurnEndEvidence(session: Pick<AgentMuxAgentSession,
   'agentSessionId' | 'providerId' | 'run' | 'hookReceipt' | 'semanticStatus' | 'terminalPromptReadiness'
