@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, realpath, readFile, writeFile, rm, symlink } from 'node:fs/promises'
+import { copyFile, mkdtemp, realpath, readFile, writeFile, rm, symlink } from 'node:fs/promises'
 import { createRequire, isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
@@ -20,6 +20,11 @@ export async function buildSourceCoreCli(root, temporary) {
   const cliPath = join(temporary, 'cli.mjs'), identityRuntime = join(temporary, 'identity.ts')
   const { build } = createRequire(join(root, 'packages/core/package.json'))('esbuild')
   await symlink(join(root, 'packages/core/node_modules'), join(temporary, 'node_modules'), 'dir')
+  // The bundled source resolves its patched parser next to the executing CLI.
+  const terminal = join(root, 'packages/terminal-semantics')
+  const headless = join(terminal, 'src/headless.ts')
+  const parser = createRequire(join(terminal, 'package.json')).resolve('@xterm/headless')
+  await copyFile(parser, join(temporary, 'xterm-headless.cjs'))
   const identity = await bundleIdentityRuntime()
   await writeFile(identityRuntime, `export const identityRuntimeSource = ${JSON.stringify(identity.source)};\n`)
   const compiled = await build({ absWorkingDir: root, entryPoints: ['packages/core/src/agentmux.ts'], outfile: cliPath,
@@ -29,6 +34,7 @@ export async function buildSourceCoreCli(root, temporary) {
       builder.onResolve({ filter: /^[^./]/ }, async args => {
         if (args.pluginData?.sourceCliDependency) return
         if (args.path === '@agentmux/identity/runtime-source') return { path: identityRuntime }
+        if (args.path === '@agentmux/terminal-semantics/headless') return { path: headless }
         if (args.path.startsWith('@agentmux/')) return { path: candidateResolve(root, args.path, { source: true }) }
         if (isBuiltin(args.path)) return { path: args.path, external: true }
         const dependency = await builder.resolve(args.path, { importer: args.importer, resolveDir: args.resolveDir,
