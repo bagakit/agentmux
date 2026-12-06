@@ -1444,10 +1444,14 @@ function BrowserPaneContent({
         kind: 'indeterminate', notice: {
           step: 'Browser Agent setup needs attention',
           mode: agentCreationNotice?.message ?? 'The original Agent creation request is retained. Its first task has not been confirmed.',
-          restore: 'Check the same request to continue. The existing Agent and original page are kept.'
+          restore: tab.agentCreationRequestId
+            ? 'Continue on this page with the original request.'
+            : 'Try again on this page to create an Agent.'
         }
       }} actions={<Button type="button" disabled={creatingAgent}
-        onClick={() => void startBrowserAgent(presentation?.target ?? primaryPresentation)}>Check Agent setup</Button>} /> : null}
+        onClick={() => void startBrowserAgent(presentation?.target ?? primaryPresentation)}>
+        {tab.agentCreationRequestId ? 'Check Agent setup' : 'Retry Agent setup'}
+      </Button>} /> : null}
       {!connectionUnavailable && !tab.nativeOwnerReleased && tab.retention?.status === 'unknown' && tab.retention.reasons.includes('close-unconfirmed') ? <ServiceWindowNotice notice={{
         kind: 'indeterminate', notice: {
           step: 'Browser close unconfirmed',
