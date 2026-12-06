@@ -21,6 +21,15 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const dom = composerDOM()
+
+async function chooseProject(id: string) {
+  await dom.click('button[aria-label="Original project for Markdown"]')
+  const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+    .find(button => button.dataset.value === id)
+  expect(option).toBeTruthy()
+  await act(async () => option!.click())
+}
+
 const workspace = { id:'repo', hostId:'local', path:fixturePath('knowledge/repo'), name:'Search', kind:'folder' as const }
 const otherWorkspace = { id:'other', hostId:'local', path:fixturePath('knowledge/other'), name:'Other', kind:'folder' as const }
 const spaceId = directoryIdentity(workspace.hostId, workspace.path)
@@ -144,11 +153,7 @@ it('opens a Markdown row through the selected project owner Space', async()=>{
   })
   await dom.render(<ProjectKnowledgePanel {...{ workspace, spaceId, resource: { ...resource, zoneId: topicZoneId }, candidate: null,
     onClear: vi.fn(), onClose: vi.fn() }} />)
-  const picker = dom.container.querySelector<HTMLSelectElement>('select[aria-label="Original project for Markdown"]')!
-  await act(async () => {
-    picker.value = otherSpaceId
-    picker.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  await chooseProject(otherSpaceId)
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith('topic.knowledge.project', { spaceId: otherSpaceId, query: '' }))
   await dom.click(`button[title="local · ${otherWorkspace.path}/docs/search.md"]`)
   await vi.waitFor(() => expect(dom.container.textContent).toContain('docs/search.md'))
@@ -211,11 +216,7 @@ it('selects another project owner before reading and linking its Markdown sectio
   })
   await dom.render(<ProjectKnowledgePanel {...{ workspace, spaceId, resource: { ...resource, zoneId: topicZoneId }, candidate: null,
     onClear: vi.fn(), onClose: vi.fn() }} />)
-  const picker = dom.container.querySelector<HTMLSelectElement>('select[aria-label="Original project for Markdown"]')!
-  await act(async () => {
-    picker.value = otherSpaceId
-    picker.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  await chooseProject(otherSpaceId)
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith('topic.knowledge.project', { spaceId: otherSpaceId, query: '' }))
   expect(dom.container.textContent).toContain('Read-only knowledge from the selected project')
   await dom.click('button[aria-label="Markdown sections docs/search.md"]')
@@ -319,11 +320,7 @@ it('uses the real Core and Host knowledge owners and keeps the reference after a
     await dom.render(<ProjectKnowledgePanel workspace={realWorkspace} spaceId={realSpaceId} resource={realResource}
       candidate={null} onClear={vi.fn()} onClose={vi.fn()} />)
     await vi.waitFor(() => expect(dom.container.textContent).toContain('docs/search.md'))
-    const picker = dom.container.querySelector<HTMLSelectElement>('select[aria-label="Original project for Markdown"]')!
-    await act(async () => {
-      picker.value = realOtherSpaceId
-      picker.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await chooseProject(realOtherSpaceId)
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Read-only knowledge from the selected project'))
     await vi.waitFor(() => expect(dom.container.textContent).toContain('docs/search.md'))
     await dom.click(`button[title="local · ${otherPath}/docs/search.md"]`)
