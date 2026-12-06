@@ -6,6 +6,7 @@ import type {
   AppConfig,
   CreateWorktreeForBranchInput,
   FanOutTeardownResult,
+  WorkspaceBranchRecord,
   WorkspaceBranchesSnapshot,
   WorkspaceRecord,
   WorkspaceSelectionResult,
@@ -24,7 +25,7 @@ import {
   orphanCommitCountArgs,
   parseOrphanCommitCount
 } from '../shared/lane-orphan-commits.js'
-import { findWorkspaceByLocation } from './workspace-location.js'
+import { findWorkspaceByLocation, workspaceLocationKey } from './workspace-location.js'
 import type { GitDirectoryObservation, GitWorktreeEntry, GitWorktreesResult } from '@agentmux/git/types'
 
 type ConfigWriter = {
@@ -73,6 +74,13 @@ export type KeepOneOfFanOutResult = {
 
 type GitWorktree = GitWorktreeEntry
 type GitBranchesSnapshot = Extract<WorkspaceBranchesSnapshot, { kind: 'git-repository' }>
+type ConfirmedWorkspaceBranch = WorkspaceBranchRecord & { worktreePath: string }
+
+function isConfirmedWorkspaceBranch(
+  branch: WorkspaceBranchRecord | undefined
+): branch is ConfirmedWorkspaceBranch {
+  return Boolean(branch?.worktreePath)
+}
 
 // Every git invocation in this service shares the main process's non-interactive environment (see
 // `GIT_NONINTERACTIVE_ENV`): an unattended `worktree add` against a repository whose remote wants a
@@ -341,10 +349,7 @@ export class WorktreeService {
     branchName: string,
     config: AppConfig
   ): Promise<WorkspaceSelectionResult> {
-    const snapshot = await this.list(workspaceId, config)
-    this.assertRepository(snapshot)
-    const branch = snapshot.branches.find((item) => item.name === branchName)
-    if (!branch?.worktreePath) throw new Error(`Branch has no worktree: ${branchName}`)
+    const { snapshot, branch } = await this.confirmExistingBranch(workspaceId, branchName, config)
     const existing = findWorkspaceByLocation(config.workspaces, snapshot.hostId, branch.worktreePath)
     if (existing) return { config, workspace: existing }
     return await this.register(config, {
@@ -368,14 +373,32 @@ export class WorktreeService {
     const snapshot = await this.list(input.workspaceId, config)
     this.assertRepository(snapshot)
     const branch = snapshot.branches.find((item) => item.name === branchName)
-    // Creating the branch and adopting an existing one are different intents, and confusing them is how
-    // someone's work gets moved. `createBranch` therefore requires the name to be free, and the default
-    // path still requires it to exist — neither silently does the other's job.
-    if (input.createBranch) {
-      if (branch) throw new Error(`Branch already exists: ${branchName}`)
-    } else {
+    // Retained registration is a separate intent. `createBranch: false` remains the ordinary
+    // existing-branch checkout used by CLI, JSON-RPC, and the Branches panel.
+    if (input.registerExisting === true) {
+      if (input.createBranch === true) throw new Error('registerExisting cannot be combined with createBranch')
       if (!branch) throw new Error(`Unknown branch: ${branchName}`)
-      if (branch.worktreePath) throw new Error(`Branch already has a worktree: ${branchName}`)
+      if (!isConfirmedWorkspaceBranch(branch)) {
+        throw new Error(`Branch has no worktree: ${branchName}`)
+      }
+      const confirmed = await this.confirmExistingBranch(input.workspaceId, branchName, config, snapshot)
+      if (!await this.pathsMatch(confirmed.snapshot.hostId, confirmed.branch.worktreePath, path, confirmed.snapshot.repoPath)) {
+        throw new Error(`Branch worktree path changed: ${branchName}`)
+      }
+      return await this.register(config, {
+        id: mintObjectId(),
+        name: branchName,
+        hostId: confirmed.snapshot.hostId,
+        path,
+        kind: 'worktree',
+        repoPath: confirmed.snapshot.repoPath,
+        branch: branchName
+      })
+    }
+    if (input.createBranch === true) {
+      if (branch) throw new Error(`Branch already exists: ${branchName}`)
+    } else if (!branch) {
+      throw new Error(`Unknown branch: ${branchName}`)
     }
     if (findWorkspaceByLocation(config.workspaces, snapshot.hostId, path)) {
       throw new Error(`Workspace already registered: ${path}`)
@@ -383,7 +406,7 @@ export class WorktreeService {
     const host = this.hostFor(snapshot.hostId)
     const result = await host.run(
       'git',
-      input.createBranch
+      input.createBranch === true
         // `-b <branch> <path> HEAD`: the new branch starts at the repository's current HEAD, which is
         // what "run these N agents from where I am now" means. Git itself refuses if the name is taken,
         // so the check above is the readable error rather than the only guard.
@@ -397,13 +420,21 @@ export class WorktreeService {
     // After git succeeded, and never before: writing the exclude line for a worktree that failed to
     // materialise would edit the user's repository on behalf of an operation that did not happen.
     await excludeWorktreeRootFromStatus(host, snapshot.repoPath)
+    const confirmed = await this.confirmExistingBranch(input.workspaceId, branchName, config)
+    if (confirmed.snapshot.hostId !== snapshot.hostId || confirmed.snapshot.repoPath !== snapshot.repoPath ||
+        !await this.pathsMatch(confirmed.snapshot.hostId, confirmed.branch.worktreePath, path, snapshot.repoPath)) {
+      throw new WorktreeRetainedError(
+        'git-failed',
+        `The Worktree branch ${branchName} was created at an unconfirmed path, so it was not registered.`
+      )
+    }
     return await this.register(config, {
       id: mintObjectId(),
       name: branchName,
-      hostId: snapshot.hostId,
+      hostId: confirmed.snapshot.hostId,
       path,
       kind: 'worktree',
-      repoPath: snapshot.repoPath,
+      repoPath: confirmed.snapshot.repoPath,
       branch: branchName
     })
   }
@@ -632,6 +663,59 @@ export class WorktreeService {
 
   private async resolveRepoPath(host: ExecutionHost, path: string): Promise<string | null> {
     return resolveGitWorktreeRoot(host, path)
+  }
+
+  private async confirmExistingBranch(
+    workspaceId: string,
+    branchName: string,
+    config: AppConfig,
+    first?: GitBranchesSnapshot
+  ): Promise<{
+    snapshot: GitBranchesSnapshot
+    branch: ConfirmedWorkspaceBranch
+  }> {
+    const initial = first ?? await this.list(workspaceId, config)
+    this.assertRepository(initial)
+    const firstBranch = initial.branches.find((item) => item.name === branchName)
+    if (!isConfirmedWorkspaceBranch(firstBranch)) throw new Error(`Branch has no worktree: ${branchName}`)
+    const second = await this.list(workspaceId, config)
+    this.assertRepository(second)
+    const secondBranch = second.branches.find((item) => item.name === branchName)
+    if (!isConfirmedWorkspaceBranch(secondBranch) ||
+        second.hostId !== initial.hostId ||
+        second.repoPath !== initial.repoPath ||
+        !await this.pathsMatch(second.hostId, secondBranch.worktreePath, firstBranch.worktreePath)) {
+      throw new Error(`Branch worktree path changed: ${branchName}`)
+    }
+    return {
+      snapshot: second,
+      branch: secondBranch
+    }
+  }
+
+  private async pathsMatch(hostId: string, left: string, right: string, basePath?: string): Promise<boolean> {
+    const resolvedRight = hostId === 'local' && basePath && !right.startsWith('/')
+      ? posix.resolve(basePath, right)
+      : right
+    if (workspaceLocationKey(hostId, left) === workspaceLocationKey(hostId, resolvedRight)) return true
+    if (hostId !== 'local') return false
+    const result = await this.hostFor(hostId).run(
+      'node',
+      [
+        '-e',
+        'const fs=require("node:fs");process.stdout.write(JSON.stringify(process.argv.slice(1).map(value=>{try{return fs.realpathSync(value)}catch{return null}})))',
+        left,
+        resolvedRight
+      ],
+      METADATA_PROBE_OPTIONS
+    )
+    if (result.exitCode !== 0) return false
+    try {
+      const values = JSON.parse(result.stdout) as unknown
+      return Array.isArray(values) && values.length === 2 && typeof values[0] === 'string' && values[0] === values[1]
+    } catch {
+      return false
+    }
   }
 
   /**

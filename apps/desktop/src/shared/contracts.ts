@@ -707,11 +707,12 @@ export type CreateWorktreeForBranchInput = {
   /**
    * Create `branch` from the repository's current HEAD instead of requiring it to already exist.
    *
-   * This is what makes a fan-out possible: opening N fresh branches for one bake-off. Without it a
-   * caller must create every branch by hand first. When the branch already exists this is refused
-   * rather than silently re-pointing it — moving someone's existing branch is never the intent.
+   * `false` checks out an existing branch, while `true` creates a fresh branch from the repository
+   * HEAD. Retained registration uses the separate `registerExisting` intent below.
    */
   createBranch?: boolean
+  /** Register the already-confirmed worktree for this branch without running `git worktree add`. */
+  registerExisting?: boolean
 }
 
 /**

@@ -37,7 +37,8 @@ export async function createSpaceZoneResource(input: SpaceZoneResourceInput, por
   }
   try {
     const selected = await ports.worktrees.createForBranch({ workspaceId: source.id, path: resource.path,
-      branch: resource.branch, createBranch: resource.createBranch }, config)
+      branch: resource.branch, createBranch: resource.createBranch,
+      ...(resource.registerExisting ? { registerExisting: true } : {}) }, config)
     return { config: selected.config, workspace: selected.workspace,
       resource: { ...fact, path: selected.workspace.path, workspaceId: selected.workspace.id } }
   } catch (cause) {
