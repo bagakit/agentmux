@@ -5,8 +5,10 @@ import type { GitWorktreesResult } from '@agentmux/git/types'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { WorkspaceZonesPanel } from '../src/renderer/src/components/WorkspaceZonesPanel'
 import { api } from '../src/renderer/src/lib/api'
-import { defaultProjectNavigationView, projectNavigationLabel, projectNavigationView } from '../src/renderer/src/lib/project-navigation'
+import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
+import { defaultProjectNavigationView, projectNavigationLabel, projectNavigationView, projectWorkfaceLocations } from '../src/renderer/src/lib/project-navigation'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
@@ -84,6 +86,25 @@ describe('work-navigation', () => {
     expect(projectNavigationView(false, nonGit)).toBe('directories')
     expect(projectNavigationLabel('directories', readyGit)).toBe('Worktrees')
     expect(projectNavigationLabel('directories', nonGit)).toBe('Directories')
+  })
+
+  it('lists every exact Tab and display Group for a Zone before reusing its workface', () => {
+    seed(readyGit)
+    const first = createWorkbenchTab('first-tab', { kind: 'launcher', workspaceId: workspace.id, regionId: 'first-region' })
+    first.space = { spaceId, zoneId: topicZoneId }
+    const second = createWorkbenchTab('second-tab', { kind: 'launcher', workspaceId: workspace.id, regionId: 'second-region' })
+    second.space = { spaceId, zoneId: topicZoneId }
+    useAppStore.setState({
+      tabs: { [first.id]: first, [second.id]: second },
+      layouts: { [workspace.id]: createWorkspaceLayout('navigation-group', [first.id, second.id]) }
+    })
+
+    expect(projectWorkfaceLocations(workbenchSelectionCatalog(useAppStore.getState()), {
+      spaceId, zoneId: topicZoneId
+    })).toEqual([
+      { displayWorkspaceId: workspace.id, groupId: 'navigation-group', tabId: first.id, regionId: 'first-region' },
+      { displayWorkspaceId: workspace.id, groupId: 'navigation-group', tabId: second.id, regionId: 'second-region' }
+    ])
   })
 
   it('shows Worktrees first for a Git project even when the selected Zone is a Topic', async () => {

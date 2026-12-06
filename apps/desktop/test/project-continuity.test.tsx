@@ -125,6 +125,7 @@ describe('Project continuity', () => {
 
   it('shares files through a separate Launcher instead of reusing the target workface', async () => {
     const { choice } = await mount()
+    const beforeTabs = state().tabs
     const call = vi.spyOn(api.topics, 'call')
     const originalLinks = { ...original, revision: 1, links: [] }
     const filesLink = { ...link, targetSpaceId: otherSpaceId, share: 'files' as const }
@@ -134,10 +135,19 @@ describe('Project continuity', () => {
     await dom.click(open)
     expect(report).not.toHaveBeenCalled()
     expect(state().workbenchSpaceSelection).toMatchObject({ spaceId: otherSpaceId, zoneId: target.zoneId, workspaceId: tree.id })
+    const opened = state().workbenchSpaceSelection?.tabId
+    expect(opened).toBeDefined()
+    expect(opened).not.toBe(choice.tabId)
+    expect(Object.keys(state().tabs)).toHaveLength(Object.keys(beforeTabs).length + 1)
+    expect(state().tabs[opened!]).toMatchObject({
+      workspaceId: tree.id,
+      space: { spaceId: otherSpaceId, zoneId: target.zoneId }
+    })
     await vi.waitFor(() => expect(state().projectViewTrail).toHaveLength(1))
     await dom.click('.project-view-back')
     await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({ ...choice }))
     expect(state().agentComposerDrafts).toEqual({ [choice.regionId!]: 'Original unsent input' })
+    expect(state().tabs[choice.tabId!]).toBe(beforeTabs[choice.tabId!])
   })
 
   it('opens the saved Session occurrence with expected identity and rejects a changed Run', async () => {
