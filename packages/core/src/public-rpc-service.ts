@@ -179,7 +179,7 @@ import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type Agent
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
 import { AgentMuxSpatialStateStore, spatialCatalog, spatialAgentLocationCatalog, resolveSpatialRegion } from './spatial-state.js'
-import { projectCatalog } from './project-model.js'
+import { projectCatalog, type ProjectGraph } from './project-model.js'
 import { addProjectTopic, planProjectTopicMutation, projectTopicZoneId } from './project-topic.js'
 import { spatialDirectoryCatalog } from './spatial-graph.js'
 import { displayLabel, type AgentMuxNameContext } from './display-label.js'
@@ -6777,6 +6777,42 @@ export class AgentMuxRpcService {
     }
   }
 
+  /** Keep Space and Zone observations on one revision without expanding layouts or Sessions. */
+  private async snapshotDirectory({ topicId, projectId, workspaceId }: AgentMuxRpcSnapshotParams) {
+    let graph: ProjectGraph
+    if (!this.ports.execute || topicId && this.ports.spatialState) {
+      const state = await this.spatial.read()
+      if (!state) throw new AgentMuxError('No durable spatial graph has been registered.', 'SPATIAL_STATE_ABSENT')
+      graph = state.graph
+    } else {
+      const result = await this.execute(this.request('space.ls', { target: {} }))
+      if (result.operation !== 'space.ls') throw new AgentMuxError('The original spatial catalog returned another operation.', 'CONTROL_PROTOCOL_ERROR')
+      graph = { ...result.catalog, resources: {} }
+    }
+    const spaces = graph.spaces.filter(space => !projectId || space.projectId === projectId)
+    const zones = graph.zones.filter(zone => !workspaceId || zone.workspaceId === workspaceId)
+    if (!topicId && !projectId) return { spaces, zones }
+
+    // A Mote or legacy Topic can still be a Space. A Project displaying a Topic
+    // contributes that Zone alone, even if its siblings share the same directory.
+    const eligibleSpaceIds = new Set(spaces.map(space => space.spaceId))
+    const originalSpaceIds = new Set(spaces.filter(space => !topicId || space.topicId === topicId).map(space => space.spaceId))
+    const selectedSpaceIds = new Set(originalSpaceIds)
+    const topicZoneIds = new Set(topicId ? projectCatalog(graph).topics.filter(topic => topic.topicId === topicId &&
+      (!workspaceId || topic.workspaceId === workspaceId)).map(topic => topic.zoneId) : [])
+    const selectedZoneIds = new Set(projectId ? [] : topicZoneIds)
+    for (const { spaceId, zoneId } of graph.bindings) {
+      if (!eligibleSpaceIds.has(spaceId)) continue
+      if (originalSpaceIds.has(spaceId)) selectedZoneIds.add(zoneId)
+      if (topicZoneIds.has(zoneId)) {
+        selectedSpaceIds.add(spaceId)
+        selectedZoneIds.add(zoneId)
+      }
+    }
+    return { spaces: spaces.filter(space => selectedSpaceIds.has(space.spaceId)),
+      zones: zones.filter(zone => selectedZoneIds.has(zone.zoneId)) }
+  }
+
   private async snapshot(p: Record<string, unknown>): Promise<AgentMuxRpcSnapshot> {
     validateFilters(p)
     const filters = p as AgentMuxRpcSnapshotParams
@@ -6799,7 +6835,11 @@ export class AgentMuxRpcService {
         !(source === 'goals' && ['decisions', 'activity'].some(wanted))) return
       if ((source === 'projects' || source === 'executors') && Object.hasOwn(extra, source)) return
       try {
-        const result = await this.execute(this.request(operation, operation === 'space.ls' ? { target: {} } : {}))
+        if (operation === 'space.ls') {
+          Object.assign(observation, await this.snapshotDirectory(filters))
+          return
+        }
+        const result = await this.execute(this.request(operation))
         if (result.operation === 'list.projects') observation.projects = result.projects.filter(project => !p.projectId || project.projectId === p.projectId)
         if (result.operation === 'list.agents') observation.executors = result.agents.filter(agent => !p.executorId || agent.executorId === p.executorId)
         if (result.operation === 'list.active-agents') observation.agents = result.agents.filter(agent =>
@@ -6816,15 +6856,6 @@ export class AgentMuxRpcService {
               if (decisions.operation === 'demand.decision-log') observation.decisions.push({ goalId: goal.id, decisions: decisions.decisions })
             } catch (error) { observation.unavailable.push({ source: 'decisions', ...unavailable(error) }) }
           }
-        }
-        if (result.operation === 'space.ls') {
-          observation.spaces = result.catalog.spaces.filter(space => (!p.projectId || space.projectId === p.projectId) && (!p.topicId || space.topicId === p.topicId))
-          const ids = new Set((observation.spaces as typeof result.catalog.spaces).map(space => space.spaceId))
-          const zones = result.catalog.zones.filter(zone => (!p.workspaceId || zone.workspaceId === p.workspaceId) &&
-            (!p.topicId && !p.projectId || result.catalog.bindings.some(binding => binding.zoneId === zone.zoneId && ids.has(binding.spaceId))))
-          observation.zones = zones
-          // Zone bindings are not a Workspace metadata source. Keep that fact
-          // unavailable unless the original config/filesystem port supplies it.
         }
       } catch (error) { observation.unavailable.push({ source, ...unavailable(error) }) }
     }))
