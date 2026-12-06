@@ -69,7 +69,7 @@ try {
     result.baseline={commit,captureOnly:true,newContracts:'not-asserted',
       boundary:'Only these eight immutable Space product modules/styles are historical. All other loaded harness, Store, CSS and Core inputs belong to the current candidate; this is no claim of a complete historical main build.'}
   }
-  await build({ configFile: false, root: fixture, base: './', logLevel: 'error',
+  await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' },
     resolve:{alias:[...cssAliases].map(([physical,logical])=>({find:`./${path.basename(logical)}`,replacement:physical}))},
     define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
     plugins: [{name:'load-explicit-baseline-space-bytes',enforce:'pre',load(id){

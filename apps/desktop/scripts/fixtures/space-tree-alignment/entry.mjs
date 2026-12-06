@@ -2,6 +2,7 @@ import { fixturePath as _hygiene_fixturePath } from "../../lib/fixture-values.mj
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { WorkspaceSidebar } from '../../../src/renderer/src/components/WorkspaceSidebar'
 import { SidebarToggleChrome } from '../../../src/renderer/src/components/TopRowChrome'
 import { useAppStore } from '../../../src/renderer/src/store'
@@ -9,6 +10,9 @@ import { api } from '../../../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import '../../../src/renderer/src/styles/index.css'
+
+mountThemeRuntime(window, { appAppearance: 'dark' })
+window.spaceTreeTheme = appearance => updateThemeSelection({ appAppearance: appearance })
 
 const config = await api.config.get()
 const retained = JSON.parse(localStorage.getItem('space-tree-durable') ?? 'null')
@@ -46,7 +50,18 @@ const automaticAsset = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://w
 api.workspaces.appearance = async id => ({ kind: id === 'alpha' ? 'repository' : 'directory', icon: id === 'alpha' ? automaticAsset : null })
 api.config.save = async updated => { useAppStore.setState({ config: updated }); return updated }
 window.spaceTreeOpenCalls = []
+const topicCategory = { categoryId: '00000000-0000-4000-8000-000000000099', hostId: 'local',
+  directoryPath: _hygiene_fixturePath('topics/category/knowledge'),
+  spaceId: JSON.stringify(['local', _hygiene_fixturePath('topics/category/knowledge')]),
+  title: 'Knowledge', revision: 'fixture-category-1' }
+const topicBindings = Object.fromEntries(topics.map(topic => {
+  const spaceId = JSON.stringify(['local', _hygiene_fixturePath('topics/' + topic.directoryPath)])
+  return [JSON.stringify([spaceId, 'home']), { spaceId, workspaceId: SCRATCH_WORKSPACE_ID, topicId: topic.id,
+    contentKind: 'topic', relations: { [topicCategory.spaceId]: true } }]
+}))
 useAppStore.setState({
+  topicCategories: [topicCategory],
+  spaceZoneBindings: topicBindings,
   config: { ...config, workspaces: [
     folder(SCRATCH_WORKSPACE_ID, 'Topics', _hygiene_fixturePath("topics")),
     folder('standalone', 'Personal notes', _hygiene_fixturePath("standalone")),
@@ -65,7 +80,13 @@ useAppStore.setState({
   selectWorkspace: async id => { window.spaceTreeOpenCalls.push({ kind: 'folder', id }) },
   openScratchTopic: async (id, workspaceId) => { window.spaceTreeOpenCalls.push({ kind: 'topic', id, workspaceId }) }
 })
-window.spaceTreeBaseline = retained ? { sessions: retained.sessions, tabs: retained.tabs, layouts: retained.layouts } : { sessions, tabs, layouts }
+window.spaceTreeBaseline = retained
+  ? { sessions: retained.sessions, tabs: retained.tabs, layouts: retained.layouts, pinnedItems: retained.pinnedItems }
+  : { sessions, tabs, layouts, pinnedItems: {
+      [SCRATCH_WORKSPACE_ID]: ['view:0'],
+      [JSON.stringify(['local', _hygiene_fixturePath("work/alpha")])]: ['main', 'review/long-branch-name'],
+      [JSON.stringify(['local', _hygiene_fixturePath("work/alpha/packages/core")])]: ['nested-current']
+    } }
 window.spaceTreePersist = () => {
   const { config, sessions, tabs, layouts, activeWorkspaceId, collapsedProjectGroups, pinnedItems, scratchTopicOrder } = useAppStore.getState()
   const durable = { config, sessions, tabs, layouts, activeWorkspaceId, collapsedProjectGroups, pinnedItems, scratchTopicOrder }
@@ -83,7 +104,13 @@ const rect = node => {
 window.spaceTreeGeometry = () => {
   const row = selector => {
     const node = document.querySelector(selector)
-    return node && { box: rect(node), icon: rect(node.querySelector('.project-rail-row__icon, .lucide-folders') ?? node.closest('.project-rail-row-shell, .space-section-heading')?.querySelector('.space-disclosure__type')),
+    const icon = node?.querySelector('.project-rail-row__icon, .lucide-folders')
+      ?? node?.parentElement?.querySelector('.space-disclosure__type, .project-rail-row__icon')
+      ?? node?.closest('.space-section-heading')?.querySelector('.space-disclosure__type, .project-rail-row__icon')
+      ?? (selector === '[aria-label="All Topics overview"]'
+        ? document.querySelector('.space-topics-heading > .project-rail-row__icon, .space-topics-heading > .space-disclosure')
+        : null)
+    return node && { box: rect(node), icon: rect(icon),
       title: rect(node.querySelector('.project-rail-row__identity, .project-rail-group__label, strong')),
       glyph: rect(node.querySelector('.project-rail-row__icon > svg, .project-rail-row__icon > span')),
       activity: rect(node.closest('.project-rail-entry')?.querySelector('.project-activity')), text: node.textContent, label: node.getAttribute('aria-label') }
@@ -97,7 +124,8 @@ window.spaceTreeGeometry = () => {
     width: innerWidth, height: innerHeight,
     rail: rect(rail), indent: parseFloat(style.getPropertyValue('--rail-indent')),
     rowMin: parseFloat(style.getPropertyValue('--rail-row-min')),
-    mote: row('.space-mote-row'), topics: row('[aria-label="Topics overview"]'), topic: row('.space-topic-row'),
+    mote: row('.space-mote-row'), topics: row('[aria-label="All Topics overview"]'),
+    category: row('[data-project-entry-space]'), pinnedTopic: row('[data-space-pin-owner="__scratch__"]'),
     standalone: row('[data-workspace-id="standalone"]'), alpha: row('[data-workspace-id="alpha"]'),
     core: row('[data-workspace-id="core"]'), beta: row('[data-workspace-id="beta"]'),
     group: row('.project-rail-group__header'),
@@ -106,11 +134,13 @@ window.spaceTreeGeometry = () => {
     scroll: scroll && { box: rect(scroll), scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight,
       scrollTop: scroll.scrollTop, scrollWidth: scroll.scrollWidth, clientWidth: scroll.clientWidth },
     topicCount: document.querySelectorAll('.space-topic-row').length,
+    allTopicsCount: Number(document.querySelector('.space-topics-heading .space-section-label small')?.textContent ?? 0),
     topicExpanded: document.querySelector('[data-space-nav="space:topics"]')?.dataset.spaceExpanded,
     focus: { label: focus?.getAttribute('aria-label'), visible: focus?.matches(':focus-visible'),
       outline: focus && getComputedStyle(focus).outlineStyle },
     activity: [...document.querySelectorAll('.project-activity')].map(node => ({ box: rect(node), label: node.getAttribute('aria-label') })),
-    original: { sessions: useAppStore.getState().sessions, tabs: useAppStore.getState().tabs, layouts: useAppStore.getState().layouts }
+    original: { sessions: useAppStore.getState().sessions, tabs: useAppStore.getState().tabs,
+      layouts: useAppStore.getState().layouts, pinnedItems: useAppStore.getState().pinnedItems }
   }
 }
 window.spaceTreeIdentityFacts = () => {
@@ -121,6 +151,16 @@ window.spaceTreeIdentityFacts = () => {
   const theme={text3:referenceStyle.color,surface2:referenceStyle.backgroundColor}
   reference.remove()
   return { theme,
+  sprite: (() => {
+    const node = document.querySelector('[data-semantic-icon-sprite]')
+    return node ? { symbols: node.querySelectorAll('symbol').length, visible: getComputedStyle(node).display !== 'none' } : null
+  })(),
+  semanticIcons: [...document.querySelectorAll('.space-tree svg[data-semantic-icon]')].map(node => ({
+    box: rect(node), name: node.getAttribute('data-semantic-icon'),
+    href: node.querySelector('use')?.getAttribute('href') ?? null,
+    visible: getComputedStyle(node).display !== 'none' && getComputedStyle(node).visibility !== 'hidden' &&
+      getComputedStyle(node).opacity !== '0' && Boolean(rect(node)?.width && rect(node)?.height)
+  })),
   icons: [...document.querySelectorAll('.space-tree [data-space-icon-source]')].map(node => ({
     box:rect(node), source:node.dataset.spaceIconSource, monogram:node.hasAttribute('data-monogram'),
     glyph:node.querySelector('svg')?.getAttribute('class') ?? null, image:node.querySelector('img')?.getAttribute('src') ?? null,
@@ -128,8 +168,13 @@ window.spaceTreeIdentityFacts = () => {
     hue:getComputedStyle(node).getPropertyValue('--project-hue').trim() })),
   sections: [...document.querySelectorAll('.space-section-heading')].map(node => ({
     label:node.querySelector('.space-section-label strong')?.textContent,
-    glyph:node.querySelector('.space-disclosure__type svg')?.getAttribute('class') })),
-  groupGlyphs: [...document.querySelectorAll('.project-rail-group__header')].map(node => node.querySelector('svg')?.getAttribute('class')),
+    glyph:node.querySelector('.space-disclosure__type svg')?.getAttribute('class'),
+    semantic:node.querySelector('.space-disclosure__type svg')?.getAttribute('data-semantic-icon'),
+    href:node.querySelector('.space-disclosure__type use')?.getAttribute('href') ?? null })),
+  groupGlyphs: [...document.querySelectorAll('.project-rail-group__header')].map(node => {
+    const svg = node.querySelector('svg')
+    return { glyph:svg?.getAttribute('class'), semantic:svg?.getAttribute('data-semantic-icon') }
+  }),
   pins: [...document.querySelectorAll('.space-pin svg, [data-space-pin-owner] .project-rail-row__icon svg')]
     .filter(node => node.getBoundingClientRect().width > 0).map(node => ({box:rect(node),
       owner:node.closest('[data-space-pin-owner]')?.dataset.spacePinOwner ?? '__scratch__',

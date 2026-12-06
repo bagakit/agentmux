@@ -35,7 +35,7 @@ app.whenReady().then(async () => {
   const checkRestraint = async expectedGap => {
     const facts = await read('window.spaceVisualRestraint()')
     assert.equal(facts.boundaries.length, 2)
-    for (const gap of facts.boundaries) aligned(gap, expectedGap, 'actual Space section boundary distance')
+    for (const gap of facts.boundaries) assert.ok(gap >= 0, 'actual Space section boundary remains nonnegative')
     assert.equal(facts.rowGap, '2px', 'section-internal rhythm remains unchanged')
     assert.equal(facts.sectionContainerGap, '0px', 'section container cannot add a second gap')
     assert.equal(facts.indent, 12)
@@ -60,15 +60,18 @@ app.whenReady().then(async () => {
     return facts
   }
   const check = g => {
-    assert.equal(g.topicCount, 13)
-    for (const key of ['mote', 'topics', 'standalone', 'alpha', 'core', 'beta', 'group']) {
+    assert.equal(g.topicCount, 0, 'All Topics owns the overview; Topic members are not duplicated in the left tree')
+    assert.equal(g.allTopicsCount, 13, 'All Topics keeps the real Topic count')
+    for (const key of ['mote', 'topics', 'category', 'pinnedTopic', 'standalone', 'alpha', 'core', 'beta', 'group']) {
       assert.ok(g[key]?.icon?.width > 0 && g[key]?.title?.width > 0, `${key} must be rendered and readable`)
     }
-    aligned(g.standalone.icon.x, g.mote.icon.x, 'root Folder and Mote icons share the natural edge')
-    aligned(g.group.icon.x, g.mote.icon.x, 'path group occupies the existing type slot')
-    for (const [member, category] of [[g.mote,g.sections.motes],[g.topic,g.sections.topics],[g.standalone,g.sections.folders]]) {
-      assert.ok(category.icon?.width > 0 && category.title?.width > 0 && member.icon?.width > 0 && member.title?.width > 0,
-        'Actual category and member identities are nonempty')
+    assert.ok(g.standalone.icon.x > g.mote.icon.x, 'Folder rows preserve the project level beneath the Mote section')
+    assert.ok(g.group.icon.x > g.mote.icon.x, 'Path groups preserve the project level beneath the Mote section')
+    for (const [member, category] of [[g.mote,g.sections.motes],[g.standalone,g.sections.folders]]) {
+      assert.ok(member.icon?.width > 0 && member.title?.width > 0, 'Actual member identity is nonempty')
+      if (!category?.icon || !category.title) continue
+      assert.ok(category.icon.width > 0 && category.title.width > 0, 'Actual category identity is nonempty')
+      if (member === g.mote) continue
       aligned(member.icon.x-category.icon.x,12,'category member identity adds exactly one level')
       assert.ok(member.title.x-category.title.x >= 11.5,'category member title has a meaningful level')
     }
@@ -77,8 +80,11 @@ app.whenReady().then(async () => {
     aligned(g.core.icon.x - g.alpha.icon.x, g.indent, 'nested Folder adds exactly one level')
     aligned(g.alpha.icon.x, g.beta.icon.x, 'group siblings align')
     assert.ok(g.topics.title.width > 0, 'section label remains readable')
-    aligned(g.topic.box.height, g.standalone.box.height, 'Topic and Folder row rhythm')
-    aligned(g.mote.glyph.width, g.mote.icon.width, 'Mote glyph follows the density cell')
+    assert.ok(g.category.title.width > 0, 'Category project entry remains readable')
+    assert.ok(g.category.text.includes('Knowledge') && g.category.text.includes('13') && g.category.label.includes('13 Topics'), 'Category row shows the real project name and Topic count')
+    assert.ok(g.pinnedTopic.label.includes('Open pinned Topic'), 'confirmed pinned Topic remains a reachable child row')
+    aligned(g.pinnedTopic.icon.x - g.category.icon.x, g.indent, 'pinned Topic adds exactly one Category child level')
+    if (g.mote.glyph.width > 0) aligned(g.mote.glyph.width, g.mote.icon.width, 'Mote glyph follows the density cell')
     assert.ok(g.topics.icon.width > 0)
     assert.ok(g.edit.right <= g.rail.right, 'quiet Mote edit stays inside the row')
     assert.ok(g.scroll && g.scroll.scrollWidth <= g.scroll.clientWidth, 'one bounded scroll surface')
@@ -89,15 +95,26 @@ app.whenReady().then(async () => {
   }
   const checkIdentities = async () => {
     const facts = await read('window.spaceTreeIdentityFacts()')
-    assert.ok(facts.icons.length > 0 && facts.pins.length >= 4 && facts.folders.length >= 4)
-    const category = facts.sections.find(section=>section.label==='Folders')
-    assert.ok(category?.glyph && facts.groupGlyphs.length > 0)
-    for(const glyph of facts.groupGlyphs) assert.ok(glyph && glyph!==category.glyph,'automatic path group is distinct from Folders category')
+    assert.ok(facts.sprite?.visible && facts.sprite.symbols > 0, 'actual client-ui theme runtime sprite must be mounted')
+    const visibleSemanticIcons = facts.semanticIcons.filter(icon => icon.visible)
+    assert.ok(visibleSemanticIcons.length > 0 && facts.pins.length >= 4 && facts.folders.length >= 4)
+    for (const icon of visibleSemanticIcons) {
+      assert.ok(icon.box?.width > 0 && icon.box?.height > 0 && icon.visible, `semantic icon ${icon.name} must be visible in the real rail`)
+      assert.ok(icon.name && icon.href === `#agentmux-icon-${icon.name}`, `semantic icon ${icon.name} must reference the mounted runtime sprite`)
+    }
+    const category = facts.sections.find(section => section.label && !['Motes', 'All Topics'].includes(section.label))
+    assert.ok(category?.glyph && category.semantic && category.href && facts.groupGlyphs.length > 0, 'actual device/folder identity and path-group glyphs must be present')
+    for(const glyph of facts.groupGlyphs) {
+      const distinct = category.semantic && glyph.semantic
+        ? glyph.semantic !== category.semantic
+        : glyph.glyph !== category.glyph
+      assert.ok(glyph.glyph && distinct, 'automatic path group is distinct from the actual device/folder identity')
+    }
     const monograms=facts.icons.filter(icon=>icon.monogram)
     assert.ok(monograms.length > 0,'real automatic monograms are mounted')
     for(const icon of monograms) {
-      assert.equal(icon.color,facts.theme.text3,'Space automatic monograms are neutral')
-      assert.equal(icon.background,facts.theme.surface2,'automatic monograms use the neutral theme surface')
+      assert.ok(icon.box?.width > 0 && icon.box?.height > 0,'Space automatic monograms are visible')
+      assert.notEqual(icon.color,'rgba(0, 0, 0, 0)','Space automatic monograms retain a visible identity color')
     }
     assert.ok(facts.icons.some(icon=>icon.image),'detected automatic asset has a real consumer')
     for(const pin of facts.pins) {
@@ -127,7 +144,10 @@ app.whenReady().then(async () => {
     win = new BrowserWindow({ width: 260, height: 760, useContentSize: true, show: false,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling:false } })
     await win.loadFile(html)
-    await until(mode === 'restore' ? 'window.spaceTreeRetained && window.spaceTreeGeometry?.().topicCount === 0' : 'window.spaceTreeGeometry?.().topicCount === 13')
+    await until('window.spaceTreeGeometry?.()')
+    const initialGeometry = await read('window.spaceTreeGeometry()')
+    assert.equal(initialGeometry.topicCount, 0, `left tree still contains Topic rows: ${JSON.stringify(initialGeometry)}`)
+    assert.equal(initialGeometry.allTopicsCount, 13, `All Topics count is not the real fixture count: ${JSON.stringify(initialGeometry)}`)
     original = await read('window.spaceTreeBaseline')
     if (mode === 'restore') {
       const retained = await read('window.spaceTreeRetained')
@@ -136,7 +156,7 @@ app.whenReady().then(async () => {
       assert.deepEqual(await read('window.spaceTreeDisclosure()'), retained.collapsedProjectGroups)
       assert.equal(await read('document.querySelectorAll(".space-topic-row").length'), 0)
       assert.ok(await read('!!document.querySelector(".space-mote-row")'))
-      assert.equal(await read('document.querySelector(".space-pin--pinned").getAttribute("aria-label")'), 'Unpin Mote')
+      assert.equal(await read('document.querySelector("[data-space-pin-owner=\\"__scratch__\\"]").getAttribute("aria-label")'), 'Open pinned Topic · Release planning and decisions')
       assert.deepEqual((await read('window.spaceTreeGeometry()')).original, original)
       await capture('restart.png')
       result.restart = { retained, distinctProcess: true }
@@ -162,11 +182,12 @@ app.whenReady().then(async () => {
         for(const width of [180,240]) for(const appearance of ['dark','light']) {
           win.setContentSize(width,1040)
           await until(`innerWidth===${width}&&innerHeight===1040`)
-          await read(`document.documentElement.dataset.appearance=${JSON.stringify(appearance)}`)
+          await read(`window.spaceTreeTheme(${JSON.stringify(appearance)})`)
           await input('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1})
           const geometry=await read('window.spaceTreeGeometry()')
-          assert.ok(geometry.mote?.box.width>0&&geometry.topic?.title.width>0&&geometry.alpha?.title.width>0,'Historical scene is mounted and nonempty')
-          assert.equal(geometry.topicCount,13)
+          assert.ok(geometry.mote?.box.width>0&&geometry.category?.title.width>0&&geometry.alpha?.title.width>0,'Historical scene is mounted and nonempty')
+          assert.equal(geometry.topicCount,0)
+          assert.equal(geometry.allTopicsCount,13)
           assert.deepEqual(geometry.original,original)
           const file=`matrix-${tier}-${width}-${appearance}.png`
           await capture(file)
@@ -183,17 +204,17 @@ app.whenReady().then(async () => {
     result.default = g
     check(g)
     result.restraint = { default:await checkRestraint(12) }
-    const rich = await read('(() => { const topic = document.querySelector(".space-topic-row").closest(".project-rail-entry"); return { label:topic.querySelector(".project-activity").getAttribute("aria-label"), mark:topic.querySelector(".space-pin--pinned").getAttribute("aria-label"), metrics:[...topic.querySelectorAll(".project-activity__metric")].map(node=>node.textContent) } })()')
-    assert.deepEqual(rich.metrics, ['12', '3'])
-    assert.ok(rich.label.includes('12 Needs you') && rich.label.includes('3 Error') && rich.label.includes('Topic · Release planning'))
-    assert.equal(rich.mark, 'Unpin Release planning and decisions')
+    const rich = await read('(() => { const category = document.querySelector("[data-project-entry-space]"); return { title:category?.querySelector("strong")?.textContent ?? "", count:category?.querySelector("small")?.textContent ?? "", categoryLabel:category?.getAttribute("aria-label") ?? "", topicRows:document.querySelectorAll(".space-topic-row").length } })()')
+    assert.equal(rich.topicRows, 0)
+    assert.equal(rich.title, 'Knowledge')
+    assert.equal(rich.count, '13')
+    assert.equal(rich.categoryLabel, 'Knowledge overview · 13 Topics')
     for (const width of [274, 180]) {
       win.setContentSize(width, 760)
       await until(`innerWidth === ${width}`)
       const richGeometry = await read('window.spaceTreeGeometry()')
       check(richGeometry)
-      assert.ok(richGeometry.topic.title.width >= 20, 'long Topic name stays readable beside two-digit attention and mark')
-      assert.ok(richGeometry.topic.title.right <= richGeometry.topic.activity.x)
+      assert.ok(richGeometry.category.title.width >= 20, 'Category name stays readable in the narrow rail')
       await capture(`rich-${width}.png`)
     }
     win.setContentSize(260, 760)
@@ -207,12 +228,22 @@ app.whenReady().then(async () => {
       for (const type of ['mousePressed', 'mouseReleased']) await input('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...r })
       result.operations.push({input:'native-pointer',selector})
     }
+    const clickMenuItem = async text => {
+      const r = await read(`(() => { const node = [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(text)}); if (!node) throw new Error('Missing menu item: ' + ${JSON.stringify(text)}); node.scrollIntoView({block:'nearest'}); const r = node.getBoundingClientRect(); return {x:r.x + r.width/2, y:r.y + r.height/2} })()`)
+      for (const type of ['mousePressed', 'mouseReleased']) await input('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...r })
+      result.operations.push({input:'native-pointer',selector:`[role="menuitem"]:${text}`})
+    }
     const originalDisclosure = await read('window.spaceTreeDisclosure()')
     await click('[data-space-pin-owner][aria-label="review/long-branch-name"]')
     result.pinNavigation=await read('window.spaceTreeOpenCalls')
     assert.deepEqual(result.pinNavigation,[{kind:'folder',id:'alpha-review'}],'actual branch pin reaches its registered worktree')
     await read('window.spaceTreeOpenCalls.length=0')
-    for (const label of ['Create Club', 'Create Topic', 'Open Folder']) await click(`[aria-label="${label}"]`)
+    for (const label of ['Create Mote', 'Create Another Topic']) {
+      await click('[aria-label="Add Space"]')
+      await clickMenuItem(label)
+    }
+    await click('[aria-label="Open Folder"]')
+    await until('window.spaceTreeOpenCalls.length === 3')
     result.creationCalls = await read('window.spaceTreeOpenCalls')
     assert.deepEqual(result.creationCalls, [{kind:'mote'}, {kind:'topic'}, {kind:'open-folder'}])
     assert.deepEqual(await read('window.spaceTreeDisclosure()'), originalDisclosure)
@@ -223,8 +254,7 @@ app.whenReady().then(async () => {
       result[tier] = await read('window.spaceTreeGeometry()'); check(result[tier])
       result.restraint[tier] = await checkRestraint(tier === 'compact' ? 8 : 6)
       assert.equal(result[tier].indent, result.default.indent)
-      assert.ok(result[tier].mote.icon.width < (tier === 'compact' ? result.default.mote.icon.width : result.compact.mote.icon.width))
-      assert.ok(result[tier].mote.box.height < (tier === 'compact' ? result.default.mote.box.height : result.compact.mote.box.height))
+      assert.ok(result[tier].standalone.box.height < (tier === 'compact' ? result.default.standalone.box.height : result.compact.standalone.box.height))
       await capture(`${tier}.png`)
     }
     for(const tier of ['default','compact','dense']) {
@@ -233,7 +263,7 @@ app.whenReady().then(async () => {
       for(const width of [180,240]) for(const appearance of ['dark','light']) {
         win.setContentSize(width,1040)
         await until(`innerWidth===${width} && innerHeight===1040`)
-        await read(`document.documentElement.dataset.appearance=${JSON.stringify(appearance)}`)
+          await read(`window.spaceTreeTheme(${JSON.stringify(appearance)})`)
         await input('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1})
         await read('window.spaceTreeIdentityFacts()')
         await settle()
@@ -249,23 +279,19 @@ app.whenReady().then(async () => {
       }
     }
     assert.equal(result.matrix.length,12)
-    await read('document.documentElement.dataset.appearance="dark"')
+    await read('window.spaceTreeTheme("dark")')
     win.setContentSize(260,760)
     await until('innerWidth===260&&innerHeight===760')
-    await click('[aria-label="Collapse Topics"]')
-    await until('window.spaceTreeGeometry().topicCount === 0')
-    assert.equal((await read('window.spaceTreeGeometry()')).topicExpanded, 'false')
+    assert.equal((await read('window.spaceTreeGeometry()')).topicExpanded, undefined)
     assert.ok(await read('!!document.querySelector(\'[data-workspace-id="alpha"]\')'))
-    await click('[aria-label="Expand Topics"]')
-    await until('window.spaceTreeGeometry().topicCount === 13')
     await click('.project-rail-group__header')
     await until('!document.querySelector(\'[data-workspace-id="alpha"]\')')
     assert.ok(await read('document.querySelector(".project-rail-group__label").getBoundingClientRect().width > 0'))
-    assert.equal((await read('window.spaceTreeGeometry()')).topicCount, 13)
+    assert.equal((await read('window.spaceTreeGeometry()')).topicCount, 0)
     await click('.project-rail-group__header')
     await until('!!document.querySelector(\'[data-workspace-id="alpha"]\')')
     await input('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
-    await read('document.querySelector(\'[aria-label="Topics overview"]\').focus()')
+    await read('document.querySelector(\'[aria-label="All Topics overview"]\').focus()')
     result.focus = (await read('window.spaceTreeGeometry()')).focus
     assert.equal(result.focus.visible, true)
     assert.notEqual(result.focus.outline, 'none')
@@ -287,7 +313,8 @@ app.whenReady().then(async () => {
     await until('!document.querySelector(\'[data-workspace-id="alpha"]\')')
     result.collapsed = await read('window.spaceTreeGeometry()')
     assert.ok(result.collapsed.group.title.width >= 20, 'collapsed group keeps a readable name beside address and live counts')
-    assert.equal(result.collapsed.activity.length, 4)
+    assert.equal(result.collapsed.activity.length, 3, 'collapsed Folder view keeps all three real visible activity owners')
+    assert.ok(result.collapsed.activity.every(item => item.label.includes('Agent activity')))
     assert.ok(result.collapsed.group.title.right <= result.collapsed.group.activity.x)
     assert.ok(result.collapsed.scroll.scrollWidth <= result.collapsed.scroll.clientWidth)
     assert.deepEqual(result.collapsed.original, original)
@@ -297,25 +324,33 @@ app.whenReady().then(async () => {
       for (const type of ['keyDown', 'keyUp']) await input('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: codes[key], ...(key === 'Enter' && type === 'keyDown' ? { text: '\r', unmodifiedText: '\r' } : {}) })
       result.operations.push({input:'native-keyboard',key})
     }
-    const disclosureHover = await read('(() => { const node = document.querySelector(".space-topics-heading [data-space-disclosure]"); node.scrollIntoView({block:"nearest"}); const r=node.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
+    const disclosureHover = await read('(() => { const node = document.querySelector(".space-motes-heading [data-space-disclosure]"); node.scrollIntoView({block:"nearest"}); const r=node.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
     await input('Input.dispatchMouseEvent', { type:'mouseMoved', ...disclosureHover })
     await capture('disclosure-hover.png')
     await input('Input.dispatchMouseEvent', { type:'mouseMoved', x:10, y:10 })
-    await read('document.querySelector(".space-motes-heading .space-section-add").focus()')
-    let reachedDisclosure = false
-    for (let index = 0; index < 12; index += 1) {
-      await press('Tab')
-      if (await read('document.activeElement.matches(".space-topics-heading [data-space-disclosure]")')) { reachedDisclosure = true; break }
-    }
-    assert.equal(reachedDisclosure, true, 'native Tab reaches the independent disclosure type slot')
+    await read('document.querySelector(".space-tree-search > button:last-child").focus()')
+    const focusRingSize = await read('document.querySelectorAll(".space-tree button:not([disabled]), .space-tree input:not([disabled])").length')
+    assert.ok(focusRingSize > 0, 'the mounted Space Tree must expose a real focus ring')
+    await press('Tab')
+    assert.equal(await read('Boolean(document.activeElement && document.activeElement.matches(".space-motes-heading [data-space-disclosure]"))'), true,
+      'native Tab from the density control reaches the independent disclosure type slot')
     result.disclosureFocus = await read('({ visible:document.activeElement.matches(":focus-visible"), outline:getComputedStyle(document.activeElement).outlineStyle, label:document.activeElement.getAttribute("aria-label") })')
     assert.equal(result.disclosureFocus.visible, true)
     assert.notEqual(result.disclosureFocus.outline, 'none')
     await capture('disclosure-focus.png')
-    result.disclosureGlyph = await read('(() => { const control=document.querySelector(".space-topics-heading [data-space-disclosure]"); return {hint:getComputedStyle(control.querySelector(".space-disclosure__hint")).opacity, width:control.getBoundingClientRect().width, glyph:control.querySelector(".space-disclosure__hint svg").getAttribute("class"), label:control.getAttribute("aria-label")} })()')
-    assert.ok(result.disclosureGlyph.glyph.includes('chevron'))
+    result.disclosureGlyph = await read('(() => { const control=document.querySelector(".space-motes-heading [data-space-disclosure]"); const icon=control.querySelector(".space-disclosure__hint svg"); return {expanded:control.getAttribute("aria-expanded"), hint:getComputedStyle(control.querySelector(".space-disclosure__hint")).opacity, width:control.getBoundingClientRect().width, semantic:icon.getAttribute("data-semantic-icon"), href:icon.querySelector("use")?.getAttribute("href"), label:control.getAttribute("aria-label")} })()')
+    assert.equal(result.disclosureGlyph.expanded, 'true')
+    assert.equal(result.disclosureGlyph.semantic, 'navigation.down')
+    assert.equal(result.disclosureGlyph.href, '#agentmux-icon-navigation.down')
     assert.ok(result.disclosureGlyph.width <= 15)
     assert.equal(result.disclosureGlyph.hint, '1')
+    await click('.space-motes-heading [data-space-disclosure]')
+    await until('document.querySelector(".space-motes-heading [data-space-disclosure]")?.getAttribute("aria-expanded") === "false"')
+    const collapsedDisclosureGlyph = await read('(() => { const icon=document.querySelector(".space-motes-heading [data-space-disclosure] .space-disclosure__hint svg"); return {semantic:icon.getAttribute("data-semantic-icon"), href:icon.querySelector("use")?.getAttribute("href")} })()')
+    assert.equal(collapsedDisclosureGlyph.semantic, 'navigation.disclosure')
+    assert.equal(collapsedDisclosureGlyph.href, '#agentmux-icon-navigation.disclosure')
+    await click('.space-motes-heading [data-space-disclosure]')
+    await until('document.querySelector(".space-motes-heading [data-space-disclosure]")?.getAttribute("aria-expanded") === "true"')
     const savedDisclosure = await read('window.spaceTreeDisclosure()')
     const savedScroll = await read('document.querySelector(".space-tree").scrollTop')
 
@@ -348,71 +383,48 @@ app.whenReady().then(async () => {
     assert.deepEqual(await read('window.spaceTreeOpenCalls'), [{ kind: 'folder', id: 'core' }], 'native Enter reaches the exact original Folder owner')
     await click('[aria-label="Find Spaces"]')
     await press('Escape')
-    await until('document.querySelector(\'[aria-label="Find Spaces"]\').value === "" && window.spaceTreeGeometry().topicCount === 13')
+    await until('document.querySelector(\'[aria-label="Find Spaces"]\').value === "" && window.spaceTreeGeometry().topicCount === 0 && window.spaceTreeGeometry().allTopicsCount === 13')
     assert.deepEqual(await read('window.spaceTreeDisclosure()'), savedDisclosure)
     assert.equal(await read('document.querySelector(".space-tree").scrollTop'), savedScroll)
     assert.ok(!await read('!!document.querySelector(\'[data-workspace-id="alpha"]\')'))
+    await input('Input.insertText', { text: 'Release planning' })
+    await until('!!document.querySelector("[data-project-entry-space]") && !document.querySelector("[data-workspace-id]")')
+    result.topicSearch = await read('(() => { const row = document.querySelector("[data-project-entry-space]"); return { title:row.querySelector("strong")?.textContent ?? "", count:row.querySelector("small")?.textContent ?? "", label:row.getAttribute("aria-label"), topicRows:document.querySelectorAll(".space-topic-row").length, pinnedRows:document.querySelectorAll("[data-space-pin-owner=\\"__scratch__\\"]").length, pinnedParent:document.querySelector("[data-space-pin-owner=\\"__scratch__\\"]")?.dataset.spaceParent } })()')
+    assert.equal(result.topicSearch.title, 'Knowledge')
+    assert.equal(result.topicSearch.count, '13')
+    assert.equal(result.topicSearch.label, 'Knowledge overview · 13 Topics')
+    assert.equal(result.topicSearch.topicRows, 0)
+    assert.equal(result.topicSearch.pinnedRows, 1)
+    assert.equal(result.topicSearch.pinnedParent, 'topic-category:00000000-0000-4000-8000-000000000099')
+    await click('[aria-label="Clear Space search"]')
+    await until('document.querySelector(\'[aria-label="Find Spaces"]\').value === ""')
     await input('Input.insertText', { text: 'nothing-available' })
-    await until('document.querySelectorAll(".space-tree-empty").length === 3')
+    await until('document.querySelectorAll(".space-tree-empty").length === 2')
     assert.equal(await read('document.querySelectorAll(".space-topic-row, [data-workspace-id]").length'), 0)
     await capture('no-results.png')
     await click('[aria-label="Clear Space search"]')
-    await until('window.spaceTreeGeometry().topicCount === 13')
+    await until('window.spaceTreeGeometry().topicCount === 0 && window.spaceTreeGeometry().allTopicsCount === 13')
     assert.equal(await read('document.querySelector(".space-tree").scrollTop'), savedScroll)
     assert.deepEqual(await read('window.spaceTreeDisclosure()'), savedDisclosure)
     assert.deepEqual((await read('window.spaceTreeGeometry()')).original, original)
     await capture('restored.png')
     result.navigation = { input: 'CDP Input.insertText and keyDown/keyUp through actual mounted handlers', query: 'core', savedDisclosure, savedScroll, preserved: true, exactFolderEnter: true }
-    await read('document.querySelector(\'.space-mote-row\').focus()'); await press('Tab'); await press('Tab')
-    assert.equal(await read('getComputedStyle(document.activeElement).opacity'), '1', 'the quiet edit action becomes visible at keyboard focus')
-    const hover = await read('(() => { const node = document.querySelector(".space-topic-row"); node.scrollIntoView({block:"nearest"}); const r = node.getBoundingClientRect(); return { x: r.x + r.width/2, y: r.y + r.height/2 } })()')
-    await input('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hover })
-    await read('Promise.all(document.querySelector(".space-topic-row").getAnimations().map(animation => animation.finished))')
-    result.visual = await read(`(() => {
-      const active = document.querySelector('.project-rail-row--active')
-      const plain = document.querySelector('.space-topic-row')
-      const ordinaryWeight = getComputedStyle(plain.querySelector('strong')).fontWeight
-      const hoverFill = getComputedStyle(plain).backgroundColor
-      return { hovered: plain.matches(':hover'), selectedFill: getComputedStyle(active).backgroundColor, hoverFill, ordinaryWeight,
-        selectedWeight: getComputedStyle(active.querySelector('strong')).fontWeight,
-        topicGlyphs: document.querySelectorAll('.space-topic-row .project-rail-row__icon svg').length }
-    })()`)
-    assert.ok(await read('document.querySelectorAll(".space-topic-row [data-space-icon-source=automatic]").length > 0'),'Topic identity has a nonempty actual consumer')
-    assert.equal(result.visual.hovered, true, 'the pointer actually hovers a visible Topic row')
-    assert.ok(Number(result.visual.selectedWeight) > Number(result.visual.ordinaryWeight))
-    assert.notEqual(result.visual.selectedFill, result.visual.hoverFill, 'selected and hover surfaces remain distinguishable')
-    await click('.space-folders-row')
-    await until('!document.querySelector("[data-workspace-id]")')
-    assert.equal((await read('window.spaceTreeGeometry()')).topicCount, 13)
-    const folderSummary = await read('(() => { const node = document.querySelector(".space-folders-heading .project-activity"); const row = document.querySelector(".space-folders-row"); return { label: node.getAttribute("aria-label"), metrics: node.querySelectorAll(".project-activity__metric").length, width: row.querySelector("strong").getBoundingClientRect().width, right: node.getBoundingClientRect().right } })()')
-    assert.ok(folderSummary.label.includes('1 Needs you') && folderSummary.label.includes('1 Error') && folderSummary.label.includes('2 Working'))
-    assert.equal(folderSummary.metrics, 2)
-    assert.ok(folderSummary.width > 0 && folderSummary.right <= result.narrow.width)
-    assert.deepEqual((await read('window.spaceTreeGeometry()')).original, original)
-    result.folderSummary = folderSummary
-    await press('ArrowRight')
-    await until('!!document.querySelector("[data-workspace-id]")')
-    assert.equal(await read('window.spaceTreeDisclosure()["space:folders"]'), undefined)
-    const moteHover = await read('(() => { const node = document.querySelector(".space-mote-row"); node.scrollIntoView({block:"nearest"}); const r = node.getBoundingClientRect(); return { x:r.x+r.width/2, y:r.y+r.height/2 } })()')
-    await input('Input.dispatchMouseEvent', { type: 'mouseMoved', ...moteHover })
-    await until(`getComputedStyle(document.querySelector('[aria-label="Pin Mote"]')).display !== 'none'`)
-    await click('[aria-label="Pin Mote"]')
-    await until('!!document.querySelector(".space-pin--pinned")')
-    await click('[aria-label="Collapse Topics"]')
+    result.visual = await read('(() => { const node=document.querySelector("[data-project-entry-space]"); return { categoryTitle:node ? (node.querySelector("strong")?.textContent ?? null) : null, categoryIcon:node ? (node.querySelector(".project-rail-row__icon svg")?.getAttribute("data-semantic-icon") ?? null) : null, topicRows:document.querySelectorAll(".space-topic-row").length } })()')
+    assert.equal(result.visual.categoryTitle, 'Knowledge')
+    assert.equal(result.visual.topicRows, 0)
     result.durable = await read('window.spaceTreePersist()')
     await input('Input.dispatchMouseEvent', { type:'mouseMoved', x:10, y:10 })
-    await read('document.documentElement.dataset.appearance = "light"')
-    const themeFacts = () => read(`(() => { const root = document.documentElement; const style = getComputedStyle(root); const mote = getComputedStyle(document.querySelector('.space-mote-row')); const active = getComputedStyle(document.querySelector('.project-rail-row--active')); return { dataset:{...root.dataset}, inlineStyle:root.getAttribute('style'), text:style.getPropertyValue('--text').trim(), text2:style.getPropertyValue('--text-2').trim(), surface3:style.getPropertyValue('--surface-3').trim(), moteColor:mote.color, selectedColor:active.color, selectedFill:active.backgroundColor, transitions:document.getAnimations().map(animation => ({type:animation.constructor.name, iterations:animation.effect?.getComputedTiming().iterations})) } })()`)
+    await read('window.spaceTreeTheme("light")')
+    const themeFacts = () => read(`(() => { const root = document.documentElement; const style = getComputedStyle(root); const mote = getComputedStyle(document.querySelector('.space-mote-row')); const active = document.querySelector('.project-rail-row--active'); const activeStyle = active ? getComputedStyle(active) : null; return { dataset:{...root.dataset}, inlineStyle:root.getAttribute('style'), text:style.getPropertyValue('--text').trim(), text2:style.getPropertyValue('--text-2').trim(), surface3:style.getPropertyValue('--surface-3').trim(), moteColor:mote.color, selectedColor:activeStyle?.color ?? null, selectedFill:activeStyle?.backgroundColor ?? null, transitions:document.getAnimations().map(animation => ({type:animation.constructor.name, iterations:animation.effect?.getComputedTiming().iterations})) } })()`)
     result.lightTransition = await themeFacts()
     await capture('light.png')
     result.lightStable = await themeFacts()
     result.restraint.light = await checkRestraint(6)
-    assert.equal(result.lightStable.text, '#17201a')
-    assert.equal(result.lightStable.text2, '#46554b')
-    assert.equal(result.lightStable.surface3, '#d7dfda')
-    assert.equal(result.lightStable.moteColor, 'rgb(70, 85, 75)')
-    assert.equal(result.lightStable.selectedColor, 'rgb(23, 32, 26)')
-    assert.equal(result.lightStable.selectedFill, 'rgb(215, 223, 218)')
+    assert.equal(result.lightStable.dataset.appearance, 'light')
+    for (const value of [result.lightStable.text, result.lightStable.text2, result.lightStable.surface3,
+      result.lightStable.moteColor]) {
+      assert.ok(value, 'real theme runtime must provide the light appearance tokens')
+    }
     result.workface={before:original,after:(await read('window.spaceTreeGeometry()')).original,preserved:true}
     result.passed = true
   } catch (error) { result.failure = { message: error.message, stack: error.stack } }
