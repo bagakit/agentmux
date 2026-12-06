@@ -557,6 +557,7 @@ type InputWaitingContext = {
   confirmPersistence?: true
   storageRetries?: number
   storageRetry?: ReturnType<typeof setTimeout> | undefined
+  nativeWakeRun?: string
   targetRetries?: number
   targetRetry?: ReturnType<typeof setTimeout> | undefined
 }
@@ -9760,6 +9761,7 @@ export class AgentMuxClient {
       return
     }
     const continuation = this.isRetainedHumanInput(saved.intent) || context.messageContinuation === true || context.scheduledThreadContinuation === true
+    delete context.nativeWakeRun
     let recheckTarget = false
     const waiting = async (reason: import('./agent-input-wait.js').AgentInputWaitReason, transientTarget = false) => {
       context.runtimeWake = reason.wake === 'runtime-restored'
@@ -9929,7 +9931,13 @@ export class AgentMuxClient {
                 failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now(), run: attemptRun } })
             }
           }
-          const transientTarget = targetReadFailure !== undefined ||
+          // Only a typed gap before dispatch can retain this human wait. A
+          // listener can recover silently, or later with the original Session.
+          const nativeGap = this.isRetainedHumanInput(saved.intent) && !context.controller.signal.aborted &&
+            !authorizationFailed && !dispatchAuthorized && !context.continueGate && !targetChanged && !targetReadFailure &&
+            this.connected && this.kernel.isConnected() && isUnclaimedNativeInputObservation(error)
+          if (nativeGap) context.nativeWakeRun = attemptRun.runId
+          const transientTarget = nativeGap || targetReadFailure !== undefined ||
             !targetChanged && error instanceof AgentMuxError && error.code === 'STALE_AGENT_SESSION'
           await waiting(context.controller.signal.aborted
           ? { phase: 'observer', reason: 'observer-stopped', wake: 'explicit-rejoin', failure: deliveryFailure(error), observation: { phase: preparationPhase } }
@@ -9939,6 +9947,8 @@ export class AgentMuxClient {
           ? { phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored', failure: deliveryFailure(error) }
           : targetReadFailure
           ? { phase: 'service', reason: 'observation-failed', wake: 'session-restored', failure: targetReadFailure, observation: { phase: 'current-target' } }
+          : nativeGap
+          ? { phase: 'service', reason: 'observation-failed', wake: 'session-restored', failure: deliveryFailure(error), observation: { phase: preparationPhase } }
           : continuation && (targetChanged || error instanceof AgentMuxError && ['STALE_AGENT_SESSION', 'AGENT_RUN_NOT_RUNNING'].includes(error.code))
           ? { phase: 'session', reason: 'session-resume-needed', wake: 'session-restored', failure: deliveryFailure(error) }
           : error instanceof AgentMuxError ? { phase: 'input-environment', reason: targetChanged ? 'original-target-changed' : 'original-input-unconfirmed', wake: 'explicit-rejoin',
@@ -9950,11 +9960,13 @@ export class AgentMuxClient {
     }
     // A failed target observation can recover without a Session event. Keep
     // this wait out of the recipient queue until a fact changes or its timer
-    // expires. Repeated failures yield the exact ref for an authorized rejoin.
+    // expires. A known original human wait can stay parked for a real
+    // Session change after the bounded probes, without polling or replay.
     if (recheckTarget && !context.controller.signal.aborted && !context.requested) {
       const retries = context.targetRetries ?? 0, delay = INPUT_TARGET_RECHECK_DELAYS[retries]
-      if (delay === undefined) release()
-      else {
+      if (delay === undefined) {
+        if (!context.nativeWakeRun) release()
+      } else {
         context.targetRetries = retries + 1
         context.targetRetry = setTimeout(() => {
           context.requested = true
@@ -9963,6 +9975,19 @@ export class AgentMuxClient {
       }
     }
     const receipt = await this.inspectAgentInput({ key })
+    // A later admission is a wake signal only. Each parked wait must still
+    // requalify its own target, authority, generation and absence of a claim.
+    if (receipt?.status === 'admitted' && receipt.admission?.admission?.transport === 'native') {
+      let wake = false
+      for (const id of this.inputWaitingByRecipient.get(key.agentSessionId) ?? []) {
+        const pending = this.inputWaitingContexts.get(id)
+        if (pending?.nativeWakeRun === receipt.admission.run.runId && !pending.storageRetry && !pending.requested) {
+          pending.requested = true
+          wake = true
+        }
+      }
+      if (wake) void this.scheduleInputWaiting(key.agentSessionId)
+    }
     if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
   }
 

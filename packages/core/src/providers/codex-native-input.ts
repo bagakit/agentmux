@@ -1,3 +1,4 @@
+import { nativeInputObservationUnavailable } from '../prompt-preparation.js'
 import { mintObjectId } from '../object-id.js'
 import { originalCodexListener, CODEX_NATIVE_TOKEN_ENV, CODEX_ACTOR_ID_ENV, CODEX_ACTOR_LIFECYCLE_ENV } from './codex-managed-frontend.js'
 import { randomBytes } from 'node:crypto'
@@ -12,7 +13,8 @@ import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
 import { prepareCodexDurableQueueInput } from './codex-native-queue.js'
 import { isCodexManagedHookConfig } from './codex-hook-services.js'
 
-const unavailable = () => new AgentMuxError('The exact native actor input service is unconfirmed. The original Agent and ordinary terminal input remain available.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
+const unavailableMessage = 'The exact native actor input service is unconfirmed. The original Agent and ordinary terminal input remain available.'
+const unavailable = () => new AgentMuxError(unavailableMessage, 'AGENT_NATIVE_INPUT_UNAVAILABLE')
 
 const { nativeServerConfig, nativeResumePlan } = createCodexManagedLaunchSyntax(isCodexManagedHookConfig)
 
@@ -64,7 +66,8 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
   if (!context.nativeActor) return await prepareCodexDurableQueueInput(context, target.allowIdleQueue ? { ...target, idleOnly: true } : target)
   if (target.providerId !== 'codex' || context.nativeActor.protocolId !== PROTOCOL_ID || target.idleOnly && target.expectedTurnId !== undefined) throw unavailable()
   const { processId, nativeActor, signal } = context
-  const listener = await originalCodexListener({ processId, nativeActor, signal }, unavailable)
+  const listener = await originalCodexListener({ processId, nativeActor, signal }, () =>
+    nativeInputObservationUnavailable(unavailableMessage, 'AGENT_NATIVE_INPUT_UNAVAILABLE', 'listener'))
   const { request: call, dispose } = await connectCodexNativeActor(listener.endpoint, nativeActor.token, signal, 'agentmux_native_input')
   try {
     const assertPresent = async (): Promise<void> => {

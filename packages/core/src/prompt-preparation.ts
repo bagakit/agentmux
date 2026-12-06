@@ -1,6 +1,6 @@
 import { AgentMuxError } from './errors.js'
 
-type NativeInputObservation = 'executable' | 'queue-source'
+type NativeInputObservation = 'executable' | 'queue-source' | 'listener'
 const observationDetail = (phase: NativeInputObservation) => JSON.stringify({ nativeInputObservation: phase })
 
 /** The native observer could not qualify the source for this preparation. */
@@ -18,7 +18,8 @@ export function isUnclaimedNativeInputObservation(error: unknown): boolean {
   return error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied' &&
     error.controlFailure.confirmedInputBytes === 0 &&
     (isNativeExecutableObservationGap(error) ||
-      error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' && error.detail === observationDetail('queue-source'))
+      error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' &&
+        (error.detail === observationDetail('queue-source') || error.detail === observationDetail('listener')))
 }
 
 /** Provider-neutral facts for a temporarily unavailable, complete native composer. */
