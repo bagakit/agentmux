@@ -1,10 +1,10 @@
-import { AgentMuxError, parseProjectLinks, projectLinkKeyForSpace, projectLinksResourceEquivalent, projectLinksResourceKey, projectMarkdownSections, sameTopicKnowledgeResource,
+import { AgentMuxError, parseProjectLinks, projectLinkKeyForSpace, projectLinksResourceEquivalent, projectLinksResourceKey, projectMarkdownSections,
   type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore, type ProjectLinkChange, type ProjectLinks,
-  type ProjectLinksLegacyOrigin, type ProjectLinksQuery, type ProjectSessionLink, type ProjectSectionLink, type ProjectWorkfaceLink } from '@agentmux/core'
-import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
+  type ProjectLinksLegacyOrigin, type ProjectLinksQuery, type ProjectSessionLink, type ProjectSectionLink } from '@agentmux/core'
+import { isProjectSpace, projectZoneTopic, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { FileReadOwner } from './file-read-owner.js'
 import type { WorkspaceRecord } from './content-types.js'
-import { zoneFileResource } from './file-resource-model.js'
+import { confirmsProjectFile, projectFileResource } from './project-resource.js'
 import { DOCUMENT_MAX_BYTES } from './knowledge-budget.js'
 
 type Graph = Readonly<AgentMuxSpatialGraph>
@@ -14,9 +14,8 @@ function changed(): never {
 }
 
 function current(graph: Graph, { spaceId, topicZoneId }: ProjectLinksQuery): ProjectLinks {
-  if (!graph.spaces.some(s => s.spaceId === spaceId && s.kind === 'folder') ||
-      !graph.bindings.some(b => b.spaceId === spaceId && b.zoneId === topicZoneId) ||
-      !graph.zones.some(z => z.zoneId === topicZoneId && z.projectTopic)) changed()
+  const zone = graph.zones.find(value => value.zoneId === topicZoneId)
+  if (!zone || projectZoneTopic(graph, zone)?.ownerSpaceId !== spaceId) changed()
   const stableKey = projectLinksResourceKey(topicZoneId)
   let saved = graph.resources[stableKey]
   let legacyStored = false
@@ -53,27 +52,22 @@ function current(graph: Graph, { spaceId, topicZoneId }: ProjectLinksQuery): Pro
 function targetSpaceId(graph: Graph, sourceSpaceId: string, targetSpaceId?: string): string {
   const source = graph.spaces.find(value => value.spaceId === sourceSpaceId)
   const target = graph.spaces.find(value => value.spaceId === (targetSpaceId ?? sourceSpaceId))
-  if (!source || !target || target.kind !== 'folder' || target.hostId !== source.hostId) changed()
+  if (!source || !isProjectSpace(graph, target) || target.hostId !== source.hostId) changed()
   return target.spaceId
 }
 
-function targetPath(graph: Graph, { spaceId, link }: ProjectLinkChange) {
+function targetResource(graph: Graph, { spaceId, link }: ProjectLinkChange) {
   if (link.kind === 'session') changed()
   const linkedSpaceId = targetSpaceId(graph, spaceId, link.targetSpaceId)
-  const { workspaceId, workspacePath, hostId, zoneId, zonePath } = link.target
-  const zone = graph.zones.find(z => z.zoneId === zoneId)
-  if (!zone || zone.kind !== 'directory' && zone.kind !== 'worktree' ||
-      !graph.bindings.some(b => b.zoneId === zoneId && b.spaceId === linkedSpaceId)) changed()
-  const mapped = zoneFileResource({ id: workspaceId, path: workspacePath, hostId }, zone, link.kind === 'section' ? link.path : '.')
-  if (mapped.directoryPath !== zonePath) changed()
-  return mapped.path
+  return projectFileResource(graph, linkedSpaceId, link.target, link.kind === 'section' ? link.path : '.', changed)
 }
 
-async function confirmSection(spaceId: string, link: ProjectSectionLink, path: string, files: FileReadOwner, signal?: AbortSignal) {
+async function confirmSection(spaceId: string, link: ProjectSectionLink, expected: ReturnType<typeof targetResource>,
+  files: FileReadOwner, signal?: AbortSignal) {
   const { zoneId, hostId, workspaceId, workspacePath } = link.target
   const read = await files.read({ spaceId: targetSpaceIdForSection(spaceId, link), zoneId, path: link.path, expectedResource: { hostId, workspaceId, workspacePath },
     maxBytes: DOCUMENT_MAX_BYTES }, { ...(signal ? { signal } : {}), maxFileBytes: DOCUMENT_MAX_BYTES })
-  if (!read.resource || !sameTopicKnowledgeResource(read.resource, link.target) || read.resource.path !== path) changed()
+  if (!confirmsProjectFile(read.resource, expected)) changed()
   if (read.result.status !== 'read') throw new AgentMuxError('message' in read.result ? read.result.message :
     'Read the original Markdown document before linking it.', 'PROJECT_SECTION_UNAVAILABLE')
   const sections = projectMarkdownSections(read.result.document.content)
@@ -117,12 +111,12 @@ export async function projectLinks(input: ProjectLinksQuery | ProjectLinkChange,
   if (action === 'add') {
     if (link.kind === 'session') confirmSession(state.graph, spaceId, link)
     else {
-      const path = targetPath(state.graph, input)
-      if (link.kind === 'section') await confirmSection(spaceId, link, path, content.files, context?.signal)
+      const expected = targetResource(state.graph, input)
+      if (link.kind === 'section') await confirmSection(spaceId, link, expected, content.files, context?.signal)
       else {
-      // A saved workface can still show drafts while its backing disk is unavailable.
-      const workspace = content.workspace(link.target.workspaceId)
-      if (!workspace || workspace.hostId !== link.target.hostId || workspace.path !== link.target.workspacePath) changed()
+        // A saved workface can still show drafts while its backing disk is unavailable.
+        const workspace = content.workspace(link.target.workspaceId)
+        if (!workspace || workspace.hostId !== link.target.hostId || workspace.path !== link.target.workspacePath) changed()
       }
     }
   }
@@ -133,7 +127,7 @@ export async function projectLinks(input: ProjectLinksQuery | ProjectLinkChange,
     context?.signal?.throwIfAborted()
     await context?.assertCurrent?.()
     if (current(graph, input).revision !== expectedRevision) changed()
-    if (action === 'add' && input.link.kind !== 'session') targetPath(graph, input)
+    if (action === 'add' && input.link.kind !== 'session') targetResource(graph, input)
     if (action === 'add' && input.link.kind === 'session') confirmSession(graph, input.spaceId, input.link)
   } })
   const { legacyOrigin: _legacyOrigin, ...publicNext } = next
