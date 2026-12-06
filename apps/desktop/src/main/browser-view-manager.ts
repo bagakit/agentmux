@@ -3125,7 +3125,7 @@ export class BrowserViewManager {
         const warning = 'Browser action feedback could not be displayed. The page and Agent remain usable; inspect the activity and run another action to retry the visual feedback.'
         operation.warning = appendWarning(operation.warning, warning)
         this.addCurrentOperationWarning(entry, feedbackView, operation, warning)
-        this.emit(entry)
+        this.emit(entry, operation)
       } })
     entry.feedback = feedback
     entry.driving = true
@@ -3147,11 +3147,11 @@ export class BrowserViewManager {
         entry.activity = { operation, control: entry.activity.control, warning: [entry.activity.warning, operation.warning].filter(Boolean).join('\n') }
         stopController.abort()
         void this.operationJournal?.setPhase(operation.id, 'stopped', { summary: operation.summary, warning: operation.warning })
-        this.emit(entry)
+        this.emit(entry, operation)
       }
     }
     try {
-      this.emit(entry)
+      this.emit(entry, operation)
       await this.prepareInputShield(entry, runView)
       await previousFeedback?.hide('replace')
       await onOperationStarted?.(operation)
@@ -3161,7 +3161,7 @@ export class BrowserViewManager {
         void this.operationJournal?.setPhase(operation.id, 'running', { summary: operation.summary })
         // 翻转必须各带一次 emit，否则这一位只有主进程自己知道，标签上的标记永远不动。开始与结束
         // 两处都要——只推开始的话，标记会一直停在"正在驱动"上，那比不画更糟。
-        this.emit(entry)
+        this.emit(entry, operation)
       }
       if (stopRequested) return {
         result: undefined, logs: [], outcome: { kind: 'stopped', message: operation.warning! }, runOperation: operation
@@ -3338,7 +3338,7 @@ export class BrowserViewManager {
         const warning = operation.warning.split('\n').reduce(appendWarning, entry.activity.warning ?? '')
         entry.activity = { ...entry.activity, warning }
       }
-      this.emit(entry)
+      this.emit(entry, operation)
     }
   }
 
@@ -4286,7 +4286,7 @@ export class BrowserViewManager {
       operation.warning = appendWarning(operation.warning, text)
       this.addCurrentOperationWarning(entry, observingView, operation, text)
       void this.operationJournal?.setPhase(operation.id, operation.phase, { summary: operation.summary, warning: operation.warning })
-      this.emit(entry)
+      this.emit(entry, operation)
     }
     const dispatch = createBrowserPageDispatch({
       session,
@@ -4362,7 +4362,7 @@ export class BrowserViewManager {
       journal: this.operationJournal, evidence: this.stepEvidence, signal, privateParameters: privateTaskParameters,
       savedExtraction: taskPage?.step?.kind === 'extract',
       onWarning: warning => this.addCurrentOperationWarning(entry, observingView, operation, warning),
-      onPhaseChange: () => this.emit(entry)
+      onPhaseChange: () => this.emit(entry, operation)
     })
     return async (name, args) => {
       requireLive()
@@ -4375,8 +4375,9 @@ export class BrowserViewManager {
         const caused = effects?.finish(step.sequence, entry.navigationId)
         if (caused) step.effects = caused
       }
-      this.emit(entry)
+      this.emit(entry, operation)
       const receipt = await openReceipt(step)
+      let value: unknown
       try {
         // A call that needs the document would hang on an open dialog: refuse it before sending.
         if (BROWSER_DOCUMENT_PAGE_CALLS.has(name)) interrupts?.assertNoDialog(name)
@@ -4394,11 +4395,10 @@ export class BrowserViewManager {
                 'The original Browser and Agent program remain available. Page layout readiness is unknown; inspect before relying on coordinates, and run a fresh observation to retry.'
               operation.warning = appendWarning(operation.warning, nativePolicyWarning)
               this.addCurrentOperationWarning(entry, observingView, operation, nativePolicyWarning)
-              try { this.emit(entry) } catch { /* The original operation retains the warning if its projection is unavailable. */ }
+              try { this.emit(entry, operation) } catch { /* The original operation retains the warning if its projection is unavailable. */ }
             }
           }
         }
-        let value: unknown
         try {
           const feedback = entry.feedback
           let action: number | undefined
@@ -4476,10 +4476,6 @@ export class BrowserViewManager {
           if (recovered.status !== 'action-completed' && recovered.status !== 'observed') throw error
           value = recovered.value
         }
-        finishEffects()
-        await receipt.finish({ status: 'completed', value })
-        this.emit(entry)
-        return value
       } catch (error) {
         // A failed call can still have opened a page or moved this one.
         finishEffects()
@@ -4493,9 +4489,13 @@ export class BrowserViewManager {
               : 'Inspect the page and take a fresh snapshot before deciding whether this action can be retried.'
           }
         } })
-        this.emit(entry)
+        this.emit(entry, operation)
         throw error
       }
+      finishEffects()
+      await receipt.finish({ status: 'completed', value })
+      this.emit(entry, operation)
+      return value
     }
   }
 
@@ -5976,7 +5976,7 @@ export class BrowserViewManager {
     if (JSON.stringify(this.retention(entry)) !== entry.publishedRetention) this.emit(entry)
   }
 
-  private emit(entry: BrowserEntry): void {
+  private emit(entry: BrowserEntry, operation?: BrowserOperation): void {
     if (entry.activity.control === 'human' || ['waiting', 'failed', 'stopped', 'indeterminate'].includes(entry.activity.operation?.phase ?? '')) void entry.feedback?.clear()
     if (this.entries.get(entry.id) !== entry || entry.view.webContents.isDestroyed()) return
     this.projectInputIsolationNotice(entry)
@@ -5984,7 +5984,15 @@ export class BrowserViewManager {
     if (entry.activity.operation) entry.activity.operation.control = this.controlState(entry)
     const browser = this.snapshot(entry)
     entry.publishedRetention = JSON.stringify(browser.retention)
-    this.send({ type: 'updated', browser })
+    try { this.send({ type: 'updated', browser }) }
+    catch (error) {
+      if (!operation) throw error
+      const warning = 'Browser activity projection could not be confirmed. Inspect the original operation before repeating an action.'
+      operation.warning = appendWarning(operation.warning, warning)
+      if (entry.activity.operation === operation) {
+        entry.activity = { ...entry.activity, warning: appendWarning(entry.activity.warning, warning) }
+      }
+    }
     this.publishNativeChildOpening(entry, browser)
   }
 

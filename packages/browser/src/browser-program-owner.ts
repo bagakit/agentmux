@@ -182,22 +182,23 @@ export class BrowserProgramOwner {
           const currentStep = startBrowserOperationStep(operation, method, args)
           const receipt = await openReceipt(currentStep)
           let cue: number | undefined
+          let value: unknown
           try {
             if (actions.has(method)) { requireCurrent(); cue = await ownedFeedback.begin(method, method === 'pressKey' ? args[1] : undefined); requireCurrent() }
             else if (waits.has(method)) await ownedFeedback.clear()
             else await ownedFeedback.observe()
             const call = () => dispatch(method, args, { beforeAction: requireCurrent, recordTarget: (target, endpoint) => recordBrowserOperationTarget(currentStep, target, endpoint),
               ...(cue === undefined ? {} : { feedback: async (node, sender) => { requireCurrent(); await ownedFeedback.showTarget(node, sender, cue); requireCurrent() } }) })
-            const value = interrupts && !isBrowserPageDialogAnswer(method, args) && !BROWSER_PAGE_MAIN_READS.has(method)
+            value = interrupts && !isBrowserPageDialogAnswer(method, args) && !BROWSER_PAGE_MAIN_READS.has(method)
               ? await interrupts.race(call, () => actions.has(method)) : await call()
             if (cue !== undefined) await ownedFeedback.completeAction(cue)
-            await receipt.finish({ status: 'completed', value })
-            return value
           } catch (error) {
             if (error instanceof BrowserRequestFailure && error.uncertain) notes.push(error.message)
             await receipt.finish({ status: active.stopped ? 'stopped' : 'failed', error })
             throw error
           }
+          await receipt.finish({ status: 'completed', value })
+          return value
         } })
       const uncertain = attached.endedReason ?? (binding.connection?.id !== connectionId || binding.status !== 'ready' ? binding.warning : undefined)
       const outcome = active.stopped ? { kind: 'stopped' as const, message: active.stoppedMessage ?? 'The Browser operation was stopped. Inspect the original Browser before another action.' } :
