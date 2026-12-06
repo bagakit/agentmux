@@ -6,14 +6,16 @@ import { AgentMuxControlServer, AgentMuxRpcService } from '@agentmux/core'
 import { connectAgentMuxRpc, type ExecutionHost } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { addProjectTopic, projectCatalog, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { desktopBindingsFromSpatial, desktopSpatialGraph, DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state'
 import { ScratchTopics } from '@agentmux/host/mote-resources'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
-import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
+import { FileReadOwner } from '@agentmux/host/file-read-owner'
+import { topicContentSpaceId, topicContentZoneId, UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
 import { MOTE_SOUL_PATH, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
-import type { WorkspaceRecord } from '../src/shared/contracts'
+import type { AppConfig, WorkspaceRecord } from '../src/shared/contracts'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
 
 vi.mock('electron', () => ({ nativeImage: { createFromBuffer: () => { throw new Error('Avatar decoding is outside this content-only test.') } } }))
@@ -117,6 +119,83 @@ describe('Topic knowledge content owner uses original files and Core membership'
       expect((await f.client.call('project.ls', {})).topics.map(topic => topic.zoneId)).toEqual(expect.arrayContaining([original.topic.zoneId, zoneId]))
       expect(await f.state.read()).toEqual(before)
     } finally { await f.client.dispose() }
+  })
+
+  it.each(['before scan', 'in a category', 'during save', 'original descriptor', 'already registered'])('keeps a directory Topic ID on Desktop save with managed files %s', async timing => {
+    const f = await fixture(), topicId = mintObjectId()
+    const repo: WorkspaceRecord = { id: 'source', hostId: 'local', name: 'Code', kind: 'folder', path: join(f.root, 'repo') }
+    await mkdir(repo.path)
+    const config: AppConfig = { version: 9, executors: {}, hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
+      workspaces: [f.workspace, repo], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {
+        selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
+    const base = { config, sessions: [], tabs: {}, layouts: {}, spaceZoneBindings: {}, spatialRequests: {}, projectGroups: [] }
+    const initial = desktopSpatialGraph(base, []), project = projectCatalog(initial).projects[0]!
+    const directory = addProjectTopic(initial, { spaceId: project.spaceId, sourceZoneId: project.zoneIds[0]!, topicId, title: 'Index', expectedRevision: 1 })
+    const content = await f.scratch.ensure(f.workspace, topicId, 'Retained notes')
+    const directoryPath = scratchTopicPhysicalPath(f.workspace, content)
+    const file = join(directoryPath, 'topic.md')
+    await writeFile(file, '# Readable draft\n')
+    const other = await f.scratch.ensure(f.workspace, mintObjectId(), 'Independent')
+    const zoneId = topicContentZoneId(f.workspace, content), spaceId = topicContentSpaceId(f.workspace, content)
+    const descriptor = { spaceId, workspaceId: 'unconfirmed', contentKind: 'topic', topicId, draft: 'Retain the original' }
+    const before = timing === 'during save' ? initial : timing === 'already registered' || timing === 'original descriptor'
+      ? desktopSpatialGraph({ ...base, spaceZoneBindings: desktopBindingsFromSpatial(directory) }, [content], null)
+      : directory
+    if (timing === 'original descriptor') before.resources['zone:' + zoneId] = descriptor
+    await f.state.commit({ expectedRevision: 0, graph: before })
+    const warnings: unknown[] = []
+    const persistence = new DesktopSpatialPersistence({ read: () => f.state.readForLayout(), commit: async input => {
+      if (timing === 'during save' && input.expectedRevision === 1) await f.state.commit({ expectedRevision: 1, graph: directory })
+      return f.state.commit(input)
+    }, onChange: listener => f.state.subscribe(listener) }, error => warnings.push(error))
+    const saved = (await persistence.read())!, disconnect = persistence.connect(() => {})
+    try {
+      const topics = await f.owner.listDirectoryTopics(f.workspace)
+      const observed = topics.find(topic => topic.id === topicId)!
+      expect(observed.title).toBe('Readable draft')
+      expect(observed.readError).toBeUndefined()
+      const category = timing === 'in a category' ? await f.owner.ensureDefaultCategoryContent() : null
+      const spaceZoneBindings = desktopBindingsFromSpatial(saved.graph)
+      if (category) spaceZoneBindings[zoneId] = { spaceId, workspaceId: f.workspace.id, topicId, contentKind: 'topic', relations: { [category.spaceId]: true } }
+      const workbench = { ...base, spaceZoneBindings, topicCategories: category ? [category] : [],
+        scratchTopicSnapshots: { [f.workspace.id]: { topics, scope: f.workspace.path, revision: 1, error: null, reading: false } } }
+      const captured = persistence.capture(workbench)
+      if (category) expect(captured.spaces.some(space => space.spaceId === spaceId)).toBe(false)
+      if (timing === 'before scan' || category) expect(captured.resources['zone:' + zoneId]).not.toHaveProperty('contentKind')
+      persistence.stage(captured)
+      await persistence.flush()
+      const restored = (await new AgentMuxSpatialStateStore(f.state.path).read())!.graph
+      const catalog = projectCatalog(restored).topics
+      const matches = catalog.filter(topic => topic.topicId === topicId)
+      expect(matches.map(topic => topic.source).sort()).toEqual(timing === 'already registered' ? ['directory', 'managed'] : ['directory'])
+      expect(matches.find(topic => topic.source === 'directory')?.zoneId).toBe(projectTopicZoneId(topicId))
+      expect(catalog).toContainEqual(expect.objectContaining({ topicId: other.id, source: 'managed' }))
+      expect(restored.zones).toContainEqual(expect.objectContaining({ zoneId, directoryPath }))
+      if (timing === 'original descriptor') expect(restored.resources['zone:' + zoneId]).toEqual(descriptor)
+      else if (timing !== 'already registered') {
+        expect(restored.spaces.some(space => space.topicId === topicId)).toBe(false)
+        expect(restored.resources['zone:' + zoneId]).not.toHaveProperty('contentKind')
+        expect(restored.resources['zone:' + zoneId]).not.toHaveProperty('topicId')
+      }
+      const files = new FileReadOwner({ workspace: () => f.workspace, files: f.files, catalog: async () => null,
+        exactZone: (zoneId, spaceId) => f.state.readSpaceZone(zoneId, spaceId),
+        topicForDirectory: (workspace, path) => f.scratch.readForDirectory(workspace, path) })
+      const read = await files.read({ zoneId, path: 'topic.md',
+        expectedResource: { hostId: f.workspace.hostId, workspaceId: f.workspace.id, workspacePath: f.workspace.path } })
+      expect(read).toMatchObject({ resource: { zoneId, zonePath: directoryPath }, result: { status: 'read', document: { content: '# Readable draft\n' } } })
+      persistence.stage(persistence.capture({ ...workbench, spaceZoneBindings: desktopBindingsFromSpatial(restored, config) }))
+      await persistence.flush()
+      const again = (await f.state.read())!.graph
+      expect(new Map(projectCatalog(again).topics.map(topic => [topic.zoneId, topic]))).toEqual(new Map(catalog.map(topic => [topic.zoneId, topic])))
+      if (timing === 'original descriptor') expect(again.resources['zone:' + zoneId]).toEqual(descriptor)
+      else if (timing !== 'already registered') expect(again.resources['zone:' + zoneId]).not.toHaveProperty('contentKind')
+      const settled = await f.state.read()
+      persistence.stage(persistence.capture({ ...workbench, spaceZoneBindings: desktopBindingsFromSpatial(again, config) }))
+      await persistence.flush()
+      expect(await f.state.read()).toEqual(settled)
+      expect(await readFile(file, 'utf8')).toBe('# Readable draft\n')
+      expect(warnings).toEqual([])
+    } finally { disconnect(); persistence.dispose() }
   })
 
   it('preserves original directory coverage issues alongside confirmed Topics through RPC and the shipping CLI', async () => {
