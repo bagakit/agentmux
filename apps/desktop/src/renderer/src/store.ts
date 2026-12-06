@@ -13092,7 +13092,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!workspace) throw new Error('Topics workspace is unavailable')
     const { preparation, resourceOnly } = options ?? {}
     if (resourceOnly && (preset || preparation || initialRequest || !knowledge?.categoryId))
-      throw new Error('Creating a Topic resource requires its original category and no initial Session.')
+      throw new Error('Choose the original Project and create the Topic before starting a Session.')
     if (preparation && (preset !== 'mote' || initialRequest || knowledge)) throw new Error('A retained Club preparation can only continue its original empty Club creation. Existing work is kept.')
     const layout = state.layouts[workspace.id] ?? createWorkspaceLayout(newTabGroupId())
     // A Topic owns its directory before any Tab or Session exists. The launcher is a projection,
@@ -13159,7 +13159,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const result = await api.topics.call('topic.create', { topicId, title: knowledge?.title ?? 'New Topic', ...(knowledge?.categoryId ? { categoryId: knowledge.categoryId } : {}) })
         createdIdentity = result.topic
         if (resourceOnly && (result.topic.hostId !== workspace.hostId || !result.topic.categorySpaceIds.includes(resourceOnly.categorySpaceId)))
-          throw new Error('The original Topic category is unconfirmed. Check this Topic in its original Space before retrying.')
+          throw new Error('Could not confirm that this Topic belongs to the original Project. Check the Topic there before retrying.')
         await refreshTopicSpatial()
         const created = await api.scratch.readTopic(workspace.id, topicId)
         if (!created) throw new Error('The created Topic content is still unconfirmed. Its workface is kept; read the original Topic before retrying.')
@@ -13271,7 +13271,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })
     const selectObject = (current: AppState, snapshot: ScratchTopicSnapshot, targetTabId?: string): AgentMuxDesktopSpaceSelection => {
       const address = topicSpatialAddress(current.config, snapshot, current.spaceZoneBindings, current.topicCategories)
-      if (!address) throw new Error('The Topic Category relationship is unconfirmed. Its original content and workface are kept.')
+      if (!address) throw new Error('Could not confirm where this Topic belongs. Check its original Project or All Topics. Your open work is preserved.')
       const catalog = workbenchSelectionCatalog(current)
       const parent = { ...address, workspaceId: workspace.id, topicId, tabId: null, groupId: null, regionId: null }
       if (!targetTabId) {
@@ -13303,7 +13303,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const known = scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.find(topic => topic.id === topicId)
       const address = known ? topicSpatialAddress(state.config, known, state.spaceZoneBindings, state.topicCategories)
         : { spaceId: null, zoneId: null }
-      if (!address) throw new Error('The Topic Category relationship is unconfirmed. Original workface is kept.')
+      if (!address) throw new Error('Could not confirm where this Topic belongs. Check its original Project or All Topics. Your open work is preserved.')
       const content = known ? originalTopicAddress(workspace, known, state.spaceZoneBindings) : null
       const tab = { ...newLauncherTab(workspace.id, topicId), ...(content ? { space: content } : {}), ...(request ? { topicPreparation: 'mote' as const } : {}) }
       const regionId = tab.layout.activeRegionId, initialSurface = tab.regions[regionId]
