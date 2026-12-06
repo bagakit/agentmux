@@ -273,7 +273,7 @@ export class BrowserOperationJournal {
     operation.steps.push(step)
     this.steps.get(operationId)!.set(sequence, step)
     this.maxSequences.set(operationId, sequence)
-    if (operation.phase === 'preparing' || operation.phase === 'waiting') operation.phase = 'running'
+    if (operation.phase === 'preparing') operation.phase = 'running'
     this.publish({ type: 'step-started', operationId, at: startedAt, step })
     await this.persist(operation, step)
     return cloneStep(step)

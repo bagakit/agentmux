@@ -12,7 +12,7 @@ import { createBrowserPageDispatch } from './browser-page-dispatch.js'
 import { runBrowserScript } from './browser-script-runner.js'
 import { browserOperationPhaseFromOutcome, browserRunOutcomeFromFailure } from './browser-run-outcome.js'
 import { appendBrowserWarning, finishBrowserProgramReceipt, finishBrowserProgramStep } from './browser-program-completion.js'
-import { openBrowserStepReceipt } from './browser-step-receipt.js'
+import { createBrowserStepReceipts } from './browser-step-receipt.js'
 import { recordBrowserOperationTarget, startBrowserOperationStep } from './browser-operation-step.js'
 import type { BrowserOperationJournal } from './browser-operation-journal.js'
 import type { BrowserRefLedgerStore } from './browser-ref-ledger-store.js'
@@ -169,6 +169,9 @@ export class BrowserProgramOwner {
           operation.warning = appendBrowserWarning(operation.warning, text)
         },
         note: text => { notes.push(text); operation.warning = appendBrowserWarning(operation.warning, text) } })
+      const openReceipt = createBrowserStepReceipts(operation, {
+        journal: this.stores.journal, evidence: this.stores.evidence, signal: active.controller.signal
+      })
       const resultNavigationId = binding.navigationId
       const run = await runBrowserScript({ code, signal: active.controller.signal,
         captureResultArtifact: path => this.stores.results.import({ workspaceId: binding.workspaceId, browserId: id,
@@ -177,8 +180,7 @@ export class BrowserProgramOwner {
           runBudget = budget
           requireCurrent()
           const currentStep = startBrowserOperationStep(operation, method, args)
-          const receipt = await openBrowserStepReceipt(operation, currentStep, this.stores)
-          if (waits.has(method)) await this.stores.journal.setPhase(operation.id, 'waiting', { summary: `Waiting: ${method}` })
+          const receipt = await openReceipt(currentStep)
           let cue: number | undefined
           try {
             if (actions.has(method)) { requireCurrent(); cue = await ownedFeedback.begin(method, method === 'pressKey' ? args[1] : undefined); requireCurrent() }
@@ -195,8 +197,6 @@ export class BrowserProgramOwner {
             if (error instanceof BrowserRequestFailure && error.uncertain) notes.push(error.message)
             await receipt.finish({ status: active.stopped ? 'stopped' : 'failed', error })
             throw error
-          } finally {
-            if (waits.has(method) && !active.controller.signal.aborted) await this.stores.journal.setPhase(operation.id, 'running', { summary: 'Agent is operating the Browser' })
           }
         } })
       const uncertain = attached.endedReason ?? (binding.connection?.id !== connectionId || binding.status !== 'ready' ? binding.warning : undefined)

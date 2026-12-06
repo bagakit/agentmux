@@ -59,7 +59,7 @@ export function startBrowserOperationStep(operation: BrowserOperation, method: s
     replay
   }
   operation.steps.push(step)
-  operation.summary = `Running ${method}`
+  if (operation.phase !== 'waiting') operation.summary = `Running ${method}`
   return step
 }
 

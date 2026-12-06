@@ -127,7 +127,7 @@ import {
   finishBrowserProgramStep,
   safeBrowserUrl,
   startBrowserOperationStep,
-  openBrowserStepReceipt,
+  createBrowserStepReceipts,
   recordBrowserOperationTarget,
   BrowserRefLedgerStore,
   runBrowserScript,
@@ -4257,9 +4257,7 @@ export class BrowserViewManager {
     authorizeDispatch?: () => Promise<void>
   ): (name: string, args: unknown[]) => Promise<unknown> {
     const controlRevision = entry.controlRevision
-    const waitingSteps = new Set<number>()
     let attemptedPolicyNavigation: string | null = null
-    let beforeWaiting: { phase: BrowserOperation['phase']; summary: string } | null = null
     const requireCurrentDocumentOperation = () => {
       if (!this.owns(entry, observingView) || observingView.webContents.isDestroyed() || entry.activeRun?.operationId !== operation.id) throw new Error('The original Browser operation changed before document dispatch.')
       signal?.throwIfAborted()
@@ -4358,6 +4356,12 @@ export class BrowserViewManager {
       },
       note: text => { notes.push(text); warn(text) }
     })
+    const openReceipt = createBrowserStepReceipts(operation, {
+      journal: this.operationJournal, evidence: this.stepEvidence, signal, privateParameters: privateTaskParameters,
+      savedExtraction: taskPage?.step?.kind === 'extract',
+      onWarning: warning => this.addCurrentOperationWarning(entry, observingView, operation, warning),
+      onPhaseChange: () => this.emit(entry)
+    })
     return async (name, args) => {
       requireLive()
       const step = startBrowserOperationStep(operation, name, args)
@@ -4370,19 +4374,7 @@ export class BrowserViewManager {
         if (caused) step.effects = caused
       }
       this.emit(entry)
-      const receipt = await openBrowserStepReceipt(operation, step, {
-        journal: this.operationJournal, evidence: this.stepEvidence, privateParameters: privateTaskParameters,
-        savedExtraction: taskPage?.step?.kind === 'extract',
-        onWarning: warning => this.addCurrentOperationWarning(entry, observingView, operation, warning)
-      })
-      if (BROWSER_WAIT_PAGE_CALLS.has(name) && (operation.phase === 'running' || operation.phase === 'waiting')) {
-        if (waitingSteps.size === 0) beforeWaiting = { phase: operation.phase, summary: operation.summary }
-        waitingSteps.add(step.sequence)
-        operation.phase = 'waiting'
-        operation.summary = `Waiting: ${step.label}`
-        void this.operationJournal?.setPhase(operation.id, 'waiting', { summary: operation.summary })
-        this.emit(entry)
-      }
+      const receipt = await openReceipt(step)
       try {
         // A call that needs the document would hang on an open dialog: refuse it before sending.
         if (BROWSER_DOCUMENT_PAGE_CALLS.has(name)) interrupts?.assertNoDialog(name)
@@ -4501,17 +4493,6 @@ export class BrowserViewManager {
         } })
         this.emit(entry)
         throw error
-      } finally {
-        if (waitingSteps.delete(step.sequence) && waitingSteps.size === 0) {
-          // Explicit Stop owns the newer phase; finishing a wait must never overwrite it.
-          if (operation.phase === 'waiting' && beforeWaiting) {
-            operation.phase = beforeWaiting.phase
-            operation.summary = beforeWaiting.summary
-            void this.operationJournal?.setPhase(operation.id, operation.phase, { summary: operation.summary })
-            this.emit(entry)
-          }
-          beforeWaiting = null
-        }
       }
     }
   }

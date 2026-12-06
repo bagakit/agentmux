@@ -1,5 +1,5 @@
 /** Host program execution, receipts and durable Browser stores. */
-export { openBrowserStepReceipt } from './browser-step-receipt.js'
+export { createBrowserStepReceipts } from './browser-step-receipt.js'
 export { BrowserUploadUnconfirmedError } from './browser-file-port.js'
 export type { BrowserDownloadPort, BrowserUploadPort } from './browser-file-port.js'
 export { openBrowserHarCapture } from './browser-har-capture.js'

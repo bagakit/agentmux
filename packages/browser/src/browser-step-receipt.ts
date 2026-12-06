@@ -1,3 +1,4 @@
+import { browserPageCapabilityNames } from '@agentmux/core/browser-page-capability'
 import type { BrowserOperationJournal } from './browser-operation-journal.js'
 import { summarizeBrowserValue } from './browser-operation-step.js'
 import { appendBrowserWarning, finishBrowserProgramStep } from './browser-program-completion.js'
@@ -13,6 +14,8 @@ type StepOwner = {
   privateParameters?: boolean
   savedExtraction?: boolean
   onWarning?(message: string): void
+  onPhaseChange?(): void
+  signal?: AbortSignal | undefined
 }
 
 type Diagnostic = Extract<BrowserStepEvidenceContent, { kind: 'diagnostic' }>
@@ -25,11 +28,36 @@ function extractionEvidence(original: BrowserStructuredOutputReceipt): BrowserSt
     ({ ...field, inline: false, ...(field.status === 'observed' ? {} : { detail: `Recorded field status: ${field.status}. Read the original result for details.` }) })) }
 }
 
-/** A step owns its evidence and terminal journal entry even if page calls finish out of order. */
-export async function openBrowserStepReceipt(operation: BrowserOperation, step: BrowserOperationStep, owner: StepOwner) {
-  const { journal, evidence } = owner
-  await journal?.startStep(operation.id, step)
+const waits = new Set(browserPageCapabilityNames('wait'))
 
+/** Only the first outstanding wait owns the visible phase. A later read cannot end it. */
+export function createBrowserStepReceipts(operation: BrowserOperation, owner: StepOwner) {
+  const pending = new Map<number, string>()
+  async function updateWait(step: BrowserOperationStep) {
+    if (owner.signal?.aborted || (operation.phase !== 'running' && operation.phase !== 'waiting')) return
+    const first = pending.keys().next().value
+    if (step.status === 'running') pending.set(step.sequence, step.label)
+    else pending.delete(step.sequence)
+    if (first === pending.keys().next().value) return
+    operation.phase = pending.size ? 'waiting' : 'running'
+    operation.summary = pending.size ? `Waiting: ${pending.values().next().value}` : 'Agent is operating the Browser'
+    const written = owner.journal?.setPhase(operation.id, operation.phase, { summary: operation.summary })
+    owner.onPhaseChange?.()
+    await written
+  }
+
+  return async (step: BrowserOperationStep) => {
+    await owner.journal?.startStep(operation.id, step)
+    const waiting = waits.has(step.method)
+    if (waiting) await updateWait(step)
+    return stepReceipt(operation, step, owner, waiting ? updateWait : undefined)
+  }
+}
+
+/** A step owns its evidence and terminal journal entry even if page calls finish out of order. */
+function stepReceipt(operation: BrowserOperation, step: BrowserOperationStep, owner: StepOwner,
+  updateWait?: (step: BrowserOperationStep) => Promise<void>) {
+  const { journal, evidence } = owner
   async function record(content: BrowserStepEvidenceContent, navigationId: string): Promise<boolean> {
     if (!evidence) return false
     try {
@@ -89,6 +117,7 @@ export async function openBrowserStepReceipt(operation: BrowserOperation, step: 
       })
       if (!written) return 'The original Browser step history could not be confirmed. Inspect the original operation before repeating an action.'
     })
+    if (updateWait) await updateWait(step)
   }
 
   return { finish, recordDiagnostic: (content: Diagnostic, navigationId: string) => record(content, navigationId) }
