@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AgentMuxError } from '@agentmux/core'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION, type ToolkitMetricsSnapshot } from '@agentmux/core/control'
-import { PerformanceToolkitOwner } from '../src/main/toolkit-owner.js'
+import { PerformanceToolkitOwner, ToolkitOwner } from '../src/main/toolkit-owner.js'
 import { registerToolkitIpc } from '../src/main/toolkit-ipc.js'
 import { TOOLKIT_CHANGED_CHANNEL, TOOLKIT_ENDED_CHANNEL } from '../src/shared/contracts.js'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '../../../packages/core/src/control-host.js'
@@ -40,7 +40,7 @@ function fixture(options: { restored?: boolean; historicalFailure?: boolean; kno
   cleanup.push(() => owner.dispose())
   return { owner, port, receipts, openRunPort, disable: () => { enabled = false } }
 }
-function ipc(owner: PerformanceToolkitOwner) {
+function ipc(owner: PerformanceToolkitOwner | ToolkitOwner) {
   const handlers = new Map<string, (...args: any[]) => any>()
   cleanup.push(registerToolkitIpc(owner, (channel, handler) => handlers.set(channel, handler)))
   const sender = Object.assign(new EventEmitter(), { id: 41, isDestroyed: () => false, send: vi.fn() })
@@ -50,6 +50,7 @@ function ipc(owner: PerformanceToolkitOwner) {
 it('actual IPC observes the original create failure without retrying or ending its state reader', async () => {
   const f = fixture(), ui = ipc(f.owner)
   await expect(ui.handlers.get('toolkit:observe')!(ui.event, 'performance', 'first')).resolves.toEqual({ id: 'first' })
+  await f.owner.runtimeRestored()
   const original = f.owner.current
   expect(original).toMatchObject({ state: 'unknown', run: null, consumerCount: 1, observation: null,
     reason: 'Original durable state open failed.', diagnostics: { lastFailure: { executionId: original.executionId,
@@ -153,4 +154,75 @@ it('public Unix watch and actual CLI inspect read the same retained unknown admi
   expect(cli.code, cli.stderr).toBe(0)
   expect(JSON.parse(cli.stdout).result.snapshot).toEqual(snapshot)
   expect(end).not.toHaveBeenCalled(); expect(f.port.create).toHaveBeenCalledOnce()
+})
+
+it('keeps the original IPC reader through a cold Runtime and creates one sampling Run on restoration', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'toolkit-cold-'))
+  cleanup.push(() => rm(dir, { recursive: true, force: true }))
+  const { port, openRunPort } = fixture()
+  openRunPort.mockRejectedValueOnce(new AgentMuxError('Listener unavailable', 'CTXMUX_UNAVAILABLE'))
+  const run: Awaited<ReturnType<typeof port.create>> = { runId: 'sampler', pid: 1, kind: 'terminal', state: 'running',
+    workspacePath: dir, providerId: null, executorId: null, agentSessionId: null, nativeService: null,
+    cols: 80, rows: 24, observedAt: 1, latestOutputBytes: 0, acceptedInputBytes: 0 }
+  vi.mocked(port.create).mockResolvedValue(run)
+  vi.mocked(port.attach).mockResolvedValue({ run, replay: [], gap: null, terminal: { type: 'not-requested' }, resizeRevision: 0 })
+  const owner = new ToolkitOwner({ config: { current: {} } as ConstructorParameters<typeof ToolkitOwner>[0]['config'],
+    receiptPath: join(dir, 'receipts.json'), enabled: () => true, openRunPort,
+    launch: () => ({ runner: process.execPath, cli: resolve('packages/core/bin/amux'),
+      script: resolve('apps/desktop/resources/toolkit/performance.mjs'), cwd: dir, env: {} }) })
+  cleanup.push(() => owner.dispose())
+  const ui = ipc(owner)
+  await ui.handlers.get('toolkit:observe')!(ui.event, 'performance', 'panel')
+  const read = async () => (await ui.handlers.get('toolkit:get')!(ui.event, 'performance')).snapshot
+  const pending = await read()
+  expect(pending).toMatchObject({ state: 'starting', consumerCount: 1, run: null,
+    diagnostics: { lastFailure: { details: { stage: 'run-port', error: { code: 'CTXMUX_UNAVAILABLE' } } } } })
+  expect(port.create).not.toHaveBeenCalled()
+  await Promise.all(Array.from({ length: 16 }, () => owner.runtimeRestored()))
+  expect(openRunPort).toHaveBeenCalledTimes(2)
+  expect(port.create).toHaveBeenCalledOnce()
+  expect(await read()).toMatchObject({ executionId: pending.executionId, state: 'observing', reason: null, run: { runId: 'sampler' } })
+  expect(ui.sender.send).toHaveBeenCalledWith(TOOLKIT_CHANGED_CHANNEL, { id: 'panel', snapshot: await read() })
+  expect(ui.sender.send.mock.calls.some(([channel]) => channel === TOOLKIT_ENDED_CHANNEL)).toBe(false)
+})
+
+it('joins restoration racing the failed port read without replaying a subsequent unknown creation', async () => {
+  const f = fixture()
+  let reject!: (cause: Error) => void
+  f.openRunPort.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail }))
+  const reader = f.owner.subscribe('performance', vi.fn(), vi.fn(), new AbortController().signal)
+  await vi.waitFor(() => expect(f.openRunPort).toHaveBeenCalledOnce())
+  expect(f.receipts.save).not.toHaveBeenCalled()
+  const restored = f.owner.runtimeRestored()
+  reject(new AgentMuxError('Startup pending', 'CTXMUX_STARTUP_PENDING'))
+  await Promise.all([reader, restored])
+  await f.owner.runtimeRestored()
+  expect(f.port.create).toHaveBeenCalledOnce()
+  expect(f.owner.current).toMatchObject({ state: 'unknown', consumerCount: 1, run: null })
+})
+
+it('does not start an abandoned observation after Runtime restoration', async () => {
+  const f = fixture(), signal = new AbortController()
+  f.openRunPort.mockRejectedValueOnce(nativeFailure())
+  await f.owner.subscribe('performance', vi.fn(), vi.fn(), signal.signal)
+  signal.abort()
+  await f.owner.runtimeRestored()
+  expect(f.openRunPort).toHaveBeenCalledOnce()
+  expect(f.receipts.save).not.toHaveBeenCalled()
+  expect(f.port.create).not.toHaveBeenCalled()
+  expect(f.owner.current).toMatchObject({ state: 'paused', consumerCount: 0 })
+})
+
+it('rechecks only the retained Run after the inspection port returns', async () => {
+  const f = fixture({ restored: true, knownRun: true })
+  f.openRunPort.mockRejectedValueOnce(nativeFailure())
+  vi.mocked(f.port.status).mockResolvedValue(null)
+  await f.owner.subscribe('performance', vi.fn(), vi.fn(), new AbortController().signal)
+  expect(f.owner.current.diagnostics.cleanupIssue?.operation).toBe('open-run-port')
+  await f.owner.runtimeRestored()
+  expect(f.port.status).toHaveBeenCalledWith({ runId: 'original-run' })
+  expect(f.owner.current).toMatchObject({ state: 'unknown', run: { runId: 'original-run' } })
+  expect(f.port.create).not.toHaveBeenCalled()
+  expect(f.port.stop).not.toHaveBeenCalled()
+  expect(f.port.remove).not.toHaveBeenCalled()
 })
