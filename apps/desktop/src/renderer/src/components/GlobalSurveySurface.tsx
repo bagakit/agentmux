@@ -12,7 +12,7 @@ import { recordNotebookChanges, retryNotebookRecoveries, useNotebookLibrary } fr
 import { surveyExplorationName } from '../lib/survey-exploration-name'
 import { spatialCatalog } from '../lib/space-agent-control'
 import { sessionPresentationById } from '../lib/session-presentation'
-import type { AgentMuxSpaceCatalog, AgentMuxZoneFact, TopicKnowledgeSource } from '@agentmux/core/control'
+import type { AgentMuxSpaceCatalog, AgentMuxSurveyPageReference, AgentMuxZoneFact, TopicKnowledgeSource } from '@agentmux/core/control'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
@@ -67,6 +67,7 @@ import { directoryIdentity } from '../../../shared/space-addresses'
 import { useWorkbenchTabsClose } from '../hooks/useWorkbenchTabsClose'
 import { useBrowserProfiles, browserProfiles } from '../lib/browser-profiles'
 import { surveyProfileReferences } from '../lib/survey-profile-view'
+import { SurveyPageFinder } from './SurveyPageFinder'
 import { SurveyProfilePicker } from './SurveyProfilePicker'
 import { SurveyMoveTabsDialog } from './SurveyMoveTabsDialog'
 import { SurveyCompositionResultDialog } from './SurveyCompositionResultDialog'
@@ -557,9 +558,17 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     }))
   }
 
-  function chooseTab(zoneId: string, tabId: string) {
+  function chooseTab(zoneId: string, tabId: string, page?: AgentMuxSurveyPageReference) {
     const state = useAppStore.getState(), tab = state.tabs[tabId]
-    const reference = itemReferences(zoneId).find(reference => reference.tabId === tabId && reference.regionId === tab?.layout.activeRegionId)
+    const regionId = page?.regionId ?? tab?.layout.activeRegionId
+    if (page) {
+      const browser = tab?.regions[page.regionId]
+      if (browser?.kind !== 'browser' || browser.browserId !== page.browserId) {
+        setError('This page changed. Find the original page again to switch to it.')
+        return
+      }
+    }
+    const reference = itemReferences(zoneId).find(reference => reference.tabId === tabId && reference.regionId === regionId)
     if (!reference || !catalog) { setError('This original Tab is still restoring. Its content and reference are kept.'); return }
     intent.current += 1
     setError(null)
@@ -762,6 +771,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const displayedItems = new Map(items.filter(zone => !((notebooks.some(book => book.workface?.zoneId === zone.zoneId) || pages.some(page => page.workface?.zoneId === zone.zoneId)) &&
             (tabsByZone.get(zone.zoneId) ?? []).length > 0 && (tabsByZone.get(zone.zoneId) ?? []).every(tabId => !!tabs[tabId] && workbenchSurfaces(tabs[tabId]!).every(surface => surface.kind === 'file' && pages.some(member => member.resource.workspaceId === surface.workspaceId && member.resource.path === surface.path))))).map(zone => [zone.zoneId, zone]))
   const defaultProfileId = profiles.profiles?.find(profile => profile.isDefault)?.id
+  const finderProfileId = profileViewRecovery ? undefined : profileView.kind === 'profile' ? profileView.profileId : defaultProfileId
   const profileReferences = useMemo(() => surveyProfileReferences(profileView, pageReferences, Object.keys(collected), tabs, defaultProfileId, catalog),
     [profileView, pageReferences, collected, tabs, defaultProfileId, catalog])
   const pageBrowsers = useMemo(() => new Map(profileReferences.pages.map(page =>
@@ -859,9 +869,14 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       <KnowledgeSurfaceTitlebar surface="survey" chrome={windowChrome} collapsed={sidebarCollapsed} windowAction={windowAction}
         onToggle={() => setSidebarCollapsed(!sidebarCollapsed)} returnInTools={returnInTools} />
       <aside className="survey-tabs" aria-label="Survey items" data-survey-workspace-id={resourceWorkspaceId ?? undefined}>
-        <SurveyProfilePicker active={visible && !controlsCoverPage} value={profileView} profiles={profiles} unknown={Boolean(profileViewRecovery)} collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)}
-          onChange={view => { intent.current += 1; setError(null); void useAppStore.getState().setSurveyProfileView(view).then(save => { if (save.reason) setError('The environment view is kept; saving is unconfirmed. ' + save.reason) }).catch(cause => setError(presentError(cause))) }}
-          onRefresh={() => void browserProfiles.refresh()} />
+        <div className="survey-browsing-controls">
+          <SurveyProfilePicker active={visible && !controlsCoverPage} value={profileView} profiles={profiles} unknown={Boolean(profileViewRecovery)} collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)}
+            onChange={view => { intent.current += 1; setError(null); void useAppStore.getState().setSurveyProfileView(view).then(save => { if (save.reason) setError('The environment view is kept; saving is unconfirmed. ' + save.reason) }).catch(cause => setError(presentError(cause))) }}
+            onRefresh={() => void browserProfiles.refresh()} />
+          <SurveyPageFinder key={finderProfileId} active={visible && !controlsCoverPage} profileId={finderProfileId}
+            pages={pageBrowsers} hints={pageHints} titles={itemTitles} tabsByZone={tabsByZone} tabs={tabs}
+            onPage={page => setSelection({ kind: 'page', ...page })} onResearch={chooseTab} />
+        </div>
         {profileViewRecovery ? <p role="status" className="survey-relation-notice">{profileViewRecovery.issue}</p> : null}
         {pinReadRecovery ? <p className="survey-relation-notice" role="status">{pinReadRecovery.issue}</p> : null}
         {pageReadRecovery ? <p className="survey-relation-notice" role="status" data-survey-page-read-recovery>
