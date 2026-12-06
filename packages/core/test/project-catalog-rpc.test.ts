@@ -1,4 +1,4 @@
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +10,7 @@ import { homeZoneId } from '../src/space-identity.js'
 import { mintObjectId } from '../src/object-id.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 
-it('reads both Project origins from the same revision through RPC and the compiled CLI', async () => {
+async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'projects-'))
   const store = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
   const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], spatialState: store })
@@ -18,6 +18,11 @@ it('reads both Project origins from the same revision through RPC and the compil
   onTestFinished(async () => { await server.stop(); await rm(root, { recursive: true, force: true }) })
   const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   onTestFinished(() => client.dispose())
+  return { root, store, client }
+}
+
+it('reads both Project origins from the same revision through RPC and the compiled CLI', async () => {
+  const { root, store, client } = await fixture()
   await expect(client.call('project.ls', {})).resolves.toEqual({ revision: null, projects: [], topics: [] })
   const hostId = 'local', workspaceId = 'original', directoryPath = join(root, 'research')
   const topicId = mintObjectId(), spaceId = mintObjectId(), zoneId = homeZoneId(spaceId)
@@ -55,4 +60,62 @@ it('reads both Project origins from the same revision through RPC and the compil
     projects: result.projects.filter(p => p.spaceId === 'notes'), topics: result.topics.filter(t => t.zoneId === zoneId) })
   await expect(client.call('project.ls', { spaceId: 'absent' })).resolves.toEqual({ revision: result.revision, projects: [], topics: [] })
   expect(await store.read()).toEqual(before)
+})
+
+it('scopes snapshot to original Topic Zones, retaining independent Space identities and explicit Project filters', async () => {
+  const { root, store, client } = await fixture()
+  const hostId = 'local', workspaceId = 'shared', directoryPath = join(root, 'research')
+  const folder = { spaceId: 'repo', projectId: 'code', name: 'Code', kind: 'folder' as const, hostId, directoryPath }
+  const library = { spaceId: 'notes', projectId: null, name: 'Notes', kind: 'container' as const, hostId, directoryPath: join(root, 'notes') }
+  const original = { hostId, workspaceId, directoryPath, branch: null }
+  const managed = { ...original, zoneId: homeZoneId('content'), kind: 'home' as const }
+  const unassigned = { ...managed, zoneId: homeZoneId('unassigned') }
+  const legacy = { ...library, kind: 'topic' as const, spaceId: 'legacy', topicId: 'view:legacy' }
+  const mote = { ...legacy, kind: 'mote' as const, spaceId: 'mote', topicId: 'view:mote' }
+  const topicId = mintObjectId()
+  const first = await store.commit({ expectedRevision: 0, graph: {
+    spaces: [folder, library, mote, legacy, { ...folder, spaceId: 'other', projectId: 'elsewhere', hostId: 'remote' }],
+    zones: [managed, unassigned, { ...original, zoneId: 'root', kind: 'directory' },
+      { ...managed, zoneId: homeZoneId(mote.spaceId) }, { ...managed, zoneId: homeZoneId(legacy.spaceId) }],
+    bindings: [{ spaceId: folder.spaceId, zoneId: 'root' }, { spaceId: folder.spaceId, zoneId: managed.zoneId },
+      { spaceId: library.spaceId, zoneId: managed.zoneId }, { spaceId: legacy.spaceId, zoneId: homeZoneId(legacy.spaceId) },
+      { spaceId: mote.spaceId, zoneId: homeZoneId(mote.spaceId) }],
+    tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {
+      'space:notes': { ...library, kind: 'topic-category', categoryId: 'library', title: library.name },
+      ['zone:' + managed.zoneId]: { workspaceId, spaceId: 'content', topicId, contentKind: 'topic' },
+      ['zone:' + unassigned.zoneId]: { workspaceId, spaceId: 'unassigned', topicId: 'view:unassigned', contentKind: 'topic' }
+    }
+  } })
+  const directory = await client.call('space.project-topic.create', {
+    spaceId: folder.spaceId, sourceZoneId: 'root', expectedRevision: first.revision, topicId: mintObjectId(), title: 'Index'
+  })
+  const before = await store.read()
+  const include = ['spaces', 'zones'] as Array<'spaces' | 'zones'>
+  const query = (id: string, scope: { projectId?: string; workspaceId?: string } = {}) =>
+    client.call('app.snapshot', { topicId: id, include, ...scope })
+  const result = await query(topicId)
+  expect(result).toMatchObject({ spaces: [folder, library], zones: [managed], unavailable: [] })
+  expect(await query(topicId, { projectId: folder.projectId })).toMatchObject({ spaces: [folder], zones: [managed] })
+  for (const scope of [{ projectId: folder.spaceId }, { projectId: 'elsewhere' }, { workspaceId: 'another' }])
+    expect(await query(topicId, scope)).toMatchObject({ spaces: [], zones: [], unavailable: [] })
+  expect(await query('view:unassigned')).toMatchObject({ spaces: [], zones: [unassigned] })
+  for (const space of [legacy, mote])
+    expect(await query(space.topicId)).toMatchObject({ spaces: [space], zones: [{ zoneId: homeZoneId(space.spaceId) }] })
+  const command = await runCompiledObjectCli(['app', 'snapshot', '--topic', directory.topicId, '--include', 'spaces,zones'],
+    objectCliEnvironment(root))
+  expect(command.code, command.stderr).toBe(0)
+  expect(JSON.parse(command.stdout).result).toMatchObject({ spaces: [folder], zones: [{ zoneId: directory.zoneId }], unavailable: [] })
+  expect(await store.read()).toEqual(before)
+
+  const read = store.read.bind(store)
+  const observations = vi.spyOn(store, 'read').mockImplementation(async () => {
+    const state = (await read())!
+    for (const field of ['tabs', 'regions', 'layouts'])
+      Object.defineProperty(state.graph, field, { get() { throw Error('Unexpected workface scan') } })
+    return state
+  })
+  try {
+    expect(await query(topicId)).toEqual(result)
+    expect(observations).toHaveBeenCalledOnce()
+  } finally { observations.mockRestore() }
 })
