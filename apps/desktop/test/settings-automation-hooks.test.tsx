@@ -444,3 +444,20 @@ it.each(['Subscriptions', 'Access & Permissions'])('takes the same chat and Home
     ? ['context.ls'] : ['context.ls', 'context.connectors'])
   expect(call).toHaveBeenCalledOnce()
 })
+
+it('marks retained rules after a failed refresh and keeps that distinction while retrying', async () => {
+  let finish!: (result: typeof page) => void
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(new Error('Reading failed')).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await open()
+  await click('Refresh')
+  expect(pane().textContent).toContain('Reading failed')
+  expect(pane().textContent).toContain('Last confirmed')
+  expect(toggle().disabled).toBe(false)
+  await click('Refresh')
+  expect(pane().textContent).toContain('Last confirmed')
+  expect(pane().textContent).toContain('Refreshing')
+  await act(async () => finish(page))
+  expect(pane().textContent).not.toContain('Last confirmed')
+  expect(call).toHaveBeenCalledTimes(3)
+})

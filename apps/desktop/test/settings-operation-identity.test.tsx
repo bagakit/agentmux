@@ -56,3 +56,111 @@ it('can revoke Browser Use alone while an invalid check address and memory edit 
   expect(field('Automatically release safe idle pages').checked).toBe(false)
   expect(dom.container.querySelector('[data-settings-save-blocked]')).not.toBeNull()
 })
+
+it('keeps Survey failures visible when folded and clears discarded feedback without losing start page edits', async () => {
+  vi.mocked(api.config.save).mockRejectedValueOnce(new Error('Test declined'))
+  await panel('survey')
+  const summaries = dom.container.querySelectorAll('.settings-survey-pane summary')
+  const summary = '.settings-survey-pane details summary'
+  await dom.click(summary)
+  await fill('Research thumbnail height', '90')
+  await dom.click('.settings-survey-thumbnails [data-settings-save-bar] button')
+  await dom.click(summary)
+  expect(summaries[0]?.textContent).toContain('Save failed')
+  await dom.click('.settings-survey-pane details:nth-child(2) summary')
+  await fill('Cards on first view', '1')
+  expect(dom.container.querySelectorAll('.settings-survey__history div span')).toHaveLength(1)
+  await fill('Cards on first view', '0')
+  expect(dom.container.querySelector('.settings-survey__history')).toBeNull()
+  await fill('Cards on first view', '2')
+  expect(dom.container.querySelectorAll('.settings-survey__history div span')).toHaveLength(2)
+  await dom.click(summary)
+  await dom.click('.settings-survey-thumbnails__reset button:last-child')
+  expect(field('Research thumbnail height').value).toBe('52')
+  expect(dom.container.querySelector('.settings-survey-thumbnails [role="alert"]')).toBeNull()
+  expect(summaries[1]?.textContent).toContain('Unsaved')
+  expect(field('Cards on first view').value).toBe('2')
+})
+
+it('distinguishes identically named prompt references and keeps their exact action IDs', async () => {
+  useAppStore.setState({ config: { ...composerConfig, composerShortcuts: ['a', 'b'].map(id => ({
+    id, label: 'Review', keyword: 'review-' + id, body: 'Review ' + id
+  })) } })
+  await panel('goals')
+  await dom.click('.settings-goals-actions__toolbar button:nth-child(2)')
+  for (const id of ['a', 'b']) {
+    const selector = `[data-common-add="prompt:${id}"]`
+    expect(dom.container.querySelector(selector)?.textContent).toContain('review-' + id)
+    await dom.click(selector)
+  }
+  await dom.click('[aria-label="Remove from Goals Review · /review-b"]')
+  expect(dom.container.querySelector('[data-common-ref="prompt:a"]')).not.toBeNull()
+  expect(dom.container.querySelector('[data-common-ref="prompt:b"]')).toBeNull()
+})
+
+it('previews the chosen Focus view and restores motion together with Map settings', async () => {
+  await panel('focus')
+  for (const name of ['map', 'list', 'cards']) {
+    await dom.click(`[name="focus-default-view"][value="${name}"]`)
+    await dom.click('[data-settings-preview-open="project-scanning"]')
+    expect(dom.container.querySelector<HTMLElement>('.focus-settings-preview__canvas')?.dataset.scene).toBe(name === 'cards' ? 'board' : name)
+  }
+  await dom.click('[name="focus-map-motion"][value="off"]')
+  await dom.click('[data-settings-field="map"] header button')
+  expect(dom.container.querySelector<HTMLInputElement>('[name="focus-map-motion"][value="system"]')?.checked).toBe(true)
+  expect(api.config.save).not.toHaveBeenCalled()
+})
+
+it('sets the five-minute minimum without rounding a fractional hour', async () => {
+  await panel('automation-check-in')
+  const label = 'Minimum silence before follow-up'
+  const unit = field(label + ' unit')
+  await act(async () => {
+    unit.value = 'minutes'
+    unit.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(dom.container.querySelector<HTMLButtonElement>('[data-settings-pane="automation-check-in"] [data-settings-save-bar] button')?.disabled).toBe(true)
+  await fill(label, '5')
+  await dom.click('[data-settings-pane="automation-check-in"] [data-settings-save-bar] button')
+  expect(useAppStore.getState().config?.automation?.checkInSilenceMs).toBe(300_000)
+})
+
+it('keeps unsupported detection fallback distinct from the continuation master switch', async () => {
+  await panel('automation-continuation')
+  const fallback = field('Use active state when interruption detection is unsupported')
+  const master = field('Continue interrupted work after recovery')
+  for (const enabled of [true, false]) for (const active of [false, true]) {
+    if (master.checked !== enabled) await act(async () => master.click())
+    if (fallback.checked !== active) await act(async () => fallback.click())
+    const summary = dom.container.querySelector('.continuation-detection summary')!
+    expect(summary.textContent).toContain(active ? 'fallback: On' : 'fallback: Off')
+    expect(summary.textContent?.includes('Inactive')).toBe(!enabled)
+    expect(dom.container.querySelector('.continuity-preview')?.textContent?.includes('model turn')).toBe(enabled)
+  }
+})
+
+it('accepts a fractional minute from settings in the new progress form and submits the same milliseconds', async () => {
+  await panel('automation-progress')
+  await fill('Default progress interval', '1.5')
+  await dom.click('[data-settings-pane="automation-progress"] [data-settings-save-bar] button')
+  expect(useAppStore.getState().config?.automation?.progressIntervalMs).toBe(90_000)
+  const { ContinuousProgressControl } = await import('../src/renderer/src/components/ContinuousProgressControl')
+  const { composerSession } = await import('./helpers/composer-dom-fixture')
+  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+  const create = vi.spyOn(api.continuousProgress, 'create').mockRejectedValue(new Error('Controlled request'))
+  await dom.render(<ContinuousProgressControl session={composerSession()} />)
+  await act(async () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'New automation')!.click())
+  await dom.click('[aria-label="Automation type"] input[value="progress"]')
+  const form = dom.container.querySelector<HTMLFormElement>('form[aria-label="Continuous progress setup"]')!
+  const interval = form.querySelector('input[type="number"]') as HTMLInputElement
+  expect(interval.value).toBe('1.5')
+  expect(interval.validity.stepMismatch).toBe(false)
+  const prompt = form.querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, 'Review the current draft')
+    prompt.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+  expect(create.mock.calls[0]?.[0]).toMatchObject({ intervalMs: 90_000, prompt: 'Review the current draft' })
+})

@@ -374,6 +374,22 @@ describe('Settings › Browser Profiles recycling', () => {
   const trash = { revision: 5, sequence: 5, entries: [archive], legacyPendingDeletes: [] }
   const confirm = () => act(async () => $<HTMLButtonElement>('[role="alertdialog"] .danger-button')!.click())
 
+  it('keeps a newer Profile selection after a delayed recycle succeeds', async () => {
+    await openRecycleConfirmation()
+    let finish!: () => void
+    port.deleteProfile.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finish = resolve })
+      port.commit([personal])
+      return { revision: 5, archive }
+    })
+    await confirm()
+    await select(personal.label)
+    await act(async () => finish())
+    expect($('.browser-profile-editor__name')?.textContent).toBe(personal.label)
+    expect($('.browser-profile-editor__name')?.closest('[hidden]')).toBeNull()
+    expect($('.browser-profiles-settings__service')?.textContent).toContain(client.label)
+  })
+
   it('names why a default or in-use Profile cannot be recycled before anyone clicks', async () => {
     const defaultItem = await openRecycleMenu()
     expect(defaultItem.textContent).toContain('The default Profile can’t be recycled')
@@ -928,4 +944,27 @@ it('keeps the refusal and busy state with the initiating Profile while another o
   expect($('.browser-profile-editor__error')).toBeNull()
   await select(personal.label)
   expect($('.browser-profile-editor__error')?.textContent).toContain('Previous profile write failed')
+})
+
+it('does not move away from the selected Profile on a late creation receipt', async () => {
+  let finish!: () => void
+  port.createProfile.mockImplementationOnce(async label => {
+    await new Promise<void>(resolve => { finish = resolve })
+    const added = { ...client, id: 'new', label, source: null }
+    port.commit([personal, client, added])
+    return added
+  })
+  await act(async () => $('[aria-label="New Profile"]')!.click())
+  await select(client.label)
+  await act(async () => finish())
+  expect($('.browser-profile-editor__name')?.textContent).toBe(client.label)
+  expect($('.browser-profiles-settings__service')?.textContent).toContain('Created')
+})
+
+it('follows the saved network again after undoing a route choice', async () => {
+  const route = (name: string) => [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Network route"] button')].find(item => item.textContent === name)!
+  await act(async () => route('Direct').click())
+  await act(async () => route('System').click())
+  await act(async () => port.commit([{ ...personal, revision: 'changed', network: { mode: 'direct' } }, client]))
+  expect(route('Direct').getAttribute('aria-checked')).toBe('true')
 })

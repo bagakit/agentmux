@@ -59,7 +59,7 @@ it('previews all five settings through real shared content before saving, then m
   await choose('reply-lines', 3)
   expect(dom.container.querySelector<HTMLElement>('.focus-settings-preview')!.style.getPropertyValue('--focus-reply-lines')).toBe('3')
   expect(dom.container.querySelector('[data-example-agent="example-agent-2"]')!.textContent).toContain('Allow access to the selected project?')
-  expect(dom.container.querySelector('[data-example-agent="example-agent-3"] [data-semantic-icon="status.activity-unknown"]')).not.toBeNull()
+  expect(dom.container.querySelector('[data-example-card="example-agent-3"] [data-semantic-icon="status.activity-unknown"]')).not.toBeNull()
   await choose('preview-trigger', 'keyboard'); await choose('recent-inputs', 10)
   await dom.click('.focus-settings-preview__try')
   expect(dom.container.querySelectorAll('.agent-input-recall__entry')).toHaveLength(10)
