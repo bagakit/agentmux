@@ -16,33 +16,28 @@ export function surveyPageTitle(browser: Browser): string {
   return browser.title && !browser.title.includes('://') ? browser.title : surveyPageSite(browser) || 'Webpage'
 }
 
-/** Use the saved order, independent of pinning and automatic groups. Only
- * collisions need a site. Repeat visits to one site also get a local ordinal. */
-export function surveyPageHints(pages: readonly Page[], browserFor: (page: Page) => Browser): ReadonlyMap<string, string> {
-  const titles = new Map<string, Page[]>()
-  for (const page of pages) {
-    const title = surveyPageTitle(browserFor(page))
-    const matches = titles.get(title)
-    if (matches) matches.push(page)
-    else titles.set(title, [page])
-  }
-  const hints = new Map<string, string>()
-  for (const matches of titles.values()) {
-    if (matches.length < 2) continue
-    const sites = new Map<string, Page[]>()
-    for (const page of matches) {
-      const browser = browserFor(page)
-      const site = browser ? surveyPageSite(browser) : ''
-      const peers = sites.get(site)
-      if (peers) peers.push(page)
-      else sites.set(site, [page])
-    }
-    for (const [site, peers] of sites) {
-      peers.forEach((page, index) => {
-        const label = peers.length === 1 && site ? site : [`#${index + 1}`, site].filter(Boolean).join(' · ')
-        hints.set(surveyPageKey(page), label)
-      })
-    }
+export type SurveyPageHint = { label?: string; ordinal?: number }
+
+/** Count sites in saved order before grouping or pinning. A repeated site
+ * needs a number on the rail. Only repeated titles need an expanded label. */
+export function surveyPageHints(pages: readonly Page[], browserFor: (page: Page) => Browser): ReadonlyMap<string, SurveyPageHint> {
+  const titles = new Map<string, number>(), sites = new Map<string, number>()
+  const rows = pages.map(page => {
+    const browser = browserFor(page)
+    const title = surveyPageTitle(browser), site = browser ? surveyPageSite(browser) : ''
+    const index = (sites.get(site) ?? 0) + 1
+    titles.set(title, (titles.get(title) ?? 0) + 1)
+    sites.set(site, index)
+    return { page, title, site, index }
+  })
+  const hints = new Map<string, SurveyPageHint>()
+  for (const { page, title, site, index } of rows) {
+    const repeatedSite = site && sites.get(site)! > 1
+    if (!repeatedSite && titles.get(title) === 1) continue
+    const hint: SurveyPageHint = {}
+    if (repeatedSite) hint.ordinal = index
+    if (titles.get(title)! > 1) hint.label = !site ? `#${index}` : repeatedSite ? `#${index} · ${site}` : site
+    hints.set(surveyPageKey(page), hint)
   }
   return hints
 }

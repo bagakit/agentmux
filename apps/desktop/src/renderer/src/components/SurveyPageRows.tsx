@@ -18,6 +18,7 @@ type PageActions = {
 type PageState = {
   browser: BrowserWorkbenchSurface | null
   hint: string | undefined
+  ordinal: number | undefined
   regionUnconfirmed: boolean
   selected: boolean
   pinned: boolean
@@ -25,10 +26,10 @@ type PageState = {
 }
 type Visibility = { enabled: boolean; visible: boolean }
 
-const SavedPage = memo(function SavedPage({ page, order, browser, hint, regionUnconfirmed, selected, pinned, selection, enabled, visible, actions }:
+const SavedPage = memo(function SavedPage({ page, order, browser, hint, ordinal, regionUnconfirmed, selected, pinned, selection, enabled, visible, actions }:
   PageState & Visibility & { page: Page; order: readonly Page[] | null; actions: RefObject<PageActions> }) {
   const title = [surveyPageTitle(browser), hint].filter(Boolean).join(' · ')
-  const item = (dragHandle?: ReactNode) => <SurveyPageItem page={page} browser={browser} title={title} hint={hint} regionUnconfirmed={regionUnconfirmed} pinned={pinned} selected={selected}
+  const item = (dragHandle?: ReactNode) => <SurveyPageItem page={page} browser={browser} title={title} hint={hint} ordinal={ordinal} visible={visible} regionUnconfirmed={regionUnconfirmed} pinned={pinned} selected={selected}
     enabled={enabled} selection={selection} dragHandle={dragHandle} onSelect={() => actions.current.select(page)}
     onClose={browser ? () => actions.current.close(page) : undefined}
     onContextMenu={button => actions.current.context(page, button)}
