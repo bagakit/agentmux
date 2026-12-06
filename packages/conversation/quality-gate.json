@@ -26,6 +26,7 @@
     }
   },
   "checks": {
+    "native-collaboration-reading": "packages/core/test/codex-native-collaboration.test.ts",
     "package-consumer": "packages/conversation/test/standalone-package.test.ts",
     "reading-cost": "packages/core/test/conversation-reading-cost.test.ts",
     "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts",
@@ -33,6 +34,7 @@
   },
   "coverage": {
     "performance": [
+      "native-collaboration-reading",
       "reading-cost",
       "input-entity-adoption",
       "native-invocation-reuse"
@@ -47,5 +49,5 @@
       "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
     }
   },
-  "revision": "50ab259bfc80c1857ca80083802f0ec858f2c71a7765068150890c52063a99d7"
+  "revision": "9514452cd4d6295362dcc1e4027f2e333042da1c0cff8cc9566e91916aeed79c"
 }

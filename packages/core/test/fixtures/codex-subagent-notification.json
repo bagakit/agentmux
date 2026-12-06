@@ -1,0 +1,33 @@
+{
+  "type": "response_item",
+  "payload": {
+    "type": "message",
+    "id": "msg_original_notification",
+    "role": "user",
+    "content": [
+      {
+        "type": "input_text",
+        "text": "<subagent_notification>\n{\"agent_path\":\"00000000-0000-4000-8000-000000000001\",\"status\":{\"completed\":\"**结果**\\n- 已修复大文本延迟读取后丢失附件引用的问题。\"}}\n</subagent_notification>"
+      }
+    ],
+    "internal_chat_message_metadata_passthrough": {
+      "turn_id": "original-native-turn",
+      "content_item_kinds": [
+        "multi_agent.subagent_notification"
+      ],
+      "content_item_metadata": [
+        {
+          "provenance": {
+            "type": "tool",
+            "namespace": "multi_agent_v1"
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "history_sequence": 769,
+    "sampled_through_sequence": 765,
+    "client_authored": false
+  }
+}

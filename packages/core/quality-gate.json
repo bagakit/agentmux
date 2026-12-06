@@ -65,6 +65,7 @@
     }
   },
   "checks": {
+    "native-collaboration-reading": "packages/core/test/codex-native-collaboration.test.ts",
     "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
     "message-route-restoration": "packages/core/test/queue-restoration-publication.test.ts",
     "message-queue-pressure": "packages/core/test/agent-global-message-queue-pressure.test.ts",
@@ -202,6 +203,7 @@
   },
   "coverage": {
     "performance": [
+      "native-collaboration-reading",
       "terminal-readiness",
       "terminal-input-receipt",
       "routed-launch-authority",
@@ -375,5 +377,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "32d19b143f32af98d1d7718e9b6c37b8f37f0ba61e45ac1cf0db3ecf30a3f87e"
+  "revision": "66dbb391812c77c7429686f3ba52358514d71afcb895e5709792c80a0dc11443"
 }

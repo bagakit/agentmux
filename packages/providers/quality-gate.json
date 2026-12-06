@@ -1,5 +1,6 @@
 {
   "checks": {
+    "native-collaboration-reading": "packages/core/test/codex-native-collaboration.test.ts",
     "native-history-cost": "packages/core/test/conversation-reading-cost.test.ts",
     "native-adapter-contract": "packages/core/test/providers/claude.test.ts",
     "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts",
@@ -20,6 +21,7 @@
   },
   "coverage": {
     "performance": [
+      "native-collaboration-reading",
       "native-history-cost",
       "a2a-idle-retry",
       "native-queue-source",
@@ -38,5 +40,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "8deb53603aa899b3733d9d2d885eb1563873de9a5cd922eaf6b7913c771589d3"
+  "revision": "3c350e35aa4da6d2024712026be90ca699b407fdaffb920963fafe458d7ab32a"
 }

@@ -23,7 +23,7 @@ const readResource: ConversationHistoryResourceReader = async input => {
 }
 const captured: AgentTimelineItem = { id: 'reply-snapshot', agentSessionId: page.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
   title: 'Original reply observation', content: '检查完成，继续完善对话阅读。', createdAt: 750, updatedAt: 750 }
-const platform: ClientUiPlatform = { copyText: async text => { copies.push(text); return true }, overlayContainer: () => document.body,
+const platform: ClientUiPlatform = { conversationDetailLevel: 'collaboration', copyText: async text => { copies.push(text); return true }, overlayContainer: () => document.body,
   bindComposerFocus: () => () => {}, renderMessageAvatar: props => <ConversationMessageAvatar {...props} />,
   renderIcon: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null }
 const speech = (id: string, text: string) => ({ id, kind: 'assistant-message' as const, contentParts: [{ kind: 'text' as const, text, contentEligibility: 'public' as const }] })

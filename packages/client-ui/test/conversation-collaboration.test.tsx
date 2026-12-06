@@ -17,7 +17,7 @@ const sid = 'parent-session', source = { providerId: 'codex', nativeSessionId: '
 const sender = '/root/review/layout', recipient = '/root'
 const copy = vi.fn(async () => true)
 const avatar = vi.fn<ClientUiPlatform['renderMessageAvatar']>(({ speaker }) => <span data-avatar-id={speaker.id}>Parent avatar</span>)
-const platform: ClientUiPlatform = { copyText: copy, overlayContainer: () => document.body, bindComposerFocus: () => () => {},
+const platform: ClientUiPlatform = { conversationDetailLevel: 'collaboration', copyText: copy, overlayContainer: () => document.body, bindComposerFocus: () => () => {},
   renderMessageAvatar: avatar, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
 const original = 'Native envelope\n\n**检查完成**，保留原输入。\n\n[查看说明](https://example.test/review)'
 const item: AgentSessionHistoryItem = { id: 'report', kind: 'activity', startedAt: 1, collaboration: { kind: 'message', source, sender, recipient },
@@ -28,7 +28,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); ge
 async function render(items = [item], active = true, nativeSource = source) {
   const page: AgentSessionHistoryPage = { agentSessionId: sid, sourceHostId: 'local', source: nativeSource, items, nextCursor: null }
   const reading = projectConversationReading({ agentSessionId: sid, executionHostId: 'local', historyPage: page })
-  await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationView sessionId={sid} page={page} records={reading.records}
+  await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationView sessionId={sid} page={page} records={reading.records} openHttpLink={() => {}}
     originalRecords={reading.originalRecords} active={active} executionHostId="local"
     describeSpeaker={speaker => ({ name: speaker.id === sid ? 'Main Agent' : 'Wrong identity', providerId: 'codex' })} /></ClientUiProvider>))
 }
@@ -65,6 +65,20 @@ it('keeps the Subagent label, recorded time, path and readable preview in one di
   await click('.log-turn__collaboration-preview')
   expect(host.querySelector('.log-turn__body')?.textContent).toContain('检查完成')
   expect(host.querySelector('.log-turn__body')?.textContent).not.toContain('Native envelope')
+})
+
+it('previews the first finding under a report heading and copies the complete original', async () => {
+  const literal = JSON.stringify('**结果**\n- 已修复大文本延迟读取后丢失附件引用的问题。\n- 后续检查')
+  const text = '[' + literal + ']'
+  await render([{ ...item, contentParts: [{ kind: 'text', text, readingRange: { start: 1, end: text.length - 1, jsonString: true } }] }])
+  expect(host.querySelector('.log-turn__collaboration-preview')?.textContent).toContain('已修复大文本')
+  expect(host.querySelector('.log-turn__body')).toBeNull()
+  expect(avatar).not.toHaveBeenCalled()
+  await click('.log-turn__collaboration-toggle')
+  expect(host.querySelector('.log-turn__body strong')?.textContent).toBe('结果')
+  expect(host.querySelectorAll('.log-turn__body li')).toHaveLength(2)
+  await click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenLastCalledWith(text, expect.any(Function))
 })
 
 it('retains complete sender and recipient paths as selectable evidence inside the expanded report', async () => {
