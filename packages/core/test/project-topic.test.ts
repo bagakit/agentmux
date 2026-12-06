@@ -54,3 +54,105 @@ it.each(['directory','worktree'] as const)('creates independent project Topics o
   await expect(client.call('space.commit', { expectedRevision: other.revision, graph: inconsistent })).rejects.toMatchObject({ code: 'SPATIAL_STATE_INVALID' })
   expect(await store.read()).toEqual(before)
 })
+
+it('keeps project Topic identity, files and workfaces across lifecycle mutations', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-project-topic-lifecycle-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const store = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  const sourceSpaceId = mintObjectId(), targetSpaceId = mintObjectId(), sourceZoneId = mintObjectId()
+  const workspaceId = mintObjectId(), tabId = mintObjectId(), regionId = mintObjectId()
+  const hostId = 'local', sourcePath = fixturePath('project/repo')
+  const first = await store.commit({ expectedRevision: 0, graph: {
+    spaces: [
+      { spaceId: sourceSpaceId, kind: 'folder', name: 'Source', hostId, directoryPath: sourcePath, projectId: sourceSpaceId },
+      { spaceId: targetSpaceId, kind: 'folder', name: 'Target', hostId, directoryPath: fixturePath('project/target'), projectId: targetSpaceId }
+    ],
+    zones: [{ zoneId: sourceZoneId, workspaceId, hostId, kind: 'directory', directoryPath: sourcePath, branch: null }],
+    bindings: [{ spaceId: sourceSpaceId, zoneId: sourceZoneId }],
+    tabs: [{ tabId, zoneId: sourceZoneId, workspaceId, name: null, regionIds: [regionId] }],
+    regions: [{ regionId, tabId, kind: 'agent', agentSessionId: mintObjectId(), runId: mintObjectId(), execution: { hostId, cwd: sourcePath } }],
+    layouts: { [workspaceId]: createWorkspaceLayout(mintObjectId(), [tabId]) },
+    tabLayouts: { [tabId]: { root: { type: 'leaf', regionId }, activeRegionId: regionId } },
+    resources: { ['zone:' + sourceZoneId]: { spaceId: sourceSpaceId, workspaceId, directoryPath: sourcePath, draft: 'keep' } }
+  } })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], spatialState: store })
+  await server.start(); cleanup.push(() => server.stop())
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanup.push(() => client.dispose())
+  const topicId = mintObjectId()
+  const created = await client.call('space.project-topic.create', {
+    spaceId: sourceSpaceId, sourceZoneId, topicId, title: 'Ranking', expectedRevision: first.revision
+  })
+  const renamed = await client.call('space.project-topic.rename', {
+    spaceId: sourceSpaceId, topicId, title: 'Ranking renamed', expectedRevision: created.revision
+  })
+  expect(renamed).toMatchObject({ topicId, zoneId: created.zoneId, title: 'Ranking renamed', state: 'active', spaceId: sourceSpaceId })
+  await expect(client.call('space.project-topic.archive', {
+    spaceId: sourceSpaceId, topicId, archived: true, expectedRevision: renamed.revision
+  })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  const archived = await client.call('space.project-topic.archive', {
+    spaceId: sourceSpaceId, topicId, archived: true, confirmation: 'archive', expectedRevision: renamed.revision
+  })
+  expect(archived.state).toBe('archived')
+  const restored = await client.call('space.project-topic.archive', {
+    spaceId: sourceSpaceId, topicId, archived: false, confirmation: 'archive', expectedRevision: archived.revision
+  })
+  expect(restored.state).toBe('active')
+  const transferred = await client.call('space.project-topic.transfer', {
+    spaceId: sourceSpaceId, topicId, targetSpaceId, confirmation: 'transfer', expectedRevision: restored.revision
+  })
+  expect(transferred).toMatchObject({ topicId, zoneId: created.zoneId, spaceId: targetSpaceId, previousSpaceId: sourceSpaceId })
+  const afterTransfer = (await store.read())!
+  expect(afterTransfer.graph.bindings).toContainEqual({ spaceId: targetSpaceId, zoneId: created.zoneId })
+  expect(afterTransfer.graph.bindings).not.toContainEqual({ spaceId: sourceSpaceId, zoneId: created.zoneId })
+  expect(afterTransfer.graph.tabs).toEqual(first.graph.tabs)
+  expect(afterTransfer.graph.regions).toEqual(first.graph.regions)
+  expect(afterTransfer.graph.resources['zone:' + created.zoneId]).toMatchObject({ spaceId: targetSpaceId, workspaceId, directoryPath: sourcePath })
+  await expect(client.call('space.project-topic.delete', {
+    spaceId: targetSpaceId, topicId, expectedRevision: transferred.revision
+  })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  const deleted = await client.call('space.project-topic.delete', {
+    spaceId: targetSpaceId, topicId, confirmation: 'delete', expectedRevision: transferred.revision
+  })
+  expect(deleted).toMatchObject({ topicId, zoneId: created.zoneId, state: 'deleted', spaceId: targetSpaceId })
+  const afterDelete = (await store.read())!
+  expect(afterDelete.graph.zones.find(zone => zone.zoneId === created.zoneId)?.projectTopic).toBeUndefined()
+  expect(afterDelete.graph.tabs).toEqual(first.graph.tabs)
+  expect(afterDelete.graph.regions).toEqual(first.graph.regions)
+  expect(afterDelete.graph.resources['zone:' + created.zoneId]).toMatchObject({ spaceId: targetSpaceId, workspaceId, directoryPath: sourcePath })
+  await expect(client.call('space.project-topic.rename', {
+    spaceId: targetSpaceId, topicId, title: 'stale', expectedRevision: transferred.revision
+  })).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+})
+
+it('rejects transfer to another Host without changing the graph or revision', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-project-topic-cross-host-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const store = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  const sourceSpaceId = mintObjectId(), targetSpaceId = mintObjectId(), sourceZoneId = mintObjectId()
+  const workspaceId = mintObjectId(), hostId = 'local', targetHostId = 'remote'
+  const sourcePath = fixturePath('project/cross-host-source')
+  const first = await store.commit({ expectedRevision: 0, graph: {
+    spaces: [
+      { spaceId: sourceSpaceId, kind: 'folder', name: 'Source', hostId, directoryPath: sourcePath, projectId: sourceSpaceId },
+      { spaceId: targetSpaceId, kind: 'folder', name: 'Remote target', hostId: targetHostId, directoryPath: fixturePath('project/cross-host-target'), projectId: targetSpaceId }
+    ],
+    zones: [{ zoneId: sourceZoneId, workspaceId, hostId, kind: 'directory', directoryPath: sourcePath, branch: null }],
+    bindings: [{ spaceId: sourceSpaceId, zoneId: sourceZoneId }],
+    tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {}
+  } })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], spatialState: store })
+  await server.start(); cleanup.push(() => server.stop())
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanup.push(() => client.dispose())
+  const topicId = mintObjectId()
+  const created = await client.call('space.project-topic.create', {
+    spaceId: sourceSpaceId, sourceZoneId, topicId, title: 'Cross Host', expectedRevision: first.revision
+  })
+  const before = await store.read()
+  await expect(client.call('space.project-topic.transfer', {
+    spaceId: sourceSpaceId, topicId, targetSpaceId, confirmation: 'transfer', expectedRevision: created.revision
+  })).rejects.toMatchObject({ code: 'PROJECT_TOPIC_TARGET_CHANGED' })
+  expect(await store.read()).toEqual(before)
+  expect((await store.read())?.revision).toBe(created.revision)
+})
