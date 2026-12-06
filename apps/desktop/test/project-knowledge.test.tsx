@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
+import { AgentMuxControlServer, AgentMuxSpatialStateStore } from '@agentmux/core'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { createHostContent } from '../../host/src/content-owner'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { useAppStore } from '../src/renderer/src/store'
@@ -14,6 +16,9 @@ import { ProjectKnowledgePanel } from '../src/renderer/src/components/ProjectKno
 import { ProjectSections } from '../src/renderer/src/components/ProjectSections'
 import * as zoneActions from '../src/renderer/src/lib/workspace-zone-file-actions'
 import * as clipboard from '../src/renderer/src/lib/clipboard-copy'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const dom = composerDOM()
 const workspace = { id:'repo', hostId:'local', path:fixturePath('knowledge/repo'), name:'Search', kind:'folder' as const }
@@ -121,9 +126,11 @@ it('opens a Markdown row through the selected project owner Space', async()=>{
     spaceId, sourceZoneId: resource.zoneId, topicId, title: 'Research', expectedRevision: 1
   })
   const currentSelection = { spaceId, zoneId: topicZoneId, workspaceId: workspace.id, tabId: null, groupId: 'group', regionId: null, topicId }
-  useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, state.config!), workbenchSpaceSelection: currentSelection })
   const otherResource = { zoneId: workspaceZoneId(otherSpaceId, otherWorkspace.id), workspaceId: otherWorkspace.id,
     workspacePath: otherWorkspace.path, zonePath: otherWorkspace.path, hostId: otherWorkspace.hostId }
+  const bindings = desktopBindingsFromSpatial(graph, state.config!)
+  bindings[otherResource.zoneId] ??= { spaceId: otherSpaceId, workspaceId: otherWorkspace.id }
+  useAppStore.setState({ spaceZoneBindings: bindings, workbenchSpaceSelection: currentSelection })
   const otherListing = { spaceId: otherSpaceId, revision: 7, sources: [{ resource: otherResource, path: 'docs', kind: 'directory' as const }],
     documents: [{ path: 'docs/search.md', sourceIndex: 0, snippet: 'Other evidence' }], unavailable: [] }
   const call = vi.spyOn(api.topics, 'call').mockImplementation(async (method, params) => {
@@ -144,11 +151,7 @@ it('opens a Markdown row through the selected project owner Space', async()=>{
   })
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith('topic.knowledge.project', { spaceId: otherSpaceId, query: '' }))
   await dom.click(`button[title="local · ${otherWorkspace.path}/docs/search.md"]`)
-  await vi.waitFor(() => expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-    operation: 'focus',
-    target: { kind: 'space', spaceId: otherSpaceId, zoneId: otherResource.zoneId },
-    inputPolicy: 'preserve'
-  })))
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('docs/search.md'))
 })
 
 it('reads, opens and removes a cross-Space section with its targetSpaceId',async()=>{
@@ -226,4 +229,131 @@ it('selects another project owner before reading and linking its Markdown sectio
   await vi.waitFor(() => expect(open).toHaveBeenCalledWith(otherWorkspace, 'docs/search.md', { heading: 'Evidence' }))
   expect(execute).toHaveBeenCalled()
   expect(useAppStore.getState().projectViewTrail.at(-1)).toMatchObject({ spaceId: otherSpaceId, to: otherResource.zoneId, title: 'Research', from: currentSelection })
+})
+
+it('uses the real Core and Host knowledge owners and keeps the reference after a file read fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agentmux-project-knowledge-consumer-'))
+  const repoPath = join(root, 'repo')
+  const otherPath = join(root, 'other')
+  const configurationPath = join(root, 'config.json')
+  const spatialPath = join(root, 'spatial.json')
+  await mkdir(join(repoPath, 'docs'), { recursive: true })
+  await mkdir(join(otherPath, 'docs'), { recursive: true })
+  const realWorkspace = { id: 'real-repo', hostId: 'local', path: repoPath, name: 'Search', kind: 'folder' as const }
+  const realOtherWorkspace = { id: 'real-other', hostId: 'local', path: otherPath, name: 'Other', kind: 'folder' as const }
+  const realSpaceId = directoryIdentity('local', repoPath)
+  const realOtherSpaceId = directoryIdentity('local', otherPath)
+  const realResource = {
+    zoneId: workspaceZoneId(realSpaceId, realWorkspace.id), workspaceId: realWorkspace.id, workspacePath: repoPath,
+    zonePath: repoPath, hostId: 'local'
+  }
+  const realOtherResource = {
+    zoneId: workspaceZoneId(realOtherSpaceId, realOtherWorkspace.id), workspaceId: realOtherWorkspace.id,
+    workspacePath: otherPath, zonePath: otherPath, hostId: 'local'
+  }
+  const documentPath = join(repoPath, 'docs', 'search.md')
+  const otherDocumentPath = join(otherPath, 'docs', 'search.md')
+  await writeFile(documentPath, '# Search\n\nOriginal evidence\n')
+  await writeFile(otherDocumentPath, '# Other\n\nOther evidence\n')
+  await writeFile(configurationPath, JSON.stringify({
+    hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
+    workspaces: [realWorkspace, realOtherWorkspace]
+  }))
+  const spatial = new AgentMuxSpatialStateStore(spatialPath)
+  const graph = {
+    spaces: [
+      { spaceId: realSpaceId, kind: 'folder' as const, name: 'Search', hostId: 'local', directoryPath: repoPath, projectId: realSpaceId },
+      { spaceId: realOtherSpaceId, kind: 'folder' as const, name: 'Other', hostId: 'local', directoryPath: otherPath, projectId: realOtherSpaceId }
+    ],
+    zones: [
+      { zoneId: realResource.zoneId, workspaceId: realWorkspace.id, hostId: 'local', kind: 'directory' as const, directoryPath: repoPath, branch: null },
+      { zoneId: realOtherResource.zoneId, workspaceId: realOtherWorkspace.id, hostId: 'local', kind: 'directory' as const, directoryPath: otherPath, branch: null }
+    ],
+    bindings: [{ spaceId: realSpaceId, zoneId: realResource.zoneId }, { spaceId: realOtherSpaceId, zoneId: realOtherResource.zoneId }],
+    tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {}
+  }
+  await spatial.commit({ expectedRevision: 0, graph })
+  const content = createHostContent({ configurationPath, spatial })
+  const server = new AgentMuxControlServer({ spatialState: spatial, topics: content.topics, coreClients: () => [] })
+  const context = { transport: 'unix' as const, principal: { kind: 'user' as const, id: 'local-user:test' } }
+  const previous = { topicCall: api.topics.call, spatialRead: api.spatial.read, fileRead: api.files.readPublic }
+  const previousExecute = useAppStore.getState().executeControl
+  const fileReads: Array<Parameters<typeof api.files.readPublic>[0]> = []
+  const focusRequests: unknown[] = []
+  const call = ((method, params) => server.callRpc(method, params, context)) as typeof api.topics.call
+  api.topics.call = call
+  api.spatial.read = () => spatial.read()
+  api.files.readPublic = input => {
+    fileReads.push(input)
+    return content.files!.read(input)
+  }
+  const open = vi.spyOn(zoneActions, 'openWorkspaceZoneFile').mockResolvedValue()
+  useAppStore.setState({
+    executeControl: async request => {
+      focusRequests.push(request)
+      const target = request.target
+      if (target.kind !== 'space' || !target.zoneId) throw new Error('The test navigation target was not a Space Zone.')
+      const selected = target.zoneId === realOtherResource.zoneId
+        ? { spaceId: realOtherSpaceId, zoneId: realOtherResource.zoneId, workspaceId: realOtherWorkspace.id, tabId: null, groupId: 'other-group', regionId: null }
+        : { spaceId: realSpaceId, zoneId: realResource.zoneId, workspaceId: realWorkspace.id, tabId: null, groupId: 'real-group', regionId: null }
+      useAppStore.setState({ workbenchSpaceSelection: selected })
+      return { operation: 'focus', navigation: { state: 'applied', selection: { space: selected, mainSurface: useAppStore.getState().mainSurface } } } as never
+    }
+  })
+  try {
+    const realConfig = { ...composerConfig, workspaces: [realWorkspace, realOtherWorkspace] }
+    useAppStore.setState({
+      config: realConfig,
+      activeWorkspaceId: realWorkspace.id,
+      layouts: { [realWorkspace.id]: createWorkspaceLayout('real-group'), [realOtherWorkspace.id]: createWorkspaceLayout('other-group') },
+      tabs: {},
+      spaceZoneBindings: desktopBindingsFromSpatial(graph, realConfig),
+      workbenchSpaceSelection: { spaceId: realSpaceId, zoneId: realResource.zoneId, workspaceId: realWorkspace.id,
+        tabId: null, groupId: 'real-group', regionId: null },
+      scratchTopicSnapshots: {}, topicCategories: [], projectGroups: [], explorerCollapsed: { [realWorkspace.id]: true }
+    })
+    const realSource = { resource: realResource, path: 'docs', kind: 'directory' as const }
+    const otherSource = { resource: realOtherResource, path: 'docs', kind: 'directory' as const }
+    await call('topic.knowledge.source', { spaceId: realSpaceId, expectedRevision: 0, action: 'add', source: realSource })
+    await call('topic.knowledge.source', { spaceId: realOtherSpaceId, expectedRevision: 0, action: 'add', source: otherSource })
+    await dom.render(<ProjectKnowledgePanel workspace={realWorkspace} spaceId={realSpaceId} resource={realResource}
+      candidate={null} onClear={vi.fn()} onClose={vi.fn()} />)
+    await vi.waitFor(() => expect(dom.container.textContent).toContain('docs/search.md'))
+    const picker = dom.container.querySelector<HTMLSelectElement>('select[aria-label="Original project for Markdown"]')!
+    await act(async () => {
+      picker.value = realOtherSpaceId
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await vi.waitFor(() => expect(dom.container.textContent).toContain('Read-only knowledge from the selected project'))
+    await vi.waitFor(() => expect(dom.container.textContent).toContain('docs/search.md'))
+    await dom.click(`button[title="local · ${otherPath}/docs/search.md"]`)
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(realOtherWorkspace, 'docs/search.md'))
+    expect(fileReads).toContainEqual(expect.objectContaining({
+      spaceId: realOtherSpaceId, zoneId: realOtherResource.zoneId, path: 'docs/search.md'
+    }))
+    expect(focusRequests).toContainEqual(expect.objectContaining({
+      operation: 'focus',
+      inputPolicy: 'preserve',
+      target: { kind: 'space', spaceId: realOtherSpaceId, zoneId: realOtherResource.zoneId }
+    }))
+    expect(useAppStore.getState().projectViewTrail.at(-1)).toMatchObject({
+      spaceId: realOtherSpaceId, to: realOtherResource.zoneId, from: expect.anything()
+    })
+    await rm(otherDocumentPath)
+    await dom.click(`button[title="local · ${otherPath}/docs/search.md"]`)
+    await vi.waitFor(() => expect(dom.container.querySelector('.surface-inline-error')?.textContent).toMatch(/read|original/i))
+    const retained = await call('topic.knowledge.project', { spaceId: realSpaceId, query: '' })
+    expect(retained.sources).toEqual([realSource])
+    const otherRetained = await call('topic.knowledge.project', { spaceId: realOtherSpaceId, query: '' })
+    expect(otherRetained.sources).toEqual([otherSource])
+    expect((await spatial.read())?.graph.bindings).toEqual(graph.bindings)
+  } finally {
+    api.topics.call = previous.topicCall
+    api.spatial.read = previous.spatialRead
+    api.files.readPublic = previous.fileRead
+    useAppStore.setState({ executeControl: previousExecute })
+    open.mockRestore()
+    await server.stop()
+    await rm(root, { recursive: true, force: true })
+  }
 })
