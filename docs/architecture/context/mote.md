@@ -38,7 +38,7 @@ Host 在同一会话队列里完成投递前复核、读取绑定与 Core 准入
 
 ### 区分认领、接纳与完成
 
-Host 在 `mote-schedule-threads.sqlite` 持久保存三类事实。
+Host 在 `mote-schedule-threads.sqlite` 持久保存三类事实。它与 `user-context.sqlite` 一起登记在 Host 的 Context Recovery Source 中。两者仍由各自 owner 写入，跨库快照只表达各库的独立一致性，任一库缺失或捕获失败都保留部分恢复状态，不把跨库观察当作全局完成。
 
 - `threads` 以 Thread 为键。启动前固定代次、Executor 与输入代次，同代沿同一创建操作恢复。先尝试用原 Session 和 Run 接续。只有确认原 Agent 退役，或原 Run 结束或缺失并且原生会话不存在或不支持恢复时，才为新工作准备下一代。
 - `inputs` 以规则标识和发生时间为键。提交时固定原会话地址、Session 和原 Run，Core 输入操作号同样由这对键导出。相同时间的不同规则各有自己的回执。历史只按原规则与窗口读取。
