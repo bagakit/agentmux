@@ -62,7 +62,7 @@ function steps(scenario) {
     return { action, key, expected: prefix + scenario.right, caret: prefix.length }
   })
 }
-function sourcePlugin(mode, loadedSourceInputs) {
+function sourcePlugin(mode, loadedSourceInputs, sourceMutations) {
   return {
     name: 't005-current-source-and-decoration-instrumentation',
     enforce: 'pre',
@@ -84,7 +84,9 @@ function sourcePlugin(mode, loadedSourceInputs) {
       if (sourceId.endsWith('/InlineComposer.tsx') && mode === 'fold-off') {
         const anchor = ', composerLongPastePlugin'
         assert.equal(code.split(anchor).length, 2, 'Fold plugin source anchor must be unique')
+        const before = digest(code)
         code = code.replace(anchor, '')
+        sourceMutations.foldPlugin = { path: relative(root, sourceId), before, after: digest(code), enabled: false }
       }
       if (sourceId.endsWith('/composer-decorations.ts')) {
         const markdownAnchor = '  return decorations\n}\n\nexport const composerMarkdownExtension'
@@ -106,6 +108,7 @@ function sourcePlugin(mode, loadedSourceInputs) {
 async function runMode(mode) {
   const temp = await mkdtemp(join(tmpdir(), `composer-t005-${mode}-`))
   const loadedSourceInputs = {}
+  const sourceMutations = {}
   const aliases = [
     { find: 'fixture-peer', replacement: join(import.meta.dirname, 'textarea.jsx') },
     ...binding.aliases,
@@ -120,7 +123,7 @@ async function runMode(mode) {
     resolve: { alias: aliases, dedupe: ['react', 'react-dom'] },
     define: { 'process.env.NODE_ENV': '"production"' },
     build: { target: 'esnext', outDir: join(temp, 'site') },
-    plugins: [sourcePlugin(mode, loadedSourceInputs)]
+    plugins: [sourcePlugin(mode, loadedSourceInputs, sourceMutations)]
   }
   let browser
   let server
@@ -173,8 +176,16 @@ async function runMode(mode) {
       profile.foldPaste.textLine.replace('000', String(index).padStart(3, '0'))).join('\n')
     const pasteExpected = profile.foldPaste.seed + pasteText
     await page.evaluate(value => window.comparison.reset(value), profile.foldPaste.seed)
-    const paste = await page.evaluate((text, caret) => window.comparison.paste(text, caret), pasteText, 0)
+    await page.evaluate((value, caret) => window.comparison.focus('agent', value, caret), profile.foldPaste.seed, profile.foldPaste.seed.length)
+    const paste = await page.evaluate((text, caret) => window.comparison.paste(text, caret), pasteText, profile.foldPaste.seed.length)
     assert.equal(paste.body, pasteExpected)
+    assert.equal(paste.selection.empty, true)
+    assert.ok(paste.selection.start > profile.foldPaste.seed.length)
+    await page.keyboard.press('x')
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    const continued = await page.evaluate(() => window.comparison.snapshot())
+    assert.equal(continued.body, pasteExpected + 'x')
+    assert.equal(continued.selection.empty, true)
     if (mode === 'fold-on') {
       assert.equal(paste.state.present, true)
       assert.equal(paste.state.expanded, false)
@@ -183,9 +194,26 @@ async function runMode(mode) {
       assert.equal(expanded.expanded, true)
       const collapsed = await page.evaluate(() => window.comparison.toggleFold())
       assert.equal(collapsed.expanded, false)
+      const undoTyped = await page.evaluate(() => window.comparison.undo())
+      assert.equal(undoTyped.body, pasteExpected)
+      const undoPaste = await page.evaluate(() => window.comparison.undo())
+      assert.equal(undoPaste.body, profile.foldPaste.seed)
+      paste.continued = continued
+      paste.expanded = expanded
+      paste.collapsed = collapsed
+      paste.undoTyped = undoTyped
+      paste.undoPaste = undoPaste
     } else {
       assert.equal(paste.state.present, false)
       assert.equal(paste.state.hidden, 0)
+      const before = pasteExpected
+      const undoTyped = await page.evaluate(() => window.comparison.undo())
+      assert.equal(undoTyped.body, before)
+      const undoPaste = await page.evaluate(() => window.comparison.undo())
+      assert.equal(undoPaste.body, profile.foldPaste.seed)
+      paste.continued = continued
+      paste.undoTyped = undoTyped
+      paste.undoPaste = undoPaste
     }
     const cleanup = await page.evaluate(() => window.comparison.cleanup())
     assert.equal(cleanup.after, 0)
@@ -195,8 +223,10 @@ async function runMode(mode) {
         presentation: presentation ? stats(batch.map(sample => sample.presentation)) : undefined,
         decorationCreates: stats(batch.map(sample => sample.decorations.markdown + sample.decorations.keyword)),
         decorationItems: stats(batch.map(sample => sample.decorations.markdownItems + sample.decorations.keywordItems)),
-        samples: batch.map(sample => ({ round: sample.round, body: sample.body, caret: sample.caret, commit: sample.commit, frame: sample.frame, decorations: sample.decorations })) }))
-    return { mode, sourceInputs: loadedSourceInputs, rows, foldPaste: { paste, afterToggle: paste.state, expectedCharacters: pasteExpected.length },
+        samples: batch.map(sample => ({ round: sample.round, body: sample.body, caret: sample.caret, selection: sample.selection,
+          commit: sample.commit, frame: sample.frame, decorations: sample.decorations })) }))
+    return { mode, sourceInputs: loadedSourceInputs, sourceMutations, rows,
+      foldPaste: { paste, expectedCharacters: pasteExpected.length },
       cleanup, checks: samples.length, errors }
   } finally {
     await browser?.close()

@@ -13,6 +13,7 @@ mountThemeRuntime()
 const platform = { overlayContainer: () => document.body, bindComposerFocus: () => () => {} }
 const root = createRoot(document.querySelector('#root'))
 const values = new Map()
+const lastDecorationSnapshots = new Map()
 let serial = 0
 let active
 let measuring = true
@@ -102,12 +103,25 @@ function foldState() {
   }
 }
 
+function selectionState(id) {
+  const element = field(id)
+  if (element instanceof HTMLTextAreaElement) return { start: element.selectionStart, end: element.selectionEnd, empty: element.selectionStart === element.selectionEnd }
+  const editor = element.editor
+  if (!editor) return { start: null, end: null, empty: null }
+  return { start: editor.state.selection.from, end: editor.state.selection.to, empty: editor.state.selection.empty }
+}
+
+function decorationDelta(before, after) {
+  return Object.fromEntries(Object.keys(after).map(key => [key, (after[key] ?? 0) - (before[key] ?? 0)]))
+}
+
 window.comparison = {
   finishTiming() { measuring = false },
   replace(value) { setDraft(value) },
   async reset(initial) {
     const previous = findField('agent')
     submissions.length = 0
+    lastDecorationSnapshots.clear()
     window.__composerPerformance.reset()
     root.render(<ClientUiProvider key={++serial} platform={platform}>
       <h1>Message editing <small>{initial.length.toLocaleString('en-US')} initial characters</small></h1>
@@ -129,6 +143,7 @@ window.comparison = {
     await frame()
     await frame()
     verify(id, initial, caret)
+    lastDecorationSnapshots.set(id, window.__composerPerformance.snapshot())
   },
   async read(id, key, expected, caret) {
     const sample = active
@@ -138,17 +153,27 @@ window.comparison = {
     clearTimeout(timer)
     verify(id, expected, caret)
     active = undefined
+    const currentDecorations = window.__composerPerformance.snapshot()
+    const previousDecorations = lastDecorationSnapshots.get(id) ?? currentDecorations
+    lastDecorationSnapshots.set(id, currentDecorations)
     return {
       timeStamp: sample.timeStamp, input: sample.input == null ? null : sample.input - sample.start,
       commit: sample.commit - sample.start, frame: nextFrame - sample.start,
-      body: values.get(id), caret, decorations: window.__composerPerformance.snapshot()
+      body: values.get(id), caret, selection: selectionState(id),
+      decorations: decorationDelta(previousDecorations, currentDecorations)
     }
+  },
+  async inspect() {
+    await frame()
+    await frame()
+    const element = field('agent')
+    return { value: values.get('agent'), live: Array.from(element.querySelectorAll('p'), paragraph => paragraph.textContent).join('\n'),
+      focused: document.activeElement === element, sent: submissions.splice(0) }
   },
   async paste(text, caret) {
     const element = field('agent')
     element.focus()
     if (element instanceof HTMLTextAreaElement) throw new Error('Fold paste requires AgentComposer')
-    getSelection().collapse(element, 0)
     const data = new DataTransfer()
     data.setData('text/plain', text)
     element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
@@ -156,7 +181,7 @@ window.comparison = {
     await frame()
     const body = values.get('agent')
     const state = foldState()
-    return { body, caret, state, decorations: window.__composerPerformance.snapshot() }
+    return { body, caret, selection: selectionState('agent'), state, decorations: window.__composerPerformance.snapshot() }
   },
   async toggleFold() {
     const toggle = document.querySelector('.composer-long-paste-toggle')
@@ -165,6 +190,16 @@ window.comparison = {
     await frame()
     await frame()
     return foldState()
+  },
+  async snapshot() {
+    return { body: values.get('agent'), selection: selectionState('agent'), fold: foldState() }
+  },
+  async undo() {
+    const editor = document.querySelector('#agent .tiptap').editor
+    editor.commands.undo()
+    await frame()
+    await frame()
+    return { body: values.get('agent'), selection: selectionState('agent'), fold: foldState() }
   },
   async cleanup() {
     const before = document.querySelectorAll('.tiptap').length
