@@ -740,3 +740,34 @@ it('the real scratch Main guards reject a rebound Host or root before the conten
   expect(f.started).toHaveLength(starts)
   await originalPreserved()
 })
+
+it('finishes a retained transfer through the workbench and refreshes the open review without another click', async () => {
+  const { observeTakeoverActions } = await import('../src/renderer/src/lib/takeover-actions')
+  const transferred = automation.takeoverAutomation.bind(automation)
+  const calls = vi.spyOn(automation, 'takeoverAutomation').mockImplementationOnce(async (input, advance) => {
+    if (!advance) return transferred(input)
+    throw Error('Transfer owner unavailable')
+  })
+  const starts = f.started.length
+  await chooseTargetAndAgent(true, true, false)
+  const first = await firstTakeoverResult()
+  expect(first.phase).toBe('partial')
+  const card = () => document.querySelector('.session-takeover__promotion-path')?.textContent
+  expect(card()).toContain('Closing the original session requires a confirmed transfer.')
+  expect(card()).toContain('recheck these steps automatically')
+  cleanup.push(observeTakeoverActions())
+  await act(async () => {
+    await vi.waitFor(() => expect(retained().phase, retained().message).toBe('succeeded'), { timeout: 10_000 })
+  })
+  const receipt = retained().report!
+  expect(receipt.requestId).toBe(first.operationId)
+  expect(receipt.sourceStop?.expectedRun).toEqual(f.source.run)
+  expect(receipt.automationTransfer?.arrangementIds).toEqual([])
+  expect(calls.mock.calls.filter(([, advance]) => advance).map(([input]) => input.operationId))
+    .toEqual([receipt.automationTransfer!.operationId, receipt.automationTransfer!.operationId])
+  expect(f.started).toHaveLength(starts + 1)
+  expect(card()).toContain('Original session closed.')
+  expect(card()).toContain('No Automation to transfer.')
+  expect(card()).not.toContain('Continue transfer and close original')
+  expect(card()).not.toContain('recheck these steps automatically')
+})
