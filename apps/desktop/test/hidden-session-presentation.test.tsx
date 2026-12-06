@@ -289,6 +289,75 @@ it('keeps the original hidden workface through full Core snapshots whose only ch
   expect(dom.draft()).toBe('Keep my draft')
 })
 
+it.for(['nativeInformation', 'nativeTurnModel'] as const)('defers %s only for the hidden presentation of a shared Agent', async (field, { task }) => {
+  const snapshot = coreSnapshot(), nativeSessionId = snapshot.nativeHandle.sessionId
+  const publish = (updatedAt: number, id?: string, inputEpoch?: string) => act(async () => {
+    const observation = !id ? {} : field === 'nativeTurnModel'
+      ? { nativeTurnModel: { nativeSessionId, nativeTurnId: 'original-turn', id } }
+      : { nativeInformation: { nativeSessionId, sourceId: 'original-source', observedAt: updatedAt,
+        model: { id, scope: 'session' as const }, issues: [] } }
+    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+      type: 'agent-session', session: { ...snapshot, updatedAt, ...observation, ...(inputEpoch ? { inputEpoch } : {}) }
+    } })
+  })
+  const scene = (visible: boolean) => dom.render(<>
+    <section hidden={!visible}><SessionPane sessionId={session.id} surfaceKind="agent" visible={visible}
+      linkOrigin={origin} interactiveResize={false} /></section>
+    <aside><AgentSessionComposer sessionId={session.id} /></aside>
+  </>)
+  const model = (surface: string) => dom.container.querySelector(`${surface} .composer-model-picker`)?.textContent
+  await publish(2, 'first-model')
+  await scene(true)
+  const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('section .tiptap')!
+  await act(async () => { editor.editor.commands.setTextSelection({ from: 3, to: 6 }) })
+  expect(model('section')).toContain('first-model')
+  await scene(false)
+  const before = rendererPerformance.snapshot().consumers
+  await publish(3)
+  expect(model('aside')).toContain('Model —')
+  await publish(4, 'second-model')
+  expect(model('aside')).toContain('second-model')
+  await publish(5, 'latest-model')
+  expect(model('aside')).toContain('latest-model')
+  const after = rendererPerformance.snapshot().consumers
+  expect(after.composer.visible.commits).toBeGreaterThan(before.composer.visible.commits)
+  expect(after.composer.hidden).toEqual(before.composer.hidden)
+  expect(after.sessionPane.hidden).toEqual(before.sessionPane.hidden)
+  await scene(true)
+  expect(model('section')).toContain('latest-model')
+  expect(dom.container.querySelector('section .tiptap')).toBe(editor)
+  expect(editor.editor.state.selection).toMatchObject({ from: 3, to: 6 })
+  expect(dom.draft()).toBe('Keep my draft')
+  await scene(false)
+  const hidden = rendererPerformance.snapshot().consumers.composer.hidden
+  await publish(6, undefined, 'fresh-epoch')
+  expect(useAppStore.getState().sessions[0]).toMatchObject({ inputEpoch: 'fresh-epoch' })
+  expect(rendererPerformance.snapshot().consumers.composer.hidden.commits).toBeGreaterThan(hidden.commits)
+  await scene(true)
+  expect(model('section')).toContain('Model —')
+  Object.assign(task.meta, { benchmark: { [field]: { updates: 3, checks: after.composer.hidden.checks - before.composer.hidden.checks,
+    commits: after.composer.hidden.commits - before.composer.hidden.commits } } })
+})
+
+it('delivers a new input epoch when an empty activity field disappears in the same update', async () => {
+  const publish = (updatedAt: number, inputEpoch?: string) => act(async () =>
+    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+      type: 'agent-session', session: { ...coreSnapshot(), updatedAt, ...(inputEpoch ? { inputEpoch } : {}) }
+    } }))
+  await publish(2)
+  const original = useAppStore.getState().sessions[0]!
+  if (original.kind !== 'agent') throw new Error('Expected an Agent')
+  useAppStore.setState({ sessions: [{ ...original, currentActivity: undefined }] })
+  await show(false)
+  const before = rendererPerformance.snapshot().consumers
+  await publish(3, 'next-input')
+  expect(useAppStore.getState().sessions[0]).toMatchObject({ inputEpoch: 'next-input' })
+  expect(useAppStore.getState().sessions[0]).not.toHaveProperty('currentActivity')
+  const after = rendererPerformance.snapshot().consumers
+  expect(after.composer.hidden.commits).toBeGreaterThan(before.composer.hidden.commits)
+  expect(after.sessionPane.hidden.commits).toBeGreaterThan(before.sessionPane.hidden.commits)
+})
+
 it('checks local name metadata only when the retained Session Pane and Composer can present it', async () => {
   await show(true)
   const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
