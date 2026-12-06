@@ -1,9 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { hashRecoveryFile } from '@agentmux/core'
+import type { ContextSignal } from '@agentmux/core'
 import { ContextStore } from '../src/context/store.js'
 import { createHostContextStorageRecoverySource } from '../src/context/storage-recovery.js'
 
@@ -33,6 +34,9 @@ function initialize(path: string) {
   return store
 }
 
+const deleted = (id: string): ContextSignal => ({ id, kind: 'text', senderId: 'sender', at: 2, text: '', deleted: true })
+const live = (id: string): ContextSignal => ({ id, kind: 'text', senderId: 'sender', at: 2, text: 'new' })
+
 it('preserves a used namespace and refuses a missing or replaced database', () => {
   const path = join(root(), 'user-context.sqlite')
   const store = initialize(path)
@@ -43,8 +47,8 @@ it('preserves a used namespace and refuses a missing or replaced database', () =
   expect(before.facts).toMatchObject({ signals: 1, pastSignals: 1 })
 
   rmSync(path)
-  new DatabaseSync(path).close()
-  expect(() => new ContextStore(path).inspectStorage()).toThrow(/unconfirmed/i)
+  expect(() => new ContextStore(path).inspectStorage()).toThrow(/missing/i)
+  expect(statSync(path,{throwIfNoEntry:false})).toBeUndefined()
 
   writeFileSync(path, 'not a database')
   expect(() => new ContextStore(path).inspectStorage()).toThrow()
@@ -103,19 +107,83 @@ it('measures synthetic storage and compacts without deleting revoked or historic
 
   const constrained = new ContextStore(path, 1)
   const access = constrained.sources.access(source)
+  const appendAccess = { source, generation: access.generation, retention: access.retention }
+  constrained.append(appendAccess,null,{cursor:'empty',more:false,events:[]})
+  expect(constrained.sources.checkpoint(source).cursor).toBe('empty')
+  constrained.append(appendAccess,'empty',{cursor:'deleted',more:false,events:[deleted('removed')]})
+  expect(constrained.sources.checkpoint(source).cursor).toBe('deleted')
+  constrained.append(appendAccess,'deleted',{cursor:'mixed',more:false,events:[deleted('removed-2'),live('new')]})
+  expect(constrained.sources.checkpoint(source).cursor).toBe('deleted')
+  expect(constrained.sources.info(source).issue).toMatch(/quota/i)
+  const database = new DatabaseSync(path,{readOnly:true})
   try {
-    constrained.append(
-      { source, generation: access.generation, retention: access.retention },
-      null,
-      { cursor: 'blocked', more: false, events: [] }
-    )
-    throw new Error('The quota guard did not block the collection commit.')
-  } catch (error) {
-    expect(error).toMatchObject({ code: 'CONTEXT_STORAGE_QUOTA_EXCEEDED' })
-  }
-  expect(constrained.inspectStorage().facts).toEqual(before.facts)
+    expect(database.prepare('SELECT count(*) AS count FROM personal_signals WHERE native=?').get('removed-2')?.count).toBe(1)
+    expect(database.prepare('SELECT count(*) AS count FROM personal_signals WHERE native=?').get('new')?.count).toBe(0)
+  } finally { database.close() }
+  constrained.append(appendAccess,'deleted',{cursor:'empty-after-quota',more:false,events:[]})
+  expect(constrained.sources.checkpoint(source).cursor).toBe('empty-after-quota')
+  expect(constrained.sources.info(source).issue).toBeNull()
+  constrained.append(appendAccess,'empty-after-quota',{cursor:'live-only',more:false,events:[live('live-only')]})
+  expect(constrained.sources.checkpoint(source).cursor).toBe('empty-after-quota')
+  expect(constrained.sources.info(source).issue).toMatch(/quota/i)
+  constrained.append(appendAccess,'empty-after-quota',{cursor:'empty-final',more:false,events:[]})
+  expect(constrained.sources.checkpoint(source).cursor).toBe('empty-final')
+  expect(constrained.sources.info(source).issue).toBeNull()
+  expect(constrained.inspectStorage().facts).toMatchObject({
+    ...before.facts,
+    personalSignals: before.facts.personalSignals + 2
+  })
   constrained.close()
 }, 30000)
+
+it('validates access, receiving and cursor before writing Context facts', () => {
+  const path = join(root(), 'append-guards.sqlite')
+  const store = initialize(path)
+  const access = store.sources.access(source)
+  expect(() => store.append({ source, generation: access.generation + 1, retention: access.retention },null,
+    { cursor:'denied-generation',more:false,events:[live('denied-generation')] })).toThrow()
+  const paused = store.grant({ userId:'local',subscriptionId:'paused',source,target,receiving:false },'mote')
+  expect(() => store.append({ source, subscriptionId:paused.subscriptionId, deliveryRevision:paused.deliveryRevision },null,
+    { cursor:'denied-receiving',more:false,events:[live('denied-receiving')] })).toThrow()
+  const active = store.grant({ userId:'local',subscriptionId:'active',source,target:{...target,spaceId:'active'} },'mote')
+  expect(() => store.append({ source, subscriptionId:active.subscriptionId, deliveryRevision:active.deliveryRevision },'stale',
+    { cursor:'denied-cursor',more:false,events:[live('denied-cursor')] })).toThrow()
+  const database = new DatabaseSync(path,{readOnly:true})
+  try {
+    expect(database.prepare('SELECT count(*) AS count FROM signals WHERE native IN (?,?,?)')
+      .get('denied-generation','denied-receiving','denied-cursor')?.count).toBe(0)
+  } finally { database.close() }
+  store.close()
+})
+
+it('uses no default quota, keeps control writes available over an explicit quota and avoids inspect counts on append', () => {
+  const path = join(root(), 'control.sqlite')
+  const store = initialize(path)
+  const inspected = vi.spyOn(store,'inspectStorage')
+  const access = store.sources.access(source)
+  store.append({ source, generation: access.generation, retention: access.retention },null,
+    { cursor:'default',more:false,events:[live('default-live')] })
+  expect(inspected).not.toHaveBeenCalled()
+  store.close()
+
+  const constrained = new ContextStore(path,1)
+  const prepared = vi.spyOn(DatabaseSync.prototype,'prepare')
+  const constrainedAccess = constrained.sources.access(source)
+  prepared.mockClear()
+  constrained.append({ source, generation: constrainedAccess.generation, retention: constrainedAccess.retention },'default',
+    { cursor:'probe',more:false,events:[] })
+  expect(prepared.mock.calls.some(([sql]) => String(sql).includes('SELECT count(*)'))).toBe(false)
+  prepared.mockRestore()
+  const grant = constrained.grant({ userId:'local',subscriptionId:'control',source,target },'mote')
+  const action = constrained.approve(grant,{ operationId:'pending',source,text:'draft' },false)
+  expect(action.status).toBe('approved')
+  expect(constrained.claim(grant,'pending')).toBe(true)
+  constrained.sent(grant,'pending','message')
+  constrained.review(grant,1)
+  expect(constrained.revoke('control').active).toBe(false)
+  expect(constrained.action(constrained.get('control').subscription,'pending').status).toBe('sent')
+  constrained.close()
+})
 
 it('captures both Host Context databases and reports a later missing member', async () => {
   const directory = root()
@@ -147,4 +215,43 @@ it('captures both Host Context databases and reports a later missing member', as
   expect(second.gaps).toEqual(expect.arrayContaining([
     expect.objectContaining({ memberId: 'mote-schedule-threads.sqlite', code: 'RECOVERY_SOURCE_MEMBER_MISSING' })
   ]))
+})
+
+it('restores a missing Context database without reviving old grants or Hook authority', async () => {
+  const directory = root()
+  const contextPath = join(directory, 'user-context.sqlite')
+  const store = initialize(contextPath)
+  const grant = store.grant({ userId:'local',subscriptionId:'old-active',source,target },'mote')
+  const database = new DatabaseSync(contextPath)
+  database.exec(`
+    CREATE TABLE context_ready(
+      id INTEGER PRIMARY KEY, scope TEXT NOT NULL, at INTEGER NOT NULL, subscription TEXT NOT NULL,
+      schedule TEXT NOT NULL, submission TEXT NOT NULL, through INTEGER NOT NULL);
+    CREATE TABLE context_hooks(subscription TEXT PRIMARY KEY, through INTEGER NOT NULL);
+    INSERT INTO context_hooks VALUES ('old-active',1);
+    CREATE TABLE hook_watches(subscription TEXT PRIMARY KEY, since INTEGER NOT NULL, cursor TEXT, more INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL, issue TEXT);
+    INSERT INTO hook_watches(subscription,since,due) VALUES ('old-active',1,0);
+  `)
+  database.prepare('INSERT INTO actions(id,subscription,body,status) VALUES (?,?,?,?)')
+    .run('pending-operation','old-active','draft','unknown')
+  database.close()
+
+  const recoverySource = createHostContextStorageRecoverySource(directory)
+  const capture = await recoverySource.capture(join(directory,'capture-before-revoke'))
+  const member = capture.members.find(item => item.id === 'user-context.sqlite')!
+  store.revoke('old-active')
+  store.close()
+  rmSync(contextPath)
+  const digest = await hashRecoveryFile(member.file)
+  await expect(recoverySource.restoreMissing!({ ...member, sha256:digest.sha256, operationId:'restore-old-context' })).resolves.toBe('restored')
+
+  const recovered = new ContextStore(contextPath)
+  expect(recovered.get('old-active').subscription.active).toBe(false)
+  expect(recovered.action(recovered.get('old-active').subscription,'pending-operation').status).toBe('unknown')
+  const restored = new DatabaseSync(contextPath,{readOnly:true})
+  try {
+    expect(restored.prepare('SELECT count(*) AS count FROM context_hooks').get()?.count).toBe(0)
+    expect(restored.prepare('SELECT count(*) AS count FROM hook_watches').get()?.count).toBe(0)
+  } finally { restored.close() }
+  recovered.close()
 })
