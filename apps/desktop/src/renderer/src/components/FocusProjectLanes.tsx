@@ -4,7 +4,8 @@ import { HostBadge } from './HostBadge'
 import { FocusLaneHeadingMenu } from './FocusLaneHeadingMenu'
 import { hostIdentityProjection } from '../lib/region-execution-host'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref, type ComponentProps, type SyntheticEvent, type CSSProperties } from 'react'
+import { shallow } from 'zustand/shallow'
+import { memo, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref, type ComponentProps, type SyntheticEvent, type CSSProperties } from 'react'
 import type { TopicCategory } from '@agentmux/core/control'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { focusProjectKey, focusLaneProjectKey, type FocusRetainedProject } from '../lib/focus-project-lanes'
@@ -16,7 +17,7 @@ import { FocusProjectLauncherButton } from './FocusProjectLauncher'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import type { FocusLaneOrigin } from '../lib/focus-lane-origin'
 import { FocusSavedTaskRow } from './FocusSavedTaskRow'
-import { focusCollectionTopicCount, focusScanOrderKey, focusScanPreferenceKey, focusScanProjectKey, type FocusScanLane } from '../lib/focus-collection-lanes'
+import { focusCollectionTopicCount, focusScanOrderKey, focusScanPreferenceKey, focusScanProjectKey, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { categorySpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
@@ -135,6 +136,52 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
   }
   const changeIcon = (target: SpaceIconTarget) => { captureInvoker(); setIconTarget(target) }
   const renameCategory = (target: TopicCategory) => { captureInvoker(); setCategoryTarget(target) }
+  const zoneActions = useRef({ onSelect, changeIcon, renameCategory })
+  const previousHeadings = useRef(new Map<string, { facts: ReturnType<typeof zoneFacts>; heading: FocusTopicHeading }>())
+  const headings: typeof previousHeadings.current = new Map()
+  useLayoutEffect(() => {
+    previousHeadings.current = headings
+    zoneActions.current = { onSelect, changeIcon, renameCategory }
+  })
+  // Only project the menu target and displayed facts. Agent membership and ranks
+  // change on status updates and must neither invalidate nor be retained by tags.
+  function zoneFacts(zone: FocusScanLane) {
+    const origin = origins?.get(zone.id)
+    const projectKey = focusLaneProjectKey(zone)
+    return { id: zone.id, name: zone.name, path: zone.path, hostId: zone.hostId, workspaceId: zone.workspaceId,
+      projectWorkspaceId: zone.projectWorkspaceId, ...(zone.objectKind ? { objectKind: zone.objectKind } : {}), resourceMenus,
+      projectKey, current: zone.id === currentLaneId, selected: selectedProjectKey === projectKey,
+      label: zone.labels.slice(1).join(' / ') || 'Root', summary: zone.summary,
+      title: [zone.name, displayPath(zone.path, zone.hostId), zone.summary, origin?.label, ...(origin?.locations ?? []), ...(origin?.addresses ?? [])].filter(Boolean).join('\n'),
+      unknown: origin?.kind === 'unknown', locationUnconfirmed: zone.locationUnconfirmed, recovery: zone.recovery }
+  }
+  function zoneHeading(lane: FocusScanLane) {
+    const facts = zoneFacts(lane)
+    const previous = previousHeadings.current.get(lane.id)
+    const entry = previous && shallow(previous.facts, facts) ? previous : { facts, heading: renderZoneHeading(facts) }
+    headings.set(lane.id, entry)
+    return entry.heading
+  }
+  function renderZoneHeading(zone: ReturnType<typeof zoneFacts>): FocusTopicHeading {
+    const control = <FocusLaneHeadingMenu enabled={zone.resourceMenus} lane={zone} onRename={target => zoneActions.current.renameCategory(target)} onChangeIcon={target => zoneActions.current.changeIcon(target)}>
+      <button type="button" className="focus-project-lanes__axis focus-zone-heading__axis" data-focus-project-scope-control
+        aria-current={zone.current ? 'location' : undefined} aria-pressed={zone.selected}
+        title={zone.title} onClick={() => zoneActions.current.onSelect(zone.projectKey)}>
+        <ThemeObjectBranchIcon size={11} /><span className="focus-project-lanes__label"><strong>{zone.label}</strong></span>
+      </button>
+    </FocusLaneHeadingMenu>
+    const notice = zone.unknown || zone.locationUnconfirmed || zone.recovery !== null
+      ? <span className="focus-zone-notice" data-focus-zone-notice={zone.id} key={zone.id} title={zone.name}>
+        <span className="focus-zone-notice__name">{zone.label} · </span>
+        {zone.unknown ? <span className="focus-project-lanes__source">Source unknown</span> : null}
+        {zone.locationUnconfirmed ? <span className="focus-project-lanes__recovery">Location unconfirmed</span> : null}
+        {zone.recovery ? <span className="focus-project-lanes__recovery">{zone.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}
+      </span> : undefined
+    return { id: zone.id, name: zone.label, kind: 'worktree', summary: zone.summary, notice,
+      section: <span className="focus-zone-heading" data-focus-zone-id={zone.id} key={zone.id}>{control}{notice}
+        {zone.summary ? <span className="focus-project-lanes__summary" title={zone.summary}>{zone.summary}</span> : null}</span>,
+      tagContent: <span className="focus-zone-heading" data-focus-zone-id={zone.id} key={zone.id}>{control}</span> }
+  }
   const returnFocus = () => invoker.current?.isConnected ? invoker.current : null
   const descriptionId = useId()
   const [collapsed, setCollapsed] = useState<ReadonlyMap<string, boolean>>(() => new Map())
@@ -202,32 +249,9 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
         const containerKey = frame.project ? focusZoneContainerKey('project', first.hostId, first.projectId)
           : category ? focusZoneContainerKey('collection', category.hostId, category.spaceId) : null
         const mode = focusZonePresentation(containerKey, frame.project ? 'project' : 'collection', resourceMenus ? zonePreferences : undefined, resourceMenus ? authoredTopicPresentation : undefined)
-        const zoneHeadings = new Map(frame.lanes.map(zone => {
-          const zoneName = zone.labels.slice(1).join(' / ') || 'Root'
-          const control = <FocusLaneHeadingMenu enabled={resourceMenus} lane={zone} onRename={renameCategory} onChangeIcon={changeIcon}>
-            <button type="button" className="focus-project-lanes__axis focus-zone-heading__axis" data-focus-project-scope-control
-              aria-current={zone.id === currentLaneId ? 'location' : undefined} aria-pressed={selectedProjectKey === focusLaneProjectKey(zone)}
-              title={[zone.name, displayPath(zone.path, zone.hostId), zone.summary, origins?.get(zone.id)?.label, ...(origins?.get(zone.id)?.locations ?? []), ...(origins?.get(zone.id)?.addresses ?? [])].filter(Boolean).join('\n')} onClick={() => onSelect(focusLaneProjectKey(zone))}>
-              <ThemeObjectBranchIcon size={11} /><span className="focus-project-lanes__label"><strong>{zoneName}</strong></span>
-            </button>
-          </FocusLaneHeadingMenu>
-          const hasNotice = origins?.get(zone.id)?.kind === 'unknown' || zone.locationUnconfirmed || zone.recovery !== null
-          const notice = hasNotice ? <span className="focus-zone-notice" data-focus-zone-notice={zone.id} key={zone.id} title={zone.name}>
-            <span className="focus-zone-notice__name">{zoneName} · </span>
-            {origins?.get(zone.id)?.kind === 'unknown' ? <span className="focus-project-lanes__source">Source unknown</span> : null}
-            {zone.locationUnconfirmed ? <span className="focus-project-lanes__recovery">Location unconfirmed</span> : null}
-            {zone.recovery ? <span className="focus-project-lanes__recovery">{zone.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}
-          </span> : undefined
-          return [zone.id, {
-            section: <span className="focus-zone-heading" data-focus-zone-id={zone.id} key={zone.id}>{control}{notice}
-              {zone.summary ? <span className="focus-project-lanes__summary" title={zone.summary}>{zone.summary}</span> : null}</span>,
-            tag: <span className="focus-zone-heading" data-focus-zone-id={zone.id} key={zone.id}>{control}</span>,
-            notice
-          }] as const
-        }))
         const references = (field: 'contextRefs' | 'activeAgentRefs') => [...new Map(frame.lanes.flatMap(zone => zone[field]).map(ref => [JSON.stringify([ref.hostId, ref.id]), ref])).values()]
         const scanLanes: readonly FocusScanLane[] = frame.project ? [{ ...first, id: frame.key, labels: [name], name,
-          zones: frame.lanes, zoneHeadings, zonePresentation: mode, contextRefs: references('contextRefs'), activeAgentRefs: references('activeAgentRefs'),
+          zones: frame.lanes, zoneHeadings: new Map(frame.lanes.map(zone => [zone.id, zoneHeading(zone)])), zonePresentation: mode, contextRefs: references('contextRefs'), activeAgentRefs: references('activeAgentRefs'),
           summary: null, recovery: null, lastActivityAt: activityAt }] : [{ ...first, ...(resourceMenus ? { zonePresentation: mode } : {}) }]
         const layout = frame.project ? {
           containerKey, name, presentation: mode, defaultPresentation: focusZonePresentation(null, 'project', undefined)

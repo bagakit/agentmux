@@ -28,7 +28,9 @@ export function FocusScanLaneContent({ lane, icons, contexts, ordinary = context
   observedGroupChange?: (key: string) => FocusGroupObservation | undefined
   renderCards(contexts: readonly FocusContext[], columns: number, changes: FocusGroupChanges, topics?: ReadonlyMap<string, FocusTopicHeading>, sections?: ReadonlyMap<string, FocusTopicHeading>, rows?: ReadonlyMap<string, FocusCreationRow>, onToggle?: (key: string) => void): ReactNode
 }) {
-  const topics = useMemo(() => focusCollectionTopics(lane, icons), [lane.collection, lane.zones, lane.zoneHeadings, icons])
+  const previousTopics = useRef<ReturnType<typeof focusCollectionTopics> | undefined>(undefined)
+  const topics = useMemo(() => focusCollectionTopics(lane, icons, previousTopics.current), [lane.collection, lane.zones, lane.zoneHeadings, icons])
+  useLayoutEffect(() => { previousTopics.current = topics }, [topics])
   const organization = lane.zonePresentation ?? topicPresentation
   const organized = Boolean(lane.collection || lane.zones)
   const groupsRef = useRef<HTMLDivElement>(null)

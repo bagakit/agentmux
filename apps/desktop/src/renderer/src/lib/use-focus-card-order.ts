@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef } from 'react'
+import { useCallback, useLayoutEffect, useReducer, useRef } from 'react'
 import { isKnownAgentTime } from '@agentmux/core/agent-time'
 import type { FocusBucket, FocusContext } from './focus-context'
 import { focusContextIdentityKey } from './focus-context-identity'
@@ -70,9 +70,9 @@ export function useFocusCardOrder(rows: readonly FocusContext[], visible: boolea
   function unreadGroupChange(change: FocusGroupChange | undefined) {
     return visible && change && change.order > visitStart && !seen.current.has(change) ? change : undefined
   }
-  function acknowledgeGroupChange(change: FocusGroupChange) {
+  const acknowledgeGroupChange = useCallback((change: FocusGroupChange) => {
     seen.current.add(change)
     refresh()
-  }
+  }, [])
   return { compareCards, observedGroupChange, unreadGroupChange, acknowledgeGroupChange }
 }

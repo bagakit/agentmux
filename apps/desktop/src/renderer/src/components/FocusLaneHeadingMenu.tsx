@@ -17,9 +17,11 @@ import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 const CollectionIcon = semanticIconComponent('object.folder')
 
+type HeadingLane = Pick<FocusScanLane, 'workspaceId' | 'projectWorkspaceId' | 'hostId' | 'path' | 'objectKind' | 'collection'>
+
 /** Only the heading is a trigger. Agent cards retain their own original menu. */
 export function FocusLaneHeadingMenu({ lane, children, enabled = false, collapsed = false, onToggleCollection, onChangeIcon, onRename }: {
-  lane: FocusScanLane; children: ReactNode; enabled?: boolean; collapsed?: boolean; onToggleCollection?(): void
+  lane: HeadingLane; children: ReactNode; enabled?: boolean; collapsed?: boolean; onToggleCollection?(): void
   onChangeIcon(target: SpaceIconTarget): void; onRename(category: TopicCategory): void
 }) {
   if (!enabled) return children
@@ -30,7 +32,7 @@ export function FocusLaneHeadingMenu({ lane, children, enabled = false, collapse
 }
 
 function ProjectHeadingMenu({ lane, children, onChangeIcon }: {
-  lane: FocusScanLane; children: ReactNode; onChangeIcon(target: SpaceIconTarget): void
+  lane: HeadingLane; children: ReactNode; onChangeIcon(target: SpaceIconTarget): void
 }) {
   const displayPath = usePathDisplay()
   const config = useAppStore(state => state.config)
@@ -47,7 +49,7 @@ function ProjectHeadingMenu({ lane, children, onChangeIcon }: {
 }
 
 function CollectionHeadingMenu({ lane, children, collapsed, onToggle, onChangeIcon, onRename }: {
-  lane: FocusScanLane; children: ReactNode; collapsed: boolean; onToggle?: (() => void) | undefined
+  lane: HeadingLane; children: ReactNode; collapsed: boolean; onToggle?: (() => void) | undefined
   onChangeIcon(target: SpaceIconTarget): void; onRename(category: TopicCategory): void
 }) {
   const menu = useSpaceObjectMenu()
@@ -62,7 +64,7 @@ function CollectionHeadingMenu({ lane, children, collapsed, onToggle, onChangeIc
 }
 
 function CollectionHeadingMenuItems({ lane, collapsed, onToggle, onChangeIcon, onRename, changeIcon }: {
-  lane: FocusScanLane; collapsed: boolean; onToggle?: (() => void) | undefined
+  lane: HeadingLane; collapsed: boolean; onToggle?: (() => void) | undefined
   onChangeIcon(target: SpaceIconTarget): void; onRename(category: TopicCategory): void; changeIcon(callback: () => void): void
 }) {
   const config = useAppStore(state => state.config)

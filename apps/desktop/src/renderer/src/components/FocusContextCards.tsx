@@ -248,16 +248,12 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const shortcut = pin?.mode === 'both'
     const primary = !shortcut
     const change = groupChanges?.forCard(context)
-    const select = change ? (id: string, click?: WorkfaceClickTiming) => {
-      groupChanges?.acknowledge(change)
-      onSelect(id, click)
-    } : onSelect
     const key = contextKey(context)
     const requested = primary && revealRequest?.pending && (context.control?.hostId ?? context.hostId) === revealRequest.hostId && (context.control?.agentSessionId ?? context.id) === revealRequest.agentSessionId &&
       (revealRequest.presentationSessionId === undefined || revealRequest.presentationSessionId === context.id)
     const goals = goalLinks.get(focusGoalCardKey(context.hostId, context.id))
     const selected = selectedKey === undefined ? selectedId === context.id : selectedKey === key
-    const sourceKey = focusTopicContextKey(context.hostId, context.id), topic = topics?.get(sourceKey), section = sections?.get(sourceKey)
+    const sourceKey = focusTopicContextKey(context.hostId, context.id), topic = topics?.get(sourceKey), heading = sections?.get(sourceKey)
     const isSearchActive = Boolean(primary && activeSearchKey && activeSearchKey === sourceKey)
     const interactionAt = interactionTimes?.get(sourceKey)
     const branch = creationRows?.get(key)
@@ -271,7 +267,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       : undefined
     const listCreationPorts = list && Boolean(creationRelatedKeys?.has(key) || (selected && creationRelatedKeys?.size))
     const listCreationMark = listCreationPorts || Boolean(incoming && !branch?.depth && !branch?.childCount)
-    return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
+    return <Fragment key={key}>{heading ? <div className="focus-topic-section" data-focus-topic-section={heading.kind === 'worktree' ? undefined : heading.id} aria-label={`${heading.kind === 'worktree' ? 'Zone' : 'Topic'} · ${heading.name}`} data-focus-zone-section={heading.kind === 'worktree' ? heading.id : undefined}>{heading.section ?? <FocusTopicLabel topic={heading} />}</div> : null}
     <FocusCardSlot cardKey={key} register={register} requested={Boolean(requested)} visible={visible}
       context={context} list={list} pinGroup={pinGroup} pinKey={pin?.key} pinMode={pin?.mode}
       renderPin={pinPlacement?.renderPin} onOpenPin={pinPlacement?.onOpen} onUnpin={pinPlacement?.onUnpin}
@@ -283,7 +279,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       onToggleCreation={branch ? onToggleCreation : undefined} onOpenRelated={branch ? onOpenRelated : undefined}
       checked={deriveSelection?.has(key)} onToggleDerive={onToggleDerive}
       menuSelection={deriveSelection && deriveSelection.size > 1 && deriveSelection.has(key) ? deriveSelection : undefined}
-      change={change} showGroupChanges={Boolean(groupChanges)} onSelect={select} /></Fragment>
+      change={change} onAcknowledge={groupChanges?.acknowledge} onSelect={onSelect} /></Fragment>
   })}</div>
 }
 
@@ -308,7 +304,7 @@ type CardProps = Pick<ComponentProps<typeof FocusContextCardBody>,
   related: boolean
   checked: boolean | undefined
   change: FocusGroupChange | undefined
-  showGroupChanges: boolean
+  onAcknowledge: ((change: FocusGroupChange) => void) | undefined
   onToggleCreation: ((key: string) => void) | undefined
   onOpenRelated: ((context: FocusContext) => void) | undefined
   onToggleDerive: ((context: FocusContext) => void) | undefined
@@ -318,13 +314,17 @@ type CardProps = Pick<ComponentProps<typeof FocusContextCardBody>,
  * whole lane or a fresh pin element here would wake every slot on a single change. */
 const FocusCardSlot = memo(function FocusCardSlot({
   cardKey, register, requested, visible, pinKey, pinMode, renderPin, onOpenPin, cardHeight, heat, branch, hasTree, related, checked,
-  change, showGroupChanges, onToggleCreation, onOpenRelated, onToggleDerive, incomingKind, incomingTitle, ...body
+  change, onAcknowledge, onToggleCreation, onOpenRelated, onToggleDerive, incomingKind, incomingTitle, ...body
 }: CardProps) {
   const { context, selected, searchActive: isSearchActive, searchOptionId: activeSearchId, list,
     topic, goalLinks: goals, interactionAt, createdAgents, listCreationMark, onSelect } = body
   const incoming = incomingKind && incomingTitle ? { kind: incomingKind, title: incomingTitle } : undefined
   const pinControl = pinMode && renderPin?.(pinMode, context)
-  const select = onOpenPin ? (_id: string, click?: WorkfaceClickTiming) => onOpenPin(context, click) : onSelect
+  const select = onOpenPin ? (_id: string, click?: WorkfaceClickTiming) => onOpenPin(context, click)
+    : change ? (id: string, click?: WorkfaceClickTiming) => {
+      onAcknowledge?.(change)
+      onSelect(id, click)
+    } : onSelect
   const shortcut = pinMode === 'both'
   const primary = !shortcut
   const [state, setState] = useState<CardState>('pending')
@@ -350,7 +350,7 @@ const FocusCardSlot = memo(function FocusCardSlot({
         }
       }} onAnimationStart={() => { change.presented = true }} />
     </span>
-    : showGroupChanges ? emptyGroupChangeSlot : null
+    : onAcknowledge ? emptyGroupChangeSlot : null
   const { style: placement, ...branchAttributes } = focusCreationRowAttributes(branch)
   const branchStyle = list ? { ...placement, minHeight: cardHeight }
     : { display: 'flex', flexDirection: 'column', minHeight: `var(--focus-card-min-height, ${cardHeight}px)` } as CSSProperties
