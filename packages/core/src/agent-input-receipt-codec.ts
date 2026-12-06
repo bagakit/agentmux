@@ -1,4 +1,5 @@
 import { parseInputInitialization } from './agent-initialization.js'
+import { nativeInputCorrelationKey } from './native-input-correlation.js'
 import { parseAgentInputHandoff } from './agent-input-handoff.js'
 import { AgentMuxError } from './errors.js'
 import { dequal } from 'dequal'
@@ -27,13 +28,14 @@ export function parseAgentInputSubmissionReceipt(value: unknown): AgentInputSubm
   wireMember(control.state, ['enabled', 'stopped-before-dispatch', 'dispatch-authorized']); wireTimestamp(control.at)
   if (control.state === 'dispatch-authorized') wireString(control.gateId)
   else if (control.gateId !== undefined) wireFail()
-  if (control.handoff !== undefined) {
-    if (control.state !== 'dispatch-authorized') wireFail()
-    parseAgentInputHandoff(control.handoff)
-  }
+  if (control.handoff !== undefined && control.state !== 'dispatch-authorized') wireFail()
+  const carrier = control.handoff === undefined ? undefined : parseAgentInputHandoff(control.handoff).carrier
   if (control.deliveryKey !== undefined) {
     if (control.state !== 'dispatch-authorized') wireFail()
     const delivery = validateAgentInputDeliveryKey(key, control.deliveryKey)
+    // A changed delivery must agree with the native plan even if the
+    // admission read is still pending. Correlation alone never proves acceptance.
+    if (carrier?.kind === 'native' && !dequal(nativeInputCorrelationKey(carrier.plan.clientCorrelation ?? ''), delivery)) wireFail()
     if (delivery.attemptId !== (control.retry as import('./agent-input-wait.js').AgentInputRetry | undefined)?.attemptId) wireFail()
   }
   if (control.retry !== undefined && validateAgentInputRetry(key, control.retry).previousWaitGeneration >= ref.waitGeneration) wireFail()

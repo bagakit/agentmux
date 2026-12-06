@@ -45,8 +45,8 @@ export function parseAgentInputMailboxItem(value: unknown, agentSessionId: strin
         { ...admission, expectedRun: deliveryKey.expectedRun })) fail()
       const source = object(intent.source, ['kind', 'prompt', 'agentMuxNote', 'authorHuman', 'recoveryAuthorization', 'sourceChannel', 'sourceDevice', 'messageId', 'originalControlOperationId', 'inputContext', 'inputContextSource', 'inputContextCaptureProof', 'inputImages', 'authorProfile', 'promptWire', 'representation', 'backgroundPriority'])
       // The receipt codec already binds each same-Run retry to its original
-      // logical key and typed predecessor. Only Run rebinding has manual-author
-      // eligibility; a fresh transport identity alone does not change the target.
+      // logical key and typed predecessor. Rebinding changes only the delivery
+      // Run. The original directed intent and envelope above stay immutable.
       const rebound = receipt?.control.deliveryKey && deliveryKey.expectedRun.runId !== key.expectedRun.runId
       if (source.kind === 'prompt') {
         if (source.representation !== undefined || rebound && (!isHumanPromptAdmission(admission.kind) ||
@@ -73,7 +73,10 @@ export function parseAgentInputMailboxItem(value: unknown, agentSessionId: strin
         string(source.originalControlOperationId)
         const message = object(entry.message, ['schema', 'messageId', 'operationId', 'createdAt', 'sender', 'recipient', 'threadId', 'correlationId', 'replyTo', 'workspaceId', 'senderSessionId', 'senderRunId', 'recipientSessionId', 'recipientRunId', 'body', 'channelProfile', 'channelQuote'])
         const envelope = validateAgentMuxMessageEnvelope(message as unknown as Parameters<typeof validateAgentMuxMessageEnvelope>[0])
-        if (rebound && (admission.kind !== 'manual-actor' || envelope.sender.kind !== 'external' && envelope.sender.kind !== 'human')) fail()
+        // A live external grant can continue any directed message. The original
+        // envelope still addresses the first Run, including for native delivery.
+        if (rebound && envelope.sender.kind !== 'external' &&
+            !(envelope.sender.kind === 'human' && admission.kind === 'manual-actor')) fail()
         if (!messageInputWireMatches(envelope, source)) fail()
         if (key.kind !== 'message' || envelope.messageId !== key.messageId || envelope.operationId !== source.originalControlOperationId ||
           envelope.recipientSessionId !== key.agentSessionId || envelope.recipientRunId !== key.expectedRun.runId || receipt && receipt.originalControlOperationId !== envelope.operationId) fail()
