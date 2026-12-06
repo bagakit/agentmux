@@ -1258,8 +1258,8 @@ function BrowserPaneContent({
           onOpenTimeline={() => openOperationTimeline(key)}
           onOpenChange={setMenuOpen}
         />
-        <button type="button" className="browser-toolbar__discussion" ref={visible ? discussion.buttonRef : undefined} aria-label="Message Browser operator"
-          title="Send an opinion to the original Agent" onClick={event => { discussionOrigin.current = key; discussion.open(event.currentTarget, undefined, traceAnchors.current.get(key)) }}>{discussion.button}</button>
+        <button type="button" className="browser-toolbar__discussion" ref={visible ? discussion.buttonRef : undefined} aria-label={discussion.label}
+          title={discussion.label} onClick={event => { discussionOrigin.current = key; discussion.open(event.currentTarget, undefined, traceAnchors.current.get(key)) }}>{discussion.button}</button>
         {capture.toolbarActions(toolbar)}
         {toolbar?.devTools ? (
           <button
@@ -1505,6 +1505,7 @@ function BrowserPaneContent({
           {taskAsset && tab.demonstration?.draft && !pendingTaskSource ? <button type="button" className="browser-rsi-button browser-rsi-button--quiet"
             disabled={taskBusy || demonstrationBusy || tab.demonstration.draft.status === 'recording'} onClick={event => void importTaskAsset(event)}>Edit current demonstration</button> : null}
           <BrowserTaskAssetEditor
+            agentHoldsPage={tab.control?.owner === 'agent'}
             dialogTypes={tab.dialogTypes}
             asset={taskAsset}
             assets={tab.taskAssets?.assets ?? []}
