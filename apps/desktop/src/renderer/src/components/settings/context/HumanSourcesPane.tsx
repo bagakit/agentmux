@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
 import type { ContextSource, HumanSource, UserContextParamsMap } from '@agentmux/core'
@@ -86,7 +86,11 @@ function AddSource({ active, initialAdapter, initialAccountId, initialFile, onSa
   </fieldset>
 }
 
-function SourceRow({ initial }: { initial: HumanSource }) {
+function sourceKey({ source }: HumanSource) {
+  return JSON.stringify([source.adapterId, source.accountId, source.channelId])
+}
+
+function SourceRow({ initial, visible, pinned, retain }: { initial: HumanSource; visible: boolean; pinned: boolean; retain(item: HumanSource, keep: boolean): void }) {
   const [item, update] = useState(initial)
   const { source, enabled, continuous = false, issue, more, range, retention } = item
   const [tool, setTool] = useState<'account' | 'policy' | 'history' | 'range' | 'cancel'>()
@@ -94,12 +98,29 @@ function SourceRow({ initial }: { initial: HumanSource }) {
   const [draft, setDraft] = useState({ from: '', to: '' })
   const requested = parseRange(draft)
   const action = useSettingsSave()
+  const [observed, setObserved] = useState(initial)
+  const [base, setBase] = useState(initial.revision)
+  const editing = tool === 'policy' || tool === 'range'
+  const changed = editing && item.revision !== base
+  const keep = editing || action.saving || !!action.error
+  useLayoutEffect(() => {
+    if (visible && keep !== pinned) retain(item, keep)
+  }, [visible, item, keep, pinned, retain])
+  // The keyed row stays mounted only for a draft or an outstanding operation. Hidden
+  // rows render no account, history or capability readers.
+  if (!visible) return null
+  if (observed !== initial) {
+    setObserved(initial)
+    if (!action.saving) update(initial)
+  }
   function choose(next?: typeof tool) {
     action.resolve()
+    setBase(item.revision)
     setPolicy({ enabled, continuous, retention })
     setTool(tool === next ? undefined : next)
   }
   function collect(options: Pick<UserContextParamsMap['context.collect'], 'range' | 'restartWindow'> = {}) {
+    if (changed) return
     void action.run(async () => {
       const result = await api.userContext.call('context.collect', { source, expectedRevision: item.revision, ...options })
       setTool(undefined)
@@ -107,6 +128,7 @@ function SourceRow({ initial }: { initial: HumanSource }) {
     })
   }
   function save(next: Policy, cancelRange?: NonNullable<typeof range>) {
+    if (changed) return
     void action.run(async () => {
       update(await api.userContext.call('context.source', { source, ...next, expectedRevision: item.revision, ...(cancelRange && { cancelRange }) }))
       setTool(undefined)
@@ -124,7 +146,11 @@ function SourceRow({ initial }: { initial: HumanSource }) {
       {' · '}{item.coverage === 'partial' ? 'Partial coverage' : 'Coverage unconfirmed'}{more && ' · More available'}</p>
     {range && <p>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
     {issue && <p role="alert">{issue}</p>}
-    <fieldset disabled={action.saving}>
+    {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
+      <Button onClick={() => { setBase(item.revision); action.resolve() }}>Keep draft on current revision</Button>
+      <Button onClick={() => choose()}>Use saved settings</Button>
+    </p>}
+    <fieldset disabled={action.saving || changed}>
       <div className="context-actions">
         {enabled && <Button variant="primary" onClick={() => collect()}>
           {issue ? 'Retry page' : more ? 'Collect next page' : pendingRange ? 'Resume backfill' : 'Collect now'}
@@ -142,7 +168,7 @@ function SourceRow({ initial }: { initial: HumanSource }) {
       {tool === 'policy' && <div className="context-detail">
         <PolicyFields adapterId={source.adapterId} value={policy} onChange={setPolicy} />
         <div className="context-actions">
-          <Button variant="primary" disabled={policy.enabled === enabled && policy.continuous === continuous && policy.retention === retention} onClick={() => save(policy)}>Save changes</Button>
+          <Button variant="primary" disabled={changed || policy.enabled === enabled && policy.continuous === continuous && policy.retention === retention} onClick={() => save(policy)}>Save changes</Button>
           <Button onClick={() => choose()}>Cancel</Button>
         </div>
       </div>}
@@ -152,7 +178,7 @@ function SourceRow({ initial }: { initial: HumanSource }) {
         <p>Read one page for these dates. Regular collection keeps its place.</p>
         <ContextRange value={draft} onChange={setDraft} />
         <div className="context-actions">
-          <Button variant="primary" disabled={!requested} onClick={() => requested && collect({ range: requested })}>Collect date range</Button>
+          <Button variant="primary" disabled={changed || !requested} onClick={() => requested && collect({ range: requested })}>Collect date range</Button>
           <Button onClick={() => choose()}>Cancel</Button>
         </div>
       </div>}
@@ -175,6 +201,28 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   const [adding, add] = useState(false)
   const [saved, setSaved] = useState<HumanSource & { existing?: true }>()
   const { page, error, reload } = useContextRead(active, 'context.sources', after ? { after } : {})
+  const [retained, setRetained] = useState(new Map<string, HumanSource>())
+  const retain = useCallback((item: HumanSource, keep: boolean) => {
+    const key = sourceKey(item)
+    setRetained(current => {
+      if (keep ? current.get(key) === item : !current.has(key)) return current
+      const next = new Map(current)
+      if (keep) next.set(key, item)
+      else next.delete(key)
+      return next
+    })
+  }, [])
+  const visible = new Map<string, HumanSource>()
+  if (active && page) {
+    if (saved?.existing) visible.set(sourceKey(saved), saved)
+    for (const item of page.sources) visible.set(sourceKey(item), item)
+  }
+  const rows = new Map(visible)
+  for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
+  function changePage(cursor?: ContextSource) {
+    setSaved(undefined)
+    move(cursor)
+  }
   return <div className="settings-pane-stack context-settings">
     <ContextScene scene="sources" />
     <section>
@@ -189,12 +237,12 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         onSaved={value => { setSaved(value); add(false); reload() }} />}
       {saved?.existing ? <p role="status">Already saved. No changes made to <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>. Review the original settings before editing.</p> : saved && <p role="status">Saved <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>.</p>}
       {!active ? null : error ? <p role="alert" className="context-notice">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
-        !page.sources.length && !saved?.existing ? !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p> :
-          <ul>{(saved?.existing && !page.sources.some(row => JSON.stringify(row.source) === JSON.stringify(saved.source))
-            ? [saved, ...page.sources] : page.sources).map(item => <SourceRow key={JSON.stringify(item.source)} initial={item} />)}</ul>}
+        !visible.size && !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p>}
+      <ul>{[...rows].map(([key, item]) =>
+        <SourceRow key={key} initial={item} visible={visible.has(key)} pinned={retained.has(key)} retain={retain} />)}</ul>
       <div className="context-actions">
-        {after && <Button onClick={() => move(undefined)}>First page</Button>}
-        {page?.next && <Button onClick={() => move(page.next!)}>Next page</Button>}
+        {after && <Button onClick={() => changePage()}>First page</Button>}
+        {page?.next && <Button onClick={() => changePage(page.next!)}>Next page</Button>}
       </div>
     </section>
     <section className="context-line">

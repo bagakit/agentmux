@@ -54,8 +54,16 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
   const detect = useAppStore(state => state.discoverHostExecutors)
   const hostProviders = useAppStore(state => state.providerCatalogsByHost?.[hostId])
   const host = config.hosts.find(item => item.id === hostId)
-  const [catalog, setCatalog] = useState<{ host: HostConfig; providers: NonNullable<typeof hostProviders> }>()
-  const providers = catalog && sameHostConnectionConfiguration(catalog.host, host) ? catalog.providers : hostProviders ?? []
+  // A Host ID can survive a route change, and the last store publication can outlive that route.
+  const publications = useRef(new Map<string, { host: HostConfig; value: typeof hostProviders }>())
+  if (host && hostProviders && publications.current.get(hostId)?.value !== hostProviders) {
+    publications.current.set(hostId, { host, value: hostProviders })
+  }
+  const published = publications.current.get(hostId)
+  const [catalog, setCatalog] = useState<{ host: HostConfig; baseline: typeof hostProviders; providers: NonNullable<typeof hostProviders> }>()
+  const catalogRequest = useRef(0)
+  const providers = catalog && catalog.baseline === hostProviders && sameHostConnectionConfiguration(catalog.host, host)
+    ? catalog.providers : published && sameHostConnectionConfiguration(published.host, host) ? hostProviders ?? [] : []
   const [selected, setSelected] = useState<string | null>(destination?.executorId ?? null)
   const [query, setQuery] = useState('')
   const [providerFilter, setProviderFilter] = useState(destination?.providerId)
@@ -103,7 +111,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     if (destination.executorId) setRegistrations(all => all.map(entry => entry.host?.id === (destination.hostId ?? hostId)
       && entry.filter === destination.providerId ? { ...entry, adding: false } : entry))
   }, [destination])
-  const [removalError, setRemovalError] = useState<{ hostId: string; executorId: string; detail: string } | null>(null)
+  const [removalError, setRemovalError] = useState<{ host: HostConfig; executorId: string; detail: string } | null>(null)
   const acceptedHost = accepted && accepted.receipt.routeHostId === hostId && sameHostConnectionConfiguration(accepted.host, host)
   const acceptedTarget = acceptedHost && accepted.receipt.executor.executorId === executorId
   // This panel always reads the Core registry, including on the receiving local Host.
@@ -160,7 +168,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
         return remaining
       })
       await refresh()
-    } catch (cause) { setRemovalError({ hostId, executorId: submitted.executorId, detail: presentError(cause) }) }
+    } catch (cause) { setRemovalError({ host, executorId: submitted.executorId, detail: presentError(cause) }) }
     finally { setSaving(false) }
   }
   return <div ref={pane} className="settings-pane-stack settings-host-executors" aria-label="Host executors" data-compact-detail={compactDetail || undefined}>
@@ -177,18 +185,22 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     <p className="settings-group-note" hidden={compactDetail}>Commands and launch configuration belong to {host?.label ?? hostId}. Custom wrappers need an explicit target command. Discovery does not install software.</p>
     {inventory?.state === 'error' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: 'Host Executor discovery failed', mode: inventory.detail ?? 'Current Host inventory is unknown. The last configurations are retained.', restore: 'Refresh this Host after restoring its connection. Existing Sessions remain available.' } }} /> : null}
     {error ? <p role="alert" className="dialog-error">{error}</p> : null}
-    {removalError?.hostId === hostId && removalError.executorId === selected ? <p role="alert" className="dialog-error">{removalError.detail}</p> : null}
+    {removalError && sameHostConnectionConfiguration(removalError.host, host) && removalError.executorId === selected ? <p role="alert" className="dialog-error">{removalError.detail}</p> : null}
     {adding ? <section className="agent-settings-card">
       <header className="agent-settings-card__header"><ThemeObjectAgentIcon size={18} /><strong>Register on {host?.label ?? hostId}</strong><button className="icon-button" aria-label="Cancel Host registration" disabled={saving} onClick={() => setAdding(false)}><ThemeActionCancelIcon size={14} /></button></header>
       <p className="settings-group-note">Enter this Host's configuration. Saved credentials stay on that Host and are never returned. Replacing an existing registered configuration uses its revision through the public register command.</p>
       {acceptedHost ? <p className="settings-group-note" role="status">{configValuesEqual(value, accepted.value) ? 'Registration saved.' : 'The submitted registration was saved. Your later edits are not registered yet.'}</p> : null}
-      {!validProvider && <p role="status">Check the Provider catalog on this Host before registering. Your draft is kept. <button className="small-button" onClick={() => {
+      <p className="settings-group-note" role="status">{!validProvider && 'Check the Provider catalog on this Host before registering. Your draft is kept. '}<button className="small-button" onClick={() => {
         if (!host) return
+        const request = ++catalogRequest.current
+        const current = () => request === catalogRequest.current && sameHostConnectionConfiguration(currentTarget.current.host, host)
+          && useAppStore.getState().providerCatalogsByHost?.[hostId] === hostProviders
         void api.providers.forHost(hostId).then(result => {
+          if (!current()) return
           if (result.routeHostId !== hostId) throw new Error('The Provider catalog belongs to another Host.')
-          setCatalog({ host, providers: result.catalog })
-        }).catch(cause => setError(presentError(cause)))
-      }}>Refresh Providers</button></p>}
+          setCatalog({ host, baseline: hostProviders, providers: result.catalog })
+        }).catch(cause => { if (current()) setError(presentError(cause)) })
+      }}>Refresh Providers</button></p>
       <div className="agent-settings-fields">
         <label><span>Executor ID</span><TextInput aria-label="Host Executor ID" value={executorId} onChange={event => update({ executorId: event.target.value })} /></label>
         <label><span>Name</span><TextInput aria-label="Host Executor name" value={label} onChange={event => update({ label: event.target.value })} /></label>
