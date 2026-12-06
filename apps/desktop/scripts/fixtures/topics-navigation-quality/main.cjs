@@ -18,6 +18,27 @@ app.whenReady().then(async () => { try {
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
     await paint()
   }
+  const hitTarget = async selector => {
+    await paint()
+    const geometry = await read(`(() => {
+      const matches = document.querySelectorAll(${JSON.stringify(selector)})
+      const node = matches[0]
+      if (!node) return { count: 0 }
+      const { x, y, width, height } = node.getBoundingClientRect()
+      return { count: matches.length, x, y, width, height,
+        visible: node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+        reachable: node.contains(document.elementFromPoint(x + width / 2, y + height / 2)) }
+    })()`)
+    report.assertions.push({ name: 'visible-hit-target', selector, geometry })
+    assert.ok(geometry.count === 1 && geometry.visible && geometry.reachable && geometry.height >= 16 && geometry.width >= 16,
+      `${selector} must be visible and reachable ${JSON.stringify(geometry)}`)
+    return geometry
+  }
+  const captureAction = async (name, label, selector) => {
+    const geometry = await hitTarget(selector)
+    await fs.writeFile(path.join(evidence, name + '.png'), (await win.webContents.capturePage()).toPNG())
+    report.frames.push({ path: name + '.png', label, geometry })
+  }
   const initialFiles = { expanded: true, root: 'topic--view--quality-0', topic: 0 }
   const revealedFiles = { expanded: true, root: 'topic--view--quality-1', topic: 1 }
   const collapsedFiles = { expanded: false, root: null, topic: 0 }
@@ -79,6 +100,32 @@ app.whenReady().then(async () => { try {
   await until('original file content', 'document.querySelector(".editor-pane")?.textContent.includes("Keep the important thing easy to find")')
   report.before = await read('topicsQuality.facts()')
   await capture('topics-directory-dark', 'Original App, category directory first and Files collapsed', collapsedFiles)
+  const links = '[aria-label="Linked views"]', bookmark = 'button[aria-label="Project knowledge"]'
+  await hitTarget(links)
+  await click(links)
+  await until('original linked views', `document.querySelector('.project-link-list[aria-busy="false"]') && !document.querySelector(".project-link-issue")`)
+  await captureAction('topics-linked-views', 'Linked views of the selected managed Topic', '[aria-label="Refresh links"]')
+  await click(links)
+  await hitTarget(bookmark)
+  await click(bookmark)
+  await until('original project Markdown', 'document.querySelector(".project-knowledge")?.textContent.includes("research.md")')
+  await until('single project title', 'document.querySelector(".project-knowledge__scope > strong")?.textContent==="Product research"')
+  await read('topicsQuality.compareProjects()')
+  await until('project selector', 'document.querySelector(".project-knowledge__scope .selection-field")!==null')
+  await hitTarget('[aria-label="Original project for Markdown"]')
+  const projectScope = await read(`(() => {
+    const panel = document.querySelector('.project-knowledge')
+    const bounds = panel.getBoundingClientRect()
+    const control = panel.querySelector('[aria-label="Original project for Markdown"]').getBoundingClientRect()
+    return { left: control.left - bounds.left, right: bounds.right - control.right, overflow: panel.scrollWidth - panel.clientWidth }
+  })()`)
+  report.assertions.push({ name: 'project-selector-fits-panel', ...projectScope })
+  assert.ok(projectScope.left >= 0 && projectScope.right >= 0 && projectScope.overflow <= 1,
+    'The original Markdown project chooser must fit inside the panel')
+  await captureAction('topics-project-knowledge', 'Markdown from the managed Topic directory', '[aria-label="Markdown sections research.md"]')
+  await click('[aria-label="Back to project"]')
+  await until('return from project Markdown', 'document.querySelector(".project-knowledge") === null')
+  assert.deepEqual(await read('topicsQuality.facts().selection'), report.before.selection)
   await click('[aria-label="Show file tree"]')
   await until('original file tree', 'document.querySelectorAll("[data-tree-path]").length>=4')
   const splitter = await read('(() => { const r=document.querySelector("[data-panel-resize-handle-id]").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
@@ -142,6 +189,8 @@ app.whenReady().then(async () => { try {
   await read('topicsQuality.empty()')
   await until('empty category', 'document.querySelector(".workspace-topic-state--empty")!==null')
   await until('project home', 'document.querySelector(".project-home-surface")!==null')
+  assert.equal(await read('document.querySelector(".workspace-topic-state--empty button") === null'), true)
+  assert.ok(await read(`document.querySelector('[aria-label="Create new Topic"]')!==null`))
   await capture('topics-empty-light', 'Empty category has a quiet explanation and accurate create action', null)
   await read('topicsQuality.unconfirmed(); topicsQuality.theme("dark")')
   await until('original Topic directory and workface retained during unavailable category description','document.querySelectorAll(".workspace-topic-entry").length===8 && document.querySelector(".editor-pane")?.textContent.includes("Keep the important thing easy to find")')
@@ -152,6 +201,24 @@ app.whenReady().then(async () => { try {
   report.after = await read('topicsQuality.facts()')
   for (const key of ['tabs', 'layouts', 'drafts', 'selection']) assert.deepEqual(report.after[key], report.before[key], 'Refresh preserves original ' + key)
   assert.deepEqual(report.after.controls, [], 'Visual operations never invoke Agent lifecycle')
+  win.setContentSize(1200, 760)
+  await read('topicsQuality.mixed()')
+  await until('All Topics overview', `document.querySelector('[aria-label="All Topics overview"]')!==null`)
+  await click('[aria-label="All Topics overview"]')
+  await until('both project sources', 'document.querySelectorAll(".workspace-topic-entry[data-topic-id]").length===2 && document.querySelectorAll(".workspace-topic-entry[data-zone-id]").length===1')
+  assert.equal(await read('document.querySelector(".workspace-topic-index-header strong").textContent'), 'All Topics')
+  await until('All Topics home', 'document.querySelector(".project-home-surface h1")?.textContent==="Projects"')
+  assert.deepEqual(await read('[...document.querySelectorAll(".project-home__card")].map(node => node.getAttribute("aria-label")).sort()'), ['Product research', 'Search engine'])
+  assert.deepEqual(await read('[...document.querySelectorAll(".project-home__card button strong")].map(node => node.textContent).sort()'), ['Product research', 'Search engine'])
+  await capture('topics-mixed', 'All Topics keeps managed and directory Topics together', null)
+  const zoneId = await read('document.querySelector(".workspace-topic-entry[data-zone-id]").dataset.zoneId')
+  await click('.workspace-topic-entry[data-zone-id]')
+  await until('original directory Zone', 'topicsQuality.facts().selection?.zoneId===' + JSON.stringify(zoneId))
+  const selected = await read('topicsQuality.facts()')
+  assert.deepEqual(selected.controls, [])
+  assert.deepEqual(selected.drafts, report.before.drafts)
+  assert.equal(selected.selection.workspaceId, 'search')
+  report.assertions.push({name:'mixed-topics-direct-navigation',zoneId})
   report.passed = true
 } catch (error) { report.failure = { name:error.name, message:error.message, stack:error.stack }; if (win && !win.isDestroyed()) await fs.writeFile(path.join(evidence, 'failure.png'), (await win.webContents.capturePage()).toPNG()) }
 finally { await fs.writeFile(path.join(evidence,'actual.json'),JSON.stringify(report,null,2)); if(win && !win.isDestroyed()) win.destroy(); app.exit(report.passed?0:1) } })

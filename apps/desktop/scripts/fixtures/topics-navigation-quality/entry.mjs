@@ -1,3 +1,8 @@
+import { addProjectTopic } from '@agentmux/core/spatial-graph'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { fixturePath } from '../../lib/fixture-values.mjs'
+import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
+import { directoryIdentity, originalTopicAddress, workspaceZoneId } from '../../../src/shared/space-addresses'
 import { createElement as h } from 'react'
 import { createClientUiRoot } from '../../../test/helpers/client-ui-render'
 import { App } from '../../../src/renderer/src/App'
@@ -8,6 +13,10 @@ import '../../../src/renderer/src/styles/index.css'
 
 seedTopicNavigation()
 useAppStore.setState(state => ({ initialize: async () => () => {}, error: null, lastError: null,
+  spaceZoneBindings: Object.fromEntries(qualityTopics.map(topic => {
+    const address = originalTopicAddress(topicWorkspace, topic, {})
+    return [address.zoneId, { ...state.spaceZoneBindings[address.zoneId], spaceId: address.spaceId, directoryPath: topic.physicalDirectoryPath }]
+  })),
   tabs: Object.fromEntries(Object.entries(state.tabs).map(([id, tab], index) => [id, { ...tab, title: 'Research notes',
     regions: { [tab.layout.activeRegionId]: { kind: 'file', regionId: tab.layout.activeRegionId, workspaceId: topicWorkspace.id,
       path: `topic--view--quality-${index}/research.md` } } }])) }))
@@ -24,6 +33,15 @@ api.files.unobserve = async () => {}
 api.files.read = async (_workspace, path) => ({ status: 'read', document: { path, revision: 'private-source-1',
   content: '# Design system and interaction quality\n\nKeep the important thing easy to find, the next action clear, and the original work intact.\n\n## Current direction\n\n- Topics organize long-running research and discussion.\n- Knowledge keeps conclusions connected to their sources.\n- Files stay close at hand without taking over the directory.\n\n## Review notes\n\nThe selected Topic and its original workface remain in place while exploring another Topic’s files.\n' } })
 api.topics.call = async (method, params) => {
+  if (method === 'topic.project.links') return { ...params, links: [], revision: 0 }
+  if (method === 'topic.knowledge.project' && params.spaceId === topicCategory.spaceId) {
+    const topic = qualityTopics[0]
+    const resource = { zoneId: originalTopicAddress(topicWorkspace, topic, {}).zoneId, hostId: topicWorkspace.hostId,
+      workspaceId: topicWorkspace.id, workspacePath: topicWorkspace.path, zonePath: topic.physicalDirectoryPath }
+    return { spaceId: params.spaceId, revision: 1, sources: [{ resource, path: '.', kind: 'directory' }], unavailable: [],
+      documents: [{ sourceIndex: 0, path: 'research.md', snippet: 'Design system and interaction quality' },
+        { sourceIndex: 0, path: 'decisions.md', snippet: 'Keep the next action clear and the original work intact.' }] }
+  }
   if (method === 'topic.category.ls') return { categories: [topicCategory], unavailable: [] }
   if (method === 'topic.inspect') return { topic: { topicId: params.topicId, title: qualityTopics.find(topic => topic.id === params.topicId)?.title,
     categorySpaceIds: [topicCategory.spaceId] }, unavailable: [] }
@@ -41,6 +59,12 @@ window.topicsQuality = {
   ready: true, topics: qualityTopics, workspace: topicWorkspace,
   theme(value) { document.documentElement.dataset.appearance = value; useAppStore.setState(state => ({ config: { ...state.config,
     appearance: { ...state.config.appearance, appAppearance: value } } })) },
+  compareProjects() {
+    const directoryPath = fixturePath('private/categories/reference')
+    useAppStore.setState({ topicCategories: [topicCategory, { ...topicCategory, directoryPath,
+      categoryId: topicCategory.categoryId.slice(0, -1) + '1', title: 'Reference library',
+      spaceId: directoryIdentity(topicWorkspace.hostId, directoryPath) }] })
+  },
   narrow() { useAppStore.setState({ projectRailOpen: false }) },
   longTitle() { useAppStore.setState({ topicCategories: [{ ...topicCategory, title: 'Product research and long-term interaction design references' }] }) },
   empty() { useAppStore.setState(state => ({ workbenchSpaceSelection: { ...state.workbenchSpaceSelection, topicId: null, zoneId: null, tabId: null, regionId: null },
@@ -59,7 +83,26 @@ window.topicsQuality = {
       workspacePath: qualityTopics[0].physicalDirectoryPath, label: 'Design direction session', updatedAt: Date.now() }] })) },
   unconfirmed() { useAppStore.setState(state=>({ workbenchSpaceSelection:originalSelection,
     scratchTopicSnapshots:{[topicWorkspace.id]:{...state.scratchTopicSnapshots[topicWorkspace.id],topics:qualityTopics}},
-    topicCategories: [{ ...topicCategory, readError: 'Category description is temporarily unavailable.' }] })) },
+    topicCategories: [{ ...topicCategory, readError: 'Project description is temporarily unavailable.' }] })) },
+  mixed() {
+    const folder = { ...topicWorkspace, id: 'search', path: fixturePath('private/search'), name: 'Search engine' }
+    const spaceId = directoryIdentity(folder.hostId, folder.path)
+    const topics = qualityTopics.slice(0, 2)
+    api.scratch.listTopics = async () => topics
+    useAppStore.setState(state => {
+      const config = { ...state.config, workspaces: [topicWorkspace, folder] }
+      const layouts = { ...state.layouts, [folder.id]: createWorkspaceLayout('search-pane') }
+      const spaceZoneBindings = Object.fromEntries(topics.map(topic => {
+        const { zoneId } = originalTopicAddress(topicWorkspace, topic, {})
+        return [zoneId, state.spaceZoneBindings[zoneId]]
+      }))
+      const graph = addProjectTopic(desktopSpatialGraph({ ...state, config, layouts, spaceZoneBindings }, topics), {
+        spaceId, sourceZoneId: workspaceZoneId(spaceId, folder.id), title: 'Search quality', topicId: '23456789ABCD', expectedRevision: 1
+      })
+      return { config, layouts, projectRailOpen: true, spaceZoneBindings: desktopBindingsFromSpatial(graph, config),
+        scratchTopicSnapshots: { [topicWorkspace.id]: { ...state.scratchTopicSnapshots[topicWorkspace.id], topics } } }
+    })
+  },
   facts() { const state = useAppStore.getState(); return { reads, controls, selection: state.workbenchSpaceSelection,
     tabs: state.tabs, layouts: state.layouts, drafts: state.agentComposerDrafts, collapsed: state.explorerCollapsed,
     topicCount: document.querySelectorAll('.workspace-topic-entry').length } }
