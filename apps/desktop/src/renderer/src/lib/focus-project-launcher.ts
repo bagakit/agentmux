@@ -1,13 +1,14 @@
 import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { projectCatalog } from '@agentmux/core/spatial-graph'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
-import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model'
+import { isMoteDirectoryEntry, SCRATCH_WORKSPACE_ID, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { confirmsDirectoryTopic } from './directory-topic-location'
 import { focusWorkspaceProject } from './focus-project-lanes'
 import type { FocusScanLane } from './focus-collection-lanes'
-import { boundTopicZone, workspaceZoneId } from '../../../shared/space-addresses'
+import type { AppConfig } from '../../../shared/contracts'
+import { boundTopicZone, homeZoneId, workspaceZoneId } from '../../../shared/space-addresses'
 import { useLauncherState } from './launcher-state'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { confirmedScratchTopicPhysicalPath, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
@@ -40,46 +41,48 @@ export const focusLauncherId = ({ workspaceId, hostId, path, zoneId, displayWork
 
 export type FocusLauncherProject = { key: string; name: string; collection?: FocusScanLane['collection'] }
 
+function projectScope(project: FocusLauncherProject, config: AppConfig | null) {
+  if (project.collection) return new Set(project.collection.categories.map(category => category.spaceId))
+  const scope = new Set<string>()
+  for (const workspace of config?.workspaces ?? []) {
+    if (workspace.closeout) continue
+    const id = workspaceProjectId(workspace)
+    if (id === project.key || focusWorkspaceProject(workspace, config).id === project.key) scope.add(id)
+  }
+  return scope
+}
+
 /** Original Core topology supplies the candidates. Config only qualifies their exact resource. */
 export function focusLauncherTargets(project: FocusLauncherProject): FocusLauncherTarget[] {
   const state = useAppStore.getState(), graph = currentCoreSpatialGraph()
-  if (!state.config || !graph) return []
+  if (!state.config || !graph || project.collection && !project.collection.confirmed) return []
+  const scope = projectScope(project, state.config)
+  if (!scope.size) return []
   const workspaces = new Map(state.config.workspaces.map(workspace => [workspace.id, workspace]))
-  const scope = new Set(project.collection?.categories.map(category => category.spaceId))
-  if (!project.collection) for (const workspace of workspaces.values()) {
-    if (workspace.closeout) continue
-    const id = workspaceProjectId(workspace)
-    if (id === project.key || focusWorkspaceProject(workspace, state.config).id === project.key) scope.add(id)
-  }
   const topics = new Map<string, ScratchTopicSnapshot>()
-  if (project.collection?.confirmed) {
-    const byWorkspace = new Map<string, Map<string, ScratchTopicSnapshot>>()
-    for (const topic of project.collection.topics) {
-      const workspace = workspaces.get(topic.workspaceId)
-      if (topic.objectKind !== 'topic' || !topic.topicId || workspace?.hostId !== topic.hostId) continue
-      let snapshots = byWorkspace.get(workspace.id)
-      if (!snapshots) {
-        snapshots = new Map(scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.map(item => [item.id, item]))
-        byWorkspace.set(workspace.id, snapshots)
-      }
-      const original = snapshots.get(topic.topicId)
-      if (!original) continue
-      const bound = boundTopicZone(workspace, original, state.spaceZoneBindings)
-      if (bound && project.collection.categories.every(category => bound.relations?.[category.spaceId] === true) &&
-          confirmedScratchTopicPhysicalPath(workspace, original)) topics.set(bound.zoneId, original)
-    }
-  }
-  if (project.collection && !project.collection.confirmed) return []
-  // A transfer can change the owner while retaining the original files.
-  // Never infer Topic membership from the resource Workspace's project.
+  let snapshots: Map<string, ScratchTopicSnapshot> | undefined
   const directories = new Map<string, NonNullable<FocusLauncherTarget['directoryTopic']>>()
-  for (const topic of projectCatalog(graph).topics) {
-    if (topic.source !== 'directory' || !topic.ownerSpaceId || !scope.has(topic.ownerSpaceId)) continue
+  // Search filters cards, not project membership. A Topic may have no Agent or Tab yet.
+  const catalog = projectCatalog(graph)
+  const hosts = new Map(catalog.projects.map(item => [item.spaceId, item.hostId]))
+  for (const topic of catalog.topics) {
     const binding = state.spaceZoneBindings[topic.zoneId]
     const workspace = workspaces.get(topic.workspaceId)
-    if (!workspace || binding?.spaceId !== topic.ownerSpaceId || binding.relations?.[topic.ownerSpaceId] !== true ||
-        project.collection?.categories.some(category => binding.relations?.[category.spaceId] !== true ||
-          !topic.spaceIds.includes(category.spaceId)) || !confirmsDirectoryTopic(binding, workspace, topic.topicId)) continue
+    if (!binding || !workspace || workspace.hostId !== topic.hostId) continue
+    const members = topic.spaceIds.filter(id => scope.has(id) && hosts.get(id) === topic.hostId && binding.relations?.[id] === true)
+    if (members.length < (project.collection ? scope.size : 1)) continue
+    if (topic.source === 'managed') {
+      if (workspace.id !== SCRATCH_WORKSPACE_ID || binding.contentKind !== 'topic' ||
+          binding.topicId !== topic.topicId || homeZoneId(binding.spaceId) !== topic.zoneId) continue
+      snapshots ??= new Map(scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.map(item => [item.id, item]))
+      const original = snapshots.get(topic.topicId)
+      if (!original || isMoteDirectoryEntry(original) || !confirmedScratchTopicPhysicalPath(workspace, original)) continue
+      if (boundTopicZone(workspace, original, state.spaceZoneBindings)?.zoneId === topic.zoneId) topics.set(topic.zoneId, original)
+      continue
+    }
+    // A transfer can change the owner while retaining the original files.
+    if (!topic.ownerSpaceId || !scope.has(topic.ownerSpaceId) || binding.spaceId !== topic.ownerSpaceId ||
+        binding.relations?.[topic.ownerSpaceId] !== true || !confirmsDirectoryTopic(binding, workspace, topic.topicId)) continue
     directories.set(topic.zoneId, { topicId: topic.topicId, spaceId: topic.ownerSpaceId })
   }
   const tabs = new Map(graph.tabs.map(tab => [tab.tabId, tab]))
@@ -125,12 +128,12 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
     const directoryTopic = directories.get(zone.zoneId)
     if (zone.projectTopic) {
       if (!directoryTopic || zone.directoryPath !== workspace.path) continue
-    } else if (project.collection ? !topic : zone.kind === 'home' || zone.directoryPath !== workspace.path ||
-      !scope.has(workspaceProjectId(workspace))) continue
+    } else if (!topic && (project.collection || zone.kind === 'home' || zone.directoryPath !== workspace.path ||
+      !scope.has(workspaceProjectId(workspace)))) continue
     const host = state.config.hosts.find(candidate => candidate.id === zone.hostId)
     if (!host) continue
     const ordinary = !project.collection && zone.zoneId === workspaceZoneId(folderSpaceFacts(workspace).space.spaceId, workspace.id)
-    if (!project.collection && state.spaceZoneBindings[zone.zoneId]?.contentKind) continue
+    if (!topic && state.spaceZoneBindings[zone.zoneId]?.contentKind) continue
     const context = { id: topic || directoryTopic ? zone.zoneId : workspace.id,
       label: topic ? topic.title || topic.id : zone.projectTopic?.title ?? workspace.branch ?? workspace.name,
       host: host.label, path: zone.directoryPath }
@@ -166,15 +169,14 @@ export function unavailableFocusTopic(project: FocusLauncherProject, targets: re
   const { config, workbenchSpaceSelection: selection, spaceZoneBindings } = useAppStore.getState()
   if (!selection?.zoneId) return
   const issue = 'The selected Topic location is unconfirmed. Check it again or choose another location. Your draft is kept.'
-  if (selection.topicId && project.collection?.topics.some(topic => topic.topicId === selection.topicId) &&
-      !targets.some(target => target.zoneId === selection.zoneId && target.topicId === selection.topicId)) return issue
   const binding = spaceZoneBindings[selection.zoneId]
-  if (!binding?.resource?.projectTopic || targets.some(target => target.zoneId === selection.zoneId)) return
-  const owner = binding.spaceId
-  if (owner !== project.key && !project.collection?.categories.some(item => item.spaceId === owner) &&
-      !config?.workspaces.some(item => workspaceProjectId(item) === owner && focusWorkspaceProject(item, config).id === project.key)) return
-  const workspace = config?.workspaces.find(item => item.id === binding.workspaceId)
-  if (binding.resource.directoryPath && workspace && binding.resource.directoryPath !== workspace.path) {
+  if (!selection.topicId && !binding?.resource?.projectTopic && binding?.contentKind !== 'topic' &&
+      !currentCoreSpatialGraph()?.zones.some(zone => zone.zoneId === selection.zoneId && zone.projectTopic)) return
+  if (targets.some(target => target.zoneId === selection.zoneId && (!selection.topicId || target.topicId === selection.topicId))) return
+  const scope = projectScope(project, config)
+  if (![...scope].some(id => selection.spaceId === id || binding?.spaceId === id || binding?.relations?.[id] === true)) return
+  const workspace = config?.workspaces.find(item => item.id === binding?.workspaceId)
+  if (binding?.resource?.projectTopic && binding.resource.directoryPath && workspace && binding.resource.directoryPath !== workspace.path) {
     return 'This Topic uses a different directory from its registered Workspace. Open the exact directory as a project or choose another location. Your draft is kept.'
   }
   return issue
@@ -184,7 +186,7 @@ export function defaultFocusLauncherTarget(project: FocusLauncherProject, target
   const { config, layouts, tabs, workbenchSpaceSelection: selection } = useAppStore.getState()
   if (unavailableFocusTopic(project, targets)) return
   if (selection?.zoneId) {
-    const selected = targets.filter(target => target.directoryTopic && target.zoneId === selection.zoneId)
+    const selected = targets.filter(target => (target.directoryTopic || target.topicId) && target.zoneId === selection.zoneId)
     if (selected.length) return selected.find(target => target.displayWorkspaceId === selection.workspaceId &&
       target.groupId === (selection.groupId ?? layouts[target.displayWorkspaceId]?.activeGroupId))
   }
@@ -194,12 +196,12 @@ export function defaultFocusLauncherTarget(project: FocusLauncherProject, target
     const exact = displayed.find(target => target.zoneId === selection.zoneId)
     if (exact) return exact
     const resource = selection.tabId ? tabs[selection.tabId]?.workspaceId : selection.workspaceId
-    const ordinary = displayed.filter(target => target.workspaceId === resource && !target.directoryTopic && !target.saved)
+    const ordinary = displayed.filter(target => target.workspaceId === resource && !target.topicId && !target.directoryTopic && !target.saved)
     if (!project.collection && ordinary.length === 1) return ordinary[0]
   }
   if (project.collection) return
   const roots = targets.filter(target => {
-    if (target.saved || target.directoryTopic || target.workspaceId !== target.displayWorkspaceId || layouts[target.displayWorkspaceId]?.activeGroupId !== target.groupId) return false
+    if (target.saved || target.topicId || target.directoryTopic || target.workspaceId !== target.displayWorkspaceId || layouts[target.displayWorkspaceId]?.activeGroupId !== target.groupId) return false
     const workspace = config?.workspaces.find(item => item.id === target.workspaceId)
     return workspace && workspace.kind !== 'worktree' && workspace.path === (workspace.repoPath ?? workspace.path)
   })
