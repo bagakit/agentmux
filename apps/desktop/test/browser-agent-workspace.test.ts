@@ -71,7 +71,8 @@ describe.skipIf(process.platform !== 'darwin')('survey-directory: Survey directo
     const before = await f.bytes()
     f.save.mockClear()
     expect(await prepare()).toMatchObject({ outcome: 'unconfirmed', directory: first.directory,
-      registration: 'unconfirmed', workspace: null, issue: { step: 'registration' } })
+      registration: 'unconfirmed', workspace: null, issue: { step: 'registration',
+        message: expect.stringContaining('Restore it at this address') } })
     expect(f.save).not.toHaveBeenCalled()
     expect(await f.bytes()).toBe(before)
   })
