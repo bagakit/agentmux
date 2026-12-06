@@ -1117,7 +1117,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
       <span>{selectedMote.title} · Archived. The original work surface remains available.</span>
       <Button type="button" disabled={archive.pending === selectedMote.id} onClick={() => void archive.change(selectedMote, false)}>Restore Mote</Button>
     </div> : null}
-    {!showingGroup && !floating.agentTarget ? <MoteArchiveNotice workspaceId={SCRATCH_WORKSPACE_ID} issue={archive.issue ?? moteArchiveIssue(selectedMote)} failure={archive.failure} targetName={selectedMote?.title} /> : null}
+    {!showingGroup ? <MoteArchiveNotice workspaceId={SCRATCH_WORKSPACE_ID} issue={archive.issue ?? moteArchiveIssue(selectedMote)} failure={archive.failure} targetName={selectedMote?.title} /> : null}
     {!showingGroup && !scratch && !floating.agentTarget ? <div role="status" className="workbench-restore-notice">Original Mote retained · Workspace is still restoring</div> : null}
     {readingMote && !floating.agentTarget && (directoryError || !topics || !motes.some(mote => mote.id === target.topicId)) ? <div role="status" className="workbench-restore-notice mote-context-notice">
       <span>{directoryError ? 'Mote directory could not be refreshed: ' + directoryError : 'Mote directory is not confirmed yet.'} The current work surface is retained.</span>

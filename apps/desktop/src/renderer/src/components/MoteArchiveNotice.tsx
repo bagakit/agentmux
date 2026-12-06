@@ -37,7 +37,7 @@ export function useMoteArchiveAction(workspace: WorkspaceRecord | undefined) {
 export function MoteArchiveNotice({ issue, workspaceId, failure, targetName }: { issue: string | null | undefined; workspaceId: string; failure?: MoteArchiveFailure | null; targetName?: string | undefined }) {
   if (!issue) return null
   return <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
-    step: failure ? `${failure.action} for ${failure.title} was not confirmed` : `${targetName ?? 'Mote'} archive state is unconfirmed`,
+    step: failure ? `${failure.action} for ${failure.title} was not confirmed` : `Mote archive state is unconfirmed${targetName ? ` · ${targetName}` : ''}`,
     mode: issue + ' The last confirmed state and original work surface are kept.',
     restore: failure ? `Refresh the directory, then retry ${failure.action.toLowerCase()} for ${failure.title}. Your current Mote selection remains available.` : 'Refresh the directory, then retry Archive or Restore for the same Mote.'
   } }} actions={<Button type="button" onClick={() => void useAppStore.getState().refreshScratchTopics(workspaceId, true)}>Retry directory</Button>} />
