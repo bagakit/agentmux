@@ -280,7 +280,7 @@
 .composer-image__preview:has(.md-conversation-image) { display: inline-flex; width: fit-content; max-width: 100%; min-width: 0; }
 .composer-image:has(.md-conversation-image__reference) { align-items: flex-start; padding-inline-end: 20px; }
 .composer-image .md-conversation-image { width: fit-content; max-width: 100%; vertical-align: middle; }
-.composer-image .md-conversation-image__thumb { width: auto; height: auto; max-height: 1lh; max-width: min(10em, 100%); object-fit: contain; }
+.composer-image .md-conversation-image__thumb { width: auto; height: auto; max-height: 1lh; max-width: 10em; object-fit: contain; }
 .composer-image__remove, .composer-file__remove { position: absolute; top: calc((1lh - 12px) / 2); right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; padding: 0; border: 1px solid var(--line-soft); border-radius: 50%; color: var(--text-2); background: var(--surface-2); font: inherit; opacity: 1; cursor: pointer; }
 .composer-image__remove > svg, .composer-file__remove > svg { width: 8px; height: 8px; }
 .composer-image__remove::before, .composer-file__remove::before { content: ''; position: absolute; top: calc((12px - 1lh) / 2); height: 1lh; inset-inline: 0 -12px; }
