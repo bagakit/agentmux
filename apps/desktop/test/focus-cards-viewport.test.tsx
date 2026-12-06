@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { agentInformationPreview } from '../src/renderer/src/lib/agent-information-preview'
 import { observeFocusCardCommits } from './helpers/focus-card-commits'
 import { act, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -64,8 +65,8 @@ afterEach(async () => {
   container.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   useAppStore.setState(baseline, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
-function Scene({ order = contexts, visible = true, layoutReady = true, other, otherVisible = true, outerScroll = false, replyLines = 2, reveal, onRevealed }: {
-  order?: readonly FocusContext[]; visible?: boolean; layoutReady?: boolean
+function Scene({ order = contexts, identities = noIdentities, visible = true, layoutReady = true, other, otherVisible = true, outerScroll = false, replyLines = 2, reveal, onRevealed }: {
+  identities?: typeof noIdentities; order?: readonly FocusContext[]; visible?: boolean; layoutReady?: boolean
   other?: readonly FocusContext[]; otherVisible?: boolean; outerScroll?: boolean; replyLines?: 1 | 2 | 3
   reveal?: FocusAgentReveal; onRevealed?: (id: string) => void
 }) {
@@ -76,9 +77,9 @@ function Scene({ order = contexts, visible = true, layoutReady = true, other, ot
   const presentation = useMemo(() => ({ active: visible, retainedRegionId: null }), [visible])
   return <WorkbenchPresentationContext.Provider value={presentation}><div ref={outer} className="test-outer-scroll"><div ref={inner} className="test-scroll focus-project-lanes__rows">
     <FocusContextCards contexts={order} replyLines={replyLines} viewport={cardViewport} scrollRef={scrollRef} visible={visible} layoutReady={layoutReady}
-      revealRequest={reveal} onRevealed={onRevealed} selectedId={null} goalLinks={noLinks} identities={noIdentities} onSelect={select} />
+      revealRequest={reveal} onRevealed={onRevealed} selectedId={null} goalLinks={noLinks} identities={identities} onSelect={select} />
     {other ? <FocusContextCards contexts={other} viewport={cardViewport} scrollRef={scrollRef} visible={visible && otherVisible}
-      layoutReady={layoutReady} selectedId={null} goalLinks={noLinks} identities={noIdentities} onSelect={select} /> : null}
+      layoutReady={layoutReady} selectedId={null} goalLinks={noLinks} identities={identities} onSelect={select} /> : null}
   </div></div><input aria-label="Later input" /></WorkbenchPresentationContext.Provider>
 }
 const full = () => [...container.querySelectorAll<HTMLElement>('.focus-context-group__cards > [data-focus-card-body="mounted"]')]
@@ -108,11 +109,19 @@ async function menu(card: HTMLElement) {
   return document.querySelector<HTMLElement>('.focus-context-menu')!
 }
 
-it('mounts only real initial viewport bodies before paint while preserving all 279 facts and selectable slots', async () => {
+it('mounts only real initial viewport bodies before paint while preserving all 279 facts and selectable slots', async ({ task }) => {
+  const lookups = vi.spyOn(noIdentities, 'get')
   const before = useAppStore.getState()
   await act(async () => {
     flushSync(() => root.render(<Scene />))
     expect(slots()).toHaveLength(279)
+    const mountedKeys = new Set(full().map(slot => slot.dataset.focusCardKey))
+    const requestedKeys = new Set(lookups.mock.calls.map(([key]) => key))
+    const visibleRows = Math.ceil(viewport / 54)
+    expect(requestedKeys).toEqual(new Set(slots().slice(0, visibleRows * columns).map(slot => slot.dataset.focusCardKey)))
+    Object.assign(task.meta, { benchmark: { initial: {
+      cards: contexts.length, mounted: mountedKeys.size, previews: requestedKeys.size, lookups: lookups.mock.calls.length
+    } } })
     expect(full().length, 'Actual body creation follows the viewport, not 279 facts').toBeGreaterThan(9)
     expect(full().length, 'Offscreen bodies are not eagerly created').toBeLessThan(40)
     expect(realBodies().length, 'Actual AgentContextContent bodies, not gate attributes').toBe(full().length)
@@ -127,7 +136,7 @@ it('mounts only real initial viewport bodies before paint while preserving all 2
   for (const key of ['sessions', 'tabs', 'layouts', 'agentComposerDrafts', 'timelines'] as const) expect(useAppStore.getState()[key]).toBe(before[key])
 })
 
-it.each([24, 240])('limits summary readers and render work to the changing screen after visiting %i cards', async size => {
+it.for([24, 240])('limits summary readers and render work to the changing screen after visiting %i cards', async (size, { task }) => {
   viewport = 105 // Two rows of three cards. The initial mount also prepares nearby DOM.
   const count = 6, active = new Map<string, AbortSignal>(), reads: string[] = []
   contexts = contexts.slice(0, size).map(context => ({ ...context, access: {
@@ -181,6 +190,24 @@ it.each([24, 240])('limits summary readers and render work to the changing scree
   expect(reads.slice(size)).toEqual(ids(0))
   expect(observed).toHaveLength(size)
   expect(unobserved).toHaveLength(0)
+  const identities = new Map(), lookups = vi.spyOn(identities, 'get')
+  gridReads.mockClear(); commits.mockClear()
+  await render({ identities })
+  const keys = page(0).map(node => node.dataset.focusCardKey).sort()
+  expect(gridReads).not.toHaveBeenCalled()
+  expect(lookups.mock.calls).toHaveLength(count)
+  expect(lookups.mock.calls.map(([key]) => key).sort()).toEqual(keys)
+  expect(commits.mock.calls.map(([key]) => key).sort()).toEqual(keys)
+  Object.assign(task.meta, { benchmark: { [`visited-${size}`]: {
+    visible: count, gridReads: gridReads.mock.calls.length, lookups: lookups.mock.calls.length, commits: commits.mock.calls.length
+  } } })
+  // A new grouping array also visits the grid. Its offscreen bodies must
+  // still stay asleep when this coincides with a new preview snapshot.
+  const regrouped = new Map(), readsAfterGrouping = vi.spyOn(regrouped, 'get')
+  commits.mockClear()
+  await render({ order: [...contexts], identities: regrouped })
+  expect(readsAfterGrouping.mock.calls.map(([key]) => key).sort()).toEqual(keys)
+  expect(commits.mock.calls.map(([key]) => key).sort()).toEqual(keys)
   await render({ visible: false })
   expect(active.size).toBe(0)
   expect(owner.targets.size).toBe(0)
@@ -189,6 +216,47 @@ it.each([24, 240])('limits summary readers and render work to the changing scree
   expect([...active.keys()]).toEqual(ids(size - count))
   expect(reads).toHaveLength(size + 2 * count)
   expect(button(contexts[0]!.id)).toBe(first)
+})
+
+const splitPreview = (key: string, title: string) => new Map([[key, {
+    locations: { status: 'confirmed', occurrences: [] }, occurrenceCount: 1,
+    tabs: [{ tabId: 'split', title, active: true, regions: ['agent', 'peer'].map((regionId, x) => ({
+      regionId, bounds: { x: x / 2, y: 0, width: 0.5, height: 1 }, executorLabel: 'Agent', activity: ''
+    })) }]
+  }]])
+
+it.each(['mounted', 'pending'])('opens a current split preview on keyboard focus before intersection (%s)', async state => {
+  contexts = contexts.slice(0, 36)
+  await render()
+  const index = state === 'mounted' ? 16 : 35
+  const slot = slots()[index]!, key = slot.dataset.focusCardKey!
+  expect(slot.dataset.focusCardBody).toBe(state)
+  const identities = splitPreview(key, 'Keyboard')
+  const reads = vi.spyOn(identities, 'get')
+  await render({ identities })
+  expect(reads).not.toHaveBeenCalledWith(key)
+  await act(async () => button(contexts[index]!.id).focus())
+  expect(agentInformationPreview.get()?.context.id).toBe(contexts[index]!.id)
+  expect(agentInformationPreview.get()?.identity?.tabs[0]?.title).toBe('Keyboard')
+})
+
+it('reads the latest split preview when a retained card returns without replacing its button', async () => {
+  contexts = contexts.slice(0, 24)
+  await render()
+  const slot = slots()[0]!, key = slot.dataset.focusCardKey!, first = button(contexts[0]!.id)
+  const observe = (active: boolean) => act(async () => {
+    observers[0]!.callback([intersection(slot, active)], {} as IntersectionObserver)
+  })
+  const split = () => first.querySelector('.workbench-topology__tab-chip')?.getAttribute('aria-label')
+  await render({ identities: splitPreview(key, 'Original') })
+  expect(split()).toContain('Original')
+  await observe(false)
+  const current = splitPreview(key, 'Latest'), reads = vi.spyOn(current, 'get')
+  await render({ identities: current })
+  expect(reads).not.toHaveBeenCalledWith(key)
+  await observe(true)
+  expect(button(contexts[0]!.id)).toBe(first)
+  expect(split()).toContain('Latest')
 })
 
 it.each(['interrupted', 'unobserved'] as const)('retains the deferred local excerpt of an %s Agent only for its exact owner', async reason => {
@@ -522,7 +590,7 @@ it('keeps the original usable bodies when actual viewport dimensions are unavail
   viewport = 0; await render({ layoutReady: false }); expect(full()).toHaveLength(279)
 })
 
-it.each([24, 240])('uses the original scrollport after it grows from zero height (%i cards)', async size => {
+it.for([24, 240])('uses the original scrollport after it grows from zero height (%i cards)', async size => {
   viewport = 0
   const readers = new Set<string>()
   contexts = contexts.slice(0, size).map(context => ({ ...context, access: {

@@ -21,7 +21,8 @@ export default defineConfig({
         'rebuild-margin': ['previous.ready !== layoutReady', 'previous.ready !== layoutReady || replyLines !== 2'],
         eager: ["const full = state !== 'pending' || requested", 'const full = true'],
         'forget-visited': ['for (const slot of slots.current.values()) slot.setState(leave)', "for (const slot of slots.current.values()) slot.setState('pending')"],
-        'all-readers': ['summaryActive={visible && active}', 'summaryActive={visible}'],
+        'retained-previews': ['const identity = showPosition ?', 'const identity = full ?'],
+        'all-readers': ['summaryActive={active}', 'summaryActive={visible}'],
         'ignore-exits': ['if (current && entry.time >= current.observedAt)', 'if (entry.isIntersecting && current && entry.time >= current.observedAt)'],
         'render-grid': [
           'const register = useCallback<RegisterCardSlot>(slot => {',
