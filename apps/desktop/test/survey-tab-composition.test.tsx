@@ -5,7 +5,9 @@ import { mkdtemp, rm, mkdir, symlink, writeFile, readFile } from 'node:fs/promis
 import { readFileSync, appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
+import { LocalExecutionHost } from '@agentmux/core'
 import { tmpdir } from 'node:os'
 import { join, resolve, relative, dirname } from 'node:path'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
@@ -477,7 +479,8 @@ it.runIf(Boolean(process.env.SURVEY_COMPOSITION_RESTART_PHASE))('[composition-re
 })
 
 async function originalFilePorts() {
-  const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never)
+  const host = new LocalExecutionHost()
+  const files = new WorkspaceFiles(() => host)
   const read = vi.spyOn(api.files, 'read').mockImplementation((workspaceId, path) => { expect(workspaceId).toBe(resource.id); return files.read(resource, path) })
   const write = vi.spyOn(api.files, 'write').mockImplementation((workspaceId, input) => { expect(workspaceId).toBe(resource.id); return files.write(resource, input) })
   return { files, read, write }
@@ -1682,6 +1685,7 @@ async function showHeaderPage() {
   useAppStore.setState({ surveyPageReferences: [page], surveyZoneSelection: { kind: 'page', ...page } })
   await checkpointSpatialWorkbench()
   await dom.render(<App />)
+  await act(async () => vi.dynamicImportSettled())
   await vi.waitFor(() => expect(document.querySelector('.survey-page-tab-header')).not.toBeNull())
   return page
 }
@@ -1862,6 +1866,7 @@ it.each(['none', 'save', 'launch'] as const)('[survey-agent-placement] the actua
     const originalAgent = source().regions[region.regionId], originalSessions = useAppStore.getState().sessions
     const closeTab = vi.spyOn(useAppStore.getState(), 'closeTab'), close = vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
     await click(headerClose())
+    await chooseHorizontalClosePosition()
     await vi.waitFor(() => expect(Boolean(named('Close')) || !source().regions[page.regionId], JSON.stringify({ error: useAppStore.getState().error, body: document.body.textContent?.slice(-1000) })).toBe(true))
     if (named('Close')) await click(named('Close'))
     await vi.waitFor(() => expect(source().regions[page.regionId]).toBeUndefined())
@@ -2075,13 +2080,27 @@ it('[page-order] actual Source CLI changes and reads exact order, refuses a stal
     const document = createWorkbenchUserDocument({ readWorkbenchState: () => user.read(), importWorkbenchState: raw => user.importIfAbsent(raw), writeWorkbenchState: raw => user.write(raw) }, () => localStorage)
     await document.hydrate(); await document.persistent.checkpoint(WORKBENCH_USER_STATE_KEY, JSON.parse(localStorage.getItem(WORKBENCH_USER_STATE_KEY)!))
     const saved = JSON.parse((await user.read())!); expect(saved.state.surveyPageReferences).toEqual([f.second, f.first])
-    const reader = await new Promise<string>((resolve, reject) => {
-      const child = spawn(process.execPath, ['-e', 'process.stdout.write(JSON.stringify({pid:process.pid,record:JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"))}))', userPath], { env, stdio: ['ignore', 'pipe', 'pipe'] })
-      let output = ''; child.stdout.on('data', part => { output += part }); child.once('error', reject)
-      child.once('close', code => code === 0 ? resolve(output) : reject(Error('Original file readback failed')))
+    // Read through the same Desktop owner in a fresh process, independent of its on-disk encoding.
+    const nodeRequire = createRequire(resolve('packages/core/package.json'))
+    const { build } = nodeRequire('esbuild')
+    const { createCandidateResolver } = nodeRequire('../../apps/desktop/scripts/candidate-package-resolve.mjs')
+    const resolveSource = createCandidateResolver(process.cwd(), { source: true })
+    const reader = join(directory, 'read-survey-order.mjs')
+    await symlink(resolve('packages/core/node_modules'), join(directory, 'node_modules'), 'dir')
+    await build({
+      stdin: { resolveDir: process.cwd(), contents: `
+        import { WorkbenchUserStateStore } from './apps/desktop/src/main/workbench-user-state.ts'
+        const record = JSON.parse(await new WorkbenchUserStateStore(process.argv[2]).read())
+        process.stdout.write(JSON.stringify({pid: process.pid, pages: record.state.surveyPageReferences}))
+      ` },
+      outfile: reader, bundle: true, platform: 'node', format: 'esm',
+      plugins: [{ name: 'survey-order-source', setup(builder: import('../../../packages/core/node_modules/esbuild').PluginBuild) {
+        builder.onResolve({ filter: /^@agentmux\// }, ({ path }) => ({ path: resolveSource(path) }))
+      } }]
     })
-    const actual = JSON.parse(reader)
-    expect(actual.pid).not.toBe(process.pid); expect(actual.record.state.surveyPageReferences).toEqual([f.second, f.first])
+    const { stdout } = await promisify(execFile)(process.execPath, [reader, userPath], { env })
+    const actual = JSON.parse(stdout)
+    expect(actual.pid).not.toBe(process.pid); expect(actual.pages).toEqual([f.second, f.first])
   } finally { await server.stop(); await cli.cleanup(); await rm(socketDirectory, { recursive: true, force: true }) }
 }, 60_000)
 
