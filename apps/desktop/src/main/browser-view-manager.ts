@@ -4346,10 +4346,10 @@ export class BrowserViewManager {
         return { browserId: applied.id, navigationId: applied.navigationId, viewport: applied.viewport }
       },
       readLedger: async () => await this.refLedgers.read(entry.id),
-      writeLedger: async (ledger) => {
+      writeLedger: async (ledger, onWarning) => {
         // Controlled parameterized task scripts return no refs. Do not retain page-derived echoes of their private values.
         if (privateTaskParameters) return
-        await this.refLedgers.write(entry.id, ledger)
+        await this.refLedgers.write(entry.id, ledger, onWarning)
       },
       ledgerWarning: text => {
         requireCurrentDocumentOperation()

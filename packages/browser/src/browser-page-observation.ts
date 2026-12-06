@@ -70,7 +70,7 @@ export interface BrowserObservationContext {
   session: Pick<BrowserPageTransport, 'sendCommand' | 'frames' | 'frameDiscoveryFailure'>
   pageInfo(): Pick<BrowserPageSnapshot, 'url' | 'title' | 'navigationId'>
   readLedger(): Promise<BrowserRefLedger | null>
-  writeLedger(ledger: BrowserRefLedger): Promise<void>
+  writeLedger(ledger: BrowserRefLedger, warn?: (message: string) => void): Promise<void>
   /** The live page stays usable when cross-program recovery is unavailable. */
   ledgerWarning?(message: string): void
   signal?: AbortSignal
@@ -102,6 +102,7 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
   let baseline: BrowserSnapshotBaseline | null = null
   let recoveryGraph: BrowserPageSnapshot | null = null
   let counter = 0, reserved = 0
+  let localPrefix: string | undefined
   let exceptionalRefs: Set<string> | undefined
   let prior: BrowserRefLedger | null | undefined
 
@@ -138,6 +139,7 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
   function localOnly(error: unknown) {
     if (!(error instanceof BrowserRefLedgerUnavailableError)) throw error
     context.ledgerWarning?.(error.message)
+    return error.phase
   }
 
   async function preparePublication() {
@@ -213,6 +215,8 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
   // The monotonically allocated interval replaces an ever-growing expired-ref set.
   // Membership of an interval never grants authority. Only the issued set can.
   async function recover(ref: string, work?: Work) {
+    // Local refs never enter the persistent ledger, even after access recovers.
+    if (ref.startsWith('@e0')) throw new Error(`${ref} is local to its original snapshot. Use the latest snapshot().`)
     if (/^@e[1-9]\d*$/.test(ref) && !exceptionalRefs?.has(ref)) {
       const number = Number(ref.slice(2))
       if (published && number > reserved && number < published.start) {
@@ -285,18 +289,29 @@ export function createBrowserPageObservation(context: BrowserObservationContext)
     const projected = projectBrowserSnapshot(graph, scopeFacts, query, requiredIndex)
     const next = browserSnapshotBaseline(projected, identity, query)
     const result = query.changes === true ? projectBrowserChanges(baseline, next) : projected
-    const output = asText ? renderBrowserSnapshotText(result, result.observation) : structuredClone(result)
     const issued = new Set(result.nodes.flatMap(node => node.ref ? [node.ref] : []))
     if (prior !== undefined) {
       const ledger = ledgerFromSnapshot(graph, issued)
-      try { await context.writeLedger(ledger) } catch (error) {
-        localOnly(error)
-        // The store can discover an unreadable file after an earlier confirmed absence.
-        if (prior === null) prior = undefined
+      try { await context.writeLedger(ledger, context.ledgerWarning) } catch (error) {
+        const phase = localOnly(error)
+        // A positive decimal number whose write failed can be issued again by the
+        // next program. Local-only handles use a leading zero and a per-program
+        // prefix. The projection and graph share these exact returned nodes.
+        if (phase !== 'after-replace' && issued.size) {
+          localPrefix ??= `@e0${freshRange()}`
+          issued.clear()
+          for (const node of result.nodes) if (node.ref) {
+            node.ref = localPrefix + node.ref.slice(2)
+            issued.add(node.ref)
+          }
+        }
+        // Only an unreadable source invalidates an earlier confirmed absence.
+        if (phase === 'read' && prior === null) prior = undefined
       }
     }
     context.signal?.throwIfAborted()
     checkNavigation(graph.navigationId)
+    const output = asText ? renderBrowserSnapshotText(result, result.observation) : structuredClone(result)
     published = { graph, issued, start }
     recoveryGraph = null
     baseline = next

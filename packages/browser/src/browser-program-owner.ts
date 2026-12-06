@@ -160,8 +160,12 @@ export class BrowserProgramOwner {
           isCurrent: (navigationId: string) => binding.status === 'ready' && binding.connection?.id === connectionId && binding.navigationId === navigationId },
         resultArtifacts: { store: this.stores.results, owner: { workspaceId: binding.workspaceId, browserId: id } },
         readLedger: async () => binding.ledgerNavigationId === binding.navigationId ? await this.stores.refs.read(id) : null,
-        writeLedger: async (ledger: import('./browser-ref-ledger.js').BrowserRefLedger) => { const navigationId = binding.navigationId; await this.stores.refs.write(id, ledger);
-          requireCurrent(); if (navigationId === binding.navigationId) this.bridge.recordLedger(id, navigationId) },
+        writeLedger: async (ledger, warn) => {
+          const navigationId = binding.navigationId
+          await this.stores.refs.write(id, ledger, warn)
+          requireCurrent()
+          if (navigationId === binding.navigationId) this.bridge.recordLedger(id, navigationId)
+        },
         ledgerWarning: text => {
           requireCurrent()
           operation.warning = appendBrowserWarning(operation.warning, text)
