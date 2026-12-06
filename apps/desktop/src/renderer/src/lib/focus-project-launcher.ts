@@ -169,12 +169,14 @@ export function unavailableFocusTopic(project: FocusLauncherProject, targets: re
   const { config, workbenchSpaceSelection: selection, spaceZoneBindings } = useAppStore.getState()
   if (!selection?.zoneId) return
   const issue = 'The selected Topic location is unconfirmed. Check it again or choose another location. Your draft is kept.'
-  const binding = spaceZoneBindings[selection.zoneId]
+  const graph = currentCoreSpatialGraph(), binding = spaceZoneBindings[selection.zoneId]
   if (!selection.topicId && !binding?.resource?.projectTopic && binding?.contentKind !== 'topic' &&
-      !currentCoreSpatialGraph()?.zones.some(zone => zone.zoneId === selection.zoneId && zone.projectTopic)) return
+      !graph?.zones.some(zone => zone.zoneId === selection.zoneId && zone.projectTopic)) return
   if (targets.some(target => target.zoneId === selection.zoneId && (!selection.topicId || target.topicId === selection.topicId))) return
   const scope = projectScope(project, config)
-  if (![...scope].some(id => selection.spaceId === id || binding?.spaceId === id || binding?.relations?.[id] === true)) return
+  // A shared Home may be displayed in another project while its local binding is unavailable.
+  if (![...scope].some(id => selection.spaceId === id || binding?.spaceId === id || binding?.relations?.[id] === true) &&
+      !graph?.bindings.some(item => item.zoneId === selection.zoneId && scope.has(item.spaceId))) return
   const workspace = config?.workspaces.find(item => item.id === binding?.workspaceId)
   if (binding?.resource?.projectTopic && binding.resource.directoryPath && workspace && binding.resource.directoryPath !== workspace.path) {
     return 'This Topic uses a different directory from its registered Workspace. Open the exact directory as a project or choose another location. Your draft is kept.'
