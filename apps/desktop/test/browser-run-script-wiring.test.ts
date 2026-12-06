@@ -248,6 +248,7 @@ async function managerWithBrowser(journal?: BrowserOperationJournal, evidence?: 
   results?: BrowserResultArtifactStore, workspaceId: string | null = null, demonstrations?: BrowserDemonstrationRecorder, assets?: BrowserTaskAssets, downloads?: BrowserDownloads, uploads?: BrowserUploads, agents?: BrowserAgentAuthority): Promise<{
   manager: BrowserViewManager
   contents: any
+  refs: BrowserRefLedgerStore
   rendererSend: ReturnType<typeof vi.fn>
   /** 到此刻为止推给渲染进程的每一个 browser 事件——判「驱动位有没有真的送出去」要读它。 */
   sentEvents: () => any[]
@@ -257,11 +258,10 @@ async function managerWithBrowser(journal?: BrowserOperationJournal, evidence?: 
   fakeElectron.FakeWebContentsView.instances.length = 0
   inputShields.FakeInputShield.instances.length = 0
   inputShields.FakeInputShield.failNextConstruction = false
-  // ref 账本给临时路径：本文件 mock 掉了派发层，账本根本不会被读，但真路径会往 userData 里写文件。
+  // Real page dispatch writes refs only to this fixture's ledger.
   const window = fakeWindow()
-  const manager = new BrowserViewManager(window, profiles, new BrowserRefLedgerStore(
-    join(mkdtempSync(join(tmpdir(), 'agentmux-wiring-')), 'ref-ledger.json')
-  ), {
+  const refs = new BrowserRefLedgerStore(join(mkdtempSync(join(tmpdir(), 'agentmux-wiring-')), 'ref-ledger.json'))
+  const manager = new BrowserViewManager(window, profiles, refs, {
     // 派发层已被 mock，应用链接走不到；给个惰性宿主，不要真的去开系统应用。
     rememberedSchemes: async () => ({}),
     rememberScheme: async () => {},
@@ -277,6 +277,7 @@ async function managerWithBrowser(journal?: BrowserOperationJournal, evidence?: 
   return {
     manager,
     contents: view.webContents,
+    refs,
     rendererSend: window.webContents.send,
     sentEvents: () => window.events
   }
@@ -3318,6 +3319,74 @@ it('returns the reported favicon through actual Manager pageInfo dispatch and th
 }, 30_000)
 
 describe('a run owns the page’s dialogs only while it runs', () => {
+  it.each(['AX read', 'ledger write'])('keeps the authorized target on the original page when a dialog opens during the matching %s', async stage => {
+    const directory = mkdtempSync(join(tmpdir(), 'amx-wait-dialog-'))
+    const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(directory, 'operations.json')))
+    const { manager, contents, refs } = await managerWithBrowser(journal)
+    const operationId = 'dialog-during-wait'
+    const beforeCommit = stage === 'AX read'
+    const native = nativeInputDouble(objectId => Number(objectId.split('-')[1]))
+    const open = () => contents.debugger.emit('message', 'Page.javascriptDialogOpening',
+      { type: 'confirm', message: 'Continue?', url: contents.getURL() })
+    const persist = refs.write.bind(refs)
+    const writes = vi.spyOn(refs, 'write').mockImplementation(async (...args) => {
+      if (!beforeCommit && args[1].entries[0]?.name === 'Late') open()
+      await persist(...args)
+    })
+    let release!: () => void
+    const dismissed = new Promise<void>(resolve => { release = resolve })
+    const subscription = await journal.subscribe(operationId, undefined, ({ event }) => {
+      if (event.type === 'step-finished' && event.step.method === 'dismissDialog' && event.step.status === 'completed') release()
+    })
+    let reads = 0
+    const answers: unknown[] = []
+    contents.debugger.sendCommandImpl = async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'original' } } }
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 }
+      if (method === 'Runtime.evaluate') return { result: { value: '[]' } }
+      if (method === 'Page.handleJavaScriptDialog') answers.push(params)
+      if (method === 'Accessibility.getFullAXTree') {
+        const late = ++reads === 2
+        if (late && beforeCommit) { open(); await dismissed }
+        return { nodes: [{ nodeId: 'button', backendDOMNodeId: late ? 22 : 11, role: { value: 'button' },
+          name: { value: late ? 'Late' : 'Original' } }] }
+      }
+      if (method === 'DOM.resolveNode') return { object: { objectId: `button-${params?.backendNodeId}` } }
+      return native.answer(method, params) ?? {}
+    }
+    try {
+      createDispatch.mockImplementationOnce((await actualPageDispatch()).createBrowserPageDispatch)
+      const report = await manager.runScript('b1', `
+        const first = await snapshot()
+        let page = first, failure = null
+        try { page = await waitForElement('Late', { exact: true }) }
+        catch (error) { failure = [error.kind, error.effects] }
+        await dismissDialog()
+        await click(page.nodes[0].ref)
+        return [first.nodes[0].ref, page.nodes[0].ref, failure]
+      `, undefined, undefined, operationId)
+      const ref = beforeCommit ? '@e1' : '@e2'
+      const name = beforeCommit ? 'Original' : 'Late'
+      expect(report).toMatchObject({ outcome: { kind: 'completed' },
+        result: ['@e1', ref, beforeCommit ? ['page-dialog', 'not-dispatched'] : null] })
+      expect(reads).toBe(2)
+      expect(answers).toEqual([{ accept: false }])
+      expect(native.presses.map(press => press.target)).toEqual([beforeCommit ? 11 : 22])
+      expect(writes).toHaveBeenCalledTimes(beforeCommit ? 1 : 2)
+      await expect(refs.read('b1')).resolves.toMatchObject({ entries: [{ ref, name }] })
+      await expect(journal.get(operationId)).resolves.toMatchObject({ browserId: 'b1', phase: 'completed', steps: [
+        { method: 'snapshot', status: 'completed' }, { method: 'waitForElement', status: beforeCommit ? 'failed' : 'completed' },
+        { method: 'dismissDialog', status: 'completed' }, { method: 'click', status: 'completed', target: { name } }
+      ] })
+    } finally {
+      release()
+      subscription.dispose()
+      writes.mockRestore()
+      manager.dispose()
+      await rm(directory, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   /** The page opens a dialog when the program clicks; Page.* commands are recorded per run. */
   async function dialogBrowser() {
     const f = await managerWithBrowser()
