@@ -1,0 +1,48 @@
+{
+  "schema": "agentmux.message-tool-performance.v1",
+  "execution": {
+    "serial": true,
+    "rounds": 24,
+    "warmupRounds": 2,
+    "presentation": false,
+    "viewport": {
+      "width": 900,
+      "height": 640,
+      "deviceScaleFactor": 1
+    }
+  },
+  "samples": [
+    {
+      "name": "short",
+      "left": "Review the draft.",
+      "right": "dd a brief summary.",
+      "initialCharacters": 36,
+      "operations": [
+        "type",
+        "backspace",
+        "shift-enter",
+        "type-after-break",
+        "backspace-after-break",
+        "join"
+      ]
+    },
+    {
+      "name": "long",
+      "left": {
+        "text": "Release notes for the next review. ",
+        "count": 240,
+        "suffix": "Ready."
+      },
+      "right": "dd a brief summary.",
+      "initialCharacters": 8425,
+      "operations": [
+        "type",
+        "backspace",
+        "shift-enter",
+        "type-after-break",
+        "backspace-after-break",
+        "join"
+      ]
+    }
+  ]
+}

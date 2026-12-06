@@ -11,11 +11,19 @@ import { menuRendererSources } from '../../lib/menu-renderer-sources.mjs'
 
 const startedAt = new Date().toISOString()
 const { values } = parseArgs({ options: {
-  presentation: { type: 'boolean' }, output: { type: 'string' }, chatscope: { type: 'string' }, rounds: { type: 'string', default: '24' }
+  presentation: { type: 'boolean' }, output: { type: 'string' }, chatscope: { type: 'string' },
+  rounds: { type: 'string' }, config: { type: 'string' }
 } })
-const rounds = Number(values.rounds)
-assert.ok(Number.isSafeInteger(rounds) && rounds >= 2 && rounds % 2 === 0, 'Use an even number of rounds >= 2')
 const root = resolve(import.meta.dirname, '../../../../..')
+const profilePath = resolve(values.config ?? join(import.meta.dirname, 't004-performance.json'))
+const profile = JSON.parse(await readFile(profilePath, 'utf8'))
+assert.equal(profile.schema, 'agentmux.message-tool-performance.v1')
+assert.equal(profile.execution.serial, true)
+const presentation = values.presentation ?? profile.execution.presentation
+const rounds = Number(values.rounds ?? profile.execution.rounds)
+assert.ok(Number.isSafeInteger(rounds) && rounds >= 2 && rounds % 2 === 0, 'Use an even number of rounds >= 2')
+const warmup = profile.execution.warmupRounds
+assert.ok(Number.isSafeInteger(warmup) && warmup >= 0, 'warmupRounds must be a non-negative integer')
 const local = createRequire(import.meta.url)
 const browserModules = createRequire(join(root, 'packages/browser/package.json'))
 const puppeteer = browserModules('puppeteer-core').default
@@ -43,7 +51,7 @@ if (peer === 'chatscope') {
 }
 const temp = await mkdtemp(join(tmpdir(), 'composer-edit-'))
 const source = 'packages/client-ui/src/components/'
-const config = {
+const viteConfig = {
   root: import.meta.dirname, configFile: false, logLevel: 'error', base: './',
   esbuild: { jsx: 'automatic' }, resolve: { alias, dedupe: ['react', 'react-dom'] },
   define: { 'process.env.NODE_ENV': '"production"' },
@@ -56,16 +64,30 @@ const config = {
   } }]
 }
 
-const scenarios = [
-  { name: 'short', left: 'Review the draft.', right: 'dd a brief summary.' },
-  { name: 'long', left: 'Release notes for the next review. '.repeat(240) + 'Ready.', right: 'dd a brief summary.' }
-]
-function steps({ left, right }) {
-  return [
-    ['type', 's', left + 's'], ['backspace', 'Backspace', left],
-    ['break', 'Enter', left + '\n'], ['typeAfterBreak', 'a', left + '\na'],
-    ['eraseAfterBreak', 'Backspace', left + '\n'], ['join', 'Backspace', left]
-  ].map(([action, key, prefix]) => ({ action, key, expected: prefix + right, caret: prefix.length }))
+const scenarios = profile.samples.map(sample => {
+  const left = typeof sample.left === 'string'
+    ? sample.left
+    : sample.left.text.repeat(sample.left.count) + (sample.left.suffix ?? '')
+  const right = sample.right
+  assert.equal(left.length + right.length, sample.initialCharacters, `Invalid sample length for ${sample.name}`)
+  return { name: sample.name, left, right, operations: sample.operations }
+})
+const operationSteps = {
+  type: ['type', 's', ({ left }) => left + 's'],
+  backspace: ['backspace', 'Backspace', ({ left }) => left],
+  'shift-enter': ['break', 'Enter', ({ left }) => left + '\n'],
+  'type-after-break': ['typeAfterBreak', 'a', ({ left }) => left + '\na'],
+  'backspace-after-break': ['eraseAfterBreak', 'Backspace', ({ left }) => left + '\n'],
+  join: ['join', 'Backspace', ({ left }) => left]
+}
+function steps(scenario) {
+  return scenario.operations.map(operation => {
+    const definition = operationSteps[operation]
+    assert.ok(definition, `Unsupported operation ${operation}`)
+    const [action, key, expectedPrefix] = definition
+    const prefix = expectedPrefix(scenario)
+    return { action, key, expected: prefix + scenario.right, caret: prefix.length }
+  })
 }
 
 async function exercise(page, scenario, order, screenshot) {
@@ -79,7 +101,7 @@ async function exercise(page, scenario, order, screenshot) {
       await page.keyboard.press(key)
       if (key === 'Enter') await page.keyboard.up('Shift')
       const times = await page.evaluate((...args) => window.comparison.read(...args), id, key, expected, caret)
-      if (values.presentation && !screenshot) await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done())))
+      if (presentation && !screenshot) await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done())))
       samples.push({ name: scenario.name, editor: id === 'agent' ? 'agentmux' : peer, action, ...times })
       if (screenshot && action === 'typeAfterBreak') break
     }
@@ -135,16 +157,16 @@ async function checkComposition(page) {
 
 let browser, server
 try {
-  await build(config)
+  await build(viteConfig)
   for (const name of ['AgentComposer', 'InlineComposer', 'ComposerCompletionEditor']) assert.ok(hashes[source + name + '.tsx'], name)
   if (peer === 'chatscope') assert.ok(hashes['peer/MessageInput.js'])
-  server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } })
+  server = await preview({ ...viteConfig, preview: { host: '127.0.0.1', port: 0 } })
   browser = await puppeteer.launch({
     executablePath: process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     userDataDir: join(temp, 'profile'), headless: true
   })
   const page = await browser.newPage()
-  const viewport = { width: 900, height: 640, deviceScaleFactor: 1 }
+  const viewport = profile.execution.viewport
   await page.setViewport(viewport)
   const origin = server.resolvedUrls.local[0]
   const errors = []
@@ -154,9 +176,8 @@ try {
   await page.goto(origin, { waitUntil: 'load' })
   await page.evaluate(() => document.fonts.ready.then(() => true))
   const samples = []
-  const warmup = 2
   for (let round = -warmup; round < rounds; round++) {
-    const trace = values.presentation && round >= 0
+    const trace = presentation && round >= 0
     const firstSample = samples.length
     if (trace) await page.tracing.start({ categories: ['devtools.timeline'] })
     for (const [index, scenario] of scenarios.entries()) {
@@ -174,14 +195,15 @@ try {
   assert.deepEqual(errors, [])
   const rows = Object.entries(Object.groupBy(samples, s => [s.name, s.action, s.editor].join('/'))).map(([group, batch]) => {
     assert.equal(batch.length, rounds)
-    return { group, ...Object.fromEntries(['input', 'commit', 'frame', ...(values.presentation ? ['presentation'] : [])].map(k => [k, stats(batch.map(s => s[k]))])) }
+    return { group, ...Object.fromEntries(['input', 'commit', 'frame', ...(presentation ? ['presentation'] : [])].map(k => [k, stats(batch.map(s => s[k]))])) }
   })
   const receipt = {
     startedAt, endedAt: new Date().toISOString(),
     versions: { ...versions, chrome: await browser.version() }, hashes, viewport,
     machine: { platform: platform(), arch: arch(), cpu: cpus()[0]?.model },
-    peer, warmup, rounds, lengths: scenarios.map(s => (s.left + s.right).length),
-    unit: 'ms from trusted keydown capture. input = native input capture if emitted, commit = controlled React layout effect, frame = first rAF after commit (not paint). Optional presentation = Chromium EventTiming keydown duration, including event queue and rendering',
+    config: relative(root, profilePath),
+    peer, warmup, rounds, presentation, lengths: scenarios.map(s => (s.left + s.right).length),
+    unit: 'ms from trusted keydown capture. input = native input capture if emitted, commit = controlled React layout effect, frame = first rAF after commit (not paint). presentation = Chromium EventTiming keydown duration, including event queue and rendering when --presentation is enabled',
     boundary: 'isolated controlled components, untimed Chromium composition probes, no system IME, provider, persistence or network delivery',
     checks: samples.length, composition, rows, samples
   }
