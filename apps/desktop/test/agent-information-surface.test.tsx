@@ -124,7 +124,7 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses the original Gro
   const empty: AgentSessionHistoryReadPage = { hostId: 'local', agentSessionId: base.id, source: 'native', kind: 'follow-ups', revision: 'a'.repeat(64),
     availability: 'empty', order: 'chronological-page', nextCursor: null, budgetBytes: 65536, nativeSource, items: [] }
   const available: AgentSessionHistoryReadPage = { ...empty, availability: 'available', revision: 'b'.repeat(64), followUpReply: {
-    recordId: 'original-reply', atHead: false, prompts: ['Check the original reply', 'Compare\n the receipts', 'my draft'] } }
+    recordId: 'original-reply', atHead: false, prompts: ['Check the original reply', 'Compare\n the receipts', 'Keep my draft'] } }
   let answer = Promise.resolve(openingCoverage === 'unavailable' ? available : empty)
   const readOriginal = api.sessions.readHistory
   const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) => args[1].kind === 'follow-ups' ? answer : readOriginal(...args))
@@ -144,7 +144,7 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses the original Gro
   const key = (key: string) => act(async () => {
     document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   })
-  expect(existing?.getAttribute('aria-label')).toBe('Already in draft: my draft')
+  expect(existing?.getAttribute('aria-label')).toBe('Already in draft: Keep my draft')
   expect(second?.getAttribute('aria-label')).toBe('Add to draft: Compare the receipts')
   more.focus()
   await key('ArrowUp')

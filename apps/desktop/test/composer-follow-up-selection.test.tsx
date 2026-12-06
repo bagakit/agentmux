@@ -5,6 +5,7 @@ import type { AgentSessionHistoryReadPage } from '@agentmux/core'
 import type { ConversationObservation } from '@agentmux/core/conversation'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { api } from '../src/renderer/src/lib/api'
+import { followUpInsertion } from '../src/renderer/src/lib/composer-follow-up-reading'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
@@ -12,6 +13,10 @@ const dom = composerDOM()
 const prompt = 'Compare these settings'
 const status = () => document.querySelector('.composer-follow-ups [role=status], .composer-mailbox .composer-notice, .composer-feedback')
 const choice = () => dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups__choice')
+
+it('does not mistake a suggestion substring for an already selected sentence', () => {
+  expect(followUpInsertion('Keep my draft', 'my draft')).toBe('\nmy draft')
+})
 
 async function open() {
   const session = composerSession()
@@ -240,4 +245,20 @@ it('checks clicks made during a background read and inserts distinct selections 
   await dom.click('.composer-follow-ups__choice')
   expect(read).toHaveBeenCalledTimes(4)
   expect(send).not.toHaveBeenCalled()
+})
+
+it('confirms a focused recommendation from the keyboard without sending, then sends the exact draft once when explicitly requested', async () => {
+  const { available, read, send } = await open()
+  send.mockImplementation(() => true)
+  const suggestion = choice()!
+  suggestion.focus()
+  await act(async () => suggestion.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  await act(async () => read.mockResolvedValueOnce(available))
+  await vi.waitFor(() => expect(dom.draft()).toBe(prompt))
+  expect(document.activeElement).toBe(suggestion)
+  expect(send).not.toHaveBeenCalled()
+
+  await dom.click('button[aria-label="Send"]')
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]?.[1]).toBe(prompt)
 })
