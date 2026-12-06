@@ -127,6 +127,23 @@ describe('public built Agent-first Space CLI uses one private Control owner', ()
       }, focus: true }])
   })
 
+  it('preserves the explicit retained-registration intent and rejects a conflicting new-branch request', () => {
+    const request = {
+      schemaVersion: 5, requestId: 'retained-registration', operation: 'agent.open',
+      content: { kind: 'new-agent', executorId: 'saved-executor' },
+      destination: { spaceId, newZone: {
+        kind: 'worktree', projectId: 'project-target', path: fixturePath('retained'),
+        branch: 'feat/retained', createBranch: false, registerExisting: true
+      } }, focus: false
+    }
+    expect(parseAgentMuxControlRequest(request)).toMatchObject({ destination: { newZone: { registerExisting: true, createBranch: false } } })
+    expect(() => parseAgentMuxControlRequest({
+      ...request,
+      requestId: 'retained-registration-conflict',
+      destination: { ...request.destination, newZone: { ...request.destination.newZone, createBranch: true } }
+    })).toThrow('registerExisting cannot be combined with createBranch')
+  })
+
   it('transports a non-Git directory Zone and precise parent selectors without rewriting the path', async () => {
     json(await run(['agent', 'open', '--executor', 'saved-executor', '--space', spaceId, '--new-zone', '--project', 'project-target', '--directory', ((fixturePath("existing")) + " $DIR/ ")]))
     json(await run(['agent', 'open', '--executor', 'saved-executor', '--space', spaceId, '--zone', zoneId, '--tab', 'parent-tab', '--region', 'anchor', '--split', 'up']))
