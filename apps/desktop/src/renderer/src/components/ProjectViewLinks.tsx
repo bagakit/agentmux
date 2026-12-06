@@ -360,11 +360,23 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
     } catch (error) { useAppStore.getState().reportError(error) }
   }
 
+  const locationPicker = pendingLocation && <div className="project-link-location-picker" role="group" aria-label="Choose exact workface">
+    <p>Choose the exact saved workface for this Zone.</p>
+    {pendingLocation.choices.map(choice => <button type="button" className="project-link-target"
+      key={JSON.stringify([choice.displayWorkspaceId, choice.groupId, choice.tabId, choice.regionId])}
+      onClick={() => void jump(pendingLocation.destination, pendingLocation.share, choice,
+        pendingLocation.linkKey, pendingLocation.revision)}>
+      <strong>{locationChoiceLabel(choice)}</strong>
+      <small>{choice.regionId}</small>
+    </button>)}
+  </div>
+
   if (!source.projectTopic && !returning) {
     if (!reverseTopics.length) return null
     return <div className="project-view-links">
       <div className="project-link-heading"><span>Topics using this Worktree</span></div>
       <div className="project-link-list">
+        {locationPicker}
         {reverseTopics.map(({ target, title, spaceId: targetSpaceId }) =>
           <div className="project-linked-view" key={JSON.stringify([targetSpaceId, target.zoneId])}>
             <button type="button" className="project-link-target" title={describe(target)}
@@ -528,10 +540,11 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
         zoneId: projectTopicZoneId(topicId), zonePath: workspace.path, targetSpaceId: spaceId }
       const savedLinks = await api.topics.call('topic.project.links', { spaceId, topicZoneId: source.zoneId })
       const { targetSpaceId, ...linkResource } = target
-      const link = { kind: 'workface' as const, target: linkResource, targetSpaceId, share: 'files' as const }
+      const link = { kind: 'workface' as const, target: linkResource, targetSpaceId, share: 'workface' as const }
       if (!savedLinks.links.some(item => projectLinkKeyForSpace(item, spaceId) === projectLinkKeyForSpace(link, spaceId)))
         await api.topics.call('topic.project.link', { spaceId, topicZoneId: source.zoneId, action: 'add', expectedRevision: savedLinks.revision, link })
-      const opened = await jump(target, 'files')
+      // Only an empty trial needs its first Launcher. Reopening the link continues the saved workface.
+      const opened = await jump(target, locationChoices(useAppStore.getState(), target).length ? 'workface' : 'files')
       if (opened) {
         setTrial(undefined)
         setNotice('Independent Worktree trial created. Its files are shared, its workface is separate.')
@@ -565,16 +578,7 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
         <button type="submit" disabled={saving || trialSaving || !trialBranch || !trialTitle}>{trialSaving ? 'Continuing…' : trial.resource && !trial.workspace ? 'Continue registration' : 'Create trial'}</button>
         <button type="button" disabled={trialSaving} onClick={() => setTrial(undefined)}>Cancel</button>
       </form>}
-      {pendingLocation && <div className="project-link-location-picker" role="group" aria-label="Choose exact workface">
-        <p>Choose the exact saved workface for this Zone.</p>
-        {pendingLocation.choices.map(choice => <button type="button" className="project-link-target"
-          key={JSON.stringify([choice.displayWorkspaceId, choice.groupId, choice.tabId, choice.regionId])}
-          onClick={() => void jump(pendingLocation.destination, pendingLocation.share, choice,
-            pendingLocation.linkKey, pendingLocation.revision)}>
-          <strong>{locationChoiceLabel(choice)}</strong>
-          <small>{choice.regionId}</small>
-        </button>)}
-      </div>}
+      {locationPicker}
       {links.map(link => {
         const target = { ...link.target, targetSpaceId: link.targetSpaceId ?? spaceId } as LinkTarget
         const candidate = candidates.get(JSON.stringify([target.targetSpaceId, target.zoneId]))
