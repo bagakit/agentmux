@@ -41,6 +41,7 @@ import { directoryIdentity } from '../src/shared/space-addresses'
 import { scratchTopicIdentityPath } from '@agentmux/host/mote-model'
 import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
+import { projectDesktopRecoverySession } from '../src/main/session-continuity-display'
 import type { AgentLaunchResult } from '../src/shared/contracts'
 import type { WorkbenchWindowDocument, WorkbenchWindowResponse } from '../src/shared/workbench-windows'
 import { prepareSourceCoreCli } from './helpers/source-core-cli.mjs'
@@ -128,7 +129,7 @@ beforeEach(async () => {
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
   if (process.env.SURVEY_COMPOSITION_RESTART_PHASE === 'read') restartFiles = (await originalFilePorts()).files
   if (process.env.SURVEY_COMPOSITION_RESTART_PHASE !== 'read') await core.commit({ expectedRevision: 0, graph: desktopSpatialGraph(useAppStore.getState(), []) })
@@ -947,7 +948,7 @@ async function chooseHorizontalClosePosition() {
     const reference = JSON.parse(node.dataset.surveyPanelReference!)
     return reference.displayWorkspaceId === resource.id && reference.groupId === 'source-group'
   })
-  expect(original, 'The existing picker confirms this fixture’s original display occurrence.').toBeDefined()
+  if (!original) throw new Error('The existing picker did not offer the original display occurrence.')
   await click(original)
 }
 async function confirmHorizontalClose() {
@@ -1785,7 +1786,7 @@ it.each(['none', 'save', 'launch'] as const)('[survey-agent-placement] the actua
     launching = true
     if (later === 'launch') await gate
     const session = { ...composerSession(input.agentSessionId!), workspacePath: input.workspacePath, executorId: input.executorId }
-    const result: AgentLaunchResult = { created: { ...agentCreationFixture(session), creation: { createOperationId: input.createOperationId!, initialPrompt: 'unknown' } },
+    const result: AgentLaunchResult = { created: projectDesktopRecoverySession({ ...agentCreationFixture(session), creation: { createOperationId: input.createOperationId!, initialPrompt: 'unknown' } }),
       creation: { createOperationId: input.createOperationId!, initialPrompt: 'confirmed' }, session,
       timeline: { agentSessionId: session.id, revision: 0, items: [] }, projectionFailures: [] }
     return result
