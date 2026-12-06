@@ -428,7 +428,8 @@ process.exit(helper.status ?? 1)
   expect(startup).toContain('thread/resume')
   const owner = JSON.parse(await readFile(f.heartbeat, 'utf8')).pid
   const prepare = () => prepareCodexNativeInput(f.context, { providerId: 'codex', nativeSessionId: sid })
-  await expect(prepare()).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+  await expect(prepare()).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE',
+    detail: JSON.stringify({ nativeInputObservation: 'listener' }) })
   expect(await f.methods()).not.toContain('turn/start')
   await rm(blocked)
   return { f, calls, prepare, owner, startup }

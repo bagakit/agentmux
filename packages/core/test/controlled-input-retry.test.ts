@@ -470,3 +470,38 @@ it.each(['queue', 'native'] as const)('reads an external conversation message af
   expect(h.nativeWrites).toHaveBeenCalledTimes(1)
   expect(h.writes).not.toHaveBeenCalled()
 })
+
+it.each(['parked', 'stopped'] as const)('bounds native checks and lets a real admission wake only an eligible %s wait', async mode => {
+  const h = await fixture('queue')
+  h.setMode('accept')
+  const provider = h.client.providers.get('codex')
+  const prepare = provider.prepareNativeInput!
+  const gap = vi.fn(prepare).mockRejectedValue(new AgentMuxError(
+    'Missing listener', 'AGENT_NATIVE_INPUT_UNAVAILABLE', JSON.stringify({ nativeInputObservation: 'listener' })))
+  provider.prepareNativeInput = gap
+  const submit = async (operationId: string) => {
+    await h.client.submitAgentPrompt({ agentSessionId: 'recipient', operationId, expectedRun: h.old.run,
+      prompt: operationId, authorHuman: true, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+    await h.settled()
+  }
+  const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId: 'first-question' }
+  const read = async () => (await h.client.inspectAgentInput({ key }))!
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await submit(key.submissionId)
+    const original = await read()
+    expect(original.observation).toBe('owned')
+    if (mode === 'stopped') await h.client.stopAgentInputWaiting({ ref: original.ref, cancelOperationId: 'stop-first' })
+    for (const delay of [500, 1_000, 2_000, 4_000, 8_000, 60_000]) {
+      await vi.advanceTimersByTimeAsync(delay)
+      await h.settled()
+    }
+    expect(gap).toHaveBeenCalledTimes(mode === 'stopped' ? 1 : 6)
+    expect(h.nativeWrites).not.toHaveBeenCalled()
+    gap.mockImplementation(prepare)
+    await submit('second-question')
+    expect((await read()).status).toBe(mode === 'stopped' ? 'stopped' : 'admitted')
+    expect(h.nativeWrites).toHaveBeenCalledTimes(mode === 'stopped' ? 1 : 2)
+    expect(h.writes).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})

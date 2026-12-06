@@ -686,3 +686,21 @@ it('admits a later saved occurrence through the exact idle queue without consult
   expect(h.send).toHaveBeenCalledTimes(2)
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
 })
+
+it.each(['listener', 'queue-source'] as const)('rechecks an unclaimed %s observation on the same human wait without another send', async phase => {
+  const h = await owner()
+  const before = (await h.store.readMetadata('recipient'))!
+  await h.store.compareAndSwap(before, { ...before, nativeHandle: { kind: 'provider', providerId: target.providerId, sessionId: target.nativeSessionId } })
+  await h.inner.registry.load('local')
+  const id = 'retained-' + phase
+  h.prepare.mockRejectedValueOnce(new AgentMuxError('Transient observation', 'AGENT_NATIVE_INPUT_UNAVAILABLE',
+    JSON.stringify({ nativeInputObservation: phase })))
+  await h.client.submitAgentPrompt({ ...input(id), admissionIntent: { kind: 'session-conversation' as const } })
+  const read = () => h.client.inspectAgentInput({ key: key(id) })
+  await expect.poll(read).toMatchObject({ observation: 'owned', control: { waiting: { wake: 'session-restored' } } })
+  expect(h.send).not.toHaveBeenCalled()
+  await expect.poll(read, { timeout: 5000 }).toMatchObject({ status: 'admitted', ref: { key: key(id), waitGeneration: 1 } })
+  expect(h.prepare).toHaveBeenCalledTimes(2)
+  expect(h.send).toHaveBeenCalledTimes(1)
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
