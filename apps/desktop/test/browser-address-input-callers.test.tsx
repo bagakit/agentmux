@@ -133,6 +133,33 @@ it('shows the current page outside editing and returns the exact draft selection
   expect(api.browser.navigate).not.toHaveBeenCalled()
 })
 
+it.each(['first query', 'new query'])('does not record or silently resend “%s” while an earlier navigation is unconfirmed', async draft => {
+  let finish!: (result: typeof tab) => void
+  vi.mocked(api.browser.navigate).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await act(async () => root.render(<BrowserPane tab={tab} visible />))
+  const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
+  const enter = () => act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  await act(async () => input.focus())
+  await fill('first query'); await enter()
+  if (draft !== input.value) await fill(draft)
+  await enter()
+  expect(input.disabled).toBe(false)
+  expect(input.value).toBe(draft)
+  expect(container.textContent).toContain('Address not sent')
+  expect(document.querySelector('[aria-label="Browser input history"]')).toBeNull()
+  await act(async () => finish(tab))
+  expect(input.value).toBe(draft)
+  expect(container.textContent).toContain('Address not sent')
+  expect(api.browser.navigate).toHaveBeenCalledExactlyOnceWith(tab.browserId, 'first query')
+  expect(api.browser.recordInputHistory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ browserId: tab.browserId }), 'first query')
+  await enter()
+  expect(container.textContent).not.toContain('Address not sent')
+  expect(api.browser.navigate).toHaveBeenCalledTimes(2)
+  expect(api.browser.navigate).toHaveBeenLastCalledWith(tab.browserId, draft)
+  expect(api.browser.recordInputHistory).toHaveBeenCalledTimes(2)
+  expect(api.browser.recordInputHistory).toHaveBeenLastCalledWith(expect.objectContaining({ browserId: tab.browserId }), draft)
+})
+
 it('the actual Launcher input shares resource history and right-click without waiting for a history save', async () => {
   const create = vi.fn(async () => {}); useAppStore.setState({ createBrowser: create })
   vi.mocked(api.browser.recordInputHistory).mockRejectedValueOnce(new Error('history unavailable'))
