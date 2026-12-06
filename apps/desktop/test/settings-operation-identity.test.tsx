@@ -40,3 +40,19 @@ it('reapplies only edited limits on the latest reviewer and rechecks the workflo
   await dom.click(save)
   expect(useAppStore.getState().config?.goals?.workflow).toMatchObject({ ...workflow('newer-runtime'), maxConcurrent: 11 })
 })
+
+it('can revoke Browser Use alone while an invalid check address and memory edit remain unsaved', async () => {
+  const browser = { ...composerConfig.browser, agentAutomation: true, exitCheckUrl: 'https://example.test/ip', automaticMemoryRelease: true }
+  useAppStore.setState({ config: { ...composerConfig, browser } })
+  await panel('browser')
+  await dom.click('.settings-browser details.settings-disclosure summary')
+  await fill('Exit check address', 'http://invalid.test/')
+  await dom.click('.settings-browser details.settings-disclosure summary')
+  await dom.click('[data-settings-field="automatic-memory-release"] input')
+  await dom.click('[data-settings-field="agent-automation"] input')
+  await dom.click('[data-disable-browser-use]')
+  expect(useAppStore.getState().config?.browser).toEqual({ ...browser, agentAutomation: false })
+  expect(field('Exit check address').value).toBe('http://invalid.test/')
+  expect(field('Automatically release safe idle pages').checked).toBe(false)
+  expect(dom.container.querySelector('[data-settings-save-blocked]')).not.toBeNull()
+})

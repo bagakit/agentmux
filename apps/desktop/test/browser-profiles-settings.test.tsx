@@ -889,3 +889,43 @@ describe('Settings › Browser Profiles proxy sign-in', () => {
     expect([...section()!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Change')!.disabled).toBe(false)
   })
 })
+
+it('retains unapplied proxy edits and their revision across Profile selection', async () => {
+  const button = (name: string) => [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Network"] button')].find(item => item.textContent?.startsWith(name))!
+  await act(async () => $('.browser-profile-editor__advanced summary')!.click())
+  await act(async () => button('Proxy').click())
+  const proxy = () => $<HTMLInputElement>('[aria-label="Proxy server"]')!
+  const address = 'socks5://example.test:8080'
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(proxy(), address)
+    proxy().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await select(client.label)
+  expect(proxy()).toBeNull()
+  await act(async () => port.commit([{ ...personal, revision: 'later' }, client]))
+  await select(personal.label)
+  expect(proxy().value).toBe(address)
+  expect(port.updateProfile).not.toHaveBeenCalled()
+  await act(async () => button('Apply network').click())
+  expect(port.updateProfile).toHaveBeenCalledWith(personal.id, expect.objectContaining({ network: expect.anything() }), personal.revision)
+  expect(proxy().value).toBe(address)
+  await act(async () => $('.browser-profile-editor__error button')!.click())
+  await act(async () => button('Apply network').click())
+  expect(port.updateProfile).toHaveBeenLastCalledWith(personal.id, expect.anything(), 'later')
+})
+
+it('keeps the refusal and busy state with the initiating Profile while another one saves', async () => {
+  let reject!: (reason: Error) => void
+  port.updateProfile.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+  const access = () => $<HTMLInputElement>('[aria-label="Agents"] input[role="switch"]')!
+  await act(async () => access().click())
+  expect(port.updateProfile).toHaveBeenCalledWith(personal.id, { agentAccess: false }, personal.revision)
+  await select(client.label)
+  expect(access().disabled).toBe(false)
+  await act(async () => access().click())
+  await act(async () => reject(new Error('Previous profile write failed')))
+  expect(access().checked).toBe(false)
+  expect($('.browser-profile-editor__error')).toBeNull()
+  await select(personal.label)
+  expect($('.browser-profile-editor__error')?.textContent).toContain('Previous profile write failed')
+})
