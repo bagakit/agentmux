@@ -43,7 +43,7 @@ function acceptsContainer(from: Target | undefined, groupId: string | null): boo
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
-export function SurveyItemList({ model, titles, renderItem, visible, selectedZoneId, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
+export function SurveyItemList({ model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
   pageOrder?: { references: readonly AgentMuxSurveyPageReference[]; commit(next: readonly AgentMuxSurveyPageReference[], expected: readonly AgentMuxSurveyPageReference[]): void }
   leading?: ReactNode
   trailing?: ReactNode
@@ -56,6 +56,8 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
   renderItem(zoneId: string, dragHandle: ReactNode, compositionEnabled: boolean): ReactNode
   visible: boolean
   selectedZoneId?: string | undefined
+  selectionKey: string | null
+  sidebarCollapsed: boolean
 }) {
   // Counts, selection and drop targets describe the rows in this view.
   // Edits below still use the complete original organization.
@@ -108,6 +110,24 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
   const pageBaseline = useRef<{ expected: readonly AgentMuxSurveyPageReference[]; visible: readonly AgentMuxSurveyPageReference[] } | null>(null)
   const ownerDocument = useWorkbenchDocument()
   const listNode = useRef<HTMLDivElement>(null)
+  const selectedGroup = selectedZoneId ? groups.find(group => group.zoneIds.includes(selectedZoneId)) : undefined
+  // Only navigation moves the sidebar. A loading/title update must not pull
+  // someone back to the selection or move focus away from the original page.
+  useLayoutEffect(() => {
+    const list = listNode.current, view = list?.ownerDocument.defaultView
+    if (!visible || !selectionKey || !list || !view) return
+    const frame = view.requestAnimationFrame(() => {
+      const row = list.querySelector<HTMLElement>('.survey-item-row[data-selected="true"]')
+      const heading = row?.closest('.survey-list-group[data-collapsed="true"]')?.querySelector<HTMLElement>('.survey-list-group-toggle')
+      const tab = !sidebarCollapsed && row?.querySelector<HTMLElement>('.survey-tab-column[aria-current="true"]')
+      const target = heading || tab || row
+      if (!target) return
+      const rect = target.getBoundingClientRect(), bounds = list.getBoundingClientRect()
+      if (rect.top < bounds.top) list.scrollTop += rect.top - bounds.top
+      else if (rect.bottom > bounds.bottom) list.scrollTop += rect.bottom - bounds.bottom
+    })
+    return () => view.cancelAnimationFrame(frame)
+  }, [visible, selectionKey, sidebarCollapsed, selectedGroup?.groupId, selectedGroup?.collapsed])
   const pointerCapture = useRef<{ node: Element; pointerId: number } | null>(null)
   const contentLabel = useRef<string | null>(null)
   const contentPresentation = useRef<SurveyContentDrag['presentation']>(undefined)
@@ -230,7 +250,7 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
       {todayPages}
       <Ungrouped hasRows={ungrouped.length > 0} hasGroups={groups.length > 0} composition={composition} visible={visible}>{rows(ungrouped, null)}</Ungrouped>
       <SortableContext items={groups.map(group => groupKey(group.groupId))} strategy={verticalListSortingStrategy}>
-        {groups.map(group => <SurveyListGroup key={group.groupId} group={group} model={model} visible={visible} composition={composition} selected={group.zoneIds.includes(selectedZoneId ?? '')}>
+        {groups.map(group => <SurveyListGroup key={group.groupId} group={group} model={model} visible={visible} composition={composition} selected={group === selectedGroup}>
           {rows(group.zoneIds, group.groupId, visible && !group.collapsed)}
         </SurveyListGroup>)}
       </SortableContext>

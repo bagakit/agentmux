@@ -769,6 +769,9 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const pageHeaderOwner = pageSelection ? currentPageOwner ?? surveyPageOwner(tabs, pageSelection, catalog) : null
   const currentPageZoneId = currentPageOwner ? catalog?.tabs.find(tab => tab.tabId === currentPageOwner.tab.id)?.zoneId : null
   const itemTitles = new Map([...Object.keys(collected).filter(zoneId => !membership?.zonesById.has(zoneId)).map(zoneId => [zoneId, 'Retained exploration'] as const), ...[...displayedItems.values()].map(zone => [zone.zoneId, itemTitle(zone)] as const)].filter(([zoneId]) => profileReferences.zoneIds.has(zoneId)))
+  const selectedZoneId = selection?.zoneId ?? currentPageZoneId ?? undefined
+  const selectionListed = selectedZoneId ? itemTitles.has(selectedZoneId)
+    : pageSelection && profileReferences.pages.some(page => samePage(pageSelection, page))
   const pinnedZoneIds = pinReferences.flatMap(reference => reference.kind === 'zone' && itemTitles.has(reference.zoneId) ? [reference.zoneId] : [])
   const pinnedPages = profileReferences.pages.filter(page => pinnedKeys.has(surveyPinKey({ kind: 'page', ...page })))
   const ordinaryPages = useShallow((pages: typeof profileReferences.pages) =>
@@ -875,7 +878,9 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
               if (result.operation !== 'space.survey-list') { setError('The original page order returned another result. Its references are kept.'); return }
               if (result.issues.length) setError(`[${requestId}] ${result.issues.map(issue => issue.message + ' ' + issue.recovery).join(' ')}`)
             }).catch(cause => setError(`[${requestId}] ${presentError(cause)}`))
-        } }} composition={{ start: startComposition, canDrop: canCompose, drop: dropComposition }} model={list} titles={itemTitles} selectedZoneId={selection?.zoneId ?? currentPageZoneId ?? undefined} visible={visible && !controlsCoverPage} renderItem={(zoneId, dragHandle, compositionEnabled) => {
+        } }} composition={{ start: startComposition, canDrop: canCompose, drop: dropComposition }} model={list} titles={itemTitles} selectedZoneId={selectedZoneId}
+          selectionKey={!pageOpening && observeWork && selectionListed ? selectionKey : null} sidebarCollapsed={sidebarCollapsed}
+          visible={visible && !controlsCoverPage} renderItem={(zoneId, dragHandle, compositionEnabled) => {
           const zone = displayedItems.get(zoneId)
           if (!zone) return <div className="survey-item-row" data-survey-zone-id={zoneId} data-selected={selection?.zoneId === zoneId}>
             {dragHandle}<button type="button" className="survey-item" aria-label="Show retained survey item" onClick={() => chooseZone(zoneId)}><ThemeStatusUnknownIcon size={14} /><strong>Retained exploration</strong></button>
