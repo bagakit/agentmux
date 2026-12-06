@@ -5,6 +5,10 @@ import { expect, it, vi } from 'vitest'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 
 import { ConnectorTypeGrid } from '../src/renderer/src/components/settings/ConnectorDirectory'
+import { SettingsNavigation, type SettingsNavigationRequest } from '../src/renderer/src/components/SettingsNavigation'
+import { ExternalConnectionsSettings } from '../src/renderer/src/components/settings/ExternalConnectionsSettings'
+import { useAppStore } from '../src/renderer/src/store'
+import { moteConfig, seedMoteWorkface } from './fixtures/mote-workface'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { larkSettingsModule } from '../src/renderer/src/components/settings/modules/lark'
 import { humanAdapterSettingsModules } from '../src/renderer/src/components/settings/modules/context'
@@ -279,4 +283,72 @@ it('separates collection from grant review without starting collection or granti
   await act(async () => review!.click())
   expect(dom.container.querySelector('[data-settings-pane="context-sharing"]:not([hidden])')).not.toBeNull()
   expect(calls.mock.calls.map(([method]) => method)).toEqual(['context.sources', 'context.sharing'])
+})
+
+it('keeps the chosen directory Host when opening a platform, and stops offering records of a removed Host', async () => {
+  const remote = { kind: 'ssh' as const, id: 'remote', hostname: 'remote.invalid', label: 'Remote' }
+  const config = { ...moteConfig, hosts: [...moteConfig.hosts, remote] }
+  useAppStore.setState({ config })
+  const identity = vi.spyOn(api.connections, 'hostingTarget').mockImplementation(async (id = 'local') => ({ hostId: id, runtimeId: id + '-runtime' }))
+  vi.spyOn(api.connections, 'call').mockImplementation(async (method, _, target) => {
+    if (method === 'connection.ls') return { connections: [bot(target!.hostId)] }
+    throw new Error('Unconfirmed')
+  })
+  await dom.render(<SettingsPanel initialSection="agent-connectors" onClose={() => {}} />)
+  const select = dom.container.querySelector<HTMLSelectElement>('[aria-label="Bot hosting Host"]')!
+  await act(async () => { select.value = 'remote'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(dom.container.querySelector('[data-connector-instance="remote"]')).not.toBeNull()
+  await dom.click('[data-connector-type="slack"]')
+  expect(identity).toHaveBeenLastCalledWith('remote')
+  expect(dom.container.querySelector('[data-connection-hosting]')?.textContent).toContain('remote-runtime')
+  const hosting = dom.container.querySelector<HTMLSelectElement>('[aria-label="Connector hosting Host"]')!
+  identity.mockRejectedValueOnce(new Error('Target unavailable'))
+  await act(async () => { hosting.value = 'local'; hosting.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(dom.container.querySelector('[data-connection-hosting]')?.textContent).toContain('Target unavailable')
+  await dom.click('[data-connection-hosting] button')
+  expect(identity).toHaveBeenLastCalledWith('local')
+  expect(dom.container.querySelector('[data-connection-hosting]')?.textContent).toContain('local-runtime')
+  await dom.click('[aria-label="Back to Agent Connectors"]')
+  await act(async () => { useAppStore.setState({ config: moteConfig }) })
+  expect(select.value).toBe('remote')
+  expect(dom.container.querySelector('[data-connector-instance="remote"]')).toBeNull()
+  expect(dom.container.textContent).toContain('Host remote is unavailable')
+})
+
+it.each(['slack', 'lark'] as const)('opens the saved Mote bot from %s in its own platform editor', async start => {
+  const end = start === 'slack' ? 'lark' : 'slack'
+  const hostingTarget = { hostId: 'local', runtimeId: 'original' }
+  const original = bot('original')
+  if (end === 'slack') original.config = { ...original.config, adapterId: 'slack', application: { appId: 'T123:A123:B123', domain: 'slack.com' } }
+  const { connectionId, adapterId, application } = original.config
+  seedMoteWorkface()
+  useAppStore.setState({ manualConnectionIntents: {}, refreshScratchTopics: vi.fn(async () => {}) })
+  vi.spyOn(api.connections, 'call').mockImplementation(async method => {
+    if (method === 'connection.ls') return { connections: [original] }
+    throw new Error('Unavailable')
+  })
+  vi.spyOn(api.motePreferences, 'read').mockImplementation(async input => ({
+    kind: 'connection', target: input.target, status: 'unconfirmed', source: null,
+    values: { connection: { connectionId, application } }, issue: 'Previous file snapshot'
+  }))
+  const openMoteConnection = vi.fn()
+  const navigation = { openMoteConnection, open: vi.fn(), openToolkit: vi.fn(), openHost: vi.fn(), openChannel: vi.fn(),
+    channelPresentation: settingsCatalog.channelPresentation, channelEntries: settingsCatalog.channelEntries, chooseAgent: vi.fn() }
+  const render = (channel: string, navigationRequest?: SettingsNavigationRequest) => dom.render(<SettingsNavigation.Provider value={navigation}>
+    <ExternalConnectionsSettings key={channel} channel={channel} active hostingTarget={hostingTarget} navigationRequest={navigationRequest} />
+  </SettingsNavigation.Provider>)
+  const click = async (label: string) => act(async () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === label)!.click())
+  await render(start)
+  await dom.click('[data-mote-directory]')
+  await dom.click('.connector-mote-card__identity')
+  await click('Manage bot application')
+  expect(openMoteConnection).toHaveBeenCalledWith(expect.objectContaining({ hostingTarget, connection: { connectionId, adapterId, application } }))
+  expect(dom.container.querySelector('[data-connection-editor]')).toBeNull()
+  await render(end, { section: end, moteConnectionOrigin: openMoteConnection.mock.calls[0]![0] })
+  expect(dom.container.querySelector('[data-identity-remove]')).not.toBeNull()
+  await click('Edit connection')
+  expect(dom.container.querySelectorAll('input[type=password]')).toHaveLength(end === 'slack' ? 2 : 1)
+  expect(dom.container.querySelector('[data-connection-editor]')?.textContent).toContain(application.appId)
+  await click('Back to Mote bot')
+  expect(dom.container.querySelector('[data-mote-identity-panel]')).not.toBeNull()
 })

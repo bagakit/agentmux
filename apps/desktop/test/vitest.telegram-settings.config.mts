@@ -11,7 +11,7 @@ export default defineConfig({ ...sourceOwner, define: original.define, plugins: 
       return source.replace(anchor, 'connector-icons/discord.svg')
     }
     if (mutant !== 'platform-isolation' || !id.endsWith('/components/settings/ExternalConnectionsSettings.tsx')) return
-    const anchor = "records.filter(record => record.config.adapterId === (manual?.adapterId ?? 'feishu'))"
+    const anchor = "records.filter(record => record.config.adapterId === adapterId)"
     if (source.split(anchor).length !== 2) throw Error('Telegram Settings mutant anchor must be unique')
     return "console.error('TELEGRAM_SETTINGS_MUTANT_LOADED: platform-isolation');\n" + source.replace(anchor, "records.filter(record => record.config.adapterId !== 'discord')")
   }

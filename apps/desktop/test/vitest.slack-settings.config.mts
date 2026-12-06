@@ -11,7 +11,7 @@ export default defineConfig({ ...sourceOwner, define: original.define, plugins: 
       if (source.split(join).length !== 2) throw Error('Two-token mutant anchor must be unique')
       return "console.error('SLACK_SETTINGS_MUTANT_LOADED: tokens');\n" + source.replace(join, '[appToken.trim(), botToken.trim()]')
     }
-    const anchor = "records.filter(record => record.config.adapterId === (manual?.adapterId ?? 'feishu'))"
+    const anchor = "records.filter(record => record.config.adapterId === adapterId)"
     if (source.split(anchor).length !== 2) throw Error('Settings mutant anchor must be unique')
     return "console.error('SLACK_SETTINGS_MUTANT_LOADED: platform');\n" + source.replace(anchor, 'records.filter(() => true)')
   }

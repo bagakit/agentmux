@@ -149,7 +149,22 @@ it('Slack library isolates its exact native adapter from Feishu and preserves th
   expect(f.store).not.toHaveBeenCalled()
   expect(f.wire.calls).toHaveLength(0)
   await fill('App token', '')
+  const call = vi.mocked(api.connections.call)
+  const forward = call.getMockImplementation()!
+  let refuse = true
+  call.mockImplementation(async (method, input, target) => {
+    if (refuse && method === 'connection.configure') { refuse = false; throw new Error('Save not recorded') }
+    return forward(method, input, target)
+  })
   await fill('Connection name', 'Renamed Slack team'); await dom.click('[data-connection-save]')
+  const waitForButton = async (label: string) => vi.waitFor(async () => {
+    await act(async () => {})
+    expect(dom.container.querySelector('[data-connection-save]')?.textContent).toBe(label)
+  })
+  await waitForButton('Check this save')
+  await dom.click('[data-connection-save]')
+  await waitForButton('Continue this save')
+  await dom.click('[data-connection-save]')
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Application saved.') }, { timeout: 5_000 })
   expect((await f.services.connections.inspect({ connectionId: 'exact-slack' })).connection!.config).toMatchObject({ label: 'Renamed Slack team', credentialRef: saved.credentialRef, adapterId: 'slack', application: { domain: 'slack.com', appId: 'T123:A123:B123' } })
   expect(f.store).not.toHaveBeenCalled(); expect(f.wire.calls).toHaveLength(0)
