@@ -3,13 +3,14 @@ import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { TopicFilesTool } from '../src/renderer/src/components/TopicFilesTool'
+import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
 import * as floating from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { installFileTreeGeometry } from './helpers/file-tree-geometry'
-import { qualityTopics, seedTopicNavigation, topicWorkspace } from './fixtures/topics-navigation-quality'
+import { qualityTopics, seedTopicNavigation, topicCategory, topicWorkspace } from './fixtures/topics-navigation-quality'
 import { originalTopicAddress } from '../src/shared/space-addresses'
 import { mkdir, rename, rm } from 'node:fs/promises'
 
@@ -27,6 +28,7 @@ beforeEach(() => {
         directoryPath: topic.physicalDirectoryPath!, title: topic.title, summary: topic.summary, categorySpaceIds: [], chatIds: [], spatialRevision: 0, contentKind: 'topic' }, unavailable: [] } as never
     }
     if (method === 'topic.knowledge.ls') return { entries: [], documents: [], unavailable: [] } as never
+    if (method === 'topic.knowledge.search') return { entries: [], documents: [], unavailable: [], observation: { unavailable: [] }, entryResources: [] } as never
     throw new Error(`Unexpected Topic operation: ${method}`)
   })
 })
@@ -56,7 +58,8 @@ it('the real file-tool consumer seeds only new panels and preserves the current 
   expect(chosen('Knowledge')).toBe('true')
   expect(input()).not.toBeNull()
   expect(api.topics.call).toHaveBeenCalledWith('topic.inspect', { topicId: qualityTopics[0]!.id })
-  expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.ls', { topicId: qualityTopics[0]!.id, limit: 100 })
+  expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.ls',
+    expect.objectContaining({ topicId: qualityTopics[0]!.id, limit: 100, includeEntryResources: true }))
   const search = input(), panel = dom.container.querySelector<HTMLElement>('.topic-knowledge-panel')!
   await text(search, 'Original query')
   panel.scrollTop = 73
@@ -122,6 +125,81 @@ it('an unconfirmed Topic keeps the Files surface recoverable without reading or 
   expect(read).not.toHaveBeenCalled()
   expect(useAppStore.getState().error).toContain('original directory read is not confirmed')
   expect(dom.container.querySelector('.original-folder-tree')).toBeNull()
+})
+
+it('an unknown selected Topic never discovers the Scratch Files source', async () => {
+  const selection = { ...useAppStore.getState().workbenchSpaceSelection!, topicId: 'view:missing' }
+  const resolveFilesSource = vi.fn(async () => ({ status: 'unconfirmed' as const, issue: { code: 'SPACE_DIRECTORY_CHANGED', message: 'unconfirmed registration' } }))
+  useAppStore.setState({ workbenchSpaceSelection: selection, explorerCollapsed: { [topicWorkspace.id]: false }, resolveFilesSource })
+  await dom.render(directory())
+  const body = dom.container.querySelector('.workspace-topic-files')?.textContent ?? ''
+  expect(resolveFilesSource).not.toHaveBeenCalled()
+  expect(api.files.readDirectory).not.toHaveBeenCalled()
+  expect(body).not.toContain('Folder identity changed')
+})
+
+it('Project Home opens scoped Knowledge without replacing the project owner or query', async () => {
+  const selection = { ...useAppStore.getState().workbenchSpaceSelection!, spaceId: topicCategory.spaceId, zoneId: null,
+    topicId: null, tabId: null, groupId: null, regionId: null }
+  useAppStore.setState({ workbenchSpaceSelection: selection, selectWorkspace: vi.fn().mockResolvedValue(undefined) })
+  await dom.render(<><TopicFilesTool workspace={topicWorkspace} isScratch visible actions={null} />
+    <ProjectHomeSurface category={topicCategory} scratchWorkspace={topicWorkspace} /></>)
+  const knowledge = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-project-home] button')]
+    .find(button => /knowledge/i.test(button.textContent ?? ''))!
+  await act(async () => knowledge.click())
+  expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(topicCategory.spaceId)
+  expect(chosen('Knowledge')).toBe('true')
+  expect(input()?.getAttribute('aria-label')).not.toContain('all Topics')
+  await text(input(), 'Original query')
+  await act(async () => input().closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  await dom.click('[aria-label="Show Topics"]')
+  expect(chosen('Topics')).toBe('true')
+  await act(async () => knowledge.click())
+  expect(chosen('Knowledge')).toBe('true')
+  expect(input().value).toBe('Original query')
+})
+
+it('a confirmed Topic read failure stays in Files and retries only the Topic target', async () => {
+  useAppStore.setState({
+    workbenchSpaceSelection: { ...useAppStore.getState().workbenchSpaceSelection!, zoneId: null, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  const read = vi.mocked(api.files.readDirectory)
+  const pendingReadRejectors: Array<(error: Error) => void> = []
+  read.mockClear().mockImplementation(() => new Promise<never>((_, reject) => { pendingReadRejectors.push(reject) }))
+  await dom.render(directory())
+  const row = dom.container.querySelector<HTMLElement>(`[data-topic-id="${qualityTopics[0]!.id}"]`)!
+  await act(async () => row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 })))
+  const reveal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Reveal in Files'))!
+  await act(async () => reveal.click())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)) })
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(read).toHaveBeenCalledWith(topicWorkspace.id, 'topic--view--quality-0')
+  await act(async () => pendingReadRejectors.shift()!(new Error('Failed to read this directory.')))
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+  const frame = dom.container.querySelector('.workspace-tool-explorer')!
+  expect(frame.textContent).not.toContain('This directory is empty')
+  const notice = frame.querySelector('.file-operation-service')!
+  expect(frame.querySelectorAll('.file-operation-service')).toHaveLength(1)
+  expect(notice.closest('.workspace-topic-files')).not.toBeNull()
+  expect(notice.closest('.workspace-files-source')).toBeNull()
+  const retry = [...notice.querySelectorAll<HTMLButtonElement>('button')].find(button => /Retry/i.test(button.textContent ?? ''))!
+  read.mockClear().mockResolvedValue([
+    { name: 'back.md', path: 'topic--view--quality-0/back.md', isDirectory: false, isSymlink: false },
+    { name: 'notes', path: 'topic--view--quality-0/notes', isDirectory: true, isSymlink: false }
+  ])
+  await act(async () => retry.click())
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+  expect(read).toHaveBeenCalledWith(topicWorkspace.id, 'topic--view--quality-0')
+  const notes = await vi.waitFor(() => {
+    const entry = dom.container.querySelector<HTMLElement>('[data-tree-path="topic--view--quality-0/notes"] .tree-row__label')
+    expect(entry).not.toBeNull()
+    return entry!
+  })
+  read.mockResolvedValue([{ name: 'recovered.md', path: 'topic--view--quality-0/notes/recovered.md', isDirectory: false, isSymlink: false }])
+  await act(async () => notes.click())
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+  expect(read).toHaveBeenNthCalledWith(2, topicWorkspace.id, 'topic--view--quality-0/notes')
+  expect(useAppStore.getState().workbenchSpaceSelection?.topicId).toBeNull()
 })
 
 it('Settings saves through the original durable ConfigOwner with the absent default and retains a failed later draft', async () => {
