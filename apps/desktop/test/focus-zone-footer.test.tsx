@@ -16,6 +16,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { observeFocusCardCommits } from './helpers/focus-card-commits'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { moteTopic, scratchWorkspace } from './fixtures/mote-workface'
@@ -89,17 +90,32 @@ it('two exact Zone footer actions and mandatory recovery stay available for one 
   const lane = (id: string, recovery: 'removed' | null): FocusScanLane => ({ id, workspaceId: id, projectId: 'root', projectWorkspaceId: 'root', hostId: 'local',
     name: 'Project / ' + id, labels: ['Project', 'original-long-worktree-' + id], path: fixturePath('footer/' + id), topicId: null, summary: 'Original Zone description ' + id,
     recovery, contextRefs: [{ hostId: 'local', id: 'shared' }], activeAgentRefs: [{ hostId: 'local', id: 'shared' }] })
-  const select = vi.fn(), viewport = createFocusCardViewport()
+  const select = vi.fn(), firstSelect = vi.fn(), viewport = createFocusCardViewport(), selectCard = vi.fn()
+  const commits: string[] = []
+  observeFocusCardCommits(id => commits.push(id))
   useAppStore.setState({ config: { ...composerConfig, focus: { recentActivityHours: 48, zonePresentations: [{ key, presentation: 'cards' }] } } })
-  await dom.render(<FocusProjectLanes resourceMenus lanes={[lane('first', 'removed'), lane('second', null)]} selectedProjectKey="" currentLaneId="second" onSelect={select}
+  const render = (onSelect: (key: string) => void, recovery: 'removed' | null) => dom.render(
+    <FocusProjectLanes resourceMenus lanes={[lane('first', recovery), lane('second', null)]} selectedProjectKey="" currentLaneId="second" onSelect={onSelect}
     renderLane={(scan, heading) => <FocusScanLaneContent lane={scan} contexts={[context]} heading={heading} metrics={{ width: 240, padding: 4, gap: 2, cardGap: 2 }}
-      renderCards={(rows, _columns, _changes, tags, sections) => <FocusContextCards contexts={rows} viewport={viewport} topics={tags} sections={sections} visible scrollRef={{ current: null }} selectedId={null} onSelect={() => {}} goalLinks={new Map()} identities={new Map()} />} />} />)
+      renderCards={(rows, _columns, _changes, tags, sections) => <FocusContextCards contexts={rows} viewport={viewport} topics={tags} sections={sections} visible scrollRef={{ current: null }} selectedId={null} onSelect={selectCard} goalLinks={new Map()} identities={new Map()} />} />} />)
+  await render(firstSelect, null)
   const body = card('shared'), footer = afterBody(body), wrapper = slot(body)
+  expect(wrapper.querySelector('[data-focus-zone-notices]')).toBeNull()
+  commits.length = 0
+  await render(firstSelect, 'removed')
+  expect(commits).toContain(JSON.stringify(['local', 'shared']))
+  expect(wrapper.querySelector('[data-focus-zone-notices]')?.textContent).toContain('Worktree removed')
+  commits.length = 0
+  await render(select, 'removed')
+  expect(commits).toEqual([])
+  expect(card('shared')).toBe(body)
+  expect(afterBody(body)).toBe(footer)
   const buttons = [...footer.querySelectorAll<HTMLButtonElement>('button[data-focus-project-scope-control]')]
   expect(buttons).toHaveLength(2)
   expect(buttons.map(button => button.textContent)).toEqual(['original-long-worktree-first', 'original-long-worktree-second'])
   expect(buttons[0]!.title).toContain('/first'); expect(buttons[1]!.title).toContain('/second'); expect(buttons[1]!.getAttribute('aria-current')).toBe('location')
   for (const button of buttons) { await act(async () => { button.focus(); button.click() }); expect(document.activeElement).toBe(button) }
+  expect(firstSelect).not.toHaveBeenCalled()
   expect(select.mock.calls).toEqual([[JSON.stringify(['local', 'root'])], [JSON.stringify(['local', 'root'])]])
   await act(async () => buttons[1]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })))
   expect(document.querySelector('[role="menu"]')?.textContent).toContain('Copy Path')

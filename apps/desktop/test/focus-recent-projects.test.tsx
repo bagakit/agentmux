@@ -295,3 +295,66 @@ for (const count of [8, 512]) it(`opening a live card skips the ${count} unchang
     history: [visit(entries[0]!.sessionId, 'past', 1), ...entries.slice(1)] } } }))
   expect(recent().map(row => row.dataset.recentProject)).toContain(key('past'))
 })
+
+for (const mode of ['unread', 'zones'] as const) for (const count of [4, 40]) {
+  it(`avoids idle card commits on a live status change beside ${count} ${mode} placements`, async ({ task }) => {
+    const commits: string[] = []
+    observeFocusCardCommits(id => commits.push(id))
+    const config = useAppStore.getState().config!, root = config.workspaces[0]!
+    const checkout = { ...root, id: 'checkout', kind: 'worktree' as const, repoPath: root.path,
+      path: _hygiene_fixturePath('checkout'), branch: 'feature/peer' }
+    if (mode === 'zones') useAppStore.setState({ config: { ...config, workspaces: [root, checkout] } })
+    const peers = Array.from({ length: count }, (_, index) => ({
+      ...agent('peer-' + index), workspacePath: mode === 'zones' ? checkout.path : root.path,
+      status: { state: 'working' as const, source: 'native-hook' as const, observedAt: NOW - 100 }
+    }))
+    const active = agent('healthy')
+    const fail = (session: typeof active, detail: string, observedAt: number) =>
+      useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+        type: 'agent-status', agentSessionId: session.id, state: 'error', detail,
+        evidence: { source: 'native-hook', run: session.control.run, observedAt }
+      } })
+    await mount([], { sessions: [...peers, active] })
+    expect(new Set(commits).size).toBe(count + 1)
+    const row = (id: string) => container.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${id}"]`)!
+    const markers = () => container.querySelectorAll('[data-focus-presentation-session^="peer-"] .focus-context__group-change').length
+    if (mode === 'unread') {
+      await act(async () => { for (const peer of peers) fail(peer, 'Unopened failure', NOW - 50) })
+      expect(markers()).toBe(count)
+    } else {
+      expect(container.querySelectorAll('[data-focus-zone-tags]')).toHaveLength(count + 1)
+      expect(row('peer-0').getAttribute('aria-label')).toContain(checkout.branch)
+    }
+    const peer = row('peer-0')
+    expect(peer).not.toBeNull()
+    const costs: number[] = []
+    for (const [index, detail] of ['Connection interrupted', 'Waiting for connection'].entries()) {
+      commits.length = 0
+      await act(async () => fail(active, detail, NOW - 1 + index))
+      expect(row(active.id).textContent).toContain(detail)
+      expect(row('peer-0')).toBe(peer)
+      expect(commits).toContain(key(active.id))
+      costs.push(commits.filter(id => id !== key(active.id)).length)
+    }
+    expect.soft(costs).toEqual([0, 0])
+    Object.assign(task.meta, { benchmark: { [`${mode}-${count}`]: { peers: count, changeCommits: costs[0], detailCommits: costs[1] } } })
+    if (mode === 'unread') {
+      expect(markers()).toBe(count)
+      await act(async () => peer.click())
+      expect(markers()).toBe(count - 1)
+      expect(peer.closest('[data-focus-card-key]')?.querySelector('.focus-context__group-change')).toBeNull()
+      expect(useAppStore.getState().agentFocus.execution.sessionId).toBe('peer-0')
+    } else {
+      await act(async () => useAppStore.setState({ config: { ...config, workspaces: [root, { ...checkout, branch: 'feature/current' }] } }))
+      expect(row('peer-0').getAttribute('aria-label')).toContain('feature/current')
+      const zone = () => row('peer-0').closest('[data-focus-card-key]')!.querySelector<HTMLButtonElement>('[data-focus-zone-tags] button[data-focus-project-scope-control]')!
+      expect(zone().textContent).toContain('feature/current')
+      expect(zone().getAttribute('aria-pressed')).toBe('false')
+      await act(async () => zone().click())
+      expect(zone().getAttribute('aria-pressed')).toBe('true')
+      expect(row('peer-0').closest('[data-project-key]')?.getAttribute('data-project-key')).toBe(key(root.id))
+    }
+    expect(useAppStore.getState().agentComposerDrafts.healthy).toBe('Original unsent draft')
+    expect(useAppStore.getState().sessions.at(-1)?.control).toBe(active.control)
+  })
+}
