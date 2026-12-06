@@ -55,7 +55,10 @@ function onlyClubPreparation(operation: Operation): boolean {
 // The first input, recipient readiness and the two optional source receipts
 // are independent. Display the original selection, never today's defaults.
 function remainingHandoff(operation: Operation) {
-  if (operation.kind !== 'takeover' || operation.phase !== 'partial' || operation.cancellation) return
+  if (operation.kind !== 'takeover' || operation.cancellation) return
+  // Restoring a request invalidates live progress, but retains the original delivery receipt.
+  const historical = operation.phase === 'unconfirmed' && operation.report?.outcome === 'partial'
+  if (!historical && operation.phase !== 'partial') return
   const { report, operationId, takeoverSource: { coreRequest } } = operation
   if (report?.requestId !== operationId || report.agent?.createOperationId !== operationId ||
       coreRequest?.operationId !== operationId || coreRequest.content.kind !== 'takeover-agent') return
@@ -66,10 +69,14 @@ function remainingHandoff(operation: Operation) {
   const close = source.closeOperationId && source.closeOperationId === selected.closeOperationId && !report.sourceStop
   if (!transfer && !close) return
   const ready = recipient?.handoff === 'confirmed'
+  if (historical && (!ready || recipient.run.runId !== report.agent.runId ||
+      recipient.run.runId !== report.agent.createdRun?.runId)) return
   const actions = transfer ? close ? '转移 Automation 和关闭原会话' : '转移 Automation' : '关闭原会话'
   return {
-    status: ready ? '待继续交接' : '交接待确认',
-    summary: (ready ? '新 Agent 已就绪。' : '新 Agent 已创建，尚未确认就绪。') + actions + '仍待确认。',
+    ready,
+    status: historical ? '交接已送达 · 后续待核对' : ready ? '待继续交接' : '交接待确认',
+    summary: historical ? '新 Agent 已收到交接。请核对' + actions + '。'
+      : (ready ? '新 Agent 已就绪。' : '新 Agent 已创建，尚未确认就绪。') + actions + '仍待确认。',
     action: transfer && close ? '继续转移并关闭原会话' : '继续' + actions
   }
 }
@@ -238,7 +245,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
     {canCancel || canContinueCancel || cancellation?.pending ? <Button data-operation-action="cancel"
       disabled={preparingCancel || cancellation?.pending} aria-busy={preparingCancel || cancellation?.pending}
       onClick={() => cancel(Boolean(canContinueCancel))}>
-      {canContinueCancel ? '继续取消' : cancelPreparationIssue || cancellation?.dispatch === 'not-submitted' ? '重试取消' : '取消接手'}
+      {canContinueCancel ? '继续取消' : cancelPreparationIssue || cancellation?.dispatch === 'not-submitted' ? '重试取消' : remaining?.ready ? '取消后续操作' : '取消接手'}
     </Button> : null}
   </> : null
   const close = operation.kind === 'source-close' ? operation.close : undefined
@@ -403,7 +410,7 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
           hoverReading.current = false
           content?.focus({ preventScroll: true })
         } : undefined}
-        aria-label={retainedOnly ? retainedLabel : `${focusFork ? statusText : label(operation)}${operation.kind === 'source-close' ? '，' + operation.close.name : ''}，查看操作详情`} title={operation.kind === 'source-close' ? operation.close.name : regionStatus ?? (iconOnly && !retainedOnly ? '操作详情' : undefined)}>
+        aria-label={retainedOnly ? retainedLabel : `${focusFork || operation.kind === 'takeover' ? statusText : label(operation)}${operation.kind === 'source-close' ? '，' + operation.close.name : ''}，查看操作详情`} title={operation.kind === 'source-close' ? operation.close.name : regionStatus ?? (iconOnly && !retainedOnly ? '操作详情' : undefined)}>
         {regionStatus !== undefined ? <SemanticIcon name={operation.kind === 'stop' ? 'action.stop' : operation.kind === 'restart' ? 'action.restart-session' : 'action.fork-conversation'}
           size={12} className="agent-operation-feedback__region-glyph" /> : null}
         {retainedOnly ? retainedLabel : iconOnly ? <MoreIcon size={14} /> : status}
