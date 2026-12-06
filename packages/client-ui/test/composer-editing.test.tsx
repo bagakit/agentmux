@@ -406,14 +406,26 @@ it('keeps the visible ends of a large paste editable without rebuilding its midd
   expect(changed).toHaveBeenCalledTimes(edits + 1)
 })
 
+it('keeps the fold control at the visible boundary while the caret moves in the suffix', async () => {
+  const { field, editor } = await mount('')
+  await pastePlainText(field, Array.from({ length: 500 }, (_, index) => `line ${index}`).join('\n'))
+  const button = field.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  const widget = vi.spyOn(Decoration, 'widget')
+  const suffix = editor.state.doc.content.size - 1
+  await act(async () => { editor.commands.setTextSelection(suffix) })
+  expect(widget).not.toHaveBeenCalled()
+  expect(field.querySelector('button[aria-expanded]')).toBe(button)
+  expect(button.textContent).toBe('… View full text')
+})
+
 it('does not split a pasted grapheme or leave empty paragraphs between the visible ends', async () => {
   const { field, editor, changed } = await mount('')
   const word = '👩🏽‍💻'
   const text = 'a'.repeat(79) + word + 'b'.repeat(400)
   await pastePlainText(field, text)
   const hidden = field.querySelector<HTMLElement>('.composer-long-paste-hidden')!
-  expect(field.querySelector('p')?.firstChild?.textContent).toBe('a'.repeat(79) + word)
-  expect(hidden.textContent).toBe('b'.repeat(320))
+  expect(field.querySelector('p')?.firstChild?.textContent).toBe('a'.repeat(10))
+  expect(hidden.textContent).toBe('a'.repeat(69) + word + 'b'.repeat(390))
   await act(async () => { editor.commands.selectAll() })
   await pastePlainText(field, '甲\n\n\n\n\n乙')
   expect(field.querySelectorAll('p:not(.composer-long-paste-hidden)')).toHaveLength(2)
@@ -422,7 +434,7 @@ it('does not split a pasted grapheme or leave empty paragraphs between the visib
 
 it.each([
   ['paragraphs', 'x\nb\nc\nd\ne\ny', 2],
-  ['inline text', 'x'.repeat(320), 81]
+  ['inline text', 'x'.repeat(320), 11]
 ] as const)('keeps the disclosure reachable when editing the last visible character in %s', async (_, text, edge) => {
   const { field, editor } = await mount('')
   await pastePlainText(field, text)
