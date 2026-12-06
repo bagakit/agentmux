@@ -81,7 +81,12 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     kind: 'confirmation'; restoreFocus: () => void
   } | { kind: 'coordination'; reveal: GoalCoordinationReveal; restoreFocus: () => void } | null>(null)
   const readingJump = useRef<{ top: number; target: HTMLElement } | null>(null)
-  const [readingSection, setReadingSection] = useState<GoalReadingSection>('plan')
+  const fact = useMemo(() => goalNextStepFact(demand, retainedStart), [demand, retainedStart])
+  // Promote the original report only when it owns the next action. Keep the same
+  // keyed readers mounted across a change of priority (including open review drafts).
+  const resultsFirst = Boolean(demand.plan && demand.grounding && (fact.action === 'review-results' || fact.action === 'verify-scope'))
+  const firstSection = resultsFirst ? 'results' : 'plan'
+  const [readingSection, setReadingSection] = useState<GoalReadingSection>(firstSection)
   const refreshDemand = useAppStore(state => state.refreshDemand)
   const [activityIssue, setActivityIssue] = useState<string>()
   const [activityRetry, retryActivity] = useState(0)
@@ -135,7 +140,10 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     if (destination) setReadingSection(destination)
     if (focus) useAppStore.setState({ goalReadingEntry: null })
     const margin = Number.parseFloat(getComputedStyle(section).scrollMarginTop) || 0
-    detail.scrollTop = Math.max(0, detail.scrollTop + section.getBoundingClientRect().top - detail.getBoundingClientRect().top - margin)
+    const top = detail.scrollTop + section.getBoundingClientRect().top - detail.getBoundingClientRect().top - margin
+    // Preserve the goal title and progress when the first report already fits below them.
+    const keepTitle = resultsFirst && destination === 'results' && top + Math.min(section.offsetHeight, 300) < detail.clientHeight - margin
+    detail.scrollTop = keepTitle ? 0 : Math.max(0, top)
     readingJump.current = destination ? { top: detail.scrollTop, target: section } : null
     if (focus) section.focus({ preventScroll: true })
   }
@@ -237,12 +245,23 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     const detail = detailRef.current
     if (!detail || showSupervisor) return
     let frame: number | null = null
-    const roots = [planRef.current, overviewRef.current, currentReport(), executionRef.current, activityRef.current]
+    const roots = resultsFirst
+      ? [currentReport(), planRef.current, overviewRef.current, executionRef.current, activityRef.current]
+      : [planRef.current, overviewRef.current, currentReport(), executionRef.current, activityRef.current]
     function updateReadingSection() {
       frame = null
       const jump = readingJump.current
-      if (jump?.top === detail!.scrollTop && jump.target.isConnected) return
       const viewport = detail!.getBoundingClientRect()
+      const focused = detail!.ownerDocument.activeElement
+      if (focused && planRef.current?.contains(focused) && focused !== planRef.current) {
+        const bounds = focused.getBoundingClientRect()
+        if (bounds.bottom >= viewport.top + (toolbarRef.current?.offsetHeight ?? 0) && bounds.top < viewport.bottom) {
+          readingJump.current = null
+          setReadingSection('plan')
+          return
+        }
+      }
+      if (jump?.top === detail!.scrollTop && jump.target.isConnected) return
       if (!viewport.height) return
       // A late layout change can shift the scroll offset, especially near the end
       // of a short report. Keep the reader's focused heading while it is visible.
@@ -263,15 +282,22 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
       const tail = positions.at(-1)
       const atEnd = detail!.scrollHeight > detail!.clientHeight && detail!.scrollHeight - detail!.scrollTop - detail!.clientHeight <= 2
       setReadingSection(current => atEnd && tail && tail.top < viewport.bottom ? tail.id
-        : currentRow.find(section => section.id === current)?.id ?? currentRow[0]?.id ?? 'plan')
+        : currentRow.find(section => section.id === current)?.id ?? currentRow[0]?.id ?? firstSection)
     }
     function scheduleReadingSection() { if (frame === null) frame = requestAnimationFrame(updateReadingSection) }
+    scheduleReadingSection()
+    detail.addEventListener('focusin', scheduleReadingSection)
     detail.addEventListener('scroll', scheduleReadingSection, { passive: true })
     const observer = new ResizeObserver(scheduleReadingSection)
     observer.observe(detail)
     for (const section of roots) if (section) observer.observe(section)
-    return () => { detail.removeEventListener('scroll', scheduleReadingSection); observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame) }
-  }, [demand.id, showSupervisor, hasActivity, hasExecution, reportId])
+    return () => {
+      detail.removeEventListener('focusin', scheduleReadingSection)
+      detail.removeEventListener('scroll', scheduleReadingSection)
+      observer.disconnect()
+      if (frame !== null) cancelAnimationFrame(frame)
+    }
+  }, [demand.id, showSupervisor, hasActivity, hasExecution, reportId, firstSection, resultsFirst])
   useLayoutEffect(() => {
     if (!readingEntry || readingEntry.phase !== 'ready' || !readingEntry.section || readingEntry.goalId !== demand.id || revealedEntry.current === readingEntry.token) return
     const state = useAppStore.getState()
@@ -317,7 +343,6 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     if (Object.keys(failedPatch.current).length) await update({ ...failedPatch.current })
   }
   const finished = demand.status === 'done' || demand.status === 'cancelled'
-  const fact = useMemo(() => goalNextStepFact(demand, retainedStart), [demand, retainedStart])
   const chooseSupervisor = !acknowledgementFeedback.failure && (fact.action === 'assign' || Boolean(closeoutAction && !demand.closeoutHandoff && !finished))
   const supervisorAction = demandExecutionReferences(demand).length ? 'inspect' : 'advance'
   async function assignAndRequest(patch: Parameters<typeof updateDemand>[1], expectedUpdatedAt: number) {
@@ -348,13 +373,21 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const parallelReady = currentWork?.kind === 'delegation' ? goalReadyTickets(demand.planState).length : 0
   const currentDelegation = currentWork?.kind === 'delegation'
     ? demand.delegations?.find(attempt => attempt.operationId === currentWork.operationId) : undefined
-  const plan = <div ref={planRef} tabIndex={-1} className="goals-detail__plan" data-goal-reading-section="plan" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
+  const plan = <div key="plan" ref={planRef} tabIndex={-1} className="goals-detail__plan" data-goal-reading-section="plan" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
     <GoalPlanGraph demand={demand} projection={projection} reveal={planReveal} currentDelegation={currentDelegation} onOpenGoalWork={currentWork ? () => revealOriginalWork(currentWork) : undefined} onOpenTimelineRecord={revealTimelineRecord}
       planningLink={!finished ? <Button type="button" onClick={revealPlanningControls}>{demand.plan?.nodes.length ? 'Plan actions' : 'Plan with Supervisor'}<SupervisorPaneIcon size={14} aria-hidden="true" /></Button> : null}
       planLink={demand.address ? <button type="button" className="icon-button goal-plan__copy" title={copied === 'plan' ? 'Plan link copied' : 'Copy plan link'} onClick={() => void copyLink('plan')}>
         {copied === 'plan' ? <ThemeDoneIcon size={15} aria-hidden="true" /> : <CopyLinkIcon size={15} aria-hidden="true" />}
         <span className="goals-visually-hidden">{copied === 'plan' ? 'Plan link copied' : 'Copy plan link'}</span>
       </button> : null} />
+  </div>
+  const definition = <div key="results" ref={resultsRef} tabIndex={-1} className="goals-detail__definition" aria-label="Criteria and results">
+    {timelineReading?.kind === 'confirmation' ? <Button type="button" onClick={returnToTimeline}>Back to event</Button> : null}
+    <GoalAlignment emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
+      feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange}
+      demand={demand} onGrill={onGrill} onGrounding={onGrounding} motePending={motePending}
+      closeoutFirst={Boolean(closeoutAction) && demand.closeoutHandoff?.delivery !== 'confirmed'} />
+    <GoalClosure key={demand.id} goal={demand} />
   </div>
   const stage = acknowledgementFeedback.failure ? 'you' : fact.stage
   const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.action === 'answer' ? 'Needs your decision' : fact.text
@@ -378,7 +411,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
         <button type="button" className="goal-outline__back" onClick={onClose} aria-label="Back to goals"><ThemeNavigationBackIcon size={13} aria-hidden="true" />Goals</button>
         {demand.projectName ? <span className="goal-outline__project" title={demand.projectName}><i aria-hidden="true">/</i><span>{demand.projectName}</span></span> : null}
         <i aria-hidden="true">/</i>
-        <GoalReadingOutline current={visibleSection} supervisor={showSupervisor} hasActivity={hasActivity} hasExecution={hasExecution} hasResults={Boolean(reportId)}
+        <GoalReadingOutline resultsFirst={resultsFirst} current={visibleSection} supervisor={showSupervisor} hasActivity={hasActivity} hasExecution={hasExecution} hasResults={Boolean(reportId)}
           onNavigate={id => id === 'results' ? revealGoalReview(false) : revealWork(readingTargets[id].current)} />
       </nav>
       <div className="goal-outline__tools">
@@ -418,6 +451,8 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
               {deliveries.length ? <span className="goals-detail__pending-review">{deliveries.length} awaiting review</span> : null}
               {projection.progress ? <span className="goals-detail__progress" data-goal-meta-plan={`${projection.progress.done}/${projection.progress.total}`}>
                 {projection.progress.done} of {projection.progress.total} Tickets passed</span> : null}
+              {resultsFirst ? <Button type="button" onClick={() => revealWork(planRef.current)}>View plan<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button> : null}
+              {resultsFirst && hasActivity ? <Button type="button" onClick={() => revealWork(activityRef.current)}>Latest activity</Button> : null}
               {onlyDelivery ? <Button variant="primary" onClick={event => revealAttempt(onlyDelivery.node.id, onlyDelivery.delegation.operationId, event.currentTarget, true)}>View delivery<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button>
                 : deliveries.length > 1 ? <Menu.Root modal={false}>
                   <Menu.Trigger asChild><Button variant="primary" ref={deliveryMenuTrigger}>Choose delivery<ThemeNavigationDisclosureIcon size={13} aria-hidden="true" /></Button></Menu.Trigger>
@@ -434,7 +469,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
               </Button> : null}
               {fact.action === 'inspect-loop' && !acknowledgementFeedback.failure ? <Button type="button" onClick={() => revealSupervisor(true, teamRef.current?.querySelector<HTMLElement>('.goals-continuation'))}>Review delivery</Button> : null}
               {readReport && fact.action === 'clarify' && !acknowledgementFeedback.failure ? <Button type="button" onClick={() => revealGoalReview(false)}>Read results</Button> : null}
-              {(readReport || readDefinition && !reviewFromPlan) && !acknowledgementFeedback.failure
+              {!resultsFirst && (readReport || readDefinition && !reviewFromPlan) && !acknowledgementFeedback.failure
                 ? <Button type="button" variant="secondary" onClick={() => revealGoalReview(readDefinition)}>{fact.action === 'clarify' ? 'Clarify goal' : fact.action === 'verify-scope' ? 'Check coverage' : reviewResults ? 'Review results' : readReport ? 'Read results' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
               {queue && queue.total > 1 ? <span className="goals-detail__queue" data-goal-queue><span>{GOAL_GROUP_LABELS[queue.stage]} · {queue.index} of {queue.total}</span>{queue.nextId ? <Button type="button" data-goal-queue-next aria-label={`Next goal that ${QUEUE_NAMES[queue.stage]}`} onClick={() => onOpenGoal?.(queue.nextId!)}>Next<ThemeNavigationForwardIcon size={13} /></Button> : null}</span> : null}
             </div>
@@ -451,6 +486,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
           {acknowledgementFeedback.failure ? <GoalAcknowledgementRecovery goalId={demand.id} feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange} /> : null}
         </div>
         <div className="goals-detail__main">
+          {resultsFirst && definition}
           {plan}
           <section ref={overviewRef} tabIndex={-1} className="goals-detail__overview" aria-label="Goal overview" data-goal-reading-section="overview"
             data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
@@ -466,15 +502,9 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             {moteError?.mode === 'open' ? requestFeedback : null}
             {descriptionDirty ? <span className="goals-caption">Unsaved draft</span> : null}
             <div className="goals-intent-body goals-detail__brief" aria-label="Goal brief">{intent(demand.plan ? 3 : 6)}{saveFeedback}</div>
-            <div ref={resultsRef} tabIndex={-1} className="goals-detail__definition" aria-label="Criteria and results">
-              {timelineReading?.kind === 'confirmation' ? <Button type="button" onClick={returnToTimeline}>Back to event</Button> : null}
-              <GoalAlignment emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
-                feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange}
-                demand={demand} onGrill={onGrill} onGrounding={onGrounding} motePending={motePending}
-                closeoutFirst={Boolean(closeoutAction) && demand.closeoutHandoff?.delivery !== 'confirmed'} />
-              <GoalClosure key={demand.id} goal={demand} />
-            </div>
+            {!demand.plan && definition}
           </section>
+          {demand.plan && !resultsFirst && definition}
           {hasExecution ? <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !deliveries.length && !closeoutAction} onRevealResults={() => revealGoalReview(false)} /> : null}
           {hasActivity ? <div ref={activityRef} tabIndex={-1} className="goals-detail__activity" data-goal-reading-section="activity" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>{partialActivity ? <div role="status">{activityIssue ?? 'Reading original activity…'}
             {activityIssue && <Button type="button" onClick={() => retryActivity(value => value + 1)}>Read again</Button>}

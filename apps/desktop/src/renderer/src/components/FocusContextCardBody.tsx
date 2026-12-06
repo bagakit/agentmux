@@ -26,10 +26,25 @@ export const FocusContextCardBody = memo(function FocusContextCardBody({ summary
   const summary = !props.disclosure || props.disclosure.summary > 0
   const deferred = summary && !previewOnly && !context.access && context.recap === undefined
   const observing = active && deferred
-  const selectFacts = useShallow((state: ReturnType<typeof useAppStore.getState>) => {
+  // A recap may update without a new Session inventory. Reuse the exact row
+  // for that immutable inventory, releasing it when the card stops observing.
+  const readSession = useMemo(() => {
     if (!observing) return null
+    type Inventory = ReturnType<typeof useAppStore.getState>['sessions']
+    let previous: Inventory | undefined
+    let row: Inventory[number] | undefined
+    return (sessions: Inventory) => {
+      if (sessions !== previous) {
+        row = sessionPresentationById(sessions).get(context.id)
+        previous = sessions
+      }
+      return row
+    }
+  }, [observing, context.id])
+  const selectFacts = useShallow((state: ReturnType<typeof useAppStore.getState>) => {
+    if (!readSession) return null
     const timeline = state.timelines[context.id]
-    return { session: sessionPresentationById(state.sessions).get(context.id), timeline,
+    return { session: readSession(state.sessions), timeline,
       name: state.agentNames[context.id], ...focusTimelineStamp(timeline) }
   })
   const readFacts = () => selectFacts(useAppStore.getState())

@@ -160,16 +160,19 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
   function progressRecord(loop: ContinuousProgressLoop) {
     const held = heldGoalInput(loop) !== undefined && !inspectionIssue && !demand.addressIssue &&
       (!version || version === loopVersion(goalLoopSummary(loop)))
+    const changed = loop.status === 'paused' && loop.pause?.reason === 'source-changed' && typeof supervisorId === 'string' && loop.agentSessionId !== supervisorId
     const stateKind = loop.status === 'active' ? 'active' : loop.status === 'stopped' ? 'stopped' : loop.pause?.reason === 'manual' ? 'paused' : 'waiting'
-    const stateLabel = stateKind === 'active' ? 'Active' : stateKind === 'stopped' ? 'Stopped' : stateKind === 'paused' ? 'Paused' : 'Waiting'
+    const stateLabel = changed ? 'Paused' : stateKind === 'active' ? 'Active' : stateKind === 'stopped' ? 'Stopped' : stateKind === 'paused' ? 'Paused' : 'Waiting'
     return <div className="goals-continuation__saved" key={loop.loopId}>
       <div className="goals-continuation__status-row">
         <span className="goals-continuation__status" data-goal-loop-pill={stateKind}><strong>{stateLabel}</strong></span>
         {loop.status === 'active' ? <small>Next check {new Date(loop.nextCheckAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small> : null}
       </div>
       <div className="goals-continuation__original-agent"><GoalContinuationAgent agentSessionId={loop.agentSessionId} hostId={loop.hostId} active={active} size={18} /></div>
-      {loop.status !== 'stopped' && loop.agentSessionId !== supervisorId ? <p className="goals-service">This loop keeps its original Agent. Stop it explicitly before starting with the new Supervisor.</p> : null}
+      {changed ? <p>This loop keeps its original Agent. The Supervisor changed, so automatic requests are paused. You can review results without ending this loop.</p>
+        : loop.status !== 'stopped' && loop.agentSessionId !== supervisorId ? <p className="goals-service">This loop keeps its original Agent. Stop it explicitly before starting with the new Supervisor.</p> : null}
       {held ? <p>Delivery is uncertain. Check whether the original Agent received the last request. This will not send it again.</p>
+        : changed && loop.lastDecision && loop.initialDelivery?.state === 'confirmed' ? <details><summary>Why the loop paused</summary><p>{loop.lastDecision}</p></details>
         : loop.lastDecision || loop.initialDelivery?.state !== 'confirmed' ? <p>{loop.lastDecision ?? 'Original start receipt unconfirmed.'}</p> : null}
       {loop.status !== 'stopped' && loop.initialDelivery && loop.initialDelivery.state !== 'confirmed' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => checkSavedStart(loop)}>Check original start</Button> : null}
       <div className="goals-continuation__actions">

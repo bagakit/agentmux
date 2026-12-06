@@ -14,7 +14,11 @@ const sections = [
 
 export type GoalReadingSection = typeof sections[number]['id']
 
-export function GoalReadingOutline({ current, supervisor, hasActivity, hasExecution, hasResults, onNavigate }: {
+const [plan, overview, results, execution, activity] = sections
+const reportOrder = [results, plan, overview, execution, activity]
+
+export function GoalReadingOutline({ resultsFirst, current, supervisor, hasActivity, hasExecution, hasResults, onNavigate }: {
+  resultsFirst: boolean
   current: GoalReadingSection
   supervisor: boolean
   hasActivity: boolean
@@ -34,7 +38,7 @@ export function GoalReadingOutline({ current, supervisor, hasActivity, hasExecut
       <div className="window-overlay-host__entry" data-overlay-layer="popover">
         <Menu.Content className="tab-context-menu goal-outline__menu" aria-label="Goal reading sections" align="start" sideOffset={5} collisionPadding={8}
           onCloseAutoFocus={event => { if (chosen.current) event.preventDefault() }}>
-          {sections.filter(section => (section.id !== 'results' || hasResults) && (section.id !== 'activity' || hasActivity) && (section.id !== 'execution' || hasExecution)).map(({ id, label, Icon }) => {
+          {(resultsFirst ? reportOrder : sections).filter(section => (section.id !== 'results' || hasResults) && (section.id !== 'activity' || hasActivity) && (section.id !== 'execution' || hasExecution)).map(({ id, label, Icon }) => {
             const here = !supervisor && current === id
             return <Menu.Item key={id} data-goal-destination={id} aria-current={here ? 'location' : undefined}
               className="tab-context-menu__item goal-outline__item" onSelect={() => {

@@ -117,7 +117,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     variant={prioritizeEvidence || !closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary' : 'secondary'}
     data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>
       {motePending === 'grounding' ? canCloseWithUnknown ? 'Requesting verification…' : 'Sending request…' : canCloseWithUnknown
-        ? recipient.name ? `Ask ${recipient.name} to verify` : 'Request evidence check'
+        ? recipient.name ? `Ask ${recipient.name} to verify` : recipient.kind === 'new' ? 'Ask Mote to verify' : 'Request evidence check'
         : checkScope ? `Ask ${recipient.name ?? (recipient.kind === 'new' ? 'Mote' : 'goal discussion')} to verify scope`
         : recipient.requestLabel('grounding')}
     </Button> : null
@@ -133,7 +133,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const reportState = accepted ? unknownDecision ? 'closed-unverified' : hasGaps ? 'accepted-with-gaps' : 'accepted' : stale ? 'stale' : 'reported'
   const reportActions = !grounding ? null : canCloseWithUnknown ? <div className="goal-review__next" data-goal-evidence-next>
     <div className="goal-review__next-copy">
-      <strong>Verify the remaining evidence</strong>
+      <strong>{hasGaps ? 'Check the gaps before finishing' : 'Verify the remaining evidence'}</strong>
       <p>{evidenceOwner}</p>
       <p>Finishing now stops follow-up and keeps these results unverified.</p>
     </div>
@@ -178,22 +178,23 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     {definitionActions}
   </div> : null
   const resultChecks = alignment && currentReport ? alignment.criteria.map(criterion => ({ ...criterion, check: checks.get(criterion.id) })) : []
-  const { reportedGaps, otherChecks, met, unchecked } = resultChecks.reduce((report, criterion) => {
+  const { reportedGaps, otherChecks, met, ticketEvidence, unchecked } = resultChecks.reduce((report, criterion) => {
     if (criterion.check?.outcome === 'gap') report.reportedGaps.push(criterion)
     else {
       report.otherChecks.push(criterion)
-      if (criterion.check?.outcome === 'met') report.met++
+      if (criterion.check?.outcome === 'met' && ticketIds.has(criterion.id)) report.ticketEvidence++
+      else if (criterion.check?.outcome === 'met') report.met++
       else report.unchecked++
     }
     return report
-  }, { reportedGaps: [] as typeof resultChecks, otherChecks: [] as typeof resultChecks, met: 0, unchecked: 0 })
+  }, { reportedGaps: [] as typeof resultChecks, otherChecks: [] as typeof resultChecks, met: 0, ticketEvidence: 0, unchecked: 0 })
   function showUnchecked() {
     const details = resultSection.current?.querySelector<HTMLDetailsElement>('.goal-review__disclosure')
     const item = details?.querySelector<HTMLElement>('[data-goal-outcome="unknown"], [data-goal-outcome="missing"]')
     if (!details || !item) return
     details.open = true
+    item.scrollIntoView({ block: 'center' })
     item.focus({ preventScroll: true })
-    item.scrollIntoView({ block: 'nearest' })
   }
   const report = grounding ? <section ref={resultSection} data-goal-reading-section="results" className="goals-grounding goal-review goal-review--report" aria-label="Goal result" tabIndex={-1}
     data-goal-id={demand.id} data-goal-alignment-revision={currentReport ? alignment!.revision : undefined}
@@ -205,6 +206,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     {currentReport ? clarification : null}
     {currentReport && resultChecks.length ? <p className="goal-review__counts">
       {met ? <span><ThemeStatusCompletedIcon size={13} aria-hidden="true" />{met} reported met</span> : null}
+      {ticketEvidence ? <span>{ticketEvidence} with Ticket evidence only</span> : null}
       {reportedGaps.length ? <span><ThemeStatusGapIcon size={13} aria-hidden="true" />{reportedGaps.length} reported {reportedGaps.length === 1 ? 'gap' : 'gaps'}</span> : null}
       {unchecked ? <button type="button" onClick={showUnchecked} data-goal-show-unverified>
         <ThemeStatusUnknownIcon size={13} aria-hidden="true" />{unchecked} {unknownDecision || canCloseWithUnknown ? 'unverified' : 'need checking'}

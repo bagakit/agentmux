@@ -60,3 +60,16 @@
 .goals-continuation__history summary { cursor: pointer; padding-block: var(--sp-2); }
 
 .goal-review__notes > summary { width: fit-content; max-width: 100%; padding-block: var(--sp-2); cursor: pointer; color: var(--text-2); font-size: var(--fs-meta); }
+.goals-detail__main > .goals-detail__definition:first-child .goal-review__next {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4);
+  padding: var(--sp-4); margin: var(--sp-4) 0; border: 0; border-radius: var(--radius);
+  background: var(--surface-0);
+}
+.goal-review__next-copy { flex: 1 1 340px; }
+.goals-detail__main > .goals-detail__definition:first-child .goal-review__next > .goals-inline-actions { margin: 0; }
+.goals-detail__main > .goals-detail__definition:first-child .goal-review__reported-gaps { border-inline: none; border-radius: 0; padding-inline: 0; }
+/* Evidence links must focus and reveal their target in the same interaction. */
+.goal-review--report .goals-result-check__heading strong { font-weight: 500; text-wrap: pretty; }
+.goal-review--report .goals-result-check { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--sp-5); }
+.goal-review--report .goals-result-check__heading { flex-basis: 100%; }
+.goal-review--report .goals-result-check > :is(details[open], p) { flex-basis: 100%; min-width: 0; }
