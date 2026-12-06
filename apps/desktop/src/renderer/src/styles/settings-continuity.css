@@ -14,7 +14,7 @@
 .continuity-preview pre { margin: var(--sp-3) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--fs-meta); line-height: 1.65; color: var(--text-2); }
 .automation-defaults-prompt { display: grid; min-width: 0; gap: var(--sp-3); padding: var(--sp-3) 0; }
 .automation-defaults .continuity-setting-row > input { box-sizing: border-box; min-width: 0; max-width: 100%; font: inherit; font-size: var(--fs-meta); }
-@media (max-width: 620px) { .continuity-setting-row { align-items: flex-start; flex-direction: column; gap: var(--sp-2); } .continuity-setting-row select { width: 100%; } .continuity-number { width: 100%; } .continuity-number input { flex: 1; width: 0; } }
+@media (max-width: 620px) { .continuity-setting-row { align-items: flex-start; flex-direction: column; gap: var(--sp-2); } .continuity-setting-row > select { width: 100%; } .continuity-number { width: 100%; } .continuity-number select { width: auto; } .continuity-number input { flex: 1; width: 0; } }
 
 .continuity-duration { display: grid; flex: none; gap: var(--sp-1); justify-items: end; }
 .continuity-duration-summary { color: var(--green); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
