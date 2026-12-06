@@ -28,7 +28,7 @@ const target = { zoneId:workspaceZoneId(spaceId,workspace.id),workspaceId:worksp
 const path = 'docs/ranking.md'
 const topicId = '23456789ABCD', topicZoneId = projectTopicZoneId(topicId)
 const scope = { spaceId, topicZoneId }
-const link = { kind:'section' as const, heading:'Ranking', target, path }
+const link = { kind:'section' as const, heading:'Ranking', target, targetSpaceId:spaceId, path }
 const outlineButton = '[aria-label="Markdown sections docs/ranking.md"]'
 const edit = '[aria-label="Edit original section Ranking"]'
 const content = '# Project\n\n## Ranking\nProposal\n## Other\n## Other\n'
