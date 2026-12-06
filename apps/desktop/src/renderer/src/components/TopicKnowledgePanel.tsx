@@ -73,9 +73,10 @@ function sameOrigin(left?: TopicKnowledgeResource | null, right?: TopicKnowledge
 }
 
 /** Existing exact-Topic or global search; results retain their actual source Topic. */
-export function TopicKnowledgePanel({ workspace, topic, topics = [], active = true, restoring = false, onEdit, savedEntry }: {
+export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpaceId, active = true, restoring = false, onEdit, savedEntry }: {
   onEdit?(target: KnowledgeEditTarget): void; savedEntry?: { entry: TopicKnowledge; resource: TopicKnowledgeResource } | undefined
-  active?: boolean | undefined; restoring?: boolean; workspace: WorkspaceRecord; topic?: ScratchTopicSnapshot | undefined; topics?: readonly ScratchTopicSnapshot[] | undefined
+  active?: boolean | undefined; restoring?: boolean; workspace: WorkspaceRecord; topic?: ScratchTopicSnapshot | undefined
+  topics?: readonly ScratchTopicSnapshot[] | undefined; categorySpaceId?: string | undefined
 }) {
   const categories = useAppStore(state => state.topicCategories)
   const observationKey = useAppStore(state => active ? topicKnowledgeObservationKey(state.spaceZoneBindings, topic?.id) : null)
@@ -132,13 +133,15 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
     if (!topic && !search) { setEntries([]); setDocuments([]); setSelected(null); setSelectedDocument(null); setError(null); setIssues([]); setLoading(false); return }
     setLoading(true)
     const listing = search
-      ? api.topics.call('topic.knowledge.search', { ...(topic ? { topicId: topic.id } : {}), query: search, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: knowledge.observation.unavailable }))
+      ? api.topics.call('topic.knowledge.search', { ...(topic ? { topicId: topic.id } : {}), ...(categorySpaceId ? { categorySpaceId } : {}),
+        query: search, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: knowledge.observation.unavailable }))
       : api.topics.call('topic.knowledge.ls', { topicId: topic!.id, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: null }))
     void listing.then(({ knowledge, historyUnavailable }) => {
       if (!live) return
-      const sources = new Map(knowledge.entryResources?.map(binding => [binding.topicId, binding.resource]))
+      const resources = new Map<string, TopicKnowledgeResource>()
+      for (const binding of knowledge.entryResources ?? []) resources.set(binding.topicId, binding.resource)
       const observed: ReadEntry[] = knowledge.entries.map(entry => {
-        const originalResource = sources.get(entry.topicId)
+        const originalResource = resources.get(entry.topicId)
         const snapshot = topic?.id === entry.topicId ? topic : topics.find(candidate => candidate.id === entry.topicId)
         const originalTitle = snapshot && originalResource && sameOrigin(topicSnapshotResource(workspace, snapshot), originalResource)
           ? snapshot.title : undefined
@@ -146,7 +149,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
       })
       setEntries(observed); setDocuments(knowledge.documents); setError(null)
       setIssues(knowledge.unavailable)
-      setConfirmedScope({ topicId: topic?.id ?? null, title: topic?.title ?? 'All Topics', query: search })
+      setConfirmedScope({ topicId: topic?.id ?? null, title: topic?.title ?? categoryTitle ?? 'All Topics', query: search })
       if (historyUnavailable !== null) setHistoryIssues(historyUnavailable)
       setSelected(previous => previous ? observed.find((entry): entry is ReadableEntry => !('readError' in entry) &&
         entry.topicId === previous.topicId && entry.entryId === previous.entryId && sameOrigin(entry.originalResource, previous.originalResource))
@@ -154,7 +157,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
       setSelectedDocument(previous => previous ? knowledge.documents.find(document => documentKey(document) === documentKey(previous)) ?? (knowledge.unavailable.length ? previous : null) : null)
     }).catch(cause => { if (live) setError(presentError(cause)) }).finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [active, topic?.id, activeResource?.zonePath, activeResource?.zoneId, workspace.id, workspace.hostId, workspace.path, submission, attempt, observationKey])
+  }, [active, topic?.id, categorySpaceId, activeResource?.zonePath, activeResource?.zoneId, workspace.id, workspace.hostId, workspace.path, submission, attempt, observationKey])
   const current = categories.filter(category => fact?.categorySpaceIds.includes(category.spaceId))
   const sourceTopic = selected ? topics.find(candidate => candidate.id === selected.topicId && selected.originalResource &&
     sameOrigin(topicSnapshotResource(workspace, candidate), selected.originalResource))
@@ -169,7 +172,9 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
   }
   useEffect(() => { if (savedEntry) showSaved(savedEntry.entry, savedEntry.resource) }, [savedEntry])
   const openEditor = onEdit ?? setEdit
-  const title = topic?.title ?? 'All Topics'
+  const categoryTitle = categorySpaceId ? categories.find(category => category.spaceId === categorySpaceId)?.title : undefined
+  const title = topic?.title ?? categoryTitle ?? 'All Topics'
+  const searchLabel = topic ? 'Search this Topic' : categorySpaceId ? 'Search project knowledge' : 'Search all Topics'
   const readableCount = entries.filter(entry => !('readError' in entry)).length + documents.length
   const hasResults = entries.length > 0 || documents.length > 0
   const boundedIssues = issues.filter(issue => BOUNDED_DISCOVERY_CODES.has(issue.code))
@@ -193,14 +198,19 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
     detailReturnFocus.current = selectedRow.current ?? searchInput.current
     setSelected(null); setSelectedDocument(null)
   }
+  const scopeLabel = topic
+    ? [title, current.map(category => category.title).join(' · ') || 'Project not confirmed'].join(' · ')
+    : categorySpaceId
+      ? `${title} · Project knowledge`
+      : 'Search across all Topics'
   return <>{restoring ? null : <section className="topic-knowledge-panel" aria-label={`Knowledge in ${title}`}>
-    <header className="topic-knowledge-panel__header"><span className="topic-knowledge-scope" title={topic ? [title, current.map(category => category.title).join(' · ') || 'Project not confirmed'].join(' · ') : 'Search across all Topics'}><TopicIcon size={13} aria-hidden="true" /><strong>{title}</strong></span>
+    <header className="topic-knowledge-panel__header"><span className="topic-knowledge-scope" title={scopeLabel}><TopicIcon size={13} aria-hidden="true" /><strong>{title}</strong></span>
       {topic && fact?.contentKind !== 'mote' && !topic.soul ? <IconButton type="button" aria-label="Move to project…" title="Move to project…" onClick={() => setMoveTarget({ topicId: topic.id, title: topic.title })}><ThemeActionExchangeIcon size={14} /></IconButton> : null}
       <button type="button" className="icon-button" aria-label={refreshLabel} title={refreshLabel} onClick={() => setAttempt(value => value + 1)}><ThemeActionRefreshIcon size={13} /></button>
       {topic ? <button type="button" className="icon-button" aria-label="New knowledge" onClick={() => openEditor({ topicId: topic.id, topicLabel: topic.title, expectedResource: activeResource })}><ThemeActionCreateKnowledgeIcon size={14} /></button> : null}</header>
     <form className="topic-knowledge-search" role="search" onSubmit={event => { event.preventDefault(); setSubmission({ query: query.trim() }) }}>
       <ThemeActionSearchIcon size={14} aria-hidden="true" />
-      <TextInput ref={searchInput} type="text" aria-label={topic ? 'Search this Topic' : 'Search all Topics'} value={query} placeholder="Search knowledge and files…" onChange={event => { setQuery(event.target.value); if (!event.target.value) clearSearch() }} onKeyDown={event => { if (event.key === 'Escape' && query && !isImeCompositionKeyDown(event)) { event.preventDefault(); event.stopPropagation(); clearSearch() } }} />
+      <TextInput ref={searchInput} type="text" aria-label={searchLabel} value={query} placeholder={categorySpaceId && !topic ? 'Search this project’s knowledge and files…' : 'Search knowledge and files…'} onChange={event => { setQuery(event.target.value); if (!event.target.value) clearSearch() }} onKeyDown={event => { if (event.key === 'Escape' && query && !isImeCompositionKeyDown(event)) { event.preventDefault(); event.stopPropagation(); clearSearch() } }} />
       {query ? <IconButton type="button" aria-label="Clear search" title="Clear search" onClick={clearSearch}><ThemeActionClearIcon size={12} /></IconButton> : null}
       <IconButton type="submit" className="topic-knowledge-search__submit" aria-label="Search" title="Search · Enter"><ThemeNavigationReturnIcon size={14} /></IconButton>
     </form>

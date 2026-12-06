@@ -1,5 +1,6 @@
 .space-topics-tree, .space-topics-tree .space-section { min-width: 0; }
 .space-category-heading { display: flex; align-items: center; min-width: 0; }
+.topic-project-entry__content { flex: 1; min-width: 0; display: grid; align-content: start; gap: var(--sp-1); }
 .space-category-heading:hover > .space-row-action, .space-category-heading:focus-within > .space-row-action { display: inline-flex; opacity: 1; pointer-events: auto; }
 .workspace-tool-explorer:has(.topic-knowledge-panel) { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .workspace-tools-collapsed:has(> .topic-knowledge-panel) { min-width: 0; }

@@ -35,7 +35,7 @@ export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics
     {knowledgeOpened ? <div className="topic-navigation-panel__knowledge" hidden={view !== 'knowledge'}>
       {restoringTopic ? <div className="surface-inline-error" role="status">The selected Topic is still restoring. Its workface and Topic directory remain available.</div> : null}
       <TopicKnowledgePanel key={selectedTopicId ?? topic?.id ?? 'all-topics'} workspace={workspace} topic={topic} topics={topics}
-        active={active && !restoringTopic} restoring={restoringTopic}
+        categorySpaceId={categorySpaceId} active={active && !restoringTopic} restoring={restoringTopic}
         onEdit={target => owner.open(scope, target)} savedEntry={owner.saved} />
     </div> : null}
   </section>
