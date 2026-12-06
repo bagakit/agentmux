@@ -37,6 +37,14 @@ beforeEach(() => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
 })
 
+it('keeps summary matches reachable when no project can display the Topic', async () => {
+  useAppStore.setState({ topicCategories: [], spaceZoneBindings: {} })
+  const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(true)
+  await dom.render(<SpaceTopicsTree workspace={topicWorkspace} query="Shared language" icons={{}} onChangeIcon={vi.fn()} />)
+  await dom.click('.space-topic-row')
+  expect(open).toHaveBeenCalledWith(original.id, topicWorkspace.id)
+})
+
 it('finds distinct Topics with the same name, deduplicates shared Zones and navigates from the Space filter', async () => {
   const before = useAppStore.getState()
   const projects = desktopProjectCatalog(before)
@@ -45,7 +53,7 @@ it('finds distinct Topics with the same name, deduplicates shared Zones and navi
   expect(projects.topics).toHaveLength(2)
   expect(desktopProjectCatalog({ ...before, sessions: [], workbenchSpaceSelection: null })).toBe(projects)
   const launch = vi.spyOn(api.sessions, 'launchAgent')
-  const open = vi.spyOn(before, 'openScratchTopic').mockResolvedValue(undefined)
+  const open = vi.spyOn(before, 'openScratchTopic').mockResolvedValue(true)
   await dom.render(<SpaceTopicsTree workspace={topicWorkspace} query="Design system" icons={{}} onChangeIcon={vi.fn()} />)
   const rows = dom.container.querySelectorAll<HTMLButtonElement>('.space-topic-row')
   expect(Array.from(rows, row => row.querySelector('strong')?.textContent)).toEqual([original.title, original.title])
@@ -75,7 +83,7 @@ it('includes a linked managed home in the folder Topics list without granting di
   useAppStore.setState({ workbenchSpaceSelection: { spaceId, zoneId, workspaceId: folder.id, tabId: null, topicId: null, groupId: null, regionId: null },
     activeWorkspaceId: folder.id, projectTopicViews: { [spaceId]: true } })
   vi.spyOn(api.git, 'worktrees').mockResolvedValue({ kind: 'not-a-git-repository', hostId: folder.hostId,
-    workspacePath: folder.path, checkedAt: 1, warnings: [], directories: [], worktrees: [] })
+    workspacePath: folder.path, checkedAt: 1, directories: [] })
   await dom.render(<WorkspaceZonesPanel workspace={folder} onManageWorktrees={vi.fn()} />)
   const rows = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('[data-zone-id]'))
   expect(rows.map(row => row.dataset.zoneId)).toEqual([home.zoneId, zoneId])
