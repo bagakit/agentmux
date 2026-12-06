@@ -29,7 +29,7 @@ const limits = {
 
 // In-memory drafts belong to one Settings session, the exact Home and the selected input method.
 function emptyGrant() {
-  return { saved: undefined as HumanSource | undefined, receiving: false,
+  return { saved: undefined as Pick<HumanSource, 'source' | 'retention'> | undefined, receiving: false,
     account: undefined as Omit<ContextSource, 'channelId'> | undefined, chat: undefined as ConversationChoice,
     read: 'metadata' as ContextReadScope['read'], history: false, draft: { from: '', to: '' }, request: crypto.randomUUID() }
 }
@@ -53,6 +53,12 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   useLayoutEffect(() => { drafts.set(key, form) }, [drafts, key, form])
   const action = useSettingsSave()
   const picker = useConversationPicker(active ? account : undefined)
+  const checking = active && !!saved
+  const check = useContextRead(checking, 'context.sources', saved ? { source: saved.source } : {})
+  // A draft survives leaving this Home. An observation must not survive leaving it.
+  useLayoutEffect(() => { if (!checking && (check.page || check.error)) check.reload() }, [checking])
+  const current = check.page?.sources[0]
+  const confirmed = !saved || checking && current?.retention === saved.retention
   const channelId = savedMode ? saved?.source.channelId ?? '' : conversationId(chat)
   const source = savedMode ? saved?.source :
     account && validChannelId(account.adapterId, channelId) ? { ...account, channelId } : undefined
@@ -62,6 +68,10 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
     const request = crypto.randomUUID()
     setForm(current => ({ ...current, ...next, request }))
     action.resolve()
+  }
+
+  function confirmSource({ source, retention }: HumanSource) {
+    edit({ saved: { source, retention } })
   }
 
   return <section>
@@ -75,10 +85,17 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
       {savedMode ? <>
         {saved ? <div className="context-line">
           <div><ConversationTitle source={saved.source} /><p>Account <code>{saved.source.accountId}</code></p>
-            <p>{saved.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
-              'New records may include full messages.'}</p></div>
+            {current ? <>
+              <p>{current.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
+                'New records may include full messages.'}</p>
+              {!confirmed && <p role="alert">Retention changed. Review what is saved before granting access.
+                <Button onClick={() => confirmSource(current)}>Use current retention</Button>
+              </p>}
+            </> : check.error || check.page ? <p role="alert">{check.error || 'Saved source unavailable.'}
+              <Button onClick={check.reload}>Retry source</Button>
+            </p> : <p role="status">Checking saved source…</p>}</div>
           <Button onClick={() => edit(emptyGrant())}>Change source</Button>
-        </div> : <SavedSourcePicker active={active} onSelect={saved => edit({ saved })} />}
+        </div> : <SavedSourcePicker active={active} onSelect={confirmSource} />}
       </> : <AccountPicker active={active} initialAdapter={account?.adapterId} initialAccount={account?.accountId} onReset={() => edit(emptyGrant())}
         onVerified={(adapterId, accountId) => edit({ account: { adapterId, accountId } })} />}
       {(saved || account) && <fieldset>
@@ -110,16 +127,17 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
               {connector && <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync or Hook runs.'
                 : 'Includes shared history. New live collections start with the last 24 hours.'}</p>}
             </div>
-            <Button variant="primary" disabled={!connector || !source || (history && !range)} onClick={() => void action.run(async () => {
+            <Button variant="primary" disabled={!confirmed || !connector || !source || (history && !range)} onClick={() => void action.run(async () => {
               const item = await api.userContext.call('context.subscribe', {
                 subscriptionId: request, target: home.target, userId: 'local', source: source!, receiving,
+                ...(saved && { expectedRetention: saved.retention }),
                 scope: { read, ...(range && { range }) }
               })
               if (!item.active) throw new Error('This grant was revoked. Check the current access list.')
               if (drafts.get(key)?.request === request) drafts.delete(key)
               setForm({ ...emptyGrant(), account })
               onGranted(item)
-            })}>{action.saving ? 'Granting…' : 'Grant read access'}</Button>
+            }).then(ok => { if (!ok && saved) check.reload() })}>{action.saving ? 'Granting…' : 'Grant read access'}</Button>
           </div>
           {action.error && <p role="alert">{action.error}</p>}
         </ConversationPicker>

@@ -80,7 +80,12 @@ export class ContextMux implements UserContextPort {
         await caller.assertCurrent()
         return { adapterId: channel.adapterId, accountId }
       }
-      case 'context.sources': return this.store.sources.list((input as UserContextParamsMap['context.sources']).after)
+      case 'context.sources': {
+        const { source, after } = input as UserContextParamsMap['context.sources']
+        if (!source) return this.store.sources.list(after)
+        const saved = this.store.sources.find(source)
+        return { sources: saved ? [saved] : [], next: null }
+      }
       case 'context.source': {
         const settings = input as UserContextParamsMap['context.source']
         const saved = this.store.sources.configure(settings, () => {

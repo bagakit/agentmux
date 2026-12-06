@@ -28,7 +28,7 @@ export type HumanSourceParamsMap = {
   'context.accounts': { adapterId: string }
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
-  'context.sources': { after?: ContextSource }
+  'context.sources': { after?: ContextSource; source?: never } | { source: ContextSource; after?: never }
   'context.source': SourceMutation & SourcePolicy & { createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
   'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
@@ -61,7 +61,7 @@ const fields = {
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
-  'context.sources': ['after'],
+  'context.sources': ['after', 'source'],
   'context.source': ['source', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
   'context.history': ['source', 'range', 'after', 'limit'],
@@ -90,6 +90,10 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('accountId' in p) id(p.accountId, code)
       break
     case 'context.sources':
+      if ('source' in p) {
+        if ('after' in p) invalid(code)
+        parseContextSource(p.source, code)
+      }
       if ('after' in p) parseContextSource(p.after, code)
       break
     case 'context.connectors':
@@ -172,13 +176,14 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   } else if (method === 'context.sources') {
     const p = rpcRecord(value, ['sources', 'next'], protocol)
     if (!Array.isArray(p.sources) || p.sources.length > 50) invalid()
-    const { after } = input as HumanSourceParamsMap['context.sources']
+    const { after, source } = input as HumanSourceParamsMap['context.sources']
+    if (source && (p.sources.length > 1 || p.next !== null)) invalid()
     const seen = new Set<string>()
     let last: ContextSource | undefined
     for (const row of p.sources) {
       last = parseHumanSource(row).source
       const key = JSON.stringify(last)
-      if (seen.has(key) || after && sameSource(after, last)) invalid()
+      if (seen.has(key) || after && sameSource(after, last) || source && !sameSource(source, last)) invalid()
       seen.add(key)
     }
     if (p.next !== null && (!last || !sameSource(parseContextSource(p.next), last))) invalid()

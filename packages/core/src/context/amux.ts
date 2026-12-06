@@ -18,7 +18,7 @@ export type ContextActionReceipt = Approval & { status: 'disclosed' | 'approved'
 export type UserContextParamsMap = HumanSourceParamsMap & {
   'context.sharing': { source?: ContextSource; after?: string }
   'context.delivery': Ref & { target: MotePreferencesTarget; receiving: boolean; expectedRevision: number }
-  'context.subscribe': Grant
+  'context.subscribe': Grant & { expectedRetention?: HumanSource['retention'] }
   'context.revoke': Ref
   'context.ls': { target: MotePreferencesTarget; after?: string; subscriptionId?: string }
   'context.profile': Ref
@@ -83,7 +83,7 @@ export function parseUserContextParams<M extends UserContextMethod>(method: M, v
   const code = 'INVALID_CONTROL_REQUEST'
   const keys = {
     'context.sharing': ['source','after'], 'context.delivery': ['target','receiving','expectedRevision'],
-    'context.subscribe': ['userId','source','target','scope','receiving'], 'context.revoke': [], 'context.ls': ['target','after','subscriptionId'],
+    'context.subscribe': ['userId','source','target','scope','receiving','expectedRetention'], 'context.revoke': [], 'context.ls': ['target','after','subscriptionId'],
     'context.profile': [], 'context.sync': ['restartWindow'], 'context.events': ['after','limit'], 'context.read': ['sequence'],
     'context.review': ['sequence'], 'context.disclose': ['operationId','source','text','origin'],
     'context.approve': ['operationId','source','text','origin'], 'context.send': ['operationId'], 'context.inspect': ['operationId']
@@ -103,6 +103,7 @@ export function parseUserContextParams<M extends UserContextMethod>(method: M, v
   if ((method === 'context.delivery' || 'receiving' in p) && typeof p.receiving !== 'boolean') invalid(code)
   if (method === 'context.ls' || method === 'context.subscribe') parseMotePreferencesTarget(p.target)
   if (method === 'context.subscribe' && p.userId !== 'local') invalid(code)
+  if ('expectedRetention' in p && p.expectedRetention !== 'metadata' && p.expectedRetention !== 'full') invalid(code)
   if ('scope' in p) readScope(p.scope,code)
   if (method === 'context.subscribe' || method === 'context.approve' || method === 'context.disclose') parseContextSource(p.source, code)
   if (method === 'context.approve' || method === 'context.disclose') {

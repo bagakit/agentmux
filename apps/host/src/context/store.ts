@@ -74,7 +74,7 @@ export class ContextStore {
     try { const result = write(db); db.exec('COMMIT'); return result }
     catch (error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error }
   }
-  grant(input: Grant, mote: string) {
+  grant({ expectedRetention, ...input }: Grant, mote: string) {
     const source = sourceKey(input.source), target = targetKey(input.target)
     this.transaction(db => {
       const prior = db.prepare('SELECT source,target,mote,grant_json FROM subscriptions WHERE id=?').get(input.subscriptionId)
@@ -85,6 +85,10 @@ export class ContextStore {
         return // Retrying a grant cannot resurrect a revoked subscription.
       }
       if (db.prepare('SELECT 1 FROM subscriptions WHERE target=? AND mote=? AND source=? AND active=1').get(target,mote,source)) conflict()
+      // Only a new grant depends on the retention the person saw. A page advance
+      // or a retry of a committed grant must not require a new confirmation.
+      if (expectedRetention !== undefined && this.sources.find(input.source)?.retention !== expectedRetention)
+        throw new AgentMuxError('Review the saved source. Its retention changed or the source is unavailable.', 'INVALID_CONTROL_REQUEST')
       db.prepare('INSERT OR IGNORE INTO channels(source) VALUES (?)').run(source)
       db.prepare('INSERT INTO subscriptions(id,target,mote,source,grant_json) VALUES (?,?,?,?,?)')
         .run(input.subscriptionId,target,mote,source,JSON.stringify(input))
