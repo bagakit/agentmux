@@ -56,7 +56,7 @@ async function fixture(initialMain = false) {
   let configurationPath = ''
   const h = await creationInputOwner(true, fixtureHostExecutorOptions(() => configurationPath)); cleanups.push(h.close)
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mote-main-actions-'))); cleanups.push(() => rm(root, { recursive: true, force: true }))
-  const workspace = { id: '__scratch__', hostId: 'local', path: join(root, 'scratch'), name: 'Original Scratch', kind: 'directory' as const }
+  const workspace = { id: '__scratch__', hostId: 'local', path: join(root, 'scratch'), name: 'Original Scratch', kind: 'folder' as const }
   await mkdir(workspace.path)
   const topics = new ScratchTopics(), topic = await topics.ensureMote(workspace, 'launcher:main-action')
   const path = join(topic.physicalDirectoryPath!, 'MOTE.md'), spaceId = directoryIdentity('local', topic.identityDirectoryPath!), zoneId = homeZoneId(spaceId)
@@ -91,7 +91,11 @@ async function fixture(initialMain = false) {
   vi.spyOn(api.moteDialogue, 'read').mockImplementation(input => call('space.mote.dialogue.read', input))
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.read())
   const open = vi.spyOn(api.spatial, 'openAgent').mockImplementation(input => call('agent.open', input))
-  vi.spyOn(api.sessions, 'creation').mockImplementation((_host, id) => h.client.inspectAgentCreation(id))
+  const inspectAgent = async (id: string) => {
+    const session = await h.client.inspectAgentCreation(id)
+    if (session?.kind !== 'agent') throw Error('Expected the original live Agent')
+    return session
+  }
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
   const state = useAppStore.getState()
   useAppStore.setState({ config: { ...state.config!, workspaces: [workspace], executors: { saved: { label: 'Saved default', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false } } },
@@ -106,7 +110,7 @@ async function fixture(initialMain = false) {
     const text = () => element.textContent + [...element.querySelectorAll('[aria-controls]')].map(node => document.getElementById(node.getAttribute('aria-controls')!)?.textContent ?? '').join('')
     return { element, text, configure, created, openCreated, remount: async () => { await act(async () => { root.render(null) }); await act(async () => { root.render(node()) }) } }
   }
-  return { h, root, service, configurationPath, serviceOptions, spatial, scope, target, path, old, notes, call, read, save, link, open, quick, dialogue, render }
+  return { h, inspectAgent, root, service, configurationPath, serviceOptions, spatial, scope, target, path, old, notes, call, read, save, link, open, quick, dialogue, render }
 }
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 15000 }) }
 async function click(element: HTMLElement, label: string) {
@@ -124,7 +128,7 @@ it('actual Main action component reads without creating on hover/background and 
   expect(missing.issue).toContain('先在设置中选择此 Mote 的默认执行器'); expect(missing.executor).toBeNull()
   await expect(createMoteMain(f.scope, missing)).rejects.toThrow('先在设置中选择此 Mote 的默认执行器')
   expect(f.h.started).toHaveLength(0)
-  await click(view.element, '设置默认执行器'); expect(view.configure).toHaveBeenCalledOnce()
+  await click(view.element, 'Mote 设置'); expect(view.configure).toHaveBeenCalledOnce()
 })
 it('explicit unbound Discussion creates through original Core and binds exact original receipts, preserving old members and unsent work', async () => {
   const f = await fixture(), before = (await f.spatial.read())!, view = await f.render({ entryToken: 'human-open-1' })
@@ -147,13 +151,17 @@ it('explicit unbound Discussion creates through original Core and binds exact or
   expect(f.open).toHaveBeenCalledTimes(1); expect(f.h.started).toHaveLength(1)
 })
 it('A to B rotation keeps the exact old Main source and Core Run, without moving later user selection', async () => {
-  const f = await fixture(true), oldSession = await f.h.client.inspectAgentCreation('source'), reading = await readMoteMainAction(f.scope)
+  const f = await fixture(true), oldSession = await f.inspectAgent('source'), reading = await readMoteMainAction(f.scope)
   const before = useAppStore.getState().workbenchSpaceSelection
   const value = await createMoteMain(f.scope, reading)
-  expect(value).toMatchObject({ creation: 'confirmed', source: 'confirmed', binding: 'confirmed', issue: null })
+  expect(value).toMatchObject({ creation: 'confirmed', source: 'confirmed', binding: 'confirmed' })
+  // Join the original input worker, then read its receipt without submitting another handover.
+  await f.h.inner.inputWaitingRecipients.get(value.reference!.sessionId)?.pending
+  const settled = await inspectMoteMainAction(f.scope, value.operationId)
+  expect(settled).toMatchObject({ reference: value.reference, creation: 'confirmed', source: 'confirmed', binding: 'confirmed', issue: null })
   const page = await f.call('space.mote.dialogue.read', { target: f.target })
   expect(page.links.filter((link: any) => link.kind === 'main').map((link: any) => link.reference.sessionId)).toEqual(expect.arrayContaining(['source', value.reference!.sessionId]))
-  expect((await f.h.client.inspectAgentCreation('source')).run).toEqual(oldSession.run)
+  expect((await f.inspectAgent('source')).run).toEqual(oldSession.run)
   expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
   expect(f.h.inner.kernel.stop).not.toHaveBeenCalled(); expect(f.h.rawInput).not.toHaveBeenCalled()
   expect(f.link).toHaveBeenCalledOnce(); expect(f.save).toHaveBeenCalledOnce()
@@ -210,7 +218,7 @@ it('a later role generation wins CAS; the newly created B and earlier source A r
   const value = await createMoteMain(f.scope, await readMoteMainAction(f.scope))
   expect(value).toMatchObject({ creation: 'confirmed', source: 'confirmed', binding: 'refused' })
   expect((await readMoteMainAction(f.scope)).dialogue.main).toMatchObject({ current: f.old, roleRevision: 'later-human-role' })
-  expect((await f.h.client.inspectAgentCreation(value.reference!.sessionId)).run.runId).toBeTruthy()
+  expect((await f.inspectAgent(value.reference!.sessionId)).run.runId).toBeTruthy()
   const source = await f.call('space.mote.dialogue.read', { target: f.target, operationId: value.operationId + ':source' })
   expect(source.links).toMatchObject([{ kind: 'main', reference: f.old }])
   expect(f.h.inner.kernel.stop).not.toHaveBeenCalled(); expect(f.h.started).toHaveLength(1)
@@ -259,7 +267,7 @@ it('actual CLI and public schema retain the same original metadata; wrong Host/d
   const request = f.open.mock.calls[0]![0], file = join(f.root, 'original-main-intent.json'); await writeFile(file, JSON.stringify(request.moteMain))
   const parsed = await parseAgentMuxCliInvocation(['agent','open','--executor','saved','--space',f.target.spaceId,'--zone',f.target.zoneId,'--new-tab','--operation-id',value.operationId,'--mote-main',file])
   expect(parsed.command.method).toBe('agent.open'); expect(parsed.params).toEqual(request)
-  expect(agentMuxCommandHelp('agent.open')).toContain('--mote-main'); expect(agentMuxCommandHelp('agent.open')).toContain('does not appoint Main')
+  expect(agentMuxCommandHelp('agent.open')).toContain('--mote-main'); expect(agentMuxCommandHelp('agent.open','full')).toContain('does not appoint Main')
   expect((rpcControlRequest('agent.open', parsed.params) as any).moteMain).toEqual(request.moteMain)
   const result = await f.call(parsed.command.method, parsed.params)
   expect(result.agent.agentSessionId).toBe(value.reference!.sessionId); expect(f.h.started).toHaveLength(1)
@@ -279,7 +287,7 @@ it('actual CLI and public schema retain the same original metadata; wrong Host/d
   expect(JSON.parse(cli.stdout).result.agent.agentSessionId).toBe(value.reference!.sessionId)
   expect(f.h.started).toHaveLength(1)
   await expect(f.service.call('agent.open', { ...request, operationId: 'agent-main-claim' }, { transport: 'unix', principal: {kind:'user',id:'actual-person'},
-    caller: { agentSessionId:'source',capability:f.h.capability } })).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED',message:expect.stringContaining('Main creation setup requires')})
+    caller: { agentSessionId:'source',capability:f.h.capability } })).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED',message:expect.stringContaining('Main creation requires the original person, device, or verified creator intake')})
   await expect(f.call('agent.open', { ...request, operationId: 'wrong-default', content: { kind: 'new-agent', executorId: 'codex' } })).rejects.toThrow('configured default')
   await expect(f.call('agent.open', { ...request, operationId: 'wrong-host', moteMain: { ...request.moteMain, target: { ...f.target, expectedResource: { ...f.target.expectedResource, hostId: 'foreign' } }, baseline: { ...request.moteMain!.baseline, resource: { ...request.moteMain!.baseline.resource, hostId: 'foreign' } } } })).rejects.toMatchObject({ code: 'SPACE_RESOURCE_CHANGED' })
   expect(f.h.started).toHaveLength(1)
@@ -338,7 +346,7 @@ it('the same mounted component can rotate after its first explicit Main without 
   const f = await fixture(), view = await f.render({ entryToken: 'same-mount-open' })
   await wait(() => expect(view.text()).toContain('开始对话')); await click(view.element, '开始对话')
   await wait(() => expect(view.created).toHaveBeenCalledOnce())
-  const first = view.created.mock.calls[0]![0], run = (await f.h.client.inspectAgentCreation(first.sessionId)).run
+  const first = view.created.mock.calls[0]![0], run = (await f.inspectAgent(first.sessionId)).run
   await click(view.element, '主 Agent')
   await wait(() => expect(document.querySelector<HTMLButtonElement>('[data-mote-main-agent-change]')?.disabled).toBe(false))
   await click(view.element, '更换主 Agent…')
@@ -346,13 +354,13 @@ it('the same mounted component can rotate after its first explicit Main without 
   const next = view.created.mock.calls[1]![0]
   expect(next.sessionId).not.toBe(first.sessionId); expect(f.open).toHaveBeenCalledTimes(2); expect(f.h.started).toHaveLength(2)
   expect(f.open.mock.calls[1]![0].operationId).not.toBe(f.open.mock.calls[0]![0].operationId)
-  expect((await f.h.client.inspectAgentCreation(first.sessionId)).run).toEqual(run)
+  expect((await f.inspectAgent(first.sessionId)).run).toEqual(run)
   const history = await f.call('space.mote.dialogue.read', { target: f.target })
   expect(history.links.some((link: any) => link.kind === 'main' && link.reference.sessionId === first.sessionId)).toBe(true)
   expect(f.h.inner.kernel.stop).not.toHaveBeenCalled()
 })
 it('the original Desktop spatial and Session subscriptions expose the created B without replacing its Core identity', async () => {
-  const f = await fixture(), state = useAppStore.getState(), config = { ...state.config!, hosts: [{ id: 'local', kind: 'local' as const, label: 'Private local Host' }] }
+  const f = await fixture(), state = useAppStore.getState(), config = { ...state.config!, hosts: [{ id: 'local' as const, kind: 'local' as const, label: 'Private local Host' }] }
   const controller = new RuntimeController(f.h.store, async () => f.h.client)
   controller.commit(await controller.prepare(config))
   cleanups.push(() => controller.dispose())
@@ -382,7 +390,7 @@ it('the original Desktop spatial and Session subscriptions expose the created B 
     const session = useAppStore.getState().sessions.find(item => item.kind === 'agent' && item.control.agentSessionId === reference.sessionId)
     expect(session).toMatchObject({ kind: 'agent', control: { hostId: reference.hostId, agentSessionId: reference.sessionId } })
   })
-  const original = await f.h.client.inspectAgentCreation(reference.sessionId)
+  const original = await f.inspectAgent(reference.sessionId)
   expect(useAppStore.getState().sessions.find(item => item.kind === 'agent' && item.control.agentSessionId === reference.sessionId)?.control.run).toEqual(original.run)
   expect(subscribed).toHaveBeenCalledOnce(); expect(delivered.length).toBeGreaterThan(0)
   expect(f.h.started).toHaveLength(1); expect(f.h.inner.kernel.stop).not.toHaveBeenCalled()
@@ -434,6 +442,10 @@ it('public setup actual Unix CLI and Hosted SDK share original stages; inspect i
   const f=await fixture(true), admission=await originalAdmission(f), endpoint=await publicEndpoint(f), before=await readFile(f.spatial.path,'utf8'), file=await readFile(f.path,'utf8')
   const inputFile=join(f.root,'setup-input.json');await writeFile(inputFile,JSON.stringify(admission.input))
   expect(agentMuxCommandHelp('space.mote.dialogue.setup.inspect')).toContain('--input FILE|-')
+  const unused={...admission.input,creation:{hostId:'local',operationId:'unused-main-start'}}
+  const vacant=await endpoint.cli(['space','mote','dialogue','setup','inspect','--input','-'],unused)
+  expect(vacant).toMatchObject({admission:'absent',record:null,operationId:unused.creation.operationId})
+  expect(await endpoint.hosted.forwardRpc!('space.mote.dialogue.setup.inspect',unused)).toEqual(vacant)
   const observed=await endpoint.cli(['space','mote','dialogue','setup','inspect','--input',inputFile])
   expect(observed).toMatchObject({operationId:admission.record.requestId,ownerHostId:'local',creation:'confirmed',source:'unconfirmed',binding:'unconfirmed'})
   expect(await readFile(f.spatial.path,'utf8')).toBe(before);expect(await readFile(f.path,'utf8')).toBe(file);expect(f.save).not.toHaveBeenCalled();expect(f.link).not.toHaveBeenCalled()
@@ -515,12 +527,12 @@ it('a separate resource protocol Host receives frozen source and CAS keys; unkno
   delete graph.resources['core:agent-open'];graph.zones[0]!.hostId=foreign;graph.spaces[0]!.hostId=foreign
   await spatial.commit({expectedRevision:0,graph})
   const intent={...actual.record.moteMain!,target,baseline:moteMainBaseline(baseline)}
-  const admitted=await spatial.admitAgentOpen({request:{operation:'agent.open',requestId:actual.record.requestId,content:{kind:'new-agent',executorId:'saved'},destination:{spaceId:target.spaceId,zoneId:target.zoneId,newTab:true},focus:false,moteMain:intent},agentSessionId:actual.record.agentSessionId,execution:{...actual.record.execution,hostId:foreign},regionResource:{}})
+  const admitted=await spatial.admitAgentOpen({request:{schemaVersion:5,operation:'agent.open',requestId:actual.record.requestId,content:{kind:'new-agent',executorId:'saved'},destination:{spaceId:target.spaceId,zoneId:target.zoneId,newTab:true},focus:false,moteMain:intent},agentSessionId:actual.record.agentSessionId,execution:{...actual.record.execution,hostId:foreign},regionResource:{}})
   const main={target,identity:{hostId:foreign,moteId:f.scope.topic.id},status:'ready' as const,resource:baseline.resource,documentRevision:baseline.document!.revision,roleRevision:actual.record.moteMain!.expectedRoleRevision,current:null,issue:null}
   const remoteRead=vi.fn(async(input:any)=>{expect(input.target).toEqual(target);return read})
   const remoteSources=vi.fn(async(input:any)=>{expect(input.target).toEqual(target);return {main,links:[],incarnation:null,throughSequence:0,next:null,coverage:'linked-sources-only' as const,sourceStatus:'read' as const,sourceIssue:null}})
   const remoteSave=vi.fn(async(input:any)=>{expect(input).toEqual(moteMainBindingInput(admitted.record,baseline));return {kind:'quick' as const,target,operationId:input.operationId,status:'unconfirmed' as const,source:null,message:'Original foreign File outcome unknown'}})
-  const resource=new AgentMuxControlServer({socketPath:join(f.root,'foreign-resource.sock'),moteQuickPreferences:{read:remoteRead,save:remoteSave},moteDialogue:{read:remoteSources,link:vi.fn(async()=>{throw Error('Initial Main has no old source')})}})
+  const resource=new AgentMuxControlServer({socketPath:join(f.root,'foreign-resource.sock'),moteQuickPreferences:{read:remoteRead,save:remoteSave},moteDialogue:{read:remoteSources,supervision:vi.fn(async()=>{throw Error('Unexpected supervision read')}),link:vi.fn(async()=>{throw Error('Initial Main has no old source')})}})
   await resource.start();cleanups.push(()=>resource.stop())
   const rpc=await connectAgentMuxRpc({endpoint:{transport:'unix',path:resource.path}});cleanups.push(()=>rpc.dispose())
   const inspect=vi.fn((id:string)=>{expect(id).toBe(actual.record.agentSessionId);return f.h.client.inspectAgentCreation(id)})
