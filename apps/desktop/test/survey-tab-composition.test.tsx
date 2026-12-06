@@ -76,6 +76,17 @@ const named = (label: string) => [...document.querySelectorAll<HTMLElement>('but
 const moveDialog = () => [...document.querySelectorAll<HTMLElement>('[role=dialog]')].find(element => element.querySelector('[aria-label="Destination research"]'))
 async function menu(label: string) { const element = named(label); expect(element, document.body.textContent ?? '').toBeDefined(); await act(async () => element.focus()); await act(async () => element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true }))) }
 
+async function destinationList(label: 'Destination research' | 'Research location') {
+  // PointerSensor suppresses document clicks for its release interval. The option is a separate gesture.
+  if (label === 'Research location') await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+  await menu(label)
+  return vi.waitFor(() => {
+    const list = document.querySelector<HTMLElement>(`[role="listbox"][aria-label="${label}"]`)
+    expect(list).not.toBeNull()
+    return list!
+  })
+}
+
 beforeEach(async () => {
   localStorage.clear(); suppressObservation = false
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -145,6 +156,7 @@ it('[composition] actual App menu moves the exact Tab through Store and Core whi
   const controls = ['launchAgent', 'stop', 'resume', 'recover', 'write'].map(name => vi.spyOn(api.sessions, name as 'stop'))
   const native = ['create', 'close', 'navigate', 'restore'].map(name => vi.spyOn(api.browser, name as 'close'))
   await dom.render(<App />)
+  await act(async () => vi.dynamicImportSettled())
   await vi.waitFor(() => expect(document.querySelector('[aria-label="Original file input"]')).not.toBeNull())
   await vi.waitFor(() => expect(document.querySelector('[aria-label="Browser address"]')).not.toBeNull())
   original = useAppStore.getState(); for (const control of [...controls, ...native]) control.mockClear()
@@ -155,12 +167,10 @@ it('[composition] actual App menu moves the exact Tab through Store and Core whi
   const destination = named('Destination research')
   expect(destination.title).toBe('Choose a research…')
   expect(document.getElementById(destination.getAttribute('aria-describedby')!)?.textContent).toBe('Choose a research…')
-  await act(async () => destination.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-  await vi.waitFor(() => expect(document.querySelector('[role="menu"][aria-label="Destination research"]')).not.toBeNull())
-  const choices = document.querySelector<HTMLElement>('[role="menu"][aria-label="Destination research"]')!
+  const choices = await destinationList('Destination research')
   expect(choices.textContent).not.toContain('Saved selection')
   expect(choices.querySelector('[data-value=""]')?.getAttribute('aria-disabled')).toBe('true')
-  await click([...choices.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.dataset.value === JSON.stringify([zones.target, target.id, 'target-group']))!)
+  await click([...choices.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.dataset.value === JSON.stringify([zones.target, target.id, 'target-group']))!)
   await click(named('Move Tab'))
   await vi.waitFor(() => expect(catalog().tabs.find(tab => tab.tabId === source().id)?.zoneId).toBe(zones.target))
   await vi.waitFor(() => expect(moveDialog()).toBeUndefined())
@@ -717,14 +727,12 @@ it.each([false, true])('[drag-composition] both exact pages from the same mixed 
   vi.mocked(api.spatial.commit).mockClear(); await dragPointer(from, destination)
   // The exact page has two original display locations. No first/active Group is selected implicitly.
   await vi.waitFor(() => expect(named('Research location'), document.body.textContent ?? '').toBeDefined())
-  const chooser = named('Research location')
-  await act(async () => chooser.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
-  const choices = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].filter(item => item.dataset.value)
+  const list = await destinationList('Research location')
+  const choices = [...list.querySelectorAll<HTMLElement>('[role="option"]')].filter(item => item.dataset.value)
   expect(choices).toHaveLength(2)
   const choice = choices.find(item => { const value = JSON.parse(item.dataset.value!); return value[2] === display.id })!
-  await click(choice); await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
-  expect(named('Create research').hasAttribute('disabled')).toBe(false)
+  await click(choice)
+  await vi.waitFor(() => expect(named('Create research').hasAttribute('disabled')).toBe(false))
   await click(named('Create research'))
   await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences, document.body.textContent ?? '').toEqual([]))
   const graph = (await core.read())!.graph, added = graph.zones.filter(zone => !before.zones.some(zoneBefore => zoneBefore.zoneId === zone.zoneId))
@@ -1256,15 +1264,13 @@ async function prepareDetach(includeNeighbor = true) {
 async function chooseDetachLocation() {
   const trigger = document.querySelector<HTMLElement>('[aria-label="Research location"]')
   if (!trigger) return
-  await menu('Research location')
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"][data-value]')].find(item => {
+  const list = await destinationList('Research location')
+  const item = [...list.querySelectorAll<HTMLElement>('[role="option"][data-value]')].find(item => {
     if (!item.dataset.value) return false
     const tuple = JSON.parse(item.dataset.value)
     return tuple[1] === resource.id && tuple[2] === resource.id && tuple[3] === 'source-group'
   })!
   expect(item).toBeDefined(); const value = item.dataset.value!; await click(item)
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
   await vi.waitFor(() => expect(trigger.dataset.value).toBe(value))
   await click(named('Create research'))
 }
