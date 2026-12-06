@@ -57,6 +57,12 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
   visible: boolean
   selectedZoneId?: string | undefined
 }) {
+  // Counts, selection and drop targets describe the rows in this view.
+  // Edits below still use the complete original organization.
+  const pinnedSet = new Set(pinnedZoneIds)
+  const visibleMember = (id: string) => titles.has(id) && !pinnedSet.has(id)
+  const ungrouped = model.effective.ungrouped.filter(visibleMember)
+  const groups = model.effective.groups.map(group => ({ ...group, zoneIds: group.zoneIds.filter(visibleMember) }))
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
     const contentDrag = args.context.active?.data.current?.kind === 'content'
     const groupDrag = args.context.active?.data.current?.kind === 'group'
@@ -84,8 +90,8 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
       if (data.kind === 'page-order') return false
       if (groupDrag) return data.kind === 'group'
       if (data.kind === 'item') return true
-      if (data.kind === 'ungrouped') return model.effective.ungrouped.length === 0
-      const group = model.effective.groups.find(group => group.groupId === data.groupId)
+      if (data.kind === 'ungrouped') return ungrouped.length === 0
+      const group = groups.find(group => group.groupId === data.groupId)
       return group?.collapsed || !group?.zoneIds.length
     }))
     return sortableKeyboardCoordinates(event, { ...args, context: { ...args.context, droppableRects: rects } })
@@ -116,8 +122,6 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
   useEffect(() => {
     if (!visible) { releasePointer(); held.current = null; setDragging(false); composition?.drop(null) }
   }, [visible])
-  const pinnedSet = new Set(pinnedZoneIds)
-  const ids = (values: string[]) => values.filter(id => titles.has(id) && !pinnedSet.has(id))
   function start(event: DragStartEvent) {
     const page = event.active.data.current as SurveyPageOrderDrop | undefined
     pageBaseline.current = page?.kind === 'page-order' && pageOrder ? { expected: [...pageOrder.references], visible: [...page.order] } : null
@@ -175,7 +179,6 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
       void model.commit(moveSurveyListItem(baseline.editable, from.zoneId, target, index), baseline.expected)
     }
   }
-  const ungrouped = ids(model.effective.ungrouped)
   const rows = (members: string[], groupId: string | null, enabled = visible) => <SortableContext items={members.map(itemKey)} strategy={verticalListSortingStrategy}>
     {members.map((zoneId, index) => <SortableItem index={index} key={zoneId} zoneId={zoneId} groupId={groupId} title={titles.get(zoneId)!} visible={enabled} render={renderItem} />)}
   </SortableContext>
@@ -225,10 +228,10 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
         {pinnedPages}
       </div> : null}
       {todayPages}
-      <Ungrouped hasRows={ungrouped.length > 0} hasGroups={model.effective.groups.length > 0} composition={composition} visible={visible}>{rows(ungrouped, null)}</Ungrouped>
-      <SortableContext items={model.effective.groups.map(group => groupKey(group.groupId))} strategy={verticalListSortingStrategy}>
-        {model.effective.groups.map(group => <SurveyListGroup key={group.groupId} group={group} model={model} visible={visible} composition={composition} selected={group.zoneIds.includes(selectedZoneId ?? '')}>
-          {rows(ids(group.zoneIds), group.groupId, visible && !group.collapsed)}
+      <Ungrouped hasRows={ungrouped.length > 0} hasGroups={groups.length > 0} composition={composition} visible={visible}>{rows(ungrouped, null)}</Ungrouped>
+      <SortableContext items={groups.map(group => groupKey(group.groupId))} strategy={verticalListSortingStrategy}>
+        {groups.map(group => <SurveyListGroup key={group.groupId} group={group} model={model} visible={visible} composition={composition} selected={group.zoneIds.includes(selectedZoneId ?? '')}>
+          {rows(group.zoneIds, group.groupId, visible && !group.collapsed)}
         </SurveyListGroup>)}
       </SortableContext>
       {trailing}
@@ -303,7 +306,7 @@ function SurveyListGroup({ group, model, children, visible, selected, compositio
         <button type="submit" aria-label="Save group name" disabled={saving}><ConfirmIcon size={12} /></button>
         <button type="button" aria-label="Cancel group rename" onClick={cancel}><CancelIcon size={12} /></button>
       </form> : <>
-        <button type="button" className="survey-list-group-toggle" aria-expanded={!group.collapsed} aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} survey group: ${group.name}`} onClick={() => {
+        <button type="button" className="survey-list-group-toggle" title={group.name || 'Unnamed group'} aria-expanded={!group.collapsed} aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} survey group: ${group.name}`} onClick={() => {
           void model.commit({ ...model.editable, groups: model.editable.groups.map(original => original.groupId === group.groupId ? { ...original, collapsed: !original.collapsed } : original) }, model.stored)
         }}><DisclosureIcon size={12} /><strong>{group.name || 'Unnamed group'}</strong><span>{group.zoneIds.length}</span></button>
         <Menu.Root modal={false} open={visible && menuOpen} onOpenChange={open => { if (open) menuBaseline.current = { expected: model.stored, editable: model.editable }; setMenuOpen(open) }}>

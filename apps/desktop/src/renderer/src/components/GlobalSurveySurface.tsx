@@ -782,13 +782,13 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   }, [pageGrouping, ordinaryPages, pageAddedAt, groupGapMinutes, day])
   const automaticGroups = useMemo(() => {
     if (sections) return sections.older
-    if (sidebarCollapsed || pageGrouping === 'none') return null
+    if (pageGrouping === 'none') return null
     return surveyPagesBySite(ordinaryPages, page => {
       const browser = surveyPageOwner(tabs, page, catalog)?.surface
       return browser?.kind === 'browser' && browser.mode === 'normal' && !browser.capsuleId && isSystemWebUrl(browser.url)
         ? new URL(browser.url).hostname : undefined
     })
-  }, [sections, sidebarCollapsed, pageGrouping, ordinaryPages, tabs, catalog])
+  }, [sections, pageGrouping, ordinaryPages, tabs, catalog])
   function pageOptionsFor(page: SurveyPageSelection): SurveyItemOptionsProps {
     const surface = surveyPageOwner(tabs, page, catalog)?.surface, browser = surface?.kind === 'browser' ? surface : null
     return { ...itemOptionsFor(undefined, browser ? <span>{browser.url}</span> : <span>Original Browser unconfirmed; its exact reference is retained.</span>),
