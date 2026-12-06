@@ -6,13 +6,15 @@ vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 import { parseAgentMuxControlRequest, parseAgentMuxControlReceipt, type AgentMuxSpaceControlRequest } from '@agentmux/core'
 import { rpcControlResult, parseRpcControlResult } from '../../../packages/core/src/rpc-business-codec'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import type { AgentLaunchResult, AppConfig, SessionSnapshot } from '../src/shared/contracts'
+import type { AgentLaunchResult, AppConfig, BrowserControlHandoff, SessionSnapshot } from '../src/shared/contracts'
 import { directoryIdentity, spatialSources, workspaceZoneId } from '../src/shared/space-addresses'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { dispatchWorkbenchCommand, focusedSessionId } from '../src/renderer/src/lib/workbench-shortcuts'
 import { layoutForLogicalRegionFocus } from '../src/renderer/src/lib/region-focus'
+import { historySourcesReader, providerCatalogReader } from './helpers/startup-observation-api-fixture'
+import { projectDesktopRecoverySession } from '../src/main/session-continuity-display'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { createBrowserAgent } from '../src/renderer/src/lib/browser-agent-creation'
@@ -35,8 +37,13 @@ function agent(id: string, cwd = _hygiene_fixturePath("repo")): Extract<SessionS
     status: { state: 'running', source: 'run-process', observedAt: 1 },
     control: { kind: 'agent', agentSessionId: id, hostId: 'local', run: { runId: `run:${id}` } } }
 }
+const recoverySession = (session: ReturnType<typeof agent>) => projectDesktopRecoverySession(agentCreationFixture(session))
+function handoffTarget(input: BrowserControlHandoff | undefined) {
+  if (!input || !('agent' in input)) throw new Error('A new Browser Agent requires its exact control target.')
+  return { hostId: input.agent.hostId, agentSessionId: input.agent.agentSessionId }
+}
 function launch(session: Extract<SessionSnapshot, { kind: 'agent' }>, requestId: string): AgentLaunchResult {
-  return { created: { ...agentCreationFixture(session), creation: { createOperationId: requestId, initialPrompt: 'unknown' } },
+  return { created: { ...recoverySession(session), creation: { createOperationId: requestId, initialPrompt: 'unknown' } },
     creation: { createOperationId: requestId, initialPrompt: 'confirmed' }, session,
     timeline: { agentSessionId: session.id, revision: 0, items: [] }, projectionFailures: [] }
 }
@@ -59,9 +66,10 @@ beforeEach(async () => {
   localStorage.clear()
   useAppStore.setState({ ...initial, config: null, restoredWorkbench: null, spaceZoneBindings: {}, spatialRequests: {}, retainedSpatialFocus: null }, true)
   vi.spyOn(api.config, 'get').mockResolvedValue(structuredClone(config))
-  vi.spyOn(api.providers, 'list').mockResolvedValue({ catalog: [], warnings: [] })
+  vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
   let spatial: Awaited<ReturnType<typeof api.spatial.read>> = null
   vi.spyOn(api.spatial, 'read').mockImplementation(async () => structuredClone(spatial))
@@ -135,7 +143,7 @@ describe('public Desktop spatial Control owner', () => {
       return launch(agent(input.agentSessionId!), input.createOperationId!)
     })
     const handoff = vi.spyOn(api.browser, 'returnControl').mockImplementation(async (_id, input) => ({ ...browser,
-      control: { ...browser.control, owner: 'agent', revision: 4, agent: { hostId: input!.agent.hostId, agentSessionId: input!.agent.agentSessionId } } }))
+      control: { ...browser.control, owner: 'agent', revision: 4, agent: handoffTarget(input) } }))
     const input = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
     const host = document.createElement('div'); document.body.append(host)
     const root = createClientUiRoot(host)
@@ -172,7 +180,7 @@ describe('public Desktop spatial Control owner', () => {
     let handed = false, recipient = ''
     vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launch(agent(input.agentSessionId!), input.createOperationId!))
     vi.spyOn(api.browser, 'returnControl').mockImplementation(async (_id, input) => {
-      handed = true; recipient = input!.agent.agentSessionId
+      handed = true; recipient = handoffTarget(input).agentSessionId
       return { ...browser, control: { ...browser.control, owner: 'agent', revision: 4, agent: { hostId: 'local', agentSessionId: recipient } } }
     })
     const submit = vi.spyOn(api.sessions, 'submitPrompt')
@@ -208,7 +216,7 @@ describe('public Desktop spatial Control owner', () => {
     const enqueue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer')
     vi.spyOn(api.browser, 'returnControl').mockImplementation(async (_id, input) => {
       useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: { ...browser, control: { ...browser.control, revision: 5 } } })
-      return { ...browser, control: { ...browser.control, owner: 'agent', revision: 4, agent: { hostId: input!.agent.hostId, agentSessionId: input!.agent.agentSessionId } } }
+      return { ...browser, control: { ...browser.control, owner: 'agent', revision: 4, agent: handoffTarget(input) } }
     })
     await expect(createBrowserAgent(browser.id, source)).rejects.toThrow('newer Browser page or control decision')
     expect(enqueue).not.toHaveBeenCalled()
@@ -220,12 +228,12 @@ describe('public Desktop spatial Control owner', () => {
     const { source, browser } = browserAgentSource()
     const created = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launch(agent(input.agentSessionId!), input.createOperationId!))
     const handoff = vi.spyOn(api.browser, 'returnControl').mockImplementation(async (_id, input) => ({ ...browser,
-      control: { ...browser.control, owner: 'agent', revision: 4, agent: { hostId: input!.agent.hostId, agentSessionId: input!.agent.agentSessionId } } }))
+      control: { ...browser.control, owner: 'agent', revision: 4, agent: handoffTarget(input) } }))
     const enqueue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer').mockReturnValueOnce(false)
     await expect(createBrowserAgent(browser.id, source)).rejects.toThrow('not queued')
     const record = Object.values(useAppStore.getState().spatialRequests).find(item => item.purpose === 'browser-agent')!
     expect(record.browserAgent?.inputStarted).toBeUndefined()
-    vi.spyOn(api.sessions, 'creation').mockResolvedValue({ ...agentCreationFixture(agent(record.agentSessionId)), creation: { createOperationId: record.requestId, initialPrompt: 'not-requested' } })
+    vi.spyOn(api.sessions, 'creation').mockResolvedValue({ ...recoverySession(agent(record.agentSessionId)), creation: { createOperationId: record.requestId, initialPrompt: 'not-requested' } })
     vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
     expect(await createBrowserAgent(browser.id, source)).toEqual({ kind: 'confirmed' })
     expect(enqueue).toHaveBeenCalledTimes(2)
@@ -265,7 +273,7 @@ describe('public Desktop spatial Control owner', () => {
     const handoff = vi.spyOn(api.browser, 'returnControl').mockImplementation(async (id, input) => {
       stages.push('handoff'); expect(id).toBe(browser.id)
       expect(input).toMatchObject({ navigationId: browser.navigationId, expectedRevision: 3, agent: { hostId: 'local', run: { runId: expect.any(String) } } })
-      return { ...browser, control: { ...browser.control, owner: 'agent', revision: 4, agent: { hostId: input!.agent.hostId, agentSessionId: input!.agent.agentSessionId } } }
+      return { ...browser, control: { ...browser.control, owner: 'agent', revision: 4, agent: handoffTarget(input) } }
     })
     const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockImplementation(async (id, messageId) => {
       stages.push('input')
@@ -288,7 +296,7 @@ describe('public Desktop spatial Control owner', () => {
     const placed = useAppStore.getState().tabs[source.tabId]!
     expect(placed.layout.root).toMatchObject({ type: 'split', direction: 'horizontal', first: { type: 'leaf', regionId: source.regionId }, second: { type: 'leaf', regionId: record.regionId } })
     expect(placed.regions[source.regionId]).toMatchObject({ browserId: browser.id, url: browser.url, agentCreationRequestId: record.requestId })
-    vi.spyOn(api.sessions, 'creation').mockResolvedValue({ ...agentCreationFixture(agent(record.agentSessionId)), creation: { createOperationId: record.requestId, initialPrompt: 'not-requested' } })
+    vi.spyOn(api.sessions, 'creation').mockResolvedValue({ ...recoverySession(agent(record.agentSessionId)), creation: { createOperationId: record.requestId, initialPrompt: 'not-requested' } })
     vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
     expect(await createBrowserAgent(browser.id, source)).toMatchObject({ kind: 'input-unconfirmed', message: expect.stringContaining('No input was resent'),
       messageOperationId: record.browserAgent!.messageOperationId, agentSessionId: record.agentSessionId, runId: agent(record.agentSessionId).control.run.runId })
@@ -365,7 +373,7 @@ describe('public Desktop spatial Control owner', () => {
     const launchAgent = vi.spyOn(api.sessions, 'launchAgent')
     await expect(useAppStore.getState().executeControl(original)).rejects.toBe(failure)
     expect(openAgent).toHaveBeenCalledExactlyOnceWith({ operationId: original.requestId, content: original.content,
-      destination: original.destination, focus: false })
+      destination: original.destination, focus: false }, undefined)
     expect(launchAgent).not.toHaveBeenCalled()
     expect(useAppStore.getState().spatialRequests).toEqual({})
     expect(useAppStore.getState().tabs).toEqual({})
@@ -423,7 +431,7 @@ describe('public Desktop spatial Control owner', () => {
     let source = createWorkbenchTab('source', { regionId: 'a', kind: 'agent', phase: 'attached', workspaceId: 'repo', sessionId: 'session-a' })
     if (split) {
       source = addWorkbenchRegion(source, 'a', 'right', { regionId: 'b', kind: 'agent', phase: 'attached', workspaceId: 'repo', sessionId: 'session-b' })
-      source = addWorkbenchRegion(source, 'b', 'below', { regionId: 'c', kind: 'agent', phase: 'attached', workspaceId: 'repo', sessionId: 'session-c' })
+      source = addWorkbenchRegion(source, 'b', 'down', { regionId: 'c', kind: 'agent', phase: 'attached', workspaceId: 'repo', sessionId: 'session-c' })
     }
     source = { ...source, layout: { ...source.layout, activeRegionId: 'a' } }
     const other = createWorkbenchTab('other-tab', { regionId: 'c', kind: 'agent', phase: 'attached', workspaceId: 'repo', sessionId: 'session-c' })
@@ -476,6 +484,7 @@ describe('public Desktop spatial Control owner', () => {
     const source = createWorkbenchTab('source', { regionId: 'r', kind: 'agent', phase: 'attached', workspaceId: 'repo', sessionId: 'a' })
     useAppStore.setState({ sessions: [agent('a')], tabs: { source }, layouts: { repo: createWorkspaceLayout('g', ['source']) } })
     const same = request({ operation: 'space.mv', fromRegionId: 'r', expectedAgentSessionId: 'a', destination: { regionId: 'r' }, focus: false })
+    if (same.operation !== 'space.mv') throw new Error('Wrong operation')
     const first = await useAppStore.getState().executeControl(same)
     expect(first).toMatchObject({ outcome: 'unchanged' })
     expect(await useAppStore.getState().executeControl(same)).toMatchObject({ outcome: 'unchanged' })
@@ -487,7 +496,7 @@ describe('public Desktop spatial Control owner', () => {
   it.each(['board', 'survey'] as const)('explicit focus navigates from %s to the exact visible target and clears held focus', async surface => {
     useAppStore.setState({ activeWorkspaceId: 'repo', mainSurface: surface, retainedSpatialFocus: {
       spaceId: directoryIdentity('local', _hygiene_fixturePath("repo")), zoneId: workspaceZoneId(directoryIdentity('local', _hygiene_fixturePath("repo")), 'repo'),
-      workspaceId: 'repo', tabId: 'old', regionId: 'held' } })
+      workspaceId: 'repo', displayWorkspaceId: 'repo', groupId: 'old-group', tabId: 'old', regionId: 'held' } })
     vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launch(agent(input.agentSessionId!, _hygiene_fixturePath("other")), input.createOperationId!))
     const opened = await control({ operation: 'agent.open', content: { kind: 'new-agent', executorId: 'fixture' },
       destination: { zoneId: workspaceZoneId(directoryIdentity('local', _hygiene_fixturePath("other")), 'other') }, focus: true })
@@ -549,7 +558,7 @@ describe('public Desktop spatial Control owner', () => {
     const tab = Object.values(useAppStore.getState().tabs)[0]!
     const regionId = Object.keys(tab.regions)[0]!
     useAppStore.setState(state => ({ sessions: [agent('replacement', _hygiene_fixturePath("other"))], tabs: { ...state.tabs,
-      [tab.id]: { ...tab, regions: { ...tab.regions, [regionId]: { ...tab.regions[regionId]!, kind: 'agent', phase: 'attached', workspaceId: 'other', sessionId: 'replacement' } } } } }))
+      [tab.id]: { ...tab, regions: { ...tab.regions, [regionId]: { regionId, kind: 'agent', phase: 'attached', workspaceId: 'other', sessionId: 'replacement' } } } } }))
     fulfill(launch(agent(launchedInput!.agentSessionId!, _hygiene_fixturePath("other")), launchedInput!.createOperationId!))
     const receipt = await opening
     expect(receipt).toMatchObject({ outcome: 'partial', to: null, agent: { agentSessionId: launchedInput!.agentSessionId }, issues: [{ code: 'SPACE_PLACEMENT_UNKNOWN' }] })
@@ -582,7 +591,7 @@ describe('public Desktop spatial Control owner', () => {
   it('same request and inspection read original Core owner without respawn/resend, even after a later cross-host display move', async () => {
     const created = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launch(agent(input.agentSessionId!, input.workspacePath), input.createOperationId!))
     const input = request({ operation: 'agent.open', content: { kind: 'new-agent', executorId: 'fixture', prompt: 'once' }, destination: { zoneId: workspaceZoneId(directoryIdentity('local', _hygiene_fixturePath("other")), 'other') }, focus: false })
-    const creation = vi.spyOn(api.sessions, 'creation').mockImplementation(launchedCreation(created, id => ({ ...agentCreationFixture(agent(id, _hygiene_fixturePath("other"))), creation: { createOperationId: input.requestId, initialPrompt: 'confirmed' as const } })))
+    const creation = vi.spyOn(api.sessions, 'creation').mockImplementation(launchedCreation(created, id => ({ ...recoverySession(agent(id, _hygiene_fixturePath("other"))), creation: { createOperationId: input.requestId, initialPrompt: 'confirmed' as const } })))
     const opened = await useAppStore.getState().executeControl(input)
     if (opened.operation !== 'agent.open') throw new Error('Wrong operation')
     const replay = await useAppStore.getState().executeControl(input)
@@ -623,7 +632,8 @@ describe('public Desktop spatial Control owner', () => {
     expect(inspected.request!.report).toMatchObject({ outcome: 'retired', agent: {
       agentSessionId: original.agentSessionId, runId: original.run.runId, createOperationId: input.requestId, retirement }, issues: [] })
     const receipt = parseAgentMuxControlReceipt({ schemaVersion: 5, requestId: query.requestId, ok: true, operation: inspected.operation,
-      result: Object.fromEntries(Object.entries(inspected).filter(([key]) => key !== 'operation')) }, query)
+      result: Object.fromEntries(Object.entries(inspected).filter(([key]) => key !== 'operation')) })
+    expect(receipt).toMatchObject({ requestId: query.requestId, operation: query.operation })
     expect(receipt).toMatchObject({ result: { request: { report: { outcome: 'retired', agent: { retirement } } } } })
     const publicResult = parseRpcControlResult('space.inspect', rpcControlResult('space.inspect', inspected), { target: { operationId: input.requestId } })
     expect(publicResult).toMatchObject({ request: { operationId: input.requestId, report: { outcome: 'retired', agent: { retirement } } } })
@@ -646,25 +656,38 @@ describe('public Desktop spatial Control owner', () => {
     if (failed.operation !== 'agent.open') throw new Error('Wrong operation')
     expect(failed.issues[0]).toMatchObject({ step: 'owner', code: original.code, message: original.message })
     const persisted = localStorage.getItem('agentmux-workbench-v1')!
-    const binding = JSON.parse(persisted).state.spatialRequests[input.requestId]
+    const { state: { pendingAgentLaunches, ...otherState }, ...envelope } = JSON.parse(persisted)
+    const binding = otherState.spatialRequests[input.requestId]
     expect(binding.originalFailure).toEqual(failed.issues[0])
-    expect(persisted).not.toContain('Do not replay this task')
+    // Only the original private launch request retains editable input. Spatial receipts never carry it.
+    expect(pendingAgentLaunches).toEqual({ [binding.agentSessionId]: {
+      request: { executorId: 'fixture', hostId: 'local', workspacePath: _hygiene_fixturePath('other'),
+        createOperationId: input.requestId, prompt: 'Do not replay this task' },
+      requestIssue: { code: original.code, message: original.message }
+    } })
+    expect(JSON.stringify([envelope, otherState])).not.toContain('Do not replay this task')
+    const saved = await api.spatial.read()
+    expect(saved).not.toBeNull()
+    expect(JSON.stringify(saved)).not.toContain('Do not replay this task')
     const before = { tabs: useAppStore.getState().tabs, layouts: useAppStore.getState().layouts }
-    useAppStore.setState({ spatialRequests: {} })
+    useAppStore.setState({ spatialRequests: {}, pendingAgentLaunches: {} })
     await useAppStore.getState().retryWorkbenchSave()
     localStorage.setItem('agentmux-workbench-v1', persisted)
     await useAppStore.persist.rehydrate()
     expect(useAppStore.getState().spatialRequests[input.requestId]!.originalFailure).toEqual(failed.issues[0])
+    expect(useAppStore.getState().pendingAgentLaunches[binding.agentSessionId]).toMatchObject(pendingAgentLaunches[binding.agentSessionId])
     const query = request({ operation: 'space.inspect', target: { requestId: input.requestId } })
     const inspected = await useAppStore.getState().executeControl(query)
     if (inspected.operation !== 'space.inspect') throw new Error('Wrong operation')
     const receipt = parseAgentMuxControlReceipt({ schemaVersion: 5, requestId: query.requestId, ok: true, operation: inspected.operation,
-      result: Object.fromEntries(Object.entries(inspected).filter(([key]) => key !== 'operation')) }, query)
+      result: Object.fromEntries(Object.entries(inspected).filter(([key]) => key !== 'operation')) })
+    expect(receipt).toMatchObject({ requestId: query.requestId, operation: query.operation })
     expect(receipt).toMatchObject({ result: { request: { report: { outcome: 'unknown', issues: [
       { step: 'original-owner', code: original.code, message: 'Original operation failure: Runtime durable database is full' },
       { step: 'creation-read', message: 'Current creation check: No confirmed Session or prepared start' }
     ] } } } })
     const wire = rpcControlResult('space.inspect', inspected)
+    expect(JSON.stringify([receipt, wire])).not.toContain('Do not replay this task')
     const publicResult = parseRpcControlResult('space.inspect', wire, { target: { operationId: input.requestId } })
     expect(publicResult).toMatchObject({ request: { operationId: input.requestId, report: {
       operationId: input.requestId, issues: inspected.request!.report!.issues
@@ -684,6 +707,7 @@ describe('public Desktop spatial Control owner', () => {
     })
     const failed = await control({ operation: 'agent.open', content: { kind: 'new-agent', executorId: 'fixture' },
       destination: { zoneId: workspaceZoneId(directoryIdentity('local', _hygiene_fixturePath("other")), 'other') }, focus: false })
+    if (failed.operation !== 'agent.open') throw new Error('Wrong operation')
     expect(failed).toMatchObject({ outcome: 'partial', save: { diskDurability: 'unconfirmed', storageFlushRequested: false }, issues: [
       { step: 'owner', message: 'Original launch response unavailable' },
       { step: 'failure-save', code: 'SPACE_FAILURE_SAVE_UNCONFIRMED', message: 'Failure receipt flush unavailable' }
@@ -705,7 +729,7 @@ describe('public Desktop spatial Control owner', () => {
       return launch(remoteAgent(input.agentSessionId!), input.createOperationId!)
     })
     const creation = vi.spyOn(api.sessions, 'creation').mockImplementation(launchedCreation(created, id => ({
-      ...agentCreationFixture(remoteAgent(id)), creation: { createOperationId: input.requestId, initialPrompt: 'confirmed' as const }
+      ...recoverySession(remoteAgent(id)), creation: { createOperationId: input.requestId, initialPrompt: 'confirmed' as const }
     })))
     const stop = vi.spyOn(api.sessions, 'stop'), write = vi.spyOn(api.sessions, 'write'), submit = vi.spyOn(api.sessions, 'submitPrompt')
     const input = request({ operation: 'agent.open', content: { kind: 'new-agent', executorId: 'remote-only', executionWorkspaceId: 'remote-workspace', prompt: 'once' },
@@ -732,7 +756,7 @@ describe('public Desktop spatial Control owner', () => {
     expect(savedBinding).toMatchObject({ regionId: result.to!.regionId, target: { regionId: 'local-region', tabId: local.id, groupId: 'local-group' } })
     expect(persisted).not.toContain('"prompt":"once"')
     vi.mocked(api.config.get).mockResolvedValue(structuredClone(useAppStore.getState().config!))
-    vi.mocked(api.sessions.snapshot).mockResolvedValue({ sessions: useAppStore.getState().sessions, timelines: {}, recoveryCandidates: [] })
+    vi.mocked(api.sessions.snapshot).mockResolvedValue({ sessions: useAppStore.getState().sessions, recoveryCandidates: [] })
     dispose?.(); dispose = undefined
     useAppStore.setState({ ...initial, config: null, restoredWorkbench: null, spatialRequests: {}, spaceZoneBindings: {}, retainedSpatialFocus: null }, true)
     localStorage.setItem('agentmux-workbench-v1', persisted)
@@ -785,7 +809,7 @@ describe('public Desktop spatial Control owner', () => {
     const source = createWorkbenchTab('source', { regionId: 'r', kind: 'agent', phase: 'attached', workspaceId: 'repo', sessionId: 'a' })
     useAppStore.setState({ sessions: [agent('a')], tabs: { source }, layouts: { repo: createWorkspaceLayout('g', ['source']) },
       spatialRequests: { interrupted: { requestId: 'interrupted', inputDigest: 'digest', operation: 'space.mv', tabId: 'reserved-target', regionId: 'r', agentSessionId: 'a', createAgent: false,
-        from: { spaceId: directoryIdentity('local', _hygiene_fixturePath("repo")), zoneId: workspaceZoneId(directoryIdentity('local', _hygiene_fixturePath("repo")), 'repo'), workspaceId: 'repo', tabId: 'source', regionId: 'r' },
+        from: { spaceId: directoryIdentity('local', _hygiene_fixturePath("repo")), zoneId: workspaceZoneId(directoryIdentity('local', _hygiene_fixturePath("repo")), 'repo'), workspaceId: 'repo', displayWorkspaceId: 'repo', groupId: 'g', tabId: 'source', regionId: 'r' },
         target: { spaceId: directoryIdentity('local', _hygiene_fixturePath("other")), zoneId: workspaceZoneId(directoryIdentity('local', _hygiene_fixturePath("other")), 'other') } } } })
     const observed = await control({ operation: 'space.inspect', target: { requestId: 'interrupted' } })
     expect(observed).toMatchObject({ request: { known: true, report: { outcome: 'unknown', to: { tabId: 'source', regionId: 'r' }, issues: [{ code: 'SPACE_PLACEMENT_UNKNOWN' }] } } })
@@ -803,7 +827,7 @@ describe('public Desktop spatial Control owner', () => {
       const workspace = { id: 'new-zone-workspace', hostId: 'local', name: 'New', path: _hygiene_fixturePath("new-dir"), kind: 'folder' as const }
       return { config: { ...useAppStore.getState().config!, workspaces: [...useAppStore.getState().config!.workspaces, workspace] }, workspace,
         resource: { projectId: directoryIdentity('local', _hygiene_fixturePath("repo")), sourceWorkspaceId: 'repo', hostId: 'local', path: _hygiene_fixturePath("new-dir"),
-          workspaceId: workspace.id, kind: 'directory', branch: null }, issue: null }
+          workspaceId: workspace.id, kind: 'directory', branch: null } }
     })
     const created = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => {
       expect(input).toMatchObject({ hostId: 'local', workspacePath: _hygiene_fixturePath("new-dir"), prompt: 'one first task' })
@@ -821,7 +845,7 @@ describe('public Desktop spatial Control owner', () => {
     expect(useAppStore.getState().layouts.display?.groups[0]?.tabOrder).toEqual([opened.to!.tabId])
     expect(useAppStore.getState().layouts['new-zone-workspace']).toBeUndefined()
     expect(useAppStore.getState().spatialRequests[opened.requestId]?.target).toMatchObject({ displayWorkspaceId: 'display', groupId: 'display-group' })
-    vi.spyOn(api.sessions, 'creation').mockImplementation(async (_host, id) => ({ ...agentCreationFixture(agent(id, _hygiene_fixturePath("new-dir"))),
+    vi.spyOn(api.sessions, 'creation').mockImplementation(async (_host, id) => ({ ...recoverySession(agent(id, _hygiene_fixturePath("new-dir"))),
       creation: { createOperationId: opened.requestId, initialPrompt: 'confirmed' } }))
     useAppStore.setState(state => ({ layouts: { ...state.layouts, other: createWorkspaceLayout('later-group', [opened.to!.tabId]) } }))
     const writeReadback = await control({ ...opening, requestId: opened.requestId })
@@ -842,12 +866,14 @@ describe('public Desktop spatial Control owner', () => {
     const launched = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launch(agent(input.agentSessionId!, input.workspacePath), input.createOperationId!))
     const input = request({ operation: 'agent.open', content: { kind: 'new-agent', executorId: 'fixture' },
       destination: { spaceId: directoryIdentity('local', _hygiene_fixturePath("repo")), newZone: { kind: 'directory', projectId: directoryIdentity('local', _hygiene_fixturePath("repo")), path: _hygiene_fixturePath("new-dir") } }, focus: false })
-    vi.spyOn(api.sessions, 'creation').mockImplementation(launchedCreation(launched, id => ({ ...agentCreationFixture(agent(id, _hygiene_fixturePath("new-dir"))), creation: { createOperationId: input.requestId, initialPrompt: 'confirmed' as const } })))
+    vi.spyOn(api.sessions, 'creation').mockImplementation(launchedCreation(launched, id => ({ ...recoverySession(agent(id, _hygiene_fixturePath("new-dir"))), creation: { createOperationId: input.requestId, initialPrompt: 'confirmed' as const } })))
     const opened = await useAppStore.getState().executeControl(input)
     expect(opened).toMatchObject({ outcome: 'opened', resource: { workspaceId: 'new-resource' } })
     const queried = request({ operation: 'space.inspect', target: { requestId: input.requestId } })
     const result = await useAppStore.getState().executeControl(queried)
-    expect(() => parseAgentMuxControlReceipt({ schemaVersion: 5, requestId: queried.requestId, ok: true, operation: result.operation, result: Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'operation')) }, queried)).not.toThrow()
+    const receipt = parseAgentMuxControlReceipt({ schemaVersion: 5, requestId: queried.requestId, ok: true, operation: result.operation,
+      result: Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'operation')) })
+    expect(receipt).toMatchObject({ requestId: queried.requestId, operation: queried.operation })
     expect(result).toMatchObject({ request: { report: { outcome: 'opened', resource: { path: _hygiene_fixturePath("new-dir"), workspaceId: 'new-resource' } } } })
     expect(api.workspaces.createZoneResource).toHaveBeenCalledTimes(1)
   })
