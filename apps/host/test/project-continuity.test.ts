@@ -52,7 +52,10 @@ async function project(git = false) {
   await writeFile(file, '# Search\n## Ranking\nExperiment')
   await writeFile(join(otherPath, 'design.md'), '# Other\n## Ranking\nCross project')
   await writeFile(join(zones[0]!.directoryPath,'design.md'), '# Main')
-  return { root, open, spatial, ordinary, file, topicId, scope: { spaceId, topicZoneId:projectTopicZoneId(topicId) },
+  const main = zones[0]!, scope = { spaceId, topicZoneId: projectTopicZoneId(topicId) }
+  const self = { kind: 'section' as const, path: 'design.md', heading: 'Main', target: { hostId, workspaceId: main.workspaceId,
+    workspacePath: main.directoryPath, zonePath: main.directoryPath, zoneId: scope.topicZoneId } }
+  return { root, open, spatial, ordinary, file, topicId, configurationPath, main, self, scope,
     workface:{kind:'workface' as const,target}, section:{kind:'section' as const,target,path:'design.md',heading:'Ranking'},
     crossSection:{kind:'section' as const,target:otherTarget,targetSpaceId:'other-space',path:'design.md',heading:'Ranking'} }
 }
@@ -115,6 +118,124 @@ it('preserves workface, section and session links across transfer, reopen and tr
     await server.stop()
   }
 }, 30000)
+
+it('moves only the original Topic section in a mixed legacy list, including after the next edit and transfer back', async () => {
+  const { root, open, spatial, scope, topicId, main, self, ordinary } = await project()
+  const { target } = self
+  const destination = { ...scope, spaceId: 'other-space' }
+  const sibling = { ...self, target: { ...target, zoneId: main.zoneId } }
+  const foreign = { ...self, targetSpaceId: 'third-project' }
+  const stale = { ...self, target: { ...target, workspacePath: join(root, 'previous') } }
+  const saved = await spatial.commitOwnedResource({
+    key: legacyProjectLinksResourceKey(scope), expectedRevision: (await spatial.read())!.revision,
+    value: { ...scope, revision: 3, links: [self, sibling, foreign, stale] }
+  })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], spatialState: spatial, topics: open() })
+  await server.start()
+  try {
+    const cli = async (args: string[]) => {
+      const response = await runCompiledObjectCli(args, objectCliEnvironment(root))
+      expect(response.code, response.stderr).toBe(0)
+      return JSON.parse(response.stdout).result
+    }
+    const transfer = (from: string, to: string, revision: number) => cli(['space', 'project-topic', 'transfer', '--space', from,
+      '--topic', topicId, '--target-space', to, '--confirm', 'transfer', '--revision', String(revision)])
+    await transfer(scope.spaceId, destination.spaceId, saved.state.revision)
+    const read = vi.spyOn(ordinary, 'read')
+    const moved = await cli(['topic', 'project', 'links', '--space', destination.spaceId, '--zone', scope.topicZoneId])
+    const linked = { ...self, targetSpaceId: destination.spaceId }
+    const originalSibling = { ...sibling, targetSpaceId: scope.spaceId }
+    const retained = { ...stale, targetSpaceId: scope.spaceId }
+    expect(moved).toEqual({ ...destination, revision: 3, links: [linked, originalSibling, foreign, retained] })
+    expect(await open().call('topic.project.links', destination)).toEqual(moved)
+    await expect(open().call('topic.project.link', {
+      ...destination, action: 'add', link: self, expectedRevision: moved.revision
+    })).rejects.toMatchObject({ code: 'PROJECT_LINK_CHANGED' })
+    const edited = await open().call('topic.project.link', {
+      ...destination, action: 'remove', link: retained, expectedRevision: moved.revision
+    })
+    expect(edited.links).toEqual([linked, originalSibling, foreign])
+    await transfer(destination.spaceId, scope.spaceId, (await spatial.read())!.revision)
+    expect((await open().call('topic.project.links', scope)).links).toEqual([
+      { ...self, targetSpaceId: scope.spaceId }, originalSibling, foreign
+    ])
+    expect(read).not.toHaveBeenCalled()
+  } finally { await server.stop() }
+})
+
+it('preserves a transferred section across an unrelated unlink while its Workspace is ambiguous', async () => {
+  const { open, spatial, scope, topicId, self, crossSection, configurationPath } = await project()
+  const { hostId, workspaceId } = self.target
+  const destination = { ...scope, spaceId: 'other-space' }
+  const owner = open()
+  await owner.call('topic.project.link', { ...scope, expectedRevision: 0, action: 'add', link: self })
+  await owner.call('topic.project.link', { ...scope, expectedRevision: 1, action: 'add', link: crossSection })
+  const server = new AgentMuxControlServer({ spatialState: spatial, coreClients: () => [], topics: owner })
+  try {
+    await server.callRpc('space.project-topic.transfer', {
+      spaceId: scope.spaceId, topicId, targetSpaceId: destination.spaceId, confirmation: 'transfer',
+      expectedRevision: (await spatial.read())!.revision
+    }, { transport: 'unix', principal: { kind: 'user', id: 'local-user:test' } })
+    const config = await readFile(configurationPath, 'utf8')
+    const ambiguous = JSON.parse(config)
+    ambiguous.workspaces.push({ id: workspaceId, hostId, path: crossSection.target.workspacePath })
+    await writeFile(configurationPath, JSON.stringify(ambiguous))
+    const listed = await open().call('topic.project.links', destination)
+    const unresolved = { ...self, targetSpaceId: scope.spaceId }
+    expect(listed.links).toEqual([unresolved, crossSection])
+    const removed = await open().call('topic.project.link', {
+      ...destination, expectedRevision: listed.revision, action: 'remove', link: crossSection
+    })
+    expect(removed).toMatchObject({ ...destination, links: [unresolved] })
+    const { targetSpaceId: _space, ...implicit } = crossSection
+    await open().call('topic.project.link', {
+      ...destination, expectedRevision: removed.revision, action: 'add', link: implicit
+    })
+    await writeFile(configurationPath, config)
+    expect((await open().call('topic.project.links', destination)).links).toEqual([
+      { ...self, targetSpaceId: destination.spaceId }, crossSection
+    ])
+  } finally { await server.stop() }
+})
+
+it('keeps colliding section addresses separately removable after a transfer', async () => {
+  const { open, spatial, scope, topicId, self } = await project()
+  const original = { ...self, targetSpaceId: scope.spaceId }
+  const destination = { ...scope, spaceId: 'other-space' }
+  const explicit = { ...original, targetSpaceId: destination.spaceId }
+  const saved = await spatial.commitOwnedResource({
+    key: legacyProjectLinksResourceKey(scope), expectedRevision: (await spatial.read())!.revision,
+    value: { ...scope, revision: 2, links: [original, explicit] }
+  })
+  const server = new AgentMuxControlServer({ spatialState: spatial, coreClients: () => [], topics: open() })
+  const context = { transport: 'unix' as const, principal: { kind: 'user' as const, id: 'local-user:test' } }
+  try {
+    await server.callRpc('space.project-topic.transfer', {
+      spaceId: scope.spaceId, topicId, targetSpaceId: destination.spaceId, confirmation: 'transfer', expectedRevision: saved.state.revision
+    }, context)
+    const moved = await server.callRpc('topic.project.links', destination, context)
+    expect(moved.links).toEqual([original, explicit])
+    const removed = await server.callRpc('topic.project.link', {
+      ...destination, action: 'remove', link: original, expectedRevision: moved.revision
+    }, context)
+    expect(removed.links).toEqual([explicit])
+    expect((await open().call('topic.project.links', destination)).links).toEqual([explicit])
+  } finally { await server.stop() }
+})
+
+it('does not adopt a self section when its legacy key contradicts the stored owner', async () => {
+  const { open, spatial, scope, self } = await project()
+  const original = { ...self, targetSpaceId: 'other-space' }
+  await spatial.commitOwnedResource({
+    key: legacyProjectLinksResourceKey(scope), expectedRevision: (await spatial.read())!.revision,
+    value: { ...scope, spaceId: 'other-space', revision: 1, links: [original] }
+  })
+  const listing = await open().call('topic.project.links', scope)
+  expect(listing.links).toEqual([original])
+  expect((await open().call('topic.project.link', {
+    ...scope, expectedRevision: listing.revision, action: 'remove', link: original
+  })).links).toEqual([])
+})
 
 it('rejects transfer when the destination already owns a conflicting project-links resource', async () => {
   const { root, open, spatial, scope, topicId, workface } = await project()

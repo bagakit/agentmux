@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { OrdinaryWorkspaceFiles } from '../../host/src/ordinary-files'
 import { afterAll, expect, it, vi } from 'vitest'
+import type { ProjectSectionLink } from '@agentmux/core/control'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -37,7 +38,7 @@ const read = { resource:{...target,path}, result:{status:'read' as const,documen
 
 const tree = {...workspace,id:'tree',path:fixturePath('elsewhere/tree'),repoPath:workspace.path,kind:'worktree' as const}
 const otherTarget = {...target,workspaceId:tree.id,workspacePath:tree.path,zonePath:tree.path,zoneId:workspaceZoneId(spaceId,tree.id)}
-async function setup(other = false) {
+async function setup(other = false, linked: ProjectSectionLink[] = []) {
   const config = { ...composerConfig,workspaces:other?[workspace,tree]:[workspace] }
   useAppStore.setState({ config,activeWorkspaceId:workspace.id,mainSurface:'workbench',layouts:{repo:createWorkspaceLayout('group'),tree:createWorkspaceLayout('trial')},
     tabs:{},spaceZoneBindings:{},workbenchSpaceSelection:null,scratchTopicSnapshots:{},topicCategories:[],projectGroups:[],
@@ -47,7 +48,7 @@ async function setup(other = false) {
   useAppStore.setState({ spaceZoneBindings:desktopBindingsFromSpatial(graph,config),
     workbenchSpaceSelection:{spaceId,zoneId:topicZoneId,workspaceId:workspace.id,tabId:null,groupId:'group',regionId:null,topicId:null} })
   const files = vi.spyOn(api.files,'readPublic').mockResolvedValue(read)
-  const topic = vi.spyOn(api.topics,'call').mockResolvedValueOnce({...scope,revision:5,links:other?[{...link,target:otherTarget}]:[]})
+  const topic = vi.spyOn(api.topics,'call').mockResolvedValueOnce({...scope,revision:5,links:other?[{...link,target:otherTarget}]:linked})
     .mockResolvedValueOnce(other ? {spaceId,revision:3,sources:[],documents:[],unavailable:[]} : {spaceId,revision:2,sources:[{resource:target,kind:'directory',path:'docs'}],
       documents:[{path,sourceIndex:0,snippet:null}],unavailable:[]})
   const props={workspace,spaceId,resource:{...target,zoneId:topicZoneId},candidate:null,onClear:vi.fn(),onClose:vi.fn()}
@@ -78,6 +79,22 @@ it('copies and links only unambiguous headings to the current Topic, retaining t
   await dom.click('[aria-label="Unlink section Ranking"]')
   expect(topic).toHaveBeenCalledWith('topic.project.link',{...scope,action:'remove',link,expectedRevision:6})
 })
+it('unlinks the exact CLI section without a target Space and keeps the explicit foreign reference', async () => {
+  const implicit = { kind: 'section' as const, target, path, heading: link.heading, share: 'files' as const }
+  const foreign = { ...implicit, targetSpaceId: 'other-space' }
+  const { topic } = await setup(false, [foreign, implicit])
+  await dom.click(outlineButton)
+  expect(dom.container.querySelector('[aria-label="Link section Ranking"]')).toBeNull()
+  topic.mockResolvedValueOnce({ ...scope, revision: 6, links: [foreign], diskDurability: 'confirmed' })
+  await dom.click('[aria-label="Unlink section Ranking"]')
+  expect(topic).toHaveBeenLastCalledWith('topic.project.link', {
+    ...scope, link: implicit, action: 'remove', expectedRevision: 5
+  })
+  expect(dom.container.querySelector('[aria-label="Link section Ranking"]')).toBeTruthy()
+  await dom.click('[aria-label="Close sections"]')
+  expect(dom.container.querySelector('[aria-label="Locate and edit original section Ranking"]')).toBeTruthy()
+})
+
 it('refuses an outline from a different original directory',async()=>{
   const {files}=await setup()
   files.mockResolvedValueOnce({...read,resource:{...read.resource,zonePath:fixturePath('other')}})

@@ -38,7 +38,7 @@ async function fixture() {
   }
   const files = new OrdinaryWorkspaceFiles({ helperPath: resolve('apps/host/resources/bin/agentmux-workspace-move') })
   const content = createHostContent({ configurationPath, spatial, files })
-  const server = new AgentMuxControlServer({ socketPath: join(root, 'owner.sock'), coreClients: () => [], topics: content.topics!, files: content.files! })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'owner.sock'), coreClients: () => [], spatialState: spatial, topics: content.topics!, files: content.files! })
   await server.start()
   onTestFinished(() => server.stop())
   const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
@@ -49,7 +49,7 @@ async function fixture() {
   const directory = { hostId, zoneId: projectTopicZoneId(topicId), zonePath: folder.path, workspaceId: folder.id, workspacePath: folder.path }
   const managed = { spaceId: category.spaceId, topicZoneId: home.zoneId }
   const project = { spaceId: folderId, topicZoneId: directory.zoneId }
-  return { client, scratch, category, home, directory, managed, project, change, spatial, files }
+  return { client, scratch, category, home, directory, managed, project, change, spatial, files, topicId, topic }
 }
 
 it('searches and edits the original managed Markdown through Files, retaining stale sources for removal', async () => {
@@ -207,4 +207,43 @@ it('rechecks membership when a managed file leaves the Project during section co
   expect(files.read).toHaveBeenCalledOnce()
   expect(await client.call('topic.project.links', project)).toMatchObject({ revision: 0, links: [] })
   expect(await readFile(join(home.zonePath, path), 'utf8')).toBe('# Evidence')
+})
+
+it.each(['managed', 'directory'] as const)('keeps a %s Topic section readable and removable in its new Project', async kind => {
+  const { client, managed, project, home, directory, topicId, topic, files, spatial } = await fixture()
+  const { category } = await client.call('topic.category.create', { categoryId: mintObjectId(), title: 'Destination' })
+  const scope = kind === 'managed' ? managed : project
+  const target = kind === 'managed' ? home : directory
+  const destination = { ...scope, spaceId: category.spaceId }
+  const path = 'decisions.md', heading = 'Decision'
+  const original = '# Decision\nOriginal evidence'
+  await writeFile(join(target.zonePath, path), original)
+  const link = { kind: 'section' as const, path, heading, target, ...(kind === 'managed' ? { targetSpaceId: scope.spaceId } : {}) }
+  const added = await client.call('topic.project.link', { ...scope, action: 'add', link, expectedRevision: 0 })
+  const expectedRevision = (await spatial.read())!.revision
+  if (kind === 'managed') await client.call('topic.move', { topicId: topic.topicId, categoryId: category.categoryId, expectedRevision })
+  else await client.call('space.project-topic.transfer', { spaceId: scope.spaceId, topicId,
+    targetSpaceId: category.spaceId, confirmation: 'transfer', expectedRevision })
+  const transferred = await spatial.read()
+  const read = vi.spyOn(files, 'read')
+  await expect(client.call('topic.project.links', scope)).rejects.toMatchObject({ code: 'PROJECT_LINK_CHANGED' })
+  const listing = await client.call('topic.project.links', destination)
+  expect(read).not.toHaveBeenCalled()
+  expect(await spatial.read()).toEqual(transferred)
+  expect(listing).toEqual({ ...destination, revision: added.revision, links: [{ ...link, targetSpaceId: destination.spaceId }] })
+  const section = listing.links[0]!
+  if (section.kind !== 'section') throw new Error('Expected the original Markdown section.')
+  const { hostId, workspaceId, workspacePath, zoneId } = section.target
+  const request = { zoneId, path: section.path, expectedResource: { hostId, workspaceId, workspacePath } }
+  await expect(client.call('file.read', { ...request, spaceId: scope.spaceId })).rejects.toMatchObject({ code: 'FILE_RESOURCE_MISMATCH' })
+  expect(await client.call('file.read', { ...request, spaceId: section.targetSpaceId! })).toMatchObject({
+    resource: target, result: { status: 'read', document: { content: original } }
+  })
+  const remove = { ...destination, action: 'remove' as const, link: section, expectedRevision: listing.revision }
+  await expect(client.call('topic.project.link', { ...remove, spaceId: scope.spaceId })).rejects.toMatchObject({ code: 'PROJECT_LINK_CHANGED' })
+  await expect(client.call('topic.project.link', { ...remove, expectedRevision: 0 })).rejects.toMatchObject({ code: 'PROJECT_LINK_CHANGED' })
+  expect(await client.call('topic.project.links', destination)).toEqual(listing)
+  expect(await client.call('topic.project.link', remove)).toMatchObject({ links: [], revision: listing.revision + 1 })
+  expect((await client.call('topic.project.links', destination)).links).toEqual([])
+  expect(await readFile(join(target.zonePath, path), 'utf8')).toBe(original)
 })
