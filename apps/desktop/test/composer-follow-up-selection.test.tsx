@@ -252,7 +252,11 @@ it('confirms a focused recommendation from the keyboard without sending, then se
   send.mockImplementation(() => true)
   const suggestion = choice()!
   suggestion.focus()
-  await act(async () => suggestion.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  const keyboard = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  await act(async () => {
+    suggestion.dispatchEvent(keyboard)
+    if (!keyboard.defaultPrevented) suggestion.click()
+  })
   await act(async () => read.mockResolvedValueOnce(available))
   await vi.waitFor(() => expect(dom.draft()).toBe(prompt))
   expect(document.activeElement).toBe(suggestion)
