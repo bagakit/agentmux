@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ConversationReadingRuler } from '../src/renderer/src/components/ConversationReadingRuler'
+import { conversationRulerRecords } from '../src/renderer/src/lib/conversation-ruler'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import type { AgentTimelineItem } from '../src/shared/contracts'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -13,7 +15,9 @@ import { api } from '../src/renderer/src/lib/api'
 
 let container: HTMLDivElement, root: ReturnType<typeof createClientUiRoot>
 let source: Awaited<ReturnType<typeof conversationPagePortFixture>>
-let resizes: { targets: Set<Element>; invoke(): void }[]
+let resizes: { targets: Set<Element>; invoke(entries?: ResizeObserverEntry[]): void }[]
+let registered: Element[]
+let viewport: { targets: Set<Element>; show(node: Element): void }
 const reference = { hostId: 'local', agentSessionId: 'reading-cost' }
 const nativeSource = { providerId: 'codex', nativeSessionId: 'reading-cost-native' }
 const originalItems: AgentTimelineItem[] = [
@@ -27,12 +31,27 @@ beforeEach(async () => {
   resizes = []
   vi.stubGlobal('ResizeObserver', class {
     targets = new Set<Element>()
-    constructor(callback: ResizeObserverCallback) { resizes.push({ targets: this.targets, invoke: () => callback([], this) }) }
+    constructor(callback: ResizeObserverCallback) { resizes.push({ targets: this.targets, invoke: (entries = []) => callback(entries, this) }) }
     observe(target: Element) { this.targets.add(target) }
     unobserve(target: Element) { this.targets.delete(target) }
     disconnect() { this.targets.clear() }
   })
-  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
+  registered = []
+  vi.stubGlobal('IntersectionObserver', class {
+    targets = new Set<Element>()
+    constructor(callback: IntersectionObserverCallback, readonly options?: IntersectionObserverInit) {
+      if (options?.rootMargin === '-64px 0px 0px 0px') viewport = {
+        targets: this.targets,
+        show: node => callback([{ target: node, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+      }
+    }
+    observe(node: Element) {
+      this.targets.add(node)
+      if (this.options?.rootMargin === '-64px 0px 0px 0px') registered.push(node)
+    }
+    unobserve(node: Element) { this.targets.delete(node) }
+    disconnect() { this.targets.clear() }
+  })
   container = document.createElement('div'); document.body.append(container)
   root = createClientUiRoot(container)
   source = await conversationPagePortFixture(reference, nativeSource, async () => ({ agentSessionId: reference.agentSessionId,
@@ -58,6 +77,7 @@ async function render(items: AgentTimelineItem[]) {
       cut.kind === 'captured' && cut.epoch === stream.epoch && cut.sequence === stream.sequence))
     expect(consumer).toMatchObject({ loading: false, inFlight: false, dirty: false, watch: { binding: false, bound: true } })
   }, { timeout: 3000, interval: 10 })
+  return stream
 }
 function geometry() {
   const feed = container.querySelector<HTMLElement>('.activity-feed')!
@@ -87,7 +107,7 @@ function revised(revision: number, content = originalItems[1]!.content) {
   return originalItems.map(item => ({ ...item, updatedAt: revision, ...(item.id === 'original-reply' ? { content } : {}) }))
 }
 
-it('does not measure the reading tail for replacement facts with an unchanged content signature', async ({ task }) => {
+it('does not measure the reading tail for duplicate publications dropped by the Store', async ({ task }) => {
   await render(originalItems)
   const view = geometry()
   const updates = 12
@@ -99,6 +119,90 @@ it('does not measure the reading tail for replacement facts with an unchanged co
   Object.assign(task.meta, { benchmark: { unchanged: {
     updates, viewportReads: view.readViewportHeight.mock.calls.length, tailReads: view.tailRect.mock.calls.length
   } } })
+})
+
+async function measureHeader(feed: HTMLElement) {
+  const header = feed.querySelector<HTMLElement>('.activity-ruler')!
+  const resize = resizes.find(owner => owner.targets.has(header))!
+  const sizes = [{ blockSize: 64, inlineSize: 600 }]
+  await act(async () => resize.invoke([{ target: header, borderBoxSize: sizes, contentBoxSize: sizes,
+    devicePixelContentBoxSize: sizes, contentRect: new DOMRect(0, 0, 600, 64) }]))
+}
+
+it.for([0, 18])('keeps ruler registrations for real reply changes with %i earlier messages', async (earlier, { task }) => {
+  const history = Array.from({ length: earlier }, (_, i) => ({ ...originalItems[0]!, id: 'prior-' + i, content: 'Earlier input ' + i }))
+  let cut = await render([...history, ...originalItems])
+  const view = geometry()
+  await measureHeader(view.feed)
+  const shells = [...view.feed.querySelectorAll<HTMLElement>('[data-segment-key]')]
+  expect(shells).toHaveLength(earlier + 2)
+  expect(new Set(registered)).toEqual(new Set(shells))
+  const reply = shells.at(-1)!
+  await act(async () => viewport.show(reply))
+  expect(view.feed.querySelector('.activity-ruler__track')?.getAttribute('aria-valuenow')).toBe(String(shells.length))
+  registered.length = 0
+  const scans = vi.spyOn(view.feed, 'querySelectorAll')
+  const write = vi.spyOn(view.feed.style, 'setProperty')
+  const remove = vi.spyOn(view.feed.style, 'removeProperty')
+  const updates = 3
+  for (let update = 0; update < updates; update++) {
+    const content = 'The current reply ' + update
+    const next = await render([{ ...originalItems[1]!, content, updatedAt: _historyFixtureEpoch(0, 0, 3 + update) }])
+    expect(next.epoch).toBe(cut.epoch)
+    expect(next.sequence).toBe(cut.sequence + 1)
+    expect(reply.textContent).toContain(content)
+    expect(reply.isConnected).toBe(true)
+    cut = next
+  }
+  const cost = {
+    reobserved: registered.length,
+    shellScans: scans.mock.results.filter(result => result.type === 'return' && Array.from(result.value).includes(shells[0]!)).length,
+    writes: write.mock.calls.filter(([key]) => key === '--activity-ruler-height').length,
+    clears: remove.mock.calls.filter(([key]) => key === '--activity-ruler-height').length
+  }
+  Object.assign(task.meta, { benchmark: { ruler: { shells: shells.length, updates, ...cost } } })
+  expect(cost).toEqual({ reobserved: 0, shellScans: 0, writes: 0, clears: 0 })
+  expect(view.feed.querySelector('.activity-ruler__track')?.getAttribute('aria-valuenow')).toBe(String(shells.length))
+  expect(view.feed.style.getPropertyValue('--activity-ruler-height')).toBe('64px')
+})
+
+it('remaps a visible shell without another intersection and retires replaced or hidden observers', async () => {
+  const visibleShells = { current: null }
+  const records = conversationRulerRecords(reference.agentSessionId, null, originalItems)
+  const draw = async (capturedKeys: string[], key = 'original', enabled = true) => {
+    await act(async () => root.render(<>
+      <ConversationReadingRuler feedEl={container} sessionId={reference.agentSessionId} readingEnabled={enabled}
+        rulerRecords={records} capturedKeys={capturedKeys} visibleShells={visibleShells} rulerWindow="all"
+        onWindow={() => {}} selectedRecordId={null} selectRulerRecord={() => {}} hasMore={false}
+        pending={false} activity={[]} describeSpeaker={undefined} tools={null} />
+      <div key={key} data-segment-key="visible" />
+    </>))
+    return container.querySelector('[data-segment-key]')!
+  }
+  const ordinal = () => container.querySelector('.activity-ruler__in-view b')?.textContent
+  const original = await draw(['visible', 'other'])
+  await measureHeader(container)
+  const initial = viewport
+  expect(initial.targets.has(original)).toBe(true)
+  await act(async () => initial.show(original))
+  expect(ordinal()).toBe('1')
+  const next = ['other', 'visible']
+  expect(await draw(next)).toBe(original)
+  expect(ordinal()).toBe('2')
+  const replacement = await draw(next, 'replacement')
+  expect(replacement).not.toBe(original)
+  expect(initial.targets.has(original)).toBe(false)
+  expect(initial.targets.has(replacement)).toBe(true)
+  await act(async () => initial.show(original))
+  expect(ordinal()).toBeUndefined()
+  await act(async () => initial.show(replacement))
+  expect(ordinal()).toBe('2')
+  await draw(next, 'replacement', false)
+  expect(initial.targets.size).toBe(0)
+  expect(await draw(next, 'replacement')).toBe(replacement)
+  expect(viewport).not.toBe(initial)
+  expect(viewport.targets.has(replacement)).toBe(true)
+  expect(ordinal()).toBe('2')
 })
 
 it('still measures and pins an actual growing tail while the original reader is following', async ({ task }) => {
