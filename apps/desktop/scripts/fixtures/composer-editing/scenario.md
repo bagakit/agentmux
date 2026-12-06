@@ -48,6 +48,8 @@ receipt.json 保留逐键样本、每组样本数和最近秩 p50/p95，单位�
 
 本测量排除挂载、初次布局、定位和自动化往返时间。单次按键、固定英文内容和本机无头环境无法代表持续连打、输入法组字、图片粘贴、宿主持久化、真实会话与远端投递。分位数受系统负载与时钟精度影响，小差异需另批复测。截图用于核对内容和控件可见性，生产工作面另行验收。
 
+`benchmark.mjs` 的回执还包含 `negativeControls`。它在 textarea、普通 contenteditable 和 Agent 的段落边界上故意提交错误 caret，必须逐项被当前 DOM 或编辑器模型断言拒绝。`t005-performance.mjs` 的 fold-on/off `continuationSamples` 保留实际 `timeStamp`、`input`、`presentation`（未开启时为 `null`）、正文、折叠状态和 selection，顶层 `versions.chrome` 记录本次浏览器版本。续打若只改了 DOM 而没有受控提交会失败并写入带模式和现场摘要的 `failure.json`。
+
 ## 输入法与外部更新
 
 计时结束后，工具在 AgentComposer 中用 Chromium 输入法协议输入 zh、zhong，期间由受控宿主追加文字或替换整稿。分别确认「中文」、按原拼音上屏以及在替换后取消。五个场景都核对当前正文、焦点、受控值、误发送次数和随后按 Enter 的模拟提交内容。结果在 receipt.json 的 composition 字段中。这些额外检查不计入对照样本，不模拟操作系统候选窗。
