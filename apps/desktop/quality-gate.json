@@ -707,6 +707,8 @@
     "session-history-reconnect": "apps/desktop/test/session-history-reconnect.test.ts",
     "note-draft-encoding": "apps/desktop/test/note-rich-content.test.tsx",
     "note-link-navigation": "apps/desktop/test/note-attachment-navigation.test.tsx",
+    "goal-dependency-reading": "apps/desktop/test/goal-plan-graph.test.tsx",
+    "goal-team-consumer": "apps/desktop/test/goal-team-focus-card.test.tsx",
     "goal-guidance-cost": "apps/desktop/test/goal-related-consumer-cost.test.tsx",
     "goal-workflow-navigation": "apps/desktop/test/goals-page-maturity.test.tsx",
     "goal-scope-reading": "apps/desktop/test/goal-review-reading.test.tsx",
@@ -909,6 +911,8 @@
       "settings-domains",
       "session-history-reconnect",
       "note-draft-encoding",
+      "goal-dependency-reading",
+      "goal-team-consumer",
       "goal-guidance-cost",
       "goal-workflow-navigation",
       "project-topic-membership",
@@ -1186,6 +1190,7 @@
       "focus-topic-device",
       "focus-topic-appearance",
       "note-link-navigation",
+      "goal-dependency-reading",
       "goal-scope-reading",
       "project-topic-membership",
       "topic-activity-cost",
@@ -1259,5 +1264,5 @@
       "native-mesh-space-workface"
     ]
   },
-  "revision": "1d1a5d3415df65c4f366a5fade0b5f89f27ba1af65baaf1731839be4ffd092e2"
+  "revision": "127474772f8ef7166511eca3525c1f663bad5162bb3d550a4fdfadcc0761ee5f"
 }

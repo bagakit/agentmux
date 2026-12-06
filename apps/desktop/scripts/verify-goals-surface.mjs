@@ -88,7 +88,9 @@ if(planOnly) {
   if (!sourceCoreExports) ownedSources.push('../../packages/core/dist/goal-responsibility.js')
 }
 if(goalSourceOnly)ownedSources.push('../../packages/core/src/control.ts','../../packages/core/src/browser-profile-bookmarks.ts','scripts/fixtures/goals-surface/space.ts','scripts/fixtures/goals-surface/space.cjs','src/renderer/src/components/settings/GoalsSettingsPane.tsx','src/renderer/src/components/settings/GoalsCommonActionsSettings.tsx','src/renderer/src/components/settings/settings-goals-common-actions.css','src/renderer/src/components/settings/ShortcutSettingsPane.tsx','src/renderer/src/components/SettingsPanel.tsx')
-if(goalBoardReading) ownedSources.push('scripts/verify-goal-board-reading.mjs', 'scripts/fixtures/goals-surface/board-reading.cjs',
+if(goalBoardReading) ownedSources.push('scripts/verify-goal-board-reading.mjs',
+  'src/renderer/src/components/GoalPlanGraph.tsx', 'src/renderer/src/styles/goal-plan-graph.css',
+  'src/renderer/src/components/GoalPlanReadingPlacement.tsx', 'src/renderer/src/components/useGoalPlanPath.ts', 'scripts/fixtures/goals-surface/board-reading.cjs',
   'scripts/fixtures/goals-surface/real-work.ts', 'src/renderer/src/components/GoalStartWork.tsx',
   'src/renderer/src/components/GoalExecutionTimeline.tsx', 'src/renderer/src/components/GoalWorkArea.tsx',
   'src/renderer/src/components/GoalAgentGroup.tsx', 'src/renderer/src/components/GoalFreshness.tsx',
@@ -142,6 +144,9 @@ try{
       .sort((left, right) => right.find.length - left.find.length)
     : [{ find: /^@agentmux\/core\/control$/u, replacement: join(repository, 'packages/core/src/control.ts') }]
   const goalPatrolSource = join(repository, 'packages/demand/src/goal-patrol.ts')
+  if (goalBoardReading) coreAliases.push(
+    { find: /^@agentmux\/host\/author-profile$/u, replacement: join(repository, 'apps/host/src/public-author-profile.ts') },
+    { find: /^@agentmux\/host\/(.+)$/u, replacement: join(repository, 'apps/host/src/$1.ts') })
   if (goalClaimWorkbench) coreAliases.push({ find: /^@agentmux\/demand\/goal-patrol$/u, replacement: goalPatrolSource })
   if (goalSourceOnly) coreAliases.push(...Object.entries(browserSourceAliases()).map(([find, replacement]) => ({ find, replacement })))
   if (workflowReviewCapture || ticketDiscoveryCapture) coreAliases.push(

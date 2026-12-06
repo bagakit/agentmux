@@ -891,7 +891,7 @@ describe('plan graph projection helpers', () => {
       basis: { stateEnteredAt: 3_000, activityRevision: null, inputSubmissionId: null }, stateSince: 3_000,
       observation: { process: 'running' as const, semantic: 'active' as const, source: 'native-hook' as const, readiness: 'ready' as const, observedAt: 6_000, stale: false } }
     const responsibility = { scope: 'goal', observedAt: 7_000, supervisor: { agentSessionId: null, state: 'missing' as const, reason: 'No Supervisor' }, executions: [row] }
-    const demand = { plan: plan(nodes), delegations: [delegation, reported('ui'), attempt('docs')], responsibility,
+    const demand = { id: 'goal', plan: plan(nodes), delegations: [delegation, reported('ui'), attempt('docs')], responsibility,
       plannedStartAt: 0, targetAt: 10_000 }
     seed(goal(demand))
     await dom.render(<GlobalBoardSurface />)
@@ -1129,4 +1129,71 @@ describe('Goal continuous reading', () => {
     expect(dom.container.querySelector('[data-goal-reading-section="plan"]')).toBe(section)
     expect(document.activeElement).toBe(dom.container.querySelector('[data-goal-reading-section="activity"]'))
   })
+})
+
+describe('Reading a branching plan', () => {
+  const branches = Array.from({ length: 35 }, (_, index) => node('task-' + index, ['api']))
+  const tickets = [node('api'), ...branches, node('ui', branches.map(item => item.id), { criterionIds: ['ui'] })]
+  it('starts at the actual evidence request even after every Ticket passed, with one reader for the same submission', async () => {
+    seed(goal({ status: 'in_review', plan: plan(tickets, tickets.map(item => pass(item.id))), delegations: tickets.map(item => reported(item.id)),
+      grounding: { alignmentRevision: 1, submissionId: 'original', acceptedAt: null, summary: 'Review the whole release', checks: [
+        { criterionId: 'api', outcome: 'gap', note: 'One route missing', evidence: ['log:4'] },
+        { criterionId: 'ui', outcome: 'unknown', note: 'Run on device', evidence: [] }
+      ] } }))
+    await dom.render(<GlobalBoardSurface />)
+    const main = dom.container.querySelector('.goals-detail__main')!
+    expect(dom.container.querySelector('[data-goal-meta-plan]')?.textContent).toBe('37 of 37 Tickets passed')
+    const report = main.querySelector('[data-goal-grounding-submission="original"]')!
+    expect(main.firstElementChild?.contains(report)).toBe(true)
+    expect(main.querySelectorAll('[data-goal-grounding-submission]')).toHaveLength(1)
+    expect(report.querySelector('[data-goal-evidence-next] [data-goal-grounding]')).not.toBeNull()
+    expect(report.querySelector('[data-goal-outcome="gap"]')?.textContent).toContain('API')
+    await act(async () => report.querySelector<HTMLButtonElement>('[data-goal-show-unverified]')!.click())
+    expect(document.activeElement).toBe(report.querySelector('[data-goal-outcome="unknown"]'))
+    await chooseGoalSection(dom.container.querySelector('.goals-detail')!, 'plan')
+    expect(document.activeElement).toBe(main.querySelector('[data-goal-reading-section="plan"]'))
+  })
+
+  it('jumps to a level, follows each direct edge in both directions and returns to the exact Ticket', async () => {
+    seed(goal({ plan: plan(tickets) }))
+    await dom.render(<GlobalBoardSurface />)
+    const root = graph()!
+    const head = (id: string) => root.querySelector<HTMLButtonElement>(`[data-goal-plan-node="${id}"] .goal-plan-node__head`)!
+    expect(root.querySelectorAll('[data-goal-plan-node]')).toHaveLength(tickets.length)
+    expect(root.querySelector('.goal-plan__edges')).toBeNull()
+    expect(root.querySelector('.goal-execution-time')).toBeNull()
+    const jump = root.querySelector<HTMLButtonElement>('[aria-label="Show level 2, 0 of 35 passed"]')!
+    await act(async () => jump.click())
+    expect(document.activeElement).toBe(head('task-0'))
+    await act(async () => head('task-0').click())
+    const neighbors = () => [...root.querySelectorAll<HTMLButtonElement>('.goal-plan-neighbors button')]
+    expect(neighbors().map(item => item.querySelector('.goal-plan-node__mark + span')?.textContent)).toEqual(['Node api', 'Node ui'])
+    await act(async () => neighbors()[1]!.click())
+    expect(head('ui').getAttribute('aria-expanded')).toBe('true')
+    expect(neighbors()).toHaveLength(35)
+    await act(async () => neighbors()[22]!.click())
+    expect(head('task-22').getAttribute('aria-expanded')).toBe('true')
+    await act(async () => root.querySelector<HTMLButtonElement>('.goal-plan__reading-header button')!.click())
+    expect(document.activeElement).toBe(head('task-22'))
+    await act(async () => root.querySelector<HTMLButtonElement>('.goal-plan-history')!.click())
+    expect(root.querySelector('.goal-execution-time')).not.toBeNull()
+  })
+})
+
+it('a deep chain uses the level index and an unavailable projection retains every original dependency without progress', async () => {
+  const chain = Array.from({ length: 12 }, (_, i) => node('step-' + i, i ? ['step-' + (i - 1)] : []))
+  const record = goal({ plan: plan(chain) })
+  seed(record)
+  await dom.render(<GlobalBoardSurface />)
+  const root = graph()!
+  expect(root.querySelectorAll('.goal-plan-levels__steps button')).toHaveLength(chain.length)
+  const next = root.querySelector<HTMLButtonElement>('.goal-plan-levels__heading button')!
+  await act(async () => next.click())
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Node step-0')
+  const { planState: _unavailable, ...original } = record
+  await act(async () => seed(original))
+  expect(root.querySelectorAll('[data-goal-plan-node]')).toHaveLength(chain.length)
+  expect(root.querySelector('.goal-plan-levels')).toBeNull()
+  expect(root.querySelector('[data-goal-plan-states-unavailable]')).not.toBeNull()
+  expect(root.querySelector('[data-goal-plan-node="step-11"] .goal-plan-node__depends')?.textContent).toContain('Node step-10')
 })

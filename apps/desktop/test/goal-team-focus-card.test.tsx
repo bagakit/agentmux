@@ -34,9 +34,7 @@ function seed(record = goal(), sessions = [agent()]) {
 const team = () => dom.container.querySelector<HTMLElement>('.goal-team')!
 const cards = () => [...team().querySelectorAll<HTMLButtonElement>('button.focus-context')]
 async function editSupervisor() {
-  const editor = team().querySelector<HTMLDetailsElement>('.goal-team__edit')!
-  await act(async () => { editor.open = true; editor.dispatchEvent(new Event('toggle')) })
-  await act(async () => team().querySelector<HTMLButtonElement>('[aria-label="Choose Goal Supervisor"]')!.click())
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('.goal-supervisor-rail__assign')!.click())
 }
 beforeEach(() => {
   requestPmoTeamsTopicFloatingClose({ restoreFocus: false })
@@ -76,10 +74,10 @@ it('same Actor and Run presentation aliases are one confirmed card rather than a
   expect(team().querySelector('[data-goal-team-unconfirmed]')).toBeNull()
   expect(cards()[0]!.dataset.sessionId).toBe('alias-one')
   expect(team().querySelectorAll('[data-goal-team-role]')).toHaveLength(3)
-  const supervisor = team().querySelector<HTMLElement>('.goals-supervisor-identity')!
-  expect(supervisor).not.toBeNull()
+  const supervisor = team().querySelector('[data-goal-team-role="supervisor"]')!.closest('.goal-team__actor')!
+  expect(supervisor.querySelector('.focus-context')).toBe(cards()[0])
   expect(supervisor.textContent).toContain('Atlas')
-  expect(supervisor.querySelector('strong')?.title).not.toContain('ambiguous')
+  expect(supervisor.textContent).not.toContain('ambiguous')
 })
 
 it('different Hosts or Runs keep the exact bare reference unknown without a first-Host menu while healthy Actors remain usable', async () => {
@@ -186,8 +184,8 @@ it('a bare Actor across Hosts stays unconfirmed even when only a local namesake 
 it('the original role picker saves its exact relationship through the public Host owner and retains all other input', async () => {
   const host = await openHostGoalTransport({ config: composerConfig })
   try {
-    const { creationOrigin: _origin, participations: _participants, ...input } = goal()
-    const saved = (await host.demands.create({ ...input, assigneeSessionIds: [actorId, 'next-supervisor'], sessionIds: [actorId, 'next-supervisor'] })).demand
+    const { title, description } = goal()
+    const saved = (await host.demands.create({ title, description, supervisorSessionId: actorId, assigneeSessionIds: [actorId, 'next-supervisor'], sessionIds: [actorId, 'next-supervisor'] })).demand
     seed({ ...saved, source: 'default-topic', sessions: [], workspacePath: null }, [agent(), agent('next-view', 'next-supervisor')])
     const before = useAppStore.getState().agentComposerDrafts
     await dom.render(<GlobalBoardSurface />)
@@ -208,8 +206,8 @@ it('the original role picker saves its exact relationship through the public Hos
 it('a refused relationship write retains the original role and picker selection for the same Host retry', async () => {
   const host = await openHostGoalTransport({ config: composerConfig })
   try {
-    const { creationOrigin: _origin, participations: _participants, ...input } = goal()
-    const saved = (await host.demands.create({ ...input, assigneeSessionIds: [actorId, 'next-supervisor'], sessionIds: [actorId, 'next-supervisor'] })).demand
+    const { title, description } = goal()
+    const saved = (await host.demands.create({ title, description, supervisorSessionId: actorId, assigneeSessionIds: [actorId, 'next-supervisor'], sessionIds: [actorId, 'next-supervisor'] })).demand
     seed({ ...saved, source: 'default-topic', sessions: [], workspacePath: null }, [agent(), agent('next-view', 'next-supervisor')])
     host.once('demand.update', { kind: 'reject', error: new Error('Original relationship owner unavailable') })
     await dom.render(<GlobalBoardSurface />)
@@ -263,4 +261,17 @@ it.each([1, 1000])('the mounted Team with %i Sessions adds no derive, render or 
   expect(derive).not.toHaveBeenCalled()
   await act(async () => useAppStore.setState({ sessions: [agent(viewId, actorId, 'local', 'next-original-run'), ...raw.slice(1)] }))
   expect(derive).toHaveBeenCalled(); expect(cards()).toHaveLength(1)
+})
+
+it('explains that the original paused Loop can stay while the user reviews results', async () => {
+  const loop = { loopId: 'changed-source', revision: 2, status: 'paused', pause: { reason: 'source-changed' },
+    hostId: 'original-host', agentSessionId: 'previous-agent', taskSource: { kind: 'goal', goalId: goal().id },
+    lastDecision: 'The Supervisor changed.', intervalMs: 900000, initialDelivery: { state: 'confirmed' } }
+  const control = vi.spyOn(useAppStore.getState(), 'executeControl').mockResolvedValue({ operation: 'demand.show', goalContinuations: [loop] } as never)
+  await dom.render(<GoalExecution demand={goal()} onUpdate={async () => true} />)
+  const saved = team().querySelector('.goals-continuation__saved')!
+  expect(saved.textContent).toContain('You can review results without ending this loop.')
+  expect(saved.querySelector('details')?.textContent).toContain(loop.lastDecision)
+  expect(saved.textContent).toContain('End Loop')
+  expect(control.mock.calls.every(([request]) => request.operation === 'demand.show')).toBe(true)
 })

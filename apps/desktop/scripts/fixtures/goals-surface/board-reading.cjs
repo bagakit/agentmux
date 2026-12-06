@@ -126,6 +126,67 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
   const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal, needsVerification, needsAdvance, advancing } = input
+  if (snapshot && input.dependencyGoal) {
+    const goal = inventory.find(item => item.id === input.dependencyGoal)
+    assert.equal(input.observations[goal.id].goalUpdatedAt, goal.updatedAt)
+    result.source = { kind: 'explicit-private-snapshot', sha256: createHash('sha256').update(source).digest('hex'),
+      goals: inventory.length, tickets: goal.plan.nodes.length, dependencies: goal.plan.nodes.reduce((n, node) => n + node.dependsOn.length, 0) }
+    await evaluate('goalsWorkScenes.readBoard(' + JSON.stringify(input) + ')')
+    for (const [width, height, theme] of [[1850, 1080, 'dark'], [580, 880, 'light']]) {
+      await size(width, height)
+      await evaluate('goalsVisual.appearance(' + JSON.stringify(theme) + ')')
+      await waitFor('Boolean(' + q('[aria-label="Board view"]') + ')')
+      await click(q('[aria-label="Board view"]'))
+      await waitFor('Boolean(' + q(goalRow(goal.id)) + ')')
+      await click(q(goalRow(goal.id) + ' .goals-row__copy > strong'))
+      const level = q('.goal-plan-levels__steps button:nth-child(2)')
+      await waitFor('Boolean(' + level + ')')
+      const take = async name => {
+        await paint()
+        assert.equal(await evaluate('document.documentElement.scrollWidth > innerWidth'), false)
+        await capture(width + '-' + theme + '-' + name, width)
+      }
+      const first = await evaluate(`(() => {
+        const title = document.querySelector('.goals-title').getBoundingClientRect()
+        const verify = document.querySelector('[data-goal-evidence-next] .primary-button').getBoundingClientRect()
+        return { width: innerWidth, title: title.top, verify: verify.bottom, height: innerHeight, tickets: document.querySelectorAll('[data-goal-plan-node]').length }
+      })()`)
+      assert.ok(first.title > 0 && first.verify < first.height && first.tickets === goal.plan.nodes.length)
+      await take('review')
+      await click(q('[data-goal-show-unverified]'))
+      await waitFor('document.activeElement.dataset.goalOutcome === "unknown"')
+      const selected = await evaluate('document.activeElement.dataset.goalCriterionId')
+      assert.equal(selected, goal.alignment.criteria.find(c => goal.grounding.checks.some(check => check.criterionId === c.id && check.outcome === 'unknown')).id)
+      result.observations.push({ ...first, unverifiedFocused: true })
+      await take('unverified')
+      await click(q('[data-goal-outline-trigger]'))
+      await waitFor('Boolean(' + q('[data-goal-destination="plan"]') + ')')
+      await click(q('[data-goal-destination="plan"]'))
+      await waitFor('document.activeElement.dataset.goalReadingSection === "plan"')
+      await take('levels')
+      await click(level)
+      await waitFor('document.activeElement.closest("[data-goal-plan-column]")?.dataset.goalPlanColumn === "1"')
+      await pressEnter(debuggerSession)
+      await waitFor('Boolean(' + q('.goal-plan-neighbors') + ')')
+      const target = goal.planState.nodes.find(node => node.column === 1)
+      const original = goal.plan.nodes.find(node => node.id === target.id)
+      const before = original.dependsOn.map(id => goal.plan.nodes.find(node => node.id === id).title)
+      const after = goal.plan.nodes.filter(node => node.dependsOn.includes(target.id)).map(node => node.title)
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll('.goal-plan-neighbors button > span:nth-child(2)')].map(row => row.textContent)`), [...before, ...after])
+      await waitFor('document.querySelector("[data-goal-outline-trigger]").textContent === "Execution plan"')
+      if (width < 640) {
+        assert.equal(await evaluate('Boolean(document.querySelector(".goal-plan-node:has([aria-expanded=true]) + .goal-plan-node__reader-slot .goal-plan-neighbors"))'), true)
+        assert.equal(await evaluate('[...document.querySelectorAll(".goal-plan-handoff__agent strong")].every(name => name.scrollWidth <= name.clientWidth)'), true)
+      }
+      await take('ticket')
+      await click(q('.goal-plan-history'))
+      await waitFor('Boolean(' + q('.goal-execution-time') + ')')
+      await evaluate(q('.goal-execution-time') + '.scrollIntoView({block:"center"})')
+      await take('timeline')
+      await click(q('[aria-label="Back to goals"]'))
+    }
+    return
+  }
   const original = inventory.find(goal => goal.id === startGoal)?.dispatches.find(start => start.execution === 'finite' && typeof start.prompt === 'string')
   const done = inventory.find(goal => goal.id === unverifiedGoal)
   assert.ok(original && done?.status === 'done' && !done.grounding && !done.alignment)
