@@ -248,6 +248,14 @@
           "statusReads",
           "draftCallbacks",
           "draftReads"
+        ],
+        "paired Hook": [
+          "updates",
+          "checks",
+          "changes",
+          "commits",
+          "paneChecks",
+          "paneCommits"
         ]
       }
     },
@@ -345,6 +353,24 @@
           "targetCommits",
           "tabMetadata",
           "workbenchModes"
+        ]
+      }
+    },
+    "focus-placement-update": {
+      "config": "apps/desktop/test/vitest.focus-project-attribution.config.mts",
+      "scenario": "Change the status of one Agent sharing a Tab with another Focus card.",
+      "invariant": "Update both cards without reading unrelated placements or rechecking unchanged execution identities.",
+      "adversary": "Grow the number of idle Tabs with the active split and update fixed.",
+      "samples": {
+        "idle-8": [
+          "idleRowReads",
+          "idleTabReads",
+          "qualifications"
+        ],
+        "idle-192": [
+          "idleRowReads",
+          "idleTabReads",
+          "qualifications"
         ]
       }
     }
@@ -724,7 +750,9 @@
     "settings-target-discovery": "apps/desktop/test/settings-field-discovery.test.tsx",
     "settings-operation-identity": "apps/desktop/test/settings-operation-identity.test.tsx",
     "settings-host-drafts": "apps/desktop/test/settings-host-registration-drafts.test.tsx",
-    "reviewed-toolkit-package": "apps/desktop/test/toolkit-package-ui.test.tsx"
+    "reviewed-toolkit-package": "apps/desktop/test/toolkit-package-ui.test.tsx",
+    "focus-placement-update": "apps/desktop/test/focus-space-occurrences.test.tsx",
+    "toolkit-status-metrics": "apps/desktop/test/toolkit-status-metrics.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -917,7 +945,8 @@
       "goal-workflow-navigation",
       "project-topic-membership",
       "topic-activity-cost",
-      "project-icon-discovery"
+      "project-icon-discovery",
+      "focus-placement-update"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1203,7 +1232,8 @@
       "settings-target-discovery",
       "settings-operation-identity",
       "settings-host-drafts",
-      "reviewed-toolkit-package"
+      "reviewed-toolkit-package",
+      "focus-placement-update"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1261,8 +1291,9 @@
       "idle-run-residency",
       "session-history-reconnect",
       "project-icon-discovery",
-      "native-mesh-space-workface"
+      "native-mesh-space-workface",
+      "toolkit-status-metrics"
     ]
   },
-  "revision": "11e127876b3c1e31805fb8fe6d4c2c617581b724a6399c74a4cb7837ad03797c"
+  "revision": "7599fd33864bb5e80116a0a058a7a1d21c5bd1e79828c75a93ccf51964a71e24"
 }
