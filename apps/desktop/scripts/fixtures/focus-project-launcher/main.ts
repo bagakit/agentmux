@@ -120,11 +120,24 @@ async function click(selector: string) {
 }
 const locationField = panel + ' button[aria-label="New tab location"]'
 const options = '[role="listbox"][aria-label="New tab location"] [role="option"]'
+const hasLocationField = () => evalJs('Boolean(' + query(locationField) + ')')
+const hasLocationMenu = () => evalJs('Boolean(' + query(options) + ')')
+function recordLocationMode(context: string, mode: 'single' | 'multiple') {
+  const modes = Array.isArray(receipt.locationModes) ? receipt.locationModes : []
+  modes.push({ context, mode })
+  receipt.locationModes = modes
+}
 async function chooseGroup(name: string, saveChooser = false, group = 2) {
   const initialResolutions = await evalJs('focusLauncherProof.locationResolutions()')
   await click(heading(name))
-  if (name !== 'Beta') return
+  if (name !== 'Beta') {
+    await until('!!' + query(editor))
+    assert.equal(await hasLocationField(), false, 'A single-location Launcher omits the location selector')
+    recordLocationMode(name, 'single')
+    return
+  }
   await until('!!' + query(locationField))
+  recordLocationMode(name, 'multiple')
   if (saveChooser || phase === 'repeated-location-resolution') {
     const afterOpening = await evalJs('focusLauncherProof.locationResolutions()')
     await evalJs('focusLauncherProof.updateUnrelatedStore()')
@@ -137,8 +150,15 @@ async function chooseGroup(name: string, saveChooser = false, group = 2) {
     assert.match(await evalJs(query(locationField) + '.textContent'), /Review changes/)
     await until('!!' + query(editor))
   }
-  await click(locationField)
-  await until('!!' + query(options))
+  const selectorWasOpen = Boolean(await evalJs('!!' + query(options)))
+  if (!selectorWasOpen) {
+    await click(locationField)
+    await until('!!' + query(options))
+  }
+  if (saveChooser) {
+    await capture('focus-project-launcher-locations-wide-dark.png', 1440, 'dark', true)
+    await capture('focus-project-launcher-locations-narrow-light.png', 980, 'light', true)
+  }
   const locations = await evalJs(`[...document.querySelectorAll(${JSON.stringify(options)})].map(item => ({
     name: item.textContent, id: item.dataset.value,
     highlighted: [...item.querySelectorAll('.focus-launch-pane__cell')].findIndex(cell => cell.hasAttribute('data-destination'))
@@ -152,12 +172,20 @@ async function chooseGroup(name: string, saveChooser = false, group = 2) {
   assert.deepEqual(headings, ['Launcher Beta', 'feature/review'], 'The project and worktree are named once in separate sections')
   if (saveChooser) {
     assert.equal(await evalJs('!!' + query(editor)), true, 'The single select shares the Launcher with its prompt')
-    await capture('focus-project-launcher-locations-wide-dark.png', 1440, 'dark')
-    await capture('focus-project-launcher-locations-narrow-light.png', 980, 'light')
   }
   const groupId = group === 1 ? 'beta-group' : 'beta-second-group'
   const choice = locations.find((location: { id: string }) => JSON.parse(location.id.slice('focus-project:'.length)).at(-1) === groupId)
   assert.ok(choice)
+  const choiceSelector = options + '[data-value=' + JSON.stringify(choice.id) + ']'
+  await evalJs(query(choiceSelector) + '.scrollIntoView({block:"nearest"})')
+  const choiceVisibility = await evalJs(`(()=>{
+    const option = document.querySelector(${JSON.stringify(choiceSelector)})
+    const menu = option?.closest('[role="listbox"]')?.getBoundingClientRect()
+    const rect = option?.getBoundingClientRect()
+    return Boolean(option && menu && rect && rect.width > 0 && rect.height > 0 &&
+      rect.top >= menu.top - 1 && rect.bottom <= menu.bottom + 1)
+  })()`)
+  assert.equal(choiceVisibility, true, `The ${groupId} option is visible at the current window size`)
   await click(options + '[data-value=' + JSON.stringify(choice.id) + ']')
   await until(`JSON.parse(${query(locationField)}.dataset.value.slice('focus-project:'.length)).at(-1) === ${JSON.stringify(groupId)}`)
 }
@@ -178,6 +206,11 @@ async function assertSavedLocations(saveVisual: boolean) {
   await click(beta)
   await click(locationField)
   await until('!!' + query(options))
+  recordLocationMode('saved-drafts', 'multiple')
+  if (saveVisual) {
+    await capture('focus-project-launcher-saved-wide-dark.png', 1440, 'dark', true)
+    await capture('focus-project-launcher-saved-narrow-light.png', 980, 'light', true)
+  }
   const rows = await evalJs(`[...document.querySelectorAll(${JSON.stringify(options)})].map(row => ({
     id: row.dataset.value, text: row.textContent, accessibleName: row.getAttribute('aria-label')
   }))`) as { id: string; text: string; accessibleName: string }[]
@@ -193,8 +226,6 @@ async function assertSavedLocations(saveVisual: boolean) {
   const rowSelector = (id: string) => options + '[data-value=' + JSON.stringify(id) + ']'
   if (saveVisual) {
     await evalJs(query(rowSelector(saved[1]!.id)) + '.scrollIntoView({block:"center"})')
-    await capture('focus-project-launcher-saved-wide-dark.png', 1440, 'dark')
-    await capture('focus-project-launcher-saved-narrow-light.png', 980, 'light')
     const narrowClues = await evalJs(`[${JSON.stringify(rowSelector(saved[0]!.id))}, ${JSON.stringify(rowSelector(saved[2]!.id))}].map((selector, index) => {
       const description = document.querySelector(selector + ' .selection-field__description')
       const text = description?.firstChild
@@ -224,11 +255,41 @@ async function assertSavedLocations(saveVisual: boolean) {
   receipt.savedLocations = { visible: retained.map(row => row.text), accessible: retained.map(row => row.accessibleName),
     exactDraftsRestored: saved.length, ordinaryDestinations: rows.length - retained.length }
 }
-async function capture(name: string, width: number, appearance: 'light' | 'dark') {
+async function capture(name: string, width: number, appearance: 'light' | 'dark', keepLocationMenuOpen = false) {
   win.setContentSize(width, 900)
   await evalJs('focusLauncherProof.theme(' + JSON.stringify(appearance) + ')')
   await evalJs('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
   await sleep(200)
+  const fieldPresent = Boolean(await hasLocationField())
+  const selectorWasOpen = Boolean(await hasLocationMenu())
+  if (keepLocationMenuOpen) {
+    assert.equal(fieldPresent, true, 'A multi-location screenshot requires a location selector')
+    assert.equal(selectorWasOpen, true, 'A multi-location screenshot keeps its selector open before reading options')
+  } else if (fieldPresent && !selectorWasOpen) {
+    await click(locationField)
+    await until('!!' + query(options))
+  }
+  const menuOpen = Boolean(await hasLocationMenu())
+  const locationVisibility = menuOpen ? await evalJs(`[...document.querySelectorAll(${JSON.stringify(options)})].map(item => {
+    const rect = item.getBoundingClientRect()
+    const menu = item.closest('[role="listbox"]')?.getBoundingClientRect()
+    return { id: item.dataset.value, visible: Boolean(menu && rect.width > 0 && rect.height > 0 &&
+      rect.top >= menu.top - 1 && rect.bottom <= menu.bottom + 1) }
+  })`) : []
+  const selectedLocation = fieldPresent ? await evalJs(query(locationField) + '?.dataset.value') : null
+  if (fieldPresent) {
+    assert.ok(locationVisibility.some(item => item.id === selectedLocation && item.visible),
+      `The selected Group remains visible at ${width}px while its location selector is open`)
+  } else {
+    assert.equal(menuOpen, false, 'A single-location Launcher has no location menu')
+  }
+  const locationChecks = Array.isArray(receipt.locationVisibility) ? receipt.locationVisibility : []
+  locationChecks.push({ name, width, mode: fieldPresent ? 'multiple' : 'single', menuOpen, selectedLocation, options: locationVisibility })
+  receipt.locationVisibility = locationChecks
+  if (!keepLocationMenuOpen && fieldPresent && !selectorWasOpen) {
+    await click(locationField)
+    await until('!' + query(options))
+  }
   const { data } = await win.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true })
   const file = join(evidence!, name)
   await writeFile(file, Buffer.from(data, 'base64'))
@@ -400,10 +461,15 @@ app.whenReady().then(async () => {
       assert.equal(launches.length, 0)
       await open('Beta')
       await enter('Independent new task')
+      await click(locationField)
+      await until('!!' + query(options))
+      recordLocationMode('independent-launch', 'multiple')
       receipt.visual = [
-        await capture('focus-independent-launch-wide-dark.png', 1440, 'dark'),
-        await capture('focus-independent-launch-narrow-light.png', 980, 'light')
+        await capture('focus-independent-launch-wide-dark.png', 1440, 'dark', true),
+        await capture('focus-independent-launch-narrow-light.png', 980, 'light', true)
       ]
+      await click(locationField)
+      await until('!' + query(options))
       await click(panel + launchButton)
       await wait(() => launches.length === 1, 'independent creation reaches Main')
       const fresh = launches[0]!
