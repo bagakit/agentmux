@@ -1,13 +1,27 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { projectCatalog, type ProjectGraph, type ProjectTopicFact } from '@agentmux/core/spatial-graph'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import { categoryResource } from '@agentmux/host/topic-categories'
+import { categoryResource, isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
+import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { matchesSpaceQuery } from './space-tree-navigation'
 import { useAppStore } from '../store'
 import type { NavigationState } from './desktop-focus-navigation'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import { workbenchNavigationSources } from './workbench-navigation-catalog'
+
+/** Project membership can be unknown even when the original Topic is readable. */
+export function visibleManagedTopics(workspace: WorkspaceRecord, topics: readonly ScratchTopicSnapshot[] | null | undefined,
+  bindings: NavigationState['spaceZoneBindings'], spaceId?: string) {
+  if (!topics) return null
+  const visible = new Map<string, ScratchTopicSnapshot>()
+  for (const topic of topics) {
+    const address = originalTopicAddress(workspace, topic, bindings)
+    const binding = address ? bindings[address.zoneId] : undefined
+    if (isTopicVisibleInBinding(topic, binding, bindings, spaceId)) visible.set(topic.id, topic)
+  }
+  return visible
+}
 
 type Sources = ReturnType<typeof workbenchNavigationSources>
 const projections = new WeakMap<Sources, ReturnType<typeof projectNavigation>>()

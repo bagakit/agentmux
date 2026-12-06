@@ -11,13 +11,12 @@ import { useScratchTopics } from '../hooks/useScratchTopics'
 import { useTopicSessions, useTopicSessionPaths } from '../lib/topic-session-subscriptions'
 import { scratchMoteTopics, scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { activeTopicIdFromLayout } from '../lib/scratch-topic-layout'
-import { isKnowledgeTopicInBindings } from '@agentmux/host/topic-categories'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { orderTopics, partitionPinned } from '../lib/topic-order'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { useAppStore } from '../store'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
-import { directoryTopicLabel, matchesDirectoryTopic, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
+import { directoryTopicLabel, matchesDirectoryTopic, openDirectoryTopic, useDesktopProjectCatalog, visibleManagedTopics } from '../lib/project-topic-navigation'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import { topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -66,7 +65,8 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const current = selection?.workspaceId === workspace.id ? selection.topicId : layout ? activeTopicIdFromLayout(layout, tabs) : undefined
   const filtering = Boolean(query.trim())
   // One pass through Sessions, using the same host/path owner predicate as the Board.
-  const entries = useMemo(() => topics?.filter(topic => isKnowledgeTopicInBindings(topic, bindings)) ?? [], [topics, bindings])
+  const entries = useMemo(() => Array.from(visibleManagedTopics(workspace, topics, bindings)?.values() ?? []),
+    [workspace, topics, bindings])
   const motes = useMemo(() => scratchMoteTopics(topics), [topics])
   const sessionPaths = useTopicSessionPaths(workspace, motes)
   const topicPaths = useMemo(() => motes.flatMap(topic => sessionPaths.get(topic.id) ?? []), [motes, sessionPaths])
@@ -240,7 +240,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
     const label = 'All Topics', key = 'space:topics', heading = label
     const expanded = filtering || collapsedGroups[key] !== true
     return <nav className="space-section space-topics-section" aria-label={heading}>
-      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={filtering ? results.length : entries.length - uncategorized.size + catalog.directories.length} icon={<ThemeObjectTopicIcon size={14} />}
+      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={filtering ? results.length : entries.length + catalog.directories.length} icon={<ThemeObjectTopicIcon size={14} />}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
         onOpen={() => void openOverview()} navigationId={key} collapsible={false} /></div>
       {results.map(result => <div key={result.id} className="project-rail-entry" data-space-entry>

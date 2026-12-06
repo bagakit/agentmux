@@ -1,11 +1,10 @@
 import { useProjectTopicLifecycle } from './ProjectTopicLifecycleMenu'
-import { directoryTopicLabel, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
+import { directoryTopicLabel, openDirectoryTopic, useDesktopProjectCatalog, visibleManagedTopics } from '../lib/project-topic-navigation'
 import { InlineRenameField } from '@agentmux/client-ui/components/InlineRenameField'
 import { formatZoneAddress } from '@agentmux/core/sharing'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { usePathDisplay } from '../hooks/usePathDisplay'
-import { isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -132,16 +131,12 @@ export function WorkspaceTopicsPanel({
   // 文件系统仍是 Topic 存在与否的真相；用户顺序只决定怎么排。
   // 先 orderTopics 定拖拽序，再 partitionPinned 把 pin 的提到前面——是一次**分区**不是排序：
   // pin 段按 pin 的先后、未 pin 段保留拖拽序原样。两者组合而不是取代（见 topic-order.ts）。
-  const userTopics = useMemo(() => topics?.filter(topic => {
-    const address = originalTopicAddress(workspace, topic, bindings)
-    const original = address ? bindings[address.zoneId] : undefined
-    return isTopicVisibleInBinding(topic, original, bindings, categorySpaceId)
-  }) ?? null, [topics, bindings, categorySpaceId, workspace])
+  const byId = useMemo(() => visibleManagedTopics(workspace, topics, bindings, categorySpaceId),
+    [topics, bindings, categorySpaceId, workspace])
   const projected = useMemo(() => {
-    if (!userTopics) return null
-    const byId = new Map(userTopics.map(topic => [topic.id, topic]))
+    if (!byId) return null
     return partitionPinned(orderTopics([...byId.keys()], topicOrder), pinnedTopics).flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
-  }, [userTopics, topicOrder, pinnedTopics])
+  }, [byId, topicOrder, pinnedTopics])
   const catalog = useDesktopProjectCatalog()
   const lifecycle = useProjectTopicLifecycle()
   const directories = useMemo(() => categorySpaceId === undefined ? catalog.directories
