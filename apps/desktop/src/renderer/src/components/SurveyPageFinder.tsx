@@ -1,21 +1,22 @@
 import { useEffect, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxSurveyPageReference as Page } from '@agentmux/core/control'
-import { surveyPageHints, surveyPageSite, surveyPageTitle } from '../lib/survey-page-labels'
+import { surveyPageHints, surveyPageSite, surveyPageTitle, type SurveyPageHint } from '../lib/survey-page-labels'
 import { surveyPageKey } from '../lib/survey-page-organization'
 import { surveyBrowserProfileMatch } from '../lib/survey-profile-view'
 import type { BrowserWorkbenchSurface, WorkbenchTab } from '../lib/workbench-tabs'
+import { SurveyPageFavicon } from './SurveyPageFavicon'
 import { SelectionField, type SelectionOption } from './SelectionField'
 
 const SearchIcon = semanticIconComponent('action.search')
-const BrowserIcon = semanticIconComponent('object.browser')
 
 type Props = {
   active: boolean
+  current: Page | null
   profileId: string | undefined
   pages: ReadonlyMap<Page, BrowserWorkbenchSurface | undefined>
   titles: ReadonlyMap<string, string>
-  hints: ReadonlyMap<string, string>
+  hints: ReadonlyMap<string, SurveyPageHint>
   tabsByZone: ReadonlyMap<string, readonly string[]>
   tabs: Readonly<Record<string, WorkbenchTab>>
   onPage(page: Page): void
@@ -32,8 +33,10 @@ function openPages(props: Props) {
     const value = surveyPageKey(page)
     if (choices.has(value)) return
     const label = surveyPageTitle(browser)
-    const description = [hints.get(value) ?? surveyPageSite(browser), research?.includes('://') ? '' : research].filter(Boolean).join(' · ')
-    choices.set(value, { value, label, description, select, icon: <BrowserIcon size={14} /> })
+    const hint = hints.get(value)
+    const detail = hint?.label ?? [hint?.ordinal && '#' + hint.ordinal, surveyPageSite(browser)].filter(Boolean).join(' · ')
+    const description = [detail, research?.includes('://') ? '' : research].filter(Boolean).join(' · ')
+    choices.set(value, { value, label, description, select, icon: <SurveyPageFavicon src={browser.faviconDataUrl} /> })
   }
   for (const [page, browser] of props.pages) {
     if (browser && matches(browser)) add(page, browser, () => props.onPage(page))
@@ -60,8 +63,10 @@ export function SurveyPageFinder(props: Props) {
   const [open, setOpen] = useState(false)
   useEffect(() => { if (!props.active) setOpen(false) }, [props.active])
   const choices = open && props.active ? openPages(props) : null
+  const current = choices && props.current ? surveyPageKey(props.current) : null
   return <div className="survey-page-finder">
-    <SelectionField label="Switch to an open page" placeholder="Switch to an open page" value={null} searchable
+    <SelectionField label="Switch to an open page" placeholder="Switch to an open page" searchable confirmSoleMatch
+      value={current && choices?.has(current) ? current : null}
       open={open && props.active} onOpenChange={setOpen} options={choices ? [...choices.values()] : []}
       onValueChange={key => choices?.get(key)?.select()} menuClassName="survey-profile-picker__menu"
       searchPlaceholder="Find by title, site or research"

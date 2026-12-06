@@ -804,7 +804,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   }, [sections, pageGrouping, ordinaryPages, pageBrowsers])
   function pageOptionsFor(page: SurveyPageSelection): SurveyItemOptionsProps {
     const browser = surveyPageOwner(tabs, page, catalog)?.surface
-    const hint = pageHints.get(surveyPageKey(page))
+    const hint = pageHints.get(surveyPageKey(page))?.label
     return { ...itemOptionsFor(undefined, browser ? <span>{browser.url}</span> : <span>Original Browser unconfirmed; its exact reference is retained.</span>),
       ...pinOptions(page), page, title: [surveyPageTitle(browser), hint].filter(Boolean).join(' · '), workspace: browser ? resourceWorkspaces.get(browser.workspaceId) ?? null : null,
       onMovePage: () => {
@@ -819,7 +819,8 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     pages={references} reorderable={reorderable} visible={visible && !controlsCoverPage} enabled={observeWork && !controlsCoverPage}
     state={page => {
       const reference = { kind: 'page' as const, ...page }
-      return { browser: pageBrowsers.get(page) ?? null, hint: pageHints.get(surveyPageKey(page)),
+      const hint = pageHints.get(surveyPageKey(page))
+      return { browser: pageBrowsers.get(page) ?? null, hint: hint?.label, ordinal: hint?.ordinal,
         regionUnconfirmed: Boolean(unconfirmedBrowserRegionIds?.has(page.regionId)),
         selected: !pageOpening && !!pageSelection && samePage(pageSelection, page), pinned: pinnedKeys.has(surveyPinKey(reference)), selection: selectionFor(reference) }
     }}
@@ -872,6 +873,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
             onChange={view => { intent.current += 1; setError(null); void useAppStore.getState().setSurveyProfileView(view).then(save => { if (save.reason) setError('The environment view is kept; saving is unconfirmed. ' + save.reason) }).catch(cause => setError(presentError(cause))) }}
             onRefresh={() => void browserProfiles.refresh()} />
           <SurveyPageFinder key={finderProfileId} active={visible && !controlsCoverPage} profileId={finderProfileId}
+            current={pageOpening ? null : pageSelection ?? currentBrowser}
             pages={pageBrowsers} hints={pageHints} titles={itemTitles} tabsByZone={tabsByZone} tabs={tabs}
             onPage={page => setSelection({ kind: 'page', ...page })} onResearch={chooseTab} />
         </div>
