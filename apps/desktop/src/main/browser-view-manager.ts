@@ -3123,8 +3123,8 @@ export class BrowserViewManager {
       warn: () => {
         if (this.entries.get(entry.id) !== entry || entry.view !== feedbackView || entry.activity.operation?.id !== operation.id) return
         const warning = 'Browser action feedback could not be displayed. The page and Agent remain usable; inspect the activity and run another action to retry the visual feedback.'
-        operation.warning ??= warning
-        entry.activity = { ...entry.activity, warning: entry.activity.warning ?? warning }
+        operation.warning = appendWarning(operation.warning, warning)
+        this.addCurrentOperationWarning(entry, feedbackView, operation, warning)
         this.emit(entry)
       } })
     entry.feedback = feedback
