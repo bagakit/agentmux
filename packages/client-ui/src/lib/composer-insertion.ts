@@ -112,9 +112,10 @@ export async function insertComposerContent(
     const prefix = options.separate && before && !/\s/u.test(before) ? ' ' : ''
     // Resolve the typing space against the live right edge, outside the image's upload span.
     const attachment = options.separate === 'attachment'
+    const attachmentValue = attachment ? value.trimEnd() : value
     const reuseSpace = attachment && after === ' '
     const needsSpace = attachment ? !reuseSpace : options.separate && after && !/\s/u.test(after) && !/\s$/u.test(value)
-    const content = parse(prefix + value + (needsSpace ? ' ' : ''))
+    const content = parse(prefix + attachmentValue + (needsSpace ? ' ' : ''))
     const edit = closeHistory(pendingInsertion.finish(replaceRange(state, content, range), previews))
     // Continuing to type before that space would extend a plain @path and break its image.
     if (reuseSpace && state.selection.from === from && state.selection.to === to)
