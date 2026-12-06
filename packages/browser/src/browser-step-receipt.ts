@@ -58,14 +58,17 @@ export function createBrowserStepReceipts(operation: BrowserOperation, owner: St
 function stepReceipt(operation: BrowserOperation, step: BrowserOperationStep, owner: StepOwner,
   updateWait?: (step: BrowserOperationStep) => Promise<void>) {
   const { journal, evidence } = owner
-  async function record(content: BrowserStepEvidenceContent, navigationId: string): Promise<boolean> {
+  async function record(content: BrowserStepEvidenceContent, navigationId: string, recovery = false): Promise<boolean> {
     if (!evidence) return false
     try {
       const reference = await recordBrowserStepEvidence(evidence, {
         operationId: operation.id, sequence: step.sequence, browserId: operation.browserId, navigationId
       }, content)
       step.evidence ??= []
-      step.evidence.push(reference)
+      // Recovery checkpoints arrive in progress order. Keep the final disposition first,
+      // ahead of earlier attempts and the generic failure diagnostic.
+      if (recovery) step.evidence.unshift(reference)
+      else step.evidence.push(reference)
       return true
     } catch {
       step.evidenceWarning = 'Step evidence could not be saved. The action result is retained; inspect the page and check local storage before recording again.'
@@ -120,5 +123,5 @@ function stepReceipt(operation: BrowserOperation, step: BrowserOperationStep, ow
     if (updateWait) await updateWait(step)
   }
 
-  return { finish, recordDiagnostic: (content: Diagnostic, navigationId: string) => record(content, navigationId) }
+  return { finish, recordRecovery: (content: Diagnostic, navigationId: string) => record(content, navigationId, true) }
 }

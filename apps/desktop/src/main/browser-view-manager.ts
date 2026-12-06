@@ -4465,7 +4465,7 @@ export class BrowserViewManager {
               recordTarget: (target, endpoint) => recordBrowserOperationTarget(step, target, endpoint)
             }),
             verify: () => this.verifyOutcome(entry.id, operation.id),
-            record: report => receipt.recordDiagnostic({ kind: 'diagnostic', code: 'page-call-failed',
+            record: report => receipt.recordRecovery({ kind: 'diagnostic', code: 'page-call-failed',
               message: `Local recovery for ${report.goal.kind} in saved version ${report.identity.version}: ${report.status}. Goal: ${report.goal.target ? `${report.goal.target.role} "${report.goal.target.name.slice(0, 256)}" (${report.goal.target.ordinal}/${report.goal.target.count})` : 'navigation'}; page: ${report.goal.page?.slice(0, 512) ?? 'unknown'}. Failure: ${report.failure.kind}; effects: ${report.failure.effects}. ${report.attempts.length}/${report.budget.attempts} attempts, ${report.elapsedMs}/${report.budget.timeMs} ms, ${report.outputBytes}/${report.budget.outputBytes} bytes. ${report.attempts.map(attempt => `Attempt ${attempt.number}: ${attempt.mode}, ${attempt.status}.`).join(' ')} Outcome evidence: ${report.outcome?.status ?? 'unavailable'}.`,
               nextAction: report.notice }, entry.navigationId)
           })
