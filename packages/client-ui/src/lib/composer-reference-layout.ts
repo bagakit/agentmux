@@ -31,6 +31,7 @@ function referenceLayout(editor: Editor) {
     if (outside()) editor.commands.scrollIntoView()
   }
   const observer = new ResizeObserver(revealCaret)
+  observer.observe(viewport)
   const gestures = ['wheel', 'touchmove', 'pointerdown']
   for (const event of gestures) viewport.addEventListener(event, startReading, { passive: true })
   let count = 0
