@@ -69,6 +69,29 @@ it('keeps private versions out of existing grants until the shared connector con
   expect((await f.owner.call('context.item',{source,sequence:3},person)).event).toEqual(deleted)
 })
 
+it('uses full and receiving defaults while a metadata grant only narrows the Mote reader',async()=>{
+  const f=fixture()
+  f.collect.mockResolvedValueOnce(page('shared',message('full')))
+    .mockResolvedValueOnce(page('metadata',message('metadata')))
+  await f.owner.call('context.subscribe',grant,person)
+  const defaultGrant=(await f.owner.call('context.ls',{target},person)).subscriptions[0]!
+  expect(defaultGrant).toMatchObject({receiving:true,active:true})
+  expect(defaultGrant.scope).toBeUndefined()
+  await f.owner.call('context.sync',input,agent)
+  expect((await f.owner.call('context.events',input,agent)).events[0]!.text).toBe('X'.repeat(240))
+  expect((await f.owner.call('context.read',{...input,sequence:1},agent)).event.text).toHaveLength(560)
+
+  const metadataSource={...source,channelId:'metadata-room'}
+  const metadata={...grant,subscriptionId:'metadata',source:metadataSource,scope:{read:'metadata' as const}}
+  await f.owner.call('context.source',{...settings,source:metadataSource},person)
+  await f.owner.call('context.subscribe',metadata,person)
+  await f.owner.call('context.sync',{subscriptionId:'metadata'},agent)
+  const metadataEvents=(await f.owner.call('context.events',{subscriptionId:'metadata'},agent)).events
+  expect(metadataEvents[0]).toMatchObject({id:'metadata',text:''})
+  await expect(f.owner.call('context.read',{subscriptionId:'metadata',sequence:1},agent)).rejects.toThrow()
+  expect((await f.owner.call('context.history',{source:metadataSource},person)).events[0]!.text).toBe('X'.repeat(240))
+})
+
 it('revoking the last subscription cannot create personal authority, and an explicit opt-in survives independent revoke',async()=>{
   const f=fixture()
   await f.owner.call('context.subscribe',grant,person)

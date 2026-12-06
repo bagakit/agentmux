@@ -142,6 +142,18 @@ it('requires verified user and explicit chat, reads the original grant back and 
   expect(dom.container.textContent).toContain('No conversations shared')
 })
 
+it('states that Mote reading metadata does not change Host retention', async () => {
+  await render(<Access {...props} />)
+  await chooseAccount()
+  await click('Enter ID')
+  await type('oc_new')
+  expect(dom.container.querySelector('[data-context-boundary="retention"]')?.textContent)
+    .toContain('Host may keep full messages locally')
+  expect(dom.container.querySelector('[data-context-boundary="retention"]')?.textContent)
+    .toContain('metadata only')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Start receiving now"]')?.checked).toBe(false)
+})
+
 it('reads one selected page only, syncs the original source explicitly and keeps the Mote review position independent', async () => {
   await render(<Subscriptions {...props} />)
   expect(calls).toHaveLength(1)
