@@ -441,7 +441,13 @@ export function createWorkspaceAgentContextsSelector() {
     return result
   }
 }
-export type FocusProjection = { contexts: FocusContext[]; laneContexts: FocusContext[]; coordinationContexts: FocusContext[] }
+export type FocusProjection = {
+  contexts: FocusContext[]
+  laneContexts: FocusContext[]
+  coordinationContexts: FocusContext[]
+  /** The Store's one-slot proof translated to the filtered row, without retaining earlier projections. */
+  replacement?: { before: WeakRef<FocusProjection>; group: 'contexts' | 'coordinationContexts'; row: number }
+}
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean { return a.length === b.length && a.every((item, index) => item === b[index]) }
 export function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
   // Source workspaces can be fresh projections of the same original resource.
@@ -615,7 +621,9 @@ function createFocusProjectionCache() {
     const laneContexts = publish(result.laneContexts, laneRows)
     const coordinationContexts = publish(result.coordinationContexts, coordinationRows)
     if (contexts !== result.contexts || laneContexts !== result.laneContexts || coordinationContexts !== result.coordinationContexts) {
-      result = { contexts, laneContexts, coordinationContexts }
+      result = { contexts, laneContexts, coordinationContexts, ...(row !== undefined && {
+        replacement: { before: new WeakRef(result), group: rows.length ? 'contexts' : 'coordinationContexts', row }
+      }) }
     }
     previous = focusInputs(input)
     previousMode = mode

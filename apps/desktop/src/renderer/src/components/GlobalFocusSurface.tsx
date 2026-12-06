@@ -193,7 +193,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }
   const filtering = Boolean(trimmedQuery || filters.projects.length || filters.states.length || filters.types.length || filters.interactionMinutes !== undefined)
   const contextSelector = useMemo(createFocusProjectionSelector, [])
-  const {contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts} = useAppStore(state => contextSelector(state, addressingVisible, trimmedQuery ? 'full' : 'metadata', mapMode || filtering || inspectingFilters))
+  const focusProjection = useAppStore(state => contextSelector(state, addressingVisible, trimmedQuery ? 'full' : 'metadata', mapMode || filtering || inspectingFilters))
+  const { contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts } = focusProjection
   const [sourceChoices, setSourceChoices] = useState<{ locations: FocusContextAccess['locations']; choose(location: FocusContextAccess['locations'][number]): void } | null>(null)
   const chooseSourceLocation = useCallback((request: NonNullable<typeof sourceChoices>) => {
     dismissProjectLauncher(); setSourceChoices(request)
@@ -453,7 +454,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const contextIdentities = useMemo(() => {
     // Only ordinary and coordination Sessions have local Region execution
     // references. Source positions (including aliases) come from their owner.
-    if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, [...ordinaryRows, ...coordinationContexts], config, layouts, agentRegionExecution, locationsKnown, originalGraph)
+    if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, focusProjection, config, layouts, agentRegionExecution, locationsKnown, originalGraph)
     if (!sourceFacts.identities.size) return lastIdentities.current
     const merged = new Map(lastIdentities.current)
     for (const [key, identity] of sourceFacts.identities) {
@@ -464,7 +465,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         locations: { status: unique.length ? 'confirmed' : identity.locations.status, occurrences: unique } })
     }
     return merged
-  }, [sourceFacts.identities, visible, identitySelector, navigationCatalog, tabs, ordinaryRows, coordinationContexts, config?.executors, config?.appearance.agentAvatars, config?.workspaces, layouts, locationsKnown, originalGraph])
+  }, [sourceFacts.identities, visible, identitySelector, navigationCatalog, tabs, focusProjection, config?.executors, config?.appearance.agentAvatars, config?.workspaces, layouts, locationsKnown, originalGraph])
   const allLanes = useMemo(() => deriveFocusProjectLanes([...ordinaryLaneContexts, ...sourceFacts.contexts], config, facts, contextIdentities, Date.now(), topicSnapshots),
     [ordinaryLaneContexts, sourceFacts.laneRevision, config, facts, topicSnapshots, contextIdentities])
   observedProjectLanes.current = allLanes

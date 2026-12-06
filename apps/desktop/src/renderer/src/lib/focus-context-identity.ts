@@ -3,7 +3,8 @@ import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { AppConfig } from '../../../shared/contracts'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import type { WorkbenchTabDetail } from '../components/WorkbenchTopology'
-import type { FocusContext } from './focus-context'
+import { sameAgentControl } from './agent-menu-target'
+import type { FocusContext, FocusProjection } from './focus-context'
 import { topicTabRegionCells } from './scratch-topic-layout'
 import { tabDisplayName, type WorkbenchNavigationTabs } from './workbench-tabs'
 
@@ -87,6 +88,35 @@ export function focusContextAtRegion(candidates: readonly FocusContext[], refere
   return matches.length === 1 ? matches[0]! : null
 }
 
+type FocusRows = readonly FocusContext[] | FocusProjection
+const allRows = (source: FocusRows) => 'contexts' in source ? [...source.contexts, ...source.coordinationContexts] : source
+
+function sameRegionCandidate(before: FocusContext, next: FocusContext) {
+  return before.kind === next.kind && before.id === next.id && before.hostId === next.hostId &&
+    (before.control === next.control || Boolean(before.control && next.control && sameAgentControl(before.control, next.control)))
+}
+
+/** Return only the changed presentations when the original Region candidates are still identical. */
+function presentationChanges(before: FocusRows, next: FocusRows): FocusContext[] | undefined {
+  if (before === next) return []
+  if ('contexts' in before && 'contexts' in next && next.replacement?.before.deref() === before) {
+    const { group, row } = next.replacement
+    const changed = next[group][row]!
+    return sameRegionCandidate(before[group][row]!, changed) ? [changed] : undefined
+  }
+  // Other surfaces supply plain arrays. Skipped observations also need a full comparison.
+  const previous = allRows(before), current = allRows(next)
+  if (previous.length !== current.length) return
+  const updates: FocusContext[] = []
+  for (let index = 0; index < current.length; index++) {
+    const row = current[index]!, held = previous[index]!
+    if (row === held) continue
+    if (!sameRegionCandidate(held, row)) return
+    updates.push(row)
+  }
+  return updates
+}
+
 /**
  * One bounded projection at the Focus surface, using existing membership and Core
  * execution identities. Missing facts only omit the optional position decoration;
@@ -95,18 +125,33 @@ export function focusContextAtRegion(candidates: readonly FocusContext[], refere
 export function createFocusContextIdentitySelector() {
   let tabCache = new Map<string, Cached<WorkbenchTabDetail>>()
   let subjectCache = new Map<string, Cached<FocusContextIdentity>>()
-  let previousResult: ReadonlyMap<string, FocusContextIdentity> = new Map()
+  let previousResult = new Map<string, FocusContextIdentity>()
+  let appearance: readonly unknown[] = []
   let locationCache: { inputs: readonly unknown[]; positions: Map<string, Map<string, Position>>;
+    source: FocusRows; contextsByKey: Map<string, FocusContext>; unique: boolean;
     occurrences: Map<string, Set<string>>; relations: Map<string, FocusContextOccurrence[]>;
     subjectsByRegion: Map<string, string>; unconfirmed: Set<string>; resources: ReturnType<typeof boundFolderResources> } | undefined
   return (catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigationTabs,
-    contexts: readonly FocusContext[], config: AppConfig | null, layouts: Readonly<Record<string, WorkspaceLayout>>,
+    source: FocusRows, config: AppConfig | null, layouts: Readonly<Record<string, WorkspaceLayout>>,
     executionFor: FocusRegionExecution, locationsKnown = false, originalGraph?: AgentMuxSpatialGraph | null): ReadonlyMap<string, FocusContextIdentity> => {
     const executors = config?.executors, retainedAvatars = config?.appearance.agentAvatars
-    const contextsByKey = new Map(contexts.map(context => [focusContextIdentityKey(context.hostId, context.id), context]))
-    const signature = contexts.map(context => JSON.stringify([context.hostId, context.id, context.control?.agentSessionId, context.control?.run.runId])).sort().join('\n')
-    const inputs = [catalog, tabs, layouts, config?.workspaces, signature, executionFor, locationsKnown, originalGraph]
-    if (!locationCache || !same(locationCache.inputs, inputs)) {
+    const inputs = [catalog, tabs, layouts, config?.workspaces, executionFor, locationsKnown, originalGraph]
+    const updates = locationCache?.unique && same(locationCache.inputs, inputs) ? presentationChanges(locationCache.source, source) : undefined
+    const changedSubjects = new Set<string>()
+    if (locationCache && updates) {
+      for (const row of updates) {
+        const key = focusContextIdentityKey(row.hostId, row.id)
+        const held = locationCache.contextsByKey.get(key)!
+        locationCache.contextsByKey.set(key, row)
+        // Only the title, activity and avatar enter the Tab details below.
+        if (held.name === row.name && held.detail === row.detail && held.state === row.state &&
+          held.providerId === row.providerId && held.executorId === row.executorId) continue
+        changedSubjects.add(key)
+      }
+      locationCache.source = source
+    } else {
+      const contexts = allRows(source)
+      const contextsByKey = new Map(contexts.map(context => [focusContextIdentityKey(context.hostId, context.id), context]))
       const regions = new Map(catalog.regions.map(region => [JSON.stringify([region.tabId, region.regionId]), region]))
       const subjectsByRegion = new Map<string, string>(), unconfirmed = new Set<string>()
       const contextsById = new Map<string, FocusContext[]>()
@@ -154,16 +199,29 @@ export function createFocusContextIdentitySelector() {
         const position = subjectPositions.get(occurrenceKey) ?? { tabId: location.tabId, regionIds: new Set<string>(), ...(locationLabel ? { locationLabel } : {}) }
         position.regionIds.add(location.regionId); subjectPositions.set(occurrenceKey, position); positions.set(subject, subjectPositions)
       }
-      locationCache = { inputs, positions, occurrences, relations, subjectsByRegion, unconfirmed, resources: boundFolderResources(originalGraph) }
+      locationCache = { inputs, source, contextsByKey, unique: contextsByKey.size === contexts.length,
+        positions, occurrences, relations, subjectsByRegion, unconfirmed, resources: boundFolderResources(originalGraph) }
     }
-    const { positions, occurrences, relations, subjectsByRegion, unconfirmed } = locationCache
-    const contextForRegion = new Map([...subjectsByRegion].map(([key, subject]) => [key, contextsByKey.get(subject)!]))
-    const nextTabs = new Map<string, Cached<WorkbenchTabDetail>>()
-    for (const subjectPositions of positions.values()) for (const { tabId } of subjectPositions.values()) {
-      if (nextTabs.has(tabId)) continue
+    const { positions, occurrences, relations, subjectsByRegion, unconfirmed, contextsByKey } = locationCache
+    const nextAppearance = [executors, retainedAvatars]
+    const partial = updates && same(appearance, nextAppearance)
+    appearance = nextAppearance
+    if (partial && !changedSubjects.size) return previousResult
+    const nextTabs = partial ? tabCache : new Map<string, Cached<WorkbenchTabDetail>>()
+    const tabIds = new Set<string>(), affected = new Set<string>()
+    for (const subject of partial ? changedSubjects : positions.keys()) {
+      for (const { tabId } of positions.get(subject)?.values() ?? []) tabIds.add(tabId)
+    }
+    for (const tabId of tabIds) {
       const tab = tabs[tabId]!
       const cells = topicTabRegionCells(tab)
-      const held = cells.map(cell => contextForRegion.get(JSON.stringify([tabId, cell.regionId])))
+      const held = cells.map(cell => {
+        const subject = subjectsByRegion.get(JSON.stringify([tabId, cell.regionId]))
+        if (!subject) return undefined
+        // Every card sharing this Tab displays the same live Region details.
+        if (partial) affected.add(subject)
+        return contextsByKey.get(subject)
+      })
       const dependencies = [tab, executors, retainedAvatars, ...held], previous = tabCache.get(tabId)
       if (previous && same(previous.dependencies, dependencies)) { nextTabs.set(tabId, previous); continue }
       const details = cells.map((cell, index) => {
@@ -184,10 +242,12 @@ export function createFocusContextIdentitySelector() {
         } }) }
       nextTabs.set(tabId, { dependencies, value })
     }
-    const nextSubjects = new Map<string, Cached<FocusContextIdentity>>()
-    const result = new Map<string, FocusContextIdentity>()
-    for (const [subject, subjectPositions] of positions) {
+    if (partial && !affected.size) return previousResult
+    const nextSubjects = partial ? subjectCache : new Map<string, Cached<FocusContextIdentity>>()
+    const result = partial ? new Map(previousResult) : new Map<string, FocusContextIdentity>()
+    for (const subject of partial ? affected : positions.keys()) {
       if (unconfirmed.has(subject)) continue
+      const subjectPositions = positions.get(subject)!
       const occurrenceCount = occurrences.get(subject)!.size
       const subjectRelations = relations.get(subject)!
       const dependencies = [occurrenceCount, JSON.stringify(subjectRelations), ...[...subjectPositions].flatMap(([occurrenceKey, { tabId, regionIds: ids, locationLabel }]) => [occurrenceKey, locationLabel, nextTabs.get(tabId)!.value, ...ids])]
@@ -198,6 +258,10 @@ export function createFocusContextIdentitySelector() {
           locations: previous?.value.locations.status === 'confirmed' && previous.value.locations.occurrences === subjectRelations
             ? previous.value.locations : { status: 'confirmed' as const, occurrences: subjectRelations } }
       nextSubjects.set(subject, { dependencies, value }); result.set(subject, value)
+    }
+    if (partial) {
+      previousResult = result
+      return result
     }
     for (const [subject, context] of contextsByKey) {
       if (result.has(subject)) continue
