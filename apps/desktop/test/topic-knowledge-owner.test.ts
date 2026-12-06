@@ -150,6 +150,13 @@ describe('Topic knowledge content owner uses original files and Core membership'
     }, onChange: listener => f.state.subscribe(listener) }, error => warnings.push(error))
     const saved = (await persistence.read())!, disconnect = persistence.connect(() => {})
     try {
+      if (timing === 'already registered') {
+        expect(saved.graph.resources['zone:' + zoneId]).not.toHaveProperty('topicId')
+        const retried = await f.owner.call('topic.create', { topicId, title: 'Do not replace' })
+        expect(retried.topic).toMatchObject({ zoneId, title: 'Readable draft', contentKind: 'topic' })
+        expect((await f.owner.call('topic.inspect', { topicId })).topic).toEqual(retried.topic)
+        expect(await f.state.read()).toEqual(saved)
+      }
       const topics = await f.owner.listDirectoryTopics(f.workspace)
       const observed = topics.find(topic => topic.id === topicId)!
       expect(observed.title).toBe('Readable draft')
