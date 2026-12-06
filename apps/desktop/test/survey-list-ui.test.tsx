@@ -125,6 +125,27 @@ function unchanged(before: ReturnType<typeof protectedFacts>, selection = fixtur
   expect(protectedFacts()).toEqual(before); expect(useAppStore.getState().surveyZoneSelection).toBe(selection); fixture.noLifecycle()
 }
 
+it('reveals a selected research or its closed heading without opening the group', async () => {
+  const tree = groups()
+  tree.groups[1]!.collapsed = true
+  useAppStore.setState({ surveyOrganization: tree })
+  await render()
+  const list = dom.container.querySelector<HTMLElement>('.survey-page-list')!
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 160, 120))
+  const heading = button('Expand survey group: Second group')
+  vi.spyOn(heading, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 270, 160, 30))
+  vi.spyOn(row(1), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 320, 160, 40))
+  const member = { tabId: 'survey-tab-1', regionId: 'survey-region-1' }
+  await act(async () => useAppStore.getState().setSurveyZoneSelection({ zoneId: fixture.zones[1]!, selection: [member], active: member }))
+  await vi.waitFor(() => expect(list.scrollTop).toBe(180))
+  expect(heading.getAttribute('aria-expanded')).toBe('false')
+  list.scrollTop = 0
+  await click(heading)
+  await vi.waitFor(() => expect(list.scrollTop).toBe(240))
+  expect(row(1).dataset.selected).toBe('true')
+  fixture.noLifecycle()
+})
+
 it('[survey-list-ui] actual App item menus create, rename, collapse, move and dissolve one client group without replacing the selected workface', async () => {
   await render(); const before = protectedFacts(), selected = useAppStore.getState().surveyZoneSelection
   const terminal = dom.container.querySelector<HTMLTextAreaElement>('[data-original-terminal="survey-session-0"]')!

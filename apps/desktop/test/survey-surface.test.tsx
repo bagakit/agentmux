@@ -2413,15 +2413,22 @@ it('[survey-item-actions] shows every original Tab favicon in workface order and
   await renderApp(); await enterSurvey(); await choose()
   const row = surveyRow(originalZoneId()), columns = [...row.querySelectorAll<HTMLButtonElement>('[data-survey-tab-id]')]
   expect(columns.map(column => column.dataset.surveyTabId)).toEqual([mixed.id, third.id, second.id])
-  expect(columns[0]!.querySelectorAll('.workbench-tab__marks > *')).toHaveLength(3)
-  expect(columns[0]!.querySelector('.workbench-tab__agent-mark')).not.toBeNull()
+  const regions = [...columns[0]!.querySelectorAll<HTMLElement>('.survey-tab-preview__region')]
+  expect(regions.map(region => region.dataset.regionId).sort()).toEqual(Object.keys(mixed.regions).sort())
+  expect(regions.filter(region => region.dataset.regionKind === 'browser')).toHaveLength(2)
+  expect(columns[0]!.querySelector('.survey-tab-column__marks .workbench-tab__agent-mark')).not.toBeNull()
   expect(columns[1]!.querySelector('img'), 'third Tab retains its original favicon').not.toBeNull()
   expect(columns[2]!.querySelector('img'), 'second Tab retains its original favicon').not.toBeNull()
   expect(columns[1]!.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,BB==')
   expect(columns[2]!.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,AA==')
   expect(columns[2]!.querySelector('.survey-tab-label > span:first-child')?.textContent).toBe('Source B')
   const before = useAppStore.getState()
+  const list = row.closest<HTMLElement>('.survey-page-list')!
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 160, 120))
+  vi.spyOn(columns[2]!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 240, 80, 64))
+  list.scrollTop = 0
   await act(async () => columns[2]!.click())
+  await vi.waitFor(() => expect(list.scrollTop).toBe(184))
   expect(useAppStore.getState().surveyZoneSelection!.active).toEqual({ tabId: second.id, regionId: pageB.regionId })
   expect(columns[2]!.getAttribute('aria-current')).toBe('true')
   expect(useAppStore.getState().tabs).toBe(before.tabs); expect(useAppStore.getState().layouts).toBe(before.layouts)
