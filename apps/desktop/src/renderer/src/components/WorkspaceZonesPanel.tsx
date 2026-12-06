@@ -11,6 +11,7 @@ import { SelectorListHeader, SelectorRow } from './SelectorList'
 import { ProjectViewLinks } from './ProjectViewLinks'
 import { useZoneWorktrees } from '../hooks/useZoneWorktrees'
 import { directoryStatus, folderInventoryWorkspace, unrepresentedWorktrees, worktreeKind } from '../lib/zone-worktree-observation'
+import { projectNavigationLabel, projectNavigationView } from '../lib/project-navigation'
 
 const FolderIcon = semanticIconComponent('object.folder')
 const TopicIcon = semanticIconComponent('object.topic')
@@ -43,7 +44,9 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
   const [titleDraft, setTitleDraft] = useState('')
   const [pending, setPending] = useState(false)
   const source = context.zones.find(zone => zone.zoneId === context.selectedZoneId)
-  const topics = view ?? Boolean(source?.projectTopic || git.snapshot?.kind === 'not-a-git-repository')
+  const navigationView = projectNavigationView(view, git.snapshot)
+  const topics = navigationView === 'topics'
+  const navigationLabel = projectNavigationLabel(navigationView, git.snapshot)
   // Keep the original directory usable as the starting point before the first Topic.
   const topicZones = useMemo(() => context.zones.filter(zone => zone.projectTopic), [context.zones])
   const duplicates = useMemo(() => {
@@ -141,8 +144,8 @@ export const WorkspaceZonesPanel = memo(function WorkspaceZonesPanel({ workspace
   if (!visible) return null
   return <section ref={panel} className="workspace-zones-panel" aria-label="Zones">
     <div className="project-zone-views" role="group" aria-label="Project views">
-      <button type="button" aria-pressed={!topics} onClick={() => chooseView(false)}>Directories</button>
-      <button type="button" aria-pressed={topics} onClick={() => chooseView(true)}>Topics</button>
+      <button type="button" aria-pressed={!topics} onClick={() => chooseView(false)}>{navigationView === 'directories' ? navigationLabel : 'Directories'}</button>
+      <button type="button" aria-pressed={topics} onClick={() => chooseView(true)}>{navigationView === 'topics' ? navigationLabel : 'Topics'}</button>
       <button type="button" aria-label="New project Topic" disabled={pending} title="New project Topic" onClick={() => {
         if (!source?.directoryPath || !source.hostId || source.kind === 'home' || source.kind === 'unknown') {
           useAppStore.getState().reportError(new Error('Select a saved project directory to start a Topic. Your current work is kept.'))
