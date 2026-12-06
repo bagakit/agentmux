@@ -62,6 +62,17 @@ it('previews the draft through shared records without writing, then saves the Co
     expect(shown('[data-native-record-id="peer"]')).toBe(false)
     await click('[data-reading-choice="collaboration"] input')
     expect(shown('[data-native-record-id="peer"]'), 'draft-preference-must-reach-real-shared-preview').toBe(true)
+    const disclosure = '[data-native-record-id="peer"] button[aria-expanded]'
+    expect(preview().querySelector(disclosure)?.getAttribute('aria-label')).toBe('Expand Subagent Reviewer')
+    await click('[data-conversation-preview="reading"] ' + disclosure)
+    expect(preview().querySelector(disclosure)?.getAttribute('aria-label')).toBe('Collapse Subagent Reviewer')
+    expect(preview().querySelector('[data-native-record-id="peer"]')?.textContent).toContain('SenderReviewerRecipientAgent')
+    const snapshot = '[data-conversation-preview="reading"] [data-captured-reply-observation] button[aria-expanded]'
+    const snapshotButton = host.querySelector<HTMLButtonElement>(snapshot)!
+    expect(snapshotButton.textContent).toContain('Reply snapshot')
+    expect(snapshotButton.textContent).toContain('Show original')
+    await click(snapshot)
+    expect(snapshotButton.getAttribute('aria-label')).toBe('Collapse reply snapshot')
     expect(shown('[data-native-step-id="system"]')).toBe(false)
     await click('[data-receipt-choice="hide"] input')
     expect(preview().textContent).not.toMatch(/执行过程|条已加载/)
