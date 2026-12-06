@@ -1,6 +1,30 @@
 import type { GitWorktreesResult } from '@agentmux/git/types'
+import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 
 export type ProjectNavigationView = 'directories' | 'topics'
+export type ProjectLocationChoice = Pick<AgentMuxSpaceCatalog['locations'][number],
+  'displayWorkspaceId' | 'groupId' | 'tabId' | 'regionId'>
+
+export function projectWorkfaceLocations(
+  catalog: AgentMuxSpaceCatalog,
+  target: { spaceId: string; zoneId: string }
+): ProjectLocationChoice[] {
+  const seen = new Set<string>()
+  return catalog.locations
+    .filter(location => location.spaceId === target.spaceId && location.zoneId === target.zoneId)
+    .map(location => ({
+      displayWorkspaceId: location.displayWorkspaceId,
+      groupId: location.groupId,
+      tabId: location.tabId,
+      regionId: location.regionId
+    }))
+    .filter(location => {
+      const key = JSON.stringify([location.displayWorkspaceId, location.groupId, location.tabId, location.regionId])
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
 
 /**
  * A saved preference is presentation state. Without one, Git projects start from

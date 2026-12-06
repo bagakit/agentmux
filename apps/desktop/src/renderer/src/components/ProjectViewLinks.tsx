@@ -10,6 +10,8 @@ import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { desktopBindingsFromSpatial } from '../lib/desktop-spatial-state'
 import { defaultWorktreePath, workspaceProjectId } from '../lib/workspace-projects'
+import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
+import { projectWorkfaceLocations, type ProjectLocationChoice } from '../lib/project-navigation'
 import { workspaceZoneContext, type WorkspaceZoneContext } from '../lib/workspace-zone-context'
 import { spatialSources, workspaceZoneId } from '../../../shared/space-addresses'
 import { useAppStore } from '../store'
@@ -54,6 +56,12 @@ type TrialResourceExpectation = {
   repoPath: string
   path: string
   branch: string
+}
+
+type PendingProjectLocation = {
+  destination: Resource
+  share: 'workface'
+  choices: ProjectLocationChoice[]
 }
 
 function assertTrialResource(resource: TrialState['resource'], expected: TrialResourceExpectation): asserts resource is NonNullable<TrialState['resource']> {
@@ -115,6 +123,7 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
   const [notice, setNotice] = useState<string>()
   const [trial, setTrial] = useState<TrialState>()
   const [trialSaving, setTrialSaving] = useState(false)
+  const [pendingLocation, setPendingLocation] = useState<PendingProjectLocation>()
   const active = useRef(false)
   useLayoutEffect(() => { active.current = true; return () => { active.current = false } }, [])
   const scope = { spaceId, topicZoneId: source.zoneId }
@@ -184,7 +193,22 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
     }
   }
 
-  async function jump(destination?: Resource, share: 'files' | 'workface' = 'workface'): Promise<boolean> {
+  function locationChoices(state: ReturnType<typeof useAppStore.getState>, destination: Resource): ProjectLocationChoice[] {
+    return projectWorkfaceLocations(workbenchSelectionCatalog(state), {
+      spaceId: destination.targetSpaceId,
+      zoneId: destination.zoneId
+    })
+  }
+
+  function locationChoiceLabel(choice: ProjectLocationChoice): string {
+    const state = useAppStore.getState()
+    const tab = state.tabs[choice.tabId]
+    const workspace = state.config?.workspaces.find(item => item.id === choice.displayWorkspaceId)
+    return [workspace?.name ?? choice.displayWorkspaceId, `Group ${choice.groupId}`, tab?.name ?? `Tab ${choice.tabId}`].join(' · ')
+  }
+
+  async function jump(destination?: Resource, share: 'files' | 'workface' = 'workface',
+    exactLocation?: ProjectLocationChoice): Promise<boolean> {
     try {
       const state = verify(destination)
       const from = state.workbenchSpaceSelection
@@ -193,6 +217,11 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
       const destinationSpaceId = destination?.targetSpaceId ?? origin?.spaceId ?? spaceId
       if (!zoneId || !from || from.zoneId !== source.zoneId && !returning)
         throw new Error('Select the original view before navigating.')
+      const exactLocations = destination && share === 'workface' ? locationChoices(state, destination) : []
+      if (destination && share === 'workface' && !exactLocation && exactLocations.length > 1) {
+        setPendingLocation({ destination, share, choices: exactLocations })
+        return false
+      }
       const currentTrail = useAppStore.getState().projectViewTrail
       const history = returning ? currentTrail : []
       const resource = address(source, state.config?.workspaces.find(value => value.id === source.workspaceId), spaceId)
@@ -227,7 +256,8 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
       }
       const navigation = state.executeControl({ schemaVersion: 5, requestId: mintObjectId(), operation: 'focus', inputPolicy: 'preserve',
         target: { kind: 'space', spaceId: destinationSpaceId, zoneId, ...(origin?.tabId && origin.regionId && origin.groupId ?
-          { tabId: origin.tabId, regionId: origin.regionId, displayWorkspaceId: origin.workspaceId, groupId: origin.groupId } : {}) } })
+          { tabId: origin.tabId, regionId: origin.regionId, displayWorkspaceId: origin.workspaceId, groupId: origin.groupId } :
+          exactLocation ? { ...exactLocation } : {}) } })
       remember()
       const result = await navigation.finally(remember)
       if (!destination && origin) {
@@ -242,6 +272,7 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
         const detail = result.operation === 'focus' ? result.issues.map(issue => issue.message + ' ' + issue.recovery).join(' ') : ''
         throw new Error(detail || 'Navigation unconfirmed. Check the original view.')
       }
+      setPendingLocation(undefined)
       return true
     } catch (error) { useAppStore.getState().reportError(error); return false }
   }
@@ -499,6 +530,15 @@ export function ProjectViewLinks({ workspace, context, source }: Props) {
         <button type="submit" disabled={saving || trialSaving || !trialBranch || !trialTitle}>{trialSaving ? 'Continuing…' : trial.resource && !trial.workspace ? 'Continue registration' : 'Create trial'}</button>
         <button type="button" disabled={trialSaving} onClick={() => setTrial(undefined)}>Cancel</button>
       </form>}
+      {pendingLocation && <div className="project-link-location-picker" role="group" aria-label="Choose exact workface">
+        <p>Choose the exact saved workface for this Zone.</p>
+        {pendingLocation.choices.map(choice => <button type="button" className="project-link-target"
+          key={JSON.stringify([choice.displayWorkspaceId, choice.groupId, choice.tabId, choice.regionId])}
+          onClick={() => void jump(pendingLocation.destination, pendingLocation.share, choice)}>
+          <strong>{locationChoiceLabel(choice)}</strong>
+          <small>{choice.regionId}</small>
+        </button>)}
+      </div>}
       {links.map(link => {
         const target = { ...link.target, targetSpaceId: link.targetSpaceId ?? spaceId } as LinkTarget
         const candidate = candidates.get(JSON.stringify([target.targetSpaceId, target.zoneId]))
