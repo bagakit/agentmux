@@ -8,6 +8,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { qualityTopics, seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from './fixtures/topics-navigation-quality'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 
 const dom = composerDOM()
 
@@ -31,10 +32,14 @@ it('shows each original project once under its device and preserves member bindi
   expect(dom.container.querySelectorAll('[data-folder-host="local"] [data-workspace-id="code"]')).toHaveLength(1)
   const row = entries.find(node=>node.dataset.projectEntrySpace===topicCategory.spaceId)!
   expect(row.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe('local')
-  expect(row.textContent).toContain('7 Topics')
+  expect(row.querySelector('strong')?.textContent).toBe('Product research')
+  expect(row.querySelector('small')?.textContent).toBe('7')
+  expect(row.getAttribute('aria-label')).toBe('Product research overview · 7 Topics')
   const remote = entries.find(node=>node!==row)!
   expect(remote.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe(other.hostId)
-  expect(remote.textContent).toContain('1 Topic')
+  expect(remote.querySelector('strong')?.textContent).toBe('Product research')
+  expect(remote.querySelector('small')?.textContent).toBe('1')
+  expect(remote.getAttribute('aria-label')).toBe('Product research overview · 1 Topic')
   expect(remote.dataset.spaceNav).not.toBe(row.dataset.spaceNav)
   expect(dom.container.textContent).toContain(other.readError)
   expect(dom.container.textContent).toContain('Project not confirmed for 1 Topic')
@@ -59,4 +64,62 @@ it('does not send a retained remote project ID to the local Topic writer', async
   await dom.click('[aria-label="Create new Topic"]')
   expect(create).not.toHaveBeenCalled()
   expect(dom.container.textContent).toContain('original device')
+})
+
+it('keeps pinned Topic context actions on the Topic owner', async () => {
+  seedTopicNavigation()
+  useAppStore.setState({ pinnedItems: { [topicWorkspace.id]: [qualityTopics[0]!.id] } })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(qualityTopics)
+  await dom.render(<WorkspaceSidebar />)
+  const topicRow = dom.container.querySelector(`[data-space-nav="topic:${qualityTopics[0]!.id}"]`)!
+  await act(async () => topicRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  expect(document.body.textContent).toContain('Unpin Topic')
+  expect(document.body.textContent).not.toContain('Rename project…')
+  const projectRow = dom.container.querySelector('[data-project-entry-space]')!
+  await act(async () => projectRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  expect(document.body.textContent).toContain('Rename project…')
+})
+
+it.each(['ContextMenu', 'F10'] as const)('opens the pinned Topic menu from %s keyboard navigation', async key => {
+  seedTopicNavigation()
+  useAppStore.setState({ pinnedItems: { [topicWorkspace.id]: [qualityTopics[0]!.id] } })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(qualityTopics)
+  await dom.render(<WorkspaceSidebar />)
+  const topicRow = dom.container.querySelector<HTMLButtonElement>(`[data-space-nav="topic:${qualityTopics[0]!.id}"]`)!
+  await act(async () => {
+    topicRow.focus()
+    topicRow.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, shiftKey: key === 'F10', bubbles: true, cancelable: true }))
+  })
+  expect(document.body.textContent).toContain('Unpin Topic')
+  expect(document.body.textContent).not.toContain('Rename project…')
+})
+
+it('returns focus to a surviving pinned Topic after unpinning from its menu', async () => {
+  seedTopicNavigation()
+  useAppStore.setState({ pinnedItems: { [topicWorkspace.id]: [qualityTopics[0]!.id, qualityTopics[1]!.id] } })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(qualityTopics)
+  await dom.render(<WorkspaceSidebar />)
+  const first = dom.container.querySelector<HTMLButtonElement>(`[data-space-nav="topic:${qualityTopics[0]!.id}"]`)!
+  await act(async () => first.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  const unpin = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'Unpin Topic')!
+  await act(async () => unpin.click())
+  await vi.waitFor(() => {
+    expect(dom.container.querySelector(`[data-space-nav="topic:${qualityTopics[0]!.id}"]`)).toBeNull()
+    expect(document.activeElement).toBe(dom.container.querySelector(`[data-space-nav="topic:${qualityTopics[1]!.id}"]`))
+  })
+})
+
+it('keeps the project Topic count unknown while directory discovery is pending', async () => {
+  seedTopicNavigation()
+  useAppStore.setState({ scratchTopicSnapshots: {
+    [topicWorkspace.id]: { scope: scratchTopicsScope(topicWorkspace), revision: 1, topics: null, error: null, reading: true }
+  } })
+  let resolveTopics: ((topics: typeof qualityTopics) => void) | undefined
+  vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => new Promise(resolve => { resolveTopics = resolve }))
+  await dom.render(<WorkspaceSidebar />)
+  const row = dom.container.querySelector('[data-project-entry-space]')!
+  expect(row.querySelector('small')?.textContent).toBe('—')
+  expect(row.getAttribute('aria-label')).toContain('Topic count unavailable')
+  await act(async () => resolveTopics?.([]))
+  await vi.waitFor(() => expect(row.querySelector('small')?.textContent).toBe('0'))
 })

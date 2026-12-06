@@ -143,6 +143,28 @@ it('retains exact opening owners and leaves text editing keys in the find input'
   expect(preserved().layouts).toBe(original.layouts)
 })
 
+it('keeps pinned Topics reachable under their owning Category without restoring ordinary Topic leaves', async () => {
+  const pinned = button('[data-space-nav="topic:view:b"]')
+  expect(pinned.classList.contains('project-rail-row--pinned-child')).toBe(true)
+  expect(pinned.dataset.spacePinOwner).toBe(SCRATCH_WORKSPACE_ID)
+  expect(pinned.dataset.spaceParent).toBe('topic-category:category-1')
+  expect(container.querySelectorAll('.space-topic-row')).toHaveLength(0)
+
+  const category = button('[data-space-nav="topic-category:category-1"]')
+  category.focus()
+  await key(category, 'ArrowRight')
+  expect(document.activeElement).toBe(pinned)
+  await key(pinned, 'ArrowLeft')
+  expect(document.activeElement).toBe(category)
+
+  await search('release planning')
+  expect(container.querySelector('[data-space-nav="topic:view:b"]')).not.toBeNull()
+  expect(container.querySelector('[data-space-nav="topic-category:category-1"]')).not.toBeNull()
+  await search('harness')
+  expect(container.querySelector('[data-space-nav="topic-category:category-0"]')).not.toBeNull()
+  expect(container.querySelector('[data-space-nav="topic:view:b"]')).toBeNull()
+})
+
 it('preserves both attention categories, full exact counts, and the same summary when the device folder section collapses', async () => {
   const metrics = container.querySelector('[data-workspace-id="alpha"]')!.closest('.project-rail-entry')!.querySelectorAll('.project-activity__metric')
   expect([...metrics].map((node) => node.className)).toEqual(['project-activity__metric project-activity__metric--needs-you', 'project-activity__metric project-activity__metric--error'])
@@ -156,9 +178,10 @@ it('preserves both attention categories, full exact counts, and the same summary
 })
 
 it('does not leak a hidden child’s branch pins when its actual folder ancestor collapses', async () => {
-  expect(button('.project-rail-row--pinned-child').textContent).toContain('dev')
+  expect(button('[data-space-pin-owner]:not([data-space-pin-owner="__scratch__"])').textContent).toContain('dev')
   await act(async () => button('[aria-label="Collapse Alpha"]').click())
   expect(container.querySelector('[data-workspace-id="core"]')).toBeNull()
-  expect(container.querySelector('.project-rail-row--pinned-child')).toBeNull()
+  expect(container.querySelector('[data-space-pin-owner]:not([data-space-pin-owner="__scratch__"])')).toBeNull()
+  expect(container.querySelector('[data-space-nav="topic:view:b"]')).not.toBeNull()
   expect(preserved().pinnedItems).toEqual(original.pinnedItems)
 })
