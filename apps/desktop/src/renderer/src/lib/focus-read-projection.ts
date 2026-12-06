@@ -43,7 +43,7 @@ type GroupInputs = Pick<AppState, 'config' | 'scratchTopicSnapshots' | 'spaceZon
 
 function groupFocusReadDirectory(state: GroupInputs, now: number,
   projection: ReadProjection, catalog: ReturnType<typeof workbenchSelectionCatalog>,
-  identities: ReturnType<ReturnType<typeof createFocusContextIdentitySelector>>, byReference: ReadonlySet<string>) {
+  identities: ReturnType<ReturnType<typeof createFocusContextIdentitySelector>>['placements'], byReference: ReadonlySet<string>) {
   const contexts = [...projection.contexts, ...projection.coordinationContexts]
   const raw = deriveFocusProjectLanes([...projection.laneContexts, ...projection.coordinationContexts], state.config, undefined, identities, now, state.scratchTopicSnapshots)
   const lanes = deriveFocusCollectionLanes(raw, catalog, { bindings: state.spaceZoneBindings, categories: state.topicCategories })
@@ -80,7 +80,7 @@ function projectFocusReadDirectory(state: AppState, locations: FocusReadLocation
   tabs: ReturnType<typeof workbenchNavigationTabs>) {
   const contexts = [...projection.contexts, ...projection.coordinationContexts]
   const identities = createFocusContextIdentitySelector()(catalog, tabs, contexts,
-    state.config, state.layouts, locations.executionFor, locations.known, locations.originalGraph)
+    state.config, state.layouts, locations.executionFor, locations.known, locations.originalGraph).placements
   const byReference = new Set(contexts.map(context => focusContextIdentityKey(context.hostId, context.id)))
   const sessions = new Map(state.sessions.map(session => [focusContextIdentityKey(session.hostId, session.id), session]))
   // Exact-member reads share the identity index without deriving project membership.

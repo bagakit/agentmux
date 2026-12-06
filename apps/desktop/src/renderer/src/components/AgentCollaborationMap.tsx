@@ -24,7 +24,7 @@ import { uniqueSessionPresentation } from '../lib/session-presentation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { collaborationAgents, collaborationCreationPaths, collaborationDerivations, collaborationHistoryMember, collaborationRelationsInScope, collaborationSubjectKey, COLLABORATION_RELATION_KINDS, createCollaborationProjector, visibleCollaboration, type CollaborationAgent, type CollaborationArea, type CollaborationEvidence, type CollaborationRelation, type CollaborationSubject } from '../lib/agent-collaboration'
 import { useCollaborationReading, type CollaborationSource } from '../lib/use-collaboration-reading'
-import { createFocusContextIdentitySelector } from '../lib/focus-context-identity'
+import { createFocusContextIdentitySelector, type FocusCardLookup } from '../lib/focus-context-identity'
 import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
 import { WorkbenchPresentationContext, useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { api } from '../lib/api'
@@ -236,7 +236,7 @@ const CollaborationReadingMap = memo(function CollaborationReadingMap({ request,
   const loadedRelations = useMemo(() => [...collaborationRelationsInScope(resolved.relations, members), ...paths], [resolved.relations, members, paths])
   const relations = useMemo(() => visibleCollaboration(loadedRelations, kinds), [loadedRelations, kinds])
   const identitySelector = useMemo(createFocusContextIdentitySelector, []), goalSelector = useMemo(createFocusGoalLinksSelector, [])
-  const retainedIdentities = useRef<ReturnType<ReturnType<typeof createFocusContextIdentitySelector>>>(new Map())
+  const retainedIdentities = useRef<FocusCardLookup>(new Map())
   const identities = useAppStore(useShallow(state => {
     if (!enabled) return retainedIdentities.current
     retainedIdentities.current = identitySelector(workbenchSelectionCatalog(state), state.tabs, contexts, state.config, state.layouts, agentRegionExecution)

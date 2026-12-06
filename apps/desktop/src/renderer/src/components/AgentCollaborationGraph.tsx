@@ -23,7 +23,7 @@ import { CollaborationMapGround, collaborationLandInk } from './CollaborationMap
 import { CollaborationZoom, createCollaborationZoom, useCollaborationZoom, usePublishCollaborationZoom } from '../lib/use-collaboration-zoom'
 import { useCollaborationMotion } from '../lib/use-collaboration-motion'
 import { ExecutorIdentityContext, ResolvedAgentAvatar } from './AgentAvatar'
-import type { FocusContextIdentity } from '../lib/focus-context-identity'
+import type { FocusCardLookup, FocusContextIdentity } from '../lib/focus-context-identity'
 import type { FocusGoalLinks } from '../lib/focus-goal-links'
 import { resolveFocusMapPreferences } from '../../../shared/focus-map-preferences'
 import { useAppStore } from '../store'
@@ -178,7 +178,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
   showLegend?: boolean
   agents: ReadonlyMap<string, CollaborationAgent>; areas: readonly CollaborationArea[]; relations: readonly CollaborationRelation[]; referenceRelations?: readonly CollaborationRelation[]; pulses: readonly CollaborationPulse[]
   selection: CollaborationSelection; onSelect(selection: CollaborationSelection): void; onActivateAgent?(id: string): void; onOpen(context: FocusContext): void
-  ready?: boolean; active?: boolean; locate?: CollaborationLocate | undefined; onVisibleAgents?(ids: readonly string[]): void; onPreviewAgent?(id: string | null): void; peeked?: string | null; identities?: ReadonlyMap<string, FocusContextIdentity>; goals?: ReadonlyMap<string, FocusGoalLinks>
+  ready?: boolean; active?: boolean; locate?: CollaborationLocate | undefined; onVisibleAgents?(ids: readonly string[]): void; onPreviewAgent?(id: string | null): void; peeked?: string | null; identities?: FocusCardLookup; goals?: ReadonlyMap<string, FocusGoalLinks>
   context?: { name: string; onLocate(): void }
 }) {
   const preferences = useAppStore(state => resolveFocusMapPreferences(state.config?.focus?.map)), settings = useContext(SettingsNavigation)

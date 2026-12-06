@@ -214,7 +214,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const sourceMembers = useMemo(createFocusSourceMemberSelector, [])
   const sourceFacts = useFocusSources({ visible: addressingVisible, contexts: sourceMembers(focusProjection), onFocusContext: recordSourceFocus, onChooseLocation: chooseSourceLocation,
     onCloseOriginal: sourceClose.requestOriginal, ...(onSelectLocation ? { onSelectLocation } : {}) })
-  const executionRows = useMemo(() => [...ordinaryRows, ...sourceFacts.contexts], [ordinaryRows, sourceFacts.contexts])
+  const executionRows = useMemo(() => sourceFacts.contexts.length ? [...ordinaryRows, ...sourceFacts.contexts] : ordinaryRows, [ordinaryRows, sourceFacts.contexts])
   const selectedSourceKey = useAppStore(state => {
     const choice = state.workbenchSpaceSelection, tab = choice?.tabId ? state.tabs[choice.tabId] : undefined
     return tab?.source ? spaceMountKey(tab.source.reference) : tab ? null : originalSourceEntryForSelection(state)?.key ?? null
@@ -447,31 +447,20 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const [cardViewport] = useState(createFocusCardViewport)
   const [projectOrder, setProjectOrder] = useState<{ by: FocusProjectOrder; revision: number }>({ by: 'activity', revision: 0 })
   const separateRevealRef = useRef<HTMLDivElement>(null)
-  const filterContexts = useMemo(() => [...executionRows, ...coordinationContexts], [executionRows, coordinationContexts])
+  const filterContexts = useMemo(() => coordinationContexts.length ? [...executionRows, ...coordinationContexts] : executionRows, [executionRows, coordinationContexts])
   const scanInteraction = useRef(false)
   const navigationCatalog = useAppStore(workbenchSelectionCatalog)
   const identitySelector = useMemo(createFocusContextIdentitySelector, [])
   const locationsKnown = useAppStore(agentRegionLocationsKnown)
-  const lastIdentities = useRef<ReturnType<typeof identitySelector>>(new Map())
-  const contextIdentities = useMemo(() => {
-    // Only ordinary and coordination Sessions have local Region execution
-    // references. Source positions (including aliases) come from their owner.
-    if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, focusProjection, config, layouts, agentRegionExecution, locationsKnown, originalGraph)
-    if (!sourceFacts.identities.size) return lastIdentities.current
-    const merged = new Map(lastIdentities.current)
-    for (const [key, identity] of sourceFacts.identities) {
-      const previous = merged.get(key)
-      const all = [...(previous?.locations.occurrences ?? []), ...identity.locations.occurrences]
-      const unique = [...new Map(all.map(item => [JSON.stringify(item), item])).values()]
-      merged.set(key, { ...identity, tabs: previous?.tabs.length ? previous.tabs : identity.tabs, occurrenceCount: unique.length || identity.occurrenceCount,
-        locations: { status: unique.length ? 'confirmed' : identity.locations.status, occurrences: unique } })
-    }
-    return merged
-  }, [sourceFacts.identities, visible, identitySelector, navigationCatalog, tabs, focusProjection, config?.executors, config?.appearance.agentAvatars, config?.workspaces, layouts, locationsKnown, originalGraph])
-  const allLanes = useMemo(() => deriveFocusProjectLanes([...ordinaryLaneContexts, ...sourceFacts.contexts], config, facts, contextIdentities, Date.now(), topicSnapshots),
-    [ordinaryLaneContexts, sourceFacts.laneRevision, config, facts, topicSnapshots, contextIdentities])
+  const lastIdentities = useRef<ReturnType<typeof identitySelector>>({ placements: new Map(), get: () => undefined })
+  if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, focusProjection, config, layouts,
+    agentRegionExecution, locationsKnown, originalGraph, sourceFacts.identities)
+  const contextIdentities = lastIdentities.current
+  const { placements } = contextIdentities
+  const allLanes = useMemo(() => deriveFocusProjectLanes(sourceFacts.contexts.length ? [...ordinaryLaneContexts, ...sourceFacts.contexts] : ordinaryLaneContexts, config, facts, placements, Date.now(), topicSnapshots),
+    [ordinaryLaneContexts, sourceFacts.laneRevision, config, facts, topicSnapshots, placements])
   observedProjectLanes.current = allLanes
-  const coordinationLanes = useMemo(() => deriveFocusProjectLanes(coordinationContexts, config, undefined, contextIdentities, Date.now(), topicSnapshots), [coordinationContexts, config, topicSnapshots, contextIdentities])
+  const coordinationLanes = useMemo(() => deriveFocusProjectLanes(coordinationContexts, config, undefined, placements, Date.now(), topicSnapshots), [coordinationContexts, config, topicSnapshots, placements])
   const filterLanes = useMemo(() => [...allLanes, ...coordinationLanes], [allLanes, coordinationLanes])
   const collectedZones = useAppStore(state => state.surveyCollectedZones)
   const surveyOrganization = useAppStore(state => state.surveyOrganization)
@@ -483,7 +472,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const surveyItems = useMemo(() => readSurveyItems(surveyLocations, surveyTabs, surveyNames), [surveyLocations, surveyTabs, surveyNames])
   const originContent = useAppStore(useShallow(state => ({ bindings: state.spaceZoneBindings, categories: state.topicCategories })))
   const laneMembership = useMemo(() => JSON.stringify(filterLanes.map(lane => [lane.id, lane.hostId, lane.workspaceId, lane.projectId, lane.projectWorkspaceId, lane.topicId, lane.objectKind, lane.contextRefs])), [filterLanes])
-  const laneOrigins = useMemo(() => focusLaneOrigins(filterLanes, navigationCatalog, surveyItems, originContent, contextIdentities), [laneMembership, navigationCatalog, surveyItems, originContent, contextIdentities])
+  const laneOrigins = useMemo(() => focusLaneOrigins(filterLanes, navigationCatalog, surveyItems, originContent, placements), [laneMembership, navigationCatalog, surveyItems, originContent, placements])
   const memberLanes = executionHistory.length ? allLanes : null
   const previousMembers = useRef<ReturnType<typeof focusProjectMembers> | null>(null)
   const membership = useMemo(() => {
@@ -613,8 +602,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       && lane.hostId === config?.workspaces.find(workspace => workspace.id === currentSurface.workspaceId)?.hostId
       && lane.topicId === (tabs[currentReference!.tabId]?.topicId ?? null)).map(lane => lane.id) : [])
   const currentLanes = currentContext ? (lanesByContext.get(focusTopicContextKey(currentContext.hostId, currentContext.id)) ?? []).filter(lane =>
-    contextIdentities.get(focusTopicContextKey(currentContext.hostId, currentContext.id))?.locations.status === 'confirmed' &&
-    contextIdentities.get(focusTopicContextKey(currentContext.hostId, currentContext.id))!.locations.occurrences.some(occurrence =>
+    placements.get(focusTopicContextKey(currentContext.hostId, currentContext.id))?.locations.status === 'confirmed' &&
+    placements.get(focusTopicContextKey(currentContext.hostId, currentContext.id))!.locations.occurrences.some(occurrence =>
       occurrence.display.workspaceId === lane.workspaceId && occurrence.display.workspaceId === currentReference?.displayWorkspaceId &&
       occurrence.display.groupId === currentReference.groupId && occurrence.display.tabId === currentReference.tabId && occurrence.display.regionId === currentReference.regionId)) : []
   const currentLaneId = currentContext ? currentLanes.length === 1 ? currentLanes[0]!.id : null
@@ -652,9 +641,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     (!filters.types.length || focusMatchesTypes(typesForRow(row), filters.types))) : searched
   const matched = filters.states.length ? matching.filter(row => focusMatchesState(row, filters.states)) : matching
   const revealRow = revealedContext?.lane === 'execution' ? revealedContext.context : null
-  const executionIds = new Set(executionRows.map(row => focusTopicContextKey(row.hostId, row.id)))
-  const matchedExecution = matched.filter(row => executionIds.has(focusTopicContextKey(row.hostId, row.id)))
-  const coordinationResults = filtering ? matched.filter(row => !executionIds.has(focusTopicContextKey(row.hostId, row.id))) : []
+  const executionIds = coordinationContexts.length ? new Set(executionRows.map(row => focusTopicContextKey(row.hostId, row.id))) : null
+  const matchedExecution = executionIds ? matched.filter(row => executionIds.has(focusTopicContextKey(row.hostId, row.id))) : matched
+  const coordinationResults = filtering && executionIds ? matched.filter(row => !executionIds.has(focusTopicContextKey(row.hostId, row.id))) : []
   const revealOutsideFilters = Boolean(revealedContext && !matched.includes(revealedContext.context))
   const separateReveal = revealedContext && (revealedContext.lane !== 'execution' || revealOutsideFilters)
   const filtered = revealRow && !separateReveal && !matchedExecution.includes(revealRow) ? [...matchedExecution, revealRow] : matchedExecution

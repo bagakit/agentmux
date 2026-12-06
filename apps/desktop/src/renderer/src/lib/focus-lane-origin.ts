@@ -3,7 +3,7 @@ import type { FocusProjectLane } from './focus-project-lanes'
 import type { SpaceZoneBindings } from '../../../shared/space-addresses'
 import type { TopicCategory } from '@agentmux/core/control'
 import { isScratchWorkspaceId } from '../../../shared/contracts'
-import { focusContextIdentityKey, type FocusContextIdentity } from './focus-context-identity'
+import { focusContextIdentityKey, type FocusPlacement } from './focus-context-identity'
 
 export const FOCUS_SOURCE_TYPES = ['project', 'topic', 'mote', 'survey', 'unknown'] as const
 export type FocusSourceType = typeof FOCUS_SOURCE_TYPES[number]
@@ -20,7 +20,7 @@ export type FocusLaneOrigin = {
 /** A disposable join of original spatial facts, never a content/identity registry.
  * Survey references are display membership and can coexist with Topic/Mote. */
 export function focusLaneOrigins(lanes: readonly FocusProjectLane[], catalog: AgentMuxSpaceCatalog,
-  survey: readonly { zoneId: string; name: string }[], content: { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }, identities?: ReadonlyMap<string, FocusContextIdentity>): ReadonlyMap<string, FocusLaneOrigin> {
+  survey: readonly { zoneId: string; name: string }[], content: { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }, identities?: ReadonlyMap<string, FocusPlacement>): ReadonlyMap<string, FocusLaneOrigin> {
   const zonesBySession = new Map<string, Set<string>>()
   for (const [key, identity] of identities ?? []) zonesBySession.set(key,
     new Set(identity.locations.occurrences.flatMap(occurrence => occurrence.source.zoneId ? [occurrence.source.zoneId] : [])))

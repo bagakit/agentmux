@@ -8,7 +8,7 @@ import { topicSpaceIconTarget } from './space-object-appearance'
 import { FOCUS_RECENT_PROJECT_HOURS, resolveFocusRecentActivityHours } from '../../../shared/focus-preferences'
 import { directoryIdentity } from '../../../shared/space-addresses'
 import { compareFocusWork, focusWorkPriority } from '@agentmux/client-ui/focus-order'
-import { focusContextIdentityKey, type FocusContextIdentity, type FocusProjectResource, type FocusSourceObject } from './focus-context-identity'
+import { focusContextIdentityKey, type FocusPlacement, type FocusProjectResource, type FocusSourceObject } from './focus-context-identity'
 
 export type FocusWorktreeFact = { hostId: string; path: string; repoPath: string; branch: string; removed: boolean }
 export type FocusHierarchyFacts = {
@@ -71,7 +71,7 @@ export function retainedWorktreeFacts(previous: readonly FocusWorktreeFact[], sn
   return [...other, ...known.filter(fact => !current.some(item => item.path === fact.path)).map(fact => ({ ...fact, removed: true })), ...current]
 }
 /** Project/checkout/Topic are held ownership facts, never a guess from Agent liveness. */
-export function deriveFocusProjectLanes(rows: readonly FocusContext[], config: Pick<AppConfig, 'workspaces' | 'focus'> | null = null, facts: FocusHierarchyFacts = EMPTY_FOCUS_HIERARCHY, identities?: ReadonlyMap<string, FocusContextIdentity>, now = Date.now(), topicSnapshots?: Readonly<Record<string, ScratchTopicsSnapshot>>): FocusProjectLane[] {
+export function deriveFocusProjectLanes(rows: readonly FocusContext[], config: Pick<AppConfig, 'workspaces' | 'focus'> | null = null, facts: FocusHierarchyFacts = EMPTY_FOCUS_HIERARCHY, identities?: Pick<ReadonlyMap<string, FocusPlacement>, 'get'>, now = Date.now(), topicSnapshots?: Readonly<Record<string, ScratchTopicsSnapshot>>): FocusProjectLane[] {
   const lanes = new Map<string, FocusProjectLane>()
   const priorities = new Map<string, number>()
   const groupRanks = new Map<string, number>()

@@ -36,7 +36,7 @@ export function readAgentPresentation(state: State, locations?: { catalog: Agent
   const nameLabels = state.nameLabels ?? (locations?.originalGraph ? displayLabelDocument(locations.originalGraph).labels : undefined)
   const projection = originalFocus(nameLabels === state.nameLabels ? state : { ...state, nameLabels })
   const identities = locations ? originalLocations(locations.catalog, workbenchNavigationTabs(state.tabs ?? {}), projection.laneContexts,
-    state.config, locations.layouts, locations.executionFor, locations.known, locations.originalGraph) : new Map()
+    state.config, locations.layouts, locations.executionFor, locations.known, locations.originalGraph).placements : new Map()
   const lanes = deriveFocusProjectLanes(projection.laneContexts, state.config, undefined, identities, Date.now(), state.scratchTopicSnapshots)
   const byContext = focusLanesByContext(lanes)
   return orderFocusPresentation(projection.contexts.map(row => {
