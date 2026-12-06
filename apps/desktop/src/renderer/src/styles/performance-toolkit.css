@@ -12,6 +12,7 @@
 .toolkit-status-metric { --toolkit-metric-width:9ch; display:inline-flex; align-items:baseline; gap:3px; white-space:nowrap; max-width:var(--toolkit-metric-width); }
 .toolkit-statusbar__measure .toolkit-status-metric { width:var(--toolkit-metric-width); }
 .toolkit-status-metric[data-metric="disk"] { --toolkit-metric-width:13ch; }
+.toolkit-status-metric:is([data-metric="appMemory"],[data-metric="runMemory"]) { --toolkit-metric-width:14ch; }
 .toolkit-status-metric:is([data-metric="download"],[data-metric="upload"]) { --toolkit-metric-width:12ch; }
 .toolkit-status-metric[data-metric="devices"] { --toolkit-metric-width:4ch; justify-content:center; }
 .toolkit-status-metric[data-metric="custom"] { --toolkit-metric-width:19ch; }

@@ -30,6 +30,8 @@ export type PerformanceStatusBar = typeof PERFORMANCE_STATUS_BAR_IDS[number]
 export const PERFORMANCE_STATUS_METRICS = [
   { id: 'cpu', label: 'System CPU', shortLabel: 'CPU' },
   { id: 'memory', label: 'Physical memory used', shortLabel: 'MEM' },
+  { id: 'appMemory', label: 'AgentMux app memory (RSS)', shortLabel: 'App' },
+  { id: 'runMemory', label: 'Agent Runs memory (RSS)', shortLabel: 'Runs' },
   { id: 'disk', label: 'Home volume free', shortLabel: 'Disk' },
   { id: 'download', label: 'Network download', shortLabel: '↓' },
   { id: 'upload', label: 'Network upload', shortLabel: '↑' }
