@@ -14,10 +14,11 @@ export function createHostContext(options: {
   agentAudience: AgentAudience
   path: string
   configurationPath: string
+  quotaBytes?: number
   channels?: readonly UserContextChannel[]
 }) {
   const mote = createMoteContext({ main: options.main, assertPrivateAgent: privateAgentCheck(options.agentAudience) })
-  const store = new ContextStore(options.path)
+  const store = new ContextStore(options.path, options.quotaBytes)
   const owner = new ContextMux({
     path: options.path,
     ...(options.channels ? { channels: options.channels } : {}),

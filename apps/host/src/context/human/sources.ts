@@ -161,4 +161,12 @@ export class PersonalSources {
         .run(replay && !page.more ? null : page.cursor,Date.now(),Number(page.more),key)
     }
   }
+
+  issue(source: ContextSource, cursor: string | null, message: string) {
+    const key = sourceKey(source)
+    const changed = this.db.prepare(`UPDATE personal_sources SET issue=? WHERE source=? AND
+      ((replay_cursor IS NOT NULL AND replay_cursor IS ?) OR (replay_cursor IS NULL AND cursor IS ?))`)
+      .run(message,key,cursor,cursor).changes
+    if (!changed) sourceConflict()
+  }
 }

@@ -13,17 +13,17 @@ import { appendSignals, publicSignal, signalSchema, visibility, historyPage } fr
 
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
+const quotaIssue = 'Context storage quota reached. New facts remain pending until the configured quota is reviewed.'
 
 export const CONTEXT_STORAGE_APPLICATION_ID = 0x414d5543
 export const CONTEXT_STORAGE_SCHEMA_VERSION = 1
-export const CONTEXT_STORAGE_QUOTA_BYTES = 256 * 1024 * 1024
 
 export type ContextStorageInspection = {
   pageCount: number
   pageSize: number
   freelistPages: number
   bytes: number
-  quotaBytes: number
+  quotaBytes: number | null
   overQuota: boolean
   retention: 'all-context-facts'
   facts: { signals: number; personalSignals: number; pastSignals: number; subscriptions: number; actions: number; deliveries: number }
@@ -86,13 +86,15 @@ export class ContextStore {
   get hooks() {
     return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this))
   }
-  constructor(private readonly path: string, private readonly quotaBytes = CONTEXT_STORAGE_QUOTA_BYTES) {}
+  constructor(private readonly path: string, private readonly quotaBytes?: number) {}
   close() { this.closed = true; this.database?.close() }
   get exists() { return !!this.database || !!statSync(this.path,{throwIfNoEntry:false}) || !!statSync(identityPath(this.path),{throwIfNoEntry:false}) }
   private get db() {
     if (this.closed) throw new AgentMuxError('Reopen the original User Context owner.', 'CONTROL_UNAVAILABLE')
     if (this.database) return this.database
     const savedIdentity = this.path === ':memory:' ? null : readIdentity(this.path)
+    if (this.path !== ':memory:' && savedIdentity !== null && !statSync(this.path,{throwIfNoEntry:false})?.isFile())
+      throw new AgentMuxError('The original User Context database is missing. Preserve its identity and restore the database before reopening it.', 'CONTROL_UNAVAILABLE')
     const db = new DatabaseSync(this.path)
     try {
       if (this.path !== ':memory:') {
@@ -160,6 +162,12 @@ export class ContextStore {
     try { const result = write(db); db.exec('COMMIT'); return result }
     catch (error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error }
   }
+  private storageBytes() {
+    const db = this.db
+    const pageSize = Number(db.prepare('PRAGMA page_size').get()?.page_size ?? 0)
+    const pageCount = Number(db.prepare('PRAGMA page_count').get()?.page_count ?? 0)
+    return pageSize * pageCount
+  }
   inspectStorage(quotaBytes = this.quotaBytes): ContextStorageInspection {
     const db = this.db
     const pageSize = Number(db.prepare('PRAGMA page_size').get()?.page_size ?? 0)
@@ -168,7 +176,7 @@ export class ContextStore {
     const count = (table: string) => Number(db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count ?? 0)
     const bytes = pageSize * pageCount
     return {
-      pageCount, pageSize, freelistPages, bytes, quotaBytes, overQuota: bytes > quotaBytes, retention: 'all-context-facts',
+      pageCount, pageSize, freelistPages, bytes, quotaBytes: quotaBytes ?? null, overQuota: quotaBytes !== undefined && bytes > quotaBytes, retention: 'all-context-facts',
       facts: {
         signals: count('signals'), personalSignals: count('personal_signals'), pastSignals: count('past_signals'),
         subscriptions: count('subscriptions'), actions: count('actions'), deliveries: count('context_delivery')
@@ -308,18 +316,30 @@ export class ContextStore {
       .run(issue ?? 'Collection unconfirmed. Check the original account and channel permissions, then retry context sync.',sourceKey(source),cursor)
   }
   append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
-    this.ensureStorageQuota()
     const key = sourceKey(access.source)
     this.transaction(db => {
+      const overQuota = this.quotaBytes !== undefined && this.storageBytes() > this.quotaBytes
+      const retractions = page.events.filter(event => event.deleted)
+      const events = overQuota && retractions.length !== page.events.length ? retractions : page.events
+      const advance = !overQuota || retractions.length === page.events.length
       if ('generation' in access) {
         this.sources.access(access.source, access.generation)
-        this.sources.commit(access.source,prior,page)
+        if (this.sources.checkpoint(access.source).cursor !== prior) conflict()
       } else {
         if (!this.receiving(access.subscriptionId,access.deliveryRevision)) denied()
+        if (!db.prepare('SELECT 1 FROM channels WHERE source=? AND cursor IS ?').get(key,prior)) conflict()
+      }
+      if (events.length) appendSignals(db,key,access,events)
+      if ('generation' in access) {
+        if (advance) this.sources.commit(access.source,prior,page)
+        else this.sources.issue(access.source,prior,quotaIssue)
+      } else if (advance) {
         if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
           .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
+      } else {
+        if (!db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
+          .run(quotaIssue,key,prior).changes) conflict()
       }
-      appendSignals(db,key,access,page.events)
     })
   }
   query(input:UserContextParamsMap['context.query'], nativeAccount: NativeAccount) {
