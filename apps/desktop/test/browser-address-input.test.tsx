@@ -88,6 +88,34 @@ it('uses the actual Main list, portal and keyboard selection to submit the origi
   expect(popup()).toBeNull()
 })
 
+it('reveals the active option on wraparound without moving keyboard focus or losing the original removal target', async () => {
+  const entries = Array.from({ length: 8 }, (_, index) => ({ text: `https://example.test/item/${index}`, submittedAt: index }))
+  vi.mocked(api.browser.listInputHistory).mockResolvedValue({ ...snapshot, entries })
+  await mount(); await activate()
+  const options = popup()!.querySelectorAll<HTMLElement>('[role="option"]')
+  const first = vi.spyOn(options[0]!, 'scrollIntoView'), last = vi.spyOn(options[7]!, 'scrollIntoView')
+  await key('ArrowUp')
+  expect(last).toHaveBeenCalledWith({ block: 'nearest' })
+  await key('ArrowDown')
+  expect(first).toHaveBeenCalledWith({ block: 'nearest' })
+  expect(document.activeElement).toBe(field())
+  await key('ArrowUp'); await key('Delete', { shiftKey: true })
+  expect(api.browser.removeInputHistory).toHaveBeenCalledExactlyOnceWith(target, snapshot.scope, entries[7]!.text)
+  expect(submitted).not.toHaveBeenCalled()
+})
+
+it.each([0, 7, 8, 12])('keeps the explicit search clickable beside %i matching addresses', async count => {
+  const entries = Array.from({ length: count }, (_, index) => ({ text: `https://guide-${index}.test/`, submittedAt: index }))
+  vi.mocked(api.browser.listInputHistory).mockResolvedValue({ ...snapshot, entries })
+  await mount(); await activate(); await fill('guide')
+  const choices = [...popup()!.querySelectorAll<HTMLButtonElement>('.browser-address-history__choose')]
+  expect(choices).toHaveLength(Math.min(count + 1, 8))
+  expect(choices.map(button => button.title).slice(0, 2)).toEqual(count ? [entries[0]!.text, 'guide'] : ['guide'])
+  await click('[aria-label="Search guide"]')
+  expect(submitted).toHaveBeenCalledExactlyOnceWith('guide')
+  expect(api.browser.recordInputHistory).toHaveBeenCalledExactlyOnceWith(target, 'guide')
+})
+
 it('mouse selection submits the original search and ArrowUp initially selects the final result', async () => {
   await mount(); await activate(); await key('ArrowUp')
   expect(document.querySelector('[role="option"][aria-selected="true"] .browser-address-history__choose')?.getAttribute('aria-label')).toBe('Open recent input original search')
