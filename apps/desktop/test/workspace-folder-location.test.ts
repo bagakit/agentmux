@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ConfigOwner } from '../src/main/config-owner.js'
 import { ConfigStore, DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { registerWorkspace } from '../src/main/settings-workspace-add-control.js'
-import { checkLocalFolder } from '../src/main/workspace-folder-location.js'
+import { checkLocalFolder, sameLocalFolder } from '../src/main/workspace-folder-location.js'
 import { rebindLocalFolder } from '../src/main/workspace-rebind.js'
 
 vi.mock('electron', () => ({ app: { getPath: () => process.cwd() } }))
@@ -100,3 +100,43 @@ it.skipIf(process.platform !== 'darwin')('refreshes a remounted volume once and 
   await expect(registerWorkspace({ hostId: 'local', path: f.original }, owner, () => true)).rejects.toThrow(/different folder/)
   expect(f.save).not.toHaveBeenCalled()
 })
+
+it.skipIf(process.platform !== 'darwin')('does not adopt a redirected legacy address when the former mount cannot establish a move', async () => {
+  const f = await fixture()
+  const owner = f.owner()
+  const { volume, inode, birthTime } = f.workspace.folderIdentity!
+  const legacy = { ...f.workspace, folderIdentity: { inode, birthTime, volume: [volume[0] ^ 1, volume[1]] as [number, number] } }
+  await owner.update(current => ({ ...current, workspaces: current.workspaces.map(item => item.id === legacy.id ? legacy : item) }))
+  f.save.mockClear()
+  await rename(f.original, f.moved)
+  await symlink(f.moved, f.original)
+  expect(await checkLocalFolder(legacy.id, owner)).toMatchObject({ status: 'unconfirmed' })
+  expect(f.save).not.toHaveBeenCalled()
+  const path = legacy.path
+  expect(sameLocalFolder(legacy, { path, folderIdentity: { inode, birthTime, volume } })).toBe(false)
+  expect(sameLocalFolder(legacy, { path, folderIdentity: { ...f.workspace.folderIdentity!, volume: [volume[0], volume[1] ^ 1] } })).toBe(false)
+})
+
+it.skipIf(process.platform !== 'darwin').each(['open', 'register'])(
+  'upgrades a legacy mount at the original canonical address on %s and persists it once',
+  async action => {
+    const f = await fixture()
+    const owner = f.owner()
+    const { volumeUuid, volume, ...file } = f.workspace.folderIdentity!
+    expect(volumeUuid).toBeTruthy()
+    const legacy = { ...file, volume: [volume[0] ^ 1, volume[1]] as [number, number] }
+    await owner.update(current => ({ ...current, workspaces: current.workspaces.map(item =>
+      item.id === f.workspace.id ? { ...item, folderIdentity: legacy } : item) }))
+    await f.reload()
+    f.save.mockClear()
+    if (action === 'open') {
+      expect(await checkLocalFolder(f.workspace.id, owner)).toEqual({ status: 'updated', workspace: f.workspace })
+    } else {
+      expect(await registerWorkspace({ hostId: 'local', path: f.original }, owner, () => true))
+        .toEqual({ changed: true, workspace: f.workspace })
+    }
+    await f.reload()
+    expect(await checkLocalFolder(f.workspace.id, f.owner())).toEqual({ status: 'current', workspace: f.workspace })
+    expect(f.save).toHaveBeenCalledOnce()
+  }
+)
