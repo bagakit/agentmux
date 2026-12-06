@@ -8,6 +8,15 @@
  * 判据全部来自真实 `home` 值，绝不按路径长相猜（设计 SSOT：不得用 `homeFixture/<任意一段>` 这类正则）。
  */
 
+const windowsPath = /^(?:[a-z]:[\\/]|\\\\)/iu
+
+/** Compare directory facts before any path display or copy preferences. */
+export function isHomeDirectory(path: string, home: string): boolean {
+  if (!home || !path) return false
+  const trailing = windowsPath.test(home) ? /[\\/]+$/u : /\/+$/u
+  return path === home || path.replace(trailing, '') === home.replace(trailing, '')
+}
+
 /**
  * 把绝对路径开头的当前用户家目录换成 `~`；不匹配则原样返回。
  *
@@ -22,7 +31,7 @@
 export function abbreviateHomePath(path: string, home: string): string {
   if (!home) return path
   if (path === home) return '~'
-  const windows = /^(?:[a-z]:[\\/]|\\\\)/iu.test(home)
+  const windows = windowsPath.test(home)
   const root = home.replace(windows ? /[\\/]+$/u : /\/+$/u, '')
   if (path === root) return '~'
   if (path.startsWith(root + '/') || windows && path.startsWith(root + '\\')) return '~' + path.slice(root.length)

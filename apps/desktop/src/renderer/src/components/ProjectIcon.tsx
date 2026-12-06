@@ -13,23 +13,19 @@ const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 
 type Appearance = { kind: 'repository' | 'directory'; icon: string | null }
 
-export function ProjectIcon({ workspaceId, name, folderIdentityKey, lastActivityAt, visible = true, backdrop = false }: {
-  workspaceId: string | null; name: string; folderIdentityKey?: string | undefined; lastActivityAt?: number | null | undefined; visible?: boolean | undefined
+type IconProps = {
+  name: string; folderIdentityKey?: string | undefined; lastActivityAt?: number | null | undefined; visible?: boolean | undefined
   /** The same accepted real image can decorate the containing project, with no second probe. */
   backdrop?: boolean
-}) {
+}
+
+export function ProjectIcon({ workspaceId, ...props }: IconProps & { workspaceId: string | null }) {
   // `null` means "not probed yet" — kept distinct from a probed `{icon: null}` (confirmed-absent).
   // The distinction has a visible consequence: on first paint we render the slot but NO glyph, so a
   // project that DOES have an icon never flashes a folder before its real icon arrives (principle 11:
   // unknown is not the same as known-absent, and must not be rendered as the absent state).
   const [loaded, setLoaded] = useState<{ workspaceId: string; appearance: Appearance } | null>(null)
   const appearance = loaded?.workspaceId === workspaceId ? loaded.appearance : null
-  const [, setNow] = useState(Date.now)
-  // A directory without a configured image reader has a name, but no local
-  // workspace to probe. Keep this distinct from an in-flight image read.
-  const monogram = workspaceId === null || (appearance && !appearance.icon) ? projectMonogram(name) : ''
-  // Only the Space Folder caller provides its durable Host + Project root identity.
-  const coloredMonogram = Boolean(monogram && folderIdentityKey && lastActivityAt !== undefined)
   useEffect(() => {
     setLoaded(null)
     if (workspaceId === null) return
@@ -39,6 +35,19 @@ export function ProjectIcon({ workspaceId, name, folderIdentityKey, lastActivity
     })
     return () => { active = false }
   }, [workspaceId])
+  const imageFailed = () => setLoaded(current => current?.workspaceId === workspaceId ? { ...current, appearance: { ...current.appearance, icon: null } } : current)
+  return <ProjectIconView {...props} appearance={appearance} pending={appearance === null && workspaceId !== null} imageFailed={imageFailed} />
+}
+
+export function ProjectIconView({ name, folderIdentityKey, lastActivityAt, visible = true, backdrop = false, appearance, imageFailed, pending }: IconProps & {
+  appearance: Appearance | null; imageFailed(): void; pending?: boolean
+}) {
+  const [, setNow] = useState(Date.now)
+  // A directory without a configured image reader has a name, but no local
+  // workspace to probe. Keep this distinct from an in-flight image read.
+  const monogram = !pending && !appearance?.icon ? projectMonogram(name) : ''
+  // Only the Space Folder caller provides its durable Host + Project root identity.
+  const coloredMonogram = Boolean(monogram && folderIdentityKey && lastActivityAt !== undefined)
   useEffect(() => {
     if (!(appearance?.icon || coloredMonogram) || lastActivityAt === undefined || lastActivityAt === null || !visible) return
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -72,7 +81,6 @@ export function ProjectIcon({ workspaceId, name, folderIdentityKey, lastActivity
   // 只在**探测完成且确认无图标**时才画（`appearance` 非 null 且 `icon` 为 null）：未探测态继续什么都
   // 不画，否则有图标的项目会先闪一枚字母牌再换成真图标——那正是上面那条 class-3 约束要避免的事。
   // 名字给不出可显示的字素时（空名、纯空白）monogram 为空串，如实退回图形字形，不编一个假首字母。
-  const imageFailed = () => setLoaded(current => current?.workspaceId === workspaceId ? { ...current, appearance: { ...current.appearance, icon: null } } : current)
   return <><span
     className="project-rail-row__icon"
     data-space-icon-source="automatic"
@@ -81,7 +89,7 @@ export function ProjectIcon({ workspaceId, name, folderIdentityKey, lastActivity
     style={coloredMonogram ? { '--folder-icon-hue': speakerColorHue(folderIdentityKey!) } as CSSProperties : undefined}
     {...(monogram ? { 'data-monogram': '' } : {})}
   >
-    {appearance === null && workspaceId !== null ? null
+    {pending ? null
       : appearance?.icon ? <img src={appearance.icon} alt="Project icon" data-folder-icon-recency={recency?.tone} onError={imageFailed} />
       : monogram ? <span aria-hidden="true">{monogram}</span>
       : appearance?.kind === 'repository' ? <ThemeObjectBranchIcon size={15} /> : <ThemeObjectFolderIcon size={15} />}

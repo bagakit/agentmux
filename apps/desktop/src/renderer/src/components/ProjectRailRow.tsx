@@ -3,7 +3,8 @@ import type { ComponentPropsWithoutRef, CSSProperties, ReactNode } from 'react'
 import { folderSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import type { ProjectDisclosure } from './ProjectRailGroups'
 import { SpaceDisclosure } from './SpaceSectionHeader'
-import { SpaceObjectIcon } from './SpaceObjectIcon'
+import { useSpaceFolderIcon } from './SpaceFolderIcon'
+import type { OriginalFolderIndexEntry } from '../../../shared/space-mount'
 import { WorkspaceRowContextMenu } from './WorkspaceRowContextMenu'
 
 export function ProjectPathButton({ name, detail, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'title'> & { name: string; detail: string }) {
@@ -23,6 +24,7 @@ type ProjectRailRowProps = Omit<ComponentPropsWithoutRef<'button'>, 'title'> & {
   branch: string | null
   workspaceId: string
   registeredWorkspaceId?: string
+  original?: OriginalFolderIndexEntry
   lastActivityAt?: number | null
   visible?: boolean
   icons: SpaceIconOverrides
@@ -39,14 +41,11 @@ type ProjectRailRowProps = Omit<ComponentPropsWithoutRef<'button'>, 'title'> & {
 
 /** The directory supplies its facts and operations. The row owns what is shown
  * and how context actions, keyboard focus and the disclosure relate. */
-export function ProjectRailRow({ folder, path, deviceLabel, pathHint, detail, branch, workspaceId, registeredWorkspaceId, lastActivityAt, visible,
+export function ProjectRailRow({ folder, path, deviceLabel, pathHint, detail, branch, workspaceId, registeredWorkspaceId, original, lastActivityAt, visible,
   icons, onChangeIcon, onRemove, onGroupProjects, depth, active, navigationId, parentId,
   disclosure, accessory, children, ...button }: ProjectRailRowProps) {
   const target = folderSpaceIconTarget(folder)
-  const manualIcon = icons[target.key] ?? null
-  const identity = <SpaceObjectIcon kind="folder" name={target.name} manualIcon={manualIcon}
-    workspaceId={registeredWorkspaceId ?? null} folderIdentityKey={target.key}
-    lastActivityAt={manualIcon === null ? lastActivityAt : undefined} visible={manualIcon === null ? visible : undefined} />
+  const { icon: identity, detail: iconDetail } = useSpaceFolderIcon(folder, icons, registeredWorkspaceId, original, lastActivityAt, visible)
   const style = { '--rail-depth': depth } as CSSProperties
   return <WorkspaceRowContextMenu path={path} branch={branch} workspaceId={workspaceId}
     isLocal={folder.hostId === 'local' && registeredWorkspaceId !== undefined}
@@ -57,7 +56,7 @@ export function ProjectRailRow({ folder, path, deviceLabel, pathHint, detail, br
         {disclosure ? <SpaceDisclosure {...disclosure} icon={identity}
           label={(disclosure.expanded ? 'Collapse ' : 'Expand ') + target.name} /> : null}
         <ProjectPathButton {...button} type="button" style={style} name={target.name}
-          detail={[deviceLabel, path, detail].filter(Boolean).join('\n')}
+          detail={[deviceLabel, path, iconDetail, detail].filter(Boolean).join('\n')}
           className={`project-rail-row${disclosure ? ' project-rail-row--disclosure' : ''}${active ? ' project-rail-row--active' : ''}`}
           aria-current={active ? 'page' : undefined}
           data-space-nav={navigationId} data-space-parent={parentId}

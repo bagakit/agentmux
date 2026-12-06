@@ -38,6 +38,7 @@ import { SpaceCreateMenu } from './SpaceCreateMenu'
 import { DeviceSectionHeader } from './DeviceSectionHeader'
 import { SpaceDeviceSection, DeviceDirectoryHeader, useSpaceMesh } from './MeshSpaceNavigation'
 import { spaceDeviceDirectory } from './space-device-directory'
+import { SpaceFolderImages } from './SpaceFolderIcon'
 import { ProjectRailRow } from './ProjectRailRow'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { SidebarToggleChrome } from './TopRowChrome'
@@ -425,18 +426,20 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       </div>
       <div className="space-tree" ref={treeRef} onKeyDown={navigateSpaceTree}>
         {scratch ? <SpaceTopicsTree workspace={scratch} query={query} icons={icons} onChangeIcon={changeIcon} visible={visible} /> : null}
-        <ProjectGroupsTree projects={groupProjects} onOpen={openProject} query={query} activeProjectId={selectedProjectId}
-          visible={visible}
-          onCreate={() => setGroupDialog({})} onEdit={editing => setGroupDialog({ editing })} onDissolve={group => { setDissolveIssue(null); setDissolveRequest(group) }} />
-        {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
-        <div className="space-devices">
-          {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
-            configured={device.hostIds.some(id => !!folderSections.get(id)?.projects.length || !!topicProjects.get(id)?.length || sourceFolders.byHost.has(id))}
-            retained={sourceFolders} onChangeIcon={changeIcon} query={query} renderHost={renderHost}
-            matches={!filtering || matchesSpaceQuery(query, device.context) ||
-              device.hostIds.some(id => topicProjects.get(id)?.some(entry => entry.matches) || folderSections.get(id)!.projects.some(p => matchesProjectQuery(query, device.context, p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
-              [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
-        </div>
+        <SpaceFolderImages mesh={mesh} filtering={filtering}>
+          <ProjectGroupsTree projects={groupProjects} onOpen={openProject} query={query} activeProjectId={selectedProjectId}
+            visible={visible}
+            onCreate={() => setGroupDialog({})} onEdit={editing => setGroupDialog({ editing })} onDissolve={group => { setDissolveIssue(null); setDissolveRequest(group) }} />
+          {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
+          <div className="space-devices">
+            {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
+              configured={device.hostIds.some(id => !!folderSections.get(id)?.projects.length || !!topicProjects.get(id)?.length || sourceFolders.byHost.has(id))}
+              retained={sourceFolders} onChangeIcon={changeIcon} query={query} renderHost={renderHost}
+              matches={!filtering || matchesSpaceQuery(query, device.context) ||
+                device.hostIds.some(id => topicProjects.get(id)?.some(entry => entry.matches) || folderSections.get(id)!.projects.some(p => matchesProjectQuery(query, device.context, p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
+                [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
+          </div>
+        </SpaceFolderImages>
         {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Projects</p> : null}
       </div>
       <TopicCategoryDialog target={projectEditor} onClose={() => setProjectEditor(null)} returnFocus={() => projectInvoker.current}

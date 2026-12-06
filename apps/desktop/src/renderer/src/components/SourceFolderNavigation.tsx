@@ -207,7 +207,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const folder = { name: choose ? 'Choose workspace…' : resource.name,
             hostId: originalPathHost(target.reference.runtimeId, resource.hostId),
             repoPath: isBound(entry) ? entry.resource.repoPath ?? resource.path : resource.path }
-          return <ProjectRailRow folder={folder} path={path} pathHint={hint} deviceLabel={deviceLabel}
+          return <ProjectRailRow folder={folder} original={entry} path={path} pathHint={hint} deviceLabel={deviceLabel}
             icons={icons} onChangeIcon={onChangeIcon} branch={isBound(entry) ? entry.resource.branch ?? null : null}
             navigationId={project.id} parentId={parent} depth={depth} active={false} disclosure={disclosure}
             workspaceId={project.preferredWorkspaceId} aria-busy={catalog.selected === entry || undefined}
@@ -221,12 +221,14 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const original = navigation.originals.get(source.key)
           const actions = navigation.actions
           const memberships = original ? projectGroupsFor(projectGroups, original.id) : []
-          const folder = original ?? { hostId: resource.hostId, name: resource.name, repoPath: resource.repoPath ?? resource.path }
+          const folder = original ?? { hostId: pathHost(fact), name: resource.name, repoPath: resource.repoPath ?? resource.path }
           const path = displayPath(resource.path, pathHost(fact))
+          const carrier = fact.carrierHostId ?? navigation.carrier?.id
           return <ProjectRailRow key={fact.zoneId} folder={folder} path={path} deviceLabel={deviceLabel}
+            {...(carrier ? { original: { target: targetFor(fact, carrier), resource } } : {})}
             pathHint={projectPathHint(navigation.query, context, resource, path, hints)} branch={resource.branch ?? null} icons={icons}
             navigationId={JSON.stringify([source.key, fact.zoneId])} parentId={parent} depth={depth}
-            active={active} disabled={!(fact.carrierHostId ?? navigation.carrier?.id)}
+            active={active} disabled={!carrier}
             disclosure={index === 0 ? disclosure : undefined} workspaceId={originalSourceWorkspaceId(targetFor(fact))}
             onChangeIcon={onChangeIcon}
             data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
