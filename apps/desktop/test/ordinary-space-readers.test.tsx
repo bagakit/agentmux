@@ -274,19 +274,25 @@ it('retained source errors and snapshot remain during a retry until the new orig
   await h.render()
   await vi.waitFor(() => expect(useAppStore.getState().mountedSpaceObservations[h.key]?.snapshot).toBeDefined())
   const retained = useAppStore.getState().mountedSpaceObservations[h.key]!.snapshot
+  // Exhaust each reader's one automatic reconnect before the Host recovery signal.
+  h.watch.mockRejectedValueOnce(new Error('Project reconnect failed'))
+  h.sessions.mockRejectedValueOnce(new Error('Metadata reconnect failed'))
   await act(async () => {
     h.watch.mock.calls[0]![1]({ type: 'error', error: { code: 'CONTROL_UNAVAILABLE', message: 'Original project stream lost' } })
     h.sessions.mock.calls[0]![1]({ type: 'error', error: { code: 'CONTROL_UNAVAILABLE', message: 'Original metadata stream lost' } })
   })
+  expect(h.watch).toHaveBeenCalledTimes(2)
+  expect(h.sessions).toHaveBeenCalledTimes(2)
   let release!: () => void
   const gate = new Promise<void>(yes => { release = yes })
   h.watch.mockImplementationOnce(async (...args) => { await gate; return h.main.api.watch(...args) })
   h.sessions.mockImplementationOnce(async (...args) => { await gate; return h.main.api.sessions(...args) })
   await h.emit()
-  await vi.waitFor(() => expect(h.watch).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(h.watch).toHaveBeenCalledTimes(3))
+  expect(h.sessions).toHaveBeenCalledTimes(3)
   expect(useAppStore.getState().mountedSpaceObservations[h.key]?.snapshot).toBe(retained)
-  expect(useAppStore.getState().mountedSpaceObservations[h.key]?.error).toBe('Original project stream lost')
-  expect(useAppStore.getState().mountedSpaceSessions[h.key]?.error).toBe('Original metadata stream lost')
+  expect(useAppStore.getState().mountedSpaceObservations[h.key]?.error).toBe('Project reconnect failed')
+  expect(useAppStore.getState().mountedSpaceSessions[h.key]?.error).toBe('Metadata reconnect failed')
   expect(useAppStore.getState().mountedSpaceSessions[h.key]?.reading).toBe(true)
   await act(async () => release())
   await vi.waitFor(() => {
