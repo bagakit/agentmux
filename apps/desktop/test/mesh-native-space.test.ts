@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxMemoryAgentSessionStore, connectAgentMuxRpc, readSpaceSnapshot } from '@agentmux/core'
 import { loadNativeRelayClientKeyPair } from '@agentmux/core/relay-identity'
-import { exportPublicKey } from '@agentmux/relay/e2ee'
+import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
 import { mobileWebFixture } from '../../host/test/helpers/mobile-web-fixture.js'
 import * as relay from '../../../packages/core/src/public-rpc-relay.js'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture.js'
@@ -195,6 +195,15 @@ it('mounts the original Folder and live member through a signed Mesh device with
   const linkReads = vi.spyOn(localRpc, 'call')
   const carrier = { forwardRpc: localRpc.call.bind(localRpc), subscribeRpc: localRpc.subscribe.bind(localRpc), dispose: async () => {} }
   const desktop = spaceMountTransport(cleanup, [{ id: 'local', carrier }], structuredClone(DEFAULT_CONFIG), runtime)
+  // Topology and original endpoint stay unchanged. A different viewing
+  // device must see the endpoint's refusal through the actual IPC boundary.
+  const connect = relay.createAgentMuxRpcRelayClient
+  const other = vi.spyOn(relay, 'createAgentMuxRpcRelayClient').mockImplementationOnce(options =>
+    connect({ ...options, keyPair: generateKeyPair() }))
+  try {
+    await expect(desktop.api.call('meshFolders', { hostId })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  } finally { other.mockRestore() }
+  linkReads.mockClear()
   const folders = await desktop.api.call('meshFolders', { hostId })
   const links = () => linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link').length
   const beforeStyle = links()

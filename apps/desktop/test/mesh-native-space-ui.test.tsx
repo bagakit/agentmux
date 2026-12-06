@@ -268,6 +268,72 @@ function observeSelectedMesh(hasPath: () => boolean, relay = false) {
     } } as never)
 }
 
+it.each(['CONTROL_UNAVAILABLE', 'MESH_LINK_UNAVAILABLE', 'CONTROL_PERMISSION_DENIED', 'RUNTIME_MISMATCH'])(
+  'limits directory recovery to the selected transient route (%s)', async code => {
+    const retryable = code === 'CONTROL_UNAVAILABLE' || code === 'MESH_LINK_UNAVAILABLE'
+    const mesh = observeSelectedMesh(() => true, code === 'MESH_LINK_UNAVAILABLE')
+    const mount = vi.spyOn(api.spaceMounts, 'call')
+      .mockRejectedValueOnce(Object.assign(new Error('Remote read interrupted'), { code }))
+      .mockResolvedValue([] as never)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await dom.render(<WorkspaceSidebar />)
+      await dom.click('.mesh-trigger')
+      expect(mount).toHaveBeenCalledTimes(1)
+      if (code === 'CONTROL_PERMISSION_DENIED') {
+        expect(dom.container.querySelector('.mesh-space-notice summary')?.textContent).toContain('Access denied')
+        expect(dom.container.textContent).toContain('Mesh device access')
+      }
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(mesh).toHaveBeenCalledTimes(retryable ? 4 : 2)
+      expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual(Array(retryable ? 2 : 1).fill(['meshFolders', { hostId }]))
+      expect(dom.container.textContent?.includes('No folder Spaces')).toBe(retryable)
+    } finally { vi.useRealTimers() }
+  })
+
+it('stops after one transient retry and releases a pending retry when hidden', async () => {
+  const mesh = observeSelectedMesh(() => true)
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockRejectedValue(Object.assign(Error('Lost'), { code: 'CONTROL_CONNECTION_FAILED' }))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await dom.render(<WorkspaceSidebar />)
+    await dom.click('.mesh-trigger')
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(mount).toHaveBeenCalledTimes(2)
+    expect(mesh).toHaveBeenCalledTimes(4)
+    await dom.click('[aria-label="Refresh Spaces on Office"]')
+    await dom.render(<WorkspaceSidebar visible={false} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(mount).toHaveBeenCalledTimes(3)
+    expect(mount.mock.calls[2]?.[2]?.aborted).toBe(true)
+  } finally { vi.useRealTimers() }
+})
+
+it('separates Host transport loss from path formatting and leaves healthy Hosts alone on a Mesh recheck', async () => {
+  const ssh = { id: 'saved', label: 'Station', hostname: 'station.invalid', runtimeId: 'other-runtime', kind: 'ssh' as const }
+  const remote = { ...composerConfig.workspaces[0]!, hostId: ssh.id }
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ssh], workspaces: [remote] } })
+  observeSelectedMesh(() => true)
+  let down = true
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'meshFolders' || down) throw Object.assign(Error('Lost'), { code: 'CONTROL_CONNECTION_FAILED' })
+    return { runtimeId: ssh.runtimeId, home: '/work' } as never
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await dom.render(<WorkspaceSidebar />)
+    expect(dom.container.textContent).toContain('Host disconnected')
+    down = false
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(dom.container.textContent).not.toContain('Host disconnected')
+    await dom.click('.mesh-trigger')
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(mount.mock.calls.filter(([method]) => method === 'pathStyle').map(([, input]) => input)).toEqual(
+      Array(2).fill({ hostId: ssh.id, expectedRuntimeId: ssh.runtimeId }))
+    expect(mount.mock.calls.filter(([method]) => method === 'meshFolders')).toHaveLength(2)
+  } finally { vi.useRealTimers() }
+})
+
 it('rechecks topology once after a lost relay and reopens only the original path on explicit retry', async () => {
   let path = true
   const mesh = observeSelectedMesh(() => path)
