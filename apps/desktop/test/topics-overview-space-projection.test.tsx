@@ -5,9 +5,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout, splitWorkbenchRegion } from '@agentmux/layout'
 import type { ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts.js'
-import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots.js'
+import { originalTopicAddress } from '../src/shared/space-addresses.js'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 
@@ -19,7 +20,7 @@ const fixture = vi.hoisted(() => ({
     workspaceFileRevisions: {} as Record<string, number>, sessions: [] as SessionSnapshot[],
       capsuleQuestionEditors: {},
       scratchTopicSnapshots: {} as Record<string, unknown>,
-      topicCategories: [],
+      topicCategories: [] as Array<{ categoryId: string; hostId: string; spaceId: string; directoryPath: string; title: string; revision: string }>,
       spaceZoneBindings: {},
       spacePathStyles: new Map(),
     agentNames: {} as Record<string, string>, timelines: {}, config: null,
@@ -37,32 +38,34 @@ const fixture = vi.hoisted(() => ({
 vi.mock('../src/renderer/src/store.js', () => ({
   compareAndSwapCapsuleQuestionEditor: vi.fn(() => false),
   flushCapsuleQuestionEditors: vi.fn(async () => {}),
+  currentCoreSpatialGraph: vi.fn(() => null),
+  agentRegionExecution: vi.fn(({ tabId, regionId, agentSessionId }: { tabId: string; regionId: string; agentSessionId: string }) => {
+    const surface = fixture.state.tabs[tabId]?.regions?.[regionId]
+    return surface?.kind === 'agent' && surface.sessionId === agentSessionId ? { hostId: 'local' } : null
+  }),
   useAppStore: Object.assign(
     (selector: (state: typeof fixture.state) => unknown) => selector(fixture.state),
     {
       getState: () => fixture.state,
-      setState: (update: (state: typeof fixture.state) => Partial<typeof fixture.state>) =>
-        Object.assign(fixture.state, update(fixture.state))
+      subscribe: vi.fn(() => () => {}),
+      setState: (update: Partial<typeof fixture.state> | ((state: typeof fixture.state) => Partial<typeof fixture.state>)) =>
+        Object.assign(fixture.state, typeof update === 'function' ? update(fixture.state) : update)
     }
   )
 }))
 vi.mock('../src/renderer/src/lib/api.js', () => ({
-  api: { scratch: {
-    listTopics: vi.fn(async () => {
-      if (fixture.failure) throw fixture.failure
-      return fixture.snapshots
-    }),
-    setWikiEnabled: vi.fn(async () => {}), resetWiki: vi.fn(async () => {}),
-    refreshScratchTopics: vi.fn(async () => {})
-  } }
+  api: {
+    scratch: {
+      listTopics: vi.fn(async () => {
+        if (fixture.failure) throw fixture.failure
+        return fixture.snapshots
+      }),
+      setWikiEnabled: vi.fn(async () => {}), resetWiki: vi.fn(async () => {}),
+      refreshScratchTopics: vi.fn(async () => {})
+    },
+    spaceObjects: { appearance: vi.fn(async () => ({ local: true, icon: null })) }
+  }
 }))
-vi.mock('../src/renderer/src/components/TopicRowPresence.js', () => ({
-  TopicRowPresence: () => null
-}))
-vi.mock('../src/renderer/src/components/SpaceObjectIcon.js', () => ({
-  SpaceObjectIcon: () => null
-}))
-
 import { SpaceTopicsTree } from '../src/renderer/src/components/SpaceTopicsTree.js'
 import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel.js'
 import { api } from '../src/renderer/src/lib/api.js'
@@ -85,6 +88,15 @@ async function render(): Promise<void> {
   )))
 }
 function prepareTopicSnapshot(): void {
+  const category = fixture.state.topicCategories[0]
+  fixture.state.spaceZoneBindings = Object.fromEntries(fixture.snapshots.map(topic => {
+    const address = originalTopicAddress(workspace, topic, {})
+    const mote = topic.id === PMO_TEAMS_TOPIC_ID || 'soul' in topic
+    return address ? [address.zoneId, {
+      spaceId: address.spaceId, workspaceId: workspace.id, topicId: topic.id, contentKind: mote ? 'mote' : 'topic',
+      relations: !mote && category ? { [category.spaceId]: true } : {}
+    }] : []
+  }))
   const previousSnapshot = fixture.state.scratchTopicSnapshots[workspace.id] as { topics?: readonly ScratchTopicSnapshot[] | null } | undefined
   const previousTopics = previousSnapshot?.topics ?? null
   fixture.state.scratchTopicSnapshots = {
@@ -131,7 +143,9 @@ async function openTopicActionsMenu(title: string): Promise<void> {
     trigger.dispatchEvent(new PointerEvent('pointerover', {
       bubbles: true, pointerType: 'mouse', buttons: 0
     }))
+    if (!document.querySelector('[role="menu"]')) trigger.click()
   })
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -143,7 +157,12 @@ beforeEach(() => {
   fixture.state.layouts = {}
   fixture.state.tabs = {}
   fixture.state.sessions = []
-  fixture.state.config = { workspaces: [workspace], hosts: [] }
+  fixture.state.config = { workspaces: [workspace], hosts: [], executors: {}, appearance: { agentAvatars: {} } }
+  fixture.state.topicCategories = [{
+    categoryId: 'fixture-category', hostId: workspace.hostId, spaceId: 'fixture-category-space',
+    directoryPath: _hygiene_fixturePath('scratch-category'), title: 'Fixture Topics', revision: 'one'
+  }]
+  fixture.state.spaceZoneBindings = {}
   fixture.state.workspaceFileRevisions = {}
   fixture.state.scratchTopicOrder = []
   fixture.state.pinnedItems = {}
@@ -172,22 +191,28 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     fixture.state.layouts = { [workspace.id]: createWorkspaceLayout('main', [tab.id]) }
     await render()
 
-    expect(treeTitles()).toEqual(['Second Topic', 'First Topic'])
+    expect(treeTitles()).toEqual([])
     expect(overviewTitles()).toEqual(['Second Topic', 'First Topic'])
-    expect(element('[aria-label="Topics overview"] small').textContent).toBe('2')
-    expect(element('.workspace-topic-index-header').textContent).toBe('Topics2')
+    expect(element('[aria-label="All Topics overview"] small').textContent).toBe('2')
+    expect(element('.workspace-topic-index-header').textContent).toBe('All Topics2')
     expect(element('[data-topic-id="view:first"] .selector-row__identity').textContent).toContain('A durable goal')
     expect(element('[data-topic-id="view:second"] .workspace-topic-entry__pin')).toBeDefined()
-    expect(element('[aria-label="Open Second Topic"]').closest('.project-rail-entry')!
-      .querySelector('[aria-label="Unpin Second Topic"]')?.getAttribute('aria-pressed')).toBe('true')
-    expect(element('[aria-label="Open First Topic"]').getAttribute('aria-current')).toBe('page')
-    expect(element('[aria-label="Topics overview"]').classList.contains('project-rail-row--active')).toBe(false)
+    expect(element('[data-topic-id="view:second"] .workspace-topic-entry__pin')).toBeDefined()
+    expect(element('[data-topic-id="view:first"]').getAttribute('data-current')).toBe('true')
+    expect(element('[aria-label="All Topics overview"]').classList.contains('project-rail-row--active')).toBe(false)
     expect(element('[data-topic-id="view:first"]').dataset.current).toBe('true')
+    await openTopicActionsMenu('Second Topic')
+    const pinnedMenu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(pinnedMenu.map(item => item.textContent)).toContain('Unpin Topic')
+    await selectMenuItem(pinnedMenu.find(item => item.textContent === 'Unpin Topic')!)
+    expect(fixture.state.togglePinnedItem).toHaveBeenCalledWith(SCRATCH_WORKSPACE_ID, second.id)
     await act(async () => element<HTMLButtonElement>('[aria-label="Create new Topic"]').click())
     expect(fixture.state.createScratchTopic).toHaveBeenCalledOnce()
-    await act(async () => element<HTMLButtonElement>('[aria-label="Reveal First Topic in Files"]').click())
-    expect(reveal).toHaveBeenCalledWith(first.directoryPath)
-    await act(async () => element<HTMLButtonElement>('[aria-label="Open Second Topic"]').click())
+    await openTopicActionsMenu('First Topic')
+    const firstTopicMenu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    await selectMenuItem(firstTopicMenu.find(item => item.textContent === 'Reveal in Files')!)
+    expect(reveal).toHaveBeenCalledWith(scratchTopicLogicalPath(workspace, first))
+    await act(async () => element('[data-topic-id="view:second"]').click())
     await act(async () => element('[data-topic-id="view:second"]').click())
     expect(fixture.state.openScratchTopic.mock.calls).toEqual([
       [second.id, workspace.id], [second.id, workspace.id]
@@ -198,20 +223,20 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     const first = topic('view:durable', 'Original title', 'Original goal')
     fixture.snapshots = [first]
     await render()
-    expect(treeTitles()).toEqual(['Original title'])
+    expect(treeTitles()).toEqual([])
     expect(overviewTitles()).toEqual(['Original title'])
 
     fixture.snapshots = [{ ...first, title: 'Edited title', summary: 'Edited goal' }]
     fixture.state.workspaceFileRevisions[workspace.id] = 1
     await render()
-    expect(treeTitles()).toEqual(['Edited title'])
+    expect(treeTitles()).toEqual([])
     expect(overviewTitles()).toEqual(['Edited title'])
     expect(element('[data-topic-id="view:durable"]').textContent).toContain('Edited goal')
 
     fixture.failure = new Error('Directory read unavailable')
     fixture.state.workspaceFileRevisions[workspace.id] = 2
     await render()
-    expect(treeTitles()).toEqual(['Edited title'])
+    expect(treeTitles()).toEqual([])
     expect(overviewTitles()).toEqual(['Edited title'])
     expect([...container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent))
       .toEqual([
@@ -224,10 +249,10 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     fixture.snapshots = [topic('view:topic', 'A Topic', '')]
     fixture.state.activeWorkspaceId = 'another-project'
     await render()
-    await act(async () => element<HTMLButtonElement>('[aria-label="Topics overview"]').click())
+    await act(async () => element<HTMLButtonElement>('[aria-label="All Topics overview"]').click())
     expect(fixture.state.selectWorkspace).toHaveBeenCalledWith(workspace.id)
-    expect(fixture.state.setWorkspaceTool).toHaveBeenCalledWith('files-branches')
-    expect(fixture.state.openScratchTopic).not.toHaveBeenCalled()
+    expect(fixture.state.workspaceTool).toBe('files-branches')
+    expect(fixture.state.toolsOpen).toBe(true)
     expect(overviewTitles()).toEqual(['A Topic'])
   })
 
@@ -241,7 +266,8 @@ describe('Topics tree and polished overview share filesystem and workface facts'
       .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
     const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     expect(menu.map((item) => item.textContent)).toEqual([
-      'Change icon…', 'Pin Topic', 'Rename Topic', 'Reveal in Files', 'Copy Topic Path', 'Edit Topic Wiki',
+      'Promote to Mote…', 'Move to project…', 'Change avatar…', 'Pin Topic', 'Rename Topic',
+      'Copy Topic link', 'Reveal in Files', 'Copy Topic Path', 'Edit Topic Wiki',
       'Disable Topic Wiki', 'Restore default Topic Wiki'
     ])
     fixture.snapshots = [{ ...shared, title: 'Refreshed Wiki Topic', wiki: { ...shared.wiki, enabled: false } }]
@@ -249,7 +275,7 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     expect(api.scratch.setWikiEnabled).toHaveBeenCalledWith(workspace.id, shared.id, false)
     expect(fixture.state.workspaceFileRevisions[workspace.id]).toBe(1)
     await render()
-    expect(treeTitles()).toEqual(['Refreshed Wiki Topic'])
+    expect(treeTitles()).toEqual([])
     expect(overviewTitles()).toEqual(['Refreshed Wiki Topic'])
     expect(element('.workspace-topic-entry__wiki').textContent).toContain('Wiki off')
   })
@@ -407,7 +433,7 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     await openTopicActionsMenu('Isolated first')
     let menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     await selectMenuItem(menu.find(item => item.textContent === 'Rename Topic')!)
-    const input = element<HTMLInputElement>('[aria-label="Rename Isolated first"]')
+    const input = await renameInput('Isolated first')
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Renamed first')
     await act(async () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -446,9 +472,16 @@ describe('Topics tree and polished overview share filesystem and workface facts'
       .toEqual(['agent', 'file'])
     expect([...container.querySelectorAll('.agent-avatar')].map((avatar) => avatar.getAttribute('aria-label')))
       .toEqual(['Existing Agent · working'])
-    await act(async () => element<HTMLButtonElement>('[data-topic-tab-id="existing-tab"]').click())
-    expect(fixture.state.activateTab).toHaveBeenCalledWith(workspace.id, 'main', 'existing-tab')
-    expect(fixture.state.openScratchTopic).not.toHaveBeenCalled()
+    await act(async () => {
+      element<HTMLButtonElement>('[data-topic-tab-id="existing-tab"]').click()
+      fixture.state.workbenchSpaceSelection = {
+        spaceId: 'fixture-space', zoneId: 'fixture-zone', workspaceId: workspace.id, topicId: shared.id,
+        tabId: 'existing-tab', groupId: 'main', regionId: 'agent-region'
+      }
+    })
+    expect(fixture.state.openScratchTopic).toHaveBeenCalledWith(
+      shared.id, workspace.id, { tabId: 'existing-tab', groupId: 'main' }
+    )
 
     fixture.state.tabs = JSON.parse(JSON.stringify(fixture.state.tabs))
     fixture.state.layouts = JSON.parse(JSON.stringify(fixture.state.layouts))
@@ -456,6 +489,6 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     expect([...container.querySelectorAll('[data-region-kind]')].map((region) => region.getAttribute('data-region-kind')))
       .toEqual(['agent', 'file'])
     expect(element('[data-topic-tab-id="existing-tab"]')).toBeDefined()
-    expect(element('[aria-label="Open Split work"]').getAttribute('aria-current')).toBe('page')
+    expect(element('[data-topic-id="view:shared"]').getAttribute('data-current')).toBe('true')
   })
 })

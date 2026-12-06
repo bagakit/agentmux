@@ -132,6 +132,97 @@ it('gives an empty Project one creation action without repeating the Topic entry
   expect(create).toHaveBeenCalledWith(undefined, undefined, { categoryId: category.categoryId })
 })
 
+it('does not create a Topic for a retained project from another device', async () => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const create = vi.fn(async () => {})
+  const remote = { ...category, hostId: 'remote', spaceId: JSON.stringify(['remote', category.directoryPath]) }
+  const reportError = vi.fn()
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [remote],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [],
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [], error: null, reading: false } },
+    spaceZoneBindings: {},
+    createScratchTopic: create,
+    reportError,
+    workbenchSpaceSelection: { spaceId: remote.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={remote} scratchWorkspace={scratch} />)
+
+  const createButton = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create first Topic"]')!
+  expect(createButton.disabled).toBe(true)
+  expect(dom.container.textContent).toContain('original device')
+  await act(async () => createButton.click())
+  expect(create).not.toHaveBeenCalled()
+  expect(reportError).not.toHaveBeenCalled()
+})
+
+it('keeps Topic creation unknown until the first directory result is confirmed', async () => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const create = vi.fn(async () => {})
+  const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: null, error: null, reading: true }
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [],
+    scratchTopicSnapshots: { [scratch.id]: snapshot },
+    spaceZoneBindings: {},
+    createScratchTopic: create,
+    reportError: vi.fn(),
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  expect(dom.container.textContent).toContain('Topic count unavailable')
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
+  expect(dom.container.textContent).toContain('still being checked')
+
+  await act(async () => useAppStore.setState({
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [], reading: false } }
+  }))
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  expect(dom.container.textContent).toContain('0 Topics')
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]')).not.toBeNull()
+})
+
+it('preserves existing Topics through a read failure and restores creation after recovery', async () => {
+  vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
+  const create = vi.fn(async () => {})
+  const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
+  const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: 'Directory read unavailable', reading: false }
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    topicCategories: [category],
+    spaceObjectIcons: {},
+    sessions: [],
+    recoveryCandidates: [],
+    scratchTopicSnapshots: { [scratch.id]: snapshot },
+    spaceZoneBindings: { [zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    createScratchTopic: create,
+    reportError: vi.fn(),
+    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  expect(dom.container.textContent).toContain('Design direction')
+  expect(dom.container.textContent).toContain('Topics are not confirmed yet')
+  expect([...dom.container.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent?.includes('New Topic'))[0]?.disabled).toBe(true)
+
+  await act(async () => useAppStore.setState({
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [], error: null, revision: 2 } }
+  }))
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  const createButton = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create first Topic"]')!
+  expect(createButton.disabled).toBe(false)
+  await act(async () => createButton.click())
+  expect(create).toHaveBeenCalledWith(undefined, undefined, { categoryId: category.categoryId })
+})
+
 it('opens an existing Topic when there is no recent or recoverable session', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
