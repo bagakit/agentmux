@@ -94,7 +94,8 @@ export function WorkspaceTopicsPanel({
   const renameScratchTopic = useAppStore((state) => state.renameScratchTopic)
   const openFile = useAppStore((state) => state.openFile)
   const reportError = useAppStore((state) => state.reportError)
-  const { topics, error: readError, reading } = useScratchTopics(workspace.id, visible)
+  const { topics, discoveryError, reading } = useScratchTopics(workspace.id, visible)
+  const refreshScratchTopics = useAppStore(state => state.refreshScratchTopics)
   const pendingOperations = useRef<Set<PendingOperation>>(new Set())
   const [, setPending] = useState<ReadonlySet<PendingOperation>>(() => pendingOperations.current)
   const [editingTopicId, setEditingTopicId] = useState<string | null>(null)
@@ -111,6 +112,7 @@ export function WorkspaceTopicsPanel({
   const panel = useRef<HTMLElement>(null)
   const iconReturnKey = useRef<string | null>(null)
   const iconInvoker = useRef<HTMLElement | null>(null)
+  const retryDiscovery = () => void refreshScratchTopics(workspace.id, true)
   // The Topic list is authoritative and comes from the filesystem snapshot. Live Sessions are
   // matched onto it here for display; they never add or remove a Topic.
   // 拖拽要有一小段距离才启动，否则点一下打开 Topic 会被误判成拖动。键盘 sensor 提供等价路径。
@@ -193,7 +195,7 @@ export function WorkspaceTopicsPanel({
   async function createTopic(): Promise<void> {
     if (isPending('create')) return
     setOperationError('create', null)
-    const issue = topicCreationIssue(category, workspace, useAppStore.getState().config, Boolean(categorySpaceId), readError)
+    const issue = topicCreationIssue(category, workspace, useAppStore.getState().config, Boolean(categorySpaceId), discoveryError)
     if (issue) {
       setOperationError('create', issue)
       return
@@ -327,7 +329,7 @@ export function WorkspaceTopicsPanel({
             type="button"
             aria-label="Create new Topic"
             title="Create new Topic"
-            disabled={isPending('create') || topics === null}
+            disabled={isPending('create') || topics === null || Boolean(discoveryError)}
             onClick={() => void createTopic()}
           >
             {reading || isPending('create')
@@ -345,10 +347,12 @@ export function WorkspaceTopicsPanel({
           <ThemeActionRefreshIcon size={13} animation={categoryRefreshState?.busy ? 'spin' : 'none'} />
         </IconButton>
       </div> : null}
-      {topics === null ? (
+      {topics === null || discoveryError && topics.length === 0 ? (
         <div className="workspace-topic-state" role="status">
           {reading ? <ThemeStatusLoadingIcon animation="spin" size={16} aria-hidden="true" /> : <ThemeStatusInfoIcon size={16} aria-hidden="true" />}
-          <span><strong>{reading ? 'Loading Topics' : 'Topics not confirmed'}</strong><small>{reading ? 'Reading the Topics directory…' : 'The original directory and work surfaces are kept.'}</small></span>
+          <span><strong>{discoveryError ? 'Topics could not be refreshed' : reading ? 'Loading Topics' : 'Topics not confirmed'}</strong>
+            <small>{discoveryError ?? (reading ? 'Reading the Topics directory…' : 'The original directory and work surfaces are kept.')}</small></span>
+          {discoveryError ? <Button type="button" aria-label="Retry Topics" onClick={retryDiscovery}>Retry Topics</Button> : null}
         </div>
       ) : projected?.length === 0 ? (
         <div className="workspace-topic-state workspace-topic-state--empty">
@@ -492,7 +496,7 @@ export function WorkspaceTopicsPanel({
         </SortableContext>
         </DndContext>
       ) : null}
-      {readError ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {readError}. Existing work surfaces remain available.</div> : null}
+      {discoveryError && topics?.length ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {discoveryError}. Existing work surfaces remain available. <Button type="button" aria-label="Retry Topics" onClick={retryDiscovery}>Retry Topics</Button></div> : null}
       <TopicPromotionDialog target={promotionTarget} onClose={() => setPromotionTarget(null)} onPromoted={receipt => setPromoted({ topicId: receipt.topicId, categorySpaceId: promotionTarget?.categorySpaceId })} />
       <TopicMoveDialog target={moveTarget} onClose={() => setMoveTarget(null)} />
       <SpaceIconPicker target={iconTarget} onClose={() => setIconTarget(null)} returnFocus={() =>

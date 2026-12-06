@@ -57,9 +57,13 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const reportError = useAppStore(state => state.reportError)
   const topicList = categoryTopics(topicsSnapshot, category, bindings, scratchWorkspace)
   const topicsKnown = topicSnapshot?.scope === JSON.stringify([scratchWorkspace.hostId, scratchWorkspace.path]) &&
-    topicSnapshot.topics !== null && !topicSnapshot.reading
-  const topicReadError = topicSnapshot?.error ?? null
-  const creationIssue = topicCreationIssue(category, scratchWorkspace, config, true, topicReadError)
+    topicSnapshot.topics !== null
+  const topicsReading = Boolean(topicSnapshot?.reading)
+  const topicDiscoveryError = topicSnapshot?.discoveryError ?? null
+  const creationIssue = topicCreationIssue(category, scratchWorkspace, config, true) ??
+    (topicDiscoveryError ? 'Topics could not be refreshed. Retry Topics before creating a Topic.' :
+      topicsReading ? 'Topics are being refreshed. Existing Topics remain available.' :
+        !topicsKnown ? 'Topics are not confirmed yet. Refresh Topics before creating a Topic.' : null)
   const topicPaths = useTopicSessionPaths(scratchWorkspace, topicList)
   const projectWorkspace = config?.workspaces.find(item => item.hostId === category.hostId && item.path === category.directoryPath)
   const target = categorySpaceIconTarget(category)
@@ -85,8 +89,9 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const hasGit = branchSnapshot?.kind === 'git-repository'
   const latestTopic = recent[0]?.topic
   const existingTopic = topicList[0]
-  const hasTopics = topicsKnown && topicList.length > 0
-  const leadState = !topicsKnown ? 'unknown' : recoveryCandidate ? 'recovery' : activeTopic ? 'active' : latestTopic ? 'recent' : existingTopic ? 'existing' : 'empty'
+  const hasTopics = topicList.length > 0
+  const leadState = !topicsKnown ? (topicDiscoveryError ? 'error' : 'unknown') :
+    recoveryCandidate ? 'recovery' : activeTopic ? 'active' : latestTopic ? 'recent' : existingTopic ? 'existing' : 'empty'
   const [resumeOperation, setResumeOperation] = useState<{ sessionId: string; generation: number; state: 'resuming' | 'unconfirmed' | 'failed' } | null>(null)
   const resumeGenerationRef = useRef(0)
   const recoveryCandidateIdRef = useRef<string | undefined>(undefined)
@@ -105,6 +110,14 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     }
     try {
       await createScratchTopic(undefined, undefined, { categoryId: category.categoryId })
+    } catch (cause) {
+      reportError(cause)
+    }
+  }
+
+  async function retryTopicDiscovery(): Promise<void> {
+    try {
+      await useAppStore.getState().refreshScratchTopics(scratchWorkspace.id, true)
     } catch (cause) {
       reportError(cause)
     }
@@ -185,8 +198,9 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       </div>
     </header>
     {category.readError ? <p className="project-home__notice" role="status">Project description is temporarily unavailable. Existing Topics and drafts remain available.</p> : null}
-    {!topicsKnown && !category.readError ? <p className="project-home__notice" role="status">Topics are still being checked. Existing work remains available.</p> : null}
-    {creationIssue ? <p className="project-home__notice" role="status">{creationIssue}</p> : null}
+    {topicDiscoveryError ? <p className="project-home__notice" role="status">Topics could not be refreshed: {topicDiscoveryError}. Existing Topics and drafts remain available. <Button type="button" aria-label="Retry Topics" onClick={() => void retryTopicDiscovery()}>Retry Topics</Button></p> : null}
+    {!topicsKnown && !topicDiscoveryError && !category.readError ? <p className="project-home__notice" role="status">Topics are still being checked. Existing work remains available.</p> : null}
+    {creationIssue && !topicDiscoveryError && !topicsReading ? <p className="project-home__notice" role="status">{creationIssue}</p> : null}
 
     <section className={`project-home__lead project-home__lead--${leadState}`} aria-label="Next step" data-home-state={leadState}
       aria-busy={currentResumeState === 'resuming' || undefined}>
@@ -203,7 +217,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       </div>
       <div className="project-home__lead-action">
         {!topicsKnown
-          ? <p className="project-home__lead-status" role="status">Topic discovery is still in progress.</p>
+          ? <p className="project-home__lead-status" role="status">{topicDiscoveryError ? 'Topic discovery failed. Retry above to inspect the original directory.' : 'Topic discovery is still in progress.'}</p>
           : recoveryCandidate
           ? <Button type="button" variant="primary" aria-label={`Resume ${recoveryCandidate.label || 'your previous work'}`} disabled={currentResumeState === 'resuming'} onClick={() => void resumeCandidate()}><ResumeIcon size={15} />{currentResumeState === 'resuming' ? 'Restoring…' : 'Resume'}</Button>
           : leadTopic
