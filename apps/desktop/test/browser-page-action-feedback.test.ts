@@ -3,9 +3,31 @@ const { fixturePath: _hygiene_fixturePath, fixtureFileUrl: _hygiene_fixtureFileU
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
+import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBrowserPageDispatch } from '@agentmux/browser/page'
 import { DEFAULT_BROWSER_AGENT_CONTROL, type BrowserAgentControlPreferences } from '../src/shared/browser-agent-control.js'
+import { buildBrowserControlFeedbackScript } from '../src/main/browser-control-feedback.js'
+import { buildBrowserOperationFeedbackRevisionScript } from '../src/main/browser-operation-feedback.js'
+import { nativeInputDouble } from './browser-native-input-double.js'
+import type { BrowserAgentAuthority } from '../src/main/browser-agent-authority.js'
+
+// Presentation and completion add outer calls. Inspect the immediate function's JSON argument
+// without executing the script or treating call delimiters inside CSS and labels as syntax.
+function feedbackInvocation(code: string) {
+  const script = ts.createSourceFile('feedback.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  function inspect(node: ts.Node): { family: 'control' | 'action'; payload: any } | undefined {
+    if (!ts.isCallExpression(node) || !ts.isParenthesizedExpression(node.expression) ||
+        !ts.isFunctionExpression(node.expression.expression)) return ts.forEachChild(node, inspect)
+    const [argument] = node.arguments
+    if (node.arguments.length !== 1 || !argument || !ts.isObjectLiteralExpression(argument)) return
+    const body = node.expression.getText(script)
+    const payload = JSON.parse(argument.getText(script))
+    if (typeof payload.active === 'boolean' && body.includes('__agentMuxBrowserControlFeedback')) return { family: 'control', payload }
+    if (typeof payload.phase === 'string' && body.includes('__agentMuxBrowserOperationFeedback')) return { family: 'action', payload }
+  }
+  return inspect(script)
+}
 
 const native = vi.hoisted(() => ({ views: [] as any[], mode: 'click', key: undefined as string | undefined, priorRef: undefined as string | undefined, onFeedback: undefined as undefined | (() => void), onWaiting: undefined as undefined | (() => Promise<void>), onAfterAction: undefined as undefined | (() => Promise<void>), failResolves: 0, displayFails: false, displayThrows: false, displayAllThrows: false, controlDisplayFails: false, observe: undefined as undefined | (() => Promise<unknown>), takeover: undefined as undefined | (() => void), deferredCloseId: undefined as number | undefined,
   nextLoadURL: undefined as undefined | ((contents: any, url: string) => Promise<void>) }))
@@ -13,12 +35,17 @@ vi.mock('../../../packages/browser/src/browser-page-dispatch.ts', async importOr
   const actual = await importOriginal<typeof import('@agentmux/browser/page')>()
   return { ...actual, createBrowserPageDispatch: (...args: Parameters<typeof actual.createBrowserPageDispatch>) => {
     const dispatch = actual.createBrowserPageDispatch(...args)
-    return (name: string, args: unknown[], scope?: Parameters<typeof dispatch>[2]) => dispatch(name, args,
-      native.mode === 'concurrent-observe' && scope?.feedback ? { ...scope, feedback: async (node, send) => {
+    return (name: string, args: unknown[], scope?: Parameters<typeof dispatch>[2]) => {
+      // Main opens the step receipt before entering waiting. Observe the real dispatched wait.
+      if (name === 'wait' && native.mode === 'held-wait') {
+        return Promise.all([dispatch(name, args, scope), native.onWaiting!()]).then(([result]) => result)
+      }
+      return dispatch(name, args, native.mode === 'concurrent-observe' && scope?.feedback ? { ...scope, feedback: async (node, send) => {
         await scope.feedback!(node, send) // Actual Main callback completes its own post-display guard.
         await native.observe!() // The real operation now receives a concurrent readonly page call.
         queueMicrotask(() => native.takeover!()) // Real input lands before the actual dispatcher's last send guard.
       } } : scope)
+    }
   } }
 })
 vi.mock('../../../packages/browser/src/browser-script-runner.ts', () => ({ runBrowserScript: async ({ onPageCall }: any) => {
@@ -32,9 +59,7 @@ vi.mock('../../../packages/browser/src/browser-script-runner.ts', () => ({ runBr
     native.priorRef = page.nodes[0].ref
     native.observe = () => onPageCall('snapshot', [])
     if (native.mode === 'held-wait') {
-      const waiting = onPageCall('wait', [0])
-      await native.onWaiting!()
-      await waiting
+      await onPageCall('wait', [0])
       return { completed: true, value: true, logs: [] }
     }
     if (native.mode === 'concurrent-observe') native.observe = () => onPageCall('snapshot', [])
@@ -58,7 +83,8 @@ vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   let nextId = 90
   class Contents extends EventEmitter {
-    typedText = ''; id = ++nextId; url = ''; attached = false; destroyed = false; focused = false; focusCalls = 0; actions = 0; displayAttempts = 0; feedbackCalls = 0; feedbackPayloads: any[] = []; scripts: string[] = []; commands: string[] = []; documentPayloads: any[] = []
+    readonly input = nativeInputDouble(() => 11)
+    id = ++nextId; url = ''; attached = false; destroyed = false; focused = false; focusCalls = 0; actions = 0; displayAttempts = 0; feedbackCalls = 0; feedbackPayloads: any[] = []; scripts: string[] = []; commands: string[] = []; documentPayloads: any[] = []
     displays: Array<{ family: 'action' | 'control' | 'revision' | 'selection' | 'annotation' | 'unknown'; payload?: any; code: string }> = []
     readonly session = Object.assign(new EventEmitter(), { setPermissionCheckHandler() {}, setPermissionRequestHandler() {}, setDevicePermissionHandler() {} })
     readonly navigationHistory = { canGoBack: () => false, canGoForward: () => false }
@@ -75,27 +101,19 @@ vi.mock('electron', async () => {
           if (!params.executionContextId && native.failResolves > 0) { native.failResolves--; throw new Error('Controlled original locator became stale') }
           return { object: { objectId: params.executionContextId === 9 ? 'native-input-object' : params.executionContextId ? 'feedback-object' : 'action-object' } }
         }
-        if (method === 'DOM.getContentQuads') return { quads: [[10, 10, 50, 10, 50, 30, 10, 30]] }
-        if (method === 'DOM.getNodeForLocation') return { backendNodeId: 11 }
-        // A native press is the click reaching the page.
-        // Each native pointer action (click or hover) begins with exactly one move to its target.
-        if (method === 'Input.dispatchMouseEvent') { if (params.type === 'mouseMoved') this.actions++; return {} }
-        // Native text input: insertText is the action; prepare and read-back are its own checks.
-        if (method === 'Input.insertText') { this.actions++; this.typedText = params.text; return {} }
-        if (method === 'Input.dispatchKeyEvent') return {}
-        if (method === 'Runtime.callFunctionOn' && params.objectId === 'native-input-object' && String(params.functionDeclaration).includes('__agentMuxTextFocus = previous'))
-          return { result: { value: { ok: true, before: '', caret: 'set' } } }
-        if (method === 'Runtime.callFunctionOn' && params.objectId === 'native-input-object' && String(params.functionDeclaration).includes('isContentEditable ?'))
-          return { result: { value: this.typedText } }
+        // Count one move per click or hover. The shared double also witnesses the move before a press.
+        if (method === 'Input.insertText' || method === 'Input.dispatchMouseEvent' && params.type === 'mouseMoved') this.actions++
+        if (method !== 'Runtime.callFunctionOn' || params.objectId === 'native-input-object' || params.objectId === 'pointer-witness') {
+          const answer = this.input.answer(method, params)
+          if (answer !== undefined) return answer
+        }
         if (method === 'Runtime.evaluate') {
-          const code = params.expression ?? '', start = code.lastIndexOf(')(')
-          if (start >= 0 && code.slice(start + 2, -1).startsWith('{')) this.documentPayloads.push(JSON.parse(code.slice(start + 2, -1)))
+          const invocation = feedbackInvocation(params.expression ?? '')
+          if (invocation?.family === 'action') this.documentPayloads.push(invocation.payload)
           return { result: { value: true } }
         }
         if (method === 'Runtime.callFunctionOn') {
           if (params.objectId === 'feedback-object') { this.feedbackCalls++; this.feedbackPayloads.push(params.arguments[0].value); native.onFeedback?.(); return { result: { value: true } } }
-          // The native click's own checks: the hit belongs to the target, and the pointer landed on it.
-          if (params.objectId === 'native-input-object') return { result: { value: true } }
           if (params.functionDeclaration.includes('this.value') || params.functionDeclaration.includes('pointerover')) this.actions++
           return { result: { value: null } }
         }
@@ -112,13 +130,10 @@ vi.mock('electron', async () => {
       this.displayAttempts++
       const calls = scripts.map(({ code }) => {
         this.scripts.push(code)
-        const start = code.lastIndexOf(')(')
-        const payload = start >= 0 && code.slice(start + 2, -1).startsWith('{') ? JSON.parse(code.slice(start + 2, -1)) : undefined
-        const family = payload && typeof payload.active === 'boolean' && code.includes('__agentMuxBrowserControlFeedback') ? 'control'
-          : payload && typeof payload.phase === 'string' && code.includes('__agentMuxBrowserOperationFeedback') ? 'action'
-          : !payload && code.includes('Math.max(...[globalThis.__agentMuxBrowserOperationFeedback?.revision') ? 'revision'
+        const { family: feedback, payload } = feedbackInvocation(code) ?? {}
+        const family = feedback ?? (code === buildBrowserOperationFeedbackRevisionScript() ? 'revision'
           : _world === 1208 && code.includes('__agentMuxBrowserSelection') ? 'selection'
-          : _world === 1208 && code.includes('__agentMuxBrowserAnnotations') ? 'annotation' : 'unknown'
+          : _world === 1208 && code.includes('__agentMuxBrowserAnnotations') ? 'annotation' : 'unknown')
         const call = { family, payload, code } as typeof this.displays[number]
         this.displays.push(call)
         return call
@@ -174,7 +189,7 @@ afterEach(async () => {
 })
 const actionPayloads = (contents: any, start = 0): any[] => contents.displays.slice(start).filter((call: any) => call.family === 'action').map((call: any) => call.payload)
 const controlPayloads = (contents: any): any[] => contents.displays.filter((call: any) => call.family === 'control').map((call: any) => call.payload)
-async function managerFixture(preferences?: () => BrowserAgentControlPreferences, options: { nativeVisible?: boolean; journal?: boolean; evidence?: boolean; assets?: boolean } = {}) {
+async function managerFixture(preferences?: () => BrowserAgentControlPreferences, options: { nativeVisible?: boolean; journal?: boolean; evidence?: boolean; assets?: boolean; agentUnavailable?: boolean } = {}) {
   const root = await mkdtemp(_hygiene_fixturePath("tmp/amx-action-feedback-source-")); roots.push(root)
   const children: any[] = [], events: any[] = []
   const rendererUrl = _hygiene_fixtureFileUrl('app/renderer/index.html')
@@ -193,14 +208,18 @@ async function managerFixture(preferences?: () => BrowserAgentControlPreferences
   const journal = options.journal ? new BrowserOperationJournal(new BrowserOperationFileStore(join(root, 'operations.json'))) : undefined
   const evidence = options.evidence ? new BrowserStepEvidenceStore(join(root, 'evidence')) : undefined
   const assets = options.assets ? new BrowserTaskAssets(new BrowserTaskAssetFileStore(join(root, 'assets.json'))) : undefined
+  const agent = { hostId: 'original-host', agentSessionId: 'original-agent' }
+  const agents: BrowserAgentAuthority = {
+    resolve: id => id === agent.agentSessionId ? agent : undefined,
+    inspect: async () => ({ kind: 'agent', ...agent, run: { runId: 'original-run' } } as Awaited<ReturnType<BrowserAgentAuthority['inspect']>>)
+  }
   const manager = new BrowserViewManager(window as never, { defaultProfileId: () => 'default', resolvePartition: () => 'persist:feedback' },
     new BrowserRefLedgerStore(join(root, 'refs.json')), { rememberedSchemes: async () => ({}), rememberScheme: async () => {}, openExternal() {} },
-    journal, evidence, undefined, undefined, assets, undefined, undefined, preferences)
+    journal, evidence, undefined, undefined, assets, undefined, undefined, preferences, undefined, undefined,
+    options.agentUnavailable ? undefined : agents)
   managers.push(manager)
   // These control-decoration scenes already have an exact Agent; receiver-free Return is invalid.
-  await manager.create('browser-one', 'https://generic.invalid/one', 'workspace', undefined, undefined, 'responsive', {
-    agent: { hostId: 'original-host', agentSessionId: 'original-agent' }
-  })
+  await manager.create('browser-one', 'https://generic.invalid/one', 'workspace', undefined, undefined, 'responsive', { agent })
   const source = children.find(view => view.webContents.getURL() === 'https://generic.invalid/one')
   await manager.create('sibling', 'https://generic.invalid/two', 'workspace')
   const sibling = children.find(view => view.webContents.getURL() === 'https://generic.invalid/two')
@@ -215,6 +234,12 @@ async function managerFixture(preferences?: () => BrowserAgentControlPreferences
 }
 
 describe('Browser control decoration through actual Main ownership and presentation callbacks', () => {
+  it('reads nested display arguments and rejects an unrelated call with a feedback marker in its label', () => {
+    const input = { active: true, ownerId: 'Owner )({})()', revision: 1, browserId: 'browser', navigationId: 'page', deadline: 1 }
+    const script = buildBrowserControlFeedbackScript(input, DEFAULT_BROWSER_AGENT_CONTROL)
+    expect(feedbackInvocation(script)).toMatchObject({ family: 'control', payload: { ...input, css: expect.any(String) } })
+    expect(feedbackInvocation('(function(){})({"active":true,"label":"__agentMuxBrowserControlFeedback"})')).toBeUndefined()
+  })
   it('decorates the first visible Return before any operation and reads saved preferences without starting work', async () => {
     let preferences = { ...DEFAULT_BROWSER_AGENT_CONTROL }
     const f = await managerFixture(() => preferences)
@@ -307,7 +332,7 @@ describe('Browser control decoration through actual Main ownership and presentat
       await new Promise<void>((resolve, reject) => { finish = resolve; fail = reject })
     }
     const switching = f.manager.switchProfile('browser-one', 'replacement-profile').catch(error => error as Error)
-    expect(candidate).toBeDefined()
+    await vi.waitFor(() => expect(candidate).toBeDefined())
     expect(f.manager.nativeOwner('browser-one')?.view).toBe(f.source)
     expect(controlPayloads(candidate).filter(payload => payload.active)).toEqual([])
     if (outcome === 'failed') fail(new Error('Candidate document load failed'))
@@ -349,7 +374,7 @@ describe('Browser control decoration through actual Main ownership and presentat
     }
     native.deferredCloseId = f.contents.id
     const switching = f.manager.switchProfile('browser-one', 'replacement-profile')
-    expect(candidate).toBeDefined()
+    await vi.waitFor(() => expect(candidate).toBeDefined())
     expect(f.manager.nativeOwner('browser-one')?.view).toBe(f.source)
     expect(controlPayloads(candidate).filter(payload => payload.active)).toEqual([])
     finish()
@@ -380,6 +405,18 @@ describe('Browser control decoration through actual Main ownership and presentat
 
 describe('control decoration availability through actual Main callbacks', () => {
   const notice = 'Browser control feedback could not be displayed.'
+
+  it('preserves both the uncertain Agent association and action display warning on the original operation', async () => {
+    const f = await managerFixture(undefined, { agentUnavailable: true })
+    native.displayThrows = true
+    const report = await f.manager.runScript('browser-one', 'healthy action while Core and display are unavailable')
+    expect(report.outcome.kind).toBe('completed')
+    expect(f.contents.input.presses).toHaveLength(1)
+    for (const warning of [report.runOperation?.warning, currentBrowser(f).activity.warning]) {
+      expect(warning).toContain('retirement could not be confirmed')
+      expect(warning).toContain('Browser action feedback could not be displayed')
+    }
+  })
 
   it('restores a Return-only failure notice after real operation activity replacements without blocking the action or flooding updates', async () => {
     const f = await managerFixture()
@@ -820,6 +857,35 @@ describe('actual BrowserViewManager consumer', () => {
     expect(f.contents.documentPayloads.filter((payload: any) => payload.phase === 'click')).toHaveLength(1)
     expect(f.sibling.commands).toEqual(f.siblingBefore.commands)
   })
+  it('updates the original target until program end, then refreshes and clears through the page without the released debugger', async () => {
+    let preferences = { ...DEFAULT_BROWSER_AGENT_CONTROL }
+    const f = await managerFixture(() => preferences)
+    native.onAfterAction = async () => {
+      preferences = { ...preferences, showCursor: false }
+      f.manager.refreshAgentFeedback()
+    }
+    const report = await f.manager.runScript('browser-one', 'refresh a completed action before and after program end', undefined, undefined, 'display-refresh')
+    expect(report.outcome.kind).toBe('completed')
+    const target = f.contents.feedbackPayloads[0]
+    const identity = { operationId: 'display-refresh', token: target.token, navigationId: target.navigationId }
+    expect(f.contents.documentPayloads).toMatchObject([
+      { ...identity, phase: 'click' }, { ...identity, phase: 'completed' },
+      { ...identity, phase: 'preferences', preferences }
+    ])
+    expect(f.contents.attached).toBe(false)
+    const commands = [...f.contents.commands], start = f.contents.displays.length
+    preferences = { ...preferences, showCursor: true }
+    f.manager.refreshAgentFeedback()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(actionPayloads(f.contents, start)).toMatchObject([{ ...identity, phase: 'preferences', preferences }])
+    f.manager.setBounds('browser-one', null)
+    await vi.waitFor(() => expect(actionPayloads(f.contents, start)).toMatchObject([
+      { ...identity, phase: 'preferences' }, { ...identity, phase: 'clear', clearReason: 'invalidate' }
+    ]))
+    expect(currentBrowser(f).activity.warning ?? '').not.toContain('feedback could not be displayed')
+    expect(f.contents.commands).toEqual(commands)
+    expect(f.sibling.commands).toEqual(f.siblingBefore.commands)
+  })
   it('connects visible run to feedback, clears busy at normal end and leaves the unrelated Browser untouched', async () => {
     const f = await managerFixture()
     const report = await f.manager.runScript('browser-one', 'actual worker double', { id: 'agent', name: 'Actual Agent' })
@@ -830,7 +896,7 @@ describe('actual BrowserViewManager consumer', () => {
     expect(controlPayloads(f.contents).at(-1).active).toBe(true)
     expect(f.sibling.commands).toEqual(f.siblingBefore.commands); expect(f.sibling.scripts).toEqual(f.siblingBefore.scripts); expect(f.sibling.destroyed).toBe(false)
     const count = f.contents.displays.length; f.manager.setBounds('browser-one', null)
-    expect(actionPayloads(f.contents, count)).toMatchObject([{ phase: 'clear' }])
+    await vi.waitFor(() => expect(actionPayloads(f.contents, count)).toMatchObject([{ phase: 'clear' }]))
     expect(f.manager.target('browser-one')?.control?.owner).toBe('agent')
   })
   it('the same operation binds each action to its actual new navigation and a fresh decoration token', async () => {
@@ -1166,6 +1232,7 @@ describe('modal presentation and Agent input demands on the original native surf
     }
     native.deferredCloseId = f.contents.id
     const switching = f.manager.switchProfile('browser-one', 'replacement-profile')
+    await vi.waitFor(() => expect(candidate).toBeDefined())
     const failed = vi.fn(), presentation = f.manager.acquireNativeInputBarrier(original, failed)
     await presentation.ready
     const shield = f.manager.nativeOwner('browser-one')!.inputShield!
