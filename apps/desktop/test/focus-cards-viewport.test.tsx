@@ -617,11 +617,16 @@ it.for([24, 240])('uses the original scrollport after it grows from zero height 
     owner.callback([{ ...intersection(nodes[0]!), rootBounds: new DOMRect(0, 0, 600, 0) }], {} as IntersectionObserver)
   })
   expect(readers.size).toBe(0)
+  const identities = new Map(), previews = vi.spyOn(identities, 'get')
+  await render({ identities })
+  const key = (nodes[0] as HTMLElement).dataset.focusCardKey!
+  expect(previews).not.toHaveBeenCalledWith(key)
   viewport = 105
   // Resizing the same node does not require a React commit or a scroll event.
   await act(async () => {
     owner.callback(nodes.map((node, index) => ({ ...intersection(node, index < 6), rootBounds: new DOMRect(0, 0, 600, viewport) })), {} as IntersectionObserver)
   })
+  expect(previews).toHaveBeenCalledWith(key)
   expect([...readers]).toEqual(contexts.slice(0, 6).map(context => context.id))
   expect(observers).toHaveLength(1)
   expect(observed).toHaveLength(size)
