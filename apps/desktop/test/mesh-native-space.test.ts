@@ -262,6 +262,18 @@ it('mounts the original Folder and live member through a signed Mesh device with
     result => Buffer.concat(result.replay.map(event => event.dataBytes)).toString('utf8').includes('remote-view-output-before-'), 'original Run bytes through the mounted member')
   expect(replay.replay.every(event => event.runId === run.runId)).toBe(true)
   expect(links()).toBe(4 + opened)
+
+  // The private device owns both the file and the live Session. The directory
+  // observer can ask for the former without reading the latter's workface.
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="8"/></svg>'
+  await writeFile(join(remote.native.root, 'icon.svg'), svg)
+  const icon = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64')
+  const project = { hostId, reference: saved.reference, resourceHostId: 'local', repoPath: remote.native.root }
+  expect(await desktop.api.call('folderAppearance', project)).toMatchObject({ icon })
+  const scoped = JSON.parse(execFileSync(process.execPath, [resolve('packages/core/dist/agentmux.js'), '--endpoint', 'unix:' + remote.native.socketPath,
+    'space', 'inspect', '--space', saved.reference.spaceId, '--presentation-appearance'], { env: remote.native.env, encoding: 'utf8' }))
+  expect(scoped.result.catalog).toMatchObject({ tabs: [], regions: [], locations: [], appearance: [{ spaceId: saved.reference.spaceId, image: { dataUrl: icon } }] })
+  expect(scoped.result.catalog.agentPresentation).toBeUndefined()
   expect((await readSpaceSnapshot(remoteRpc, saved.reference)).revision).toBe(current.revision)
   await expect(desktop.api.call('meshFolders', { hostId: meshSpaceSourceId({ ...originalSource, runtimeId: source.owner.runtimeId }) })).rejects.toMatchObject({ code: 'MESH_LINK_UNAVAILABLE' })
 
@@ -270,6 +282,7 @@ it('mounts the original Folder and live member through a signed Mesh device with
     configuration: { ...policy.configuration, endpointAccess: { allowedClientKeys: [] } } })
   await until(() => remoteRpc.call('mesh.inspect', {}), value => value.activeRevision === revoked.settings.revision, 'device approval withdrawal')
   await expect(desktop.api.call('snapshot', { hostId, reference: saved.reference })).rejects.toBeDefined()
+  await expect(desktop.api.call('folderAppearance', project)).rejects.toBeDefined()
   expect((await remote.client.statusAgent(agentSessionId)).run).toMatchObject({ runId: run.runId, state: 'running' })
 }, 120_000)
 
