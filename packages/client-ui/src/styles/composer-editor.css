@@ -67,6 +67,7 @@
 .composer-long-paste-toggle:disabled { opacity: .6; cursor: default; }
 .composer-long-paste-toggle:enabled:hover { color: var(--text); background: var(--surface-3); }
 .composer-long-paste-toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
+.composer__editor .tiptap .composer-long-paste-toggle { white-space: nowrap; }
 .composer-image.composer-image-preparation {
   gap: 1px; padding: 0 1px; border-radius: 4px; background: var(--surface-2);
   box-shadow: inset 0 0 0 1px var(--line-soft);

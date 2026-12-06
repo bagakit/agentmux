@@ -43,7 +43,7 @@ function toggle(view: EditorView, expanded: boolean, locked: boolean) {
   if (locked) button.title = 'Move the selection outside the middle of this paste to collapse it'
   button.addEventListener('mousedown', event => event.preventDefault())
   button.addEventListener('click', () => {
-    view.dispatch(view.state.tr.setMeta(key, 'toggle').setMeta('addToHistory', false).scrollIntoView())
+    view.dispatch(view.state.tr.setMeta(key, 'toggle').setMeta('addToHistory', false))
     if (!view.hasFocus()) view.focus()
   })
   return button
@@ -110,6 +110,7 @@ export const composerLongPastePlugin = Extension.create({
           const current = key.getState(view.state)
           if (!current || previous && previous.from === current.from && previous.to === current.to &&
             previous.anchor === current.anchor && previous.expanded === current.expanded && previous.locked === current.locked) return
+          if (previous && !previous.expanded && current.expanded) return
           view.dispatch(view.state.tr.scrollIntoView().setMeta('addToHistory', false))
         }
       })
