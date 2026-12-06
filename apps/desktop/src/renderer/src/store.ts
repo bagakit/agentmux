@@ -2186,7 +2186,10 @@ export type AppState = GitReadingActions & {
   reopenRetiredSession(source: SessionHistoryDescriptor, operationId?: string, observeOnly?: boolean, reveal?: () => boolean): Promise<SessionSnapshot | undefined>
   projectCurrentSavedSession(source: SessionHistoryDescriptor, stillCurrent: () => boolean): Promise<SessionSnapshot | undefined>
   resumeNativeSession(input: import('../../shared/contracts').AgentLaunchInput, source: import('@agentmux/core').AgentNativeSessionCandidate, capabilities: AgentCapabilities, reveal?: () => boolean, retry?: boolean): Promise<SessionSnapshot | undefined>
-  recoverSession(sessionId: string, operationId?: string, options?: { inspectTerminal?: boolean; inputEpoch?: string; moteMain?: MoteMainInputSelection; focusTask?: AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[]; preserveView?: boolean; stillCurrent?: () => boolean; trigger?: import('@agentmux/core/agent-session-recovery').AgentMuxContinuityTrigger; timingOverride?: 'startup' | 'on-open'; input?: NonNullable<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput['input']>; inputControl?: Extract<SessionSnapshot, { kind: 'agent' }>['control'] }): Promise<SessionSnapshot | undefined>
+  recoverSession(sessionId: string, operationId?: string, options?: {
+    candidate?: Pick<AgentSessionRecoveryCandidate, 'agentSessionId' | 'hostId' | 'workspacePath' | 'run'>
+    inspectTerminal?: boolean; inputEpoch?: string; moteMain?: MoteMainInputSelection; focusTask?: AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[]; preserveView?: boolean; stillCurrent?: () => boolean; trigger?: import('@agentmux/core/agent-session-recovery').AgentMuxContinuityTrigger; timingOverride?: 'startup' | 'on-open'; input?: NonNullable<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput['input']>; inputControl?: Extract<SessionSnapshot, { kind: 'agent' }>['control']
+  }): Promise<SessionSnapshot | undefined>
   restartSession(control: AgentSessionControl, operationId: string, observeOnly?: boolean): Promise<import('../../shared/contracts').SessionRestartResult>
   /** Never silent: every result other than `stopped` names what happened and the action that works. */
   stopSession(sessionId: string): Promise<SessionStopOutcome>
@@ -16895,9 +16898,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (options?.stillCurrent && !options.stillCurrent()) return
     if (options?.preserveView && !hasAttachedSessionView(before.tabs, sessionId)) return
     if (!workbenchViewCloseAllowsSession(before.closingWorkbenchViews, sessionId)) return
-    let projected = before.sessions.find((item) => item.id === sessionId)
+    // A catalogue selection is scoped to its original Host and directory. A live
+    // projection of that Session may already have a newer Run than the catalogue.
+    const target = options?.candidate
+    const matchesTarget = (session: SessionSnapshot | null) => !target || session?.kind === 'agent' &&
+      session.hostId === target.hostId && session.control.hostId === target.hostId &&
+      session.control.agentSessionId === target.agentSessionId && session.workspacePath === target.workspacePath
+    let projected = target ? uniqueSessionPresentation(before.sessions, sessionId) : before.sessions.find(item => item.id === sessionId)
+    if (target && (target.agentSessionId !== sessionId || projected !== undefined && !matchesTarget(projected)))
+      throw new Error('The current view cannot confirm the selected Session, Host and directory. Check the original project and retry. Existing work is kept.')
     if (!projected) {
-      const candidate = before.recoveryCandidates.find(item => item.agentSessionId === sessionId)
+      const candidate = before.recoveryCandidates.find(item => item.agentSessionId === sessionId &&
+        (!target || item.hostId === target.hostId && item.workspacePath === target.workspacePath && item.run.runId === target.run.runId))
       if (!candidate) return
       projected = recoveryCandidateSession(candidate, { kind: 'pending', detail: 'Checking this saved Session for attachment or native resume.' })
       const projection = projected
@@ -16905,6 +16917,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     const current = projected
     if (!current) return
+    const stillCurrent = () => {
+      if (options?.stillCurrent && !options.stillCurrent()) return false
+      if (!target) return true
+      const live = uniqueSessionPresentation(get().sessions, sessionId)
+      return live && matchesTarget(live) && sessionOwnsControl(live, current.control)
+    }
     const recoveryControl = structuredClone(options?.inputControl ?? current.control)
     if (options?.inputControl && (current.kind !== 'agent' || recoveryControl.kind !== 'agent' ||
         recoveryControl.hostId !== current.control.hostId || recoveryControl.agentSessionId !== current.control.agentSessionId))
@@ -16940,17 +16958,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       recoveryOperationId, structuredClone(request))
     try {
       let recovery: SessionRecoveryResult
+      if (target && !stillCurrent()) return
       try { recovery = await recoverOriginal() }
       catch (error) {
         if (current.kind !== 'agent' || !isSessionRecoveryReplyUnconfirmed(error)) throw error
-        if (options?.stillCurrent && !options.stillCurrent()) return
+        if (!stillCurrent()) return
         if (options?.preserveView && !hasAttachedSessionView(get().tabs, sessionId)) return
         if (!workbenchViewCloseAllowsSession(get().closingWorkbenchViews, sessionId)) return
         // Core re-enters this exact durable operation and validates its immutable
         // request. Only its owner can reconcile a lost result or continue pending work.
         recovery = await recoverOriginal()
       }
-      if (options?.stillCurrent && !options.stillCurrent()) return
+      if (!stillCurrent()) return
       if (recovery.kind === 'terminal-pending') {
         showPending({ kind: 'pending', operationId: recovery.recovery.operationId, receipt: recovery.recovery })
         return
@@ -17016,7 +17035,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
         return
       }
-      if (current.kind === 'agent' && (recovery.session.kind !== 'agent' || recovery.session.control.hostId !== current.control.hostId || recovery.session.control.agentSessionId !== current.control.agentSessionId))
+      if (!matchesTarget(recovery.session) || current.kind === 'agent' && (recovery.session.kind !== 'agent' || recovery.session.control.hostId !== current.control.hostId || recovery.session.control.agentSessionId !== current.control.agentSessionId))
         throw new Error('Recovery response belongs to another Agent Session. The original conversation is kept.')
       const session = options?.preserveView || current.kind === 'agent' ? { ...recovery.session, id: sessionId } : recovery.session
       if (current.kind === 'terminal' && session.kind === 'terminal' && recovery.kind === 'terminal-restarted' &&
@@ -17050,7 +17069,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return
       }
       if (operationId && !options?.preserveView) throw error
-      if (options?.stillCurrent && !options.stillCurrent()) return
+      if (!stillCurrent()) return
       const live = get().sessions.find(item => item.id === sessionId)
       if (!live || !sessionOwnsControl(live, current.control)) return
       const lifecycle = current.kind === 'agent' ? { step: 'resume' as const, subject: current.control,

@@ -92,16 +92,18 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const hasTopics = topicList.length > 0
   const leadState = !topicsKnown ? (topicDiscoveryError ? 'error' : 'unknown') :
     recoveryCandidate ? 'recovery' : activeTopic ? 'active' : latestTopic ? 'recent' : existingTopic ? 'existing' : 'empty'
-  const [resumeOperation, setResumeOperation] = useState<{ sessionId: string; generation: number; state: 'resuming' | 'unconfirmed' | 'failed' } | null>(null)
+  const recoveryKey = recoveryCandidate && JSON.stringify([recoveryCandidate.hostId, recoveryCandidate.workspacePath,
+    recoveryCandidate.agentSessionId, recoveryCandidate.run.runId])
+  const [resumeOperation, setResumeOperation] = useState<{ key: string; state: 'resuming' | 'unconfirmed' | 'failed' } | null>(null)
   const resumeGenerationRef = useRef(0)
-  const recoveryCandidateIdRef = useRef<string | undefined>(undefined)
-  recoveryCandidateIdRef.current = recoveryCandidate?.agentSessionId
+  const recoveryKeyRef = useRef(recoveryKey)
+  recoveryKeyRef.current = recoveryKey
   useEffect(() => {
-    if (resumeOperation && resumeOperation.sessionId !== recoveryCandidate?.agentSessionId) {
+    if (resumeOperation && resumeOperation.key !== recoveryKey) {
       resumeGenerationRef.current += 1
       setResumeOperation(null)
     }
-  }, [recoveryCandidate?.agentSessionId, resumeOperation])
+  }, [recoveryKey, resumeOperation])
 
   async function createTopic(): Promise<void> {
     if (creationIssue || !topicsKnown) {
@@ -136,19 +138,17 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   }
 
   async function resumeCandidate(): Promise<void> {
-    if (!recoveryCandidate) return
-    const sessionId = recoveryCandidate.agentSessionId
-    const generation = resumeGenerationRef.current + 1
-    resumeGenerationRef.current = generation
-    setResumeOperation({ sessionId, generation, state: 'resuming' })
+    if (!recoveryCandidate || !recoveryKey) return
+    const generation = ++resumeGenerationRef.current
+    const stillSelected = () => recoveryKeyRef.current === recoveryKey && resumeGenerationRef.current === generation
+    setResumeOperation({ key: recoveryKey, state: 'resuming' })
     try {
-      const recovered = await recoverSession(sessionId)
-      if (recoveryCandidateIdRef.current === sessionId && resumeGenerationRef.current === generation)
-        setResumeOperation(recovered ? null : { sessionId, generation, state: 'unconfirmed' })
+      const recovered = await recoverSession(recoveryCandidate.agentSessionId, undefined, { candidate: recoveryCandidate })
+      if (stillSelected()) setResumeOperation(recovered ? null : { key: recoveryKey, state: 'unconfirmed' })
     } catch (cause) {
-      if (recoveryCandidateIdRef.current === sessionId && resumeGenerationRef.current === generation) {
+      if (stillSelected()) {
         reportError(cause)
-        setResumeOperation({ sessionId, generation, state: 'failed' })
+        setResumeOperation({ key: recoveryKey, state: 'failed' })
       }
     }
   }
@@ -174,7 +174,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         : existingTopic
           ? 'Open the existing Topic and continue from its saved discussion and files.'
         : 'Create one durable Topic for the next decision, question or piece of work.'
-  const currentResumeState = resumeOperation && recoveryCandidate && resumeOperation.sessionId === recoveryCandidate.agentSessionId
+  const currentResumeState = resumeOperation && resumeOperation.key === recoveryKey
     ? resumeOperation.state : null
 
   return <section className="project-home-surface" data-project-home data-project-home-space={category.spaceId}>
