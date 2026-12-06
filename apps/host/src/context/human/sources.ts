@@ -62,10 +62,14 @@ export class PersonalSources {
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
-  configure(input: UserContextParamsMap['context.source']) {
+  configure(input: UserContextParamsMap['context.source']): HumanSource & { existing?: true } {
     const { source, enabled, retention, cancelRange } = input
     const key = sourceKey(source)
     return this.transaction(db => {
+      if (input.createOnly) {
+        const original = this.find(source)
+        if (original) return { ...original, existing: true }
+      }
       if (input.expectedRevision || input.expectedPolicy) this.row(source, input)
       if (cancelRange) {
         const cancelled = db.prepare(`UPDATE personal_sources SET replay_cursor=NULL,range_start=NULL,range_end=NULL,

@@ -171,8 +171,8 @@ export function ProviderObservations({ observations }: { observations: ProviderO
         <span data-agent-source="records">Records · <SourceStatus read={records} /></span>
         <span data-agent-source="running">Running · <SourceStatus read={running} nativeSampleAt={runCount?.nativeObservedAt} /></span>
       </div>
-      {records?.error ? <p className="provider-observation__issue" role="status">Saved and retired records · {records.error}</p> : null}
-      {running?.error ? <p className="provider-observation__issue" role="status">Running saved bindings · {running.error}</p> : null}
+      {records?.error ? <p className="provider-observation__issue" role="status">Saved and retired records{records.error === running?.error ? ' and running saved bindings' : ''} · {records.error}</p> : null}
+      {running?.error && running.error !== records?.error ? <p className="provider-observation__issue" role="status">Running saved bindings · {running.error}</p> : null}
     </section>
   </div>
 }

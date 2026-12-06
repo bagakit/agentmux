@@ -46,8 +46,8 @@ function PolicyFields({ adapterId, value, onChange }: { adapterId: string; value
   </>
 }
 
-function AddSource({ active, initialAdapter, initialAccountId, onSaved, cancel }: {
-  active: boolean; initialAdapter: string | undefined; initialAccountId: string | undefined; onSaved(value: HumanSource): void; cancel(): void
+function AddSource({ active, initialAdapter, initialAccountId, initialFile, onSaved, cancel }: {
+  active: boolean; initialAdapter: string | undefined; initialAccountId: string | undefined; initialFile: true | undefined; onSaved(value: HumanSource & { existing?: true }): void; cancel(): void
 }) {
   const [account, setAccount] = useState<Omit<ContextSource, 'channelId'>>()
   const [chat, setChat] = useState('')
@@ -62,8 +62,8 @@ function AddSource({ active, initialAdapter, initialAccountId, onSaved, cancel }
   const channelId = chat.trim()
   const valid = account && validChannelId(account.adapterId, channelId)
   return <fieldset disabled={action.saving} className="context-detail">
-    <div className="context-line"><h3>Add or update a conversation</h3><Button onClick={cancel}>Cancel</Button></div>
-    <AccountPicker active={active} initialAdapter={initialAdapter} initialAccountId={initialAccountId} initialAccount={account?.accountId} onReset={resetAccount}
+    <div className="context-line"><h3>Add a conversation</h3><Button onClick={cancel}>Cancel</Button></div>
+    <AccountPicker active={active} initialAdapter={initialAdapter} initialAccountId={initialAccountId} initialFile={initialFile} initialAccount={account?.accountId} onReset={resetAccount}
       onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
     {account && <>
       {active && <ConversationPicker account={account} channelId={channelId}
@@ -76,9 +76,9 @@ function AddSource({ active, initialAdapter, initialAccountId, onSaved, cancel }
       <ConversationIdHelp adapterId={account.adapterId} />
       <PolicyFields adapterId={account.adapterId} value={policy} onChange={value => { setPolicy(value); action.resolve() }} />
       <div className="context-line">
-        <p>Saving updates only this source on this connector.</p>
+        <p>Existing conversations keep their settings and collection progress.</p>
         <Button variant="primary" disabled={!valid} onClick={() => void action.run(async () => {
-          onSaved(await api.userContext.call('context.source', { source: { ...account, channelId }, ...policy }))
+          onSaved(await api.userContext.call('context.source', { source: { ...account, channelId }, createOnly: true, ...policy }))
         })}>{action.saving ? 'Saving…' : 'Save source'}</Button>
       </div>
     </>}
@@ -173,7 +173,7 @@ function SourceRow({ initial }: { initial: HumanSource }) {
 export function HumanSourcesPane({ active, onNavigate, navigationRequest }: SettingsPaneProps) {
   const [after, move] = useState<ContextSource>()
   const [adding, add] = useState(false)
-  const [saved, setSaved] = useState<HumanSource>()
+  const [saved, setSaved] = useState<HumanSource & { existing?: true }>()
   const { page, error, reload } = useContextRead(active, 'context.sources', after ? { after } : {})
   return <div className="settings-pane-stack context-settings">
     <ContextScene scene="sources" />
@@ -185,12 +185,13 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           {!adding && <Button variant="primary" onClick={() => { setSaved(undefined); add(true) }}>Add source</Button>}
         </div>
       </div>
-      {adding && <AddSource active={active} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId} cancel={() => add(false)}
+      {adding && <AddSource active={active} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId} initialFile={navigationRequest?.humanAccountFile} cancel={() => add(false)}
         onSaved={value => { setSaved(value); add(false); reload() }} />}
-      {saved && <p role="status">Saved <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>.</p>}
+      {saved?.existing ? <p role="status">Already saved. No changes made to <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>. Review the original settings before editing.</p> : saved && <p role="status">Saved <code>{saved.source.channelId}</code> for <code>{saved.source.accountId}</code>.</p>}
       {!active ? null : error ? <p role="alert" className="context-notice">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
-        !page.sources.length ? !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p> :
-          <ul>{page.sources.map(item => <SourceRow key={JSON.stringify(item.source)} initial={item} />)}</ul>}
+        !page.sources.length && !saved?.existing ? !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p> :
+          <ul>{(saved?.existing && !page.sources.some(row => JSON.stringify(row.source) === JSON.stringify(saved.source))
+            ? [saved, ...page.sources] : page.sources).map(item => <SourceRow key={JSON.stringify(item.source)} initial={item} />)}</ul>}
       <div className="context-actions">
         {after && <Button onClick={() => move(undefined)}>First page</Button>}
         {page?.next && <Button onClick={() => move(page.next!)}>Next page</Button>}

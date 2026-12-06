@@ -76,13 +76,28 @@ function executorDrafts(executors: Record<string, AgentExecutorConfig>) {
   return Object.fromEntries(Object.entries(executors).map(([id, executor]) => [id, toDraft(executor)]))
 }
 
-function decodeExecutorDrafts(records: Record<string, ExecutorDraft>): Record<string, AgentExecutorConfig> {
-  return Object.fromEntries(Object.entries(records).map(([id, draft]) => [id, {
-    label: draft.label.trim(), providerId: draft.providerId, command: draft.command.trim(),
-    args: parseExecutorArgs(draft.args), env: parseEnv(draft.env), injectAgentMuxGuide: draft.injectAgentMuxGuide,
-    ...(draft.terminalOnly ? { terminalOnly: draft.terminalOnly } : {}),
-    ...(draft.avatar ? { avatar: draft.avatar } : {})
-  }]))
+type DraftField = 'label' | 'command' | 'args' | 'env'
+function decodeExecutorDrafts(records: Record<string, ExecutorDraft>, onProblem?: (id: string, field: DraftField) => void): Record<string, AgentExecutorConfig> {
+  return Object.fromEntries(Object.entries(records).map(([id, draft]) => {
+    const label = draft.label.trim(), command = draft.command.trim()
+    let field: DraftField = 'label'
+    try {
+      if (!label) throw new Error('Enter a name.')
+      field = 'command'
+      if (!command) throw new Error('Enter an executable.')
+      field = 'args'
+      const args = parseExecutorArgs(draft.args)
+      field = 'env'
+      const env = parseEnv(draft.env)
+      return [id, { label, providerId: draft.providerId, command, args, env, injectAgentMuxGuide: draft.injectAgentMuxGuide,
+        ...(draft.terminalOnly ? { terminalOnly: draft.terminalOnly } : {}),
+        ...(draft.avatar ? { avatar: draft.avatar } : {})
+      }]
+    } catch (cause) {
+      onProblem?.(id, field)
+      throw new Error(`Executor ${id} · ${presentError(cause)}`)
+    }
+  }))
 }
 
 function parseEnv(text: string): Record<string, string> {
@@ -137,7 +152,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   const [catalogRead, setCatalogRead] = useState<{ state: 'idle' | 'loading' | 'ready' | 'error'; error?: string }>({ state: 'idle' })
   const catalogPending = useRef(false)
   const mounted = useRef(true)
-  const [pendingEdit, setPendingEdit] = useState<{ id: string; select: boolean; field?: 'provider' } | null>(null)
+  const [pendingEdit, setPendingEdit] = useState<{ id: string; select: boolean; field?: 'provider' | DraftField } | null>(null)
   const [returnFocus, setReturnFocus] = useState<{ id: string | null } | null>(null)
   const [launchOpen, setLaunchOpen] = useState<Record<string, boolean>>({})
   const editor = useRef<HTMLDivElement>(null)
@@ -151,7 +166,9 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   const [hostDestination, setHostDestination] = useState<HostExecutorDestination | undefined>(() =>
     navigationRequest?.field === 'host-executors' ? { hostId: navigationRequest.hostId } : undefined)
   const hookHost = config.hosts.find(host => host.id === hookDestination?.hostId)
-  useEffect(() => {
+  const [appliedRoute, setAppliedRoute] = useState(navigationRequest)
+  if (appliedRoute !== navigationRequest) {
+    setAppliedRoute(navigationRequest)
     if (navigationRequest?.field === 'providers') {
       setProviderDestination({ hostId: navigationRequest.hostId })
       setHookDestination(undefined)
@@ -162,7 +179,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
       setHostDestination({ hostId: navigationRequest.hostId })
       setScope('host')
     }
-  }, [navigationRequest])
+  }
   useLayoutEffect(() => {
     onSubpageChange?.(scope === 'providers' ? 'providers' : 'executors')
   }, [onSubpageChange, scope])
@@ -301,7 +318,9 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   useEffect(() => {
     if (!pendingEdit || pendingEdit.id !== selectedId) return
     const name = editor.current?.querySelector<HTMLInputElement>('input[data-executor-name]')
-    const target = pendingEdit.field === 'provider'
+    const target = pendingEdit.field && pendingEdit.field !== 'provider'
+      ? editor.current?.querySelector<HTMLElement>(`[data-draft-field="${pendingEdit.field}"] input, [data-draft-field="${pendingEdit.field}"] textarea`)
+      : pendingEdit.field === 'provider'
       ? editor.current?.querySelector<HTMLSelectElement>('[data-executor-provider]')
       : name ?? editor.current?.querySelector<HTMLElement>('.settings-resource-editor__empty')
     if (!target) return
@@ -369,14 +388,18 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     await saveState.run(async () => {
       setPermissionSave(null)
       const expected = decodeExecutorDrafts(resource.expected)
-      const executors = decodeExecutorDrafts(drafts)
+      const executors = decodeExecutorDrafts(drafts, (id, field) => {
+        setSelectedId(id)
+        setProviderId(drafts[id]!.providerId)
+        setFilter({ query: '', snapshot: new Set<string>() })
+        setView('editor')
+        if (field === 'env') setLaunchOpen(previous => ({ ...previous, [id]: true }))
+        setPendingEdit({ id, select: false, field })
+      })
       for (const [id, executor] of Object.entries(executors)) {
         assertExecutorProviderIdentity(id, Object.hasOwn(expected, id) ? expected[id] : undefined, executor.providerId)
         // Preserve unchanged environment from its authored baseline, never from fresher props.
         if (drafts[id]!.env === resource.expected[id]?.env) executor.env = expected[id]!.env
-      }
-      if (Object.values(executors).some((executor) => !executor.label || !executor.command)) {
-        throw new Error('Executor names and commands cannot be empty')
       }
       const submitted = resource.beginSave()
       let committed = false
@@ -506,7 +529,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
         onBack={() => setHookDestination(undefined)} onExecutor={openHostExecutors} /> : null}
       <div className="settings-pane-toolbar settings-agent-toolbar" data-settings-field="executors" hidden={scope === 'providers'}>
         {scopeControl}
-        <span className="settings-resource-count">{scope === 'templates' ? `${executors.length} global templates` : null}</span>
+        <span className="settings-resource-count">{scope === 'templates' ? `${executors.length} global templates · Checked on ${detectionHost?.label ?? hostId}` : null}</span>
       </div>
       <div className="settings-agent-body" data-settings-field="host-executors" hidden={scope !== 'host'}><HostExecutorSettings config={config} active={active && scope === 'host'}
         destination={hostDestination} onHooks={(hostId, providerId, executorId) => {
@@ -520,7 +543,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
         <div className="settings-resource-workbench settings-executor-detail-layout" data-resource-view={view}>
           <div className="settings-pane-toolbar settings-executor-toolbar">
             <strong>Executors <span>{visibleExecutors.length}{filter.query.trim() ? ` of ${scopedExecutors.length}` : ''}</span></strong>
-            <button className="icon-button" aria-label="Refresh saved executor availability" title="Refresh saved commands" disabled={checking} onClick={() => void detectExecutors(hostId)}>{checking ? <ThemeStatusLoadingIcon animation="spin" size={14} /> : <ThemeActionRefreshIcon size={14} />}</button>
+            <button className="icon-button" aria-label="Refresh saved executor availability" title={`Refresh saved commands on ${detectionHost?.label ?? hostId}`} disabled={checking} onClick={() => void detectExecutors(hostId)}>{checking ? <ThemeStatusLoadingIcon animation="spin" size={14} /> : <ThemeActionRefreshIcon size={14} />}</button>
             <button className="small-button" disabled={saving} onClick={() => addExecutor()}><ThemeActionCreateExecutorIcon size={13} /> Add executor</button>
           </div>
           <div className="settings-resource-split" onFocusCapture={event => rememberFocus((event.target as HTMLElement).closest('.settings-resource-editor') ? 'editor' : 'library')}>
@@ -528,7 +551,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
           items={visibleExecutors.map(({ id, draft, detection }) => ({
             id, name: draft.label, detail: draft.command,
             mark: <AgentAvatar providerId={draft.providerId} executorId={id} label={draft.label} appearance={draft.avatar ?? (config.appearance.agentAvatars && Object.hasOwn(config.appearance.agentAvatars, id) ? config.appearance.agentAvatars[id] : undefined) ?? {}} size={20} />,
-            status: <>{!configValuesEqual(drafts[id], resource.expected[id]) ? <span className="settings-dirty-dot" title="Unsaved changes" /> : null}<span className={`settings-resource-row__check check-pill--${detection?.state ?? 'idle'}`} role="img" aria-label={statusCopy(detection).label} title={statusCopy(detection).label}>{statusCopy(detection).icon}</span></>,
+            status: <>{!configValuesEqual(drafts[id], resource.expected[id]) ? <span className="settings-dirty-dot" title="Unsaved changes" /> : null}<span className={`settings-resource-row__check check-pill--${detection?.state ?? 'idle'}`} role="img" aria-label={statusCopy(detection).label} title={`${statusCopy(detection).label} · ${detectionHost?.label ?? hostId}`}>{statusCopy(detection).icon}</span></>,
           }))} />
         <div ref={editor} className="settings-resource-editor">
           {displayedExecutor ? null : <button className="small-button settings-resource-back" onClick={backToExecutors}><ThemeNavigationBackIcon size={13} />All executors</button>}
@@ -543,16 +566,16 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
             <section className="agent-settings-card" key={id} id={`executor-settings-${id}`} data-resource-editor={id}>
               <header className="settings-resource-editor__header">
                 <span className="agent-provider-mark"><AgentAvatar providerId={draft.providerId} executorId={id} label={draft.label} appearance={avatar ?? {}} size={20} /></span>
-                <label className="settings-executor-name"><span>Name</span><TextInput data-executor-name value={draft.label} onChange={(event) => update(id, { label: event.target.value })} />{displayedExecutor ? null : <small>{agentProviderLabel(draft.providerId)} executor · Global template</small>}</label>
+                <label data-draft-field="label" className="settings-executor-name"><span>Name</span><TextInput data-executor-name value={draft.label} onChange={(event) => update(id, { label: event.target.value })} />{displayedExecutor ? null : <small>{agentProviderLabel(draft.providerId)} executor · Global template</small>}</label>
                 <em className={`check-pill check-pill--${detection?.state ?? 'idle'}`}>{status.icon}{status.label}</em>
               </header>
               <div className="agent-settings-fields">
                 {detection?.detail ? <p className="settings-inline-error">{detection.detail}</p> : null}
                 {Object.hasOwn(resource.expected, id) ? <dl className="settings-executor-identity"><div><dt>Provider</dt><dd>{agentProviderLabel(draft.providerId)}</dd></div><div><dt>Executor ID</dt><dd><code>{id}</code></dd></div></dl> :
                   <label><span>Provider</span><NativeSelect data-executor-provider disabled={saving} value={draft.providerId} onChange={(event) => chooseProvider(id, event.target.value)}>{!providerCatalog.some(provider => provider.id === draft.providerId) ? <option value={draft.providerId}>{agentProviderLabel(draft.providerId)} · current draft</option> : null}{providerCatalog.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</NativeSelect></label>}
-                <label><span>Executable</span><TextInput aria-label="Executor executable" value={draft.command} onChange={(event) => update(id, { command: event.target.value })} /></label>
+                <label data-draft-field="command"><span>Executable</span><TextInput aria-label="Executor executable" value={draft.command} onChange={(event) => update(id, { command: event.target.value })} /></label>
                 <p className="settings-group-note">One executable name or path, without arguments or shell quotes. Paths may contain spaces.</p>
-                <label><span>Arguments <small>shell-style quoting</small></span><ComposerTextarea aria-label="Executor arguments" value={draft.args} onValueChange={(value) => update(id, { args: value })} placeholder={'--model "model name" --effort high'} rows={2} /></label>
+                <label data-draft-field="args"><span>Arguments <small>shell-style quoting</small></span><ComposerTextarea aria-label="Executor arguments" value={draft.args} onValueChange={(value) => update(id, { args: value })} placeholder={'--model "model name" --effort high'} rows={2} /></label>
                 <ExecutorLaunchPreview command={draft.command} args={draft.args} />
                 <p className="settings-group-note">Used for new sessions. Running agents keep their current configuration. Save changes before checking availability.</p>
                 {Object.hasOwn(resource.expected, id) ? <div><button type="button" className="small-button" onClick={() => { setHostDestination({ executorId: id }); setScope('host') }}>View Host Executor</button></div> : null}
@@ -567,7 +590,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
                   <div className="settings-launch-config__fields">
                     <p className="settings-group-note">Used for new sessions. Running agents keep their current configuration.</p>
                     {!config.executors[id] ? <p className="settings-group-note">Executor ID: <code>{id}</code>. Provider and ID are fixed after saving.</p> : null}
-                        <label><span>Environment variables <small>JSON object · values stay literal</small></span><ComposerTextarea value={draft.env} onValueChange={(value) => update(id, { env: value })} placeholder={'{"API_BASE": "https://example.test"}'} rows={3} /></label>
+                        <label data-draft-field="env"><span>Environment variables <small>JSON object · values stay literal</small></span><ComposerTextarea value={draft.env} onValueChange={(value) => update(id, { env: value })} placeholder={'{"API_BASE": "https://example.test"}'} rows={3} /></label>
                     <label className="agent-guide-toggle"><Switch checked={draft.injectAgentMuxGuide} onChange={(event) => update(id, { injectAgentMuxGuide: event.target.checked })} /><span><strong>AgentMux guide</strong><small>Help this agent use your views, tabs, and configured executors.</small></span></label>
                     {withUnrestrictedLaunchArgs(draft.providerId, []) ? <div className="settings-launch-action">
                       <span role="status">{saved && savedPermissions?.executorId === id ? 'Launch permissions saved for this executor.' : saved

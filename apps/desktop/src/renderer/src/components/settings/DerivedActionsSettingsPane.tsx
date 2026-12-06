@@ -60,6 +60,19 @@ const STARTING_POINTS = [
 ] as const
 
 type Draft = AgentDerivedAction
+
+// Keep inactive options in the draft until save, but exclude them from menus, validation and the wire.
+function activeOptions(action: Draft): Draft {
+  const next = { ...action }
+  const { configurableSources, configurableExecutors } = agentDeriveDefinition(next)
+  if (!configurableExecutors) {
+    delete next.executorId
+    delete next.allowedExecutorIds
+    delete next.skipDerivePage
+  }
+  if (!configurableSources && next.sourceCount !== 'single') delete next.sourceCount
+  return next
+}
 const nameOf = (action: Pick<Draft, 'label'>) => action.label.trim() || 'Untitled action'
 
 function DerivedExecutorSettings({ definition, config, update }: {
@@ -156,7 +169,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   const savedDefaults = useMemo(() => ({ defaults: saved.handoffDefaults ?? {} }), [saved.handoffDefaults])
   const handoff = useSettingDraftRecord(savedDefaults, configValuesEqual)
   const hidden = { value: visibility.value.hidden, expected: visibility.expected.hidden }
-  const drafts = Object.values(resource.value)
+  const drafts = Object.values(resource.value).map(activeOptions)
+  const atLimit = drafts.length >= AGENT_DERIVED_ACTION_LIMITS.actions
   const [selected, setSelected] = useState<string>(() => AGENT_BUILT_IN_DERIVED_ACTIONS[0].id)
   const { view, narrow, host, editor, rememberFocus, openEditor, returnToLibrary } = useSettingsLibraryView(active)
   const library = useRef<HTMLElement>(null)
@@ -201,6 +215,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
       .find(row => row.dataset.derivedActionId === id) ?? null)
   }
   function add(start?: Pick<Draft, 'label' | 'base' | 'instruction'>) {
+    if (atLimit) return
     const label = start?.label ?? ''
     const id = newId(label || 'action', new Set([...Object.keys(resource.value), ...Object.keys(resource.expected)]))
     resource.setValue(current => ({ ...current, [id]: { id, label, base: start?.base ?? 'new-agent', instruction: start?.instruction ?? '' } }))
@@ -210,12 +225,9 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   function update(id: string, patch: Partial<Draft>) {
     resource.setValue(current => {
       const next = { ...current[id]!, ...patch }
-      // A fork continues its own Provider, so it never keeps a default Agent; "Ask each time" clears it.
-      const { configurableSources, configurableExecutors } = agentDeriveDefinition(next)
-      if (!configurableExecutors || !next.executorId) delete next.executorId
-      if (!configurableExecutors || next.allowedExecutorIds === undefined) delete next.allowedExecutorIds
+      if (!next.executorId) delete next.executorId
+      if (next.allowedExecutorIds === undefined) delete next.allowedExecutorIds
       if (!next.executorId || !next.skipDerivePage) delete next.skipDerivePage
-      if (!configurableSources && next.sourceCount !== 'single') delete next.sourceCount
       return { ...current, [id]: next }
     })
   }
@@ -231,7 +243,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   }
   async function save() {
     const submitted = resource.beginSave(), shown = visibility.beginSave(), defaults = handoff.beginSave()
-    const actions = Object.values(submitted.value).map(action => ({ ...action, label: action.label.trim() }))
+    const actions = Object.values(submitted.value).map(activeOptions).map(action => ({ ...action, label: action.label.trim() }))
     const next: AgentDerivedActionsConfig = { ...(actions.length || saved.actions ? { actions } : {}), ...(shown.value.hidden.length ? { hidden: [...shown.value.hidden] } : {}),
       ...(Object.keys(defaults.value.defaults).length ? { handoffDefaults: defaults.value.defaults } : {}) }
     const expected: AgentDerivedActionsConfig = { ...(saved.actions ? { actions: Object.values(submitted.expected) } : {}), ...(shown.expected.hidden.length ? { hidden: [...shown.expected.hidden] } : {}),
@@ -280,8 +292,9 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
       <DerivedActionMatrix catalog={catalog} defaults={handoff.value.defaults} changed={changed} problems={problems} />
     </> : <div className="settings-pane-toolbar prompt-workbench__toolbar">
       <span className="settings-resource-count">{officials.length + drafts.length} editable actions</span>
+      {atLimit && <span role="status">Limit of {AGENT_DERIVED_ACTION_LIMITS.actions} custom actions. Remove one to add another.</span>}
       <Button ref={focusOnReturn} type="button" data-derived-matrix="" onClick={() => setMatrix(true)}><MatrixIcon size={13} /> Support matrix</Button>
-      <Button type="button" onClick={() => add()} disabled={drafts.length >= AGENT_DERIVED_ACTION_LIMITS.actions}><AddIcon size={13} /> Add action</Button>
+      <Button type="button" onClick={() => add()} disabled={atLimit}><AddIcon size={13} /> Add action</Button>
     </div>}
     <div className="prompt-workbench__body" hidden={matrix}>
       <section ref={library} className="prompt-library" aria-label="Derived actions" onFocusCapture={() => rememberFocus('library')}>
@@ -322,7 +335,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
           {official.single.length ? <div><h4>In the Agent menu</h4>{preview(official.id, 1)}</div> : null}
           {official.multiple.length ? <div><h4>Multiple Agents</h4>{preview(official.id, 2)}</div> : null}
         </section> : null}
-        {official.flow === 'takeover' ? <div className="derived-actions__actions"><Button type="button" onClick={() => add({ label: 'Take over with a note', base: 'new-agent', instruction: 'Continue the original work. Before you start, ' })}>
+        {official.flow === 'takeover' ? <div className="derived-actions__actions"><Button type="button" disabled={atLimit} onClick={() => add({ label: 'Take over with a note', base: 'new-agent', instruction: 'Continue the original work. Before you start, ' })}>
           <DerivedIcon size={13} /> Start your own from this</Button><small>Keeps the full original context; you add the instruction.</small></div> : null}
       </section> : custom ? <section ref={editor} tabIndex={-1} onFocusCapture={() => rememberFocus('editor')} className="prompt-settings-card prompt-editor derived-actions__editor" aria-label={`Edit ${nameOf(custom)}`}
         aria-describedby={activeProblem ? `${describedBy}-problem` : undefined} data-derived-editor={custom.id}>
@@ -365,7 +378,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
     </div>
     <footer className="prompt-save-footer">
       {dirty ? <p className="prompt-save-summary" role="status">{`${changed.size} changed${deleted ? ` · ${deleted} pending ${deleted === 1 ? 'deletion' : 'deletions'}` : ''}`}</p> : null}
-      <SettingsSaveBar save={saveState} dirty={dirty} resolution={{ useSaved: () => { resource.useSaved(); visibility.useSaved(); handoff.useSaved() }, keepMine: () => { resource.keepMine(); visibility.keepMine(); handoff.keepMine() } }} blocked={problems.size ? `${problems.size === 1 ? 'one action needs' : `${problems.size} actions need`} attention.` : undefined} label="Save actions" onSave={() => void save()} />
+      <SettingsSaveBar save={saveState} dirty={dirty} resolution={{ useSaved: () => { resource.useSaved(); visibility.useSaved(); handoff.useSaved() }, keepMine: () => { resource.keepMine(); visibility.keepMine(); handoff.keepMine() } }} blocked={drafts.length > AGENT_DERIVED_ACTION_LIMITS.actions ? `keep at most ${AGENT_DERIVED_ACTION_LIMITS.actions} custom actions.` : problems.size ? `${problems.size === 1 ? 'one action needs' : `${problems.size} actions need`} attention.` : undefined} label="Save actions" onSave={() => void save()} />
     </footer>
   </div>
 }

@@ -54,6 +54,7 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
   const [after, move] = useState<string>()
   const [revoking, confirm] = useState<string>()
   const action = useSettingsSave()
+  const [uncertain, setUncertain] = useState<Set<Sharing>>(new Set())
   const { page, error, reload } = useContextRead(active, 'context.sharing', {
     ...(source && { source }), ...(after && { after })
   })
@@ -61,6 +62,7 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
   function show(chat?: ContextSource, cursor?: string) {
     confirm(undefined)
     action.resolve()
+    setUncertain(new Set())
     filter(chat)
     move(cursor)
     if (source === chat && after === cursor) reload()
@@ -113,15 +115,23 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                     <Button onClick={() => navigate('automation-hooks')}>Hooks</Button>
                     <Button onClick={() => navigate('context-access')}>Permissions</Button>
                   </> : <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
-                  <Button disabled={action.saving} aria-expanded={revoking === subscriptionId}
+                  <Button disabled={action.saving || uncertain.has(item)} aria-expanded={revoking === subscriptionId}
                     onClick={() => confirm(subscriptionId)}>Revoke…</Button>
                 </div>
                 {revoking === subscriptionId && <div className="context-line">
+                  <dl className="context-sharing-facts">
+                    <div><dt>Home</dt><dd><code>{target.expectedResource.workspacePath} · {target.spaceId} / {target.zoneId}</code></dd></div>
+                    <div><dt>Account</dt><dd><code>{chat.accountId}</code></dd></div>
+                    <div><dt>Conversation</dt><dd><code>{chat.channelId}</code></dd></div>
+                    <div><dt>Grant</dt><dd><code>{subscriptionId}</code></dd></div>
+                    <div><dt>Reading limit</dt><dd>{levels[sub.scope?.read ?? 'full']}{sub.scope?.range && <> · <RangeLabel range={sub.scope.range} /></>}</dd></div>
+                  </dl>
                   <p>Revoke this grant for {name}, cancel unused approvals and disclosures, and disable its hook?</p>
                   <div className="context-actions">
                     <Button disabled={action.saving} onClick={() => confirm(undefined)}>Cancel</Button>
-                    <Button disabled={action.saving} variant="danger" onClick={() => void action.run(async () => {
-                      await api.userContext.call('context.revoke', { subscriptionId })
+                    <Button disabled={action.saving || uncertain.has(item)} variant="danger" onClick={() => void action.run(async () => {
+                      try { await api.userContext.call('context.revoke', { subscriptionId }) }
+                      catch (error) { setUncertain(current => new Set(current).add(item)); throw error }
                       show(source, after)
                     })}>Revoke access</Button>
                   </div>

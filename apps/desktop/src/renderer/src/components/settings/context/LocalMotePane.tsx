@@ -12,13 +12,13 @@ import './context-settings.css'
 export type Home = { target: MotePreferencesTarget; name: string; archived: boolean }
 
 export function useLocalMoteHomes(active: boolean) {
-  const { scopes, directory, bindings } = useMoteHomes(active)
+  const { scopes, directory, bindings, retry } = useMoteHomes(active)
   const homes = useMemo(() => scopes.flatMap(scope => {
     const target = moteConnectionTarget(scope, bindings)
     return target?.expectedResource.hostId === 'local' ? [{ target, name: scope.topic.title, path: scope.rootPath, id: JSON.stringify(target),
       archived: !isMoteNewTarget(scope.topic, true), issue: moteArchiveIssue(scope.topic) }] : []
   }), [scopes, bindings])
-  return { homes, directory }
+  return { homes, directory, retry }
 }
 
 /** Navigation between grants, subscriptions and automation keeps the exact selected Home. */
@@ -27,7 +27,7 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
   intro?: ReactNode
   footer?: ReactNode
 }) {
-  const { homes, directory } = useLocalMoteHomes(active)
+  const { homes, directory, retry } = useLocalMoteHomes(active)
   const [selection, select] = useContext(ContextHome)!
   const previous = useRef<SettingsPaneProps['navigationRequest']>(undefined)
   const route = useMemo(() => contextRoute(navigationRequest?.field), [navigationRequest])
@@ -49,14 +49,15 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
           {homes.map(item => <option key={item.id} value={item.id}>{item.name}{item.archived ? ' (archived)' : ''} · {item.path}</option>)}
         </NativeSelect>
       </label> : <div className="context-line">
-        <p role="status">{directory.reading ? 'Loading Motes…' : 'No local Mote home is available.'}</p>
+        <p role="status">{directory.error ? 'Mote homes could not be confirmed.' : directory.reading || retry && !directory.topics ? 'Loading Motes…' :
+          !retry ? 'The local Mote workspace is unavailable.' : 'No local Mote home is available.'}</p>
         {!directory.reading && <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
       </div>}
       {home && <p className="context-home">Local home <code>{home.path}</code></p>}
       {home?.archived && <p role="status">Archived Mote. Restore it in Motes to grant new access. Existing access can still be revoked.</p>}
       {home?.issue && <p role="alert">{home.issue}</p>}
       {key && !home && homes.length > 0 && <p role="alert">The selected home is unavailable. Choose a Mote to continue.</p>}
-      {directory.error && <p role="alert">{directory.error}</p>}
+      {directory.error && <p role="alert">{directory.error} {retry && <Button disabled={directory.reading} onClick={retry}>Retry directory</Button>}</p>}
     </section>
     {home && children(home)}
     {footer}

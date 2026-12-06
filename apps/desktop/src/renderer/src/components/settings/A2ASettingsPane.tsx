@@ -55,7 +55,7 @@ export function A2ASettingsPane({ notifications, globalNotifications, onSave, on
     <p className="a2a-settings__scope">Banners only affect what you see. A banner does not mark a message read or accepted.</p>
     <SettingsDisclosure title="How messages are delivered" description="A2A handoffs, H2A inputs and Mailbox receipts">
       <SettingsConceptSummary icon="object.agent-messaging" title="A2A · Agent to Agent"
-        description="Agents receive a reference when their Provider offers an automatic opportunity, or when you notify them from the Inbox."
+        description="Agents receive a reference when their Provider offers an automatic opportunity. In Mailbox → Agent messages → Received or Sent, open a message and use the reminder action if available."
         steps={[{ label: 'Send', detail: 'Keep the original message and its ID.' }, { label: 'Read', detail: 'The receiving Agent opens the original by ID.' }, { label: 'Respond', detail: 'A reply or acceptance is a separate action.' }]} />
       <p className="settings-group-note" data-settings-field="h2a"><strong>H2A · Human to Agent</strong> — Send instructions from the Agent’s input. Open its mailbox and choose Inputs to check queued messages and delivery receipts.</p>
       <p className="settings-group-note" data-settings-field="mailbox"><strong>Mailbox</strong> — Open the mailbox in the Agent’s input toolbar. Choose Agent messages for incoming mail, sent messages and collaboration records, or Notices for service issues.</p>

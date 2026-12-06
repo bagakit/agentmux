@@ -156,7 +156,11 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   const [subject, setSubject] = useState<ContextSubscription>()
   const [grant, setGrant] = useState<ContextSubscription>()
 
+  const [changing, setChanging] = useState<Set<ContextSubscription>>(new Set())
+  useLayoutEffect(() => { if (!active) setGrant(undefined) }, [active])
   function go(cursor: string | null) {
+    setGrant(undefined)
+    setChanging(new Set())
     setSelected(undefined)
     action.resolve()
     move(cursor)
@@ -184,7 +188,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
 
   return <>
     {access && !home.archived && !focus && <GrantAccess connectors={discovery.connectors} key={String(savedMode)} home={home} active={active}
-      savedMode={savedMode} toggle={() => chooseSaved(!savedMode)} drafts={drafts} onGranted={item => { setGrant(item); clear(navigationRequest); go(null) }} />}
+      savedMode={savedMode} toggle={() => chooseSaved(!savedMode)} drafts={drafts} onGranted={item => { clear(navigationRequest); go(null); setGrant(item) }} />}
     <section>
       <div className="context-line">
         <h3>{access ? 'Read access' : 'Subscribed conversations'}</h3>
@@ -193,7 +197,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
       {focus && <div className="context-line"><p>Showing the selected grant.</p>
         <Button onClick={() => { clear(navigationRequest); go(null) }}>Show all</Button></div>}
       {access && <p>To change a reading limit, revoke access and grant it again.</p>}
-      {grant && <p role="status">Grant saved for {home.name} · <code>{grant.source.channelId}</code> · {grant.receiving === false ? 'Paused' : 'Receiving'}</p>}
+      {grant && <p role="status">Grant saved for {home.name} · <code>{grant.source.channelId}</code></p>}
       {action.error && <p role="alert">{subject?.source.channelId} · {action.error}</p>}
       {discovery.error && <p role="alert">{discovery.error} <Button onClick={discovery.reload}>Retry connectors</Button></p>}
       {error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading conversations…</p> :
@@ -216,16 +220,18 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
                 {canSend && <Button aria-expanded={tool === 'approve'} disabled={action.saving} onClick={() =>
                   setSelected(tool === 'approve' ? undefined : { id, tool: 'approve' })}>Message approval</Button>}
                 <Button aria-expanded={tool === 'revoke'} disabled={action.saving} onClick={() => setSelected({ id, tool: 'revoke' })}>Revoke…</Button>
-              </div> : <ContextDeliverySwitch subscription={item} disabled={action.saving || home.archived && item.receiving === false}
-                onChange={value => patch(current => ({ ...current, subscriptions: current.subscriptions.map(row =>
-                  row.subscriptionId === value.subscriptionId ? value : row) }))} />}
+              </div> : <ContextDeliverySwitch subscription={item} onPending={() => setChanging(current => new Set(current).add(item))} disabled={action.saving || home.archived && item.receiving === false}
+                onChange={value => {
+                  setChanging(current => { const next = new Set(current); next.delete(item); return next })
+                  patch(current => ({ ...current, subscriptions: current.subscriptions.map(row => row.subscriptionId === value.subscriptionId ? value : row) }))
+                }} />}
             </div>
             {!access && <>
               <p><strong className="context-source-state" data-enabled={pending}>{pending ? 'Unread messages' : 'No unread messages'}</strong> · {reviewed ? 'Reviewed through #' + reviewed : 'No messages reviewed yet'}</p>
               {live && <div className="context-line">
                 <p>{collectedAt === null ? 'No confirmed shared sync' : 'Shared source last synced ' + new Date(collectedAt).toLocaleString()}
                   {more && ' · More available'}</p>
-                {!home.archived && item.receiving !== false && <div className="context-actions">
+                {!home.archived && !changing.has(item) && item.receiving !== false && <div className="context-actions">
                   <Button disabled={action.saving} onClick={() => update(item, 'context.sync')}>
                     {syncing ? 'Syncing…' : more ? 'Sync next page' : 'Sync now'}
                   </Button>
@@ -242,7 +248,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
               </div>
             </div>}
             {tool === 'approve' && canSend && <MessageApproval destination={item} home={home} page={page}
-              after={after} remember={remember} />}
+              after={after} focused={!!focus} remember={remember} />}
           </li>
         })}</ul>}
       <div className="context-actions">

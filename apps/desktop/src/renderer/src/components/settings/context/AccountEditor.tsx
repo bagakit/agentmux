@@ -8,15 +8,15 @@ import { useContextRead } from './useContextRead'
 import { HumanConnectorIcon, type HumanAdapter, TokenSetup, SetupHelp, tokenVariable } from './HumanConnectorCatalog'
 
 type Account = UserContextResultMap['context.account']
-export type Selection = { adapter: HumanAdapter; accountId?: string; file?: boolean }
+export type Selection = { adapter: HumanAdapter; accountId?: string; file?: boolean; expectedFileAccount?: string }
 export type AccountEvents = {
   initialAccount?: string | undefined
   onVerified(adapterId: string, accountId: string): void
   onReset(): void
 }
 
-type EditorProps = Partial<AccountEvents> & { selection: Selection; active: boolean; original?: Account; openSources?(accountId?: string): void }
-export function AccountEditor({ selection, active, onReset, onVerified, original, openSources, initialAccount }: EditorProps) {
+type EditorProps = Partial<AccountEvents> & { selection: Selection; active: boolean; original?: Account; openSources?(accountId: string, file: boolean): void; onChooseProfile?(): void }
+export function AccountEditor({ selection, active, onReset, onVerified, original, openSources, initialAccount, onChooseProfile }: EditorProps) {
   const { adapter, file } = selection
   const profile = adapter.mode === 'CLI'
   const fixed = profile ? original?.accountId ?? selection.accountId : undefined
@@ -57,6 +57,10 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
       }) :
         await api.userContext.call('context.account', original ? { ...identity, accountId: original.accountId } : identity)
       if (request !== generation.current) return
+      if (!save && selection.expectedFileAccount && selection.expectedFileAccount !== account.accountId) {
+        setFailure(describeError(new Error('The token file now identifies a different account. Choose Change account and select the file again to use the new identity.')))
+        return
+      }
       if (original && original.accountId !== account.accountId) {
         setFailure(describeError(new Error('This account differs from the source. Choose the original account and try again.')))
         return
@@ -83,12 +87,13 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
       <div>
         <h3><HumanConnectorIcon adapterId={adapter.id} />Personal {adapter.name} account</h3>
         {verified ? <p role="status">Verified user <code>{verified.accountId}</code></p> :
+          selection.expectedFileAccount ? <p>Check the token file for <code>{selection.expectedFileAccount}</code> again before choosing a conversation.</p> :
           profile ? <p>Use a signed-in profile on this Host. You choose when to read messages. The CLI keeps your credentials.</p> :
           accountId ? <p><code>{accountId}</code></p> : null}
       </div>
       {verified && <div className="context-actions">
         {checkButton}
-        {openSources && <Button variant="primary" onClick={() => openSources(accountId)}>Open Sources</Button>}
+        {openSources && <Button variant="primary" onClick={() => openSources(verified.accountId, !profile && !managed)}>Open Sources</Button>}
       </div>}
     </div>
     {failure && <p role="alert">{failure.message}</p>}
@@ -106,6 +111,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
           Use only the chat types you need. To grant missing permissions, run the same command with <code>auth login</code> in place of <code>auth check</code>, then refresh profiles.</>} />
       <div className="context-actions">
         {(fixed || !!profiles.length) && checkButton}
+        {fixed && failure && onChooseProfile && <Button onClick={onChooseProfile}>Choose another profile</Button>}
         {!fixed && <Button disabled={pending} onClick={() => { bind(undefined); setFailure(undefined); reload() }}>Refresh profiles</Button>}
       </div>
     </>}

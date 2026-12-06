@@ -4,10 +4,11 @@ import { api } from '../../../lib/api'
 import { useSettingsSave } from '../SettingsSaveBar'
 import './context-delivery.css'
 
-export function ContextDeliverySwitch({ subscription, disabled, label, onChange }: {
+export function ContextDeliverySwitch({ subscription, disabled, label, onChange, onPending }: {
   subscription: ContextSubscription
   disabled?: boolean
   label?: string
+  onPending?(): void
   onChange(value: ContextSubscription): void
 }) {
   const save = useSettingsSave()
@@ -16,7 +17,8 @@ export function ContextDeliverySwitch({ subscription, disabled, label, onChange 
     <div>
       <strong>{save.saving ? 'Updating…' : save.error ? 'Check status' : receiving ? 'Receiving' : 'Paused'}</strong>
       <Switch aria-label={label ?? 'Receive messages for ' + subscriptionId} checked={receiving}
-        disabled={disabled || save.saving} onChange={() => void save.run(async () => {
+        disabled={disabled || save.saving || !!save.error} onChange={() => void save.run(async () => {
+          onPending?.()
           onChange(await api.userContext.call('context.delivery', { target, subscriptionId,
             receiving: !receiving, expectedRevision: deliveryRevision }))
         })} />

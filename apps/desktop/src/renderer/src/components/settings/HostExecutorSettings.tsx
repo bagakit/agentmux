@@ -2,7 +2,8 @@ import { missingExecutableLabel } from '../../lib/executor-detection'
 import { HostExecutorProbe } from './HostExecutorProbe'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
 import { ComposerTextarea, NativeSelect, Switch, TextInput } from '@agentmux/client-ui/input'
-import { useEffect, useState } from 'react'
+import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
+import { useEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { configValuesEqual } from '../../../../shared/config-edit'
 import type { AppConfig, HostConfig, HostExecutorConfiguration } from '../../../../shared/contracts'
@@ -25,19 +26,16 @@ const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 
 
-// A display rename does not change the target that acknowledged a registration.
-function registrationTarget(host: HostConfig | undefined) {
-  if (!host) return undefined
-  const { label: _label, ...target } = host
-  return target
-}
-
 type RegistrationDraft = {
   executorId: string; label: string; providerId: string; command: string
   args: string; env: string; guide: boolean
 }
 type Registration = {
+  host: HostConfig | undefined
+  filter: string | undefined
   adding: boolean
+  saving?: boolean
+  error?: string | null
   value: RegistrationDraft
   accepted?: { host: HostConfig | undefined; value: RegistrationDraft; receipt: HostExecutorConfiguration }
 }
@@ -55,13 +53,46 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
   const inventory = useAppStore(state => state.hostExecutorInventories[hostId])
   const detect = useAppStore(state => state.discoverHostExecutors)
   const hostProviders = useAppStore(state => state.providerCatalogsByHost?.[hostId])
-  const providers = hostProviders ?? []
+  const host = config.hosts.find(item => item.id === hostId)
+  const [catalog, setCatalog] = useState<{ host: HostConfig; providers: NonNullable<typeof hostProviders> }>()
+  const providers = catalog && sameHostConnectionConfiguration(catalog.host, host) ? catalog.providers : hostProviders ?? []
   const [selected, setSelected] = useState<string | null>(destination?.executorId ?? null)
   const [query, setQuery] = useState('')
   const [providerFilter, setProviderFilter] = useState(destination?.providerId)
-  const [registration, setRegistration] = useState<Registration>(() => ({ adding: false, value: {
-    executorId: '', label: '', providerId: providers[0]?.id ?? '', command: '', args: '', env: '{}', guide: true
-  } }))
+  // Scope the entire edit, including pending writes and delayed errors, to the actual route.
+  const [registrations, setRegistrations] = useState<Registration[]>([])
+  const matches = (entry: Registration) => entry.filter === providerFilter && sameHostConnectionConfiguration(entry.host, host)
+  const registration = registrations.find(matches)
+  const blank: Registration = { host, filter: providerFilter, adding: false, value: {
+    executorId: '', label: '', providerId: providerFilter ?? providers[0]?.id ?? '', command: '', args: '', env: '{}', guide: true
+  } }
+  function setRegistration(change: (entry: Registration) => Registration) {
+    if (!host) return
+    setRegistrations(all => {
+      const current = all.find(matches)
+      return current ? all.map(entry => entry === current ? change(entry) : entry) : [...all, change(blank)]
+    })
+  }
+  const { adding, accepted, saving = false, error } = registration ?? blank
+  const draft = registration?.value ?? blank.value
+  const value = draft.providerId ? draft : { ...draft, providerId: blank.value.providerId }
+  const { executorId, label, providerId, command, args, env, guide } = value
+  const validProvider = providers.some(provider => provider.id === providerId)
+  const currentTarget = useRef({ host, providerFilter })
+  currentTarget.current = { host, providerFilter }
+  const update = (patch: Partial<RegistrationDraft>) => setRegistration(current => ({ ...current, value: { ...value, ...patch } }))
+  const setAdding = (adding: boolean) => setRegistration(current => ({ ...current, adding }))
+  const setSaving = (saving: boolean) => setRegistration(current => ({ ...current, saving }))
+  const setError = (error: string | null) => setRegistration(current => ({ ...current, error }))
+  function changeHost(id: string) {
+    const next = config.hosts.find(item => item.id === id)
+    if (adding && next) setRegistrations(all => {
+      const existing = all.find(entry => !entry.filter && sameHostConnectionConfiguration(entry.host, next))
+      return existing ? all.map(entry => entry === existing ? { ...entry, adding: true } : entry)
+        : [...all, { ...blank, host: next, filter: undefined, adding: true, value: { ...blank.value, providerId: '' } }]
+    })
+    setHostId(id); setProviderFilter(undefined); setSelected(null); setView('library'); setQuery('')
+  }
   useEffect(() => {
     if (!destination) return
     if (destination.hostId) setHostId(destination.hostId)
@@ -69,17 +100,11 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     setSelected(destination.executorId ?? null)
     setView(destination.executorId ? 'editor' : 'library')
     setQuery('')
-    if (destination.executorId) setRegistration(current => current.adding ? { ...current, adding: false } : current)
+    if (destination.executorId) setRegistrations(all => all.map(entry => entry.host?.id === (destination.hostId ?? hostId)
+      && entry.filter === destination.providerId ? { ...entry, adding: false } : entry))
   }, [destination])
-  const { adding, value, accepted } = registration
-  const { executorId, label, providerId, command, args, env, guide } = value
-  const update = (patch: Partial<RegistrationDraft>) => setRegistration(current => ({ ...current, value: { ...current.value, ...patch } }))
-  const setAdding = (adding: boolean) => setRegistration(current => ({ ...current, adding }))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [removalError, setRemovalError] = useState<{ hostId: string; executorId: string; detail: string } | null>(null)
-  const host = config.hosts.find(item => item.id === hostId)
-  const acceptedHost = accepted && accepted.receipt.routeHostId === hostId && configValuesEqual(registrationTarget(accepted.host), registrationTarget(host))
+  const acceptedHost = accepted && accepted.receipt.routeHostId === hostId && sameHostConnectionConfiguration(accepted.host, host)
   const acceptedTarget = acceptedHost && accepted.receipt.executor.executorId === executorId
   // This panel always reads the Core registry, including on the receiving local Host.
   const observed = hostExecutorInventoryMatches(inventory, host) ? inventory : undefined
@@ -104,16 +129,19 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     if (host && !checking) await detect(hostId)
   }
   async function register() {
-    if (saving) return
+    if (saving || !host || !validProvider) return
     const submitted = value
     const submittedHost = host
-    setSaving(true); setError(null)
+    setRegistration(current => ({ ...current, value: submitted, saving: true, error: null }))
     try {
       const environment: unknown = JSON.parse(env)
       if (!environment || typeof environment !== 'object' || Array.isArray(environment) || Object.values(environment).some(value => typeof value !== 'string')) throw new Error('Environment must be a JSON object of string values.')
       const receipt = await api.executors.register(hostId, { executorId, ...(acceptedTarget ? { expectedRevision: accepted.receipt.executor.configRevision } : {}), config: { label, providerId, command, args: parseExecutorArgs(args),
         env: environment as Record<string, string>, injectAgentMuxGuide: guide } })
-      setSelected(submitted.executorId)
+      if (sameHostConnectionConfiguration(currentTarget.current.host, host) && currentTarget.current.providerFilter === providerFilter) {
+        setSelected(submitted.executorId)
+        setQuery('')
+      }
       setRegistration(current => ({ ...current, adding: !configValuesEqual(current.value, submitted),
         accepted: { host: submittedHost, value: submitted, receipt } }))
       await refresh()
@@ -137,7 +165,8 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
   }
   return <div ref={pane} className="settings-pane-stack settings-host-executors" aria-label="Host executors" data-compact-detail={compactDetail || undefined}>
     <div className="settings-pane-toolbar" hidden={compactDetail}>
-      <label className="settings-compact-field"><span>Run on</span><NativeSelect aria-label="Executor Host" value={hostId} disabled={saving} onChange={event => { setHostId(event.target.value); setProviderFilter(undefined); setSelected(null); setView('library'); setQuery(''); setError(null) }}>
+      <label className="settings-compact-field"><span>Run on</span><NativeSelect aria-label="Executor Host" value={hostId} onChange={event => changeHost(event.target.value)}>
+        {!host && <option value={hostId}>{hostId} · unavailable</option>}
         {config.hosts.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
       </NativeSelect></label>
       <span className="settings-resource-count">{descriptors.length} {descriptors.length === 1 ? 'configuration' : 'configurations'}</span>
@@ -153,10 +182,18 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
       <header className="agent-settings-card__header"><ThemeObjectAgentIcon size={18} /><strong>Register on {host?.label ?? hostId}</strong><button className="icon-button" aria-label="Cancel Host registration" disabled={saving} onClick={() => setAdding(false)}><ThemeActionCancelIcon size={14} /></button></header>
       <p className="settings-group-note">Enter this Host's configuration. Saved credentials stay on that Host and are never returned. Replacing an existing registered configuration uses its revision through the public register command.</p>
       {acceptedHost ? <p className="settings-group-note" role="status">{configValuesEqual(value, accepted.value) ? 'Registration saved.' : 'The submitted registration was saved. Your later edits are not registered yet.'}</p> : null}
+      {!validProvider && <p role="status">Check the Provider catalog on this Host before registering. Your draft is kept. <button className="small-button" onClick={() => {
+        if (!host) return
+        void api.providers.forHost(hostId).then(result => {
+          if (result.routeHostId !== hostId) throw new Error('The Provider catalog belongs to another Host.')
+          setCatalog({ host, providers: result.catalog })
+        }).catch(cause => setError(presentError(cause)))
+      }}>Refresh Providers</button></p>}
       <div className="agent-settings-fields">
         <label><span>Executor ID</span><TextInput aria-label="Host Executor ID" value={executorId} onChange={event => update({ executorId: event.target.value })} /></label>
         <label><span>Name</span><TextInput aria-label="Host Executor name" value={label} onChange={event => update({ label: event.target.value })} /></label>
-        <label><span>Provider</span><NativeSelect aria-label="Host Executor Provider" value={providerId} onChange={event => update({ providerId: event.target.value })}>{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</NativeSelect></label>
+        <label><span>Provider</span><NativeSelect aria-label="Host Executor Provider" value={providerId} disabled={!!providerFilter} onChange={event => update({ providerId: event.target.value })}>
+          {!validProvider && <option value={providerId}>{providerId || 'Provider'} · unconfirmed</option>}{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</NativeSelect></label>
         <label><span>Executable on this Host</span><TextInput aria-label="Host Executor command" placeholder="executable name or absolute path" value={command} onChange={event => update({ command: event.target.value })} /></label>
         <p className="settings-group-note">One executable name or path on this Host, without arguments or shell quotes. Paths may contain spaces.</p>
         <label><span>Arguments <small>shell-style quoting</small></span><ComposerTextarea aria-label="Host Executor arguments" value={args} onValueChange={args => update({ args })} /></label>
@@ -165,7 +202,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
       </div>
       <div className="settings-host-executor-actions">
       <label className="agent-guide-toggle"><Switch checked={guide} onChange={event => update({ guide: event.target.checked })} /><span>Inject AgentMux guide</span></label>
-      <button className="primary-button" disabled={saving} onClick={() => void register()}>{saving ? 'Saving…' : 'Register command'}</button>
+      <button className="primary-button" disabled={saving || !host || !validProvider} onClick={() => void register()}>{saving ? 'Saving…' : 'Register command'}</button>
       </div>
     </section> : <div className="settings-resource-split" onFocusCapture={event => rememberFocus((event.target as HTMLElement).closest('.settings-resource-editor') ? 'editor' : 'library')}>
       <SettingsResourceLibrary hidden={compactDetail} label="Host Executors" selectedId={selected} query={query} onQuery={setQuery} onSelect={id => { setSelected(id); openEditor(true) }} focusRequest={null}

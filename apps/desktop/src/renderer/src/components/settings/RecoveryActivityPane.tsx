@@ -60,7 +60,7 @@ export function RecoveryActivityPane({ hosts, active, onOpen }: {
   const [refresh, setRefresh] = useState(0)
   const [reading, setReading] = useState(false)
   const operations = useRef<HTMLElement>(null)
-  const [read, setRead] = useState<{ scope: string; data?: RecoveryRead; error: boolean }>()
+  const [read, setRead] = useState<{ scope: string; data?: RecoveryRead; error?: string }>()
   const [filter, setFilter] = useState<ActivityFilter | null>(null)
   const [rowLimit, setRowLimit] = useState(24)
   const [selection, setSelection] = useState<string>()
@@ -73,9 +73,14 @@ export function RecoveryActivityPane({ hosts, active, onOpen }: {
       setReading(true)
       try {
         const data = await api.hosts.recoveryActivity(hostId, window)
-        if (!disposed) setRead({ scope, data, error: false })
-      } catch {
-        if (!disposed) setRead(previous => ({ scope, ...(previous?.scope === scope && previous.data ? { data: previous.data } : {}), error: true }))
+        if (!disposed) setRead({ scope, data })
+      } catch (cause) {
+        const code = (cause as { code?: string } | null)?.code
+        const error = code === 'CONTROL_PERMISSION_DENIED' ? 'Check your user or device authorization, then refresh.'
+          : code === 'HOST_CONFIGURATION_CHANGED' ? 'The Host changed. Verify the selected Host, then refresh.'
+          : code === 'CONTROL_UNAVAILABLE' ? 'Verify the original Host and its recovery observation support, then refresh.'
+          : 'Check its connection, then refresh.'
+        if (!disposed) setRead(previous => ({ scope, ...(previous?.scope === scope && previous.data ? { data: previous.data } : {}), error }))
       } finally {
         if (!disposed) { setReading(false); timer = setTimeout(sample, 4000) }
       }
@@ -87,7 +92,15 @@ export function RecoveryActivityPane({ hosts, active, onOpen }: {
   const snapshot = report?.data?.activity
   const sessions = useAppStore(state => state.sessions)
   const agentNames = useAppStore(state => state.agentNames)
-  const names = useMemo(() => new Map(sessions.filter(session => session.hostId === hostId).map(session => [session.id, session.label])), [hostId, sessions])
+  const names = useMemo(() => {
+    const result = new Map<string, string>()
+    for (const session of sessions) {
+      if (session.kind !== 'agent' || session.control.hostId !== hostId) continue
+      const id = session.control.agentSessionId
+      result.set(id, result.has(id) ? id : agentNames[session.id] ?? session.label)
+    }
+    return result
+  }, [hostId, sessions, agentNames])
   const traces = useMemo(() => {
     if (!snapshot) return []
     return recoveryTraces(snapshot.events).map(trace => ({ trace, state: recoveryState(trace, snapshot.observedAt) }))
@@ -122,7 +135,7 @@ export function RecoveryActivityPane({ hosts, active, onOpen }: {
     </div>
     {report?.error ? <p className="recovery-coverage" role="status">{snapshot
       ? `The latest read is unavailable. Showing the observation from ${clockTime(snapshot.observedAt)}.`
-      : 'The original Host could not report recovery activity. Check its connection, then refresh.'}</p> : null}
+      : 'The original Host could not report recovery activity.'} {report.error}</p> : null}
     {!snapshot || !checking || !starts ? !report?.error ? <p className="recovery-coverage" role="status">{hostId ? 'Reading recovery activity from the original Host…' : 'No recovery Host is configured.'}</p> : null : <>
       <div className="recovery-activity-summary">
         <div className="recovery-summary-copy">
@@ -155,7 +168,7 @@ export function RecoveryActivityPane({ hosts, active, onOpen }: {
         {visible.length ? <ul>{visible.slice(0, rowLimit).map(({ trace, state }) => <li key={trace.key}>
           <button type="button" className="recovery-operation-row" aria-expanded={selected?.trace.key === trace.key}
             onClick={() => setSelection(selected?.trace.key === trace.key ? undefined : trace.key)}>
-            <span><strong>{agentNames[trace.agentSessionId] ?? names.get(trace.agentSessionId) ?? trace.agentSessionId}</strong><small>{state.follows}</small></span>
+            <span><strong>{names.get(trace.agentSessionId) ?? trace.agentSessionId}</strong><small>{state.follows}</small></span>
             <span className="recovery-operation-state" data-tone={state.tone}>{state.label}</span>
           </button>
           {selected?.trace.key === trace.key ? <RecoveryReceipt trace={trace} observedAt={snapshot.observedAt}

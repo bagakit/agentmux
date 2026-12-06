@@ -84,6 +84,7 @@ export function ProfileSettingsPane({ profile, onSave }: {
     </section>
     {source && <section className="settings-profile__crop" aria-label="Crop profile photo">
       <header><strong>Make it yours</strong><button type="button" className="icon-button" aria-label="Cancel photo crop" onClick={() => { imageRequest.current++; setSource(null); photoButton.current?.focus() }}><ThemeActionCancelIcon size={14} /></button></header>
+      <p role="status">Choose “Use this photo” before saving to include the crop. You can save other changes separately.</p>
       <MoteAvatarCrop key={source} source={source} canvasRef={canvas} disabled={false} onReady={() => setReady(true)} onError={setImageError} />
       <Button type="button" disabled={!ready} onClick={useCrop}>Use this photo</Button>
     </section>}

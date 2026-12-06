@@ -85,7 +85,7 @@ export class ContextMux implements UserContextPort {
         const settings = input as UserContextParamsMap['context.source']
         if (settings.enabled) this.adapters.channel(settings.source.adapterId, settings.continuous)
         const saved=this.store.sources.configure(settings)
-        if (saved.continuous) this.checks.wake()
+        if (!saved.existing && saved.continuous) this.checks.wake()
         return saved
       }
       case 'context.collect': return this.human.personal(input as UserContextParamsMap['context.collect'],caller)

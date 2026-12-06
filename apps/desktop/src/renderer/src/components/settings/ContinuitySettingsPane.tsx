@@ -39,7 +39,7 @@ function parseDuration(text: string, unit: DurationUnit): number {
   const value = Number(numerator / scale)
   return Number.isSafeInteger(value) ? value : NaN
 }
-function DurationSettingInput({ id, label, value, onChange }: { id: string; label: string; value: string; onChange(value: string): void }) {
+function DurationSettingInput({ id, label, value, onChange, issue }: { issue?: string; id: string; label: string; value: string; onChange(value: string): void }) {
   const canonical = milliseconds(value)
   const [unit, setUnit] = useState<DurationUnit>(() => initialDurationUnit(canonical))
   const [entry, setEntry] = useState<{ canonical: string; text: string; unit: DurationUnit } | null>(null)
@@ -50,7 +50,7 @@ function DurationSettingInput({ id, label, value, onChange }: { id: string; labe
   const valid = Number.isSafeInteger(canonical)
   return <div className="continuity-duration">
     <div className="continuity-number continuity-duration-editor">
-      <TextInput id={id} aria-label={label} aria-describedby={`${id}-value`} inputMode="decimal" value={text} aria-invalid={!valid}
+      <TextInput id={id} aria-label={label} aria-describedby={`${id}-value`} inputMode="decimal" value={text} aria-invalid={!valid || !!issue}
         onChange={event => {
           const parsed = parseDuration(event.target.value, unit)
           const next = Number.isSafeInteger(parsed) ? seconds(parsed) : `invalid:${unit}:${event.target.value}`
@@ -64,7 +64,7 @@ function DurationSettingInput({ id, label, value, onChange }: { id: string; labe
       }}>{Object.keys(durationUnits).map(value => <option key={value} value={value}>{value}</option>)}</NativeSelect>
     </div>
     <output id={`${id}-value`} className="continuity-duration-summary" htmlFor={id}>
-      {valid ? approximate ? `≈ ${text} ${unit} · Exact: ${value} seconds` : readableDuration(canonical) : 'Use a duration with whole millisecond precision'}
+      {issue || (valid ? approximate ? `≈ ${text} ${unit} · Exact: ${value} seconds` : readableDuration(canonical) : 'Use a duration with whole millisecond precision')}
     </output>
   </div>
 }
@@ -100,9 +100,15 @@ export function ContinuitySettingsPane({ preferences, onSave }: {
 }) {
   const saved = normalizeAgentContinuityPolicy(preferences), draft = useSettingDraftRecord(editValue(saved)), saveState = useSettingsSave(), id = useId()
   const source = (key: keyof AgentMuxContinuityPolicy) => Object.hasOwn(preferences ?? {}, key) ? 'Custom saved value' : 'Built-in default'
+  const reversed = milliseconds(draft.value.retryInitialDelayMs) > milliseconds(draft.value.retryMaxDelayMs)
+  const retryIssue = reversed || !Number.isSafeInteger(milliseconds(draft.value.retryInitialDelayMs)) ||
+    !Number.isSafeInteger(milliseconds(draft.value.retryMaxDelayMs)) || !/^\d+$/.test(draft.value.retryMaxAttempts) ||
+    !Number.isSafeInteger(Number(draft.value.retryMaxAttempts))
   const duration = (key: 'activeRecoveryDelayMs' | 'confirmedIdleWindowMs' | 'recheckIntervalMs' | 'retryInitialDelayMs' | 'retryMaxDelayMs', label: string, hint: ReactNode) => <div className="continuity-setting-row" data-settings-field={key}>
     <label htmlFor={`${id}-${key}`}><strong>{label}</strong><small>{hint}</small></label>
-    <DurationSettingInput id={`${id}-${key}`} label={label} value={draft.value[key]} onChange={value => draft.setField(key, value)} />
+    <DurationSettingInput id={`${id}-${key}`} label={label} value={draft.value[key]}
+      issue={reversed && key === 'retryMaxDelayMs' ? 'Maximum must be at least the first delay.' :
+        reversed && key === 'retryInitialDelayMs' ? 'First delay exceeds the maximum.' : ''} onChange={value => draft.setField(key, value)} />
   </div>
   let parsed: ExecutionSettings | undefined
   try { parsed = policyValue(draft.value) } catch { /* The original form reports invalid drafts below. */ }
@@ -145,7 +151,7 @@ export function ContinuitySettingsPane({ preferences, onSave }: {
         <span><strong>Resume after confirmed exit</strong><small>Allow automatic recovery after a confirmed exit or missing process. Manual Resume stays available.</small></span></label>
     </section>
     <details className="continuity-disclosure" data-continuity-retry-settings>
-      <summary><span>Retry a failed recovery<small>Restore the same conversation without replaying input</small></span><span className="continuity-disclosure-value">Saved: {saved.retryMaxAttempts} retries</span></summary>
+      <summary><span>Retry a failed recovery<small>Restore the same conversation without replaying input</small></span><span className="continuity-disclosure-value">{retryIssue ? 'Check retry values' : `Saved: ${saved.retryMaxAttempts} retries`}</span></summary>
       <div className="continuity-disclosure-body">
       <p className="continuity-hint">Retry only a recovery confirmed to have failed, without resending earlier input. Running processes are kept; an unknown state does not trigger a restart.</p>
       {duration('retryInitialDelayMs', 'First retry base delay', 'Later base delays double up to the configured maximum.')}
@@ -194,7 +200,13 @@ export function ContinuitySettingsPane({ preferences, onSave }: {
         <p className="continuity-hint">Changes apply to new recovery intents. Current recovery, inputs and drafts stay unchanged. Saving preferences starts no Agent and sends no message.</p>
       </div>
     </details>
-    {!valid && <p className="settings-inline-error" role="alert">Enter nonnegative durations with whole millisecond precision and whole-number counts within the safe integer range. The maximum retry base delay must be at least the initial retry base delay.</p>}
+    {!valid && <p className="settings-inline-error" role="alert">Enter nonnegative durations with whole millisecond precision and whole-number counts within the safe integer range. The maximum retry base delay must be at least the initial retry base delay.
+      <button type="button" className="small-button" onClick={event => {
+        const field = event.currentTarget.closest('.continuity-settings')?.querySelector<HTMLElement>('[aria-invalid=true]')
+        const disclosure = field?.closest('details')
+        if (disclosure) disclosure.open = true
+        field?.focus()
+      }}>Review value</button></p>}
     <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} label="Save recovery preferences" onSave={() => void save()} blocked={valid ? undefined : 'review the highlighted durations and counts.'} />
   </div>
 }

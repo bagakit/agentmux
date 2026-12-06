@@ -64,6 +64,8 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
       <strong>{names.join(' · ')}</strong>
       <p>{message}</p>
     </div>)}
+    {!rows.length && !loading && !issues.size && humanAdapters.some(adapter => adapter.mode === 'CLI' && typeof results[adapter.id] === 'string') &&
+      <p role="status">No saved API accounts or token files found. CLI profiles could not be confirmed. Refresh accounts or check local setup.</p>}
     {!rows.length && !loading && Object.values(results).every(item => typeof item !== 'string') &&
       <p>No saved accounts or token files on this Host.</p>}
     <div className="context-account-picker__platforms">
@@ -86,18 +88,19 @@ export function SourceAccount({ source }: { source: Account }) {
   return adapter && <AccountEditor selection={{ adapter }} original={source} active />
 }
 
-export function AccountPicker({ initialAdapter, initialAccountId, ...props }: AccountEvents & {
-  active: boolean; initialAdapter?: string | undefined; initialAccountId?: string | undefined
+export function AccountPicker({ initialAdapter, initialAccountId, initialFile, ...props }: AccountEvents & {
+  active: boolean; initialAdapter?: string | undefined; initialAccountId?: string | undefined; initialFile?: true | undefined
 }) {
   const [selected, select] = useState<Selection | undefined>(() => {
     const adapter = humanAdapter(initialAdapter ?? '')
+    if (adapter && initialFile && initialAccountId) return { adapter, file: true, expectedFileAccount: initialAccountId }
     if (adapter) return { adapter, ...(initialAccountId && { accountId: initialAccountId }) }
   })
-  const target = initialAdapter && JSON.stringify([initialAdapter,initialAccountId])
+  const target = initialAdapter && JSON.stringify([initialAdapter,initialAccountId,initialFile])
   const [lastTarget, acknowledge] = useState(target)
   useLayoutEffect(() => { if (!props.active) acknowledge(undefined) }, [props.active])
   const different = initialAdapter !== selected?.adapter.id ||
-    initialAccountId && initialAccountId !== (props.initialAccount ?? selected?.accountId)
+    initialAccountId && (!!initialFile !== !!selected?.file || initialAccountId !== (props.initialAccount ?? selected?.accountId ?? selected?.expectedFileAccount))
   const requested = target !== lastTarget && different ? humanAdapter(initialAdapter ?? '') : undefined
   return selected ? <div className="context-account-picker">
     <div><Button onClick={() => { props.onReset(); acknowledge(target); select(undefined) }}>Change account</Button></div>
@@ -134,7 +137,8 @@ export function HumanConnectorPane({ adapter, active, onNavigate, navigationRequ
     <section>
       <AccountEditor key={managed ?? navigationRequest?.field ?? 'new'} active={active} selection={{ adapter,
         ...(navigationRequest?.field === 'file' && { file: true }), ...(managed && { accountId: managed }) }}
-        openSources={humanAccountId => onNavigate({ section: 'context-sources', field: adapter.id, humanAccountId })} />
+        onChooseProfile={() => onNavigate('human-connectors')}
+        openSources={(humanAccountId, file) => onNavigate({ section: 'context-sources', field: adapter.id, humanAccountId, ...(file && { humanAccountFile: true as const }) })} />
     </section>
     <section>
       <h3>Connector capabilities</h3>

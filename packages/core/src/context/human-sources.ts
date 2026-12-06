@@ -29,7 +29,7 @@ export type HumanSourceParamsMap = {
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
   'context.sources': { after?: ContextSource }
-  'context.source': SourceMutation & SourcePolicy & { continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
+  'context.source': SourceMutation & SourcePolicy & { createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
   'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
@@ -42,7 +42,7 @@ export type HumanSourceResultMap = {
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
   'context.sources': { sources: HumanSource[]; next: ContextSource | null }
-  'context.source': HumanSource
+  'context.source': HumanSource & { existing?: true }
   'context.collect': HumanSource
   'context.history': { source: ContextSource; events: (ContextSignal & { sequence: number; truncated: boolean })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal }
@@ -62,7 +62,7 @@ const fields = {
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
   'context.sources': ['after'],
-  'context.source': ['source', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
+  'context.source': ['source', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
   'context.history': ['source', 'range', 'after', 'limit'],
   'context.item': ['source', 'sequence']
@@ -98,6 +98,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       parseContextSource(p.source, code)
       if ('expectedRevision' in p) id(p.expectedRevision, code)
       if (method === 'context.source') {
+        if ('createOnly' in p && (p.createOnly !== true || 'expectedRevision' in p || 'expectedPolicy' in p || 'cancelRange' in p)) invalid(code)
         checkPolicy(p, code)
         if ('expectedPolicy' in p) checkPolicy(rpcRecord(p.expectedPolicy, ['enabled', 'retention'], code), code)
       }
@@ -192,6 +193,13 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence) invalid()
     parseContextSignal(p.event)
   } else {
+    if (method === 'context.source' && 'createOnly' in input && input.createOnly) {
+      const { existing, ...record } = rpcRecord(value, undefined, protocol)
+      if (existing === true) {
+        if (!sameSource(parseHumanSource(record).source, input.source)) invalid()
+        return value as HumanSourceResultMap[M]
+      }
+    }
     const current = parseHumanSource(value)
     if (!('source' in input) || !sameSource(current.source, input.source)) invalid()
     if ('range' in input && input.range && (current.range?.from !== input.range.from || current.range.to !== input.range.to)) invalid()

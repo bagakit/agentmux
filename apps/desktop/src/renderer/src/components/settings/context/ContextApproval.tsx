@@ -168,13 +168,13 @@ function Draft({ destination, home, remember, source }: DraftProps & { source: C
   </fieldset>
 }
 
-export function MessageApproval({ destination, home, page, after, remember }: DraftProps & { page: Grants; after: string | null }) {
+export function MessageApproval({ destination, home, page, after, focused, remember }: DraftProps & { page: Grants; after: string | null; focused: boolean }) {
   const [origin, select] = useState('')
-  const [cursor, move] = useState(after)
-  const other = useContextRead(cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) })
-  const grants = cursor === after ? page : other.page
+  const [cursor, move] = useState(focused ? null : after)
+  const other = useContextRead(focused || cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) })
+  const grants = !focused && cursor === after ? page : other.page
   const options = grants?.subscriptions.filter(item =>
-    item.subscriptionId !== destination.subscriptionId && (!item.scope || item.scope.read === 'full'))
+    item.active && item.subscriptionId !== destination.subscriptionId && (!item.scope || item.scope.read === 'full'))
   function go(next: string | null) {
     select('')
     move(next)
