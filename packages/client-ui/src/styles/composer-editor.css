@@ -60,7 +60,6 @@
 .composer-paste-progress { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .composer-long-paste-hidden { display: none; }
 .composer-long-paste-toggle {
-  position: sticky; inset-block-end: var(--composer-input-pad-bottom, 0px); z-index: 1;
   display: inline-flex; align-items: center; margin: var(--sp-2) var(--sp-5); padding: 2px var(--sp-2);
   border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: var(--surface-2);
   font: inherit; font-size: var(--fs-micro); cursor: pointer;

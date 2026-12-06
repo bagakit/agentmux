@@ -111,7 +111,16 @@ export const composerLongPastePlugin = Extension.create({
         init: () => null,
         apply: (tr, previous, before) => update(tr, previous, before.selection.from)
       },
-      props: { decorations: state => key.getState(state)?.decorations }
+      props: { decorations: state => key.getState(state)?.decorations },
+      view: () => ({
+        update(view, previousState) {
+          const previous = key.getState(previousState)
+          const current = key.getState(view.state)
+          if (!current || previous && previous.from === current.from && previous.to === current.to &&
+            previous.anchor === current.anchor && previous.expanded === current.expanded && previous.locked === current.locked) return
+          view.dispatch(view.state.tr.scrollIntoView().setMeta('addToHistory', false))
+        }
+      })
     })]
   }
 })
