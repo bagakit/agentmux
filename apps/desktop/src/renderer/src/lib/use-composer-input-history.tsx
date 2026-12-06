@@ -4,6 +4,7 @@ import type { AgentSessionUserMessage, AgentSessionHistoryResourceRequest } from
 import { createCapturedInputSelector } from './session-captured-inputs'
 import { conversationInputReading, useAgentInputHistory, type InputHistoryRead, type InputHistoryReading } from '@agentmux/client-ui/use-agent-input-history'
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
+import { restoreComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import type { AgentSessionControl, AgentTimelineSnapshot, SessionHistoryReference } from '../../../shared/contracts'
 import type { ConversationReadApi } from '../../../shared/conversation-read'
@@ -175,7 +176,7 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
       const result = await inputHistoryText(message, resourceReader, controller.signal)
       assertCurrent(controller, editor)
       attachments = result.attachments
-      return result.text
+      return restoreComposerInput(result.text, message.inputImages)
     }, { separate: true })
     return attachments ? '已插入正文，尚未发送；附件仍在原记录' : undefined
   }
