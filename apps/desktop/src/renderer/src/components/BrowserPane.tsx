@@ -14,10 +14,8 @@ import { BrowserSourceNavigation } from './BrowserSourceNavigation'
 import { CapsuleInteractionChrome } from './CapsuleInteractionChrome'
 import { BrowserFindBar } from './BrowserFindBar'
 import { DEFAULT_BROWSER_ZOOM_FACTOR } from '../../../shared/browser-zoom'
-import { browserShortcutAction } from '../lib/browser-shortcuts'
+import { browserShortcutTitle, browserSurfaceShortcut, claimBrowserToolbar } from '../lib/browser-shortcuts'
 import type { BrowserPageShortcutAction } from '../../../shared/browser-page-shortcuts'
-import { isMacPlatform } from '../lib/host-platform'
-import { surfaceOwnsChord } from '../lib/surface-chord-owners'
 import type { SplitDirection } from '@agentmux/layout'
 import { WORKBENCH_TAB_SPLIT_ACTIONS } from '../lib/workbench-tab-actions'
 import { WorkbenchLayoutMenuRows } from './WorkbenchLayoutMenuRows'
@@ -642,13 +640,16 @@ function BrowserPaneContent({
   const pageZoom = tab.zoomFactor !== undefined && Math.abs(tab.zoomFactor - DEFAULT_BROWSER_ZOOM_FACTOR) > 0.001
     ? `${Math.round(tab.zoomFactor * 100)}%` : null
   const resetPageZoom = () => void api.browser.zoom(tab.browserId, 'reset').then(browser => applyBrowserEvent({ type: 'updated', browser })).catch(reportError)
+  const canNavigate = { back: tab.canGoBack && !busy, forward: tab.canGoForward && !busy }
+  const navigateHistory = (direction: 'back' | 'forward') => {
+    if (canNavigate[direction]) void run(() => api.browser[direction](tab.browserId))
+  }
   const runPageAction = (key: string, action: BrowserPageShortcutAction) => {
     if (action === 'find') openFind(key)
     else if (action === 'focus-address') addressInputs.current.get(key)?.current?.focus()
-    else reloadPage()
+    else if (action === 'reload') reloadPage()
+    else navigateHistory(action)
   }
-  const pageAction = useRef(runPageAction)
-  pageAction.current = runPageAction
   const recoveryVisible = (visible || presentations.some(presentation => presentation.visible)) && Boolean(
     tab.error || released || restoring || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable || restoreError !== null)
   const previewKey = JSON.stringify([tab.browserId, tab.profileId, tab.mode, tab.workspaceId, tab.navigationId])
@@ -1187,13 +1188,15 @@ function BrowserPaneContent({
     return (
     <section className={`browser-surface${inSurvey ? ' browser-surface--survey' : ''}`} data-browser-surface={tab.browserId} ref={node => { if (node) traceAnchors.current.set(key, node); else traceAnchors.current.delete(key) }}
       onKeyDown={event => {
-        const nested = event.defaultPrevented || event.target instanceof Element && surfaceOwnsChord(event.target, event.nativeEvent)
-        const action = nested ? null : browserShortcutAction(event.nativeEvent, isMacPlatform())
+        const target = event.target as Element
+        if (event.defaultPrevented || !event.currentTarget.contains(target)) return
+        const action = browserSurfaceShortcut(target, event.nativeEvent)
         if (!action) return
         event.preventDefault()
         runPageAction(key, action)
       }}>
       <form
+        ref={claimBrowserToolbar}
         className="browser-toolbar"
         data-browser-bar-edited={management !== 'unvisited' ? '' : undefined}
         onSubmit={(event) => {
@@ -1214,8 +1217,8 @@ function BrowserPaneContent({
         >
           <ThemeActionOpenExternalIcon size={14} />
         </button>
-        <button type="button" className="browser-toolbar__navigation" aria-label="Back" title="Back" disabled={!tab.canGoBack || busy} onClick={() => void run(() => api.browser.back(tab.browserId))}><ThemeNavigationBackIcon size={13} /></button>
-        <button type="button" className="browser-toolbar__navigation" aria-label="Forward" title="Forward" disabled={!tab.canGoForward || busy} onClick={() => void run(() => api.browser.forward(tab.browserId))}><ThemeNavigationForwardIcon size={13} /></button>
+        <button type="button" className="browser-toolbar__navigation" aria-label="Back" title={browserShortcutTitle('back')} disabled={!canNavigate.back} onClick={() => navigateHistory('back')}><ThemeNavigationBackIcon size={13} /></button>
+        <button type="button" className="browser-toolbar__navigation" aria-label="Forward" title={browserShortcutTitle('forward')} disabled={!canNavigate.forward} onClick={() => navigateHistory('forward')}><ThemeNavigationForwardIcon size={13} /></button>
         <button type="button" className="browser-toolbar__reload" aria-label={loadingPage ? 'Stop loading' : connectionUnavailable ? 'Retry browser connection' : 'Reload'}
           title={loadingPage ? mayStopPage ? 'Stop loading' : 'Take control to stop loading'
             : connectionUnavailable ? restoring ? 'Waiting for the original page connection' : 'Retry the original page connection' : 'Reload'}
@@ -1358,10 +1361,10 @@ function BrowserPaneContent({
                 <DropdownMenu.Item className="browser-menu__item" aria-label="New private page" disabled={busy} onSelect={() => void startPrivatePage(presentation?.target)}>
                   <ThemeObjectBrowserIcon size={12} /><span>New private page</span>
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className="browser-menu__item" aria-label="Back" disabled={!tab.canGoBack || busy} onSelect={() => void run(() => api.browser.back(tab.browserId))}>
+                <DropdownMenu.Item className="browser-menu__item" aria-label="Back" disabled={!canNavigate.back} onSelect={() => navigateHistory('back')}>
                   <ThemeNavigationBackIcon size={12} /><span>Back</span>
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className="browser-menu__item" aria-label="Forward" disabled={!tab.canGoForward || busy} onSelect={() => void run(() => api.browser.forward(tab.browserId))}>
+                <DropdownMenu.Item className="browser-menu__item" aria-label="Forward" disabled={!canNavigate.forward} onSelect={() => navigateHistory('forward')}>
                   <ThemeNavigationForwardIcon size={12} /><span>Forward</span>
                 </DropdownMenu.Item>
                 <DropdownMenu.Item className="browser-menu__item" disabled={pageNavigationDisabled} onSelect={pageNavigationAction}>

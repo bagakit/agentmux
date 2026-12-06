@@ -1,11 +1,23 @@
-/**
- * One declaration for the Browser chords that act on the page shown in a Browser surface. The same bare
- * Cmd (macOS) / Ctrl (elsewhere) chord as every browser: the Browser surface has no shell underneath.
- */
+function primaryLetter(key: string) {
+  const chord = { key, primary: true, shift: false, alt: false }
+  return { keyClass: 'letter' as const, mac: chord, other: chord }
+}
+
+function historyKeys(bracket: string, arrow: string) {
+  return {
+    keyClass: 'named' as const,
+    mac: { key: bracket, primary: true, shift: false, alt: false },
+    other: { key: arrow, primary: false, shift: false, alt: true }
+  }
+}
+
+/** One declaration for the native page, the toolbar, and the shortcut inventory. */
 export const BROWSER_PAGE_SHORTCUTS = [
-  { id: 'browser.focus-address', action: 'focus-address', label: 'Focus address', chord: { key: 'l', primary: true, shift: false, alt: false } },
-  { id: 'browser.reload', action: 'reload', label: 'Reload page', chord: { key: 'r', primary: true, shift: false, alt: false } },
-  { id: 'browser.find', action: 'find', label: 'Find in page', chord: { key: 'f', primary: true, shift: false, alt: false } }
+  { id: 'browser.focus-address', action: 'focus-address', label: 'Focus address', ...primaryLetter('l') },
+  { id: 'browser.back', action: 'back', label: 'Back', ...historyKeys('[', 'arrowleft') },
+  { id: 'browser.forward', action: 'forward', label: 'Forward', ...historyKeys(']', 'arrowright') },
+  { id: 'browser.reload', action: 'reload', label: 'Reload page', ...primaryLetter('r') },
+  { id: 'browser.find', action: 'find', label: 'Find in page', ...primaryLetter('f') }
 ] as const
 
 export type BrowserPageShortcutAction = (typeof BROWSER_PAGE_SHORTCUTS)[number]['action']
@@ -21,6 +33,9 @@ export type BrowserPageKeyInput = { key: string; meta: boolean; control: boolean
 export function browserPageShortcut(input: BrowserPageKeyInput, isMac: boolean): BrowserPageShortcutAction | null {
   const primary = isMac ? input.meta && !input.control : input.control && !input.meta
   const bare = !input.meta && !input.control
-  return BROWSER_PAGE_SHORTCUTS.find(({ chord }) => chord.key === input.key.toLowerCase() &&
-    chord.shift === input.shift && chord.alt === input.alt && (chord.primary ? primary : bare))?.action ?? null
+  const key = input.key.toLowerCase()
+  return BROWSER_PAGE_SHORTCUTS.find(binding => {
+    const chord = isMac ? binding.mac : binding.other
+    return chord.key === key && chord.shift === input.shift && chord.alt === input.alt && (chord.primary ? primary : bare)
+  })?.action ?? null
 }

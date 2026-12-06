@@ -207,9 +207,8 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
   ...COMPOSER_KEYBOARD_BINDINGS.map(({ chord, id, keyClass, label, description }): ShortcutBinding => ({
     id, keyClass, label, description, scope: 'message-tool', mac: chord, other: chord
   })),
-  // The Browser surface's own handler; bare Ctrl off mac, as in every browser — no readline underneath.
-  ...BROWSER_PAGE_SHORTCUTS.map(({ id, label, chord }): ShortcutBinding => ({
-    id, label, scope: 'browser', keyClass: 'letter', mac: chord, other: chord
+  ...BROWSER_PAGE_SHORTCUTS.map(({ id, label, keyClass, mac, other }): ShortcutBinding => ({
+    id, label, scope: 'browser', keyClass, mac, other
   })),
   // --- window: global navigation (fires even while typing) ---
   {

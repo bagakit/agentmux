@@ -1655,7 +1655,7 @@ export class BrowserViewManager {
     if (lease === undefined || lease && 'kind' in lease.occurrence.location) return false
     const host = this.windowForView(view)
     if (host.isDestroyed() || host.webContents.isDestroyed()) return false
-    if (action !== 'reload') host.webContents.focus()
+    if (action === 'focus-address' || action === 'find') host.webContents.focus()
     host.webContents.send(BROWSER_PAGE_KEY_CHANNEL, { browserId: entry.id, leaseId: lease?.id ?? null, action } satisfies BrowserPageKeyEvent)
     return true
   }

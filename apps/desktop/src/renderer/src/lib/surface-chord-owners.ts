@@ -14,11 +14,15 @@ export function claimSurfaceChords(root: Element, owns: ChordOwner): () => void 
   return () => { if (owners.get(root) === owns) owners.delete(root) }
 }
 
-/** True when the nearest claiming surface around `target` declares this chord as its own. */
-export function surfaceOwnsChord(target: Element, event: ShortcutEvent): boolean {
+/** Resolves the innermost surface so a host can distinguish its own claim from a nested editor's. */
+export function surfaceChordOwner(target: Element): ChordOwner | undefined {
   for (let node: Element | null = target; node; node = node.parentElement) {
     const owns = owners.get(node)
-    if (owns) return owns(event)
+    if (owns) return owns
   }
-  return false
+  return undefined
+}
+
+export function surfaceOwnsChord(target: Element, event: ShortcutEvent): boolean {
+  return surfaceChordOwner(target)?.(event) ?? false
 }
