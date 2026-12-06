@@ -16017,8 +16017,22 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                   ...(entry.focusTask ? { focusTask: entry.focusTask } : {}),
                   ...(entry.sourceChannel ? { sourceChannel: entry.sourceChannel } : {}) } })
               }
-              const receipt = mainThreadInputReceipt(result!, entry.operationId)
+              let receipt = mainThreadInputReceipt(result!, entry.operationId)
               const carried = moteThreadLaunchReceipt(result!, entry.operationId, entry.text)
+              // A Thread lookup is read-only. An explicit continuation belongs to
+              // the wait the user selected, even after the Main has moved.
+              const selectedWait = entry.inputReceipt
+              if (!carried && !retryRecovery && entry.inputIntakeStarted && !entry.movedToDraft &&
+                  drain.explicitSteers.has(entry.operationId) && selectedWait && originalInputCanRejoin(selectedWait) &&
+                  receipt && result?.route && originalInputCanRejoin(receipt) && receipt.status === selectedWait.status &&
+                  dequal(receipt.ref, selectedWait.ref)) {
+                const { agentSessionId, expectedRun: run } = receipt.key
+                const control = { kind: 'agent' as const, hostId: result.route.reference.hostId, agentSessionId, run }
+                const resumed = await api.sessions.rejoinInputWaiting(control, selectedWait.ref)
+                if (!dequal(resumed.key, receipt.key) || !dequal(resumed.ref.key, receipt.key)) throw controlFailure(
+                  'CONTROL_REQUEST_CONFLICT', '接回回执与原主对话输入不匹配，请核对原消息。')
+                receipt = resumed
+              }
               const setup = result?.setup?.queryOperationId === entry.operationId ? result.setup : undefined
               if (carried || originalInputDeliveryConfirmed(receipt)) {
                 drain.submitted.add(entry.operationId)
