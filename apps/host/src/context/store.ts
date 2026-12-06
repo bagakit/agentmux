@@ -148,6 +148,8 @@ export class ContextStore {
           operation TEXT PRIMARY KEY REFERENCES actions(id), origin TEXT NOT NULL REFERENCES subscriptions(id), seq INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS by_origin ON disclosures(origin);
       `)
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('personal_sources') WHERE name='requires_confirmation'").get())
+        db.exec('ALTER TABLE personal_sources ADD COLUMN requires_confirmation INTEGER NOT NULL DEFAULT 0')
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_ready'").get())
         db.exec('CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id)')
       let incarnation = db.prepare('SELECT incarnation FROM context_identity LIMIT 1').get()?.incarnation

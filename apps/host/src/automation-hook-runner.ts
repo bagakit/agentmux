@@ -151,6 +151,11 @@ export class HookRunner {
     const {id,subscription,schedule,at,threadId,agentSessionId} = batch
     if (!agentSessionId || !threads.resumeWaiting) return
     try {
+      if (!this.store.get(subscription).subscription.active) {
+        const ref = await threads.reconcileOccurrence(schedule,at)
+        if (ref?.accepted) rules.finish(id,'accepted',ref)
+        return
+      }
       const {subscription:sub} = await this.grant(subscription)
       const work = destinationFor(sub.target,rules.rule(batch))
       const check = async()=>{ await this.grant(subscription); rules.verify(batch) }

@@ -209,7 +209,10 @@ export class AutomationRules {
     else db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(sub)
   }
 
-  active() { return !!this.db.prepare('SELECT 1 FROM hook_watches LIMIT 1').get() }
+  active() {
+    return !!this.db.prepare(`SELECT 1 FROM hook_watches
+      UNION ALL SELECT 1 FROM hook_batches WHERE status='unknown' AND due=0 LIMIT 1`).get()
+  }
 
   // Keep unsubmitted preparations in one indexed range. -1 is the initial
   // preparation, -time is a delayed check. Zero stays receipt-only.
