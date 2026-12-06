@@ -80,7 +80,7 @@ try {
         transform(source, id) {
           if (variant === 'duplicate-location') {
             if (id !== placement) return
-            const anchor = 'if (ordinary || topic) result.set(key, target)'
+            const anchor = 'if (ordinary || topic || directoryTopic && !zone.projectTopic?.archived) result.set(key, target)'
             assert.equal(source.split(anchor).length, 2)
             const code = source.replace(anchor, 'if (ordinary || topic || !project.collection) result.set(key, target)')
             receipt.loadedLocationMutation = { original: hash(source), changed: hash(code) }
