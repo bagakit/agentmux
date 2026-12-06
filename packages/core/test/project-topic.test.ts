@@ -6,9 +6,10 @@ import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { projectLinksResourceKey } from '../src/public-rpc-project-links.js'
+import { projectTopicZoneId } from '../src/project-topic.js'
 import { createWorkspaceLayout } from '../src/spatial-layout.js'
 import { mintObjectId } from '../src/object-id.js'
-import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { ObjectCliProbe, objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { fixturePath } from './helpers/fixture-values.js'
 
 const cleanup: Array<() => Promise<void>> = []
@@ -101,8 +102,12 @@ it('keeps project Topic identity, files and workfaces across lifecycle mutations
   const archived = await cliMutation(['space', 'project-topic', 'archive', '--space', sourceSpaceId, '--topic', topicId,
     '--archived', 'true', '--confirm', 'archive', '--revision', String(renamed.revision)])
   expect(archived.state).toBe('archived')
+  const repeated = await client.call('space.project-topic.archive', {
+    spaceId: sourceSpaceId, topicId, archived: true, confirmation: 'archive', expectedRevision: archived.revision
+  })
+  expect(repeated).toEqual({ ...archived, revision: archived.revision + 1 })
   const restored = await cliMutation(['space', 'project-topic', 'archive', '--space', sourceSpaceId, '--topic', topicId,
-    '--archived', 'false', '--confirm', 'archive', '--revision', String(archived.revision)])
+    '--archived', 'false', '--confirm', 'archive', '--revision', String(repeated.revision)])
   expect(restored.state).toBe('active')
   const transferred = await cliMutation(['space', 'project-topic', 'transfer', '--space', sourceSpaceId, '--topic', topicId,
     '--target-space', targetSpaceId, '--confirm', 'transfer', '--revision', String(restored.revision)])
@@ -125,6 +130,49 @@ it('keeps project Topic identity, files and workfaces across lifecycle mutations
   await expect(client.call('space.project-topic.rename', {
     spaceId: targetSpaceId, topicId, title: 'stale', expectedRevision: transferred.revision
   })).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+})
+
+it('binds public lifecycle receipts to the requested Topic, owners, operation and commit', async () => {
+  const topicId = mintObjectId(), spaceId = mintObjectId(), targetSpaceId = mintObjectId()
+  const input = { topicId, spaceId, expectedRevision: 7 }
+  const receipt = { topicId, spaceId, zoneId: projectTopicZoneId(topicId), title: 'Ranking', state: 'archived',
+    revision: input.expectedRevision + 1, diskDurability: 'confirmed' }
+  let reply: Record<string, unknown> = receipt
+  const probe = new ObjectCliProbe(() => reply)
+  await probe.start()
+  cleanup.push(() => probe.stop())
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: probe.socketPath } })
+  cleanup.push(() => client.dispose())
+  const invalid = { code: 'CONTROL_PROTOCOL_ERROR' }
+  const rename = () => client.call('space.project-topic.rename', { ...input, title: receipt.title })
+  await expect(rename()).resolves.toEqual(receipt)
+  for (const change of [{ zoneId: projectTopicZoneId(mintObjectId()) }, { title: 'Another' }, { state: 'deleted' },
+    { previousSpaceId: spaceId }, { spaceId: targetSpaceId }, { revision: input.expectedRevision }, { revision: receipt.revision + 1 }]) {
+    reply = { ...receipt, ...change }
+    await expect(rename(), JSON.stringify(change)).rejects.toMatchObject(invalid)
+  }
+  for (const archived of [true, false]) {
+    const archive = () => client.call('space.project-topic.archive', { ...input, archived, confirmation: 'archive' })
+    reply = { ...receipt, state: archived ? 'active' : 'archived' }
+    await expect(archive()).rejects.toMatchObject(invalid)
+    reply = { ...receipt, state: 'deleted' }
+    await expect(archive()).rejects.toMatchObject(invalid)
+  }
+  reply = receipt
+  await expect(client.call('space.project-topic.delete', { ...input, confirmation: 'delete' })).rejects.toMatchObject(invalid)
+  const transfer = () => client.call('space.project-topic.transfer', { ...input, targetSpaceId, confirmation: 'transfer' })
+  const moved = { ...receipt, spaceId: targetSpaceId, previousSpaceId: spaceId }
+  reply = moved
+  await expect(transfer()).resolves.toEqual(moved)
+  for (const change of [{ previousSpaceId: undefined }, { previousSpaceId: targetSpaceId }, { spaceId }, { state: 'deleted' }]) {
+    reply = { ...moved, ...change }
+    await expect(transfer(), JSON.stringify(change)).rejects.toMatchObject(invalid)
+  }
+  reply = { ...moved, previousSpaceId: targetSpaceId }
+  const cli = await probe.run(['space', 'project-topic', 'transfer', '--space', spaceId, '--topic', topicId,
+    '--target-space', targetSpaceId, '--confirm', 'transfer', '--revision', String(input.expectedRevision)])
+  expect(cli.code).not.toBe(0)
+  expect(JSON.parse(cli.stderr)).toMatchObject({ ok: false, error: invalid })
 })
 
 it('rejects transfer to another Host without changing the graph or revision', async () => {
