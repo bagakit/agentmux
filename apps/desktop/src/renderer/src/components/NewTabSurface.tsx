@@ -269,11 +269,14 @@ export function NewTabSurface({
   const localHome = useAppStore(state => state.localHome)
   // Runtime prepares a bound Topic in its own directory. Keep the original
   // Workspace as the launch request identity, and show the effective location.
-  const focusTopic = focusProject?.target.topicId ? focusProject.target : undefined
-  const focusTopicSnapshot = useAppStore(state => focusTopic ? state.scratchTopicSnapshots[focusTopic.workspaceId] : undefined)
+  const focusTopic = focusProject?.target.topicId || focusProject?.target.directoryTopic ? focusProject.target : undefined
+  const focusTopicSnapshot = useAppStore(state => focusTopic?.topicId ? state.scratchTopicSnapshots[focusTopic.workspaceId] : undefined)
   // A Focus Topic remains visible while its original directory is being reread,
   // but its retained path is presentation-only until the exact target is valid again.
-  const focusTopicConfirmed = focusTopic === undefined || Boolean(focusTopicSnapshot?.topics && focusProject?.valid())
+  const focusBinding = useAppStore(state => focusTopic ? state.spaceZoneBindings[focusTopic.zoneId] : undefined)
+  const focusTopicConfirmed = useMemo(() => focusTopic === undefined ||
+    Boolean(focusBinding && (focusTopic.directoryTopic || focusTopicSnapshot?.topics) && focusProject?.valid()),
+    [focusTopic, focusBinding, focusTopicSnapshot, focusProject, workspace])
   const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : undefined)
   const topics = useAppStore(state => topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) : null)
   const topic = topics?.find(item => item.id === topicId)
@@ -468,11 +471,14 @@ export function NewTabSurface({
     try {
       await action()
     } catch (cause) {
-      if (kind === 'agent' && regionId && tabId) {
+      // A materialized Focus Launcher may already have dismissed its virtual surface.
+      const placement = focusProject ? useLauncherState.getState().drafts[launcherId]?.focusProject?.placement : undefined
+      const failed = regionId && tabId ? { regionId, tabId } : placement
+      if (kind === 'agent' && failed) {
         const state = useAppStore.getState()
-        if (state.tabs[tabId]?.regions[regionId]?.kind !== 'launcher') return
-        const context = { kind: 'indeterminate' as const, lifecycle: { step: 'launch' as const, regionId, tabId } }
-        if (lifecycleNotification(state.notificationEvents, { regionId })?.id !== notificationEventIdentity(presentError(cause), context)) {
+        if (state.tabs[failed.tabId]?.regions[failed.regionId]?.kind !== 'launcher') return
+        const context = { kind: 'indeterminate' as const, lifecycle: { step: 'launch' as const, regionId: failed.regionId, tabId: failed.tabId } }
+        if (lifecycleNotification(state.notificationEvents, { regionId: failed.regionId })?.id !== notificationEventIdentity(presentError(cause), context)) {
           state.reportError(cause, context)
         }
       } else setError(presentError(cause))
@@ -564,6 +570,7 @@ export function NewTabSurface({
     const destination = focusProject?.target ?? creationTarget
     const createdId = store.openLauncher({ workspaceId: workspace.id,
       ...(focusTopic?.topicId ? { topicId: focusTopic.topicId } : {}),
+      ...(focusTopic?.directoryTopic ? { targetSpaceId: focusTopic.directoryTopic.spaceId } : {}),
       ...(destination ? { displayWorkspaceId: destination.displayWorkspaceId, zoneId: destination.zoneId } : {}), tabGroupId,
       reveal: !focusProject && Boolean(creationTarget && !projection),
       ...(focusProject && !sourceMode && splitExecution ? { initialExecution: { resourceWorkspaceId: workspace.id, agentWorkspaceId: explicitAgentWorkspaceId } } : {}),

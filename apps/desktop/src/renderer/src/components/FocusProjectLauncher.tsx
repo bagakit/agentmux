@@ -5,7 +5,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { groupLeafId } from '@agentmux/layout'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../store'
-import { defaultFocusLauncherTarget, focusLauncherId, focusLauncherPlacement, focusLauncherTargets, type FocusLauncherProject, type FocusLauncherTarget } from '../lib/focus-project-launcher'
+import { defaultFocusLauncherTarget, focusLauncherId, focusLauncherPlacement, focusLauncherTargets, unavailableFocusTopic, type FocusLauncherProject, type FocusLauncherTarget } from '../lib/focus-project-launcher'
 import { useLauncherState } from '../lib/launcher-state'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { sameSpatialValue } from '../lib/spatial-merge'
@@ -37,9 +37,18 @@ function locationOptions(targets: readonly FocusLauncherTarget[]): SelectionOpti
     savedPanes.set(key, pane)
   }
   const groups = new Map<string, { group: NonNullable<SelectionOption['group']>; options: SelectionOption[] }>()
+  const labels = new Map<string, number>(), positions = new Map<string, number>()
+  for (const { label, host } of contexts.values()) {
+    const key = JSON.stringify([label, host])
+    labels.set(key, (labels.get(key) ?? 0) + 1)
+  }
   for (const { id, label, host, path } of contexts.values()) {
-    const sameLabel = [...contexts.values()].filter(context => context.label === label && context.host === host).length > 1
-    const groupLabel = [label, hostCount > 1 ? host : '', sameLabel ? path.split(/[\\/]/u).filter(Boolean).slice(-2).join('/') : '']
+    const sameLabel = (labels.get(JSON.stringify([label, host])) ?? 0) > 1
+    const suffix = sameLabel ? path.split(/[\\/]/u).filter(Boolean).slice(-2).join('/') : ''
+    const key = JSON.stringify([label, host, suffix])
+    const position = (positions.get(key) ?? 0) + 1
+    positions.set(key, position)
+    const groupLabel = [position === 1 ? label : `${label} (${position})`, hostCount > 1 ? host : '', suffix]
       .filter(Boolean).join(' · ')
     groups.set(id, { group: { id, label: groupLabel, title: `${host} · ${path}` }, options: [] })
   }
@@ -48,14 +57,15 @@ function locationOptions(targets: readonly FocusLauncherTarget[]): SelectionOpti
     const savedPane = target.saved ? savedPanes.get(savedPaneKey(target)) : undefined
     const savedLabel = savedPane && (savedPane.count > 1 ? `Saved setup ${++savedPane.seen}` : 'Saved setup')
     // In a shared pane the active Tab can belong to a different Topic.
-    const label = target.topicId ? [context.group.label, target.layout.type === 'leaf' ? '' : target.paneLabel].filter(Boolean).join(' · ')
+    const isTopic = target.topicId || target.directoryTopic
+    const label = isTopic ? [context.group.label, target.layout.type === 'leaf' ? '' : target.paneLabel].filter(Boolean).join(' · ')
       : savedLabel ?? target.activeTab ?? target.paneLabel
     const preview = target.saved && ((savedPane?.heads.get(target.saved.head) ?? 0) > 1 ? target.saved.tail : target.saved.head)
     const description = [preview, savedLabel ? target.activeTab : null,
-      !target.topicId && (target.activeTab || savedLabel) ? target.paneLabel : null, target.displayLabel]
+      !isTopic && (target.activeTab || savedLabel) ? target.paneLabel : null, target.displayLabel]
       .filter(Boolean).join(' · ')
     context.options.push({ value: focusLauncherId(target), label,
-      ...(!target.topicId ? { group: context.group } : {}), ...(description ? { description } : {}),
+      ...(!isTopic ? { group: context.group } : {}), ...(description ? { description } : {}),
       icon: <span className="focus-launch-pane"><PaneDiagram node={target.layout} pane={target.groupId} /></span> })
   }
   return [...groups.values()].flatMap(group => group.options)
@@ -95,7 +105,9 @@ function sameNavigation(owner: LauncherOpen, current = focusNavigation()) {
 // cannot claim a request that was opened for the original one.
 function hasTarget(candidates: readonly FocusLauncherTarget[], target: FocusLauncherTarget) {
   const id = focusLauncherId(target)
-  return candidates.some(candidate => candidate.topicId === target.topicId && focusLauncherId(candidate) === id)
+  return candidates.some(candidate => candidate.topicId === target.topicId &&
+    candidate.directoryTopic?.topicId === target.directoryTopic?.topicId &&
+    candidate.directoryTopic?.spaceId === target.directoryTopic?.spaceId && focusLauncherId(candidate) === id)
 }
 
 export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined) {
@@ -138,6 +150,10 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
     update(owner)
     const target = defaultFocusLauncherTarget(project, targets)
     if (target) select(target, owner, targets)
+    else {
+      const issue = unavailableFocusTopic(project, targets)
+      if (issue) update({ ...owner, issue })
+    }
   }
   function materialized(reference: WorkbenchProjectionSelection, owner: LauncherOpen) {
     if (!canContinue(owner)) return
@@ -148,7 +164,7 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
   const panel = opened ? <section className="focus-project-launcher" aria-label="New Agent Launcher" data-focus-project-launcher="">
     <header className="focus-project-launcher__heading">
       <strong>New Agent</strong>
-      {opened.targets.length > 1 ? <div className="focus-project-launcher__location">
+      {opened.targets.length > 1 || !target && opened.targets.length === 1 ? <div className="focus-project-launcher__location">
         <span>New tab in</span>
         <SelectionField label="New tab location" placeholder="Choose a pane" appearance="identity" menuClassName="focus-launch-location-menu"
           value={target ? focusLauncherId(target) : null}
