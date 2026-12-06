@@ -4,7 +4,6 @@ import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { fileUploadRevision, type AgentInputImageReference, type AgentSessionHistoryResourceRequest, type AgentSessionHistoryResourceReadResult, type AgentSessionUserMessage } from '@agentmux/core'
 import * as completeInput from '@agentmux/client-ui/input-history-text'
-import { restoreComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { InputHistoryCard } from '../src/renderer/src/input-history/InputHistoryCard'
 import type { InputHistoryRecord } from '../src/renderer/src/input-history/input-history-feed'
 import { api } from '../src/renderer/src/lib/api'
@@ -15,6 +14,7 @@ const route = { hostId: 'route-alias', agentSessionId: 'input-session' }
 const context = { agentName: 'Destination', moteName: 'Origin', providerName: 'Provider', moteId: 'mote' }
 const source = { kind: 'native' as const, providerId: 'codex', nativeSessionId: 'native-session', recordId: 'native-record' }
 const wire = 'wrapped readable suffix'
+const imageWire = '@/fixture/original.png 查看图像'
 const bytes = Buffer.from(JSON.stringify({ kind: 'text', text: wire, readingRange: { start: 8, end: wire.length } }))
 const sha256 = createHash('sha256').update(bytes).digest('hex')
 function fixture(mixed: boolean): InputHistoryRecord {
@@ -29,13 +29,13 @@ function fixture(mixed: boolean): InputHistoryRecord {
     original: { hostId: 'original-owner', agentSessionId: route.agentSessionId, source },
     text: message.content, originalText: mixed ? 'prefix' : '', status: { filter: 'other', label: 'Recorded' } }
 }
-function fragment(request: AgentSessionHistoryResourceRequest): AgentSessionHistoryResourceReadResult {
+function fragment(request: AgentSessionHistoryResourceRequest, sourceBytes = bytes, sourceSha256 = sha256): AgentSessionHistoryResourceReadResult {
   const offset = request.offsetBytes ?? 0
-  const chunk = bytes.subarray(offset, offset === 0 ? 19 : bytes.length)
+  const chunk = sourceBytes.subarray(offset, offset === 0 ? 19 : sourceBytes.length)
   return { agentSessionId: route.agentSessionId, source: request.source, recordId: request.recordId,
     turnId: 'original-turn', partIndex: request.partIndex, reference: request.expectedReference,
     result: { status: 'fragment', encoding: 'json-utf8', dataBase64: chunk.toString('base64'),
-      byteLength: chunk.length, totalBytes: bytes.length, offsetBytes: offset, sha256,
+      byteLength: chunk.length, totalBytes: sourceBytes.length, offsetBytes: offset, sha256: sourceSha256,
       nextOffsetBytes: offset === 0 ? chunk.length : null, ...(offset === 0 ? { continuationReference: 'next-fragment' } : {}) } }
 }
 async function toggle(open: boolean) {
@@ -85,13 +85,15 @@ it('native long input preserves the record after a foreign Session receipt and r
   expect(dom.container.querySelector('pre')?.textContent).toBe('prefix\n' + wire)
 })
 
-it('native long input restores selected image references after deferred text expands', async () => {
+it('native long input keeps original image reference text after deferred expansion', async () => {
   const record = fixture(false)
-  const imageBody = wire.slice(0, 1)
+  const imageBytes = Buffer.from(JSON.stringify({ kind: 'text', text: imageWire, readingRange: { start: 0, end: imageWire.length } }))
+  const imageSha256 = createHash('sha256').update(imageBytes).digest('hex')
+  const imageBody = '@/fixture/original.png'
   const image: AgentInputImageReference = {
     start: 0,
     end: imageBody.length,
-    bodyRevision: fileUploadRevision(new TextEncoder().encode(wire)),
+    bodyRevision: fileUploadRevision(new TextEncoder().encode(imageWire)),
     upload: {
       hostId: 'route-alias',
       agentSessionId: route.agentSessionId,
@@ -104,15 +106,42 @@ it('native long input restores selected image references after deferred text exp
     }
   }
   record.images = [image]
-  vi.spyOn(api.sessions, 'historyResource').mockImplementation(async (_route, request) => fragment(request))
+  const deferredRecord = { ...record, message: { ...record.message!, contentParts: [{ kind: 'resource' as const, resourceType: 'text' as const, reference: 'original-reference', content: { encoding: 'json-utf8' as const, kind: 'text' as const, byteLength: imageBytes.length, sha256: imageSha256 } }] }, originalText: '' }
+  vi.spyOn(api.sessions, 'historyResource').mockImplementation(async (_route, request) => fragment(request, imageBytes, imageSha256))
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
+  await dom.render(card(deferredRecord, vi.fn()))
+  await toggle(true)
+  expect(dom.container.querySelector('pre')?.textContent).toBe(imageWire)
+  await act(async () => button('Copy original').click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith(imageWire)
+})
+
+it('native input with materialized text keeps original image reference text', async () => {
+  const record = fixture(false)
+  record.message = { ...record.message!, contentParts: [{ kind: 'text', text: imageWire }] }
+  record.originalText = imageWire
+  const image: AgentInputImageReference = {
+    start: 0,
+    end: '@/fixture/original.png'.length,
+    bodyRevision: fileUploadRevision(new TextEncoder().encode(imageWire)),
+    upload: {
+      hostId: 'route-alias',
+      agentSessionId: route.agentSessionId,
+      expectedRun: { runId: 'original-run' },
+      operationId: 'original-image',
+      name: 'original.png',
+      mimeType: 'image/png',
+      byteLength: 3,
+      revision: fileUploadRevision(new Uint8Array([1, 2, 3]))
+    }
+  }
+  record.images = [image]
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
   await dom.render(card(record, vi.fn()))
   await toggle(true)
-  const expected = restoreComposerInput(wire, [image])
-  expect(expected).not.toBe(wire)
-  expect(dom.container.querySelector('pre')?.textContent).toBe(expected)
+  expect(dom.container.querySelector('pre')?.textContent).toBe(imageWire)
   await act(async () => button('Copy original').click())
-  expect(copy).toHaveBeenCalledExactlyOnceWith(expected)
+  expect(copy).toHaveBeenCalledExactlyOnceWith(imageWire)
 })
 
 it.each(['hidden', 'collapsed', 'unmounted', 'changed-source'] as const)('native long input discards late native bytes after %s', async boundary => {
