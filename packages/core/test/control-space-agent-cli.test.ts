@@ -11,6 +11,7 @@ import { AgentMuxControlServer, parseAgentMuxControlReceipt, parseAgentMuxContro
 import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, type AgentMuxControlRequest, type AgentMuxControlResult,
   type AgentMuxSpaceCatalog, type AgentMuxSpaceMutationReport } from '../src/control.js'
 import { AgentMuxError } from '../src/errors.js'
+import { isObjectId } from '../src/object-id.js'
 
 // Mutation runs use an isolated copy of the same public bin/dist, never the shared build.
 const cli = process.env.AGENTMUX_TEST_SPACE_CLI ?? fileURLToPath(new URL('../bin/amux', import.meta.url))
@@ -58,6 +59,7 @@ describe('public built Agent-first Space CLI uses one private Control owner', ()
       if (request.operation === 'open.terminal') return { operation: request.operation,
         region: { kind: 'terminal', workspaceId: 'ws', tabId: 'tab', regionId: 'term', runId: 'term-run' } }
       if (request.operation === 'open.browser') return { operation: request.operation,
+        survey: { outcome: 'not-requested', save: null, issues: [] },
         region: { kind: 'browser', workspaceId: 'ws', tabId: 'tab', regionId: 'browser', browserId: 'browser-id' } }
       if (request.operation === 'list.projects') return { operation: request.operation, projects: [{ projectId: spaceId, name: 'Repository group',
         hostId: 'local', path: fixturePath("repo"), kind: 'git', repoPath: fixturePath("repo"), branch: null, activeAgentSessionIds: ['agent-target'] }] }
@@ -183,7 +185,7 @@ describe('public built Agent-first Space CLI uses one private Control owner', ()
 
   it('returns generated identities only in final receipts and preserves explicit identity on owner loss', async () => {
     const receipt = json(await run(['agent', 'open', '--executor', 'saved-executor', '--zone', zoneId]))
-    expect(receipt.operationId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(isObjectId(receipt.operationId)).toBe(true)
     expect(seen).toHaveLength(1); expect(seen[0]!.requestId).toBe(receipt.operationId)
     failOwner = true
     const failed = await run(['agent', 'open', '--executor', 'saved-executor', '--zone', zoneId, '--operation-id', 'known-before-call'])
@@ -254,7 +256,8 @@ describe('public built Agent-first Space CLI uses one private Control owner', ()
       expect(seen.at(-1)).toMatchObject({ operation: 'open.terminal', shellCommand: 'literal command',
         destination: { kind: 'split', direction, region: { kind: 'region', regionId: 'anchor-exact' } } })
     }
-    json(await run(['browser', 'open', '--url', 'https://example.org', '--tab', 'anchor-tab', '--new-tab']))
+    const browser = json(await run(['browser', 'open', '--url', 'https://example.org', '--tab', 'anchor-tab', '--new-tab']))
+    expect(browser.result.survey).toEqual({ outcome: 'not-requested', save: null, issues: [] })
     json(await run(['terminal', 'open', '--in-region', 'launcher']))
     expect(seen.slice(-2)).toMatchObject([
       { operation: 'open.browser', destination: { kind: 'new-tab', after: { kind: 'tab', tabId: 'anchor-tab' } } },
