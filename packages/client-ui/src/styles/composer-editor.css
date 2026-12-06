@@ -220,11 +220,11 @@
    The second row can then keep the original tools and Session controls apart. */
 .composer:has(.composer-tools[data-mode]):has(.composer__delivery-actions) {
   @container composer (max-width: 420px) {
-    & > .composer-completion-editor { grid-column: 1 / 3; grid-row: 1; }
+    & > .composer-completion-editor { grid-column: 1 / -1; grid-row: 1; }
     & > .composer__toolbar, & .composer__session-strip { display: contents; }
-    & .composer__delivery-actions { grid-column: 3; grid-row: 1; place-self: start end; margin-block: var(--sp-2); margin-inline-end: var(--sp-2); }
-    & > .composer__toolbar > .composer__tool-strip { grid-column: 1; grid-row: 2; min-inline-size: 0; margin-inline: var(--sp-2); padding: 0; }
-    & .composer-session-controls { grid-column: 2 / -1; grid-row: 2; justify-self: end; margin-inline-end: var(--sp-2); max-inline-size: calc(100% - var(--sp-2)); }
+    & .composer__delivery-actions { grid-column: 1 / -1; grid-row: 2; place-self: start end; margin-block: var(--sp-2); margin-inline-end: var(--sp-2); }
+    & > .composer__toolbar > .composer__tool-strip { grid-column: 1; grid-row: 3; min-inline-size: 0; margin-inline: var(--sp-2); padding: 0; }
+    & .composer-session-controls { grid-column: 2 / -1; grid-row: 3; justify-self: end; margin-inline-end: var(--sp-2); max-inline-size: calc(100% - var(--sp-2)); }
     & :is(.composer__tool-strip, .composer-session-controls) { align-self: center; margin-block-end: var(--sp-2); }
   }
 }
