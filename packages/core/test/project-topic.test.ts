@@ -2,9 +2,10 @@ import { afterEach, expect, it } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AgentMuxSpatialStateStore } from '../dist/spatial-state.js'
-import { AgentMuxControlServer } from '../dist/public-rpc-server.js'
-import { connectAgentMuxRpc } from '../dist/public-rpc-client.js'
+import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { projectLinksResourceKey } from '../src/public-rpc-project-links.js'
 import { createWorkspaceLayout } from '../src/spatial-layout.js'
 import { mintObjectId } from '../src/object-id.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -83,8 +84,14 @@ it('keeps project Topic identity, files and workfaces across lifecycle mutations
   const created = await client.call('space.project-topic.create', {
     spaceId: sourceSpaceId, sourceZoneId, topicId, title: 'Ranking', expectedRevision: first.revision
   })
+  const links = { spaceId: sourceSpaceId, topicZoneId: created.zoneId, revision: 7, links: [] }
+  const linksSaved = await store.commitOwnedResource({
+    key: projectLinksResourceKey(created.zoneId),
+    expectedRevision: created.revision,
+    value: links
+  })
   const renamed = await client.call('space.project-topic.rename', {
-    spaceId: sourceSpaceId, topicId, title: 'Ranking renamed', expectedRevision: created.revision
+    spaceId: sourceSpaceId, topicId, title: 'Ranking renamed', expectedRevision: linksSaved.state.revision
   })
   expect(renamed).toMatchObject({ topicId, zoneId: created.zoneId, title: 'Ranking renamed', state: 'active', spaceId: sourceSpaceId })
   await expect(client.call('space.project-topic.archive', {
@@ -108,6 +115,7 @@ it('keeps project Topic identity, files and workfaces across lifecycle mutations
   expect(afterTransfer.graph.tabs).toEqual(first.graph.tabs)
   expect(afterTransfer.graph.regions).toEqual(first.graph.regions)
   expect(afterTransfer.graph.resources['zone:' + created.zoneId]).toMatchObject({ spaceId: targetSpaceId, workspaceId, directoryPath: sourcePath })
+  expect(afterTransfer.graph.resources[projectLinksResourceKey(created.zoneId)]).toEqual(links)
   await expect(client.call('space.project-topic.delete', {
     spaceId: targetSpaceId, topicId, expectedRevision: transferred.revision
   })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentMuxControlServer, AgentMuxSpatialStateStore, parseTopicParams, parseTopicResult } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxSpatialStateStore, connectAgentMuxRpc, legacyProjectLinksResourceKey, parseTopicParams, parseTopicResult } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/core/spatial-layout'
@@ -52,10 +52,88 @@ async function project(git = false) {
   await writeFile(file, '# Search\n## Ranking\nExperiment')
   await writeFile(join(otherPath, 'design.md'), '# Other\n## Ranking\nCross project')
   await writeFile(join(zones[0]!.directoryPath,'design.md'), '# Main')
-  return { root, open, spatial, ordinary, file, scope: { spaceId, topicZoneId:projectTopicZoneId(topicId) },
+  return { root, open, spatial, ordinary, file, topicId, scope: { spaceId, topicZoneId:projectTopicZoneId(topicId) },
     workface:{kind:'workface' as const,target}, section:{kind:'section' as const,target,path:'design.md',heading:'Ranking'},
     crossSection:{kind:'section' as const,target:otherTarget,targetSpaceId:'other-space',path:'design.md',heading:'Ranking'} }
 }
+
+it('preserves workface, section and session links across transfer, reopen and transfer back', async () => {
+  const { root, open, spatial, scope, topicId, workface, crossSection } = await project()
+  const current = (await spatial.read())!
+  const sessionTab = { tabId: 'session-tab', zoneId: workface.target.zoneId, workspaceId: workface.target.workspaceId,
+    name: 'Session', regionIds: ['session-region'] }
+  const sessionRegion = { regionId: 'session-region', tabId: 'session-tab', kind: 'agent' as const,
+    agentSessionId: 'session', runId: 'run', execution: { hostId: 'local', cwd: workface.target.workspacePath } }
+  await spatial.commit({ expectedRevision: current.revision, graph: {
+    ...current.graph,
+    tabs: [...current.graph.tabs, sessionTab],
+    regions: [...current.graph.regions, sessionRegion],
+    layouts: { ...current.graph.layouts, experiment: createWorkspaceLayout('session-group', ['session-tab']) },
+    tabLayouts: { ...current.graph.tabLayouts, 'session-tab': createWorkbenchViewLayout('session-region') }
+  } })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'transfer.sock'), coreClients: () => [], spatialState: spatial, topics: open() })
+  await server.start()
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  try {
+    const links = [
+      { ...workface, targetSpaceId: scope.spaceId, share: 'workface' as const },
+      crossSection,
+      { kind: 'session' as const, targetSpaceId: scope.spaceId, share: 'session' as const,
+        target: { hostId: 'local', agentSessionId: 'session', runId: 'run', zoneId: workface.target.zoneId,
+          tabId: 'session-tab', regionId: 'session-region', displayWorkspaceId: 'experiment', groupId: 'session-group' } }
+    ]
+    let linkRevision = 0
+    for (const link of links) {
+      const saved = await client.call('topic.project.link', { ...scope, action: 'add', expectedRevision: linkRevision, link })
+      linkRevision = saved.revision
+    }
+    expect((await client.call('topic.project.links', scope)).links).toEqual(links)
+    const beforeTransfer = (await spatial.read())!
+    const transferred = await client.call('space.project-topic.transfer', {
+      spaceId: scope.spaceId, topicId, targetSpaceId: 'other-space', confirmation: 'transfer', expectedRevision: beforeTransfer.revision
+    })
+    const moved = await client.call('topic.project.links', { spaceId: 'other-space', topicZoneId: scope.topicZoneId })
+    expect(moved).toEqual({ spaceId: 'other-space', topicZoneId: scope.topicZoneId, revision: linkRevision, links })
+    const transferredBack = await client.call('space.project-topic.transfer', {
+      spaceId: 'other-space', topicId, targetSpaceId: scope.spaceId, confirmation: 'transfer', expectedRevision: transferred.revision
+    })
+    expect(transferredBack.previousSpaceId).toBe('other-space')
+    expect(await client.call('topic.project.links', scope)).toEqual({
+      spaceId: scope.spaceId, topicZoneId: scope.topicZoneId, revision: linkRevision, links
+    })
+  } finally {
+    await client.dispose()
+    await server.stop()
+  }
+}, 30000)
+
+it('rejects transfer when the destination already owns a conflicting project-links resource', async () => {
+  const { root, open, spatial, scope, topicId, workface } = await project()
+  const owner = open()
+  const added = await owner.call('topic.project.link', { ...scope, action: 'add', expectedRevision: 0,
+    link: { ...workface, targetSpaceId: scope.spaceId, share: 'workface' as const } })
+  const current = (await spatial.read())!
+  const conflict = { spaceId: 'other-space', topicZoneId: scope.topicZoneId, revision: 99, links: added.links }
+  await spatial.commitOwnedResource({
+    key: legacyProjectLinksResourceKey({ spaceId: 'other-space', topicZoneId: scope.topicZoneId }),
+    expectedRevision: current.revision,
+    value: conflict
+  })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'transfer-conflict.sock'), coreClients: () => [], spatialState: spatial, topics: open() })
+  await server.start()
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  try {
+    const before = await spatial.read()
+    await expect(client.call('space.project-topic.transfer', {
+      spaceId: scope.spaceId, topicId, targetSpaceId: 'other-space', confirmation: 'transfer', expectedRevision: before!.revision
+    })).rejects.toMatchObject({ code: 'PROJECT_TOPIC_TARGET_CHANGED' })
+    expect(await spatial.read()).toEqual(before)
+    expect(await client.call('topic.project.links', scope)).toMatchObject({ revision: 1, links: added.links })
+  } finally {
+    await client.dispose()
+    await server.stop()
+  }
+}, 30000)
 
 it.each([false,true])('keeps a workface and a section independent across reopen, git=%s', async git => {
   const { open, ordinary, scope, file, spatial, workface, section } = await project(git)
