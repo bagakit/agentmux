@@ -15,8 +15,9 @@ const { values } = parseArgs({ options: {
   rounds: { type: 'string' }, config: { type: 'string' }
 } })
 const root = resolve(import.meta.dirname, '../../../../..')
-const profilePath = resolve(values.config ?? join(import.meta.dirname, 't004-performance.json'))
-const profile = JSON.parse(await readFile(profilePath, 'utf8'))
+const profilePath = resolve(values.config ?? join(import.meta.dirname, 'profile.json'))
+const profileText = await readFile(profilePath, 'utf8')
+const profile = JSON.parse(profileText)
 assert.equal(profile.schema, 'agentmux.message-tool-performance.v1')
 assert.equal(profile.execution.serial, true)
 const presentation = values.presentation ?? profile.execution.presentation
@@ -201,14 +202,17 @@ try {
     startedAt, endedAt: new Date().toISOString(),
     versions: { ...versions, chrome: await browser.version() }, hashes, viewport,
     machine: { platform: platform(), arch: arch(), cpu: cpus()[0]?.model },
-    config: relative(root, profilePath),
+    config: relative(root, profilePath), profileSHA256: digest(profileText),
     peer, warmup, rounds, presentation, lengths: scenarios.map(s => (s.left + s.right).length),
     unit: 'ms from trusted keydown capture. input = native input capture if emitted, commit = controlled React layout effect, frame = first rAF after commit (not paint). presentation = Chromium EventTiming keydown duration, including event queue and rendering when --presentation is enabled',
     boundary: 'isolated controlled components, untimed Chromium composition probes, no system IME, provider, persistence or network delivery',
     checks: samples.length, composition, rows, samples
   }
   await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
-  console.table(rows.map(({ group, commit, frame }) => ({ group, p50: commit.p50, p95: commit.p95, frame95: frame.p95 })))
+  console.table(rows.map(({ group, commit, frame, presentation }) => ({
+    group, p50: commit.p50, p95: commit.p95, frame95: frame.p95,
+    ...(presentation ? { presentation95: presentation.p95 } : {})
+  })))
 } finally {
   await browser?.close()
   await server?.close()
